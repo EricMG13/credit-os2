@@ -3456,6 +3456,7 @@ class HandoffExecutor:
         raise ModuleNotAccepted(
             f"cpos_live_not_accepted: {task.module_id} not accepted within bounds",
             module.rejected[-1][1] if module.rejected else (),
+            turn_limit_exhausted=not module.rejected and nudges <= 2,
         )
 
     def _web_lookup(self, task: HandoffTask) -> WebLookup:

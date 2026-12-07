@@ -200,6 +200,10 @@ _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "cappe
         f"reached the spending cap. {_TRY_AGAIN}"
     ),
     "checker": f"The run stopped because a module's answer did not pass the checks. {_TRY_AGAIN}",
+    "turn_limit": (
+        "The run stopped because a module reached its turn limit before submitting an answer. "
+        f"Raise Turns per module under Advanced context or start again. {_TRY_AGAIN}"
+    ),
     "interrupted": f"The run was interrupted before it finished. {_TRY_AGAIN}",
     "ruling": (  # ``LivePauseInForce``: the recorded approval of paid model calls is not in place
         "The run stopped because the approval that lets the service make paid model calls was not "

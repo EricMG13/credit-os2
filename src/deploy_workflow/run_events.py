@@ -68,9 +68,16 @@ class ModuleNotAccepted(RuntimeError):
     """A live module's loop ended without an accepted draft; ``issues`` are the last refused
     draft's, none when no draft was refused."""
 
-    def __init__(self, message: str, issues: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        message: str,
+        issues: Iterable[str] = (),
+        *,
+        turn_limit_exhausted: bool = False,
+    ) -> None:
         super().__init__(message)
         self.checker_reason = listed_reason(issues)
+        self.turn_limit_exhausted = turn_limit_exhausted
 
 
 class ResponseRefused(ValueError):
@@ -219,10 +226,12 @@ def stop_fields(error: BaseException) -> dict[str, str]:
 
 
 def stop_reason(error: BaseException) -> str:
-    """Fixed reason a live run stopped: signal_authority_revoked, budget, checker, provider,
-    interrupted, ruling or other."""
+    """Fixed reason a live run stopped: signal_authority_revoked, turn_limit, budget, checker,
+    provider, interrupted, ruling or other."""
     if isinstance(error, SignalAuthorityRevoked):
         return "signal_authority_revoked"
+    if isinstance(error, ModuleNotAccepted) and error.turn_limit_exhausted:
+        return "turn_limit"
     message = str(error)
     if isinstance(error, RunStopped | BudgetExhausted):
         # Only a cap or an overrun is a spending stop; any other RunStopped (an unknown charge)
