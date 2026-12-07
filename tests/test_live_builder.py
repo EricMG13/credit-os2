@@ -19,6 +19,7 @@ from openpyxl import load_workbook
 from rv_book_workbook import build_rv_book
 
 from deploy_workflow import reference_portfolios as portfolios
+from deploy_workflow.accounts import screens, screens_v2
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import ASSESSMENTS, FACTORS
@@ -283,6 +284,80 @@ def test_loaded_standing_reference_proposes_modest_ow(standing_case: StandingCas
 
 
 _CLO = {"kind": "standing", "key": "clo"}
+
+
+@pytest.mark.parametrize("retained", [False, True], ids=["workbook", "retained-marker"])
+def test_standing_valuation_withholds_a_sub_bp_discount_margin(
+    standing_case: StandingCase, retained: bool
+) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout, edits={(0, "Mid 3Y DM"): 0.035})) as desk:
+        if retained:
+            with closing(sqlite3.connect(desk._store)) as db, db:
+                (saved,) = db.execute(
+                    "SELECT rows_json FROM tabs WHERE tab = 'telecoms'"
+                ).fetchone()
+                rows = json.loads(saved)
+                rows[0]["mid_3y_dm_non_percent"] = True  # An earlier reader marked this cell.
+                db.execute(
+                    "UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),)
+                )
+                db.execute("UPDATE state SET book_version = book_version + 1 WHERE id = 1")
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert row["rv"]["mid_3y_dm"] == "0.035" and row["creditScore"] == 2
+    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
+        "blank",
+        None,
+        None,
+    )
+
+
+def test_standing_valuation_uses_one_basis_point_exactly(standing_case: StandingCase) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout, edits={(0, "Mid 3Y DM"): 1})) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert row["rv"]["mid_3y_dm"] == "1"
+    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
+        "proposed",
+        5,
+        "Modest UW",
+    )
+    assert "-299 bp from the B median of 300 bp" in row["statusReason"]
+
+
+def test_saved_screen_market_fields_on_live_rows(standing_case: StandingCase) -> None:
+    layout, _, _ = standing_case
+    store = screens.Store(layout.root)
+    body = screens_v2.migrate_v1_to_v2(
+        screens.validate({"name": "Loan marks", "view": "grid", "columns": []})
+    )
+    leaf = {"op": "gte", "field": "rv.Mid", "value": 99}
+    saved = store.create(1, admin=False, now=NOW, schema=2, record=body | {"filter": leaf})
+    with closing(_standing_desk(layout)) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            assert svc.issuer(LOCAL, "acme")["data"]["rv"]["Mid"] == "99"
+            query = {"filter": saved["filter"]}
+            assert [row["key"] for row in svc.query(LOCAL, query)["data"]["rows"]] == ["acme"]
+            unsupported = leaf | {"field": "rv.Mid Price"}
+            saved = store.create(
+                1, admin=False, now=NOW, schema=2, record=body | {"filter": unsupported}
+            )
+            with pytest.raises(qe.QueryError) as refused:
+                svc.query(LOCAL, {"filter": saved["filter"]})
+            assert (refused.value.status, refused.value.code, refused.value.detail) == (
+                400,
+                "unknown_field",
+                "rv.Mid Price",
+            )
 
 
 @pytest.mark.parametrize("percent", ["Margin", "Mid 3Y DM"])

@@ -1020,7 +1020,10 @@ def _decode_row(title: str, found: Mapping[str, Any]) -> RvRow:
     marker = found.get("mid_3y_dm_non_percent", legacy_marker)
     if not isinstance(marker, bool) or (marker and not accepted):
         raise ValueError("a stored discount margin format marker is invalid")
-    return RvRow(title, _whole(found["line"]), values, marker)
+    # Earlier writers could mark a sub-bp figure. Keep the cell and apply D309 to its basis.
+    return RvRow(
+        title, _whole(found["line"]), values, marker and rv_book.has_discount_margin_bp_basis(dm)
+    )
 
 
 def _decode_tab(row: Mapping[str, Any]) -> TabRead:

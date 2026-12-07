@@ -205,7 +205,7 @@ def _ast(value: object, depth: int = 1, remaining: int = _MAX_PREDICATES) -> int
     return remaining - 1
 
 
-def validate_v2(record: object) -> dict[str, Any]:
+def validate_v2(record: object, *, stored_period: object = None) -> dict[str, Any]:
     """Validate a v2 body and drop the server-owned identity and revision."""
     one = _object(record, _REQUIRED, *_PUBLIC, *_FLAGS, "trend", "notify")
     if type(one["schemaVersion"]) is not int or one["schemaVersion"] != 2:
@@ -232,7 +232,7 @@ def validate_v2(record: object) -> dict[str, Any]:
     if flags["deskDefault"] and not flags["shared"]:
         raise ScreenError("a desk default must be a shared screen")
     body = {key: one[key] for key in _REQUIRED} | flags
-    body["period"] = _period(one["period"])
+    body["period"] = _period(one["period"], stored_period)
     body["name"] = _text(_text(one["name"]).strip(), 80)
     body["notify"] = screens._notify(screens._kind(one.get("notify", {}), dict, "notify"), 207)
     if one.get("trend") is not None:
@@ -240,13 +240,15 @@ def validate_v2(record: object) -> dict[str, Any]:
     return body
 
 
-def _period(period: Mapping[str, Any]) -> dict[str, Any]:
-    """The period as stored: a group's id in the stored grammar (`Q/2026-Q3`), else as given."""
+def _period(period: Mapping[str, Any], stored_period: object) -> dict[str, Any]:
+    """Canonicalize a group id and allow an existing free-text period to be saved as written."""
     if period["mode"] != "group":
         return dict(period)
     try:
         return {**period, "groupId": vocab.group_id(period["groupId"])}
     except vocab.UnknownPeriod:
+        if period == stored_period:
+            return dict(period)
         raise ScreenError("a group period id must be like FY/2024-Q4 or FQ:2024-Q3") from None
 
 

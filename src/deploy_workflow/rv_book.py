@@ -209,12 +209,22 @@ class RvValue:
         return self.value is not None
 
 
+def has_discount_margin_bp_basis(dm: RvValue | None) -> bool:
+    """A supported non-percent discount margin with magnitude of at least one bp (D309)."""
+    return (
+        dm is not None
+        and isinstance(dm.value, Decimal)
+        and dm.token is None
+        and dm.value.copy_abs() >= 1
+    )
+
+
 @dataclass(frozen=True)
 class RvRow:
     tab: str
     line: int  # sheet row number, 1-based
     values: Mapping[str, RvValue]
-    mid_3y_dm_non_percent: bool = False  # a supported number from a non-percent workbook cell
+    mid_3y_dm_non_percent: bool = False  # has an unambiguous basis for valuation
 
 
 @dataclass(frozen=True)
@@ -600,10 +610,8 @@ def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRo
     found = []
     for number, cells in _body(rows, header):
         values = {name: _value(name, _at(cells, pos)) for pos, name, _ in columns}
-        dm = values.get("Mid 3Y DM")
-        # _value keeps percentage-formatted DM as a token and refuses dates as numbers.
-        non_percent = dm is not None and isinstance(dm.value, Decimal) and dm.token is None
-        found.append(RvRow(title, number, MappingProxyType(values), non_percent))
+        bp_basis = has_discount_margin_bp_basis(values.get("Mid 3Y DM"))
+        found.append(RvRow(title, number, MappingProxyType(values), bp_basis))
     return tuple(found)
 
 

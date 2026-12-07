@@ -1171,7 +1171,13 @@ def _check_v2_levels(body: Mapping[str, Any]) -> None:
     allowed = level_fields()
     for level in levels:
         field = level.get("field") if isinstance(level, Mapping) else None
-        if isinstance(field, str) and screens_v2.legacy_field(field) not in allowed:
+        if not isinstance(field, str):
+            continue
+        try:
+            valid = screens_v2.legacy_field(field) in allowed
+        except store_mod.ScreenError:
+            valid = False  # No usable legacy field to evaluate a level against.
+        if not valid:
             raise _spec_error(
                 400, "invalid_screen", "a level takes a numeric Coverage data field id"
             )
