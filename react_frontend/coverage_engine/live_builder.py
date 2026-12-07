@@ -371,7 +371,10 @@ def _cell_unit(cell: statements.PhysicalCell) -> str | None:
 
 def _handoff_trace(sources: list[Row], data: statements.StatementExtraction, risk: Row) -> Row:
     maturities = risk.get("maturities", {})
-    operands = maturities.pop("coverage_24m_operands", ())
+    operands = (
+        *maturities.pop("coverage_24m_operands", ()),
+        *maturities.pop("other_written_operands", ()),
+    )
     fraction = maturities.pop("coverage_24m_fraction", None)
     cp1 = next((source for source in sources if source["module"] == "CP-1"), None)
     if cp1 is not None:

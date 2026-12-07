@@ -19,6 +19,7 @@ import type {
   TraceAction,
   TraceOperand,
   TracePage,
+  LocalTrace,
 } from "./workbenchTypes";
 
 const hCls = "text-small font-semibold text-text-primary";
@@ -185,7 +186,7 @@ function Operand({
 type TP = Record<"traceId" | "snapshotRevision", string> & {
   peers: readonly QueryRow[];
   onClose: () => void;
-  cohort?: TraceOperand[];
+  localTrace?: LocalTrace;
   issuerInHeading?: boolean;
 };
 export function TraceDrawer({
@@ -193,19 +194,22 @@ export function TraceDrawer({
   snapshotRevision,
   peers,
   onClose,
-  cohort,
+  localTrace,
   issuerInHeading = false,
 }: TP) {
   const [offset, setOffset] = useState(0);
   const load = useCallback(
     (sig: AbortSignal) => {
-      if (!cohort) return fetchCoverageTracePage(traceId, snapshotRevision, offset, sig);
-      const formula = "Cohort median and interquartile range · computed";
-      const operands = cohort.slice(offset, offset + 50);
-      const data: TracePage = { formula, operands, totalOperands: cohort.length };
+      if (!localTrace) return fetchCoverageTracePage(traceId, snapshotRevision, offset, sig);
+      const { formula, operands } = localTrace;
+      const data: TracePage = {
+        formula,
+        operands: operands.slice(offset, offset + 50),
+        totalOperands: operands.length,
+      };
       return Promise.resolve({ data });
     },
-    [traceId, snapshotRevision, offset, cohort],
+    [traceId, snapshotRevision, offset, localTrace],
   );
   const { value, error, retry } = useResource(load);
   const page = value?.data;

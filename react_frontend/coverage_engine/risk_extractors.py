@@ -101,12 +101,16 @@ class _RiskBasis:
 @dataclass(frozen=True)
 class _Liquidity:
     total: Decimal | None
-    unit: str | None
+    written_unit: str
     end: date | None
     period: str
     cash: Decimal | None
     undrawn: Decimal | None
     evidence: _RiskBasis
+
+    @property
+    def unit(self) -> str | None:
+        return self.written_unit if _unit(self.written_unit) is not None else None
 
 
 @dataclass(frozen=True)
@@ -132,6 +136,7 @@ class MaturityLiquidityProfile:
     coverage_24m_gap: str | None
     coverage_24m_operands: tuple[_LiquidityOperand, ...]
     coverage_24m_fraction: analytics.FractionTrace | None
+    other_written_operands: tuple[_LiquidityOperand, ...]
 
 
 @dataclass(frozen=True)
@@ -464,7 +469,7 @@ def _liquidity(sections: SectionsArg, as_of: date | None) -> _Liquidity:
     )
     return _Liquidity(
         total,
-        unit if _unit(unit) is not None else None,
+        unit,
         end,
         period,
         cash,
@@ -473,34 +478,47 @@ def _liquidity(sections: SectionsArg, as_of: date | None) -> _Liquidity:
     )
 
 
-def _liquidity_operands(
-    liquidity: _Liquidity, schedule: Sequence[tuple[MaturityBar, _RiskBasis]]
-) -> tuple[_LiquidityOperand, ...]:
-    e = liquidity.evidence
-    operands = [
-        _LiquidityOperand(metric, value, liquidity.unit or "", liquidity.period, e.basis, e.source)
+def _maturity_liquidity_operands(
+    liquidity: _Liquidity,
+    schedule: Sequence[tuple[MaturityBar, _RiskBasis]],
+    *,
+    coverage_years: tuple[int, ...],
+) -> tuple[tuple[_LiquidityOperand, ...], tuple[_LiquidityOperand, ...]]:
+    coverage: list[_LiquidityOperand] = []
+    other: list[_LiquidityOperand] = []
+    if liquidity.total is not None:
+        funding = coverage if coverage_years else other
+        evidence = liquidity.evidence
         for metric, value in (
             ("Cash", liquidity.cash),
             ("Undrawn committed facilities", liquidity.undrawn),
-        )
-        if value is not None
-    ]
-    if liquidity.end is not None:
-        years = (liquidity.end.year + 1, liquidity.end.year + 2)
-        operands.extend(
-            _LiquidityOperand(
-                "Scheduled maturity",
-                bar.amount,
-                bar.unit,
-                bar.period,
-                basis.basis,
-                basis.source,
-                bar.seniority,
+        ):
+            if value is not None:
+                funding.append(
+                    _LiquidityOperand(
+                        metric,
+                        value,
+                        liquidity.written_unit,
+                        liquidity.period,
+                        evidence.basis,
+                        evidence.source,
+                    )
+                )
+    for bar, basis in schedule:
+        if bar.amount is not None:
+            destination = coverage if bar.year in coverage_years else other
+            destination.append(
+                _LiquidityOperand(
+                    "Scheduled maturity",
+                    bar.amount,
+                    bar.unit,
+                    bar.period,
+                    basis.basis,
+                    basis.source,
+                    bar.seniority,
+                )
             )
-            for bar, basis in schedule
-            if bar.year in years and bar.amount is not None
-        )
-    return tuple(operands)
+    return tuple(coverage), tuple(other)
 
 
 def extract_maturities_and_liquidity(
@@ -534,7 +552,8 @@ def extract_maturities_and_liquidity(
         "withheld" if cgap else ("No maturities due within 24M" if ratio is None else "computed")
     )
     note = None if stacked else "Seniority split not supplied"
-    operands = _liquidity_operands(liquidity, schedule) if cgap is None else ()
+    years = (as_of.year + 1, as_of.year + 2) if cgap is None and as_of is not None else ()
+    operands, other = _maturity_liquidity_operands(liquidity, schedule, coverage_years=years)
     bars = tuple(bar for bar, _ in schedule)
     return MaturityLiquidityProfile(
         bars,
@@ -547,6 +566,7 @@ def extract_maturities_and_liquidity(
         cgap,
         operands,
         fraction,
+        other,
     )
 
 

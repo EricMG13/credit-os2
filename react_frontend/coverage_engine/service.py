@@ -236,6 +236,35 @@ class CoverageService:
         )
         return self._envelope(entry, data)
 
+    def _sector_index(self, entry: SnapshotEntry) -> frozenset[str]:
+        gen = entry.revision, entry.created_at
+        key = ("sector-index",)
+        with self._lock:
+            if (cached := self._row_json.get(gen, {}).get(key)) is not None:
+                return cast(frozenset[str], cached)
+        sectors = frozenset(
+            value
+            for row in _checked(entry.payload.get("universe", ()))
+            for value in project.row_sectors(row)
+            if isinstance(value, str)
+        )
+        with self._lock:
+            if self.ring.is_live(*gen) and len(cache := self._row_json.setdefault(gen, {})) < 4096:
+                cache[key] = sectors
+        return sectors
+
+    def _projection_scope(self, entry: SnapshotEntry, scope: Row) -> Row:
+        kind = scope["kind"]
+        if kind == "sector":
+            values = project.sector_values(scope)
+            return {"kind": kind, "values": sorted(self._sector_index(entry).intersection(values))}
+        if kind == "portfolio":
+            result = {"kind": kind, "portfolioScope": scope["portfolioScope"], "key": scope["key"]}
+            if scope["portfolioScope"] == "run":
+                result["runFolder"] = scope["runFolder"]
+            return result
+        return {"kind": "all"} if kind == "all" else scope
+
     def _scope_rows(
         self, principal: Principal, entry: SnapshotEntry, ctx: Context, wl: Row | None, inst: bool
     ) -> _ScopedRows:
@@ -275,6 +304,7 @@ class CoverageService:
         key = json.dumps(cache_input, sort_keys=True, default=lambda v: {"decimal": str(v)})
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
             return entry, owner, key, cached
+        context = self._projection_scope(entry, scope), context[1]
         scoped = self._scope_rows(principal, entry, context, watchlist, instruments)
         project.require_supplied(self._query_fields(normalized), scoped.projected)
         result = qe.evaluate_query(scoped.projected, normalized, unpaged=True)
@@ -327,7 +357,7 @@ class CoverageService:
         ):
             return encode_fn(data, limit)
         inst, jd = project.instrument_mode(payload), partial(json.dumps, sort_keys=True)
-        sc = jd(dict(payload.get("scope") or {"kind": "all"}))
+        sc = jd(self._projection_scope(entry, dict(payload.get("scope") or {"kind": "all"})))
         rf = jd(dict(payload.get("recommendationReference") or {"kind": "none"}))
         gen = (entry.revision, entry.created_at)
         with self._lock:

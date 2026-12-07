@@ -7,14 +7,15 @@ import { serviceText } from "../api";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { LinkBtn, written } from "./MonitorLens";
 import { WorkbenchBentoCard, WorkbenchBentoRow } from "./WorkbenchBentoCard";
-import type { QueryRow } from "./workbenchTypes";
+import type { LocalTrace, QueryRow, TraceOperand } from "./workbenchTypes";
 
 export type Val = string | number | null | undefined;
 export type OnIss = (k: string, e: { target: Element }) => void;
-export type OnTrc = (id: string, e: { target: Element }) => void;
+export type OnTrc = (id: string, e: { target: Element }, localTrace?: LocalTrace) => void;
 type Props = { rows: readonly QueryRow[]; onIssuer: OnIss; onTrace?: OnTrc };
 type CovTest = NonNullable<NonNullable<QueryRow["covenants"]>["tests"]>[number];
-type Slot = [y: number, v: string[], g: string[], ids: Set<string>];
+type Decimal = NonNullable<ReturnType<typeof readDecimal>>;
+type Slot = { year: number; amounts: Decimal[]; gaps: string[]; operands: TraceOperand[] };
 const noop = () => {};
 const CCY: Record<string, string> = { US$: "USD", $: "USD", "€": "EUR", "£": "GBP", "¥": "JPY" };
 const SC: Record<string, string> = { m: "millions", b: "billions", k: "thousands", t: "thousands" };
@@ -69,11 +70,10 @@ const card12 = (title: string, subtitle: string, kind: "chart" | "table", body: 
     {body}
   </WorkbenchBentoCard>
 );
-const sumExact = (vals: readonly string[]) => {
-  const p = vals.map(readDecimal).filter((d): d is NonNullable<typeof d> => d !== null);
-  if (!p.length) return null;
-  const pl = Math.max(...p.map((d) => d.places));
-  const sum = p.reduce((s, d) => s + d.n * tenTo(pl - d.places), 0n);
+const sumExact = (amounts: readonly Decimal[]) => {
+  if (!amounts.length) return null;
+  const pl = Math.max(...amounts.map((d) => d.places));
+  const sum = amounts.reduce((s, d) => s + d.n * tenTo(pl - d.places), 0n);
   return decimalText(sum, pl);
 };
 
@@ -83,18 +83,34 @@ function groupBars(rows: readonly QueryRow[]) {
     for (const b of r.maturities?.annual_bars ?? []) {
       const u = canonicalUnit(b.unit);
       const m = g.get(u) ?? new Map<string, Slot>();
-      const e: Slot = m.get(b.period) ?? [b.year ?? 9999, [], [], new Set()];
-      if (numOf(b.amount) !== null) {
-        e[1].push(String(b.amount));
-        e[3].add(r.issuerKey ?? r.key);
-      } else if (b.gap_reason) e[2].push(b.gap_reason);
+      const e = m.get(b.period) ?? { year: b.year ?? 9999, amounts: [], gaps: [], operands: [] };
+      const amount = numOf(b.amount) === null ? null : readDecimal(String(b.amount));
+      if (amount !== null) {
+        e.amounts.push(amount);
+        e.operands.push({
+          metric: "Scheduled maturity",
+          issuerKey: r.issuerKey ?? r.key,
+          issuerName: r.name,
+          period: b.period,
+          value: b.amount,
+          unit: b.unit,
+          note: b.seniority,
+        });
+      } else if (b.gap_reason) e.gaps.push(b.gap_reason);
       g.set(u, m.set(b.period, e));
     }
   return Array.from(g, ([unit, map]) => {
-    const raw = [...map.entries()].sort((a, b) => a[1][0] - b[1][0] || a[0].localeCompare(b[0]));
-    const items = raw.map(([period, [, vals, gaps]]) => ({ period, gaps, total: sumExact(vals) }));
+    const raw = [...map.entries()].sort(
+      (a, b) => a[1].year - b[1].year || a[0].localeCompare(b[0]),
+    );
+    const items = raw.map(([period, { gaps, amounts, operands }]) => ({
+      period,
+      gaps,
+      operands,
+      total: sumExact(amounts),
+    }));
     const max = Math.max(1, ...items.map((i) => Math.max(0, numOf(i.total) ?? 0)));
-    return { unit, max, computed: raw.some(([, [, , , ids]]) => ids.size >= 2), items };
+    return { unit, max, items };
   });
 }
 
@@ -182,18 +198,32 @@ const riskTable = (label: string, hdr: string, body: ReactNode) => (
   </div>
 );
 
-type WallItem = { period: string; gaps: string[]; total: string | null };
+type WallItem = { period: string; gaps: string[]; total: string | null; operands: TraceOperand[] };
 const gapOf = (i: WallItem) =>
   i.total === null ? i.gaps[0] : i.gaps.length ? `Partial · ${String(i.gaps.length)} missing` : "";
-function wallCol(i: WallItem, max: number, unit: string) {
+function wallCol(i: WallItem, max: number, unit: string, onTrace?: OnTrc) {
   const n = numOf(i.total);
   const h = n !== null && n > 0 ? `${String(Math.max(0, (n / max) * 100))}%` : "";
   const bar = h && <span className={C_BAR} style={{ height: h, minHeight: "2px" }} />;
   const gap = gapOf(i);
+  const computed = i.operands.length > 1;
+  const heading = `${serviceText(i.period)} · ${serviceText(unit)}`;
+  const trace = (id: string, event: { target: Element }) =>
+    onTrace?.(id, event, {
+      formula: `${computed ? "Sum of scheduled maturities · computed" : "Scheduled maturity"} · ${heading}`,
+      operands: i.operands,
+    });
   return (
     <li key={i.period} className="flex min-w-20 flex-col items-center gap-1.5">
       <span className="font-medium text-text-primary">{fmtNum(i.total, unit, "inline")}</span>
+      {computed && COMP_TAG}
       {gap && badge("gap", gap)}
+      {i.operands.length > 0 &&
+        traceBtn(
+          JSON.stringify([unit, i.period]),
+          `Trace maturities for ${heading}`,
+          onTrace && trace,
+        )}
       <span aria-hidden="true" className={C_TRK}>
         {bar}
       </span>
@@ -243,7 +273,10 @@ export function MaturityCovenantsCards({ rows, onIssuer, onTrace }: Props) {
   const matBody = matRows.map((r) => (
     <tr key={r.key}>
       {linkTh(r, onIssuer)}
-      <td>{fmtNum(r.maturities?.total_liquidity, r.maturities?.liquidity_unit)}</td>
+      {wrapTd(
+        fmtNum(r.maturities?.total_liquidity, r.maturities?.liquidity_unit),
+        r.maturities?.total_liquidity != null && COMP_TAG,
+      )}
       <td className={WRAP}>{liqCell(r.maturities)}</td>
       <td className={W_MUT}>{noteOf(r)}</td>
       <td>{traceBtn(r.traceId, `Trace ${written(r.name)} maturities`, onTrace) ?? "–"}</td>
@@ -256,9 +289,8 @@ export function MaturityCovenantsCards({ rows, onIssuer, onTrace }: Props) {
           <div key={g.unit} className="grid min-w-0 gap-2">
             <div className={C_GRP}>
               <span>{serviceText(g.unit)} · Unstacked annual bars</span>
-              {g.computed && COMP_TAG}
             </div>
-            <ul className={C_UL}>{g.items.map((i) => wallCol(i, g.max, g.unit))}</ul>
+            <ul className={C_UL}>{g.items.map((i) => wallCol(i, g.max, g.unit, onTrace))}</ul>
           </div>
         ))}
       </div>

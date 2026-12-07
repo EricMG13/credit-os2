@@ -1,13 +1,13 @@
 import { DownsideRecoveryRow } from "./DownsideRecoveryRow";
 import { MaturityCovenantsCards } from "./MaturityCovenantsCards";
 import { isEligibleRun } from "./workbenchApi";
-import type { QueryRow } from "./workbenchTypes";
+import type { LocalTrace, QueryRow } from "./workbenchTypes";
 
 type Props = {
   rows: readonly QueryRow[];
   snapshotRevision: string;
   onIssuer: (k: string, e: { target: Element }) => void;
-  onTrace: (id: string, rev: string, trigger: Element) => void;
+  onTrace: (id: string, rev: string, trigger: Element, localTrace?: LocalTrace) => void;
 };
 
 export function CreditRiskLens({ rows, snapshotRevision, onIssuer, onTrace }: Props) {
@@ -22,8 +22,9 @@ export function CreditRiskLens({ rows, snapshotRevision, onIssuer, onTrace }: Pr
     !ok.some((r) => Object.values(r.recovery?.scenarios ?? {}).some((s) => s.classes.length)) &&
       "Recovery by scenario not supplied",
   ].filter((x): x is string => Boolean(x));
-  const trace = (id: string, { target }: { target: Element }) => {
-    onTrace(id, snapshotRevision, target);
+  const trace = (id: string, { target }: { target: Element }, localTrace?: LocalTrace) => {
+    if (localTrace) onTrace(id, snapshotRevision, target, localTrace);
+    else onTrace(id, snapshotRevision, target);
   };
   return (
     <div className="grid gap-4" role="region" aria-label="Credit risk workspace">

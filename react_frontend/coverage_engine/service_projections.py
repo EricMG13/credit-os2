@@ -733,13 +733,18 @@ def _in_portfolio(items: Sequence[Any], identity: PortfolioKey) -> bool:
     return identity in structured or (kind == "standing" and ":" not in key and key in items)
 
 
-def sector_matches(row: Row, scope: Row) -> bool:
-    values = strings(
-        scope.get("values", (scope.get("value", scope.get("sector")),)), "sector scope"
-    )
+def sector_values(scope: Row) -> Sequence[str]:
+    return strings(scope.get("values", (scope.get("value", scope.get("sector")),)), "sector scope")
+
+
+def row_sectors(row: Row) -> tuple[object, ...]:
     taxonomy = _mapping(row.get("taxonomy"))
-    sectors = (row.get("runSector"), *(taxonomy.get(k) for k in ("l1", "l2", "desk_group")))
-    return any(sector in values for sector in sectors)
+    return (row.get("runSector"), *(taxonomy.get(k) for k in ("l1", "l2", "desk_group")))
+
+
+def sector_matches(row: Row, scope: Row) -> bool:
+    values = sector_values(scope)
+    return any(sector in values for sector in row_sectors(row))
 
 
 def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]:

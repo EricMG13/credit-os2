@@ -36,7 +36,7 @@ import {
   issuerWithRevisionRecovery,
   queryWithRevisionRecovery,
 } from "./workbenchApi";
-import type { CoverageEnvelope, HeatmapCell, MetaPayload } from "./workbenchTypes";
+import type { CoverageEnvelope, HeatmapCell, LocalTrace, MetaPayload } from "./workbenchTypes";
 
 function asHttpError(error: unknown) {
   if (error instanceof CoverageHttpError) return error;
@@ -207,7 +207,11 @@ function Monitor({
   const [inspector, setInspector] = useState(linkedIssuer || null);
   const autoRecovered = useRef<string | null>(null);
   const refreshedNotice = useRef(false);
-  const [trace, setTrace] = useState<{ id: string; revision: string } | null>(null);
+  const [trace, setTrace] = useState<{
+    id: string;
+    revision: string;
+    localTrace?: LocalTrace;
+  } | null>(null);
   const checked = useState(() => new Set<string>());
   const preview = meta.data.runStates.includes("Test preview");
   const view = useSavedViewState(meta.data, linkedIssuer, readOnly || preview);
@@ -352,6 +356,8 @@ function Monitor({
       key={`${trace.revision}:${trace.id}`}
       traceId={trace.id}
       snapshotRevision={trace.revision}
+      localTrace={trace.localTrace}
+      issuerInHeading={Boolean(trace.localTrace)}
       peers={rows}
       onClose={setTrace.bind(null, null)}
     />
@@ -453,7 +459,9 @@ function Monitor({
           onIssuer={(key) => {
             setInspector(key);
           }}
-          onTrace={openTrace}
+          onTrace={(id, revision, _trigger, localTrace) => {
+            setTrace({ id, revision, localTrace });
+          }}
         />
       ) : lens === "qualitative" && result ? (
         <QualitativeLens

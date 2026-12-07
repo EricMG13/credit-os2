@@ -338,6 +338,7 @@ type WrittenOperand = Partial<
     Record<TraceKey | TraceMeta | TraceRef | TraceWho | ExtraOperand, string | null>
 > & { value?: string | number | null; physical_line?: number };
 export type TraceOperand = { module: string; output: string; sha256: string } | WrittenOperand;
+export type LocalTrace = { formula: string; operands: readonly TraceOperand[] };
 export type TracePage = {
   formula: string;
   totalOperands: number;

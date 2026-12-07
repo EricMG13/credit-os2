@@ -17,7 +17,7 @@ import {
   trendCohort,
 } from "./trendsHelpers";
 import { isEligibleRun, seriesWithRevisionRecovery } from "./workbenchApi";
-import type { QueryRow, SeriesRequest, TraceOperand } from "./workbenchTypes";
+import type { LocalTrace, QueryRow, SeriesRequest, TraceOperand } from "./workbenchTypes";
 
 const COMBO = "Revenue Bars + Margin Line";
 const FORECAST = "Trailing vs Forecast Leverage";
@@ -52,7 +52,7 @@ type Props = {
   selectedKeys: ReadonlySet<string>;
   reloadRevision: Parameters<typeof seriesWithRevisionRecovery>[1];
 };
-type Trace = { traceId: string; snapshotRevision: string; cohort?: TraceOperand[] };
+type Trace = { traceId: string; snapshotRevision: string; localTrace?: LocalTrace };
 const field = "min-h-8 rounded-ds-sm border border-border-hairline px-2 text-small";
 type Options = [string, string][];
 function select(
@@ -141,7 +141,11 @@ export function OverlaidTrendsView(p: Props) {
   const missing = showForecast && data ? missingForecast(metrics, periods, series) : [];
   const traceStyle = { color: "link-gray", className: "min-h-8 min-w-8", size: "sm" } as const;
   const traceButton = (traceId: string, children: string, cohort?: TraceOperand[]) => {
-    const onPress = setTrace.bind(null, { traceId, snapshotRevision: cohortRevision, cohort });
+    const localTrace = cohort && {
+      formula: "Cohort median and interquartile range · computed",
+      operands: cohort,
+    };
+    const onPress = setTrace.bind(null, { traceId, snapshotRevision: cohortRevision, localTrace });
     return h(Button, { ...traceStyle, onPress, children });
   };
   const candidates = new Set(rows.flatMap((r) => Object.keys(datedRatios(r))));
