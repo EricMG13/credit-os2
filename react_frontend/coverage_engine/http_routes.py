@@ -158,145 +158,169 @@ class _TooLarge(Exception):
     pass
 
 
-def _dec_over(value: Decimal, extra: int, adj: int, rem: int) -> bool:
+def _safe_default(v: Any) -> str | None:
+    if type(v) is Decimal:
+        if not v.is_finite():
+            return None
+        if Decimal.__sizeof__(v) == Decimal.__basicsize__ and abs(v.adjusted()) <= 100:
+            return str(v)
+    raise TypeError
+
+
+_FAST_SAFE = json.JSONEncoder(ensure_ascii=False, allow_nan=False, default=_safe_default).encode
+
+
+def _fast_ok(value: dict[str, Any]) -> bool:
+    if type(value) is not dict:
+        return False
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    items = chars = 0
+    while stack:
+        node, depth = stack.pop()
+        if depth > 12 or (items := items + 1 + len(node)) > 2_000:
+            return False
+        is_d = type(node) is dict
+        if is_d and not all(type(k) is str for k in node):
+            return False
+        chars += sum(len(k) for k in node) if is_d else 0
+        for v in node.values() if is_d else node:
+            vt = type(v)
+            if vt is str:
+                chars += len(v)
+            elif vt in (dict, list, tuple):
+                stack.append((v, depth + 1))
+            elif vt not in (bool, type(None), Decimal) and not (
+                vt is int and v.bit_length() <= 128 or vt is float and isfinite(v)
+            ):
+                return False
+        if chars > 16_000:
+            return False
+    return True
+
+
+def _dec_bytes(value: Decimal, rem: int, limit: int) -> bytes:
+    if not value.is_finite():
+        return b"null"
+    if rem <= 0 or abs(adj := value.adjusted()) > limit:
+        raise _TooLarge
+    extra = Decimal.__sizeof__(value) - type(value).__basicsize__
+    if extra <= 0 and rem >= 128:
+        return f'"{value}"'.encode("ascii")
     if extra > 4096:
         lo, hi = (extra // 8 - 1) * 19 + 1, (extra // 8) * 19
         if lo > rem or hi + max(8, 4 + len(str(abs(adj)))) <= rem:
-            return lo > rem
+            if lo > rem:
+                raise _TooLarge
+            return f'"{value}"'.encode("ascii")
         q = (k for k in range(lo, hi + 1) if value.same_quantum(Decimal(f"1e{adj + 1 - k}")))
-        n = next(q, 0)
-    elif extra <= 0 and rem >= 128:
-        return False
+        if not (n := next(q, 0)):
+            raise _TooLarge
     else:
         n = len(value.as_tuple().digits)
     exp, s = adj + 1 - n, int(value.is_signed())
-    if n == 0:
-        return True
-    if exp <= 0 and adj >= -6:
-        return s + (n if exp == 0 else n + 1 if adj >= 0 else 2 - exp) > rem
-    return s + n + (n > 1) + 2 + len(str(abs(adj))) > rem
+    need = s + (n if exp == 0 else n + 1 if adj >= 0 else 2 - exp)
+    if exp > 0 or adj < -6:
+        need = s + n + (n > 1) + 2 + len(str(abs(adj)))
+    if need > rem:
+        raise _TooLarge
+    return f'"{value}"'.encode("ascii")
 
 
 class _Enc:
-    __slots__ = ("buf", "kcache", "limit", "ops", "safe", "seen", "vcache")
+    __slots__ = ("buf", "done", "limit", "ops", "safe", "seen")
 
     def __init__(self, limit: int, *, safe: bool = False) -> None:
         self.buf, self.limit, self.safe, self.ops = bytearray(), limit, safe, 0
-        self.kcache: dict[str, bytes] = {}
-        self.vcache: dict[str, bytes] = {}
         self.seen: set[int] = set()
-
-    def _sv(self, text: str, suffix: bytes = b"") -> bytes:
-        cache, cap = (self.kcache, 512) if suffix else (self.vcache, 1024)
-        if (b := cache.get(text)) is None:
-            b = _JSON_ENCODE(text).encode("utf-8") + suffix
-            if len(cache) < cap:
-                cache[text] = b
-        return b
+        self.done: dict[int, tuple[Any, int]] = {}
 
     def write_str(self, text: str) -> None:
-        if len(self.buf) + 2 + len(text) > self.limit:
+        if len(self.buf) + 2 + (n := str.__len__(text)) > self.limit:
             raise _TooLarge
-        if len(text) <= _STR_CHUNK:
-            self.buf.extend(self._sv(text) if len(text) <= 128 else _JSON_ENCODE(text).encode())
+        if n <= _STR_CHUNK:
+            raw = text if type(text) is str else str.__getitem__(text, slice(None))
+            self.buf.extend(_JSON_ENCODE(raw).encode())
             return
-        self.buf.extend(b'"')
-        for i in range(0, len(text), _STR_CHUNK):
+        self.buf.append(34)
+        for i in range(0, n, _STR_CHUNK):
             check_deadline()
-            self.buf.extend(_JSON_ENCODE(text[i : i + _STR_CHUNK]).encode()[1:-1])
-            if len(self.buf) + 1 > self.limit:
+            part = str.__getitem__(text, slice(i, i + _STR_CHUNK))
+            self.buf.extend(_JSON_ENCODE(part).encode()[1:-1])
+            if len(self.buf) >= self.limit:
                 raise _TooLarge
-        self.buf.extend(b'"')
-
-    def write_decimal(self, value: Decimal) -> None:
-        if not value.is_finite():
-            self.buf.extend(b"null")
-            return
-        rem = self.limit - len(self.buf) - 2 - len(self.seen)
-        extra, adj = Decimal.__sizeof__(value) - type(value).__basicsize__, value.adjusted()
-        if rem <= 0 or abs(adj) > self.limit or _dec_over(value, extra, adj, rem):
-            raise _TooLarge
-        self.buf.extend(f'"{value}"'.encode("ascii"))
-
-    def write_key(self, key: Any) -> None:
-        if type(key) is str and len(key) <= 128:
-            self.buf.extend(self._sv(key, b": "))
-        elif isinstance(key, str):
-            self.write_str(str(key))
-            self.buf.extend(b": ")
-        elif key is None or (self.safe and isinstance(key, float) and not isfinite(key)):
-            self.buf.extend(b'"null": ')
-        else:
-            raw = _JSON_ENCODE(key if isinstance(key, (bool, int, float)) else {key: 0})
-            self.buf.extend(f'"{raw}": '.encode())
-        if len(self.buf) > self.limit:
-            raise _TooLarge
+        self.buf.append(34)
 
     def write_container(self, obj: Mapping[Any, Any] | list[Any] | tuple[Any, ...]) -> None:
-        is_dict = type(obj) is dict or (type(obj) not in (list, tuple) and isinstance(obj, Mapping))
-        if len(self.buf) + 2 + max(0, len(obj) * (5 if is_dict else 3) - 2) > self.limit:
+        is_d = isinstance(obj, Mapping)
+        if len(self.buf) + 2 + max(0, len(obj) * (5 if is_d else 3) - 2) > self.limit:
             raise _TooLarge
         if (oid := id(obj)) in self.seen:
             raise ValueError("Circular reference detected")
+        if (done := self.done.get(oid)) is not None and len(self.buf) + done[1] > self.limit:
+            raise _TooLarge
+        start = len(self.buf)
         self.seen.add(oid)
         try:
-            self.buf.append(123 if is_dict else 91)
+            self.buf.append(123 if is_d else 91)
             for idx, entry in enumerate(obj.items() if isinstance(obj, Mapping) else obj):
                 if idx:
                     self.buf.extend(b", ")
-                if is_dict:
-                    self.write_key(entry[0])
-                self.write(entry[1] if is_dict else entry)
-            self.buf.append(125 if is_dict else 93)
+                if is_d:
+                    if isinstance(k := entry[0], str):
+                        self.write_str(k)
+                    else:
+                        v = None if self.safe and isinstance(k, float) and not isfinite(k) else k
+                        rk = v if v is None or isinstance(v, (bool, int, float)) else {v: 0}
+                        self.buf.extend(f'"{_JSON_ENCODE(rk)}"'.encode())
+                    self.buf.extend(b": ")
+                self.write(entry[1] if is_d else entry)
+            self.buf.append(125 if is_d else 93)
         finally:
             self.seen.remove(oid)
+        if (size := len(self.buf) - start) >= 64 and len(self.done) < 1024:
+            self.done[oid] = (obj, size)
 
     def write(self, value: Any) -> None:
         self.ops += 1
         if self.ops & 255 == 0:
             check_deadline()
         kind = type(value)
-        if kind is str and len(value) <= _STR_CHUNK:
-            self.buf.extend(self._sv(value) if len(value) <= 64 else _JSON_ENCODE(value).encode())
+        if kind is str or isinstance(value, str):
+            self.write_str(value)
         elif kind is int:
             self.buf.extend(str(value).encode("ascii"))
         elif kind is bool:
             self.buf.extend(b"true" if value else b"false")
-        elif value is None:
+        elif value is None or (isinstance(value, float) and self.safe and not isfinite(value)):
             self.buf.extend(b"null")
-        elif kind is dict or kind is list or kind is tuple:
+        elif isinstance(value, (dict, list, tuple)) or (self.safe and isinstance(value, Mapping)):
             self.write_container(value)
+        elif self.safe and isinstance(value, Decimal):
+            rem = self.limit - len(self.buf) - 2 - len(self.seen)
+            self.buf.extend(_dec_bytes(value, rem, self.limit))
+        elif self.safe and isinstance(value, date):
+            self.buf.extend(_JSON_ENCODE(value.isoformat()).encode())
         else:
-            self._write_other(value, kind)
+            self.buf.extend(_JSON_ENCODE(value).encode())
         if len(self.buf) > self.limit:
             raise _TooLarge
-
-    def _write_other(self, value: Any, kind: type[Any]) -> None:
-        if (kind is Decimal or isinstance(value, Decimal)) and self.safe:
-            self.write_decimal(value)
-        elif isinstance(value, str):
-            self.write_str(str(value))
-        elif kind is float and self.safe and not isfinite(value):
-            self.buf.extend(b"null")
-        elif isinstance(value, (list, tuple)) or (self.safe and isinstance(value, Mapping)):
-            self.write_container(value)
-        elif self.safe and isinstance(value, date):
-            self.buf.extend(self._sv(value.isoformat()))
-        else:
-            self.buf.extend(_JSON_ENCODE(value).encode("utf-8"))
 
 
 def _encode_bounded(
     value: Any, limit: int = MAX_JSON_RESPONSE_BYTES, *, safe: bool = False
 ) -> bytes | None:
     check_deadline()
+    if type(value) is dict and limit >= 262_144 and _fast_ok(value):
+        with suppress(TypeError, ValueError):
+            raw = (_FAST_SAFE if safe else _JSON_ENCODE)(value).encode("utf-8")
+            check_deadline()
+            return raw if len(raw) <= limit else None
     enc = _Enc(limit, safe=safe)
-    try:
+    with suppress(_TooLarge):
         enc.write(value)
-    except _TooLarge:
-        return None
-    check_deadline()
-    return bytes(enc.buf)
+        check_deadline()
+        return bytes(enc.buf)
+    return None
 
 
 _encode_safe = partial(_encode_bounded, safe=True)

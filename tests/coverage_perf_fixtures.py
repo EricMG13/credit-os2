@@ -75,8 +75,7 @@ def _issuer_row(idx: int, text_pad: int = 0) -> dict[str, Any]:
     row |= {"ratios": ratios, "ratingOutlookWatch": _CFG["o"][idx % 5]}
     row |= {"cp1": {"ratio": lt, "ratios": ratios, "series": series}, "tranches": legs}
     row |= {"rv": dict(legs[0]["rv"]), "finalRecommendation": _CFG["r"][idx % 5]}
-    qt = "Q" * text_pad if text_pad else f"{sec} {key} stable."
-    return row | {"qualitativeText": qt}
+    return row | {"qualitativeText": "Q" * text_pad if text_pad else f"{sec} {key} stable."}
 
 
 PerfFixture = namedtuple("PerfFixture", "scale service principals clients priv_wls")
@@ -85,15 +84,13 @@ PerfFixture = namedtuple("PerfFixture", "scale service principals clients priv_w
 @contextmanager
 def open_perf_fixture(root: Path, scale: int, *, text_pad: int = 0) -> Any:
     (ad := root / "accounts").mkdir(mode=0o700, parents=True, exist_ok=True)
-    wl, now, accts, toks = watchlists.WatchlistStore(ad), datetime.now(UTC), [], []
+    wl, now, k = watchlists.WatchlistStore(ad), datetime.now(UTC), _CFG["k"].split()
+    accts, toks = [], []
     with closing(store.open_db(ad)) as db:
         for label, role in (("A", "analyst"), ("B", "analyst"), ("Admin", "admin")):
-            oid = f"perf-{label.lower()}"
-            fn = "Desk" if role == "admin" else "Analyst"
+            oid, fn = f"perf-{label.lower()}", "Desk" if role == "admin" else "Analyst"
             vals = ("t-perf", oid, f"{fn} {label}", f"{oid}@e.org", fn, label)
-            a = store.register_reader(
-                db, **dict(zip(_CFG["k"].split(), vals, strict=True)), now=now
-            )
+            a = store.register_reader(db, **dict(zip(k, vals, strict=True)), now=now)
             store.set_profile_type(db, a.id, role)
             accts.append(store.account_by_id(db, a.id))
             toks.append(sessions.mint_session(db, a.id, now=now))
@@ -107,17 +104,15 @@ def open_perf_fixture(root: Path, scale: int, *, text_pad: int = 0) -> Any:
     kf = lambda p: S(f"lib-{scale}", ts, 1, rf(), *rest, f"wl-{p.account.id if p.account else 0}")
     meta = {"periods": SERIES_PERIODS, "rvLoaded": True}
     ub = lambda _p: meta | {"universe": [_issuer_row(i, text_pad) for i in range(scale)]}
-    kw: dict[str, Any] = {"ring": ring, "key_builder": kf, "watchlist_store": wl}
-    kw |= {"authorizer": authz.CoverageAuthorizer(wl), "universe_builder": ub}
-    svc = service.CoverageService(**kw)
+    kw = {"ring": ring, "key_builder": kf, "watchlist_store": wl, "universe_builder": ub}
+    svc = service.CoverageService(authorizer=authz.CoverageAuthorizer(wl), **kw)
     desk.register_on_purge(svc.on_market_history_purged)
     gate = http_base.AdmissionGate(max_active=4, max_queued=16, timeout_seconds=5.0)
     htype = _handler(_AppRoutes(root, b"", {}, {}, None, None, desk, None, wl, svc, False, gate))
     htype.accounts = ad
     with closing(desk), closing(gate), Server(("127.0.0.1", 0), htype) as srv:
         srv.scheduler = type("_S", (), {"layout": Layout(root)})()
-        th = threading.Thread(target=srv.serve_forever, daemon=True)
-        th.start()
+        (th := threading.Thread(target=srv.serve_forever, daemon=True)).start()
         try:
             ps = (authz.Principal(accts[0], "account"), authz.Principal(accts[1], "account"))
             yield PerfFixture(scale, svc, ps, tuple(_Client(srv, t) for t in toks), tuple(wls))
@@ -129,12 +124,12 @@ def open_perf_fixture(root: Path, scale: int, *, text_pad: int = 0) -> Any:
 def invalid_payloads() -> dict[str, Any]:
     e = [f"iss-{i:04d}" for i in range(21)]
     deep = reduce(lambda d, _: {"op": "and", "children": [d]}, range(5), _CFG["p"])
-    wide = {"op": "and", "children": [_CFG["p"]] * 33}
     base = {"entities": e[:1], "metrics": ["net_debt_to_ebitda"], "periods": list(SERIES_PERIODS)}
     periods = [f"FQ:20{10 + i // 4}-Q{1 + i % 4}" for i in range(41)]
     series = {"entities": e, "metrics": list("0123456"), "periods": periods}
-    pages = {"page_201": (0, 201), "unsafe_integer": (1 << 53, 50)}
-    out = {k: {"page": {"offset": offset, "limit": limit}} for k, (offset, limit) in pages.items()}
+    wide = {"op": "and", "children": [_CFG["p"]] * 33}
+    out = {"page_201": {"page": {"offset": 0, "limit": 201}}}
+    out["unsafe_integer"] = {"page": {"offset": 1 << 53, "limit": 50}}
     out |= {"ast_depth": {"filter": deep}, "predicates_33": {"filter": wide}}
     out |= {"search_201": {"search": "x" * 201}, "compare_7": {"ids": e[:7]}}
     return out | {f"series_{k}_{len(v)}": base | {k: v} for k, v in series.items()}

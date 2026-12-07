@@ -272,33 +272,32 @@ class CoverageService:
         rf = jd(dict(payload.get("recommendationReference") or {"kind": "none"}))
         gen = (entry.revision, entry.created_at)
         with self._lock:
-            scoped = self._row_json.get(gen, {}).get(("p", sc, rf, inst))
-        if scoped is None:
+            b = self._row_json.get(gen, {})
+            cache = b.copy() if (scoped := b.get(("p", sc, rf, inst))) is not None else None
+        if scoped is None or cache is None:
             return encode_fn(data, limit)
         shell = encode_fn({k: v for k, v in data.items() if k != "rows"}, limit)
-        if shell is None or (rem := limit - len(shell) - 11) < 0:
+        if shell is None or (rem := limit - len(shell) - 12) < 0:
             return None
-        ctx, dups, parts = (encode_fn, inst, sc, rf), scoped[2], []
+        ctx, dups, parts, pending = (encode_fn, inst, sc, rf), scoped[2], [], []
         for idx, row in enumerate(data["rows"]):
             ikey, rid = str(row.get("issuerKey") or ""), row.get("key")
             rk = ("r", ctx, ikey, rid) if isinstance(rid, str) and (ikey, rid) not in dups else None
             need = rem - (2 if idx else 0)
-            with self._lock:
-                rb = self._row_json.get(gen, {}).get(rk) if rk is not None else None
-            if rb is None:
+            if (rb := cache.get(rk) if rk is not None else None) is None:
                 if (rb := encode_fn(row, need)) is None:
                     return None
                 if rk is not None:
-                    with self._lock:
-                        if (
-                            self.ring.is_live(*gen)
-                            and len(c := self._row_json.setdefault(gen, {})) < 4096
-                        ):
-                            c[rk] = rb
+                    pending.append((rk, rb))
             elif len(rb) > need:
                 return None
             parts.append(rb)
             rem -= len(rb) + (2 if idx else 0)
+        if pending:
+            with self._lock:
+                if self.ring.is_live(*gen):
+                    c = self._row_json.setdefault(gen, {})
+                    c.update(pending[: max(0, 4096 - len(c))])
         return shell[:-1] + b', "rows": [' + b", ".join(parts) + b"]}"
 
     def query_json(

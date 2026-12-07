@@ -36,17 +36,17 @@ type SeriesCells = Mapping[tuple[str, str], Mapping[str, Row]]
 
 
 def json_safe(value: Any) -> Any:
-    if type(value) in (str, int, bool) or value is None:
-        return value
     if isinstance(value, Decimal):
         return str(value) if value.is_finite() else None
     if isinstance(value, float) and not isfinite(value):
         return None
     if isinstance(value, date):
         return value.isoformat()
-    if type(value) is dict or (type(value) not in (list, tuple) and isinstance(value, Mapping)):
+    if isinstance(value, Mapping):
         return {key: json_safe(item) for key, item in value.items()}
-    return [json_safe(item) for item in value] if isinstance(value, (tuple, list)) else value
+    if isinstance(value, (tuple, list)):
+        return [json_safe(item) for item in value]
+    return value
 
 
 def strings(value: object, key: str) -> Sequence[str]:
@@ -103,35 +103,33 @@ def _outlook(row: Row) -> str | None:
     return next(iter(chosen), None)
 
 
-def _market_measure(row: Row, field: str, rec: Any = None) -> tuple[str, str, str] | None:
+def _market_measure(row: Row, field: str) -> tuple[str, str, str] | None:
     expected = _RV_UNITS.get(field)
-    rec = qe._field_record(row, field, None) if rec is None else rec
-    fb = (row.get("units") or {}).get(field, row.get(f"{field}.unit", row.get("unit")))
-    raw_u = rec.get("unit", fb) if type(rec) is dict or isinstance(rec, Mapping) else fb
-    unit = (raw_u.strip() if isinstance(raw_u, str) else "") or (expected or "")
+    unit = (qe.field_unit(row, field, None) or "").strip() or (expected or "")
     if not unit or (expected and unit.casefold() != expected):
         return None
     if unit.casefold() == "pts":
         return ("pts", "", "")
-    raw_ccy = _currency(row, field, rec, unit) or row.get("size_currency") or ""
+    raw_ccy = (
+        _currency(row, field, qe._field_record(row, field, None), unit)
+        or row.get("size_currency")
+        or ""
+    )
     ccy = raw_ccy.strip().upper() if isinstance(raw_ccy, str) else ""
     kind, code, scale = statements._unit(unit, ccy)
     return None if kind == "incompatible" else (kind, code or "", scale or "")
 
 
 def _market_median(rows: Sequence[Row], field: str) -> Decimal | None:
-    items = []
-    for row in rows:
-        rec = qe._field_record(row, field, None)
-        val = rec.get("value") if type(rec) is dict or isinstance(rec, Mapping) else rec
-        if (v := qe._number(val.isoformat() if isinstance(val, date) else val)) is not None:
-            items.append((v, _market_measure(row, field, rec)))
-    if len(items) < 3 or len({m for _, m in items}) != 1 or items[0][1] is None:
+    items = [
+        (Fraction(v), _market_measure(r, field))
+        for r in rows
+        if (v := qe._number(qe._field(r, field, None))) is not None
+    ]
+    measures = {m for _, m in items}
+    if len(items) < 3 or len(measures) != 1 or None in measures:
         return None
-    vals = sorted(v for v, _ in items)
-    h = len(vals) // 2
-    m = Fraction(vals[h])
-    return analytics._decimal((m + Fraction(vals[h - 1])) / 2 if len(vals) % 2 == 0 else m)
+    return analytics._decimal(median(v for v, _ in items))
 
 
 def _monitor_summary(
