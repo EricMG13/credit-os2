@@ -278,6 +278,84 @@ def test_cli_vendor_email_and_oversize_audit(tmp_path: Path) -> None:
         assert codes == ["IMPORTED", "REJECT_OVERSIZE_ENVELOPE"]
 
 
+class _EmailRequest(http_base.Handler):
+    def __init__(self, raw: bytes, length: int) -> None:
+        self.command, self.headers = "POST", Message()
+        self.headers["Content-Length"] = str(length)
+        self.rfile = io.BytesIO(raw)
+        self.account = Account(1, "t", "o", "Admin", "a@e.org", None, None, "admin", NOW, False)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
+def test_http_email_refuses_nonprivate_store_before_reading(tmp_path: Path) -> None:
+    root = tmp_path / "r"
+    with closing(store.open_db(root)) as db:
+        sid = store.create_vendor_email_source(db, "RBC", "rbccm.com", "Ida")
+        store.set_source_policy(db, sid, shared_excerpt_permitted=True)
+    root.chmod(0o755)
+    raw = _env("rbccm.com", "Northbridge", "The desk estimates recovery of 47 percent.")
+    request = _EmailRequest(raw, len(raw))
+    url = urllib.parse.urlsplit(f"/signal/api/sources/{sid}/import-email")
+    with closing(signal_host.SignalHost(root, environ={})) as host:
+        with pytest.raises(http_base.Reply) as refused:
+            host.answer(request, url)
+        assert 400 <= refused.value.status < 500 and request.rfile.tell() == 0
+        with closing(store.open_db(root)) as db:
+            assert db.execute("SELECT COUNT(*) FROM stories").fetchone()[0] == 0
+
+        root.chmod(0o700)
+        assert host.answer(request, url).status == 200
+        with closing(store.open_db(root)) as db:
+            assert db.execute("SELECT summary FROM stories").fetchone()[0] == (
+                "The desk estimates recovery of 47 percent."
+            )
+
+
+@pytest.mark.parametrize("bound", [True, False])
+def test_http_oversize_email_is_audited_before_any_body_read(tmp_path: Path, bound: bool) -> None:
+    with closing(store.open_db(tmp_path)) as db:
+        sid = store.create_vendor_email_source(db, "RBC", "rbccm.com", "Ida")
+    request = _EmailRequest(b"unread", email_ingest.EMAIL_MAX_BYTES + 1)
+    url = urllib.parse.urlsplit(f"/signal/api/sources/{sid if bound else sid + 1}/import-email")
+    with (
+        closing(signal_host.SignalHost(tmp_path, environ={})) as host,
+        pytest.raises(http_base.Reply) as refused,
+    ):
+        host.answer(request, url)
+    assert refused.value.status == 413
+    assert request.rfile.tell() == 0
+    with closing(store.open_db(tmp_path)) as db:
+        rows = db.execute(
+            "SELECT source_id, transport, reason_code, count FROM email_ingest_audit"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [
+            (sid if bound else None, "http", "REJECT_OVERSIZE_ENVELOPE", 1)
+        ]
+        check = store.last_check(db, sid)
+        actual_check = (check["ok"], check["reason"]) if check is not None else None
+        assert actual_check == ((0, "REJECT_OVERSIZE_ENVELOPE") if bound else None)
+        assert db.execute("SELECT COUNT(*) FROM stories").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("subject", ["Northbridge credit alert", "Northbridge pipeline outlook"])
+@pytest.mark.parametrize("excerpt", [False, True])
+def test_unstructured_bloomberg_import_has_one_subject_headline(
+    tmp_path: Path, subject: str, excerpt: bool
+) -> None:
+    first = "The syndicate now expects EUR 500m of senior notes at 325 bps."
+    second = "The desk forecasts downside recovery of 47 percent."
+    with closing(store.open_db(tmp_path)) as db:
+        sid = store.create_vendor_email_source(db, "Bloomberg", "bloomberg.net", "Ida")
+        if excerpt:
+            store.set_source_policy(db, sid, shared_excerpt_permitted=True)
+        raw = _env("bloomberg.net", subject, f"{first}\r\n\r\n{second}")
+        email_ingest.import_email_bytes(db, sid, raw, NOW)
+        cards = feedview.feed(db, "Ida", "latest").cards
+        assert [(card.title, card.summary) for card in cards] == [
+            (subject, f"{first} {second}" if excerpt else "")
+        ]
+
+
 def test_unstructured_vendor_update_uses_its_subject_as_headline(tmp_path: Path) -> None:
     subject = "Northbridge Holdings credit update"
     body = "The syndicate now expects EUR 500m of senior notes at 325 bps."

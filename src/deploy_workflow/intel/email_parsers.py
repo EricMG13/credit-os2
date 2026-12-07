@@ -430,22 +430,23 @@ def _parse_fitch_rat(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft,
 
 
 def _parse_bbg(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
-    listing = any(
-        line.strip().upper() in {"LOANS IN MARKET", "BONDS IN MARKET"} for line in _lines(body)
-    )
-    if "PIPELINE" not in subj.upper() and not listing:
-        return _blk_d(subj, body, (_LL, _HY))
-    mkts, out = (_LL, _PI), list[_Draft]()
+    listing_markets = {"LOANS IN MARKET": (_LL, _PI), "BONDS IN MARKET": (_HY, _PI)}
+    mkts: tuple[str, ...] = ()
+    out: list[_Draft] = []
     for s in filter(None, map(str.strip, _lines(body))):
-        if "LOANS IN MARKET" in (u := s.upper()) or "BONDS IN MARKET" in u:
-            mkts = (_LL if "LOANS" in u else _HY, _PI)
-        else:
+        if section := listing_markets.get(s.upper()):
+            mkts = section
+        elif mkts:
             iss = _nws(
                 re.split(r"[:(]|(?<=\s)[\-\u2013](?=\s)|\b(?:EUR|USD|GBP)\b", s, maxsplit=1)[0]
             )
             m: _Meta = ((iss,) if iss else (), _cdates(s), "", None)
             out.append(_d(s[:140], s, mkts, "primary_issuance", m))
-    return tuple(out) or _blk_d(subj, body, (_LL, _HY))
+    if out:
+        return tuple(out)
+    text = body or subj
+    meta: _Meta = (tuple(dict.fromkeys(_BL_RE.findall(text))), _cdates(text), "", None)
+    return (_d(subj, text, _mkts(text, (_LL, _HY)), _ecat(text), meta),)
 
 
 def _parse_rbc(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:

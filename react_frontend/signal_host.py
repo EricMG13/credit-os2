@@ -145,8 +145,8 @@ _PUBLISH_ERRORS = (TimeoutError, OSError, sqlite3.Error, store.StoreError, Value
 _PROJECTION_SQL = (
     "SELECT s.id, s.source_id, s.title, s.link, s.summary, s.published_at, s.category,"
     " s.display_only_url, s.fetch_eligible, src.name AS source_name, src.kind AS source_kind,"
-    " src.shared_excerpt_permitted, src.ai_permitted, a.outcome AS ai_outcome, a.why AS ai_why,"
-    " a.used_vendor_excerpt FROM stories s JOIN sources src ON src.id = s.source_id"
+    " src.shared_excerpt_permitted, src.ai_permitted, a.outcome AS ai_outcome, a.why AS ai_why"
+    " FROM stories s JOIN sources src ON src.id = s.source_id"
     " LEFT JOIN story_ai a ON a.story_id = s.id"
     " WHERE src.state = 'approved' AND src.kind != 'market'"
 )
@@ -218,11 +218,11 @@ def _project_story(row: sqlite3.Row) -> dict[str, Any]:
     is_vendor = kind == store.VENDOR_EMAIL
     excerpt_permitted = bool(row["shared_excerpt_permitted"])
     ai_permitted = bool(row["ai_permitted"])
-    disallowed_excerpt = is_vendor and bool(row["used_vendor_excerpt"]) and not excerpt_permitted
+    title_only = is_vendor and not (excerpt_permitted and ai_permitted)
     ai_ok = row["ai_outcome"] == "written" and row["ai_why"] is not None and ai_permitted
     why = (
         str(row["ai_why"])
-        if (ai_ok and (kind in store.KINDS or is_vendor) and not disallowed_excerpt)
+        if (ai_ok and (kind in store.KINDS or is_vendor) and not title_only)
         else None
     )
     return {
@@ -231,11 +231,7 @@ def _project_story(row: sqlite3.Row) -> dict[str, Any]:
         "sourceName": str(row["source_name"]),
         "kind": kind,
         "title": str(row["title"]),
-        "summary": (
-            ""
-            if (is_vendor and (not excerpt_permitted or not ai_permitted))
-            else str(row["summary"])
-        ),
+        "summary": "" if title_only else str(row["summary"]),
         "why": why,
         "link": "" if is_vendor else str(row["link"]),
         "displayOnlyUrl": row["display_only_url"],
@@ -279,6 +275,7 @@ def _existing_projection_current(
             and _has_vendor_rows(existing) == candidate["hasVendorEmail"]
             and existing_epoch == policy_epoch
             and existing_gen == signal_generation
+            and (not candidate["hasVendorEmail"] or existing["stories"] == candidate["stories"])
         ):
             return existing
     except (OSError, ValueError, TypeError) as exc:

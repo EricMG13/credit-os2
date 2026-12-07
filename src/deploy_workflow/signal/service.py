@@ -398,6 +398,7 @@ def answer(root: Path, loop: LoopState | None, request: _Incoming) -> _Reply:
         return route.handler(
             _Req(
                 db,
+                root,
                 user,
                 groups,
                 params,

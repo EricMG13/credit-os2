@@ -132,6 +132,45 @@ def test_drop_dir_recovery_ingest_and_cli(tmp_path: Path) -> None:
         assert db.execute("SELECT COUNT(*) FROM stories").fetchone()[0] == 2
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX drop-dir test")
+@pytest.mark.parametrize("pause_during_parse", [False, True])
+def test_paused_drop_source_retains_refusal_attribution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pause_during_parse: bool
+) -> None:
+    drop, _, domain, _ = _mk_drop(tmp_path)
+    path = domain / "paused.json"
+    path.write_bytes(_env("spglobal.com", "Credit update", "Daily credit commentary."))
+    root = tmp_path / "r"
+    with closing(store.open_db(root)) as db:
+        sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        if pause_during_parse:
+            parse = email_ingest.email_parsers.parse_vendor_envelope
+
+            def pause(raw: bytes, **kwargs: Any) -> Any:
+                parsed = parse(raw, **kwargs)
+                with closing(store.open_db(root)) as second:
+                    store.set_source_state(second, sid, "paused")
+                return parsed
+
+            monkeypatch.setattr(email_ingest.email_parsers, "parse_vendor_envelope", pause)
+        else:
+            store.set_source_state(db, sid, "paused")
+
+        assert email_watch.watch_drop_dir_once(db, drop, NOW) == email_watch.WatcherOutcome(
+            True, recovered=0, imported=0, rejected=1
+        )
+        audit = db.execute(
+            "SELECT source_id, transport, reason_code FROM email_ingest_audit"
+        ).fetchall()
+        assert len(audit) == 1
+        assert tuple(audit[0][:2]) == (sid, "drop_dir")
+        assert audit[0]["reason_code"] != "REJECT_UNKNOWN_DOMAIN_DIR"
+        check = store.last_check(db, sid)
+        assert check is not None and (check["ok"], check["reason"]) == (0, audit[0]["reason_code"])
+        assert db.execute("SELECT COUNT(*) FROM stories").fetchone()[0] == 0
+    assert not path.exists() and not list((drop / ".claiming").iterdir())
+
+
 def test_posix_flock_contention_and_claim_toctou_races(tmp_path: Path) -> None:
     if sys.platform == "win32":
         pytest.skip("POSIX flock/TOCTOU checks")

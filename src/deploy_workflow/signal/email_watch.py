@@ -24,10 +24,11 @@ from deploy_workflow.signal import store
 from deploy_workflow.signal.email_ingest import (
     EMAIL_MAX_BYTES,
     EmailPayload,
+    SourceNotApproved,
     audit_fail,
     import_email_bytes,
 )
-from deploy_workflow.signal.store import VENDOR_EMAIL, StoreError
+from deploy_workflow.signal.store import VENDOR_EMAIL, Missing, StoreError
 
 log = logging.getLogger(__name__)
 
@@ -426,15 +427,29 @@ def require_private_directory(path: Path) -> None:
         os.close(directory)
 
 
+def require_private_mail_root(root: Path) -> None:
+    """Require private vendor storage for CLI and HTTP writes."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        require_private_directory(root)
+    except PermissionError as exc:
+        raise StoreError("vendor email requires a private root owned by the service user") from exc
+
+    folder = root / "signal"
+    paths = (folder, *(folder / f"signal.db{suffix}" for suffix in ("", "-wal", "-shm")))
+    if any(path.is_symlink() or path.is_junction() for path in paths):
+        raise StoreError("vendor email storage must stay inside the private root")
+
+
 def _is_staging_name(name: str) -> bool:
     """Leave exporter working files in place until their final atomic rename."""
     return name.startswith(".") or name.casefold().endswith((".tmp", ".part", ".partial"))
 
 
-def _approved_vendor_domains(db: sqlite3.Connection) -> dict[str, int]:
+def _bound_vendor_domains(db: sqlite3.Connection) -> dict[str, int]:
     return {
         str(r["url"]).removeprefix("vendor-email://").strip().lower(): int(r["id"])
-        for r in store.sources(db, "approved")
+        for r in store.sources(db)
         if r["kind"] == VENDOR_EMAIL and str(r["url"]).startswith("vendor-email://")
     }
 
@@ -508,12 +523,18 @@ class DropDirWatcher:
                 return _ClaimResult(False, True)
             try:
                 import_email_bytes(db, sid, EmailPayload(value, fn), now, transport="drop_dir")
-                return _ClaimResult(True, True)
             except sanitize.QuarantineError:
-                return _ClaimResult(False, True)
+                pass  # Ingest already committed the refusal audit.
+            except SourceNotApproved:
+                audit_fail(db, sid, "REJECT_SOURCE_NOT_APPROVED", now)
+            except Missing:
+                audit_fail(db, None, "REJECT_UNKNOWN_DOMAIN_DIR", now)
             except StoreError as err:
                 log.warning("drop_dir store error for source %s: %s", sid, err)
                 return _ClaimResult(False, False)
+            else:
+                return _ClaimResult(True, True)
+            return _ClaimResult(False, True)
 
         result = _claim_read(src, self._claim, fn, process=process)
         if not isinstance(result, _ClaimResult):
@@ -550,7 +571,7 @@ class DropDirWatcher:
             return WatcherOutcome(True, recovered, 0, 0)
         imp, rej = 0, 0
         try:
-            approved = _approved_vendor_domains(db)
+            bindings = _bound_vendor_domains(db)
             for name, kind in _dir_list(inc):
                 if _is_staging_name(name):
                     continue
@@ -560,7 +581,7 @@ class DropDirWatcher:
                     rej += not audit_fail(db, None, "REJECT_SYMLINK", now)
                 elif kind == "dir":
                     di, dr = self._poll_domain(
-                        db, inc, name, approved.get(name.strip().lower()), now
+                        db, inc, name, bindings.get(name.strip().lower()), now
                     )
                     imp, rej = imp + di, rej + dr
         finally:

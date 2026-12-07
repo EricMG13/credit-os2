@@ -70,6 +70,52 @@ def _kinds(projection: dict[str, object]) -> list[str]:
     return [str(story["kind"]) for story in stories]
 
 
+@pytest.mark.parametrize("flag", ["shared_excerpt_permitted", "ai_permitted"])
+def test_vendor_projection_withholds_summary_and_title_only_why_when_flag_is_off(
+    tmp_path: Path, flag: str
+) -> None:
+    sid, _ = _seed_store(tmp_path)
+    host = SignalHost(
+        tmp_path, environ={}, projection_path=tmp_path / "cov.json", publish_vendor_to_coverage=True
+    )
+    try:
+        before = host.publish_coverage_projection()
+        assert before is not None
+        [vendor] = [row for row in before["stories"] if row["kind"] == store.VENDOR_EMAIL]
+        assert (vendor["summary"], vendor["why"]) == ("Vendor excerpt", "Why")
+        with closing(store.open_db(tmp_path)) as db:
+            store.set_source_policy(db, sid, **{flag: False})
+
+        after = host.publish_coverage_projection()
+        assert after is not None
+        [vendor] = [row for row in after["stories"] if row["kind"] == store.VENDOR_EMAIL]
+        assert (vendor["summary"], vendor["why"]) == ("", None)
+    finally:
+        host.close()
+
+
+def test_publish_replaces_current_cached_projection_with_old_vendor_why(tmp_path: Path) -> None:
+    sid, _ = _seed_store(tmp_path)
+    with closing(store.open_db(tmp_path)) as db:
+        store.set_source_policy(db, sid, shared_excerpt_permitted=False)
+
+    path = tmp_path / "cov.json"
+    host = SignalHost(tmp_path, environ={}, projection_path=path, publish_vendor_to_coverage=True)
+    try:
+        current = host.publish_coverage_projection()
+        assert current is not None
+        [vendor] = [row for row in current["stories"] if row["kind"] == store.VENDOR_EMAIL]
+        vendor["why"] = "Why"
+        path.write_text(json.dumps(current), encoding="utf-8")
+        result = host.publish_coverage_projection()
+        assert result is not None
+        [vendor] = [row for row in result["stories"] if row["kind"] == store.VENDOR_EMAIL]
+        assert vendor["why"] is None
+        assert json.loads(path.read_text(encoding="utf-8")) == result
+    finally:
+        host.close()
+
+
 def test_projection_publish_cutover_spoof_and_epochs(tmp_path: Path) -> None:
     assert SignalHost(tmp_path, environ={}).publish_coverage_projection() is None
     vendor_sid, store_id = _seed_store(tmp_path)

@@ -20,6 +20,7 @@ from deploy_workflow.signal import (
     ai_view,
     digests,
     email_ingest,
+    email_watch,
     feeds,
     fetch,
     ingest,
@@ -208,9 +209,15 @@ def _set_source_policy(req: Req) -> Reply:
 
 def _import_email(req: Req) -> Reply:
     _admin(req)
-    raw, sid = req.raw_body(), _number(req)
+    sid, now = _number(req), _now()
     try:
-        out = email_ingest.import_email_bytes(req.db, sid, raw, _now(), transport="http")
+        email_watch.require_private_mail_root(req.root)
+        raw = req.raw_body()
+        out = email_ingest.import_email_bytes(req.db, sid, raw, now, transport="http")
+    except Reply as error:
+        if error.status == 413:
+            email_ingest.audit_fail(req.db, sid, "REJECT_OVERSIZE_ENVELOPE", now, "http")
+        raise
     except store.StoreError as error:
         raise _fail(error) from None
     except sanitize.QuarantineError as error:

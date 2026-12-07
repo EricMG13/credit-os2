@@ -299,28 +299,13 @@ _HANDLERS: dict[str, Handler] = {
 }
 
 
-def _require_private_mail_root(root: Path) -> None:
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        email_watch.require_private_directory(root)
-    except PermissionError as exc:
-        raise StoreError(
-            "vendor email requires a private --root owned by the service user"
-        ) from exc
-
-    folder = root / "signal"
-    paths = (folder, *(folder / f"signal.db{suffix}" for suffix in ("", "-wal", "-shm")))
-    if any(path.is_symlink() or path.is_junction() for path in paths):
-        raise StoreError("vendor email storage must stay inside the private --root")
-
-
 def _dispatch(args: argparse.Namespace) -> None:
     if (
         args.command == "import-email"
         or (args.command == "sources" and args.action == "add-vendor-email")
         or (args.command == "ingest" and args.email_drop_dir is not None)
     ):
-        _require_private_mail_root(args.root)
+        email_watch.require_private_mail_root(args.root)
     db = open_db(args.root)
     try:
         _HANDLERS[args.command](db, args)

@@ -49,12 +49,18 @@ class EmailImportOutcome(NamedTuple):
     total: int
 
 
+class SourceNotApproved(StoreError):
+    """A vendor binding exists but currently refuses imports."""
+
+
 def _require_source(db: sqlite3.Connection, sid: int) -> tuple[sqlite3.Row, str]:
     row = db.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
     if row is None:
         raise Missing(f"no source with id {sid}")
-    if row["kind"] != VENDOR_EMAIL or row["state"] != "approved":
+    if row["kind"] != VENDOR_EMAIL:
         raise StoreError("source must be an approved vendor_email source")
+    if row["state"] != "approved":
+        raise SourceNotApproved("source must be an approved vendor_email source")
     url = str(row["url"])
     dom = url.removeprefix("vendor-email://").strip().lower()
     if not url.startswith("vendor-email://") or dom not in email_parsers.VENDOR_FAMILY_BY_DOMAIN:
@@ -67,6 +73,14 @@ def audit_fail(
 ) -> bool:
     """Record a non-secret failure audit row (and failing check when source_id is known)."""
     with store._write_transaction(db):
+        if (
+            sid is not None
+            and db.execute(
+                "SELECT 1 FROM sources WHERE id=? AND kind=?", (sid, VENDOR_EMAIL)
+            ).fetchone()
+            is None
+        ):
+            sid = None
         store.record_email_ingest_audit(db, EmailAudit(sid, tr, code, 1, now))
         if sid is not None:
             store.record_check(db, sid, Check(now, False, code, None, None, 0))

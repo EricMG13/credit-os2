@@ -262,6 +262,21 @@ def test_bloomberg_pipeline_preserves_hyphenated_issuer_name() -> None:
     assert stories[0].issuer_hints == ("Rolls-Royce",)
 
 
+def test_bloomberg_pipeline_uses_listing_headlines_without_the_intro() -> None:
+    stories = _p(
+        "bloomberg.net",
+        "EU LEVFIN PIPELINE",
+        "The desk will send further commentary after the close.\n\n"
+        "LOANS IN MARKET\nRolls-Royce EUR 500m TLB\n"
+        "BONDS IN MARKET\nNorthbridge USD 300m notes",
+        perm=False,
+    )
+    assert [(story.title, story.summary) for story in stories] == [
+        ("Rolls-Royce EUR 500m TLB", ""),
+        ("Northbridge USD 300m notes", ""),
+    ]
+
+
 def test_sp_research_update_fields_do_not_turn_narrative_into_rating_card() -> None:
     stories = _p(
         "spglobal.com",
