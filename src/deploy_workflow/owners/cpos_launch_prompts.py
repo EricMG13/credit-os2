@@ -302,6 +302,10 @@ UPSTREAM_SCOPE_NOTE = (
 # the SKILL, gave no shock, and CP-2G had no stress case to compute. The stress design text is
 # the later correction (LEAD adaptation, ruling Q2), and the owner allowed labelled judgment for
 # CP-2G's drivers on 2026-11-10 ("Yes, allow judgment").
+# The checker (`_designation_issues`) asks for the Designation column only where the instructions
+# carry this marker. Source: `docs/rulings/2026-12-06-cp2a-downside-designation.md`; the
+# stress design revision `5c6e61b` stays the selected method.
+CP2A_DESIGNATION_CONTRACT = "CP-2A downside designation contract v1"
 STRESS_BLOCK = (
     "Stress design: where the method sections below differ on stress magnitudes, "
     "`CP-2A_STRESS_DESIGN_CPOS.md` governs. You choose the base period, the scenarios, the "
@@ -312,6 +316,12 @@ STRESS_BLOCK = (
     "magnitude the other sections forbid; an unlabelled or unanchored one still is. State at least "
     "one scenario as a pair, an EBITDA decline and a cash-interest rate increase, each a fraction "
     "from 0 to 1 with at most four decimal places, so a forward model can apply it.\n\n"
+    f"{CP2A_DESIGNATION_CONTRACT}. Table T2DS.1 carries a `Designation` column directly after "
+    "`Name`. The unstressed control row is `Control`. Exactly one other scenario is `Downside`: "
+    "the one this handoff treats as its downside case, the case its bottom line and its "
+    "break-point reading rest on, chosen as a labelled analyst judgement. Every other scenario "
+    "is `Sensitivity`. The cell holds only that one word; write any analyst-judgement label in "
+    "the row's `Category` column. Write the control row's two shocks as `0`.\n\n"
 )
 # CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
 # compares T2DS.1 with the pins only where the instructions carry this marker.
@@ -341,11 +351,13 @@ def cp2a_pinned_block(context: RunContext) -> str:
         "judgement or issuer evidence. Write table T2DS.1 once, under the heading "
         "`T2DS.1 Scenarios` with `<!-- table-id: T2DS.1 -->`, and exactly these columns, in this "
         "order: "
-        "`Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor | "
-        "What the assumption leaves out | Category | Confidence`. Write one row per pinned "
-        "scenario in the order above (the control row, both shocks 0, may come first), each "
-        "shock cell holding the fraction as listed. A handoff whose T2DS.1 shocks differ from "
-        "these is rejected.\n\n"
+        "`Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | "
+        "Anchor | What the assumption leaves out | Category | Confidence`. Write one row per "
+        "pinned scenario in the order above (the control row, both shocks 0, may come first), "
+        "each shock cell holding the fraction as listed. The analyst pinned the shocks, not the "
+        "designation: you designate exactly one pinned scenario `Downside`, as the designation "
+        "paragraph above says. A handoff whose T2DS.1 shocks differ from these is "
+        "rejected.\n\n"
     )
 
 
@@ -434,6 +446,15 @@ DRIVER_NULL_RULE = (
 ZERO_YEAR_RULE = (
     'A `dividends`/`debt_repayment` year with no declared or scheduled payment is `"0"` and '
     "`limitation` says so; repeat no one-off payment."
+)
+# Source: docs/rulings/2026-12-06-cp2a-downside-designation.md D3 (owner, 2026-12-06).
+CP2G_DOWNSIDE_COPY_CONTRACT = "CP-2G downside copy contract v1"
+DOWNSIDE_COPY_RULE = (
+    f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy both `downside_shock` values from the row of "
+    "CP-2A's table T2DS.1 whose `Designation` is `Downside`. Where T2DS.1 has no "
+    "`Designation` column (an older handoff), has not exactly one `Downside`, or its `Downside` "
+    "row has shocks that do not read or are not stressed, copy any scenario row, as above. "
+    "`downside_shock` stays null when no shock was supplied or no row can be copied."
 )
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
@@ -570,7 +591,10 @@ FORECAST_BLOCK = (
     "`Analyst Interpretation`, anchored to a stated figure (the midpoint of a guidance range, "
     "CP-1's latest-year ratio carried forward, a scheduled maturity or a declared payment): name "
     "the anchor in `rationale` and what the judgment leaves out in `limitation`. A judgment is "
-    "an input to a mechanical forecast, not a finding. " + DRIVER_NULL_RULE + FORECAST_LINES_RULE
+    "an input to a mechanical forecast, not a finding. "
+    + DRIVER_NULL_RULE
+    + FORECAST_LINES_RULE
+    + DOWNSIDE_COPY_RULE
 )
 # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period
 # table lets Python date-check the last twelve months. CP-1 states no new figure in it.

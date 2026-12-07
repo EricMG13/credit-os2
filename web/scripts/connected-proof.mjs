@@ -1359,7 +1359,7 @@ async function checkForecastPresentation(report, page, channel) {
     .getByRole("group", { name: "Net leverage view", exact: true })
     .getByRole("button", { name: "Table", exact: true })
     .click();
-  // The base is 388 / 315 = 1.23x and the downside is 454.6 / 252 = 1.80x.
+  // The base is 388 / 315 = 1.23x and the downside is 452.8 / 252 = 1.80x.
   // FY2026E follows reported FY2025; CP-1 prints 500 of maturities for that year. §1.1 draws the
   // written `FY2026E` as `FY26E`.
   const byCase = leverage.getByRole("table", { name: "Net leverage by case", exact: true });

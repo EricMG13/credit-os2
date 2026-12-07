@@ -4,6 +4,57 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — #477 coverage vocabulary registry (T1)
+
+- **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
+- **Review:** `mx-precise` found one Medium (`legacy:` metric resolution), fixed and re-reviewed in round 1. The round-2 pre-merge review found two Mediums, fixed and re-reviewed, plus Low findings fixed in the same round. Basis-point units for `bench.*` follow ruling 1.5. The PR review also records first-round tests were not fully red-before-code.
+- **Historical evidence:** the earlier integrated tree `a29303b8947c085ef10666404726140e8e7f7777` against `40e845998c445eaea57a686cb2ac1647cfbbe3d9` had 247 targeted tests, five import contracts kept, and zero quality-gate findings. Its checks are not attributed to this candidate. CI had 16 successful checks on earlier candidate `862fdb55a`.
+- **Current integrated candidate:** base `f427fb37d4e02e3dc382188a48a04f631fc95d25`. Clean-environment targeted tests: 247 passed. `lint-imports`: 5 kept, 0 broken. Scoped quality gate: 0 findings in 24 changed files, 4,649 lines in scope.
+- **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
+- **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
+
+## 2026-12-06 — PR #475 Lows fixed: unclosed-comment faults, gap words, launcher readers, linear regexes (PR #492)
+
+- **Scope:** all three round-2 Lows of #475 and the four still-live pre-merge Lows (H5 vs launcher readers, gap words, two quadratic parser paths, parity BOM and split), test-first; base main `98841085`, merged with main `7a04db8b` (no overlap), candidate `d8783254`. Owner decisions left open: governance (`fallow` pin 3.8.1 in the audit bundle and ruling vs 3.51.0 in CI; no D-02/D-03 record behind `docs/TODO.md` #17) and H4a scope (`prior_metric` ±7-day fallback applies to every ISO-dated period).
+- **Fidelity check (presentation):** real Chromium on a dev build of the candidate, snapshot patched with `parse_source`/`forecast_register` output for two fixture handoffs (not read from disk): Evidence draws the unclosed-comment diagnostic once, straight after its paragraph, one anchor id, no duplicate-key warning; the Forecast scope tile and the Evidence register draw "may be incomplete" (tile in reader words, no line number). Bullet threshold, bridge and Coverage wordings checked by vitest/pytest only.
+- **Reviews:** `/advisor` on the plan and on Task C (all accepted: shared-file tasks sequential, `_t2ds_rows` fail-open kept, both regex copies, every gap site). `mx-precise`: C3 and B clean; A+C1/C4 2 Medium (register "is incomplete", source line on Forecast) and C2 1 High + 1 Medium (edge map must stay strict, bridge rewrote the gap word), all fixed and re-reviewed clean. `mx-architect` pre-merge (Fable): 0 High, 2 Medium (bullet threshold rewrote "Not applicable", the paid-verdict test missed the verdict), fixed in `d8783254` and re-reviewed clean. `/code-review` (high): two of six nits were fixed in `3ba76a14`; the remaining four are queued below. No `/security-review` (not sensitive code).
+- **Checks:** quality gate 0 findings; pytest targeted 505 passed, `test_cpos_launch*` + register scope 1499 passed 1 skipped; vitest targeted 316 files / 3514 tests passed; web lint, format, typecheck, knip exit 0.
+- **Ledger:**
+  - Fix A (raw start, register warning): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - Fix B (unique keys, one anchor): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  - Fix C1+C4 (launcher `\|` rows, parity BOM/split): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - Fix C2 (stated-gap words): agent=mx-feature fix-rounds=2 gates-first-pass=y.
+  - Fix C3 (linear regexes): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  - Fix code-review nits (cited threshold reason screened; `registerFault` for a register lost before its heading), `3ba76a14`: agent=mx-feature fix-rounds=0 gates-first-pass=y; `mx-precise` re-review clean.
+  - Fix pre-merge Medium (bullet row sub-label drew the raw threshold cell, leaking a citation and a unit onto a gap; now direction only for a stated gap, value unchanged) plus a `read_model` `registerFault` pass-through test, test-first (sub-label test failed on `f00ebf2ee`): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - Rounds 2–3: Fable 5.2 High found Table-view loss of gap category; `mx-autonomous` scoped the fix. Round 2 `9534b3d7`, round 3 `61af46c88`: agent=mx-feature fix-rounds=3 gates-first-pass=n. Final targeted Vitest: 14 passed; TypeScript, lint, Prettier, Fallow audit and pinned dead-code check exit 0. Browser: isolated Chromium `LegacyVisuals` with a source link showed the working Table with exact `5.0` and the readable authored gap text, with the citation screened. The standalone Table had no Evidence link and retained the full authored cell including the citation. A synthetic on-disk handoff in the connected CP-4 view showed its source drawer with the raw citation. Impeccable isolated renderer at 1280×720: 0 findings.
+- **Lows queued:** pre-merge L1 blank Period accepted after an edge-pipe row (`chart_issues` has no blank-Period check, older); L2 edge map draws a bare `Not supplied:` as a node (matches Python); L4 launcher passes BOM text to other checks; L5 `gapReason` alias now test-only; L6 Coverage counts `Not calculable:` as a gap but its fact keeps `gap: False`; L7/code-review wall-clock regex tests may flake; code-review: a second truncated register section gets no warning; Evidence's fault-only register block has no visible heading; display-only narrow gap words in `RunCharts.tsx`, `figureData.ts`, `coverage_periods.py`; naive `|` splitters in `credit_snapshot.py`, `credit_snapshot_workbook.py`, `confidence.py`; `<!--` shows as a font ligature in the Evidence raw block.
+- **Earlier fidelity check:** confidence-review, rewrite-tournament, `/sweep`, Impeccable and `adversarial-reviewer` skills were absent in the original cloud run; GitHub reuse search was skipped (bug fixes); the original browser check fed a patched snapshot, not handoffs read from disk.
+- **Integrated checks:** on the tree integrated with main at `40e845998c445eaea57a686cb2ac1647cfbbe3d9`, 470 targeted Python tests and 110 focused Vitest tests passed; the quality gate reported zero findings. `npm run build` and `npm run proof:connected` passed in Chrome 158.0.8127.108 and Edge 158.0.4370.61 (one connected workflow proof case passed in each browser). Proof output: `proof-artifacts/run-lu7viC`.
+- **Not verified:** integrated CI and the full or slow test suites.
+
+## 2026-12-06 — #465, #560 and #561: CP-2A designates the downside and CP-2G copies it
+
+- **Scope and ruling** [D1–D3](docs/rulings/2026-12-06-cp2a-downside-designation.md) require Control, exactly one stressed Downside and Sensitivity in marked T2DS.1; CP-2G copies the designated shocks under its marker, and the Downside page reads by header. #560 adds one warning when unreadable shocks prevent the check and keeps readable all-zero shocks silent. #476 delivered designation-first Coverage extraction.
+- **Owner-approved answer keys** `proof/handoffs/CP-2A.md` T2DS.1 designations, `proof/handoffs/CP-2G.md` shocks `0.20 / 0.05`, FY2026E `1.80x / 6.67x` and FY2027E `1.44x / 7.82x` by hand, and `tests/test_cpos_launch_tables.py` FY2027E `7.82x`. The owner-approved Coverage expectations in `tests/test_coverage_risk_answer_key.py` and `tests/test_coverage_risk_extractors.py` were hand-read from T2DS.4, s00 → s02 FCF `10.00 → -5.1250`, cover `3.10 → 1.40` and leverage `1.25 → gap`. The two 2024-09-30 TransDigm tables are outdated alternative-issuer evidence for table scope only.
+- **Historical and integrated verification** #465 `5208a414` passed 271 targeted Python cases, 33 Downside web cases and 16 hosted checks. The combined probe and targeted tests passed 111 at `faf2f704` against `f427fb37`. Offline Chrome and Edge at `6f77d86f` retained three synthetic Downside cases, written FCF `10.00`, `0.00` and `-5.1250`, and missing leverage versus zero (2/2, `proof-artifacts/run-XFr1rh/proof.json`). The Impeccable review passed with zero detector findings. `df4156fb` passed 199 Python, 26 web, the scoped quality gate and offline Chrome/Edge using synthetic handoffs. Its browser receipt SHA-256 is `2677034ed44b2a58ac661e2b7b194b89801a8a23eebd56b0589e54b2042205c5`. Earlier published integration `11ea467a` passed 16 hosted checks on its earlier base. [Exact scope in #561](https://github.com/EricMG13/credit-os2/pull/561).
+- **Run ledger** #465 `agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription`. #560 `agent=pr492_round3_writer fix-rounds=0 gates-first-pass=y` (TDD red intentional), Fable 5.2 High requested. `cp2a-budget: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; only the Lite instruction ceiling changed, to `697,746`. D-PR-10 authorized the follow-up and D-PR-12 the combined draft and 1,135-line size exception.
+- **Not verified:** live or paid CP-2A/CP-2G, the purpose report's T2DS.1 exhibit, the skipped retained historical case, the full suite, hosted CI for the #560 draft and the current integrated revision, or `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer` and `/security-review` for original #465. Original #465 recorded five open Lows (owner aware) covering unchecked all-`20%` shocks, a gap-labelled row with `—` shocks counted as a scenario, `Downside` accepted on `0 | —`, `0/0` Sensitivity passing, and case-insensitive designations. [Original #465](https://github.com/EricMG13/credit-os2/pull/465) and [#560 follow-up](https://github.com/EricMG13/credit-os2/pull/560).
+
+## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
+
+- **Scope:** `accounts/screens.py` (a desk-default change bumps the revision and moves the baseline with it;
+  `ScreenAccess` share/visibility/alert checks), `react_frontend/screens.py` (v1 409s, `omittedV2Only` when
+  non-zero), `coverage_engine/authz.py` `ScreenAccessPolicy`, wired into the app's screens `Store`. Owner
+  2026-12-06: accepted `omittedV2Only` only when non-zero, the policy-less `Store`, hiding a disabled owner's
+  shared screens (later ruled visible when non-private; see the #478 entry); amended
+  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478 (see “PR manager: #460 lands as integration PR #478”).
+- **Gates:** each new test in `test_screens_security_lows.py` failed first; the first quality-gate run caught RUF022 (`__all__` ordering), fixed before the passing run. Targeted `env -i` pytest: 580 passed; quality gate: 0 findings; CI: 16/16 green on `34eb13b49`.
+- **Ledger:** #460: agent=coordinator-direct fix-rounds=0 gates-first-pass=n.
+- **Not verified:** no `mx-*` dispatch, `/advisor`, confidence-review, rewrite-tournament, `/sweep`,
+  `mx-architect` pre-merge, `/code-review` or `/security-review`; v2 screen routes not on HTTP, so no browser
+  check; full suite not run.
+
 ## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
 
 - **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
@@ -915,83 +966,3 @@ files, 12,239 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:
 - S2-L-S2e-lows (Tile label, wheel window, comment): agent=mx-feature fix-rounds=0 gates-first-pass=y. S2-Q5: agent=mx-feature fix-rounds=1 gates-first-pass=n (review High). S2-RH (C-S5-RH): agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - CI: `checks.yml` run 46905381072 on `f7a401aef`: success.
 - Not verified: no page on `design/base` sets `rowHeight`, so no rendered change here; S6's `GridView` 32 px row (S6 measured 32 px at L-S6b).
-
-## 2026-12-02 — Design grill L-S3b: module layouts, chart tables in Evidence › Audit; T21 proof follows them (`03bfb90b4`)
-
-`design/base` `5b2bee6ab` → `05e113444` (S3, 110 commits and a reconcile) → `03bfb90b4` (T21). S3's commits on
-`design/s3-module-layouts` (Phase A `d146945d` T2, T3, T12–T16; Phase B `23627323` to `7aa2e4b4`, T4–T11, X, I2, U, T9b,
-T9c), replayed in order without S3's base merges; 5 conflicts (S3's own merge resolutions) taken from `e9c112a1` in the
-reconcile commit, so the tree equals `e9c112a1` except S3's report and M-S3 PNGs (kept on S3's branch; O-19). Key check:
-answer-key edits are in their own commits (G-21 marks) except S3-T4 `2d36358e4`, which adds the new required `size` field
-to S2's `unfilledSlots` key fixture with every expectation unchanged (marked C-S3-3 in `cc3033cee`). Delivers G-6, G-7,
-G-11, G-13, G-14, G-17, G-28, G-29, G-31 and rulings 17, C-S2-I2, C-S3-1 to C-S3-15 on the nine module pages, Forecast
-and Evidence. T21 (coordinator landing fix, `mx-feature`): `proof:connected` failed in Chrome and Edge at its
-`#forecast/run-charts` focus wait because G-31 moved the chart tables to Evidence › Audit (S3 could not run the proof);
-the proof now opens Evidence › Audit and waits for "Chart tables from this run", reads S3-T7's rate-shock bars by label
-(+200 bp after hedges is G-14's "Not supplied" chip, "No hedge sensitivity retained"); the removed focus assertion read an
-element G-31 removed; every figure assertion kept. Gates on `05e113444`: `npm --prefix web run gates` 0 (865 files,
-12,231 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0; quality gate
-`--base 5b2bee6ab` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0. On `03bfb90b4`: `proof:connected` 0 (Chrome
-158, Edge 158); prettier 0; render check on a synthetic Northbridge run (`proof.serve`), 9 module pages, `#forecast`,
-`#evidence`, `#evidence/audit` at 1440/1280/1024 `--stress`: light 0, dark 0, dim 0 (36 PNGs each, two looked at).
-
-- S3-T0 agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription
-- S3-T0b agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription
-- S3-T1 agent=mx-feature fix-rounds=3+owner gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=44m cost=subscription
-- S3-T2 agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=13m cost=subscription
-- S3-T3 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=8m cost=subscription
-- S3-T4a agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=7m cost=subscription
-- S3-T3b agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=2m cost=subscription
-- S3-T4b agent=mx-scaffold fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=3m cost=subscription
-- S3-T4c agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription
-- S3-T13 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=7m cost=subscription
-- S3-T14 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=3m cost=subscription
-- S3-T15 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=9m cost=subscription
-- S3-T16 agent=mx-scaffold fix-rounds=0 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=14m cost=subscription
-- S3-T4d agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription
-- S3-T12 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=11m cost=subscription
-- S3-T4 agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=60m cost=subscription
-- S3-T5 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
-- S3-T6 agent=mx-feature fix-rounds=3 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=55m cost=subscription
-- S3-T7 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
-- S3-T8 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
-- S3-T9 agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=95m cost=subscription
-- S3-T9b agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
-- S3-T10 agent=mx-feature fix-rounds=2 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
-- S3-T11 agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
-- S3-X agent=mx-feature fix-rounds=2 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
-- S3-I2 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
-- S3-U agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=15m cost=subscription
-- S3-gates agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=23m cost=subscription
-- T21: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- CI: `checks.yml` run 46902440975 on `1a626f20b`: success.
-- Not verified: S3's open items OI-1 and OI-3 (moved to L-S2f); O-19 card sizes (owner); focus on arrival at the Evidence chart tables (the app has none); 768 and 390 px (desktop only).
-
-## 2026-12-02 — Design grill T20b: check-render launches CI's browser; its spawned tests assert the exit code (`74bac9558`)
-
-`design/base` `4addd67c1` → `74bac9558` (coordinator landing fix). T20's tests 8 and 9 spawn `check-render.cjs`, which called
-bare `chromium.launch()`; CI installs `chrome msedge` only, so the child crashed (test 8 failed; test 9 passed on the crash).
-Test first (`a3fe87927`): the child's exit code is asserted (test 8 non-zero, test 9 zero); with an empty
-`PLAYWRIGHT_BROWSERS_PATH` both failed at `4addd67c1` on "Executable doesn't exist". Fix: check-render launches through
-`test-browser.cjs`'s `launchBrowser()` (Chrome, bundled Chromium, `CHROMIUM_PATH`/`CHROME_PATH`), which also gives cloud
-sessions a browser-path setting (S3 OI-7). Gates: the empty-browsers reproduction 0 (10 pass); `test:scripts` 0 (104
-pass); prettier 0; gitleaks 0.
-
-- T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
-- CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
-- Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
-
-## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
-
-`design/base` `3a27adc57` → T20 (`5497fe031` test, `9eb0e1d1c` fix; coordinator landing fix, S6-Q39) and D-7 (docs,
-`mx-architect`, Fable). T20: a `--fixture` function may carry `status(url, status)`, which sets each fulfilled `/connected/*`
-response's status, so a render-check fixture can answer a designed 404 (`/connected/screens` on the proof server) with 200
-and an empty list; no console allowance. Test first: with `status` returning 200 the console-error failure is gone (failed at
-`3a27adc57`); without it the failure still shows (regression guard). Gates: `test:scripts` 0 (104 pass); prettier 0;
-gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1b (T6, T5b), marks L-S4b1-T8 landed at
-150,000 cells, adds L-S5c (S5-T5d), replaces the void L-S6c with L-S6c1 and L-S6c2, adds T15's row; §5 gives the two
-`screens.py` files to S6 (PC-Q3) and `StaleMark.tsx` to S6 (PC-Q5); §11 records the owner's T8 rounds. Repo rules 0.
-
-- T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
-- CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
-- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
