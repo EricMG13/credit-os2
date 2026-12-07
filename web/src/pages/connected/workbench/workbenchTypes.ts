@@ -328,7 +328,7 @@ export type IssuerDetail = Omit<QueryRow, "tranches"> &
       rv?: Partial<Record<RvText, string | number | null>>;
     })[];
   };
-type TraceKey = "metric" | "period_label" | "unit" | "note" | "gap_reason" | "period";
+type TraceKey = "metric" | "period_label" | "unit" | "note" | "gap_reason" | "period" | "group";
 type TraceMeta = "written_heading" | "raw_text" | "unit_raw" | "unit_kind" | "status" | "notes";
 type TraceRef = "basis" | "qualification" | "value_decimal" | "source" | "statement_kind";
 type TraceWho = "issuerKey" | "issuerName" | "exactNumerator" | "exactDenominator";
@@ -344,7 +344,7 @@ export type TracePage = {
   totalOperands: number;
   operands: TraceOperand[];
   rounding?: string | null;
-  result?: { exactNumerator?: string; exactDenominator?: string } | null;
+  result?: { exactNumerator?: string; exactDenominator?: string; operandGroup?: string } | null;
 };
 
 type SeriesMode = "raw" | "indexed" | "indexed_100" | "pct_change";

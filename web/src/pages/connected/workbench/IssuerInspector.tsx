@@ -231,10 +231,24 @@ export function TraceDrawer({
       {pg("Next", offset + 50, !page || offset + n >= page.totalOperands)}
     </>
   );
-  const rows = ops.map((o, i) =>
-    "sha256" in o ? null : (
-      <Operand key={i} op={o} peers={peers} issuerInHeading={issuerInHeading} />
-    ),
+  const groups = new Map<string | null, Op[]>();
+  for (const op of ops) {
+    if ("sha256" in op) continue;
+    const group = op.group ?? null;
+    const members = groups.get(group);
+    if (members) members.push(op);
+    else groups.set(group, [op]);
+  }
+  const resultGroup = page?.result?.operandGroup;
+  const result = (
+    <>
+      {page?.rounding && <p className="text-small">{clean(page.rounding)}</p>}
+      {page?.result?.exactNumerator != null && page.result.exactDenominator != null && (
+        <p className="text-small">
+          Exact fraction {clean(`${page.result.exactNumerator} / ${page.result.exactDenominator}`)}
+        </p>
+      )}
+    </>
   );
   return (
     <Drawer
@@ -247,15 +261,19 @@ export function TraceDrawer({
     >
       {page && (
         <>
-          {page.rounding && <p className="text-small">{clean(page.rounding)}</p>}
-          {page.result?.exactNumerator != null && page.result.exactDenominator != null && (
-            <p className="text-small">
-              Exact fraction{" "}
-              {clean(`${page.result.exactNumerator} / ${page.result.exactDenominator}`)}
-            </p>
-          )}
+          {!resultGroup && result}
           {n === 0 && <p>No operands on this page.</p>}
-          <ol className="divide-y divide-border-hairline">{rows}</ol>
+          {[...groups].map(([group, members]) => (
+            <section key={group ?? ""} aria-label={group ? clean(group) : undefined}>
+              {group && <h3 className={hCls}>{clean(group)}</h3>}
+              {group === resultGroup && result}
+              <ol className="divide-y divide-border-hairline">
+                {members.map((op, i) => (
+                  <Operand key={i} op={op} peers={peers} issuerInHeading={issuerInHeading} />
+                ))}
+              </ol>
+            </section>
+          ))}
           {hashes.length > 0 && (
             <section className="grid gap-2 text-small wrap-anywhere">
               <h3 className="font-semibold">Recorded file hashes</h3>

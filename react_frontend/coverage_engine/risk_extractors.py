@@ -486,24 +486,23 @@ def _maturity_liquidity_operands(
 ) -> tuple[tuple[_LiquidityOperand, ...], tuple[_LiquidityOperand, ...]]:
     coverage: list[_LiquidityOperand] = []
     other: list[_LiquidityOperand] = []
-    if liquidity.total is not None:
-        funding = coverage if coverage_years else other
-        evidence = liquidity.evidence
-        for metric, value in (
-            ("Cash", liquidity.cash),
-            ("Undrawn committed facilities", liquidity.undrawn),
-        ):
-            if value is not None:
-                funding.append(
-                    _LiquidityOperand(
-                        metric,
-                        value,
-                        liquidity.written_unit,
-                        liquidity.period,
-                        evidence.basis,
-                        evidence.source,
-                    )
+    funding = coverage if coverage_years else other
+    evidence = liquidity.evidence
+    for metric, value in (
+        ("Cash", liquidity.cash),
+        ("Undrawn committed facilities", liquidity.undrawn),
+    ):
+        if value is not None:
+            funding.append(
+                _LiquidityOperand(
+                    metric,
+                    value,
+                    liquidity.written_unit,
+                    liquidity.period,
+                    evidence.basis,
+                    evidence.source,
                 )
+            )
     for bar, basis in schedule:
         if bar.amount is not None:
             destination = coverage if bar.year in coverage_years else other
@@ -552,7 +551,7 @@ def extract_maturities_and_liquidity(
         "withheld" if cgap else ("No maturities due within 24M" if ratio is None else "computed")
     )
     note = None if stacked else "Seniority split not supplied"
-    years = (as_of.year + 1, as_of.year + 2) if cgap is None and as_of is not None else ()
+    years = (as_of.year + 1, as_of.year + 2) if exact is not None and as_of is not None else ()
     operands, other = _maturity_liquidity_operands(liquidity, schedule, coverage_years=years)
     bars = tuple(bar for bar, _ in schedule)
     return MaturityLiquidityProfile(

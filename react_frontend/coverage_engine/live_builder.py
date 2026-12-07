@@ -371,10 +371,21 @@ def _cell_unit(cell: statements.PhysicalCell) -> str | None:
 
 def _handoff_trace(sources: list[Row], data: statements.StatementExtraction, risk: Row) -> Row:
     maturities = risk.get("maturities", {})
-    operands = (
-        *maturities.pop("coverage_24m_operands", ()),
-        *maturities.pop("other_written_operands", ()),
+    ratio_group = "24M liquidity coverage operands"
+    other_group = (
+        "Other scheduled maturities outside the 24-month window"
+        if maturities.get("coverage_24m_status") == "computed"
+        else "Other written liquidity and maturity amounts"
     )
+    coverage_operands = maturities.pop("coverage_24m_operands", ())
+    other_operands = maturities.pop("other_written_operands", ())
+    for operand in coverage_operands:
+        operand["group"] = ratio_group
+    for operand in other_operands:
+        operand["group"] = other_group
+        if operand["metric"] == "Scheduled maturity":
+            operand["metric"] = "Other scheduled maturity"
+    operands = (*coverage_operands, *other_operands)
     fraction = maturities.pop("coverage_24m_fraction", None)
     cp1 = next((source for source in sources if source["module"] == "CP-1"), None)
     if cp1 is not None:
@@ -392,7 +403,10 @@ def _handoff_trace(sources: list[Row], data: statements.StatementExtraction, ris
         ],
     }
     if fraction is not None:
-        trace.update(result=fraction, rounding="24M liquidity coverage rounded to 0.01×")
+        trace.update(
+            result=dict(fraction, operandGroup=ratio_group),
+            rounding="24M liquidity coverage rounded to 0.01×",
+        )
     return trace
 
 
