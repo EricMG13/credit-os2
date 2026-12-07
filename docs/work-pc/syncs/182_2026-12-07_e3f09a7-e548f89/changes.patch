@@ -1,0 +1,1408 @@
+diff --git a/METHODOLOGY-REVIEW.md b/METHODOLOGY-REVIEW.md
+index d33bde821..d9a2aba66 100644
+--- a/METHODOLOGY-REVIEW.md
++++ b/METHODOLOGY-REVIEW.md
+@@ -49,7 +49,7 @@ This changes the output contract. The analytical methods and their source select
+ as recorded below.
+ 
+ **R07 forecast lines.** CP-2G keeps the selected method revision `0337a01d8379` and its
+-deterministic forecast checks. `Forecast lines contract R07 v1`, pinned in new CP-2G
++deterministic forecast checks. CP-OS's prompt adds the downside copy contract (`CP-2G downside copy contract v1`: `downside_shock` copies CP-2A's T2DS.1 `Downside` row, per docs/rulings/2026-12-06-cp2a-downside-designation.md D3); the selected method revision `0337a01d8379` stays unchanged. `Forecast lines contract R07 v1`, pinned in new CP-2G
+ instructions, adds a written line per forecast case and fiscal year with its basis or gap
+ reason. The exact calculation record carries those lines in the handoff's currency and scale.
+ The calculation's FCF proxy still has its existing definition and is stored in the computed
+@@ -75,6 +75,8 @@ recorded below. Coverage identifies each T2DS.1 case at its static assessment pe
+ the written net leverage, interest cover and signed FCF / debt. The handoff retains the written
+ fraction or percent unit. This implements Redo §3.2 item 3 for these modules.
+ 
++CP-2A designation (prompt addition, CP-OS): T2DS.1 carries a `Designation` column (`Control`, one `Downside`, the rest `Sensitivity`), added to CP-OS's CP-2A prompt and checked by the launcher. Source: `docs/rulings/2026-12-06-cp2a-downside-designation.md`. Stress design revision `5c6e61b` stays the selected method; its files are unchanged.
++
+ **R07 Ratings & triggers.** CP-2H retains revisions `b57a344` and `115f664`, with the
+ selected skill and reference hashes `19c0a304a1dc` and `375615b8f373`. Coverage carries the
+ written rating, outlook and effective action date per current agency and rated scope. The
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 7fbfa3fb3..9c73a48ce 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -13,6 +13,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
+ - **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
+ - **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
+ 
++## 2026-12-06 — #465, #560 and #561: CP-2A designates the downside and CP-2G copies it
++
++- **Scope and ruling** [D1–D3](docs/rulings/2026-12-06-cp2a-downside-designation.md) require Control, exactly one stressed Downside and Sensitivity in marked T2DS.1; CP-2G copies the designated shocks under its marker, and the Downside page reads by header. #560 adds one warning when unreadable shocks prevent the check and keeps readable all-zero shocks silent. #476 delivered designation-first Coverage extraction.
++- **Owner-approved answer keys** `proof/handoffs/CP-2A.md` T2DS.1 designations, `proof/handoffs/CP-2G.md` shocks `0.20 / 0.05`, FY2026E `1.80x / 6.67x` and FY2027E `1.44x / 7.82x` by hand, and `tests/test_cpos_launch_tables.py` FY2027E `7.82x`. The owner-approved Coverage expectations in `tests/test_coverage_risk_answer_key.py` and `tests/test_coverage_risk_extractors.py` were hand-read from T2DS.4, s00 → s02 FCF `10.00 → -5.1250`, cover `3.10 → 1.40` and leverage `1.25 → gap`. The two 2024-09-30 TransDigm tables are outdated alternative-issuer evidence for table scope only.
++- **Historical and integrated verification** #465 `5208a414` passed 271 targeted Python cases, 33 Downside web cases and 16 hosted checks. The combined probe and targeted tests passed 111 at `faf2f704` against `f427fb37`. Offline Chrome and Edge at `6f77d86f` retained three synthetic Downside cases, written FCF `10.00`, `0.00` and `-5.1250`, and missing leverage versus zero (2/2, `proof-artifacts/run-XFr1rh/proof.json`). The Impeccable review passed with zero detector findings. `df4156fb` passed 199 Python, 26 web, the scoped quality gate and offline Chrome/Edge using synthetic handoffs. Its browser receipt SHA-256 is `2677034ed44b2a58ac661e2b7b194b89801a8a23eebd56b0589e54b2042205c5`. Earlier published integration `11ea467a` passed 16 hosted checks on its earlier base. [Exact scope in #561](https://github.com/EricMG13/credit-os2/pull/561).
++- **Run ledger** #465 `agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription`. #560 `agent=pr492_round3_writer fix-rounds=0 gates-first-pass=y` (TDD red intentional), Fable 5.2 High requested. `cp2a-budget: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; only the Lite instruction ceiling changed, to `697,746`. D-PR-10 authorized the follow-up and D-PR-12 the combined draft and 1,135-line size exception.
++- **Not verified:** live or paid CP-2A/CP-2G, the purpose report's T2DS.1 exhibit, the skipped retained historical case, the full suite, hosted CI for the #560 draft and the current integrated revision, or `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer` and `/security-review` for original #465. Original #465 recorded five open Lows (owner aware) covering unchecked all-`20%` shocks, a gap-labelled row with `—` shocks counted as a scenario, `Downside` accepted on `0 | —`, `0/0` Sensitivity passing, and case-insensitive designations. [Original #465](https://github.com/EricMG13/credit-os2/pull/465) and [#560 follow-up](https://github.com/EricMG13/credit-os2/pull/560).
++
+ ## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
+ 
+ - **Scope:** `accounts/screens.py` (a desk-default change bumps the revision and moves the baseline with it;
+diff --git a/docs/rulings/2026-12-06-cp2a-downside-designation.md b/docs/rulings/2026-12-06-cp2a-downside-designation.md
+new file mode 100644
+index 000000000..ed8857ab8
+--- /dev/null
++++ b/docs/rulings/2026-12-06-cp2a-downside-designation.md
+@@ -0,0 +1,57 @@
++# Ruling: CP-2A designates its downside scenario; CP-2G copies it
++
++**Status:** Owner decisions, 2026-12-06, given in the coordinating Claude session for
++EricMG13/credit-os2#465. Recorded here by the coordinator so the citations in code and in
++`METHODOLOGY-REVIEW.md` point at a file in the repository.
++**Date:** 2026-12-06
++
++This record authorises no provider call and changes no cost cap. Stress design revision
++`5c6e61b` (`CP-2A_STRESS_DESIGN_CPOS.md`) stays CP-2A's selected method; nothing under
++`docs/reuse/selected-methods/` changes.
++
++## D1. Coverage takes only a designated downside (M6)
++
++The owner's ruling M6 on #458 ("M6: downside by designation only") is recorded in `VERIFICATION.md`
++on main. The Coverage risk extractor (`react_frontend/coverage_engine/risk_extractors.py`) was
++updated in #476, merged at `592e09e65d9a2b109f421336eb1c5622002c7b44`, to read an explicit
++`Designation` column first and require exactly one `Control` and one `Downside`; it reports a gap
++when T2DS.4 is missing or ambiguous. It applies the legacy scenario-name rule only when there is
++no `Designation` column. It never ranks scenarios by summing mixed-unit shocks.
++
++## D2. CP-2A writes a Designation column in T2DS.1
++
++The owner directed (2026-12-06) that CP-2A's handoff explicitly mark which scenario is the
++downside, by a change to its prompt and not its method.
++
++- **Column and values.** T2DS.1 carries a `Designation` column. The unstressed control row is
++  `Control`, exactly one scenario is `Downside`, and every other scenario is `Sensitivity`. The
++  owner's "Downside, Stress or Severe" vocabulary is satisfied by the single canonical word
++  `Downside`.
++- **When it is checked.** The launcher checks the column only for runs whose CP-2A instructions
++  carry the marker `CP-2A downside designation contract v1`, and only when the handoff writes a
++  T2DS.1 that it can read and that has a stressed row (a shock reading as a fraction above 0).
++  A T2DS.1 that is a written gap, or that the check cannot read, is left to the reader as an
++  explicit gap; the launcher logs a warning and does not send the handoff back, because a live
++  run has one attempt (coordinator, 2026-12-06, after `/code-review`; owner confirmed the same
++  day). If no shock reads as positive and one or more shock cells are unreadable, the launcher
++  also warns that stress cannot be determined and leaves the designation unchecked. Readable
++  all-zero shocks remain silent. Designation words are
++  matched without regard to case. Under pinned scenarios, the existing pin check still rejects an
++  unreadable T2DS.1.
++- **Downside page.** The Downside page reads T2DS.1 by header name (owner, 2026-12-06: include
++  the web reader).
++- **Answer key.** `proof/handoffs/CP-2A.md` T2DS.1 carries the column: s00 Control,
++  s01 Sensitivity, s02 Downside (owner, 2026-12-06).
++
++## D3. CP-2G copies the Downside row
++
++Owner, 2026-12-06: "tell CP-2G to copy the Downside row".
++
++- **The rule.** CP-2G's `downside_shock` copies both values of the CP-2A T2DS.1 row designated
++  `Downside`. Where the launcher cannot use that row (no `Designation` column, as in an older
++  handoff; not exactly one `Downside`; or a `Downside` row whose shocks do not read or are not
++  stressed), CP-2G may copy any scenario row, as before. Null stays allowed.
++- **When it is checked.** The rule is checked only for runs whose CP-2G instructions carry the
++  marker `CP-2G downside copy contract v1`.
++- **Answer key.** `proof/handoffs/CP-2G.md` sets `downside_shock` to 0.20 / 0.05, copying s02,
++  with its dependent downside figures recomputed (owner, 2026-12-06).
+diff --git a/proof/handoffs/CP-2A.md b/proof/handoffs/CP-2A.md
+index 390c81fbf..89da2ae3e 100644
+--- a/proof/handoffs/CP-2A.md
++++ b/proof/handoffs/CP-2A.md
+@@ -82,11 +82,11 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
+ 
+ #### T2DS.1 Scenarios
+ 
+-| Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor | What the assumption leaves out | Category | Confidence |
+-| --- | --- | --- | --- | --- | --- | --- | --- |
+-| s00 | Control (unstressed) | 0 | 0 | LTM to 2025-03-31 as reported | Not applicable | Documentary Fact | High |
+-| s01 | Cost shock | 0.1 (10%) | 0 | Financing costs held | Working capital held | Analyst Interpretation | Medium |
+-| s02 | Cost and rate shock | 0.2 (20%) | 0.05 (5%) | Repricing scenario | Working capital held | Analyst Interpretation | Low |
++| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | Anchor | What the assumption leaves out | Category | Confidence |
++| --- | --- | --- | --- | --- | --- | --- | --- | --- |
++| s00 | Control (unstressed) | Control | 0 | 0 | LTM to 2025-03-31 as reported | Not applicable | Documentary Fact | High |
++| s01 | Cost shock | Sensitivity | 0.1 (10%) | 0 | Financing costs held | Working capital held | Analyst Interpretation | Medium |
++| s02 | Cost and rate shock | Downside | 0.2 (20%) | 0.05 (5%) | Repricing scenario | Working capital held | Analyst Interpretation | Low |
+ 
+ <!-- table-id: T2DS.4 -->
+ 
+diff --git a/proof/handoffs/CP-2G.md b/proof/handoffs/CP-2G.md
+index 418b9f829..e138dc9a6 100644
+--- a/proof/handoffs/CP-2G.md
++++ b/proof/handoffs/CP-2G.md
+@@ -79,7 +79,7 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
+ ### Forecast inputs (machine-readable)
+ 
+ ```json
+-{"schema_version": "cpos-forecast-inputs/1", "base": {"revenue": {"row": "revenue", "period": "FY2025", "amount": "1000", "reason": null}, "ebitda": {"row": "ebitda", "period": "FY2025", "amount": "300", "reason": null}, "interest": {"row": "interest", "period": "FY2025", "amount": "36", "reason": null}, "taxes": {"row": "taxes", "period": "FY2025", "amount": "20", "reason": null}, "wc": {"row": "wc", "period": "FY2025", "amount": "10", "reason": null}, "capex": {"row": "capex", "period": "FY2025", "amount": "40", "reason": null}, "fcf": {"row": "fcf", "period": "FY2025", "amount": "194", "reason": null}, "debt": {"row": "debt", "period": "FY2025", "amount": "600", "reason": null}, "cash": {"row": "cash", "period": "FY2025", "amount": "100", "reason": null}, "undrawn": {"row": "undrawn", "period": "FY2025", "amount": "50", "reason": null}}, "base_drivers": {"revenue_growth": {"values": ["0.05", "0.04", "0.03"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "ebitda_margin": {"values": ["0.30", "0.31", "0.32"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "capex_pct_revenue": {"values": ["0.04", "0.04", "0.04"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "tax_wc_pct_revenue": {"values": ["0.10", "0.10", "0.10"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "interest_rate": {"values": ["0.06", "0.06", "0.06"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "dividends": {"values": ["20", "20", "20"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "debt_repayment": {"values": ["50", "50", "50"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}}, "downside_shock": {"ebitda_decline": "0.20", "rate_increase": "0.10"}, "years": [{"year": 2026, "start": "2026-04-01", "end": "2027-03-31"}, {"year": 2027, "start": "2027-04-01", "end": "2028-03-31"}, {"year": 2028, "start": "2028-04-01", "end": "2029-03-31"}], "scope_limits": ["Synthetic; not analytical review."], "currency": "USD", "scale": 1,
++{"schema_version": "cpos-forecast-inputs/1", "base": {"revenue": {"row": "revenue", "period": "FY2025", "amount": "1000", "reason": null}, "ebitda": {"row": "ebitda", "period": "FY2025", "amount": "300", "reason": null}, "interest": {"row": "interest", "period": "FY2025", "amount": "36", "reason": null}, "taxes": {"row": "taxes", "period": "FY2025", "amount": "20", "reason": null}, "wc": {"row": "wc", "period": "FY2025", "amount": "10", "reason": null}, "capex": {"row": "capex", "period": "FY2025", "amount": "40", "reason": null}, "fcf": {"row": "fcf", "period": "FY2025", "amount": "194", "reason": null}, "debt": {"row": "debt", "period": "FY2025", "amount": "600", "reason": null}, "cash": {"row": "cash", "period": "FY2025", "amount": "100", "reason": null}, "undrawn": {"row": "undrawn", "period": "FY2025", "amount": "50", "reason": null}}, "base_drivers": {"revenue_growth": {"values": ["0.05", "0.04", "0.03"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "ebitda_margin": {"values": ["0.30", "0.31", "0.32"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "capex_pct_revenue": {"values": ["0.04", "0.04", "0.04"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "tax_wc_pct_revenue": {"values": ["0.10", "0.10", "0.10"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "interest_rate": {"values": ["0.06", "0.06", "0.06"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "dividends": {"values": ["20", "20", "20"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}, "debt_repayment": {"values": ["50", "50", "50"], "category": "Analyst Interpretation", "rationale": "Synthetic.", "limitation": null}}, "downside_shock": {"ebitda_decline": "0.20", "rate_increase": "0.05"}, "years": [{"year": 2026, "start": "2026-04-01", "end": "2027-03-31"}, {"year": 2027, "start": "2027-04-01", "end": "2028-03-31"}, {"year": 2028, "start": "2028-04-01", "end": "2029-03-31"}], "scope_limits": ["Synthetic; not analytical review."], "currency": "USD", "scale": 1,
+  "forecast_lines": [
+   {"case": "REFERENCE", "year": 2026, "business_units": {}, "business_units_reason": "No business-unit revenue forecast in this proof case.", "lines": {
+    "revenue": {"amount": "1050.00", "basis": "Synthetic FY2025 revenue of 1000 increased by the 5% revenue assumption."},
+@@ -210,12 +210,12 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
+ | --- | --- | --- | --- | --- |
+ | net leverage (Base) | FY2026E | 1.23 | x | Synthetic base net debt of 388 over EBITDA of 315. |
+ | interest cover (Base) | FY2026E | 8.75 | x | Synthetic base EBITDA of 315 over cash interest of 36. |
+-| net leverage (Downside) | FY2026E | 1.80 | x | Synthetic stressed net debt of 454.6 over EBITDA of 252. |
+-| interest cover (Downside) | FY2026E | 6.36 | x | Synthetic stressed EBITDA of 252 over cash interest of 39.6. |
++| net leverage (Downside) | FY2026E | 1.80 | x | Synthetic stressed net debt of 452.8 over EBITDA of 252. |
++| interest cover (Downside) | FY2026E | 6.67 | x | Synthetic stressed EBITDA of 252 over cash interest of 37.8. |
+ | net leverage (Base) | FY2027E | 0.75 | x | Synthetic base net debt of 255.36 over EBITDA of 338.52. |
+ | interest cover (Base) | FY2027E | 10.26 | x | Synthetic base EBITDA of 338.52 over cash interest of 33. |
+-| net leverage (Downside) | FY2027E | 1.45 | x | Synthetic stressed net debt of 392.964 over EBITDA of 270.816. |
+-| interest cover (Downside) | FY2027E | 7.46 | x | Synthetic stressed EBITDA of 270.816 over cash interest of 36.3. |
++| net leverage (Downside) | FY2027E | 1.44 | x | Synthetic stressed net debt of 389.514 over EBITDA of 270.816. |
++| interest cover (Downside) | FY2027E | 7.82 | x | Synthetic stressed EBITDA of 270.816 over cash interest of 34.65. |
+ 
+ ## Calculations
+ 
+diff --git a/src/deploy_workflow/method_scripts.py b/src/deploy_workflow/method_scripts.py
+index 7c8c4b366..8e6cfb5b5 100644
+--- a/src/deploy_workflow/method_scripts.py
++++ b/src/deploy_workflow/method_scripts.py
+@@ -258,6 +258,26 @@ def register_table(text: str, ident: str, *, raw_cells: bool = False) -> Table |
+     return _table_after(lines, found[0], ident, raw_cells=raw_cells)
+ 
+ 
++def register_table_lines(text: str, ident: str) -> list[str]:
++    """The pipe lines of the one table the register ``ident`` starts, read or not; empty when
++    the register is absent, repeated or has no table before the next heading."""
++    lines = _unfenced(text)
++    pattern = _register_start(ident)
++    found = _one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
++    if len(found) != 1:
++        return []
++    rest = lines[found[0] + 1 :]
++    at = next((i for i, line in enumerate(rest) if line.lstrip().startswith("|")), None)
++    if at is None or any(_HEADING.match(line) for line in rest[:at]):
++        return []
++    table: list[str] = []
++    for line in rest[at:]:
++        if not line.lstrip().startswith("|"):
++            break
++        table.append(line)
++    return table
++
++
+ def heading_table(text: str, heading: str, *, raw_cells: bool = False) -> Table | str:
+     """The table under the `###` (or deeper) heading named exactly ``heading``, or why not."""
+     lines = _unfenced(text)
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index 3962985c5..8f3948913 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -195,7 +195,9 @@ from deploy_workflow.owners.cpos_launch_prompts import (
+     CP0_BLOCK,
+     CP1_CHECK_BLOCK,
+     CP2_PROSE_SCOPE_BLOCK,
++    CP2A_DESIGNATION_CONTRACT,
+     CP2A_SCENARIOS_PIN,
++    CP2G_DOWNSIDE_COPY_CONTRACT,
+     CP3_DESK_VIEW_BLOCK,
+     CP3_MODE_BLOCK,
+     CP3_MODE_LABELS,
+@@ -2442,6 +2444,7 @@ def checker(layout: MarkdownLayout) -> Check:
+             *scorecard_issues(task.module_id, text),
+             *_method_issues(task, text),
+             *_pinned_scenario_issues(task, text),
++            *_designation_issues(task, text),
+         ]
+         if not (_blocked_at_gate(text) or refused):
+             issues += parser_parity_issues(text, faults, issues)
+@@ -2713,7 +2716,7 @@ def _cp2a_scenarios(cp2a: str) -> tuple[tuple[str, str], ...]:
+     return tuple(pairs)
+ 
+ 
+-def _written_shocks(text: str) -> list[dict[str, str]] | str:
++def _written_shocks(text: str, *, skip_gaps: bool = False) -> list[dict[str, str]] | str:
+     """T2DS.1's rows as `pins` compares them, or why they are not read. The columns are found by
+     `_t2ds_columns`, the second also as `interest rate increase`. A cell `_share` does not read is
+     passed on as typed: a plain decimal equal to the pin (`0.20000`) is accepted, anything else
+@@ -2722,9 +2725,11 @@ def _written_shocks(text: str) -> list[dict[str, str]] | str:
+     if isinstance(table, str):
+         return table
+     header, rows = table
+-    columns = _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
++    columns = _shock_columns(header)
+     if columns is None:
+         return "the header lacks exactly one EBITDA decline and one interest increase column"
++    if skip_gaps:
++        rows = [row for row in table[1] if not _gap_row(row, columns)]
+     keys = ("ebitda_decline", "interest_increase")
+     return [
+         {k: _share(row[at]) or row[at] for k, at in zip(keys, columns, strict=True)} for row in rows
+@@ -2768,19 +2773,207 @@ def _pinned_scenario_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+     )
+ 
+ 
++_DESIGNATIONS = ("control", "downside", "sensitivity")
++_DESIGNATION_PREFIX = "Downside designation (CP-2A table T2DS.1): "
++
++
++def _gap_cell(cell: str) -> bool:
++    """A cell that opens with one of the method's gap words, or is blank."""
++    text = re.sub(r"[*_`\s]+", " ", cell).strip().casefold()
++    return not text or text.startswith(method_scripts.GAP_WORDS)
++
++
++def _shock_columns(header: list[str]) -> tuple[int, int] | None:
++    """The EBITDA decline and interest increase columns of a T2DS.1 header, as `pins` finds them
++    (`interest rate increase` also reads)."""
++    return _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
++
++
++def _gap_row(row: list[str], columns: tuple[int, int] | None = None) -> bool:
++    """A data row that states a gap: its first filled cell opens with a gap word and, where the
++    header's shock `columns` are known, its shock cells are gap wording or blank, so a row that
++    states a shock is never a gap."""
++    filled = [c for c in row if c.strip(" *_`")]
++    if filled and not _gap_cell(filled[0]):
++        return False
++    return columns is None or all(_gap_cell(row[at]) for at in columns if at < len(row))
++
++
++def _not_supplied(text: str) -> bool:
++    """T2DS.1 is the method's gap: its table's data rows are all gap rows (`method_scripts.
++    GAP_WORDS` or blank). A table that cannot be parsed counts when every filled cell on its pipe
++    lines, header and separator apart, is gap wording. Nothing outside the table is read."""
++    table = method_scripts.register_table(text, "T2DS.1")
++    if not isinstance(table, str):
++        columns = _shock_columns(table[0])
++        return all(_gap_row(row, columns) for row in table[1])
++    lines = method_scripts.register_table_lines(text, "T2DS.1")
++    divided = len(lines) > 1 and all(
++        re.fullmatch(r"[-: ]*", c.strip()) for c in lines[1].strip().strip("|").split("|")
++    )
++    cells = [
++        c
++        for line in (lines[2:] if divided else lines)
++        for c in line.strip().strip("|").split("|")
++        if c.strip()
++    ]
++    return bool(cells) and all(_gap_cell(c) for c in cells)
++
++
++def _share_value(cell: str) -> Decimal | None:
++    """The Share a shock cell reads as (`_share`), or None when it does not read as one."""
++    read = _share(cell)
++    return None if read is None else Decimal(read)
++
++
++def _stressed(row: dict[str, str]) -> bool:
++    """A row is stressed when a shock cell reads as a Share above 0 (`_share_value`)."""
++    return any((v := _share_value(cell)) is not None and v > 0 for cell in row.values())
++
++
++def _designation_rules(designations: list[str], shocks: list[dict[str, str]]) -> list[str]:
++    """The rules the cells break; `shocks` holds each data row's shocks, aligned to the cells."""
++    broken = [
++        f"`{d}` is not Control, Downside or Sensitivity"
++        for d in designations
++        if d.casefold() not in _DESIGNATIONS
++    ]
++    flagged = [d.casefold() for d in designations]
++    values = [[_share_value(cell) for cell in row.values()] for row in shocks]
++    zero = [all(x == 0 for x in v) for v in values]  # an unreadable shock is not proof of zero
++    stressed = [_stressed(row) for row in shocks]
++    downside = flagged.count("downside")
++    if downside != 1:
++        broken.append(f"exactly one scenario must be `Downside`; found {downside}")
++    if any(f == "downside" and z for f, z in zip(flagged, zero, strict=True)):
++        broken.append("`Downside` is on the unstressed control row")
++    controls = [st for f, st in zip(flagged, stressed, strict=True) if f == "control"]
++    if len(controls) > 1:
++        broken.append("more than one `Control` row")
++    if any(controls):
++        broken.append("`Control` is on a row with a shock")
++    return broken
++
++
++def _designation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
++    """CP-2A's T2DS.1, where the handoff writes one, designates exactly one
++    `Downside` row, never on a row whose shocks both read as 0
++    (`docs/rulings/2026-12-06-cp2a-downside-designation.md`). Asked only where
++    the instructions carry `CP2A_DESIGNATION_CONTRACT`, so a run prepared without it keeps its
++    verdicts. Silent for a handoff with no T2DS.1, a `Not supplied:` gap or no stressed row: the
++    reader reports those gaps. A T2DS.1 the check cannot read (no table, prose gap, unparseable
++    table, shock columns not found) gives no issue in any run: one WARNING, "CP-2A designation
++    not checked: <reason>", a documented fail-open because a live run has one attempt (coordinator
++    decision, brief 5). The pins' own check (`_pinned_scenario_issues`) stays fail-closed.
++    A T2DS.1 with readable all-zero shocks is left to the reader. If no shock reads as positive
++    and an unread shock cell means stress cannot be determined, one WARNING records why the
++    designation check was not run. A table with a readable positive stress is checked closed:
++    live runs allow one attempt, so the rules stay the ones the contract states."""
++    head = task.instructions.partition(METHOD_MARK.encode())[0]
++    if task.module_id != "CP-2A" or f"\n\n{CP2A_DESIGNATION_CONTRACT}.".encode() not in head:
++        return ()
++    if not _has_register(text, "T2DS.1") or _not_supplied(text):
++        return ()
++    problem = _designation_problem(text)
++    return (f"{_DESIGNATION_PREFIX}{problem}",) if problem else ()
++
++
++def _designation_problem(text: str) -> str:
++    """What is wrong with the designations of the written T2DS.1, or an empty string. A table
++    that cannot be read is no problem: documented fail-open, logged at WARNING with its reason."""
++    shocks = _written_shocks(text, skip_gaps=True)
++    table = method_scripts.register_table(text, "T2DS.1")
++    if isinstance(shocks, str) or isinstance(table, str):
++        why = shocks if isinstance(shocks, str) else table
++        log.warning("CP-2A designation not checked: T2DS.1 cannot be read (%s)", why)
++        return ""
++    header = table[0]
++    columns = _shock_columns(header)
++    rows = [row for row in table[1] if not _gap_row(row, columns)]  # a gap row is no scenario
++    names = [cell.strip().casefold() for cell in header]
++    if not any(_stressed(row) for row in shocks):
++        if any(_share_value(cell) is None for row in shocks for cell in row.values()):
++            log.warning(
++                "CP-2A designation not checked: T2DS.1 stress cannot be determined because one "
++                "or more shock cells are unreadable"
++            )
++        return ""  # no stressed row: the reader reports the gap
++    if "designation" not in names:
++        return (
++            "the table has no `Designation` column. Add one, with `Control` on the unstressed "
++            "row, `Downside` on exactly one stressed scenario and `Sensitivity` on every other."
++        )
++    at = names.index("designation")
++    cells = [row[at].strip() if at < len(row) else "" for row in rows]
++    broken = _designation_rules(cells, shocks)
++    if not broken:
++        return ""
++    return f"{'; '.join(broken)}. Use `Control`, `Downside` or `Sensitivity`."
++
++
++def _designated_downside(cp2a: str) -> tuple[str, str] | None:
++    """The (EBITDA decline, cash-interest increase) Shares, as written, of the one T2DS.1 row
++    whose `Designation` is `Downside`, read with `_written_shocks`; None unless the table has a
++    `Designation` column, exactly one such row, both its shocks read as Shares and the row is
++    stressed."""
++    table = method_scripts.register_table(cp2a, "T2DS.1")
++    shocks = _written_shocks(cp2a, skip_gaps=True)
++    if isinstance(table, str) or isinstance(shocks, str):
++        return None
++    names = [cell.strip().casefold() for cell in table[0]]
++    if "designation" not in names:
++        return None
++    at = names.index("designation")
++    columns = _shock_columns(table[0])
++    rows = [row for row in table[1] if not _gap_row(row, columns)]
++    flagged = [row[at].strip().casefold() == "downside" if at < len(row) else False for row in rows]
++    if len(rows) != len(shocks) or flagged.count(True) != 1:
++        return None
++    row = shocks[flagged.index(True)]
++    if not _stressed(row):
++        return None
++    if _share(row["ebitda_decline"]) != row["ebitda_decline"] or (
++        _share(row["interest_increase"]) != row["interest_increase"]
++    ):
++        return None
++    return row["ebitda_decline"], row["interest_increase"]
++
++
+ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+     """The block's `downside_shock` must be one of CP-2A's stated scenarios (owner ruling
+-    2026-11-13). Documented fail-open, logged at WARNING with its reason (`_cp2a_scenarios`): when
+-    CP-2A is not sent, or Python did not read the whole of its T2DS.1 table, nothing is checked
+-    and the block is not sent back."""
++    2026-11-13), and the Downside row where the instructions carry `CP2G_DOWNSIDE_COPY_CONTRACT`
++    and T2DS.1 designates exactly one
++    (docs/rulings/2026-12-06-cp2a-downside-designation.md D3). Documented fail-open, logged at
++    WARNING with its reason (`_cp2a_scenarios`), and only where the designated Downside row is
++    not used:
++    no marker, no `Designation` column, not exactly one Downside, an unreadable Downside row, or
++    one that is not stressed. On that path, when CP-2A is not sent or Python did not read the
++    whole of T2DS.1, nothing is checked and the block is not sent back."""
+     stated = inputs.downside_shock
+     if stated is None:
+         return ()
+     if "CP-2A" not in task.handoffs:
+         log.warning("CP-2A scenarios not checked against downside_shock: CP-2A is not sent")
+         return ()
+-    scenarios = _cp2a_scenarios(task.handoffs["CP-2A"].decode("utf-8"))
++    cp2a = task.handoffs["CP-2A"].decode("utf-8")
+     pair = (Decimal(stated.ebitda_decline), Decimal(stated.rate_increase))
++    downside = _designated_downside(cp2a)
++    if downside is not None:  # only now are the instructions asked for their marker
++        head = task.instructions.partition(METHOD_MARK.encode())[0]
++        if f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}.".encode() not in head:
++            downside = None
++    if downside is not None:
++        if pair == (Decimal(downside[0]), Decimal(downside[1])):
++            return ()
++        issue = (
++            f"Forecast inputs: `downside_shock` ({stated.ebitda_decline} / "
++            f"{stated.rate_increase}) is not CP-2A's Downside row. Copy the row of CP-2A's table "
++            f"T2DS.1 whose `Designation` is `Downside` unchanged (EBITDA decline / cash-interest "
++            f"increase: {downside[0]} / {downside[1]}), or set "
++            "`downside_shock` to null."
++        )
++        return (issue,)
++    scenarios = _cp2a_scenarios(cp2a)
+     if not scenarios or pair in {(Decimal(s), Decimal(k)) for s, k in scenarios}:
+         return ()
+     shown = scenarios[:_MAX_LISTED_SCENARIOS]
+diff --git a/src/deploy_workflow/owners/cpos_launch_prompts.py b/src/deploy_workflow/owners/cpos_launch_prompts.py
+index 5d98cbdc7..830d32d32 100644
+--- a/src/deploy_workflow/owners/cpos_launch_prompts.py
++++ b/src/deploy_workflow/owners/cpos_launch_prompts.py
+@@ -302,6 +302,10 @@ UPSTREAM_SCOPE_NOTE = (
+ # the SKILL, gave no shock, and CP-2G had no stress case to compute. The stress design text is
+ # the later correction (LEAD adaptation, ruling Q2), and the owner allowed labelled judgment for
+ # CP-2G's drivers on 2026-11-10 ("Yes, allow judgment").
++# The checker (`_designation_issues`) asks for the Designation column only where the instructions
++# carry this marker. Source: `docs/rulings/2026-12-06-cp2a-downside-designation.md`; the
++# stress design revision `5c6e61b` stays the selected method.
++CP2A_DESIGNATION_CONTRACT = "CP-2A downside designation contract v1"
+ STRESS_BLOCK = (
+     "Stress design: where the method sections below differ on stress magnitudes, "
+     "`CP-2A_STRESS_DESIGN_CPOS.md` governs. You choose the base period, the scenarios, the "
+@@ -312,6 +316,12 @@ STRESS_BLOCK = (
+     "magnitude the other sections forbid; an unlabelled or unanchored one still is. State at least "
+     "one scenario as a pair, an EBITDA decline and a cash-interest rate increase, each a fraction "
+     "from 0 to 1 with at most four decimal places, so a forward model can apply it.\n\n"
++    f"{CP2A_DESIGNATION_CONTRACT}. Table T2DS.1 carries a `Designation` column directly after "
++    "`Name`. The unstressed control row is `Control`. Exactly one other scenario is `Downside`: "
++    "the one this handoff treats as its downside case, the case its bottom line and its "
++    "break-point reading rest on, chosen as a labelled analyst judgement. Every other scenario "
++    "is `Sensitivity`. The cell holds only that one word; write any analyst-judgement label in "
++    "the row's `Category` column. Write the control row's two shocks as `0`.\n\n"
+ )
+ # CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
+ # compares T2DS.1 with the pins only where the instructions carry this marker.
+@@ -341,11 +351,13 @@ def cp2a_pinned_block(context: RunContext) -> str:
+         "judgement or issuer evidence. Write table T2DS.1 once, under the heading "
+         "`T2DS.1 Scenarios` with `<!-- table-id: T2DS.1 -->`, and exactly these columns, in this "
+         "order: "
+-        "`Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor | "
+-        "What the assumption leaves out | Category | Confidence`. Write one row per pinned "
+-        "scenario in the order above (the control row, both shocks 0, may come first), each "
+-        "shock cell holding the fraction as listed. A handoff whose T2DS.1 shocks differ from "
+-        "these is rejected.\n\n"
++        "`Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | "
++        "Anchor | What the assumption leaves out | Category | Confidence`. Write one row per "
++        "pinned scenario in the order above (the control row, both shocks 0, may come first), "
++        "each shock cell holding the fraction as listed. The analyst pinned the shocks, not the "
++        "designation: you designate exactly one pinned scenario `Downside`, as the designation "
++        "paragraph above says. A handoff whose T2DS.1 shocks differ from these is "
++        "rejected.\n\n"
+     )
+ 
+ 
+@@ -435,6 +447,15 @@ ZERO_YEAR_RULE = (
+     'A `dividends`/`debt_repayment` year with no declared or scheduled payment is `"0"` and '
+     "`limitation` says so; repeat no one-off payment."
+ )
++# Source: docs/rulings/2026-12-06-cp2a-downside-designation.md D3 (owner, 2026-12-06).
++CP2G_DOWNSIDE_COPY_CONTRACT = "CP-2G downside copy contract v1"
++DOWNSIDE_COPY_RULE = (
++    f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy both `downside_shock` values from the row of "
++    "CP-2A's table T2DS.1 whose `Designation` is `Downside`. Where T2DS.1 has no "
++    "`Designation` column (an older handoff), has not exactly one `Downside`, or its `Downside` "
++    "row has shocks that do not read or are not stressed, copy any scenario row, as above. "
++    "`downside_shock` stays null when no shock was supplied or no row can be copied."
++)
+ FORECAST_LINES_RULE = (
+     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
+     "This is a list with exactly one entry per fiscal year of each case used: `REFERENCE` "
+@@ -570,7 +591,10 @@ FORECAST_BLOCK = (
+     "`Analyst Interpretation`, anchored to a stated figure (the midpoint of a guidance range, "
+     "CP-1's latest-year ratio carried forward, a scheduled maturity or a declared payment): name "
+     "the anchor in `rationale` and what the judgment leaves out in `limitation`. A judgment is "
+-    "an input to a mechanical forecast, not a finding. " + DRIVER_NULL_RULE + FORECAST_LINES_RULE
++    "an input to a mechanical forecast, not a finding. "
++    + DRIVER_NULL_RULE
++    + FORECAST_LINES_RULE
++    + DOWNSIDE_COPY_RULE
+ )
+ # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period
+ # table lets Python date-check the last twelve months. CP-1 states no new figure in it.
+diff --git a/tests/quality_loop/test_d_orc_008_pins.py b/tests/quality_loop/test_d_orc_008_pins.py
+index 6caf9f8bb..308eb8ffa 100644
+--- a/tests/quality_loop/test_d_orc_008_pins.py
++++ b/tests/quality_loop/test_d_orc_008_pins.py
+@@ -217,13 +217,17 @@ def _page_list(path: str, name: str) -> list[str]:
+ 
+ def test_the_pinned_table_is_headed_as_the_library_pages_read_it(tmp_path: Path) -> None:
+     """The Overview reads `SHOCKS` (overview/stressData.ts) and the Downside page the whole of
+-    `SCENARIOS` (Downside.tsx) by exact header; the block and the pages are held together here."""
++    `SCENARIOS` (Downside.tsx) by header; the block and the pages are held together here."""
+     prepared, context = _prepared(tmp_path, PINS)
+     block = _instructions(prepared, "CP-2A").partition(METHOD_MARK)[0].partition(MARKER)[2]
+     shocks = _page_list("web/src/pages/connected/report/overview/stressData.ts", "SHOCKS")
+     columns = _page_list("web/src/pages/connected/report/Downside.tsx", "SCENARIOS")
+     assert len(shocks) == 2 and set(shocks) <= set(columns)
++    columns.insert(columns.index("Name") + 1, "Designation")  # the page reads it as optional
+     assert f"`{' | '.join(columns)}`" in block
+     assert "heading `T2DS.1 Scenarios`" in block
+-    rows = ("s01 | n | 0.20 | 0.10 | a | b | c | d", "s02 | n | 0.35 | 0.125 | a | b | c | d")
++    rows = (
++        "s01 | n | Sensitivity | 0.20 | 0.10 | a | b | c | d",
++        "s02 | n | Downside | 0.35 | 0.125 | a | b | c | d",
++    )
+     assert _pin_issues(prepared, context, _answer(*rows, header=" | ".join(columns))) == []
+diff --git a/tests/test_coverage_risk_answer_key.py b/tests/test_coverage_risk_answer_key.py
+index 94ef80a30..148e62525 100644
+--- a/tests/test_coverage_risk_answer_key.py
++++ b/tests/test_coverage_risk_answer_key.py
+@@ -128,6 +128,27 @@ def test_cp2a_downside_stress_dumbbells_preserve_gaps() -> None:
+     """CP-2A T2DS.4 extracts Base->Downside pairs and preserves Not calculated gaps."""
+     prof = extract_downside_stress(markdown=(PROOF / "CP-2A.md").read_text(encoding="utf-8"))
+     assert len(prof.scenarios) >= 2
+-    # owner ruling 2026-12-06 M6: CP-2A designates no downside scenario, so a gap, not a pick
+-    assert prof.dumbbells == ()
+-    assert prof.gap_reason
++    # ruling 2026-12-06 D2: the proof CP-2A designates s02 Downside, so s00 -> s02, gaps kept
++    assert prof.gap_reason is None
++    assert [
++        (
++            d.metric,
++            d.base_scenario,
++            d.downside_scenario,
++            d.base_value,
++            d.downside_value,
++            d.gap_reason,
++        )
++        for d in prof.dumbbells
++    ] == [
++        ("Stressed FCF (USD millions)", "s00", "s02", Decimal("10.00"), Decimal("-5.1250"), None),
++        ("All-in cover (x)", "s00", "s02", Decimal("3.10"), Decimal("1.40"), None),
++        (
++            "Net leverage (x)",
++            "s00",
++            "s02",
++            Decimal("1.25"),
++            None,
++            "Not calculated: net debt is missing",
++        ),
++    ]
+diff --git a/tests/test_coverage_risk_extractors.py b/tests/test_coverage_risk_extractors.py
+index bd720c5dd..a931501d9 100644
+--- a/tests/test_coverage_risk_extractors.py
++++ b/tests/test_coverage_risk_extractors.py
+@@ -37,8 +37,12 @@ def test_structured_inputs() -> None:
+     rec = extract_recovery(sections=sections("CP-4C"))
+     assert rec.scenarios["Base"].fulcrum_class == "Senior unsecured notes"
+     ds = extract_downside_stress(sections=sections("CP-2A"))
+-    # owner ruling 2026-12-06 M6: CP-2A designates no downside scenario, so a gap, not a pick
+-    assert ds.dumbbells == () and ds.gap_reason
++    # ruling 2026-12-06 D2: the proof CP-2A designates s02 Downside, so s00 -> s02, gaps kept
++    assert ds.gap_reason is None and [d.downside_scenario for d in ds.dumbbells] == [
++        "s02",
++        "s02",
++        "s02",
++    ]
+ 
+ 
+ def test_covenant_eligibility_and_units() -> None:
+diff --git a/tests/test_cp2a_designation.py b/tests/test_cp2a_designation.py
+new file mode 100644
+index 000000000..087cb5b09
+--- /dev/null
++++ b/tests/test_cp2a_designation.py
+@@ -0,0 +1,449 @@
++"""CP-2A designates its downside scenario in T2DS.1 (`docs/rulings/2026-12-06-cp2a-
++downside-designation.md`). Expected values here are written by hand."""
++
++import logging
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow import method_scripts
++from deploy_workflow.method_specs import METHOD_MARK
++from deploy_workflow.owners import cpos_launch_prompts as prompts
++from deploy_workflow.owners.cpos import HandoffTask
++from deploy_workflow.owners.cpos_launch import Prepared, _designation_issues
++from tests.quality_loop.test_d_orc_008_pins import PINS, _instructions, _prepared
++
++MARKER = "CP-2A downside designation contract v1"
++FIXTURES = Path(__file__).parent / "fixtures" / "tdg_sol_high_2026_11_13"
++HEADER = "Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | Anchor"
++ROWS = (
++    "s00 | Control | Control | 0 | 0 | a",
++    "s01 | Mild | Sensitivity | 0.10 | 0 | a",
++    "s02 | Severe | Downside | 0.20 | 0.05 | a",
++)
++
++
++def _table(*rows: str, header: str = HEADER) -> str:
++    divider = "|" + "---|" * header.count("|") + "---|"
++    body = "".join(f"| {row} |\n" for row in rows)
++    return f"## Findings\n\n<!-- table-id: T2DS.1 -->\n| {header} |\n{divider}\n{body}"
++
++
++def _issues(prepared: Prepared, text: str, instructions: str | None = None) -> tuple[str, ...]:
++    task = HandoffTask(
++        prepared.plan.run,
++        "CP-2A",
++        (_instructions(prepared, "CP-2A") if instructions is None else instructions).encode(),
++        {},
++        {},
++        1,
++        (),
++    )
++    return _designation_issues(task, text)
++
++
++@pytest.fixture
++def prepared(tmp_path: Path) -> Prepared:
++    return _prepared(tmp_path, None)[0]
++
++
++def test_the_stress_block_states_the_designation_contract() -> None:
++    block = prompts.STRESS_BLOCK
++    assert prompts.CP2A_DESIGNATION_CONTRACT == MARKER
++    assert f"\n\n{MARKER}." in "\n\n" + block
++    for word in ("Designation", "Control", "Downside", "Sensitivity", "Name"):
++        assert word in block.partition(MARKER)[2]
++
++
++def test_the_stress_block_says_where_the_judgement_label_goes() -> None:
++    after = prompts.STRESS_BLOCK.partition(MARKER)[2]
++    assert "`Category` column" in after
++    assert "control row's two shocks as `0`" in after
++
++
++def test_every_cp_2a_prompt_carries_the_marker_before_the_method(prepared: Prepared) -> None:
++    head = _instructions(prepared, "CP-2A").partition(METHOD_MARK)[0]
++    assert f"\n\n{MARKER}." in head
++    assert all(MARKER not in _instructions(prepared, m) for m in prepared.ordered if m != "CP-2A")
++
++
++def test_the_pinned_block_lists_designation_after_name(tmp_path: Path) -> None:
++    pinned, _ = _prepared(tmp_path, PINS)
++    head = _instructions(pinned, "CP-2A").partition(METHOD_MARK)[0]
++    assert (
++        "`Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | "
++        "Anchor | What the assumption leaves out | Category | Confidence`"
++    ) in head
++    assert "you designate exactly one pinned scenario `Downside`" in head
++
++
++def test_a_valid_table_passes(prepared: Prepared) -> None:
++    assert _issues(prepared, _table(*ROWS)) == ()
++
++
++def test_the_column_may_sit_anywhere_and_be_cased_any_way(prepared: Prepared) -> None:
++    rows = ("s00 | 0 | 0 | control", "s01 | 0.2 | 0.05 |  DOWNSIDE ")
++    text = _table(
++        *rows, header="Scenario ID | EBITDA decline s | Cash-interest increase k |  designation "
++    )
++    assert _issues(prepared, text) == ()
++
++
++@pytest.mark.parametrize(
++    ("rows", "header", "named"),
++    [
++        (
++            ("s00 | Control | 0 | 0 | a", "s01 | Mild | 0.1 | 0 | a"),
++            "Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor",
++            "no `Designation` column",
++        ),
++        (
++            (ROWS[0], ROWS[1], ROWS[2].replace("Downside", "Sensitivity")),
++            HEADER,
++            "exactly one scenario must be `Downside`; found 0",
++        ),
++        (
++            (*ROWS, "s03 | Tail | Downside | 0.4 | 0.1 | a"),
++            HEADER,
++            "exactly one scenario must be `Downside`; found 2",
++        ),
++        (
++            (
++                "s00 | Control | Downside | 0 | 0 | a",
++                ROWS[1],
++                ROWS[2].replace("Downside", "Sensitivity"),
++            ),
++            HEADER,
++            "`Downside` is on the unstressed control row",
++        ),
++        (
++            (ROWS[0], ROWS[1], ROWS[2].replace("Downside", "Worst")),
++            HEADER,
++            "`Worst` is not Control, Downside or Sensitivity",
++        ),
++        (
++            (ROWS[0], "s01 | Mild | Control | 0.10 | 0 | a", ROWS[2]),
++            HEADER,
++            "`Control` is on a row with a shock",
++        ),
++        (
++            (ROWS[0], "s0b | Again | Control | 0 | 0 | a", ROWS[1], ROWS[2]),
++            HEADER,
++            "more than one `Control` row",
++        ),
++    ],
++    ids=[
++        "no column",
++        "zero downside",
++        "two downside",
++        "downside on control",
++        "unknown value",
++        "control with a shock",
++        "two controls",
++    ],
++)
++def test_one_issue_names_the_broken_rule(
++    prepared: Prepared, rows: tuple[str, ...], header: str, named: str
++) -> None:
++    issues = _issues(prepared, _table(*rows, header=header))
++    assert len(issues) == 1
++    assert issues[0].startswith("Downside designation (CP-2A table T2DS.1): ")
++    assert named in issues[0]
++
++
++@pytest.mark.parametrize("zero", ["0%", "—", "n/a", "None", "0.00000"])
++def test_a_control_row_with_a_written_zero_passes(prepared: Prepared, zero: str) -> None:
++    rows = (f"s00 | Control | Control | {zero} | {zero} | a", ROWS[1], ROWS[2])
++    assert _issues(prepared, _table(*rows)) == ()
++
++
++_ZEROS = ["0%", "—", "n/a", "None", "0.00000"]
++
++
++@pytest.mark.parametrize("zero", _ZEROS)
++def test_a_lone_control_row_with_a_written_zero_is_no_stressed_row(
++    prepared: Prepared, zero: str
++) -> None:
++    assert _issues(prepared, _table(f"s00 | Control | Control | {zero} | {zero} | a")) == ()
++
++
++@pytest.mark.parametrize("zero", _ZEROS)
++def test_a_lone_control_row_with_one_zero_and_one_written_zero_is_silent(
++    prepared: Prepared, zero: str
++) -> None:
++    assert _issues(prepared, _table(f"s00 | Control | Control | 0 | {zero} | a")) == ()
++
++
++def test_a_lone_zero_row_without_a_designation_column_is_silent(prepared: Prepared) -> None:
++    header = "Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor"
++    assert _issues(prepared, _table("s00 | Control | 0% | 0% | a", header=header)) == ()
++
++
++def test_shocks_the_parser_cannot_read_are_no_proof_of_stress(
++    prepared: Prepared, caplog: pytest.LogCaptureFixture
++) -> None:
++    rows = (
++        "s00 | C | Control | 0% | 0% | a",
++        "s01 | M | Sensitivity | 20% | 5% | a",
++        "s02 | S | Sensitivity | 40% | 5% | a",
++    )
++    with caplog.at_level(logging.WARNING):
++        assert _issues(prepared, _table(*rows)) == ()
++    assert _unchecked(caplog) == [
++        (
++            "CP-2A designation not checked: T2DS.1 stress cannot be determined because one or more "
++            "shock cells are unreadable"
++        )
++    ]
++
++
++def test_a_lone_control_row_with_a_shock_is_one_issue(prepared: Prepared) -> None:
++    issues = _issues(prepared, _table("s00 | Control | Control | 0.1 | 0 | a"))
++    assert len(issues) == 1
++    assert "`Control` is on a row with a shock" in issues[0]
++
++
++def test_a_control_row_with_a_readable_shock_still_fails(prepared: Prepared) -> None:
++    rows = ("s00 | Control | Control | 0.1 | 0 | a", ROWS[1], ROWS[2])
++    issues = _issues(prepared, _table(*rows))
++    assert len(issues) == 1
++    assert "`Control` is on a row with a shock" in issues[0]
++
++
++def test_a_downside_row_with_an_unreadable_shock_is_not_proof_of_zero(prepared: Prepared) -> None:
++    rows = (ROWS[0], ROWS[1], "s02 | Severe | Downside | 0 | n/a | a")
++    assert _issues(prepared, _table(*rows)) == ()
++
++
++def test_a_table_without_a_stressed_row_is_left_to_the_reader(
++    prepared: Prepared, caplog: pytest.LogCaptureFixture
++) -> None:
++    with caplog.at_level(logging.WARNING):
++        assert _issues(prepared, _table(ROWS[0])) == ()
++    assert _unchecked(caplog) == []
++
++
++def test_a_not_supplied_gap_is_left_to_the_reader(prepared: Prepared) -> None:
++    text = _table("Not supplied: no source states a stress", header="Item")
++    assert _issues(prepared, text) == ()
++
++
++def test_a_gap_after_a_prose_basis_line_does_not_silence_a_readable_table(
++    prepared: Prepared,
++) -> None:
++    """(1) A `Basis: T2DS.1.` line and a `Not supplied:` bullet precede the tagged table."""
++    text = (
++        "## Findings\n\nBasis: T2DS.1.\n- Not supplied: a covenant\n\n"
++        "<!-- table-id: T2DS.1 -->\n"
++        "| Scenario ID | Name | EBITDA decline s | Cash-interest increase k |\n|---|---|---|---|\n"
++        "| s00 | Control | 0 | 0 |\n| s01 | Mild | 0.10 | 0 |\n"
++    )
++    issues = _issues(prepared, text)
++    assert len(issues) == 1
++    assert "no `Designation` column" in issues[0]
++
++
++def test_a_later_gaps_bullet_does_not_silence_an_untagged_register(prepared: Prepared) -> None:
++    """(2) T2DS.1 is a heading register; a `## Gaps` bullet follows it."""
++    text = (
++        "## Findings\n\n### T2DS.1 Downside scenarios\n\n"
++        "| Scenario ID | Name | EBITDA decline s | Cash-interest increase k |\n|---|---|---|---|\n"
++        "| s00 | Control | 0 | 0 |\n| s01 | Mild | 0.10 | 0 |\n\n"
++        "## Gaps\n\n- Not supplied: a covenant\n"
++    )
++    issues = _issues(prepared, text)
++    assert len(issues) == 1
++    assert "no `Designation` column" in issues[0]
++
++
++@pytest.mark.parametrize(
++    "gap", ["[Insufficient Information]", "Not provided: no source", "Not available"]
++)
++def test_other_gap_words_in_the_register_are_left_to_the_reader(
++    prepared: Prepared, gap: str
++) -> None:
++    """(a) `GAP_WORDS` other than `Not supplied`, in a table that reads."""
++    assert _issues(prepared, _table(gap, header="Item")) == ()
++
++
++def test_a_gap_row_under_the_shock_header_is_not_a_stressed_scenario(prepared: Prepared) -> None:
++    """(b) The gap row never counts as stressed, so the table has no stressed row."""
++    header = "Scenario ID | Name | EBITDA decline s | Cash-interest increase k"
++    gap = "Not supplied: no source | | |"
++    assert _issues(prepared, _table(gap, header=header)) == ()
++    control = "s00 | Control | 0 | 0"
++    assert _issues(prepared, _table(control, gap, header=header)) == ()
++    stressed = "s02 | Severe | 0.20 | 0.05"
++    issues = _issues(prepared, _table(gap, stressed, header=header))
++    assert len(issues) == 1
++    assert "no `Designation` column" in issues[0]
++
++
++def test_an_unreadable_table_holding_only_gap_wording_is_a_gap(prepared: Prepared) -> None:
++    """The third row has three cells under two columns, so `register_table` refuses the table
++    and the fallback reads its cells: all of them are gap wording."""
++    text = _table(
++        "Not supplied: no source | Not supplied: y",
++        "[Insufficient Information] | Not supplied: y | Not available",
++        header="Item | Note",
++    )
++    assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
++    assert _issues(prepared, text) == ()
++
++
++def test_an_unreadable_table_with_a_filled_cell_is_not_a_gap(
++    prepared: Prepared, caplog: pytest.LogCaptureFixture
++) -> None:
++    """Not a gap, so it reaches the designation check, which cannot read it: no issue, one
++    WARNING (brief 5, superseding A1's one-issue rule)."""
++    text = _table(
++        "Not supplied: no source | 0.20 | 0.05 | x",
++        header="Item | EBITDA decline s | Cash-interest increase k",
++    )
++    assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
++    with caplog.at_level(logging.WARNING):
++        assert _issues(prepared, text) == ()
++    assert _unchecked(caplog)
++
++
++def test_an_unreadable_table_with_no_separator_keeps_its_first_line(
++    prepared: Prepared, caplog: pytest.LogCaptureFixture
++) -> None:
++    """(L1) With no separator the second line is a data line, not a divider to skip."""
++    text = "## Findings\n\n<!-- table-id: T2DS.1 -->\n| Not supplied: a |\n| Not supplied: b |\n"
++    assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
++    assert _issues(prepared, text) == ()
++    filled = text.replace("Not supplied: b", "s01 | 0.1 | 0")
++    with caplog.at_level(logging.WARNING):
++        assert _issues(prepared, filled) == ()
++    assert _unchecked(caplog)
++
++
++def test_a_row_with_shocks_is_not_a_gap_row_whatever_its_first_cell_says(
++    prepared: Prepared,
++) -> None:
++    """(L2) The row's first filled cell opens with a gap word but its shock cells hold shocks."""
++    header = "Scenario ID | EBITDA decline s | Cash-interest increase k"
++    control = "s00 | 0 | 0"
++    row = "Not supplied: label | 0.20 | 0.05"
++    issues = _issues(prepared, _table(control, row, header=header))
++    assert len(issues) == 1
++    assert "no `Designation` column" in issues[0]
++    blank = "Not supplied: label | | "
++    assert _issues(prepared, _table(control, blank, header=header)) == ()
++
++
++def test_no_t2ds_1_and_a_gate_block_without_one_ask_nothing(prepared: Prepared) -> None:
++    assert _issues(prepared, "## Findings\n\nnothing\n") == ()
++    blocked = "---\nmodule_status: Blocked\n---\n## Gate\n\nsources missing\n"
++    assert _issues(prepared, blocked) == ()
++
++
++def _unchecked(caplog: pytest.LogCaptureFixture) -> list[str]:
++    return [
++        r.getMessage()
++        for r in caplog.records
++        if r.levelno == logging.WARNING
++        and r.getMessage().startswith("CP-2A designation not checked: ")
++    ]
++
++
++def test_an_unread_not_supplied_prose_gap_is_no_issue_and_one_warning(
++    prepared: Prepared, caplog: pytest.LogCaptureFixture
++) -> None:
++    text = "## Findings\n\n### T2DS.1 Scenarios\n\nNot supplied: no source states a stress.\n"
++    with caplog.at_level(logging.WARNING):
++        assert _issues(prepared, text) == ()
++    assert len(_unchecked(caplog)) == 1
++
++
++def test_an_unread_header_is_no_issue_and_one_warning(
++    prepared: Prepared, caplog: pytest.LogCaptureFixture
++) -> None:
++    text = _table(
++        "s00 | Control | 0.1 | 0 | a",
++        "s01 | Severe | 0.2 | 0.05 | b",
++        header="Scenario | EBITDA haircut | Rate shock | Designation",
++    )
++    with caplog.at_level(logging.WARNING):
++        assert _issues(prepared, text) == ()
++    assert len(_unchecked(caplog)) == 1
++
++
++def test_a_ragged_row_is_no_issue_and_one_warning(
++    prepared: Prepared, caplog: pytest.LogCaptureFixture
++) -> None:
++    text = _table(ROWS[1], ROWS[2], header="Scenario ID | Name | Designation | Anchor | Note")
++    assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
++    with caplog.at_level(logging.WARNING):
++        assert _issues(prepared, text) == ()
++    assert len(_unchecked(caplog)) == 1
++
++
++def test_an_unreadable_table_under_the_pins_is_left_to_the_pinned_check_which_is_unchanged(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    text = _table(ROWS[1], ROWS[2], header="Scenario ID | Name | Designation | Anchor | Note")
++    pinned, _ = _prepared(tmp_path, PINS)
++    with caplog.at_level(logging.WARNING):
++        assert _issues(pinned, text) == ()
++
++
++def test_instructions_without_the_marker_keep_their_verdicts(prepared: Prepared) -> None:
++    old = f"# CP-2A\n\n{METHOD_MARK}method\n"
++    assert (
++        _issues(
++            prepared,
++            _table(
++                ROWS[1],
++                ROWS[2],
++                header="Scenario | EBITDA decline s | Cash-interest increase k | x",
++            ),
++            old,
++        )
++        == ()
++    )
++    assert _issues(prepared, "## Findings\n", old) == ()
++
++
++def _retained(name: str) -> str:
++    return "## Findings\n\n" + (FIXTURES / name).read_text(encoding="utf-8")
++
++
++def _with_designation(text: str) -> str:
++    """The table with a Designation cell after its first column: first row Control, last row
++    Downside, those between Sensitivity (written by hand here, not by the code under test)."""
++    lines = text.splitlines()
++    first = next(i for i, line in enumerate(lines) if line.startswith("| "))
++    data = [i for i in range(first + 2, len(lines)) if lines[i].startswith("|")]
++    out = list(lines)
++    for at in (first, first + 1, *data):
++        cells = lines[at].strip().strip("|").split("|")
++        if at == first:
++            value = " Designation "
++        elif at == first + 1:
++            value = "---"
++        else:
++            value = (
++                " Control "
++                if at == data[0]
++                else " Downside "
++                if at == data[-1]
++                else " Sensitivity "
++            )
++        cells.insert(1, value)
++        out[at] = "|" + "|".join(cells) + "|"
++    return "\n".join(out) + "\n"
++
++
++@pytest.mark.parametrize("name", ["CP-2A-T2DS.1.md", "CP-2A-T2DS.1-sol-001.md"])
++def test_retained_real_tables_lack_the_column_and_pass_with_it(
++    prepared: Prepared, name: str
++) -> None:
++    """Retained real output, TransDigm as of 2024-09-30, outdated alternative-issuer evidence;
++    table-scope only."""
++    text = _retained(name)
++    issues = _issues(prepared, text)
++    assert len(issues) == 1
++    assert "no `Designation` column" in issues[0]
++    assert _issues(prepared, _with_designation(text)) == ()
+diff --git a/tests/test_cp2g_downside_copy.py b/tests/test_cp2g_downside_copy.py
+new file mode 100644
+index 000000000..8bf45d25e
+--- /dev/null
++++ b/tests/test_cp2g_downside_copy.py
+@@ -0,0 +1,183 @@
++"""CP-2G copies CP-2A's designated Downside row (source:
++`docs/rulings/2026-12-06-cp2a-downside-designation.md`:
++"tell CP-2G to copy the Downside row"). Expected values are written by hand."""
++
++import logging
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.method_specs import METHOD_MARK
++from deploy_workflow.owners import cpos_forecast
++from deploy_workflow.owners import cpos_launch_prompts as prompts
++from deploy_workflow.owners.cpos import HandoffTask
++from deploy_workflow.owners.cpos_launch import _shock_issues
++from tests.quality_loop.test_d_orc_008_pins import _prepared
++
++MARKER = "CP-2G downside copy contract v1"
++FIXTURES = Path(__file__).parent / "fixtures" / "tdg_sol_high_2026_11_13"
++CP1 = (FIXTURES / "CP-1-tables.md").read_text(encoding="utf-8")
++BLOCK = (FIXTURES / "CP-2G-forecast-block.md").read_text(encoding="utf-8")
++DESIGNATED = (
++    "## Findings\n\n<!-- table-id: T2DS.1 -->\n"
++    "| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k |\n"
++    "|---|---|---|---|---|\n"
++    "| s00 | Control | Control | 0 | 0 |\n"
++    "| s01 | Mild | Sensitivity | 0.10 | 0.30 |\n"
++    "| s02 | Severe | Downside | 0.20 | 0.05 |\n"
++    "| s03 | Tail | Sensitivity | 0.40 | 0.30 |\n"
++)
++OLDER = (
++    "## Findings\n\n<!-- table-id: T2DS.1 -->\n"
++    "| Scenario ID | Name | EBITDA decline s | Cash-interest increase k |\n"
++    "|---|---|---|---|\n"
++    "| s00 | Control | 0 | 0 |\n"
++    "| s01 | Mild | 0.10 | 0.30 |\n"
++    "| s02 | Severe | 0.20 | 0.05 |\n"
++)
++WITH_MARKER = f"intro\n\n{MARKER}. copy the Downside row.\n\n{METHOD_MARK}method"
++WITHOUT_MARKER = f"intro\n\n{METHOD_MARK}method"
++
++
++def _inputs(rate: str, decline: str = "0.2") -> cpos_forecast.ForecastInputs:
++    block = BLOCK.replace('"rate_increase": "0.0184"', f'"rate_increase": "{rate}"')
++    block = block.replace('"ebitda_decline": "0.2"', f'"ebitda_decline": "{decline}"')
++    return cpos_forecast.parse(block, CP1)
++
++
++def _issues(
++    inputs: cpos_forecast.ForecastInputs, cp2a: str, instructions: str = WITH_MARKER
++) -> tuple[str, ...]:
++    run = _prepared_run()
++    task = HandoffTask(run, "CP-2G", instructions.encode(), {}, {"CP-2A": cp2a.encode()}, 1, ())
++    return _shock_issues(task, inputs)
++
++
++_RUN: list = []
++
++
++def _prepared_run():  # the run record only; _shock_issues reads none of it
++    if not _RUN:
++        import tempfile
++
++        _RUN.append(_prepared(Path(tempfile.mkdtemp()), None)[0].plan.run)
++    return _RUN[0]
++
++
++def test_the_forecast_block_states_the_downside_copy_contract() -> None:
++    block = prompts.FORECAST_BLOCK
++    assert prompts.CP2G_DOWNSIDE_COPY_CONTRACT == MARKER
++    assert f"\n\n{MARKER}." in "\n\n" + block
++    rule = block.partition(f"\n\n{MARKER}.")[2]
++    for word in ("T2DS.1", "`Designation`", "`Downside`", "no `Designation` column", "null"):
++        assert word in rule
++    assert "copied unchanged from one CP-2A scenario row" in block  # the older wording stays
++
++
++def test_a_shock_equal_to_the_downside_row_passes() -> None:
++    assert _issues(_inputs("0.05"), DESIGNATED) == ()
++
++
++def test_a_shock_equal_to_a_sensitivity_row_names_the_downside_pair() -> None:
++    issues = _issues(_inputs("0.30", "0.10"), DESIGNATED)
++    assert len(issues) == 1
++    assert "0.20 / 0.05" in issues[0]
++    assert "`Downside`" in issues[0]
++    assert "null" in issues[0]
++
++
++def test_the_control_pair_is_not_the_downside() -> None:
++    assert len(_issues(_inputs("0", "0"), DESIGNATED)) == 1
++
++
++def test_a_null_shock_passes() -> None:
++    inputs = _inputs("0.05").model_copy(update={"downside_shock": None})
++    assert _issues(inputs, DESIGNATED) == ()
++
++
++def test_the_decimal_comparison_ignores_trailing_zeros() -> None:
++    assert _issues(_inputs("0.0500", "0.2000"), DESIGNATED) == ()
++
++
++def test_without_the_marker_any_scenario_row_passes() -> None:
++    assert _issues(_inputs("0.30", "0.10"), DESIGNATED, WITHOUT_MARKER) == ()
++    issues = _issues(_inputs("0.07"), DESIGNATED, WITHOUT_MARKER)
++    assert len(issues) == 1
++    assert "copy one CP-2A scenario" in issues[0]
++
++
++def test_a_cp_2a_without_a_designation_column_keeps_the_older_verdicts() -> None:
++    assert "Designation" not in OLDER
++    assert _issues(_inputs("0.30", "0.10"), OLDER) == ()
++    assert len(_issues(_inputs("0.07"), OLDER)) == 1
++
++
++@pytest.mark.parametrize(
++    "designations",
++    [("Sensitivity", "Sensitivity", "Sensitivity"), ("Downside", "Downside", "Sensitivity")],
++    ids=["none", "two"],
++)
++def test_a_designation_that_is_not_exactly_one_downside_keeps_the_older_verdicts(
++    designations: tuple[str, ...],
++) -> None:
++    cp2a = DESIGNATED
++    for old, new in zip(
++        ("Sensitivity | 0.10", "Downside | 0.20", "Sensitivity | 0.40"), designations, strict=True
++    ):
++        cp2a = cp2a.replace(old, f"{new} | {old.partition('| ')[2]}")
++    assert cp2a.count("Downside") == designations.count("Downside")
++    assert _issues(_inputs("0.30", "0.10"), cp2a) == ()
++    assert len(_issues(_inputs("0.07"), cp2a)) == 1
++
++
++def test_an_unreadable_downside_row_keeps_the_older_verdicts(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    cp2a = DESIGNATED.replace("0.20 | 0.05", "20% | 5 points")
++    with caplog.at_level(logging.WARNING):
++        assert _issues(_inputs("0.30", "0.10"), cp2a) == ()
++
++
++@pytest.mark.parametrize(("rate", "decline"), [("0.05", "0.20"), ("0", "0")])
++def test_a_downside_row_that_is_not_stressed_is_not_copied(rate: str, decline: str) -> None:
++    cp2a = (
++        "## Findings\n\n<!-- table-id: T2DS.1 -->\n"
++        "| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k |\n"
++        "|---|---|---|---|---|\n"
++        "| s00 | Control | Control | 0 | 0 |\n"
++        "| s02 | Severe | Downside | 0 | 0 |\n"
++    )
++    assert _issues(_inputs(rate, decline), cp2a) == ()
++
++
++def test_retained_real_block_keeps_its_verdict_without_a_designation() -> None:
++    """Retained real output, TransDigm as of 2024-09-30, outdated alternative-issuer evidence;
++    block-scope only. The module sent 0.2 / 0.0184, which is no row of its CP-2A table (0 / 0,
++    0.2 / 0.3, 0.4 / 0.3), so it is sent back, with or without the marker."""
++    cp2a = "## Findings\n\n" + (FIXTURES / "CP-2A-T2DS.1.md").read_text(encoding="utf-8")
++    assert "Designation" not in cp2a
++    for instructions in (WITH_MARKER, WITHOUT_MARKER):
++        issues = _issues(_inputs("0.0184"), cp2a, instructions)
++        assert len(issues) == 1
++        assert "(0.2 / 0.0184) is not a CP-2A scenario" in issues[0]
++        assert "0.2000 / 0.3000" in issues[0]
++    assert _issues(_inputs("0.3000", "0.2000"), cp2a) == ()
++
++
++def test_a_readable_downside_row_with_another_unreadable_row_logs_no_fail_open(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    cp2a = DESIGNATED.replace("0.10 | 0.30", "n/a | n/a")
++    with caplog.at_level(logging.WARNING):
++        issues = _issues(_inputs("0.30", "0.40"), cp2a)
++    assert len(issues) == 1
++    assert "is not CP-2A's Downside row" in issues[0]
++    assert not [r for r in caplog.records if "not checked against downside_shock" in r.getMessage()]
++
++
++def test_the_rule_states_each_ruling_d3_fallback_case() -> None:
++    rule = " ".join(prompts.DOWNSIDE_COPY_RULE.split())
++    assert "has no `Designation` column" in rule
++    assert "has not exactly one `Downside`" in rule
++    assert "shocks that do not read or are not stressed, copy any scenario row" in rule
++    assert "stays null when no shock was supplied or no row can be copied" in rule
+diff --git a/tests/test_cpos_launch.py b/tests/test_cpos_launch.py
+index f8de6a1b9..79875ff91 100644
+--- a/tests/test_cpos_launch.py
++++ b/tests/test_cpos_launch.py
+@@ -1891,13 +1891,19 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
+ # 2026-12-06 (D-03 / H5): _VOICE_HEAD adds 175 chars of \| pipe-escaping and table-id placement
+ # guidance before METHOD_MARK; only relative_value (+2,090) and short_snapshot (+510) exceed
+ # their prior ceilings, while the other nine ceilings hold unchanged.
++# 2026-12-06 (#465, CP-2A downside designation / CP-2G downside copy): the CP-2A `Designation`
++# paragraph and pinned column list (STRESS_BLOCK, cpos_launch_prompts.py) plus DOWNSIDE_COPY_RULE /
++# CP2G_DOWNSIDE_COPY_CONTRACT add +943 chars to covenant_refinancing, credit_snapshot,
++# deep_credit_assessment and distressed_restructuring and +526 to lite_credit_assessment; only
++# lite_credit_assessment exceeds its prior ceiling (+523) and rises to 697,746, while the other
++# ten ceilings hold unchanged.
+ INSTRUCTION_BUDGET = {
+     "credit_screening": 346_500,
+     "deep_credit_assessment": 1_903_059,
+     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
+     # Deep's request, so Deep's ceiling bounds any custom selection.
+     "custom": 1_903_059,
+-    "lite_credit_assessment": 697_223,
++    "lite_credit_assessment": 697_746,
+     "credit_snapshot": 1_667_319,
+     "covenant_refinancing": 1_157_279,
+     "distressed_restructuring": 1_188_321,
+diff --git a/tests/test_cpos_launch_tables.py b/tests/test_cpos_launch_tables.py
+index 77a8cae5e..ddf509b8e 100644
+--- a/tests/test_cpos_launch_tables.py
++++ b/tests/test_cpos_launch_tables.py
+@@ -535,11 +535,11 @@ def test_forward_credit_coverage_refuses_a_ratio_the_calculation_contradicts():
+     for stated in ("1.232", "1.2317", "Not supplied: not assessed"):
+         changed = text.replace(row, row.replace("1.23", stated))
+         assert coverage_issues("CP-2G", changed, money="US$m") == (), stated
+-    # FY+2 downside cover, 270.816 / 36.3 = 7.4605...: the second year is bound too.
+-    row = "| interest cover (Downside) | FY2027E | 7.46 | x |"
+-    changed = text.replace(row, row.replace("7.46", "10.26"))
++    # FY+2 downside cover, 270.816 / 34.65 = 7.8158...: the second year is bound too.
++    row = "| interest cover (Downside) | FY2027E | 7.82 | x |"
++    changed = text.replace(row, row.replace("7.82", "10.26"))
+     (issue,) = coverage_issues("CP-2G", changed, money="US$m")
+-    assert "DOWNSIDE" in issue and "write `7.46`" in issue
++    assert "DOWNSIDE" in issue and "write `7.82`" in issue
+ 
+ 
+ def _ratio_handoff(values: dict[str, str], *, cash: str = "0", **changes: object) -> str:
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index 12e36c90c..ec3d81176 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -1359,7 +1359,7 @@ async function checkForecastPresentation(report, page, channel) {
+     .getByRole("group", { name: "Net leverage view", exact: true })
+     .getByRole("button", { name: "Table", exact: true })
+     .click();
+-  // The base is 388 / 315 = 1.23x and the downside is 454.6 / 252 = 1.80x.
++  // The base is 388 / 315 = 1.23x and the downside is 452.8 / 252 = 1.80x.
+   // FY2026E follows reported FY2025; CP-1 prints 500 of maturities for that year. §1.1 draws the
+   // written `FY2026E` as `FY26E`.
+   const byCase = leverage.getByRole("table", { name: "Net leverage by case", exact: true });
+diff --git a/web/src/pages/connected/report/Downside.test.tsx b/web/src/pages/connected/report/Downside.test.tsx
+index 14b5a60cd..b29ffdbef 100644
+--- a/web/src/pages/connected/report/Downside.test.tsx
++++ b/web/src/pages/connected/report/Downside.test.tsx
+@@ -508,6 +508,19 @@ it("reads retained CP-2A scenario and metric registers without losing units, sig
+   expect(tile()).not.toHaveTextContent(/Calculation status|negative FCF is a valid numerator/);
+ });
+ 
++it("reads typed T2DS.1 cases the same with an added Designation column", () => {
++  const plain = downsideView(typedEntry());
++  const source = typedEntry();
++  const register = source.sections[1]?.blocks[0];
++  if (register?.type !== "table") throw new Error("scenario register missing");
++  register.headers.splice(1, 0, "Designation");
++  const labels = ["Control", "Sensitivity", "Downside", "Sensitivity"];
++  register.rows.forEach(({ cells }, at) => cells.splice(1, 0, labels[at] ?? ""));
++  const data = downsideView(source);
++  expect(plain?.cases.length).toBe(4);
++  expect(data?.cases).toEqual(plain?.cases);
++});
++
+ it("does not attach a rounded summary label to a different exact shock pair", () => {
+   const source = typedEntry();
+   const register = source.sections[1]?.blocks[0];
+@@ -633,6 +646,30 @@ it("shows no case legend when no measure of the results can be placed", () => {
+   expect(container.querySelector('[data-part="legend"]')).toBeNull();
+ });
+ 
++it("reads the scenarios by header, so a Designation column after Name changes no case", () => {
++  const plain = entry("0.10 (10%)", "50.00");
++  const designated = structuredClone(plain);
++  const register = designated.sections[0]?.blocks[0] as Table;
++  register.headers.splice(2, 0, "Designation");
++  register.rows.forEach((row, i) => row.cells.splice(2, 0, i === 0 ? "Control" : "Downside"));
++  const view = downsideView(designated);
++  expect(
++    view?.cases.map(({ id, name, decline, interest, anchor, confidence }) => [
++      id,
++      name,
++      decline,
++      interest,
++      anchor,
++      confidence,
++    ]),
++  ).toEqual([
++    ["c", "Observed period", "0", "0", "LTM to 2025-03-31", ""],
++    ["a", "Lower margin", "0.10 (10%)", "0", "Stress assumption", "Medium"],
++  ]);
++  expect(view?.cases).toEqual(downsideView(plain)?.cases);
++  expect(view?.control?.id).toBe("c");
++});
++
+ it("resolves T2DS.1 by tableId under a reworded heading and rejects T2DS.10 prefix collisions", () => {
+   const source = entry("0.10 (10%)", "50.00");
+   const casesSection = source.sections[0];
+diff --git a/web/src/pages/connected/report/Downside.tsx b/web/src/pages/connected/report/Downside.tsx
+index ee0e78c09..10828cf71 100644
+--- a/web/src/pages/connected/report/Downside.tsx
++++ b/web/src/pages/connected/report/Downside.tsx
+@@ -93,22 +93,27 @@ export function registerOrTitled(
+   return source === "id" ? undefined : namedTable(entry, title, headers);
+ }
+ 
+-function scenario({ line, cells }: Row): Scenario {
+-  const [
+-    id = "",
+-    name = "",
+-    decline = "",
+-    interest = "",
+-    anchor = "",
+-    scope = "",
+-    category = "",
+-    confidence = "",
+-  ] = cells;
+-  return { line, id, name, decline, interest, anchor, scope, category, confidence };
++/**
++ * One T2DS.1 row read by header name, so an optional column (`Designation`, written after `Name`
++ * since the CP-2A designation contract) leaves every case as it was.
++ */
++function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
++  const at = (name: string) => cells[headers.indexOf(name)] ?? "";
++  return {
++    line,
++    id: at("Scenario ID"),
++    name: at("Name"),
++    decline: at("EBITDA decline s"),
++    interest: at("Cash-interest increase k"),
++    anchor: at("Anchor"),
++    scope: at("What the assumption leaves out"),
++    category: at("Category"),
++    confidence: at("Confidence"),
++  };
+ }
+ 
+ function typedScenarioCases(entry: OutputEntry, register: Table): Scenario[] {
+-  if (register.headers.join("|") !== TYPED_SCENARIOS.join("|")) return [];
++  if (!TYPED_SCENARIOS.every((header) => register.headers.includes(header))) return [];
+   const summary = namedTable(entry, "Downside stress", [
+     "Case",
+     "EBITDA fall / cash-interest increase",
+@@ -247,8 +252,8 @@ export function downsideView(entry: OutputEntry) {
+     ? registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", TYPED_SCENARIOS)
+     : undefined;
+   const cases: Scenario[] =
+-    register?.headers.join("|") === SCENARIOS.join("|")
+-      ? register.rows.map(scenario)
++    register && SCENARIOS.every((name) => register.headers.includes(name))
++      ? register.rows.map((row) => scenario(register.headers, row))
+       : written
+         ? writtenCases(written)
+         : typedRegister

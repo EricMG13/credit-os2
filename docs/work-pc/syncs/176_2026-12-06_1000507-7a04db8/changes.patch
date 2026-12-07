@@ -1,0 +1,1338 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index b07292af1..b6ef498ac 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,30 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-06 — PR manager: #459 lands as integration PR #479 (Signal pins and RV purge Lows)
++
++- **Scope:** #459 head `25cea0b90` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #459's branch.
++- **Reviews:**
++  - `mx-adversary` on #459: Lows only.
++  - `/security-review`: no findings.
++  - `/code-review`: 3 important findings and 2 nits. The 3 important findings and the ring nit were fixed test-first by `mx-feature`. The CI bandit ratchet's new B608 was fixed with a static SQL literal.
++  - `mx-adversary` re-review of round 1: 2 Medium (M1 epoch freeze, M2 purge compaction), fixed in round 2. The round-2 re-review closed M1 and L3 but M2 stayed open: the pending compaction lived only in memory and the UI could not purge again. Round 3: `mx-autonomous` root cause and plan, then a fresh `mx-feature`: every desk connection sets `secure_delete`, an owed compaction is stored in the side table `store_compaction`, and the desk worker retries it at most every 15 minutes.
++- **Ledger:**
++  - #459 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
++  - PM fix epoch ordering: agent=mx-feature fix-rounds=1 gates-first-pass=n.
++  - PM fix purge result: agent=mx-feature fix-rounds=1 gates-first-pass=n.
++  - PM fix rollback generation: agent=mx-feature fix-rounds=1 gates-first-pass=y.
++  - PM fix ring nit: agent=mx-feature fix-rounds=1 gates-first-pass=y.
++  - PM fix B608: agent=mx-scaffold fix-rounds=0 gates-first-pass=n.
++  - PM fix M1 self-healing epochs: agent=mx-feature fix-rounds=2 gates-first-pass=n.
++  - PM fix M2 purge always compacts: agent=mx-feature fix-rounds=2 gates-first-pass=y.
++  - PM fix L3 unmigrated column: agent=mx-feature fix-rounds=2 gates-first-pass=n.
++  - PM fix M2 owed compaction (after `mx-autonomous`): agent=mx-feature fix-rounds=3 gates-first-pass=n.
++- **Not verified:**
++  - No browser check (no UI change).
++  - Full and slow suites not run.
++  - Multi-process publisher/desk runs not tested; the legacy-store compaction path is simulated, not run on a real old store.
++
+ ## 2026-12-06 — PR manager: #460 lands as integration PR #478 (screen sharing and alert authorisation)
+ 
+ - **Scope:** #460 head `34eb13b49` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #460's branch. The owner ruled on 2026-12-06 that a disabled owner's shared screens with non-private selectors stay visible while their alerts pause.
+@@ -955,34 +979,3 @@ passes, rotated 10 px text fails as `text at 10.0px`. Fix (`df62bce36`): scale b
+ - T17: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. model=sonnet effort=low/unverified cost=subscription.
+ - CI: `checks.yml` run 46877785918 on `897fecb5b`: success.
+ - Not verified: skew or non-uniform SVG transforms; a rendered scatter page (S3's render check covers it at L-S3b).
+-
+-## 2026-12-02 — Design grill L-S2d: Overview gauges read CP-1 through the module page's reader (`a3b891f10`)
+-
+-`design/base` `6e7caa9ad` → `a3b891f10`. S2 (5): `aee90ec2` (key), `ad8a4e50`, `0780d890` (controller key amendment:
+-MetricTile draws "<period> · <basis>" in one span, so the exact "Adjusted"/"Reported" texts become anchored
+-`/^\S+ · Adjusted$/`-style matches, basis still exact), `ea3b940f`, `8f0d5b77`; `web/` equals `design/s2-display-kit`. No code
+-commit edits a key. Item T (C-S2-T): the Overview credit-gauge strip reads CP-1 through `foundationGaugeReading` (typed
+-Coverage data first, chart table second) with that source's basis tag and written net pro forma; the change on both pages
+-comes from one `gaugeChange` → `changeBetween`, so a gap year, a half-year against a year, or ends not a year apart draw
+-no badge on either page. On the proof handoff only the trace drawer's basis text changes ("Leverage table"). Gates: `npm
+---prefix web run gates` 1 on two load-sensitive tests (`ConnectedApp.test.tsx`, `CustomRun.test.tsx`; 266/266 alone), the
+-remaining steps 0; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate `--base 6e7caa9ad` 0; `--checks security` 0;
+-Fallow 0; gitleaks 0. S2's planned landings are complete.
+-
+-- S2-itemT: agent=mx-scaffold+mx-feature fix-rounds=2 gates-first-pass=n (round 0 High, the Overview badge without the period check; round 1 Medium, end dates dropped; round 2 approve). model=sonnet effort=low+medium/unverified cost=subscription.
+-- CI: `checks.yml` run 46875113282 on `1026f3ce4`: first attempt failed on two `ConnectedApp.test.tsx` timeouts at 5,000 ms (the file took 490 s; load-sensitive); rerun of the failed job success.
+-
+-## 2026-12-02 — Design grill D-6: one direction rule for `tone()` and Coverage's Trend (`3b0b48ae1`)
+-
+-`design/base` `63313a49b` → `3b0b48ae1` (docs only; `mx-architect`, Fable). Owner approved C-D5-2 (c) ("4. yes"). §1.9.2 gains
+-"The direction rule": one 15-row table gives each measure its better direction, endpoint rule, `tone()` keys and Coverage
+-fields. The three multiples (both leverage rows and EBITDA / cash interest) have a direction only when both endpoints are
+-read and neither is below zero, and a zero endpoint is judged. C-D6 (coordinator, financial meaning, reported to the owner):
+-a negative cover gets no direction in the badge or in Trend. –0.70x → –0.20x can be interest rising from 100 to 350, so
+-judging it by the change would be wrong; Coverage's code moves to `DESIGN.md`'s "a negative multiple" row. `DESIGN.md`: the
+-leverage row reads "zero or positive multiples only", a gross debt row is added (S2 item A), and a pointer to §1.9.2.
+-`01` records C-D5-2 (c) and C-D6. Checks: the §1.9 compare is identical (530 lines each side); `test_repo_rules.py` 32
+-passed. The code change is T15 (brief written, gitignored), which lands after L-S3b and L-S6b.
+-
+-- D-6: agent=mx-architect fix-rounds=1 gates-first-pass=y (the follow-up applied C-D6; the first draft judged a negative cover).
+-- Not verified: no code ran against the rule (T15's key is unexecuted); `DESIGN.md` still omits net debt, liquidity and free cash flow, which `tone()` judges (end-batch docs pass); saved-screen alerts on the membership change (T15 traces them).
+diff --git a/react_frontend/coverage_engine/live_builder.py b/react_frontend/coverage_engine/live_builder.py
+index a162af317..ea14d2988 100644
+--- a/react_frontend/coverage_engine/live_builder.py
++++ b/react_frontend/coverage_engine/live_builder.py
+@@ -346,7 +346,7 @@ def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjec
+     watchlist = None if deps.preview else deps.watchlist_store
+     owner = None if deps.preview else run_owner_lookup(deps.layout)
+     svc = CoverageService(
+-        ring=SnapshotRing(history_revision_fn=desk.history_revision if desk else (lambda: 0)),
++        ring=SnapshotRing(history_revision_fn=desk.history_revision if desk else None),
+         authorizer=CoverageAuthorizer(watchlist, owner),
+         key_builder=key_for,
+         universe_builder=build_for,
+diff --git a/react_frontend/coverage_engine/live_market.py b/react_frontend/coverage_engine/live_market.py
+index 00edffcac..64330f304 100644
+--- a/react_frontend/coverage_engine/live_market.py
++++ b/react_frontend/coverage_engine/live_market.py
+@@ -39,7 +39,10 @@ def pinned_identities(
+         pins = tuple(identities[key] for key in sorted(identities))
+         if desk is not None:
+             desk.update_pinned_signal_identities(
+-                pins, generation=projection.generation, deadline_s=deadline_s
++                pins,
++                generation=projection.generation,
++                epoch=projection.epoch,
++                deadline_s=deadline_s,
+             )
+             return desk.pinned_signal_identities(deadline_s=0.0)
+         return pins
+diff --git a/react_frontend/coverage_engine/signal_projection.py b/react_frontend/coverage_engine/signal_projection.py
+index 6f22f1f83..0471e0fec 100644
+--- a/react_frontend/coverage_engine/signal_projection.py
++++ b/react_frontend/coverage_engine/signal_projection.py
+@@ -58,6 +58,7 @@ class SignalProjection:
+     news_by_library_key: Mapping[str, Any]
+     linked_identities: tuple[PinnedSignalIdentity, ...]
+     story_count: int
++    epoch: str = ""
+ 
+ 
+ @dataclass(frozen=True)
+@@ -93,7 +94,10 @@ def _load_projection(path: Path) -> SignalProjection | None:
+         for i in raw.get("identities", ())
+     )
+     count = sum(i.get("count7d", 0) for i in news.values())
+-    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count)
++    epoch = raw.get("epoch", "")
++    if not isinstance(epoch, str):
++        raise TypeError("Invalid Signal projection epoch")
++    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count, epoch)
+ 
+ 
+ class SignalProjectionPublisher:
+@@ -121,7 +125,10 @@ class SignalProjectionPublisher:
+                 return False
+             stamp = published_at or datetime.now(UTC).isoformat()
+             data = {"news": payload.get("news", {}), "identities": payload.get("identities", [])}
++            # A lost or absent file starts a new epoch; consumers treat it as a reset.
++            epoch = _read_json(self._path).get("epoch")
+             data.update(generation=candidate_generation, publishedAt=stamp)
++            data["epoch"] = epoch if isinstance(epoch, str) and epoch else market.mint_epoch()
+             self._path.parent.mkdir(parents=True, exist_ok=True)
+             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".cov-sig-", suffix=".tmp")
+             try:
+@@ -166,6 +173,8 @@ class SignalProjectionReader:
+         self._lock = threading.Lock()
+         self._slots = threading.BoundedSemaphore(2)
+         self._last_good: SignalProjection | None = None
++        self._tickets = 0  # one per read, taken when it starts
++        self._accepted_ticket = 0  # the ticket of the read `_last_good` came from
+         self._closed = False
+         self._waiting: set[threading.Event] = set()
+         # Thread startup can block in submit. Pay that cost before serving requests.
+@@ -192,6 +201,8 @@ class SignalProjectionReader:
+         with self._lock:
+             if self._closed:
+                 return _result("disconnected", self._last_good, t0)
++            self._tickets += 1
++            ticket = self._tickets
+             cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
+             if cap <= 0 or not self._slots.acquire(blocking=False):
+                 return _result("locked", self._last_good, t0)
+@@ -216,8 +227,15 @@ class SignalProjectionReader:
+                 _LOG.warning("Signal projection read failed (%s)", type(err).__name__)
+         with self._lock:
+             if proj is not None:
+-                if self._last_good is not None and proj.generation < self._last_good.generation:
+-                    proj = self._last_good
++                last = self._last_good
++                # A read that started before the accepted one may have opened an older file.
++                if last is not None and (
++                    ticket < self._accepted_ticket
++                    or (proj.generation < last.generation and proj.epoch == last.epoch)
++                ):
++                    proj = last
++                else:
++                    self._accepted_ticket = ticket
+                 self._last_good = proj
+                 state = "ok" if proj.story_count or proj.news_by_library_key else "empty"
+             return _result(state, self._last_good, t0)
+@@ -264,7 +282,7 @@ def issuer_identities_with_pin(
+             if desk is not None:
+                 left = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
+                 desk.update_pinned_signal_identities(
+-                    pinned, generation=proj.generation, deadline_s=left
++                    pinned, generation=proj.generation, epoch=proj.epoch, deadline_s=left
+                 )
+     if desk is not None:
+         remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
+diff --git a/react_frontend/coverage_engine/snapshot_store.py b/react_frontend/coverage_engine/snapshot_store.py
+index 53584e8b9..188978d7b 100644
+--- a/react_frontend/coverage_engine/snapshot_store.py
++++ b/react_frontend/coverage_engine/snapshot_store.py
+@@ -1,4 +1,5 @@
+ import json
++import logging
+ import threading
+ import time
+ from collections import OrderedDict
+@@ -9,6 +10,8 @@ from datetime import UTC, datetime
+ from hashlib import sha256
+ from typing import Any
+ 
++_LOG = logging.getLogger(__name__)
++
+ 
+ def _digest(value: Any) -> str:
+     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+@@ -53,7 +56,7 @@ class SnapshotRing:
+         ttl_seconds: float = 900.0,
+         *,
+         clock: Callable[[], float] = time.monotonic,
+-        history_revision_fn: Callable[[], int] = lambda: 0,
++        history_revision_fn: Callable[[], int] | None = None,
+         max_responses: int = 128,
+     ) -> None:
+         self._max_entries, self._max_responses = max_entries, max_responses
+@@ -75,7 +78,19 @@ class SnapshotRing:
+         return len(revisions)
+ 
+     def _current_history(self) -> int:
+-        return max(self._purged_revision, int(self._history_revision_fn()))
++        if self._history_revision_fn is None:  # no store to compare: only purge calls move it
++            return self._purged_revision
++        stored = int(self._history_revision_fn())
++        if stored < self._purged_revision:
++            # The purge hook runs after its commit and the stored revision is read under the
++            # same ordering, so a lower stored value means the store went backwards (replaced).
++            _LOG.warning(
++                "Market history revision fell from %s to %s; the store was replaced.",
++                self._purged_revision,
++                stored,
++            )
++            self._purged_revision = stored
++        return max(self._purged_revision, stored)
+ 
+     def _prune(self) -> int:
+         history, now = self._current_history(), self._clock()
+diff --git a/react_frontend/market.py b/react_frontend/market.py
+index e6b944540..380cde992 100644
+--- a/react_frontend/market.py
++++ b/react_frontend/market.py
+@@ -8,6 +8,7 @@ import logging
+ import sqlite3
+ import stat
+ import threading
++import uuid
+ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+ from contextlib import closing, contextmanager
+ from dataclasses import KW_ONLY, asdict, dataclass, field, replace
+@@ -330,13 +331,20 @@ def admin_reply(
+ # book by (book_path, book_read_at, book_version), read in the same transaction as the rest.
+ 
+ _STORE_VERSION = 2
++_UNMIGRATED = ("no such table: state", "no such column: pinned_signal_generation")
+ _PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
+-_PINS_GENERATION_SQL = """SELECT MAX(pinned_signal_generation,
+-    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
+-    FROM state WHERE id = 1"""
++_PINS_GENERATION_SQL = """SELECT MAX(generation,
++    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities),
++    COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0)), epoch
++    FROM pinned_signal_state WHERE id = 1"""
+ 
+ 
+-_StoredPins = tuple[int, dict[tuple[str, str, str], str], list[sqlite3.Row]]
++def mint_epoch() -> str:
++    """A new projection epoch. The desk never orders epochs: a different epoch resets its pins."""
++    return uuid.uuid4().hex
++
++
++_StoredPins = tuple[int, str, dict[tuple[str, str, str], str], list[sqlite3.Row]]
+ 
+ 
+ class _PinWriteTimeout(Exception):
+@@ -355,6 +363,7 @@ _DECODE_ERRORS = (
+     RecursionError,
+     OverflowError,
+ )
++_COMPACT_RETRY = timedelta(minutes=15)
+ _STORE_TABLES = (
+     """CREATE TABLE IF NOT EXISTS options (
+         id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)""",
+@@ -397,6 +406,18 @@ _STORE_TABLES = (
+         library_key TEXT NOT NULL, name TEXT NOT NULL, cik TEXT NOT NULL,
+         aliases_json TEXT NOT NULL, updated_at TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY (library_key, name, cik))""",
++    # A side table holds the projection epoch; `state` keeps main's columns, including
++    # `pinned_signal_generation`, which is written in step with `generation` here, so main can
++    # reopen this store (it ignores extra tables) and keep its generation. `epoch` names the
++    # projection file's lifetime: a different epoch is a reset.
++    """CREATE TABLE IF NOT EXISTS pinned_signal_state (
++        id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
++        epoch TEXT NOT NULL DEFAULT '')""",
++    # The owed-compaction flag is a side table, not a column of `rv_history_meta`: main's
++    # `_bring_to_shape` refuses a table with extra columns, so a column there would break a
++    # downgrade, while main ignores extra tables.
++    """CREATE TABLE IF NOT EXISTS store_compaction (
++        id INTEGER PRIMARY KEY CHECK (id = 1), pending INTEGER NOT NULL DEFAULT 0)""",
+     *market_history.HISTORY_TABLES,
+ )
+ 
+@@ -461,7 +482,8 @@ def _shape_current(db: sqlite3.Connection) -> bool:
+ def _bring_to_shape(db: sqlite3.Connection) -> None:
+     """Inside a write transaction: create the missing tables and add the columns an older shape
+     lacks. A table already there must hold a leading run of its columns (the older shapes of
+-    this store grew only at the end); any other table is refused (no silent adoption)."""
++    this store grew only at the end); any other table is refused (no silent adoption). A `state`
++    that lacks `pinned_signal_generation` gets it; the side table starts from it."""
+     expected = _expected_columns()
+     before = {name: _found_columns(db, name) for name in expected}
+     for name, found in before.items():
+@@ -488,6 +510,15 @@ def _bring_to_shape(db: sqlite3.Connection) -> None:
+     if ("state", "attempt_seq") in added:
+         db.execute("UPDATE state SET attempt_seq = (SELECT COALESCE(MAX(seq), 0) FROM reads)")
+     market_history.ensure_history_schema(db)
++    # a store that existed before this table may hold freed RV bytes written without
++    # secure_delete, so it owes one compaction; a new store owes none.
++    legacy = any(found for name, found in before.items() if name != "store_compaction")
++    db.execute("INSERT OR IGNORE INTO store_compaction (id, pending) VALUES (1, ?)", (int(legacy),))
++    db.execute("INSERT OR IGNORE INTO pinned_signal_state (id) VALUES (1)")
++    db.execute(
++        "UPDATE pinned_signal_state SET generation = MAX(generation,"
++        " COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0))"
++    )
+ 
+ 
+ def _migrate(db: sqlite3.Connection) -> None:
+@@ -1416,6 +1447,7 @@ class Desk:
+         self._pinned_snapshot: tuple[MarketIssuer, ...] = ()
+         self._pinned_loaded: bool = False
+         self._pin_epoch = 0
++        self._compact_retry_at: datetime | None = None
+         self._pin_inflight: threading.Event | None = None
+         self._pin_thread: threading.Thread | None = None
+         self._pin_lock = threading.Lock()
+@@ -1440,6 +1472,9 @@ class Desk:
+         db = sqlite3.connect(self._store, isolation_level=None, timeout=busy_wait)
+         try:
+             db.row_factory = sqlite3.Row
++            # freed pages are zeroed on every write path (book rewrite, same-day snapshot
++            # replacement, purge), not left readable in the file
++            db.execute("PRAGMA secure_delete = ON")
+             _migrate(db)
+         except BaseException:
+             db.close()
+@@ -1525,14 +1560,56 @@ class Desk:
+             market_history.require_meta(db.execute(sql, (enabled,)).fetchone())
+ 
+     def purge_history(self) -> int:
++        """Delete the stored RV history. Once committed (and the hooks have run) the purge is a
++        success: a compaction that fails is logged and stays owed in the store (`store_compaction`),
++        retried by the worker, not an error."""
+         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+             revision = market_history.purge_history_rows(db, self._clock())
++            db.execute("UPDATE store_compaction SET pending = 1 WHERE id = 1")
+             hooks = tuple(self._purge_hooks)
+         _LOGGER.warning("RV history purged (revision %s).", revision)
+-        for hook in hooks:
++        for hook in hooks:  # eviction never waits for the compaction
+             hook(revision)
++        self._compact()  # at once; if it fails the store still owes it
+         return revision
+ 
++    def _compact(self) -> bool:
++        """VACUUM on its own connection with `_lock` released (it takes SQLite's own exclusive
++        lock), so other desk calls are not held for the whole compaction. It also drops bytes
++        freed earlier. On success the store's owed flag is cleared and True returned. A failure
++        is logged at WARNING, the flag stays set (so a restart or another desk still sees it)
++        and False is returned."""
++        try:
++            _refuse_links(self._store)
++            with closing(sqlite3.connect(self._store, isolation_level=None, timeout=5.0)) as db:
++                db.execute("PRAGMA secure_delete = ON")
++                db.execute("VACUUM")
++                db.execute("UPDATE store_compaction SET pending = 0 WHERE id = 1")
++        except sqlite3.Error as error:
++            _LOGGER.warning(
++                "RV history compaction failed and is pending (%s: %s).", type(error).__name__, error
++            )
++            return False
++        return True
++
++    def _compaction_owed(self) -> bool:
++        if not self._store.exists():
++            return False
++        with self._lock, closing(self._connect()) as db:
++            row = db.execute("SELECT pending FROM store_compaction WHERE id = 1").fetchone()
++        return row is not None and bool(row[0])
++
++    def _compact_if_owed(self) -> None:
++        """The worker's retry of an owed compaction, at most once per `_COMPACT_RETRY` after a
++        failure. VACUUM runs with `_lock` released."""
++        retry_at = self._compact_retry_at
++        if retry_at is not None and self._clock() < retry_at:
++            return
++        if not self._compaction_owed():
++            return
++        if not self._compact():
++            self._compact_retry_at = self._clock() + _COMPACT_RETRY
++
+     def register_on_purge(self, cb: Callable[[int], None]) -> None:
+         with self._lock:
+             self._purge_hooks.append(cb)
+@@ -1553,11 +1630,14 @@ class Desk:
+             return None
+         with closing(db):
+             db.row_factory = sqlite3.Row
+-            missing = "no such table: pinned_signal_identities"
++            missing = (
++                "no such table: pinned_signal_identities",
++                "no such table: pinned_signal_state",
++            )
+             try:
+                 return fn(db)
+             except sqlite3.OperationalError as error:
+-                if str(error) != missing and not str(error).startswith("no such table: rv_"):
++                if str(error) not in missing and not str(error).startswith("no such table: rv_"):
+                     raise
+         return None
+ 
+@@ -1628,12 +1708,18 @@ class Desk:
+         identities: Sequence[MarketIssuer],
+         *,
+         generation: int | None = None,
++        epoch: str | None = None,
+         deadline_s: float | None = None,
+     ) -> None:
+-        """Store the Signal projection's pins. It writes only when the identities or generation
+-        differ from what is stored, found first without the write lock. With `deadline_s`, the
++        """Store the Signal projection's pins. It writes only when the identities, generation or
++        epoch differ from what is stored, found first without the write lock. A projection of a
++        different epoch (its file was lost, republished or restored) replaces the pins whatever
++        its generation, so the pins can never stay fixed to an epoch; a stale call that lands
++        late is put right by the next fresh read. An empty epoch is not given.
++        With `deadline_s`, the
+         desk lock and SQLite's busy wait are bounded by what remains of it: on timeout the stored
+         pins stay as they are, one warning is logged and the caller keeps its cached pins."""
++        epoch = epoch or None
+         t0 = monotonic()
+ 
+         def left() -> float | None:
+@@ -1645,35 +1731,36 @@ class Desk:
+             return
+         try:
+             with self._pin_lock:
+-                epoch = self._pin_epoch
++                pin_epoch = self._pin_epoch
+             read_wait = left()
+             stored = (
+                 self._compare_stored_pins(5.0 if read_wait is None else read_wait)
+                 if exists
+                 else None
+             )
+-            if (found := self._unchanged(stored, pins, generation)) is not None:
++            if (found := self._unchanged(stored, pins, generation, epoch)) is not None:
+                 with self._pin_lock:
+-                    if self._pin_epoch == epoch:  # a concurrent write has published newer pins
++                    if self._pin_epoch == pin_epoch:  # a concurrent write has published newer pins
+                         self._pin_epoch += 1
+                         self._pinned_snapshot, self._pinned_loaded = found, True
+                 return
+-            self._write_pins(pins, generation, left)
++            self._write_pins(pins, generation, epoch, left)
+         except _PinWriteTimeout as error:
+             _LOGGER.warning("Pinned Signal identities were not updated: %s", error)
+ 
+     def _compare_stored_pins(self, wait: float) -> _StoredPins | None:
+         """The stored pins without the write lock. A store that another connection holds locked
+         past `wait` is a `_PinWriteTimeout`, as for the write (the caller logs one warning and
+-        keeps its pins). A store not yet migrated (no `state` table) has nothing stored, so the
+-        write path migrates it. Any other error is raised."""
++        keeps its pins). A store not yet migrated (no `state` table, or a `state` table before the
++        pin generation column) has nothing to compare, so the write path migrates it.
++        Any other error is raised."""
+         try:
+             return self.query_history(self._stored_pins, timeout=wait)
+         except sqlite3.OperationalError as error:
+             text = str(error)
+             if "locked" in text or "busy" in text:
+                 raise _PinWriteTimeout("the store is locked") from error
+-            if text == "no such table: state":
++            if text in _UNMIGRATED:
+                 return None
+             raise
+ 
+@@ -1682,18 +1769,21 @@ class Desk:
+         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
+             return None
+         found = db.execute(_PINS_SQL).fetchall()
+-        return row[0], {r[:3]: r[3] for r in found}, found
++        return row[0], row[1], {r[:3]: r[3] for r in found}, found
+ 
+     @staticmethod
+     def _unchanged(
+         stored: _StoredPins | None,
+         pins: dict[tuple[str, str, str], MarketIssuer],
+         generation: int | None,
++        epoch: str | None,
+     ) -> tuple[MarketIssuer, ...] | None:
+         """The pins to publish when no write is needed, else None."""
+         if stored is None:
+             return None
+-        gen, rows, raw = stored
++        gen, stored_epoch, rows, raw = stored
++        if epoch is not None and epoch != stored_epoch:
++            return None  # a different epoch (the projection file was replaced) resets the pins
+         if generation is not None and generation < gen:
+             return _pinned_issuers(raw)  # a stale projection leaves the stored pins as they are
+         wanted = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
+@@ -1704,13 +1794,14 @@ class Desk:
+         self,
+         pins: dict[tuple[str, str, str], MarketIssuer],
+         generation: int | None,
++        epoch: str | None,
+         left: Callable[[], float | None],
+     ) -> None:
+         remaining = left()
+         if not self._lock.acquire(timeout=-1 if remaining is None else remaining):
+             raise _PinWriteTimeout("the desk is busy")
+         try:
+-            snapshot = self._write_pins_locked(pins, generation, left())
++            snapshot = self._write_pins_locked(pins, generation, epoch, left())
+             with self._pin_lock:
+                 # Publish after commit while the writer lock still orders updates on this desk.
+                 self._pin_epoch += 1
+@@ -1722,6 +1813,7 @@ class Desk:
+         self,
+         pins: dict[tuple[str, str, str], MarketIssuer],
+         generation: int | None,
++        epoch: str | None,
+         timeout: float | None,
+     ) -> tuple[MarketIssuer, ...]:
+         try:
+@@ -1729,7 +1821,7 @@ class Desk:
+                 closing(self._connect(busy_wait=5.0 if timeout is None else timeout)) as db,
+                 _transaction(db, "BEGIN IMMEDIATE"),
+             ):
+-                return self._replace_pins(db, pins, generation)
++                return self._replace_pins(db, pins, generation, epoch)
+         except sqlite3.OperationalError as error:
+             if timeout is not None and ("locked" in str(error) or "busy" in str(error)):
+                 raise _PinWriteTimeout("the store is write-locked") from error
+@@ -1740,20 +1832,24 @@ class Desk:
+         db: sqlite3.Connection,
+         pins: dict[tuple[str, str, str], MarketIssuer],
+         generation: int | None,
++        epoch: str | None,
+     ) -> tuple[MarketIssuer, ...]:
+         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
+-            raise sqlite3.DatabaseError("The market store has no state row.")
+-        stored = row[0]
++            raise sqlite3.DatabaseError("The market store has no pinned signal state row.")
++        stored, stored_epoch = row
++        reset = epoch is not None and epoch != stored_epoch
+         gen = stored if generation is None else generation
+-        if gen < stored:
++        if gen < stored and not reset:
+             return _pinned_issuers(db.execute(_PINS_SQL).fetchall())
+         rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
+-        if gen != stored or rows != {r[:3]: r[3] for r in db.execute(_PINS_SQL)}:
++        same = rows == {r[:3]: r[3] for r in db.execute(_PINS_SQL)}
++        if gen != stored or reset or not same:
+             # The generation survives a projection with no explicit links.
+-            up = "UPDATE state SET pinned_signal_generation = ? WHERE id = 1"
++            up = "UPDATE pinned_signal_state SET generation = ?, epoch = ? WHERE id = 1"
+             ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
+             at = self._clock().isoformat()
+-            db.execute(up, (gen,))
++            db.execute(up, (gen, stored_epoch if epoch is None else epoch))
++            db.execute("UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,))
+             db.execute("DELETE FROM pinned_signal_identities")
+             db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))
+         return tuple(pins[key] for key in sorted(pins))
+@@ -1888,6 +1984,12 @@ class Desk:
+             running = running or _check_active(matched.stored.state, self._clock())
+         status.update(_computed_sections(matched, issuers, running, died))
+         status["bindings"] = _bindings(matched, issuers)
++        if self._compaction_owed():
++            status["compactionPending"] = True
++            status["compactionNote"] = (
++                "The market store file is waiting to be compacted."
++                " The desk retries automatically every 15 minutes; no action is needed."
++            )
+         return status
+ 
+     def _begin_check(self, matched: _Matched) -> threading.Event:
+@@ -2239,6 +2341,14 @@ class Desk:
+                     type(error).__name__,
+                     exc_info=True,
+                 )
++            try:
++                self._compact_if_owed()
++            except (OSError, sqlite3.Error) as error:
++                _LOGGER.warning(
++                    "Market reader could not compact the store: %s.",
++                    type(error).__name__,
++                    exc_info=True,
++                )
+             self._wake.wait(10)
+ 
+     def start(self) -> None:
+diff --git a/tests/test_pr458_low_findings.py b/tests/test_pr458_low_findings.py
+new file mode 100644
+index 000000000..6c13f88e1
+--- /dev/null
++++ b/tests/test_pr458_low_findings.py
+@@ -0,0 +1,357 @@
++"""PR 458 low findings: pin side table and epoch, purge secure-delete, ring floor."""
++
++from __future__ import annotations
++
++import sqlite3
++from contextlib import closing
++from datetime import UTC, date, datetime
++from decimal import Decimal
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from deploy_workflow import rv_book
++from deploy_workflow.market_file import MarketIssuer
++from deploy_workflow.rv_book import RvBookRead, RvRow, RvValue, TabRead
++from react_frontend import market
++from react_frontend.coverage_engine import signal_projection as sp
++from react_frontend.coverage_engine import snapshot_store as ss
++
++MAIN_STATE_COLUMNS = (
++    "id", "revision", "read_requested", "openfigi", "book_path", "book_read_at",
++    "catalog_version", "book_version", "attempt_seq", "book_seq", "check_started",
++    "check_seen", "schema_version", "workbook_as_of_date", "date_source", "book_notices_json",
++    "pinned_signal_generation",
++)  # fmt: skip
++# Main's own pin-generation read (main's react_frontend/market.py `_PINS_GENERATION_SQL`).
++MAIN_PINS_GENERATION_SQL = """SELECT MAX(pinned_signal_generation,
++    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
++    FROM state WHERE id = 1"""
++
++
++def _row(line: int, borrower: str, dm: str, *, figi: str) -> RvRow:
++    vals = {
++        "Borrower Name": RvValue(borrower),
++        "Company": RvValue(borrower),
++        "Currency": RvValue("USD"),
++        "Loan Type": RvValue("TLB"),
++        "Ranking": RvValue("1L"),
++        "Maturity": RvValue(date(2030, 6, 15)),
++        "Mid 3Y DM": RvValue(Decimal(dm)),
++        "FIGI": RvValue(figi),
++    }
++    return RvRow("Universe", line, vals)
++
++
++def _book(as_of: date, read_at: datetime, rows: tuple[RvRow, ...]) -> RvBookRead:
++    tab = TabRead("Universe", "ok", rows, {}, False, read_at, (), (), (), rv_book.TAB_KIND_UNIVERSE)
++    return RvBookRead(read_at, (tab,), rv_book.SCHEMA_TWO_TAB_V2, as_of, "header")
++
++
++def _key(**over: Any) -> ss.SnapshotKey:
++    base: dict[str, Any] = {
++        "library_revision": "lib-1",
++        "market_read_at": "2026-12-05T10:00:00+00:00",
++        "market_catalog_version": 1,
++        "market_history_revision": 0,
++        "standing_store_revision": "std-1",
++        "run_portfolio_revisions": (("run-a", "1"),),
++        "signal_store_revision": "sig-1",
++        "utc_hour": "2026-12-05T10",
++        "caller_watchlist_revision": "wl-1",
++    }
++    return ss.SnapshotKey(**(base | over))
++
++
++def _store(root: Path) -> Path:
++    return root / "_engine" / "market.sqlite"
++
++
++def _pin_state(root: Path) -> tuple[int, str]:
++    with closing(sqlite3.connect(_store(root))) as db:
++        row = db.execute("SELECT generation, epoch FROM pinned_signal_state").fetchone()
++    return int(row[0]), str(row[1])
++
++
++def _pins(root: Path) -> tuple[MarketIssuer, ...]:
++    return market.Desk(root).pinned_signal_identities()
++
++
++def test_projection_reset_epoch_replaces_pins_but_same_epoch_lower_generation_refused(
++    tmp_path: Path,
++) -> None:
++    desk = market.Desk(tmp_path)
++    old = (MarketIssuer("k1", "Old"),)
++    desk.update_pinned_signal_identities(old, generation=50, epoch="A")
++    desk.update_pinned_signal_identities((MarketIssuer("k2", "Same"),), generation=3, epoch="A")
++    assert _pins(tmp_path) == old
++    desk.update_pinned_signal_identities((), generation=1, epoch="B")
++    assert _pins(tmp_path) == ()
++    assert _pin_state(tmp_path) == (1, "B")
++    assert desk.pinned_signal_identities() == ()
++
++
++def test_publisher_lost_file_starts_a_new_epoch(tmp_path: Path) -> None:
++    pub = sp.SignalProjectionPublisher(tmp_path)
++    assert pub.publish_candidate(pub.next_generation(), {})
++    first = sp._load_projection(pub._path)
++    assert first is not None and first.epoch
++    assert pub.publish_candidate(pub.next_generation(), {})
++    second = sp._load_projection(pub._path)
++    assert second is not None and second.epoch == first.epoch
++    pub._path.unlink()
++    pub2 = sp.SignalProjectionPublisher(tmp_path)
++    assert pub2.publish_candidate(pub2.next_generation(), {})
++    third = sp._load_projection(pub2._path)
++    assert third is not None and third.epoch and third.epoch != first.epoch
++
++
++def _proj(generation: int, epoch: str) -> sp.SignalProjection:
++    return sp.SignalProjection(generation, "t", {}, (), 0, epoch)
++
++
++def test_reader_replaces_last_good_on_epoch_change() -> None:
++    reader = sp.SignalProjectionReader()
++    try:
++        served = [_proj(50, "A"), _proj(1, "B")]
++        load: Any = lambda _p: served.pop(0)
++        path = Path("unused")
++        assert reader.read(path, reader_fn=load).projection == _proj(50, "A")
++        assert reader.read(path, reader_fn=load).projection == _proj(1, "B")
++        served.append(_proj(0, "B"))
++        assert reader.read(path, reader_fn=load).projection == _proj(1, "B")
++    finally:
++        reader.close()
++
++
++def test_store_written_by_main_after_a_rollback_is_migrated_back(tmp_path: Path) -> None:
++    market.Desk(tmp_path).update_pinned_signal_identities((), generation=1)
++    with closing(sqlite3.connect(_store(tmp_path))) as db:
++        db.execute("DROP TABLE pinned_signal_state")
++        db.execute("UPDATE state SET pinned_signal_generation = 7")
++        db.commit()
++        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
++    market.Desk(tmp_path).update_pinned_signal_identities((), generation=None)
++    with closing(sqlite3.connect(_store(tmp_path))) as db:
++        columns = tuple(r[1] for r in db.execute("PRAGMA table_info(state)"))
++    assert columns == MAIN_STATE_COLUMNS
++    assert _pin_state(tmp_path)[0] == 7
++    assert market._shape_current(sqlite3.connect(_store(tmp_path)))
++
++
++def test_other_extra_state_column_is_still_refused(tmp_path: Path) -> None:
++    market.Desk(tmp_path).update_pinned_signal_identities((), generation=1)
++    with closing(sqlite3.connect(_store(tmp_path))) as db:
++        db.execute("ALTER TABLE state ADD COLUMN surprise INTEGER")
++        db.commit()
++    with pytest.raises(sqlite3.DatabaseError):
++        market.Desk(tmp_path).update_pinned_signal_identities((), generation=2)
++
++
++def test_purge_leaves_no_history_bytes_in_the_store_file(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    marker = "ZEBRAFOXTROT-HISTORY-ONLY"
++    day = [date(2026, 9, 30)]
++
++    def read(_p: object, *, read_at: datetime | None = None) -> Any:
++        name = marker if day[0] < date(2026, 12, 1) else "Alpha"
++        stamp = datetime(day[0].year, day[0].month, day[0].day, 12, tzinfo=UTC)
++        return _book(day[0], stamp, (_row(3, name, "320", figi="BBG000ALPHA1"),))
++
++    monkeypatch.setattr(rv_book, "read_rv_book", read)
++    tick = [datetime(2026, 9, 30, 12, tzinfo=UTC)]
++    xlsx = tmp_path / "rv.xlsx"
++    xlsx.write_bytes(b"placeholder")
++    desk = market.Desk(tmp_path, clock=lambda: tick[0])
++    desk.configure(market.Options(path=str(xlsx), interval_minutes=15, enabled=True))
++    desk.refresh_due()
++    desk.set_retain_history(True)
++    for when in (datetime(2026, 10, 1, 12, tzinfo=UTC), datetime(2026, 12, 5, 12, tzinfo=UTC)):
++        tick[0], day[0] = when, when.date()
++        desk.refresh_due()
++    assert marker.encode() in _store(tmp_path).read_bytes()
++    desk.purge_history()
++    for path in _store(tmp_path).parent.glob("market.sqlite*"):
++        assert marker.encode() not in path.read_bytes(), path.name
++    book = desk.snapshot().book
++    assert book is not None and len(book.rows()) == 1
++
++
++def test_purge_compacts_outside_the_desk_lock_after_the_hooks(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    desk = _history_desk(tmp_path, monkeypatch)
++    events: list[str] = []
++    desk.register_on_purge(lambda _rev: events.append("hook"))
++    real_connect = sqlite3.connect
++
++    def traced(*args: Any, **kwargs: Any) -> sqlite3.Connection:
++        db = real_connect(*args, **kwargs)
++
++        def trace(statement: str) -> None:
++            if statement.strip().upper().startswith("VACUUM"):
++                events.append("vacuum-locked" if desk._lock.locked() else "vacuum")
++
++        db.set_trace_callback(trace)
++        return db
++
++    monkeypatch.setattr(market.sqlite3, "connect", traced)
++    desk.purge_history()
++    assert events == ["hook", "vacuum"]
++
++
++def test_ring_recovers_when_the_store_goes_backwards() -> None:
++    revision = [5]
++    ring = ss.SnapshotRing(history_revision_fn=lambda: revision[0])
++    ring.on_market_history_purged(5)
++    revision[0] = 2
++    key = _key(market_history_revision=2)
++    built: list[int] = []
++    first = ring.get_or_build(key, lambda: built.append(1) or {"v": 1})
++    again = ring.get_or_build(key, lambda: built.append(2) or {"v": 2})
++    assert first.payload == again.payload == {"v": 1} and built == [1]
++
++
++def _epoch(n: int) -> str:
++    return f"{n:020d}-{'0' * 31}{n % 10}"
++
++
++def test_desk_still_resets_on_a_legacy_or_unordered_epoch(tmp_path: Path) -> None:
++    desk = market.Desk(tmp_path)
++    desk.update_pinned_signal_identities((MarketIssuer("k1", "One"),), generation=5, epoch=None)
++    desk.update_pinned_signal_identities((), generation=1, epoch=_epoch(3))
++    assert _pin_state(tmp_path) == (1, _epoch(3))
++
++
++def test_reader_keeps_the_newer_read_when_an_older_read_finishes_late() -> None:
++    import threading
++
++    reader = sp.SignalProjectionReader()
++    try:
++        old, new = _proj(50, _epoch(1)), _proj(1, _epoch(2))
++        assert reader.read(Path("unused"), reader_fn=lambda _p: old).projection == old
++        new_done, started = threading.Event(), threading.Event()
++        out: dict[str, Any] = {}
++
++        def late_old(_p: Path) -> sp.SignalProjection:
++            started.set()
++            new_done.wait(2.0)
++            return old
++
++        def slow() -> None:
++            out["a"] = reader.read(Path("unused"), reader_fn=late_old, deadline_s=1.0)
++
++        t = threading.Thread(target=slow)
++        t.start()
++        assert started.wait(2.0)
++        assert reader.read(Path("unused"), reader_fn=lambda _p: new).projection == new
++        new_done.set()
++        t.join()
++        assert out["a"].projection == new
++        assert reader.read(Path("unused"), reader_fn=lambda _p: None).projection == new
++    finally:
++        reader.close()
++
++
++def _history_desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> market.Desk:
++    day = [date(2026, 9, 30)]
++
++    def read(_p: object, *, read_at: datetime | None = None) -> Any:
++        stamp = datetime(day[0].year, day[0].month, day[0].day, 12, tzinfo=UTC)
++        return _book(day[0], stamp, (_row(3, "Alpha", "320", figi="BBG000ALPHA1"),))
++
++    monkeypatch.setattr(rv_book, "read_rv_book", read)
++    tick = [datetime(2026, 9, 30, 12, tzinfo=UTC)]
++    xlsx = tmp_path / "rv.xlsx"
++    xlsx.write_bytes(b"placeholder")
++    desk = market.Desk(tmp_path, clock=lambda: tick[0])
++    desk.configure(market.Options(path=str(xlsx), interval_minutes=15, enabled=True))
++    desk.refresh_due()
++    desk.set_retain_history(True)
++    for when in (datetime(2026, 10, 1, 12, tzinfo=UTC), datetime(2026, 12, 5, 12, tzinfo=UTC)):
++        tick[0], day[0] = when, when.date()
++        desk.refresh_due()
++    return desk
++
++
++class _VacuumFails(sqlite3.Connection):
++    def execute(self, sql: str, *args: Any) -> Any:
++        if sql.strip().upper().startswith("VACUUM"):
++            raise sqlite3.OperationalError("disk I/O error")
++        return super().execute(sql, *args)
++
++
++def test_committed_purge_reports_success_when_compaction_fails(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    desk = _history_desk(tmp_path, monkeypatch)
++    hooks: list[int] = []
++    desk.register_on_purge(hooks.append)
++    real = sqlite3.connect
++    monkeypatch.setattr(
++        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=_VacuumFails)
++    )
++    with caplog.at_level("WARNING"):
++        revision = desk.purge_history()
++    assert hooks == [revision]
++    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
++    assert any("compaction" in m and "disk I/O error" in m for m in warned)
++    status = desk.admin_status()
++    assert status["compactionPending"] is True
++    monkeypatch.setattr(market.sqlite3, "connect", real)
++    desk.set_retain_history(True)
++    assert "compactionPending" in desk.admin_status()
++    desk.purge_history()
++    assert "compactionPending" not in desk.admin_status()
++
++
++def test_purge_that_removed_no_rows_still_vacuums(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    desk = market.Desk(tmp_path)
++    desk.set_retain_history(True)
++    statements: list[str] = []
++    real = sqlite3.connect
++
++    def traced(*args: Any, **kwargs: Any) -> sqlite3.Connection:
++        db = real(*args, **kwargs)
++        db.set_trace_callback(statements.append)
++        return db
++
++    monkeypatch.setattr(market.sqlite3, "connect", traced)
++    desk.purge_history()
++    assert [s for s in statements if s.strip().upper().startswith("VACUUM")]
++
++
++def test_main_reads_the_pin_generation_from_a_migrated_store(tmp_path: Path) -> None:
++    desk = market.Desk(tmp_path)
++    desk.update_pinned_signal_identities((MarketIssuer("k1", "One"),), generation=7, epoch="A")
++    desk.update_pinned_signal_identities((), generation=9, epoch="A")
++    with closing(sqlite3.connect(_store(tmp_path))) as db:
++        assert db.execute(MAIN_PINS_GENERATION_SQL).fetchone()[0] == 9
++        columns = tuple(r[1] for r in db.execute("PRAGMA table_info(state)"))
++    assert columns == MAIN_STATE_COLUMNS
++
++
++def test_main_advanced_generation_survives_the_return_to_this_store(tmp_path: Path) -> None:
++    desk = market.Desk(tmp_path)
++    desk.update_pinned_signal_identities((), generation=4, epoch="A")
++    with closing(sqlite3.connect(_store(tmp_path))) as db:
++        db.execute("UPDATE state SET pinned_signal_generation = 12 WHERE id = 1")
++        db.commit()
++    again = market.Desk(tmp_path)
++    again.update_pinned_signal_identities((MarketIssuer("k1", "Old"),), generation=11, epoch="A")
++    assert _pins(tmp_path) == ()
++
++
++def test_default_ring_ignores_the_backwards_store_reset() -> None:
++    ring = ss.SnapshotRing()
++    ring.on_market_history_purged(5)
++    key = _key(market_history_revision=5)
++    built: list[int] = []
++    ring.get_or_build(key, lambda: built.append(1) or {"v": 1})
++    assert ring._purged_revision == 5
++    ring.get_or_build(key, lambda: built.append(2) or {"v": 2})
++    assert built == [1]
+diff --git a/tests/test_pr479_compaction_owed.py b/tests/test_pr479_compaction_owed.py
+new file mode 100644
+index 000000000..5ac170597
+--- /dev/null
++++ b/tests/test_pr479_compaction_owed.py
+@@ -0,0 +1,121 @@
++"""M2: a purge whose VACUUM fails leaves no purged RV bytes; the owed compaction is stored."""
++
++from __future__ import annotations
++
++import sqlite3
++import time
++from contextlib import closing
++from datetime import UTC, datetime, timedelta
++from pathlib import Path
++from typing import Any
++
++import pytest
++from test_pr458_low_findings import _VacuumFails
++from test_pr479_purge import _replaced_desk, _residual
++
++from react_frontend import market
++
++MARK = "ZEBRAREPLACEDSNAPSHOT"
++
++
++def _vacuum_fails(monkeypatch: pytest.MonkeyPatch) -> Any:
++    real = sqlite3.connect
++    monkeypatch.setattr(
++        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=_VacuumFails)
++    )
++    return real
++
++
++def test_deleted_rv_rows_are_overwritten_when_compaction_fails(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    desk = _replaced_desk(tmp_path, monkeypatch, MARK)
++    assert _residual(tmp_path, MARK) == 0  # the replaced same-day snapshot and book are overwritten
++    real = _vacuum_fails(monkeypatch)
++    desk.purge_history()
++    monkeypatch.setattr(market.sqlite3, "connect", real)
++    assert _residual(tmp_path, MARK) == 0
++    assert sorted(p.name for p in (tmp_path / "_engine").glob("market.sqlite*")) == [
++        "market.sqlite"
++    ]
++
++
++def test_an_owed_compaction_survives_a_restart_and_shows_in_another_desk(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    desk = _replaced_desk(tmp_path, monkeypatch, MARK)
++    other = market.Desk(tmp_path)  # a second process on the same store
++    real = _vacuum_fails(monkeypatch)
++    desk.purge_history()
++    monkeypatch.setattr(market.sqlite3, "connect", real)
++    assert other.admin_status().get("compactionPending") is True
++    assert market.Desk(tmp_path).admin_status().get("compactionPending") is True  # after a restart
++
++
++def test_a_legacy_store_is_compacted_with_retain_off_and_no_admin_action(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    real_connect = market.Desk._connect
++
++    def insecure(
++        self: market.Desk, **k: Any
++    ) -> sqlite3.Connection:  # a store written before the fix
++        db = real_connect(self, **k)
++        db.execute("PRAGMA secure_delete = OFF")
++        return db
++
++    monkeypatch.setattr(market.Desk, "_connect", insecure)
++    desk = _replaced_desk(tmp_path, monkeypatch, MARK)
++    desk.set_retain_history(False)
++    real = _vacuum_fails(monkeypatch)
++    desk.purge_history()
++    monkeypatch.setattr(market.sqlite3, "connect", real)
++    monkeypatch.setattr(market.Desk, "_connect", real_connect)
++    with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite")) as db:
++        db.execute("DROP TABLE IF EXISTS store_compaction")
++        db.commit()
++    assert _residual(tmp_path, MARK) > 0
++    restarted = market.Desk(tmp_path)
++    status = restarted.admin_status()
++    assert status["rv_history"]["retain"] is False and status["rv_history"]["snapshot_count"] == 0
++    assert status.get("compactionPending") is True  # Purge is disabled in the UI; the note stands
++    restarted.start()
++    try:
++        deadline = time.monotonic() + 5
++        while time.monotonic() < deadline and _residual(tmp_path, MARK):
++            time.sleep(0.05)
++        assert _residual(tmp_path, MARK) == 0
++        assert "compactionPending" not in restarted.admin_status()
++    finally:
++        restarted.close()
++
++
++def test_a_failing_compaction_is_retried_at_most_every_fifteen_minutes(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    desk = _replaced_desk(tmp_path, monkeypatch, MARK)
++    attempts: list[str] = []
++
++    class Counting(_VacuumFails):
++        def execute(self, sql: str, *args: Any) -> Any:
++            if sql.strip().upper().startswith("VACUUM"):
++                attempts.append(sql)
++            return super().execute(sql, *args)
++
++    real = sqlite3.connect
++    monkeypatch.setattr(market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=Counting))
++    desk.purge_history()
++    assert len(attempts) == 1
++    attempts.clear()
++    with closing(real(tmp_path / "_engine" / "market.sqlite")) as db:
++        db.execute("UPDATE store_compaction SET pending = 1")
++        db.commit()
++    now = [datetime(2026, 12, 6, 9, tzinfo=UTC)]
++    other = market.Desk(tmp_path, clock=lambda: now[0])
++    other._compact_if_owed()
++    now[0] += timedelta(minutes=14)
++    other._compact_if_owed()
++    assert len(attempts) == 1
++    now[0] += timedelta(minutes=2)
++    other._compact_if_owed()
++    assert len(attempts) == 2
+diff --git a/tests/test_pr479_epochs.py b/tests/test_pr479_epochs.py
+new file mode 100644
+index 000000000..4d35747e7
+--- /dev/null
++++ b/tests/test_pr479_epochs.py
+@@ -0,0 +1,72 @@
++"""PR 479 round 2: pin epochs heal; a different epoch resets the pins."""
++
++from __future__ import annotations
++
++from pathlib import Path
++from time import time_ns
++
++from deploy_workflow.market_file import MarketIssuer
++from react_frontend import market
++from react_frontend.coverage_engine import signal_projection as sp
++
++YEAR_NS = 365 * 86400 * 10**9
++
++
++def _publish(root: Path, keys: list[str]) -> sp.SignalProjection:
++    pub = sp.SignalProjectionPublisher(root)
++    ids = [{"library_key": k, "name": k.upper()} for k in keys]
++    assert pub.publish_candidate(pub.next_generation(), {"identities": ids})
++    proj = sp._load_projection(pub._path)
++    assert proj is not None
++    return proj
++
++
++def _apply(desk: market.Desk, proj: sp.SignalProjection) -> None:
++    ids = tuple(MarketIssuer(i.library_key, i.name, i.cik) for i in proj.linked_identities)
++    desk.update_pinned_signal_identities(ids, generation=proj.generation, epoch=proj.epoch)
++
++
++def _keys(desk: market.Desk) -> list[str]:
++    return [i.key for i in desk.pinned_signal_identities()]
++
++
++def test_pins_follow_a_new_epoch_after_a_stamp_from_a_clock_that_ran_ahead(
++    tmp_path: Path,
++) -> None:
++    desk = market.Desk(tmp_path)
++    ahead = f"{time_ns() + YEAR_NS:020d}-{'0' * 32}"  # an epoch stamped a year ahead
++    desk.update_pinned_signal_identities((MarketIssuer("k-old", "Old"),), generation=1, epoch=ahead)
++    sp.projection_path(tmp_path).unlink(missing_ok=True)
++    second = _publish(tmp_path, ["k-new"])
++    assert second.epoch != ahead
++    _apply(desk, second)
++    assert _keys(desk) == ["k-new"]
++    assert [i.key for i in market.Desk(tmp_path).pinned_signal_identities()] == ["k-new"]
++
++
++def test_pins_follow_a_restored_projection_file_and_back(tmp_path: Path) -> None:
++    desk = market.Desk(tmp_path)
++    path = sp.projection_path(tmp_path)
++    first = _publish(tmp_path, ["k-a"])
++    _apply(desk, first)
++    backup = path.read_bytes()
++    path.unlink()
++    _apply(desk, _publish(tmp_path, ["k-b"]))
++    assert _keys(desk) == ["k-b"]
++    path.write_bytes(backup)
++    restored = _publish(tmp_path, ["k-c"])
++    assert restored.epoch == first.epoch
++    _apply(desk, restored)
++    assert _keys(desk) == ["k-c"]
++
++
++def test_a_stale_update_after_a_newer_epoch_heals_at_the_next_fresh_read(
++    tmp_path: Path,
++) -> None:
++    desk = market.Desk(tmp_path)
++    old = (MarketIssuer("k-old", "Old"),)
++    new = (MarketIssuer("k-new", "New"),)
++    desk.update_pinned_signal_identities(new, generation=1, epoch="epoch-new")
++    desk.update_pinned_signal_identities(old, generation=9, epoch="epoch-old")  # a late stale call
++    desk.update_pinned_signal_identities(new, generation=1, epoch="epoch-new")  # next fresh read
++    assert _keys(desk) == ["k-new"]
+diff --git a/tests/test_pr479_purge.py b/tests/test_pr479_purge.py
+new file mode 100644
+index 000000000..ecf52694d
+--- /dev/null
++++ b/tests/test_pr479_purge.py
+@@ -0,0 +1,48 @@
++"""PR 479 round 2: a purge always compacts."""
++
++from __future__ import annotations
++
++from datetime import UTC, date, datetime
++from pathlib import Path
++from typing import Any
++
++import pytest
++from test_pr458_low_findings import _book, _row
++
++from deploy_workflow import rv_book
++from react_frontend import market
++
++
++def _replaced_desk(root: Path, monkeypatch: pytest.MonkeyPatch, mark: str) -> market.Desk:
++    phase = ["first"]
++    day = [date(2026, 9, 30)]
++
++    def read(_p: object, *, read_at: datetime | None = None) -> Any:
++        stamp = datetime(day[0].year, day[0].month, day[0].day, 12, tzinfo=UTC)
++        if phase[0] == "marker":
++            rows = tuple(
++                _row(3 + i, f"{mark}{i:04d}", "320", figi=f"BBG{i:09d}") for i in range(300)
++            )
++        else:
++            rows = (_row(3, "Alpha", "320", figi="BBG000ALPHA1"),)
++        return _book(day[0], stamp, rows)
++
++    monkeypatch.setattr(rv_book, "read_rv_book", read)
++    tick = [datetime(2026, 9, 30, 12, tzinfo=UTC)]
++    xlsx = root / "rv.xlsx"
++    xlsx.write_bytes(b"placeholder")
++    desk = market.Desk(root, clock=lambda: tick[0])
++    desk.configure(market.Options(path=str(xlsx), interval_minutes=15, enabled=True))
++    desk.refresh_due()
++    desk.set_retain_history(True)
++    day[0] = date(2026, 12, 5)
++    phase[0], tick[0] = "marker", datetime(2026, 12, 5, 10, tzinfo=UTC)
++    desk.refresh_due()
++    phase[0], tick[0] = "alpha", datetime(2026, 12, 5, 16, tzinfo=UTC)
++    desk.refresh_due()
++    return desk
++
++
++def _residual(root: Path, mark: str) -> int:
++    files = (root / "_engine").glob("market.sqlite*")
++    return sum(p.read_bytes().count(mark.encode()) for p in files)
+diff --git a/tests/test_pr479_unmigrated.py b/tests/test_pr479_unmigrated.py
+new file mode 100644
+index 000000000..154281a0e
+--- /dev/null
++++ b/tests/test_pr479_unmigrated.py
+@@ -0,0 +1,21 @@
++"""PR 479 round 2: a store without the pin generation column."""
++
++from __future__ import annotations
++
++import sqlite3
++from contextlib import closing
++from pathlib import Path
++
++from deploy_workflow.market_file import MarketIssuer
++from react_frontend import market
++
++
++def test_a_pre_459_store_without_the_pin_generation_column_is_migrated(tmp_path: Path) -> None:
++    desk = market.Desk(tmp_path)
++    desk.update_pinned_signal_identities((MarketIssuer("a", "A"),), generation=7, epoch="e1")
++    with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite")) as db:
++        db.execute("ALTER TABLE state DROP COLUMN pinned_signal_generation")
++        db.commit()
++    fresh = market.Desk(tmp_path)
++    fresh.update_pinned_signal_identities((MarketIssuer("b", "B"),), generation=8, epoch="e1")
++    assert [i.key for i in fresh.pinned_signal_identities()] == ["b"]
+diff --git a/tests/test_snapshot_ring.py b/tests/test_snapshot_ring.py
+index ad4966883..e24656632 100644
+--- a/tests/test_snapshot_ring.py
++++ b/tests/test_snapshot_ring.py
+@@ -21,7 +21,8 @@ def test_snapshot_revision_changes_for_each_input() -> None:
+ 
+ def test_snapshot_copies_expiry_and_purge_floor() -> None:
+     clock = Mock(return_value=0.0)
+-    ring = ss.SnapshotRing(ttl_seconds=10, clock=clock)
++    stored = [0]  # the committed revision a purge raises before its hook runs
++    ring = ss.SnapshotRing(ttl_seconds=10, clock=clock, history_revision_fn=lambda: stored[0])
+     payload: dict[str, list[int]] = {"rows": [1]}
+     older = ring.get_or_build(_key(), lambda: payload)
+     clock.return_value = 1.0
+@@ -40,6 +41,7 @@ def test_snapshot_copies_expiry_and_purge_floor() -> None:
+     with pytest.raises(ss.SnapshotExpired) as expired:
+         ring.get(older.revision)
+     assert expired.value.current_revision == newer.revision
++    stored[0] = 1
+     ring.on_market_history_purged(1)
+     with pytest.raises(ss.SnapshotExpired):
+         ring.get_or_build(_key(), lambda: pytest.fail("pre-purge builder ran"))
+diff --git a/web/src/pages/connected/MarketFileSettings.history.test.tsx b/web/src/pages/connected/MarketFileSettings.history.test.tsx
+index 2a8e99695..cc078236c 100644
+--- a/web/src/pages/connected/MarketFileSettings.history.test.tsx
++++ b/web/src/pages/connected/MarketFileSettings.history.test.tsx
+@@ -33,3 +33,45 @@ it("starts off, saves retention, and purges only after confirmation", async () =
+     { method: "POST", body: { action: "purge_history" } },
+   ]);
+ });
++
++it("shows the compaction note after a purge whose compaction is pending", async () => {
++  const held = {
++    retain: true,
++    revision: 0,
++    snapshot_count: 2,
++    earliest_date: "2026-12-04",
++    latest_date: "2026-12-05",
++  };
++  const empty = { ...held, earliest_date: null, latest_date: null, snapshot_count: 0 };
++  const note = "The market store file is waiting to be compacted.";
++  const replies = [
++    status({ rv_history: held }),
++    status({ rv_history: empty, compactionPending: true, compactionNote: note }),
++  ];
++  stubFetch((_, i) => ({ body: replies[i] }));
++  render(<MarketFileSettings />);
++  press(await screen.findByRole("button", { name: "Purge stored RV history" }));
++  const dialog = await screen.findByRole("alertdialog");
++  press(within(dialog).getByRole("button", { name: "Confirm purge" }));
++  expect(await screen.findByText("RV history purged.")).toBeInTheDocument();
++  expect(screen.getByText(note)).toBeInTheDocument();
++});
++
++it("shows no compaction note when the purge compacted", async () => {
++  const held = {
++    retain: true,
++    revision: 0,
++    snapshot_count: 2,
++    earliest_date: "2026-12-04",
++    latest_date: "2026-12-05",
++  };
++  const empty = { ...held, earliest_date: null, latest_date: null, snapshot_count: 0 };
++  const replies = [status({ rv_history: held }), status({ rv_history: empty })];
++  stubFetch((_, i) => ({ body: replies[i] }));
++  render(<MarketFileSettings />);
++  press(await screen.findByRole("button", { name: "Purge stored RV history" }));
++  const dialog = await screen.findByRole("alertdialog");
++  press(within(dialog).getByRole("button", { name: "Confirm purge" }));
++  expect(await screen.findByText("RV history purged.")).toBeInTheDocument();
++  expect(screen.queryByText(/could not be compacted/)).not.toBeInTheDocument();
++});
+diff --git a/web/src/pages/connected/MarketFileSettings.tsx b/web/src/pages/connected/MarketFileSettings.tsx
+index ee822cf05..28e186abf 100644
+--- a/web/src/pages/connected/MarketFileSettings.tsx
++++ b/web/src/pages/connected/MarketFileSettings.tsx
+@@ -78,6 +78,8 @@ type Status = {
+   sector_notes: { tab: string; line: number; l1: string; l2: string; reason: string }[];
+   openfigi: OpenFigi;
+   bindings: Binding[];
++  compactionPending?: boolean;
++  compactionNote?: string;
+   rv_history?: {
+     retain: boolean;
+     snapshot_count: number;
+@@ -999,6 +1001,11 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
+         </Modal>
+       </ModalOverlay>
+       {(message || error) && <Feedback message={message} error={error} />}
++      {status.compactionPending && status.compactionNote && (
++        <p role="status" className="text-small text-text-secondary">
++          {status.compactionNote}
++        </p>
++      )}
+     </section>
+   );
+ }

@@ -61,6 +61,9 @@ def _legacy_field(field: str, *, column: bool = False) -> str:
         raise ScreenError("v2_screen_requires_schema_2") from None
 
 
+legacy_field = _legacy_field  # public: the v2 PUT route reads a level's field back to its v1 id
+
+
 def _levels(notify: Mapping[str, Any], translate: Callable[[str], str]) -> dict[str, Any]:
     levels = [{**level, "field": translate(level["field"])} for level in notify["levels"]]
     return {**notify, "levels": levels}

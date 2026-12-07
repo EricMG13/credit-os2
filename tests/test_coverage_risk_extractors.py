@@ -37,8 +37,12 @@ def test_structured_inputs() -> None:
     rec = extract_recovery(sections=sections("CP-4C"))
     assert rec.scenarios["Base"].fulcrum_class == "Senior unsecured notes"
     ds = extract_downside_stress(sections=sections("CP-2A"))
-    # owner ruling 2026-12-06 M6: CP-2A designates no downside scenario, so a gap, not a pick
-    assert ds.dumbbells == () and ds.gap_reason
+    # ruling 2026-12-06 D2: the proof CP-2A designates s02 Downside, so s00 -> s02, gaps kept
+    assert ds.gap_reason is None and [d.downside_scenario for d in ds.dumbbells] == [
+        "s02",
+        "s02",
+        "s02",
+    ]
 
 
 def test_covenant_eligibility_and_units() -> None:

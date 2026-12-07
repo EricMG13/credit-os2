@@ -490,8 +490,11 @@ def _edge_map(section: dict[str, Any]) -> dict[str, Any] | None:
     return {**drawn, "gap": None} if rows and legal else None
 
 
-def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
-    """A handoff's reader section and chart tables; a malformed one is named, the handoff reads."""
+def _reader_parts(
+    sections: list[dict[str, Any]],
+) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]], list[Any], list[Any], list[str]]:
+    """The reader summary, charts, chart gaps, event lanes, edge maps and one message per
+    malformed table, in section order."""
     charts: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
     summary, events, maps, problems = None, [], [], []
@@ -519,6 +522,18 @@ def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
                 (gaps if "gap" in chart else charts).append(chart)
             else:
                 problems.append(f"{heading} is not in its fixed table")
+    return summary, charts, gaps, events, maps, problems
+
+
+def reader_problems(sections: list[dict[str, Any]]) -> list[str]:
+    """One message per malformed reader section or chart table, so a heading holding `; `
+    stays whole."""
+    return _reader_parts(sections)[5]
+
+
+def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
+    """A handoff's reader section and chart tables; a malformed one is named, the handoff reads."""
+    summary, charts, gaps, events, maps, problems = _reader_parts(sections)
     return {
         "summary": summary,
         "charts": charts,

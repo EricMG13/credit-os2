@@ -15,8 +15,8 @@ from deploy_workflow import confidence, method_scripts, method_scripts_cp2e
 from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow import handoff_schemas as _schemas
 from deploy_workflow.changes import same_period
-from deploy_workflow.credit_os.handoff_fields import reader_fields
-from deploy_workflow.credit_os.source import parse_source
+from deploy_workflow.credit_os.handoff_fields import reader_problems
+from deploy_workflow.credit_os.source import parse_source, source_table_cells
 from deploy_workflow.credit_os_catalogue import (
     carries_date,
     chart_row,
@@ -1352,7 +1352,7 @@ def _stated_rows(text: str, heading: str) -> list[list[str]]:
         if line.startswith("#"):
             break
         if line.startswith("|"):
-            rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+            rows.append(source_table_cells(line))
     return rows
 
 
@@ -3128,24 +3128,22 @@ def _table_error_issues(
 def parser_parity_issues(text: str, faults: Sequence[str], existing: Sequence[str]) -> list[str]:
     """Run the issuer library's parser and reader checks so delivery faults surface in the loop."""
     try:
-        sections = parse_source(text)
+        sections = parse_source(text.removeprefix("\ufeff"))
     except ValueError as error:
         return [f"The library parser refused this handoff: {error}"]
     fault_lines = {
         int(m[1]) for fault in faults if (m := re.search(r"(?:at |: )line (\d+)", fault))
     }
     extra, error_sections = _table_error_issues(sections, fault_lines)
-    rf_issue = reader_fields(sections).get("issue")
-    if isinstance(rf_issue, str):
-        covered = (*existing, *extra)
-        for problem in rf_issue.split("; "):
-            heading = (
-                "Reader summary"
-                if problem == "Reader summary is not in its two tables"
-                else problem.removesuffix(" is not in its fixed table")
-            )
-            if heading not in error_sections and not any(
-                f"`### {heading}`" in item for item in covered
-            ):
-                extra.append(problem)
+    covered = (*existing, *extra)
+    for problem in reader_problems(sections):
+        heading = (
+            "Reader summary"
+            if problem == "Reader summary is not in its two tables"
+            else problem.removesuffix(" is not in its fixed table")
+        )
+        if heading not in error_sections and not any(
+            f"`### {heading}`" in item for item in covered
+        ):
+            extra.append(problem)
     return extra

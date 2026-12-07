@@ -14,7 +14,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from deploy_workflow.credit_os.handoff_fields import STATED_GAP
+from deploy_workflow.credit_os.handoff_fields import READER_STATED_GAP, STATED_GAP
 from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
@@ -117,8 +117,9 @@ def _stated_gaps(
     sections: list[dict[str, Any]],
     tables: dict[object, dict[str, Any]] | None = None,
 ) -> int:
-    """What the handoff itself states as missing: chart tables written as `Not supplied:`, single
-    `Not supplied:` chart cells, and the entries of its `## Gaps` section."""
+    """What the handoff itself states as missing: chart tables written as a stated gap, single
+    stated-gap chart cells (`Not supplied:`, `Not calculable:`, `Not applicable:`), and the
+    entries of its `## Gaps` section."""
     count = len(output.get("chartGaps") or [])
     charts = output.get("charts") or []
     table_map = (_table_index(sections) if tables is None else tables) if charts else {}
@@ -126,7 +127,9 @@ def _stated_gaps(
         table = table_map.get(chart.get("table"))
         rows = table["rows"] if table is not None else []
         count += sum(
-            bool(STATED_GAP.match(row["cells"][at])) for row in rows for at in chart["columns"]
+            bool(READER_STATED_GAP.match(row["cells"][at]))
+            for row in rows
+            for at in chart["columns"]
         )
     inside = False
     for section in sections:
