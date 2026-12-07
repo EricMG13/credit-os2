@@ -359,7 +359,16 @@ def test_brave_redirect_cannot_spend_a_second_briefing_search(
     assert isinstance(result, Refused)
 
 
-def test_search_discards_vendor_urls_and_snippets_before_synthesis(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "portal_host",
+    [
+        pytest.param("blinks.bloomberg.com", id="plain-host"),
+        pytest.param("blinks&amp;#46;bloomberg&#x2e;com", id="html-encoded-host"),
+    ],
+)
+def test_search_discards_vendor_urls_and_snippets_before_synthesis(
+    tmp_path: Path, portal_host: str
+) -> None:
     root, _, host = _host(tmp_path)
     alice = _acct(1, "analyst", "Alice")
     public = "https://public.example/news"
@@ -376,7 +385,7 @@ def test_search_discards_vendor_urls_and_snippets_before_synthesis(tmp_path: Pat
             {
                 "url": "https://public.example/mirror",
                 "title": "Snippet with approved host",
-                "description": "See blinks.bloomberg.com for the reference.",
+                "description": f"See {portal_host} for the reference.",
             },
             {
                 "url": "https://public.example/retained",

@@ -3,7 +3,11 @@
 Part of the library's store (`credit_os.store`, which re-exports every name here).
 """
 
+import json
+import math
+import os
 import re
+import stat
 from collections import Counter
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NamedTuple
@@ -12,12 +16,20 @@ from urllib.parse import quote
 from deploy_workflow import public_origin
 from deploy_workflow.credit_os.source import (
     HANDOFF_NAME,
+    UnreadableFile,
     describe,
     regular_chunks,
     sha256,
     strict_loads,
 )
+from deploy_workflow.intel.sanitize import unwrap_and_validate_portal_url
 from deploy_workflow.library_index import REPORT_KIND, completion_records
+
+NEWS_PACK_MAX_BYTES = 10 * 1024 * 1024
+NEWS_PACK_SCHEMA = "news_pack/1"
+NEWS_PACK_FILES = frozenset({"_news_pack.json", "news_pack_sealed.json", "news_pack_view.json"})
+_NEWS_PACK_ITEM_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", re.ASCII)
+_NEWS_PACK_READ_CHUNK = 65536
 
 SHA_TEXT = re.compile(r"[0-9a-f]{64}")
 EXTENSION_WORDS = re.compile(r"((?:\.[A-Za-z]+)+)$")
@@ -472,6 +484,200 @@ def fetched_origins(
     return found
 
 
+def _nonempty_text(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _reject_non_finite(token: str) -> Any:
+    raise ValueError(f"non-finite number {token} is not accepted")
+
+
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        _reject_non_finite(token)
+    return value
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key}")
+        obj[key] = value
+    return obj
+
+
+def _read_fd_bounded(file_fd: int) -> bytes:
+    info = os.fstat(file_fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise UnreadableFile("not a regular file")
+    if info.st_size > NEWS_PACK_MAX_BYTES:
+        raise UnreadableFile("over the size limit")
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := os.read(file_fd, _NEWS_PACK_READ_CHUNK):
+        total += len(chunk)
+        if total > NEWS_PACK_MAX_BYTES:
+            raise UnreadableFile("over the size limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _read_news_pack_posix(run_dir: Path) -> bytes | None:
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        run_fd = os.open(run_dir, dir_flags)
+    except FileNotFoundError:
+        return None
+    try:
+        try:
+            inputs_fd = os.open("inputs", dir_flags, dir_fd=run_fd)
+        except FileNotFoundError:
+            return None
+        try:
+            file_flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+            try:
+                file_fd = os.open("news_pack_sealed.json", file_flags, dir_fd=inputs_fd)
+            except FileNotFoundError:
+                return None
+            try:
+                return _read_fd_bounded(file_fd)
+            finally:
+                os.close(file_fd)
+        finally:
+            os.close(inputs_fd)
+    finally:
+        os.close(run_fd)
+
+
+def _read_news_pack_bytes(run_dir: Path) -> bytes | None:
+    if hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
+        return _read_news_pack_posix(run_dir)
+    pack_path = run_dir / "inputs" / "news_pack_sealed.json"
+    try:
+        return b"".join(regular_chunks(pack_path, follow=False, limit=NEWS_PACK_MAX_BYTES))
+    except FileNotFoundError:
+        return None
+
+
+def _news_pack_link(item: dict[str, Any], item_id: str) -> tuple[str, dict[str, Any]] | None:
+    """Resolve one sealed vendor_email item to its validated Delivery-only portal link."""
+    source_kind = _nonempty_text(item.get("source_kind"))
+    if item.get("item_kind") != "signal_vendor_email" or (
+        source_kind is None or source_kind.lower() != "vendor_email"
+    ):
+        return None
+    raw_url = _nonempty_text(item.get("display_only_url"))
+    if raw_url is None:
+        return None
+    sanitized_url = unwrap_and_validate_portal_url(raw_url)
+    if sanitized_url is None:
+        return None
+    citation_id = f"news_pack:{item_id}"
+    return citation_id, {
+        "citationId": citation_id,
+        "displayOnlyUrl": sanitized_url,
+        "badge": "Vendor login",
+        "fetchEligible": False,
+        "sourceName": stored_text(item.get("source_name")),
+        "title": stored_text(item.get("title")),
+        "publishedAt": stored_text(item.get("published_at")),
+    }
+
+
+def _news_pack_links(selected: list[Any], deselected: set[str]) -> dict[str, dict[str, Any]]:
+    links: dict[str, dict[str, Any]] = {}
+    seen_ids: set[str] = set()
+    for item in selected:
+        if not isinstance(item, dict):
+            raise TypeError("selected_items entry must be an object")
+        item_id = item.get("id")
+        if (
+            not isinstance(item_id, str)
+            or not _NEWS_PACK_ITEM_ID.fullmatch(item_id)
+            or ".." in item_id
+        ):
+            raise ValueError("invalid selected_items id")
+        if item_id in seen_ids:
+            raise ValueError(f"duplicate selected_items id: {item_id}")
+        if item_id in deselected:
+            raise ValueError(f"deselected item id present in selected_items: {item_id}")
+        seen_ids.add(item_id)
+        resolved = _news_pack_link(item, item_id)
+        if resolved is not None:
+            citation_id, entry = resolved
+            links[citation_id] = entry
+    return links
+
+
+def _parse_news_pack_payload(raw: bytes, folder: str, issues: list[str]) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(
+            raw.decode("utf-8"),
+            parse_constant=_reject_non_finite,
+            parse_float=_finite_float,
+            object_pairs_hook=_no_duplicate_keys,
+        )
+    except (ValueError, UnicodeDecodeError, RecursionError, MemoryError) as error:
+        issues.append(
+            f"{folder}: inputs/news_pack_sealed.json could not be read ({describe(error)})"
+        )
+        return None
+    if not isinstance(payload, dict) or payload.get("schema") != NEWS_PACK_SCHEMA:
+        issues.append(f"{folder}: inputs/news_pack_sealed.json has an invalid or missing schema")
+        return None
+    return payload
+
+
+def news_pack_evidence(run_dir: Path, issues: list[str]) -> dict[str, Any] | None:
+    """Delivery-only metadata and validated vendor portal links from inputs/news_pack_sealed.json.
+
+    Fails closed (returns None with a diagnostic appended to ``issues``) on symlinks, non-regular
+    files, oversize files, duplicate JSON keys, invalid/duplicate/deselected IDs, or corrupt
+    payloads. Returns None cleanly when absent."""
+    folder = run_dir.name
+    if run_dir.is_symlink() or run_dir.is_junction() or leaves_run(run_dir / "inputs", run_dir):
+        issues.append(
+            f"{folder}: inputs/news_pack_sealed.json could not be read (a link out of the run)"
+        )
+        return None
+    try:
+        raw = _read_news_pack_bytes(run_dir)
+    except OSError as error:
+        issues.append(
+            f"{folder}: inputs/news_pack_sealed.json could not be read ({describe(error)})"
+        )
+        return None
+    if raw is None or (payload := _parse_news_pack_payload(raw, folder, issues)) is None:
+        return None
+    window_label = _nonempty_text(payload.get("window_label"))
+    selected = payload.get("selected_items")
+    deselected_raw = payload.get("deselected_item_ids", [])
+    deselected_ok = isinstance(deselected_raw, list) and all(
+        isinstance(x, str) for x in deselected_raw
+    )
+    if window_label is None or not isinstance(selected, list) or not deselected_ok:
+        issues.append(
+            f"{folder}: inputs/news_pack_sealed.json is missing required News Pack fields"
+        )
+        return None
+    deselected = {x.strip() for x in deselected_raw if x.strip()}
+    try:
+        links = _news_pack_links(selected, deselected)
+    except (TypeError, ValueError) as error:
+        issues.append(f"{folder}: inputs/news_pack_sealed.json is invalid ({describe(error)})")
+        return None
+    return {
+        "windowLabel": window_label,
+        "windowFrom": _nonempty_text(payload.get("window_from")),
+        "windowTo": _nonempty_text(payload.get("window_to")),
+        "asOf": _nonempty_text(payload.get("as_of")),
+        "lookbackPreset": _nonempty_text(payload.get("lookback_preset")),
+        "links": links,
+    }
+
+
 class EvidenceReads(NamedTuple):
     """What the store holds when Evidence is built: the workspace root, the outputs, the parsed
     handoffs by hash and the models."""
@@ -499,7 +705,13 @@ def run_evidence(
     supplied = workflow.get("sources")
     supplied = supplied if isinstance(supplied, dict) else {}
     # The earlier run's handoffs, pinned for CP-8 alone (owner, 2026-11-11), are not issuer files.
-    names = [name for name in supplied if name != "context" and not name.startswith("prior/")]
+    names = [
+        name
+        for name in supplied
+        if name != "context"
+        and not name.startswith("prior/")
+        and Path(name).name not in NEWS_PACK_FILES
+    ]
     for module, entry in run["modules"].items():
         output = held.outputs.get(entry["default"] or "")
         if output is None:
@@ -548,6 +760,7 @@ def run_evidence(
         "zip": f"downloads/{quote(folder)}/handoffs.zip" if handoffs else None,
         "downloads": run_downloads(run, key, held.models),
         "scriptChecks": run_script_checks(run_dir, run, held.outputs, issues),
+        "newsPack": news_pack_evidence(run_dir, issues),
         "record": {
             "hashes": run_hashes(run_dir, workflow, issues),
             "instructions": instruction_rows(workflow, folder, issues),

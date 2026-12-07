@@ -9,16 +9,20 @@ import {
   evidencePath,
   evidenceToken,
   FORECAST_INPUTS,
+  publishedNewsPack,
   readerText,
   resolveEvidenceLocation,
   sectionContainsLine,
+  type NewsPackEvidence,
   type OutputEntry,
   type PublishedRun,
   type Section,
   type Snapshot,
   type Table,
 } from "../publishedReport";
+import { TraceNewsPack } from "@/pages/library/parts/TraceCitations";
 import { handoffBlockAt, HandoffDownload, PublishedTable, traceDetails } from "../ReportContent";
+import { NewsPackText } from "./newsPackLinks";
 import { ArtifactDownloads } from "./ArtifactDownloads";
 import { ReportRecord } from "./Record";
 import { namedTable, type ReportView } from "../reportView";
@@ -62,7 +66,15 @@ function withoutMarkdown(text: string) {
 }
 
 /** One text block of a handoff: a "name hash" source line as a name with its hash in mono. */
-function HandoffText({ text, pathway }: { text: string; pathway?: string | null }) {
+function HandoffText({
+  text,
+  pathway,
+  newsPack,
+}: {
+  text: string;
+  pathway?: string | null;
+  newsPack?: NewsPackEvidence | null;
+}) {
   const plain = withoutMarkdown(text);
   const named = LIST_MARKER.test(text) ? NAMED_HASH.exec(plain) : null;
   if (named)
@@ -72,9 +84,12 @@ function HandoffText({ text, pathway }: { text: string; pathway?: string | null 
         <code className="wrap-anywhere text-text-tertiary">{named[2]}</code>
       </div>
     );
+  const renderPart = newsPack
+    ? (part: string) => <NewsPackText text={part} newsPack={newsPack} />
+    : undefined;
   return (
     <p className="whitespace-pre-wrap wrap-anywhere text-text-secondary">
-      {richParts(readerText(plain, pathway))}
+      {richParts(readerText(plain, pathway), undefined, renderPart)}
     </p>
   );
 }
@@ -89,11 +104,13 @@ function EvidenceLocation({
   entry,
   line,
   pathway,
+  newsPack,
 }: {
   snapshot: Snapshot;
   entry: OutputEntry;
   line?: number;
   pathway?: string | null;
+  newsPack?: NewsPackEvidence | null;
 }) {
   if (entry.output.parseError)
     return (
@@ -190,6 +207,7 @@ function EvidenceLocation({
                   table={rowView(block, line)}
                   heading={plainText(section.heading)}
                   evidence
+                  newsPack={newsPack}
                   pathway={pathway}
                 />
               ) : block.type === "tableError" ? (
@@ -212,10 +230,12 @@ function EvidenceLocation({
                   {withoutMarkdown(block.text).trim()}
                 </pre>
               ) : (
-                <HandoffText text={block.text} pathway={pathway} />
+                <HandoffText text={block.text} pathway={pathway} newsPack={newsPack} />
               )}
               {block.type === "table" && basis && (
-                <p className="text-small text-text-secondary">{readerText(basis, pathway)}</p>
+                <p className="text-small text-text-secondary">
+                  <NewsPackText text={readerText(basis, pathway)} newsPack={newsPack} />
+                </p>
               )}
               {block.type === "table" && rowCitations.length > 0 && (
                 <ul className="grid gap-3">
@@ -231,6 +251,7 @@ function EvidenceLocation({
                             chip={chip}
                             outputId={entry.output.id}
                             pathway={pathway}
+                            newsPack={newsPack}
                           />
                         ))}
                       </ul>
@@ -246,6 +267,7 @@ function EvidenceLocation({
                       chip={chip}
                       outputId={entry.output.id}
                       pathway={pathway}
+                      newsPack={newsPack}
                     />
                   ))}
                 </ul>
@@ -264,20 +286,31 @@ function EvidenceCitation({
   chip,
   outputId,
   pathway,
+  newsPack,
 }: {
   chip: Snapshot["chips"][string][number];
   outputId: string;
   pathway?: string | null;
+  newsPack?: NewsPackEvidence | null;
 }) {
   const note = sourceCitationNote(chip);
   const pages = citedSourcePages(outputId.split("/")[0] ?? "", chip);
+  const sourceRef = chip.file ?? chip.source;
   return (
     <li className="border-t border-border-hairline py-3 text-small text-text-secondary">
       <p className="font-medium wrap-anywhere text-text-primary">
-        {chip.label && readerText(chip.label, pathway)}
+        {chip.label && <NewsPackText text={readerText(chip.label, pathway)} newsPack={newsPack} />}
       </p>
-      {(chip.file || chip.source) && <p className="wrap-anywhere">{chip.file ?? chip.source}</p>}
-      {note && <p>{note}</p>}
+      {sourceRef && (
+        <p className="wrap-anywhere">
+          <NewsPackText text={sourceRef} newsPack={newsPack} />
+        </p>
+      )}
+      {note && (
+        <p>
+          <NewsPackText text={note} newsPack={newsPack} />
+        </p>
+      )}
       {chip.excerpt && (
         <blockquote
           role="region"
@@ -418,7 +451,13 @@ function EvidenceHandoff({
       className="cs-mod-card"
       trace={<HandoffDownload run={run} entry={entry} />}
     >
-      <EvidenceLocation snapshot={snapshot} entry={entry} line={line} pathway={run.pathway} />
+      <EvidenceLocation
+        snapshot={snapshot}
+        entry={entry}
+        line={line}
+        pathway={run.pathway}
+        newsPack={entry.output.module === "CP-NEWS" ? publishedNewsPack(run) : null}
+      />
     </Tile>
   );
 }
@@ -752,6 +791,7 @@ function FindFigure({
 export function ReportEvidence(props: EvidenceProps) {
   const { snapshot, run, entries, target, comparison } = props;
   const { evidence } = run;
+  const newsPack = publishedNewsPack(run);
   const checks = evidence.scriptChecks ?? [];
   const route = evidenceRoute(entries, target);
   const { module, tab, location, recordTarget, sourceDetails, sourceRow, traceIndex } = route;
@@ -782,114 +822,117 @@ export function ReportEvidence(props: EvidenceProps) {
         selectedModule={entry?.output.module ?? module}
         pathway={run.pathway}
       />
-      <Bento>
-        {tab === "trust" && !sourceDetails && (
-          <EvidenceTrust
-            run={run}
-            entries={entries}
-            sources={sources}
-            checks={checks}
-            snapshot={snapshot}
-            module={module}
-          />
-        )}
-        {sourceDetails && (
-          <EvidenceSources
-            sourceGroups={sources}
-            module={module}
-            modules={[...new Set(entries.map((item) => item.output.module))]}
-            entries={entries}
-            snapshot={snapshot}
-            folder={run.folder}
-            pathway={run.pathway}
-            rowTarget={sourceRow}
-          />
-        )}
-        {tab === "find" && (
-          <FindFigure
-            key={JSON.stringify([run.folder, target])}
-            entries={entries}
-            run={run}
-            snapshot={snapshot}
-            module={module}
-          />
-        )}
-        {entry && (
-          <h3 id="evidence-trace" tabIndex={-1} className="sr-only">
-            {`Trace: ${moduleName(entry.output.module, run.pathway)}${
-              line === undefined ? ", whole handoff" : `, handoff line ${String(line)}`
-            }`}
-          </h3>
-        )}
-        {location && line !== undefined && (
-          <TraceSplit
-            snapshot={snapshot}
-            run={run}
-            entry={location.entry}
-            line={line}
-            index={location.index}
-            claimId={CLAIM_ID}
-          />
-        )}
-        {entry && <EvidenceHandoff snapshot={snapshot} run={run} entry={entry} line={line} />}
-        {route.invalidTraceAddress && (
-          <section
-            role="alert"
-            className="grid min-w-0 gap-2 rounded-ds-lg border border-warning-edge bg-warning-fill p-5 sm:p-6 lg:col-span-12"
-          >
-            <h3 className="text-h4 font-medium text-warning-text">Evidence link unavailable</h3>
-            <p className="text-text-secondary">
-              This link does not match a saved handoff in this report. Find a figure to choose
-              another location.
-            </p>
-          </section>
-        )}
-        {traceIndex && <HandoffIndex entries={entries} module={module} run={run} />}
-        {traceIndex && (!module || module === "CP-8") && comparison && (
-          <div className="min-w-0 lg:col-span-12">{comparison}</div>
-        )}
-        {tab === "missing" && (
-          <EvidenceGaps
-            key={JSON.stringify([run.folder, module])}
-            run={run}
-            entries={entries}
-            module={module}
-            snapshot={snapshot}
-            view={props.view}
-          />
-        )}
-        {tab === "audit" && (
-          <EvidenceAuditDetails
-            key={JSON.stringify([run.folder, target])}
-            initiallyOpen={route.explicitAudit}
-            run={run}
-            snapshot={snapshot}
-            view={props.view}
-            entries={entries}
-            module={module}
-          >
-            <ScriptChecks
-              records={checks}
+      <TraceNewsPack.Provider value={entry?.output.module === "CP-NEWS" ? newsPack : null}>
+        <Bento>
+          {tab === "trust" && !sourceDetails && (
+            <EvidenceTrust
+              run={run}
+              entries={entries}
+              sources={sources}
+              checks={checks}
+              snapshot={snapshot}
               module={module}
-              pathway={run.pathway}
-              untitled={untitledGapRows(entries, module)}
-              folder={run.folder}
             />
-            {!route.checksOnly && (
-              <AuditRecord {...props} module={module} recordTarget={recordTarget} />
-            )}
-          </EvidenceAuditDetails>
-        )}
-        {tab === "audit" && props.view && !module && (
-          <div
-            id="evidence-run-charts"
-            tabIndex={-1}
-            className="cs-mod-card min-w-0 scroll-mt-4 rounded-ds-lg border border-border-subtle bg-surface-card p-5 focus:outline-2 focus:outline-offset-2 focus:outline-focus sm:p-6 lg:col-span-12"
-          >
-            <RunCharts view={props.view} folder={run.folder} />
-          </div>
-        )}
-      </Bento>
+          )}
+          {sourceDetails && (
+            <EvidenceSources
+              sourceGroups={sources}
+              module={module}
+              modules={[...new Set(entries.map((item) => item.output.module))]}
+              entries={entries}
+              snapshot={snapshot}
+              folder={run.folder}
+              pathway={run.pathway}
+              rowTarget={sourceRow}
+              newsPack={newsPack}
+            />
+          )}
+          {tab === "find" && (
+            <FindFigure
+              key={JSON.stringify([run.folder, target])}
+              entries={entries}
+              run={run}
+              snapshot={snapshot}
+              module={module}
+            />
+          )}
+          {entry && (
+            <h3 id="evidence-trace" tabIndex={-1} className="sr-only">
+              {`Trace: ${moduleName(entry.output.module, run.pathway)}${
+                line === undefined ? ", whole handoff" : `, handoff line ${String(line)}`
+              }`}
+            </h3>
+          )}
+          {location && line !== undefined && (
+            <TraceSplit
+              snapshot={snapshot}
+              run={run}
+              entry={location.entry}
+              line={line}
+              index={location.index}
+              claimId={CLAIM_ID}
+            />
+          )}
+          {entry && <EvidenceHandoff snapshot={snapshot} run={run} entry={entry} line={line} />}
+          {route.invalidTraceAddress && (
+            <section
+              role="alert"
+              className="grid min-w-0 gap-2 rounded-ds-lg border border-warning-edge bg-warning-fill p-5 sm:p-6 lg:col-span-12"
+            >
+              <h3 className="text-h4 font-medium text-warning-text">Evidence link unavailable</h3>
+              <p className="text-text-secondary">
+                This link does not match a saved handoff in this report. Find a figure to choose
+                another location.
+              </p>
+            </section>
+          )}
+          {traceIndex && <HandoffIndex entries={entries} module={module} run={run} />}
+          {traceIndex && (!module || module === "CP-8") && comparison && (
+            <div className="min-w-0 lg:col-span-12">{comparison}</div>
+          )}
+          {tab === "missing" && (
+            <EvidenceGaps
+              key={JSON.stringify([run.folder, module])}
+              run={run}
+              entries={entries}
+              module={module}
+              snapshot={snapshot}
+              view={props.view}
+            />
+          )}
+          {tab === "audit" && (
+            <EvidenceAuditDetails
+              key={JSON.stringify([run.folder, target])}
+              initiallyOpen={route.explicitAudit}
+              run={run}
+              snapshot={snapshot}
+              view={props.view}
+              entries={entries}
+              module={module}
+            >
+              <ScriptChecks
+                records={checks}
+                module={module}
+                pathway={run.pathway}
+                untitled={untitledGapRows(entries, module)}
+                folder={run.folder}
+              />
+              {!route.checksOnly && (
+                <AuditRecord {...props} module={module} recordTarget={recordTarget} />
+              )}
+            </EvidenceAuditDetails>
+          )}
+          {tab === "audit" && props.view && !module && (
+            <div
+              id="evidence-run-charts"
+              tabIndex={-1}
+              className="cs-mod-card min-w-0 scroll-mt-4 rounded-ds-lg border border-border-subtle bg-surface-card p-5 focus:outline-2 focus:outline-offset-2 focus:outline-focus sm:p-6 lg:col-span-12"
+            >
+              <RunCharts view={props.view} folder={run.folder} />
+            </div>
+          )}
+        </Bento>
+      </TraceNewsPack.Provider>
     </div>
   );
 }

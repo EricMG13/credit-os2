@@ -181,7 +181,7 @@ def test_nothing_published_is_none() -> None:
 def test_the_fixed_columns_are_the_full_assessments_seventeen_analytical_modules() -> None:
     # Full's preset less the Model, as the 2026-11-25 ruling lists it (CP-1B, CP-1C, CP-1D added).
     assert [c["code"] for c in coverage.columns()] == [
-        "CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A",
+        "CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", "CP-2", "CP-2A",
         "CP-2D", "CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6",
     ]  # fmt: skip
     assert coverage.columns()[1] == {"code": "CP-1", "title": "Canonical data foundation"}
@@ -218,7 +218,7 @@ def test_cells_say_their_state_from_the_runs_own_plan_and_never_guess() -> None:
     # No recorded plan: nothing is said about what the run asked for.
     assert beta["cells"]["CP-0"] == {"state": "plan-unknown"}
     assert beta["cells"]["CP-2"] == {"state": "plan-unknown"}
-    assert len(alpha["cells"]) == len(beta["cells"]) == 17
+    assert len(alpha["cells"]) == len(beta["cells"]) == 18
 
 
 def test_figures_keep_their_text_period_unit_and_basis_and_missing_is_not_zero() -> None:

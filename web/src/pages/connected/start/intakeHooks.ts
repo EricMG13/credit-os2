@@ -63,18 +63,21 @@ export function useLeaveWarning(holdsWork: boolean, submitted: RefObject<boolean
 }
 
 /** A notice is for the ID still in the field; a late reply for a previous ID is ignored. */
-export function useIssuerNotice(issuerId: string, typedName: string) {
-  const [notice, setNotice] = useState<{ issuerId: string; text: string }>();
+export function useIssuerNotice(issuerId: string, typedName: string, asOf: string) {
+  const [notice, setNotice] = useState<{
+    issuerId: string;
+    text: string;
+    completedDates: string[];
+  }>();
   useEffect(() => {
     if (!issuerId) return;
     let current = true;
     const timer = window.setTimeout(() => {
       void getLatestIssuerRun(issuerId).then(
         (latest) => {
-          const named: typeof latest & { issuer_name?: string } = latest;
           const filed =
-            named.issuer_name && named.issuer_name !== typedName.trim()
-              ? ` Filed name: ${named.issuer_name}.`
+            latest.issuer_name && latest.issuer_name !== typedName.trim()
+              ? ` Filed name: ${latest.issuer_name}.`
               : "";
           if (current)
             setNotice(
@@ -82,6 +85,7 @@ export function useIssuerNotice(issuerId: string, typedName: string) {
                 ? {
                     issuerId,
                     text: `This issuer has ${String(latest.runs)} ${latest.runs === 1 ? "run" : "runs"}; the latest is as of ${latest.latest_as_of}.${filed}`,
+                    completedDates: latest.completed_as_of_dates ?? [latest.latest_as_of],
                   }
                 : undefined,
             );
@@ -96,7 +100,9 @@ export function useIssuerNotice(issuerId: string, typedName: string) {
       window.clearTimeout(timer);
     };
   }, [issuerId, typedName]);
-  return notice?.issuerId === issuerId ? notice.text : "";
+  if (notice?.issuerId !== issuerId) return { text: "", priorAsOf: null };
+  const priorAsOf = notice.completedDates.filter((date) => date && date <= asOf).at(-1) ?? null;
+  return { text: notice.text, priorAsOf };
 }
 
 export function useIntakeFocus(

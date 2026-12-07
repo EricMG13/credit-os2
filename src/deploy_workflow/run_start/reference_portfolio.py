@@ -168,7 +168,7 @@ def _reserve(layout: Layout, folder: Path, name: str, length: int) -> str:
         store = length - existing.get(name, 0)
         store += sum(size for held in submissions._PENDING.values() for _, size in held.values())
         for other in submissions._open_folders(layout):
-            store += submissions._reference_bytes(other)
+            store += submissions._auxiliary_upload_bytes(other)
             if not (other / "files").is_symlink():
                 store += sum(submissions._stored(other / "files").values())
         if store > submissions.MAX_STORE:

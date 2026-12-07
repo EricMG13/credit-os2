@@ -415,6 +415,7 @@ def test_a_resume_whose_pinned_copy_changed_is_refused_without_server_paths(layo
         model="gpt",
         effort="balanced",
         cap="15",
+        preset_modules=old.ordered,
     )
     with pytest.raises(submissions.Refused, match="pinned earlier handoff") as caught:
         submissions._prepare_resume_candidate(layout, tmp_path / "work", drop, record)

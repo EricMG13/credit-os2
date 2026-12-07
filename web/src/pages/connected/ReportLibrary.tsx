@@ -23,6 +23,7 @@ import {
   comparisonRows,
   getSnapshot,
   outputEntries,
+  publishedNewsPack,
   publishedRunForFolder,
   runLabels,
   runPathway,
@@ -45,10 +46,12 @@ import { RunHistory, RunSwitcher } from "./report/History";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
 import { ANCHOR } from "./report/ModuleFrame";
 import { Modules } from "./report/Modules";
+import { ReportNews } from "./report/News";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
 import { PortfolioBasisProvider } from "./report/PortfolioBasis";
 import { CallRow } from "./report/overview/CallRow";
 import { DatesRow } from "./report/overview/DatesRow";
+import { NewsStrip } from "./report/overview/NewsStrip";
 import { OverviewCreditGauges } from "./report/overview/OverviewCreditGauges";
 import { JudgementRow } from "./report/overview/JudgementRow";
 import { StressRow } from "./report/overview/StressRow";
@@ -70,6 +73,7 @@ import {
 const tabs = [
   ["overview", "Overview"],
   ["changes", "Changes"],
+  ["news", "News"],
   ["modules", "Modules"],
   ["forecast", "Forecast"],
   ["evidence", "Evidence"],
@@ -279,6 +283,7 @@ function Overview({
         <StructureRow {...props} />
         <StressRow {...props} />
         <DatesRow {...props} />
+        <NewsStrip run={run} view={reading} />
       </Bento>
     </section>
   );
@@ -361,6 +366,7 @@ const ReportPage = memo(function ReportPage({
           folder={run.folder}
           pathway={run.pathway}
           entries={view.entries}
+          newsPack={publishedNewsPack(run)}
         >
           <ReportHeader
             issuer={issuer}
@@ -387,6 +393,7 @@ const ReportPage = memo(function ReportPage({
           {tab === "changes" && (
             <ReportChanges snapshot={snapshot} run={run} entries={view.entries} change={change} />
           )}
+          {tab === "news" && <ReportNews run={run} view={view} />}
           {tab === "modules" && (
             <Modules
               snapshot={snapshot}

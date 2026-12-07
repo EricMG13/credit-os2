@@ -1,7 +1,9 @@
 import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { citedSourceNames } from "@/pages/connected/sourceFiles";
+import { NewsPackText } from "@/pages/connected/report/newsPackLinks";
 import { GapNote } from "@/pages/connected/report/overview/Tile";
 import { GapText } from "./GapText";
+import { useTraceNewsPack } from "./TraceCitations";
 import type { TreeNode, Trace } from "../slice";
 
 export const CAPTION = "text-caption font-medium text-text-tertiary";
@@ -144,6 +146,7 @@ export function traceState(trace: Partial<SourcedTrace>): { state: TraceState; c
 
 /** The written values precede the findings; both are separate from basis and limitations. */
 export function TraceClaim({ trace }: { trace: SourcedTrace }) {
+  const newsPack = useTraceNewsPack();
   const { findings } = paneNotes(trace);
   const { recorded = [], recordedRows = [] } = trace.notes ?? {};
   if (!findings.trim() && !recorded.length && !recordedRows.length) return null;
@@ -168,7 +171,7 @@ export function TraceClaim({ trace }: { trace: SourcedTrace }) {
         <>
           <span className={CAPTION}>The claim</span>
           <p className="reading-copy text-body wrap-anywhere whitespace-pre-line text-text-primary">
-            {findings}
+            <NewsPackText text={findings} newsPack={newsPack} />
           </p>
         </>
       )}
@@ -177,12 +180,15 @@ export function TraceClaim({ trace }: { trace: SourcedTrace }) {
 }
 
 function TraceFields({ fields }: { fields: readonly WrittenField[] }) {
+  const newsPack = useTraceNewsPack();
   return (
     <dl className="grid gap-1 text-small">
       {fields.map(({ label, value }, index) => (
         <div key={`${String(index)}-${label}`} className="flex flex-wrap gap-x-2">
           <dt className="text-text-secondary">{label}</dt>
-          <dd className="font-medium wrap-anywhere text-text-primary tabular-nums">{value}</dd>
+          <dd className="font-medium wrap-anywhere text-text-primary tabular-nums">
+            <NewsPackText text={value} newsPack={newsPack} />
+          </dd>
         </div>
       ))}
     </dl>
@@ -219,6 +225,7 @@ export function TraceReferences({
   trace: SourcedTrace;
   cleanSheet?: boolean;
 }) {
+  const newsPack = useTraceNewsPack();
   const { references } = paneNotes(trace);
   if (
     references.length === 0 &&
@@ -232,7 +239,9 @@ export function TraceReferences({
       {references.length > 0 && (
         <ul className="grid gap-1 text-small wrap-anywhere whitespace-pre-line text-text-secondary">
           {references.map((line) => (
-            <li key={line}>{line}</li>
+            <li key={line}>
+              <NewsPackText text={line} newsPack={newsPack} />
+            </li>
           ))}
         </ul>
       )}
@@ -249,14 +258,15 @@ function Citation({
   citation: TraceCitation;
   cleanSheet?: boolean;
 }) {
+  const newsPack = useTraceNewsPack();
   return (
     <li className="flex min-w-0 flex-col gap-1.5 border-t border-border-hairline pt-3 first:border-t-0 first:pt-0">
       <span className="text-small font-medium wrap-anywhere text-text-primary">
-        {citation.label}
+        <NewsPackText text={citation.label} newsPack={newsPack} />
       </span>
       {citation.file !== null && (
         <span className="font-mono text-mono wrap-anywhere text-text-tertiary">
-          {citation.file}
+          <NewsPackText text={citation.file} newsPack={newsPack} />
         </span>
       )}
       {citation.pages !== null && (
@@ -280,7 +290,9 @@ function Citation({
         </blockquote>
       )}
       {citation.reason !== null && (
-        <span className="text-small wrap-anywhere text-text-secondary">{citation.reason}</span>
+        <span className="text-small wrap-anywhere text-text-secondary">
+          <NewsPackText text={citation.reason} newsPack={newsPack} />
+        </span>
       )}
       {citation.sha256 !== null && (
         <code className="font-mono text-mono wrap-anywhere text-text-tertiary">
@@ -303,6 +315,7 @@ export function TraceSourcePassage({
   trace: SourcedTrace;
   cleanSheet?: boolean;
 }) {
+  const newsPack = useTraceNewsPack();
   if (trace.citations !== undefined) {
     if (trace.citations.length === 0)
       return (
@@ -344,7 +357,7 @@ export function TraceSourcePassage({
         {trace.excerpt.quote}
       </blockquote>
       <span className="font-mono text-mono wrap-anywhere text-text-tertiary">
-        {trace.excerpt.source}
+        <NewsPackText text={trace.excerpt.source} newsPack={newsPack} />
       </span>
     </div>
   );
@@ -358,6 +371,7 @@ export function TraceBasis({
   trace: SourcedTrace;
   cleanSheet?: boolean;
 }) {
+  const newsPack = useTraceNewsPack();
   const { basis, missingBasis } = paneNotes(trace);
   if (!basis.length && !missingBasis) return null;
   return (
@@ -368,7 +382,7 @@ export function TraceBasis({
           key={line}
           className="reading-copy text-small wrap-anywhere whitespace-pre-line text-text-secondary"
         >
-          {line}
+          <NewsPackText text={line} newsPack={newsPack} />
         </p>
       ))}
       {missingBasis &&

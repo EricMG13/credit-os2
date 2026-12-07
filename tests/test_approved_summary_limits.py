@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
-
 import pytest
 from inbox_fixtures import layout, settings
 from test_run_start_scheduler import answers_for, upload
@@ -29,10 +27,11 @@ LIMIT = {
 
 
 def issue(monkeypatch, root, sid, answers, items):
-    digest = submissions.bound(submissions.digest(layout(root), sid, answers), "none")
-    result = {"error": "", "digest": digest, "prior_choice": "none", "cap": "30", "items": items}
-    monkeypatch.setattr(submissions, "_summarise", lambda *_: deepcopy(result))
-    return submissions.summary(layout(root), sid, answers)
+    result = submissions._summarise(layout(root), sid, answers)
+    assert result["error"] == "", result["error"]
+    with monkeypatch.context() as patch:
+        patch.setattr(submissions, "_summarise", lambda *_: {**result, "items": items})
+        return submissions.summary(layout(root), sid, answers)
 
 
 def test_issued_summary_keeps_exact_decision_items_and_replaces_them_on_review(root, monkeypatch):

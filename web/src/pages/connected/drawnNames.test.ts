@@ -1,7 +1,12 @@
 // D216 (owner, D-WRP2-107): a closing Bloomberg code leaves every drawn name; Evidence and the
 // trace keep the written cell.
 import { expect, it } from "vitest";
-import { drawnEntry, withoutInstrumentCode, writtenEntry } from "./drawnNames";
+import {
+  drawnEntry,
+  withoutInstrumentCode,
+  withoutProseInstrumentCodes,
+  writtenEntry,
+} from "./drawnNames";
 import type { OutputEntry } from "./publishedReport";
 import { entry, section, table } from "./report/overview/rows.fixture";
 
@@ -26,6 +31,14 @@ it.each([
   ["BL466719 Corp, BL522943 Corp", "BL466719 Corp, BL522943 Corp"],
 ])("draws %j as %j", (written, drawn) => {
   expect(withoutInstrumentCode(written)).toBe(drawn);
+});
+
+it.each([
+  ["BL466719 Corp, BL522943 Corp", "BL466719 Corp, BL522943 Corp"],
+  ["The sheet BL466719 Corp, BL522943 Corp.", "The sheet BL466719 Corp, BL522943 Corp."],
+  ["The provisional sheet BL466719 Corp.", "The provisional sheet."],
+])("draws prose %j as %j", (written, drawn) => {
+  expect(withoutProseInstrumentCodes(written)).toBe(drawn);
 });
 
 const handoff = (rows: string[][]): OutputEntry =>

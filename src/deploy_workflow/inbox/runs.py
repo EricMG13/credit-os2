@@ -72,6 +72,9 @@ class Record:
     prepared: bool = False  # the offline check passed; only then may the run be started
     submission: str = ""  # the start page's submission ID; empty for a folder drop
     modules: tuple[str, ...] = ()  # () = the pathway's modules
+    preset_modules: tuple[str, ...] | None = (
+        None  # frozen default selection from the approved preview
+    )
     max_turns: int = DEFAULT_MAX_TURNS
     level: str = ""
     # Records written before the model and effort choice ran all-medium on GPT Sol.
@@ -196,6 +199,10 @@ def _typed(record: Record) -> None:
             good = isinstance(value, str)
         elif kind == "tuple[str, ...]":
             good = isinstance(value, tuple) and all(isinstance(v, str) for v in value)
+        elif kind == "tuple[str, ...] | None":
+            good = value is None or (
+                isinstance(value, tuple) and all(isinstance(v, str) for v in value)
+            )
         else:
             continue
         if not good:
@@ -208,11 +215,18 @@ def _names(value: object) -> tuple[object, ...]:
     return tuple(value)
 
 
+def _optional_names(value: object) -> tuple[object, ...] | None:
+    if value is None:
+        return None
+    return _names(value)
+
+
 def _load(path: Path) -> Record:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         data["files"] = _names(data.get("files", []))
         data["modules"] = _names(data.get("modules", []))
+        data["preset_modules"] = _optional_names(data.get("preset_modules"))
         data["retained_modules"] = _names(data.get("retained_modules", []))
         data["approved_summary_limits"] = approved_summary_limits(
             data.get("approved_summary_limits")
@@ -438,7 +452,9 @@ def command(
         "--out", str(layout.runs / record.id),
         "--no-library",
     ]  # fmt: skip
-    if record.modules:
+    if record.preset_modules is not None:
+        argv += ["--approved-preset-modules", *record.preset_modules]
+    elif record.modules:
         argv += ["--modules", *record.modules]
     if record.prior:  # what the approval named: the launcher uses exactly that run
         flag = (

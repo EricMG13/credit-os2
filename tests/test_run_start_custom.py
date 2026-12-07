@@ -20,11 +20,13 @@ import pytest
 from inbox_fixtures import CONTEXT, layout, pump, settings
 from library_fixtures import make_custom_run
 from test_cpos_launch import context_file
+from test_cpos_signal_audit_hardening import _seal_made_run
 from test_custom_estimate import CHOSEN, KEY, _figures
 from test_run_start_service import Service
 from test_run_start_submissions import answers_for, upload_issuer
 
 from deploy_workflow.credit_os_chips import MODULE_NAMES
+from deploy_workflow.handoff_contract import AdmittedSignalSet
 from deploy_workflow.inbox import activity, runs, teams
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.scheduler import Scheduler
@@ -36,7 +38,7 @@ pytest_plugins = ["inbox_fixtures"]
 
 SOURCE_REASON = "Every run needs the source register and the financial base."
 CP8_REASON = "Compares this run with the earlier run named in this summary."
-PAGE_ONLY = {"CP-0", "CP-DR", "CP-2E", "CP-5"}
+PAGE_ONLY = {"CP-0", "CP-DR", "CP-NEWS", "CP-2E", "CP-5"}
 # Pinned on `main` (8dcb3c0b): folder_digest and bound for the preset inputs of `_pinned_inputs`.
 MAIN_PRESET_DIGEST = "f00b3c0aefe401c806fa101cdd41834c67528bcd7757eed473e9aadd74253cbf"
 MAIN_PRESET_BOUND = "c6373f7c63ea5025e070b50d533f23c9d45614e6a7e3df48c393ce6d5990fdce"
@@ -63,7 +65,12 @@ def test_the_summary_of_a_custom_run_is_the_answer_keys_estimate(lay, tmp_path, 
     sid, _ = upload_issuer(lay, tmp_path)
     if key.cp8:  # an earlier custom run as the launcher records one: the same completed modules
         completed = tuple(m for m, _ in _figures(key.per) if m != "CP-8")
-        make_custom_run(lay.engine, "prior-1", completed, as_of="2024-12-31")
+        needs_seal = "CP-NEWS" in completed
+        prior = make_custom_run(
+            lay.engine, "prior-1", completed, as_of="2024-12-31", report_page=not needs_seal
+        )
+        if needs_seal:
+            _seal_made_run(prior, AdmittedSignalSet(), None)
     got = submissions.summary(lay, sid, custom_answers(tmp_path, CHOSEN[key.selection], key.effort))
     assert got["error"] == "", got["error"]
     estimate = got["estimate"]
@@ -151,8 +158,9 @@ def test_a_preset_summary_still_shows_and_records_the_table_cap(lay, tmp_path):
     assert got["error"] == ""
     assert got["cap"] == "20" and "estimate" not in got
     assert submissions.issued_cap(lay, sid) == "20"
+    pin = tuple(got["preset_modules"])
     assert got["digest"] == submissions.bound(
-        submissions.digest(lay, sid, answers_for(tmp_path)), "none"
+        submissions.digest(lay, sid, answers_for(tmp_path), preset_modules=pin), "none"
     )
 
 

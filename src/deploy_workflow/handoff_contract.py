@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, astuple, dataclass
+from dataclasses import asdict, astuple, dataclass, field
 from types import MappingProxyType
 
 from deploy_vii.contracts import Contract, Hash, Identifier, Run
@@ -171,6 +171,23 @@ class HandoffTask:
     # when it was never judged. A rule for newly written answers is repeated on a recheck only
     # where it was given then. Read by the checker alone: not in the fingerprint.
     prior_issues: tuple[str, ...] | None = None
+    admitted_signal: AdmittedSignalSet = AdmittedSignalSet()
+    protected_prose: tuple[str, ...] = ()
+    run_local_filenames: tuple[str, ...] = ()
+    withheld_vendor_prose: tuple[str, ...] = ()
+    # Resolved by CP-OS for this task. Runtime only, never fingerprinted.
+    signal_authority_verifier: SignalAuthorityVerifier | None = field(
+        default=None, repr=False, compare=False
+    )
+
+    def signal_verifier(
+        self, fallback: SignalAuthorityVerifier | None
+    ) -> SignalAuthorityVerifier | None:
+        return (
+            self.signal_authority_verifier
+            if self.signal_authority_verifier is not None
+            else fallback
+        )
 
 
 def _checked_handoff(

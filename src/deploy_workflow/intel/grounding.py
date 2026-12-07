@@ -11,6 +11,30 @@ _WS_RE = re.compile(r"\s+")
 _MC = r"\w\u0300-\u036f\u1dc0-\u1dff"
 
 
+def issuer_key(name: str) -> str:
+    """An issuer name reduced to the letters and digits that tell two issuers apart.
+
+    The page reduces a name the same way (``issuerKey`` in ``start/plain.ts``) and the two are
+    pinned by the same literal cases: NFKD, lower case, marks dropped, then only Unicode letters
+    and digits kept, so names in any script keep their own letters (and "ß" and "ø" stay, as no
+    decomposition removes them). Known limit: Python and Node carry different Unicode versions, so
+    about 37 recent characters are letters in one and not in the other; two names that differ
+    only in such a character may compare differently on the page and here. The service's answer
+    is the one that counts, and no table is kept to hide the difference."""
+    text = unicodedata.normalize("NFKD", name).lower()
+    return "".join(ch for ch in text if unicodedata.category(ch)[0] in "LN")
+
+
+def issuer_slug(name: str) -> str:
+    """Normalize a name like the Run Start issuer ID field."""
+    plain = "".join(
+        char
+        for char in unicodedata.normalize("NFKD", name).lower()
+        if not unicodedata.category(char).startswith("M")
+    )
+    return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:40].rstrip("-")
+
+
 @dataclass(frozen=True)
 class IssuerEntity:
     issuer_id: str

@@ -51,19 +51,30 @@ def custom_modules(chosen: Sequence[str]) -> tuple[str, ...]:
 
 
 def module_states(
-    pathway: str, events: Sequence[Mapping[str, Any]], chosen: Sequence[str] = ()
+    pathway: str,
+    events: Sequence[Mapping[str, Any]],
+    chosen: Sequence[str] = (),
+    *,
+    pinned: Sequence[str] | None = None,
 ) -> list[list[str]]:
     """[[module, waiting|running|done|stopped], ...] in plan order, then the final Report entry
     (`run_events.progress`). ``chosen`` is the run's requested modules: a custom run lists them
-    completed (`custom_modules`), so the modules it will add show as waiting before they start."""
+    completed (`custom_modules`), so the modules it will add show as waiting before they start.
+    ``pinned`` is the ordered module roster saved from the approved default preview."""
     state = progress(events)
     # A pathway the plan does not know (a record edited by hand) has no modules to show.
     listed = PATHWAY_MODULES.get(cast(PathwayId, pathway), ())
     if pathway == "custom":
         listed = custom_modules(chosen) or listed
+    elif pinned is not None and listed:
+        # This run's ordered pin is the roster: a newer pathway default must not change it.
+        listed = tuple(module for module in pinned if module not in {"CP-MODEL", "CP-8"})
     # An explicit --modules run may start a module the preset does not list.
     extra = sorted(m for m in state.modules if m in METHODS and m not in listed)
-    modules = plan((*(m for m in listed if m not in NOT_ANALYTICAL), *extra)) if listed else ()
+    if pinned is not None and pathway != "custom" and listed:
+        modules = (*listed, *extra)
+    else:
+        modules = plan((*(m for m in listed if m not in NOT_ANALYTICAL), *extra)) if listed else ()
     states = [[m, state.modules.get(m, "waiting")] for m in modules]
     return [*states, ["Report", state.report]]
 
@@ -142,7 +153,12 @@ def _entry(layout: Layout, record: Record, now: datetime) -> tuple[dict[str, Any
     complete = record.status == "rejected"
     if record.status != "rejected" and run_dir.is_dir():
         events, readable = _events(run_dir, record.id)
-        entry["modules"] = module_states(record.pathway, events, record.modules)
+        entry["modules"] = module_states(
+            record.pathway,
+            events,
+            record.modules,
+            pinned=record.preset_modules,
+        )
         amount = spent(run_dir)
         entry["spent"] = None if amount is None else money_text(amount)
         complete = readable and amount is not None and (run_dir / "live").is_dir()

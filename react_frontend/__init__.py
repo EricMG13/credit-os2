@@ -43,7 +43,7 @@ from deploy_workflow.run_start import (
     service,
     standing_portfolios,
 )
-from deploy_workflow.run_start.submissions import RunActor
+from deploy_workflow.run_start.submissions import DraftActor, RunActor
 from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
 
@@ -471,6 +471,10 @@ class _SignalReplies(service.Handler):
     auth_routes: auth_routes.AuthRoutes | None = None
     local_user_id: int | None = None
 
+    def draft_actor(self) -> DraftActor | None:
+        preparer = _draft_preparer(self.accounts, self.account)
+        return None if preparer is None else DraftActor(preparer.id)
+
     def check_origin(self) -> None:
         super().check_origin()
         if self.local_user_id is not None and self.accounts is not None:
@@ -565,16 +569,25 @@ def _run_access(
     return {"can_prepare": can_prepare, "analyst_name": name}
 
 
+def _draft_preparer(
+    accounts: Path | None, account: account_store.Account | None
+) -> account_store.Account | None:
+    if accounts is None:
+        return None
+    if account is None or account.profile_type not in service.PREPARERS:
+        raise http_base.refuse(403, service.PREPARATION_DENIAL)
+    return account
+
+
 def _run_actor(accounts: Path | None, account: account_store.Account | None) -> RunActor | None:
     """Build the trusted actor only for an enabled Analyst/Admin with a canonical name."""
-    access = _run_access(accounts, account)
-    if access is None:
+    preparer = _draft_preparer(accounts, account)
+    if preparer is None:
         return None
-    if account is None or not access["can_prepare"]:
-        raise http_base.refuse(403, service.PREPARATION_DENIAL)
-    if access["analyst_name"] is None:
+    name = account_store.effective_analyst_name(preparer)
+    if name is None:
         raise http_base.refuse(400, "an Admin must set your analyst name")
-    return RunActor(account.id, access["analyst_name"])
+    return RunActor(preparer.id, name)
 
 
 def _require_run_preparer(handler: _SignalReplies, method: str, path: str) -> None:

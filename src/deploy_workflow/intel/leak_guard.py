@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Collection, Iterable, Sequence
+from html import unescape
 from typing import TypedDict, Unpack
 from urllib.parse import unquote, unquote_plus
 
@@ -27,6 +28,7 @@ _PILLARS_RAW = (
 _SW = "a|an|and|are|as|at|be|by|for|from|in|into|is|it|of|on|or|that|the|to|was|were|with"
 PULSE_ALLOWED_LABELS: frozenset[str] = frozenset(_PULSE_RAW.split("|"))
 CPNEWS_ALLOWED_PILLARS: frozenset[str] = frozenset(_PILLARS_RAW.split("|"))
+BLOCKED_PORTAL_HOST = "blocked_portal_host"
 _STOPWORDS: frozenset[str] = frozenset(_SW.split("|"))
 _BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl[\s_-]?\d{7}(?![a-z0-9])")
 _NA_RE, _WS_RE = re.compile(r"[\W_]+"), re.compile(r"\s+")
@@ -68,7 +70,11 @@ def _views(text: str) -> tuple[str, ...]:
     base = unicodedata.normalize("NFKC", text)
     cur, raws, seen = [base], [base], {base}
     for _ in range(3):
-        nxt = [unicodedata.normalize("NFKC", fn(s)) for s in cur for fn in (unquote, unquote_plus)]
+        nxt = [
+            unicodedata.normalize("NFKC", fn(s))
+            for s in cur
+            for fn in (unquote, unquote_plus, unescape)
+        ]
         if not (cur := [x for x in dict.fromkeys(nxt) if x not in seen]):
             break
         seen.update(cur)
@@ -123,6 +129,17 @@ def contains_portal_host(text: str) -> bool:
     return _portal_host_in(_views(text), APPROVED_PORTAL_HOSTS)
 
 
+def contains_protected_prose(
+    text: str, protected_prose: tuple[str, ...], allowed_terms: Iterable[str] = ()
+) -> bool:
+    """Apply the shared prose screen to text returning from public research."""
+    return bool(protected_prose) and _has_prose(
+        list(dict.fromkeys(_pnorm(view) for view in _views(text))),
+        protected_prose,
+        allowed_terms,
+    )
+
+
 def check_outbound_text(
     text: str,
     *,
@@ -141,7 +158,7 @@ def check_outbound_text(
         (any(_BL_RE.search(v) for v in views), "blocked_bloomberg_loan_id"),
         (any(_EMAIL_RE.search(v) for v in views), "blocked_email_address"),
         (any(_PRIV_RE.search(v) for v in views), "blocked_private_marker"),
-        (_portal_host_in(views, portal_hosts), "blocked_portal_host"),
+        (_portal_host_in(views, portal_hosts), BLOCKED_PORTAL_HOST),
         (pn_hit, "blocked_private_name"),
         (_has_prose(nvs, protected_prose, allowed_terms), "blocked_protected_prose"),
     )

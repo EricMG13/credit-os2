@@ -463,6 +463,9 @@ def test_launcher_and_store_accept_every_independently_written_owner_fixture():
 
     specs = {s.heading: s for ts in launcher.OWNER_TABLES.values() for s in ts}
     fixtures = {heading: body for tables in examples.values() for heading, body in tables.items()}
+    # CP-NEWS uses these two tables on the News page outside the owner chart/event reader.
+    del fixtures["Credit event timeline"]
+    del fixtures["Source coverage and gaps"]
     fixtures["Chart data: value allocation — scenario 3"] = (
         f"{BRIDGE_HEADER}\n| --- | --- | --- | --- |\n"
         "| Opening value | 400 | US$m | Synthetic third scenario. |\n"

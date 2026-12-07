@@ -107,6 +107,7 @@ import {
 import { IntakePanels } from "./start/IntakePanels";
 import { useComparisonPortfolio } from "./start/referencePortfolio";
 import { useStandingPortfolios } from "./start/standingPortfoliosModel";
+import { useNewsPackController } from "./start/newsPackModel";
 import { usePublicFilings, type Held, type Outcome } from "./start/publicFilingsModel";
 import {
   useStepHistory,
@@ -598,6 +599,8 @@ function IntakeForm({
   } = reviewState;
   const { draftRef, reviewedRef, activeRef, focusedBeforeRef, submittedRef, uncertainRef } =
     useIntakeSession();
+  const [draftId, setDraftId] = useState<string>();
+  const [newsPackResetKey, setNewsPackResetKey] = useState(0);
   const { folderInput, moved, setMoved, changeNotice, setChangeNotice } = useIntakeViewState();
   const {
     inspections,
@@ -625,7 +628,12 @@ function IntakeForm({
       chosen: modules,
       effort,
     });
-  const issuerNotice = useIssuerNotice(issuerId, identity.issuer_name);
+  const { text: issuerNotice, priorAsOf } = useIssuerNotice(
+    issuerId,
+    identity.issuer_name,
+    run.as_of,
+  );
+  const hasNewsPack = runModules(run.pathway, requested, modules).includes("CP-NEWS");
   const manualSectorRef = useRef(Boolean(initial?.prior.context?.identity.sector?.trim()));
   const { rvMatch, clearRvMatch, markSectorOverridden } = useRvMatchPrefill(
     mode === "live" && step === "context" && review === undefined && busy === undefined,
@@ -648,6 +656,25 @@ function IntakeForm({
     busy: busy !== undefined,
     held: fetched,
     fetchAll: addPublicDocuments,
+  });
+  const newsPack = useNewsPackController({
+    sid: draftId,
+    issuer: issuerId,
+    issuerName: identity.issuer_name.trim(),
+    aliases: identity.aliases,
+    borrowerName: identity.borrower_name?.trim(),
+    ticker: identity.ticker?.trim(),
+    asOf: run.as_of,
+    priorAsOf,
+    enabled: hasNewsPack,
+    generation: newsPackResetKey,
+    busy: busy !== undefined,
+    ensureDraft: async () => (await openDraft()).id,
+    edit: (work) => withDraft("documents", work),
+    onChanged: () => {
+      reviewedRef.current = null;
+      invalidateReview();
+    },
   });
   const effectiveSubmittedBy = signIn ? (runAccess?.analyst_name ?? "") : submittedBy.trim();
   const analystNameGap = useAnalystNameGapSentence(signIn && effectiveSubmittedBy === "");
@@ -752,7 +779,7 @@ function IntakeForm({
       // A draft the service no longer has took its fetched files with it; uploads are re-sent.
       const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
       if (failure instanceof RequestError && failure.status === 404) {
-        draftRef.current = null;
+        clearDraft();
         setDocumentsCopied(false);
         setSameContent({});
         setUploaded(new Map());
@@ -798,7 +825,7 @@ function IntakeForm({
       const collisionKey = nameKey(result.name);
       if ([...draft.uploaded.values()].some((stored) => nameKey(stored) === collisionKey)) {
         const lostFetched = draft.fetched.size > 0;
-        draftRef.current = null;
+        clearDraft();
         setDocumentsCopied(false);
         setSameContent({});
         setUploaded(new Map());
@@ -851,11 +878,18 @@ function IntakeForm({
     return ran;
   }
 
+  function clearDraft() {
+    draftRef.current = null;
+    setDraftId(undefined);
+    setNewsPackResetKey((count) => count + 1);
+  }
+
   /** The draft the uploads go to, made on first need. */
   async function openDraft() {
     if (!draftRef.current) {
       const { id } = await createSubmission();
       draftRef.current = { id, uploaded: new Map(), copied: false, fetched: new Set() };
+      setDraftId(id);
     }
     return draftRef.current;
   }
@@ -950,6 +984,10 @@ function IntakeForm({
       const name = fileName(file);
       const key = nameKey(name);
       if (file.size > FILE_SIZE_LIMIT) problems.push(`${name} exceeds the 50 MB limit.`);
+      else if (key === "_news_pack.json" || key.endsWith("/_news_pack.json"))
+        problems.push(
+          `${name} is reserved for the server-generated News Pack. Attach .eml or .json files in Issuer news pack instead.`,
+        );
       else if (!SOURCE_TYPES.test(name))
         problems.push(`${name} is not a document type the run reads.`);
       else if (names.has(key)) problems.push(`${name} is already selected.`);
@@ -1017,7 +1055,7 @@ function IntakeForm({
    */
   function leaveDraft() {
     const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
-    draftRef.current = null;
+    clearDraft();
     setDocumentsCopied(false);
     setSameContent({});
     setUploaded(new Map());
@@ -1213,6 +1251,7 @@ function IntakeForm({
     const shownCap = capForPathway(caps, answers.context.run.pathway);
     // The comparison portfolio is settled on the draft first, so the summary's digest covers it.
     await comparison.settle(draft.id);
+    await newsPack.settle(draft.id, answers.context.identity.issuer_id);
     const summary = await getSummary(draft.id, answers, shownCap).catch(
       async (failure: unknown) => {
         throw (await idProblem(failure)) ?? refusedField(failure, requested, noteAt) ?? failure;
@@ -1346,7 +1385,7 @@ function IntakeForm({
           // A draft the service lost took its fetched files with it; uploads are re-sent.
           const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
           if (failure.status === 404) {
-            draftRef.current = null;
+            clearDraft();
             setDocumentsCopied(false);
             setSameContent({});
             setUploaded(new Map());
@@ -1653,6 +1692,7 @@ function IntakeForm({
     },
     standing,
     publicFilings,
+    newsPack: hasNewsPack ? newsPack : undefined,
     inspectDocuments,
     discardDocument: (name, file) => void discardDocument(name, file),
     changeIdentity,

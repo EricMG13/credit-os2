@@ -279,7 +279,15 @@ it("falls back to the profile sector when the register Sector cell is empty", as
 });
 
 it("draws the heading, the sector, the run facts and the section control in that order on every tab", async () => {
-  for (const hash of ["#overview", "#changes", "#modules", "#forecast", "#evidence", "#calendar"]) {
+  for (const hash of [
+    "#overview",
+    "#changes",
+    "#news",
+    "#modules",
+    "#forecast",
+    "#evidence",
+    "#calendar",
+  ]) {
     const el = await band(fixture({ ratings, sector: "Industrial machinery" }), hash);
     const heading = within(el).getByRole("heading", { level: 1, name: "Acme" });
     const sector = within(el).getByText("Industrial machinery");

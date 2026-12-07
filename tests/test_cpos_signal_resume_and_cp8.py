@@ -68,6 +68,27 @@ def _digest_for(tup: tuple[str, ...]) -> str:
     )
 
 
+def test_resume_digest_binds_the_frozen_default_selection() -> None:
+    data = submissions._ResumeDigestInput(
+        "r",
+        "e" * 64,
+        (("a", "f" * 64),),
+        (),
+        30,
+        "m",
+        "h",
+        "c",
+        "none",
+        "20",
+        "",
+        (),
+        (),
+        (),
+    )
+    pinned = replace(data, preset_modules=("CP-0", "CP-MODEL"))
+    assert submissions._resume_digest(data) != submissions._resume_digest(pinned)
+
+
 def test_resume_canonical_9tuple_digest_and_revocation_checks(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
