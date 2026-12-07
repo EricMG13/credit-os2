@@ -28,6 +28,12 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Current integrated candidate:** source head `44375070494960fd5faef04670fcda55a9aa76e9` merged with prospective #510 target `70ebaf73ce7548194dc5b7d4397115c644ac7306`; #510 is not recorded as merged here. `tests/test_repo_rules.py`: 33 passed on this candidate.
 - **Not verified:** #510 hosted CI/merge status; full or slow tests, browser proof, provider execution, and implementation of later plan slices.
 
+## 2026-12-07 — S1.1a: calendar windows, fusion and entity grounding
+
+- **Historical provenance:** source PR head `807c88378082a6abca4295e7684ba10e3119542a` is based on `44375070494960fd5faef04670fcda55a9aa76e9`. The S1.1 ledger event `decision:s1-1-done` records the whole three-branch S1.1 slice (18/18 probes, all gates green); that umbrella history is not attributed as #512-specific candidate evidence. The reviewed staged payload includes the approved Unicode repair and D-PR-28/29 behavior and oracle additions.
+- **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
+- **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
+
 ## 2026-12-06 — PR #475 Lows fixed: unclosed-comment faults, gap words, launcher readers, linear regexes (PR #492)
 
 - **Scope:** all three round-2 Lows of #475 and the four still-live pre-merge Lows (H5 vs launcher readers, gap words, two quadratic parser paths, parity BOM and split), test-first; base main `98841085`, merged with main `7a04db8b` (no overlap), candidate `d8783254`. Owner decisions left open: governance (`fallow` pin 3.8.1 in the audit bundle and ruling vs 3.51.0 in CI; no D-02/D-03 record behind `docs/TODO.md` #17) and H4a scope (`prior_metric` ±7-day fallback applies to every ISO-dated period).
