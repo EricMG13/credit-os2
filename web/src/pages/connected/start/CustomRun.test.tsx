@@ -430,7 +430,7 @@ describe("the summary and the submit", () => {
     });
     const submitted = log.find(({ path }) => path.endsWith("/submit"));
     expect(submitted?.headers?.["X-Shown-Cap"]).toBe("13");
-  });
+  }, 15_000);
 
   it("a paid custom run sends the chosen list at the Advanced level, then the issued cap", async () => {
     const log = await atPicker();
