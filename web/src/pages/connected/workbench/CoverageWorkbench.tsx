@@ -244,12 +244,22 @@ function Monitor({
         filter: filterAst({ ...selection.filters, heatmap: undefined }),
       };
       const cellFilter = heatmap ? filterAst(selection.filters) : null;
-      const reply = await queryWithRevisionRecovery(
-        spec,
-        cellFilter,
-        refreshRevision,
-        signal,
-      ).catch(asHttpError);
+      let reply = await queryWithRevisionRecovery(spec, cellFilter, refreshRevision, signal).catch(
+        asHttpError,
+      );
+      // A scope or revision change can remove the field used by the previous Screener sort.
+      if (
+        activeSort &&
+        reply instanceof CoverageHttpError &&
+        reply.message === "field_not_available"
+      ) {
+        reply = await queryWithRevisionRecovery(
+          { ...spec, snapshotRevision: revision.current, sort: undefined },
+          cellFilter,
+          refreshRevision,
+          signal,
+        ).catch(asHttpError);
+      }
       if (reply instanceof CoverageHttpError) return reply;
       signal.throwIfAborted();
       if (revision.current !== reply.snapshotRevision) refreshRevision(reply.snapshotRevision);
@@ -401,6 +411,7 @@ function Monitor({
           rows={data?.rows ?? []}
           totalCount={data?.totalCount ?? 0}
           cohortStats={data?.cohortStats ?? null}
+          unavailableFields={data?.unavailableFields}
           loading={updating}
           snapshotRevision={meta.snapshotRevision}
           scope={scope}

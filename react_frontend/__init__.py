@@ -1039,7 +1039,10 @@ def _screen_notifications(
         signal_root=signal_root,
         publication=layout.engine / "library" / "data.js",
         watchlists=service.watchlist_store if service else None,
-        portfolios=lambda: live_builder._portfolio_revisions(layout, False),
+        portfolios=lambda: (
+            live_builder._standing_read(layout, False)[0],
+            live_builder._run_portfolio_revisions(layout, False),
+        ),
         signal_projection_path=projection_path(signal_root) if signal_root else None,
     )
     with screens.notifications(store, sources, **options):

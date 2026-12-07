@@ -3,10 +3,13 @@
 import hashlib
 import json
 import os
+import sqlite3
 from contextlib import closing
+from csv import reader as csv_reader
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from io import StringIO
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -15,18 +18,23 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from openpyxl import load_workbook
 from rv_book_workbook import build_rv_book
 
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow import rv_book
+from deploy_workflow.accounts import screens, screens_v2
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.cp2_scorecard import ASSESSMENTS, FACTORS, Scorecard
 from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios
-from react_frontend.coverage_engine import http_routes, query_engine, statements
+from deploy_workflow.rv_book import RvValue
+from react_frontend.coverage_engine import http_routes, statements
 from react_frontend.coverage_engine import live_builder as live
+from react_frontend.coverage_engine import query_engine as qe
 from react_frontend.coverage_engine import signal_projection as signal
 from react_frontend.coverage_engine.authz import Principal
 from react_frontend.coverage_engine.signal_projection import SignalProjectionPublisher
@@ -35,19 +43,21 @@ from react_frontend.market import Desk, Options
 
 NOW = datetime.fromisoformat("2026-12-05T13:20:00+01:00")
 LOCAL = Principal(None, "local_user")
+type StandingCase = tuple[Layout, portfolios.Store, portfolios.Portfolio]
 
 
 def _record(folder: str, **values: Any) -> runs.Record:
     return runs.Record(folder, "credit_snapshot", folder, "finished", NOW.isoformat(), **values)
 
 
-def _publish(layout: Layout) -> bytes:
+def _publish(layout: Layout, scorecard: str = "") -> bytes:
     name = "Acme (ACME US)"
     ratings = [{"agency": "Moody's", "label": "Baa2", "scope": "issuer"}]
     handoff = (
         "## Findings\n### Bottom line\nCash conversion held up.\nBasis: internal-evidence\n\n"
         "### Key findings\nLiquidity improved.\n\n"
-        "## Next module\nDo not index this handoff instruction.\n"
+        + scorecard
+        + "\n## Next module\nDo not index this handoff instruction.\n"
     )
     digest = hashlib.sha256(handoff.encode()).hexdigest()
     output = {"id": "out", "module": "CP-2", "run": "latest", "sha256": digest}
@@ -204,6 +214,334 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
         assert all(p["portfolioScope"] == "standing" for p in svc.meta(LOCAL)["data"]["portfolios"])
 
 
+@pytest.fixture
+def standing_case(tmp_path: Path) -> StandingCase:
+    """Replay the frozen profile example: credit 2, B loan at 400 bp, five names at 300 bp."""
+    layout = Layout(tmp_path)
+    scorecard = (
+        "### T2.13 - Credit scorecard\n"
+        "| Factor | Level | Basis |\n"
+        "| --- | --- | --- |\n"
+        + "".join(f"| {name} | 2 | Synthetic evidence |\n" for name in FACTORS)
+        + "\n### T2.14 - Credit assessment\n"
+        "| Assessment | View | Basis |\n"
+        "| --- | --- | --- |\n"
+        + "".join(
+            f"| {name} | {views[0]} | Synthetic evidence |\n" for name, views in ASSESSMENTS.items()
+        )
+    )
+    _publish(layout, scorecard)
+    positions = tuple(
+        portfolios.Position(
+            i + 1,
+            borrower=f"Borr {i}",
+            asset_type="loan",
+            rating_bucket="B",
+            discount_margin=Decimal(300),
+            mid_price=Decimal(99),
+        )
+        for i in range(5)
+    )
+    store = portfolios.Store(reference_portfolio.standing_root(layout))
+    portfolio = portfolios.Portfolio(
+        "clo", "CLO", "clo", NOW.date(), NOW.astimezone(UTC), (), positions
+    )
+    store.save(portfolio)
+    assert SignalProjectionPublisher(tmp_path).publish_candidate(
+        3, {"identities": [{"library_key": "acme", "name": "Amber Field Lux Sarl"}]}
+    )
+    return layout, store, portfolio
+
+
+def _standing_desk(
+    layout: Layout,
+    *,
+    edits: dict[tuple[int, str], Any] | None = None,
+    percent: str | None = None,
+) -> Desk:
+    rv = build_rv_book(
+        layout.root / "rv.xlsx",
+        extra_columns={"telecoms": {"Mid": {0: 99, 1: 99}}},
+        edits={"telecoms": {(0, "Loan Type"): "TL B", (0, "Mid 3Y DM"): 400} | (edits or {})},
+    )
+    if percent:
+        workbook = load_workbook(rv)
+        with closing(workbook):
+            sheet = workbook["telecoms"]
+            column = next(cell.column for cell in sheet[1] if cell.value == percent)
+            cell = sheet.cell(row=2, column=column, value=0.04)
+            cell.number_format = "0.00%"
+            workbook.save(rv)
+    desk = Desk(layout.root, lambda: NOW)
+    desk.configure(Options(str(rv), enabled=True))
+    desk.refresh_due()
+    return desk
+
+
+def _standing_deps(layout: Layout, desk: Desk) -> live.LiveDeps:
+    return live.LiveDeps(layout, desk, signal_root=layout.root, clock=lambda: NOW)
+
+
+def test_loaded_standing_reference_proposes_modest_ow(standing_case: StandingCase) -> None:
+    layout, store, portfolio = standing_case
+    desk = _standing_desk(layout)
+    deps = _standing_deps(layout, desk)
+    svc, reader = live.make_coverage_service(deps)
+    with closing(desk), closing(reader):
+        unselected = svc.issuer(LOCAL, "acme")
+        assert unselected is not None and "finalRecommendation" not in unselected["data"]
+        reference = {"kind": "standing", "key": "clo"}
+        selected = svc.issuer(LOCAL, "acme", rec_ref=reference)
+        assert selected is not None
+        row = selected["data"]
+        assert row["ratingBucket"] == "B" and row["rv"]["mid_3y_dm"] == "400"
+        assert set(row["factors"].values()) == {2}
+        assert (row.get("status"), row.get("finalRecommendation")) == ("proposed", "Modest OW")
+        assert (row["creditScore"], row["valuationScore"], row["capped"]) == (2, 1, False)
+        rec_filter = {"op": "eq", "field": "rec.final", "value": "Modest OW"}
+        matched = svc.query(LOCAL, {"recommendationReference": reference, "filter": rec_filter})
+        assert [item["key"] for item in matched["data"]["rows"]] == ["acme"]
+        with pytest.raises(qe.QueryError, match="^field_not_available$"):
+            svc.query(LOCAL, {"filter": rec_filter})
+        tenor_filter = {"op": "eq", "field": "rv.tenor_bucket", "value": "under 3 years"}
+        tenor = svc.query(LOCAL, {"filter": tenor_filter})
+        assert [item["key"] for item in tenor["data"]["rows"]] == ["acme"]
+        # Replacing the holdings with the same listing metadata must refresh the valuation.
+        changed = tuple(
+            replace(position, discount_margin=Decimal(400)) for position in portfolio.positions
+        )
+        store.save(replace(portfolio, positions=changed))
+        updated = svc.issuer(LOCAL, "acme", rec_ref=reference)
+        assert updated is not None
+        assert updated["snapshotRevision"] != selected["snapshotRevision"]
+        assert updated["data"]["finalRecommendation"] == "MW"
+        assert updated["data"]["referenceContentSha256"] != row["referenceContentSha256"]
+        pinned = svc.issuer(
+            LOCAL, "acme", rec_ref=reference, requested_revision=selected["snapshotRevision"]
+        )
+        assert pinned is not None and pinned["data"]["finalRecommendation"] == "Modest OW"
+
+
+_CLO = {"kind": "standing", "key": "clo"}
+
+
+@pytest.mark.parametrize("retained", [False, True], ids=["workbook", "retained-marker"])
+def test_standing_valuation_withholds_a_sub_bp_discount_margin(
+    standing_case: StandingCase, retained: bool
+) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout, edits={(0, "Mid 3Y DM"): 0.035})) as desk:
+        if retained:
+            with closing(sqlite3.connect(desk._store)) as db, db:
+                (saved,) = db.execute(
+                    "SELECT rows_json FROM tabs WHERE tab = 'telecoms'"
+                ).fetchone()
+                rows = json.loads(saved)
+                rows[0]["mid_3y_dm_non_percent"] = True  # An earlier reader marked this cell.
+                db.execute(
+                    "UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),)
+                )
+                db.execute("UPDATE state SET book_version = book_version + 1 WHERE id = 1")
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert row["rv"]["mid_3y_dm"] == "0.035" and row["creditScore"] == 2
+    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
+        "blank",
+        None,
+        None,
+    )
+
+
+def test_standing_valuation_uses_one_basis_point_exactly(standing_case: StandingCase) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout, edits={(0, "Mid 3Y DM"): 1})) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert row["rv"]["mid_3y_dm"] == "1"
+    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
+        "proposed",
+        5,
+        "Modest UW",
+    )
+    assert "-299 bp from the B median of 300 bp" in row["statusReason"]
+
+
+def test_saved_screen_market_fields_on_live_rows(standing_case: StandingCase) -> None:
+    layout, _, _ = standing_case
+    store = screens.Store(layout.root)
+    body = screens_v2.migrate_v1_to_v2(
+        screens.validate({"name": "Loan marks", "view": "grid", "columns": []})
+    )
+    leaf = {"op": "gte", "field": "rv.Mid", "value": 99}
+    saved = store.create(1, admin=False, now=NOW, schema=2, record=body | {"filter": leaf})
+    with closing(_standing_desk(layout)) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            assert svc.issuer(LOCAL, "acme")["data"]["rv"]["Mid"] == "99"
+            query = {"filter": saved["filter"]}
+            assert [row["key"] for row in svc.query(LOCAL, query)["data"]["rows"]] == ["acme"]
+            unsupported = leaf | {"field": "rv.Mid Price"}
+            saved = store.create(
+                1, admin=False, now=NOW, schema=2, record=body | {"filter": unsupported}
+            )
+            with pytest.raises(qe.QueryError) as refused:
+                svc.query(LOCAL, {"filter": saved["filter"]})
+            assert (refused.value.status, refused.value.code, refused.value.detail) == (
+                400,
+                "unknown_field",
+                "rv.Mid Price",
+            )
+
+
+@pytest.mark.parametrize("percent", ["Margin", "Mid 3Y DM"])
+def test_standing_valuation_withholds_a_non_bp_margin(
+    standing_case: StandingCase, percent: str
+) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout, edits={(0, "Mid 3Y DM"): None}, percent=percent)) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert row["ratingBucket"] == "B" and row["creditScore"] == 2
+    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
+        "blank",
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize("round_one_wire", [False, True])
+def test_standing_discount_margin_round_trips_as_a_neutral_value(
+    standing_case: StandingCase, round_one_wire: bool
+) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout)) as desk, closing(sqlite3.connect(desk._store)) as db, db:
+        (saved,) = db.execute("SELECT rows_json FROM tabs WHERE tab = 'telecoms'").fetchone()
+        rows = json.loads(saved)
+        if round_one_wire:
+            rows[0].pop("mid_3y_dm_non_percent", None)
+            rows[0]["values"]["Mid 3Y DM"] = ["bp", "400"]
+            db.execute("UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),))
+
+    with closing(Desk(layout.root, lambda: NOW)) as desk:
+        book = desk.snapshot().book
+        assert book is not None
+        row = book.tab("telecoms").rows[0]
+        assert row.values["Mid 3Y DM"] == RvValue(Decimal(400))
+        if not round_one_wire:
+            assert rows[0]["values"]["Mid 3Y DM"] == ["n", "400"]
+            assert rows[0]["mid_3y_dm_non_percent"] is True
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+
+    assert result is not None
+    proposal = result["data"]
+    assert proposal["rv"]["mid_3y_dm"] == "400"
+    assert (proposal["status"], proposal["valuationScore"], proposal["finalRecommendation"]) == (
+        "proposed",
+        1,
+        "Modest OW",
+    )
+
+
+def test_standing_valuation_withholds_an_untyped_retained_dm(standing_case: StandingCase) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout)) as desk:
+        with closing(sqlite3.connect(desk._store)) as db, db:
+            (saved,) = db.execute("SELECT rows_json FROM tabs WHERE tab = 'telecoms'").fetchone()
+            rows = json.loads(saved)
+            # The old storage format could encode either 4 bp or 4% in exactly this way.
+            rows[0]["values"]["Mid 3Y DM"] = ["n", "4"]
+            rows[0].pop("mid_3y_dm_non_percent", None)
+            db.execute("UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),))
+            db.execute("UPDATE state SET book_version = book_version + 1 WHERE id = 1")
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert row["rv"]["mid_3y_dm"] == "4" and row["creditScore"] == 2
+    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
+        "blank",
+        None,
+        None,
+    )
+
+
+def test_standing_cold_build_pins_holdings(
+    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout, store, original = standing_case
+    changed = tuple(
+        replace(position, discount_margin=Decimal(400)) for position in original.positions
+    )
+    market_fields = live.live_market.market_fields
+    replaced = False
+
+    def replace_during_build(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal replaced
+        fields = market_fields(*args, **kwargs)
+        store.save(replace(original, positions=changed))
+        replaced = True
+        return fields
+
+    with closing(_standing_desk(layout)) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            with monkeypatch.context() as patch:
+                patch.setattr(live.live_market, "market_fields", replace_during_build)
+                during = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+                assert replaced
+            store.save(original)
+            restored = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert during is not None and restored is not None
+    assert restored["data"]["finalRecommendation"] == "Modest OW"
+    if during["snapshotRevision"] == restored["snapshotRevision"]:
+        assert during["data"]["finalRecommendation"] == "Modest OW"
+
+
+def test_standing_proposal_identifies_the_winning_tranche(standing_case: StandingCase) -> None:
+    layout, _, _ = standing_case
+    edits = {
+        (1, "Company"): "Amber Field",
+        (1, "Borrower Name"): "Amber Field Lux Sarl",
+        (1, "Loan Type"): "TL B",
+        (1, "Ratings"): "B3 / B-",
+        (1, "Mid 3Y DM"): 250,
+    }
+    with closing(_standing_desk(layout, edits=edits)) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert {leg["rv"]["Loan Type"] for leg in row["tranches"]} == {"TL B"}
+    assert {leg["key"] for leg in row["tranches"]} == {"figi:SYN01SXS88NT", "figi:SYN01T2ZH3CW"}
+    assert (row["chosenInstrumentId"], row["chosenInstrumentName"]) == ("figi:SYN01SXS88NT", "TL B")
+
+
+def test_standing_csv_labels_proposed_recommendations(standing_case: StandingCase) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout)) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            csv, _ = svc.export_csv(
+                LOCAL, {"recommendationReference": _CLO, "columns": ["issuer.name", "rec.final"]}
+            )
+    header, row = csv_reader(StringIO(csv.decode()))
+    assert header == ["issuer.name", "rec.final"]
+    assert row == ["Acme", "Modest OW (Proposed)"]
+
+
 def test_stalled_signal_is_read_once_per_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -232,7 +570,7 @@ def test_preview_omits_private_store_reads(tmp_path: Path, monkeypatch: pytest.M
     def unexpected(*args: Any) -> None:
         pytest.fail("preview read a private store")
 
-    monkeypatch.setattr(standing_portfolios, "listing", unexpected)
+    monkeypatch.setattr(standing_portfolios, "capture", unexpected)
     monkeypatch.setattr(reference_portfolio, "run_store", unexpected)
     monkeypatch.setattr(WatchlistStore, "list_for", unexpected)
     deps = live.LiveDeps(layout, watchlist_store=WatchlistStore(tmp_path), preview=True)
@@ -327,14 +665,12 @@ def test_empty_and_populated_universe(tmp_path: Path) -> None:
     legacy = {"key": "legacy", "cp1": {"ratio": {"net_leverage": "4.88"}}}
     for ratio, value in {"net_lev": "4.88", "gross_lev": "6.53", "int_cov": "3.29"}.items():
         node = {"field": f"cp1.ratio.{ratio}", "op": "eq", "value": value}
-        rows = query_engine.evaluate_query([projected, legacy], {"filter": node}).rows
+        rows = qe.evaluate_query([projected, legacy], {"filter": node}).rows
         assert rows == ((legacy, projected) if ratio == "net_lev" else (projected,))
     assert cp1.ratio("net_debt_to_ebitda", "FY2023").note is None
     ps = (("id:tdg", ""), ("k0", "I0"), ("k1", "I1"))
     cr = [{"ratios": projected["cp1"]["ratios"], "key": k, "name": n} for k, n in ps]
-    qr = query_engine.evaluate_query(
-        cr, {"periodKey": "FY:2024-Q3", "cohortMetric": "net_debt_to_ebitda"}
-    )
+    qr = qe.evaluate_query(cr, {"periodKey": "FY:2024-Q3", "cohortMetric": "net_debt_to_ebitda"})
     got = [o.get("issuerName") for o in qr.traces[qr.cohort_trace_id]["operands"]]
     assert got == [None, "I0", "I1"]
 
@@ -791,14 +1127,16 @@ def test_monitor_withholds_incompatible_grouped_cells(
     real_row = live._issuer_row
     real_market = live.live_market.market_fields
 
-    def issuer_row(*args: Any, **kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-        row, trace = real_row(*args, **kwargs)
+    def issuer_row(
+        *args: Any, **kwargs: Any
+    ) -> tuple[dict[str, Any], dict[str, Any], Scorecard | None]:
+        row, trace, scorecard = real_row(*args, **kwargs)
         if row["key"] == "gamma":
             ratios = row["ratios"]["FY:2025-Q4"]
             ratios["net_debt_to_ebitda"]["cohort_key"] = None
             gross = ratios["total_debt_to_ebitda"]
             gross["cohort_key"] = (*gross["cohort_key"][:4], "EUR")
-        return row, trace
+        return row, trace, scorecard
 
     def market_fields(*args: Any, **kwargs: Any) -> dict[str, dict[str, Any]]:
         rows = real_market(*args, **kwargs)

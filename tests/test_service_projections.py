@@ -274,3 +274,115 @@ def test_instrument_watchlist_lists_the_named_tranche_alone() -> None:
     got = next(sp.watchlist_rows([row], by_key))
     assert [leg["key"] for leg in got["tranches"]] == ["figi:F3"]
     assert list(sp.watchlist_rows([row], {"kind": "instruments", "items": ["F9"]})) == []
+
+
+# --- T2: projections read the one vocabulary ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        "net_leverage",
+        "net_lev",
+        "cp1.ratio.net_lev",
+        "net_debt_to_ebitda",
+        "cp1.ratio.net_leverage",
+    ],
+)
+def test_series_points_find_one_series_under_every_spelling(metric: str) -> None:
+    points = [{"period": "FY:2024-Q4", "value": "4.5"}]
+    for stored in ("net_leverage", "net_debt_to_ebitda", "net_lev"):
+        row = {"key": "a", "cp1": {"series": {stored: points}}}
+        assert sp.series_points(row, metric) == {"FY:2024-Q4": Decimal("4.5")}
+
+
+def test_series_points_refuse_an_unregistered_metric_by_name() -> None:
+    with pytest.raises(qe.QueryError) as error:
+        sp.series_points({"key": "a"}, "revenue")
+    assert (error.value.code, error.value.detail) == ("unknown_field", "revenue")
+
+
+def test_delta_keys_do_not_depend_on_the_alias_a_row_spells_a_field_with() -> None:
+    a = {
+        "key": "a",
+        "rv": {"zSpread": Decimal(5), "Currency": "USD"},
+        "units": {"rv.z_spread": "bps"},
+    }
+    b = {
+        "key": "b",
+        "rv": {"z_spread": Decimal(2), "Currency": "USD"},
+        "units": {"rv.z_spread": "bps"},
+    }
+    assert sp.delta(a, b, None) == {"rv.z_spread": Decimal(3)}
+
+
+def test_delta_still_enumerates_the_rows_own_unregistered_ratio_keys() -> None:
+    a = {
+        "key": "a",
+        "cp1": {"ratio": {"working_capital": Decimal(5)}},
+        "units": {"cp1.ratio.working_capital": "x"},
+    }
+    b = {
+        "key": "b",
+        "cp1": {"ratio": {"working_capital": Decimal(2)}},
+        "units": {"cp1.ratio.working_capital": "x"},
+    }
+    assert sp.delta(a, b, None) == {"cp1.ratio.working_capital": Decimal(3)}
+
+
+def test_csv_cell_reads_an_identifier_from_the_leg_by_its_row_keys() -> None:
+    leg = {"key": "t", "bloomberg": "LN1", "figi": "F1"}
+    assert sp.csv_cell(leg, "rv.bloomberg", None) == "LN1"
+    assert sp.csv_cell(leg, "rv.Bloomberg", None) == "LN1"
+    assert sp.csv_cell({"key": "t", "rv": {"FIGI": "F1"}}, "rv.figi", None) == "F1"
+    assert sp.csv_cell({"key": "t"}, "rv.FIGI", None) is None
+
+
+def test_unavailable_fields_list_every_non_live_id_with_its_reason() -> None:
+    listed = {item["id"]: item["reason"] for item in sp.unavailable_fields()}
+    assert listed["rec.final"] == "gated:W-02"
+    assert listed["legacy:spread"].startswith("not_supplied:")
+    assert "cp1.ratio.net_lev" not in listed
+
+
+def test_require_supplied_names_the_field_and_its_gate() -> None:
+    sp.require_supplied(["issuer.name", "cp1.ratio.net_lev"])
+    with pytest.raises(qe.QueryError) as error:
+        sp.require_supplied(["issuer.name", "rec.final"])
+    assert (error.value.code, error.value.status) == ("field_not_available", 400)
+    assert "rec.final" in error.value.detail and "gated:W-02" in error.value.detail
+
+
+def test_series_period_text_is_converted_or_must_be_carried() -> None:
+    carried = {"FY23"}
+    assert sp.series_period("Q/2024-Q3", carried) == "FQ:2024-Q3"
+    assert sp.series_period("FY:2024-Q4", carried) == "FY:2024-Q4"
+    assert sp.series_period("FY23", carried) == "FY23"
+    with pytest.raises(qe.QueryError) as error:
+        sp.series_period("FY2025", carried)
+    assert (error.value.code, error.value.detail) == ("unknown_period", "FY2025")
+
+
+def test_compare_delta_needs_one_currency_when_neither_row_states_a_unit() -> None:
+    """Pins `_field_unit`'s currency-free fallback for market figures: same currency, delta."""
+
+    def row(key: str, currency: str | None, dm: int) -> dict[str, object]:
+        base: dict[str, object] = {"key": key, "rv": {"mid_3y_dm": Decimal(dm)}}
+        return base | ({"currency": currency} if currency else {})
+
+    same = sp.delta(row("a", "USD", 300), row("b", "USD", 250), None)
+    assert same == {"rv.mid_3y_dm": Decimal(50)}
+    assert sp.delta(row("a", "USD", 300), row("b", "EUR", 250), None) == {}
+    assert sp.delta(row("a", None, 300), row("b", None, 250), None) == {}
+
+
+def test_instruments_mode_issuer_row_without_legs_carries_issuer_key() -> None:
+    row = {"key": "iss-a", "name": "A"}
+    (out,) = sp.project_rows([row], {"kind": "none"}, instruments=True)
+    assert (out["key"], out["issuerKey"]) == ("iss-a", "iss-a") and "issuerKey" not in row
+    (out,) = sp.project_rows([row], {"kind": "none"}, instruments=False)
+    assert "issuerKey" not in out
+    (out,) = sp.project_rows(
+        [{"key": "figi:X", "issuerKey": "id:a"}], {"kind": "none"}, instruments=True
+    )
+    assert (out["key"], out["issuerKey"]) == ("figi:X", "id:a")

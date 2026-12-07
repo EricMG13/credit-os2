@@ -33,6 +33,31 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Gates: workbench + `linkStyle` Vitest 45/45; `typecheck`, `eslint`, `prettier`, `knip`, `duplication`, `build`, `classes.test.mjs` 23/23, `fallow@3.51.0` 0, `quality_gate --checks all` & `--checks security` 0, `tests/test_repo_rules.py` 33/33 PASS.
 - Not verified: `prefers-reduced-motion: reduce` media emulation (`page.emulateMedia` unavailable in browser sandbox); populated `Credit Score × Valuation` cell click (seeded demo had no reference-linked coordinates); `browser` / `check-render.cjs` were run on the pre-R1 polish build (`4e268f7e0`, whose lone-card `Expand` suppression in `ba10d2dd4` is verified by `MonitorBentoRow3.test.tsx`); full weekly CI suite.
 
+## 2026-12-07 — Standing holdings feed Coverage's proposed recommendation (#481, T2 vocabulary)
+
+- **Scope:** candidate over main `32ef9631e` (#477 base merged; #493 and #513 landed). D282 applied. Loans are valued on the exact `Mid 3Y DM` only when the workbook or retained snapshot establishes a non-percent basis; ambiguous values still display with Valuation left blank; one captured standing read feeds the snapshot key, listing and calculation; the winning tranche keeps its canonical id.
+- **Reviews:** Codex adversary review FAIL (H1 percent margin read as bp, M1 holdings swap during cold build, M2 tranche identity, M3); fix 1 broke the frozen RV-book answer key (`Mid 3Y DM` unit); root-cause plan (mx-autonomous) and a fresh fix; scoped re-review PASS; pre-merge `mx-architect` (Fable 5.2) PASS, 0 High/Medium, L1–L5 parked (L1: bonds get no Valuation, owner decision on the measure).
+- **Checks:** frozen `tests/test_rv_book_answer_key.py` and five frozen probes pass; scoped Coverage/market/RV-book/screens suite with sockets 2,606 passed on `5542e6e88`; four frozen answer keys 25 passed; quality gate and import lint exit 0.
+- **Ledger:** #481 agent=mx-feature fix-rounds=2 gates-first-pass=n (fix 1 broke the frozen key). Main merge resolution (`live_builder` signal inputs with the single standing read) agent=mx-feature fix-rounds=0 gates-first-pass=y. `/code-review` fix (D309: a non-percent DM below 1 is ambiguous; free-text group periods survive re-validation; v2 level error message) agent=mx-feature fix-rounds=1 gates-first-pass=y. Main merge with #566 (five conflicted files) agent=mx-feature fix-rounds=0 gates-first-pass=n: the coordinator first committed only the conflicted files, leaving out the evaluator and fingerprint adaptations; scoped re-review 2 caught it (2 High, probes in `probes-rereview2/`), and both probes pass at `5542e6e88`.
+- **Not verified:** browser fidelity and Impeccable (no web consumer of the proposal at this candidate, D311; general connected proof 2/2 passed); real desk workbooks and holdings; Windows CI; full suite (weekly CI).
+
+## 2026-12-07 — #481 fix-round export fidelity
+
+- On the patch over `e920fb7a9` against `origin/main` at `3fbcf7279`, the frozen CSV probe and saved-workbook service regression verified that `rec.final` exports `Modest OW (Proposed)`. The issuer detail and query comparison still use `Modest OW` with proposed status. Browser fidelity and Impeccable remain pending.
+
+## 2026-12-07 — #481 and #461 integration
+
+- **Scope** · Working tree from candidate `169b1af80` and target `3fbcf7279`, the docs-only successor to #461 merge `4eb4e653d`. The Coverage service retains D282’s scoped proposed recommendation and #461’s request validation and deadlines.
+- **Checks** · 1,483 targeted tests passed, including all 18 frozen #481 cases and the synthetic `Modest OW` to `MW` refresh. The deadline probe confirmed that an expired query stops after the first evaluated row and leaves the response cache empty. All five import contracts passed and the quality gate found zero issues.
+- **Not verified:** 91 socket cases stopped at loopback bind with EPERM. Browser fidelity, Impeccable, HTTP performance, hosted CI and real issuer data remain open.
+
+## 2026-12-07 — #481 Coverage vocabulary and D282
+
+- **Candidate** · Uncommitted D282 patch on merge `90337b94bd9c1d83d12ec4f2bf4f3efd13673646` of PR head `bfdde8b1f` and main `8e9d40212bfd1259b325f95fb3932bff7b5e9aff`.
+- **Synthetic service fidelity** · A published 17-factor scorecard at credit 2 and a B loan at 400 bp and price 99 against five CLO names at 300 bp yielded `Modest OW` with `status=proposed`. Issuer detail, the `rec.final` filter, the tenor filter and selected-reference CSV matched their independent expectations. Replacing holdings at the same listing timestamp yielded `MW` on the new revision while the pinned revision still returned `Modest OW`.
+- **Checks** · 906 targeted tests passed, including all 18 cases in the byte-identical #481 frozen wiring answer key. Five socket cases failed during bind with sandbox EPERM. `lint-imports` kept all five contracts and `tools/quality_gate.py --base origin/main` reported zero findings.
+- **Not verified:** Browser rendering and Impeccable for the proposed badge, Workbench HTTP performance, five socket cases, hosted CI and real issuer data. The Coverage v2 service has no application route on this candidate.
+
 ## 2026-12-07 — Coverage W2–W3 integration (#462, #463, #464, #472)
 
 - **Scope:** one integration PR (D276) built by merge commits over main `4eb4e653d` (#461 landed): Wave 2 Astra fixes and two-account IDOR suite, v2 screens HTTP (schema negotiation, CAS, share policy) and the unified v2 evaluator. Carried owner decisions: D-W3-04 (schema-2 GET/POST on `/connected/screens`, superseding #490's expectations; the only frozen-key edit), D-W3-05 (comparable-period threshold alerts), D277 (RV alert identity by FIGI, else Bloomberg id), D291 (issuer-level RV compared when no representative tranche exists on either read).
@@ -49,7 +74,6 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** D272 agent=mx-feature fix-rounds=1 gates-first-pass=n. D274 agent=mx-feature fix-rounds=2 gates-first-pass=n. D284 agent=mx-feature fix-rounds=3 gates-first-pass=n. D286 agent=mx-feature fix-rounds=4 gates-first-pass=y. D290 agent=mx-feature fix-rounds=5 gates-first-pass=y. M7 (D293) agent=mx-autonomous then mx-feature fix-rounds=6 gates-first-pass=y (owner rulings D284, D286, D290 and D293 authorised each round beyond three). /code-review fixes (D299: body view source wraps and NBSP, stub plain part) agent=mx-feature fix-rounds=7 gates-first-pass=y; `/security-review` 0 findings; re-review pass.
 - **Not verified:** real vendor mail corpus (inputs are synthetic); Windows CI; full suite (weekly CI).
 
-
 ## 2026-12-07 — PR #479 follow-up: owed compaction, VACUUM lock, cache key, restored projection, downgrade-safe side tables (#493)
 
 - **Scope:** candidate `b60c66b36` on main `4eb4e653d`. D283 parks D-PR-05 (backward clock step after restore). D295: four fix rounds accepted and the 800-line cap waived. Review fix (M1/M2): a read proven to come from a superseded projection file no longer updates the accepted projection or the persisted pins; pins are reconciled before a snapshot cache hit and the key hashes the pins the universe uses.
@@ -65,7 +89,6 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Checks:** scoped suite with sockets 1,402 passed; lint-imports 5 kept; quality gate 0 findings; CI on `b6e0ea8ad`.
 - **Ledger:** #461 three earlier rounds (`mx-autonomous` then `mx-feature`; first gate result unknown). #505 agent=mx-feature fix-rounds=2 gates-first-pass=y. D-W2-06 agent=mx-feature fix-rounds=1 gates-first-pass=y. D287 agent=mx-feature fix-rounds=1 gates-first-pass=y.
 - **Not verified:** browser proof of the Coverage journey (no UI in this PR); full suite (weekly CI).
-
 
 ## 2026-12-06 — #477 coverage vocabulary registry (T1)
 
@@ -958,24 +981,3 @@ at 1024 dark looked at: every Hedge dates label whole, no sideways scroll.
 
 - S2-OI1: agent=mx-scaffold+mx-feature fix-rounds=1 gates-first-pass=n. S2-OI3: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Not verified: a quarterly CP-1 on a real run (no proof handoff has one; fixtures only); the "below" label against the as-of line (end batch). CI 46928125006 success.
-
-## 2026-12-02 — Design grill L-S5b: the Library is one table (G-19) (`23253bba3`)
-
-`design/base` `89e2e54c6` → `23253bba3`. S5 (19 picks in S5's order, keys first: K6a `07fba22c2` and three amendments in their own
-commits, none removing an assertion), no conflict; S5's files equal its `f4ef04ee8`; `connected-proof.mjs` keeps L-S6b's
-Coverage check and S5's Library check (G-19 names). Delivers the Library as one table: reply-to-row adapter, columns and parts,
-row windowing, the shelf rows removed (T7), the RowHeight-36 override dropped after L-S2e (C-S5-RH); `CleanShell.tsx` net
-unchanged (T7's removal of `useHasSignal` reverted by its fix round), `CleanShell.test.tsx` waits on the table rowheader.
-Reads no L-S4b1b field (without `rv` it draws "Sector not known" and the notice). Gates: `npm --prefix web run gates` 1 on
-one load-sensitive test (`start/loading.test.tsx`, "Loading run options" not found under load; 1/1 alone), the rest of the
-suite 894 files and 12,529 tests passed; `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
-`proof:connected` 0 (Chrome and Edge); quality gate `--base 89e2e54c6` 0; Fallow 0; gitleaks 0; repo rules 0;
-`compare_1_9` 0; check-render `/library` on the synthetic run (`--stress`) and with `library-300.fixture.cjs`, 1440/1280/1024:
-light, dark and dim 0 each; S5's K6 probe (`library-probe.cjs`, 300 issuers, three themes) 0.
-
-- S5-T6a agent=mx-feature fix-rounds=1 gates-first-pass=n
-- S5-T6b agent=mx-feature fix-rounds=2 gates-first-pass=n
-- S5-T7 agent=mx-scaffold fix-rounds=2 gates-first-pass=y
-- S5-T6R4 agent=mx-feature fix-rounds=0 gates-first-pass=y
-- S5-T6R3 agent=mx-autonomous+mx-feature fix-rounds=3 gates-first-pass=y
-- Not verified: Impeccable (end of run); the sector column with L-S4b1b's `issuer_sectors` (L-S5c). CI 46919411476 success.

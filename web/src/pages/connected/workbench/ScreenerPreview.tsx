@@ -86,6 +86,7 @@ export function ScreenerLens(
     rows: readonly QueryRow[];
     totalCount: number;
     cohortStats?: QueryPayload["cohortStats"];
+    unavailableFields?: QueryPayload["unavailableFields"];
     loading?: boolean;
     mode: ScreenerMode;
     sort: SortSpec;
@@ -120,7 +121,12 @@ export function ScreenerLens(
   const off = Boolean(p.loading) || pending !== null;
   const cols = P.resolveColumns(customIds, packId, p.mode);
   const activeIds = cols.map((c) => c.id);
-  const sortCol = cols.find((c) => c.id === sort.field) ?? cols[0];
+  const unavailable = new Set(p.unavailableFields?.map((field) => field.id));
+  const exportColumns = activeIds.filter((id) => !unavailable.has(id));
+  const exportDisabled = off || busy || exportColumns.length === 0;
+  const sortCol =
+    cols.find((c) => c.id === sort.field && !unavailable.has(c.id)) ??
+    cols.find((c) => !unavailable.has(c.id));
   const sId = sortCol?.id ?? "issuer.name";
   const sDir = sId === sort.field ? sort.dir : "asc";
   const periodKey = p.periodKey ?? null;
@@ -130,7 +136,9 @@ export function ScreenerLens(
   const sync = (custom: string[] | null, ids: readonly string[], pack = packId) => {
     setPackId(pack);
     setCustomIds(custom);
-    if (!ids.includes(sort.field)) onSortChange({ field: ids[0] ?? "issuer.name", dir: "asc" });
+    if (!ids.includes(sort.field)) {
+      onSortChange({ field: ids.find((id) => !unavailable.has(id)) ?? "issuer.name", dir: "asc" });
+    }
     scrollToIndex(0);
   };
   const switchMode = (m: ScreenerMode) => {
@@ -166,7 +174,7 @@ export function ScreenerLens(
     </label>
   );
   const goExport = (sub: boolean) => () => {
-    if (off) return;
+    if (exportDisabled) return;
     setBusy(true);
     setErr(null);
     const sel: A.ExportSpec["filter"] = sub
@@ -186,7 +194,7 @@ export function ScreenerLens(
       filter,
       mode: p.mode,
       sort: [{ field: sId, dir: sDir }],
-      columns: activeIds,
+      columns: exportColumns,
     };
     void A.exportCoverageCsv(spec, undefined, p.onRevisionRefresh, sub)
       .then(A.triggerCsvDownload)
@@ -280,7 +288,7 @@ export function ScreenerLens(
           <>
             {btn("Sparklines", flip("spark"), flags.spark)}
             {btn("Pastel Shading", flip("pastel"), flags.pastel)}
-            {btn(busy ? "Exporting…" : "Export CSV", goExport(false), undefined, busy || off)}
+            {btn(busy ? "Exporting…" : "Export CSV", goExport(false), undefined, exportDisabled)}
           </>
         }
       />
@@ -306,7 +314,7 @@ export function ScreenerLens(
           <div className="flex flex-wrap items-center gap-2">
             {btn("Clear selection", setSelectedIds.bind(null, new Set()), undefined, off)}
             {btn("Inspect first", inspect, undefined, off)}
-            {btn("Export selected CSV", goExport(true), undefined, busy || off)}
+            {btn("Export selected CSV", goExport(true), undefined, exportDisabled)}
           </div>
         </div>
       )}
@@ -340,7 +348,12 @@ export function ScreenerLens(
                   };
                   return (
                     <th key={c.id} scope="col" aria-sort={dir} className={al(c)}>
-                      <button type="button" onClick={flip} className={cls}>
+                      <button
+                        type="button"
+                        onClick={flip}
+                        className={cls}
+                        disabled={unavailable.has(c.id)}
+                      >
                         {c.label}
                         {on && <span aria-hidden="true">{sDir === "asc" ? "▲" : "▼"}</span>}
                       </button>

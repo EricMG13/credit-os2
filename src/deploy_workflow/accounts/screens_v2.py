@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
 
+from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.accounts import screens
 from deploy_workflow.accounts.screens import ScreenError, decimal_text
 
@@ -13,20 +14,6 @@ _VIEWS = {
     "scatter": ("charts_compare", "scatter"),
 }
 _LEGACY_VIEWS = {pair: view for view, pair in _VIEWS.items()}
-_FIELDS = {
-    "cp-1/coverage-data/net-leverage": "cp1.ratio.net_lev",
-    "cp-1/coverage-data/gross-leverage": "cp1.ratio.gross_lev",
-    "cp-1/coverage-data/interest-cover": "cp1.ratio.int_cov",
-    "dm": "rv.mid_3y_dm",
-    "yield": "rv.mid_ytm",
-}
-V1_FIELD_ALIASES = _FIELDS
-_COLUMNS = {
-    ("mkt:" if key in ("dm", "yield") else "fact:") + key: val for key, val in _FIELDS.items()
-}
-_LEGACY_FIELDS = {val: key for key, val in _FIELDS.items()}
-_LEGACY_COLUMNS = {val: key for key, val in _COLUMNS.items()}
-_LEGACY = "legacy:"
 _TIE_BREAK = {"field": "issuer.key", "dir": "asc"}
 _LISTS = {
     "run.state": "state",
@@ -60,14 +47,18 @@ _REFERENCES = {"none": (), "standing": ("key",), "run": ("key", "runFolder"), "w
 
 
 def _field(field: str, *, column: bool = False) -> str:
-    # Escape alternate spellings, unknown IDs and spread (distinct from OAS and Z-spread).
-    return (_COLUMNS if column else _FIELDS).get(field, _LEGACY + field)
+    # The vocabulary escapes alternate spellings, unknown IDs and spread (distinct from OAS and
+    # Z-spread) as `legacy:<id>`.
+    return vocab.from_v1(field, column=column)
 
 
 def _legacy_field(field: str, *, column: bool = False) -> str:
-    if field.startswith(_LEGACY):
-        return _text(field.removeprefix(_LEGACY))
-    return (_LEGACY_COLUMNS if column else _LEGACY_FIELDS).get(field, field)
+    if field.startswith(vocab.LEGACY):
+        return _text(field.removeprefix(vocab.LEGACY))
+    try:
+        return vocab.to_v1(field, column=column)
+    except vocab.UnknownField:
+        raise ScreenError("v2_screen_requires_schema_2") from None
 
 
 legacy_field = _legacy_field  # public: the v2 PUT route reads a level's field back to its v1 id
@@ -216,7 +207,7 @@ def _ast(value: object, depth: int = 1, remaining: int = _MAX_PREDICATES) -> int
     return remaining - 1
 
 
-def validate_v2(record: object) -> dict[str, Any]:
+def validate_v2(record: object, *, stored_period: object = None) -> dict[str, Any]:
     """Validate a v2 body and drop the server-owned identity and revision."""
     one = _object(record, _REQUIRED, *_PUBLIC, *_FLAGS, "trend", "notify")
     if type(one["schemaVersion"]) is not int or one["schemaVersion"] != 2:
@@ -243,6 +234,7 @@ def validate_v2(record: object) -> dict[str, Any]:
     if flags["deskDefault"] and not flags["shared"]:
         raise ScreenError("a desk default must be a shared screen")
     body = {key: one[key] for key in _REQUIRED} | flags
+    body["period"] = _period(one["period"], stored_period)
     if scope["kind"] == "sector" and "value" in scope:
         body["scope"] = {"kind": "sector", "sector": scope["value"]}
     body["name"] = _text(_text(one["name"]).strip(), 80)
@@ -250,6 +242,18 @@ def validate_v2(record: object) -> dict[str, Any]:
     if one.get("trend") is not None:
         body["trend"] = screens._trend(one["trend"])
     return body
+
+
+def _period(period: Mapping[str, Any], stored_period: object) -> dict[str, Any]:
+    """Canonicalize a group id and allow an existing free-text period to be saved as written."""
+    if period["mode"] != "group":
+        return dict(period)
+    try:
+        return {**period, "groupId": vocab.group_id(period["groupId"])}
+    except vocab.UnknownPeriod:
+        if period == stored_period:
+            return dict(period)
+        raise ScreenError("a group period id must be like FY/2024-Q4 or FQ:2024-Q3") from None
 
 
 def _legacy_filters(v2: Mapping[str, Any]) -> dict[str, Any]:

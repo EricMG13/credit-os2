@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -10,8 +10,9 @@ from functools import partial
 from hashlib import sha256
 from itertools import product
 from threading import Lock
-from typing import Any, cast
+from typing import Any
 
+from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
 from deploy_workflow.http_base import check_deadline
 
@@ -25,6 +26,7 @@ from .snapshot_store import SnapshotEntry, SnapshotExpired, SnapshotKey, Snapsho
 type Envelope = dict[str, Any]
 type Context = tuple[Row, Row]
 type Trace = tuple[str, Row, Row, Row]
+type SnapshotBuild = tuple[SnapshotKey, Callable[[], Mapping[str, Any]]]
 
 
 def _checked[T](items: Iterable[T]) -> Iterable[T]:
@@ -61,8 +63,8 @@ def _resident(owner: str, record: Row) -> Trace:
 class CoverageService:
     ring: SnapshotRing
     authorizer: CoverageAuthorizer
-    key_builder: Callable[[Principal], SnapshotKey]
-    universe_builder: Callable[[Principal], Mapping[str, Any]]
+    key_builder: Callable[[Principal], SnapshotKey | SnapshotBuild]
+    universe_builder: Callable[[Principal], Mapping[str, Any]] | None = None
     watchlist_store: WatchlistStore | None = None
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     _latest_by_principal: dict[str, str] = field(default_factory=dict, init=False)
@@ -91,6 +93,14 @@ class CoverageService:
             self._prune()
             return SnapshotExpired(self._latest_by_principal.get(owner, ""), revision)
 
+    def _prepare_snapshot(self, principal: Principal) -> SnapshotBuild:
+        prepared = self.key_builder(principal)
+        if isinstance(prepared, tuple):
+            return prepared
+        if self.universe_builder is None:
+            raise TypeError("A snapshot key must supply a universe builder.")
+        return prepared, partial(self.universe_builder, principal)
+
     def _resolve_entry(self, principal: Principal, revision: str | None) -> SnapshotEntry:
         owner = _principal_key(principal)
         if revision is not None:
@@ -99,13 +109,13 @@ class CoverageService:
             if (entry := self._live(revision)) and entry.payload.get("_coveragePrincipal") == owner:
                 return entry
             raise self._expired(owner, revision)
-        key = self.key_builder(principal)
+        key, build_universe = self._prepare_snapshot(principal)
         key = replace(key, caller_watchlist_revision=f"{owner}:{key.caller_watchlist_revision}")
         resident: dict[str, Trace] = {}
 
         def build() -> Row:
             check_deadline()
-            payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
+            payload = dict(build_universe(), _coveragePrincipal=owner)
             traces = payload.pop("traces", None) or {}
             resident.update((tid, _resident(owner, rec)) for tid, rec in traces.items())
             return payload
@@ -182,14 +192,15 @@ class CoverageService:
         self._authorize(principal, {})
         entry = self._resolve_entry(principal, requested_revision)
         payload = entry.payload
-        universe = payload.get("universe", ())
-        data = qe.build_meta(universe, rv_loaded=payload.get("rvLoaded", False))
-        instruments = project.project_rows(_checked(universe), {"kind": "none"}, instruments=True)
+        rows = payload.get("universe", ())
+        data = qe.build_meta(rows, rv_loaded=payload.get("rvLoaded", False))
+        instruments = project.project_rows(_checked(rows), {"kind": "none"}, instruments=True)
         data["instrumentCurrencies"] = qe._strings(
             row.get("currency") for row in _checked(instruments)
         )
         data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
         data.update(project.metadata(payload, principal, self.authorizer))
+        data["unavailableFields"] = project.unavailable_fields(rows)
         store, account = self.watchlist_store, principal.account
         data["watchlists"] = (
             store.list_for(account) if store and account and principal.mode != "preview" else []
@@ -199,8 +210,8 @@ class CoverageService:
     def query(self, principal: Principal, payload: Row) -> Envelope:
         context = self._authorize(principal, payload)
         scope, ref = context
-        normalized = qe.validate_query_spec(payload)
         instruments = project.instrument_mode(payload)
+        normalized = qe.validate_query_spec(payload)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         owner = entry.payload["_coveragePrincipal"]
         watchlist = self._watchlist(principal, scope) if scope["kind"] == "watchlist" else None
@@ -209,8 +220,9 @@ class CoverageService:
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
             return self._envelope(entry, cached)
         rows = tuple(self._rows(principal, entry, scope, watchlist=watchlist))
-        projected = _checked(project.project_rows(rows, ref, instruments))
-        result = qe.evaluate_query(cast(Sequence[Row], projected), normalized, unpaged=True)
+        projected = tuple(_checked(project.project_rows(rows, ref, instruments)))
+        project.require_supplied(self._query_fields(normalized), projected)
+        result = qe.evaluate_query(_checked(projected), normalized, unpaged=True)
         check_deadline()
         page = normalized.get("page", {})
         offset, limit = page.get("offset", 0), page.get("limit", qe.DEFAULT_PAGE_LIMIT)
@@ -225,10 +237,13 @@ class CoverageService:
             page_rows = tuple(project.stored_mover(row, deltas, register) for row in page_rows)
         data = {"rows": page_rows, "totalCount": result.total_count}
         data["cohortStats"] = stats or None
+        data["unavailableFields"] = project.unavailable_fields(projected)
         data.update(
             project.monitor_context(entry, scope, (rows, result.rows), normalized, register)
         )
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
+        # Issuer rows read the representative tranche (coverage_market._senior); say so.
+        data["instrumentBasis"] = None if instruments else "representative_tranche"
         data["cohortQualifyingCount"] = result.cohort_qualifying_count
         data["cohortExcluded"] = result.cohort_excluded
         self.ring.put_response(entry.revision, owner, "query", key, data)
@@ -284,16 +299,25 @@ class CoverageService:
         )
         if len(entities) > 20 or len(metrics) > 6:
             raise qe.QueryError("series: at most 20 entities and 6 metrics")
+        for metric in metrics:
+            project.require_supplied([project.metric_spec(metric).id])
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         rows = {row["key"]: row for row in self._rows(principal, entry, context[0])}
         selected = ((k, m) for k, m in product(entities, metrics) if k in rows)
         points = {(k, m): project.series_points(rows[k], m) for k, m in selected}
+        carried = {period for line in points.values() for period in line}
         if "periods" not in payload:
             observed = dict.fromkeys(period for line in points.values() for period in line)
             known = [period for period in entry.payload.get("periods", ()) if period in observed]
             periods = project.default_periods([*known, *observed])
+        else:
+            periods = list(dict.fromkeys(project.series_period(p, carried) for p in periods))
         if len(periods) > 40:
             raise qe.QueryError("series: at most 40 periods")
+        if not isinstance(anchor := payload.get("anchorPeriod"), (str, type(None))):
+            raise qe.QueryError("invalid_period")
+        if anchor:  # empty means absent, as `periodKey` does
+            payload = dict(payload, anchorPeriod=project.series_period(anchor, carried))
         data = project.transform(points, periods, payload, partial(self._register, entry, context))
         return self._envelope(entry, data)
 
@@ -306,6 +330,7 @@ class CoverageService:
         period, benchmark_id = payload.get("periodKey"), payload.get("benchmarkId")
         if any(v is not None and not isinstance(v, str) for v in (benchmark_id, period)):
             raise qe.QueryError("invalid benchmarkId or periodKey")
+        period = qe._check_period(period)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         projected = list(
             project.project_rows(self._rows(principal, entry, scope), ref, instruments)
@@ -325,17 +350,45 @@ class CoverageService:
         data = {"columns": columns, "benchmarkId": benchmark and benchmark["key"]}
         return self._envelope(entry, data)
 
+    @staticmethod
+    def _query_fields(spec: Row) -> list[str]:
+        fields = qe.spec_fields(spec)
+        if metric := spec.get("cohortMetric"):
+            fields.append(metric)
+        return fields
+
+    @staticmethod
+    def _export_columns(payload: Row, *, instruments: bool) -> list[str]:
+        """The requested columns the export may carry, as requested.
+
+        Drop malformed ids, unavailable legacy ids, and fields that are not exportable in
+        the requested mode. An unknown canonical id is refused by name."""
+        columns = []
+        for name in project.strings(payload.get("columns", ("issuer.name",)), "columns"):
+            if not qe._allowed(name):
+                continue
+            legacy = name.startswith(vocab.LEGACY)
+            if (spec := qe._registered(name)) is None:
+                if legacy:
+                    continue  # a v1 column with no v2 counterpart is dropped, as before
+                raise qe.QueryError("unknown_field", detail=name)
+            if legacy and spec.supply != vocab.LIVE:
+                continue  # a v1 column live rows do not carry is dropped, as before
+            if spec.export and (instruments or "issuers" in spec.modes):
+                columns.append(name)
+        return columns
+
     def export_csv(self, principal: Principal, payload: Row) -> tuple[bytes, str]:
         scope, ref = self._authorize(principal, payload)
         instruments = project.instrument_mode(payload)
-        fields = project.strings(payload.get("columns", ("issuer.name",)), "columns")
-        columns = [f for f in fields if qe._allowed(f) and (instruments or project.issuer_field(f))]
+        columns = self._export_columns(payload, instruments=instruments)
         if not columns:
             raise qe.QueryError("export: at least one permitted column is required")
         spec = qe.validate_query_spec(dict(payload, page={}))
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
-        rows = project.project_rows(self._rows(principal, entry, scope), ref, instruments)
-        result = qe.evaluate_query(cast(Sequence[Row], rows), spec, unpaged=True)
+        rows = tuple(project.project_rows(self._rows(principal, entry, scope), ref, instruments))
+        project.require_supplied([*self._query_fields(spec), *columns], rows)
+        result = qe.evaluate_query(rows, spec, unpaged=True)
         period = spec.get("periodKey")
         cells = (tuple(project.csv_cell(row, f, period) for f in columns) for row in result.rows)
         numeric = {i for i, f in enumerate(columns) if qe._is_numeric_field(f)}

@@ -33,6 +33,7 @@ from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.coverage_vocabulary import fields
 from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
@@ -40,7 +41,7 @@ from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
 
 from . import coverage_typed
-from .coverage_engine import query_engine, screens_v2_eval, statements
+from .coverage_engine import screens_v2_eval, statements
 from .coverage_engine.authz import AuthzDenied, Principal
 from .failure_streak import FailureStreak
 from .market import MarketStoreCorrupt
@@ -65,15 +66,15 @@ class _ScreenRequest(NamedTuple):
 
 
 _MAX_BODY = 64 * 1024
-_V2_LEVEL_FIELDS = (
-    query_engine.NUMERIC_FIELDS
-    | {
-        "cp1.ratio.net_leverage",
-        *(f"cp1.ratio.{key}" for key in statements.RATIO_METRICS),
-        *(field for field in screens_v2.V1_FIELD_ALIASES.values() if not field.startswith("rv.")),
-        *(f"cp2.factor.{name}" for name in FACTORS),
-    }
-) - {field for field in query_engine.NUMERIC_FIELDS if field.startswith("rv.")}
+_V2_LEVEL_FIELDS = {
+    "rating.rank",
+    "rec.credit_score",
+    "rec.valuation_score",
+    "cp1.ratio.net_leverage",
+    *(f"cp1.ratio.{key}" for key in statements.RATIO_METRICS),
+    *(spec.id for spec in fields() if spec.periodic and spec.v1_column),
+    *(f"cp2.factor.{name}" for name in FACTORS),
+}
 MARKET_MEASURES = ("dm", "spread", "yield")
 _AGENCY = {"moodys": "Moody's", "sp": "S&P", "fitch": "Fitch"}
 
@@ -1272,8 +1273,7 @@ def _spec_guard(call: Callable[[], Any], context: str) -> Any:
 
 
 def _check_v2_levels(body: Mapping[str, Any]) -> None:
-    """The v1 level rule on a v2 body: each string `notify.levels[].field`, read back to its
-    legacy id, must be a numeric Coverage data field. Other shapes are the store's to refuse."""
+    """Accept native alert measures and numeric legacy ids; the store checks the shape."""
     notify = body.get("notify")
     levels = notify.get("levels") if isinstance(notify, Mapping) else None
     if not isinstance(levels, list):
@@ -1281,10 +1281,16 @@ def _check_v2_levels(body: Mapping[str, Any]) -> None:
     allowed = level_fields()
     for level in levels:
         field = level.get("field") if isinstance(level, Mapping) else None
-        if not isinstance(field, str):
+        if not isinstance(field, str) or field in _V2_LEVEL_FIELDS:
             continue
-        if field not in _V2_LEVEL_FIELDS and screens_v2.legacy_field(field) not in allowed:
-            raise store_mod.ScreenError("a level takes a numeric Coverage data field id")
+        try:
+            valid = screens_v2.legacy_field(field) in allowed
+        except store_mod.ScreenError:
+            valid = False  # No usable legacy field to evaluate a level against.
+        if not valid:
+            raise _spec_error(
+                400, "invalid_screen", "a level takes a numeric Coverage data field id"
+            )
 
 
 def _put_v2(

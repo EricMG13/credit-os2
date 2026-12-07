@@ -1,5 +1,5 @@
 import { createElement as h } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import * as P from "./screenerPacks";
@@ -135,6 +135,69 @@ function Probe({ count }: { count: number }) {
 }
 
 describe("useVirtualRows & Screener live lens", () => {
+  it.each([false, true])(
+    "exports only supplied recommendation columns (supplied=%s)",
+    async (supplied) => {
+      const meta = {
+        totalCount: 1,
+        rvLoaded: true,
+        taxonomy: f("l1,l2,deskGroup", e),
+        signalState: null,
+        ...f(
+          "runSectors,runStates,portfolios,recReferences,watchlists,periods,ratingBuckets,pathways,currencies",
+          e,
+        ),
+      };
+      const row = {
+        key: "a",
+        name: "Alpha Corp",
+        creditScore: 2,
+        ...(supplied ? { status: "proposed", finalRecommendation: "Modest OW" } : {}),
+      };
+      let proposalAvailable = supplied;
+      const gatedProposal = [{ id: "rec.final", reason: "gated:W-02" }];
+      const exported: { columns?: string[] }[] = [];
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+        if (url.endsWith("/meta")) return Promise.resolve(env(meta));
+        const body = typeof init?.body === "string" ? init.body : "";
+        if (url.endsWith("/export")) {
+          exported.push(JSON.parse(body) as { columns?: string[] });
+          return Promise.resolve(new Response("CSV"));
+        }
+        if (!proposalAvailable && body.includes('"sort":[{"field":"rec.final"')) {
+          return Promise.resolve(
+            Response.json(
+              { error: "invalid_request", message: "field_not_available" },
+              { status: 400 },
+            ),
+          );
+        }
+        return Promise.resolve(
+          env({
+            rows: [proposalAvailable ? row : { ...row, finalRecommendation: null }],
+            totalCount: 1,
+            excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+            unavailableFields: proposalAvailable ? [] : gatedProposal,
+          }),
+        );
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      render(h(CoverageWorkbench));
+      fireEvent.click(await screen.findByRole("button", { name: "Screener" }));
+      const heading = await screen.findByRole("button", { name: "Proposed rec" });
+      expect(heading).toHaveProperty("disabled", !supplied);
+      await settle("Export CSV");
+      expect(exported[0]?.columns).toContain("rec.credit_score");
+      expect(exported[0]?.columns?.includes("rec.final")).toBe(supplied);
+      if (supplied) {
+        proposalAvailable = false;
+        fireEvent.click(heading);
+        await waitFor(() => expect(heading).toBeDisabled());
+        expect(screen.getByRole("table", { name: "Screener table" })).toBeVisible();
+      }
+    },
+  );
+
   it("falls back in jsdom, clamps visibleStart, and computes scroll window", () => {
     const out = () => screen.getByTestId("s").textContent;
     const { rerender } = render(h(Probe, { count: 100 }));

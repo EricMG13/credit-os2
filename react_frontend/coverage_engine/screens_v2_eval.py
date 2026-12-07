@@ -149,6 +149,13 @@ def _advances_in_period_kind(previous: str | None, current: str | None) -> bool:
     return old_kind == new_kind and old_end < new_end
 
 
+def _engine_group(group: str) -> str:
+    try:
+        return period_key(group)
+    except UnknownPeriod:
+        return group.replace("/", ":", 1)  # retain lookup for older, free-text saved groups
+
+
 def _leg_crossing(level: Row, key: str, state: Row, before: Row) -> Pair | None:
     field, op, line = level["field"], level["op"], Decimal(level["level"])
     cur = state["legValues"].get(field, {}).get(key, {})
@@ -172,7 +179,12 @@ def _issuer_crossing(
         old_tranches = before.get("rvTranches", {})
         if key not in tranches or key not in old_tranches or tranches[key] != old_tranches[key]:
             return None
-    alias = screens_v2._LEGACY_FIELDS.get(field, field.removeprefix("legacy:"))
+    spec = qe._registered(field) if not qe.legacy_field(field) else None
+    alias = (
+        spec.v1_column.partition(":")[2]
+        if spec and spec.v1_column
+        else field.removeprefix("legacy:")
+    )
     values, units = before.get("values", {}), before.get("units", {})
     prior = values.get(field, values.get(alias, {})).get(key)
     if isinstance(prior, str):
@@ -185,7 +197,7 @@ def _issuer_crossing(
 def _crossing(level: Row, key: str, state: Row, before: Row, *, latest: bool) -> str | None:
     field, op = level["field"], level["op"]
     current, group = state.get("periods", {}).get(key), before.get("group")
-    default_prev = group.replace("/", ":", 1) if group else current
+    default_prev = _engine_group(group) if group else current
     previous = before.get("periods", {}).get(key, default_prev)
     issuer_ratio = field.startswith("cp1.ratio.")
     advancing_ratio = issuer_ratio and current != previous
@@ -246,10 +258,12 @@ def _issuer_tranches(rows: Iterable[Row], tranches: dict[str, str | None]) -> It
 
 
 def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply | None) -> Row:
-    node, group = screen["filter"], screen["period"].get("groupId", "").replace("/", ":", 1)
+    node, group = screen["filter"], _engine_group(screen["period"].get("groupId", ""))
+    instruments = screen.get("subView") == "instruments"
+    scope = qe._Scope(instruments=instruments)
     legacy_fields = set()
     for leaf in _leaves(node):  # the store validates the filter structure
-        qe._check_leaf(leaf, leaf["op"], legacy=legacy is not None)
+        qe._check_leaf(leaf, leaf["op"], scope, legacy=legacy is not None)
         if qe.legacy_field(leaf["field"]):
             legacy_fields.add(leaf["field"])
     matched_vals: Values = {level["field"]: {} for level in screen["notify"]["levels"]}
@@ -257,7 +271,6 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
     leg_vals: dict[str, Values] = {metric: {} for metric in matched_vals}
     matched_legs: dict[str, set[str]] = {}
     names, periods = {}, {}
-    instruments = screen.get("subView") == "instruments"
     rv_tranches: dict[str, str | None] = {}
     if not instruments and any(metric.startswith("rv.") for metric in matched_vals):
         rows = _issuer_tranches(rows, rv_tranches)
@@ -274,7 +287,13 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
         }
         signal_7d = bool(news.get(key, {}).get("count7d"))
         complete = dict(row.get("completeness", {}), signal_7d=signal_7d)
-        matched = qe._matches(dict(row, completeness=complete, **cells), node, lookup_period)
+        matched = qe._matches(
+            dict(row, completeness=complete),
+            node,
+            lookup_period,
+            instruments,
+            legacy_cells=cells if legacy is not None else None,
+        )
         if matched:
             names[key] = row["name"]
             matched_legs.setdefault(key, set()).add(leg)

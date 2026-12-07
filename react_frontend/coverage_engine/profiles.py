@@ -175,13 +175,13 @@ def evaluate_portfolio_recommendation(
     if sector is not None:
         issuer = replace(issuer or recommendation.Issuer(), sector=sector)
     reading = recommendation.portfolio_reading(credit, instruments, portfolio, issuer)
-    chosen = reading.instrument.name if reading.instrument else None
+    chosen = reading.instrument
     return dict(
         result,
         status="na" if reading.status == "n/a" else reading.status,
         statusReason=reading.reason,
-        chosenInstrumentId=chosen,
-        chosenInstrumentName=chosen,
+        chosenInstrumentId=(chosen.key or chosen.name) if chosen else None,
+        chosenInstrumentName=chosen.name if chosen else None,
         creditScore=credit.score,
         valuationScore=reading.valuation.score if reading.valuation else None,
         rawCellRecommendation=_recommendation_name(reading.uncapped),

@@ -228,6 +228,7 @@ export type QueryPayload = {
   monitor?: MonitorSummary;
   rows: QueryRow[];
   totalCount: number;
+  unavailableFields?: { id: string; reason: string }[];
   excludedCounts: Record<"unverified" | "preview" | "missing", number>;
   cohortStats: CohortStats | null;
   cohortTraceId: string | null;

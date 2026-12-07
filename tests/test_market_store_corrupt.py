@@ -168,6 +168,33 @@ def test_a_corrupt_stored_market_read_is_an_outage_not_a_halt(
     assert len(traced) <= 1  # one traceback per desk streak, not one per tick or per read
 
 
+@pytest.mark.parametrize(
+    ("marker", "cell"),
+    [
+        ("true", ["n", "400"]),
+        (True, None),
+        (True, ["s", "400"]),
+        (True, ["x", "4.00%"]),
+        (True, ["n", "400", "unreadable"]),
+    ],
+)
+def test_the_desk_rejects_a_malformed_discount_margin_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: object, cell: list[str] | None
+) -> None:
+    world = _World(tmp_path, monkeypatch)
+    rows = _entries(world)
+    entry = rows[0]
+    entry["mid_3y_dm_non_percent"] = marker
+    if cell is None:
+        entry["values"].pop("Mid 3Y DM", None)
+    else:
+        entry["values"]["Mid 3Y DM"] = cell
+    _set_tab(world, rows_json=json.dumps(rows))
+
+    with pytest.raises(market._BookUndecodable):
+        world.desk.snapshot()
+
+
 @pytest.mark.parametrize("read", ["snapshot", "bands"])
 # G-21 (C-S4-T5b-1): the desk now raises _BookUndecodable (a DatabaseError), cause still chained.
 def test_the_desk_names_a_corrupt_store_with_its_cause(tmp_path: Path, read: str) -> None:
