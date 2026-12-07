@@ -1200,24 +1200,27 @@ class CopilotAdapter:
     def _long_tier(self, state: _State, models: list[dict[str, Any]]) -> dict[str, str]:
         """The ``create_session`` option that pins the long tier, and the state's limits for it:
         the seat's long prompt budget alone (the window is that plus the output, which the seat
-        has already counted). Only where this adapter was asked for it, the price covers the
-        long tier, the seat lists a budget the whole-context hold bounds and its listed long-tier
-        prices are no dearer than the hold's rates; else nothing and the default limits stand."""
+        has already counted). Only where this adapter was asked for it, the seat lists a budget
+        (bounded by ``reservation_context_tokens`` when the price sets one) and its listed
+        long-tier prices are no dearer than the hold's rates; else nothing and the default limits
+        stand."""
         config = self._model.config_id
-        if not (self._long_context and covers_long_context(config)):
+        if not self._long_context or (budget := _long_budget(models, self._model.model)) is None:
             return {}
-        budget = _long_budget(models, self._model.model)
         held = price_of(config).reservation_context_tokens
-        if budget is None or held is None:
-            return {}
-        if budget > held:
-            log.warning(
-                "not pinning the long context tier (%s): the seat's long budget %s tokens is "
-                "over the hold's %s",
-                config,
-                f"{budget:,}",
-                f"{held:,}",
-            )
+        if covers_long_context(config):
+            if held is None:
+                return {}
+            if budget > held:
+                log.warning(
+                    "not pinning the long context tier (%s): the seat's long budget %s tokens is "
+                    "over the hold's %s",
+                    config,
+                    f"{budget:,}",
+                    f"{held:,}",
+                )
+                return {}
+        elif held is not None:
             return {}
         problem = _long_price_problem(models, self._model.model, reservation_rates(config))
         if problem is not None:
@@ -1414,7 +1417,7 @@ class CopilotAdapter:
         raw = redactor.bytes_(body)
         finished = self._clock()
         loaded = cast(list[dict[str, Any]], load_json(body.decode("utf-8")))
-        outcome, raw = self._parse_or_sum(call, loaded, body, redactor)
+        outcome, raw, dropped_ids = self._parse_or_sum(call, loaded, body, redactor)
         if isinstance(outcome, AdapterReply):
             return dataclasses.replace(outcome, finished_at=finished)
         if isinstance(outcome, ProviderError):
@@ -1424,6 +1427,7 @@ class CopilotAdapter:
                 raw = _UNPARSABLE_RAW
             self._release(call.digest)
             return _reply_from_error(outcome, raw, 200, {}, call.started, finished)
+        _drop_compacted_calls(state, dropped_ids)
         wrong = _routing_error(outcome, records, self._model.model)
         if wrong is None and not _calls_match(outcome, state.calls):
             wrong = TOOL_CALL_MISMATCH
@@ -1456,17 +1460,17 @@ class CopilotAdapter:
         loaded: list[dict[str, Any]],
         body: bytes,
         redactor: Redactor,
-    ) -> tuple[Turn | ProviderError | AdapterReply, bytes]:
+    ) -> tuple[Turn | ProviderError | AdapterReply, bytes, frozenset[str]]:
         raw = redactor.bytes_(body)
         compacted = _compaction_turn(loaded, self._model.model)
         if compacted is not None:
-            turn_records, summed_usage, summed_billed = compacted
+            turn_records, summed_usage, summed_billed, dropped_ids = compacted
             if _joined_message_changed(loaded, redactor):
                 raw = _REFLECTED_RAW
             outcome = parse("copilot", 200, dump_json(turn_records).encode("utf-8"), {}, redactor)
             if isinstance(outcome, Turn):
                 outcome = dataclasses.replace(outcome, usage=summed_usage, billed_usd=summed_billed)
-            return outcome, raw
+            return outcome, raw, dropped_ids
         summed = _summed_usages(loaded)
         if summed is not None:  # more than one model request: settled at the sum of their charges
             self._release(call.digest)
@@ -1477,8 +1481,8 @@ class CopilotAdapter:
                 _summed_class(loaded, self._model.model), None, call.started, call.started, *summed,
                 message="the call held more than one model request; their charges are summed",
             )  # fmt: skip
-            return reply, raw
-        return parse("copilot", 200, body, {}, redactor), raw
+            return reply, raw, frozenset()
+        return parse("copilot", 200, body, {}, redactor), raw, frozenset()
 
     @staticmethod
     def _with_note(reply: AdapterReply, note: str | None) -> AdapterReply:
@@ -1568,9 +1572,17 @@ def _compaction_charges(
     return [c for c in charges if c is not None], summed_usage
 
 
+def _drop_compacted_calls(state: _State, dropped_ids: frozenset[str]) -> None:
+    """Drop pre-compaction tool calls discarded when foreground compaction resumed the turn."""
+    for call_id in dropped_ids:
+        state.calls.pop(call_id, None)
+        if (future := state.pending.pop(call_id, None)) is not None and not future.done():
+            future.cancel()
+
+
 def _compaction_turn(
     records: list[dict[str, Any]], model: str
-) -> tuple[list[dict[str, Any]], Usage, Decimal] | None:
+) -> tuple[list[dict[str, Any]], Usage, Decimal, frozenset[str]] | None:
     """When foreground compaction emits an extra ``assistant.usage`` inside one call, isolate the
     resumed turn's events while booking every readable charge (without double-counting a charge
     already carried on ``session.compaction_complete``). Returns None to fail closed if any usage
@@ -1582,7 +1594,7 @@ def _compaction_turn(
     if verified is None:
         return None
     charges, summed_usage = verified
-    last_usage_idx = usage_indices[-1]
+    prev_usage_idx, last_usage_idx = usage_indices[-2], usage_indices[-1]
     remaining = [
         c
         for i, r in enumerate(records)
@@ -1605,13 +1617,28 @@ def _compaction_turn(
         ),
         default=-1,
     )
-    earlier_usage_set = set(usage_indices[:-1])
     turn_records = [
         r
         for i, r in enumerate(records)
-        if i not in earlier_usage_set and not (i < last_complete_idx and r["type"] == MESSAGE)
+        if r["type"] == SESSION_ERROR
+        or (
+            i > prev_usage_idx
+            and not (i < last_complete_idx and r["type"] in {MESSAGE, TOOL_START})
+        )
     ]
-    return turn_records, summed_usage, exact_sum(billed)
+    kept_tools = {
+        cid
+        for r in turn_records
+        if r["type"] == TOOL_START and isinstance((cid := r["data"].get("toolCallId")), str)
+    }
+    dropped_tools = frozenset(
+        cid
+        for r in records
+        if r["type"] == TOOL_START
+        and isinstance((cid := r["data"].get("toolCallId")), str)
+        and cid not in kept_tools
+    )
+    return turn_records, summed_usage, exact_sum(billed), dropped_tools
 
 
 def _summed_usages(records: list[dict[str, Any]]) -> tuple[Usage, Decimal] | None:
@@ -1687,20 +1714,31 @@ def _boundary(records: list[dict[str, Any]], calls: Mapping[str, tuple[str, Any]
     tool turn, every announced handler invoked and its tool.execution_start seen."""
     kinds = [r["type"] for r in records]
     compacting = COMPACTION_START in kinds
-    if SESSION_ERROR in kinds or "session.idle" in kinds:
+    if (
+        SESSION_ERROR in kinds
+        or "session.idle" in kinds
+        or (not compacting and kinds.count(USAGE) > 1)
+    ):
         return True
-    if not compacting and kinds.count(USAGE) > 1:
-        return True
+    usage_indices = [i for i, kind in enumerate(kinds) if kind == USAGE]
     data = (
-        next((r["data"] for r in reversed(records) if r["type"] == USAGE), None)
-        if compacting
-        else _usage_data(records)
+        records[usage_indices[-1]]["data"] if compacting and usage_indices else _usage_data(records)
     )
     if data is None:
         return False
     announced = data.get("numToolCalls")
     if isinstance(announced, int) and not isinstance(announced, bool) and announced > 0:
-        starts = {r["data"].get("toolCallId") for r in records if r["type"] == TOOL_START}
-        return len(calls) >= announced and starts >= calls.keys()
+        resumed = compacting and len(usage_indices) >= 2
+        start_after = usage_indices[-2] if resumed else -1
+        starts = {
+            r["data"].get("toolCallId")
+            for i, r in enumerate(records)
+            if i > start_after and r["type"] == TOOL_START
+        }
+        return (
+            len(starts) >= announced and starts <= calls.keys()
+            if resumed
+            else len(calls) >= announced and starts >= calls.keys()
+        )
     # a tool turn that announces no count: parse names it, nothing else will come
     return data.get("finishReason") in _TOOL_FINISH

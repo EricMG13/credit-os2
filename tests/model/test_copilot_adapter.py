@@ -1553,6 +1553,116 @@ def test_compaction_with_unreadable_extra_usage_fails_closed(rig: Rig) -> None:
     assert reply.kind == "sent_unknown" and reply.billed_usd is None
 
 
+def test_compaction_with_pre_compaction_tool_start_isolates_resumed_turn(rig: Rig) -> None:
+    """Bug #4b: if a pre-compaction request emitted a tool.execution_start before compaction
+    ran and resumed with a new tool call (numToolCalls=1), isolate the resumed turn's tool call
+    so parse_events does not fail with 'tool count 2 differs from numToolCalls 1'."""
+    from tests.model._compaction import START_CP8
+
+    script: list[Step] = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        Emit(
+            wire(
+                "tool.execution_start",
+                {"toolCallId": "c-old", "toolName": "read_pages", "arguments": {"file": "a.txt"}},
+            )
+        ),
+        usage(
+            requestId="req-pre",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 1200},
+        ),
+        said(""),
+        usage(
+            requestId="req-resumed",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 2300},
+        ),
+        Invoke("c-new", "read_pages", {"file": "b.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "ok" and reply.turn is not None
+    assert [(c.call_id, c.name) for c in reply.turn.tool_calls] == [("c-new", "read_pages")]
+    assert reply.billed_usd == Decimal("0.000000035")  # 1200 + 2300 nano-AIU
+
+
+def test_opus_uses_long_tier_when_seat_prices_are_within_hold_rates(rig: Rig) -> None:
+    """When the Copilot seat lists claude-opus-5.5 longContext at rates no dearer than the hold
+    table ($8/M input-side, $20/M output), open on long_context without inflating the hold."""
+    rig.ruling.write_text(
+        RULING_TEXT.replace("copilot-sol-medium", "copilot-opus-medium"), encoding="utf-8"
+    )
+    row = {
+        "id": "claude-opus-5.5",
+        "supportedReasoningEfforts": ["medium", "high"],
+        "billing": {
+            "tokenPrices": {
+                "batchSize": 1_000_000,
+                "inputPrice": 400.0,
+                "cacheReadPrice": 20.0,
+                "cacheWritePrice": 500.0,
+                "cacheWrite1hPrice": 800.0,
+                "outputPrice": 2000.0,
+                "longContext": {
+                    "maxPromptTokens": 1_000_000,
+                    "inputPrice": 400.0,
+                    "cacheReadPrice": 20.0,
+                    "cacheWritePrice": 500.0,
+                    "cacheWrite1hPrice": 800.0,
+                    "outputPrice": 2000.0,
+                },
+            }
+        },
+    }
+    rig.client.models = [row]
+    script = [
+        said("ok"),
+        usage(model="claude-opus-5.5", copilotUsage={"totalNanoAiu": 1000}),
+        Idle(),
+    ]
+    adapter = rig.make(script, spec=OPUS, long_context=True)
+    reply = call(adapter, request())
+    assert reply.kind == "ok"
+    assert rig.session.options["context_tier"] == "long_context"
+
+
+def test_opus_refuses_long_tier_when_seat_price_exceeds_hold_rates(rig: Rig) -> None:
+    """Opus stays on the default tier if the seat's longContext price exceeds the hold rates."""
+    rig.ruling.write_text(
+        RULING_TEXT.replace("copilot-sol-medium", "copilot-opus-medium"), encoding="utf-8"
+    )
+    row = {
+        "id": "claude-opus-5.5",
+        "supportedReasoningEfforts": ["medium", "high"],
+        "billing": {
+            "tokenPrices": {
+                "batchSize": 1_000_000,
+                "inputPrice": 400.0,
+                "outputPrice": 2000.0,
+                "longContext": {
+                    "maxPromptTokens": 1_000_000,
+                    "inputPrice": 400.0,
+                    "outputPrice": 3000.0,
+                },
+            }
+        },
+    }
+    rig.client.models = [row]
+    script = [
+        said("ok"),
+        usage(model="claude-opus-5.5", copilotUsage={"totalNanoAiu": 1000}),
+        Idle(),
+    ]
+    adapter = rig.make(script, spec=OPUS, long_context=True)
+    reply = call(adapter, request())
+    assert reply.kind == "ok"
+    assert "context_tier" not in rig.session.options
+
+
 # ---------------------------------------------------------------- release at the module's end
 
 
