@@ -108,7 +108,7 @@ def test_lookup_default_is_on_for_public_cases_and_the_flag_forces_it(setting, k
 
 @pytest.mark.parametrize("module", ["CP-0", "CP-1", "CP-2", "CP-8", "CP-1C"])
 def test_no_other_module_is_offered_lookup(module):
-    assert handoff.WEB_LOOKUP_MODULES == ("CP-DR",)
+    assert handoff.WEB_LOOKUP_MODULES == ("CP-DR", "CP-NEWS")
     assert not web_lookup_offered("on", module, "public")
 
 

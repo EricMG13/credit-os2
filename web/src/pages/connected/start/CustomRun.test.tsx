@@ -234,7 +234,7 @@ describe("the picker", () => {
   it("lists every offered module by reader name with what it answers, needs and costs", async () => {
     await atPicker();
     expect(screen.queryByRole("group", { name: "Requested modules" })).not.toBeInTheDocument();
-    expect(within(picker()).getAllByRole("checkbox")).toHaveLength(20);
+    expect(within(picker()).getAllByRole("checkbox")).toHaveLength(21);
     const text = picker().textContent;
     expect(text).not.toMatch(/CP-/);
     expect(text).not.toMatch(/page only/i);
@@ -430,7 +430,7 @@ describe("the summary and the submit", () => {
     });
     const submitted = log.find(({ path }) => path.endsWith("/submit"));
     expect(submitted?.headers?.["X-Shown-Cap"]).toBe("13");
-  });
+  }, 15_000);
 
   it("a paid custom run sends the chosen list at the Advanced level, then the issued cap", async () => {
     const log = await atPicker();

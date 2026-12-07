@@ -349,9 +349,10 @@ def test_a_run_with_no_portfolio_summarises_and_submits_exactly_as_before(layout
     got = submissions.summary(layout, sid, answers)
     assert got["error"] == ""
     assert "reference_portfolio" not in got
-    # The digest is the documents' and answers' digest with the earlier run folded in: unchanged.
+    # With no portfolio, the approval binds the same module pin and prior choice as before.
     assert got["digest"] == submissions.bound(
-        submissions.digest(layout, sid, answers), got["prior_choice"]
+        submissions.digest(layout, sid, answers, preset_modules=got["preset_modules"]),
+        got["prior_choice"],
     )
     record = scheduler.submit(sid, answers, got["digest"])
     assert record.digest == got["digest"]
@@ -412,7 +413,8 @@ def test_submit_stores_the_portfolio_for_the_run_and_lists_it_after_the_standing
     ]
     # The record keeps the documents' digest, which the launch re-checks against the drop.
     assert record.digest == submissions.bound(
-        submissions.folder_digest(drop, answers), record.prior
+        submissions.folder_digest(drop, answers, preset_modules=record.preset_modules),
+        record.prior,
     )
     assert not (layout.uploads / sid).exists()
     assert [r.id for r in load_all(layout)] == [record.id]

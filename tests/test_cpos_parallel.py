@@ -824,22 +824,30 @@ def test_an_interrupted_launch_exits_with_the_interrupts_status(tmp_path):
 def test_a_plan_with_retained_handoffs_runs_one_at_a_time_whatever_width_is_asked(case):
     """A retained module is refused before any call once an accepted module contradicts its pin;
     that order holds only one at a time, so such a plan is not run in parallel."""
-    from deploy_workflow.owners.cpos import HandoffPlan, RetainedHandoff
+    from deploy_workflow.owners.cpos import HandoffInput, HandoffPlan, RetainedHandoff
 
     done = case.root / "to-retain"
     case.run("to-retain", case.answer, 1)
     pins = {}
     for record in sorted((done / "requests").glob("*/*/1.request.json")):
         asked = json.loads(record.read_text())
-        response = (record.parent / "1.response.md").read_bytes()
-        kept = case.manifest.parent / "retained" / f"{asked['module_id']}.md"
-        kept.parent.mkdir(exist_ok=True)
-        kept.write_bytes(response)
+        copies = {}
+        for suffix in ("response.md", "review.json", "signal_authority.json"):
+            raw = record.with_name(f"1.{suffix}").read_bytes()
+            kept = case.manifest.parent / "retained" / f"{asked['module_id']}.{suffix}"
+            kept.parent.mkdir(exist_ok=True)
+            kept.write_bytes(raw)
+            copies[suffix] = HandoffInput(
+                path=f"retained/{kept.name}", sha256=hashlib.sha256(raw).hexdigest()
+            )
         pins[asked["module_id"]] = RetainedHandoff(
-            path=f"retained/{kept.name}",
-            sha256=hashlib.sha256(response).hexdigest(),
+            path=copies["response.md"].path,
+            sha256=copies["response.md"].sha256,
             source_hashes=asked["sources"],
             upstream=asked["handoffs"],
+            review=copies["review.json"],
+            signal_authority=copies["signal_authority.json"],
+            provenance_schema="signal_authority/1",
         )
     plan = HandoffPlan.model_validate_json(case.manifest.read_bytes())
     manifest = case.manifest.with_name("retained.json")

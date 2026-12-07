@@ -377,6 +377,7 @@ describe("connected run start: the Basic run sends what it sent before", () => {
         "CP-1A",
         "CP-1C",
         "CP-DR",
+        "CP-NEWS",
         "CP-2",
         "CP-2A",
         "CP-2E",
@@ -863,6 +864,7 @@ describe("connected run start: module choices sent", () => {
       "CP-1A",
       "CP-1B",
       "CP-DR",
+      "CP-NEWS",
       "CP-2E",
       "CP-5",
     ]),
@@ -875,6 +877,7 @@ describe("connected run start: module choices sent", () => {
       "CP-MODEL",
       "CP-1C",
       "CP-DR",
+      "CP-NEWS",
       "CP-2",
       "CP-2D",
       "CP-2E",
@@ -890,6 +893,7 @@ describe("connected run start: module choices sent", () => {
       "CP-1",
       "CP-MODEL",
       "CP-DR",
+      "CP-NEWS",
       "CP-2",
       "CP-2E",
       "CP-3",
@@ -951,6 +955,7 @@ describe("connected run start: module choices sent", () => {
       "CP-1A",
       "CP-1B",
       "CP-DR",
+      "CP-NEWS",
       "CP-5",
     ]);
   });
@@ -1054,12 +1059,12 @@ describe("connected run start: module choices sent", () => {
     await fillInputs();
     await advanceToPurpose();
     const counts: Record<string, string> = {
-      "Deep credit assessment": "20 base modules",
-      "Relative Value": "11 base modules",
-      "Portfolio Decision": "8 base modules",
-      "Full credit assessment": "17 base modules",
-      "Earnings Update": "8 base modules",
-      "Lite credit assessment": "9 base modules",
+      "Deep credit assessment": "21 base modules",
+      "Relative Value": "12 base modules",
+      "Portfolio Decision": "9 base modules",
+      "Full credit assessment": "18 base modules",
+      "Earnings Update": "9 base modules",
+      "Lite credit assessment": "10 base modules",
     };
     for (const [name, text] of Object.entries(counts)) {
       const card = screen.getByRole("radio", { name: new RegExp(name) }).closest("label");

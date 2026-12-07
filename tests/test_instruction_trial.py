@@ -160,3 +160,14 @@ def test_the_engine_sends_every_module_its_method_without_repeats_and_names_ever
         assert all(i in block for i in cpos_launch.required_registers(module)), module
     sent_whole = sum(len(text) for _, text in cpos_launch.method_sections("CP-4"))
     assert sent_whole - len(cpos_launch.method_text("CP-4")) > 20_000  # 22,736 on 2026-11-25
+
+
+def test_task_filters_news_pack_sources(tmp_path):
+    from test_cpos_news_pack_isolation import _make_sealed, _prepare_with_pack
+
+    signal = tmp_path / "signal_root"
+    _, _, sealed, _ = _make_sealed(signal)
+    prepared = _prepare_with_pack(tmp_path, signal, sealed)
+    sources = trial.cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
+    case = trial.Case(prepared, sources, dict.fromkeys(prepared.ordered, b"Accepted."))
+    assert set(case.task("CP-0", "Instructions").sources) == {"annual.txt", "context"}

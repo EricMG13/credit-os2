@@ -39,6 +39,7 @@ from typing import Any
 import instruction_metrics
 
 from deploy_vii.registry import dependencies
+from deploy_workflow.intel.news_pack import module_sources
 from deploy_workflow.model.adapter import AdapterReply, LiveAdapter, ModelAdapter
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.copilot import prompt_tokens_estimate
@@ -117,7 +118,11 @@ def legal_sources(case: "Case", inputs: Path) -> list[str]:
         for d in cpos_launch.read_documents(inputs).documents
         if d["kind"] == "financial_report"
     }
-    return sorted(n for n in case.sources if n.endswith(".jsonl") and n not in reports)
+    return sorted(
+        name
+        for name in module_sources(case.sources, "CP-4")
+        if name.endswith(".jsonl") and name not in reports
+    )
 
 
 def reader_usd(usage: dict[str, Any]) -> Decimal:
@@ -211,7 +216,7 @@ class Case:
             self.prepared.plan.run,
             module,
             text.encode(),
-            MappingProxyType(self.sources),
+            MappingProxyType(module_sources(self.sources, module)),
             MappingProxyType(supplied),
             1,
             (),

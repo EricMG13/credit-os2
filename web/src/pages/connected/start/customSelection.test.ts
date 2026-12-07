@@ -329,7 +329,7 @@ describe("the rules", () => {
   });
 
   it("offer the registry's modules less the five that cannot be chosen, and three presets", () => {
-    expect(OFFERED).toHaveLength(20);
+    expect(OFFERED).toHaveLength(21);
     expect(OFFERED.map(({ id }) => id)).not.toContain("CP-8");
     expect(PRESETS.map(({ name }) => name)).toEqual([
       "Governance and ESG",

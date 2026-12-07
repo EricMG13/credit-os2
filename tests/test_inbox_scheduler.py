@@ -1541,6 +1541,7 @@ def test_a_queued_run_with_no_context_json_in_its_folder_fails_and_starts_nothin
             "t",
             prepared=True,
             submission="s" * 32,
+            modules=("CP-0",),
             digest="d",
         ),
     )

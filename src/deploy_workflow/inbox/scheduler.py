@@ -305,6 +305,8 @@ class Scheduler:
                 "effort": record.effort,
                 "submitted_by": record.submitted_by,
             }
+            if record.preset_modules is not None and record.modules:
+                return ""
             if record.newest_document_date:
                 saved["newest_document_date"] = record.newest_document_date
             answers = submissions.validated(saved)
@@ -313,7 +315,16 @@ class Scheduler:
                 if pathway != record.pathway or not self._cap_is_approved(record):
                     return ""
             submissions.refuse_filed_elsewhere(self.layout, answers)
-            value = submissions.bound(submissions.folder_digest(folder, answers), record.prior)
+            source_digest = (
+                submissions.folder_digest(folder, answers)
+                if record.preset_modules is None
+                else submissions.folder_digest(
+                    folder,
+                    answers,
+                    preset_modules=record.preset_modules,
+                )
+            )
+            value = submissions.bound(source_digest, record.prior)
             if record.pathway == submissions.CUSTOM:
                 return submissions.bound_cap(value, record.cap)
             return value
@@ -537,6 +548,7 @@ class Scheduler:
             prepared=True,
             submission="",
             modules=old.modules,
+            preset_modules=old.preset_modules,
             max_turns=old.max_turns,
             level=old.level,
             model=old.model,
@@ -682,17 +694,10 @@ class Scheduler:
             submissions.release(self.layout, sid)
             return record
 
-    def _record_for(
-        self,
-        sid: str,
-        answers: Answers,
-        approved_digest: str,
-        sealed: Path,
-        actor: submissions.RunActor | None = None,
-    ) -> Record:
-        """Check the sealed files against the issued approval, write ``context.json`` into them
-        and save the queued record. Nothing has moved when this raises."""
-        approval = submissions.issued_approval(self.layout, sid)
+    @staticmethod
+    def _check_approval_actor(
+        approval: submissions.IssuedApproval, actor: submissions.RunActor | None
+    ) -> None:
         if actor is not None:
             if not approval.digest:
                 raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
@@ -704,19 +709,51 @@ class Scheduler:
             raise submissions.Refused(
                 "this summary was approved by another account; review the summary again"
             )
+
+    def _record_for(
+        self,
+        sid: str,
+        answers: Answers,
+        approved_digest: str,
+        sealed: Path,
+        actor: submissions.RunActor | None = None,
+    ) -> Record:
+        """Check the sealed files against the issued approval, write ``context.json`` into them
+        and save the queued record. Nothing has moved when this raises."""
+        approval = submissions.issued_approval(self.layout, sid)
+        self._check_approval_actor(approval, actor)
+        context = answers["context"]
+        custom = context["run"]["pathway"] == submissions.CUSTOM
+        cap = approval.cap if custom else str(PATHWAY_CAP_USD[context["run"]["pathway"]])
+        if custom and not submissions.custom_cap_ok(approval.cap):
+            raise submissions.Refused(
+                "the run's cap is not the one the summary showed; review the summary again"
+            )
+        # Report an obsolete cap before checking the roster pin. Older summaries can lack both.
+        if approval.digest and approval.cap != cap:
+            raise submissions.Refused(
+                f"the run's cap is now USD {cap}, not the one the summary showed; review the "
+                "summary again"
+            )
+        if not answers["modules"] and approval.digest and approval.preset_modules is None:
+            raise submissions.Refused(
+                "This default module approval cannot be verified; review the summary again."
+            )
         # context.json is made here from the answers; a left-over one (an earlier cut-short
         # attempt) is ours, since an upload may not carry that name. Verify actor consent first.
         (sealed / "context.json").unlink(missing_ok=True)
-        current = submissions.bound(submissions.digest(self.layout, sid, answers), approval.prior)
-        context = answers["context"]
-        custom = context["run"]["pathway"] == submissions.CUSTOM
+        current = submissions.bound(
+            submissions.digest(
+                self.layout,
+                sid,
+                answers,
+                preset_modules=approval.preset_modules,
+            ),
+            approval.prior,
+        )
         if custom:
             # The cap the launcher computed and the summary issued: bound into the approval.
-            if not submissions.custom_cap_ok(approval.cap):
-                raise submissions.Refused(
-                    "the run's cap is not the one the summary showed; review the summary again"
-                )
-            current = submissions.bound_cap(current, approval.cap)
+            current = submissions.bound_cap(current, cap)
         # The approval also covers the comparison portfolio, when one was supplied. The record
         # keeps the documents' digest (``current``), which the launch re-checks against the drop;
         # the portfolio never goes to the drop.
@@ -725,14 +762,6 @@ class Scheduler:
         if not approved_digest or not (approved_digest == approval.digest == approved):
             raise submissions.Refused(
                 "the documents or answers changed after approval; review the summary again"
-            )
-        # The cap the approved summary showed is the run's; a table changed since (or a summary
-        # made before per-pathway caps, which records none) needs a new summary.
-        cap = approval.cap if custom else str(PATHWAY_CAP_USD[context["run"]["pathway"]])
-        if approval.cap != cap:
-            raise submissions.Refused(
-                f"the run's cap is now USD {cap}, not the one the summary showed; review the "
-                "summary again"
             )
         if self.settings.submission_blocker and (
             reason := self.settings.submission_blocker(sealed, answers, approval.prior)
@@ -757,6 +786,7 @@ class Scheduler:
             prepared=True,  # a submission arrives already checked
             submission=sid,
             modules=tuple(answers["modules"]),
+            preset_modules=approval.preset_modules,
             max_turns=answers["max_turns"],
             level=answers["level"],
             model=answers["model"],
@@ -1013,6 +1043,8 @@ class Scheduler:
             record.resumed_from and not record.config
         ):
             return "This approval predates Copilot routing. Open a new draft and review it."
+        if not record.modules and record.preset_modules is None:
+            return "This default module approval cannot be verified; review the summary again."
         return ""
 
     def _verify_drop_approval(

@@ -508,9 +508,13 @@ export const removeDocument = (id: string, name: string) =>
 export const getPriorInputs = (run: string) =>
   request<PriorInputs>(`/api/runs/${encodeURIComponent(run)}/inputs`, undefined, true);
 export const getLatestIssuerRun = (issuer: string) =>
-  request<{ latest_run: string; runs: number; latest_as_of: string; issuer_name?: string }>(
-    `/api/issuers/${encodeURIComponent(issuer)}`,
-  );
+  request<{
+    latest_run: string;
+    runs: number;
+    latest_as_of: string;
+    issuer_name?: string;
+    completed_as_of_dates?: string[];
+  }>(`/api/issuers/${encodeURIComponent(issuer)}`);
 /** Copies the earlier run's files; `leaveOut` names files not to copy (sent only when not empty).
  * `same_content` maps an earlier file the service did not copy to the upload with its bytes. */
 export const carryDocuments = (id: string, run: string, leaveOut: string[] = []) =>
@@ -637,6 +641,121 @@ export const fetchPublicDocument = (id: string, ask: PublicAsk) =>
     `${submission(id)}/public-filings`,
     postJson(ask),
   );
+
+export type NewsPackLookback = "3M" | "6M" | "1Y" | "2Y" | "since_prior_run";
+
+export type NewsPackPreviewItem = {
+  item_id: string;
+  story_id: number;
+  source_id: number;
+  source_name: string;
+  source_kind: string;
+  published_at: string;
+  title: string;
+  summary: string;
+  display_only_url: string | null;
+  ai_permitted: boolean;
+  shared_excerpt_permitted?: boolean;
+  used_excerpt: boolean;
+  selected: boolean;
+};
+
+export type NewsPackRunLocalItem = {
+  item_id: string;
+  filename: string;
+  sha256: string;
+  sender_domain?: string;
+  date_utc: string;
+  subject: string;
+  summary: string;
+};
+
+export type NewsPackState = {
+  signal_db_available: boolean;
+  signal_db_warning: string | null;
+  window_label: string;
+  window_from: string;
+  window_to: string;
+  window_disclosure?: string;
+  lookback_preset: NewsPackLookback;
+  as_of: string;
+  items: NewsPackPreviewItem[];
+  deselected_item_ids: string[];
+  run_local_attachments: NewsPackRunLocalItem[];
+  folder_digest?: string;
+};
+
+export type NewsPackPreviewRequest = {
+  issuer: {
+    issuer_id: string;
+    canonical_name: string;
+    aliases: string[];
+    tickers: string[];
+    legal_borrower_names: string[];
+  };
+  as_of: string;
+  lookback_preset: NewsPackLookback;
+  prior_as_of?: string | null;
+};
+
+type NewsPackSelectionRequest = NewsPackPreviewRequest & { deselected_item_ids: string[] };
+
+type NewsPackWireState = Omit<NewsPackState, "items" | "run_local_attachments"> & {
+  items: (
+    | NewsPackPreviewItem
+    | (Omit<NewsPackPreviewItem, "item_id" | "selected"> & {
+        id: string;
+      })
+  )[];
+  run_local_attachments: (
+    | NewsPackRunLocalItem
+    | (Omit<NewsPackRunLocalItem, "item_id" | "sender_domain"> & { id: string })
+  )[];
+};
+
+const newsPack = (id: string) => `${submission(id)}/news-pack`;
+
+async function newsPackState(path: string, init: RequestInit): Promise<NewsPackState> {
+  const state = await request<NewsPackWireState>(path, init);
+  const deselected = new Set(state.deselected_item_ids);
+  return {
+    ...state,
+    items: state.items.map((item) => {
+      if ("item_id" in item) return item;
+      // The sibling service admits public filing metadata without an AI entitlement.
+      const selectable = item.ai_permitted || item.source_kind === "filing";
+      return {
+        ...item,
+        item_id: item.id,
+        selected: selectable && !deselected.has(item.id),
+      };
+    }),
+    run_local_attachments: state.run_local_attachments.map((item) =>
+      "item_id" in item ? item : { ...item, item_id: item.id },
+    ),
+  };
+}
+
+export const previewNewsPack = (
+  id: string,
+  payload: NewsPackPreviewRequest,
+  signal?: AbortSignal,
+) => newsPackState(`${newsPack(id)}/preview`, { ...postJson(payload), signal });
+
+export const updateNewsPackSelection = (id: string, payload: NewsPackSelectionRequest) =>
+  newsPackState(`${newsPack(id)}/selection`, postJson(payload));
+
+export const uploadNewsPackRunLocal = (id: string, file: File) =>
+  newsPackState(`${newsPack(id)}/run-local?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    body: file,
+  });
+
+export const deleteNewsPackRunLocal = (id: string, itemId: string) =>
+  newsPackState(`${newsPack(id)}/run-local?id=${encodeURIComponent(itemId)}`, {
+    method: "DELETE",
+  });
+
 function postShownCap(payload: unknown, shownCap: string): RequestInit {
   return {
     method: "POST",
@@ -691,7 +810,18 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
     label: "Lite credit assessment",
     // Owner, 2026-11-25: every credit assessment runs all of layer 1 (CP-1, 1A, 1B, 1C, 1D), and
     // Lite runs CP-DR too, so CP-1C has its public peers.
-    modules: ["CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"],
+    modules: [
+      "CP-0",
+      "CP-1",
+      "CP-1A",
+      "CP-1B",
+      "CP-DR",
+      "CP-NEWS",
+      "CP-1C",
+      "CP-1D",
+      "CP-2",
+      "CP-2A",
+    ],
   },
   credit_snapshot: {
     label: "Full credit assessment",
@@ -702,6 +832,7 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
       "CP-1A",
       "CP-1B",
       "CP-DR",
+      "CP-NEWS",
       "CP-1C",
       "CP-1D",
       "CP-2",
@@ -725,6 +856,7 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
       "CP-1A",
       "CP-1B",
       "CP-DR",
+      "CP-NEWS",
       "CP-1C",
       "CP-1D",
       "CP-2",
@@ -745,7 +877,18 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
   earnings_update: {
     label: "Earnings Update",
     // Owner, 2026-11-16: CP-1A joins (docs/rulings/2026-11-16-earnings-update-cp1a.md).
-    modules: ["CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-1D", "CP-DR", "CP-2E", "CP-5"],
+    modules: [
+      "CP-0",
+      "CP-1",
+      "CP-MODEL",
+      "CP-1A",
+      "CP-1B",
+      "CP-1D",
+      "CP-DR",
+      "CP-NEWS",
+      "CP-2E",
+      "CP-5",
+    ],
   },
   relative_value: {
     label: "Relative Value",
@@ -755,6 +898,7 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
       "CP-MODEL",
       "CP-1C",
       "CP-DR",
+      "CP-NEWS",
       "CP-2",
       "CP-2D",
       "CP-2E",
@@ -772,6 +916,7 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
       "CP-MODEL",
       "CP-1A",
       "CP-DR",
+      "CP-NEWS",
       "CP-2",
       "CP-2A",
       "CP-2D",
@@ -790,6 +935,7 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
       "CP-1A",
       "CP-1C",
       "CP-DR",
+      "CP-NEWS",
       "CP-2",
       "CP-2A",
       "CP-2E",
@@ -802,7 +948,18 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
   },
   portfolio_decision: {
     label: "Portfolio Decision",
-    modules: ["CP-0", "CP-1", "CP-MODEL", "CP-DR", "CP-2", "CP-2E", "CP-3", "CP-5", "CP-6"],
+    modules: [
+      "CP-0",
+      "CP-1",
+      "CP-MODEL",
+      "CP-DR",
+      "CP-NEWS",
+      "CP-2",
+      "CP-2E",
+      "CP-3",
+      "CP-5",
+      "CP-6",
+    ],
   },
   custom: {
     label: "Custom selection",
@@ -813,7 +970,7 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
   credit_screening: {
     label: "Credit screening",
     // A screen, not an assessment (owner, 2026-11-25; PR 6): CP-L10 names where a full one is needed.
-    modules: ["CP-0", "CP-1", "CP-DR", "CP-L10"],
+    modules: ["CP-0", "CP-1", "CP-DR", "CP-NEWS", "CP-L10"],
   },
 };
 /** `CP-MODEL` publishes the forecast and makes no model call: it is sent, never drawn as a module. */
@@ -833,6 +990,7 @@ const MODULE_NAMES: Readonly<Record<string, string>> = {
   "CP-1": "Financial foundation",
   "CP-1A": "Business & governance",
   "CP-DR": "Research questions",
+  "CP-NEWS": "Issuer news",
   "CP-4": "Legal & covenants",
   "CP-2": "Fundamental credit",
   "CP-2A": "Downside",

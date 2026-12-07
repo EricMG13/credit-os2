@@ -17,6 +17,24 @@ export type Table = {
   rows: Row[];
   tableId?: string;
 };
+
+export const UNIDENTIFIED_EVENT_ROWS = "The event table does not identify each event row.";
+
+/** Whether every row has its own Evidence line, after the table's. */
+export function identifiesEachRow(table: Table) {
+  const lines = table.rows.map(({ line }) => line);
+  return (
+    lines.every((line) => Number.isSafeInteger(line) && line > table.line) &&
+    new Set(lines).size === lines.length
+  );
+}
+
+const EMAIL_HEADER = /^[ \t]*(?:From|Sent|Subject|To|Message-ID|Received):[^\r\n]*(?:\r?\n|$)/gim;
+
+export function withoutEmailHeaders(text: string) {
+  return text.replace(EMAIL_HEADER, "");
+}
+
 type Paragraph = { type: "text"; line: number; end: number; text: string };
 export type Block =
   | Table
@@ -34,12 +52,21 @@ export type Section = {
   screen?: true;
 };
 const FILE_EXTENSIONS = "jsonl?|x?html?|xml|pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|zip";
-// A file name ahead before the next ";", ",", "|" or line end: the code belongs to a stored name.
-const FILE_AHEAD = new RegExp(String.raw`^[^;,|\n]*\.(?:${FILE_EXTENSIONS})\b`, "i");
+const FILE_MARKER = new RegExp(String.raw`[;,|\n]|\.(?:${FILE_EXTENSIONS})\b`, "gi");
+// Replacement offsets increase. Scan each delimiter or extension once to find a file ahead.
+function fileAheadIn(text: string) {
+  const markers = text.matchAll(FILE_MARKER);
+  let next = markers.next().value;
+  return (offset: number) => {
+    while (next && next.index < offset) next = markers.next().value;
+    return next?.[0].startsWith(".") ?? false;
+  };
+}
 /** Drops the code from "Name (CP-x)" in handoff text; a code inside a stored file name or bare in a sentence stays. */
 export function plainModuleNames(text: string) {
+  const fileAhead = fileAheadIn(text);
   return text.replace(/ \(CP-[A-Za-z0-9]+\)/g, (code, at: number) =>
-    FILE_AHEAD.test(text.slice(at + code.length)) ? code : "",
+    fileAhead(at + code.length) ? code : "",
   );
 }
 // A standalone run of module codes ("CP-1" or "CP-1/CP-2", in either case): nothing path-like or
@@ -59,14 +86,17 @@ function nameOfCode(code: string, pathway?: string | null) {
  * reads as the upper-case code does; a gap id or a run code is not a module code (`containsReference`).
  */
 export function readerText(text: string, pathway?: string | null) {
+  const fileAhead = fileAheadIn(text);
   const bracketed = text.replace(BRACKETED_CODE, (match, code: string, at: number) => {
     const name = nameOfCode(code, pathway);
-    if (name === code || FILE_AHEAD.test(text.slice(at + match.length))) return match;
-    return text.slice(0, at).toLowerCase().endsWith(name.toLowerCase()) ? "" : ` (${name})`;
+    if (name === code || fileAhead(at + match.length)) return match;
+    const before = text.slice(Math.max(0, at - name.length), at);
+    return before.toLowerCase() === name.toLowerCase() ? "" : ` (${name})`;
   });
+  const bracketedFileAhead = fileAheadIn(bracketed);
   return bracketed.replace(STANDALONE_CODES, (run, at: number, whole: string) => {
-    const kept = whole.slice(0, at).endsWith(" (") && whole[at + run.length] === ")";
-    if (kept && FILE_AHEAD.test(whole.slice(at + run.length + 1))) return run;
+    const kept = whole[at - 2] === " " && whole[at - 1] === "(" && whole[at + run.length] === ")";
+    if (kept && bracketedFileAhead(at + run.length + 1)) return run;
     return run.replace(/CP-[A-Z0-9]+/gi, (code) => nameOfCode(code, pathway));
   });
 }
@@ -257,6 +287,73 @@ type ForecastReplay = {
   calculationLine: number;
 };
 
+// Mirrors the sealed-pack portal allowlist in deploy_workflow/intel/sanitize.py.
+export const APPROVED_PORTAL_HOSTS: ReadonlySet<string> = new Set([
+  "app.creditsights.com",
+  "www.creditsights.com",
+  "levfininsights.com",
+  "www.capitaliq.spglobal.com",
+  "www.spglobal.com",
+  "www.moodys.com",
+  "ratings.moodys.com",
+  "www.fitchratings.com",
+  "www.fitchsolutions.com",
+  "blinks.bloomberg.com",
+  "www.bloomberg.com",
+  "www.rbccm.com",
+  "ny.matrix.ms.com",
+  "www.morganstanley.com",
+  "neo.ubs.com",
+  "www.ubs.com",
+  "globalmarkets.bnpparibas.com",
+  "marquee.gs.com",
+]);
+
+const PORTAL_URL = /^https:\/\/([a-z0-9.-]+)(?::443)?(?:\/[^?#]*)?(?:\?([^#]*))?$/;
+const ARTICLE_PARAM = /^(?:docid|id|articleid)=[A-Za-z0-9_-]+$/i;
+
+/** Admits only HTTPS links to approved portals on the standard port, without userinfo or whitespace. */
+export function safeVendorHttpsUrl(url: string | null | undefined): string | null {
+  if (
+    typeof url !== "string" ||
+    Array.from(url).length > 2048 ||
+    /[;#\u0000-\u001f\u007f\p{White_Space}]/u.test(url)
+  )
+    return null;
+
+  const match = PORTAL_URL.exec(url);
+  if (!match?.[1] || !APPROVED_PORTAL_HOSTS.has(match[1])) return null;
+  const query = match[2];
+  if (query !== undefined && !query.split("&").every((pair) => ARTICLE_PARAM.test(pair))) {
+    return null;
+  }
+  return url;
+}
+
+export type NewsPackLink = {
+  citationId: string;
+  displayOnlyUrl: string;
+  badge: string;
+  fetchEligible: boolean;
+  sourceName: string | null;
+  title: string | null;
+  publishedAt: string | null;
+};
+
+export type NewsPackEvidence = {
+  windowLabel: string;
+  windowFrom: string | null;
+  windowTo: string | null;
+  asOf: string | null;
+  lookbackPreset: string | null;
+  links: Record<string, NewsPackLink>;
+};
+
+/** A report snapshot can lack the Evidence section while still carrying module handoffs. */
+export function publishedNewsPack(run?: { evidence?: { newsPack?: NewsPackEvidence | null } }) {
+  return run?.evidence?.newsPack ?? null;
+}
+
 export type PublishedRun = {
   history?: {
     modules: string[];
@@ -295,6 +392,7 @@ export type PublishedRun = {
   methodChanges?: string[] | null;
   evidence: {
     scriptChecks?: ScriptCheckRecord[];
+    newsPack?: NewsPackEvidence | null;
     sources: Source[];
     unused: Source[];
     unrecorded: Source[];
@@ -791,8 +889,12 @@ const FILE_REFERENCE = new RegExp(
 const LONG_HASH = /\b(?=[0-9a-f]*[a-f])[0-9a-f]{32,}\b/i;
 // A drive, `file:` or other scheme written with one slash (`C:/x`, `file:/x`) is an address: a
 // letter, a colon and a slash with no space. A share written with forward slashes is `//host/path`.
-const ADDRESS_REFERENCE =
-  /(?:\b[a-z][a-z0-9+.-]*:\/\/|[a-z]:\/\S|\bwww\.|(?:^|[\s(`"':])(?:(?:~|\.{1,2})\/\S|\/{1,2}[^\s/]+\/\S|[a-z]:\\\S|\\\\\S))/i;
+const PORTAL_HOST_PATTERN = String.raw`(?<![A-Za-z0-9])(?:creditsights\.com|levfininsights\.com|spglobal\.com|moodys\.com|fitchratings\.com|fitchsolutions\.com|bloomberg\.com|rbccm\.com|ny\.matrix\.ms\.com|morganstanley\.com|ubs\.com|bnpparibas\.com|marquee\.gs\.com|safelinks\.protection\.outlook\.com)(?::\d+)?(?:[/?#]\S*)?(?![A-Za-z0-9-])`;
+const ADDRESS_REFERENCE = new RegExp(
+  String.raw`(?:(?<![A-Za-z0-9+.-])(?:[0-9][A-Za-z0-9]*[+.-]|[+.-])*[a-z][a-z0-9+.-]*:\/\/|[a-z]:\/[^/\s]|(?<![A-Za-z0-9])www\.|(?<![A-Za-z0-9])(?:(?:javascript|vbscript|mailto|blob):\s*\S|data:\S)|${PORTAL_HOST_PATTERN}|(?:^|[\s(` +
+    "`\"':])(?:(?:~|\\.{1,2})\\/\\S|\\/{1,2}[^\\s/]+\\/\\S|[a-z]:\\\\\\S|\\\\\\\\\\S))",
+  "i",
+);
 const REGISTER_ID = /\bCP-[A-Z0-9]+-(?:GAP|MON|FACT|CALC|EVID|SRC|ASSUMPTION)-[A-Z0-9-]+\b/i;
 
 // A gap id as the modules spell a gap, the report-wide id after the empty-set mark ("∅ G12",
@@ -807,6 +909,9 @@ const RUN_CODE = /\b\d{8}-\d{6}-\d{2}\b/;
 // "(calculation R9)", "the Downside scenario S02"): machinery, drawn only in Evidence.
 const REGISTER_CODE_IN_TEXT =
   /\bCP-[A-Z0-9]+ T[A-Z0-9]{0,4}\.\d+(?:\.\d+)?\b|\b[Cc]alculations? [KR]\d+\b|\bscenario S\d{2}\b/;
+const NEWS_PACK_ID = /(?<![A-Za-z0-9])news_pack:(?:\s*[^\s,;|)\]]+)?/i;
+const WEB_SOURCE_ID = /(?<![A-Za-z0-9])web-[0-9a-f]{6,}(?![A-Za-z0-9])/i;
+const HTTP_URL = /(?<![A-Za-z0-9])https?:\/\/\S+/i;
 
 function contextualMatch(
   text: string,
@@ -894,6 +999,9 @@ export function containsReference(text: string) {
   return (
     FILE_REFERENCE.test(text) ||
     ADDRESS_REFERENCE.test(text) ||
+    HTTP_URL.test(text) ||
+    NEWS_PACK_ID.test(text) ||
+    WEB_SOURCE_ID.test(text) ||
     LONG_HASH.test(text) ||
     REGISTER_ID.test(text) ||
     GAP_ID.test(text) ||

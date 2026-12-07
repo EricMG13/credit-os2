@@ -93,7 +93,7 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes 
     200 ``{"run", "status", "resumed_from", "retained_modules", "cap"}``. Repeating it with the
     same ``digest`` returns the same run.
 ``GET /api/issuers/<issuer id>`` (``[a-z0-9-]{1,40}``)
-    200 ``prior.issuer``: ``{"runs", "latest_as_of", "latest_run", "issuer_name"}``.
+    200 ``prior.issuer``: run count, latest run, issuer name and completed as-of dates.
 ``POST /api/submissions/<id>/carry``
     Body ``{"run": "<run id>", "leave_out": ["<file name>", ...]}`` (``leave_out`` may be left
     out: none). 200 ``{"carried": [...], "kept": [...]}``: the run's stored files copied into the
@@ -203,6 +203,7 @@ from deploy_workflow.inbox import activity, runs, teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.plain_reason import served_reason
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
+from deploy_workflow.intel.news_pack import MAX_RUN_LOCAL_ENVELOPE_BYTES
 from deploy_workflow.run_start import (
     prior,
     public_sources,
@@ -233,6 +234,7 @@ _UNKNOWN_RUN = "unknown run"  # the text prior raises for a run id with no recor
 _SUBMISSION = re.compile(
     r"/api/submissions/([^/]+)/(files|reading|summary|submit|carry|public-filings)"
 )
+_NEWS_PACK = re.compile(r"/api/submissions/([^/]+)/news-pack/(preview|selection|run-local)")
 _REFERENCE = re.compile(r"/api/submissions/([^/]+)/reference-portfolio(/files)?")
 PREPARATION_DENIAL = "only an Analyst or Admin can prepare or submit a run"
 PREPARERS = frozenset({"analyst", "admin"})
@@ -267,8 +269,7 @@ def requires_preparer(method: str, path: str) -> bool:
     if method == "POST" and path == "/api/submissions":
         return True
     if found := _SUBMISSION.fullmatch(path):
-        action = found[2]
-        return (method, action) in {
+        return (method, found[2]) in {
             ("GET", "reading"),
             ("POST", "files"),
             ("DELETE", "files"),
@@ -277,9 +278,15 @@ def requires_preparer(method: str, path: str) -> bool:
             ("POST", "carry"),
             ("POST", "public-filings"),
         }
+    if news_pack := _NEWS_PACK.fullmatch(path):
+        return (method, news_pack[2]) in {
+            ("POST", "preview"),
+            ("POST", "selection"),
+            ("POST", "run-local"),
+            ("DELETE", "run-local"),
+        }
     if reference := _REFERENCE.fullmatch(path):
-        files = reference[2] == "/files"
-        return (method, files) in {
+        return (method, reference[2] == "/files") in {
             ("GET", False),
             ("POST", False),
             ("POST", True),
@@ -288,9 +295,9 @@ def requires_preparer(method: str, path: str) -> bool:
         }
     if (standing := _STANDING.fullmatch(path)) and standing[1]:
         return method == "POST" or (method == "DELETE" and standing[2] == "/files")
-    if _RUN_RESUME.fullmatch(path):
-        return method in ("GET", "POST")
-    return method == "GET" and _PUBLIC.fullmatch(path) is not None
+    return (_RUN_RESUME.fullmatch(path) is not None and method in ("GET", "POST")) or (
+        method == "GET" and _PUBLIC.fullmatch(path) is not None
+    )
 
 
 class _Server(http_base.Server):
@@ -316,6 +323,10 @@ class Handler(http_base.Handler):
         return float(2 * SOCKET_TIMEOUT)
 
     # -- plumbing ---------------------------------------------------------------------------
+
+    def draft_actor(self) -> submissions.DraftActor | None:
+        """An authenticated app may bind a draft to its preparing account."""
+        return self.run_actor()
 
     def run_actor(self) -> submissions.RunActor | None:
         """An authenticated app may supply an actor; the standalone service remains unbound."""
@@ -374,6 +385,8 @@ class Handler(http_base.Handler):
             # A repeated submit (a lost reply) finds its run already taken and the issued file
             # released: it must show that run's cap, and `submit` then returns the record.
             taken = self._service.scheduler.record_of_submission(sid)
+            if taken is None:
+                self._authorize_draft(sid)
             cap_text = (
                 taken.cap
                 if taken is not None
@@ -409,10 +422,12 @@ class Handler(http_base.Handler):
             raise Reply(200, self._public_get(public[1], url.query))
         found = _SUBMISSION.fullmatch(path)
         if found and found[2] == "reading":
+            self._authorize_draft(found[1])
             raise Reply(200, self._guarded(lambda: submissions.reading(self._layout, found[1])))
         reference = _REFERENCE.fullmatch(path)
         if reference and not reference[2]:
             sid = reference[1]
+            self._authorize_draft(sid)
             raise Reply(200, self._guarded(lambda: reference_portfolio.reading(self._layout, sid)))
         inputs = _RUN_INPUTS.fullmatch(path)
         if inputs:
@@ -428,17 +443,24 @@ class Handler(http_base.Handler):
 
     def _post(self, url: urllib.parse.SplitResult) -> None:
         if url.path == "/api/submissions":
-            raise Reply(200, {"id": self._guarded(lambda: submissions.new(self._layout))})
+            raise Reply(
+                200,
+                {"id": self._guarded(lambda: submissions.new(self._layout, self.draft_actor()))},
+            )
         if reference := _REFERENCE.fullmatch(url.path):
             self._post_reference(reference[1], url.query if reference[2] else None)
         if (standing := _STANDING.fullmatch(url.path)) and standing[1]:
             self._post_standing(standing[1], standing[2], url.query)
         if resume := _RUN_RESUME.fullmatch(url.path):
             self._resume(resume[1], self._json_body())
+        if news_pack := _NEWS_PACK.fullmatch(url.path):
+            self._post_news_pack(news_pack[1], news_pack[2], url.query)
         found = _SUBMISSION.fullmatch(url.path)
         if not found:
             return
         sid, action = found[1], found[2]
+        if action in ("files", "summary", "carry", "public-filings"):
+            self._authorize_draft(sid, bind=True)
         if action == "files":
             self._upload(sid, self._name(url.query))
         if action == "summary":
@@ -454,8 +476,50 @@ class Handler(http_base.Handler):
         if action == "public-filings":
             self._public_fetch(sid, self._json_body())
 
+    def _authorize_draft(self, sid: str, *, bind: bool = False) -> None:
+        self._guarded(
+            lambda: submissions.authorize_draft(self._layout, sid, self.draft_actor(), bind=bind)
+        )
+
+    def _post_news_pack(self, sid: str, action: str, query: str) -> None:
+        actor = self.draft_actor()
+        if action == "preview":
+            body = self._json_body()
+            raise Reply(
+                200,
+                self._guarded(
+                    lambda: submissions.preview_submission_news_pack(self._layout, sid, body, actor)
+                ),
+            )
+        if action == "selection":
+            body = self._json_body()
+            raise Reply(
+                200,
+                self._guarded(
+                    lambda: submissions.save_submission_news_pack(self._layout, sid, body, actor)
+                ),
+            )
+        if action == "run-local":
+            self._authorize_draft(sid)
+            name = self._name(query)
+            self._guarded(lambda: submissions.files_folder(self._layout, sid))
+            if name.lower().endswith(".msg"):
+                raise refuse(
+                    400, "Outlook .msg files are not supported; export as .eml or JSON envelope"
+                )
+            raw = self.sized_body(MAX_RUN_LOCAL_ENVELOPE_BYTES)
+            raise Reply(
+                200,
+                self._guarded(
+                    lambda: submissions.add_submission_news_pack_email(
+                        self._layout, sid, name, raw, actor
+                    )
+                ),
+            )
+
     def _post_reference(self, sid: str, query: str | None) -> None:
         """A comparison portfolio file (``query`` holds its name), or its name and what it holds."""
+        self._authorize_draft(sid, bind=True)
         if query is not None:
             name, length = self._name(query), self.content_length()
             body = cast(BinaryIO, Body(self.rfile))
@@ -497,6 +561,7 @@ class Handler(http_base.Handler):
         raise Reply(200, read)
 
     def _delete_reference(self, sid: str, query: str | None) -> None:
+        self._authorize_draft(sid, bind=True)
         if query is None:
             self._guarded(lambda: reference_portfolio.remove(self._layout, sid))
             raise Reply(200, {"removed": True})
@@ -514,9 +579,20 @@ class Handler(http_base.Handler):
             raise Reply(200, {"cleared": True})
         found = _SUBMISSION.fullmatch(url.path)
         if found and found[2] == "files":
+            self._authorize_draft(found[1], bind=True)
             name = self._name(url.query)
             self._guarded(lambda: submissions.remove_file(self._layout, found[1], name))
             raise Reply(200, {"name": name})
+        if (news_pack := _NEWS_PACK.fullmatch(url.path)) and news_pack[2] == "run-local":
+            item_id = self._query_value(url.query, "id")
+            raise Reply(
+                200,
+                self._guarded(
+                    lambda: submissions.delete_submission_news_pack_email(
+                        self._layout, news_pack[1], item_id, self.draft_actor()
+                    )
+                ),
+            )
 
     def _guarded(self, action: Any) -> Any:
         """The result of ``action``; a ``Refused`` becomes its 400 (404 for an unknown id or
@@ -525,6 +601,8 @@ class Handler(http_base.Handler):
             return action()
         except standing_portfolios.Busy as busy:
             raise refuse(409, str(busy)) from None
+        except submissions.DraftForbidden as refusal:
+            raise refuse(403, str(refusal)) from None
         except submissions.Refused as refusal:
             missing = isinstance(refusal, submissions.NotFound) or str(refusal) in (
                 _UNKNOWN,
@@ -712,7 +790,12 @@ class Handler(http_base.Handler):
             raise refuse(404, "unknown run")
         shown = activity.snapshot(self._layout, [record], now=datetime.now(UTC))["runs"][0]
         # A run with no folder yet has no events: every module waits.
-        shown.setdefault("modules", activity.module_states(record.pathway, [], record.modules))
+        shown.setdefault(
+            "modules",
+            activity.module_states(
+                record.pathway, [], record.modules, pinned=record.preset_modules
+            ),
+        )
         answer = {key: shown[key] for key in _RUN_FIELDS if key in shown}
         if isinstance(answer.get("reason"), str):  # the stored text keeps the server's paths
             answer["reason"] = served_reason(self._layout, answer["reason"])

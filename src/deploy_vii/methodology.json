@@ -123,6 +123,18 @@
     ]
   },
   {
+    "module_id": "CP-NEWS",
+    "title": "Issuer news",
+    "aliases": [],
+    "required": [
+      "CP-0",
+      "CP-1"
+    ],
+    "optional": [],
+    "purpose": "Synthesises issuer credit news, event timeline, and forward catalysts from the approved News Pack and bounded public web/SEC search over the approved lookback window.",
+    "table_ids": []
+  },
+  {
     "module_id": "CP-1C",
     "title": "Peer benchmark",
     "aliases": [],
@@ -185,7 +197,8 @@
       "CP-1B",
       "CP-1C",
       "CP-1D",
-      "CP-DR"
+      "CP-DR",
+      "CP-NEWS"
     ],
     "edge_rules": {
       "CP-1A": "restricted"
@@ -299,7 +312,8 @@
       "CP-2G"
     ],
     "optional": [
-      "CP-1D"
+      "CP-1D",
+      "CP-NEWS"
     ],
     "purpose": "Maps rating migration risk, trigger headroom and agency divergence.",
     "table_ids": [
@@ -477,7 +491,8 @@
       "CP-4",
       "CP-2D",
       "CP-3C",
-      "CP-3D"
+      "CP-3D",
+      "CP-NEWS"
     ],
     "purpose": "Validates the evidence trace behind every material claim in the run.",
     "table_ids": [
@@ -522,7 +537,8 @@
       "CP-3D",
       "CP-1B",
       "CP-1C",
-      "CP-4"
+      "CP-4",
+      "CP-NEWS"
     ],
     "purpose": "Runs the investment-committee debate and challenge, producing an action bias.",
     "table_ids": [
@@ -545,7 +561,8 @@
       "CP-0"
     ],
     "optional": [
-      "CP-6"
+      "CP-6",
+      "CP-NEWS"
     ],
     "edge_rules": {
       "CP-6": "block"
@@ -696,7 +713,8 @@
       "CP-1A",
       "CP-2A",
       "CP-4",
-      "CP-3D"
+      "CP-3D",
+      "CP-NEWS"
     ],
     "purpose": "Assesses refinancing and liability-management risk before or during distress.",
     "table_ids": [

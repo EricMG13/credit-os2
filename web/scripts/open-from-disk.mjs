@@ -3,15 +3,20 @@
 // Exit 0: every page check passed. 1: a check failed. 77: no browser found and CI is unset.
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { chromium } from "playwright";
+import { readConnectedAsset } from "./connected-static.mjs";
 import { assetProblems, fontProblems, referencedAssets } from "./assets.mjs";
 import { classProblems, focusOutlineProblems, NOT_CLASSES } from "./classes.mjs";
 import { checkKitInChrome } from "./kit-chrome.mjs";
 import { checkRoutes, defaultAddressProblems, libraryDeclaresHome } from "./route-visits.mjs";
 
-const distDir = path.resolve(process.argv[2] ?? "dist");
+const connectedOnly = process.argv.includes("--connected-only");
+const distArg = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
+const distDir = path.resolve(distArg ?? "dist");
 // A hung browser must fail the run, not hold the CI job until the runner limit.
 const browserTimeoutMs = Number(process.env["CREDIT_OS_BROWSER_TIMEOUT_MS"] ?? 60000);
 
@@ -150,6 +155,307 @@ function checkDefaultAddress(label, browser, folder, expected) {
   return ok;
 }
 
+function connectedNewsSnapshot() {
+  const sha = "a".repeat(64);
+  const b = (line, value) => ({ type: "text", line, end: line, text: value });
+  const sec = (heading, level, line, blocks = []) => ({ heading, level, line, blocks });
+  return {
+    catalogue: {
+      real: [
+        {
+          id: "northbridge-energy",
+          name: "Northbridge Energy",
+          issuer: "Northbridge Energy",
+          title: "",
+          date: "",
+          period: "3Q26",
+          sector: "Energy",
+          metrics: {},
+          ratings: [],
+        },
+      ],
+    },
+    workspace: {
+      runs: {
+        nbRunKey: {
+          folder: "nb-news",
+          issuer: "Northbridge Energy",
+          issuerKey: "northbridge-energy",
+          asOf: "2026-10-15",
+          period: "3Q26",
+          pathway: "full",
+          modules: { "CP-NEWS": { outputs: ["nb-news/cpnews"], default: "nb-news/cpnews" } },
+          record: { steps: [{ module: "CP-NEWS" }] },
+          publicationVerified: true,
+          lead: {
+            module: "CP-NEWS",
+            output: "nb-news/cpnews",
+            sha256: sha,
+            line: 4,
+            text: "Liquidity strengthened after senior notes pricing.",
+          },
+          evidence: {
+            sources: [
+              {
+                name: "Northbridge Energy prices senior secured notes",
+                documentDate: "2026-10-10",
+                type: "news",
+                readBy: ["CP-NEWS"],
+                sha256: null,
+              },
+            ],
+            unused: [],
+            unrecorded: [],
+            noSourcesModules: [],
+            handoffs: [],
+            downloads: [],
+            zip: null,
+            record: { hashes: [], instructions: [], calls: [], cap: null },
+            newsPack: {
+              windowLabel: "Trailing 3M",
+              windowFrom: "2026-07-15",
+              windowTo: "2026-10-15",
+              asOf: "2026-10-15",
+              lookbackPreset: "3M",
+              links: {
+                "news_pack:np-001": {
+                  citationId: "news_pack:np-001",
+                  title: "Northbridge Energy prices senior secured notes",
+                  sourceName: "Bloomberg News",
+                  publishedAt: "2026-10-10",
+                  displayOnlyUrl: "https://www.bloomberg.com/news/articles/nb-001",
+                  badge: "Vendor login",
+                  fetchEligible: false,
+                },
+              },
+            },
+          },
+        },
+      },
+      outputs: {
+        "nb-news/cpnews": {
+          id: "nb-news/cpnews",
+          run: "nbRunKey",
+          module: "CP-NEWS",
+          sha256: sha,
+          label: "CP-NEWS",
+          href: "",
+        },
+      },
+      handoffs: {
+        [sha]: [
+          sec("Sources", 2, 1, [
+            {
+              type: "table",
+              line: 2,
+              headers: ["ID", "Source"],
+              rows: [
+                {
+                  line: 3,
+                  cells: [
+                    "news_pack:np-001",
+                    "Bloomberg News — Senior secured notes pricing (2026-10-10)",
+                  ],
+                },
+              ],
+            },
+          ]),
+          sec("Findings", 2, 5),
+          sec("Bottom line", 3, 7, [
+            b(
+              8,
+              "Liquidity strengthened after senior notes pricing.\nBasis: Bloomberg [news_pack:np-001].",
+            ),
+          ]),
+          sec("Key findings", 3, 11, [
+            b(12, "1. Senior notes extend near-term maturities to 2031."),
+          ]),
+          sec("Contrary evidence and what would change the view", 3, 14, [
+            b(15, "Commodity price weakness would compress interest cover."),
+          ]),
+          sec("Credit event timeline", 3, 17, [
+            {
+              type: "table",
+              line: 18,
+              headers: ["Date", "Pillar", "Event", "Direction", "Corroboration", "Source", "Notes"],
+              rows: [
+                {
+                  line: 19,
+                  cells: [
+                    "2026-10-10",
+                    "Financing",
+                    "Priced senior secured notes",
+                    "Positive",
+                    "Official release",
+                    "news_pack:np-001",
+                    "Proceeds retire term loan",
+                  ],
+                },
+              ],
+            },
+          ]),
+          sec("Events: Issuer news catalysts", 3, 23, [
+            {
+              type: "table",
+              line: 24,
+              headers: [
+                "Event date",
+                "Date precision",
+                "Published",
+                "Event",
+                "Status",
+                "Source",
+                "Credit relevance",
+              ],
+              rows: [
+                {
+                  line: 25,
+                  cells: [
+                    "2026-12-01",
+                    "day",
+                    "2026-10-10",
+                    "Quarterly leverage covenant test",
+                    "Scheduled",
+                    "news_pack:np-001",
+                    "Wall",
+                  ],
+                },
+              ],
+            },
+          ]),
+          sec("Source coverage and gaps", 3, 29, [
+            b(30, "Covered window: 2026-07-15 to 2026-10-15 (as of 2026-10-15)."),
+          ]),
+          sec("Limitations", 3, 32, [b(33, "Vendor article bodies require vendor login.")]),
+        ],
+      },
+      models: [],
+    },
+    chips: {},
+  };
+}
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+  ".json": "application/json; charset=utf-8",
+};
+
+// The connected proof serves an in-memory HTML copy over HTTP. The shipped file:// policy stays
+// at connect-src 'none' and is exercised by the offline checks.
+async function checkConnectedNewsAndEvidence({ browser, folder }) {
+  const { body: html } = readConnectedAsset(folder, "/connected.html");
+  if (!html) {
+    console.log("FAIL connected bundle present: missing connected.html");
+    return false;
+  }
+  const connectedHtml = html
+    .toString("utf8")
+    .replace("connect-src 'none'", "connect-src 'self'")
+    .replaceAll('src="./', 'src="/')
+    .replaceAll('href="./', 'href="/');
+  const snapshotJson = JSON.stringify(connectedNewsSnapshot());
+  const server = createServer((req, res) => {
+    let url;
+    try {
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch (error) {
+      if (!(error instanceof TypeError)) console.error("Invalid connected request", error);
+      res.writeHead(400).end();
+      return;
+    }
+    if (url.pathname === "/connected/snapshot" && url.searchParams.get("run") === "nb-news") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(snapshotJson);
+      return;
+    }
+    if (url.pathname.startsWith("/connected/") || url.pathname.startsWith("/api/")) {
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      res.end('{"error":"not found"}');
+      return;
+    }
+    if (url.pathname === "/report/nb-news") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(connectedHtml);
+      return;
+    }
+    const { status, body, extension } = readConnectedAsset(folder, url.pathname);
+    res.writeHead(status, { "Content-Type": MIME_TYPES[extension] ?? "application/octet-stream" });
+    res.end(body);
+  });
+  let chrome;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No assigned HTTP port");
+    const origin = `http://127.0.0.1:${address.port}`;
+    for (const [request, expected] of [
+      ["/%", 400],
+      ["/assets/", 404],
+    ]) {
+      const response = await fetch(origin + request);
+      await response.text();
+      if (response.status !== expected) throw new Error(`${request}: expected HTTP ${expected}`);
+    }
+    chrome = await chromium.launch({ executablePath: browser, timeout: browserTimeoutMs });
+    const page = await chrome.newPage();
+    page.setDefaultTimeout(Math.min(browserTimeoutMs, 10_000));
+    const issues = [];
+    page.on("pageerror", (error) => issues.push(error.message));
+    page.on("console", (message) => issues.push(...problems(message.text())));
+    const base = `${origin}/report/nb-news`;
+    await page.goto(`${base}#news`);
+    await page.getByRole("heading", { name: "Issuer news", level: 2 }).waitFor();
+    for (const expected of ["Trailing 3M", "Priced senior secured notes"]) {
+      await page.getByText(expected, { exact: true }).first().waitFor();
+    }
+    await page.getByRole("grid", { name: "Credit event timeline" }).waitFor();
+    const newsHtml = await page.content();
+    for (const forbidden of ["CP-NEWS", "news_pack:np-001", "https://www.bloomberg.com"]) {
+      if (newsHtml.includes(forbidden)) issues.push(`News displays "${forbidden}"`);
+    }
+    await page.getByRole("button", { name: "Show sources for the news bottom line" }).click();
+    const drawer = page.getByRole("dialog");
+    await checkVendorAnchor(drawer, "Trace", issues);
+    await page.goto(`${base}#evidence/sources`);
+    await checkVendorAnchor(page.locator('[data-report-tab="evidence"]'), "Evidence", issues);
+    for (const issue of issues) console.log(`  ${issue}`);
+    console.log(`${issues.length === 0 ? "PASS" : "FAIL"} connected HTTP News, Trace and Evidence`);
+    return issues.length === 0;
+  } catch (error) {
+    console.log(
+      `FAIL connected News & Evidence check threw: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  } finally {
+    await chrome?.close();
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+async function checkVendorAnchor(scope, label, issues) {
+  const anchor = scope.locator('a[href="https://www.bloomberg.com/news/articles/nb-001"]').first();
+  await anchor.waitFor();
+  const hasBadge = await anchor
+    .locator("..")
+    .getByText("Vendor login", { exact: true })
+    .first()
+    .isVisible();
+  if (!hasBadge) issues.push(`${label} Vendor login badge is missing beside its anchor`);
+  if (
+    (await anchor.getAttribute("target")) !== "_blank" ||
+    (await anchor.getAttribute("rel")) !== "noopener noreferrer"
+  ) {
+    issues.push(`${label} Vendor login anchor lacks target="_blank" or rel="noopener noreferrer"`);
+  }
+}
+
 // Positive control for the violation detector. A copy of the built page gets an inline <style>
 // element, which the policy forbids, so the browser must log a violation. If it does not, the
 // browser's log never reaches this script and a green run on the real page proves nothing.
@@ -193,34 +499,37 @@ try {
   const dataFile = path.join(folder, "data.js");
   const original = readFileSync(dataFile, "utf8");
   const results = [checkAssets(folder), checkStyleUrls(folder), checkClasses(folder)];
-  results.push(checkDefaultAddress("data.js present", browser, folder, "No runs yet"));
-  // The dump is the live DOM: a style element injected by a library would appear in it.
-  results.push(
-    check("component kit, no injected style", browser, folder, "Component kit", "#/kit", [
-      "<style",
-    ]),
-  );
-  rmSync(dataFile);
-  results.push(check("data.js deleted", browser, folder, "Library data is missing"));
-  writeFileSync(dataFile, original.replace("credit-os-data/1", "credit-os-data/2"));
-  results.push(
-    check(
-      "schema credit-os-data/2",
-      browser,
-      folder,
-      "This library was written by a newer version",
-    ),
-  );
-  const populated = original.replace(
-    /issuers:\s*\[\s*\]/,
-    'issuers: [{ id: "tdg", name: "TransDigm" }]',
-  );
-  if (populated === original) throw new Error("data.js has no empty issuers list to fill");
-  writeFileSync(dataFile, populated);
-  results.push(checkDefaultAddress("data.js with one issuer", browser, folder, "TransDigm"));
-  writeFileSync(dataFile, original);
-  results.push(await checkKitInChrome({ browser, folder }));
-  results.push(checkRoutes({ browser, folder, work, dumpPage, problems }));
+  results.push(await checkConnectedNewsAndEvidence({ browser, folder: distDir }));
+  if (!connectedOnly) {
+    results.push(checkDefaultAddress("data.js present", browser, folder, "No runs yet"));
+    // The dump is the live DOM: a style element injected by a library would appear in it.
+    results.push(
+      check("component kit, no injected style", browser, folder, "Component kit", "#/kit", [
+        "<style",
+      ]),
+    );
+    rmSync(dataFile);
+    results.push(check("data.js deleted", browser, folder, "Library data is missing"));
+    writeFileSync(dataFile, original.replace("credit-os-data/1", "credit-os-data/2"));
+    results.push(
+      check(
+        "schema credit-os-data/2",
+        browser,
+        folder,
+        "This library was written by a newer version",
+      ),
+    );
+    const populated = original.replace(
+      /issuers:\s*\[\s*\]/,
+      'issuers: [{ id: "tdg", name: "TransDigm" }]',
+    );
+    if (populated === original) throw new Error("data.js has no empty issuers list to fill");
+    writeFileSync(dataFile, populated);
+    results.push(checkDefaultAddress("data.js with one issuer", browser, folder, "TransDigm"));
+    writeFileSync(dataFile, original);
+    results.push(await checkKitInChrome({ browser, folder }));
+    results.push(checkRoutes({ browser, folder, work, dumpPage, problems }));
+  }
   results.push(canary(browser, folder, work));
   allOk = results.every(Boolean);
 } finally {

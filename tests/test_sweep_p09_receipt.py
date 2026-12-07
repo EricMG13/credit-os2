@@ -37,7 +37,8 @@ GOLDEN = {
     ),
     "markdown": (
         _markdown,
-        "2d184be8579577fd4d1342f92463a22605fb1015e1aa82e67e8e407600e966a4",
+        # CP-NEWS joins the requested_modules roster in view.json and report-view.json.
+        "0c4500c691254e35e9c9a7e3d43d753bd23e581b582cf898c32b833cd791dc96",
         KEYS + " cp_model_published excel_output files",
     ),
 }

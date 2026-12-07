@@ -15,6 +15,7 @@ import { plainText, richParts } from "./richText";
 import { card, heading } from "./layout";
 import { drawnQualificationLines } from "./visuals/drawnQualifications";
 import { monitoringLabel, typedModuleTable } from "./report/ModuleTable";
+import { NewsPackText } from "./report/newsPackLinks";
 import { calculationNodes } from "./report/calculations";
 import { unitCells } from "./moneyUnits";
 import {
@@ -35,6 +36,7 @@ import {
   publishedHref,
   readParagraph,
   type Block,
+  type NewsPackEvidence,
   plainModuleNames,
   type OutputEntry,
   type PublishedRun,
@@ -486,6 +488,7 @@ function cellContent({
   column,
   line,
   evidence,
+  evidenceNewsPack,
   sourceHref,
   amounts,
   form,
@@ -496,6 +499,7 @@ function cellContent({
   column: number;
   line: number;
   evidence: boolean;
+  evidenceNewsPack: NewsPackEvidence | null;
   sourceHref: string | undefined;
   amounts: Amounts | undefined;
   form: TableForm;
@@ -523,13 +527,21 @@ function cellContent({
   if (!cell.trim()) return <span aria-label={emptyLabel}>—</span>;
   const drawn = amountCell(amounts, column, cell, line) ?? form.drawCell?.(column, cell, line);
   if (drawn !== undefined && drawn !== null) return drawn;
+  const renderPart = evidenceNewsPack
+    ? (text: string) => <NewsPackText text={text} newsPack={evidenceNewsPack} />
+    : undefined;
   const held = form.records ? heldText(cell) : null;
-  return held ? <span className={held}>{richParts(cell, shown)}</span> : richParts(cell, shown);
+  return held ? (
+    <span className={held}>{richParts(cell, shown, renderPart)}</span>
+  ) : (
+    richParts(cell, shown, renderPart)
+  );
 }
 
 export function PublishedTable({
   table,
   evidence = false,
+  newsPack = null,
   traceAt,
   rowSource,
   rowHref,
@@ -548,6 +560,8 @@ export function PublishedTable({
   /** The recorded source of an empty field; run-record callers do not read a handoff. */
   emptyLabel?: string;
   evidence?: boolean;
+  /** Resolved News Pack vendor links, honored strictly when `evidence` is true. */
+  newsPack?: NewsPackEvidence | null;
   traceAt?: (line: number) => string;
   rowSource?: (line: number, label: string) => ReactNode;
   rowHref?: (line: number) => string | undefined;
@@ -555,6 +569,7 @@ export function PublishedTable({
   /** The run's pathway: a module the pathway names differently is drawn by that name. */
   pathway?: string | null;
 } & TableForm) {
+  const evidenceNewsPack = evidence ? newsPack : null;
   // A module is named on every page, Evidence included: its code is never drawn.
   const shown = (text: string) => readerText(text, pathway);
   const columns = form.columns ?? displayColumns(table.headers, evidence, table.rows);
@@ -629,6 +644,7 @@ export function PublishedTable({
                   column,
                   line: row.line,
                   evidence,
+                  evidenceNewsPack,
                   sourceHref: rowHref?.(row.line) ?? href,
                   amounts,
                   form,
