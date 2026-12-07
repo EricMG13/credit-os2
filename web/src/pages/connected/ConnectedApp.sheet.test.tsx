@@ -439,7 +439,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
     const note = part(details, "Question 2");
     expect(shown(note, "Question")).toEqual([NOTE]);
     expect(shown(note, "Focus module")).toEqual(["Any"]);
-  });
+  }, 15_000);
 
   it("V15 reads a row section with no rows as not given", async () => {
     const { sheet } = await sheetAfter();

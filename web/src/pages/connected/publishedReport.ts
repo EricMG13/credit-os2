@@ -197,7 +197,7 @@ type CreditDirectionSide = {
   assessment: string | null;
   source: { module: "CP-2"; sha256: string } | null;
 };
-export type CreditDirectionComparison = {
+type CreditDirectionComparison = {
   state: "comparable" | "not_comparable" | "not_assessed";
   reason: string;
   earlier: CreditDirectionSide;
