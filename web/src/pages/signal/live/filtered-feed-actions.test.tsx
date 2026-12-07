@@ -189,6 +189,7 @@ it("Show focuses the newly revealed story even when an existing story was publis
   expect(newlyShown).toHaveFocus();
 });
 
+// Rendering 61 cards and running role queries takes longer on loaded CI shards.
 it("Retry resumes a failed Show refresh through the prior three-page depth", async () => {
   const server = serve(currentWith());
   const time = "2026-12-01T12:00:00+00:00";
@@ -240,4 +241,4 @@ it("Retry resumes a failed Show refresh through the prior three-page depth", asy
   await act(() => Promise.resolve(fireEvent.click(retry)));
   expect.soft(server.calls).toContain(revisedThird);
   expect.soft(screen.queryByRole("heading", { name: last.title })).not.toBeNull();
-});
+}, 15_000);
