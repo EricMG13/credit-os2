@@ -3482,7 +3482,7 @@ def run_comparison(
             _purge_comparison_on_revocation(directory, sources, instructions, staging)
             raise
         receipt = verify_files(destination, files)
-        completion = {
+        completion: dict[str, object] = {
             "kind": "cpos-deliverable-comparison/1",
             "execution": request.execution,
             "scope": "Checked CP-8 comparison of selected delivery bundles; "
@@ -3494,6 +3494,10 @@ def run_comparison(
             "delivery_id": delivery_id,
             "delivery_sha256": _sha(receipt.read_bytes()),
         }
+        bundle_names = {f"prior/{name}" for name in prior} | {f"current/{name}" for name in current}
+        withheld_input_files = sorted(bundle_names - sources.keys())
+        if withheld_input_files:
+            completion["withheld_input_files"] = withheld_input_files
         raw_completion = json.dumps(completion, indent=2).encode()
         _put(directory / f"completed-{_sha(raw_completion)}.json", raw_completion)
         return receipt

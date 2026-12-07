@@ -3415,7 +3415,12 @@ class HandoffExecutor:
                 self.redactor,
                 TurnRequest(tuple(history), tools, self.max_output_tokens, effort),
             )
-            if task.module_id == "CP-NEWS" and contains_portal_host(dump_json(asdict(request))):
+            # Screen host-supplied text. Assistant history and tool call IDs are model replay.
+            if task.module_id == "CP-NEWS" and any(
+                contains_portal_host(message.text)
+                for message in request.messages
+                if message.role in {"system", "user", "tool"}
+            ):
                 raise ValueError("CP-NEWS input contains a vendor portal reference")
             self._guard_compact_request(task, request, digest=digest)
             returned = self._turn(task, folder, digest, index, request)

@@ -221,6 +221,22 @@ def test_default_resume_reuses_the_approved_preset_identity():
         assert resumed.ordered == tuple(summary["modules"])
 
 
+def test_default_resume_without_a_preset_pin_directs_analyst_to_start_a_new_run(tmp_path):
+    with open_offline_scheduler() as scheduler:
+        layout = scheduler.layout
+        record = Record(
+            "legacy", "credit_snapshot", "Acme", "failed", "t", modules=(), preset_modules=None
+        )
+        with pytest.raises(submissions.Refused) as refusal:
+            submissions._prepare_resume_candidate(
+                layout, tmp_path, layout.drops / record.id, record
+            )
+        assert str(refusal.value) == (
+            "This default module approval cannot be verified. "
+            "To continue, start a new run from these files instead."
+        )
+
+
 def test_activity_uses_the_stored_ordered_preset_roster():
     with open_offline_scheduler() as scheduler:
         layout = scheduler.layout

@@ -2784,7 +2784,10 @@ def _prepare_resume_candidate(
     old_record: runs.Record,
 ) -> tuple[Prepared, str, bool, Decimal, Decimal]:
     if not old_record.modules and (old_record.preset_modules is None):
-        raise Refused("This default module approval cannot be verified; review the summary again.")
+        raise Refused(
+            "This default module approval cannot be verified. "
+            "To continue, start a new run from these files instead."
+        )
     try:
         config, balanced = runs.launch_options(old_record.model, old_record.effort)
         previous_cap = runs.cap_of(old_record)
