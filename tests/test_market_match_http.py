@@ -128,9 +128,16 @@ def _northbridge_book() -> rvb.RvBookRead:
     return replace(book, tabs=(replace(book.tabs[0], rows=rows), *book.tabs[1:]))
 
 
-def _loans(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, query: str) -> dict[str, object]:
-    desk, book = Desk(tmp_path), _northbridge_book()
-    snap = Snapshot(book.read_at.isoformat(), False, book=book, mapping={})
+def _loans(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    query: str,
+    *,
+    book: rvb.RvBookRead | None = None,
+    stale: bool = False,
+) -> dict[str, object]:
+    desk, book = Desk(tmp_path), book or _northbridge_book()
+    snap = Snapshot(book.read_at.isoformat(), stale, book=book, mapping={})
     monkeypatch.setattr(desk, "snapshot", lambda: snap)
     status, _, raw = _call(desk, query=query)
     assert status == 200
@@ -171,3 +178,50 @@ def test_match_reply_has_no_loans_when_the_book_is_unavailable(tmp_path: Path) -
     desk = Desk(tmp_path)
     status, _, raw = _call(desk, query="?name=Northbridge+Holdings")
     assert status == 200 and json.loads(raw)["loans"] == []
+
+
+def test_match_reply_carries_loans_when_the_snapshot_is_stale(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    body = _loans(monkeypatch, tmp_path, "?name=Northbridge+Holdings", stale=True)
+    loans = body["loans"]
+    assert body["matchState"] == "stale" and isinstance(loans, list)
+    assert [x["bloombergId"]["text"] for x in loans] == ["BL4471234", "BL4471235"]
+
+
+def test_match_reply_has_no_loans_when_the_issuer_rows_disagree_on_sector(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    book = _northbridge_book()
+    tab = book.tabs[0]
+    split = replace(
+        tab.rows[1],
+        values={**tab.rows[1].values, "BICS_LEVEL_1_SECTOR_NAME": rvb.RvValue("Industrials")},
+    )
+    book = replace(
+        book, tabs=(replace(tab, rows=(tab.rows[0], split, tab.rows[2])), *book.tabs[1:])
+    )
+    body = _loans(monkeypatch, tmp_path, "?name=Northbridge+Holdings", book=book)
+    assert body["matchState"] == "ambiguous" and body["loans"] == []
+
+
+def test_match_reply_reads_the_bloomberg_id_header_through_the_parser(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Universe"
+    ws.append(
+        ["Company", "Borrower Name", "Bloomberg ID", "FIGI", "Ranking", "Rating", "Maturity", "OAS"]
+    )
+    ws.append(
+        ["Zenith", "Zenith Corp", "BL5550001", "BBG000ZENI01", "1L", "B2", date(2030, 1, 15), 425]
+    )
+    path = tmp_path / "book.xlsx"
+    wb.save(str(path))
+    book = rvb.read_rv_book(path, read_at=_v2_book().read_at)
+    body = _loans(monkeypatch, tmp_path, "?name=Zenith+Corp", book=book)
+    loans = body["loans"]
+    assert isinstance(loans, list) and [x["bloombergId"]["text"] for x in loans] == ["BL5550001"]

@@ -101,3 +101,12 @@ def test_bloomberg_ticker_and_loan_ids_round_trip_and_refuse_bad_rows() -> None:
     assert dumped["loan_ids"][0] == {"bloomberg_id": "BL4471234", "figi": "BBG00NB1TLB1"}
     assert _paths(_problems(loan_ids=[{}])) == {"identity.loan_ids[0]"}
     assert _paths(_problems(loan_ids=[loans[0], loans[0]])) == {"identity.loan_ids[1]"}
+
+
+def test_context_with_the_served_bics_key_is_refused() -> None:
+    """The launcher must strip `bics` (served by /connected/context) before posting."""
+    data = json.loads((ROOT / "cases/context/research-minimal.json").read_bytes())
+    data["bics"] = {"l1": [], "l2ByL1": {}}
+    with pytest.raises(ContextRefused) as refused:
+        load_context(json.dumps(data).encode())
+    assert "bics" in str(refused.value)

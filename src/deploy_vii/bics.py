@@ -1,5 +1,5 @@
 """The owner's BICS level 1 / level 2 list (ruling G-20), shared by the context contract and the
-RV book sector assignment (``deploy_workflow.bics_sectors`` re-exports it)."""
+RV book sector assignment (``deploy_workflow.bics_sectors`` imports it)."""
 
 from __future__ import annotations
 
