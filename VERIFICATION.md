@@ -4,6 +4,10 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — #481 fix-round export fidelity
+
+- On the patch over `e920fb7a9` against `origin/main` at `3fbcf7279`, the frozen CSV probe and saved-workbook service regression verified that `rec.final` exports `Modest OW (Proposed)`. The issuer detail and query comparison still use `Modest OW` with proposed status. Browser fidelity and Impeccable remain pending.
+
 ## 2026-12-07 — #481 and #461 integration
 
 - **Scope** · Working tree from candidate `169b1af80` and target `3fbcf7279`, the docs-only successor to #461 merge `4eb4e653d`. The Coverage service retains D282’s scoped proposed recommendation and #461’s request validation and deadlines.

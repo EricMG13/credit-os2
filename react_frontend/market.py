@@ -550,7 +550,7 @@ def _encode_value(item: RvValue) -> list[str]:
     if value is None:
         found = ["x"]
     elif isinstance(value, Decimal):
-        found = ["n", str(value)]
+        found = [item.unit or "n", str(value)]
     elif isinstance(value, date):
         found = ["d", value.isoformat()]
     else:
@@ -596,8 +596,8 @@ def _decode_value(item: list[Any]) -> RvValue:
         raise ValueError("a stored value has the wrong number of parts")
     token = _operand(item, 2) if len(item) == 3 else None
     text = _operand(item, 1)
-    if kind == "n":
-        return RvValue(_stored_number(text), token)
+    if kind in {"n", "bp"}:
+        return RvValue(_stored_number(text), token, "bp" if kind == "bp" else None)
     if kind == "d":
         return RvValue(_stored_date(text), token)
     if kind == "s":

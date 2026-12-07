@@ -26,6 +26,7 @@ from .snapshot_store import SnapshotEntry, SnapshotExpired, SnapshotKey, Snapsho
 type Envelope = dict[str, Any]
 type Context = tuple[Row, Row]
 type Trace = tuple[str, Row, Row, Row]
+type SnapshotBuild = tuple[SnapshotKey, Callable[[], Mapping[str, Any]]]
 
 
 def _checked[T](items: Iterable[T]) -> Iterable[T]:
@@ -62,8 +63,8 @@ def _resident(owner: str, record: Row) -> Trace:
 class CoverageService:
     ring: SnapshotRing
     authorizer: CoverageAuthorizer
-    key_builder: Callable[[Principal], SnapshotKey]
-    universe_builder: Callable[[Principal], Mapping[str, Any]]
+    key_builder: Callable[[Principal], SnapshotKey | SnapshotBuild]
+    universe_builder: Callable[[Principal], Mapping[str, Any]] | None = None
     watchlist_store: WatchlistStore | None = None
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     _latest_by_principal: dict[str, str] = field(default_factory=dict, init=False)
@@ -92,6 +93,14 @@ class CoverageService:
             self._prune()
             return SnapshotExpired(self._latest_by_principal.get(owner, ""), revision)
 
+    def _prepare_snapshot(self, principal: Principal) -> SnapshotBuild:
+        prepared = self.key_builder(principal)
+        if isinstance(prepared, tuple):
+            return prepared
+        if self.universe_builder is None:
+            raise TypeError("A snapshot key must supply a universe builder.")
+        return prepared, partial(self.universe_builder, principal)
+
     def _resolve_entry(self, principal: Principal, revision: str | None) -> SnapshotEntry:
         owner = _principal_key(principal)
         if revision is not None:
@@ -100,13 +109,13 @@ class CoverageService:
             if (entry := self._live(revision)) and entry.payload.get("_coveragePrincipal") == owner:
                 return entry
             raise self._expired(owner, revision)
-        key = self.key_builder(principal)
+        key, build_universe = self._prepare_snapshot(principal)
         key = replace(key, caller_watchlist_revision=f"{owner}:{key.caller_watchlist_revision}")
         resident: dict[str, Trace] = {}
 
         def build() -> Row:
             check_deadline()
-            payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
+            payload = dict(build_universe(), _coveragePrincipal=owner)
             traces = payload.pop("traces", None) or {}
             resident.update((tid, _resident(owner, rec)) for tid, rec in traces.items())
             return payload

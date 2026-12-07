@@ -21,6 +21,7 @@ from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
+from typing import Literal
 from zipfile import BadZipFile
 from zlib import error as CompressionError
 
@@ -203,6 +204,7 @@ _NO_LIMIT = sys.maxsize
 class RvValue:
     value: str | Decimal | date | None  # None: not supplied
     token: str | None = None  # the cell's text when it was an error token or unreadable
+    unit: Literal["bp"] | None = None
 
     @property
     def supplied(self) -> bool:
@@ -418,7 +420,15 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
     if is_error(cell.text):
         return RvValue(None, token=cell.text)
     if name in _NUMERIC:
-        return _number(cell)
+        discount_margin = name == "Mid 3Y DM"
+        if discount_margin and cell.percent_format:
+            return RvValue(None, token=_shown(cell))
+        value = _number(cell)
+        return (
+            replace(value, unit="bp")
+            if discount_margin and isinstance(value.value, Decimal)
+            else value
+        )
     if name in {"Maturity", "Next Call Date", "Quote Date"}:
         bounded = len(cell.text) <= _MAX_LEXEME and (not cell.date_format or _bounded(cell.text))
         day = workbook.read_date(cell) if bounded else None

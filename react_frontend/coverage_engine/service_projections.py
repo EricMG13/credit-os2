@@ -23,7 +23,7 @@ _IDENTIFIERS = {"bloomberg", "figi"}
 _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
-_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
+_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_recommendationLevelBp"}
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
 
@@ -418,6 +418,8 @@ def metadata(payload: Row, principal: Principal, auth: CoverageAuthorizer) -> di
 
 def csv_cell(row: Row, field: str, period: str | None) -> Any:
     value = qe._field(row, field, period)
+    if field == "rec.final" and value is not None and row.get("status") == "proposed":
+        return f"{value} (Proposed)"
     if value is not None or issuer_field(field):
         return value
     # An identifier a projected tranche carries on the leg itself, under any key the field reads.

@@ -9,7 +9,6 @@ from datetime import UTC, date, datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
-from threading import local
 from time import monotonic
 
 from deploy_workflow import http_base
@@ -23,13 +22,14 @@ from react_frontend.coverage_periods import NOT_GROUPED
 
 from . import live_market, profiles, risk_extractors, statements
 from .authz import CoverageAuthorizer, Principal
-from .live_market import Row, _has_symlink
-from .service import CoverageService
+from .live_market import ListedPortfolio, Row, _has_symlink
+from .service import CoverageService, SnapshotBuild
 from .service_projections import chronological
 from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
 from .snapshot_store import SnapshotKey, SnapshotRing
 
 type SignalRead = tuple[float, ProjectionReadResult]
+type StandingRead = tuple[str, tuple[ListedPortfolio, ...]]
 
 _PRO_FORMA = re.compile(r"(?<![A-Za-z])PF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
 
@@ -94,25 +94,26 @@ def _signal(deps: LiveDeps, reader: SignalProjectionReader) -> SignalRead:
     return monotonic(), reader.read(path, enabled=root is not None)
 
 
-def _standing_revision(layout: Layout, root: Path) -> str:
-    if not root.is_dir():
-        return "none"
-    listing = standing_portfolios.listing(layout)
-    content = {
-        key: sha256(raw).hexdigest()
-        for key in (item["key"] for item in listing["portfolios"])
-        if (raw := http_base.read_regular(root / f"{key}.json")) is not None
-    }
-    return _digest((listing, content)) if content else _digest(listing)
-
-
-def _portfolio_revisions(layout: Layout, preview: bool) -> tuple[str, tuple[tuple[str, str], ...]]:
+def _standing_read(layout: Layout, preview: bool) -> StandingRead:
     root = reference_portfolio.standing_root(layout)
     if preview or _has_symlink(root, layout.root):
         return "none", ()
-    standing = _standing_revision(layout, root)
+    entries: list[ListedPortfolio] = []
+    content = {}
+    for item, portfolio, source in standing_portfolios.capture(layout):
+        entries.append((item, portfolio))
+        if source is not None:
+            content[item["key"]] = sha256(source).hexdigest()
+    listing = {"portfolios": [item for item, _ in entries]}
+    revision = _digest((listing, content)) if content else _digest(listing)
+    return revision, tuple(entries)
+
+
+def _run_portfolio_revisions(layout: Layout, preview: bool) -> tuple[tuple[str, str], ...]:
+    if preview or _has_symlink(reference_portfolio.standing_root(layout), layout.root):
+        return ()
     filename = f"{reference_portfolio.KEY}.json"
-    return standing, tuple(
+    return tuple(
         (folder, sha256(raw).hexdigest())
         for folder, store in live_market.run_stores(layout, _publication(layout)["workspace"])
         if (raw := http_base.read_regular(store.root / filename)) is not None
@@ -125,6 +126,7 @@ def build_snapshot_key(
     reader: SignalProjectionReader,
     *,
     signal_read: SignalRead | None = None,
+    standing_read: StandingRead | None = None,
 ) -> SnapshotKey:
     layout, desk = deps.layout, deps.market_desk
     _, signal = signal_read if signal_read is not None else _signal(deps, reader)
@@ -138,14 +140,16 @@ def build_snapshot_key(
     preview = deps.preview or principal.mode == "preview"
     if store is not None and account is not None and not preview:
         watchlist = _digest(store.list_for(account))
-    standing_revision, revisions = _portfolio_revisions(layout, preview)
+    standing_revision, _ = (
+        standing_read if standing_read is not None else _standing_read(layout, preview)
+    )
     return SnapshotKey(
         library_revision="none" if library is None else sha256(library).hexdigest(),
         market_read_at=snap.read_at if snap else None,
         market_catalog_version=snap.catalog_version if snap else 0,
         market_history_revision=desk.history_revision() if desk is not None else 0,
         standing_store_revision=standing_revision,
-        run_portfolio_revisions=revisions,
+        run_portfolio_revisions=_run_portfolio_revisions(layout, preview),
         signal_store_revision=signal_revision,
         utc_hour=deps.clock().astimezone(UTC).strftime("%Y-%m-%dT%H"),
         caller_watchlist_revision=watchlist,
@@ -302,6 +306,7 @@ def build_live_universe(
     reader: SignalProjectionReader,
     *,
     signal_read: SignalRead | None = None,
+    standing_read: StandingRead | None = None,
 ) -> Row:
     started, signal = signal_read if signal_read is not None else _signal(deps, reader)
     pub = _publication(deps.layout)
@@ -336,11 +341,14 @@ def build_live_universe(
         row.update(traceId=f"issuer-{key}", **market_rows.get(key, {"tranches": []}))
         traces[row["traceId"]] = trace
         rows.append(row)
-    portfolio_data = (
-        {}
-        if preview
-        else live_market.portfolio_data(deps.layout, workspace, rows, newest, scorecards)
-    )
+    portfolio_data = {}
+    if not preview:
+        _, standing = (
+            standing_read if standing_read is not None else _standing_read(deps.layout, False)
+        )
+        portfolio_data = live_market.portfolio_data(
+            standing, live_market.run_stores(deps.layout, workspace), rows, newest, scorecards
+        )
     return {
         "universe": rows,
         "rvLoaded": bool(snap and snap.book),
@@ -356,24 +364,28 @@ def build_live_universe(
 def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjectionReader]:
     reader = SignalProjectionReader()
     desk = deps.market_desk
-    handoff = local()
 
-    def key_for(principal: Principal) -> SnapshotKey:
+    def prepare(principal: Principal) -> SnapshotBuild:
         signal_read = _signal(deps, reader)
-        handoff.signal_read = signal_read
-        return build_snapshot_key(deps, principal, reader, signal_read=signal_read)
-
-    def build_for(principal: Principal) -> Row:
-        signal_read = vars(handoff).pop("signal_read", None)
-        return build_live_universe(deps, principal, reader, signal_read=signal_read)
+        standing_read = _standing_read(deps.layout, deps.preview or principal.mode == "preview")
+        key = build_snapshot_key(
+            deps, principal, reader, signal_read=signal_read, standing_read=standing_read
+        )
+        return key, partial(
+            build_live_universe,
+            deps,
+            principal,
+            reader,
+            signal_read=signal_read,
+            standing_read=standing_read,
+        )
 
     watchlist = None if deps.preview else deps.watchlist_store
     owner = None if deps.preview else run_owner_lookup(deps.layout)
     svc = CoverageService(
         ring=SnapshotRing(history_revision_fn=desk.history_revision if desk else None),
         authorizer=CoverageAuthorizer(watchlist, owner),
-        key_builder=key_for,
-        universe_builder=build_for,
+        key_builder=prepare,
         watchlist_store=watchlist,
         clock=deps.clock,
     )
