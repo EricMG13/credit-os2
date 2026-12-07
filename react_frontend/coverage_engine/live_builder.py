@@ -373,7 +373,7 @@ def _handoff_trace(sources: list[Row], data: statements.StatementExtraction, ris
     maturities = risk.get("maturities", {})
     ratio_group = "24M liquidity coverage operands"
     other_group = (
-        "Other scheduled maturities outside the 24-month window"
+        "Other scheduled maturities not used in the ratio"
         if maturities.get("coverage_24m_status") == "computed"
         else "Other written liquidity and maturity amounts"
     )
