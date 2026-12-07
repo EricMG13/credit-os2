@@ -1,4 +1,4 @@
-"""Synthetic CP-8 pack cases from the D387 design's frozen answer key."""
+"""Synthetic CP-8 pack and checker cases from the D387 design's frozen answer key."""
 
 import json
 from datetime import date
@@ -12,7 +12,8 @@ from test_cp2_scorecard import handoff as synthetic_handoff
 from test_cp2_scorecard import scorecard_rows as synthetic_scorecard_rows
 
 from deploy_vii.contracts import Run
-from deploy_workflow.changes import PriorRun, pack_builder
+from deploy_workflow.changes import PriorRun, history_snapshot, pack_builder
+from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.owners.cpos import HandoffInput, HandoffPlan
 from deploy_workflow.owners.cpos_launch import prepare
 
@@ -194,3 +195,183 @@ def test_synthetic_prepare_pins_the_flag_when_it_has_a_prior(tmp_path):
     prepared = prepare(context, folder, workspace / "runs/current", config="sol-medium", cap="15")
     assert prepared.plan.direction_comparison is True
     assert json.loads(prepared.manifest.read_bytes())["direction_comparison"] is True
+
+
+SYNTHETIC_COMPARABLE_REASON = "Both credit analyses formed the view from the same forecast horizon."
+SYNTHETIC_DIRECTION_HEADING = "### Credit direction comparison"
+SYNTHETIC_DIRECTION_COLUMNS = "| Assessment | Earlier | Current | Comparability | Reason |"
+
+
+def synthetic_direction_inputs(
+    *, earlier=SYNTHETIC_PRIOR_CP2, pathways=("full", "full"), enabled=True
+):
+    pathway, current_pathway = pathways
+    prior = synthetic_prior(pathway).model_copy(update={"issuer_id": "acme", "case_kind": "public"})
+    sources = {"prior/CP-2.md": earlier}
+    build = pack_builder(
+        prior,
+        "2025-09-30",
+        current_pathway,
+        history=[history_snapshot(prior, {"CP-2": earlier})],
+        current_run="acme-full-002",
+        issuer_id="acme",
+        case_kind="public",
+        direction_comparison=enabled,
+    )
+    return sources, build(sources, SYNTHETIC_CURRENT_HANDOFFS)
+
+
+def synthetic_direction_handoff(
+    *,
+    earlier=SYNTHETIC_PRIOR_CP2,
+    pathways=("full", "full"),
+    view="Stable",
+    comparability="Comparable",
+    reason=SYNTHETIC_COMPARABLE_REASON,
+):
+    pathway, current_pathway = pathways
+    prior_hash = sha256(earlier).hexdigest()
+    current_hash = sha256(SYNTHETIC_CURRENT_CP2).hexdigest()
+    return f"""# CP-8 for Acme Synthetic
+
+## Request
+
+Acme Synthetic as of 2025-09-30.
+
+## Sources
+
+| Source | Document | Document date | sha256 | Use |
+| --- | --- | --- | --- | --- |
+| prior/CP-2.md | Earlier credit analysis | 2024-09-30 | {prior_hash} | Earlier view |
+| CP-2 | Current credit analysis | 2025-09-30 | {current_hash} | Current view |
+
+## Findings
+
+### Bottom line
+
+Refinancing pressure worsened, which increases the risk of higher funding costs for creditors.
+Basis: Run comparison.
+
+### Key findings
+
+The main change was the pressure on refinancing.
+Basis: Run comparison.
+
+### Contrary evidence and what would change the view
+
+A longer funding runway would ease refinancing pressure.
+Basis: Run comparison.
+
+### Limitations
+
+The forecast depends on access to funding.
+
+### What changed: the issuer
+
+| Measure or fact | Earlier | Current | Cause | Effect on the credit view |
+| --- | --- | --- | --- | --- |
+| Refinancing pressure | Manageable | Elevated | Unresolved | Funding is less certain. |
+
+### What changed: the analysis
+
+| Module | Status | Cause | Why |
+| --- | --- | --- | --- |
+| Credit view (CP-2) | Weakened | Unresolved | Refinancing pressure increased. |
+
+### Limitations ledger
+
+| Earlier ref | Current ref | Limitation | Status | What closed it |
+| --- | --- | --- | --- | --- |
+| E1 | C1 | Synthetic data only. | Remaining | — |
+
+{SYNTHETIC_DIRECTION_HEADING}
+
+{SYNTHETIC_DIRECTION_COLUMNS}
+| --- | --- | --- | --- | --- |
+| Credit Direction | {view} | Deteriorating | {comparability} | {reason} |
+
+### Cross-run trajectory & summary
+
+The earlier credit analysis covered the funding outlook.
+Basis: Cross-run trajectory (2024-09-30, {pathway}).
+
+The current credit analysis focuses on refinancing pressure.
+Basis: Cross-run trajectory (2025-09-30, {current_pathway}).
+
+## Calculations
+
+None.
+
+## Gaps
+
+None.
+
+## Next module
+
+None.
+"""
+
+
+def test_synthetic_c2_refuses_comparable_when_cp2_has_no_prior_view():
+    _, pack = synthetic_direction_inputs(earlier=SYNTHETIC_NO_ASSESSMENT)
+    text = synthetic_direction_handoff(earlier=SYNTHETIC_NO_ASSESSMENT, view="Not stated")
+    issues = cp8_issues(text, json.loads(pack))
+    assert len(issues) == 1 and "K15e" in issues[0] and "Comparability" in issues[0]
+
+
+def test_synthetic_g_refuses_comparable_for_different_pathways():
+    pathways = ("earnings_update", "full")
+    _, pack = synthetic_direction_inputs(pathways=pathways)
+    text = synthetic_direction_handoff(pathways=pathways)
+    issues = cp8_issues(text, json.loads(pack))
+    assert len(issues) == 1 and "K15f" in issues[0]
+    assert cp8_issues(text.replace("| Comparable |", "| Not comparable |"), json.loads(pack)) == ()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "rule", "cell"),
+    [
+        (SYNTHETIC_DIRECTION_HEADING, "### Another heading", "K15a", "heading"),
+        ("## Gaps", f"{SYNTHETIC_DIRECTION_HEADING}\n\n## Gaps", "K15a", "heading"),
+        (
+            SYNTHETIC_DIRECTION_COLUMNS,
+            "| Measure | Earlier | Current | Comparability | Reason |",
+            "K15a",
+            "Assessment",
+        ),
+        ("| Credit Direction | Stable", "| Another assessment | Stable", "K15b", "Assessment"),
+        ("| Stable | Deteriorating", "| Improving | Deteriorating", "K15c", "Earlier"),
+        ("| Deteriorating | Comparable", "| Stable | Comparable", "K15c", "Current"),
+        ("| Comparable |", "| comparable |", "K15d", "Comparability"),
+        (SYNTHETIC_COMPARABLE_REASON, "Not stated", "K15g", "Reason"),
+        (SYNTHETIC_COMPARABLE_REASON, "", "K15g", "Reason"),
+        (SYNTHETIC_COMPARABLE_REASON, "The horizon extends 777 years.", "K10", "777"),
+    ],
+)
+def test_synthetic_direction_failures_name_the_rule_and_cell(old, new, rule, cell):
+    _, pack = synthetic_direction_inputs()
+    issues = cp8_issues(synthetic_direction_handoff().replace(old, new), json.loads(pack))
+    if rule == "K10":
+        assert any(cell in issue and "held in neither" in issue for issue in issues)
+    else:
+        assert len(issues) == 1 and rule in issues[0] and cell in issues[0]
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_synthetic_direction_needs_exactly_one_row(count):
+    _, pack = synthetic_direction_inputs()
+    text = synthetic_direction_handoff()
+    row = text.splitlines(keepends=True)[56]
+    assert row.startswith("| Credit Direction |")
+    issues = cp8_issues(text.replace(row, row * count), json.loads(pack))
+    assert len(issues) == 1 and "K15b" in issues[0] and "row" in issues[0]
+
+
+def test_synthetic_direction_needs_a_table_with_a_delimiter():
+    _, pack = synthetic_direction_inputs()
+    text = synthetic_direction_handoff().replace(
+        SYNTHETIC_DIRECTION_COLUMNS + "\n| --- | --- | --- | --- | --- |",
+        SYNTHETIC_DIRECTION_COLUMNS,
+    )
+    issues = cp8_issues(text, json.loads(pack))
+    assert len(issues) == 1 and "K15a" in issues[0] and "readable table" in issues[0]
