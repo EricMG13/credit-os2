@@ -1,0 +1,3696 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index b1d5e41e2..1617f5424 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,31 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-07 — Standing holdings feed Coverage's proposed recommendation (#481, T2 vocabulary)
++
++- **Scope:** candidate over main `32ef9631e` (#477 base merged; #493 and #513 landed). D282 applied. Loans are valued on the exact `Mid 3Y DM` only when the workbook or retained snapshot establishes a non-percent basis; ambiguous values still display with Valuation left blank; one captured standing read feeds the snapshot key, listing and calculation; the winning tranche keeps its canonical id.
++- **Reviews:** Codex adversary review FAIL (H1 percent margin read as bp, M1 holdings swap during cold build, M2 tranche identity, M3); fix 1 broke the frozen RV-book answer key (`Mid 3Y DM` unit); root-cause plan (mx-autonomous) and a fresh fix; scoped re-review PASS; pre-merge `mx-architect` (Fable 5.2) PASS, 0 High/Medium, L1–L5 parked (L1: bonds get no Valuation, owner decision on the measure).
++- **Checks:** frozen `tests/test_rv_book_answer_key.py` and five frozen probes pass; scoped Coverage/market/RV-book/screens suite with sockets 2,606 passed on `5542e6e88`; four frozen answer keys 25 passed; quality gate and import lint exit 0.
++- **Ledger:** #481 agent=mx-feature fix-rounds=2 gates-first-pass=n (fix 1 broke the frozen key). Main merge resolution (`live_builder` signal inputs with the single standing read) agent=mx-feature fix-rounds=0 gates-first-pass=y. `/code-review` fix (D309: a non-percent DM below 1 is ambiguous; free-text group periods survive re-validation; v2 level error message) agent=mx-feature fix-rounds=1 gates-first-pass=y. Main merge with #566 (five conflicted files) agent=mx-feature fix-rounds=0 gates-first-pass=n: the coordinator first committed only the conflicted files, leaving out the evaluator and fingerprint adaptations; scoped re-review 2 caught it (2 High, probes in `probes-rereview2/`), and both probes pass at `5542e6e88`.
++- **Not verified:** browser fidelity and Impeccable (no web consumer of the proposal at this candidate, D311; general connected proof 2/2 passed); real desk workbooks and holdings; Windows CI; full suite (weekly CI).
++
++## 2026-12-07 — #481 fix-round export fidelity
++
++- On the patch over `e920fb7a9` against `origin/main` at `3fbcf7279`, the frozen CSV probe and saved-workbook service regression verified that `rec.final` exports `Modest OW (Proposed)`. The issuer detail and query comparison still use `Modest OW` with proposed status. Browser fidelity and Impeccable remain pending.
++
++## 2026-12-07 — #481 and #461 integration
++
++- **Scope** · Working tree from candidate `169b1af80` and target `3fbcf7279`, the docs-only successor to #461 merge `4eb4e653d`. The Coverage service retains D282’s scoped proposed recommendation and #461’s request validation and deadlines.
++- **Checks** · 1,483 targeted tests passed, including all 18 frozen #481 cases and the synthetic `Modest OW` to `MW` refresh. The deadline probe confirmed that an expired query stops after the first evaluated row and leaves the response cache empty. All five import contracts passed and the quality gate found zero issues.
++- **Not verified:** 91 socket cases stopped at loopback bind with EPERM. Browser fidelity, Impeccable, HTTP performance, hosted CI and real issuer data remain open.
++
++## 2026-12-07 — #481 Coverage vocabulary and D282
++
++- **Candidate** · Uncommitted D282 patch on merge `90337b94bd9c1d83d12ec4f2bf4f3efd13673646` of PR head `bfdde8b1f` and main `8e9d40212bfd1259b325f95fb3932bff7b5e9aff`.
++- **Synthetic service fidelity** · A published 17-factor scorecard at credit 2 and a B loan at 400 bp and price 99 against five CLO names at 300 bp yielded `Modest OW` with `status=proposed`. Issuer detail, the `rec.final` filter, the tenor filter and selected-reference CSV matched their independent expectations. Replacing holdings at the same listing timestamp yielded `MW` on the new revision while the pinned revision still returned `Modest OW`.
++- **Checks** · 906 targeted tests passed, including all 18 cases in the byte-identical #481 frozen wiring answer key. Five socket cases failed during bind with sandbox EPERM. `lint-imports` kept all five contracts and `tools/quality_gate.py --base origin/main` reported zero findings.
++- **Not verified:** Browser rendering and Impeccable for the proposed badge, Workbench HTTP performance, five socket cases, hosted CI and real issuer data. The Coverage v2 service has no application route on this candidate.
++
+ ## 2026-12-07 — Coverage W2–W3 integration (#462, #463, #464, #472)
+ 
+ - **Scope:** one integration PR (D276) built by merge commits over main `4eb4e653d` (#461 landed): Wave 2 Astra fixes and two-account IDOR suite, v2 screens HTTP (schema negotiation, CAS, share policy) and the unified v2 evaluator. Carried owner decisions: D-W3-04 (schema-2 GET/POST on `/connected/screens`, superseding #490's expectations; the only frozen-key edit), D-W3-05 (comparable-period threshold alerts), D277 (RV alert identity by FIGI, else Bloomberg id), D291 (issuer-level RV compared when no representative tranche exists on either read).
+@@ -12,6 +37,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
+ - **Ledger:** merge resolution agent=mx-feature fix-rounds=0 gates-first-pass=n (the #490 expectation update). Review fix M1/M2 agent=mx-feature fix-rounds=1 gates-first-pass=n (frozen key). D291 agent=mx-feature fix-rounds=2 gates-first-pass=y. `/code-review` fix (background screens own a snapshot cache; null-unit guard; policy getattr guard) agent=mx-feature fix-rounds=1 gates-first-pass=y; scoped re-review pass at `9f95a3da6`.
+ - **Not verified:** browser (no UI change); Windows CI; full suite (weekly CI); D-W3-05 on real mixed-period handoffs.
+ 
++
+ ## 2026-12-07 — Intel email sanitizer (#513)
+ 
+ - **Scope:** the vendor-mail sanitizer (`intel/sanitize.py`) on main. Owner decisions carried: D272 (frozen 21-case key), D274/D275 (roster entries), D284 (capitalised clause-start contact labels, no phone guessing), D286 (clause punctuation, case-insensitive line-start labels, digit-free parentheses; newly found layouts parked), D290 (pre-merge H1, M1, M4–M6: linear forward and boilerplate scans, HTML block forwards quarantined, unsafe portal paths refused, MIME depth 50), D293 (M7: HTML source wrapping ignored in the forward projection).
+@@ -29,6 +55,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
+ - **Ledger:** #493 agent=mx-feature fix-rounds=4 gates-first-pass=y (owner accepted, D295).
+ - **Not verified:** Windows work-PC path; real disk-full behaviour (failure induced with a read-only folder); the worker's 15-minute automatic retry; `tsc` in the candidate (shared node_modules lacks `fast-check`; CI runs it); formal Impeccable skill run.
+ 
++
+ ## 2026-12-07 — Coverage v2 HTTP routes and admission gate (#461 with #505)
+ 
+ - **Scope:** #461 adds the Coverage v2 HTTP routes, admission gate and cooperative deadline; #505 (merged into it) adds reservation cleanup and per-instrument deadline checks. Candidate `b6e0ea8ad` on main `8e9d40212`; D-W2-06 separates Coverage validation (400) from accidental failures (fixed 500 and a service log); D287 publishes a cold build that finishes past the deadline before refusing the late caller.
+@@ -949,37 +976,3 @@ light, dark and dim 0 each; S5's K6 probe (`library-probe.cjs`, 300 issuers, thr
+ - S5-T6R4 agent=mx-feature fix-rounds=0 gates-first-pass=y
+ - S5-T6R3 agent=mx-autonomous+mx-feature fix-rounds=3 gates-first-pass=y
+ - Not verified: Impeccable (end of run); the sector column with L-S4b1b's `issuer_sectors` (L-S5c). CI 46919411476 success.
+-
+-## 2026-12-02 — Design grill L-S6b: Coverage as one bento page (Phase B); T22 K4-B correction (`1b103cd1e`)
+-
+-`design/base` `4cb73ceed` → `376522656` (S6, 79 commits, `a487718c4..b8f082bed` without merges or reports, no conflict) →
+-`1b103cd1e` (T22). The landed tree equals S6's `b8f082bed` plus L-S1f and the records, minus S6's report. Keys K1-H, K1–K5,
+-K1-B, K4-B and their corrections are in their own commits; `b8f082bed` is the C-S2-Q5 amendment ("sortable column <help>",
+-exact); the format commit `7cb82435a` only reflows (and anchors `.prettierignore`, S6-Q35). Delivers the Phase B Coverage
+-page: one bento grid (no View group), the grid with header help, Scatter against DM and Trend with depth, Quartiles and peers,
+-B7's three-theme layout fixes (C-S6-B7); the proof's Coverage check follows it. T22 (coordinator key correction,
+-`mx-scaffold`): K4-B item 8/8p (c) failed 6x on this Mac (also on S6's own `b8f082bed`) because the compact Trend table
+-inside a closed `<details>` reports a 0x0 rect; the scroll-box test now requires a drawn box, as the text test beside it
+-does. Gates on `376522656`: `npm --prefix web run gates` 0 (896 files, 12,525 tests, 10 todo); `audit`, `unused`,
+-`duplication`, `build`, `test:scripts`, `test:file:gates` 0; `proof:connected` 0 (Chrome and Edge); quality gate
+-`--base 4cb73ceed` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0; check-render `/coverage` with
+-`coverage-fixture.cjs`, 1440/1280/1024 `--stress`: light 0, dark 0, dim 0; K1-B 0; K4-B 0 after T22.
+-
+-- S6-B0 agent=mx-scaffold+mx-feature fix-rounds=0 gates-first-pass=n/a
+-- S6-B1a agent=mx-feature fix-rounds=0 gates-first-pass=y
+-- S6-B1a-2 agent=mx-feature fix-rounds=1 gates-first-pass=y
+-- S6-B2a agent=mx-feature fix-rounds=1 gates-first-pass=y
+-- S6-B2b agent=mx-feature fix-rounds=0 gates-first-pass=y
+-- S6-B3 agent=mx-feature fix-rounds=1 gates-first-pass=y
+-- S6-B4a agent=mx-scaffold fix-rounds=0 gates-first-pass=y
+-- S6-B1b agent=mx-feature fix-rounds=2 gates-first-pass=n/a
+-- S6-B1h agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+-- S6-Bkit agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+-- S6-B4b agent=mx-feature fix-rounds=1 gates-first-pass=n/a
+-- S6-B5 agent=mx-feature fix-rounds=1 gates-first-pass=n/a
+-- S6-B6a agent=mx-feature fix-rounds=1 gates-first-pass=n/a
+-- S6-B6a-2 agent=mx-feature fix-rounds=1 gates-first-pass=n/a
+-- S6-Bfmt agent=mx-scaffold fix-rounds=0 gates-first-pass=y
+-- S6-B7 agent=mx-feature fix-rounds=2 gates-first-pass=y
+-- T22: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+-- Not verified: Impeccable (end of run; the Issuers card's empty space at 1440 is for it); Northbridge acceptance (L-S6c1, L-S6c2); a drawn scroll box outside its card under T22 (no probe; the guard only skips zero-size boxes). CI 46915548132 success on attempt 2 (attempt 1: `ReportLibrary.place.test.tsx` under load, passes alone; end batch).
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index 6a7053170..e93388f20 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -1039,7 +1039,10 @@ def _screen_notifications(
+         signal_root=signal_root,
+         publication=layout.engine / "library" / "data.js",
+         watchlists=service.watchlist_store if service else None,
+-        portfolios=lambda: live_builder._portfolio_revisions(layout, False),
++        portfolios=lambda: (
++            live_builder._standing_read(layout, False)[0],
++            live_builder._run_portfolio_revisions(layout, False),
++        ),
+         signal_projection_path=projection_path(signal_root) if signal_root else None,
+     )
+     with screens.notifications(store, sources, **options):
+diff --git a/react_frontend/coverage_engine/live_builder.py b/react_frontend/coverage_engine/live_builder.py
+index 86b4c67ad..9c9b9f45e 100644
+--- a/react_frontend/coverage_engine/live_builder.py
++++ b/react_frontend/coverage_engine/live_builder.py
+@@ -9,12 +9,11 @@ from datetime import UTC, date, datetime
+ from functools import partial
+ from hashlib import sha256
+ from pathlib import Path
+-from threading import local
+ from time import monotonic
+ 
+ from deploy_workflow import http_base
+ from deploy_workflow.accounts.watchlists import WatchlistStore
+-from deploy_workflow.cp2_scorecard import ScorecardError
++from deploy_workflow.cp2_scorecard import Scorecard, ScorecardError
+ from deploy_workflow.inbox import runs
+ from deploy_workflow.inbox.layout import Layout
+ from deploy_workflow.market_file import MarketIssuer
+@@ -24,12 +23,14 @@ from react_frontend.coverage_periods import NOT_GROUPED
+ 
+ from . import live_market, profiles, risk_extractors, statements
+ from .authz import CoverageAuthorizer, Principal
+-from .live_market import Row, _has_symlink
+-from .service import CoverageService
++from .live_market import ListedPortfolio, Row, _has_symlink
++from .service import CoverageService, SnapshotBuild
+ from .service_projections import chronological
+ from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
+ from .snapshot_store import SnapshotKey, SnapshotRing
+ 
++type StandingRead = tuple[str, tuple[ListedPortfolio, ...]]
++
+ _PRO_FORMA = re.compile(r"(?<![A-Za-z])PF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
+ 
+ 
+@@ -118,13 +119,26 @@ def _signal_revision(signal: ProjectionReadResult, pins: tuple[MarketIssuer, ...
+     return f"{signal.state}:{epoch}:{generation}:{digest}"
+ 
+ 
+-def _portfolio_revisions(layout: Layout, preview: bool) -> tuple[str, tuple[tuple[str, str], ...]]:
++def _standing_read(layout: Layout, preview: bool) -> StandingRead:
+     root = reference_portfolio.standing_root(layout)
+     if preview or _has_symlink(root, layout.root):
+         return "none", ()
+-    standing = _digest(standing_portfolios.listing(layout)) if root.is_dir() else "none"
++    entries: list[ListedPortfolio] = []
++    content = {}
++    for item, portfolio, source in standing_portfolios.capture(layout):
++        entries.append((item, portfolio))
++        if source is not None:
++            content[item["key"]] = sha256(source).hexdigest()
++    listing = {"portfolios": [item for item, _ in entries]}
++    revision = _digest((listing, content)) if content else _digest(listing)
++    return revision, tuple(entries)
++
++
++def _run_portfolio_revisions(layout: Layout, preview: bool) -> tuple[tuple[str, str], ...]:
++    if preview or _has_symlink(reference_portfolio.standing_root(layout), layout.root):
++        return ()
+     filename = f"{reference_portfolio.KEY}.json"
+-    return standing, tuple(
++    return tuple(
+         (folder, sha256(raw).hexdigest())
+         for folder, store in live_market.run_stores(layout, _publication(layout)["workspace"])
+         if (raw := http_base.read_regular(store.root / filename)) is not None
+@@ -137,6 +151,7 @@ def build_snapshot_key(
+     reader: SignalProjectionReader,
+     *,
+     signal_inputs: _SignalInputs | None = None,
++    standing_read: StandingRead | None = None,
+ ) -> SnapshotKey:
+     """Build a key from resolved request inputs, or inspect the current key inputs independently."""
+     layout, desk = deps.layout, deps.market_desk
+@@ -153,14 +168,16 @@ def build_snapshot_key(
+     preview = deps.preview or principal.mode == "preview"
+     if store is not None and account is not None and not preview and not principal.background:
+         watchlist = _digest(store.list_for(account))
+-    standing_revision, revisions = _portfolio_revisions(layout, preview)
++    standing_revision, _ = (
++        standing_read if standing_read is not None else _standing_read(layout, preview)
++    )
+     return SnapshotKey(
+         library_revision="none" if library is None else sha256(library).hexdigest(),
+         market_read_at=snap.read_at if snap else None,
+         market_catalog_version=snap.catalog_version if snap else 0,
+         market_history_revision=desk.history_revision() if desk is not None else 0,
+         standing_store_revision=standing_revision,
+-        run_portfolio_revisions=revisions,
++        run_portfolio_revisions=_run_portfolio_revisions(layout, preview),
+         signal_store_revision=signal_revision,
+         utc_hour=deps.clock().astimezone(UTC).strftime("%Y-%m-%dT%H"),
+         caller_watchlist_revision=watchlist,
+@@ -248,17 +265,18 @@ def _risks(handoffs: dict[str, list[Row]], as_of: str | None) -> Row:
+     }
+ 
+ 
+-def _scorecard(sections: list[Row] | None) -> Row:
++def _scorecard(sections: list[Row] | None) -> tuple[Row, Scorecard | None]:
+     try:
+         score = profiles.extract_scorecard(sections=sections)
+     except ScorecardError:
+-        return {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}
+-    return {"factors": score.factors, "assessments": score.assessments}
++        fields = {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}
++        return fields, None
++    return {"factors": score.factors, "assessments": score.assessments}, score.scorecard
+ 
+ 
+ def _issuer_row(
+     workspace: Row, item: tuple[str, Row, Row], names: tuple[str, str], *, preview: bool
+-) -> tuple[Row, Row]:
++) -> tuple[Row, Row, Scorecard | None]:
+     key, run, entry = item
+     issuer, name = names
+     handoffs, sources = _handoffs(workspace, run, key)
+@@ -281,6 +299,7 @@ def _issuer_row(
+         view = profiles.extract_reader_projection(module_code=code, sections=content)
+         passages += [view.bottom_line, *view.key_findings, *view.contrary_evidence]
+         passages += [*view.limitations, *view.committee_challenge]
++    scorecard_fields, scorecard = _scorecard(handoffs.get("CP-2"))
+     row = dict(
+         key=issuer,
+         name=name,
+@@ -293,19 +312,20 @@ def _issuer_row(
+         completeness={"report": bool(handoffs), "forecast": forecast.eligible},
+         cp1=cp1,
+         ratios=cp1["ratios"],
+-        **_scorecard(handoffs.get("CP-2")),
++        **scorecard_fields,
+         clearanceStatus=profiles.extract_clearance(sections=handoffs.get("CP-5")),
+         postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
+         runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
+         qualitativeText="\n".join(text for text in passages if text),
+         **_risks(handoffs, as_of),
+     )
+-    return row, {
++    trace = {
+         "formula": "Published handoffs",
+         "scope": {"kind": "all"},
+         "recommendationReference": {"kind": "none"},
+         "operands": sources + [asdict(cell) for cell in data.cells],
+     }
++    return row, trace, scorecard
+ 
+ 
+ def build_live_universe(
+@@ -314,6 +334,7 @@ def build_live_universe(
+     reader: SignalProjectionReader,
+     *,
+     signal_inputs: _SignalInputs | None = None,
++    standing_read: StandingRead | None = None,
+ ) -> Row:
+     inputs = signal_inputs if signal_inputs is not None else _signal_inputs(deps, reader)
+     signal = inputs.read
+@@ -330,9 +351,13 @@ def build_live_universe(
+     }
+     drawn = profiles.drawn_display_names(list(raw.values()))
+     rows, traces = [], {}
++    scorecards = {}
+     preview = deps.preview or principal.mode == "preview"
+     for key, item in newest.items():
+-        row, trace = _issuer_row(workspace, item, (key, drawn[raw[key]]), preview=preview)
++        row, trace, scorecard = _issuer_row(
++            workspace, item, (key, drawn[raw[key]]), preview=preview
++        )
++        scorecards[key] = scorecard
+         row["completeness"].update(
+             market=key in market_rows,
+             signal=bool(stories.get(key)),
+@@ -341,6 +366,14 @@ def build_live_universe(
+         row.update(traceId=f"issuer-{key}", **market_rows.get(key, {"tranches": []}))
+         traces[row["traceId"]] = trace
+         rows.append(row)
++    portfolio_data = {}
++    if not preview:
++        _, standing = (
++            standing_read if standing_read is not None else _standing_read(deps.layout, False)
++        )
++        portfolio_data = live_market.portfolio_data(
++            standing, live_market.run_stores(deps.layout, workspace), rows, newest, scorecards
++        )
+     return {
+         "universe": rows,
+         "publicationLoaded": pub["publicationLoaded"],
+@@ -350,33 +383,36 @@ def build_live_universe(
+         "signalGeneration": projection.generation if projection else 0,
+         "periods": sorted({period for row in rows for period in row["ratios"]}, key=chronological),
+         "traces": traces,
+-        **({} if preview else live_market.portfolio_data(deps.layout, workspace, rows, newest)),
++        **portfolio_data,
+     }
+ 
+ 
+ def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjectionReader]:
+     reader = SignalProjectionReader()
+     desk = deps.market_desk
+-    handoff = local()
+ 
+-    def key_for(principal: Principal) -> SnapshotKey:
++    def prepare(principal: Principal) -> SnapshotBuild:
+         # This runs even when the snapshot ring already has the universe for these inputs.
+         signal_inputs = _signal_inputs(deps, reader)
+-        key = build_snapshot_key(deps, principal, reader, signal_inputs=signal_inputs)
+-        handoff.signal_inputs = signal_inputs
+-        return key
+-
+-    def build_for(principal: Principal) -> Row:
+-        signal_inputs = vars(handoff).pop("signal_inputs", None)
+-        return build_live_universe(deps, principal, reader, signal_inputs=signal_inputs)
++        standing_read = _standing_read(deps.layout, deps.preview or principal.mode == "preview")
++        key = build_snapshot_key(
++            deps, principal, reader, signal_inputs=signal_inputs, standing_read=standing_read
++        )
++        return key, partial(
++            build_live_universe,
++            deps,
++            principal,
++            reader,
++            signal_inputs=signal_inputs,
++            standing_read=standing_read,
++        )
+ 
+     watchlist = None if deps.preview else deps.watchlist_store
+     owner = None if deps.preview else run_owner_lookup(deps.layout)
+     svc = CoverageService(
+         ring=SnapshotRing(history_revision_fn=desk.history_revision if desk else None),
+         authorizer=CoverageAuthorizer(watchlist, owner),
+-        key_builder=key_for,
+-        universe_builder=build_for,
++        key_builder=prepare,
+         watchlist_store=watchlist,
+         clock=deps.clock,
+     )
+diff --git a/react_frontend/coverage_engine/live_market.py b/react_frontend/coverage_engine/live_market.py
+index ee2b0334c..57ef46493 100644
+--- a/react_frontend/coverage_engine/live_market.py
++++ b/react_frontend/coverage_engine/live_market.py
+@@ -1,25 +1,28 @@
+ """Connect admitted issuer identities to local market and portfolio data."""
+ 
+ from collections import Counter
+-from collections.abc import Iterator, Sequence
+-from contextlib import suppress
++from collections.abc import Iterator, Mapping, Sequence
+ from dataclasses import asdict
++from decimal import Decimal
+ from itertools import zip_longest
+ from pathlib import Path
+ from typing import Any
+ 
++from deploy_vii.inputs.portfolio_export import EXACT
++from deploy_workflow import recommendation, rv_book
+ from deploy_workflow import reference_portfolios as portfolios
+-from deploy_workflow import rv_book
++from deploy_workflow.cp2_scorecard import Scorecard
+ from deploy_workflow.inbox.layout import Layout
+ from deploy_workflow.market_file import MarketIssuer
+-from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
+-from react_frontend import coverage_market, market
++from deploy_workflow.run_start import reference_portfolio, submissions
++from react_frontend import coverage_market, coverage_portfolios, market
+ 
+ from . import profiles, query_engine
+ from .signal_projection import ProjectionReadResult
+ 
+ type Row = dict[str, Any]
+ type IssuerRun = tuple[str, Row, Row]
++type ListedPortfolio = tuple[Row, portfolios.Portfolio | None]
+ 
+ 
+ def _has_symlink(path: Path, stop_at: Path) -> bool:
+@@ -121,6 +124,11 @@ def market_fields(
+                 leg["identityReason"] = reason
+             leg["ratingBucket"] = instrument["compositeBucket"]
+             leg["ratingRank"] = profiles.rating_rank("S&P", rating)
++            dm = raw.values.get("Mid 3Y DM")
++            if raw.mid_3y_dm_non_percent and dm is not None:
++                leg["_recommendationLevelBp"] = dm.value
++            if instrument["tenor"] is not None:
++                leg["rv"]["tenor_bucket"] = instrument["tenor"]
+             for field in ("maturity", "assetClass"):
+                 if field in instrument:
+                     leg[field] = instrument[field]
+@@ -128,7 +136,16 @@ def market_fields(
+             rated.append((dict(leg, composite=rating), order))
+         if legs:
+             representative = coverage_market._senior(rated) or legs[0]
+-            excluded = {"key", "composite", "tab", "line", "tabKind", "identity", "identityReason"}
++            excluded = {
++                "key",
++                "composite",
++                "tab",
++                "line",
++                "tabKind",
++                "identity",
++                "identityReason",
++                "_recommendationLevelBp",
++            }
+             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
+             if representative["identity"] in _IDENTITY_PREFIX:
+                 fields[key]["_representativeTranche"] = representative["key"]
+@@ -162,31 +179,86 @@ def _claims(
+     return claims
+ 
+ 
++def _price(values: Row) -> Decimal | None:
++    if (mid := query_engine._number(values.get("Mid"))) is not None:
++        return mid
++    bid = query_engine._number(values.get("bid"))
++    ask = query_engine._number(values.get("ask"))
++    return (
++        EXACT.divide(EXACT.add(bid, ask), Decimal(2))
++        if bid is not None and ask is not None
++        else None
++    )
++
++
++def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
++    values = leg["rv"]
++    asset = str(values.get("Asset Class") or "").strip().casefold()
++    loan_type = values.get("Loan Type")
++    if not asset and loan_type and leg["tabKind"] == rv_book.TAB_KIND_LEGACY_ISSUER:
++        asset = "loan"  # In the legacy issuer book, Loan Type identifies a loan.
++    bucket = leg["ratingBucket"]
++    if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
++        return None
++    kind: portfolios.AssetType = "loan" if asset == "loan" else "bond"
++    # A supported, non-percent Mid 3Y DM gives the loan's comparable spread in bp.
++    level = query_engine._number(leg.get("_recommendationLevelBp")) if kind == "loan" else None
++    return recommendation.Instrument(
++        str(loan_type or values.get("Borrower Name") or leg["key"]),
++        kind,
++        bucket,
++        level,
++        _price(values),
++        key=leg["key"],
++    )
++
++
++def _standing_proposals(
++    portfolio: portfolios.Portfolio, rows: list[Row], scorecards: Mapping[str, Scorecard | None]
++) -> None:
++    digest = coverage_portfolios.portfolio_content_sha256(portfolio)
++    as_of = portfolio.as_of.isoformat() if portfolio.as_of else None
++    for row in rows:
++        instruments = [
++            item for leg in row["tranches"] if (item := _recommendation_instrument(leg)) is not None
++        ]
++        result = profiles.evaluate_portfolio_recommendation(
++            scorecard=scorecards[row["key"]],
++            instruments=instruments,
++            portfolio=portfolio,
++            ref_scope="standing",
++            ref_key=portfolio.key,
++            ref_content_sha256=digest,
++            ref_as_of=as_of,
++            sector=row["runSector"],
++        )
++        row.setdefault("recommendations", {})["standing", "", portfolio.key] = result
++
++
+ def portfolio_data(
+-    layout: Layout, workspace: Row, rows: list[Row], newest: dict[str, IssuerRun]
++    standing: Sequence[ListedPortfolio],
++    runs: Iterator[tuple[str, portfolios.Store]],
++    rows: list[Row],
++    newest: dict[str, IssuerRun],
++    scorecards: Mapping[str, Scorecard | None],
+ ) -> Row:
+-    standing = portfolios.Store(reference_portfolio.standing_root(layout))
+-    listed = (
+-        []
+-        if _has_symlink(standing.root, layout.root)
+-        else standing_portfolios.listing(layout)["portfolios"]
+-    )
+-    entries = [(standing, dict(item, portfolioScope="standing")) for item in listed]
+-    for folder, store in run_stores(layout, workspace):
+-        item = asdict(portfolios._summary(store, reference_portfolio.KEY, "run"))
+-        entries.append((store, dict(item, portfolioScope="run", runFolder=folder)))
++    entries = [(dict(item, portfolioScope="standing"), portfolio) for item, portfolio in standing]
++    for folder, store in runs:
++        summary, portfolio, _ = portfolios._listed_set(store, reference_portfolio.KEY, "run")
++        entries.append((dict(asdict(summary), portfolioScope="run", runFolder=folder), portfolio))
+     members: dict[tuple[str, str, str], list[str]] = {}
+-    for store, item in entries:
++    for item, portfolio in entries:
+         key, scope, folder = item["key"], item["portfolioScope"], item.get("runFolder", "")
+         claims: dict[int, set[str]] = {}
+-        # An unreadable set already has an error in its listing and confers no membership.
+-        with suppress(portfolios.StoreError):
+-            claims = _claims(store.load(key).positions, rows, newest)
++        if portfolio is not None:
++            claims = _claims(portfolio.positions, rows, newest)
++            if scope == "standing":
++                _standing_proposals(portfolio, rows, scorecards)
+         item["ambiguousPositions"] = sum(len(owners) > 1 for owners in claims.values())
+         unique = {issuer for owners in claims.values() if len(owners) == 1 for issuer in owners}
+         members[scope, folder, key] = sorted(unique)
+     return {
+-        "portfolios": [item for _, item in entries],
+-        "recReferences": [dict(item, kind=item["portfolioScope"]) for _, item in entries],
++        "portfolios": [item for item, _ in entries],
++        "recReferences": [dict(item, kind=item["portfolioScope"]) for item, _ in entries],
+         "portfolioMembers": members,
+     }
+diff --git a/react_frontend/coverage_engine/profiles.py b/react_frontend/coverage_engine/profiles.py
+index b87af44e1..908f03f17 100644
+--- a/react_frontend/coverage_engine/profiles.py
++++ b/react_frontend/coverage_engine/profiles.py
+@@ -175,13 +175,13 @@ def evaluate_portfolio_recommendation(
+     if sector is not None:
+         issuer = replace(issuer or recommendation.Issuer(), sector=sector)
+     reading = recommendation.portfolio_reading(credit, instruments, portfolio, issuer)
+-    chosen = reading.instrument.name if reading.instrument else None
++    chosen = reading.instrument
+     return dict(
+         result,
+         status="na" if reading.status == "n/a" else reading.status,
+         statusReason=reading.reason,
+-        chosenInstrumentId=chosen,
+-        chosenInstrumentName=chosen,
++        chosenInstrumentId=(chosen.key or chosen.name) if chosen else None,
++        chosenInstrumentName=chosen.name if chosen else None,
+         creditScore=credit.score,
+         valuationScore=reading.valuation.score if reading.valuation else None,
+         rawCellRecommendation=_recommendation_name(reading.uncapped),
+diff --git a/react_frontend/coverage_engine/query_engine.py b/react_frontend/coverage_engine/query_engine.py
+index 096235d8d..275b87226 100644
+--- a/react_frontend/coverage_engine/query_engine.py
++++ b/react_frontend/coverage_engine/query_engine.py
+@@ -1,6 +1,6 @@
+ """Query an already authorized Coverage universe and retain complete cohort traces."""
+ 
+-from collections.abc import Iterable, Mapping, Sequence
++from collections.abc import Iterable, Iterator, Mapping, Sequence
+ from dataclasses import asdict, dataclass
+ from datetime import date
+ from decimal import Decimal, InvalidOperation
+@@ -8,6 +8,7 @@ from hashlib import sha256
+ from operator import ge, gt, le, lt
+ from typing import Any, TypeGuard
+ 
++from deploy_workflow import coverage_vocabulary as vocab
+ from deploy_workflow.prose_checks import ISO_4217
+ from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead
+ from deploy_workflow.sector_taxonomy import MatchState, classify_row
+@@ -24,28 +25,6 @@ MAX_PAGE_LIMIT = 200
+ DEFAULT_PAGE_LIMIT = 50
+ MAX_TRACE_LIMIT = 50
+ 
+-_FIELDS = {
+-    "issuer.key": "key",
+-    "issuer.name": "name",
+-    "run.state": "runState",
+-    "run.sector": "runSector",
+-    "run.pathway": "pathway",
+-    "rating.rank": "ratingRank",
+-    "rating.bucket": "ratingBucket",
+-    "rating.moodys": "ratingMoodys",
+-    "rating.sp": "ratingSp",
+-    "rating.fitch": "ratingFitch",
+-    "trend.direction": "trendDirection",
+-    "currency": "currency",
+-    "asset_class": "assetClass",
+-    "qualitative.text": "qualitativeText",
+-    "rec.final": "finalRecommendation",
+-    "rec.credit_score": "creditScore",
+-    "rec.valuation_score": "valuationScore",
+-    "clearance.status": "clearanceStatus",
+-    "posture.status": "postureStatus",
+-    "maturity": "maturity",
+-}
+ _NUMERIC_PREFIXES = ("cp1.ratio.", "cp2.factor.")
+ _PREFIXES = (*_NUMERIC_PREFIXES, "taxonomy.", "rv.", "completeness.")
+ _RV_PRICING = {name: name.lower().replace(" ", "_").replace("-", "_") for name in PRICING_HEADERS}
+@@ -62,40 +41,31 @@ _RV_NUMERIC = (
+     "ΔYTD",
+ )
+ _RV_SIZE_FIELDS = ("rv.Size", "rv.size")
+-NUMERIC_FIELDS = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
+-    f"rv.{name}" for name in _RV_NUMERIC
+-}
+ _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
+ _NUMERIC_OPS = {*_ORDERED, "between"}
+ _EQUALITY_OPS = ("eq", "in")
+ _MISSING = (None, "", "Unclassified", "NR", "–")
+-_ALIASES = {
+-    "deskGroup": "desk_group",
+-    "subGroup": "sub_group",
+-    "quote_date": "quoteDate",
+-    "zSpread": "z_spread",
+-    "net_lev": "net_leverage",
+-    "gross_lev": "total_debt_to_ebitda",
+-    "int_cov": "ebitda_to_cash_interest",
+-    "bloomberg": "Bloomberg",
+-    "figi": "FIGI",
+-}
+ _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
+-_LEV = ("net_debt_to_ebitda", "net_leverage", "net_lev")
+ _ALERT_UNITS = {
+-    **dict.fromkeys(("rv.mid_3y_dm", "rv.oas", "rv.z_spread", "rv.zSpread"), "bps"),
+-    **dict.fromkeys(("rv.mid_ytm", "rv.ytw", "rv.Coupon", "rv.Margin"), "%"),
+-    **dict.fromkeys(("rv.bid", "rv.ask", "rv.Mid", "rv.Δ1D", "rv.Δ1W", "rv.Δ1M", "rv.ΔYTD"), "pts"),
++    "rv.Coupon": "%",
++    "rv.Margin": "%",
+     **dict.fromkeys(_RV_SIZE_FIELDS, "$m"),
+     "rating.rank": "rank",
+     **dict.fromkeys(("rec.credit_score", "rec.valuation_score"), "score"),
+ }
+ 
+ 
++def _shown(value: object) -> str:
++    """A value as text for an error's `detail`, at most 120 characters."""
++    return str(value)[:120]
++
++
+ class QueryError(ValueError):
+-    def __init__(self, code: str, status: int = 400) -> None:
++    """A refused request: `code` is the whole message; `detail` names the value that caused it."""
++
++    def __init__(self, code: str, status: int = 400, detail: str = "") -> None:
+         super().__init__(code)
+-        self.code, self.status = code, status
++        self.code, self.status, self.detail = code, status, detail[:120]
+ 
+ 
+ def _page(offset: int, limit: int, maximum: int) -> None:
+@@ -110,21 +80,59 @@ def _prefix(field: str) -> str:
+ 
+ 
+ def _allowed(field: object) -> TypeGuard[str]:
++    """Whether `field` is well formed: a registered id, `legacy:<text>` or a known group's id.
++
++    Well formed is not registered: `cp1.ratio.nope` passes here and is refused as `unknown_field`.
++    """
+     if not isinstance(field, str) or not field or field != field.strip():
+         return False
++    if field.startswith(vocab.LEGACY):
++        rest = field.removeprefix(vocab.LEGACY)
++        return bool(rest) and rest == rest.strip()
++    if prefix := _prefix(field):
++        suffix = field[len(prefix) :]
++        return bool(suffix) and suffix == suffix.strip() and "." not in suffix
++    return _registered(field) is not None
++
++
++def _registered(field: str) -> vocab.FieldSpec | None:
++    try:
++        return vocab.resolve(field)
++    except vocab.UnknownField:
++        return None
++
++
++def _adhoc(field: str) -> vocab.FieldSpec | None:
++    """A row's own enumerated key under a registered group, for `service_projections.delta`.
++
++    Delta compares the keys two rows carry, including ratios the vocabulary does not list. Such a
++    spec is never produced for a request: `validate_query_spec` refuses an unregistered id first.
++    """
+     prefix = _prefix(field)
+-    suffix = field[len(prefix) :]
+-    return field in _FIELDS or bool(
+-        prefix and suffix and suffix == suffix.strip() and "." not in suffix
++    if prefix not in ("cp1.ratio.", "cp2.factor.", "rv.") or not _allowed(field):
++        return None
++    key = field[len(prefix) :]
++    group = {"cp1.ratio.": "cp1.ratio", "cp2.factor.": "factors", "rv.": "rv"}[prefix]
++    kind = vocab.STRING if prefix == "rv." else vocab.NUMBER
++    return vocab.FieldSpec(
++        field, kind, row_path=group, row_keys=(key,), periodic=group == "cp1.ratio"
+     )
+ 
+ 
++def _spec_of(field: object) -> vocab.FieldSpec | None:
++    if not _allowed(field):
++        return None
++    return _registered(field) or _adhoc(field)
++
++
+ def _is_numeric_field(field: str) -> bool:
+-    return field in NUMERIC_FIELDS or field.startswith(_NUMERIC_PREFIXES) or legacy_field(field)
++    spec = _spec_of(field)
++    return spec is not None and spec.kind in (vocab.NUMBER, vocab.INTEGER)
+ 
+ 
+ def legacy_field(field: str) -> bool:
+-    return field.startswith("legacy:") or ("/" in field and not _allowed(field))
++    """Whether a stored screen takes this field from the legacy Coverage reply."""
++    return field.startswith(vocab.LEGACY) or ("/" in field and not _allowed(field))
+ 
+ 
+ def _number(value: object) -> Decimal | None:
+@@ -137,21 +145,50 @@ def _number(value: object) -> Decimal | None:
+     return number if an.finite(number) else None
+ 
+ 
+-def _check_leaf(node: Mapping[str, Any], op: str, *, legacy: bool = False) -> None:
+-    field = node.get("field")
+-    if not isinstance(field, str) or not (_allowed(field) or legacy and legacy_field(field)):
+-        raise QueryError("invalid_field")
++@dataclass
++class _Scope:
++    """What validation needs to know about the request, and what it learned from its leaves."""
++
++    instruments: bool
++    tranche_bound: str = ""  # the first filter field read from one tranche, if any
++
++
++def _resolved(field: object, scope: _Scope, malformed: str) -> vocab.FieldSpec:
++    """The registered spec for a well-formed id usable in the request's mode, else a 400."""
++    if not _allowed(field):
++        raise QueryError(malformed, detail=_shown(field))
++    if (spec := _registered(field)) is None:
++        raise QueryError("unknown_field", detail=field)
++    if not scope.instruments and "issuers" not in spec.modes:
++        raise QueryError("field_requires_instruments_mode", detail=field)
++    return spec
++
++
++def _check_leaf(
++    node: Mapping[str, Any], op: str, scope: _Scope, *, legacy: bool = False
++) -> dict[str, Any]:
+     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
+-        raise QueryError("unknown_operator")
++        raise QueryError("unknown_operator", detail=op)
++    field = node.get("field")
++    if legacy and isinstance(field, str) and legacy_field(field):
++        field_id, is_numeric = field, True
++        unit_only = field.startswith(vocab.LEGACY)
++    else:
++        spec = _resolved(field, scope, "invalid_field")
++        if spec.tranche_bound and not scope.tranche_bound:
++            scope.tranche_bound = spec.id
++        field_id, is_numeric = spec.id, spec.kind in (vocab.NUMBER, vocab.INTEGER)
++        unit_only = False
+     equality = op in _EQUALITY_OPS
+-    flags = equality and field.startswith("completeness.")
+-    numeric = (equality or op in _NUMERIC_OPS) and _is_numeric_field(field)
+-    for arg in _predicate_args(node, op, legacy=legacy and field.startswith("legacy:")):
++    flags = equality and field_id.startswith("completeness.")
++    numeric = (equality or op in _NUMERIC_OPS) and is_numeric
++    for arg in _predicate_args(node, op, unit_only=unit_only):
+         if not (numeric and equality and isinstance(arg, str) and arg in _MISSING):
+             _check_bound(arg, flags=flags, numeric=numeric)
++    return {**node, "field": field_id}
+ 
+ 
+-def _predicate_args(node: Row, op: str, *, legacy: bool) -> Sequence[object]:
++def _predicate_args(node: Row, op: str, *, unit_only: bool) -> Sequence[object]:
+     if op == "in":
+         if not isinstance(values := node.get("values"), list):
+             raise QueryError("invalid_predicate")
+@@ -159,7 +196,7 @@ def _predicate_args(node: Row, op: str, *, legacy: bool) -> Sequence[object]:
+     if op == "between":
+         lo, hi = node.get("min"), node.get("max")
+         unit = node.get("unit", "")
+-        if not isinstance(unit, str) or (lo is hi is None and not (legacy and unit.strip())):
++        if not isinstance(unit, str) or (lo is hi is None and not (unit_only and unit.strip())):
+             raise QueryError("invalid_predicate")
+         return lo, hi
+     if op == "is_missing":
+@@ -184,84 +221,153 @@ def _check_bound(arg: object, *, flags: bool, numeric: bool) -> None:
+         raise QueryError("invalid_predicate")
+ 
+ 
+-def _check_filter(node: object, depth: int, remaining: int) -> int:
++def _check_filter(
++    node: object, depth: int, remaining: int, scope: _Scope
++) -> tuple[dict[str, Any], int]:
++    """The validated node with canonical field ids, and how many predicates are still allowed."""
+     if depth > MAX_AST_DEPTH:
+         raise QueryError("ast_depth_exceeded")
+     if not isinstance(node, Mapping) or not isinstance(op := node.get("op"), str):
+         raise QueryError("invalid_filter")
+     if op in ("not", "and", "or"):
+         children = (node.get("child"),) if op == "not" else node.get("children")
+-        if not isinstance(children, (list, tuple)) or not children:
+-            raise QueryError("invalid_filter")
++        if depth == 1 and op == "and" and isinstance(children, (list, tuple)) and not children:
++            return {"op": "and", "children": []}, remaining  # an unfiltered screen: match all
++        if (
++            not isinstance(children, (list, tuple))
++            or not children
++            or not all(isinstance(child, Mapping) for child in children)
++        ):
++            raise QueryError("invalid_filter", detail=op)
++        checked = []
+         for child in children:
+-            remaining = _check_filter(child, depth + 1, remaining)
+-        return remaining
++            done, remaining = _check_filter(child, depth + 1, remaining, scope)
++            checked.append(done)
++        # Only the keys the operator owns survive, so no key can carry an unchecked field.
++        return {"op": op, **({"child": checked[0]} if op == "not" else {"children": checked})}, (
++            remaining
++        )
+     if remaining == 0:
+         raise QueryError("predicate_limit_exceeded")
+-    _check_leaf(node, op)
+-    return remaining - 1
++    return _check_leaf(node, op, scope), remaining - 1
++
++
++def _first_bad_sort(sort: object) -> str:
++    if not isinstance(sort, (list, tuple)):
++        return _shown(sort)
++    for entry in sort:
++        if not isinstance(entry, Mapping):
++            return _shown(entry)
++        if not _allowed(entry.get("field")):
++            return _shown(entry.get("field"))
++        if entry.get("dir") not in ("asc", "desc"):
++            return _shown(entry.get("dir"))
++    return ""
++
++
++def _check_sort(sort: object, scope: _Scope) -> list[dict[str, Any]]:
++    if not isinstance(sort, (list, tuple)) or not all(
++        isinstance(s, Mapping) and _allowed(s.get("field")) and s.get("dir") in ("asc", "desc")
++        for s in sort
++    ):
++        raise QueryError("invalid_sort", detail=_first_bad_sort(sort))
++    return [{**s, "field": _resolved(s["field"], scope, "invalid_sort").id} for s in sort]
++
++
++def _check_period(period: object) -> str | None:
++    """An engine key for a non-empty period of either grammar; empty means latest."""
++    if not isinstance(period, (str, type(None))):
++        raise QueryError("invalid_period")
++    if not period:
++        return period
++    try:
++        return vocab.period_key(period)
++    except vocab.UnknownPeriod:
++        raise QueryError("unknown_period", detail=period) from None
++
++
++def _check_metric(metric: object) -> object:
++    """The canonical ratio id for a cohort metric in any spelling; None and "" are absent."""
++    if metric is None or metric == "":
++        return metric
++    if not isinstance(metric, str):
++        raise QueryError("unknown_field", detail=_shown(metric))
++    try:
++        return vocab.resolve_metric(metric).id
++    except vocab.UnknownField:
++        raise QueryError("unknown_field", detail=_shown(metric)) from None
++
++
++def _check_refusals(spec: Mapping[str, Any], scope: _Scope) -> None:
++    """The two settings that are named but not yet ruled or built (spec 3.4)."""
++    if spec.get("trend") is not None:
++        raise QueryError("trend_not_supported", detail="trend")
++    if (match := spec.get("instrumentMatchMode")) is not None:
++        if match not in ("same_tranche", "any_tranche"):
++            raise QueryError("invalid_spec", detail=_shown(match))
++        if scope.tranche_bound and not scope.instruments:
++            raise QueryError("instrument_match_mode_unruled", detail=scope.tranche_bound)
+ 
+ 
+ def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
++    """The spec as a new dict with canonical field ids, engine period key and cohort metric."""
+     if not isinstance(spec, Mapping):
+-        raise QueryError("invalid_spec")
++        raise QueryError("invalid_spec", detail=type(spec).__name__)
+     if not isinstance(search := spec.get("search", ""), str) or len(search) > MAX_SEARCH_LEN:
+         raise QueryError("search_too_long")
++    scope = _Scope(instruments=spec.get("mode") == "instruments")
++    out = dict(spec)
+     if (node := spec.get("filter")) is not None:
+-        _check_filter(node, 1, MAX_PREDICATES)
+-    sort = spec.get("sort", ())
+-    if not isinstance(sort, (list, tuple)) or not all(
+-        isinstance(s, Mapping) and _allowed(s.get("field")) and s.get("dir") in ("asc", "desc")
+-        for s in sort
+-    ):
+-        raise QueryError("invalid_sort")
++        out["filter"], _ = _check_filter(node, 1, MAX_PREDICATES, scope)
++    if "sort" in spec:
++        out["sort"] = _check_sort(spec["sort"], scope)
+     if not isinstance(page := spec.get("page", {}), Mapping):
+         raise QueryError("invalid_page")
+     _page(page.get("offset", 0), page.get("limit", DEFAULT_PAGE_LIMIT), MAX_PAGE_LIMIT)
+-    if not isinstance(spec.get("periodKey", ""), (str, type(None))):
+-        raise QueryError("invalid_period")
+-    return dict(spec)
++    if "periodKey" in spec:
++        out["periodKey"] = _check_period(spec["periodKey"])
++    if "cohortMetric" in spec:
++        out["cohortMetric"] = _check_metric(spec["cohortMetric"])
++    _check_refusals(spec, scope)
++    return out
+ 
+ 
+-def _field_keys(group: str, key: str) -> tuple[str, ...]:
+-    keys = (key, _ALIASES.get(key, key))
+-    return tuple(dict.fromkeys((*keys, *_LEV))) if group == "cp1.ratio" and key in _LEV else keys
++def _node_fields(node: Mapping[str, Any]) -> Iterator[str]:
++    op = node["op"]
++    if op == "not":
++        yield from _node_fields(node["child"])
++    elif op in ("and", "or"):
++        for child in node["children"]:
++            yield from _node_fields(child)
++    else:
++        yield node["field"]
+ 
+ 
+-def _field_record(row: Row, field: str, period: object) -> Any:
+-    if not _allowed(field):
+-        return row.get(field) if legacy_field(field) else None
+-    if prefix := _prefix(field):
+-        group, key = prefix[:-1], field[len(prefix) :]
+-    else:
+-        group, _, key = field.rpartition(".")
+-    data = row.get("factors" if group == "cp2.factor" else group)
+-    if group == "cp1.ratio":
+-        cp1 = row.get("cp1")
+-        ratios = row.get("ratios") or {}
+-        if period in ratios:
+-            data = ratios[period]
+-        elif not isinstance(cp1, Mapping):
+-            data = None
+-        elif period in (None, ""):
+-            data = cp1.get("ratio")
+-        else:
+-            periods = cp1.get("ratios")
+-            data = periods.get(period) if isinstance(periods, Mapping) else None
+-    alias = _ALIASES.get(key, key)
+-    if field in _RV_SIZE_FIELDS:
+-        key, alias = "Size", "size"
+-    nested = data.get(key, data.get(alias)) if isinstance(data, Mapping) else None
+-    if group == "cp1.ratio" and nested is None and key in _LEV and isinstance(data, Mapping):
+-        nested = next((data[k] for k in _field_keys(group, key) if data.get(k) is not None), None)
+-    if group == "cp1.ratio" and period not in (None, ""):
+-        return nested
+-    return row.get(_FIELDS.get(field, field), nested)
++def spec_fields(spec: Mapping[str, Any]) -> list[str]:
++    """The field ids a validated spec names in its filter leaves and sort, in order."""
++    found = list(_node_fields(spec["filter"])) if spec.get("filter") is not None else []
++    found.extend(item["field"] for item in spec.get("sort", ()))
++    return found
++
++
++def _field_record(row: Row, field: str, period: object, *, instruments: bool = False) -> Any:
++    if (spec := _spec_of(field)) is None:
++        return None
++    return vocab.row_record(row, spec, period, instruments=instruments)
++
++
++def _unit_names(field: str, spec: vocab.FieldSpec | None) -> tuple[str, ...]:
++    """The ids a row's `units` map may state a unit under: as asked, canonical, aliases, keys."""
++    if spec is None:
++        return (field,)
++    group = spec.id.rpartition(".")[0]
++    return (field, spec.id, *spec.aliases, *(f"{group}.{key}" for key in spec.row_keys))
+ 
+ 
+ def _field_unit(row: Row, field: str, period: object) -> str | None:
++    spec = _spec_of(field)
+     units = row.get("units") or {}
+-    if field in _RV_SIZE_FIELDS:
++    if spec is not None and spec.id == "rv.Size":
+         rv = row.get("rv") or {}
+         explicit = units.get(field) or units.get("rv.Size") or units.get("rv.size")
+         currency = (
+@@ -273,13 +379,15 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
+         )
+         return currency if isinstance(currency, str) and currency else None
+     record = _field_record(row, field, period)
+-    if record is None and field.startswith("cp1.ratio.") and period not in (None, ""):
++    if record is None and spec is not None and spec.periodic and period not in (None, ""):
+         return None
+-    prefix, _, suffix = field.rpartition(".")
+-    names = (f"{prefix}.{k}" for k in _field_keys(prefix, suffix)) if prefix else (field,)
+-    fb = row.get(f"{field}.unit", row.get("unit"))
+-    fallback = next((units[k] for k in names if units.get(k) is not None), fb)
++    stated = next(
++        (units[name] for name in _unit_names(field, spec) if units.get(name) is not None), None
++    )
++    fallback = stated if stated is not None else row.get(f"{field}.unit", row.get("unit"))
+     unit = record.get("unit", fallback) if isinstance(record, Mapping) else fallback
++    if not (isinstance(unit, str) and unit) and spec is not None and spec.row_path == "rv":
++        unit = spec.unit  # the registry's unit stands in for a market figure that states none
+     return unit if isinstance(unit, str) and unit else None
+ 
+ 
+@@ -289,15 +397,15 @@ def field_unit(row: Row, field: str, period: object = None) -> str | None:
+ 
+ 
+ def alert_unit(row: Row, field: str, period: str | None) -> str | None:
+-    """Unit of a level alert, including implicit units of live Coverage measures."""
++    """Unit for a level alert, including the level's implicit units."""
+     if field in _RV_SIZE_FIELDS:
+         row = dict(row, currency=None)  # trading currency alone does not state the size unit
+     default = "" if field.startswith("cp2.factor.") else _ALERT_UNITS.get(field)
+     return field_unit(row, field, period) or default
+ 
+ 
+-def _field(row: Row, field: str, period: object) -> Any:
+-    value = _field_record(row, field, period)
++def _field(row: Row, field: str, period: object, instruments: bool = False) -> Any:
++    value = _field_record(row, field, period, instruments=instruments)
+     value = value.get("value") if isinstance(value, Mapping) else value
+     return value.isoformat() if isinstance(value, date) else value
+ 
+@@ -312,23 +420,35 @@ def _compare(op: str, value: Any, bound: Any) -> bool:
+     return bool(value == bound) if op == "eq" else bool(_ORDERED[op](value, bound))
+ 
+ 
+-def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
++def _matches(
++    row: Row,
++    node: Mapping[str, Any],
++    period: object,
++    instruments: bool,
++    *,
++    legacy_cells: Row | None = None,
++) -> bool:
+     op = node["op"]
+     if op in ("and", "or"):
+-        matches = (_matches(row, child, period) for child in node["children"])
++        matches = (
++            _matches(row, child, period, instruments, legacy_cells=legacy_cells)
++            for child in node["children"]
++        )
+         return all(matches) if op == "and" else any(matches)
+     if op == "not":
+-        return not _matches(row, node["child"], period)
++        return not _matches(row, node["child"], period, instruments, legacy_cells=legacy_cells)
+     field = node["field"]
+-    numeric = _is_numeric_field(field) and op != "contains_literal"
+-    value = _field(row, field, period)
++    cell = legacy_cells.get(field, {}) if legacy_cells is not None and legacy_field(field) else None
++    numeric = op != "contains_literal" and (cell is not None or _is_numeric_field(field))
++    value = cell.get("value") if cell is not None else _field(row, field, period, instruments)
+     if numeric:
+         value = _number(value)
+     if (
+         op == "between"
+         and "unit" in node
+         and not _is_missing(value)
+-        and node["unit"] != _field_unit(row, field, period)
++        and node["unit"]
++        != (cell.get("unit") if cell is not None else _field_unit(row, field, period))
+     ):
+         return False
+     return _eval_leaf(node, op, value, numeric=numeric)
+@@ -407,17 +527,20 @@ def _period_grain(grain: object, period: tuple[str, ...]) -> an.CohortKey | None
+ 
+ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.CohortEvaluation:
+     period, metric = spec.get("periodKey"), spec.get("cohortMetric")
+-    if not isinstance(period, str) or not isinstance(metric, str):
++    if not isinstance(period, str) or not isinstance(metric, str) or not metric:
+         return None, 0, ()
+     parts = tuple(period.split(":"))
++    metric_keys = vocab.resolve_metric(metric).row_keys  # the stated key first
+     observations = []
+     for row in rows:
+         state = {"Unverified": "unverified", "Test preview": "preview"}.get(row.get("runState", ""))
+         if state and spec.get("includeUnverified") is not True:
+             counts[state] += 1
+             continue
+-        values = (row.get("ratios") or {}).get(period) or {}
+-        value, grain = values.get(metric), values.get("cohort_key")
++        ratios = row.get("ratios")
++        values = (ratios.get(period) if isinstance(ratios, Mapping) else None) or {}
++        value = next((values[key] for key in metric_keys if key in values), None)
++        grain = values.get("cohort_key")
+         if isinstance(value, Mapping):
+             grain, value = value.get("cohort_key", grain), value.get("value")
+         # One observation per issuer: an instrument row carries its issuer's key as `issuerKey`.
+@@ -434,12 +557,15 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
+ def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False) -> QueryResult:
+     spec = validate_query_spec(spec)
+     node, period = spec.get("filter"), spec.get("periodKey")
++    instruments = spec.get("mode") == "instruments"
+     terms = spec.get("search", "").casefold().split()
+     rows = []
+     for row in universe:
+         fields = (row.get(k) or "" for k in ("qualitativeText", "name"))
+         text = "\n".join(fields).casefold() if terms else ""
+-        if (node is None or _matches(row, node, period)) and all(t in text for t in terms):
++        if (node is None or _matches(row, node, period, instruments)) and all(
++            t in text for t in terms
++        ):
+             rows.append(row)
+     counts = {"unverified": 0, "preview": 0, "missing": 0}
+     stats, n, excluded = _cohort(rows, spec, counts)
+@@ -452,7 +578,9 @@ def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False)
+         desc, field = item.get("dir") == "desc", item["field"]
+         numeric = _is_numeric_field(field)
+         rows.sort(
+-            key=lambda row: _sort_key(_field(row, field, period), desc, numeric=numeric),
++            key=lambda row: _sort_key(
++                _field(row, field, period, instruments), desc, numeric=numeric
++            ),
+             reverse=desc,
+         )
+     page = spec.get("page", {})
+diff --git a/react_frontend/coverage_engine/screens_v2_eval.py b/react_frontend/coverage_engine/screens_v2_eval.py
+index 51e4e72fd..25731f781 100644
+--- a/react_frontend/coverage_engine/screens_v2_eval.py
++++ b/react_frontend/coverage_engine/screens_v2_eval.py
+@@ -149,6 +149,13 @@ def _advances_in_period_kind(previous: str | None, current: str | None) -> bool:
+     return old_kind == new_kind and old_end < new_end
+ 
+ 
++def _engine_group(group: str) -> str:
++    try:
++        return period_key(group)
++    except UnknownPeriod:
++        return group.replace("/", ":", 1)  # retain lookup for older, free-text saved groups
++
++
+ def _leg_crossing(level: Row, key: str, state: Row, before: Row) -> Pair | None:
+     field, op, line = level["field"], level["op"], Decimal(level["level"])
+     cur = state["legValues"].get(field, {}).get(key, {})
+@@ -172,7 +179,12 @@ def _issuer_crossing(
+         old_tranches = before.get("rvTranches", {})
+         if key not in tranches or key not in old_tranches or tranches[key] != old_tranches[key]:
+             return None
+-    alias = screens_v2._LEGACY_FIELDS.get(field, field.removeprefix("legacy:"))
++    spec = qe._registered(field) if not qe.legacy_field(field) else None
++    alias = (
++        spec.v1_column.partition(":")[2]
++        if spec and spec.v1_column
++        else field.removeprefix("legacy:")
++    )
+     values, units = before.get("values", {}), before.get("units", {})
+     prior = values.get(field, values.get(alias, {})).get(key)
+     if isinstance(prior, str):
+@@ -185,7 +197,7 @@ def _issuer_crossing(
+ def _crossing(level: Row, key: str, state: Row, before: Row, *, latest: bool) -> str | None:
+     field, op = level["field"], level["op"]
+     current, group = state.get("periods", {}).get(key), before.get("group")
+-    default_prev = group.replace("/", ":", 1) if group else current
++    default_prev = _engine_group(group) if group else current
+     previous = before.get("periods", {}).get(key, default_prev)
+     issuer_ratio = field.startswith("cp1.ratio.")
+     advancing_ratio = issuer_ratio and current != previous
+@@ -246,10 +258,12 @@ def _issuer_tranches(rows: Iterable[Row], tranches: dict[str, str | None]) -> It
+ 
+ 
+ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply | None) -> Row:
+-    node, group = screen["filter"], screen["period"].get("groupId", "").replace("/", ":", 1)
++    node, group = screen["filter"], _engine_group(screen["period"].get("groupId", ""))
++    instruments = screen.get("subView") == "instruments"
++    scope = qe._Scope(instruments=instruments)
+     legacy_fields = set()
+     for leaf in _leaves(node):  # the store validates the filter structure
+-        qe._check_leaf(leaf, leaf["op"], legacy=legacy is not None)
++        qe._check_leaf(leaf, leaf["op"], scope, legacy=legacy is not None)
+         if qe.legacy_field(leaf["field"]):
+             legacy_fields.add(leaf["field"])
+     matched_vals: Values = {level["field"]: {} for level in screen["notify"]["levels"]}
+@@ -257,7 +271,6 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
+     leg_vals: dict[str, Values] = {metric: {} for metric in matched_vals}
+     matched_legs: dict[str, set[str]] = {}
+     names, periods = {}, {}
+-    instruments = screen.get("subView") == "instruments"
+     rv_tranches: dict[str, str | None] = {}
+     if not instruments and any(metric.startswith("rv.") for metric in matched_vals):
+         rows = _issuer_tranches(rows, rv_tranches)
+@@ -274,7 +287,13 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
+         }
+         signal_7d = bool(news.get(key, {}).get("count7d"))
+         complete = dict(row.get("completeness", {}), signal_7d=signal_7d)
+-        matched = qe._matches(dict(row, completeness=complete, **cells), node, lookup_period)
++        matched = qe._matches(
++            dict(row, completeness=complete),
++            node,
++            lookup_period,
++            instruments,
++            legacy_cells=cells if legacy is not None else None,
++        )
+         if matched:
+             names[key] = row["name"]
+             matched_legs.setdefault(key, set()).add(leg)
+diff --git a/react_frontend/coverage_engine/service.py b/react_frontend/coverage_engine/service.py
+index 5d50353b8..f003b99d6 100644
+--- a/react_frontend/coverage_engine/service.py
++++ b/react_frontend/coverage_engine/service.py
+@@ -12,6 +12,7 @@ from itertools import product
+ from threading import Lock
+ from typing import Any, cast
+ 
++from deploy_workflow import coverage_vocabulary as vocab
+ from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
+ from deploy_workflow.http_base import check_deadline
+ 
+@@ -25,6 +26,7 @@ from .snapshot_store import SnapshotEntry, SnapshotExpired, SnapshotKey, Snapsho
+ type Envelope = dict[str, Any]
+ type Context = tuple[Row, Row]
+ type Trace = tuple[str, Row, Row, Row]
++type SnapshotBuild = tuple[SnapshotKey, Callable[[], Mapping[str, Any]]]
+ 
+ 
+ def _checked[T](items: Iterable[T]) -> Iterable[T]:
+@@ -61,8 +63,8 @@ def _resident(owner: str, record: Row) -> Trace:
+ class CoverageService:
+     ring: SnapshotRing
+     authorizer: CoverageAuthorizer
+-    key_builder: Callable[[Principal], SnapshotKey]
+-    universe_builder: Callable[[Principal], Mapping[str, Any]]
++    key_builder: Callable[[Principal], SnapshotKey | SnapshotBuild]
++    universe_builder: Callable[[Principal], Mapping[str, Any]] | None = None
+     watchlist_store: WatchlistStore | None = None
+     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+     _latest_by_principal: dict[str, str] = field(default_factory=dict, init=False)
+@@ -91,6 +93,14 @@ class CoverageService:
+             self._prune()
+             return SnapshotExpired(self._latest_by_principal.get(owner, ""), revision)
+ 
++    def _prepare_snapshot(self, principal: Principal) -> SnapshotBuild:
++        prepared = self.key_builder(principal)
++        if isinstance(prepared, tuple):
++            return prepared
++        if self.universe_builder is None:
++            raise TypeError("A snapshot key must supply a universe builder.")
++        return prepared, partial(self.universe_builder, principal)
++
+     def _resolve_entry(self, principal: Principal, revision: str | None) -> SnapshotEntry:
+         owner = _principal_key(principal)
+         if revision is not None:
+@@ -99,13 +109,13 @@ class CoverageService:
+             if (entry := self._live(revision)) and entry.payload.get("_coveragePrincipal") == owner:
+                 return entry
+             raise self._expired(owner, revision)
+-        key = self.key_builder(principal)
++        key, build_universe = self._prepare_snapshot(principal)
+         key = replace(key, caller_watchlist_revision=f"{owner}:{key.caller_watchlist_revision}")
+         resident: dict[str, Trace] = {}
+ 
+         def build() -> Row:
+             check_deadline()
+-            payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
++            payload = dict(build_universe(), _coveragePrincipal=owner)
+             traces = payload.pop("traces", None) or {}
+             resident.update((tid, _resident(owner, rec)) for tid, rec in traces.items())
+             return payload
+@@ -182,9 +192,11 @@ class CoverageService:
+         self._authorize(principal, {})
+         entry = self._resolve_entry(principal, requested_revision)
+         payload = entry.payload
+-        data = qe.build_meta(payload.get("universe", ()), rv_loaded=payload.get("rvLoaded", False))
++        rows = payload.get("universe", ())
++        data = qe.build_meta(rows, rv_loaded=payload.get("rvLoaded", False))
+         data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
+         data.update(project.metadata(payload, principal, self.authorizer))
++        data["unavailableFields"] = project.unavailable_fields(rows)
+         store, account = self.watchlist_store, principal.account
+         data["watchlists"] = (
+             store.list_for(account) if store and account and principal.mode != "preview" else []
+@@ -194,8 +206,8 @@ class CoverageService:
+     def query(self, principal: Principal, payload: Row) -> Envelope:
+         context = self._authorize(principal, payload)
+         scope, ref = context
+-        normalized = qe.validate_query_spec(payload)
+         instruments = project.instrument_mode(payload)
++        normalized = qe.validate_query_spec(payload)
+         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+         owner = entry.payload["_coveragePrincipal"]
+         watchlist = self._watchlist(principal, scope) if scope["kind"] == "watchlist" else None
+@@ -204,8 +216,9 @@ class CoverageService:
+         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
+             return self._envelope(entry, cached)
+         rows = self._rows(principal, entry, scope, watchlist=watchlist)
+-        projected = _checked(project.project_rows(rows, ref, instruments))
+-        result = qe.evaluate_query(cast(Sequence[Row], projected), normalized)
++        projected = tuple(_checked(project.project_rows(rows, ref, instruments)))
++        project.require_supplied(self._query_fields(normalized), projected)
++        result = qe.evaluate_query(cast(Sequence[Row], _checked(projected)), normalized)
+         check_deadline()
+         tid = result.cohort_trace_id
+         trace_id = self._register(entry, context, result.traces[tid]) if tid else None
+@@ -213,6 +226,8 @@ class CoverageService:
+         stats.pop("operands", None)
+         data = {"rows": result.rows, "totalCount": result.total_count, "cohortStats": stats or None}
+         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
++        # Issuer rows read the representative tranche (coverage_market._senior); say so.
++        data["instrumentBasis"] = None if instruments else "representative_tranche"
+         data["cohortQualifyingCount"] = result.cohort_qualifying_count
+         data["cohortExcluded"] = result.cohort_excluded
+         self.ring.put_response(entry.revision, owner, "query", key, data)
+@@ -268,16 +283,25 @@ class CoverageService:
+         )
+         if len(entities) > 20 or len(metrics) > 6:
+             raise qe.QueryError("series: at most 20 entities and 6 metrics")
++        for metric in metrics:
++            project.require_supplied([project.metric_spec(metric).id])
+         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+         rows = {row["key"]: row for row in self._rows(principal, entry, context[0])}
+         selected = ((k, m) for k, m in product(entities, metrics) if k in rows)
+         points = {(k, m): project.series_points(rows[k], m) for k, m in selected}
++        carried = {period for line in points.values() for period in line}
+         if "periods" not in payload:
+             observed = dict.fromkeys(period for line in points.values() for period in line)
+             known = [period for period in entry.payload.get("periods", ()) if period in observed]
+             periods = project.default_periods([*known, *observed])
++        else:
++            periods = list(dict.fromkeys(project.series_period(p, carried) for p in periods))
+         if len(periods) > 40:
+             raise qe.QueryError("series: at most 40 periods")
++        if not isinstance(anchor := payload.get("anchorPeriod"), (str, type(None))):
++            raise qe.QueryError("invalid_period")
++        if anchor:  # empty means absent, as `periodKey` does
++            payload = dict(payload, anchorPeriod=project.series_period(anchor, carried))
+         data = project.transform(points, periods, payload, partial(self._register, entry, context))
+         return self._envelope(entry, data)
+ 
+@@ -290,6 +314,7 @@ class CoverageService:
+         period, benchmark_id = payload.get("periodKey"), payload.get("benchmarkId")
+         if any(v is not None and not isinstance(v, str) for v in (benchmark_id, period)):
+             raise qe.QueryError("invalid benchmarkId or periodKey")
++        period = qe._check_period(period)
+         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+         projected = list(
+             project.project_rows(self._rows(principal, entry, scope), ref, instruments)
+@@ -309,17 +334,45 @@ class CoverageService:
+         data = {"columns": columns, "benchmarkId": benchmark and benchmark["key"]}
+         return self._envelope(entry, data)
+ 
++    @staticmethod
++    def _query_fields(spec: Row) -> list[str]:
++        fields = qe.spec_fields(spec)
++        if metric := spec.get("cohortMetric"):
++            fields.append(metric)
++        return fields
++
++    @staticmethod
++    def _export_columns(payload: Row, *, instruments: bool) -> list[str]:
++        """The requested columns the export may carry, as requested.
++
++        Drop malformed ids, unavailable legacy ids, and fields that are not exportable in
++        the requested mode. An unknown canonical id is refused by name."""
++        columns = []
++        for name in project.strings(payload.get("columns", ("issuer.name",)), "columns"):
++            if not qe._allowed(name):
++                continue
++            legacy = name.startswith(vocab.LEGACY)
++            if (spec := qe._registered(name)) is None:
++                if legacy:
++                    continue  # a v1 column with no v2 counterpart is dropped, as before
++                raise qe.QueryError("unknown_field", detail=name)
++            if legacy and spec.supply != vocab.LIVE:
++                continue  # a v1 column live rows do not carry is dropped, as before
++            if spec.export and (instruments or "issuers" in spec.modes):
++                columns.append(name)
++        return columns
++
+     def export_csv(self, principal: Principal, payload: Row) -> tuple[bytes, str]:
+         scope, ref = self._authorize(principal, payload)
+         instruments = project.instrument_mode(payload)
+-        fields = project.strings(payload.get("columns", ("issuer.name",)), "columns")
+-        columns = [f for f in fields if qe._allowed(f) and (instruments or project.issuer_field(f))]
++        columns = self._export_columns(payload, instruments=instruments)
+         if not columns:
+             raise qe.QueryError("export: at least one permitted column is required")
+         spec = qe.validate_query_spec(dict(payload, page={}))
+         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+-        rows = project.project_rows(self._rows(principal, entry, scope), ref, instruments)
+-        result = qe.evaluate_query(cast(Sequence[Row], rows), spec, unpaged=True)
++        rows = tuple(project.project_rows(self._rows(principal, entry, scope), ref, instruments))
++        project.require_supplied([*self._query_fields(spec), *columns], rows)
++        result = qe.evaluate_query(rows, spec, unpaged=True)
+         period = spec.get("periodKey")
+         cells = (tuple(project.csv_cell(row, f, period) for f in columns) for row in result.rows)
+         numeric = {i for i, f in enumerate(columns) if qe._is_numeric_field(f)}
+diff --git a/react_frontend/coverage_engine/service_projections.py b/react_frontend/coverage_engine/service_projections.py
+index 085274624..696b1abb8 100644
+--- a/react_frontend/coverage_engine/service_projections.py
++++ b/react_frontend/coverage_engine/service_projections.py
+@@ -9,6 +9,7 @@ from fractions import Fraction
+ from math import isfinite
+ from typing import Any
+ 
++from deploy_workflow import coverage_vocabulary as vocab
+ from deploy_workflow.http_base import check_deadline
+ 
+ from . import analytics, statements
+@@ -22,8 +23,7 @@ _IDENTIFIERS = {"bloomberg", "figi"}
+ _REC_MAPS = ("recommendations", "recByReference")
+ _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
+ _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
+-_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_representativeTranche"}
+-_REVERSE_ALIASES = {value: key for key, value in qe._ALIASES.items()}
++_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_recommendationLevelBp", "_representativeTranche"}
+ _LEGS = ("instruments", "tranches")
+ _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
+ 
+@@ -157,8 +157,11 @@ def project_rows(rows: Iterable[Row], ref: Row, instruments: bool) -> Iterator[R
+     for source in rows:
+         row = recommended(source, ref, instruments)
+         legs = next((row[k] or () for k in _LEGS if k in row), None)
+-        if not instruments or legs is None:
++        if not instruments:
+             yield row
++        elif legs is None:
++            # No legs: the issuer's own row, so its key is the issuer's (row_record stays strict).
++            yield {"issuerKey": row["key"]} | row
+         else:
+             market = _MARKET | {"rv", "size_currency", "sizecurrency", "quote_date", "quotedate"}
+             market |= {"tranchekey", "tab", "line", "tabkind", *_IDENTIFIERS, *_LEGS}
+@@ -229,11 +232,21 @@ def default_periods(observed: Iterable[str]) -> list[str]:
+     return unique if unparsed else sorted(unique, key=chronological)
+ 
+ 
++def metric_spec(metric: str) -> vocab.FieldSpec:
++    """The CP-1 ratio a series metric names, in any spelling; else `unknown_field` naming it."""
++    try:
++        return vocab.resolve_metric(metric)
++    except vocab.UnknownField:
++        raise qe.QueryError("unknown_field", detail=metric) from None
++
++
+ def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
++    """The points of one ratio, found under the name asked for or any row key of its metric."""
++    spec = metric_spec(metric)
+     series = _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
+-    key = metric.removeprefix("cp1.ratio.")
+-    keys = (metric, *qe._field_keys("cp1.ratio", key), _REVERSE_ALIASES.get(key, key))
+-    points = next((series[name] for name in keys if name in series), ())
++    short = spec.id.removeprefix("cp1.ratio.")
++    names = (metric, metric.removeprefix("cp1.ratio."), short, *spec.row_keys)
++    points = next((series[name] for name in names if name in series), ())
+     return {point["period"]: qe._number(point.get("value")) for point in points}
+ 
+ 
+@@ -242,7 +255,7 @@ def transform(
+ ) -> dict[str, Any]:
+     requested = payload.get("transform", "raw")
+     mode: analytics.SeriesMode = "indexed" if requested == "indexed_100" else requested
+-    anchor = payload.get("anchorPeriod")
++    anchor = payload.get("anchorPeriod") or None  # "" is absent, as series() already treats it
+     index = next((i for i, p in enumerate(periods) if p == anchor), -1)
+     raw = {str(i): [line.get(p) for p in periods] for i, line in enumerate(points.values())}
+     result = analytics.transform_series(
+@@ -276,18 +289,24 @@ def _rounded_fraction(parts: analytics.FractionTrace) -> str:
+     return str(analytics._rounded(exact))
+ 
+ 
+-def _metric_fields(row: Row, period: str | None) -> dict[str, str]:
++def _metric_fields(row: Row, period: str | None) -> dict[str, tuple[str, str]]:
++    """Each comparable field the row carries: matching id -> (result key, field as spelt).
++
++    The row's own keys are enumerated, so a ratio the vocabulary does not list is still compared.
++    Rows are matched on the registry id, so `rv.zSpread` and `rv.z_spread` are one field. A
++    cp1 ratio keeps the row's own spelling as its result key (`cp1.ratio.net_leverage`)."""
+     cp1 = _mapping(row.get("cp1"))
+     dated = _mapping(cp1.get("ratios")).get(period) if period else cp1.get("ratio")
+     cells = _mapping(_mapping(row.get("ratios")).get(period, dated))
+     fields = set(row) | {f"rv.{k}" for k in _mapping(row.get("rv"))}
+     fields.update(f"cp1.ratio.{key}" for key in cells)
+-    result = {"rating.rank": "rating.rank"}
++    result = {"rating.rank": ("rating.rank", "rating.rank")}
+     for field in sorted(fields, reverse=True):
+         if qe._is_numeric_field(field) or field.startswith("rv.") and issuer_field(field):
+-            group, _, key = field.rpartition(".")
+-            canonical = "rv.Size" if field == "rv.size" else f"{group}.{qe._ALIASES.get(key, key)}"
+-            result.setdefault(canonical, field)
++            spec = qe._spec_of(field)
++            matching = spec.id if spec is not None else field
++            shown = field if spec is not None and spec.row_path == "cp1.ratio" else matching
++            result.setdefault(matching, (shown, field))
+     return result
+ 
+ 
+@@ -367,8 +386,9 @@ def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
+             {k: v for k, v in f.items() if not k.startswith("cp1.ratio.")}
+             for f in (fields, bench_fields)
+         )
+-    for field in fields.keys() & bench_fields.keys():
+-        own, other = fields[field], bench_fields[field]
++    for matching in fields.keys() & bench_fields.keys():
++        shown, own = fields[matching]
++        other = bench_fields[matching][1]
+         value = qe._number(qe._field(row, own, period))
+         base = qe._number(qe._field(benchmark, other, period))
+         if value is None or base is None:
+@@ -379,7 +399,7 @@ def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
+         with localcontext() as ctx:
+             scale = min(value.as_tuple().exponent, base.as_tuple().exponent)
+             ctx.prec = max(1, max(value.adjusted(), base.adjusted()) - int(scale) + 2)
+-            deltas[field] = value - base
++            deltas[shown] = value - base
+     return deltas
+ 
+ 
+@@ -399,4 +419,45 @@ def metadata(payload: Row, principal: Principal, auth: CoverageAuthorizer) -> di
+ 
+ def csv_cell(row: Row, field: str, period: str | None) -> Any:
+     value = qe._field(row, field, period)
+-    return row.get(field[3:]) if value is None and not issuer_field(field) else value
++    if field == "rec.final" and value is not None and row.get("status") == "proposed":
++        return f"{value} (Proposed)"
++    if value is not None or issuer_field(field):
++        return value
++    # An identifier a projected tranche carries on the leg itself, under any key the field reads.
++    spec = qe._spec_of(field)
++    keys = spec.row_keys if spec is not None else (field[3:],)
++    return next((row[key] for key in keys if key in row), None)
++
++
++def _available(spec: vocab.FieldSpec, rows: Sequence[Row]) -> bool:
++    return spec.supply == vocab.LIVE or (
++        spec.supply.startswith("gated:")
++        and any(vocab.row_record(row, spec, None) is not None for row in rows)
++    )
++
++
++def unavailable_fields(rows: Sequence[Row] = ()) -> list[dict[str, str]]:
++    """The fields unavailable before the caller selects a recommendation reference."""
++    return [
++        {"id": spec.id, "reason": spec.supply}
++        for spec in vocab.fields()
++        if not _available(spec, rows)
++    ]
++
++
++def require_supplied(fields: Iterable[str], rows: Sequence[Row] = ()) -> None:
++    """Refuse fields missing from the authorized projection, naming the field and its gate."""
++    for field in dict.fromkeys(fields):
++        spec = vocab.resolve(field)
++        if not _available(spec, rows):
++            raise qe.QueryError("field_not_available", detail=f"{spec.id}: {spec.supply}")
++
++
++def series_period(text: str, carried: set[str]) -> str:
++    """A requested series period as the engine key; text in neither grammar must be carried."""
++    try:
++        return vocab.period_key(text)
++    except vocab.UnknownPeriod:
++        if text in carried:
++            return text
++        raise qe.QueryError("unknown_period", detail=text) from None
+diff --git a/react_frontend/market.py b/react_frontend/market.py
+index 357753464..a74eeb69b 100644
+--- a/react_frontend/market.py
++++ b/react_frontend/market.py
+@@ -897,7 +897,7 @@ def _decode_value(item: list[Any]) -> RvValue:
+         raise ValueError("a stored value has the wrong number of parts")
+     token = _operand(item, 2) if len(item) == 3 else None
+     text = _operand(item, 1)
+-    if kind == "n":
++    if kind in {"n", "bp"}:
+         return RvValue(_stored_number(text), token)
+     if kind == "d":
+         return RvValue(_stored_date(text), token)
+@@ -982,7 +982,12 @@ def _decode_block(tab: str, found: Mapping[str, Any]) -> Block:
+ 
+ 
+ def _tab_values(position: int, tab: TabRead) -> tuple[object, ...]:
+-    rows = [{"line": row.line, "values": _encode_cells(row.values)} for row in tab.rows]
++    rows = []
++    for row in tab.rows:
++        found: dict[str, object] = {"line": row.line, "values": _encode_cells(row.values)}
++        if row.mid_3y_dm_non_percent:
++            found["mid_3y_dm_non_percent"] = True
++        rows.append(found)
+     return (
+         position,
+         tab.tab,
+@@ -1005,15 +1010,28 @@ def _stored_label(value: object, allowed: tuple[str, ...]) -> str:
+     return label
+ 
+ 
++def _decode_row(title: str, found: Mapping[str, Any]) -> RvRow:
++    encoded = found["values"]
++    values = _decode_cells(encoded)
++    dm = values.get("Mid 3Y DM")
++    accepted = dm is not None and isinstance(dm.value, Decimal) and dm.token is None
++    # Earlier writers used 'bp' only for accepted, non-percent DM cells.
++    legacy_marker = accepted and encoded["Mid 3Y DM"][0] == "bp"
++    marker = found.get("mid_3y_dm_non_percent", legacy_marker)
++    if not isinstance(marker, bool) or (marker and not accepted):
++        raise ValueError("a stored discount margin format marker is invalid")
++    # Earlier writers could mark a sub-bp figure. Keep the cell and apply D309 to its basis.
++    return RvRow(
++        title, _whole(found["line"]), values, marker and rv_book.has_discount_margin_bp_basis(dm)
++    )
++
++
+ def _decode_tab(row: Mapping[str, Any]) -> TabRead:
+     """Strict: every structural field has the type the encoder wrote, or it is a ValueError."""
+     title = _stored_text(row["tab"])
+     if row["kept"] not in {0, 1} or type(row["kept"]) is not int:
+         raise ValueError("a stored kept mark is not 0 or 1")
+-    rows = tuple(
+-        RvRow(title, _whole(found["line"]), _decode_cells(found["values"]))
+-        for found in _list_of(json.loads(row["rows_json"]))
+-    )
++    rows = tuple(_decode_row(title, found) for found in _list_of(json.loads(row["rows_json"])))
+     return TabRead(
+         title,
+         _stored_text(row["result"]),
+diff --git a/react_frontend/screens.py b/react_frontend/screens.py
+index 877701c58..3699fb5b6 100644
+--- a/react_frontend/screens.py
++++ b/react_frontend/screens.py
+@@ -33,6 +33,7 @@ from deploy_workflow.accounts import screens as store_mod
+ from deploy_workflow.accounts import screens_v2
+ from deploy_workflow.accounts import store as account_store
+ from deploy_workflow.accounts.watchlists import WatchlistStore
++from deploy_workflow.coverage_vocabulary import fields
+ from deploy_workflow.cp2_scorecard import FACTORS
+ from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
+ from deploy_workflow.signal import issuer_view, issuers
+@@ -40,7 +41,7 @@ from deploy_workflow.signal import store as signal_store
+ from deploy_workflow.signal.store import StoreError
+ 
+ from . import coverage_typed
+-from .coverage_engine import query_engine, screens_v2_eval, statements
++from .coverage_engine import screens_v2_eval, statements
+ from .coverage_engine.authz import AuthzDenied, Principal
+ from .failure_streak import FailureStreak
+ from .market import MarketStoreCorrupt
+@@ -65,15 +66,15 @@ class _ScreenRequest(NamedTuple):
+ 
+ 
+ _MAX_BODY = 64 * 1024
+-_V2_LEVEL_FIELDS = (
+-    query_engine.NUMERIC_FIELDS
+-    | {
+-        "cp1.ratio.net_leverage",
+-        *(f"cp1.ratio.{key}" for key in statements.RATIO_METRICS),
+-        *(field for field in screens_v2.V1_FIELD_ALIASES.values() if not field.startswith("rv.")),
+-        *(f"cp2.factor.{name}" for name in FACTORS),
+-    }
+-) - {field for field in query_engine.NUMERIC_FIELDS if field.startswith("rv.")}
++_V2_LEVEL_FIELDS = {
++    "rating.rank",
++    "rec.credit_score",
++    "rec.valuation_score",
++    "cp1.ratio.net_leverage",
++    *(f"cp1.ratio.{key}" for key in statements.RATIO_METRICS),
++    *(spec.id for spec in fields() if spec.periodic and spec.v1_column),
++    *(f"cp2.factor.{name}" for name in FACTORS),
++}
+ MARKET_MEASURES = ("dm", "spread", "yield")
+ _AGENCY = {"moodys": "Moody's", "sp": "S&P", "fitch": "Fitch"}
+ 
+@@ -1272,8 +1273,7 @@ def _spec_guard(call: Callable[[], Any], context: str) -> Any:
+ 
+ 
+ def _check_v2_levels(body: Mapping[str, Any]) -> None:
+-    """The v1 level rule on a v2 body: each string `notify.levels[].field`, read back to its
+-    legacy id, must be a numeric Coverage data field. Other shapes are the store's to refuse."""
++    """Accept native alert measures and numeric legacy ids; the store checks the shape."""
+     notify = body.get("notify")
+     levels = notify.get("levels") if isinstance(notify, Mapping) else None
+     if not isinstance(levels, list):
+@@ -1281,10 +1281,16 @@ def _check_v2_levels(body: Mapping[str, Any]) -> None:
+     allowed = level_fields()
+     for level in levels:
+         field = level.get("field") if isinstance(level, Mapping) else None
+-        if not isinstance(field, str):
++        if not isinstance(field, str) or field in _V2_LEVEL_FIELDS:
+             continue
+-        if field not in _V2_LEVEL_FIELDS and screens_v2.legacy_field(field) not in allowed:
+-            raise store_mod.ScreenError("a level takes a numeric Coverage data field id")
++        try:
++            valid = screens_v2.legacy_field(field) in allowed
++        except store_mod.ScreenError:
++            valid = False  # No usable legacy field to evaluate a level against.
++        if not valid:
++            raise _spec_error(
++                400, "invalid_screen", "a level takes a numeric Coverage data field id"
++            )
+ 
+ 
+ def _put_v2(
+diff --git a/src/deploy_workflow/accounts/screens.py b/src/deploy_workflow/accounts/screens.py
+index c6d57dc86..b268e2915 100644
+--- a/src/deploy_workflow/accounts/screens.py
++++ b/src/deploy_workflow/accounts/screens.py
+@@ -423,10 +423,10 @@ def _public(
+     return result
+ 
+ 
+-def _validate(record: object, schema: int) -> dict[str, Any]:
++def _validate(record: object, schema: int, *, stored_period: object = None) -> dict[str, Any]:
+     from deploy_workflow.accounts.screens_v2 import validate_v2
+ 
+-    return validate(record) if schema == 1 else validate_v2(record)
++    return validate(record) if schema == 1 else validate_v2(record, stored_period=stored_period)
+ 
+ 
+ def _check_schema(schema: int) -> None:
+@@ -634,7 +634,7 @@ class Store:
+         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+             raise RevisionConflict("screen revision changed", current=row["revision"])
+         stored = _public(row, schema=schema, project_v1=options.get("project_v1"))
+-        clean = _validate(record, schema)
++        clean = _validate(record, schema, stored_period=stored.get("period"))
+         if owns_screen:
+             self._check_share(account, clean)
+             if clean["shared"]:
+diff --git a/src/deploy_workflow/accounts/screens_v2.py b/src/deploy_workflow/accounts/screens_v2.py
+index fdc058e12..a8c41ddb0 100644
+--- a/src/deploy_workflow/accounts/screens_v2.py
++++ b/src/deploy_workflow/accounts/screens_v2.py
+@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
+ from decimal import Decimal
+ from typing import Any
+ 
++from deploy_workflow import coverage_vocabulary as vocab
+ from deploy_workflow.accounts import screens
+ from deploy_workflow.accounts.screens import ScreenError, decimal_text
+ 
+@@ -13,20 +14,6 @@ _VIEWS = {
+     "scatter": ("charts_compare", "scatter"),
+ }
+ _LEGACY_VIEWS = {pair: view for view, pair in _VIEWS.items()}
+-_FIELDS = {
+-    "cp-1/coverage-data/net-leverage": "cp1.ratio.net_lev",
+-    "cp-1/coverage-data/gross-leverage": "cp1.ratio.gross_lev",
+-    "cp-1/coverage-data/interest-cover": "cp1.ratio.int_cov",
+-    "dm": "rv.mid_3y_dm",
+-    "yield": "rv.mid_ytm",
+-}
+-V1_FIELD_ALIASES = _FIELDS
+-_COLUMNS = {
+-    ("mkt:" if key in ("dm", "yield") else "fact:") + key: val for key, val in _FIELDS.items()
+-}
+-_LEGACY_FIELDS = {val: key for key, val in _FIELDS.items()}
+-_LEGACY_COLUMNS = {val: key for key, val in _COLUMNS.items()}
+-_LEGACY = "legacy:"
+ _TIE_BREAK = {"field": "issuer.key", "dir": "asc"}
+ _LISTS = {
+     "run.state": "state",
+@@ -60,14 +47,18 @@ _REFERENCES = {"none": (), "standing": ("key",), "run": ("key", "runFolder"), "w
+ 
+ 
+ def _field(field: str, *, column: bool = False) -> str:
+-    # Escape alternate spellings, unknown IDs and spread (distinct from OAS and Z-spread).
+-    return (_COLUMNS if column else _FIELDS).get(field, _LEGACY + field)
++    # The vocabulary escapes alternate spellings, unknown IDs and spread (distinct from OAS and
++    # Z-spread) as `legacy:<id>`.
++    return vocab.from_v1(field, column=column)
+ 
+ 
+ def _legacy_field(field: str, *, column: bool = False) -> str:
+-    if field.startswith(_LEGACY):
+-        return _text(field.removeprefix(_LEGACY))
+-    return (_LEGACY_COLUMNS if column else _LEGACY_FIELDS).get(field, field)
++    if field.startswith(vocab.LEGACY):
++        return _text(field.removeprefix(vocab.LEGACY))
++    try:
++        return vocab.to_v1(field, column=column)
++    except vocab.UnknownField:
++        raise ScreenError("v2_screen_requires_schema_2") from None
+ 
+ 
+ legacy_field = _legacy_field  # public: the v2 PUT route reads a level's field back to its v1 id
+@@ -216,7 +207,7 @@ def _ast(value: object, depth: int = 1, remaining: int = _MAX_PREDICATES) -> int
+     return remaining - 1
+ 
+ 
+-def validate_v2(record: object) -> dict[str, Any]:
++def validate_v2(record: object, *, stored_period: object = None) -> dict[str, Any]:
+     """Validate a v2 body and drop the server-owned identity and revision."""
+     one = _object(record, _REQUIRED, *_PUBLIC, *_FLAGS, "trend", "notify")
+     if type(one["schemaVersion"]) is not int or one["schemaVersion"] != 2:
+@@ -243,6 +234,7 @@ def validate_v2(record: object) -> dict[str, Any]:
+     if flags["deskDefault"] and not flags["shared"]:
+         raise ScreenError("a desk default must be a shared screen")
+     body = {key: one[key] for key in _REQUIRED} | flags
++    body["period"] = _period(one["period"], stored_period)
+     if scope["kind"] == "sector" and "value" in scope:
+         body["scope"] = {"kind": "sector", "sector": scope["value"]}
+     body["name"] = _text(_text(one["name"]).strip(), 80)
+@@ -252,6 +244,18 @@ def validate_v2(record: object) -> dict[str, Any]:
+     return body
+ 
+ 
++def _period(period: Mapping[str, Any], stored_period: object) -> dict[str, Any]:
++    """Canonicalize a group id and allow an existing free-text period to be saved as written."""
++    if period["mode"] != "group":
++        return dict(period)
++    try:
++        return {**period, "groupId": vocab.group_id(period["groupId"])}
++    except vocab.UnknownPeriod:
++        if period == stored_period:
++            return dict(period)
++        raise ScreenError("a group period id must be like FY/2024-Q4 or FQ:2024-Q3") from None
++
++
+ def _legacy_filters(v2: Mapping[str, Any]) -> dict[str, Any]:
+     filters: dict[str, Any] = {"ranges": {}, "trend": v2.get("trend")}
+     for leaf in v2["filter"].get("children", []):
+diff --git a/src/deploy_workflow/coverage_vocabulary.py b/src/deploy_workflow/coverage_vocabulary.py
+index 814775865..e461bfaed 100644
+--- a/src/deploy_workflow/coverage_vocabulary.py
++++ b/src/deploy_workflow/coverage_vocabulary.py
+@@ -228,6 +228,8 @@ def _build() -> tuple[FieldSpec, ...]:
+                 row_path="taxonomy",
+                 row_keys=keys,
+                 v1_filter=filter_id,
++                # today's spelling (the row key) keeps working beside the camel-case id
++                aliases=(f"taxonomy.{keys[0]}",) if keys[0] != name else (),
+             )
+         )
+     _add_rv(add)
+@@ -526,11 +528,16 @@ def to_v1(field: str, *, column: bool = False) -> str:
+     """The exact inverse of `from_v1`.
+ 
+     A `legacy:` id is returned as written, unchecked: a caller that must refuse bad text
+-    validates it itself (as `screens_v2._legacy_field` does).
++    validates it itself (as `screens_v2._legacy_field` does). Any other id is returned only if it
++    is one of the five stored ids; a v2 id outside them has no v1 spelling and raises
++    `UnknownField`, so a caller never gets a field id of the other family back by accident.
+     """
+     if field.startswith(LEGACY):
+         return field.removeprefix(LEGACY)
+-    return (_TO_V1_COLUMN if column else _TO_V1).get(field, field)
++    old = (_TO_V1_COLUMN if column else _TO_V1).get(field)
++    if old is None:
++        raise UnknownField(field)
++    return old
+ 
+ 
+ # --- period ids (section 3.3) ---------------------------------------------------------------
+@@ -575,8 +582,8 @@ def _first(data: object, keys: tuple[str, ...]) -> object:
+ 
+ 
+ def _ratio_data(row: Mapping[str, Any], period: object) -> object:
+-    ratios = row.get("ratios") or {}
+-    if period in ratios:
++    ratios = row.get("ratios")  # a non-mapping `ratios` is absent, not an error
++    if isinstance(ratios, Mapping) and period in ratios:
+         return ratios[period]
+     cp1 = row.get("cp1")
+     if not isinstance(cp1, Mapping):
+@@ -587,9 +594,15 @@ def _ratio_data(row: Mapping[str, Any], period: object) -> object:
+     return periods.get(period) if isinstance(periods, Mapping) else None
+ 
+ 
+-def row_record(row: Mapping[str, Any], spec: FieldSpec, period: object) -> object | None:
++def row_record(
++    row: Mapping[str, Any], spec: FieldSpec, period: object, *, instruments: bool = False
++) -> object | None:
+     """The value (or record) a row carries for `spec`, on the paths the query engine reads.
+ 
++    `period` is an engine key (`period_key`) or empty; the caller normalises it. With
++    `instruments`, the row is a tranche row: its own `key` is the tranche's, so `issuer.key` reads
++    `issuerKey` alone and is None when the row has none.
++
+     A periodic field reads `ratios[period]`, else `cp1.ratio` (latest) or `cp1.ratios[period]`. A
+     field with a row path reads that mapping under `spec.row_keys` in order; a row's own dotted
+     key (`rv.quote_date`) wins for the latest period. Fields computed per query or per tranche
+@@ -601,6 +614,8 @@ def row_record(row: Mapping[str, Any], spec: FieldSpec, period: object) -> objec
+     """
+     if not spec.row_keys:
+         return None
++    if instruments and spec.id == "issuer.key":
++        return row.get("issuerKey")
+     if spec.periodic:
+         nested = _first(_ratio_data(row, period), spec.row_keys)
+         if period not in (None, ""):
+diff --git a/src/deploy_workflow/recommendation.py b/src/deploy_workflow/recommendation.py
+index 7d240642d..030037c38 100644
+--- a/src/deploy_workflow/recommendation.py
++++ b/src/deploy_workflow/recommendation.py
+@@ -142,6 +142,7 @@ class Instrument:
+     rating_bucket: str
+     level_bp: Decimal | None
+     price: Decimal | None
++    key: str | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -661,6 +662,7 @@ def _tie_key(item: Instrument) -> tuple[object, ...]:
+         item.rating_bucket,
+         _number_key(item.level_bp),
+         _number_key(item.price),
++        item.key or "",
+     )
+ 
+ 
+diff --git a/src/deploy_workflow/reference_portfolios.py b/src/deploy_workflow/reference_portfolios.py
+index b4e71addc..e2b97f6f8 100644
+--- a/src/deploy_workflow/reference_portfolios.py
++++ b/src/deploy_workflow/reference_portfolios.py
+@@ -1464,12 +1464,12 @@ def _is_link(path: Path) -> bool:
+     )
+ 
+ 
+-def _read(path: Path) -> Any:
++def _read_bytes(path: Path) -> bytes:
+     if _is_link(path.parent) or _is_link(path):
+         raise OSError("linked portfolio store paths are not accepted")
+     descriptor = regular_open(path, os.O_RDONLY | flags("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC"))
+     with os.fdopen(descriptor, "rb") as stream:
+-        return json.load(stream)
++        return stream.read()
+ 
+ 
+ def _write(path: Path, content: Mapping[str, object]) -> None:
+@@ -1520,9 +1520,14 @@ class Store:
+     def load(self, key: str) -> Portfolio:
+         """The key's current set. Raises `NotStored` when there is none and `StoreError` when
+         the file cannot be read or was written by another version."""
++        return self.load_with_source(key)[0]
++
++    def load_with_source(self, key: str) -> tuple[Portfolio, bytes]:
++        """Return the holdings and the exact bytes used to decode them from one file handle."""
+         path = self._path(key)
+         try:
+-            stored = _read(path)
++            source = _read_bytes(path)
++            stored = json.loads(source)
+             if type(stored["schema"]) is not int or stored["schema"] not in READS:
+                 raise StoreError(
+                     f"The stored portfolio '{key}' cannot be read: it was written as version "
+@@ -1538,7 +1543,7 @@ class Store:
+                 f"The stored portfolio '{key}' cannot be read: its file is damaged or is not a "
+                 "stored portfolio."
+             ) from error
+-        return found
++        return found, source
+ 
+     def keys(self) -> tuple[str, ...]:
+         """Every key with a stored set or a recorded failure, in name order."""
+@@ -1557,7 +1562,7 @@ class Store:
+         """The failed refresh recorded since the key's current set was stored, if any."""
+         path = self._path(key, ".failure.json")
+         try:
+-            stored = _read(path)
++            stored = json.loads(_read_bytes(path))
+             return Failure(str(stored["message"]), _utc(datetime.fromisoformat(stored["at"])))
+         except (FileNotFoundError, NotADirectoryError):
+             return None
+@@ -1567,15 +1572,17 @@ class Store:
+             ) from error
+ 
+ 
+-def _summary(store: Store, key: str, scope: Scope) -> Summary:
+-    """The key's listing: its stored set, its recorded failure, and what of either cannot be read
+-    (a damaged failure record does not hide a good set)."""
++def _listed_set(
++    store: Store, key: str, scope: Scope
++) -> tuple[Summary, Portfolio | None, bytes | None]:
++    """Build the listing from the same holdings read returned to the caller."""
+     known = STANDING.get(key) if scope == "standing" else None
+     listed = Summary(key, known.name if known else key, known.kind if known else None, scope)
+     errors: list[str] = []
+     found: Portfolio | None = None
++    source: bytes | None = None
+     try:
+-        found = store.load(key)
++        found, source = store.load_with_source(key)
+     except NotStored:
+         pass
+     except StoreError as error:
+@@ -1593,7 +1600,11 @@ def _summary(store: Store, key: str, scope: Scope) -> Summary:
+             stored_at=found.stored_at,
+             positions=len(found.positions),
+         )
+-    return replace(listed, error=" ".join(errors) or None)
++    return replace(listed, error=" ".join(errors) or None), found, source
++
++
++def _summary(store: Store, key: str, scope: Scope) -> Summary:
++    return _listed_set(store, key, scope)[0]
+ 
+ 
+ # --- Questions -----------------------------------------------------------------------------------
+diff --git a/src/deploy_workflow/run_start/standing_portfolios.py b/src/deploy_workflow/run_start/standing_portfolios.py
+index 9600b0801..b76936eca 100644
+--- a/src/deploy_workflow/run_start/standing_portfolios.py
++++ b/src/deploy_workflow/run_start/standing_portfolios.py
+@@ -135,8 +135,17 @@ def _entry(item: portfolios.Summary) -> dict[str, Any]:
+ def listing(layout: Layout) -> dict[str, Any]:
+     """``{"portfolios": [...]}``: each standing reference, in ``STANDING`` order, as the store holds
+     it. Read from the store alone: nothing is fetched."""
+-    listed = portfolios.list_portfolios(_store(layout))
+-    return {"portfolios": [_entry(item) for item in listed if item.key in portfolios.STANDING]}
++    return {"portfolios": [item for item, _, _ in capture(layout)]}
++
++
++def capture(
++    layout: Layout,
++) -> Iterator[tuple[dict[str, Any], portfolios.Portfolio | None, bytes | None]]:
++    """Yield each standing listing entry with the holdings and bytes that produced it."""
++    store = _store(layout)
++    for key in portfolios.STANDING:
++        summary, portfolio, source = portfolios._listed_set(store, key, "standing")
++        yield _entry(summary), portfolio, source
+ 
+ 
+ # --- Fetching -------------------------------------------------------------------------------------
+diff --git a/src/deploy_workflow/rv_book.py b/src/deploy_workflow/rv_book.py
+index d729b89aa..1bcdc750b 100644
+--- a/src/deploy_workflow/rv_book.py
++++ b/src/deploy_workflow/rv_book.py
+@@ -209,11 +209,22 @@ class RvValue:
+         return self.value is not None
+ 
+ 
++def has_discount_margin_bp_basis(dm: RvValue | None) -> bool:
++    """A supported non-percent discount margin with magnitude of at least one bp (D309)."""
++    return (
++        dm is not None
++        and isinstance(dm.value, Decimal)
++        and dm.token is None
++        and dm.value.copy_abs() >= 1
++    )
++
++
+ @dataclass(frozen=True)
+ class RvRow:
+     tab: str
+     line: int  # sheet row number, 1-based
+     values: Mapping[str, RvValue]
++    mid_3y_dm_non_percent: bool = False  # has an unambiguous basis for valuation
+ 
+ 
+ @dataclass(frozen=True)
+@@ -418,6 +429,8 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
+     if is_error(cell.text):
+         return RvValue(None, token=cell.text)
+     if name in _NUMERIC:
++        if name == "Mid 3Y DM" and cell.percent_format:
++            return RvValue(None, token=_shown(cell))
+         return _number(cell)
+     if name in {"Maturity", "Next Call Date", "Quote Date"}:
+         bounded = len(cell.text) <= _MAX_LEXEME and (not cell.date_format or _bounded(cell.text))
+@@ -594,14 +607,12 @@ def _header_problem(header: _Header) -> str | None:
+ def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRow, ...]:
+     names = _TABLE_NAMES if header.kind == TAB_KIND_LEGACY_ISSUER else _ROW_COLUMNS
+     columns = _first_columns(header, names)
+-    return tuple(
+-        RvRow(
+-            title,
+-            number,
+-            MappingProxyType({name: _value(name, _at(cells, pos)) for pos, name, _ in columns}),
+-        )
+-        for number, cells in _body(rows, header)
+-    )
++    found = []
++    for number, cells in _body(rows, header):
++        values = {name: _value(name, _at(cells, pos)) for pos, name, _ in columns}
++        bp_basis = has_discount_margin_bp_basis(values.get("Mid 3Y DM"))
++        found.append(RvRow(title, number, MappingProxyType(values), bp_basis))
++    return tuple(found)
+ 
+ 
+ def _tab(
+diff --git a/tests/test_coverage_query_engine.py b/tests/test_coverage_query_engine.py
+index 74a3ce424..8e59c4f02 100644
+--- a/tests/test_coverage_query_engine.py
++++ b/tests/test_coverage_query_engine.py
+@@ -12,7 +12,7 @@ from react_frontend.coverage_engine import query_engine as qe
+ 
+ USD = ("FY", "2024-Q4", "consolidated", "percent", "USD")
+ PERIOD = "FY:2024-Q4"
+-SPEC = {"periodKey": PERIOD, "cohortMetric": "gm"}
++SPEC = {"periodKey": PERIOD, "cohortMetric": "gross_margin"}
+ 
+ 
+ def test_search_and_sort_use_allowlisted_fields() -> None:
+@@ -73,7 +73,7 @@ def _ratio_row(key: str, value: int, grain: an.CohortKey | None) -> qe.Row:
+     cell: dict[str, object] = {"value": Decimal(value)}
+     if grain is not None:
+         cell["cohort_key"] = grain
+-    return {"key": key, "ratios": {PERIOD: {"gm": cell, "cohort_key": USD}}}
++    return {"key": key, "ratios": {PERIOD: {"gross_margin": cell, "cohort_key": USD}}}
+ 
+ 
+ @pytest.mark.parametrize(
+@@ -97,7 +97,7 @@ def test_typed_cohort_period_and_below_threshold_diagnostics(grain: an.CohortKey
+     reasons = {"c": "Conflicting issuer observations", "d": "Mismatched cohort"}
+     assert dict(result.cohort_excluded) == reasons
+     assert qe.evaluate_query(rows, SPEC | {"cohortKey": grain}).cohort_qualifying_count == 0
+-    missing = {"key": "m", "ratios": {PERIOD: {"gm": None, "cohort_key": USD}}}
++    missing = {"key": "m", "ratios": {PERIOD: {"gross_margin": None, "cohort_key": USD}}}
+     assert qe.evaluate_query([missing], SPEC).cohort_excluded == (("m", "Missing finite value"),)
+ 
+ 
+@@ -271,3 +271,264 @@ def test_numeric_equality_honours_include_missing_like_the_text_path() -> None:
+     assert [row["key"] for row in result.rows] == ["a", "c", "d"]
+     node = node | {"includeMissing": False}
+     assert [r["key"] for r in qe.evaluate_query(rows, {"filter": node}).rows] == ["a"]
++
++
++# --- T2: the engine reads the one vocabulary -------------------------------------------------
++
++
++def _live_row(key: str, value: str, period: str = "FY:2024-Q4", stated: str = "net_debt_to_ebitda"):
++    return {"key": key, "ratios": {period: {stated: {"value": Decimal(value), "unit": "x"}}}}
++
++
++_BETWEEN = {"op": "between", "field": "cp1.ratio.net_lev", "min": "3", "max": "5"}
++
++
++@pytest.mark.parametrize("period", ["FY:2024-Q4", "FY/2024-Q4"])
++@pytest.mark.parametrize(
++    "field",
++    ["cp1.ratio.net_lev", "cp1.ratio.net_leverage", "legacy:cp-1/leverage/net-debt-ebitda"],
++)
++def test_between_matches_a_live_shaped_row_in_either_period_grammar(
++    period: str, field: str
++) -> None:
++    rows = [
++        _live_row("in", "4.0"),
++        _live_row("out", "9.0"),
++        _live_row("other", "4.0", "FY:2023-Q4"),
++    ]
++    result = qe.evaluate_query(rows, {"filter": _BETWEEN | {"field": field}, "periodKey": period})
++    assert [row["key"] for row in result.rows] == ["in"]
++
++
++def test_a_quarter_row_is_matched_by_the_stored_quarter_id() -> None:
++    rows = [_live_row("q", "4.0", "FQ:2024-Q3")]
++    for period in ("Q/2024-Q3", "FQ:2024-Q3"):
++        result = qe.evaluate_query(rows, {"filter": _BETWEEN, "periodKey": period})
++        assert [row["key"] for row in result.rows] == ["q"]
++
++
++def test_the_validated_spec_is_rewritten_to_canonical_ids() -> None:
++    spec = {
++        "filter": {"op": "and", "children": [_BETWEEN | {"field": "cp1.ratio.net_leverage"}]},
++        "sort": [{"field": "legacy:cp-1/leverage/net-debt-ebitda", "dir": "asc"}],
++        "periodKey": "Q/2024-Q3",
++        "cohortMetric": "gross_margin",
++    }
++    out = qe.validate_query_spec(spec)
++    assert out["filter"]["children"][0]["field"] == "cp1.ratio.net_lev"
++    assert out["sort"] == [{"field": "cp1.ratio.net_lev", "dir": "asc"}]
++    assert out["periodKey"] == "FQ:2024-Q3"
++    assert out["cohortMetric"] == "cp1.ratio.gross_margin"
++    assert spec["periodKey"] == "Q/2024-Q3"  # the caller's spec is not mutated
++
++
++def test_cohort_metric_spellings_give_the_same_statistics() -> None:
++    rows = [_ratio_row(k, i, USD) for i, k in enumerate("abc", 1)]
++    plain = qe.evaluate_query(rows, SPEC).cohort_stats
++    for metric in ("cp1.ratio.gross_margin", "gross_margin"):
++        assert qe.evaluate_query(rows, SPEC | {"cohortMetric": metric}).cohort_stats == plain
++    assert plain is not None and plain.count == 3
++
++
++def test_cohort_metric_reads_the_stated_key_of_a_registered_ratio() -> None:
++    cell = {"net_debt_to_ebitda": Decimal(3), "cohort_key": USD}
++    rows = [
++        {"key": k, "ratios": {PERIOD: dict(cell, net_debt_to_ebitda=Decimal(i))}}
++        for i, k in enumerate("abc", 1)
++    ]
++    stats = qe.evaluate_query(rows, {"periodKey": PERIOD, "cohortMetric": "net_lev"}).cohort_stats
++    assert stats is not None and stats.count == 3
++
++
++def test_a_row_with_both_leverage_keys_reads_the_stated_one() -> None:
++    row = {"key": "a", "ratios": {PERIOD: {"net_debt_to_ebitda": "4.0", "net_leverage": "9.0"}}}
++    node = {"op": "eq", "field": "cp1.ratio.net_lev", "value": "4.0"}
++    assert qe.evaluate_query([row], {"filter": node, "periodKey": PERIOD}).total_count == 1
++    assert qe._field(row, "cp1.ratio.net_lev", PERIOD) == "4.0"
++
++
++def test_instruments_mode_issuer_key_returns_that_issuers_tranches() -> None:
++    legs = [
++        {"key": "t1", "issuerKey": "iss-a"},
++        {"key": "t2", "issuerKey": "iss-a"},
++        {"key": "t3", "issuerKey": "iss-b"},
++    ]
++    node = {"op": "eq", "field": "issuer.key", "value": "iss-a"}
++    result = qe.evaluate_query(legs, {"mode": "instruments", "filter": node})
++    assert [row["key"] for row in result.rows] == ["t1", "t2"]
++
++
++def test_instruments_mode_never_reads_a_tranche_key_as_an_issuer_key() -> None:
++    legs = [{"key": "t1"}, {"key": "t2", "issuerKey": "iss-a"}]
++    node = {"op": "eq", "field": "issuer.key", "value": "t1"}
++    assert qe.evaluate_query(legs, {"mode": "instruments", "filter": node}).total_count == 0
++    assert qe._field(legs[0], "issuer.key", None, instruments=True) is None
++    assert qe._field(legs[0], "issuer.key", None) == "t1"  # issuers mode: the row is the issuer
++
++
++def test_a_non_mapping_ratios_is_absent_not_a_type_error() -> None:
++    row = {"key": "a", "ratios": "unavailable", "cp1": {"ratio": {"net_leverage": "4.0"}}}
++    node = {"op": "eq", "field": "cp1.ratio.net_lev", "value": "4.0"}
++    assert qe.evaluate_query([row], {"filter": node}).total_count == 1
++    assert qe.evaluate_query([row], {"filter": node, "periodKey": PERIOD}).total_count == 0
++
++
++def test_registry_unit_fills_an_rv_field_only() -> None:
++    row = {"key": "a", "rv": {"mid_3y_dm": "300"}, "cp1": {"ratio": {"gross_margin": "40"}}}
++    assert qe.field_unit(row, "rv.mid_3y_dm", None) == "bps"
++    assert qe.field_unit(row, "rv.zSpread", None) == "bps"
++    assert qe.field_unit(row, "cp1.ratio.gross_margin", None) is None
++    assert qe.field_unit(dict(row, units={"rv.mid_3y_dm": "pts"}), "rv.mid_3y_dm", None) == "pts"
++
++
++def test_an_unregistered_but_well_formed_id_is_unknown_not_invalid() -> None:
++    for bad in ("cp1.ratio.nope", "rv.nope", "legacy:nope", "taxonomy.l9"):
++        with pytest.raises(qe.QueryError) as error:
++            qe.validate_query_spec({"filter": {"field": bad, "op": "is_missing"}})
++        assert (error.value.code, error.value.status) == ("unknown_field", 400)
++        assert error.value.detail == bad
++    with pytest.raises(qe.QueryError) as error:
++        qe.validate_query_spec({"sort": [{"field": "cp1.ratio.nope", "dir": "asc"}]})
++    assert error.value.code == "unknown_field"
++
++
++def test_an_instruments_only_id_is_refused_in_issuers_mode_for_filter_and_sort() -> None:
++    for mode in (None, "issuers"):
++        extra = {} if mode is None else {"mode": mode}
++        for spec in (
++            {"filter": {"field": "rv.Bloomberg", "op": "is_missing"}},
++            {"sort": [{"field": "tranche.identity", "dir": "asc"}]},
++        ):
++            with pytest.raises(qe.QueryError) as error:
++                qe.validate_query_spec(spec | extra)
++            assert error.value.code == "field_requires_instruments_mode"
++    qe.validate_query_spec(
++        {"mode": "instruments", "filter": {"field": "rv.Bloomberg", "op": "is_missing"}}
++    )
++
++
++@pytest.mark.parametrize("value", ["same_tranche", "any_tranche"])
++def test_instrument_match_mode_null_or_ruled_value_is_accepted_where_it_cannot_matter(
++    value: str,
++) -> None:
++    leaf = {"field": "rv.mid_3y_dm", "op": "gte", "value": 100}
++    qe.validate_query_spec({"instrumentMatchMode": None, "filter": leaf})
++    with pytest.raises(qe.QueryError) as error:
++        qe.validate_query_spec({"instrumentMatchMode": value, "filter": leaf})
++    assert error.value.code == "instrument_match_mode_unruled"
++    with pytest.raises(qe.QueryError) as error:
++        qe.validate_query_spec({"instrumentMatchMode": "both", "mode": "instruments"})
++    assert error.value.code == "invalid_spec"
++
++
++def test_trend_null_is_accepted() -> None:
++    qe.validate_query_spec({"trend": None})
++    with pytest.raises(qe.QueryError) as error:
++        qe.validate_query_spec({"trend": {"field": "x"}})
++    assert error.value.code == "trend_not_supported"
++
++
++def test_empty_period_means_latest_and_text_in_neither_grammar_is_refused() -> None:
++    for period in (None, ""):
++        assert qe.validate_query_spec({"periodKey": period})["periodKey"] == period
++    for bad in ("FY2025", "Q:2024-Q3", "FQ/2024-Q3", "YTD:2024-Q3", " FY:2024-Q4"):
++        with pytest.raises(qe.QueryError) as error:
++            qe.validate_query_spec({"periodKey": bad})
++        assert (error.value.code, error.value.detail) == ("unknown_period", bad)
++
++
++# --- T2 fix round 1 ---------------------------------------------------------------------------
++
++_GATED = {"field": "rec.final", "op": "eq", "value": "Buy"}
++_HARMLESS = {"field": "issuer.name", "op": "contains_literal", "value": "a"}
++
++
++def test_logic_nodes_are_rebuilt_from_known_keys_only() -> None:
++    smuggled = {"op": "not", "child": _GATED, "children": [_HARMLESS]}
++    out = qe.validate_query_spec({"filter": smuggled})["filter"]
++    assert out == {"op": "not", "child": _GATED}
++    nested = {"op": "and", "children": [smuggled, {**_HARMLESS, "extra": 1}]}
++    assert qe.spec_fields(qe.validate_query_spec({"filter": nested})) == [
++        "rec.final",
++        "issuer.name",
++    ]
++    grouped = {"op": "or", "children": [_HARMLESS], "child": _GATED}
++    assert qe.spec_fields(qe.validate_query_spec({"filter": grouped})) == ["issuer.name"]
++
++
++def test_a_not_node_with_non_list_children_is_no_type_error() -> None:
++    node = {"op": "not", "child": _HARMLESS, "children": 5}
++    assert qe.validate_query_spec({"filter": node})["filter"] == {"op": "not", "child": _HARMLESS}
++
++
++@pytest.mark.parametrize("metric", [5, ["x"], {"a": 1}, True, 1.5])
++def test_a_non_string_cohort_metric_is_unknown_field(metric: object) -> None:
++    with pytest.raises(qe.QueryError) as error:
++        qe.evaluate_query([_ratio_row("a", 1, USD)], {"periodKey": PERIOD, "cohortMetric": metric})
++    assert (error.value.code, error.value.status) == ("unknown_field", 400)
++    assert error.value.detail
++
++
++def test_an_empty_cohort_metric_is_absent_everywhere() -> None:
++    spec = {"periodKey": PERIOD, "cohortMetric": ""}
++    assert qe.validate_query_spec(spec)["cohortMetric"] == ""
++    result = qe.evaluate_query([_ratio_row("a", 1, USD)], spec)
++    assert result.cohort_stats is None and result.cohort_qualifying_count == 0
++    qe.evaluate_query([_ratio_row("a", 1, USD)], spec | {"cohortMetric": None})
++
++
++def test_every_refusal_names_the_value_and_truncates_it() -> None:
++    cases = (
++        ({"filter": {"field": " x", "op": "is_missing"}}, "invalid_field", " x"),
++        ({"sort": [{"field": " x", "dir": "asc"}]}, "invalid_sort", " x"),
++        ({"trend": {"w": 1}}, "trend_not_supported", "trend"),
++        ({"instrumentMatchMode": "both"}, "invalid_spec", "both"),
++        (
++            {
++                "instrumentMatchMode": "same_tranche",
++                "filter": {"field": "rv.oas", "op": "is_missing"},
++            },
++            "instrument_match_mode_unruled",
++            "rv.oas",
++        ),
++    )
++    for spec, code, text in cases:
++        with pytest.raises(qe.QueryError) as error:
++            qe.validate_query_spec(spec)
++        assert error.value.code == code and text in error.value.detail, code
++    with pytest.raises(qe.QueryError) as error:
++        qe.validate_query_spec({"filter": {"field": "x" * 500, "op": "is_missing"}})
++    assert error.value.code == "invalid_field" and len(error.value.detail) == 120
++
++
++# --- T2 fix round 2 ---------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    ("entry", "named"),
++    [
++        ({"field": "issuer.name", "dir": "up"}, "up"),
++        ({"field": "issuer.name"}, "None"),
++        ({"field": "issuer.name", "dir": "ASC"}, "ASC"),
++        ({"field": " x", "dir": "asc"}, " x"),
++        ("junk", "junk"),
++    ],
++)
++def test_invalid_sort_names_the_bad_part(entry: object, named: str) -> None:
++    with pytest.raises(qe.QueryError) as error:
++        qe.validate_query_spec({"sort": [entry]})
++    assert (error.value.code, error.value.detail) == ("invalid_sort", named)
++
++
++def test_remaining_refusals_name_their_cause() -> None:
++    with pytest.raises(qe.QueryError) as error:
++        qe.validate_query_spec([1])  # type: ignore[arg-type]
++    assert (error.value.code, error.value.detail) == ("invalid_spec", "list")
++    with pytest.raises(qe.QueryError) as error:
++        qe.validate_query_spec({"filter": {"op": "not", "children": [_HARMLESS]}})
++    assert (error.value.code, error.value.detail) == ("invalid_filter", "not")
++    leaf = {"field": "issuer.name", "value": "a"}
++    for field in ("issuer.name", "cp1.ratio.nope"):
++        with pytest.raises(qe.QueryError) as error:
++            qe.validate_query_spec({"filter": {"op": "NOT", "child": leaf | {"field": field}}})
++        assert (error.value.code, error.value.detail) == ("unknown_operator", "NOT")
+diff --git a/tests/test_coverage_vocabulary.py b/tests/test_coverage_vocabulary.py
+index 92ea047b5..b309b8b99 100644
+--- a/tests/test_coverage_vocabulary.py
++++ b/tests/test_coverage_vocabulary.py
+@@ -130,26 +130,64 @@ def test_codec_round_trip_from_v1(v1: str, column: bool) -> None:
+     assert to_v1(from_v1(v1, column=column), column=column) == v1
+ 
+ 
++# The five ids of the screen store, as the store wrote them before the vocabulary existed.
++STORED_FIELDS = {
++    "cp-1/coverage-data/net-leverage": "cp1.ratio.net_lev",
++    "cp-1/coverage-data/gross-leverage": "cp1.ratio.gross_lev",
++    "cp-1/coverage-data/interest-cover": "cp1.ratio.int_cov",
++    "dm": "rv.mid_3y_dm",
++    "yield": "rv.mid_ytm",
++}
++STORED_COLUMNS = {
++    "fact:cp-1/coverage-data/net-leverage": "cp1.ratio.net_lev",
++    "fact:cp-1/coverage-data/gross-leverage": "cp1.ratio.gross_lev",
++    "fact:cp-1/coverage-data/interest-cover": "cp1.ratio.int_cov",
++    "mkt:dm": "rv.mid_3y_dm",
++    "mkt:yield": "rv.mid_ytm",
++}
++
++
+ @pytest.mark.parametrize("column", [False, True])
+ def test_codec_round_trip_to_v1(column: bool) -> None:
+-    table = screens_v2._COLUMNS if column else screens_v2._FIELDS
++    table = STORED_COLUMNS if column else STORED_FIELDS
+     for v2 in (*table.values(), "legacy:spread"):
+         assert from_v1(to_v1(v2, column=column), column=column) == v2
+ 
+ 
+-def test_codec_equals_screens_v2_tables() -> None:
+-    for v1, v2 in screens_v2._FIELDS.items():
++def test_codec_equals_the_stored_tables() -> None:
++    for v1, v2 in STORED_FIELDS.items():
+         assert from_v1(v1) == v2
+-    for v1, v2 in screens_v2._COLUMNS.items():
++    for v1, v2 in STORED_COLUMNS.items():
+         assert from_v1(v1, column=True) == v2
+     for v1 in (*UNKNOWN, "dm:x", "mkt:spread", "fact:dm"):
+-        assert from_v1(v1) == screens_v2._field(v1)
+-        assert from_v1(v1, column=True) == screens_v2._field(v1, column=True)
++        assert from_v1(v1) == f"legacy:{v1}"
++        assert from_v1(v1, column=True) == f"legacy:{v1}"
++
++
++def test_screens_v2_codec_is_the_vocabulary_codec() -> None:
++    for v1, v2 in STORED_FIELDS.items():
++        assert screens_v2._field(v1) == v2
++        assert screens_v2._legacy_field(v2) == v1
++    for v1, v2 in STORED_COLUMNS.items():
++        assert screens_v2._field(v1, column=True) == v2
++        assert screens_v2._legacy_field(v2, column=True) == v1
++    assert screens_v2._field("spread") == "legacy:spread"
++    assert screens_v2._legacy_field("legacy:spread") == "spread"
+ 
+ 
+ def test_codec_is_exactly_the_five_ids() -> None:
+     mapped = {s.id for s in fields() if s.v1_column}
+-    assert mapped == set(screens_v2._FIELDS.values())
++    assert mapped == set(STORED_FIELDS.values())
++
++
++def test_to_v1_refuses_a_non_legacy_id_outside_the_five() -> None:
++    for text in ("run.state", "rv.oas", "dm", "cp1.ratio.gross_margin", ""):
++        with pytest.raises(UnknownField) as caught:
++            to_v1(text)
++        assert str(caught.value) == text
++        with pytest.raises(UnknownField):
++            to_v1(text, column=True)
++    assert to_v1("legacy:x") == "x"
+ 
+ 
+ def test_codec_never_raises() -> None:
+@@ -205,8 +243,20 @@ def test_rv_covers_row_columns_with_numbers_equal_to_numeric() -> None:
+     assert {key for key, s in rv.items() if s.kind == "number"} == numeric
+ 
+ 
+-def test_query_engine_aliases_are_row_keys_of_one_spec() -> None:
+-    for key, alias in query_engine._ALIASES.items():
++# The aliases the query engine read rows by before the vocabulary replaced its table.
++ENGINE_ALIASES = {
++    "deskGroup": "desk_group",
++    "subGroup": "sub_group",
++    "quote_date": "quoteDate",
++    "zSpread": "z_spread",
++    "net_lev": "net_leverage",
++    "bloomberg": "Bloomberg",
++    "figi": "FIGI",
++}
++
++
++def test_former_engine_aliases_are_row_keys_of_one_spec() -> None:
++    for key, alias in ENGINE_ALIASES.items():
+         assert any(key in s.row_keys and alias in s.row_keys for s in fields()), (key, alias)
+ 
+ 
+@@ -218,10 +268,25 @@ def test_query_engine_rv_pricing_keys_match() -> None:
+ def test_screens_v2_lists_equal_v1_filters() -> None:
+     expected = {**screens_v2._LISTS, "completeness.signal_7d": "news7d"}
+     assert {s.id: s.v1_filter for s in fields() if s.v1_filter} == expected
++    assert screens_v2._LISTS == {
++        "run.state": "state",
++        "run.sector": "sector",
++        "taxonomy.l1": "sectorL1",
++        "taxonomy.l2": "sectorL2",
++        "rating.bucket": "rating",
++        "rv.tenor_bucket": "tenor",
++        "run.pathway": "pathway",
++    }
+ 
+ 
+ def test_screens_v2_rating_basis_equals_v1_basis() -> None:
+     assert {s.id: s.v1_basis for s in fields() if s.v1_basis} == screens_v2._RATINGS
++    assert screens_v2._RATINGS == {
++        "rating.bucket": "composite",
++        "rating.moodys": "moodys",
++        "rating.sp": "sp",
++        "rating.fitch": "fitch",
++    }
+ 
+ 
+ def test_legacy_ids_are_registered_in_react_frontend() -> None:
+@@ -500,7 +565,13 @@ def test_date_kinds_equal_rv_book_dates() -> None:
+ 
+ 
+ def test_index_build_leaks_no_loop_variables() -> None:
+-    assert not [name for name in vars(cv) if name.startswith("_spec_") or name == "_legacy"]
++    # The names the build and index loops bind; none may survive as a module attribute.
++    loop_names = {
++        "spec", "name", "column", "same", "old", "out", "add", "short", "stated", "other", "v1",
++        "factor", "measure", "agency", "key", "header", "span", "filter_id", "keys", "index",
++        "legacy", "kind", "found", "pattern",
++    }  # fmt: skip
++    assert not loop_names & vars(cv).keys()
+ 
+ 
+ def test_duplicate_legacy_id_raises() -> None:
+@@ -519,7 +590,8 @@ def test_period_functions_refuse_non_text(bad: object) -> None:
+ 
+ @pytest.mark.parametrize("v1", ["spread", "cp-1/coverage-data/revenue", "x" * 40, "a b"])
+ def test_to_v1_legacy_matches_screens_v2(v1: str) -> None:
+-    assert to_v1(from_v1(v1)) == screens_v2._legacy_field(from_v1(v1)) == v1
++    assert to_v1(from_v1(v1)) == v1
++    assert screens_v2._legacy_field(f"legacy:{v1}") == v1
+ 
+ 
+ def test_to_v1_leaves_text_validation_to_the_caller() -> None:
+@@ -537,3 +609,32 @@ def test_unregistered_field_is_refused_not_read_from_the_row() -> None:
+ 
+ def test_computed_field_is_not_read_from_a_row_group() -> None:
+     assert row_record({"bench": {"oas": 3}}, resolve("bench.oas"), None) is None
++
++
++# --- T2: row_record guards ---------------------------------------------------------------------
++
++
++def test_row_record_treats_a_non_mapping_ratios_as_absent() -> None:
++    spec = resolve("cp1.ratio.net_lev")
++    row = {"ratios": "unavailable", "cp1": {"ratio": {"net_leverage": 4}, "ratios": ["x"]}}
++    assert row_record(row, spec, None) == 4
++    assert row_record(row, spec, "FY:2024-Q4") is None
++    assert row_record({"ratios": 7}, spec, "FY:2024-Q4") is None
++
++
++def test_row_record_reads_the_stated_key_before_the_others() -> None:
++    spec = resolve("cp1.ratio.net_lev")
++    both = {"ratios": {"FY:2024-Q4": {"net_leverage": 9, "net_debt_to_ebitda": 4}}}
++    assert row_record(both, spec, "FY:2024-Q4") == 4
++
++
++def test_issuer_key_of_an_instrument_row_is_never_the_tranche_key() -> None:
++    spec = resolve("issuer.key")
++    assert row_record({"key": "t1", "issuerKey": "iss"}, spec, None, instruments=True) == "iss"
++    assert row_record({"key": "t1"}, spec, None, instruments=True) is None
++    assert row_record({"key": "iss"}, spec, None) == "iss"
++
++
++def test_taxonomy_snake_case_spellings_stay_aliases() -> None:
++    assert resolve("taxonomy.desk_group").id == "taxonomy.deskGroup"
++    assert resolve("taxonomy.sub_group").id == "taxonomy.subGroup"
+diff --git a/tests/test_coverage_wiring_refusals_answer_key.py b/tests/test_coverage_wiring_refusals_answer_key.py
+new file mode 100644
+index 000000000..138bc2552
+--- /dev/null
++++ b/tests/test_coverage_wiring_refusals_answer_key.py
+@@ -0,0 +1,155 @@
++"""Independent answer key for coverage wiring T2: engine and service refusals."""
++
++from __future__ import annotations
++
++from pathlib import Path
++from typing import Any
++
++import pytest
++from test_coverage_service_answer_key import _make_service
++
++from react_frontend.coverage_engine import query_engine as qe
++from react_frontend.coverage_engine.service import CoverageService
++
++_PAGE = {"offset": 0, "limit": 50}
++
++
++def _row(key: str = "alpha") -> dict[str, Any]:
++    return {
++        "key": key,
++        "name": key.title(),
++        "runState": "Delivered",
++        "runSector": "Communications",
++        "taxonomy": {"l1": "Communications", "l2": "Communications"},
++        "ratingRank": 15,
++        "ratios": {},
++        "qualitativeText": "",
++        "instruments": [],
++    }
++
++
++def _leaf(field: str, op: str = "eq", value: Any = "x") -> dict[str, Any]:
++    return {"field": field, "op": op, "value": value}
++
++
++def _spec(**kw: Any) -> dict[str, Any]:
++    return {"page": dict(_PAGE), **kw}
++
++
++def _refused(spec: dict[str, Any], code: str) -> None:
++    with pytest.raises(qe.QueryError) as err:
++        qe.evaluate_query([_row()], spec)
++    assert err.value.code == code
++    assert err.value.status == 400
++
++
++def test_engine_unknown_ratio_field() -> None:
++    _refused(_spec(filter=_leaf("cp1.ratio.nope", "gte", 1)), "unknown_field")
++
++
++@pytest.mark.parametrize("period", ["FY2025", "Q:2024-Q3", "YTD/2024-Q3"])
++def test_engine_unknown_period(period: str) -> None:
++    _refused(_spec(periodKey=period, cohortMetric="gross_margin"), "unknown_period")
++
++
++def test_engine_unknown_cohort_metric() -> None:
++    _refused(_spec(cohortMetric="gm"), "unknown_field")
++
++
++def test_engine_trend_not_supported() -> None:
++    _refused(_spec(trend={"window": 4}), "trend_not_supported")
++
++
++def test_engine_instrument_match_mode_unruled_in_issuers_mode() -> None:
++    spec = _spec(
++        mode="issuers",
++        instrumentMatchMode="same_tranche",
++        filter=_leaf("rv.mid_3y_dm", "gte", 100),
++    )
++    _refused(spec, "instrument_match_mode_unruled")
++
++
++def test_engine_instrument_match_mode_accepted_in_instruments_mode() -> None:
++    spec = _spec(
++        mode="instruments",
++        instrumentMatchMode="same_tranche",
++        filter=_leaf("rv.mid_3y_dm", "gte", 100),
++    )
++    qe.evaluate_query([_row()], spec)
++
++
++def test_engine_instrument_match_mode_accepted_with_run_state_only() -> None:
++    spec = _spec(
++        mode="issuers",
++        instrumentMatchMode="same_tranche",
++        filter=_leaf("run.state", "eq", "Delivered"),
++    )
++    qe.evaluate_query([_row()], spec)
++
++
++def test_engine_tranche_key_requires_instruments_mode() -> None:
++    _refused(
++        _spec(mode="issuers", filter=_leaf("tranche.key", "eq", "t1")),
++        "field_requires_instruments_mode",
++    )
++
++
++def test_engine_accepts_legacy_spread_filter() -> None:
++    qe.evaluate_query([_row()], _spec(filter=_leaf("legacy:spread", "gte", 1)))
++
++
++def _service_query(svc: CoverageService, principal: Any, filt: dict[str, Any]) -> Any:
++    return svc.query(
++        principal,
++        {
++            "recommendationReference": {"kind": "none"},
++            "page": dict(_PAGE),
++            "filter": filt,
++        },
++    )
++
++
++@pytest.mark.parametrize(
++    "filt",
++    [
++        _leaf("legacy:spread", "gte", 1),
++        _leaf("rec.final", "eq", "Buy"),
++        _leaf("trend.direction", "eq", "up"),
++        _leaf("rv.tenor_bucket", "eq", "3Y"),
++    ],
++    ids=["legacy:spread", "rec.final", "trend.direction", "rv.tenor_bucket"],
++)
++def test_service_field_not_available(tmp_path: Path, filt: dict[str, Any]) -> None:
++    svc, _store, _hist, ctx = _make_service(tmp_path)
++    with pytest.raises(qe.QueryError) as err:
++        _service_query(svc, ctx["p_a"], filt)
++    assert err.value.code == "field_not_available"
++    assert err.value.status == 400
++
++
++def test_service_series_unknown_period(tmp_path: Path) -> None:
++    svc, _store, _hist, ctx = _make_service(tmp_path)
++    with pytest.raises(qe.QueryError) as err:
++        svc.series(
++            ctx["p_a"],
++            {"entities": ["iss-00"], "metrics": ["net_leverage"], "periods": ["FY2025"]},
++        )
++    assert err.value.code == "unknown_period"
++    assert err.value.status == 400
++
++
++def test_service_meta_unavailable_fields(tmp_path: Path) -> None:
++    svc, _store, _hist, ctx = _make_service(tmp_path)
++    unavailable = svc.meta(ctx["p_a"])["data"]["unavailableFields"]
++    text = repr(unavailable)
++    assert "rec.final" in text
++    assert "legacy:spread" in text
++
++
++def test_service_query_default_instrument_basis(tmp_path: Path) -> None:
++    svc, _store, _hist, ctx = _make_service(tmp_path)
++    res = svc.query(
++        ctx["p_a"],
++        {"recommendationReference": {"kind": "none"}, "page": dict(_PAGE)},
++    )
++    assert res["data"]["instrumentBasis"] == "representative_tranche"
+diff --git a/tests/test_csv_export_and_query_ext.py b/tests/test_csv_export_and_query_ext.py
+index 4f3746181..1eb483866 100644
+--- a/tests/test_csv_export_and_query_ext.py
++++ b/tests/test_csv_export_and_query_ext.py
+@@ -2,8 +2,10 @@
+ 
+ import csv
+ import io
++import uuid
+ from collections.abc import Iterator
+ from decimal import Decimal
++from pathlib import Path
+ 
+ import pytest
+ 
+@@ -75,13 +77,13 @@ def test_period_filter_uses_only_ratios_for_the_requested_period() -> None:
+     ratio = {"net_leverage": {"value": "4.5", "unit": "x"}}
+     rows = [
+         {"key": "undated", "cp1": {"ratio": ratio}},
+-        {"key": "other", "cp1": {"ratio": ratio}, "ratios": {"FY2024": ratio}},
+-        {"key": "dated", "ratios": {"FY2025": ratio}, "cp1": {"ratios": "unavailable"}},
+-        {"key": "nested", "cp1": {"ratios": {"FY2025": ratio}}},
++        {"key": "other", "cp1": {"ratio": ratio}, "ratios": {"FY:2024-Q4": ratio}},
++        {"key": "dated", "ratios": {"FY:2025-Q4": ratio}, "cp1": {"ratios": "unavailable"}},
++        {"key": "nested", "cp1": {"ratios": {"FY:2025-Q4": ratio}}},
+         {"key": "flat", "cp1.ratio.net_lev": "4.5"},
+     ]
+     node = {"field": "cp1.ratio.net_lev", "op": "eq", "value": "4.5"}
+-    dated = qe.evaluate_query(rows, {"filter": node, "periodKey": "FY2025"})
++    dated = qe.evaluate_query(rows, {"filter": node, "periodKey": "FY:2025-Q4"})
+     assert [row["key"] for row in dated.rows] == ["dated", "nested"]
+     for period in (None, ""):
+         result = qe.evaluate_query(rows, {"filter": node, "periodKey": period})
+@@ -146,3 +148,253 @@ def test_extended_query_fields_and_metadata() -> None:
+             "deskGroup": ["TMT"],
+         },
+     }
++
++
++# --- T2: export honours `export` and `modes` ---------------------------------------------
++
++
++def _csv_header(columns: list[str], mode: str, tmp_path: object) -> list[str]:
++    from test_coverage_service_answer_key import _make_service
++
++    root = Path(str(tmp_path)) / uuid.uuid4().hex
++    root.mkdir()
++    svc, _store, _hist, ctx = _make_service(root)
++    data, _name = svc.export_csv(ctx["p_a"], {"mode": mode, "columns": columns})
++    return next(csv.reader(io.StringIO(data.decode())))
++
++
++@pytest.mark.parametrize("mode", ["issuers", "instruments"])
++def test_export_drops_the_identity_columns_marked_not_exportable(
++    mode: str, tmp_path: object
++) -> None:
++    assert _csv_header(["issuer.key", "tranche.key", "issuer.name"], mode, tmp_path) == [
++        "issuer.name"
++    ]
++
++
++def test_export_drops_instruments_only_columns_in_issuers_mode(tmp_path: object) -> None:
++    header = _csv_header(["issuer.name", "rv.Bloomberg", "rv.figi"], "issuers", tmp_path)
++    assert header == ["issuer.name"]
++    both = _csv_header(["issuer.name", "rv.Bloomberg", "rv.figi"], "instruments", tmp_path)
++    assert both == ["issuer.name", "rv.Bloomberg", "rv.figi"]
++
++
++def test_export_left_with_no_column_is_the_existing_error(tmp_path: object) -> None:
++    with pytest.raises(ValueError, match="at least one permitted column"):
++        _csv_header(["issuer.key"], "issuers", tmp_path)
++
++
++def test_export_refuses_an_unknown_or_unavailable_column_by_name(tmp_path: object) -> None:
++    for column, code in (("cp1.ratio.nope", "unknown_field"), ("rec.final", "field_not_available")):
++        with pytest.raises(qe.QueryError) as error:
++            _csv_header(["issuer.name", column], "issuers", tmp_path)
++        assert (error.value.code, error.value.status, error.value.detail.split(":")[0]) == (
++            code,
++            400,
++            column,
++        )
++
++
++def test_service_refuses_a_period_in_neither_grammar_on_query_compare_and_export(
++    tmp_path: object,
++) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
++    prin = ctx["p_a"]
++    bad = {"periodKey": "FY2025"}
++    calls = (
++        lambda: svc.query(prin, {"page": {"offset": 0, "limit": 5}} | bad),
++        lambda: svc.compare(prin, {"ids": ["iss-00"]} | bad),
++        lambda: svc.export_csv(prin, {"columns": ["issuer.name"]} | bad),
++    )
++    for call in calls:
++        with pytest.raises(qe.QueryError) as error:
++            call()
++        assert (error.value.code, error.value.detail) == ("unknown_period", "FY2025")
++
++
++def test_service_series_converts_either_period_grammar_and_checks_the_anchor(
++    tmp_path: object,
++) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
++    base = {"entities": ["iss-01"], "metrics": ["net_leverage"]}
++    data = svc.series(ctx["p_a"], base | {"periods": ["Q/2024-Q3", "FY23"]})["data"]
++    assert data["periods"] == ["FQ:2024-Q3", "FY23"]
++    assert data["series"][0]["metric"] == "net_leverage"  # echoed as requested
++    for key, value in (("anchorPeriod", "FY2025"), ("periods", ["FQ/2024-Q3"])):
++        with pytest.raises(qe.QueryError) as error:
++            svc.series(ctx["p_a"], base | {key: value})
++        assert error.value.code == "unknown_period"
++    with pytest.raises(qe.QueryError) as error:
++        svc.series(ctx["p_a"], base | {"metrics": ["revenue"]})
++    assert (error.value.code, error.value.detail) == ("unknown_field", "revenue")
++
++
++def test_service_query_basis_is_stated_for_issuer_rows_only(tmp_path: object) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
++    page = {"page": {"offset": 0, "limit": 5}}
++    issuers = svc.query(ctx["p_a"], page)["data"]
++    instruments = svc.query(ctx["p_a"], page | {"mode": "instruments"})["data"]
++    assert issuers["instrumentBasis"] == "representative_tranche"
++    assert instruments["instrumentBasis"] is None
++
++
++def test_export_checks_supply_on_filter_and_sort_fields(tmp_path: object) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    root = Path(str(tmp_path)) / uuid.uuid4().hex
++    root.mkdir()
++    svc, _store, _hist, ctx = _make_service(root)
++    base = {"mode": "issuers", "columns": ["issuer.name"]}
++    leaf = {"op": "eq", "value": "x"}
++    for extra in (
++        {"filter": {**leaf, "field": "rec.final"}},
++        {"filter": {**leaf, "field": "legacy:spread"}},
++        {"sort": [{"field": "trend.direction", "dir": "asc"}]},
++        {"filter": {"op": "not", "child": {**leaf, "field": "rec.final"}, "children": [leaf]}},
++    ):
++        with pytest.raises(qe.QueryError) as error:
++            svc.export_csv(ctx["p_a"], base | extra)
++        assert error.value.code == "field_not_available", extra
++
++
++def test_query_refuses_a_gated_child_smuggled_beside_children(tmp_path: object) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    root = Path(str(tmp_path)) / uuid.uuid4().hex
++    root.mkdir()
++    svc, _store, _hist, ctx = _make_service(root)
++    harmless = {"field": "issuer.name", "op": "contains_literal", "value": "a"}
++    gated = {"field": "rec.final", "op": "eq", "value": "Buy"}
++    node = {"op": "not", "child": gated, "children": [harmless]}
++    with pytest.raises(qe.QueryError) as error:
++        svc.query(ctx["p_a"], {"page": {"offset": 0, "limit": 5}, "filter": node})
++    assert error.value.code == "field_not_available"
++    with pytest.raises(qe.QueryError) as error:
++        svc.query(ctx["p_a"], {"page": {"offset": 0, "limit": 5}, "cohortMetric": 5})
++    assert error.value.code == "unknown_field"
++
++
++# --- T2 round 2: export legacy columns, empty root and, series and check order ------------
++
++# The v1 default columns (columnChooser.ts DEFAULT_COLUMN_KEYS) as screens_v2 migrates them.
++_MIGRATED_V1_DEFAULTS = [
++    "legacy:issuer",
++    "legacy:rv:bics",
++    "legacy:rating",
++    "rv.mid_3y_dm",
++    "legacy:rv:delta-1m",
++    "rv.mid_ytm",
++    "legacy:cp-1/coverage-data/net-leverage",
++    "legacy:cp-1/coverage-data/gross-leverage",
++    "legacy:cp-1/coverage-data/secured-leverage",
++    "legacy:cp-1/coverage-data/interest-cover",
++    "legacy:news",
++]
++
++
++def test_export_drops_legacy_columns_that_do_not_resolve_or_are_not_supplied(
++    tmp_path: object,
++) -> None:
++    full = _csv_header(_MIGRATED_V1_DEFAULTS, "issuers", tmp_path)
++    assert full == [
++        "rv.mid_3y_dm",
++        "rv.mid_ytm",
++        "legacy:cp-1/coverage-data/net-leverage",
++        "legacy:cp-1/coverage-data/gross-leverage",
++        "legacy:cp-1/coverage-data/interest-cover",
++    ]
++    mixed = ["issuer.name", "legacy:mkt:spread", "legacy:nope", "rv.mid_3y_dm"]
++    assert _csv_header(mixed, "issuers", tmp_path) == ["issuer.name", "rv.mid_3y_dm"]
++    with pytest.raises(qe.QueryError) as error:
++        _csv_header(["issuer.name", "cp1.ratio.nope"], "issuers", tmp_path)
++    assert error.value.code == "unknown_field"
++
++
++def test_empty_root_and_matches_all_rows_but_a_nested_one_is_refused() -> None:
++    rows = [{"key": "a", "name": "A"}, {"key": "b", "name": "B"}]
++    spec = {"filter": {"op": "and", "children": []}, "page": {"offset": 0, "limit": 5}}
++    assert qe.evaluate_query(rows, qe.validate_query_spec(spec)).total_count == 2
++    for nested in (
++        {"op": "and", "children": [{"op": "and", "children": []}]},
++        {"op": "or", "children": []},
++        {"op": "not", "child": {"op": "and", "children": []}},
++    ):
++        with pytest.raises(qe.QueryError) as error:
++            qe.validate_query_spec({"filter": nested})
++        assert error.value.code == "invalid_filter", nested
++
++
++def test_service_series_dedupes_periods_and_treats_empty_anchor_as_absent(
++    tmp_path: object,
++) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
++    base = {"entities": ["iss-01"], "metrics": ["net_leverage"]}
++    both = svc.series(ctx["p_a"], base | {"periods": ["FY:2024-Q4", "FY/2024-Q4"]})["data"]
++    assert both["periods"] == ["FY:2024-Q4"]
++    plain = svc.series(ctx["p_a"], base | {"periods": ["FY:2024-Q4"]})["data"]
++    blank = svc.series(ctx["p_a"], base | {"periods": ["FY:2024-Q4"], "anchorPeriod": ""})["data"]
++    assert blank == plain
++    with pytest.raises(qe.QueryError) as error:
++        svc.series(ctx["p_a"], base | {"anchorPeriod": 5})
++    assert error.value.code == "invalid_period"
++
++
++def test_service_query_checks_the_mode_before_the_fields(tmp_path: object) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
++    leaf = {"field": "tranche.key", "op": "eq", "value": "x"}
++    with pytest.raises(ValueError, match="invalid mode"):
++        svc.query(ctx["p_a"], {"mode": "bogus", "filter": leaf, "page": {"limit": 5}})
++
++
++def test_service_series_empty_anchor_behaves_like_no_anchor(tmp_path: object) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
++    base = {
++        "entities": ["iss-00", "iss-01"],
++        "metrics": ["net_leverage"],
++        "transform": "indexed_100",
++    }
++    data = svc.series(ctx["p_a"], base | {"anchorPeriod": ""})["data"]
++    assert data["anchorPeriod"] == "FY24"
++    lines = {line["entity"]: line for line in data["series"]}
++    assert lines["iss-00"]["transformedValues"] == ["0.00", "100.00", "200.00"]
++    assert lines["iss-01"]["transformedValues"] == ["80.00", "100.00", "200.00"]
++    assert all(
++        line["excludedFromTransform"] is False and line["note"] is None for line in lines.values()
++    )
++    assert data == svc.series(ctx["p_a"], base)["data"]
++
++
++def test_service_query_instruments_issuer_rows_carry_issuer_key(tmp_path: object) -> None:
++    from test_coverage_service_answer_key import _make_service
++
++    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
++    eq = {"field": "issuer.key", "op": "eq", "value": "iss-01"}
++    data = svc.query(ctx["p_a"], {"mode": "instruments", "filter": eq, "page": {"limit": 5}})[
++        "data"
++    ]
++    assert data["totalCount"] == 1
++    assert [r["key"] for r in data["rows"]] == ["iss-01"]
++    assert data["rows"][0]["issuerKey"] == "iss-01"
++    desc = svc.query(
++        ctx["p_a"],
++        {
++            "mode": "instruments",
++            "sort": [{"field": "issuer.key", "dir": "desc"}],
++            "page": {"limit": 3},
++        },
++    )["data"]
++    assert [r["key"] for r in desc["rows"]] == ["iss-50", "iss-49", "iss-48"]
++    plain = svc.query(ctx["p_a"], {"page": {"limit": 3}})["data"]
++    assert all("issuerKey" not in r for r in plain["rows"])
+diff --git a/tests/test_live_builder.py b/tests/test_live_builder.py
+index 6d6ce6d09..038eddcf7 100644
+--- a/tests/test_live_builder.py
++++ b/tests/test_live_builder.py
+@@ -2,26 +2,34 @@
+ 
+ import hashlib
+ import json
++import sqlite3
+ from contextlib import closing
++from csv import reader as csv_reader
+ from dataclasses import replace
+ from datetime import UTC, datetime
+ from decimal import Decimal
++from io import StringIO
+ from pathlib import Path
+ from threading import Event
+ from time import monotonic
+ from typing import Any
+ 
+ import pytest
++from openpyxl import load_workbook
+ from rv_book_workbook import build_rv_book
+ 
+ from deploy_workflow import reference_portfolios as portfolios
++from deploy_workflow.accounts import screens, screens_v2
+ from deploy_workflow.accounts.store import Account
+ from deploy_workflow.accounts.watchlists import WatchlistStore
++from deploy_workflow.cp2_scorecard import ASSESSMENTS, FACTORS
+ from deploy_workflow.credit_os.source import sections_of
+ from deploy_workflow.inbox import runs
+ from deploy_workflow.inbox.layout import Layout
+ from deploy_workflow.run_start import reference_portfolio, standing_portfolios
++from deploy_workflow.rv_book import RvValue
+ from react_frontend.coverage_engine import live_builder as live
++from react_frontend.coverage_engine import query_engine as qe
+ from react_frontend.coverage_engine import signal_projection as signal
+ from react_frontend.coverage_engine.authz import Principal
+ from react_frontend.coverage_engine.signal_projection import SignalProjectionPublisher
+@@ -30,17 +38,19 @@ from react_frontend.market import Desk, Options
+ 
+ NOW = datetime.fromisoformat("2026-12-05T13:20:00+01:00")
+ LOCAL = Principal(None, "local_user")
++type StandingCase = tuple[Layout, portfolios.Store, portfolios.Portfolio]
+ 
+ 
+ def _record(folder: str, **values: Any) -> runs.Record:
+     return runs.Record(folder, "credit_snapshot", folder, "finished", NOW.isoformat(), **values)
+ 
+ 
+-def _publish(layout: Layout) -> bytes:
++def _publish(layout: Layout, scorecard: str = "") -> bytes:
+     handoff = (
+         "## Findings\n### Bottom line\nCash conversion held up.\nBasis: internal-evidence\n\n"
+         "### Key findings\nLiquidity improved.\n\n"
+-        "## Next module\nDo not index this handoff instruction.\n"
++        + scorecard
++        + "\n## Next module\nDo not index this handoff instruction.\n"
+     )
+     digest = hashlib.sha256(handoff.encode()).hexdigest()
+     output = {"id": "out", "module": "CP-2", "run": "latest", "sha256": digest}
+@@ -165,6 +175,334 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
+         assert all(p["portfolioScope"] == "standing" for p in svc.meta(LOCAL)["data"]["portfolios"])
+ 
+ 
++@pytest.fixture
++def standing_case(tmp_path: Path) -> StandingCase:
++    """Replay the frozen profile example: credit 2, B loan at 400 bp, five names at 300 bp."""
++    layout = Layout(tmp_path)
++    scorecard = (
++        "### T2.13 - Credit scorecard\n"
++        "| Factor | Level | Basis |\n"
++        "| --- | --- | --- |\n"
++        + "".join(f"| {name} | 2 | Synthetic evidence |\n" for name in FACTORS)
++        + "\n### T2.14 - Credit assessment\n"
++        "| Assessment | View | Basis |\n"
++        "| --- | --- | --- |\n"
++        + "".join(
++            f"| {name} | {views[0]} | Synthetic evidence |\n" for name, views in ASSESSMENTS.items()
++        )
++    )
++    _publish(layout, scorecard)
++    positions = tuple(
++        portfolios.Position(
++            i + 1,
++            borrower=f"Borr {i}",
++            asset_type="loan",
++            rating_bucket="B",
++            discount_margin=Decimal(300),
++            mid_price=Decimal(99),
++        )
++        for i in range(5)
++    )
++    store = portfolios.Store(reference_portfolio.standing_root(layout))
++    portfolio = portfolios.Portfolio(
++        "clo", "CLO", "clo", NOW.date(), NOW.astimezone(UTC), (), positions
++    )
++    store.save(portfolio)
++    assert SignalProjectionPublisher(tmp_path).publish_candidate(
++        3, {"identities": [{"library_key": "acme", "name": "Amber Field Lux Sarl"}]}
++    )
++    return layout, store, portfolio
++
++
++def _standing_desk(
++    layout: Layout,
++    *,
++    edits: dict[tuple[int, str], Any] | None = None,
++    percent: str | None = None,
++) -> Desk:
++    rv = build_rv_book(
++        layout.root / "rv.xlsx",
++        extra_columns={"telecoms": {"Mid": {0: 99, 1: 99}}},
++        edits={"telecoms": {(0, "Loan Type"): "TL B", (0, "Mid 3Y DM"): 400} | (edits or {})},
++    )
++    if percent:
++        workbook = load_workbook(rv)
++        with closing(workbook):
++            sheet = workbook["telecoms"]
++            column = next(cell.column for cell in sheet[1] if cell.value == percent)
++            cell = sheet.cell(row=2, column=column, value=0.04)
++            cell.number_format = "0.00%"
++            workbook.save(rv)
++    desk = Desk(layout.root, lambda: NOW)
++    desk.configure(Options(str(rv), enabled=True))
++    desk.refresh_due()
++    return desk
++
++
++def _standing_deps(layout: Layout, desk: Desk) -> live.LiveDeps:
++    return live.LiveDeps(layout, desk, signal_root=layout.root, clock=lambda: NOW)
++
++
++def test_loaded_standing_reference_proposes_modest_ow(standing_case: StandingCase) -> None:
++    layout, store, portfolio = standing_case
++    desk = _standing_desk(layout)
++    deps = _standing_deps(layout, desk)
++    svc, reader = live.make_coverage_service(deps)
++    with closing(desk), closing(reader):
++        unselected = svc.issuer(LOCAL, "acme")
++        assert unselected is not None and "finalRecommendation" not in unselected["data"]
++        reference = {"kind": "standing", "key": "clo"}
++        selected = svc.issuer(LOCAL, "acme", rec_ref=reference)
++        assert selected is not None
++        row = selected["data"]
++        assert row["ratingBucket"] == "B" and row["rv"]["mid_3y_dm"] == "400"
++        assert set(row["factors"].values()) == {2}
++        assert (row.get("status"), row.get("finalRecommendation")) == ("proposed", "Modest OW")
++        assert (row["creditScore"], row["valuationScore"], row["capped"]) == (2, 1, False)
++        rec_filter = {"op": "eq", "field": "rec.final", "value": "Modest OW"}
++        matched = svc.query(LOCAL, {"recommendationReference": reference, "filter": rec_filter})
++        assert [item["key"] for item in matched["data"]["rows"]] == ["acme"]
++        with pytest.raises(qe.QueryError, match="^field_not_available$"):
++            svc.query(LOCAL, {"filter": rec_filter})
++        tenor_filter = {"op": "eq", "field": "rv.tenor_bucket", "value": "under 3 years"}
++        tenor = svc.query(LOCAL, {"filter": tenor_filter})
++        assert [item["key"] for item in tenor["data"]["rows"]] == ["acme"]
++        # Replacing the holdings with the same listing metadata must refresh the valuation.
++        changed = tuple(
++            replace(position, discount_margin=Decimal(400)) for position in portfolio.positions
++        )
++        store.save(replace(portfolio, positions=changed))
++        updated = svc.issuer(LOCAL, "acme", rec_ref=reference)
++        assert updated is not None
++        assert updated["snapshotRevision"] != selected["snapshotRevision"]
++        assert updated["data"]["finalRecommendation"] == "MW"
++        assert updated["data"]["referenceContentSha256"] != row["referenceContentSha256"]
++        pinned = svc.issuer(
++            LOCAL, "acme", rec_ref=reference, requested_revision=selected["snapshotRevision"]
++        )
++        assert pinned is not None and pinned["data"]["finalRecommendation"] == "Modest OW"
++
++
++_CLO = {"kind": "standing", "key": "clo"}
++
++
++@pytest.mark.parametrize("retained", [False, True], ids=["workbook", "retained-marker"])
++def test_standing_valuation_withholds_a_sub_bp_discount_margin(
++    standing_case: StandingCase, retained: bool
++) -> None:
++    layout, _, _ = standing_case
++    with closing(_standing_desk(layout, edits={(0, "Mid 3Y DM"): 0.035})) as desk:
++        if retained:
++            with closing(sqlite3.connect(desk._store)) as db, db:
++                (saved,) = db.execute(
++                    "SELECT rows_json FROM tabs WHERE tab = 'telecoms'"
++                ).fetchone()
++                rows = json.loads(saved)
++                rows[0]["mid_3y_dm_non_percent"] = True  # An earlier reader marked this cell.
++                db.execute(
++                    "UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),)
++                )
++                db.execute("UPDATE state SET book_version = book_version + 1 WHERE id = 1")
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++    assert result is not None
++    row = result["data"]
++    assert row["rv"]["mid_3y_dm"] == "0.035" and row["creditScore"] == 2
++    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
++        "blank",
++        None,
++        None,
++    )
++
++
++def test_standing_valuation_uses_one_basis_point_exactly(standing_case: StandingCase) -> None:
++    layout, _, _ = standing_case
++    with closing(_standing_desk(layout, edits={(0, "Mid 3Y DM"): 1})) as desk:
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++    assert result is not None
++    row = result["data"]
++    assert row["rv"]["mid_3y_dm"] == "1"
++    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
++        "proposed",
++        5,
++        "Modest UW",
++    )
++    assert "-299 bp from the B median of 300 bp" in row["statusReason"]
++
++
++def test_saved_screen_market_fields_on_live_rows(standing_case: StandingCase) -> None:
++    layout, _, _ = standing_case
++    store = screens.Store(layout.root)
++    body = screens_v2.migrate_v1_to_v2(
++        screens.validate({"name": "Loan marks", "view": "grid", "columns": []})
++    )
++    leaf = {"op": "gte", "field": "rv.Mid", "value": 99}
++    saved = store.create(1, admin=False, now=NOW, schema=2, record=body | {"filter": leaf})
++    with closing(_standing_desk(layout)) as desk:
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            assert svc.issuer(LOCAL, "acme")["data"]["rv"]["Mid"] == "99"
++            query = {"filter": saved["filter"]}
++            assert [row["key"] for row in svc.query(LOCAL, query)["data"]["rows"]] == ["acme"]
++            unsupported = leaf | {"field": "rv.Mid Price"}
++            saved = store.create(
++                1, admin=False, now=NOW, schema=2, record=body | {"filter": unsupported}
++            )
++            with pytest.raises(qe.QueryError) as refused:
++                svc.query(LOCAL, {"filter": saved["filter"]})
++            assert (refused.value.status, refused.value.code, refused.value.detail) == (
++                400,
++                "unknown_field",
++                "rv.Mid Price",
++            )
++
++
++@pytest.mark.parametrize("percent", ["Margin", "Mid 3Y DM"])
++def test_standing_valuation_withholds_a_non_bp_margin(
++    standing_case: StandingCase, percent: str
++) -> None:
++    layout, _, _ = standing_case
++    with closing(_standing_desk(layout, edits={(0, "Mid 3Y DM"): None}, percent=percent)) as desk:
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++    assert result is not None
++    row = result["data"]
++    assert row["ratingBucket"] == "B" and row["creditScore"] == 2
++    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
++        "blank",
++        None,
++        None,
++    )
++
++
++@pytest.mark.parametrize("round_one_wire", [False, True])
++def test_standing_discount_margin_round_trips_as_a_neutral_value(
++    standing_case: StandingCase, round_one_wire: bool
++) -> None:
++    layout, _, _ = standing_case
++    with closing(_standing_desk(layout)) as desk, closing(sqlite3.connect(desk._store)) as db, db:
++        (saved,) = db.execute("SELECT rows_json FROM tabs WHERE tab = 'telecoms'").fetchone()
++        rows = json.loads(saved)
++        if round_one_wire:
++            rows[0].pop("mid_3y_dm_non_percent", None)
++            rows[0]["values"]["Mid 3Y DM"] = ["bp", "400"]
++            db.execute("UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),))
++
++    with closing(Desk(layout.root, lambda: NOW)) as desk:
++        book = desk.snapshot().book
++        assert book is not None
++        row = book.tab("telecoms").rows[0]
++        assert row.values["Mid 3Y DM"] == RvValue(Decimal(400))
++        if not round_one_wire:
++            assert rows[0]["values"]["Mid 3Y DM"] == ["n", "400"]
++            assert rows[0]["mid_3y_dm_non_percent"] is True
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++
++    assert result is not None
++    proposal = result["data"]
++    assert proposal["rv"]["mid_3y_dm"] == "400"
++    assert (proposal["status"], proposal["valuationScore"], proposal["finalRecommendation"]) == (
++        "proposed",
++        1,
++        "Modest OW",
++    )
++
++
++def test_standing_valuation_withholds_an_untyped_retained_dm(standing_case: StandingCase) -> None:
++    layout, _, _ = standing_case
++    with closing(_standing_desk(layout)) as desk:
++        with closing(sqlite3.connect(desk._store)) as db, db:
++            (saved,) = db.execute("SELECT rows_json FROM tabs WHERE tab = 'telecoms'").fetchone()
++            rows = json.loads(saved)
++            # The old storage format could encode either 4 bp or 4% in exactly this way.
++            rows[0]["values"]["Mid 3Y DM"] = ["n", "4"]
++            rows[0].pop("mid_3y_dm_non_percent", None)
++            db.execute("UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),))
++            db.execute("UPDATE state SET book_version = book_version + 1 WHERE id = 1")
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++    assert result is not None
++    row = result["data"]
++    assert row["rv"]["mid_3y_dm"] == "4" and row["creditScore"] == 2
++    assert (row["status"], row["valuationScore"], row["finalRecommendation"]) == (
++        "blank",
++        None,
++        None,
++    )
++
++
++def test_standing_cold_build_pins_holdings(
++    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    layout, store, original = standing_case
++    changed = tuple(
++        replace(position, discount_margin=Decimal(400)) for position in original.positions
++    )
++    market_fields = live.live_market.market_fields
++    replaced = False
++
++    def replace_during_build(*args: Any, **kwargs: Any) -> dict[str, Any]:
++        nonlocal replaced
++        fields = market_fields(*args, **kwargs)
++        store.save(replace(original, positions=changed))
++        replaced = True
++        return fields
++
++    with closing(_standing_desk(layout)) as desk:
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            with monkeypatch.context() as patch:
++                patch.setattr(live.live_market, "market_fields", replace_during_build)
++                during = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++                assert replaced
++            store.save(original)
++            restored = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++    assert during is not None and restored is not None
++    assert restored["data"]["finalRecommendation"] == "Modest OW"
++    if during["snapshotRevision"] == restored["snapshotRevision"]:
++        assert during["data"]["finalRecommendation"] == "Modest OW"
++
++
++def test_standing_proposal_identifies_the_winning_tranche(standing_case: StandingCase) -> None:
++    layout, _, _ = standing_case
++    edits = {
++        (1, "Company"): "Amber Field",
++        (1, "Borrower Name"): "Amber Field Lux Sarl",
++        (1, "Loan Type"): "TL B",
++        (1, "Ratings"): "B3 / B-",
++        (1, "Mid 3Y DM"): 250,
++    }
++    with closing(_standing_desk(layout, edits=edits)) as desk:
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++    assert result is not None
++    row = result["data"]
++    assert {leg["rv"]["Loan Type"] for leg in row["tranches"]} == {"TL B"}
++    assert {leg["key"] for leg in row["tranches"]} == {"figi:SYN01SXS88NT", "figi:SYN01T2ZH3CW"}
++    assert (row["chosenInstrumentId"], row["chosenInstrumentName"]) == ("figi:SYN01SXS88NT", "TL B")
++
++
++def test_standing_csv_labels_proposed_recommendations(standing_case: StandingCase) -> None:
++    layout, _, _ = standing_case
++    with closing(_standing_desk(layout)) as desk:
++        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++        with closing(reader):
++            csv, _ = svc.export_csv(
++                LOCAL, {"recommendationReference": _CLO, "columns": ["issuer.name", "rec.final"]}
++            )
++    header, row = csv_reader(StringIO(csv.decode()))
++    assert header == ["issuer.name", "rec.final"]
++    assert row == ["Acme", "Modest OW (Proposed)"]
++
++
+ def test_stalled_signal_is_read_once_per_request(
+     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+ ) -> None:
+@@ -193,7 +531,7 @@ def test_preview_omits_private_store_reads(tmp_path: Path, monkeypatch: pytest.M
+     def unexpected(*args: Any) -> None:
+         pytest.fail("preview read a private store")
+ 
+-    monkeypatch.setattr(standing_portfolios, "listing", unexpected)
++    monkeypatch.setattr(standing_portfolios, "capture", unexpected)
+     monkeypatch.setattr(reference_portfolio, "run_store", unexpected)
+     monkeypatch.setattr(WatchlistStore, "list_for", unexpected)
+     deps = live.LiveDeps(layout, watchlist_store=WatchlistStore(tmp_path), preview=True)
+diff --git a/tests/test_market_store_corrupt.py b/tests/test_market_store_corrupt.py
+index cc063e3fa..5c64e898d 100644
+--- a/tests/test_market_store_corrupt.py
++++ b/tests/test_market_store_corrupt.py
+@@ -168,6 +168,33 @@ def test_a_corrupt_stored_market_read_is_an_outage_not_a_halt(
+     assert len(traced) <= 1  # one traceback per desk streak, not one per tick or per read
+ 
+ 
++@pytest.mark.parametrize(
++    ("marker", "cell"),
++    [
++        ("true", ["n", "400"]),
++        (True, None),
++        (True, ["s", "400"]),
++        (True, ["x", "4.00%"]),
++        (True, ["n", "400", "unreadable"]),
++    ],
++)
++def test_the_desk_rejects_a_malformed_discount_margin_marker(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: object, cell: list[str] | None
++) -> None:
++    world = _World(tmp_path, monkeypatch)
++    rows = _entries(world)
++    entry = rows[0]
++    entry["mid_3y_dm_non_percent"] = marker
++    if cell is None:
++        entry["values"].pop("Mid 3Y DM", None)
++    else:
++        entry["values"]["Mid 3Y DM"] = cell
++    _set_tab(world, rows_json=json.dumps(rows))
++
++    with pytest.raises(market._BookUndecodable):
++        world.desk.snapshot()
++
++
+ @pytest.mark.parametrize("read", ["snapshot", "bands"])
+ # G-21 (C-S4-T5b-1): the desk now raises _BookUndecodable (a DatabaseError), cause still chained.
+ def test_the_desk_names_a_corrupt_store_with_its_cause(tmp_path: Path, read: str) -> None:
+diff --git a/tests/test_rv_book.py b/tests/test_rv_book.py
+index d849fbf9b..f458647e3 100644
+--- a/tests/test_rv_book.py
++++ b/tests/test_rv_book.py
+@@ -126,6 +126,31 @@ def test_a_percent_formatted_cell_reads_as_the_figure_shown():
+     assert row.values["Margin"] == RvValue(Decimal("1.25"))
+ 
+ 
++@pytest.mark.parametrize(
++    ("written", "number_format", "display", "has_bp_basis"),
++    [
++        (0.035, "General", RvValue(Decimal("0.035")), False),
++        (-0.035, "General", RvValue(Decimal("-0.035")), False),
++        (0, "General", RvValue(Decimal(0)), False),
++        (400, "General", RvValue(Decimal(400)), True),
++        (1, "General", RvValue(Decimal(1)), True),
++        (-1, "General", RvValue(Decimal(-1)), True),
++        (0.04, "0.00%", RvValue(None, token="4%"), False),
++    ],
++)
++def test_discount_margin_basis_at_one_bp(written, number_format, display, has_bp_basis):
++    book = Workbook()
++    sheet = book.active
++    sheet.append(WRITTEN)
++    sheet.append([written if name == "Mid 3Y DM" else SAMPLE.get(name) for name in WRITTEN])
++    sheet.cell(row=2, column=WRITTEN.index("Mid 3Y DM") + 1).number_format = number_format
++    buffer = BytesIO()
++    book.save(buffer)
++    (row,) = parse_rv_book(buffer.getvalue(), read_at=ONE).issuer_rows()
++    assert row.values["Mid 3Y DM"] == display
++    assert row.mid_3y_dm_non_percent is has_bp_basis
++
++
+ def test_text_in_a_numeric_column_is_not_supplied_and_keeps_its_text():
+     row = parse_rv_book(one_row(Bid="n/a soon", Ask="1,000"), read_at=ONE).tab("tab").rows[0]
+     assert row.values["Bid"] == RvValue(None, token="n/a soon")
+diff --git a/tests/test_screens_v2_store.py b/tests/test_screens_v2_store.py
+index b1ef12b78..a16b5c87d 100644
+--- a/tests/test_screens_v2_store.py
++++ b/tests/test_screens_v2_store.py
+@@ -1,4 +1,6 @@
++import json
+ import sqlite3
++from contextlib import closing
+ from datetime import UTC, datetime
+ from functools import partial
+ from pathlib import Path
+@@ -171,3 +173,103 @@ def test_evaluator_skips_v2_only_screen_once_and_still_evaluates_v1(
+     by_id = {i["screen"]["id"]: i for i in store.to_evaluate()}
+     assert by_id[v2["id"]]["baseline"] == {"members": ["a"]}
+     assert by_id[v1["id"]]["baseline"] is not None  # the v1 screen was evaluated
++
++
++# --- T2: period ids ------------------------------------------------------------------------------
++
++
++def _group(group_id: object) -> dict[str, Any]:
++    payload = screens_v2.migrate_v1_to_v2(screens.validate(LEGACY))
++    return payload | {"period": {"mode": "group", "groupId": group_id}}
++
++
++@pytest.mark.parametrize(
++    ("sent", "stored"),
++    [
++        ("FQ:2026-Q3", "Q/2026-Q3"),
++        ("Q/2026-Q3", "Q/2026-Q3"),
++        ("FY:2024-Q4", "FY/2024-Q4"),
++        ("LTM/2025-Q1", "LTM/2025-Q1"),
++        ("9M:2025-Q3", "9M/2025-Q3"),
++    ],
++)
++def test_validate_v2_stores_a_group_period_as_the_stored_id(sent: str, stored: str) -> None:
++    assert screens_v2.validate_v2(_group(sent))["period"] == {"mode": "group", "groupId": stored}
++
++
++@pytest.mark.parametrize("bad", ["FY2025", "Q:2026-Q3", "FQ/2026-Q3", "YTD/2026-Q3", "", 7])
++def test_validate_v2_refuses_a_group_period_in_neither_grammar(bad: object) -> None:
++    with pytest.raises(screens.ScreenError):
++        screens_v2.validate_v2(_group(bad))
++
++
++def test_a_stored_v1_free_text_period_group_is_still_listed_as_written() -> None:
++    v1 = screens.validate(LEGACY | {"periodGroup": "FY2025"})
++    v2 = screens_v2.migrate_v1_to_v2(v1)
++    assert v2["period"] == {"mode": "group", "groupId": "FY2025"}
++    stored = v2 | {"id": "s1", "owner": 1, "revision": 1}
++    assert screens_v2.project_v1(stored)["periodGroup"] == "FY2025"
++    assert (
++        screens_v2.project_v2(v1 | {"id": "s1", "owner": 1, "revision": 1})["period"]
++        == v2["period"]
++    )
++
++
++@pytest.mark.parametrize("version", [1, 2])
++def test_an_existing_free_text_period_survives_saving_a_new_name(
++    tmp_path: Path, version: int
++) -> None:
++    store = screens.Store(tmp_path)
++    if version == 1:
++        made = store.create(1, admin=False, record=LEGACY | {"periodGroup": "FY2025"}, now=NOW)
++    else:
++        made = store.create(1, admin=False, record=_group("FY/2025-Q4"), now=NOW, schema=2)
++        with closing(sqlite3.connect(tmp_path / screens.FILE)) as db, db:
++            (saved,) = db.execute(
++                "SELECT record FROM screens WHERE id = ?", (made["id"],)
++            ).fetchone()
++            record = json.loads(saved)
++            record["period"]["groupId"] = "FY2025"  # A record stored before group-id validation.
++            db.execute(
++                "UPDATE screens SET record = ? WHERE id = ?", (json.dumps(record), made["id"])
++            )
++
++    existing = store.get(1, made["id"], schema=2)
++    edit = partial(
++        store.update,
++        1,
++        admin=False,
++        screen_id=made["id"],
++        now=NOW,
++        schema=2,
++        expected_revision=existing["revision"],
++    )
++    with pytest.raises(screens.ScreenError, match="a group period id must be like"):
++        edit(record=existing | {"period": {"mode": "group", "groupId": "FY2026"}})
++    edited = edit(record=existing | {"name": "Renamed"})
++    assert edited["name"] == "Renamed" and edited["revision"] == existing["revision"] + 1
++    assert edited["period"] == {"mode": "group", "groupId": "FY2025"}
++
++
++def test_v2_put_reports_a_non_numeric_coverage_level_field(tmp_path: Path) -> None:
++    from test_screens_v2_put_answer_key import OWNER, _put
++
++    from deploy_workflow import http_base
++
++    store = screens.Store(tmp_path)
++    made = store.create(OWNER.id, admin=False, record=LEGACY, now=NOW)
++    existing = store.get(OWNER.id, made["id"], schema=2)
++    body = existing | {"notify": {"levels": [{"field": "rv.oas", "op": "above", "level": "300"}]}}
++    with pytest.raises(http_base.Reply) as refused:
++        _put(store, OWNER, made["id"], body)
++    assert (refused.value.status, refused.value.body) == (
++        400,
++        {"error": "invalid_screen", "message": "a level takes a numeric Coverage data field id"},
++    )
++    assert store.get(OWNER.id, made["id"], schema=2) == existing
++
++
++def test_project_v1_refuses_a_v2_field_outside_the_five_by_name_not_by_accident() -> None:
++    v2 = screens_v2.migrate_v1_to_v2(screens.validate(LEGACY | {"columns": ["dm"]}))
++    assert screens_v2.project_v1(v2)["columns"] == ["dm"]
++    assert not screens_v2.is_v1_representable(v2 | {"columns": ["issuer.name"]})
+diff --git a/tests/test_service_projections.py b/tests/test_service_projections.py
+index e6dba2986..bcd349f0d 100644
+--- a/tests/test_service_projections.py
++++ b/tests/test_service_projections.py
+@@ -263,3 +263,115 @@ def test_instrument_watchlist_lists_the_named_tranche_alone() -> None:
+     got = next(sp.watchlist_rows([row], by_key))
+     assert [leg["key"] for leg in got["tranches"]] == ["figi:F3"]
+     assert list(sp.watchlist_rows([row], {"kind": "instruments", "items": ["F9"]})) == []
++
++
++# --- T2: projections read the one vocabulary ---------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    "metric",
++    [
++        "net_leverage",
++        "net_lev",
++        "cp1.ratio.net_lev",
++        "net_debt_to_ebitda",
++        "cp1.ratio.net_leverage",
++    ],
++)
++def test_series_points_find_one_series_under_every_spelling(metric: str) -> None:
++    points = [{"period": "FY:2024-Q4", "value": "4.5"}]
++    for stored in ("net_leverage", "net_debt_to_ebitda", "net_lev"):
++        row = {"key": "a", "cp1": {"series": {stored: points}}}
++        assert sp.series_points(row, metric) == {"FY:2024-Q4": Decimal("4.5")}
++
++
++def test_series_points_refuse_an_unregistered_metric_by_name() -> None:
++    with pytest.raises(qe.QueryError) as error:
++        sp.series_points({"key": "a"}, "revenue")
++    assert (error.value.code, error.value.detail) == ("unknown_field", "revenue")
++
++
++def test_delta_keys_do_not_depend_on_the_alias_a_row_spells_a_field_with() -> None:
++    a = {
++        "key": "a",
++        "rv": {"zSpread": Decimal(5), "Currency": "USD"},
++        "units": {"rv.z_spread": "bps"},
++    }
++    b = {
++        "key": "b",
++        "rv": {"z_spread": Decimal(2), "Currency": "USD"},
++        "units": {"rv.z_spread": "bps"},
++    }
++    assert sp.delta(a, b, None) == {"rv.z_spread": Decimal(3)}
++
++
++def test_delta_still_enumerates_the_rows_own_unregistered_ratio_keys() -> None:
++    a = {
++        "key": "a",
++        "cp1": {"ratio": {"working_capital": Decimal(5)}},
++        "units": {"cp1.ratio.working_capital": "x"},
++    }
++    b = {
++        "key": "b",
++        "cp1": {"ratio": {"working_capital": Decimal(2)}},
++        "units": {"cp1.ratio.working_capital": "x"},
++    }
++    assert sp.delta(a, b, None) == {"cp1.ratio.working_capital": Decimal(3)}
++
++
++def test_csv_cell_reads_an_identifier_from_the_leg_by_its_row_keys() -> None:
++    leg = {"key": "t", "bloomberg": "LN1", "figi": "F1"}
++    assert sp.csv_cell(leg, "rv.bloomberg", None) == "LN1"
++    assert sp.csv_cell(leg, "rv.Bloomberg", None) == "LN1"
++    assert sp.csv_cell({"key": "t", "rv": {"FIGI": "F1"}}, "rv.figi", None) == "F1"
++    assert sp.csv_cell({"key": "t"}, "rv.FIGI", None) is None
++
++
++def test_unavailable_fields_list_every_non_live_id_with_its_reason() -> None:
++    listed = {item["id"]: item["reason"] for item in sp.unavailable_fields()}
++    assert listed["rec.final"] == "gated:W-02"
++    assert listed["legacy:spread"].startswith("not_supplied:")
++    assert "cp1.ratio.net_lev" not in listed
++
++
++def test_require_supplied_names_the_field_and_its_gate() -> None:
++    sp.require_supplied(["issuer.name", "cp1.ratio.net_lev"])
++    with pytest.raises(qe.QueryError) as error:
++        sp.require_supplied(["issuer.name", "rec.final"])
++    assert (error.value.code, error.value.status) == ("field_not_available", 400)
++    assert "rec.final" in error.value.detail and "gated:W-02" in error.value.detail
++
++
++def test_series_period_text_is_converted_or_must_be_carried() -> None:
++    carried = {"FY23"}
++    assert sp.series_period("Q/2024-Q3", carried) == "FQ:2024-Q3"
++    assert sp.series_period("FY:2024-Q4", carried) == "FY:2024-Q4"
++    assert sp.series_period("FY23", carried) == "FY23"
++    with pytest.raises(qe.QueryError) as error:
++        sp.series_period("FY2025", carried)
++    assert (error.value.code, error.value.detail) == ("unknown_period", "FY2025")
++
++
++def test_compare_delta_needs_one_currency_when_neither_row_states_a_unit() -> None:
++    """Pins `_field_unit`'s currency-free fallback for market figures: same currency, delta."""
++
++    def row(key: str, currency: str | None, dm: int) -> dict[str, object]:
++        base: dict[str, object] = {"key": key, "rv": {"mid_3y_dm": Decimal(dm)}}
++        return base | ({"currency": currency} if currency else {})
++
++    same = sp.delta(row("a", "USD", 300), row("b", "USD", 250), None)
++    assert same == {"rv.mid_3y_dm": Decimal(50)}
++    assert sp.delta(row("a", "USD", 300), row("b", "EUR", 250), None) == {}
++    assert sp.delta(row("a", None, 300), row("b", None, 250), None) == {}
++
++
++def test_instruments_mode_issuer_row_without_legs_carries_issuer_key() -> None:
++    row = {"key": "iss-a", "name": "A"}
++    (out,) = sp.project_rows([row], {"kind": "none"}, instruments=True)
++    assert (out["key"], out["issuerKey"]) == ("iss-a", "iss-a") and "issuerKey" not in row
++    (out,) = sp.project_rows([row], {"kind": "none"}, instruments=False)
++    assert "issuerKey" not in out
++    (out,) = sp.project_rows(
++        [{"key": "figi:X", "issuerKey": "id:a"}], {"kind": "none"}, instruments=True
++    )
++    assert (out["key"], out["issuerKey"]) == ("figi:X", "id:a")
