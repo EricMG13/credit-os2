@@ -86,13 +86,9 @@ _DROP_LN_RE = re.compile(
 _CONTACT_LABEL_RE = re.compile(
     r"(?i)\b(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
 )
-_LEAD_CONTACT_RE = re.compile(
-    r"(?i)^(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
-)
-_CONTACT_CLAUSE_END_RE = re.compile(r"[;|]")
 _FOOTER_START_RE = re.compile(r"(?i)^(?:market abuse regulation|mar disclosure)\b")
 _PHONE_RE = re.compile(
-    r"(?i)(?<![\w-])(?:tel|telephone|phone|direct|mobile|cell|fax)\s*:\s*"
+    r"(?i:(?<![\w-])(?:tel|telephone|phone|direct|mobile|cell|fax)\s*:\s*)"
     r"[+\d(][\d\s().-]{6,}"
 )
 _ROSTER_PHONE_RE = re.compile(
@@ -102,6 +98,17 @@ _ROSTER_PHONE_RE = re.compile(
 _EMAIL_RE = re.compile(
     r"(?<![^\s@<>])[^\s@<>]+@(?:[A-Za-z0-9-]+\.)+"
     r"(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,})(?![A-Za-z0-9-])"
+)
+# Unlabelled phones need a recognizable format because figures can follow a contact label.
+_CONTACT_EVIDENCE_RE = re.compile(
+    r"(?<![\w.+-])(?:"
+    r"\+[1-9][0-9]{7,14}|"
+    r"\+[1-9][0-9]{0,2}(?=(?:[ .()-]{0,2}[0-9]){7})"
+    r"(?:[ .-]?\([0-9]{1,5}\)[ .-]?|[ .-][0-9]{1,5}[ .-])"
+    r"[0-9]{2,10}(?:[ .-][0-9]{2,6}){0,4}|"
+    r"(?:\([0-9]{3}\)[ .-]?|[0-9]{3}[ .-])[0-9]{3}[ .-][0-9]{4}|"
+    r"0[0-9]{1,4}[ .-][0-9]{3,4}[ .-]?[0-9]{4}"
+    r")(?!\w|[.,][0-9])|" + _PHONE_RE.pattern + "|" + _EMAIL_RE.pattern
 )
 _NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
 _FOLD_RE = re.compile(r"\r?\n([ \t])")
@@ -359,39 +366,37 @@ def _is_roster_name(line: str) -> bool:
     return has_name
 
 
-def _is_contact_residue(text: str) -> bool:
-    residual = _EMAIL_RE.sub("", _strip_phone_tokens(text, True)).strip(" \t,;:<>.-—–|")
+def _is_roster_entry(line: str) -> bool:
+    if _CONTACT_LABEL_RE.match(line) or _EMAIL_RE.search(line):
+        return True
+    residual = _strip_phone_tokens(line, True).strip(" \t,;:<>.-—–|")
     return not residual or (len(residual) <= 65 and _is_roster_name(residual))
 
 
-def _strip_contact_clauses(line: str) -> str:
-    kept: list[str] = []
-    cursor = 0
-    for label in _CONTACT_LABEL_RE.finditer(line):
-        if label.start() < cursor:
-            continue
-        separator = _CONTACT_CLAUSE_END_RE.search(line, label.end())
-        end = separator.start() if separator else len(line)
-        if _is_contact_residue(line[label.end() : end]):
-            kept.append(line[cursor : label.start()])
-            cursor = separator.end() if separator else end
-    kept.append(line[cursor:])
-    return "".join(kept)
-
-
-def _clean_content_line(line: str) -> str:
-    if _DROP_LN_RE.match(line) or _LEAD_CONTACT_RE.match(line):
+def _strip_contact_tail(line: str) -> str:
+    if (label := _CONTACT_LABEL_RE.search(line)) is None:
+        return line
+    if label.start() == 0:
         return ""
-    phone_stripped = _strip_phone_tokens(_strip_contact_clauses(line))
+    if _CONTACT_EVIDENCE_RE.search(line[label.end() :]):
+        prefix = line[: label.start()].rstrip(" \t,;:|/–—")
+        return prefix.removesuffix(" -").rstrip()
+    return line
+
+
+def _clean_content_line(line: str, *, is_subject: bool) -> str:
+    if _DROP_LN_RE.match(line):
+        return ""
+    phone_stripped = _strip_phone_tokens(_strip_contact_tail(line))
     email_stripped = _EMAIL_RE.sub("", phone_stripped)
-    if email_stripped != phone_stripped:
+    if not is_subject and email_stripped != phone_stripped:
         residual = email_stripped.strip(" \t,;:<>.-—–")
         if not residual or _is_roster_name(residual):
             return ""
     return _WS_RE.sub(" ", email_stripped).strip()
 
 
-def _clean_body(raw_text: str) -> str:
+def _clean_body(raw_text: str, *, is_subject: bool = False) -> str:
     kept: list[str] = []
     in_roster, in_footer, blanks = False, False, 0
     cleaned = _ZW_RE.sub("", _URL_RE.sub("", _BOIL_RE.sub("", raw_text)))
@@ -409,17 +414,17 @@ def _clean_body(raw_text: str) -> str:
                 in_footer = True
         else:
             blanks = 0
-            if in_roster and _is_contact_residue(ln):
+            if in_roster and _is_roster_entry(ln):
                 continue
             in_roster = False
-            if content := _clean_content_line(ln):
+            if content := _clean_content_line(ln, is_subject=is_subject):
                 kept.append(content)
     return _NL_RE.sub("\n\n", "\n".join(kept)).strip()
 
 
 def _clean_subject(raw_text: str) -> str:
     """Apply the body stripping rules to a subject while removing contact tokens in place."""
-    return _clean_body(_EMAIL_RE.sub("", raw_text))
+    return _clean_body(raw_text, is_subject=True)
 
 
 def _check_inline_fwd_view(sender: str, subject: str, screen: str) -> None:
