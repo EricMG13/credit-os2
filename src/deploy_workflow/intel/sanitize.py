@@ -16,9 +16,10 @@ from email.headerregistry import AddressHeader
 from email.message import Message
 from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 IMPORT_MAX_BODY, MAX_RAW_EML_BYTES, SUMMARY_LIMIT = 2_097_152, 1_500_000, 300
+_MAX_MIME_DEPTH = 50
 OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
@@ -42,18 +43,20 @@ REASON_CODES = _ws(
     "QUARANTINE_PRIVATE_MARKER QUARANTINE_SYNDTRAK QUARANTINE_INLINE_FORWARD "
     "QUARANTINE_NESTED_RFC822 QUARANTINE_DOMAIN_MISMATCH REJECT_MALFORMED_ENVELOPE "
     "REJECT_BINARY_MSG REJECT_UNATTESTED REJECT_OVERSIZE_ENVELOPE REJECT_OVERSIZE_EML "
-    "REJECT_SYMLINK REJECT_UNKNOWN_DOMAIN_DIR RECOVERED_INTERRUPTED_CLAIM"
+    "REJECT_NESTING_DEPTH REJECT_SYMLINK REJECT_UNKNOWN_DOMAIN_DIR RECOVERED_INTERRUPTED_CLAIM"
 )
 _SAFE_PARAMS, _DOC_VAL_RE = frozenset({"docid", "id", "articleid"}), re.compile(r"[A-Za-z0-9_-]+")
+_UNSAFE_PATH_RE = re.compile(r"""[@<>"'\x00-\x1f\x7f-\x9f]""")
 _PRIV_RE = re.compile(
     r"(?i:\b(?:Debtdomain|desk\s*is\s*private|MNPI|Private\s*investor)\b)|\bLOR\b"
 )
 _FW_RE = re.compile(
-    r"(?im)(?:-----Original Message-----|Begin forwarded message:|"
-    r"-{2,}\s*Forwarded message\s*-{2,}|"
-    r"^[ \t]*From:[^\r\n]*(?:\r?\n[ \t]+[^\r\n]+)*"
-    r"(?:\r?\n[ \t]*(?:Sender|To|Cc|Bcc|Reply-To|Sent|Date):[^\r\n]*)*"
-    r"\r?\n[ \t]*(?:Sent|Date|Subject):)"
+    r"(?i)-----Original Message-----|Begin forwarded message:|"
+    r"(?<!-)-{2,}+\s*Forwarded message\s*-{2,}"
+)
+_FW_LINE_RE = re.compile(
+    r"(?i)^[ \t]*(?:(?P<start>From)|(?P<end>Sent|Date|Subject)|"
+    r"(?P<address>Sender|To|Cc|Bcc|Reply-To)):"
 )
 _FW_HDR_RE = re.compile(r"(?im)^[ \t]*(From|Sender|Reply-To|To|Cc|Bcc):[ \t]*([^\r\n]*)\r?$")
 _FW_SUBJ_RE = re.compile(r"(?i)\b(?:fw|fwd)\s*:")
@@ -69,7 +72,8 @@ _BLK_TAGS = _ws(
 )
 _ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
 _BOIL_RE = re.compile(
-    r"(?im)(?:\[EXTERNAL CONTENT[^\]]*\]|real time alert set for [^\n]+|"
+    r"(?im)(?:\[EXTERNAL CONTENT(?:[^\[\]]|\[(?!EXTERNAL CONTENT))*+\]|"
+    r"real time alert set for [^\n]+|"
     r"^[ \t]*Alert:[^\n]*?\bNEWS\b[ \t]*[-–—|:]?[ \t]*)"
 )
 _ROSTER_RE = re.compile(
@@ -118,6 +122,21 @@ class QuarantineError(ValueError):
         super().__init__(reason_code)
 
 
+class _DepthLimitedMessage(Message):
+    _depth = 0
+
+    def attach(self, payload: Message | str) -> None:
+        if isinstance(payload, _DepthLimitedMessage):
+            # The parser attaches each child before descending into its contents.
+            if self._depth >= _MAX_MIME_DEPTH:
+                raise QuarantineError("REJECT_NESTING_DEPTH")
+            payload._depth = self._depth + 1
+        super().attach(payload)
+
+
+_DEPTH_LIMITED_POLICY = email.policy.EmailPolicy(message_factory=_DepthLimitedMessage)
+
+
 @dataclass(frozen=True)
 class SanitizedEmail:
     """Sanitized vendor or run-local email ready for parsing or preview."""
@@ -135,7 +154,7 @@ class SanitizedEmail:
 
 def unwrap_and_validate_portal_url(url: str) -> str | None:
     """Unwrap Microsoft SafeLinks and enforce strict HTTPS + approved portal host."""
-    cur, p, host, port = url.strip(), urlsplit(""), "", None
+    cur, p, host, port = url.strip(" "), urlsplit(""), "", None
     for step in range(4):
         bad = not cur or len(cur) > 2048 or ";" in cur
         if bad or any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in cur):
@@ -150,13 +169,17 @@ def unwrap_and_validate_portal_url(url: str) -> str | None:
             return None
         if step == 3 or not host.endswith(".safelinks.protection.outlook.com"):
             break
-        cur = parse_qs(p.query, keep_blank_values=False).get("url", [""])[0].strip()
+        cur = parse_qs(p.query, keep_blank_values=False).get("url", [""])[0].strip(" ")
     try:
         ipaddress.ip_address(host.strip("[]"))
         return None
     except ValueError:
         pass
-    if not host or host not in APPROVED_PORTAL_HOSTS or ";" in p.path:
+    if (
+        host not in APPROVED_PORTAL_HOSTS
+        or ";" in p.path
+        or _UNSAFE_PATH_RE.search(unquote(p.path))
+    ):
         return None
     kept = [
         (k, v)
@@ -231,8 +254,26 @@ class _HTML(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
+        self._forward_out: list[str] = []
+        self._forward_fragments: list[str] = []
         self.links: list[str] = []
         self.skip: str = ""
+        self._forward_boundary = ""
+
+    def _boundary(self, tag: str) -> None:
+        if tag in _BLK_TAGS:
+            self.out.append("\n")
+        elif tag != "span":
+            return
+        self._flush_forward_fragments()
+        if tag == "br":
+            self._forward_out.append("\n")
+            self._forward_boundary = ""
+        elif tag in ("td", "th", "span"):
+            if self._forward_boundary not in ("\n", "td", "th"):
+                self._forward_boundary = tag
+        elif tag in _BLK_TAGS:
+            self._forward_boundary = "\n"
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
@@ -242,8 +283,8 @@ class _HTML(HTMLParser):
             self.skip = t
         elif t == "a":
             self.links.extend(v for k, v in attrs if k.lower() == "href" and v)
-        elif t in _BLK_TAGS:
-            self.out.append("\n")
+        else:
+            self._boundary(t)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
@@ -257,12 +298,38 @@ class _HTML(HTMLParser):
             if t == self.skip:
                 self.skip = ""
             return
-        if t in _BLK_TAGS:
-            self.out.append("\n")
+        self._boundary(t)
 
     def handle_data(self, data: str) -> None:
         if not self.skip:
             self.out.append(data)
+            self._forward_fragments.append(data)
+
+    def _flush_forward_fragments(self) -> None:
+        if not self._forward_fragments:
+            return
+        data = "".join(self._forward_fragments)
+        self._forward_fragments.clear()
+        if boundary := self._forward_boundary:
+            stripped = data.lstrip()
+            if not stripped:
+                return
+            if _FW_LINE_RE.match(_ZW_RE.sub("", stripped)):
+                if not self._forward_out or not self._forward_out[-1].endswith("\n"):
+                    self._forward_out.append("\n")
+                data = stripped
+            elif boundary == "\n":
+                # Keep a paragraph boundary outside the forwarded header block.
+                self._forward_out.append("\n\n")
+            elif boundary in ("td", "th"):
+                # A table row can put a header label and its value in separate cells.
+                self._forward_out.append(" ")
+            self._forward_boundary = ""
+        self._forward_out.append(data)
+
+    def forward_text(self) -> str:
+        self._flush_forward_fragments()
+        return "".join(self._forward_out)
 
 
 def _decode_part(part: Message) -> str:
@@ -276,7 +343,7 @@ def _decode_part(part: Message) -> str:
         return raw.decode("utf-8", errors="replace")
 
 
-def _extract_mime(msg: Message) -> tuple[str, str, list[str], int]:
+def _extract_mime(msg: Message) -> tuple[str, str, str, list[str], int]:
     parts: dict[str, list[str]] = {"text/plain": [], "text/html": []}
     omitted = 0
     for part in msg.walk():
@@ -290,15 +357,17 @@ def _extract_mime(msg: Message) -> tuple[str, str, list[str], int]:
         else:
             parts[ctype].append(_decode_part(part))
     html_out: list[str] = []
+    forward_out: list[str] = []
     links: list[str] = []
     for chunk in parts["text/html"]:
         p = _HTML()
         p.feed(chunk)
         p.close()
         html_out.append("".join(p.out))
+        forward_out.append(p.forward_text())
         links.extend(p.links)
     plain = "\n".join(p.strip() for p in parts["text/plain"] if p.strip())
-    return plain, "\n".join(html_out), links, omitted
+    return plain, "\n".join(html_out), "\n".join(forward_out), links, omitted
 
 
 def _strip_phone_tokens(
@@ -448,12 +517,38 @@ def _clean_subject(raw_text: str) -> str:
     return _clean_body(raw_text, is_subject=True)
 
 
+def _inline_fwd_start(screen: str) -> int | None:
+    separator = _FW_RE.search(screen)
+    separator_start = separator.start() if separator else len(screen)
+    # Keep the earliest active From line. Indented lines may fold into it
+    # until an unindented address header starts the rest of the header block.
+    candidate = None
+    folding = False
+    offset = 0
+    for line in screen.splitlines(keepends=True):
+        header = _FW_LINE_RE.match(line)
+        if candidate is not None:
+            if header and header.lastgroup == "end":
+                return candidate
+            if not (folding and line.startswith((" ", "\t")) and len(line.rstrip("\r\n")) > 1):
+                folding = False
+                if not (header and header.lastgroup == "address"):
+                    candidate = None
+        if candidate is None:
+            if offset >= separator_start:
+                break
+            if header and header.lastgroup == "start":
+                candidate, folding = offset, True
+        offset += len(line)
+    return separator_start if separator else None
+
+
 def _check_inline_fwd_view(sender: str, subject: str, screen: str) -> None:
-    fw_m = _FW_RE.search(screen)
-    if not (_FW_SUBJ_RE.search(subject) or fw_m is not None):
+    start = _inline_fwd_start(screen)
+    if start is None and not _FW_SUBJ_RE.search(subject):
         return
-    tail, ms = screen[fw_m.start() :] if fw_m else screen, "morganstanley.com"
-    provenance = subject if fw_m is None else screen[: fw_m.start()]
+    tail, ms = screen[start or 0 :], "morganstanley.com"
+    provenance = subject if start is None else screen[:start]
     pairs = _FW_HDR_RE.findall(tail)
     ff = [v for h, v in pairs if h.lower() == "from"]
     bm = re.search(r"(?ims)^[ \t]*From:.*?(?=\r?\n[ \t]*\r?\n|\Z)", tail)
@@ -486,14 +581,18 @@ def sanitize_eml_bytes(
     raw_msg: Message | None = None
     msg: Message | None = None
     try:
-        raw_msg = email.message_from_bytes(raw_eml, policy=email.policy.compat32)
-        msg = email.message_from_bytes(raw_eml, policy=email.policy.default)
+        raw_msg = email.message_from_bytes(
+            raw_eml, _DepthLimitedMessage, policy=email.policy.compat32
+        )
+        msg = email.message_from_bytes(raw_eml, policy=_DEPTH_LIMITED_POLICY)
+    except QuarantineError:
+        raise
     except (LookupError, UnicodeError, ValueError):
         raw_msg = msg = None
     if raw_msg is None or msg is None:
         raise QuarantineError("REJECT_MALFORMED_ENVELOPE")
     sender = _verify_domains(raw_msg, msg, expected_domain, run_local)
-    plain_t, html_t, links, omitted = _extract_mime(raw_msg)
+    plain_t, html_t, html_forward_t, links, omitted = _extract_mime(raw_msg)
     raw_subj = str(msg.get("Subject") or "")
     subject = _clean_subject(raw_subj)
     raw_screen = "\n".join(x for x in (raw_subj, plain_t, html_t) if x)
@@ -501,7 +600,8 @@ def sanitize_eml_bytes(
     if any(_PRIV_RE.search(v) for v in views):
         raise QuarantineError("QUARANTINE_PRIVATE_MARKER")
     if not run_local:
-        _check_inline_fwd(sender, raw_subj, raw_screen)
+        forward_screen = "\n".join(x for x in (raw_subj, plain_t, html_forward_t) if x)
+        _check_inline_fwd(sender, raw_subj, forward_screen)
     body = _clean_body(plain_t or html_t)
     text_urls = [url.rstrip(".,!?") for url in _URL_RE.findall(f"{plain_t}\n{html_t}")]
     cands = links + text_urls

@@ -475,3 +475,127 @@ def test_roster_contact_with_inline_details_does_not_drop_following_financial_pr
 def test_roster_name_with_parenthetical_location_and_phone_is_removed() -> None:
     body = "Desk roster:\nJane Doe (London) 212-555-0100\nNorthbridge term loan refinanced."
     assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge term loan refinanced."
+
+
+@pytest.mark.parametrize(
+    "body",
+    [" From:a\n" * 4_000, "[EXTERNAL CONTENT" * 40_000],
+    ids=["indented-from-lines", "unclosed-external-notice"],
+)
+def test_sanitize_long_near_matches_in_under_one_second(body: str) -> None:
+    raw = _eml(b=body)
+    started = time.perf_counter()
+    s.sanitize_eml_bytes(raw)
+    assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<div>From: x@evil.com</div><div>Sent: Monday</div>",
+        "<p>From: x@evil.com</p>\n<p>Sent: Monday</p>",
+        (
+            "<table><tr><td>From:</td><td>x@evil.com</td></tr>"
+            "<tr><td>Sent:</td><td>Monday</td></tr></table>"
+        ),
+        "<table><tr><td>From: x@evil.com</td><td>Sent: Monday</td></tr></table>",
+        "<span>From: x@evil.com </span><span>Sent: Monday</span>",
+        "<span>From: x@evil.com </span><span>Se<b>nt:</b> Monday</span>",
+        "<span>From: x@evil.com </span><span>S&#8203;ent: Monday</span>",
+        "<div>From: x@evil.com</div><br><div>Sent: Monday</div>",
+    ],
+    ids=[
+        "div",
+        "paragraph",
+        "split-table-values",
+        "table-cells",
+        "span",
+        "formatted-span",
+        "zero-width-span",
+        "break-between-blocks",
+    ],
+)
+def test_sanitize_html_block_inline_forward(body: str) -> None:
+    raw = _eml(b=body, h="Content-Type: text/html; charset=utf-8\r\n")
+    with pytest.raises(s.QuarantineError, match="^QUARANTINE_INLINE_FORWARD$"):
+        s.parse_import_envelope(_env(raw), expected_domain="spglobal.com")
+
+
+def test_sanitize_uses_the_first_forward_boundary_for_special_sits() -> None:
+    raw = _eml(
+        fa="a@morganstanley.com",
+        b=(
+            "From: b@morganstanley.com\n"
+            "To: c@morganstanley.com (Special Sits -----Original Message-----)\n"
+            "Subject: Desk\n\n"
+            "From: d@morganstanley.com\nSubject: Report\n\nCredit."
+        ),
+    )
+    with pytest.raises(s.QuarantineError, match="^QUARANTINE_INLINE_FORWARD$"):
+        s.sanitize_eml_bytes(raw)
+
+
+def test_sanitize_accepts_html_special_sits_with_addresses_outside_forward_headers() -> None:
+    raw = _eml(
+        fa="a@morganstanley.com",
+        subj="FW: Special Sits",
+        b=(
+            "<p>From: b@mor<span>ganstanley.com</span><br>Sent: Monday</p>"
+            "<p>A separate note to x@fund.com about the 2029 debt.</p>"
+        ),
+        h="Content-Type: text/html; charset=utf-8\r\n",
+    )
+    result = s.sanitize_eml_bytes(raw)
+    assert result.sender_domain == "morganstanley.com"
+    assert "about the 2029 debt." in result.body_text
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/u/john.doe@fund.com/doc",
+        "/u/john.doe%40fund.com/doc",
+        "/doc\x85value",
+        "/doc'",
+        '/doc"',
+        "/doc<fragment>",
+        "/doc/%0d%0Avalue",
+    ],
+)
+def test_sanitize_refuses_unsafe_portal_paths(path: str) -> None:
+    assert s.unwrap_and_validate_portal_url(f"https://www.spglobal.com{path}?id=1") is None
+
+
+def test_sanitize_stores_only_the_safe_portal_href() -> None:
+    raw = _eml(
+        b=(
+            '<a href="https://www.spglobal.com/&quot;&gt;&lt;tag&gt;?id=1">Other</a> '
+            '<a href="https://www.spglobal.com/news/research-note?id=2&amp;token=x">Read</a>'
+        ),
+        h="Content-Type: text/html; charset=utf-8\r\n",
+    )
+    assert s.sanitize_eml_bytes(raw).portal_urls == (
+        "https://www.spglobal.com/news/research-note?id=2",
+    )
+
+
+def _nested_multipart(depth: int) -> bytes:
+    starts = "".join(
+        f"Content-Type: multipart/mixed; boundary=b{i}\r\n\r\n--b{i}\r\n" for i in range(depth)
+    )
+    ends = "".join(f"--b{i}--\r\n" for i in reversed(range(depth)))
+    return (
+        "From: a@spglobal.com\r\nMIME-Version: 1.0\r\n"
+        f"{starts}Content-Type: text/plain\r\n\r\nCredit note.\r\n{ends}"
+    ).encode()
+
+
+def test_sanitize_refuses_excessive_multipart_nesting() -> None:
+    with pytest.raises(s.QuarantineError, match="^REJECT_NESTING_DEPTH$") as exc:
+        s.parse_import_envelope(_env(_nested_multipart(51)), expected_domain="spglobal.com")
+    assert exc.value.reason_code == "REJECT_NESTING_DEPTH"
+
+
+def test_sanitize_accepts_multipart_at_depth_limit() -> None:
+    result = s.parse_import_envelope(_env(_nested_multipart(50)), expected_domain="spglobal.com")
+    assert result.body_text == "Credit note."
