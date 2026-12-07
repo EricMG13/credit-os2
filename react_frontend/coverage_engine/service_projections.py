@@ -51,16 +51,18 @@ type _MedianObservation = tuple[Row, str, Decimal, object]
 
 
 def json_safe(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return str(value) if value.is_finite() else None
-    if isinstance(value, float) and not isfinite(value):
-        return None
-    if isinstance(value, date):
-        return value.isoformat()
-    if isinstance(value, Mapping):
-        return {key: json_safe(item) for key, item in value.items()}
-    if isinstance(value, (tuple, list)):
-        return [json_safe(item) for item in value]
+    kind = type(value)
+    if kind is not str and kind is not int and kind is not bool and value is not None:
+        if isinstance(value, Decimal):
+            return str(value) if value.is_finite() else None
+        if isinstance(value, float) and not isfinite(value):
+            return None
+        if isinstance(value, date):
+            return value.isoformat()
+        if kind is dict or isinstance(value, Mapping):
+            return {key: json_safe(item) for key, item in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [json_safe(item) for item in value]
     return value
 
 
@@ -236,14 +238,21 @@ def _ratio_items(
     out: list[_MedianObservation] = []
     period_grain = tuple(period.split(":")) if period else None
     spec = vocab.resolve(field)
+    validated_grains: dict[tuple[Any, ...], analytics.CohortKey] = {}
     for row in rows:
         record = _mapping(vocab.row_record(row, spec, period))
         grain = tuple(record.get("cohort_key") or ())
         if not grain or (raw := record.get("value")) is None:
             continue
-        validated = qe._period_grain(grain, period_grain or grain[:2])
-        if validated is None:
+        try:
+            validated = validated_grains.get(grain)
+        except TypeError:
+            # A grain containing a list or mapping cannot be a string-only cohort key.
             continue
+        if validated is None:
+            if (validated := qe._period_grain(grain, period_grain or grain[:2])) is None:
+                continue
+            validated_grains[grain] = validated
         stated = str(record.get("unit") or unit).strip().lower()
         if unit == "%" and isinstance(raw, str):
             raw = raw.strip().removesuffix("%")

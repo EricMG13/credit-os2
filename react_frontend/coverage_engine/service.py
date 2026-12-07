@@ -29,7 +29,14 @@ type Context = tuple[Row, Row]
 type Trace = tuple[str, Row, Row, Row]
 type SnapshotBuild = tuple[SnapshotKey, Callable[[], Mapping[str, Any]]]
 type _EncFn = Callable[[Any, int], bytes | None]
-type _Pair = tuple[tuple[Row, ...], tuple[Row, ...]]
+
+
+@dataclass(frozen=True)
+class _ScopedRows:
+    source: tuple[Row, ...]
+    projected: tuple[Row, ...]
+    unavailable: tuple[tuple[str, str], ...]
+    duplicate_keys: frozenset[tuple[str, str]] = frozenset()
 
 
 def _checked[T](items: Iterable[T]) -> Iterable[T]:
@@ -198,6 +205,10 @@ class CoverageService:
         generation = entry.revision, entry.created_at
         owner = entry.payload["_coveragePrincipal"]
         trace_id = sha256(repr((generation, owner, auth, record)).encode()).hexdigest()
+        with self._lock:
+            traces = self._traces.get(generation)
+            if traces is None or trace_id in traces:
+                return trace_id
         bound = (owner, _detach(context[0]), _detach(context[1]), _detach(record))
         with self._lock:
             self._traces.get(generation, {}).setdefault(trace_id, bound)
@@ -225,23 +236,29 @@ class CoverageService:
 
     def _scope_rows(
         self, principal: Principal, entry: SnapshotEntry, ctx: Context, wl: Row | None, inst: bool
-    ) -> _Pair:
+    ) -> _ScopedRows:
         if wl is not None:
             rows = tuple(project.watchlist_rows(_checked(entry.payload.get("universe", ())), wl))
-            return rows, tuple(_checked(project.project_rows(rows, ctx[1], inst)))
+            return self._project_scope(rows, ctx[1], inst)
         key = ("p", json.dumps(ctx[0], sort_keys=True), json.dumps(ctx[1], sort_keys=True), inst)
         gen = entry.revision, entry.created_at
         with self._lock:
             if (hit := self._row_json.get(gen, {}).get(key)) is not None:
-                return cast(_Pair, hit[:2])
-        rows = tuple(self._rows(principal, entry, ctx[0]))
-        proj = tuple(_checked(project.project_rows(rows, ctx[1], inst)))
-        keys = ((str(r.get("issuerKey") or ""), r.get("key")) for r in proj)
+                return cast(_ScopedRows, hit)
+        scoped = self._project_scope(tuple(self._rows(principal, entry, ctx[0])), ctx[1], inst)
+        keys = ((str(r.get("issuerKey") or ""), r.get("key")) for r in scoped.projected)
         counts = Counter((owner, key) for owner, key in keys if isinstance(key, str))
+        scoped = replace(scoped, duplicate_keys=frozenset(k for k, n in counts.items() if n > 1))
         with self._lock:
             if self.ring.is_live(*gen) and len(c := self._row_json.setdefault(gen, {})) < 4096:
-                c[key] = (rows, proj, frozenset(k for k, n in counts.items() if n > 1))
-        return rows, proj
+                c[key] = scoped
+        return scoped
+
+    @staticmethod
+    def _project_scope(rows: tuple[Row, ...], ref: Row, instruments: bool) -> _ScopedRows:
+        projected = tuple(_checked(project.project_rows(rows, ref, instruments)))
+        unavailable = tuple((f["id"], f["reason"]) for f in project.unavailable_fields(projected))
+        return _ScopedRows(rows, projected, unavailable)
 
     def _query_impl(
         self, principal: Principal, payload: Row
@@ -256,9 +273,9 @@ class CoverageService:
         key = json.dumps(cache_input, sort_keys=True, default=lambda v: {"decimal": str(v)})
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
             return entry, owner, key, cached
-        rows, projected = self._scope_rows(principal, entry, context, watchlist, instruments)
-        project.require_supplied(self._query_fields(normalized), projected)
-        result = qe.evaluate_query(projected, normalized, unpaged=True)
+        scoped = self._scope_rows(principal, entry, context, watchlist, instruments)
+        project.require_supplied(self._query_fields(normalized), scoped.projected)
+        result = qe.evaluate_query(scoped.projected, normalized, unpaged=True)
         check_deadline()
         page = normalized.get("page", {})
         offset, limit = page.get("offset", 0), page.get("limit", qe.DEFAULT_PAGE_LIMIT)
@@ -273,9 +290,13 @@ class CoverageService:
             page_rows = tuple(project.stored_mover(row, deltas, register) for row in page_rows)
         data = {"rows": page_rows, "totalCount": result.total_count}
         data["cohortStats"] = stats or None
-        data["unavailableFields"] = project.unavailable_fields(projected)
+        data["unavailableFields"] = [
+            {"id": field, "reason": reason} for field, reason in scoped.unavailable
+        ]
         data.update(
-            project.monitor_context(entry, scope, (rows, result.rows), normalized, register)
+            project.monitor_context(
+                entry, scope, (scoped.source, result.rows), normalized, register
+            )
         )
         if scope["kind"] == "all":
             result.excluded_counts["marketOnly"] = entry.payload.get("marketOnlyCount", 0)
@@ -315,7 +336,7 @@ class CoverageService:
         shell = encode_fn({k: v for k, v in data.items() if k != "rows"}, limit)
         if shell is None or (rem := limit - len(shell) - 12) < 0:
             return None
-        ctx, dups, parts, pending = (encode_fn, inst, sc, rf), scoped[2], [], []
+        ctx, dups, parts, pending = (encode_fn, inst, sc, rf), scoped.duplicate_keys, [], []
         for idx, row in enumerate(data["rows"]):
             ikey, rid = str(row.get("issuerKey") or ""), row.get("key")
             rk = ("r", ctx, ikey, rid) if isinstance(rid, str) and (ikey, rid) not in dups else None
