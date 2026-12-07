@@ -26,7 +26,7 @@ from .snapshot_store import SnapshotEntry, SnapshotExpired, SnapshotKey, Snapsho
 
 type Envelope = dict[str, Any]
 type Context = tuple[Row, Row]
-type Trace = tuple[str, Row, Row, Row]
+type Trace = tuple[str, Row, Row, Row | bytes]
 type SnapshotBuild = tuple[SnapshotKey, Callable[[], Mapping[str, Any]]]
 type _EncFn = Callable[[Any, int], bytes | None]
 
@@ -209,7 +209,9 @@ class CoverageService:
             traces = self._traces.get(generation)
             if traces is None or trace_id in traces:
                 return trace_id
-        bound = (owner, _detach(context[0]), _detach(context[1]), _detach(record))
+        # Retain generated operands in their output representation for this generation.
+        encoded = json.dumps(project.json_safe(record), separators=(",", ":")).encode()
+        bound = (owner, _detach(context[0]), _detach(context[1]), encoded)
         with self._lock:
             self._traces.get(generation, {}).setdefault(trace_id, bound)
         return trace_id
@@ -431,6 +433,8 @@ class CoverageService:
         if owner != _principal_key(principal):
             raise AuthzDenied(403, "Trace owner mismatch.")
         self.authorizer.authorize_query_request(principal, scope, ref)
+        if isinstance(record, bytes):
+            record = json.loads(record)
         page = qe.get_trace_page({trace_id: record}, trace_id, offset=offset, limit=limit)
         data = {key: value for key, value in vars(page).items() if value is not None}
         data["traceId"], data["totalOperands"] = data.pop("trace_id"), data.pop("total_operands")
