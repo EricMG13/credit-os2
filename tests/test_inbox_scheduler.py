@@ -10,9 +10,9 @@ import dataclasses
 import errno
 import gc
 import json
-import re
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -417,10 +417,12 @@ def test_a_ruling_other_than_the_standing_one_is_refused_at_start_up(root, tmp_p
 def test_every_launch_is_under_the_standing_ruling_even_if_a_symlink_is_repointed(
     root, monkeypatch
 ):
-    launched: list[Path] = []
+    launched: list[Sequence[str]] = []
 
-    def record_start(*_args: Any, ruling: Path, **_kwargs: Any) -> subprocess.Popen[bytes]:
-        launched.append(Path(ruling))
+    def record_start(
+        _layout: Layout, _record: Record, argv: Sequence[str], **_kwargs: Any
+    ) -> subprocess.Popen[bytes]:
+        launched.append(argv)
         return subprocess.Popen([sys.executable, "-c", "pass"])
 
     monkeypatch.setattr(scheduler_module.runs, "start", record_start)
@@ -434,7 +436,7 @@ def test_every_launch_is_under_the_standing_ruling_even_if_a_symlink_is_repointe
         pump(w, lambda: bool(launched))
     finally:
         w.close()
-    assert launched == [STANDING_RULING]
+    assert [Path(argv[argv.index("--ruling") + 1]) for argv in launched] == [STANDING_RULING]
 
 
 def _ruling_without(tmp_path: Path, config: str, monkeypatch: pytest.MonkeyPatch) -> Path:
