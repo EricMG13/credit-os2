@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Never
 
-from deploy_vii.markdown_comments import inline_comments
+from deploy_vii.markdown_comments import open_comment_scan
 
 HANDOFF_NAME = re.compile(r"CP-[A-Z0-9]+")
 MONTHS = (
@@ -109,10 +109,12 @@ def equity_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
 # pulls in the engine's contracts and pydantic.
 TABLE_ROW = re.compile(r" {0,3}(\|.*?)\s*")
 SEPARATOR_ROW = re.compile(r"\|[\s:|\-]+\|")
-SEPARATOR_LIKE = re.compile(r"\|[\s:|-]*-[\s:|-]*")
+# Only equivalent to `\|[\s:|-]*-[\s:|-]*` under `fullmatch`; the lookahead keeps it linear.
+SEPARATOR_LIKE = re.compile(r"\|(?=[^-]*-)[\s:|-]*")
 SEPARATOR_CELL = re.compile(r":?-+:?")
 TABLE_ID_TAG = re.compile(r"^\s*<!--\s*table-id\s*:\s*([\w.:-]+?)\s*-->\s*$", re.IGNORECASE)
-_PIPE_ESCAPE = re.compile(r"(\\+)\||\|")
+# A match always ends on `|`; group 1 is the (possibly empty) backslash run before it.
+_PIPE_ESCAPE = re.compile(r"(?<!\\)(\\*)\|")
 _UNESCAPED_TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|\Z")
 
 
@@ -133,7 +135,7 @@ def source_table_cells(value: str) -> list[str]:
     # the pinned Python (pyproject: >=3.13,<3.14); on 3.12 they would be immortal.
     for match in _PIPE_ESCAPE.finditer(inner):
         parts.append(inner[pos : match.start()])
-        slashes = len(match[1] or "")
+        slashes = len(match[1])
         parts.append("\\" * (slashes // 2))
         pos = match.end()
         if slashes % 2:
@@ -236,20 +238,24 @@ def _clean_after_comments(line: str, text: str, *, keep_blank: bool = False) -> 
 
 def _strip_comments_and_table_ids(
     lines: list[str], start: int
-) -> tuple[list[str], dict[int, str], int | None]:
+) -> tuple[list[str], dict[int, str], tuple[int, int] | None]:
     """Strip HTML comments outside fenced code blocks and capture `table-id` tags by line.
 
-    The third value is the 1-based line of a comment never closed by `-->`, else None: every line
-    after it is blank in the result, and the caller keeps the tail as a flagged block."""
+    The third value is the 1-based line and 0-based column of the `<!--` of a comment never closed
+    by `-->`, else None: every line after it is blank in the result, and the caller keeps the tail
+    as a flagged block."""
     cleaned = list(lines)
     table_ids: dict[int, str] = {}
-    i, opened, opener = start, False, 0
+    i, opened, opener = start, False, (0, 0)
     while i < len(lines):
         line = lines[i]
         if opened:
             end = line.find("-->")
-            text, opened = ("", True) if end < 0 else inline_comments(line[end + 3 :])
-            opener = opener if end < 0 else i + 1
+            text = ""
+            if end >= 0:
+                text, found = open_comment_scan(line[end + 3 :])
+                opened = found is not None
+                opener = (i + 1, end + 3 + (found or 0))
             cleaned[i] = _clean_after_comments(line, text)
             i += 1
             continue
@@ -261,22 +267,35 @@ def _strip_comments_and_table_ids(
             cleaned[i] = ""
             i += 1
             continue
-        text, opened = inline_comments(line)
-        opener = i + 1
+        text, found = open_comment_scan(line)
+        opened, opener = found is not None, (i + 1, found or 0)
         cleaned[i] = _clean_after_comments(line, text, keep_blank=True)
         i += 1
     return cleaned, table_ids, opener if opened else None
 
 
-def _unclosed_comment_block(raw_lines: list[str], opener: int) -> dict[str, Any]:
+def unclosed_comment_message(line: int) -> str:
+    """The one place the unclosed-comment fault message is written."""
+    return f"An HTML comment opened at line {line} is never closed by -->"
+
+
+def is_unclosed_comment_fault(block: dict[str, Any]) -> bool:
+    """Whether a parsed block is the fault block `_unclosed_comment_block` builds."""
+    return block.get("type") == "tableError" and block.get("message") == unclosed_comment_message(
+        block.get("line", 0)
+    )
+
+
+def _unclosed_comment_block(raw_lines: list[str], opener: tuple[int, int]) -> dict[str, Any]:
     """The text from an unclosed `<!--` to the end of the file as a `tableError` block, the
     reported-fault block the Evidence page and trace drawer already draw."""
-    tail = raw_lines[opener - 1 :]
-    tail[0] = tail[0][tail[0].rfind("<!--") :]
+    line, column = opener
+    tail = raw_lines[line - 1 :]
+    tail[0] = tail[0][column:]
     return {
         "type": "tableError",
-        "line": opener,
-        "message": f"An HTML comment opened at line {opener} is never closed by -->",
+        "line": line,
+        "message": unclosed_comment_message(line),
         "raw": "\n".join(tail),
     }
 
