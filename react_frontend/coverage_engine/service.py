@@ -104,8 +104,8 @@ class CoverageService:
         resident: dict[str, Trace] = {}
 
         def build() -> Row:
-            payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
             check_deadline()
+            payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
             traces = payload.pop("traces", None) or {}
             resident.update((tid, _resident(owner, rec)) for tid, rec in traces.items())
             return payload
@@ -123,6 +123,8 @@ class CoverageService:
                 self._latest_by_principal[owner] = entry.revision
         except SnapshotExpired as error:
             raise self._expired(owner, error.requested_revision) from None
+        # Publish the completed snapshot with its traces before refusing a late caller.
+        check_deadline()
         return entry
 
     def _check_live(self, entry: SnapshotEntry) -> None:
