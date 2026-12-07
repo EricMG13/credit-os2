@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Last items PR 0 (#573, docs) and A-a (#574): launcher identity fields, BICS list served, match loans
+Gates: quality gate 0; targeted pytest (identity key, context, market match, react frontend) 0; web lint, typecheck, api.test 0. Reviews: mx-precise pass after round 1 (H1 `bics` stripped before post); confidence-review no defects; sweep R1 Low parked; mx-architect pre-merge (second account) pass; /code-review 0 High/Medium.
+- PR0: agent=mx-architect fix-rounds=0 gates-first-pass=n/a. A-a: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Not verified: browser and Impeccable (no visible change until A-b); CI not run on PRs (weekly suite).
+- A-a nits (#575): agent=mx-feature fix-rounds=0 gates-first-pass=y (match loans skip id-less/repeated rows, loan-id dedup strips, sponsors in shared loop; 3 tests failed first on main).
+
 ## 2026-12-07 — Coverage W6 integration (#508, #509, #557–#559, #562) with the CP-8 Credit Direction comparison (D387)
 
 - **Scope:** one integration PR (#572) merging the W6 stack over main after #570 and #571. Capital structure is drawn by written structure only (D385): named EBITDA columns only from an exact handoff header, every other multiple on its own row with its basis and trace, chart Amount never shown as Principal, debt-stack chart tables only from reader sections. The risk gauge shows a prior date only from a published CP-8 `comparable` Credit Direction record (D387, D402–D404, D407; `docs/rulings/2026-12-07-cp8-credit-direction-comparison.md`). Synthetic fixtures only (D403): no retained paid CP-8 response.
@@ -976,23 +982,3 @@ check-render light/dark/dim 0, K1-B 0, K4-B 0, K-N-B 0; Library, Overview, CP-1 
 
 - T15: agent=mx-feature fix-rounds=0 gates-first-pass=n (key by mx-scaffold; the review Low by mx-feature, no round counted).
 - Known limit (k): a saved Trend cover screen may send one "left" note (the rule correction). Not verified: Impeccable (end of run). CI 46938416272 success.
-
-## 2026-12-02 — Design grill L-S2g: a "below" label keeps off the as-of line (`1ef8c2625`)
-
-`design/base` `e470ffbbb` → `1ef8c2625`. S2 (2 picks: `eaad2195e`, `0117cb564`), no conflict; `visuals/EventAxis.tsx` and its new
-test equal S2's tip. A period label drawn whole on its own row ("below", C-S2-OI3b) goes through the same `struck(rule, …)`
-check as side labels: it moves to the side of the as-of rule that holds its bar's end, or to the next row, and one that must
-cross the rule leaves the rule visible (C-S2-EA extended to S2 for this fix, L-S2g ruling). Test first
-(`EventAxis.belowRule.test.tsx`). Gates: web gates 0 (903 files, 12,594 tests); audit, unused, duplication, build,
-test:scripts, test:file:gates 0; `proof:connected` 0 (Chrome and Edge); quality gate `--base e470ffbbb` 0; Fallow 0;
-gitleaks 0; repo rules 0; compare_1_9 0. Render: check-render on `#calendar`, `#modules/CP-2E` and `#overview` of a served
-synthetic run, `--stress`, light, dark and dim, 1440/1280/1024, all 0. S2's review: pass; its own full run on the candidate
-had two load timeouts (`ConnectedApp.test.tsx`, `case-choice.test.tsx`) that pass alone (end batch).
-
-- S2-L-S2g: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: Impeccable (end of run). CI 46935218212 success.
-
-## 2026-12-07 — Last items PR 0 (#573, docs) and A-a (#574): launcher identity fields, BICS list served, match loans
-Gates: quality gate 0; targeted pytest (identity key, context, market match, react frontend) 0; web lint, typecheck, api.test 0. Reviews: mx-precise pass after round 1 (H1 `bics` stripped before post); confidence-review no defects; sweep R1 Low parked; mx-architect pre-merge (second account) pass; /code-review 0 High/Medium.
-- PR0: agent=mx-architect fix-rounds=0 gates-first-pass=n/a. A-a: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Not verified: browser and Impeccable (no visible change until A-b); CI not run on PRs (weekly suite).
