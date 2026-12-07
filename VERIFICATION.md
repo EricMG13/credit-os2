@@ -4,6 +4,23 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Signal S2 integration (#549–#556)
+
+- **Scope:** one integration PR (D276) merging #556's head (the stack #549–#555) over main `4bff29625`, after #567, #568 and #569. It carries owner decisions D-PR-29 and D-PR-37 to D-PR-43 from the previous PR manager's reconciled candidates.
+- **Reviews:**
+  - Codex adversary review: four Mediums, fixed in fix 1 (HTML-encoded portal hosts, redirect hops, parallel identical retains, the unconfigured Signal gap).
+  - Re-review 1: one regression (repair of an unreadable retained file), fixed in fix 2; re-review 2 passed.
+  - Pre-merge `mx-architect` (Fable, second account): one Medium (the CP-NEWS turn screen ended a run on the model's own text). An `mx-autonomous` plan led to fix 3, which screens host-supplied turns only; re-review 3 passed.
+  - `/security-review`: no findings.
+  - `/code-review`: two important findings (binary-mode atomic writes, a false excerpt redaction), fixed at `18328856f`.
+- **Checks:**
+  - With sockets at `18328856f`: Signal, run start, auth and answer keys, 1,707 passed.
+  - The connected browser proof passed in Chrome and Edge at `387c4af7e`.
+  - S1a frozen probes: 15 pass, plus their 8 accepted failures. S1b: 23 pass, plus D327 and a stale control that expects 12 migrations.
+  - `lint-imports` and the quality gate exit 0.
+- **Ledger:** S2 integration agent=mx-feature fix-rounds=3 gates-first-pass=n (fix 3 followed an `mx-autonomous` plan; the CI and `/code-review` fixes are not counted as rounds).
+- **Not verified:** native Windows I/O; live providers and vendor portals; the full suite (weekly).
+
 ## 2026-12-07 — Signal S1.4–S1.6 integration (#533–#548)
 
 - **Scope:** one integration PR (D276) built by merge commits over main after #568, replacing #533–#548. Carried owner decisions: D-PR-34 (frozen "interrupted" for $0 briefings), D-PR-35 (stable account identity for briefing ownership and quota), D-PR-36 (digest with permitted inputs), D289 (provisional D-PR-17, SEC topics title-only). S1a's D316 and D324 vendor cards and round 8 claim return are unchanged. `StoryCard` draws `displayOnlyUrl` as an external `Vendor login` link only.
@@ -965,24 +982,3 @@ K4-B 0, K-N-B 0 (the served synthetic Northbridge run). S6's task reviews: no op
 - S6-C1a: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S6-C1b: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C1r: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C2s: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S6-C2: agent=mx-scaffold fix-rounds=1 gates-first-pass=n.
 - H3: S6's hold on `coverage/model.ts` ends here; T15 may land. Composite rating reads NR on the synthetic run (no desk); B+ and StaleMark's drawn 32 px row are L-S6c2.
 - Not verified: Impeccable (end of run; the 13 default columns scroll sideways in the 8-span card); the cross-page check (after L-S5c). CI 46933134871 success.
-
-## 2026-12-02 — Design grill L-S4b1b: Coverage reply fields, the RV book cut-over, clear_binding, refusal texts (`eaec4a26d`)
-
-`design/base` `3365fd39d` → `eaec4a26d`. S4 (63 picks: K6 keys `757881d4`, `14e5ddab`, then `c2c9baa3..951f2b452` first-parent without
-merges or reports), no conflict; the tree equals S4's `05808badd` plus L-S2f and the records, minus S4's report. T6: the
-Coverage reply's market fields (K6a–d, PC-Q4): `market.sectors` through `coverage_market.issuer_sectors` (FIGI-first, O-14),
-`market.matched`, `currency` null when the book omits it (C-S4-T5b-3). T5b, the desk cut-over (three rounds): one bound for
-reader and store (M1/M1a, mutation-proved), screens judged per issuer at the cut-over with store-wide `market_cut_over` and
-`market_matched` (C-S4-P7a–e, A1, D-P7e-2), unknown per input, no fallback for an absent `matched`; spread filters kept
-(C-S4-T5b-L3). `clear_binding` back end (route and page in L-S4b2). T9 (two rounds): refusal texts name what was refused with
-no path or exception text; `WorkbookRefused(ValueError)` with `reason`, T8 messages byte-identical, `Source.limitation` still
-"(ValueError)"; LZMA/BZIP2 damaged members refused, not crashing. Keys in their own commits; the cut-over answer key is
-unedited; the mixed commits change S4's own unit tests with the design. Outside S4, as ruled: `inputs/portfolio.py` and
-`rv_quotes.py` refusal text and DAMAGED classes, `docs/templates/README.md` row. Gates: S4's affected tests (68 files)
-2,723 passed, 1 skipped (APFS); quality gate `--base 3365fd39d` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0;
-repo rules 0; build 0; `proof:connected` 0 (Chrome and Edge). Reviews (S4): mx-precise on T6, T5b, clear_binding, T9;
-mx-adversary on T5b and clear_binding; mx-invariants on T5b rounds 1–3; no open High or Medium.
-
-- S4-T6: agent=mx-feature fix-rounds=0 gates-first-pass=n. S4-T5b: agent=mx-feature+mx-autonomous fix-rounds=3 gates-first-pass=y (round 3 mx-autonomous then a fresh mx-feature). S4-CB: agent=mx-feature fix-rounds=0 gates-first-pass=y. S4-T9: agent=mx-feature fix-rounds=2 gates-first-pass=y.
-- Open for L-S4b2: `validate-input rv` reports a cell-count refusal as "not a readable .xlsx file" (`tests/test_preparation_caps.py` edit not confirmed); the clause comes through `refusal_reason`, test first.
-- Known limits (final PR): (d)–(h). Not verified: the grid drawing `market.sectors` (L-S6c2) and the Library sector column (L-S5c); a browser run on this tip (S4's ran on T5b's `6a43c979`); the weekly full suite. CI 46931206694 success.
