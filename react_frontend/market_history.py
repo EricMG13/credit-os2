@@ -266,7 +266,9 @@ def _observations(db: sqlite3.Connection, days: _Days, key: str | None = None) -
     return cursor.fetchall()
 
 
-def _prior(rows: list[_Row], start: str, end: str, as_of: bool = False) -> tuple[_Row | None, str]:
+def _prior[R: (_Row, RatingObservation)](
+    rows: list[R], start: str, end: str, as_of: bool = False
+) -> tuple[R | None, str]:
     window = [r for r in rows if start <= r["workbook_as_of_date"] <= end]
     dated = [r for r in window if not as_of or r["date_source"] != "read_time"]
     if row := next((r for r in dated if start <= r["quote_date"] <= end), None):
@@ -419,16 +421,19 @@ def rating_observations(
     return [row for row in rows if len(signatures.get(row["tranche_key"], ())) <= 1]
 
 
-def _rating_rows[R: (_Row, RatingObservation)](rows: list[R], start: date, end: date) -> list[R]:
+def _rating_rows[R: (_Row, RatingObservation)](
+    rows: list[R], start: date, end: date
+) -> tuple[list[R], str]:
     first, last = start.isoformat(), end.isoformat()
-    eligible = [
+    selected, gap = _prior(rows, first, last)
+    if selected is None:
+        return [], gap
+    day = selected["workbook_as_of_date"]
+    return [
         row
         for row in rows
-        if first <= row["workbook_as_of_date"] <= last and first <= row["quote_date"] <= last
-    ]
-    return [
-        row for row in eligible if row["workbook_as_of_date"] == eligible[0]["workbook_as_of_date"]
-    ]
+        if row["workbook_as_of_date"] == day and first <= row["quote_date"] <= last
+    ], gap
 
 
 def _senior_ranks[R: (_Row, RatingObservation)](
@@ -459,10 +464,11 @@ def scoped_ratings(
     target: date,
     *,
     current: bool = False,
-) -> dict[str, RatingObservation]:
+) -> tuple[dict[str, RatingObservation], str | None]:
     if current:
         rows = [row for row in rows if row["workbook_as_of_date"] == target.isoformat()]
-    return _senior_ranks(_rating_rows(rows, target - timedelta(days=7), target), issuer_of)
+    eligible, gap = _rating_rows(rows, target - timedelta(days=7), target)
+    return _senior_ranks(eligible, issuer_of), _LOOKAHEAD if gap == _LOOKAHEAD else None
 
 
 def median_rank(ranks: Sequence[int]) -> int | None:
@@ -474,11 +480,9 @@ def rating_label(rank: int | None) -> str | None:
 
 
 def _issuer_ranks(rows: list[_Row], start: date, end: date) -> tuple[dict[str, int], str | None]:
-    selected, gap = _prior(rows, start.isoformat(), end.isoformat())
-    if selected is None:
-        return {}, gap
-    ranked = _senior_ranks(_rating_rows(rows, start, end))
-    return {issuer: row["composite_rank"] for issuer, row in ranked.items()}, None
+    eligible, gap = _rating_rows(rows, start, end)
+    ranked = _senior_ranks(eligible)
+    return {issuer: row["composite_rank"] for issuer, row in ranked.items()}, gap or None
 
 
 def rating_transitions(

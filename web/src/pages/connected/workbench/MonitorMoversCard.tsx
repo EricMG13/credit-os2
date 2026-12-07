@@ -48,13 +48,18 @@ function modeRows(mode: MoverMode, rows: readonly QueryRow[]) {
       const show =
         mode === "price" ? [r?.["Δ1W"], r?.["Δ1M"], r?.["ΔYTD"]] : [sd?.dm1W, sd?.dm1M, sd?.oas1M];
       const mags = show.flatMap((v) => ((x) => (x === null ? [] : [x]))(mag(v)));
+      const gaps = SPREAD_FIELDS.map((field, i) =>
+        mode === "spread" && show[i] == null ? sd?.details?.[field]?.gapReason : undefined,
+      );
       const cols = show.map((v, i) => {
-        const field = SPREAD_FIELDS[i];
-        const gap = field && mode === "spread" ? sd?.details?.[field]?.gapReason : null;
         if (mode === "price") return fmtGrid(v, "pts");
-        return v == null && gap ? serviceText(gap) : spreadText(v, Boolean(sd?.details));
+        const gap = gaps[i];
+        return gap ? serviceText(gap) : spreadText(v, Boolean(sd?.details));
       });
-      if (mags.length) out.push([row, 0, Math.max(...mags), mode === "spread", cols]);
+      const hasMove = mags.length > 0;
+      if (hasMove || gaps.some(Boolean)) {
+        out.push([row, 0, hasMove ? Math.max(...mags) : -1, mode === "spread" && hasMove, cols]);
+      }
     }
   }
   return out

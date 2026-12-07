@@ -545,6 +545,7 @@ def _transition_window(
     prior: Mapping[str, Row],
     latest: Mapping[str, Row],
     context: _RatingContext,
+    cutoff_gap: str | None,
 ) -> Row:
     matched = prior.keys() & latest.keys()
     moves = [latest[k]["composite_rank"] - prior[k]["composite_rank"] for k in matched]
@@ -562,7 +563,7 @@ def _transition_window(
         "priorMedianLabel": market_history.rating_label(old),
         "latestMedianRank": new,
         "latestMedianLabel": market_history.rating_label(new),
-        "gapReason": None if matched else "No eligible rating comparison in window",
+        "gapReason": None if matched else cutoff_gap or "No eligible rating comparison in window",
         "hasComparison": bool(matched),
     }
     if not matched:
@@ -612,7 +613,7 @@ def _history_context(history: Row, eligible: Sequence[Row], context: _RatingCont
     by_date: dict[str, list[market_history.RatingObservation]] = {}
     for obs in observations:
         by_date.setdefault(obs["workbook_as_of_date"], []).append(obs)
-    latest = market_history.scoped_ratings(
+    latest, latest_gap = market_history.scoped_ratings(
         by_date.get(day.isoformat(), []), identities, day, current=True
     )
     trend = [
@@ -620,16 +621,16 @@ def _history_context(history: Row, eligible: Sequence[Row], context: _RatingCont
             stamp,
             market_history.scoped_ratings(
                 points, identities, date.fromisoformat(stamp), current=True
-            ),
+            )[0],
             context,
         )
         for stamp, points in sorted(by_date.items())
     ]
     windows = {}
     for label, target in history["targets"].items():
-        prior = market_history.scoped_ratings(observations, identities, target)
+        prior, prior_gap = market_history.scoped_ratings(observations, identities, target)
         windows[label] = dict(
-            _transition_window(prior, latest, context),
+            _transition_window(prior, latest, context, latest_gap or prior_gap),
             window=label,
             trendPoints=[pt for pt in trend if pt["date"] >= target.isoformat()],
         )
