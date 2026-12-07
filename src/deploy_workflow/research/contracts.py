@@ -13,6 +13,7 @@ from uuid import uuid4
 from pydantic import field_validator, model_validator
 
 from deploy_vii.contracts import Contract, Hash, Identifier, Text
+from deploy_vii.platform_io import flags
 
 METHOD_VERSION_CPDR: Final = "cp-dr/2026-10-31"
 
@@ -225,7 +226,7 @@ def write_bytes_atomic(path: Path, raw: bytes) -> None:
     """Write ``raw`` to ``path`` via a sibling temp file, fsync and an atomic replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags("O_BINARY"), 0o666)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(raw)

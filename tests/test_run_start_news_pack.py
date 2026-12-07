@@ -241,6 +241,30 @@ def test_sealed_pack_store_failures_and_revocation_matrix(tmp_path: Path) -> Non
     assert [i["title"] for i in mv("storeB").view["items"]] == ["NBH Update"]
 
 
+@pytest.mark.parametrize("advance_excerpt_epoch", [False, True])
+def test_vendor_story_sealed_without_excerpt_reports_no_redaction(
+    tmp_path: Path, advance_excerpt_epoch: bool
+) -> None:
+    ids, _ = _seed(
+        tmp_path,
+        [f"v1|{VE}|vendor-email://spglobal.com|approved|1|0|{P_IN}|NBH cut|Vendor body|{PORTAL}"],
+    )
+    sealed = np.build_sealed_news_pack(np.preview_news_pack(tmp_path, ENT, AS_OF))
+    [item] = np.load_sealed_news_pack(sealed)["selected_items"]
+    assert item["used_excerpt"] is False
+    if advance_excerpt_epoch:
+        with closing(store.open_db(tmp_path)) as db:
+            store.set_source_policy(db, ids["v1"], shared_excerpt_permitted=True)
+            store.set_source_policy(db, ids["v1"], shared_excerpt_permitted=False)
+            updated = store.set_source_policy(db, ids["v1"], shared_excerpt_permitted=True)
+        assert updated["excerpt_epoch"] != item["excerpt_epoch"]
+
+    result = np.build_news_pack_model_view(sealed, signal_root=tmp_path)
+    assert result.redacted_excerpt_counts == result.view["redacted_excerpt_counts"] == {}
+    assert result.revocation_events == ()
+    assert [(row["title"], row["summary"]) for row in result.view["items"]] == [("NBH cut", "")]
+
+
 def test_live_revocation_toggles_and_delivery_url(tmp_path: Path) -> None:
     ids, _, bt, loc, sealed = _setup(tmp_path)
     mv = lambda: np.build_news_pack_model_view(sealed, signal_root=tmp_path / "storeA")

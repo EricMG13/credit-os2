@@ -637,10 +637,10 @@ def _eval_story_summary(
     ):
         _record_ev(acc, item, f"{pfx}_source_revoked")
         return None
+    if kd_s == "filing" or (vendor and not item["used_excerpt"]):
+        return "", False
     if vendor and (l_ex != 1 or l_ex_ep != item["excerpt_epoch"]):
         _record_ev(acc, item, "vendor_excerpt_disabled", redacted=True)
-        return "", False
-    if kd_s == "filing" or (vendor and not item["used_excerpt"]):
         return "", False
     sealed_sum = str(item["summary"]).strip()[: _san.SUMMARY_LIMIT]
     live_sum = str(st_row[3] or "").strip()[: _san.SUMMARY_LIMIT]
