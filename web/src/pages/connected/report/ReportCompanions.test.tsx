@@ -106,10 +106,24 @@ it("scrubs M1 text/dates, matches M2 non-greedy basis, M3 reported Cash, M4 US$m
   renderMod(cp1, "Financial foundation", { extra: [bCp1d] });
   const card = screen.getByRole("region", { name: "Capital structure" });
   const w = within(card);
-  expect(card.textContent).not.toMatch(/CP-1D|US\$mm|SOFR \+ 400|SOFR \+ 250|\$250m|4\.10x/);
-  expect(w.getByRole("row", { name: /Senior \(Earnings quality\)/ })).toHaveTextContent(
-    /\$500m.*SOFR \+ 300 \(Earnings quality\).*First lien \(Earnings quality\).*3\.20x.*–.*–/,
+  expect(card.textContent).not.toMatch(/CP-1D|US\$mm|\$250m|4\.10x/);
+  const register = w.getAllByRole("row", { name: /^Senior \(Earnings quality\)/ });
+  expect(register).toHaveLength(3);
+  expect(register[0]).toHaveTextContent(/FY2023.*\$700m.*SOFR \+ 400.*First lien/);
+  expect(register[1]).toHaveTextContent(
+    /FY2024.*\$500m.*SOFR \+ 300 \(Earnings quality\).*First lien \(Earnings quality\)/,
   );
+  expect(register[2]).toHaveTextContent(/FY2024 pro forma.*\$450m.*SOFR \+ 250.*First lien/);
+  const chart = w.getByRole("row", { name: /^Debt stack · Senior \(Earnings quality\)/ });
+  expect(
+    within(chart)
+      .getAllByRole("cell")
+      .slice(4, 7)
+      .map((cell) => cell.textContent),
+  ).toEqual(["–", "–", "–"]);
+  expect(
+    w.getByRole("row", { name: /^Cumulative leverage · Debt stack · Senior \(Earnings quality\)/ }),
+  ).toHaveTextContent("3.20x · Reported EBITDA 3813; not adjusted EBITDA");
   expect(w.getByRole("row", { name: /^Cash/ })).toHaveTextContent("$100m");
   expect(w.getByText("Cash $100m (FY24) · Undrawn $150m (FY23)")).toBeVisible();
 });
