@@ -178,7 +178,7 @@ def test_email_ingest_policy_quarantine_isolation_dates_and_toctou(
             "SELECT event_date, label FROM story_calendar_dates WHERE story_id=?",
             (db.execute("SELECT id FROM stories WHERE source_id=?", (ms_id,)).fetchone()[0],),
         ).fetchall()
-        assert [(r["event_date"], r["label"]) for r in cals] == [("2026-12-15", "Lender Call")]
+        assert cals == []
         assert not feedview.feed(db, "Ida", "latest", query="zebraco-covenant-waiver").cards
         nb = feedview.feed(db, "Ida", "latest", query="Northbridge").cards
         assert [c.id for c in nb] == [st["id"]]
@@ -275,40 +275,36 @@ def test_default_off_vendor_ingest_keeps_body_prose_out_of_titles(
         assert "325 bps" not in stored and "47 percent" not in stored, stored
         assert list(feedview.feed(db, "Desk Analyst", "latest", query="recovery").cards) == []
         cards = feedview.feed(db, "Desk Analyst", "latest").cards
-        if not sections[0]:
-            assert [(card.title, card.summary) for card in cards] == [(subject, "")]
-        elif sections[0].endswith(": "):
-            assert [(card.title, card.summary) for card in cards] == [(sections[0][:-2], "")]
+        assert [(card.title, card.summary) for card in cards] == [(subject, "")]
 
 
-def test_vendor_opt_in_matches_commentary_as_an_excerpt(tmp_path: Path) -> None:
+def test_vendor_opt_in_keeps_subject_card_out_of_body_search_and_topics(tmp_path: Path) -> None:
     domain, subject = "morganstanley.com", "Morning Rundown"
     with closing(store.open_db(tmp_path)) as db:
         sid = store.create_vendor_email_source(db, "Morgan Stanley", domain, "Desk Admin")
         store.set_source_policy(db, sid, shared_excerpt_permitted=True)
-        topic = topics.add_topic(db, "Recovery", ["47 percent"], [], "Desk Admin")
+        topics.add_topic(db, "Recovery", ["47 percent"], [], "Desk Admin")
         body = f"{VENDOR_PROSE_ONE}\n\n{VENDOR_PROSE_TWO}"
         email_ingest.import_email_bytes(db, sid, _env(domain, subject, body), NOW)
-        expected = [(subject, f"{VENDOR_PROSE_ONE} {VENDOR_PROSE_TWO}")]
-        for query in ("", "recovery"):
-            cards = feedview.feed(db, "Desk Analyst", "latest", query=query).cards
-            assert [(card.title, card.summary) for card in cards] == expected
-        assert [row[0] for row in db.execute("SELECT topic_id FROM topic_stories")] == [topic]
+        cards = feedview.feed(db, "Desk Analyst", "latest").cards
+        assert [(card.title, card.summary) for card in cards] == [(subject, "")]
+        assert not feedview.feed(db, "Desk Analyst", "latest", query="recovery").cards
+        assert db.execute("SELECT topic_id FROM topic_stories").fetchall() == []
 
 
 def test_email_policy_toctou_and_quarantine(tmp_path: Path, monkeypatch: Any) -> None:
     with closing(store.open_db(tmp_path)) as db:
-        sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        sid = store.create_vendor_email_source(db, "Bloomberg", "bloomberg.net", "Ida")
         topics.add_topic(db, "Zeb", ["zebraco-covenant-waiver"], [], "Ida")
 
         def imp(raw: bytes, *, target: int = sid, tr: str = "http") -> int:
             return email_ingest.import_email_bytes(db, target, raw, NOW, transport=tr).new
 
-        assert imp(_env("spglobal.com", "Zebco", "zebraco-covenant-waiver")) == 1
+        assert imp(_env("bloomberg.net", "Zebco", "zebraco-covenant-waiver")) == 1
         st = db.execute("SELECT id FROM stories WHERE source_id=?", (sid,)).fetchone()
         store.set_source_policy(db, sid, shared_excerpt_permitted=True, ai_permitted=True)
         assert db.execute("SELECT summary FROM stories WHERE id=?", (st["id"],)).fetchone()[0] == ""
-        assert imp(_env("spglobal.com", "NB2", "Has zebraco-covenant-waiver", "<m2@v>")) == 1
+        assert imp(_env("bloomberg.net", "NB2", "Has zebraco-covenant-waiver", "<m2@v>")) == 1
         assert feedview.feed(db, "Ida", "latest", query="zebraco-covenant-waiver").cards
         store.set_source_policy(db, sid, shared_excerpt_permitted=False)
         assert not feedview.feed(db, "Ida", "latest", query="zebraco-covenant-waiver").cards
@@ -322,16 +318,16 @@ def test_email_policy_toctou_and_quarantine(tmp_path: Path, monkeypatch: Any) ->
             return orig(raw, **kw)
 
         monkeypatch.setattr(ep, "parse_vendor_envelope", flip)
-        assert imp(_env("spglobal.com", "TOCTOU", "Secret", "<t@v>")) == 1
+        assert imp(_env("bloomberg.net", "TOCTOU", "Secret", "<t@v>")) == 1
         assert db.execute("SELECT summary FROM stories WHERE title='TOCTOU'").fetchone()[0] == ""
         monkeypatch.undo()
 
         before = db.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
         bad = [
             (_env("moodys.com", "W", "B"), "QUARANTINE_DOMAIN_MISMATCH"),
-            (_env("spglobal.com", "MNPI", "B"), "QUARANTINE_PRIVATE_MARKER"),
-            (_env("spglobal.com", "S", "B", folder="SyndTrak"), "QUARANTINE_SYNDTRAK"),
-            (_eml("spglobal.com", "Bare", "B"), "REJECT_UNATTESTED"),
+            (_env("bloomberg.net", "MNPI", "B"), "QUARANTINE_PRIVATE_MARKER"),
+            (_env("bloomberg.net", "S", "B", folder="SyndTrak"), "QUARANTINE_SYNDTRAK"),
+            (_eml("bloomberg.net", "Bare", "B"), "REJECT_UNATTESTED"),
             (sanitize.OLE2_MAGIC + b"ole2", "REJECT_BINARY_MSG"),
             (b"{bad", "REJECT_MALFORMED_ENVELOPE"),
         ]
@@ -456,9 +452,8 @@ def test_http_email_refuses_nonprivate_store_before_reading(tmp_path: Path) -> N
         root.chmod(0o700)
         assert host.answer(request, url).status == 200
         with closing(store.open_db(root)) as db:
-            assert db.execute("SELECT summary FROM stories").fetchone()[0] == (
-                "The desk estimates recovery of 47 percent."
-            )
+            rows = db.execute("SELECT title, summary FROM stories").fetchall()
+            assert [tuple(row) for row in rows] == [("Northbridge", "")]
 
 
 @pytest.mark.parametrize("bound", [True, False])
@@ -521,10 +516,10 @@ def test_unstructured_vendor_update_uses_its_subject_as_headline(tmp_path: Path)
         store.set_source_policy(db, source, shared_excerpt_permitted=True)
         second = _env("bnpparibas.com", subject, body, "<second-bnp@v>")
         assert email_ingest.import_email_bytes(db, source, second, NOW).new == 1
-        visible = db.execute(
-            "SELECT title, summary FROM stories WHERE source_id=? AND summary!=''", (source,)
-        ).fetchone()
-        assert tuple(visible) == (subject, body)
+        rows = db.execute(
+            "SELECT title, summary FROM stories WHERE source_id=?", (source,)
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [(subject, ""), (subject, "")]
 
 
 def test_vendor_excerpt_commands_preserve_existing_public_feed_summaries(tmp_path: Path) -> None:

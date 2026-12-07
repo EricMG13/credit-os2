@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 from email.message import EmailMessage
 
@@ -76,13 +75,19 @@ def test_metadata_canonical_url_and_all_27_lfi_categories() -> None:
     assert len(exp_lfi) == 27 and set(ep.LFI_CATEGORY_MAP) == set(exp_lfi)
     for cat, (mkts, ecat) in exp_lfi.items():
         b = f"[{cat}] N\nBorrower: N\nCommitment Deadline: 15 Dec 2026\n"
-        s = _p("creditsightsmail.com", "LFI", b, "LFI")[0]
+        s = _p("creditsightsmail.com", f"[{cat}] N", b, "LFI")[0]
         assert s.publisher_family == "creditsights" and s.markets == mkts
-        assert s.event_category == ecat and s.issuer_hints == ("N",)
-        assert s.calendar_dates == (("2026-12-15", "Commitment Deadline"),)
+        assert s.event_category == ecat and s.issuer_hints == ()
+        assert s.calendar_dates == ()
     sub = _p("creditsightsmail.com", "[Bankruptcy] A", "Deadline: 2026-12-15T17:00:00Z", "LFI")[0]
     assert sub.event_category == "default_lme" and sub.markets == (dl,)
-    assert sub.calendar_dates == (("2026-12-15", "Deadline"),)
+    assert sub.calendar_dates == ()
+    unknown = _p("creditsightsmail.com", "[İnsight] A", "", "LFI")[0]
+    assert (unknown.title, unknown.markets, unknown.event_category) == (
+        "[İnsight] A",
+        (ll,),
+        "commentary",
+    )
 
 
 def test_all_11_hostnames_and_vendor_specific_parsers() -> None:
@@ -116,13 +121,13 @@ def test_all_11_hostnames_and_vendor_specific_parsers() -> None:
             "",
             "Roundup",
             "Fitch Affirms NBH Ltd at B+\n\nN.",
-            "rating_action",
+            "commentary",
         ),
         ("bloomberg.net", "bloomberg", "", "EU LEVFIN PIPELINE", bb_b, "primary_issuance"),
         ("rbccm.com", "rbc", "", "Morning Wrap", rb_b, "commentary"),
         ("morganstanley.com", "morgan_stanley", "", "EU SPG Weekly", mg_b, "commentary"),
         ("ubs.com", "ubs", "", "EMEA Leveraged Credit | Morning", ub_b, "commentary"),
-        ("bnpparibas.com", "bnp_paribas", "", "Credit 360", bn_b, "primary_issuance"),
+        ("bnpparibas.com", "bnp_paribas", "", "Credit 360", bn_b, "commentary"),
         ("mail.marquee.gs.com", "goldman_sachs", "", "GS Weekend", gs_b, "commentary"),
     )
     for dom, fam, dn, subj, body, exp_ecat in cases:
@@ -131,7 +136,13 @@ def test_all_11_hostnames_and_vendor_specific_parsers() -> None:
         assert stories[0].event_category == exp_ecat and len(stories[0].summary) <= 300
         assert all(s.event_category in fusion.CATEGORY_MULTIPLIER for s in stories)
         assert all(set(s.markets) <= set(ep.MARKETS) and s.markets for s in stories)
-        assert all(s.summary == "" for s in _p(dom, subj, body, dn, perm=False))
+        without_permission = _p(dom, subj, body, dn, perm=False)
+        assert all(s.summary == "" for s in without_permission)
+        if dom != "bloomberg.net":
+            assert [(s.title, s.summary, s.published_at_utc) for s in stories] == [
+                (subj, "", "2026-12-01T12:00:00Z")
+            ]
+            assert without_permission == stories
     bb_s = _p("bloomberg.net", "EU LEVFIN PIPELINE", bb_b)
     assert len(bb_s) == 2 and bb_s[0].issuer_hints == ("Northbridge",)
     assert bb_s[0].calendar_dates == (("2026-12-12", "Deadline"),)
@@ -140,77 +151,42 @@ def test_all_11_hostnames_and_vendor_specific_parsers() -> None:
     moody = _p("moodys.com", ms_j, ms_b, perm=False)[0]
     assert moody.issuer_hints == ("Northbridge Holdings",) and moody.summary == ""
     assert "HIDDEN" not in moody.title and (moody.display_only_url or "").endswith("doc?id=7")
-    ms_spg = _p("morganstanley.com", "EU SPG Weekly", mg_b)[0]
-    assert ms_spg.markets == ("CLOs",) and ms_spg.issuer_hints == ("BL1234567",)
-    assert not any(x in ms_spg.summary for x in ("98.50", "AXE:", "Bid / Ask"))
-    lp_b = "Global Lender Call: 08 Dec 2026\nCommitment Deadline: 14 Dec 2026"
-    exp_d = (("2026-12-08", "Global Lender Call"), ("2026-12-14", "Commitment Deadline"))
-    assert _p("morganstanley.com", "Loan Primary", lp_b)[0].calendar_dates == exp_d
-    ubs_s = _p("ubs.com", "EMEA Leveraged Credit | The Morning Bullet", ub_b)
-    assert [u.event_category for u in ubs_s] == ["commentary", "rating_action", "primary_issuance"]
-    assert all("99.00/99.50" not in u.summary for u in ubs_s)
-    bnp_s = _p("bnpparibas.com", "Credit 360", bn_b)
-    assert [b.published_at_utc for b in bnp_s] == ["2026-12-01T14:30:00Z", "2026-12-01T16:05:00Z"]
-    assert bnp_s[0].markets == ("Leveraged Loans", "Primary Issuance")
-    assert bnp_s[1].markets == ("Rates & Macro",)
-    ig, hy_ig = ("Investment Grade",), ("High Yield Bonds", "Investment Grade")
-    assert [r.markets for r in _p("rbccm.com", "Wrap", rb_b)] == [ig, hy_ig, ig]
+    ms_spg = _p("morganstanley.com", "EU SPG Weekly BL7654321", mg_b)[0]
+    assert ms_spg.markets == ("CLOs",) and ms_spg.issuer_hints == ("BL7654321",)
+    assert ms_spg.summary == ""
+    assert _p("rbccm.com", "Wrap", rb_b)[0].markets == ("Investment Grade",)
 
 
-def test_sp_composite_key_shared_portal_linkless_replay_and_no_mid_collision() -> None:
-    u = "https://www.spglobal.com/doc?docId=42"
-    sp_b = (
+def test_subject_card_keeps_a_sole_portal_link_and_replay_key() -> None:
+    url = "https://www.spglobal.com/doc?docId=42"
+    body = (
         "Issuer: Northbridge Ltd\nRating Type: Issuer Credit Rating\nAction: Upgraded to BB-\n"
         "Published: 2026-12-01T10:00:00Z\nSummary: FCF.\nIssuer: Northbridge Ltd\n"
-        f"Rating Type: Senior Secured\nAction: Affirmed B+\nPublished: 2026-12-01T10:00:00Z\n{u}"
+        f"Rating Type: Senior Secured\nAction: Affirmed B+\nPublished: 2026-12-01T10:00:00Z\n{url}"
     )
-    sp_s = _p("spglobal.com", "Ratings Alert", sp_b, perm=False)
-    assert len(sp_s) == 2 and sp_s[0].summary == "" == sp_s[1].summary
-    assert sp_s[0].display_only_url == u == sp_s[1].display_only_url
-    assert sp_s[0].item_key != sp_s[1].item_key
-    raw_idx = b"northbridge ltd\x002026-12-01T10:00:00Z\x00issuer credit rating\x00upgraded to bb-"
-    assert sp_s[0].item_key.endswith(f":{hashlib.sha256(raw_idx).hexdigest()[:12]}")
+    (story,) = _p("spglobal.com", "Ratings Alert", body, perm=False)
+    assert (story.title, story.summary, story.display_only_url) == ("Ratings Alert", "", url)
+    assert story.item_key == "urn:credit-os:email:9b5a8269f2bad327:0"
 
-    def _g(b: str) -> tuple[ep.ParsedVendorStory, ...]:
-        return ep.parse_vendor_envelope(_env(_eml("a@mail.marquee.gs.com", "GS", b, mid="")))
+    def _g(b: str) -> ep.ParsedVendorStory:
+        (card,) = ep.parse_vendor_envelope(_env(_eml("a@mail.marquee.gs.com", "GS", b, mid="")))
+        return card
 
-    gs_b = "1. First item\nAlpha note.\n2. Second item\nBeta note."
-    gs_lf, gs_cr = _g(gs_b), _g(gs_b.replace("\n", "\r\n"))
-    assert len(gs_lf) == 2 and gs_lf[0].display_only_url is None
-    assert gs_lf[0].item_key != gs_lf[1].item_key
-    assert [x.item_key for x in gs_lf] == [x.item_key for x in gs_cr]
-    assert _g("1. First\nDiff.")[0].item_key != gs_lf[0].item_key
-    assert _p("spglobal.com", "Research Update", "A" * 450, perm=False)[0].summary == ""
-    assert len(_p("spglobal.com", "Research Update", "A" * 450, perm=True)[0].summary) == 300
-    sp, ru = "spglobal.com", "Research Update: A"
-    sp_ml = (
-        "Note\nIssuer: Acme Corp\nRating Type: ICR\nAction: Downgraded to B-\n"
-        "Published: 2026-12-01T10:00:00Z\nSummary: Tight."
-    )
-    sp_a = _p(sp, "S&P Alert: Acme Corp", sp_ml)[0]
-    assert sp_a.event_category == "rating_action" and sp_a.issuer_hints == ("Acme Corp",)
-    assert _p(sp, ru, "Summary: Recovery.")[0].event_category == "commentary"
-    assert _p(sp, ru, "Sector: Auto\nDate: 2026-12-01")[0].event_category == "commentary"
-    bh = (
-        "<p>NBH Alert</p><p>01 Dec 2026 14·30 GMT</p><p>Loan #Loans #Primary</p>"
-        "<p>Macro Card</p><p>01 Dec 2026 16:05 GMT</p><p>Rates note #Rates</p>"
-    )
-    bh_raw = _env(_eml("a@bnpparibas.com", "Credit 360", bh).replace(b"text/plain", b"text/html"))
-    bh_s = ep.parse_vendor_envelope(bh_raw, shared_excerpt_permitted=True)
-    assert len(bh_s) == 2 and bh_s[0].event_category == "primary_issuance"
-    assert bh_s[0].markets == ("Leveraged Loans", "Primary Issuance")
-    assert bh_s[1].title == "Macro Card" and bh_s[1].markets == ("Rates & Macro",)
-    fp_b = "R: Boeing\nHealthy demand before closing.\nN: Acme\nBig disclosure; overwhelmed filmed."
-    lh = ("Leveraged Loans", "High Yield Bonds")
-    fp_s = _p("creditsightsmail.com", "Digest", fp_b, "CreditSights")
-    assert len(fp_s) == 2 and fp_s[0].markets == lh == fp_s[1].markets
-    assert fp_s[1].event_category == "commentary"
+    gs_body = "1. First item\nAlpha note.\n2. Second item\nBeta note."
+    gs_lf, gs_crlf = _g(gs_body), _g(gs_body.replace("\n", "\r\n"))
+    assert (gs_lf.title, gs_lf.summary, gs_lf.display_only_url) == ("GS", "", None)
+    assert gs_lf.item_key == gs_crlf.item_key
+    assert _g("1. First\nDiff.").item_key != gs_lf.item_key
+
+
+def test_rating_subject_metadata_survives_without_body_fields() -> None:
     fr_1 = _p("fitchratings.com", "Fitch Downgrades Acme Corp to B-", "Leverage rose.")[0]
     assert fr_1.event_category == "rating_action" and fr_1.issuer_hints == ("Acme Corp",)
 
 
 def test_ex1_seven_negative_controls_and_loreal_positive() -> None:
-    assert "L'Oréal" in _p("spglobal.com", "Research Update", "L'Oréal lore margin.")[0].summary
+    subject = "Research Update: L'Oréal"
+    assert _p("spglobal.com", subject, "L'Oréal lore margin.")[0].title == subject
     nested = (
         b"From: a@spglobal.com\r\nSubject: N\r\nDate: Tue, 01 Dec 2026 12:00:00 +0000\r\n"
         b"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\n"
@@ -415,7 +391,7 @@ def test_sp_research_update_fields_do_not_turn_narrative_into_rating_card() -> N
     assert stories[0].issuer_hints == ()
 
 
-def test_sp_ratings_alert_keeps_published_time_before_call_to_action() -> None:
+def test_sp_ratings_alert_uses_header_date_and_message_key() -> None:
     stories = _p(
         "spglobal.com",
         "Ratings Alert",
@@ -425,114 +401,103 @@ def test_sp_ratings_alert_keeps_published_time_before_call_to_action() -> None:
     )
     assert len(stories) == 1
     assert stories[0].event_category == "rating_action"
-    assert stories[0].published_at_utc == "2026-12-01T10:00:00Z"
-    assert stories[0].item_key == "urn:credit-os:email:9b5a8269f2bad327:3d95fec14bc7"
-    assert stories[0].issuer_hints == ("Northbridge Ltd",)
+    assert stories[0].published_at_utc == "2026-12-01T12:00:00Z"
+    assert stories[0].item_key == "urn:credit-os:email:9b5a8269f2bad327:0"
+    assert stories[0].issuer_hints == ()
 
 
-def test_morgan_stanley_keeps_two_labelled_dates_on_one_line() -> None:
+def test_morgan_stanley_ignores_body_calendar_dates() -> None:
     body = "Global Lender Call: 08 Dec 2026, Commitment Deadline: 14 Dec 2026"
     stories = _p("morganstanley.com", "Loan Primary", body)
-    assert stories[0].calendar_dates == (
-        ("2026-12-08", "Global Lender Call"),
-        ("2026-12-14", "Commitment Deadline"),
-    )
+    assert stories[0].calendar_dates == ()
+    assert stories[0].event_category == "primary_issuance"
 
 
-def test_bnp_markets_360_preserves_dated_card_headlines() -> None:
+def test_bnp_markets_360_uses_subject_and_header_date() -> None:
     body = (
         "NBH Alert\n01 Dec 2026 14·30 GMT\nLoan #Loans #Primary\n"
         "Macro Card\n01 Dec 2026 16:05 GMT\nRates note #Rates"
     )
     stories = _p("bnpparibas.com", "Markets 360", body, perm=False)
     assert [(story.title, story.published_at_utc) for story in stories] == [
-        ("NBH Alert", "2026-12-01T14:30:00Z"),
-        ("Macro Card", "2026-12-01T16:05:00Z"),
+        ("Markets 360", "2026-12-01T12:00:00Z"),
     ]
     assert all(story.summary == "" for story in stories)
 
 
 @pytest.mark.parametrize(
-    ("domain", "subject", "body", "display_name", "headlines"),
+    ("domain", "subject", "body", "display_name"),
     [
         (
             "creditsightsmail.com",
             "Covenant Review",
             "- {prose}\n\n- {recovery}",
             "",
-            ["Covenant Review"],
         ),
         (
             "creditsightsmail.com",
             "Digest",
             "{prose}\nR: NBH\n{recovery}\nN: Acme",
             "",
-            ["R: NBH", "N: Acme"],
         ),
         (
             "mail.marquee.gs.com",
             "Weekend Reading",
             "{prose}\n1. First\n{recovery}\n2. Second",
             "",
-            ["1. First", "2. Second"],
         ),
         (
             "creditsightsmail.com",
             "LFI",
             "[Insight]\n{prose}\nInsight: {recovery}",
             "LFI",
-            ["LFI"],
         ),
         (
             "creditsightsmail.com",
             "LFI",
             "[New Issue] {prose}\nBorrower: NBH Ltd\n{recovery}",
             "LFI",
-            ["New Issue: NBH Ltd"],
         ),
         (
             "creditsightsmail.com",
             "LFI",
             "[New Issue]\nBorrower: {prose}\n{recovery}",
             "LFI",
-            ["LFI"],
         ),
         (
             "fitchsolutions.com",
             "Weekly Alert",
             "UK · Macro · 01 Dec 2026 · Fitch · Commentary\n{prose}\n{recovery}",
             "",
-            ["Weekly Alert"],
         ),
         (
             "fitchsolutions.com",
             "Weekly Alert",
             "{prose}\nUK · Macro · 01 Dec 2026 · Fitch · Commentary\n{recovery}",
             "",
-            ["Weekly Alert"],
         ),
         (
             "fitchratings.com",
             "Roundup",
             "Affirms the recovery forecast at the low end of the range.",
             "",
-            ["Roundup"],
         ),
     ],
 )
-def test_vendor_headline_admission_uses_identifying_structure(
-    domain: str, subject: str, body: str, display_name: str, headlines: list[str]
+def test_vendor_card_uses_subject_even_with_recognizable_body_rows(
+    domain: str,
+    subject: str,
+    body: str,
+    display_name: str,
 ) -> None:
     prose = "The syndicate now expects EUR 500m of senior notes at 325 bps."
     recovery = "The desk forecasts downside recovery of 47 percent."
     bodies = body.format(prose=prose, recovery=recovery)
     stories = _p(domain, subject, bodies, display_name, perm=False)
-    assert [(story.title, story.summary) for story in stories] == [
-        (title, "") for title in headlines
-    ]
+    assert [(story.title, story.summary) for story in stories] == [(subject, "")]
 
 
-def test_fitch_solutions_requires_a_five_field_row_and_valid_date() -> None:
+def test_fitch_solutions_does_not_use_a_body_row_date() -> None:
     body = (
         "UK · Macro · 31 Nov 2026 · Fitch · Commentary\n"
         "UK · Macro · 01 Dec 2026 · Fitch · Commentary · Extra\n"
@@ -541,22 +506,22 @@ def test_fitch_solutions_requires_a_five_field_row_and_valid_date() -> None:
         "The desk forecasts downside recovery of 47 percent."
     )
     (story,) = _p("fitchsolutions.com", "Weekly Alert", body)
-    assert (story.title, story.published_at_utc) == ("Weekly Alert", "2026-12-02T00:00:00Z")
+    assert (story.title, story.published_at_utc) == ("Weekly Alert", "2026-12-01T12:00:00Z")
 
 
-def test_fitch_roundup_keeps_actual_headline_and_continuation() -> None:
+def test_fitch_roundup_uses_subject_without_body_rating_metadata() -> None:
     headline = "Fitch Affirms NBH Ltd at B+"
     continuation = "The desk forecasts downside recovery of 47 percent."
     stories = _p(
         "fitchratings.com", "Roundup", f"Commentary follows.\n\n{headline}\n\n{continuation}"
     )
     assert [(s.title, s.summary, s.issuer_hints, s.event_category) for s in stories] == [
-        (headline, f"{headline} {continuation}", ("NBH Ltd",), "rating_action")
+        ("Roundup", "", (), "commentary")
     ]
 
 
 @pytest.mark.parametrize(
-    ("domain", "subject", "body", "title"),
+    ("domain", "subject", "body", "url"),
     [
         (
             "rbccm.com",
@@ -565,7 +530,7 @@ def test_fitch_roundup_keeps_actual_headline_and_continuation() -> None:
                 "Hybrids\nMarket coverage. https://www.rbccm.com/news/outlook\n"
                 "EUR Corps: Tighter 2 bps."
             ),
-            "EUR Corps",
+            "https://www.rbccm.com/news/outlook",
         ),
         (
             "fitchratings.com",
@@ -574,24 +539,24 @@ def test_fitch_roundup_keeps_actual_headline_and_continuation() -> None:
                 "Commentary. https://www.fitchratings.com/research/outlook\n\n"
                 "Fitch Affirms NBH Ltd at B+"
             ),
-            "Fitch Affirms NBH Ltd at B+",
+            "https://www.fitchratings.com/research/outlook",
         ),
         (
             "mail.marquee.gs.com",
             "Weekend Reading",
             "Market overview. https://marquee.gs.com/news/outlook\n1. First item",
-            "1. First item",
+            "https://marquee.gs.com/news/outlook",
         ),
     ],
 )
-def test_vendor_filtering_does_not_move_commentary_links_to_surviving_cards(
-    domain: str, subject: str, body: str, title: str
+def test_vendor_subject_card_keeps_the_sole_approved_url(
+    domain: str, subject: str, body: str, url: str
 ) -> None:
     stories = _p(domain, subject, body, perm=False)
-    assert [(s.title, s.display_only_url) for s in stories] == [(title, None)]
+    assert [(s.title, s.display_only_url) for s in stories] == [(subject, url)]
 
 
-def test_vendor_filtering_keeps_a_link_on_its_recognized_row() -> None:
+def test_vendor_subject_card_omits_multiple_approved_urls() -> None:
     commentary = "https://www.rbccm.com/news/outlook"
     article = "https://www.rbccm.com/news/eur-corps"
     body = (
@@ -599,22 +564,19 @@ def test_vendor_filtering_keeps_a_link_on_its_recognized_row() -> None:
         f"EUR Corps: Tighter 2 bps. {article}\nRates: Steady."
     )
     stories = _p("rbccm.com", "Morning Wrap", body, perm=False)
-    assert [(s.title, s.display_only_url) for s in stories] == [
-        ("EUR Corps", article),
-        ("Rates", None),
-    ]
+    assert [(s.title, s.display_only_url) for s in stories] == [("Morning Wrap", None)]
 
 
-def test_sp_rating_key_and_title_ignore_unlabelled_continuations() -> None:
+def test_sp_subject_card_ignores_labelled_and_unlabelled_body_prose() -> None:
     body = (
         "Issuer: Northbridge Ltd\nThe syndicate now expects EUR 500m of senior notes at 325 bps.\n"
         "Rating Type: Issuer Credit Rating\nAction: Affirmed B+\n"
         "The desk forecasts downside recovery of 47 percent.\n"
         "Published: 2026-12-01T10:00:00Z"
     )
-    expected_title = "Northbridge Ltd: Affirmed B+"
-    expected_key = "urn:credit-os:email:9b5a8269f2bad327:3d95fec14bc7"
+    expected_title = "Ratings Alert"
+    expected_key = "urn:credit-os:email:9b5a8269f2bad327:0"
     (story,) = _p("spglobal.com", "Ratings Alert", body, perm=False)
     assert (story.title, story.item_key, story.summary) == (expected_title, expected_key, "")
     (excerpt,) = _p("spglobal.com", "Ratings Alert", body)
-    assert "325 bps" in excerpt.summary and "47 percent" in excerpt.summary
+    assert excerpt == story
