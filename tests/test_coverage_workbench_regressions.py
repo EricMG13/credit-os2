@@ -141,6 +141,27 @@ def test_instrument_export_uses_tranche_currency_and_asset_class(workbench):
     assert {row["currency"] for row in rows} == {"EUR"}
 
 
+def test_currency_facets_match_the_workbench_query_grain(workbench):
+    reply = http_routes.reply(
+        SimpleNamespace(command="GET", headers={}),
+        urlsplit("/connected/coverage/meta"),
+        workbench,
+        LOCAL,
+    )
+    assert reply.status == 200, reply.body
+    meta = json.loads(reply.body)
+    assert meta["data"]["currencies"] == ["EUR"]
+    assert meta["data"].get("instrumentCurrencies") == ["GBP", "USD"]
+    for currency, bloomberg in (("GBP", "A31"), ("USD", "A30")):
+        query = {
+            "snapshotRevision": meta["snapshotRevision"],
+            "mode": "instruments",
+            "filter": {"field": "currency", "op": "eq", "value": currency},
+        }
+        rows = workbench.query(LOCAL, query)["data"]["rows"]
+        assert [row["rv"]["Bloomberg"] for row in rows] == [bloomberg]
+
+
 def test_instrument_size_under_plain_header_has_no_million_scale(workbench):
     assert _instrument_csv(workbench, "rv.Size") == {
         "A30": ["250000000"],

@@ -10,6 +10,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Offline fidelity.** The carried D-W4-03 case failed before the fix and passed on the integrated worktree. Two RV fixtures verified the Negative and Watch positive filters, no-watch fallback, and Monitor watch precedence. Coverage, Screens, and Watchlists passed 1,165 tests that run in the sandbox. Repository rules passed 33 tests. Import and scoped quality gates passed.
 - **Pending.** Loopback socket checks, web unit tests, and integrated browser and Impeccable evidence. The prior browser receipts below apply to their listed revisions.
 - **Fix-round fidelity.** On the uncommitted M1–M8 patch over `91a1c15f5` with local `origin/main` at `3fbcf7279`, component tests checked the per-sector counts and means, withholding for missing ratio currency, and written Size notation. Live offline fixtures checked RV index values, tranche filters, selected CSV rows, and a 150-issuer query under the response cap. Loopback, real-browser, and Impeccable evidence for this patch remain pending.
+- **Currency filter fidelity.** On the uncommitted follow-up over `f8b5bdd3d` against local `origin/main` at `3fbcf7279`, the Screener menu probe replayed HTTP responses captured from the RV workbook fixture. Instruments offered GBP and USD. The HTTP metadata kept EUR for issuers, and each instrument currency selected its written tranche.
 
 ## 2026-12-07 — #473 and #474 Coverage Workbench with issuer outlook and bond watch (D-W4-03)
 

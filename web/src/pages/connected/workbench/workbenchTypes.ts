@@ -53,6 +53,7 @@ type Facet = "runStates" | "runSectors" | "ratingBuckets" | "pathways" | "curren
 export type MetaPayload = Record<Facet, string[]> & {
   totalCount: number;
   rvLoaded: boolean;
+  instrumentCurrencies: string[];
   taxonomy: Record<"l1" | "l2" | "l3" | "subGroup" | "deskGroup", string[]>;
   periods: string[];
   signalState: "ok" | "empty" | "stale" | "locked" | "disconnected" | "disabled" | null;

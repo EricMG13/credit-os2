@@ -180,7 +180,12 @@ class CoverageService:
         self._authorize(principal, {})
         entry = self._resolve_entry(principal, requested_revision)
         payload = entry.payload
-        data = qe.build_meta(payload.get("universe", ()), rv_loaded=payload.get("rvLoaded", False))
+        universe = payload.get("universe", ())
+        data = qe.build_meta(universe, rv_loaded=payload.get("rvLoaded", False))
+        instruments = project.project_rows(_checked(universe), {"kind": "none"}, instruments=True)
+        data["instrumentCurrencies"] = qe._strings(
+            row.get("currency") for row in _checked(instruments)
+        )
         data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
         data.update(project.metadata(payload, principal, self.authorizer))
         store, account = self.watchlist_store, principal.account

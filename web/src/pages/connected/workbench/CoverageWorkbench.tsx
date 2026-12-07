@@ -368,7 +368,11 @@ function Monitor({
   return (
     <>
       <ScopeBar
-        meta={meta.data}
+        meta={
+          queryMode === "instruments"
+            ? { ...meta.data, currencies: meta.data.instrumentCurrencies }
+            : meta.data
+        }
         selection={selection}
         lens={lens}
         onLensChange={changeLens}

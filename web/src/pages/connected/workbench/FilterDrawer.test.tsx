@@ -16,6 +16,7 @@ const meta: MetaPayload = {
   runStates: ["Delivered", "Partial"],
   pathways: ["credit_snapshot"],
   currencies: ["USD"],
+  instrumentCurrencies: [],
   ratingBuckets: ["B"],
   portfolios: [],
   recReferences: [],
