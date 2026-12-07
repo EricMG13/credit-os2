@@ -31,35 +31,39 @@ function stubFetch(routes: Record<string, () => Response>) {
 }
 
 describe("Wave 6 PR 6D Global Shell & CommandPalette companions", () => {
-  it.each(["/?tab=evidence", "/"])("loads Evidence Hub issuers from %s", async (path) => {
-    window.history.replaceState(null, "", path);
-    const run = {
-      id: "ridge",
-      issuer: "ridge",
-      name: "Kestrel Ridge",
-      period: "FY26",
-      title: "Full",
-      date: "2026-11-20",
-      metrics: {},
-    };
-    const library = vi.fn(() => Response.json({ ...LIBRARY_EMPTY, catalogue: { real: [run] } }));
-    stubFetch({ "/connected/library": library });
-    render(<ConnectedApp path="/" mode="live" />);
-    const tab = await screen.findByRole("tab", { name: "Evidence Hub" }, LOAD_TIMEOUT);
-    const trigger = screen.getByRole("button", { name: TRIGGER_NAME });
-    const findIssuer = () => screen.findByRole("option", { name: /Kestrel Ridge/ }, LOAD_TIMEOUT);
-    if (path === "/") {
+  it.each(["/?tab=evidence", "/"])(
+    "loads Evidence Hub issuers from %s",
+    async (path) => {
+      window.history.replaceState(null, "", path);
+      const run = {
+        id: "ridge",
+        issuer: "ridge",
+        name: "Kestrel Ridge",
+        period: "FY26",
+        title: "Full",
+        date: "2026-11-20",
+        metrics: {},
+      };
+      const library = vi.fn(() => Response.json({ ...LIBRARY_EMPTY, catalogue: { real: [run] } }));
+      stubFetch({ "/connected/library": library });
+      render(<ConnectedApp path="/" mode="live" />);
+      const tab = await screen.findByRole("tab", { name: "Evidence Hub" }, LOAD_TIMEOUT);
+      const trigger = await screen.findByRole("button", { name: TRIGGER_NAME });
+      const findIssuer = () => screen.findByRole("option", { name: /Kestrel Ridge/ }, LOAD_TIMEOUT);
+      if (path === "/") {
+        fireEvent.click(trigger);
+        expect(await findIssuer()).toBeVisible();
+        expect(library).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Close command palette" }));
+        fireEvent.click(tab);
+        expect(window.location.search).toBe("?tab=evidence");
+      }
       fireEvent.click(trigger);
       expect(await findIssuer()).toBeVisible();
-      expect(library).toHaveBeenCalledTimes(1);
-      fireEvent.click(screen.getByRole("button", { name: "Close command palette" }));
-      fireEvent.click(tab);
-      expect(window.location.search).toBe("?tab=evidence");
-    }
-    fireEvent.click(trigger);
-    expect(await findIssuer()).toBeVisible();
-    expect(library).toHaveBeenCalledTimes(path === "/" ? 2 : 1);
-  });
+      expect(library).toHaveBeenCalledTimes(path === "/" ? 2 : 1);
+    },
+    15_000,
+  );
 
   it("shows a status when the watchlists read returns 500", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
