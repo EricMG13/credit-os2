@@ -21,6 +21,12 @@ const TOAST = `${BAR} border-border-hairline bg-surface-subtle py-1.5 text-text-
 const SEL = `${BAR} sticky bottom-2 z-20 flex-wrap border-border-strong bg-surface-card py-2 shadow-2`;
 const DIS = `min-h-8 min-w-8 rounded-ds-xs px-2 text-caption text-text-secondary hover:bg-surface-card ${FOCUS}`;
 const clean = (s?: string | null) => (s ? serviceText(s) : null);
+function instrumentLabel(row: QueryRow) {
+  const id = [row.rv?.FIGI, row.rv?.Bloomberg].find(
+    (value) => typeof value === "string" && value.trim(),
+  );
+  return [row.currency, id ?? row.key].filter(Boolean).join(" · ");
+}
 type Tap = (e: { currentTarget: Element }) => void;
 function btn(label: string, onClick: Tap, on?: boolean, disabled = false) {
   const className = on === undefined ? ACT : pill(on);
@@ -238,9 +244,16 @@ export function ScreenerLens(
     return (
       <td key={c.id} className={cls}>
         {c.id === "issuer.name" ? (
-          <button type="button" className={LNK} disabled={off} onClick={go}>
-            {text}
-          </button>
+          <>
+            <button type="button" className={LNK} disabled={off} onClick={go}>
+              {text}
+            </button>
+            {p.mode === "instruments" && (
+              <span className="ml-2 text-caption whitespace-nowrap text-text-secondary">
+                {instrumentLabel(r)}
+              </span>
+            )}
+          </>
         ) : c.id === "rating.rank" ? (
           <span className="inline-flex flex-wrap items-baseline gap-2">
             <span className="font-medium">{text}</span>

@@ -416,7 +416,7 @@ def build_live_universe(
     market_rows = live_market.market_fields(pub, snap, inputs.pins)
     newest = _latest(pub)
     raw = {
-        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or ""
+        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or k
         for k, (_, run, entry) in newest.items()
     }
     drawn = profiles.drawn_display_names(list(raw.values()))

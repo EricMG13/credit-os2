@@ -89,7 +89,7 @@ type SN = string | number | null;
 type Series = Record<string, { period?: string; value?: string | null }[]>;
 export type StoredMeasure = "dm1W" | "dm1M" | "oas1M" | "dmSinceAsOf";
 type StoredDetail = { traceId?: string; gapReason?: S; note?: S; dateBadge?: S };
-export type MonitorValue = { value: SN; count: number; traceId?: string };
+type MonitorValue = { value: SN; count: number; traceId?: string };
 export type MonitorSector = {
   sector: string;
   total: number;

@@ -97,7 +97,20 @@ def _hash_json(value: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def test_issuer_matches_its_outlook_and_representative_bond_watch(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("predicate", "negated", "keys"),
+    [
+        ({"op": "eq", "value": "Negative"}, True, []),
+        ({"op": "neq", "value": "Negative"}, False, []),
+        ({"op": "not_in", "values": ["Negative"]}, False, []),
+        ({"op": "eq", "value": "Negative"}, False, ["acme"]),
+        ({"op": "in", "values": ["Negative"]}, False, ["acme"]),
+        ({"op": "eq", "value": "Watch positive"}, False, ["acme"]),
+    ],
+)
+def test_issuer_matches_its_outlook_and_representative_bond_watch(
+    tmp_path: Path, predicate: dict[str, Any], negated: bool, keys: list[str]
+) -> None:
     layout = Layout(tmp_path)
     raw = _publish(layout).decode()
     snapshot = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
@@ -117,9 +130,43 @@ def test_issuer_matches_its_outlook_and_representative_bond_watch(tmp_path: Path
             live.LiveDeps(layout, desk, tmp_path, None, clock=lambda: NOW)
         )
         with closing(reader):
-            for value in ("Negative", "Watch positive"):
-                spec = {"filter": {"field": "rating.outlook_watch", "op": "in", "values": [value]}}
-                assert [row["key"] for row in svc.query(LOCAL, spec)["data"]["rows"]] == ["acme"]
+            leaf = {"field": "rating.outlook_watch", **predicate}
+            node = {"op": "not", "child": leaf} if negated else leaf
+            rows = svc.query(LOCAL, {"filter": node})["data"]["rows"]
+            assert [row["key"] for row in rows] == keys
+
+
+def test_nameless_published_runs_draw_distinct_issuer_keys(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    keys = ("acme", "bolt")
+    snapshot = {
+        "catalogue": {"real": [{"id": key, "date": "2026-06-30"} for key in keys]},
+        "workspace": {
+            "runs": {
+                key: {
+                    "folder": key,
+                    "issuerKey": key,
+                    "publicationVerified": True,
+                    "assessmentScope": "standard",
+                }
+                for key in keys
+            },
+            "outputs": {},
+            "handoffs": {},
+        },
+        "activity": {},
+        "chips": {},
+    }
+    path = layout.engine / "library" / "data.js"
+    path.parent.mkdir(parents=True)
+    path.write_text("window.CREDIT_OS_DATA=" + json.dumps(snapshot) + ";\n", encoding="utf-8")
+    with closing(Desk(tmp_path, lambda: NOW)) as desk:
+        svc, reader = live.make_coverage_service(
+            live.LiveDeps(layout, desk, tmp_path, None, clock=lambda: NOW)
+        )
+        with closing(reader):
+            rows = svc.query(LOCAL, {})["data"]["rows"]
+            assert {row["key"]: row["name"] for row in rows} == {"acme": "acme", "bolt": "bolt"}
 
 
 def test_run_owner_lookup(tmp_path: Path) -> None:
@@ -656,7 +703,7 @@ def test_empty_and_populated_universe(tmp_path: Path) -> None:
         assert [r and r.status for r in rs] == [200, 400, 405]
         b = js.read_bytes().replace(b'"Acme (ACME US)"', b'""')
         js.write_bytes(b.replace(b'"name:Example A/S"', b'"id:tdg"'))
-        assert live.build_live_universe(deps, LOCAL, reader)["universe"][0]["name"] == ""
+        assert live.build_live_universe(deps, LOCAL, reader)["universe"][0]["name"] == "id:tdg"
 
     cp1 = statements.extract_statements(
         issuer_key="tdg", run_folder="case", run_as_of="2024-09-30", markdown=tdg

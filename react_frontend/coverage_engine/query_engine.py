@@ -47,6 +47,8 @@ _RV_SIZE_FIELDS = ("rv.Size", "rv.size")
 _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
 _NUMERIC_OPS = {*_ORDERED, "between"}
 _EQUALITY_OPS = ("eq", "in")
+_OUTLOOK_WATCH = "rating.outlook_watch"
+_OUTLOOK_NEGATIONS = {"neq": "eq", "not_in": "in"}
 _MISSING = (None, "", "Unclassified", "NR", "–")
 _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
 _ALERT_UNITS = {
@@ -170,9 +172,11 @@ def _resolved(field: object, scope: _Scope, malformed: str) -> vocab.FieldSpec:
 def _check_leaf(
     node: Mapping[str, Any], op: str, scope: _Scope, *, legacy: bool = False
 ) -> dict[str, Any]:
+    field = node.get("field")
+    if field == _OUTLOOK_WATCH:
+        op = _OUTLOOK_NEGATIONS.get(op, op)
     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
         raise QueryError("unknown_operator", detail=op)
-    field = node.get("field")
     if legacy and isinstance(field, str) and legacy_field(field):
         field_id, is_numeric = field, True
         unit_only = field.startswith(vocab.LEGACY)
@@ -474,16 +478,21 @@ def _matches(
         != (cell.get("unit") if cell is not None else _field_unit(row, field, period))
     ):
         return False
-    if field == "rating.outlook_watch" and isinstance(value, (list, tuple)):
-        return any(_eval_leaf(node, op, item, numeric=False) for item in value or (None,))
+    if field == _OUTLOOK_WATCH:
+        marks = value if isinstance(value, (list, tuple)) else (value,)
+        positive = _OUTLOOK_NEGATIONS.get(op, op)
+        matched = any(
+            _eval_leaf(node, positive, mark, numeric=numeric) for mark in marks or (None,)
+        )
+        return not matched if op in _OUTLOOK_NEGATIONS else matched
     return _eval_leaf(node, op, value, numeric=numeric)
 
 
 def _matches_headroom(row: Row, node: Row, unit: str) -> bool:
+    if node.get("unit", unit) != unit:
+        return False
     op = node["op"]
     values = _headroom_values(row, unit)
-    if values and op == "between" and node.get("unit", unit) != unit:
-        return False
     return any(_eval_leaf(node, op, value, numeric=True) for value in values or (None,))
 
 

@@ -132,6 +132,34 @@ def test_empty_outlook_watch_matches_missing_predicates() -> None:
         assert qe.evaluate_query(rows, {"filter": node | {"field": field}}).rows == tuple(rows[:2])
 
 
+def test_outlook_watch_inequality_keeps_a_stable_issuer() -> None:
+    row = {"key": "stable", "ratingOutlookWatch": ("Stable",)}
+    node = {"field": "rating.outlook_watch", "op": "neq", "value": "Negative"}
+    assert qe.evaluate_query([row], {"filter": node}).rows == (row,)
+
+
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        {"op": "gte", "value": 20},
+        {"op": "eq", "value": 20},
+        {"op": "in", "values": [20]},
+        {"op": "between", "min": 20},
+    ],
+)
+def test_headroom_predicate_excludes_mismatched_units(predicate: qe.Row) -> None:
+    row = {"key": "a", "covenants": {"tests": [{"applies": True, "unit": "x", "headroom": 20}]}}
+    node = {"field": "covenant.headroom_x", **predicate}
+    assert qe.evaluate_query([row], {"filter": node | {"unit": "%"}}).rows == ()
+    assert qe.evaluate_query([row], {"filter": node | {"unit": "x"}}).rows == (row,)
+
+
+def test_headroom_at_two_times_matches_with_its_own_unit() -> None:
+    row = {"key": "a", "covenants": {"tests": [{"applies": True, "unit": "x", "headroom": 2}]}}
+    node = {"field": "covenant.headroom_x", "op": "gte", "value": 2, "unit": "x"}
+    assert qe.evaluate_query([row], {"filter": node}).rows == (row,)
+
+
 def test_headroom_matches_applicable_values_and_respects_units() -> None:
     rows = [
         {"key": k, "covenants": {"tests": [{"applies": True, "unit": u, "headroom": v}]}}
@@ -145,7 +173,8 @@ def test_headroom_matches_applicable_values_and_respects_units() -> None:
         ({"op": "is_missing"}, "cd"),
         (between, "ab"),
         (between | {"unit": "%"}, ""),
-        (between | {"unit": "%", "includeMissing": True}, "cd"),
+        (between | {"unit": "%", "includeMissing": True}, ""),
+        ({"op": "is_missing", "unit": "%"}, ""),
     ):
         matches = qe.evaluate_query(rows, {"filter": node | {"field": "covenant.headroom_x"}}).rows
         assert [item["key"] for item in matches] == list(keys)

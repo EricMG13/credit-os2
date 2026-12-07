@@ -2,10 +2,49 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { MonitorLens } from "./MonitorLens";
 import { MonitorSectorChartCard } from "./MonitorSectorChartCard";
+import { ScreenerLens } from "./ScreenerLens";
 import { resolveColumns, screenerCell } from "./screenerPacks";
 import type { QueryPayload, QueryRow } from "./workbenchTypes";
 
 afterEach(cleanup);
+
+it("shows each instrument's currency and its best available identifier in the name cell", () => {
+  const name = "Alder Fabrication Inc";
+  const rows: QueryRow[] = [
+    {
+      key: "alder-gbp",
+      issuerKey: "alder",
+      name,
+      currency: "GBP",
+      rv: { FIGI: "BBG000ALDGBP", Bloomberg: "ALDER GBP" },
+    },
+    {
+      key: "alder-usd",
+      issuerKey: "alder",
+      name,
+      currency: "USD",
+      rv: { Bloomberg: "ALDER USD" },
+    },
+    { key: "alder-eur", issuerKey: "alder", name, currency: "EUR" },
+  ];
+  const props = {
+    sort: { field: "issuer.name", dir: "asc" } as const,
+    onModeChange: () => {},
+    onSortChange: () => {},
+    onIssuer: () => {},
+  };
+  const view = render(<ScreenerLens {...props} mode="instruments" rows={rows} totalCount={3} />);
+  const nameCells = screen.getAllByRole("button", { name }).map((button) => button.closest("td"));
+  expect(nameCells.map((cell) => cell?.textContent)).toEqual([
+    expect.stringMatching(/EUR.*alder-eur/),
+    expect.stringMatching(/^Alder Fabrication Inc\s*GBP · BBG000ALDGBP$/),
+    expect.stringMatching(/USD.*ALDER USD/),
+  ]);
+  view.rerender(
+    <ScreenerLens {...props} mode="issuers" rows={[{ ...rows[0], key: "alder" }]} totalCount={1} />,
+  );
+  expect(screen.getByRole("cell", { name })).toHaveTextContent(/^Alder Fabrication Inc$/);
+});
 
 it("shows each sector's own score and sample count in Fundamental credit", () => {
   const rows: QueryRow[] = [
