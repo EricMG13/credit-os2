@@ -6,7 +6,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import CancelledError as _Cancel
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -185,40 +185,68 @@ class SignalProjectionReader:
         finally:
             started.set()
 
+    def _submit_read(
+        self, load: Callable[[Path], SignalProjection | None], path: Path
+    ) -> tuple[Future[SignalProjection | None], threading.Event]:
+        release_lock = threading.Lock()
+        permit_released = False
+        submit_failed, submitted = threading.Event(), threading.Event()
+
+        def release_permit() -> None:
+            nonlocal permit_released
+            with release_lock:
+                if not permit_released:
+                    permit_released = True
+                    self._slots.release()
+
+        def run() -> SignalProjection | None:
+            submitted.wait()
+            try:
+                if submit_failed.is_set():
+                    return None
+                return load(path)
+            finally:
+                release_permit()
+
+        try:
+            future = self._executor.submit(run)
+        except BaseException:
+            submit_failed.set()
+            release_permit()
+            submitted.set()
+            raise
+        woken = threading.Event()
+        future.add_done_callback(lambda job: release_permit() if job.cancelled() else None)
+        future.add_done_callback(lambda _: woken.set())
+        self._waiting.add(woken)
+        submitted.set()
+        return future, woken
+
     def read(
         self, path: Path, *, enabled: bool = True, deadline_s: float = 0.25, reader_fn: _Load = None
     ) -> ProjectionReadResult:
         if not enabled:
             return ProjectionReadResult("disabled", None, 0.0, "disabled")
         t0, load = monotonic(), reader_fn or _load_projection
-
-        def run() -> SignalProjection | None:
-            try:
-                return load(path)
-            finally:
-                self._slots.release()
-
+        expires = t0 + (deadline_s - 0.050)
         with self._lock:
             if self._closed:
-                return _result("disconnected", self._last_good, t0)
+                return _result("disconnected", None, t0)
             self._tickets += 1
             ticket = self._tickets
-            cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
-            if cap <= 0 or not self._slots.acquire(blocking=False):
+            if expires <= monotonic() or not self._slots.acquire(blocking=False):
                 return _result("locked", self._last_good, t0)
-            end, woken = monotonic() + cap, threading.Event()
-            future = self._executor.submit(run)
-            future.add_done_callback(lambda _: woken.set())
-            self._waiting.add(woken)
-        woken.wait(max(0.0, end - monotonic()))
+
+            future, woken = self._submit_read(load, path)
+        wait_for = max(0.0, min(INTERNAL_WAIT_CAP_SECONDS, expires - monotonic()))
+        woken.wait(wait_for)
         with self._lock:
             self._waiting.discard(woken)
             closed = self._closed
         state: _State = "disconnected"
         proj = None
         if not future.done():
-            if future.cancel():
-                self._slots.release()
+            future.cancel()
             state = "disconnected" if closed else "locked"
         else:
             try:
@@ -226,6 +254,8 @@ class SignalProjectionReader:
             except _READ_ERRORS as err:
                 _LOG.warning("Signal projection read failed (%s)", type(err).__name__)
         with self._lock:
+            if self._closed:
+                return _result("disconnected", None, t0)
             if proj is not None:
                 last = self._last_good
                 # A read that started before the accepted one may have opened an older file.
@@ -243,6 +273,7 @@ class SignalProjectionReader:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            self._last_good = None
             self._executor.shutdown(wait=False, cancel_futures=True)
             for woken in self._waiting:
                 woken.set()

@@ -77,11 +77,11 @@ def _valid_output(output: object) -> bool:
 
 def _publication(layout: Layout) -> Row:
     if _library_file(layout) is None or (published := admission.published(layout)) is None:
-        return {"catalogue": {"real": []}, "workspace": {"runs": {}}}
+        return {"catalogue": {"real": []}, "workspace": {"runs": {}}, "publicationLoaded": False}
     workspace = published["workspace"]
     outputs = {key: out for key, out in workspace.get("outputs", {}).items() if _valid_output(out)}
     workspace = dict(workspace, outputs=outputs, models=workspace.get("models") or ())
-    return admission.admitted(dict(published, workspace=workspace), layout)
+    return admission.admitted(dict(published, workspace=workspace, publicationLoaded=True), layout)
 
 
 def _digest(value: object) -> str:
@@ -124,7 +124,7 @@ def build_snapshot_key(
     store, account = deps.watchlist_store, principal.account
     watchlist = "none"
     preview = deps.preview or principal.mode == "preview"
-    if store is not None and account is not None and not preview:
+    if store is not None and account is not None and not preview and not principal.background:
         watchlist = _digest(store.list_for(account))
     standing_revision, revisions = _portfolio_revisions(layout, preview)
     return SnapshotKey(
@@ -319,6 +319,7 @@ def build_live_universe(
         rows.append(row)
     return {
         "universe": rows,
+        "publicationLoaded": pub["publicationLoaded"],
         "rvLoaded": bool(snap and snap.book),
         "signalState": signal.state,
         "signalStories": stories,

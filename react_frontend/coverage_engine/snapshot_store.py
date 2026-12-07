@@ -59,7 +59,7 @@ class SnapshotRing:
         history_revision_fn: Callable[[], int] | None = None,
         max_responses: int = 128,
     ) -> None:
-        self._max_entries, self._max_responses = max_entries, max_responses
+        self.max_entries, self._max_responses = max_entries, max_responses
         self._clock, self._ttl = clock, ttl_seconds
         self._history_revision_fn = history_revision_fn
         self._purged_revision = 0
@@ -127,7 +127,7 @@ class SnapshotRing:
             entry = SnapshotEntry(revision, key, self._clock(), stamp, history, deepcopy(payload))
             self._entries[revision] = entry
             self._latest_built_revision = revision
-            if len(self._entries) > self._max_entries:
+            if len(self._entries) > self.max_entries:
                 self._evict({next(iter(self._entries))})
             return deepcopy(entry)
 

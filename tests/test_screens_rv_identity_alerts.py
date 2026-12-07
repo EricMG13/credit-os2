@@ -1,0 +1,90 @@
+"""D277 regression for native instrument alerts across RV Book reads."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+from test_screens_v2_evaluator_answer_key import _v2_screen
+
+from deploy_workflow.rv_book import RvBookRead, RvRow, RvValue, TabRead
+from react_frontend.coverage_engine import live_market
+from react_frontend.coverage_engine.screens_v2_eval import _notes, _state
+from react_frontend.market import Snapshot
+
+ISSUER = "id:alpha"
+NAME = "Alpha Holdings"
+FIELD = "rv.mid_3y_dm"
+NOW = datetime(2026, 12, 5, tzinfo=UTC)
+PUBLICATION = {
+    "catalogue": {"real": [{"id": "alpha-run", "name": NAME}]},
+    "workspace": {"runs": {"alpha-run": {"folder": "alpha-run", "issuerKey": ISSUER}}},
+}
+SCREEN = _v2_screen(
+    {"kind": "all"},
+    subView="instruments",
+    notify={
+        "membership": False,
+        "levels": [{"field": FIELD, "op": "above", "level": "400"}],
+        "news": False,
+    },
+)
+
+
+def _read(rows: tuple[RvRow, ...]) -> dict:
+    tab = TabRead("Universe", "read", rows, {}, False, NOW, (), ())
+    snapshot = Snapshot(NOW.isoformat(), False, book=RvBookRead(NOW, (tab,)))
+    fields = live_market.market_fields(PUBLICATION, snapshot, ())[ISSUER]
+    issuer = dict(fields, key=ISSUER, name=NAME, runState="Delivered")
+    return _state(SCREEN, (issuer,), {}, None)
+
+
+def _tranche(line: int, column: str, identifier: str, spread: int) -> RvRow:
+    return RvRow(
+        "Universe",
+        line,
+        {
+            "Borrower Name": RvValue(NAME),
+            "Ranking": RvValue("1L"),
+            column: RvValue(identifier),
+            "Mid 3Y DM": RvValue(Decimal(spread)),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("column", "first", "second"),
+    (("FIGI", "BBG000ALPHA1", "BBG000ALPHA2"), ("Bloomberg", "ALPHA1", "ALPHA2")),
+)
+def test_row_swap_is_silent_and_same_instrument_crossing_alerts_once(
+    column: str, first: str, second: str
+) -> None:
+    baseline = _read((_tranche(2, column, first, 300), _tranche(3, column, second, 500)))
+    swapped = _read((_tranche(2, column, second, 500), _tranche(3, column, first, 300)))
+    crossed = _read((_tranche(2, column, second, 500), _tranche(3, column, first, 450)))
+
+    assert list(_notes(SCREEN, swapped, baseline, {})) == []
+    assert list(_notes(SCREEN, crossed, swapped, {})) == [
+        {
+            "kind": "level",
+            "issuer": ISSUER,
+            "issuerName": NAME,
+            "message": f"{FIELD} 450 bps, crossed above 400 bps",
+        }
+    ]
+    assert list(_notes(SCREEN, crossed, crossed, {})) == []
+
+
+@pytest.mark.parametrize("identifier", ("", "BBG000ALPHA1"))
+def test_unresolved_or_duplicate_ids_do_not_link_rows_across_reads(identifier: str) -> None:
+    baseline = _read((_tranche(2, "FIGI", identifier, 300), _tranche(3, "FIGI", identifier, 500)))
+    swapped = _read((_tranche(2, "FIGI", identifier, 500), _tranche(3, "FIGI", identifier, 300)))
+
+    assert list(_notes(SCREEN, swapped, baseline, {})) == []
+
+
+def test_issuer_only_baseline_does_not_claim_an_instrument_crossing() -> None:
+    baseline = _read((_tranche(2, "FIGI", "BBG000ALPHA1", 300),))
+    del baseline["legValues"], baseline["matchedLegs"]
+    different_leg = _read((_tranche(2, "FIGI", "BBG000ALPHA2", 500),))
+
+    assert list(_notes(SCREEN, different_leg, baseline, {})) == []
