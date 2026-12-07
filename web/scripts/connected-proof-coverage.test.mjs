@@ -51,6 +51,7 @@ function locator(nodes, window) {
       locator(() => nodes().flatMap((node) => [...node.querySelectorAll(selector)]), window),
     first: () => locator(() => nodes().slice(0, 1), window),
     count: async () => nodes().length,
+    getAttribute: async (name) => one().getAttribute(name),
     allTextContents: async () => nodes().map((node) => node.textContent),
     click: async () => {
       const node = one();

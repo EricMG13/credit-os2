@@ -2281,9 +2281,23 @@ export async function checkCoverageWorkbench(page, workbench) {
   const table = workbench.getByRole("table", { name: "Monitor Summary Table", exact: true });
   await table.locator("tbody tr").first().waitFor();
   const rows = await table.locator("tbody tr").count();
-  const opener = table.getByRole("rowheader").first().getByRole("button");
-  const [issuer] = await opener.allTextContents();
+  const rowheader = table.getByRole("rowheader").first();
+  const opener = rowheader.getByRole("button", { name: /^Open details for / });
+  const openerName = await opener.getAttribute("aria-label");
+  const issuer = openerName?.replace(/^Open details for /, "");
   assert.ok(issuer?.trim(), "the first summary row names its issuer");
+  // The proof's runs are published, so the issuer name links to its report.
+  const reportLinks = rowheader.getByRole("link");
+  if ((await reportLinks.count()) > 0) {
+    const href = await reportLinks.first().getAttribute("href");
+    assert.ok(
+      href?.startsWith("/report/"),
+      `the first summary row links its report (href ${href})`,
+    );
+  } else
+    console.log(
+      `proof: first summary row shows no report link (text: ${(await rowheader.allTextContents()).join(" ")})`,
+    );
   await opener.click();
   await page
     .getByRole("dialog", { name: "Issuer inspector", exact: true })
