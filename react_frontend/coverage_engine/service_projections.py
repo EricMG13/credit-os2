@@ -1,12 +1,14 @@
 """Project authorized Coverage rows and retain the arithmetic behind the display."""
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from math import isfinite
+from statistics import median
 from typing import Any
 
 from deploy_workflow.http_base import check_deadline
@@ -23,9 +25,13 @@ _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
 _HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
-_REVERSE_ALIASES = {value: key for key, value in qe._ALIASES.items()}
+_REVERSE_ALIASES: dict[str, str] = {
+    **{alias: key for key, alias in qe._ALIASES.items()},
+    "net_leverage": "net_lev",
+}
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
+_RV_UNITS = {"rv.mid_3y_dm": "bps", "rv.Δ1M": "pts"}
 
 type PortfolioKey = tuple[str, str, str]
 type Points = Mapping[tuple[str, str], Mapping[str, Decimal | None]]
@@ -88,6 +94,105 @@ def _reference(container: object, identity: PortfolioKey) -> Any:
         )
         return None if {"run", "watchlist"}.intersection(namespaces) else values.get(key)
     return None
+
+
+def _outlook(row: Row) -> str | None:
+    marks = {mark.strip().capitalize() for mark in row.get("ratingOutlookWatch") or ()}
+    watches = {mark for mark in marks if mark == "Watch" or mark.startswith("Watch ")}
+    chosen = watches or marks.intersection({"Positive", "Stable", "Negative", "Developing"})
+    if len(chosen) > 1:
+        return "Mixed watch" if watches else "Mixed outlook"
+    return next(iter(chosen), None)
+
+
+def _market_measure(row: Row, field: str) -> tuple[str, str, str] | None:
+    expected = _RV_UNITS.get(field)
+    unit = (qe.field_unit(row, field, None) or "").strip() or (expected or "")
+    if not unit or (expected and unit.casefold() != expected):
+        return None
+    if unit.casefold() == "pts":
+        return ("pts", "", "")
+    raw_ccy = (
+        _currency(row, field, qe._field_record(row, field, None), unit)
+        or row.get("size_currency")
+        or ""
+    )
+    ccy = raw_ccy.strip().upper() if isinstance(raw_ccy, str) else ""
+    kind, code, scale = statements._unit(unit, ccy)
+    return None if kind == "incompatible" else (kind, code or "", scale or "")
+
+
+def _market_median(rows: Sequence[Row], field: str) -> Decimal | None:
+    items = [
+        (Fraction(v), _market_measure(r, field))
+        for r in rows
+        if (v := qe._number(qe._field(r, field, None))) is not None
+    ]
+    measures = {m for _, m in items}
+    if len(items) < 3 or len(measures) != 1 or None in measures:
+        return None
+    return analytics._decimal(median(v for v, _ in items))
+
+
+def _monitor_summary(
+    rows: Sequence[Row], rv_loaded: bool, *, include_unverified: bool = False
+) -> Row:
+    eligible = (
+        rows
+        if include_unverified
+        else [r for r in rows if r.get("runState") not in {"Unverified", "Test preview"}]
+    )
+    rated = [r for r in eligible if type(rank := r.get("ratingRank")) is int and 1 <= rank <= 23]
+    ranks = [r["ratingRank"] for r in rated]
+    return {
+        "rated": len(rated),
+        "medianRank": int(median(ranks) + 0.5) if len(ranks) >= 3 else None,
+        "outlooks": Counter(mark for r in rated if (mark := _outlook(r))),
+        "runStates": Counter(r["runState"] for r in rows if "runState" in r),
+        "recommendations": Counter(
+            "N/A" if r.get("status") == "na" else r.get("finalRecommendation") or "Blank"
+            for r in rows
+        ),
+        "cappedCount": sum(r.get("capped") is True for r in rows),
+        "rvLoaded": rv_loaded,
+        "medianDm": _market_median(eligible, "rv.mid_3y_dm"),
+        "medianChange": _market_median(eligible, "rv.Δ1M"),
+        "hasCovenants": any(r.get("covenants", {}).get("tests") for r in rows),
+        "hasDownside": any(r.get("downside", {}).get("dumbbells") for r in rows),
+    }
+
+
+def monitor_context(
+    entry: SnapshotEntry,
+    scope: Row,
+    scope_rows: Sequence[Row],
+    matches: Sequence[Row],
+    *,
+    include_unverified: bool = False,
+) -> Row:
+    payload = entry.payload
+    seen: dict[str, Row] = {}
+    for row in matches:
+        seen.setdefault(row.get("issuerKey") or row["key"], row)
+    issuers, names = list(seen.values()), {r["key"]: r.get("name") for r in scope_rows}
+    stories, kind = payload.get("signalStories", {}), scope["kind"]
+    return {
+        "portfolioSummary": (
+            _reference(payload.get("portfolioSummaries"), _identity(scope, scope["portfolioScope"]))
+            if kind == "portfolio"
+            else None
+        ),
+        "signalState": payload.get("signalState"),
+        "signalStories": {
+            k: dict(stories[k], name=names.get(k, r.get("name")))
+            for r in issuers
+            for k in (r.get("issuerKey") or r["key"],)
+            if k in stories
+        },
+        "monitor": _monitor_summary(
+            issuers, payload.get("rvLoaded", False), include_unverified=include_unverified
+        ),
+    }
 
 
 def portfolio_rows(rows: Iterable[Row], entry: SnapshotEntry, scope: Row) -> Iterator[Row]:
@@ -286,6 +391,7 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, str]:
     for field in sorted(fields, reverse=True):
         if qe._is_numeric_field(field) or field.startswith("rv.") and issuer_field(field):
             group, _, key = field.rpartition(".")
+            key = _REVERSE_ALIASES.get(key, key)
             canonical = "rv.Size" if field == "rv.size" else f"{group}.{qe._ALIASES.get(key, key)}"
             result.setdefault(canonical, field)
     return result
@@ -399,4 +505,15 @@ def metadata(payload: Row, principal: Principal, auth: CoverageAuthorizer) -> di
 
 def csv_cell(row: Row, field: str, period: str | None) -> Any:
     value = qe._field(row, field, period)
-    return row.get(field[3:]) if value is None and not issuer_field(field) else value
+    if value is None and not issuer_field(field):
+        return row.get(field[3:])
+    if field not in qe._RV_SIZE_FIELDS or qe._number(value) is None:
+        return value
+    units = _mapping(row.get("units"))
+    extra = str(units.get(field) or units.get("rv.Size") or units.get("rv.size") or "").strip()
+    ccy = (qe.field_unit(row, field, period) or "").strip().upper()
+    if not extra:
+        return f"{value} {ccy} millions" if ccy else value
+    kind, code, scale = statements._unit(extra, ccy)
+    unit = f"{code} {scale or ''}".strip() if kind == "money" and code else extra
+    return f"{value} {unit}"

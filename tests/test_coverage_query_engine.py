@@ -121,6 +121,36 @@ def test_numeric_string_bounds_and_values_are_compared_as_decimals() -> None:
             assert error.value.code == "unsafe_integer"
 
 
+def test_empty_outlook_watch_matches_missing_predicates() -> None:
+    field = "rating.outlook_watch"
+    rows = [{"key": str(i), "ratingOutlookWatch": v} for i, v in enumerate(((), [], ["Stable"]))]
+    for node in (
+        {"op": "is_missing"},
+        {"op": "eq", "value": None},
+        {"op": "eq", "value": "Positive", "includeMissing": True},
+    ):
+        assert qe.evaluate_query(rows, {"filter": node | {"field": field}}).rows == tuple(rows[:2])
+
+
+def test_headroom_matches_applicable_values_and_respects_units() -> None:
+    rows = [
+        {"key": k, "covenants": {"tests": [{"applies": True, "unit": u, "headroom": v}]}}
+        for k, u, v in (("a", "x", "0"), ("b", "x", Decimal("0.5")), ("c", "%", "0"))
+    ]
+    rows.append({"key": "d", "covenants": None})
+    between = {"op": "between", "min": "0", "max": "0.5", "unit": "x"}
+    for node, keys in (
+        ({"op": "eq", "value": 0}, "a"),
+        ({"op": "in", "values": ["0.5"]}, "b"),
+        ({"op": "is_missing"}, "cd"),
+        (between, "ab"),
+        (between | {"unit": "%"}, ""),
+        (between | {"unit": "%", "includeMissing": True}, "cd"),
+    ):
+        matches = qe.evaluate_query(rows, {"filter": node | {"field": "covenant.headroom_x"}}).rows
+        assert [item["key"] for item in matches] == list(keys)
+
+
 @pytest.mark.parametrize("bound", [True, 1 << 53, "9007199254740992", "NaN", "Infinity", "1e1000"])
 @pytest.mark.parametrize("op", ["eq", "in"])
 def test_numeric_equality_rejects_invalid_operands(op: str, bound: object) -> None:

@@ -1,19 +1,19 @@
 """Connect admitted issuer identities to local market and portfolio data."""
 
+import logging
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from contextlib import suppress
 from dataclasses import asdict
-from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
+from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow import rv_book
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import coverage_market, market
+from react_frontend import coverage_market, coverage_portfolios, market
 
 from . import profiles, query_engine
 from .signal_projection import ProjectionReadResult
@@ -97,6 +97,13 @@ def tranche_keys(
     return result
 
 
+def agency_ratings(items: list[Row]) -> list[Row]:
+    out = [{**r, "watch": r.get("watch")} for r in items]
+    for r in out:
+        r["symbol"] = r.pop("rating").strip().removesuffix(r["watch"] or "").strip()
+    return out
+
+
 def market_fields(
     pub: Row, snap: market.Snapshot | None, pins: tuple[MarketIssuer, ...]
 ) -> dict[str, Row]:
@@ -120,23 +127,34 @@ def market_fields(
                 leg["identityReason"] = reason
             leg["ratingBucket"] = instrument["compositeBucket"]
             leg["ratingRank"] = profiles.rating_rank("S&P", rating)
+            leg["rv"]["tenor_bucket"] = instrument["tenor"]
+            if (text := instrument["maturity"]["text"]) and (due := read_date(Cell(text.strip()))):
+                leg["rv"]["maturity_year"] = due.year
+            watches = {"*+": "Watch positive", "*-": "Watch negative", "*": "Watch"}
+            if marks := tuple(
+                watches[a["watch"]] for a in instrument["ratings"] if a.get("watch") in watches
+            ):
+                leg["ratingOutlookWatch"] = marks
             for field in ("maturity", "assetClass"):
                 if field in instrument:
                     leg[field] = instrument[field]
+            leg.update(composite=rating, ratings=agency_ratings(instrument["ratings"]))
             legs.append(leg)
-            rated.append((dict(leg, composite=rating), order))
+            rated.append((leg, order))
         if legs:
             representative = coverage_market._senior(rated) or legs[0]
-            excluded = {"key", "composite", "tab", "line", "tabKind", "identity", "identityReason"}
+            excluded = {"key", "tab", "line", "tabKind", "identity", "identityReason"}
+            if representative["ratingRank"] is None:
+                excluded.update(("ratingBucket", "ratingRank", "composite", "ratings"))
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
             fields[key]["tranches"] = legs
     return fields
 
 
-def _claims(
-    positions: tuple[portfolios.Position, ...], rows: list[Row], newest: dict[str, IssuerRun]
-) -> dict[int, set[str]]:
-    claims: dict[int, set[str]] = {}
+def _portfolio_issuers(
+    rows: list[Row], newest: dict[str, IssuerRun]
+) -> list[tuple[str, list[str], list[str]]]:
+    issuers = []
     for row in rows:
         key = row["key"]
         _, run, entry = newest[key]
@@ -148,15 +166,32 @@ def _claims(
         codes = ("FIGI", "CUSIP", "ISIN", "SEDOL", "Identifier", "Bloomberg")
         ids = {leg["rv"].get(code) for leg in row["tranches"] for code in codes}
         ids.add(entry.get("ticker"))
-        pairs = zip_longest(
-            (v for v in names if isinstance(v, str)),
-            (v for v in ids if isinstance(v, str)),
-            fillvalue="",
-        )
-        for name, identifier in pairs:
-            for match in portfolios._matches(positions, name, identifier)[0]:
-                claims.setdefault(match.row, set()).add(key)
-    return claims
+        issuers.append((key, sorted(names), sorted(v for v in ids if isinstance(v, str))))
+    return issuers
+
+
+_LIMIT_WIRE_KEYS = {"current_exposure": "currentExposure", "observed_status": "observedStatus"}
+
+
+def _summary_wire(summary: coverage_portfolios.PortfolioSummary) -> Row:
+    return {
+        "heldPositions": summary.held_positions,
+        "matchedPositions": summary.matched_positions,
+        "pricedPositions": summary.priced_positions,
+        "weightedPositions": summary.weighted_positions,
+        "partialWeight": summary.partial_weight,
+        "mixedCurrency": summary.mixed_currency,
+        "weightLabel": summary.weight_label,
+        "complianceCounts": summary.compliance_counts,
+        "limits": [
+            {_LIMIT_WIRE_KEYS.get(key, key): value for key, value in asdict(limit).items()}
+            for limit in summary.limits
+        ],
+        "uncoveredHoldings": [
+            {"row": p.row, "borrower": p.borrower, "identifiers": p.identifiers, "weight": p.weight}
+            for p in summary.uncovered_positions
+        ],
+    }
 
 
 def portfolio_data(
@@ -173,17 +208,32 @@ def portfolio_data(
         item = asdict(portfolios._summary(store, reference_portfolio.KEY, "run"))
         entries.append((store, dict(item, portfolioScope="run", runFolder=folder)))
     members: dict[tuple[str, str, str], list[str]] = {}
+    summaries: dict[tuple[str, str, str], Row] = {}
+    issuers = _portfolio_issuers(rows, newest)
     for store, item in entries:
         key, scope, folder = item["key"], item["portfolioScope"], item.get("runFolder", "")
-        claims: dict[int, set[str]] = {}
-        # An unreadable set already has an error in its listing and confers no membership.
-        with suppress(portfolios.StoreError):
-            claims = _claims(store.load(key).positions, rows, newest)
-        item["ambiguousPositions"] = sum(len(owners) > 1 for owners in claims.values())
-        unique = {issuer for owners in claims.values() if len(owners) == 1 for issuer in owners}
-        members[scope, folder, key] = sorted(unique)
+        identity = scope, folder, key
+        members[identity] = []
+        item["ambiguousPositions"] = 0
+        if item["positions"] is None:
+            continue
+        try:
+            portfolio = store.load(key)
+        except portfolios.StoreError:
+            logging.getLogger(__name__).warning(
+                "Coverage portfolio became unreadable after listing."
+            )
+            item["error"] = "Stored portfolio could not be read."
+            continue
+        summary = coverage_portfolios.summarize_portfolio(
+            portfolio, issuers, scope=scope, run_folder=folder or None
+        )
+        item["ambiguousPositions"] = len(summary.ambiguous_positions)
+        members[identity] = sorted(summary.holdings)
+        summaries[identity] = _summary_wire(summary)
     return {
         "portfolios": [item for _, item in entries],
         "recReferences": [dict(item, kind=item["portfolioScope"]) for _, item in entries],
         "portfolioMembers": members,
+        "portfolioSummaries": summaries,
     }

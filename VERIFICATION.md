@@ -4,6 +4,26 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Coverage W4 integration
+
+- **Scope.** Resolved Workbench W4 head `58c3f7b70` into W2–W3 head `531a085de` against `origin/main` at `8e9d40212`. D-W4-03 preserves issuer outlook and representative bond watch as separate filter matches. The slash-key issuer route keeps its 400 response for invalid input, and the field registry includes stated revenue growth.
+- **Offline fidelity.** The carried D-W4-03 case failed before the fix and passed on the integrated worktree. Two RV fixtures verified the Negative and Watch positive filters, no-watch fallback, and Monitor watch precedence. Coverage, Screens, and Watchlists passed 1,165 tests that run in the sandbox. Repository rules passed 33 tests. Import and scoped quality gates passed.
+- **Pending.** Loopback socket checks, web unit tests, and integrated browser and Impeccable evidence. The prior browser receipts below apply to their listed revisions.
+
+## 2026-12-07 — #473 and #474 Coverage Workbench with issuer outlook and bond watch (D-W4-03)
+
+- **Scope:** Workbench baseline `1c0c7f62d2117af3e6db01c97a57f0e598642984` to `7265d6695000f398616c62d701e73d34f7df1c2c`; D-W4-03 follow-up `7b4b89a430aab8acae0f7a88a397d571c5f02eaa`. The frozen comparison failed when Watch positive removed an issuer from Negative. The repaired issuer matches both, and a bond with no watch leaves only the entered outlook.
+- **Checks:** Baseline 109 Python and 14 web cases. Follow-up 103 Python cases, scoped quality and clean build. Fable 5.2 Medium re-reviewed the follow-up with zero High or Medium findings.
+- **Browser fidelity:** Signed-in offline Chrome 158 at 1280×900 returned one Northbridge fixture for each separately applied filter, Negative and Watch positive. The authored 2.25x remained visible. Zero scoped Impeccable findings. Follow-up receipt SHA-256 `88f73e27c96b2cbe58e7343a294432bd0cec03911a52f615b9884de5132a7ede`.
+- **Not verified:** other browser profiles, hosted CI, and merge.
+
+## 2026-12-06 — Coverage Workbench Redesign Wave 4 live browser & Impeccable proof (`feat/cov-w4d-browser-proof`, base `#491` `7592b6d10`)
+
+- Scope: Wave 4 Monitor & Screener live acceptance (`PR 4A-1`..`PR 4C-2`, `#473`–`#491`) on `/coverage?workbench=1`, plus 5 Impeccable visual/UX polish fixes (`WorkbenchBentoCard` single-visible-child full 12-col span hiding no-op `Expand`, opaque `bg-surface-card` `IssuerInspector`/`TraceDrawer`, `whitespace-nowrap` tranche maturity + stacked `Peers` heading, `ScopeBar` `items-end` baseline alignment, grouped `MonitorSummary` header actions).
+- Live browser & Impeccable: `npm --prefix web run proof:connected` 2/2 PASS on candidate code commit `ba10d2dd4` (`proof-artifacts/run-zL7fTn`, Google Chrome 158.0.8127.108 + Microsoft Edge 158.0.4370.61; exercises connected upload/submit/report + `/coverage`); `docs/design/preview/check-render.cjs` 9/9 PASS on `/coverage?workbench=1` (`1440`/`1280`/`1024` × `light`/`dim`/`dark`, plus 3/3 `--stress light`); live `browser` subagent (`Model: "flash"`) PASS on `/coverage?workbench=1` across 6 seeded issuers (`Industrials` & `Telecoms` + RV book), KPI Ribbon, Summary Table (no Expand), Filter Drawer (4 tabs + chip + Clear all), Issuer Inspector (opaque surface in Light/Dark, single-line dates, stacked Peers) + Trace Drawer (layered `Escape`), Expand/`Escape`, Screener (`Issuers`/`Instruments`, 5 Column Packs, sort, checkboxes, Export CSV), `1440`/`1280`/`1024` pinned auto-stacking, Light/Dim/Dark, `0` console/network errors, `0` raw `CP-*` leaks outside Trace.
+- Gates: workbench + `linkStyle` Vitest 45/45; `typecheck`, `eslint`, `prettier`, `knip`, `duplication`, `build`, `classes.test.mjs` 23/23, `fallow@3.51.0` 0, `quality_gate --checks all` & `--checks security` 0, `tests/test_repo_rules.py` 33/33 PASS.
+- Not verified: `prefers-reduced-motion: reduce` media emulation (`page.emulateMedia` unavailable in browser sandbox); populated `Credit Score × Valuation` cell click (seeded demo had no reference-linked coordinates); `browser` / `check-render.cjs` were run on the pre-R1 polish build (`4e268f7e0`, whose lone-card `Expand` suppression in `ba10d2dd4` is verified by `MonitorBentoRow3.test.tsx`); full weekly CI suite.
+
 ## 2026-12-06 — #477 coverage vocabulary registry (T1)
 
 - **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
@@ -970,20 +990,3 @@ fails (the "Debt maturities" tile spans its row, an L-S1b key) because L-S3b's G
 - S1-T14: agent=mx-feature fix-rounds=0 gates-first-pass=n (the duplicate launcher fix). S1-T15: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
 - CI: `checks.yml` run 46911050469 on `4cb73ceed`: success.
 - Not verified: the account-menu-open overlay in a browser (same `data-expanded` path as hover); Impeccable on the overlay (end of run).
-
-## 2026-12-02 — Design grill L-S2e: S2's Lows, C-S2-Q5 help descriptions and C-S5-RH row heights (`21debe23b`)
-
-`design/base` `1a626f20b` → `21debe23b`. S2 (8, picked in S2's order): `0e484d8b` (an empty Tile label draws no
-`aria-label`), `11c1d879` and `e6cb003d` (the pinned-focus correction window ends on the user's own wheel, pointer or
-touch; comment), C-S2-Q5 (`2e199d90` controller key amendment in its own commit: a sortable helped heading's description is
-"sortable column " then the help, exact; `bc362ee2`; `54cca28c` review High fixed, a note had landed as header-row text),
-C-S5-RH (`bd787778` test first: body-cell padding per `rowHeight`, 40 none, 36 `py-0.5`, 32 `py-1`; `559e2fab`). Each
-landed commit's patch id equals S2's; the tree equals S2's own replay on `1a626f20b` (`9db8680d6`). S2's measured rows in
-Chromium with the built CSS: 36 with a ~32 px control 40 → 36, others unchanged; no `rowHeight` caller on `design/base`
-(Library and Coverage pick it up at L-S5b and L-S6b, each measured there). Gates: `npm --prefix web run gates` 0 (866
-files, 12,239 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
-`proof:connected` 0 (Chrome and Edge); quality gate `--base 1a626f20b` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0.
-
-- S2-L-S2e-lows (Tile label, wheel window, comment): agent=mx-feature fix-rounds=0 gates-first-pass=y. S2-Q5: agent=mx-feature fix-rounds=1 gates-first-pass=n (review High). S2-RH (C-S5-RH): agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- CI: `checks.yml` run 46905381072 on `f7a401aef`: success.
-- Not verified: no page on `design/base` sets `rowHeight`, so no rendered change here; S6's `GridView` 32 px row (S6 measured 32 px at L-S6b).

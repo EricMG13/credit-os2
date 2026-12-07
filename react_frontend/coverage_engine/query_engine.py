@@ -13,6 +13,7 @@ from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead
 from deploy_workflow.sector_taxonomy import MatchState, classify_row
 
 from . import analytics as an
+from .risk_extractors import _unit as _risk_unit
 
 type Row = Mapping[str, Any]
 
@@ -32,6 +33,7 @@ _FIELDS = {
     "run.pathway": "pathway",
     "rating.rank": "ratingRank",
     "rating.bucket": "ratingBucket",
+    "rating.outlook_watch": "ratingOutlookWatch",
     "rating.moodys": "ratingMoodys",
     "rating.sp": "ratingSp",
     "rating.fitch": "ratingFitch",
@@ -46,6 +48,7 @@ _FIELDS = {
     "posture.status": "postureStatus",
     "maturity": "maturity",
 }
+_HEADROOM = {"covenant.headroom_x": "x", "covenant.headroom_pct": "%"}
 _NUMERIC_PREFIXES = ("cp1.ratio.", "cp2.factor.")
 _PREFIXES = (*_NUMERIC_PREFIXES, "taxonomy.", "rv.", "completeness.")
 _RV_PRICING = {name: name.lower().replace(" ", "_").replace("-", "_") for name in PRICING_HEADERS}
@@ -56,6 +59,7 @@ _RV_NUMERIC = (
     "Margin",
     "Coupon",
     "Mid",
+    "maturity_year",
     "Δ1D",
     "Δ1W",
     "Δ1M",
@@ -65,16 +69,17 @@ _RV_SIZE_FIELDS = ("rv.Size", "rv.size")
 NUMERIC_FIELDS = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
     f"rv.{name}" for name in _RV_NUMERIC
 }
+NUMERIC_FIELDS.update(_HEADROOM)
 _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
 _NUMERIC_OPS = {*_ORDERED, "between"}
 _EQUALITY_OPS = ("eq", "in")
 _MISSING = (None, "", "Unclassified", "NR", "–")
-_ALIASES = {
+_ALIASES: dict[str, str] = {
     "deskGroup": "desk_group",
     "subGroup": "sub_group",
     "quote_date": "quoteDate",
     "zSpread": "z_spread",
-    "net_lev": "net_leverage",
+    "net_lev": "net_debt_to_ebitda",
     "gross_lev": "total_debt_to_ebitda",
     "int_cov": "ebitda_to_cash_interest",
     "bloomberg": "Bloomberg",
@@ -112,6 +117,8 @@ def _prefix(field: str) -> str:
 def _allowed(field: object) -> TypeGuard[str]:
     if not isinstance(field, str) or not field or field != field.strip():
         return False
+    if field in _HEADROOM:
+        return True
     prefix = _prefix(field)
     suffix = field[len(prefix) :]
     return field in _FIELDS or bool(
@@ -229,9 +236,24 @@ def _field_keys(group: str, key: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*keys, *_LEV))) if group == "cp1.ratio" and key in _LEV else keys
 
 
+def _headroom_values(row: Row, unit: str) -> list[Decimal]:
+    tests = (row.get("covenants") or {}).get("tests") or ()
+    return [
+        headroom
+        for test in tests
+        if isinstance(test, Mapping)
+        and test.get("applies") is True
+        and isinstance(raw := test.get("unit"), str)
+        and _risk_unit(raw) == (unit, "")
+        and (headroom := _number(test.get("headroom"))) is not None
+    ]
+
+
 def _field_record(row: Row, field: str, period: object) -> Any:
     if not _allowed(field):
         return row.get(field) if legacy_field(field) else None
+    if unit := _HEADROOM.get(field):
+        return min(_headroom_values(row, unit), default=None)
     if prefix := _prefix(field):
         group, key = prefix[:-1], field[len(prefix) :]
     else:
@@ -261,6 +283,8 @@ def _field_record(row: Row, field: str, period: object) -> Any:
 
 
 def _field_unit(row: Row, field: str, period: object) -> str | None:
+    if unit := _HEADROOM.get(field):
+        return unit if _headroom_values(row, unit) else None
     units = row.get("units") or {}
     if field in _RV_SIZE_FIELDS:
         rv = row.get("rv") or {}
@@ -270,6 +294,7 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
             or rv.get("size_currency")
             or rv.get("sizeCurrency")
             or row.get("size_currency")
+            or row.get("sizeCurrency")
             or row.get("currency")
         )
         return currency if isinstance(currency, str) and currency else None
@@ -321,6 +346,8 @@ def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
     if op == "not":
         return not _matches(row, node["child"], period)
     field = node["field"]
+    if field in _HEADROOM:
+        return _matches_headroom(row, node, _HEADROOM[field])
     numeric = _is_numeric_field(field) and op != "contains_literal"
     value = _field(row, field, period)
     if numeric:
@@ -332,7 +359,17 @@ def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
         and node["unit"] != _field_unit(row, field, period)
     ):
         return False
+    if field == "rating.outlook_watch" and isinstance(value, (list, tuple)):
+        return any(_eval_leaf(node, op, item, numeric=False) for item in value or (None,))
     return _eval_leaf(node, op, value, numeric=numeric)
+
+
+def _matches_headroom(row: Row, node: Row, unit: str) -> bool:
+    op = node["op"]
+    values = _headroom_values(row, unit)
+    if values and op == "between" and node.get("unit", unit) != unit:
+        return False
+    return any(_eval_leaf(node, op, value, numeric=True) for value in values or (None,))
 
 
 def _is_missing(value: object) -> bool:
@@ -412,17 +449,21 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
         return None, 0, ()
     parts = tuple(period.split(":"))
     observations = []
+    excluded_issuers: set[str] = set()
     for row in rows:
+        key = row.get("issuerKey") or row["key"]
         state = {"Unverified": "unverified", "Test preview": "preview"}.get(row.get("runState", ""))
         if state and spec.get("includeUnverified") is not True:
-            counts[state] += 1
+            if key not in excluded_issuers:
+                counts[state] += 1
+                excluded_issuers.add(key)
             continue
         values = (row.get("ratios") or {}).get(period) or {}
         value, grain = values.get(metric), values.get("cohort_key")
         if isinstance(value, Mapping):
             grain, value = value.get("cohort_key", grain), value.get("value")
         # One observation per issuer: an instrument row carries its issuer's key as `issuerKey`.
-        observations.append((row.get("issuerKey", row["key"]), value, _period_grain(grain, parts)))
+        observations.append((key, value, _period_grain(grain, parts)))
     if (requested := spec.get("cohortKey")) is None:
         grains = {key for _, _, key in observations if key}
         keys = {key for _, value, key in observations if key and an.finite(value)} or grains
@@ -446,8 +487,13 @@ def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False)
     stats, n, excluded = _cohort(rows, spec, counts)
     trace_id, traces = None, {}
     if stats:
+        names = {row["key"]: row["name"] for row in rows if row.get("name")}
+        operands = tuple(
+            {**op, "issuerName": names[op["issuerKey"]]} if op.get("issuerKey") in names else op
+            for op in stats.operands
+        )
         trace_id = sha256(repr((period, spec.get("cohortMetric"), stats)).encode()).hexdigest()
-        traces[trace_id] = {"formula": "Tukey quartiles", "operands": stats.operands}
+        traces[trace_id] = {"formula": "Tukey quartiles", "operands": operands}
     rows.sort(key=lambda row: row["key"])
     for item in reversed(spec.get("sort", ())):
         desc, field = item.get("dir") == "desc", item["field"]

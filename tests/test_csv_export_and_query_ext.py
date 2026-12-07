@@ -9,6 +9,7 @@ import pytest
 
 from react_frontend.coverage_engine import csv_export as ce
 from react_frontend.coverage_engine import query_engine as qe
+from react_frontend.coverage_engine import service_projections as sp
 
 
 @pytest.mark.parametrize(
@@ -101,6 +102,10 @@ def test_rv_size_uses_the_size_currency(field: str) -> None:
     result = qe.evaluate_query(rows, {"filter": node | {"includeMissing": True}})
     assert [row["key"] for row in result.rows] == ["fallback", "projected", "snake"]
     assert [qe.field_unit(row, field, None) for row in rows] == ["USD", "USD", "GBP", "USD", None]
+    r_e = {"rv": {"Size": "100"}, "sizeCurrency": "EUR"}
+    r_u = {"rv": {"Size": "100"}, "units": {"rv.Size": "USD"}}
+    assert qe.field_unit(r_e, field, None) == "EUR"
+    assert [sp.csv_cell(r, field, None) for r in (r_e, r_u)] == ["100 EUR millions", "100 USD"]
 
 
 def test_extended_query_fields_and_metadata() -> None:
@@ -146,3 +151,46 @@ def test_extended_query_fields_and_metadata() -> None:
             "deskGroup": ["TMT"],
         },
     }
+
+
+def test_headroom_sort_csv_and_rv_size_units() -> None:
+    def mk(k: str, ts: list[tuple[bool, str, str]], c: str | None = None) -> dict[str, object]:
+        cs = [{"applies": a, "unit": u, "headroom": h} for a, u, h in ts]
+        return {"key": k, "currency": c, "rv": {"Size": "100"}, "covenants": {"tests": cs}}
+
+    a_ts = [(False, "×", "-5"), (True, "×", "0.8"), (True, "×", "0.45"), (True, "pp", "12.3")]
+    rs = qe.evaluate_query(
+        [
+            mk("b", [(True, "×", "1.2")], "EUR"),
+            mk("z", [(True, "×", "0E-8")]),
+            mk("a", a_ts, "USD"),
+            mk("c", [(True, "pp", "4.0")]),
+        ],
+        {"sort": [{"field": "covenant.headroom_x", "dir": "asc"}]},
+    ).rows
+    assert [r["key"] for r in rs] == ["z", "a", "b", "c"]
+    hx = [sp.csv_cell(r, "covenant.headroom_x", None) for r in rs]
+    hp = [sp.csv_cell(r, "covenant.headroom_pct", None) for r in rs]
+    assert hx == [Decimal("0E-8"), Decimal("0.45"), Decimal("1.2"), None]
+    assert hp == [None, Decimal("12.3"), None, Decimal("4.0")]
+    sizes = [sp.csv_cell(r, "rv.Size", None) for r in rs]
+    assert sizes == ["100", "100 USD millions", "100 EUR millions", "100"]
+
+
+def test_instruments_cohort_deduplicates_by_issuer_key() -> None:
+    ck = ("FY", "2025-Q4", "consolidated", "x", "USD")
+
+    def tr(k: str, i: str, v: int, s: str = "Delivered") -> dict[str, object]:
+        r = {"net_debt_to_ebitda": {"value": Decimal(v), "cohort_key": ck}}
+        return {"key": k, "issuerKey": i, "runState": s, "ratios": {"FY:2025-Q4": r}}
+
+    spec = {"mode": "instruments", "periodKey": "FY:2025-Q4", "cohortMetric": "net_debt_to_ebitda"}
+    one = [tr(f"t{i}", "a", 4) for i in range(3)]
+    assert qe.evaluate_query(one, spec).cohort_stats is None
+    rm = qe.evaluate_query(
+        one + [tr("b1", "b", 6), tr("b2", "b", 6), tr("c", "c", 8), tr("u", "u", 9, "Unverified")],
+        spec,
+    )
+    assert rm.cohort_stats
+    assert (rm.cohort_stats.count, rm.cohort_stats.median) == (3, Decimal(6))
+    assert rm.excluded_counts["unverified"] == 1

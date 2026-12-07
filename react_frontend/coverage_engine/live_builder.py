@@ -12,13 +12,13 @@ from pathlib import Path
 from threading import local
 from time import monotonic
 
-from deploy_workflow import http_base
+from deploy_workflow import http_base, recommendation
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import ScorecardError
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import admission, coverage, library_cards, market
+from react_frontend import admission, coverage, coverage_market, library_cards, market
 from react_frontend.coverage_periods import NOT_GROUPED
 
 from . import live_market, profiles, risk_extractors, statements
@@ -226,7 +226,40 @@ def _scorecard(sections: list[Row] | None) -> Row:
         score = profiles.extract_scorecard(sections=sections)
     except ScorecardError:
         return {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}
-    return {"factors": score.factors, "assessments": score.assessments}
+    credit = recommendation.credit_score(score.scorecard) if score.scorecard is not None else None
+    return {
+        "factors": score.factors,
+        "assessments": score.assessments,
+        "creditScore": credit.score if credit else None,
+    }
+
+
+def _run_ratings(entry: Row) -> Row:
+    entered = coverage._run_start(entry)
+    rated = coverage_market._issuer_rating([], entered)
+    return {
+        "composite": rated["composite"],
+        "ratings": live_market.agency_ratings(rated["agencies"]),
+        "ratingBucket": rated["bucket"],
+        "ratingRank": profiles.rating_rank("S&P", rated["composite"]),
+        "ratingOutlookWatch": tuple(
+            item["outlook"].strip().capitalize()
+            for item in entered
+            if item["scope"] == "issuer" and item["outlook"].strip()
+        ),
+    }
+
+
+def _cell_unit(cell: statements.PhysicalCell) -> str | None:
+    if cell.unit_kind in ("percent", "multiple"):
+        return "%" if cell.unit_kind == "percent" else "x"
+    if cell.statement_kind in statements._RATIO_COLUMNS:
+        metric = statements._ratio_metric(cell.written_heading)
+        if metric and cell.value_decimal is not None and statements._RATIOS[metric][2] == "x":
+            return "x"
+        if metric or (cell.statement_kind == "T4.9" and cell.unit_kind == "money"):
+            return ""
+    return cell.unit_raw or None
 
 
 def _issuer_row(
@@ -263,10 +296,15 @@ def _issuer_row(
         runState=eligibility.state,
         runSector=None if run.get("sector") == "Unclassified" else run.get("sector"),
         currency=run.get("currency") or (next(iter(currencies)) if len(currencies) == 1 else None),
-        completeness={"report": bool(handoffs), "forecast": forecast.eligible},
+        completeness={
+            "report": bool(handoffs),
+            "forecast": forecast.eligible,
+            "creditAssessment": "CP-2" in handoffs,
+        },
         cp1=cp1,
         ratios=cp1["ratios"],
         **_scorecard(handoffs.get("CP-2")),
+        **_run_ratings(entry),
         clearanceStatus=profiles.extract_clearance(sections=handoffs.get("CP-5")),
         postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
         runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
@@ -277,7 +315,7 @@ def _issuer_row(
         "formula": "Published handoffs",
         "scope": {"kind": "all"},
         "recommendationReference": {"kind": "none"},
-        "operands": sources + [asdict(cell) for cell in data.cells],
+        "operands": sources + [{**asdict(cell), "unit": _cell_unit(cell)} for cell in data.cells],
     }
 
 
@@ -292,7 +330,14 @@ def build_live_universe(
     pub = _publication(deps.layout)
     workspace = pub["workspace"]
     projection = signal.projection
-    stories = dict(projection.news_by_library_key) if projection else {}
+    news = projection.news_by_library_key if projection else {}
+    stories = {
+        key: {
+            "count7d": item.get("count7d", 0),
+            "stories": item.get("recent", item.get("stories", ()))[:3],
+        }
+        for key, item in news.items()
+    }
     snap = deps.market_desk.snapshot() if deps.market_desk else None
     budget = max(0.01, 0.22 - (monotonic() - started))
     pins = (
@@ -301,7 +346,7 @@ def build_live_universe(
     market_rows = live_market.market_fields(pub, snap, pins)
     newest = _latest(pub)
     raw = {
-        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or k
+        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or ""
         for k, (_, run, entry) in newest.items()
     }
     drawn = profiles.drawn_display_names(list(raw.values()))
@@ -311,11 +356,16 @@ def build_live_universe(
         row, trace = _issuer_row(workspace, item, (key, drawn[raw[key]]), preview=preview)
         row["completeness"].update(
             market=key in market_rows,
-            signal=bool(stories.get(key)),
+            signal=bool(stories.get(key, {}).get("count7d")),
             covenants=bool(row.get("covenants", {}).get("tests")),
         )
-        row.update(traceId=f"issuer-{key}", **market_rows.get(key, {"tranches": []}))
-        traces[row["traceId"]] = trace
+        trace_id = f"issuer-{sha256(key.encode()).hexdigest()[:16]}"
+        market_row = market_rows.get(key, {"tranches": []})
+        outlooks = row["ratingOutlookWatch"]
+        watches = market_row.get("ratingOutlookWatch", ())
+        row.update(traceId=trace_id, **market_row)
+        row["ratingOutlookWatch"] = tuple(dict.fromkeys((*outlooks, *watches)))
+        traces[trace_id] = trace
         rows.append(row)
     return {
         "universe": rows,

@@ -341,6 +341,7 @@ _CP1_PERCENT_RATIOS = (
     "capex_pct",
     "fcf_margin",
     "fcf_conversion",
+    "revenue_growth",
     "debt_to_cap",
 )
 _CP2_FACTORS = (

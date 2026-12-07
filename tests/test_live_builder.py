@@ -9,7 +9,9 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from types import SimpleNamespace as S
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from rv_book_workbook import build_rv_book
@@ -21,6 +23,7 @@ from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios
+from react_frontend.coverage_engine import http_routes, query_engine, statements
 from react_frontend.coverage_engine import live_builder as live
 from react_frontend.coverage_engine import signal_projection as signal
 from react_frontend.coverage_engine.authz import Principal
@@ -37,6 +40,8 @@ def _record(folder: str, **values: Any) -> runs.Record:
 
 
 def _publish(layout: Layout) -> bytes:
+    name = "Acme (ACME US)"
+    ratings = [{"agency": "Moody's", "label": "Baa2", "scope": "issuer"}]
     handoff = (
         "## Findings\n### Bottom line\nCash conversion held up.\nBasis: internal-evidence\n\n"
         "### Key findings\nLiquidity improved.\n\n"
@@ -50,7 +55,7 @@ def _publish(layout: Layout) -> bytes:
         "catalogue": {
             "real": [
                 {"id": "old", "name": "Acme (ACME US)", "date": "2025-06-30"},
-                {"id": "latest", "name": "Acme (ACME US)", "date": "2026-06-30"},
+                {"id": "latest", "name": name, "date": "2026-06-30", "ratings": ratings},
                 {"id": "queued", "name": "Hidden", "date": "2026-12-01"},
             ]
         },
@@ -80,6 +85,31 @@ def _hash_json(value: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def test_issuer_matches_its_outlook_and_representative_bond_watch(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    raw = _publish(layout).decode()
+    snapshot = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
+    snapshot["catalogue"]["real"][1]["ratings"][0]["outlook"] = "Negative"
+    (layout.engine / "library/data.js").write_text(
+        "window.CREDIT_OS_DATA=" + json.dumps(snapshot) + ";\n"
+    )
+    book = build_rv_book(tmp_path / "rv.xlsx", edits={"telecoms": {(0, "Ratings"): "B3 / B- *+"}})
+    assert SignalProjectionPublisher(tmp_path).publish_candidate(
+        3, {"identities": [{"library_key": "acme", "name": "Amber Field Lux Sarl"}]}
+    )
+    with closing(Desk(tmp_path, lambda: NOW)) as desk:
+        desk.configure(Options(str(book), enabled=True))
+        desk.refresh_due()
+        desk.set_aliases([])
+        svc, reader = live.make_coverage_service(
+            live.LiveDeps(layout, desk, tmp_path, None, clock=lambda: NOW)
+        )
+        with closing(reader):
+            for value in ("Negative", "Watch positive"):
+                spec = {"filter": {"field": "rating.outlook_watch", "op": "in", "values": [value]}}
+                assert [row["key"] for row in svc.query(LOCAL, spec)["data"]["rows"]] == ["acme"]
+
+
 def test_run_owner_lookup(tmp_path: Path) -> None:
     layout = Layout(tmp_path)
     layout.state.mkdir(parents=True)
@@ -97,7 +127,8 @@ def test_run_owner_lookup(tmp_path: Path) -> None:
     assert lookup("owned") is None
 
 
-def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("rating", "pair"), [("B3 / B-", ("B", 16)), ("NR", ("BBB and above", 9))])
+def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, int]) -> None:
     layout = Layout(tmp_path)
     library = hashlib.sha256(_publish(layout)).hexdigest()
     account = Account(7, "tenant", "oid", "A", "a@example.test", None, None, "analyst", NOW, False)
@@ -115,7 +146,8 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
     run_file = reference_portfolio.run_store(layout, "latest").save(stored)
     reference_portfolio.run_store(layout, "queued").save(stored)
     desk = Desk(tmp_path, lambda: NOW)
-    desk.configure(Options(str(build_rv_book(tmp_path / "rv.xlsx")), enabled=True))
+    book = build_rv_book(tmp_path / "rv.xlsx", edits={"telecoms": {(0, "Ratings"): rating}})
+    desk.configure(Options(str(book), enabled=True))
     desk.refresh_due()
     desk.set_aliases([])
     assert SignalProjectionPublisher(tmp_path).publish_candidate(
@@ -140,9 +172,14 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
         detail = svc.issuer(principal, "acme", requested_revision=rev_1)
         assert detail is not None
         row = detail["data"]
-        assert row["ratingBucket"] == "B" and row["rv"]["Size"] == "1055"
+        assert (row["ratingBucket"], row["ratingRank"]) == pair and row["rv"]["Size"] == "1055"
+        exp = [("Moody's", "Baa2")] if rating == "NR" else [("Moody's", "B3"), ("S&P", "B-")]
+        assert row["composite"] == ("BBB" if rating == "NR" else "B-")
+        assert row["ratings"] == [
+            {"agency": a, "symbol": s, "date": None, "watch": None} for a, s in exp
+        ]
         trace = row["traceId"]
-        assert trace == "issuer-acme"
+        assert trace == "issuer-822b33ad87c148a0"
         assert svc.trace(principal, trace, requested_revision=rev_1) is not None
         assert desk.pinned_signal_identities()
         signal.projection_path(tmp_path).unlink()
@@ -238,6 +275,8 @@ def test_issuer_collision_and_malformed_scorecard(tmp_path: Path) -> None:
         clo = next(item for item in result["portfolios"] if item["key"] == "clo")
         assert clo["ambiguousPositions"] == 1
         assert result["portfolioMembers"]["standing", "", "clo"] == []
+        summary = result["portfolioSummaries"]["standing", "", "clo"]
+        assert (summary["heldPositions"], summary["matchedPositions"]) == (1, 0)
         assert good["qualitativeText"].startswith("Cash conversion")
         assert bad["factors"] == bad["assessments"] == {} and bad["runSector"] is None
         assert bad["scorecardGap"] == "Malformed CP-2 scorecard."
@@ -247,6 +286,7 @@ def test_issuer_collision_and_malformed_scorecard(tmp_path: Path) -> None:
 def test_empty_and_populated_universe(tmp_path: Path) -> None:
     deps = live.LiveDeps(Layout(tmp_path), signal_root=tmp_path)
     svc, reader = live.make_coverage_service(deps)
+    tdg = (Path(__file__).parent / "fixtures/live_2026_11_25/CP-1-replay-tdg.md").read_text()
     with closing(reader):
         empty = live.build_live_universe(deps, LOCAL, reader)
         assert empty["universe"] == [] and empty["signalState"] == "disconnected"
@@ -264,6 +304,88 @@ def test_empty_and_populated_universe(tmp_path: Path) -> None:
         assert row["qualitativeText"] == "Cash conversion held up.\nLiquidity improved."
         assert data["signalState"] == "ok" and data["signalGeneration"] == 7
         assert data["signalStories"] == news and row["completeness"]["signal"]
+        js = deps.layout.engine / "library/data.js"
+        js.write_bytes(js.read_bytes().replace(b'"acme"', b'"name:Example A/S"'))
+        u = "/connected/coverage/issuer?issuerKey="
+        rs = [
+            http_routes.reply(S(command=c, headers={}), urlsplit(f"{u}{q}"), svc, LOCAL)
+            for c, q in (("GET", "name%3AExample%20A%2FS"), ("GET", ".."), ("POST", "a"))
+        ]
+        assert [r and r.status for r in rs] == [200, 400, 405]
+        b = js.read_bytes().replace(b'"Acme (ACME US)"', b'""')
+        js.write_bytes(b.replace(b'"name:Example A/S"', b'"id:tdg"'))
+        assert live.build_live_universe(deps, LOCAL, reader)["universe"][0]["name"] == ""
+
+    cp1 = statements.extract_statements(
+        issuer_key="tdg", run_folder="case", run_as_of="2024-09-30", markdown=tdg
+    )
+    projected = {"key": "tdg", "cp1": live._financials(cp1)}
+    legacy = {"key": "legacy", "cp1": {"ratio": {"net_leverage": "4.88"}}}
+    for ratio, value in {"net_lev": "4.88", "gross_lev": "6.53", "int_cov": "3.29"}.items():
+        node = {"field": f"cp1.ratio.{ratio}", "op": "eq", "value": value}
+        rows = query_engine.evaluate_query([projected, legacy], {"filter": node}).rows
+        assert rows == ((legacy, projected) if ratio == "net_lev" else (projected,))
+    assert cp1.ratio("net_debt_to_ebitda", "FY2023").note is None
+    ps = (("id:tdg", ""), ("k0", "I0"), ("k1", "I1"))
+    cr = [{"ratios": projected["cp1"]["ratios"], "key": k, "name": n} for k, n in ps]
+    qr = query_engine.evaluate_query(
+        cr, {"periodKey": "FY:2024-Q3", "cohortMetric": "net_debt_to_ebitda"}
+    )
+    got = [o.get("issuerName") for o in qr.traces[qr.cohort_trace_id]["operands"]]
+    assert got == [None, "I0", "I1"]
+
+
+def test_trace_units_and_notes() -> None:
+    run = {"folder": "r", "modules": {"CP-1": {"default": "c", "outputs": ["c"]}}}
+    c = {"id": "c", "module": "CP-1", "run": "r", "sha256": "h"}
+    ks = ("written_heading", "period_label", "raw_text")
+
+    def ops(rel: str) -> dict[tuple[Any, ...], dict[str, Any]]:
+        h = sections_of((Path(__file__).parent / "fixtures" / rel).read_text())
+        ws: dict[str, Any] = {"outputs": {"c": c}, "handoffs": {"h": h}, "models": {}}
+        row = live._issuer_row(ws, ("r", run, {}), ("tdg", "TDG"), preview=False)[1]
+        return {tuple(o.get(k) for k in ks): o for o in row["operands"]}
+
+    by = ops("live_2026_11_25/CP-1-replay-tdg.md")
+    eby = ops("live_2026_11_15/earnings_update-CP-1-draft3-accepted.md")
+    assert by[("Net debt / EBITDA", "FY2024", "4.88")]["unit"] == "x"
+    assert by[("Net sales", "FY2024", "7940")]["unit"] == "USD millions"
+    est = by[("EBITDA / next-year scheduled interest", "FY2024", "2.50")]
+    assert (est["unit"], est["gap_reason"]) == ("", "Estimated") and "Term SOFR" in est["note"]
+    assert eby[("Gross margin fraction", "FY2024", "0.59")]["unit"] == ""
+    assert eby[("Capex / revenue", "FY2024", "0.02")]["unit"] == ""
+    assert eby[("Net debt / EBITDA", "FY2024", "4.88")]["unit"] == "x"
+    assert eby[("NET SALES", "FY2024", "7940")]["unit"] == "USD millions"
+
+
+def test_live_rv_book_populates_monitor_medians_without_units_dict(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    _publish(layout)
+    data_js = layout.engine / "library" / "data.js"
+    pub = json.loads(data_js.read_text().removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
+    issuers = [
+        ("field", "Amber Field Lux Sarl"),
+        ("point", "Amber Point Holdings Inc"),
+        ("aurvear", "Aurvear Lux Sarl"),
+    ]
+    pub["catalogue"]["real"] = [{"id": k, "name": n, "date": "2026-06-30"} for k, n in issuers]
+    pub["workspace"]["runs"] = {
+        k: {"folder": k, "issuerKey": k, "publicationVerified": True, "assessmentScope": "standard"}
+        for k, _ in issuers
+    }
+    data_js.write_text(f"window.CREDIT_OS_DATA={json.dumps(pub)};\n", encoding="utf-8")
+    desk = Desk(tmp_path, lambda: NOW)
+    desk.configure(Options(str(build_rv_book(tmp_path / "rv.xlsx")), enabled=True))
+    desk.refresh_due()
+    desk.set_aliases([])
+    SignalProjectionPublisher(tmp_path).publish_candidate(
+        1, {"identities": [{"library_key": k, "name": n} for k, n in issuers]}
+    )
+    deps = live.LiveDeps(layout, desk, tmp_path, clock=lambda: NOW)
+    svc, reader = live.make_coverage_service(deps)
+    with closing(desk), closing(reader):
+        monitor = svc.query(LOCAL, {})["data"]["monitor"]
+        assert monitor["medianDm"] == "503" and monitor["medianChange"] == "0.3125"
 
 
 def _extract(*rows: tuple[str, str]) -> Any:

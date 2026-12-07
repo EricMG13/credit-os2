@@ -14,6 +14,9 @@ import pytest
 from rv_book_workbook import build_rv_book
 
 from react_frontend import coverage
+from react_frontend.coverage_engine.authz import CoverageAuthorizer, Principal
+from react_frontend.coverage_engine.service import CoverageService
+from react_frontend.coverage_engine.snapshot_store import SnapshotKey, SnapshotRing
 from react_frontend.market import Desk, Options
 
 BOOK_NAME = "synthetic-rv-book.xlsx"
@@ -190,3 +193,79 @@ def test_a_signal_store_error_sends_market_null_and_the_rest(
     assert reply["market"] is None and reply["marketError"] == "market data unavailable"
     assert [i["key"] for i in reply["issuers"]] == ["id:northbridge", "id:vsat"]
     assert "signal store" in caplog.text
+
+
+def test_monitor_summary_and_news_follow_the_authorized_scope() -> None:
+    from decimal import Decimal
+
+    from react_frontend.coverage_engine import service_projections as sp
+
+    def row(key: str, rank: int, dm: int, **kw: object) -> dict[str, object]:
+        base: dict[str, object] = {"key": key, "name": key, "ratingRank": rank, "currency": "USD"}
+        base.update({"units": {"rv.mid_3y_dm": "bps"}, "rv": {"mid_3y_dm": Decimal(dm)}})
+        return base | kw
+
+    identity = ("standing", "", "clo")
+    tr = [
+        {"key": "t1", "rv": {"mid_3y_dm": Decimal(300)}},
+        {"key": "t2", "rv": {"mid_3y_dm": Decimal(310)}},
+    ]
+    u = [
+        row("a", 14, 300, tranches=tr, covenants={"tests": [{"id": 1}]}),
+        row("b", 16, 400, downside={"dumbbells": [{"id": 1}]}),
+        row("c", 15, 500),
+        row("d", 10, 900, runState="Unverified"),
+    ]
+    svc = CoverageService(
+        ring=SnapshotRing(history_revision_fn=lambda: 0),
+        authorizer=CoverageAuthorizer(None),
+        key_builder=lambda _: SnapshotKey("lib", None, 0, 0, "fund", (), "signal", "hour", "none"),
+        universe_builder=lambda _: {
+            "universe": u,
+            "rvLoaded": True,
+            "portfolioMembers": {identity: ["a", "b"]},
+            "portfolioSummaries": {identity: {"heldPositions": 3, "matchedPositions": 2}},
+            "signalState": "stale",
+            "signalStories": {key: {"count7d": 1} for key in ("a", "b", "c", "unpublished")},
+        },
+    )
+    principal = Principal(None, "local_user")
+    full = svc.query(principal, {"page": {"limit": 1}})["data"]
+    assert full["portfolioSummary"] is None and len(full["rows"]) == 1
+    assert full["monitor"]["rated"] == 3 and full["monitor"]["medianRank"] == 15
+    assert full["monitor"]["medianDm"] == "400" and full["monitor"]["runStates"]["Unverified"] == 1
+    assert set(full["signalStories"]) == {"a", "b", "c"}
+    inst = svc.query(principal, {"mode": "instruments"})["data"]["monitor"]
+    assert inst["rated"] == 3 and inst["medianRank"] == 15
+    scoped = svc.query(
+        principal, {"scope": {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}}
+    )["data"]
+    assert scoped["portfolioSummary"] == {"heldPositions": 3, "matchedPositions": 2}
+    assert scoped["monitor"]["medianRank"] is None and scoped["monitor"]["medianDm"] is None
+    assert scoped["signalState"] == "stale" and set(scoped["signalStories"]) == {"a", "b"}
+    flt = svc.query(principal, {"filter": {"op": "eq", "field": "issuer.key", "value": "c"}})[
+        "data"
+    ]
+    assert (
+        set(flt["signalStories"]) == {"c"}
+        and not flt["monitor"]["hasCovenants"]
+        and not flt["monitor"]["hasDownside"]
+    )
+    assert (
+        sp._market_median([*u[:2], row("x", 15, 500, units={"rv.mid_3y_dm": "%"})], "rv.mid_3y_dm")
+        is None
+    )
+    assert sp._market_median([*u[:2], row("x", 15, 500, currency="EUR")], "rv.mid_3y_dm") is None
+    assert sp._market_median(u[:2], "rv.mid_3y_dm") is None
+    bare = [
+        {"key": k, "rv": {"mid_3y_dm": Decimal(dm), "Δ1M": Decimal(chg)}}
+        for k, dm, chg in (("a", 100, "0.2"), ("b", 200, "0.5"), ("c", 400, "-0.1"))
+    ]
+    assert sp._market_median(bare, "rv.mid_3y_dm") == 200
+    assert sp._market_median([dict(r, size_currency="USD") for r in bare], "rv.mid_3y_dm") == 200
+    mixed_sz = [*bare[:2], dict(bare[2], size_currency="EUR")]
+    assert sp._market_median(mixed_sz, "rv.mid_3y_dm") is None
+    assert sp._market_median([dict(bare[0], currency="USD"), *bare[1:]], "rv.mid_3y_dm") is None
+    pts = [dict(bare[0], currency="USD"), dict(bare[1], currency="EUR"), bare[2]]
+    assert sp._market_median(pts, "rv.Δ1M") == Decimal("0.2")
+    assert sp._market_median([*bare[:2], dict(bare[2], units={"rv.Δ1M": "%"})], "rv.Δ1M") is None
