@@ -75,23 +75,18 @@ def _read_json(path: Path) -> _Payload:
 
 
 def _read_stamped(path: Path) -> tuple[_Payload, tuple[int, int]]:
-    """The payload and the stamp of the one open file it was read from (not a second stat of
-    the path, which a rename could point at another file)."""
+    """Read and stamp the same open file, using a zero stamp if the path has replaced it."""
     _refuse_links(path)
     try:
         with path.open("rb") as handle:
             status = os.fstat(handle.fileno())
             raw = json.loads(handle.read())
+            current = _still_names(path, status)
     except FileNotFoundError:
         return {}, (0, 0)
     if not isinstance(raw, dict) or type(raw.get("generation")) is not int:
         raise ValueError("Invalid Signal projection generation")
-    if not _still_names(path, status):
-        # The publisher replaced the file after it was opened. Unlinking the old inode moves its
-        # change time, so its stamp could look later than the new file's and pass a stale lower
-        # generation for a restore: the stamp is unknown and the generation orders it.
-        return raw, (0, 0)
-    return raw, (market.stamp_time_ns(status), status.st_ino)
+    return raw, (market.stamp_time_ns(status), status.st_ino) if current else (0, 0)
 
 
 def _still_names(path: Path, opened: os.stat_result) -> bool:
@@ -110,6 +105,11 @@ def _refuse_links(path: Path) -> None:
 
 def _load_projection(path: Path) -> SignalProjection | None:
     raw, stamp = _read_stamped(path)
+    if raw and stamp == (0, 0):
+        # This file was replaced during the read. Only a fresh read can supply a projection.
+        raw, stamp = _read_stamped(path)
+        if raw and stamp == (0, 0):
+            raise OSError("Signal projection was replaced during both read attempts")
     if not raw:
         return None
     news = raw["news"]
