@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Signal S1.4–S1.6 integration (#533–#548)
+
+- **Scope:** one integration PR (D276) built by merge commits over main after #568, replacing #533–#548. Carried owner decisions: D-PR-34 (frozen "interrupted" for $0 briefings), D-PR-35 (stable account identity for briefing ownership and quota), D-PR-36 (digest with permitted inputs), D289 (provisional D-PR-17, SEC topics title-only). S1a's D316 and D324 vendor cards and round 8 claim return are unchanged. `StoryCard` draws `displayOnlyUrl` as an external `Vendor login` link only.
+- **Reviews:** Codex adversary review of the integration: changes requested, three Mediums (briefing web searches exceeded eight across quota deferrals; web hits could carry a vendor portal URL to the model and citations; the Focused Research topic was not screened for AI-revoked vendor prose) and a merge regression (server teardown failed with Signal unconfigured). The #533 three-horizon reader Medium was confirmed fixed. Fix 1 (migration 13 per-run search count, quota check before search, Signal's Brave client refuses redirects, portal-host screening of web hits, topic screened with the web-query comparison) and scoped re-review 1: PASS at `ea003d2c8`, no new High or Medium.
+- **Checks:** with sockets on `c76efb789`: auth deny-by-default, Signal, Intel, watchlist and CP-DR web search suites exit 0; inbox, run-start and repo rules 1,115 passed. Codex sandbox runs: CP-OS 2,700 passed; frozen S1b probes 14 pass (the Digest authored-brief case is parked as D327); S1a frozen probes show only the 8 ruled failures; typecheck, knip, ESLint, lint-imports and the quality gate exit 0.
+- **Ledger:** S1b integration agent=mx-feature fix-rounds=1 gates-first-pass=n.
+
 ## 2026-12-07 — Signal S1.1c–S1.3 integration (#514–#532)
 
 - **Scope:** one integration PR (D276) built by merge commits over main (#513, #566 and #481 landed), replacing #514–#532. Carried owner decisions: D-PR-15, D-PR-16, D-PR-31, D-PR-33, D289 (provisional D-PR-17, SEC topic matching title-only), D281 (D-PR-18: a refused launch keeps completed run folders; CP-8 reopens the workspace it verified), #531's three Mediums (CLI storage modes, watcher staging claim, drop-directory privacy), D314 (frozen probe judged by intent) and D316 (non-Bloomberg vendor mail publishes one subject-only card with an empty excerpt; a display-only portal link only when exactly one approved URL; no headline, date or classification from body text; Bloomberg per-deal cards unchanged).
