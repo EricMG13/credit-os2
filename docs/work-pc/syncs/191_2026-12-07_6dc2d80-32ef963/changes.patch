@@ -1,0 +1,2063 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 0fc843820..d25d5d7cc 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-07 — Intel email sanitizer (#513)
++
++- **Scope:** the vendor-mail sanitizer (`intel/sanitize.py`) on main. Owner decisions carried: D272 (frozen 21-case key), D274/D275 (roster entries), D284 (capitalised clause-start contact labels, no phone guessing), D286 (clause punctuation, case-insensitive line-start labels, digit-free parentheses; newly found layouts parked), D290 (pre-merge H1, M1, M4–M6: linear forward and boilerplate scans, HTML block forwards quarantined, unsafe portal paths refused, MIME depth 50), D293 (M7: HTML source wrapping ignored in the forward projection).
++- **Reviews:** Codex precise and adversary reviews, re-reviews; pre-merge `mx-architect` FAIL (H1, M1, M4–M6) then M7, each fixed and re-reviewed pass at `780f00e92`. Accepted residuals: four `probe_redaction.py` layouts (D274/D286). Parked Lows: M2, M3, L1–L15.
++- **Checks:** sanitizer suites 304 passed on the main-merged candidate; every frozen and reviewer probe passes except the four accepted residuals; lint-imports 5 kept; quality gate 0 findings.
++- **Ledger:** D272 agent=mx-feature fix-rounds=1 gates-first-pass=n. D274 agent=mx-feature fix-rounds=2 gates-first-pass=n. D284 agent=mx-feature fix-rounds=3 gates-first-pass=n. D286 agent=mx-feature fix-rounds=4 gates-first-pass=y. D290 agent=mx-feature fix-rounds=5 gates-first-pass=y. M7 (D293) agent=mx-autonomous then mx-feature fix-rounds=6 gates-first-pass=y (owner rulings D284, D286, D290 and D293 authorised each round beyond three). /code-review fixes (D299: body view source wraps and NBSP, stub plain part) agent=mx-feature fix-rounds=7 gates-first-pass=y; `/security-review` 0 findings; re-review pass.
++- **Not verified:** real vendor mail corpus (inputs are synthetic); Windows CI; full suite (weekly CI).
++
+ ## 2026-12-07 — PR #479 follow-up: owed compaction, VACUUM lock, cache key, restored projection, downgrade-safe side tables (#493)
+ 
+ - **Scope:** candidate `b60c66b36` on main `4eb4e653d`. D283 parks D-PR-05 (backward clock step after restore). D295: four fix rounds accepted and the 800-line cap waived. Review fix (M1/M2): a read proven to come from a superseded projection file no longer updates the accepted projection or the persisted pins; pins are reconciled before a snapshot cache hit and the key hashes the pins the universe uses.
+@@ -966,24 +974,3 @@ does. Gates on `376522656`: `npm --prefix web run gates` 0 (896 files, 12,525 te
+ - S6-B7 agent=mx-feature fix-rounds=2 gates-first-pass=y
+ - T22: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+ - Not verified: Impeccable (end of run; the Issuers card's empty space at 1440 is for it); Northbridge acceptance (L-S6c1, L-S6c2); a drawn scroll box outside its card under T22 (no probe; the guard only skips zero-size boxes). CI 46915548132 success on attempt 2 (attempt 1: `ReportLibrary.place.test.tsx` under load, passes alone; end batch).
+-
+-## 2026-12-02 — Design grill L-S1f: the hover-expanded rail overlays the page; only the pinned rail pushes it (`df1dffc38`)
+-
+-`design/base` `ef7a4c53a` → `df1dffc38`. S1 (C-S6-B7-M1): keys `e2f63856e` (`NavigationRail.overlay.answerKey.test.tsx`,
+-`railOverlay.test.cjs`) in their own commit, fix `5a5b44f0e` (`.cs-rail-content` overlays at 240 px above the page and top
+-bar while the 56 px slot stays; the stored "Pin navigation" state alone widens the slot; `nav.cs-rail` gains
+-`data-pinned`), key amendment `d7e5c77f5` (review Medium: the acceptance probe measures `.cs-rail-content` and checks main
+-does not move; no assertion removed). S1's `3196a56da` (check-render through `launchBrowser()`) was already on base as
+-T20b: only a comment conflicted, base kept, the pick skipped. Landed files equal S1's `21d411f45` except that comment. S1's
+-live proof: main moved on hover in 30/30 loads before, 0/30 after; the click hit its link 30/30. Gates: `npm --prefix web
+-run gates` 0 (867 files, 12,242 tests, 10 todo; `test:scripts` includes `railOverlay` at 1440/1280/1024); `audit`,
+-`unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0; `proof:connected` 0 (Chrome and Edge); quality gate
+-`--base ef7a4c53a` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0; render check (`/library`, Overview, CP-1,
+-Forecast, Evidence; 1440/1280/1024 `--stress`) light 0, dark 0, dim 0; `s1-acceptance.cjs --landing all` 1: 17 pass, item 6
+-fails (the "Debt maturities" tile spans its row, an L-S1b key) because L-S3b's G-6 draws it as a 6/12 chart card (524 of
+-1,064 px); L-S1f does not touch it; it joins O-19 (card sizes, owner).
+-
+-- S1-T14: agent=mx-feature fix-rounds=0 gates-first-pass=n (the duplicate launcher fix). S1-T15: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+-- CI: `checks.yml` run 46911050469 on `4cb73ceed`: success.
+-- Not verified: the account-menu-open overlay in a browser (same `data-expanded` path as hover); Impeccable on the overlay (end of run).
+-
+diff --git a/docs/superpowers/specs/2026-12-05-credit-intelligence-spec-plan.md b/docs/superpowers/specs/2026-12-05-credit-intelligence-spec-plan.md
+index 14c0b67bb..8125ee085 100644
+--- a/docs/superpowers/specs/2026-12-05-credit-intelligence-spec-plan.md
++++ b/docs/superpowers/specs/2026-12-05-credit-intelligence-spec-plan.md
+@@ -131,7 +131,7 @@ Every `store.py` creation helper explicitly sets `(shared_excerpt_permitted, ai_
+   - **Consistent attribution rule:** Any rejection inside a **known bound `<drop_dir>/incoming/<domain>/`** (including `REJECT_MALFORMED_ENVELOPE`, `REJECT_BINARY_MSG`, `REJECT_UNATTESTED`, `REJECT_OVERSIZE_ENVELOPE`, `REJECT_OVERSIZE_EML`, `QUARANTINE_*`) IS attributed to that bound domain's `source_id` and recorded in **BOTH** `source_checks(source_id, ...)` AND `email_ingest_audit(source_id=..., ...)`. Any rejection **outside a known bound domain directory** (`REJECT_UNKNOWN_DOMAIN_DIR`, stray file directly in `incoming/`, symlinked directory `REJECT_SYMLINK`, or startup orphan `RECOVERED_INTERRUPTED_CLAIM`) has no valid `source_id` and records `(at, source_id=NULL, transport='drop_dir', reason_code, count)` in `email_ingest_audit` only (never violating `source_checks.source_id NOT NULL` FK!).
+   - Private markers: case-insensitive `\bDebtdomain\b`, `\bdesk is private\b`, `\bMNPI\b`, `\bPrivate investor\b`, and **case-sensitive uppercase `\bLOR\b`**.
+   - Forwarding / MIME blocks: `SyndTrak` folder, non-allowlisted `FW:`/`Fwd:`, any nested `message/rfc822`, and any inline forward (`-----Original Message-----`, `Begin forwarded message:`, or embedded `From:` + `Sent:`) referencing a non-allowlisted domain (intra-MS `@morganstanley.com`-only chain permitted strictly for MS Special Sits).
+-  - Closed-list audit reason codes: `QUARANTINE_PRIVATE_MARKER`, `QUARANTINE_SYNDTRAK`, `QUARANTINE_INLINE_FORWARD`, `QUARANTINE_NESTED_RFC822`, `QUARANTINE_DOMAIN_MISMATCH`, `REJECT_MALFORMED_ENVELOPE`, `REJECT_BINARY_MSG`, `REJECT_UNATTESTED`, `REJECT_OVERSIZE_ENVELOPE`, `REJECT_OVERSIZE_EML`, `REJECT_SYMLINK`, `REJECT_UNKNOWN_DOMAIN_DIR`, `RECOVERED_INTERRUPTED_CLAIM`.
++  - Closed-list audit reason codes: `QUARANTINE_PRIVATE_MARKER`, `QUARANTINE_SYNDTRAK`, `QUARANTINE_INLINE_FORWARD`, `QUARANTINE_NESTED_RFC822`, `QUARANTINE_DOMAIN_MISMATCH`, `REJECT_MALFORMED_ENVELOPE`, `REJECT_BINARY_MSG`, `REJECT_UNATTESTED`, `REJECT_OVERSIZE_ENVELOPE`, `REJECT_OVERSIZE_EML`, `REJECT_NESTING_DEPTH`, `REJECT_SYMLINK`, `REJECT_UNKNOWN_DOMAIN_DIR`, `RECOVERED_INTERRUPTED_CLAIM`.
+ - **Mandatory Stripping & Approved Portal-Host `display_only_url` Hygiene (`W2`):**
+   - Strip S&P `"real time alert set for ..."`, Bloomberg `Alert: ... NEWS`, `[EXTERNAL CONTENT ...]`, salesperson/analyst PII, phone numbers, desk rosters, MAR/legal footers; omit all attachments (`.blp`, PDFs, `.xlsx`) logging integer `attachments_omitted`.
+   - Unwrap Microsoft SafeLinks locally via `urllib.parse`. Accept **strictly `https://`** URLs on the Admin-approved vendor portal-host allowlist (`app.creditsights.com`, `www.creditsights.com`, `levfininsights.com`, `www.capitaliq.spglobal.com`, `www.spglobal.com`, `www.moodys.com`, `ratings.moodys.com`, `www.fitchratings.com`, `www.fitchsolutions.com`, `blinks.bloomberg.com`, `www.bloomberg.com`, `www.rbccm.com`, `ny.matrix.ms.com`, `www.morganstanley.com`, `neo.ubs.com`, `www.ubs.com`, `globalmarkets.bnpparibas.com`, `marquee.gs.com`); strip personalized/tracking params (`utm_*`, `trk*`, `token`, `email`, `user`, `uid`, `recipient`, `subscriber`, `mkt_tok`, `elq*`, `sfmc_*`, `cid`, `sid`, `mc_*`, `auth*`, `session*`, `key*`), retaining clean path + alphanumeric doc IDs (`docId`, `id`, `articleId`). Reject `http://`, userinfo, private/loopback IP literals, length > `2048`. Store in `stories.display_only_url: str | None` with `fetch_eligible = 0` (`stories.link = ''`).
+diff --git a/src/deploy_workflow/intel/__init__.py b/src/deploy_workflow/intel/__init__.py
+index 119bd3c6a..daa9a8fbd 100644
+--- a/src/deploy_workflow/intel/__init__.py
++++ b/src/deploy_workflow/intel/__init__.py
+@@ -2,6 +2,6 @@
+ 
+ from __future__ import annotations
+ 
+-from . import fusion, grounding, windows
++from . import fusion, grounding, sanitize, windows
+ 
+-__all__ = ["fusion", "grounding", "windows"]
++__all__ = ["fusion", "grounding", "sanitize", "windows"]
+diff --git a/src/deploy_workflow/intel/sanitize.py b/src/deploy_workflow/intel/sanitize.py
+new file mode 100644
+index 000000000..afa99a70f
+--- /dev/null
++++ b/src/deploy_workflow/intel/sanitize.py
+@@ -0,0 +1,706 @@
++"""Hardened RFC 5322 / import_envelope/1 email sanitizer and portal URL hygiene."""
++
++from __future__ import annotations
++
++import base64
++import email
++import email.policy
++import ipaddress
++import json
++import re
++from collections.abc import Sequence
++from dataclasses import dataclass
++from datetime import UTC, datetime
++from email import errors as _ee
++from email.headerregistry import AddressHeader
++from email.message import Message
++from email.utils import getaddresses, parsedate_to_datetime
++from html.parser import HTMLParser
++from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit, urlunsplit
++
++IMPORT_MAX_BODY, MAX_RAW_EML_BYTES, SUMMARY_LIMIT = 2_097_152, 1_500_000, 300
++_MAX_MIME_DEPTH = 50
++OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
++
++
++def _ws(raw: str) -> frozenset[str]:
++    return frozenset(raw.split())
++
++
++ALLOWED_VENDOR_DOMAINS = _ws(
++    "creditsightsmail.com spglobal.com moodys.com fitchsolutions.com fitchratings.com "
++    "bloomberg.net rbccm.com morganstanley.com ubs.com bnpparibas.com mail.marquee.gs.com"
++)
++ALLOWED_MAILBOX_FOLDERS = _ws("Creditsight Bloomberg Moody's S&P Market Inbox")
++APPROVED_PORTAL_HOSTS = _ws(
++    "app.creditsights.com www.creditsights.com levfininsights.com www.capitaliq.spglobal.com "
++    "www.spglobal.com www.moodys.com ratings.moodys.com www.fitchratings.com "
++    "www.fitchsolutions.com blinks.bloomberg.com www.bloomberg.com www.rbccm.com "
++    "ny.matrix.ms.com www.morganstanley.com neo.ubs.com www.ubs.com "
++    "globalmarkets.bnpparibas.com marquee.gs.com"
++)
++REASON_CODES = _ws(
++    "QUARANTINE_PRIVATE_MARKER QUARANTINE_SYNDTRAK QUARANTINE_INLINE_FORWARD "
++    "QUARANTINE_NESTED_RFC822 QUARANTINE_DOMAIN_MISMATCH REJECT_MALFORMED_ENVELOPE "
++    "REJECT_BINARY_MSG REJECT_UNATTESTED REJECT_OVERSIZE_ENVELOPE REJECT_OVERSIZE_EML "
++    "REJECT_NESTING_DEPTH REJECT_SYMLINK REJECT_UNKNOWN_DOMAIN_DIR RECOVERED_INTERRUPTED_CLAIM"
++)
++_SAFE_PARAMS, _DOC_VAL_RE = frozenset({"docid", "id", "articleid"}), re.compile(r"[A-Za-z0-9_-]+")
++_UNSAFE_PATH_RE = re.compile(r"""[@<>"'\x00-\x1f\x7f-\x9f]""")
++_PRIV_RE = re.compile(
++    r"(?i:\b(?:Debtdomain|desk\s*is\s*private|MNPI|Private\s*investor)\b)|\bLOR\b"
++)
++_FW_RE = re.compile(
++    r"(?i)-----Original Message-----|Begin forwarded message:|"
++    r"(?<!-)-{2,}+\s*Forwarded message\s*-{2,}"
++)
++_FW_LINE_RE = re.compile(
++    r"(?i)^[ \t]*(?:(?P<start>From)|(?P<end>Sent|Date|Subject)|"
++    r"(?P<address>Sender|To|Cc|Bcc|Reply-To)):"
++)
++_FW_HDR_RE = re.compile(r"(?im)^[ \t]*(From|Sender|Reply-To|To|Cc|Bcc):[ \t]*([^\r\n]*)\r?$")
++_FW_SUBJ_RE = re.compile(r"(?i)\b(?:fw|fwd)\s*:")
++_SPECIAL_SITS_RE = re.compile(r"(?i)\bspecial\s+(?:sits|situations)\b")
++_DOM_RE = re.compile(
++    r"(?i)@((?:[A-Za-z0-9-]+\.)+(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,}))"
++    r"(?![A-Za-z0-9-])"
++)
++_URL_RE = re.compile(r"(?i)(?:https?://|www\.)[^\s<>\"')\]]+")
++_BLK_TAGS = _ws(
++    "br p div tr td th li h1 h2 h3 h4 h5 h6 hr blockquote section article header footer "
++    "table ul ol pre"
++)
++_HTML_ASCII_WHITESPACE = " \t\f\r\n"
++_HTML_WHITESPACE_RUN_RE = re.compile(f"[{_HTML_ASCII_WHITESPACE}]+")
++_UNICODE_SPACE_RE = re.compile("[\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]")
++_STUB_BODY_CHARS = 40
++_STUB_BODY_RATIO = 4
++_ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
++_BOIL_RE = re.compile(
++    r"(?im)(?:\[EXTERNAL CONTENT(?:[^\[\]]|\[(?!EXTERNAL CONTENT))*+\]|"
++    r"real time alert set for [^\n]+|"
++    r"^[ \t]*Alert:[^\n]*?\bNEWS\b[ \t]*[-–—|:]?[ \t]*)"
++)
++_ROSTER_RE = re.compile(
++    r"(?i)^[ \t]*(?:desk\s+roster|sales\s+contacts?|credit\s+sales|trading\s+desk)\s*:?\s*$"
++)
++_NAME_RE = re.compile(
++    r"^[A-Z][A-Za-z'.]*(?:[\s,|/()-]+(?:of|and|the|for|in|at|de|van|von|[A-Z][A-Za-z'.]*)){1,6}$"
++)
++_DROP_LN_RE = re.compile(
++    r"(?i)^(?:this (?:communication|message|e-?mail) is (?:intended|confidential)|"
++    r"market abuse regulation|\bmar disclosure\b|please do not reply|unsubscribe|copyright|"
++    r"desk\s+roster\b|(?:credit\s+sales|trading\s+desk)\s*:)"
++)
++_CONTACT_LABEL_PATTERN = r"(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
++# A mid-line boundary requires punctuation. The underscore counts as punctuation.
++_CONTACT_LABEL_RE = re.compile(rf"(?:^|(?<=[^\w\s]|_)\s*(?=[A-Z]))(?i:{_CONTACT_LABEL_PATTERN})")
++_ROSTER_CONTACT_LABEL_RE = re.compile(_CONTACT_LABEL_PATTERN, re.IGNORECASE)
++_ROSTER_ANNOTATION_RE = re.compile(r"\([^()]{0,40}\)")
++_FOOTER_START_RE = re.compile(r"(?i)^(?:market abuse regulation|mar disclosure)\b")
++_PHONE_RE = re.compile(
++    r"(?i:(?<![\w-])(?:tel|telephone|phone|direct|mobile|cell|fax)\s*:\s*)"
++    r"[+\d(][\d\s().-]{6,}"
++)
++_ROSTER_PHONE_RE = re.compile(
++    r"(?i)(?<!\d)(?:\+\d{1,3}[\s.-])?(?:\(\d{2,4}\)[\s.-]?|"
++    r"\d{2,4}[\s.-])[\d\s().-]{6,}(?!\d)"
++)
++_EMAIL_RE = re.compile(
++    r"(?<![^\s@<>])[^\s@<>]+@(?:[A-Za-z0-9-]+\.)+"
++    r"(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,})(?![A-Za-z0-9-])"
++)
++_NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
++_FOLD_RE = re.compile(r"\r?\n([ \t])")
++_WS_RE, _NL_RE = re.compile(r"[ \t]+"), re.compile(r"\n{3,}")
++_NL_RAW_RE = re.compile(r"(?:\r?\n[ \t]*){3,}")
++_BAD_D = (_ee.InvalidHeaderDefect, _ee.NonPrintableDefect, _ee.NonASCIILocalPartDefect)
++
++
++class QuarantineError(ValueError):
++    """Quarantined or rejected payload; never includes raw email prose."""
++
++    def __init__(self, reason_code: str) -> None:
++        if reason_code not in REASON_CODES:
++            raise ValueError(f"Unknown quarantine reason_code: {reason_code}")
++        self.reason_code = reason_code
++        super().__init__(reason_code)
++
++
++class _DepthLimitedMessage(Message):
++    _depth = 0
++
++    def attach(self, payload: Message | str) -> None:
++        if isinstance(payload, _DepthLimitedMessage):
++            # The parser attaches each child before descending into its contents.
++            if self._depth >= _MAX_MIME_DEPTH:
++                raise QuarantineError("REJECT_NESTING_DEPTH")
++            payload._depth = self._depth + 1
++        super().attach(payload)
++
++
++_DEPTH_LIMITED_POLICY = email.policy.EmailPolicy(message_factory=_DepthLimitedMessage)
++
++
++@dataclass(frozen=True)
++class SanitizedEmail:
++    """Sanitized vendor or run-local email ready for parsing or preview."""
++
++    sender_domain: str
++    mailbox_folder: str
++    message_id: str
++    date_utc: str
++    subject: str
++    body_text: str
++    summary: str
++    portal_urls: tuple[str, ...]
++    attachments_omitted: int
++
++
++def unwrap_and_validate_portal_url(url: str) -> str | None:
++    """Unwrap Microsoft SafeLinks and enforce strict HTTPS + approved portal host."""
++    cur, p, host, port = url.strip(" "), urlsplit(""), "", None
++    for step in range(4):
++        bad = not cur or len(cur) > 2048 or ";" in cur
++        if bad or any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in cur):
++            return None
++        try:
++            p = urlsplit(cur)
++            port = p.port
++        except ValueError:
++            return None
++        host = (p.hostname or "").lower()
++        if p.scheme.lower() != "https" or "@" in p.netloc or port not in (None, 443):
++            return None
++        if step == 3 or not host.endswith(".safelinks.protection.outlook.com"):
++            break
++        cur = parse_qs(p.query, keep_blank_values=False).get("url", [""])[0].strip(" ")
++    try:
++        ipaddress.ip_address(host.strip("[]"))
++        return None
++    except ValueError:
++        pass
++    if (
++        host not in APPROVED_PORTAL_HOSTS
++        or ";" in p.path
++        or _UNSAFE_PATH_RE.search(unquote(p.path))
++    ):
++        return None
++    kept = [
++        (k, v)
++        for k, v in parse_qsl(p.query)
++        if k.lower() in _SAFE_PARAMS and _DOC_VAL_RE.fullmatch(v)
++    ]
++    return urlunsplit(("https", f"{host}:{port}" if port else host, p.path, urlencode(kept), ""))
++
++
++def _bad_d(obj: object) -> bool:
++    return any(
++        isinstance(d, _BAD_D)
++        or (
++            isinstance(d, _ee.ObsoleteHeaderDefect)
++            and any(k in str(d) for k in ("route", "no content", "empty element"))
++        )
++        for d in getattr(obj, "defects", ())
++    )
++
++
++def _parse_hdr_doms(raw_msg: Message, msg: Message, hdr: str) -> list[str]:
++    raw_vals: Sequence[object] = raw_msg.get_all(hdr, [])
++    def_vals: Sequence[object] | None = None
++    try:
++        def_vals = msg.get_all(hdr, [])
++    except ValueError:
++        pass
++    if def_vals is None or (hdr in ("Sender", "Return-Path") and len(raw_vals) > 1):
++        raise QuarantineError("QUARANTINE_DOMAIN_MISMATCH")
++    out: list[str] = []
++    for raw_v, def_v in zip(raw_vals, def_vals, strict=True):
++        unfolded = _FOLD_RE.sub(r"\1", str(raw_v))
++        if not _bad_d(def_v) and hdr == "Return-Path" and unfolded.strip() == "<>":
++            continue
++        parsed: object = None
++        try:
++            parsed = email.policy.default.header_factory("From", unfolded)
++        except ValueError:
++            pass
++        if _bad_d(def_v) or not isinstance(parsed, AddressHeader) or _bad_d(parsed):
++            raise QuarantineError("QUARANTINE_DOMAIN_MISMATCH")
++        addrs, ga = parsed.addresses, getaddresses([str(parsed)], strict=True)
++        if (
++            any(g.display_name is not None for g in parsed.groups)
++            or not addrs
++            or (hdr in ("Sender", "Return-Path") and len(addrs) != 1)
++            or len(ga) != len(addrs)
++            or any("@" not in a for _, a in ga)
++            or any(not a.username or not a.domain or "@" not in a.addr_spec for a in addrs)
++        ):
++            raise QuarantineError("QUARANTINE_DOMAIN_MISMATCH")
++        out.extend(a.domain.strip().lower() for a in addrs)
++    return out
++
++
++def _verify_domains(raw_msg: Message, msg: Message, expected: str | None, run_local: bool) -> str:
++    f_doms = _parse_hdr_doms(raw_msg, msg, "From")
++    if run_local:
++        return f_doms[0] if f_doms else ""
++    s_doms = _parse_hdr_doms(raw_msg, msg, "Sender")
++    rp_doms = _parse_hdr_doms(raw_msg, msg, "Return-Path")
++    exp = expected.lower() if expected is not None else None
++    if len(set(f_doms)) != 1 or any(
++        d not in ALLOWED_VENDOR_DOMAINS or d != f_doms[0] or (exp is not None and d != exp)
++        for d in f_doms + s_doms + rp_doms
++    ):
++        raise QuarantineError("QUARANTINE_DOMAIN_MISMATCH")
++    return f_doms[0]
++
++
++def _collapse_source_wrap(data: str) -> str:
++    """Source wrapping is whitespace within a rendered line: a run holding CR or LF is one space."""
++    return _HTML_WHITESPACE_RUN_RE.sub(
++        lambda run: " " if "\r" in run[0] or "\n" in run[0] else run[0], data
++    )
++
++
++class _HTML(HTMLParser):
++    def __init__(self) -> None:
++        super().__init__(convert_charrefs=True)
++        self.out: list[str] = []
++        self._forward_out: list[str] = []
++        self._forward_fragments: list[str] = []
++        self.links: list[str] = []
++        self.skip: str = ""
++        self._forward_boundary = ""
++        self._forward_pre = False
++
++    def _boundary(self, tag: str) -> None:
++        if tag in _BLK_TAGS:
++            self.out.append("\n")
++        elif tag != "span":
++            return
++        self._flush_forward_fragments()
++        if tag == "br":
++            self._forward_out.append("\n")
++            self._forward_boundary = ""
++        elif tag in ("td", "th", "span"):
++            if self._forward_boundary not in ("\n", "td", "th"):
++                self._forward_boundary = tag
++        elif tag in _BLK_TAGS:
++            self._forward_boundary = "\n"
++
++    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
++        t = tag.lower()
++        if self.skip:
++            return
++        if t in ("script", "style"):
++            self.skip = t
++        elif t == "a":
++            self.links.extend(v for k, v in attrs if k.lower() == "href" and v)
++        else:
++            self._boundary(t)
++            if t == "pre":
++                self._forward_pre = True
++
++    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
++        t = tag.lower()
++        if self.skip or t in ("script", "style"):
++            return
++        if t == "pre":
++            self._boundary(t)
++        else:
++            self.handle_starttag(tag, attrs)
++
++    def handle_endtag(self, tag: str) -> None:
++        t = tag.lower()
++        if self.skip:
++            if t == self.skip:
++                self.skip = ""
++            return
++        self._boundary(t)
++        if t == "pre":
++            self._forward_pre = False
++
++    def handle_data(self, data: str) -> None:
++        if not self.skip:
++            self.out.append(data if self._forward_pre else _collapse_source_wrap(data))
++            self._forward_fragments.append(data)
++
++    def _flush_forward_fragments(self) -> None:
++        if not self._forward_fragments:
++            return
++        data = "".join(self._forward_fragments)
++        self._forward_fragments.clear()
++        if not self._forward_pre:
++            # Source wrapping is whitespace within a rendered line.
++            data = _collapse_source_wrap(data)
++            if self._forward_out and self._forward_out[-1] == "\n":
++                data = data.lstrip(_HTML_ASCII_WHITESPACE)
++                if not data:
++                    return
++        if boundary := self._forward_boundary:
++            stripped = data.lstrip()
++            if not stripped:
++                return
++            if _FW_LINE_RE.match(_ZW_RE.sub("", stripped)):
++                if not self._forward_out or not self._forward_out[-1].endswith("\n"):
++                    self._forward_out.append("\n")
++                data = stripped
++            elif boundary == "\n":
++                # Keep a paragraph boundary outside the forwarded header block.
++                self._forward_out.append("\n\n")
++            elif boundary in ("td", "th"):
++                # A table row can put a header label and its value in separate cells.
++                self._forward_out.append(" ")
++            self._forward_boundary = ""
++        self._forward_out.append(data)
++
++    def forward_text(self) -> str:
++        self._flush_forward_fragments()
++        return "".join(self._forward_out)
++
++
++def _decode_part(part: Message) -> str:
++    raw = part.get_payload(decode=True)
++    if not isinstance(raw, bytes):
++        return str(raw or "")
++    try:
++        cs = part.get_content_charset() or "utf-8"
++        return raw.decode(cs, errors="replace")
++    except (LookupError, UnicodeError, ValueError):
++        return raw.decode("utf-8", errors="replace")
++
++
++def _extract_mime(msg: Message) -> tuple[str, str, str, list[str], int]:
++    parts: dict[str, list[str]] = {"text/plain": [], "text/html": []}
++    omitted = 0
++    for part in msg.walk():
++        ctype = part.get_content_type()
++        if ctype.startswith("message/") or ctype == "text/rfc822-headers":
++            raise QuarantineError("QUARANTINE_NESTED_RFC822")
++        if part.is_multipart():
++            continue
++        if ctype not in parts or part.get_content_disposition() == "attachment":
++            omitted += 1
++        else:
++            parts[ctype].append(_decode_part(part))
++    html_out: list[str] = []
++    forward_out: list[str] = []
++    links: list[str] = []
++    for chunk in parts["text/html"]:
++        p = _HTML()
++        p.feed(chunk)
++        p.close()
++        html_out.append("".join(p.out))
++        forward_out.append(p.forward_text())
++        links.extend(p.links)
++    plain = "\n".join(p.strip() for p in parts["text/plain"] if p.strip())
++    return plain, "\n".join(html_out), "\n".join(forward_out), links, omitted
++
++
++def _strip_phone_tokens(
++    line: str, in_roster: bool = False, *, masked_line: str | None = None
++) -> str:
++    matches = list(_PHONE_RE.finditer(line))
++    if in_roster:
++        matches.extend(_ROSTER_PHONE_RE.finditer(line))
++    matches.sort(key=lambda match: (match.start(), -match.end()))
++    if masked_line is not None:
++        line = masked_line
++    kept: list[str] = []
++    cursor = 0
++    for match in matches:
++        if match.start() < cursor:
++            continue
++        kept.append(line[cursor : match.start()])
++        cursor = match.end()
++    if not kept:
++        return line
++    kept.append(line[cursor:])
++    return "".join(kept)
++
++
++def _is_roster_name(line: str, *, allow_single: bool = False) -> bool:
++    if _NAME_RE.fullmatch(line):
++        return True
++    particles = {
++        "and",
++        "at",
++        "da",
++        "de",
++        "del",
++        "della",
++        "der",
++        "di",
++        "du",
++        "for",
++        "in",
++        "la",
++        "le",
++        "of",
++        "st",
++        "ten",
++        "ter",
++        "van",
++        "von",
++    }
++    tokens = [token for token in re.split(r"[\s,|/()]+", line.strip()) if token]
++    # A phone-like figure run can leave an opening parenthesis in the residual.
++    min_tokens = 1 if allow_single and tokens == [line] else 2
++    if not min_tokens <= len(tokens) <= 8:
++        return False
++    has_name = False
++    for token in tokens:
++        if token.casefold() in particles:
++            continue
++        pieces = re.split(r"[-'’.]+", token)
++        if not all(piece and piece.isalpha() and piece[0].isupper() for piece in pieces):
++            return False
++        has_name = True
++    return has_name
++
++
++def _has_single_name_phone(line: str) -> bool:
++    if _PHONE_RE.search(line):
++        return True
++    match = _ROSTER_PHONE_RE.search(line)
++    if match is None:
++        return False
++    number = match[0]
++    # Long, unmarked digit runs after one word can be forecast rows.
++    return number.startswith(("+", "(")) or "-" in number or sum(map(str.isdecimal, number)) <= 11
++
++
++def _is_roster_entry(line: str) -> bool:
++    if _ROSTER_CONTACT_LABEL_RE.match(line) or _EMAIL_RE.search(line):
++        return True
++    # Mask annotations at their original offsets. Roster lines contain no newlines.
++    masked_line = _ROSTER_ANNOTATION_RE.sub(
++        lambda match: (
++            match[0] if any(char.isdigit() for char in match[0]) else "\n" * len(match[0])
++        ),
++        line,
++    )
++    contact_removed = _strip_phone_tokens(line, True, masked_line=masked_line)
++    residual = contact_removed.replace("\n", "").strip(" \t,;:<>.-—–|")
++    if not residual:
++        return True
++    if len(residual) > 65:
++        return False
++    allow_single = masked_line != line or (contact_removed != line and _has_single_name_phone(line))
++    return _is_roster_name(residual, allow_single=allow_single)
++
++
++def _strip_contact_tail(line: str) -> str:
++    if (label := _CONTACT_LABEL_RE.search(line)) is None:
++        return line
++    end = label.start()
++    while end and (
++        line[end - 1].isspace() or line[end - 1] in ",;|/(:—–" or line.endswith(" -", 0, end)
++    ):
++        end -= 1
++    return line[:end]
++
++
++def _clean_content_line(line: str, *, is_subject: bool) -> str:
++    if _DROP_LN_RE.match(line):
++        return ""
++    phone_stripped = _strip_phone_tokens(_strip_contact_tail(line))
++    email_stripped = _EMAIL_RE.sub("", phone_stripped)
++    if not is_subject and email_stripped != phone_stripped:
++        residual = email_stripped.strip(" \t,;:<>.-—–")
++        if not residual or _is_roster_name(residual):
++            return ""
++    return _WS_RE.sub(" ", email_stripped).strip()
++
++
++def _clean_body(raw_text: str, *, is_subject: bool = False) -> str:
++    kept: list[str] = []
++    in_roster, in_footer, blanks = False, False, 0
++    spaced = _UNICODE_SPACE_RE.sub(" ", raw_text)
++    cleaned = _ZW_RE.sub("", _URL_RE.sub("", _BOIL_RE.sub("", spaced)))
++    for raw_ln in _NL_RAW_RE.sub("\n\n", cleaned).splitlines():
++        if in_footer:
++            continue
++        if not (ln := _WS_RE.sub(" ", raw_ln).strip()):
++            blanks = blanks + 1 if in_roster else 0
++            in_roster = in_roster and blanks <= 1
++            kept.append("")
++        elif _ROSTER_RE.match(ln):
++            in_roster, blanks = True, 0
++        elif _FOOTER_START_RE.match(ln):
++            if any(kept):
++                in_footer = True
++        else:
++            blanks = 0
++            if in_roster and _is_roster_entry(ln):
++                continue
++            in_roster = False
++            if content := _clean_content_line(ln, is_subject=is_subject):
++                kept.append(content)
++    return _NL_RE.sub("\n\n", "\n".join(kept)).strip()
++
++
++def _choose_body(plain_t: str, html_t: str) -> str:
++    """Use the cleaned plain body unless it is empty or a stub beside a much longer HTML body."""
++    plain = _clean_body(plain_t)
++    if not plain_t or not plain:
++        return _clean_body(html_t)
++    html = _clean_body(html_t) if html_t else ""
++    if len(_ws_free(plain)) < _STUB_BODY_CHARS and len(_ws_free(html)) >= _STUB_BODY_RATIO * len(
++        _ws_free(plain)
++    ):
++        return html
++    return plain
++
++
++def _ws_free(text: str) -> str:
++    return "".join(text.split())
++
++
++def _clean_subject(raw_text: str) -> str:
++    """Apply the body stripping rules to a subject while removing contact tokens in place."""
++    return _clean_body(raw_text, is_subject=True)
++
++
++def _inline_fwd_start(screen: str) -> int | None:
++    separator = _FW_RE.search(screen)
++    separator_start = separator.start() if separator else len(screen)
++    # Keep the earliest active From line. Indented lines may fold into it
++    # until an unindented address header starts the rest of the header block.
++    candidate = None
++    folding = False
++    offset = 0
++    for line in screen.splitlines(keepends=True):
++        header = _FW_LINE_RE.match(line)
++        if candidate is not None:
++            if header and header.lastgroup == "end":
++                return candidate
++            if not (folding and line.startswith((" ", "\t")) and len(line.rstrip("\r\n")) > 1):
++                folding = False
++                if not (header and header.lastgroup == "address"):
++                    candidate = None
++        if candidate is None:
++            if offset >= separator_start:
++                break
++            if header and header.lastgroup == "start":
++                candidate, folding = offset, True
++        offset += len(line)
++    return separator_start if separator else None
++
++
++def _check_inline_fwd_view(sender: str, subject: str, screen: str) -> None:
++    start = _inline_fwd_start(screen)
++    if start is None and not _FW_SUBJ_RE.search(subject):
++        return
++    tail, ms = screen[start or 0 :], "morganstanley.com"
++    provenance = subject if start is None else screen[:start]
++    pairs = _FW_HDR_RE.findall(tail)
++    ff = [v for h, v in pairs if h.lower() == "from"]
++    bm = re.search(r"(?ims)^[ \t]*From:.*?(?=\r?\n[ \t]*\r?\n|\Z)", tail)
++    srcs = ([bm.group(0)] if bm else []) + [v for _, v in pairs]
++    ok_f = bool(ff) and all({d.lower() for d in _DOM_RE.findall(ln)} == {ms} for ln in ff)
++    hd = {d.lower() for s in srcs for d in _DOM_RE.findall(s)}
++    if sender != ms or not _SPECIAL_SITS_RE.search(provenance) or not ok_f or not (hd <= {ms}):
++        raise QuarantineError("QUARANTINE_INLINE_FORWARD")
++
++
++def _check_inline_fwd(sender: str, raw_subj: str, raw_screen: str) -> None:
++    for rep in ("", " "):
++        _check_inline_fwd_view(sender, _ZW_RE.sub(rep, raw_subj), _ZW_RE.sub(rep, raw_screen))
++
++
++def sanitize_eml_bytes(
++    raw_eml: bytes,
++    *,
++    mailbox_folder: str = "",
++    expected_domain: str | None = None,
++    run_local: bool = False,
++) -> SanitizedEmail:
++    """Sanitize raw RFC 5322 .eml bytes under strict quarantine and URL rules."""
++    if raw_eml.startswith(OLE2_MAGIC):
++        raise QuarantineError("REJECT_BINARY_MSG")
++    if len(raw_eml) > MAX_RAW_EML_BYTES:
++        raise QuarantineError("REJECT_OVERSIZE_EML")
++    if mailbox_folder.strip().lower() == "syndtrak":
++        raise QuarantineError("QUARANTINE_SYNDTRAK")
++    raw_msg: Message | None = None
++    msg: Message | None = None
++    try:
++        raw_msg = email.message_from_bytes(
++            raw_eml, _DepthLimitedMessage, policy=email.policy.compat32
++        )
++        msg = email.message_from_bytes(raw_eml, policy=_DEPTH_LIMITED_POLICY)
++    except QuarantineError:
++        raise
++    except (LookupError, UnicodeError, ValueError):
++        raw_msg = msg = None
++    if raw_msg is None or msg is None:
++        raise QuarantineError("REJECT_MALFORMED_ENVELOPE")
++    sender = _verify_domains(raw_msg, msg, expected_domain, run_local)
++    plain_t, html_t, html_forward_t, links, omitted = _extract_mime(raw_msg)
++    raw_subj = str(msg.get("Subject") or "")
++    subject = _clean_subject(raw_subj)
++    raw_screen = "\n".join(x for x in (raw_subj, plain_t, html_t) if x)
++    views = (_NORM_WS_RE.sub(" ", raw_screen), _NORM_WS_RE.sub(" ", _ZW_RE.sub("", raw_screen)))
++    if any(_PRIV_RE.search(v) for v in views):
++        raise QuarantineError("QUARANTINE_PRIVATE_MARKER")
++    if not run_local:
++        forward_screen = "\n".join(x for x in (raw_subj, plain_t, html_forward_t) if x)
++        _check_inline_fwd(sender, raw_subj, forward_screen)
++    body = _choose_body(plain_t, html_t)
++    text_urls = [url.rstrip(".,!?") for url in _URL_RE.findall(f"{plain_t}\n{html_t}")]
++    cands = links + text_urls
++    urls = tuple(dict.fromkeys(u for u in map(unwrap_and_validate_portal_url, cands) if u))
++    date_utc = ""
++    if raw_date := msg.get("Date"):
++        try:
++            dt = parsedate_to_datetime(str(raw_date))
++            utc_dt = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
++            date_utc = utc_dt.isoformat().replace("+00:00", "Z")
++        except (TypeError, ValueError, OverflowError):
++            pass
++    mid = str(msg.get("Message-ID") or "").strip()
++    return SanitizedEmail(
++        sender, mailbox_folder, mid, date_utc, subject, body, body[:SUMMARY_LIMIT], urls, omitted
++    )
++
++
++def parse_import_envelope(
++    raw: bytes, *, expected_domain: str | None = None, filename: str | None = None
++) -> SanitizedEmail:
++    """Validate an attested import_envelope/1 payload and sanitize its inner .eml."""
++    if (filename and filename.lower().endswith(".msg")) or raw.startswith(OLE2_MAGIC):
++        raise QuarantineError("REJECT_BINARY_MSG")
++    if len(raw) > IMPORT_MAX_BODY:
++        raise QuarantineError("REJECT_OVERSIZE_ENVELOPE")
++    try:
++        obj: object = json.loads(raw.decode("utf-8"))
++    except (UnicodeDecodeError, json.JSONDecodeError):
++        obj = None
++    if obj is None:
++        bare = re.search(rb"(?im)^(?:From|Subject|MIME-Version|Return-Path|Date):", raw)
++        raise QuarantineError("REJECT_UNATTESTED" if bare else "REJECT_MALFORMED_ENVELOPE")
++    req = ("exporter_version", "exported_at_utc", "mailbox_folder", "raw_eml_b64")
++    if (
++        not isinstance(obj, dict)
++        or obj.get("schema") != "import_envelope/1"
++        or any(not isinstance(obj.get(k), str) or not obj[k] for k in req)
++    ):
++        raise QuarantineError("REJECT_MALFORMED_ENVELOPE")
++    if (f := obj["mailbox_folder"]) not in ALLOWED_MAILBOX_FOLDERS:
++        code = (
++            "QUARANTINE_SYNDTRAK"
++            if f.strip().lower() == "syndtrak"
++            else "REJECT_MALFORMED_ENVELOPE"
++        )
++        raise QuarantineError(code)
++    eml_bytes: bytes | None = None
++    try:
++        dt = datetime.fromisoformat(obj["exported_at_utc"])
++        if dt.tzinfo is not None and dt.utcoffset() is not None:
++            eml_bytes = base64.b64decode(obj["raw_eml_b64"].encode("ascii"), validate=True)
++    except (ValueError, UnicodeEncodeError):
++        pass
++    if eml_bytes is None:
++        raise QuarantineError("REJECT_MALFORMED_ENVELOPE")
++    return sanitize_eml_bytes(eml_bytes, mailbox_folder=f, expected_domain=expected_domain)
+diff --git a/tests/test_intel_sanitize.py b/tests/test_intel_sanitize.py
+new file mode 100644
+index 000000000..658312e18
+--- /dev/null
++++ b/tests/test_intel_sanitize.py
+@@ -0,0 +1,678 @@
++"""Sanitizer, HTML parser, quarantine, and URL hygiene tests for deploy_workflow.intel."""
++
++from __future__ import annotations
++
++import base64
++import json
++import time
++
++import pytest
++
++from deploy_workflow.intel import sanitize as s
++
++
++def _eml(
++    fa: str = "a@spglobal.com", subj: str = "U", b: str = "NBH.", h: str = "", m: str = "p"
++) -> bytes:
++    d = "Date: Tue, 01 Dec 2026 12:00:00 +0000\r\nMessage-ID: <m@s>\r\n"
++    hd = f"From: {fa}\r\nSubject: {subj}\r\n{d}{h}"
++    if m == "p":
++        return f"{hd}\r\n{b}".encode()
++    bnd = "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n"
++    if m == "nest":
++        msg = "--x\r\nContent-Type: message/rfc822\r\n\r\nSubject: i\r\n\r\nx\r\n--x--\r\n"
++        return f"{hd}{bnd}{msg}".encode()
++    ct = "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=r.pdf"
++    p2 = f"--x\r\n{ct}\r\n\r\n%P\r\n" if m == "att" else ""
++    return f"{hd}{bnd}--x\r\nContent-Type: text/html\r\n\r\n{b}\r\n{p2}--x--\r\n".encode()
++
++
++def _env(eml: bytes, folder: str = "S&P", exported_at: str = "2026-12-01T12:05:00Z") -> bytes:
++    d = {"schema": "import_envelope/1", "exporter_version": "1", "exported_at_utc": exported_at}
++    return json.dumps(
++        {**d, "mailbox_folder": folder, "raw_eml_b64": base64.b64encode(eml).decode()}
++    ).encode()
++
++
++def test_sanitize_envelope_limits_quarantine_and_urls() -> None:
++    big = "Real time alert set for Northbridge.\n[EXTERNAL CONTENT]\n" + ("A" * 98_000)
++    hdr = "To: x@b.com\r\nReply-To: y@b.com\r\n"
++    res = s.parse_import_envelope(_env(_eml(b=big, h=hdr)), expected_domain="spglobal.com")
++    assert res.sender_domain == "spglobal.com" and len(res.summary) == 300
++    assert "EXTERNAL" not in res.body_text and "x@b.com" not in res.body_text
++    bad_cases = [
++        (b"{}" + b" " * s.IMPORT_MAX_BODY, "REJECT_OVERSIZE_ENVELOPE"),
++        (_env(_eml(b="X" * (s.MAX_RAW_EML_BYTES + 1))), "REJECT_OVERSIZE_EML"),
++        (s.OLE2_MAGIC + b"abc", "REJECT_BINARY_MSG"),
++        (_env(s.OLE2_MAGIC + b"abc"), "REJECT_BINARY_MSG"),
++        (_eml(), "REJECT_UNATTESTED"),
++        (b"not-json", "REJECT_MALFORMED_ENVELOPE"),
++        (_env(_eml(), "SyndTrak"), "QUARANTINE_SYNDTRAK"),
++        (_env(_eml(b="Secret MNPI")), "QUARANTINE_PRIVATE_MARKER"),
++        (_env(_eml(b="Debtdomain")), "QUARANTINE_PRIVATE_MARKER"),
++        (_env(_eml(b="LOR notice")), "QUARANTINE_PRIVATE_MARKER"),
++        (_env(_eml(m="nest")), "QUARANTINE_NESTED_RFC822"),
++        (_env(_eml(b="-----Original Message-----\nFrom: x@evil.com")), "QUARANTINE_INLINE_FORWARD"),
++        (_env(_eml(h="Return-Path: <b@evil.com>\r\n")), "QUARANTINE_DOMAIN_MISMATCH"),
++    ]
++    for bad, code in bad_cases:
++        with pytest.raises(s.QuarantineError) as exc:
++            s.parse_import_envelope(bad)
++        assert exc.value.reason_code == code and str(exc.value) == code
++    with pytest.raises(s.QuarantineError) as mm:
++        s.parse_import_envelope(_env(_eml()), expected_domain="moodys.com")
++    assert mm.value.reason_code == "QUARANTINE_DOMAIN_MISMATCH"
++    benign = s.parse_import_envelope(_env(_eml(b="<p>L'Oréal lore</p>", m="att")))
++    assert benign.attachments_omitted == 1 and "L'Oréal" in benign.body_text
++    ms_b = "-----Original Message-----\nFrom: b@morganstanley.com"
++    ms_e = _env(_eml("a@morganstanley.com", "FW: Special Sits - NBH", ms_b))
++    assert s.parse_import_envelope(ms_e).sender_domain == "morganstanley.com"
++    loc = s.sanitize_eml_bytes(_eml("p@client.local"), run_local=True)
++    assert loc.sender_domain == "client.local"
++    sl = (
++        "https://eur01.safelinks.protection.outlook.com/?url="
++        "https%3A%2F%2Fwww.spglobal.com%2Fdoc%3FdocId%3D99%26utm_source%3Dx%26token%3Ds"
++    )
++    assert s.unwrap_and_validate_portal_url(sl) == "https://www.spglobal.com/doc?docId=99"
++    bad_u_s = (
++        "http://www.spglobal.com/d https://u@www.spglobal.com/d https://127.0.0.1/d "
++        "https://[::1]/d https://evil.example/d"
++    )
++    assert all(s.unwrap_and_validate_portal_url(bu) is None for bu in bad_u_s.split())
++
++
++def test_sanitize_header_spoofing_and_return_path() -> None:
++    spoofs = [
++        b"From: <a@spglobal.com> <b@evil.com>\r\n\r\nhi",
++        b"From: a@spglobal.com; b@evil.com\r\n\r\nhi",
++        b"From: Group: a@spglobal.com; b@evil.com\r\n\r\nhi",
++        b"From: a@spglobal.com\r\nSender: <a@spglobal.com> <b@evil.com>\r\n\r\nhi",
++        b"From: a@spglobal.com\r\nReturn-Path: <b@evil.com> <a@spglobal.com>\r\n\r\nhi",
++        b"From: a@spglobal.com\r\nReturn-Path: b@evil.com <a@spglobal.com>\r\n\r\nhi",
++        b'From: "attacker@spglobal.com"\r\n\r\nhi',
++        b"From: =?utf-8?Q?a=40spglobal.com?=\r\n\r\nhi",
++        b"From: a@spglobal.com\r\nReturn-Path: =?utf-8?Q?a=40spglobal.com?=\r\n\r\nhi",
++        b"From: a@spglobal.com\r\nSender: b@moodys.com\r\n\r\nhi",
++        b"From: =?utf-8?q?a=0Ab?= <a@spglobal.com>\r\n\r\nhi",
++        b"From: a@spglobal.com\r\nSender: =?utf-8?q?a=0Db?= <a@spglobal.com>\r\n\r\nhi",
++        b"From: a@spglobal.com\r\nReturn-Path: =?utf-8?q?a=0Ab?= <a@spglobal.com>\r\n\r\nhi",
++        b"From: <@evil.com:a@spglobal.com>\r\n\r\nhi",
++        b"From: a@spglobal.com, \r\n\r\nhi",
++        b"From: , a@spglobal.com\r\n\r\nhi",
++        b'From: "a\x00b" <a@spglobal.com>\r\n\r\nhi',
++        "From: café@spglobal.com\r\n\r\nhi".encode(),
++        b"From: a@spglobal.com\r\nReturn-Path: <a@spglobal.com>, <b@spglobal.com>\r\n\r\nhi",
++        b"From: a@spglobal.com\r\nSender: <a@spglobal.com>, <b@spglobal.com>\r\n\r\nhi",
++    ]
++    for raw in spoofs:
++        with pytest.raises(s.QuarantineError) as exc:
++            s.sanitize_eml_bytes(raw)
++        e = exc.value
++        assert e.reason_code == "QUARANTINE_DOMAIN_MISMATCH"
++        assert e.__cause__ is None and e.__context__ is None
++    ok = s.sanitize_eml_bytes(
++        b"From: S&P Global Inc. <a@spglobal.com>\r\nReturn-Path: <>\r\n\r\nClean"
++    )
++    assert ok.sender_domain == "spglobal.com"
++
++
++def test_sanitize_mime_html_nested_charset_and_attachments() -> None:
++    alt_mnpi = (
++        b"From: a@spglobal.com\r\nSubject: Benign\r\nMIME-Version: 1.0\r\n"
++        b"Content-Type: multipart/alternative; boundary=alt\r\n\r\n"
++        b"--alt\r\nContent-Type: text/plain\r\n\r\nView in browser.\r\n"
++        b"--alt\r\nContent-Type: text/html\r\n\r\n<p>Confidential MNPI</p>"
++        b"<a href='https://www.spglobal.com/doc?docId=42'>link</a>\r\n--alt--\r\n"
++    )
++    with pytest.raises(s.QuarantineError, match="QUARANTINE_PRIVATE_MARKER"):
++        s.sanitize_eml_bytes(alt_mnpi)
++    for mt in ("message/global", "message/news", "message/delivery-status", "text/rfc822-headers"):
++        nested = (
++            f"From: a@spglobal.com\r\nMIME-Version: 1.0\r\n"
++            f"Content-Type: multipart/mixed; boundary=m\r\n\r\n"
++            f"--m\r\nContent-Type: {mt}\r\n\r\nHidden\r\n--m--\r\n"
++        ).encode()
++        with pytest.raises(s.QuarantineError, match="QUARANTINE_NESTED_RFC822"):
++            s.sanitize_eml_bytes(nested)
++    html_eml = (
++        b"From: a@spglobal.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=x"
++        b"\r\n\r\n--x\r\nContent-Type: text/html; charset=unknown-8bit\r\n\r\n"
++        b'<p>Hello <a href="">empty</a> <a href="https://www.spglobal.com/doc?docId=7">ok</a></p>'
++        b"\r\n--x\r\nContent-Type: application/octet-stream\r\n\r\nBIN\r\n--x--\r\n"
++    )
++    res = s.sanitize_eml_bytes(html_eml, mailbox_folder="S&P")
++    assert res.attachments_omitted == 1 and "Hello" in res.body_text
++    assert res.portal_urls == ("https://www.spglobal.com/doc?docId=7",)
++    for cs in ("idna", "undefined", '"utf-8\x00x"'):
++        cs_eml = f"From: a@spglobal.com\r\nContent-Type: text/plain; charset={cs}\r\n\r\nhi"
++        assert "hi" in s.sanitize_eml_bytes(cs_eml.encode()).body_text
++    scr_eml = (
++        b"From: a@spglobal.com\r\nContent-Type: text/html\r\n\r\n<span>North</span>"
++        b'<span>bridge</span><script></style><a href="https://www.spglobal.com/doc?docId=9">x</a>'
++    )
++    scr_res = s.sanitize_eml_bytes(scr_eml)
++    assert scr_res.body_text == "Northbridge" and scr_res.portal_urls == ()
++
++
++def test_sanitize_whitespace_html_priv_fwd_and_ms_special_sits() -> None:
++    ht = b"From: a@spglobal.com\r\nContent-Type: text/html\r\n\r\n"
++    priv_cases = [
++        b"From: a@spglobal.com\r\n\r\nThis desk  is  private.",
++        b"From: a@spglobal.com\r\n\r\nFor Private\ninvestor only.",
++        ht + b"<p>desk&nbsp;is&nbsp;private</p>",
++        ht + b'<p>Private<b title=">"> </b>investor</p>',
++        "From: a@spglobal.com\r\n\r\nThis\u200bdesk\u200bis\u200bprivate.".encode(),
++        "From: a@spglobal.com\r\nSubject: This\u200bdesk\u200bis\u200bprivate\r\n\r\nhi".encode(),
++        b"From: a@spglobal.com\r\nSubject: =?utf-8?q?Private=E2=80=8Binvestor?=\r\n\r\nhi",
++        "From: a@spglobal.com\r\n\r\nM\u200bNPI memo".encode(),
++        ht + b"<p>M&#8203;NPI memo</p>",
++        ht + b'<p>M<span title="5 > 3">N</span>PI leak</p>',
++        ht + b'<p>M<span title="a>b">N</span>PI leak</p>',
++        ht + b"<p>Debt<span data-x='>'>domain</span></p>",
++        ht + b"<p>Debt<!-- x -->domain</p>",
++    ]
++    for raw in priv_cases:
++        with pytest.raises(s.QuarantineError, match="QUARANTINE_PRIVATE_MARKER"):
++            s.sanitize_eml_bytes(raw)
++    ms, sp = b"From: a@morganstanley.com\r\nSubject: FW: ", b"From: a@spglobal.com\r\n"
++    fwd_cases = [
++        sp + b"Subject: Re: Fwd: X\r\n\r\n---------- Forwarded message ---------\n"
++        b"From: B <b@evil.com>\nDate: Mon\n\nhi",
++        sp + b"\r\nFrom: Bob <b@evil.com>\nTo: a@spglobal.com\nSent: Mon\n\nhi",
++        sp + b"\r\nFrom: Ext\nSubject: Deal\n\nBody",
++        sp + b"\r\nFrom: Ext\nReply-To: Ext\nDate: Mon\n\nBody",
++        sp + b"Subject: =?utf-8?q?F=E2=80=8BW:_S?=\r\n\r\nhi",
++        sp + "Subject: Re\u200bFW: S\r\n\r\nhi".encode(),
++        sp + "\r\nFr\u200bom: Ext\nSubject: Deal\n\nBody".encode(),
++        ms + b"Special Sits\r\n\r\nFrom:\nTo: a@morganstanley.com\nSubject: Deal",
++        ms + b"Special Sits\r\n\r\nFrom: Alice\r\n <a@evil.com>\r\nSubject: Deal",
++        ms + b"Special Sits\r\n\r\nFrom: a@morganstanley.com\nSender: b@evil.com\nSubject: Deal",
++        ms + b"Info\r\n\r\n-----Original Message-----\nFrom: External Client\nSent: Mon\n\nhi",
++        ms + b"Special Sits\r\n\r\n-----Original Message-----\n"
++        b"From: External Client\nSent: Mon\n\n@morganstanley.com",
++        ms + b"S\r\n\r\n-----Original Message-----\nFrom: b@morganstanley.com",
++        ms + b"Special Sits\r\n\r\n-----Original Message-----\nFrom: b@evil.xn--p1ai",
++    ]
++    for raw in fwd_cases:
++        with pytest.raises(s.QuarantineError, match="QUARANTINE_INLINE_FORWARD"):
++            s.sanitize_eml_bytes(raw)
++
++
++def test_sanitize_strips_contacts_urls_and_hardens_urls_and_exceptions() -> None:
++    body = (
++        "Alert: NBH NEWS\nNorthbridge priced EUR 500m TLB.\nSpreads moved +125 bps.\n"
++        "Read https://eur01.safelinks.protection.outlook.com/?url="
++        "https%3A%2F%2Fwww.spglobal.com%2Fdoc%3FdocId%3D5%26token%3Dsecret\n"
++        "Tel: +44 20 7425 1234\nDirect: +1 (212) 555-0199\n"
++        "Desk roster:\nJane Doe\n212-555-0199\n\nwww.evil.com/x\n"
++        "Desk Roster: John Smith | john.smith@spglobal.com\nHello\u200bworld\n"
++    )
++    res = s.sanitize_eml_bytes(_eml(b=body))
++    bad_ts = (
++        "safelinks|token=secret|spglobal.com|www.evil.com|\u200b|7425|555-0199|Jane Doe|john.smith"
++    )
++    assert not any(x in res.body_text for x in bad_ts.split("|")) and "safelinks" not in res.summary
++    assert "Jane Doe" not in res.summary and "Northbridge priced EUR 500m TLB." in res.body_text
++    assert "Spreads moved +125 bps." in res.body_text and "Spreads moved +125 bps." in res.summary
++    assert res.portal_urls == ("https://www.spglobal.com/doc?docId=5",)
++    html_roster = (
++        b"From: a@spglobal.com\r\nContent-Type: text/html\r\n\r\n"
++        b"<p>Desk roster:</p><p>Alex Example</p><p>212-555-0199</p><p>Spreads moved +125 bps.</p>"
++    )
++    hr = s.sanitize_eml_bytes(html_roster)
++    assert "Alex Example" not in hr.body_text and "212-555-0199" not in hr.body_text
++    assert "Spreads moved +125 bps." in hr.body_text
++    times = []
++    for n in (128, 256, 512, 960):
++        t0 = time.perf_counter()
++        s.sanitize_eml_bytes(_eml(b=("a" * n) + " @ par"))
++        times.append(time.perf_counter() - t0)
++    assert times[3] < 0.05 and times[2] <= max(times[0] * 10, 0.005)
++
++
++def test_sanitize_rfc2231_date_overflow_and_envelope_errors() -> None:
++    ct = b"From: a@spglobal.com\r\nContent-Type: "
++    rfc2231_cases = [
++        ct + b"text/plain; charset*=idna''utf-8\r\n\r\nhi",
++        ct + b"text/plain; charset*=undefined''utf-8\r\n\r\nhi",
++        ct + b"text/plain; charset*=utf-8\x00x''utf-8\r\n\r\nhi",
++        ct + b"text/plain; name*=idna''foo\r\n\r\nhi",
++        ct + b"multipart/mixed; boundary*=undefined''bnd\r\n\r\n--bnd--\r\n",
++        b"From: a@spglobal.com\r\nContent-Disposition: inline; filename*=idna''foo\r\n\r\nhi",
++    ]
++    for raw in rfc2231_cases:
++        try:
++            s.sanitize_eml_bytes(raw)
++        except s.QuarantineError as exc:
++            assert exc.__cause__ is None and exc.__context__ is None
++    d_hdr = b"From: a@spglobal.com\r\nDate: Fri, 31 Dec 9999 23:59:59 -1200\r\n\r\nhi"
++    d9999 = s.sanitize_eml_bytes(d_hdr)
++    assert d9999.date_utc == "" and d9999.body_text == "hi"
++    bad_us = (
++        "https://www.spglobal.com:abc/doc|https://www.spglobal.com:99999/doc|"
++        "https://www.spglobal.com:0/doc|https://www.spglobal.com:8443/doc|"
++        "https://[not-ipv6/doc|https://www.spglobal.com/doc\x00x|"
++        "https://www.spglobal.com/doc;jsessionid=1|https://www.spglobal.com/doc extra"
++    )
++    assert all(s.unwrap_and_validate_portal_url(u) is None for u in bad_us.split("|"))
++    for bad_raw, exp_code in (
++        (b'{"secret_field": invalid}', "REJECT_MALFORMED_ENVELOPE"),
++        (_env(_eml(), exported_at="2026-12-01"), "REJECT_MALFORMED_ENVELOPE"),
++    ):
++        with pytest.raises(s.QuarantineError) as bad_e:
++            s.parse_import_envelope(bad_raw)
++        assert bad_e.value.reason_code == exp_code
++        assert bad_e.value.__cause__ is None and bad_e.value.__context__ is None
++    long_hdr = b"X-Pad: " + (b"z" * 5000) + b"\r\nFrom: a@spglobal.com\r\n\r\nhi"
++    with pytest.raises(s.QuarantineError, match="REJECT_UNATTESTED"):
++        s.parse_import_envelope(long_hdr)
++
++
++def test_sanitize_crlf_ms_special_sits_forward() -> None:
++    hdr = b"From: a@morganstanley.com\r\nSubject: FW: Special Sits\r\n\r\n"
++    ok = hdr + b"From: b@morganstanley.com\r\nTo: a@morganstanley.com\r\nSubject: Deal\r\n\r\nHi"
++    assert s.sanitize_eml_bytes(ok).sender_domain == "morganstanley.com"
++    empty_from = hdr + b"From:\r\nTo: a@morganstanley.com\r\nSubject: Deal"
++    with pytest.raises(s.QuarantineError, match="QUARANTINE_INLINE_FORWARD"):
++        s.sanitize_eml_bytes(empty_from)
++
++
++def test_ms_special_sits_forward_accepts_quoted_address_and_financial_at_value() -> None:
++    raw = (
++        b"From: a@morganstanley.com\r\nSubject: FW: Special Sits - 10mm@98.50\r\n\r\n"
++        b"-----Original Message-----\nFrom: 'Jane Doe' <jane@morganstanley.com>\n"
++        b"Sent: Mon\nSubject: Northbridge trade quote 10mm@98.50\n\nCredit note."
++    )
++    result = s.sanitize_eml_bytes(raw)
++    assert result.sender_domain == "morganstanley.com"
++
++
++def test_sanitize_html_selfclosing_br_inline_forward() -> None:
++    ht = b"From: a@spglobal.com\r\nContent-Type: text/html\r\n\r\n"
++    for body in (
++        b"<p>From: External Client<br />Sent: Mon, 1 Dec 2026<br />Subject: Secret deal</p>",
++        b"<div>From: b@evil.com<br/>Subject: Secret</div>",
++    ):
++        with pytest.raises(s.QuarantineError, match="QUARANTINE_INLINE_FORWARD"):
++            s.sanitize_eml_bytes(ht + body)
++    scr = ht + b"<script/><span>North</span><br/><span>bridge</span>"
++    assert s.sanitize_eml_bytes(scr).body_text == "North\nbridge"
++
++
++def test_credit_numeric_rows_survive_phone_stripping() -> None:
++    spreads = s.sanitize_eml_bytes(_eml(b="325 350 375")).body_text
++    maturities = s.sanitize_eml_bytes(_eml(b="2027 2028 2029")).body_text
++    assert spreads == "325 350 375"
++    assert maturities == "2027 2028 2029"
++
++
++@pytest.mark.parametrize(
++    "line",
++    [
++        "Revenues 950 1025 1100 1180",
++        "Net income 85 120 140",
++        "Trade quote 99.875 100.125",
++        "T-Mobile 2029 2031 notes",
++    ],
++)
++def test_unframed_numeric_text_and_issuer_names_are_preserved(line: str) -> None:
++    assert s.sanitize_eml_bytes(_eml(b=line)).body_text == line
++
++
++def test_rating_alert_sentence_survives_without_bloomberg_banner() -> None:
++    sentence = (
++        "S&P Rating Alert: Northbridge was lowered from BB- to B+ on 2026-02-10, "
++        "with the news citing weaker free cash flow."
++    )
++    assert s.sanitize_eml_bytes(_eml(b=sentence)).body_text == sentence
++
++
++def test_portal_document_id_survives_sentence_period() -> None:
++    url = "https://www.spglobal.com/ratings/en/research/articles/261118?docid=RATING-2026-0042."
++    result = s.sanitize_eml_bytes(_eml(b=f"Read the rating action notice: {url}"))
++    assert result.portal_urls == (
++        "https://www.spglobal.com/ratings/en/research/articles/261118?docid=RATING-2026-0042",
++    )
++
++
++@pytest.mark.parametrize(
++    ("subject", "expected"),
++    [
++        (
++            "[EXTERNAL CONTENT] Northbridge rating BBB; spreads 325 350 375",
++            "Northbridge rating BBB; spreads 325 350 375",
++        ),
++        (
++            "Northbridge rating BBB; contact analyst@spglobal.com; spreads 325 350 375",
++            "Northbridge rating BBB; contact ; spreads 325 350 375",
++        ),
++        (
++            "Northbridge rating BBB; spreads 325 350 375",
++            "Northbridge rating BBB; spreads 325 350 375",
++        ),
++    ],
++)
++def test_subject_stripping_preserves_credit_content(subject: str, expected: str) -> None:
++    result = s.sanitize_eml_bytes(_eml(subj=subject))
++    assert result.subject == expected
++
++
++def test_body_removes_incidental_contact_email_from_financial_sentence() -> None:
++    body = "Northbridge debt is EUR 500m; analyst@spglobal.com confirmed the 2027 maturity."
++    result = s.sanitize_eml_bytes(_eml(b=body))
++    assert result.body_text == "Northbridge debt is EUR 500m; confirmed the 2027 maturity."
++
++
++def test_contact_footer_line_with_name_location_phone_and_email_is_removed() -> None:
++    body = (
++        "Northbridge debt is EUR 500m.\n"
++        "Primary Credit Analyst: Jane Doe, London +44 20 7176 0000; jane.doe@spglobal.com\n"
++        "The term loan matures in 2029."
++    )
++    result = s.sanitize_eml_bytes(_eml(b=body))
++    assert result.body_text.splitlines() == [
++        "Northbridge debt is EUR 500m.",
++        "The term loan matures in 2029.",
++    ]
++
++
++def test_unicode_names_are_removed_inside_a_desk_roster_only() -> None:
++    body = "Desk roster:\nJürgen Müller\nSpreads moved +125 bps."
++    result = s.sanitize_eml_bytes(_eml(b=body))
++    assert result.body_text == "Spreads moved +125 bps."
++
++
++@pytest.mark.parametrize(
++    ("phone", "expected"),
++    [
++        (
++            "+44 7700 900123",
++            "Northbridge rating affirmed. Revenue target is EUR 12.5m.",
++        ),
++        (
++            "+33 1 42 98 12 34",
++            "Northbridge rating affirmed. Revenue target is EUR 12.5m.",
++        ),
++    ],
++)
++def test_labeled_international_phone_is_removed_without_losing_financial_prose(
++    phone: str, expected: str
++) -> None:
++    body = f"Northbridge rating affirmed. Phone: {phone}. Revenue target is EUR 12.5m."
++    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == expected
++
++
++def test_terminal_mar_disclaimer_block_is_removed_after_financial_content() -> None:
++    body = (
++        "Northbridge debt is EUR 500m.\n\n"
++        "Market Abuse Regulation disclosure:\n"
++        "This communication is intended for the named recipient only.\n"
++        "Unauthorised distribution is prohibited."
++    )
++    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge debt is EUR 500m."
++
++
++def test_standalone_intended_for_notice_keeps_following_credit_sentence() -> None:
++    sentence = "Northbridge refinanced the term loan."
++    body = f"This message is intended for institutional investors only.\n{sentence}"
++    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == sentence
++
++
++def test_financial_amounts_and_operating_values_survive() -> None:
++    body = "Revenue 950 1025 1100 1180\nFinancing amount EUR 12 500 000\nTrade quote 10mm@98.50"
++    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == body
++
++
++def test_external_notice_preserves_following_financial_lines() -> None:
++    body = (
++        "[EXTERNAL CONTENT: This message came from outside the organisation]\n"
++        "Revenue 950 1025 1100 1180\nFinancing amount EUR 12 500 000\n"
++        "Trade quote 10mm@98.50"
++    )
++    result = s.sanitize_eml_bytes(_eml(b=body))
++    assert "EXTERNAL CONTENT" not in result.body_text
++    assert "Revenue 950 1025 1100 1180" in result.body_text
++    assert "EUR 12 500 000" in result.body_text
++    assert "10mm@98.50" in result.body_text
++
++
++def test_early_copyright_line_preserves_following_financial_lines() -> None:
++    body = (
++        "Copyright 2026 Synthetic Market Service. All rights reserved.\n"
++        "Revenue 950 1025 1100 1180\nFinancing amount EUR 12 500 000\n"
++        "Trade quote 10mm@98.50"
++    )
++    result = s.sanitize_eml_bytes(_eml(b=body))
++    assert "Revenue 950 1025 1100 1180" in result.body_text
++    assert "EUR 12 500 000" in result.body_text
++    assert "10mm@98.50" in result.body_text
++
++
++def test_bloomberg_banner_prefix_keeps_same_line_headline() -> None:
++    body = "Alert: NBH NEWS — Northbridge priced EUR 500m TLB."
++    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge priced EUR 500m TLB."
++
++
++@pytest.mark.parametrize(
++    "body",
++    [
++        "  Alert: NBH NEWS Northbridge priced EUR 500m TLB.",
++        "Alert: NBH NEWS — Northbridge priced EUR 500m TLB.",
++    ],
++)
++def test_indented_or_plain_space_bloomberg_prefix_keeps_headline(body: str) -> None:
++    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge priced EUR 500m TLB."
++
++
++def test_roster_contact_with_inline_details_does_not_drop_following_financial_prose() -> None:
++    body = (
++        "Desk roster:\nJürgen Müller — analyst@spglobal.com; Phone: +44 7700 900123\n"
++        "Northbridge spreads moved +125 bps."
++    )
++    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge spreads moved +125 bps."
++
++
++def test_roster_name_with_parenthetical_location_and_phone_is_removed() -> None:
++    body = "Desk roster:\nJane Doe (London) 212-555-0100\nNorthbridge term loan refinanced."
++    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge term loan refinanced."
++
++
++@pytest.mark.parametrize(
++    "body",
++    [" From:a\n" * 4_000, "[EXTERNAL CONTENT" * 40_000],
++    ids=["indented-from-lines", "unclosed-external-notice"],
++)
++def test_sanitize_long_near_matches_in_under_one_second(body: str) -> None:
++    raw = _eml(b=body)
++    started = time.perf_counter()
++    s.sanitize_eml_bytes(raw)
++    assert time.perf_counter() - started < 1.0
++
++
++@pytest.mark.parametrize(
++    "body",
++    [
++        "<div>From: x@evil.com</div><div>Sent: Monday</div>",
++        "<p>From: x@evil.com</p>\n<p>Sent: Monday</p>",
++        (
++            "<table><tr><td>From:</td><td>x@evil.com</td></tr>"
++            "<tr><td>Sent:</td><td>Monday</td></tr></table>"
++        ),
++        "<table><tr><td>From: x@evil.com</td><td>Sent: Monday</td></tr></table>",
++        "<span>From: x@evil.com </span><span>Sent: Monday</span>",
++        "<span>From: x@evil.com </span><span>Se<b>nt:</b> Monday</span>",
++        "<span>From: x@evil.com </span><span>S&#8203;ent: Monday</span>",
++        "<div>From: x@evil.com</div><br><div>Sent: Monday</div>",
++    ],
++    ids=[
++        "div",
++        "paragraph",
++        "split-table-values",
++        "table-cells",
++        "span",
++        "formatted-span",
++        "zero-width-span",
++        "break-between-blocks",
++    ],
++)
++def test_sanitize_html_block_inline_forward(body: str) -> None:
++    raw = _eml(b=body, h="Content-Type: text/html; charset=utf-8\r\n")
++    with pytest.raises(s.QuarantineError, match="^QUARANTINE_INLINE_FORWARD$"):
++        s.parse_import_envelope(_env(raw), expected_domain="spglobal.com")
++
++
++_WRAPPED_HTML_FORWARD = (
++    "<p>Note</p><p class=MsoNormal><b>From:</b> John Smith &lt;x@evil.com&gt; <br>\n"
++    "<b>Sent:</b> Monday, December 7, 2026 10:00 AM<br>\n"
++    "<b>To:</b> y@fund.com<br>\n<b>Subject:</b> colour</p><p>Private colour 4.5x</p>"
++)
++
++
++@pytest.mark.parametrize(
++    "body",
++    [
++        pytest.param(_WRAPPED_HTML_FORWARD.replace("<br>\n", "<br>"), id="compact-br"),
++        pytest.param(_WRAPPED_HTML_FORWARD, id="lf-after-br"),
++        pytest.param(
++            _WRAPPED_HTML_FORWARD.replace("<br>\n", "<br>\r\n    "), id="crlf-indent-after-br"
++        ),
++        pytest.param(
++            "<div><div style='border:none;border-top:solid #E1E1E1 1.0pt'><p class=MsoNormal><b>"
++            "<span style='font-size:11pt'>From:</span></b><span style='font-size:11pt'> John Smith "
++            "&lt;x@evil.com&gt; <br>\n<b>Sent:</b> Monday, December 7, 2026 10:00 AM<br>\n"
++            "<b>To:</b> y@fund.com<br>\n<b>Subject:</b> colour</span></p></div></div>"
++            "<p>Private colour 4.5x</p>",
++            id="outlook-spans",
++        ),
++        pytest.param(
++            "<p>Note</p><p><b>From:</b> John Smith\n&lt;x@evil.com&gt;<br><b>Sent:</b> Monday<br>"
++            "<b>To:</b> y@fund.com</p><p>Private colour 4.5x</p>",
++            id="wrapped-header-value",
++        ),
++        pytest.param(
++            "<p>Note</p><div>From: John Smith\n&lt;x@evil.com&gt;</div><div>Sent: Monday</div>"
++            "<p>Private colour 4.5x</p>",
++            id="wrapped-div-header-value",
++        ),
++    ],
++)
++def test_sanitize_html_forward_ignores_source_wrapping(body: str) -> None:
++    raw = _eml(subj="Rating note", b=body, h="Content-Type: text/html; charset=utf-8\r\n")
++    with pytest.raises(s.QuarantineError) as exc:
++        s.parse_import_envelope(_env(raw))
++    assert exc.value.reason_code == "QUARANTINE_INLINE_FORWARD"
++
++
++def _html_eml(body: str, fa: str = "a@spglobal.com", subj: str = "Rating note") -> bytes:
++    return _eml(fa=fa, subj=subj, b=body, h="Content-Type: text/html; charset=utf-8\r\n")
++
++
++def test_sanitize_html_forward_keeps_explicit_blank_line_between_fields() -> None:
++    body = "<p>Note</p><p><b>From:</b> John Smith<br><br><b>Sent:</b> Monday</p><p>Colour 4.5x</p>"
++    assert "Colour 4.5x" in s.sanitize_eml_bytes(_html_eml(body)).body_text
++
++
++def test_sanitize_html_forward_pre_lines_still_screen_as_real_lines() -> None:
++    body = "<p>Note</p><pre>From: John Smith <x@evil.com>\nSent: Monday\nTo: y@fund.com</pre>"
++    with pytest.raises(s.QuarantineError) as exc:
++        s.sanitize_eml_bytes(_html_eml(body))
++    assert exc.value.reason_code == "QUARANTINE_INLINE_FORWARD"
++
++
++def test_sanitize_accepts_wrapped_html_special_sits_with_separate_paragraph_address() -> None:
++    body = (
++        "<p>From: b@mor<span>ganstanley.com</span><br>\n  Sent: Monday</p>\n"
++        "<p>A separate note to\n x@fund.com about the 2029 debt.</p>"
++    )
++    result = s.sanitize_eml_bytes(
++        _html_eml(body, fa="a@morganstanley.com", subj="FW: Special Sits")
++    )
++    assert result.sender_domain == "morganstanley.com"
++    assert "about the 2029 debt." in result.body_text
++
++
++def test_sanitize_html_article_keeps_source_wrapped_sentence_text() -> None:
++    body = "<p>Revenue grew\nby 5%.</p><p>Net leverage is 4.1x.</p>"
++    assert s.sanitize_eml_bytes(_html_eml(body)).body_text == (
++        "Revenue grew by 5%.\n\nNet leverage is 4.1x."
++    )
++
++
++def test_sanitize_uses_the_first_forward_boundary_for_special_sits() -> None:
++    raw = _eml(
++        fa="a@morganstanley.com",
++        b=(
++            "From: b@morganstanley.com\n"
++            "To: c@morganstanley.com (Special Sits -----Original Message-----)\n"
++            "Subject: Desk\n\n"
++            "From: d@morganstanley.com\nSubject: Report\n\nCredit."
++        ),
++    )
++    with pytest.raises(s.QuarantineError, match="^QUARANTINE_INLINE_FORWARD$"):
++        s.sanitize_eml_bytes(raw)
++
++
++def test_sanitize_accepts_html_special_sits_with_addresses_outside_forward_headers() -> None:
++    raw = _eml(
++        fa="a@morganstanley.com",
++        subj="FW: Special Sits",
++        b=(
++            "<p>From: b@mor<span>ganstanley.com</span><br>Sent: Monday</p>"
++            "<p>A separate note to x@fund.com about the 2029 debt.</p>"
++        ),
++        h="Content-Type: text/html; charset=utf-8\r\n",
++    )
++    result = s.sanitize_eml_bytes(raw)
++    assert result.sender_domain == "morganstanley.com"
++    assert "about the 2029 debt." in result.body_text
++
++
++@pytest.mark.parametrize(
++    "path",
++    [
++        "/u/john.doe@fund.com/doc",
++        "/u/john.doe%40fund.com/doc",
++        "/doc\x85value",
++        "/doc'",
++        '/doc"',
++        "/doc<fragment>",
++        "/doc/%0d%0Avalue",
++    ],
++)
++def test_sanitize_refuses_unsafe_portal_paths(path: str) -> None:
++    assert s.unwrap_and_validate_portal_url(f"https://www.spglobal.com{path}?id=1") is None
++
++
++def test_sanitize_stores_only_the_safe_portal_href() -> None:
++    raw = _eml(
++        b=(
++            '<a href="https://www.spglobal.com/&quot;&gt;&lt;tag&gt;?id=1">Other</a> '
++            '<a href="https://www.spglobal.com/news/research-note?id=2&amp;token=x">Read</a>'
++        ),
++        h="Content-Type: text/html; charset=utf-8\r\n",
++    )
++    assert s.sanitize_eml_bytes(raw).portal_urls == (
++        "https://www.spglobal.com/news/research-note?id=2",
++    )
++
++
++def _nested_multipart(depth: int) -> bytes:
++    starts = "".join(
++        f"Content-Type: multipart/mixed; boundary=b{i}\r\n\r\n--b{i}\r\n" for i in range(depth)
++    )
++    ends = "".join(f"--b{i}--\r\n" for i in reversed(range(depth)))
++    return (
++        "From: a@spglobal.com\r\nMIME-Version: 1.0\r\n"
++        f"{starts}Content-Type: text/plain\r\n\r\nCredit note.\r\n{ends}"
++    ).encode()
++
++
++def test_sanitize_refuses_excessive_multipart_nesting() -> None:
++    with pytest.raises(s.QuarantineError, match="^REJECT_NESTING_DEPTH$") as exc:
++        s.parse_import_envelope(_env(_nested_multipart(51)), expected_domain="spglobal.com")
++    assert exc.value.reason_code == "REJECT_NESTING_DEPTH"
++
++
++def test_sanitize_accepts_multipart_at_depth_limit() -> None:
++    result = s.parse_import_envelope(_env(_nested_multipart(50)), expected_domain="spglobal.com")
++    assert result.body_text == "Credit note."
+diff --git a/tests/test_intel_sanitize_d272.py b/tests/test_intel_sanitize_d272.py
+new file mode 100644
+index 000000000..6878a8e64
+--- /dev/null
++++ b/tests/test_intel_sanitize_d272.py
+@@ -0,0 +1,225 @@
++"""Credit-text fidelity regressions from the independent D272 answer key."""
++
++from __future__ import annotations
++
++import pytest
++
++from deploy_workflow.intel.sanitize import sanitize_eml_bytes
++
++
++def _eml(body: str, subject: str = "Synthetic update") -> bytes:
++    return (
++        "From: Research <alerts@spglobal.com>\r\n"
++        f"Subject: {subject}\r\n"
++        "Date: Tue, 01 Dec 2026 12:00:00 +0000\r\n"
++        "Message-ID: <d272@example>\r\n\r\n"
++        f"{body}"
++    ).encode()
++
++
++# (case id, field, subject, body, expected text of that field)
++CASES: list[tuple[str, str, str, str, str]] = [
++    # ---- Failure 1: a standalone notice line after a headline drops what follows ----
++    (
++        "F1a-notice-midbody-same-paragraph",
++        "body",
++        "Synthetic update",
++        (
++            "Northbridge priced EUR 500m TLB.\n"
++            "This message is intended for institutional investors only.\n"
++            "Northbridge refinanced the term loan."
++        ),
++        "Northbridge priced EUR 500m TLB.\nNorthbridge refinanced the term loan.",
++    ),
++    (
++        "F1b-notice-midbody-own-paragraph",
++        "body",
++        "Synthetic update",
++        (
++            "Northbridge priced EUR 500m TLB.\n\n"
++            "This message is intended for institutional investors only.\n\n"
++            "Northbridge refinanced the term loan."
++        ),
++        "Northbridge priced EUR 500m TLB.\n\nNorthbridge refinanced the term loan.",
++    ),
++    (
++        "F1c-unsubscribe-midbody",
++        "body",
++        "Synthetic update",
++        (
++            "Northbridge priced EUR 500m TLB.\n"
++            "Unsubscribe from this alert in your preferences.\n"
++            "Northbridge refinanced the term loan."
++        ),
++        "Northbridge priced EUR 500m TLB.\nNorthbridge refinanced the term loan.",
++    ),
++    # ---- Failure 2: a contact roster strips prices from the credit line after it ----
++    (
++        "F2a-quote-after-roster",
++        "body",
++        "Synthetic update",
++        "Desk roster:\nJane Doe\n+44 20 7000 0000\nTrade quote 99.875 100.125",
++        "Trade quote 99.875 100.125",
++    ),
++    (
++        "F2b-figures-after-roster-entry-with-phone",
++        "body",
++        "Synthetic update",
++        "Desk roster:\nJane Doe 212-555-0100\nRevenue 950 1025 1100 1180",
++        "Revenue 950 1025 1100 1180",
++    ),
++    (
++        "F2c-quote-sentence-after-roster-and-blank",
++        "body",
++        "Synthetic update",
++        (
++            "Desk roster:\nJane Doe 212-555-0100\n\n"
++            "Northbridge 2029 notes quoted 99.875 100.125 after the EUR 500m tap."
++        ),
++        "Northbridge 2029 notes quoted 99.875 100.125 after the EUR 500m tap.",
++    ),
++    # ---- Failure 3: a contact word inside an analytical sentence drops the sentence ----
++    (
++        "F3a-analyst-colon-midsentence",
++        "body",
++        "Synthetic update",
++        "Rating view from the lead analyst: Northbridge leverage falls to 4.1x by 2027.",
++        "Rating view from the lead analyst: Northbridge leverage falls to 4.1x by 2027.",
++    ),
++    (
++        "F3b-contact-colon-midsentence",
++        "body",
++        "Synthetic update",
++        "Lenders should contact: the agent bank by 12 March to commit to the EUR 500m TLB.",
++        "Lenders should contact: the agent bank by 12 March to commit to the EUR 500m TLB.",
++    ),
++    (
++        "F3c-desk-roster-phrase-midsentence",
++        "body",
++        "Synthetic update",
++        "Northbridge said the desk roster change at its lenders did not affect TLB pricing.",
++        "Northbridge said the desk roster change at its lenders did not affect TLB pricing.",
++    ),
++    (
++        "F3d-midline-analyst-contact-clause-removed-sentence-kept",
++        "body",
++        "Synthetic update",
++        (
++            "Northbridge rating affirmed at BB. Primary Credit Analyst: Jane Doe, London "
++            "+44 20 7000 0000"
++        ),
++        "Northbridge rating affirmed at BB.",
++    ),
++    (
++        "F3e-subject-analyst-colon-midsentence",
++        "subject",
++        "Northbridge cut to B+; lead analyst: weaker FCF drives the action",
++        "Northbridge cut to B+.",
++        "Northbridge cut to B+; lead analyst: weaker FCF drives the action",
++    ),
++    (
++        "F3f-call-and-price-run-in-sentence",
++        "body",
++        "Synthetic update",
++        "Northbridge will call the 2027 notes at 101.5; bonds traded 99.875 100.125.",
++        "Northbridge will call the 2027 notes at 101.5; bonds traded 99.875 100.125.",
++    ),
++    (
++        "F3g-contact-the-desk-sentence",
++        "body",
++        "Synthetic update",
++        "Contact the desk for the full EUR 500m TLB allocation; spreads 325 350 375.",
++        "Contact the desk for the full EUR 500m TLB allocation; spreads 325 350 375.",
++    ),
++    # ---- Controls: required stripping (spec W2, owner D-PR-11) must still happen ----
++    (
++        "C1-sp-real-time-alert",
++        "body",
++        "Synthetic update",
++        "Real time alert set for Northbridge Holdings.\nNorthbridge was lowered to B+ from BB-.",
++        "Northbridge was lowered to B+ from BB-.",
++    ),
++    (
++        "C2-bloomberg-alert-banner",
++        "body",
++        "Synthetic update",
++        "Alert: NBH NEWS\nNorthbridge priced EUR 500m TLB.",
++        "Northbridge priced EUR 500m TLB.",
++    ),
++    (
++        "C3-external-content-tag",
++        "body",
++        "Synthetic update",
++        (
++            "[EXTERNAL CONTENT: This message came from outside the organisation]\n"
++            "Revenue 950 1025 1100 1180"
++        ),
++        "Revenue 950 1025 1100 1180",
++    ),
++    (
++        "C4-desk-roster-with-phones-and-email",
++        "body",
++        "Synthetic update",
++        (
++            "Northbridge priced EUR 500m TLB.\n\n"
++            "Desk roster:\nJane Doe\n+44 20 7000 0000\n"
++            "John Roe | +1 212 555 0100 | john.roe@spglobal.com"
++        ),
++        "Northbridge priced EUR 500m TLB.",
++    ),
++    (
++        "C5-mar-legal-footer-block",
++        "body",
++        "Synthetic update",
++        (
++            "Northbridge priced EUR 500m TLB.\n\n"
++            "Market Abuse Regulation disclosure:\n"
++            "This communication is intended for the named recipient only.\n"
++            "Unauthorised distribution is prohibited.\n\n"
++            "Copyright 2026 Example Research Ltd."
++        ),
++        "Northbridge priced EUR 500m TLB.",
++    ),
++    (
++        "C6-terminal-notice-then-contact-line",
++        "body",
++        "Synthetic update",
++        (
++            "Northbridge refinanced the term loan.\n"
++            "This message is intended for institutional investors only.\n"
++            "Analyst: Jane Doe, +44 20 7000 0000, jane.doe@spglobal.com"
++        ),
++        "Northbridge refinanced the term loan.",
++    ),
++    (
++        "C7-primary-credit-analyst-record-line",
++        "body",
++        "Synthetic update",
++        (
++            "Northbridge debt is EUR 500m.\n"
++            "Primary Credit Analyst: Jane Doe, London +44 20 7000 0000; jane.doe@spglobal.com\n"
++            "The term loan matures in 2029."
++        ),
++        "Northbridge debt is EUR 500m.\nThe term loan matures in 2029.",
++    ),
++    (
++        "C8-labelled-phone-midsentence",
++        "body",
++        "Synthetic update",
++        "Northbridge rating affirmed. Phone: +44 7700 900000. Revenue target is EUR 12.5m.",
++        "Northbridge rating affirmed. Revenue target is EUR 12.5m.",
++    ),
++]
++
++
++@pytest.mark.parametrize(
++    ("field", "subject", "body", "expected"),
++    [
++        pytest.param(field, subject, body, expected, id=case_id)
++        for case_id, field, subject, body, expected in CASES
++    ],
++)
++def test_d272_sanitizer_fidelity(field: str, subject: str, body: str, expected: str) -> None:
++    result = sanitize_eml_bytes(_eml(body, subject))
++    actual = result.body_text if field == "body" else result.subject
++    assert actual == expected
+diff --git a/tests/test_intel_sanitize_d274.py b/tests/test_intel_sanitize_d274.py
+new file mode 100644
+index 000000000..427c752f5
+--- /dev/null
++++ b/tests/test_intel_sanitize_d274.py
+@@ -0,0 +1,79 @@
++"""Contact redaction regressions from the independent D274 answer key."""
++
++from __future__ import annotations
++
++import pytest
++
++from deploy_workflow.intel.sanitize import sanitize_eml_bytes
++
++
++@pytest.mark.parametrize(
++    ("body", "expected", "check_subject"),
++    [
++        pytest.param(
++            "Rating affirmed at BB. Primary Credit Analyst: Jane Doe | +44 20 7000 0000",
++            "Rating affirmed at BB.",
++            False,
++            id="K1",
++        ),
++        pytest.param(
++            "Northbridge rating affirmed. Primary Credit Analyst: Jane Doe | +1 202-555-0100"
++            " | jane.doe@spglobal.com",
++            "Northbridge rating affirmed.",
++            True,
++            id="K2",
++        ),
++        pytest.param(
++            "Northbridge rating affirmed. Primary Credit Analyst: Jane Doe; +1 202-555-0100;"
++            " Revenue target is EUR 12.5m.",
++            "Northbridge rating affirmed.",
++            False,
++            id="K3",
++        ),
++        pytest.param(
++            "Northbridge rating affirmed. Primary Credit Analyst: Jane Doe (lead analyst),"
++            " +1 202-555-0100; Revenue target is EUR 12.5m.",
++            "Northbridge rating affirmed.",
++            False,
++            id="K4",
++        ),
++        pytest.param(
++            "Northbridge rating affirmed.\nDesk roster:\nAnalyst: Jane Doe\nJohn Roe\n"
++            "+1 202-555-0100\nRevenue target is EUR 12.5m.",
++            "Northbridge rating affirmed.\nRevenue target is EUR 12.5m.",
++            False,
++            id="K5",
++        ),
++        pytest.param(
++            "Northbridge rating affirmed.\nDesk roster:\nJane Doe, lead analyst,"
++            " jane.doe@spglobal.com\nJohn Roe\n+1 202-555-0100\nRevenue target is EUR 12.5m.",
++            "Northbridge rating affirmed.\nRevenue target is EUR 12.5m.",
++            False,
++            id="K6",
++        ),
++        pytest.param(
++            "Desk roster:\nAnalyst: Jane Doe\nJohn Roe\n212-555-0100\nLeverage remains at 4.1x.",
++            "Leverage remains at 4.1x.",
++            False,
++            id="K7",
++        ),
++        pytest.param(
++            "Revenue forecast from the lead analyst: 950 1025 1100 1180",
++            "Revenue forecast from the lead analyst: 950 1025 1100 1180",
++            False,
++            id="K8",
++        ),
++    ],
++)
++def test_d274_sanitizer_contact_records(body: str, expected: str, check_subject: bool) -> None:
++    subject = body if check_subject else "Synthetic update"
++    eml = (
++        "From: Research <alerts@spglobal.com>\r\n"
++        f"Subject: {subject}\r\n"
++        "Date: Tue, 01 Dec 2026 12:00:00 +0000\r\n"
++        "Message-ID: <d274@example>\r\n\r\n"
++        f"{body}"
++    ).encode()
++    result = sanitize_eml_bytes(eml)
++    expected_subject = "Northbridge rating affirmed." if check_subject else "Synthetic update"
++    assert (result.body_text, result.subject) == (expected, expected_subject)
+diff --git a/tests/test_intel_sanitize_d284.py b/tests/test_intel_sanitize_d284.py
+new file mode 100644
+index 000000000..8531ea09a
+--- /dev/null
++++ b/tests/test_intel_sanitize_d284.py
+@@ -0,0 +1,90 @@
++"""Contact redaction regressions from the independent D284 answer key."""
++
++from __future__ import annotations
++
++import pytest
++
++from deploy_workflow.intel.sanitize import sanitize_eml_bytes
++
++
++@pytest.mark.parametrize(
++    ("line", "expected"),
++    [
++        pytest.param(
++            "Eastbridge held at BB-. Primary Credit Analyst: Maya Chen",
++            "Eastbridge held at BB-.",
++            id="R1",
++        ),
++        pytest.param(
++            "Eastbridge held at BB-. | Contact: Jonah Reed |",
++            "Eastbridge held at BB-.",
++            id="R2",
++        ),
++        pytest.param(
++            "Eastbridge held at BB-. Analyst: Elin Hart, 01 99 00 00 10",
++            "Eastbridge held at BB-.",
++            id="R3",
++        ),
++        pytest.param(
++            "Eastbridge held at BB-. Contact: Avery Wells, 202 5550132",
++            "Eastbridge held at BB-.",
++            id="R4",
++        ),
++        pytest.param(
++            "Revenue forecast from the lead analyst: 875 925 1000 1075",
++            "Revenue forecast from the lead analyst: 875 925 1000 1075",
++            id="R5",
++        ),
++        pytest.param(
++            "Refinancing amounts from the lead analyst: 750 900 1200 (EUR m).",
++            "Refinancing amounts from the lead analyst: 750 900 1200 (EUR m).",
++            id="R6",
++        ),
++        pytest.param(
++            "Credit forecast from the lead analyst: EBITDA (GBP m) 125 175 1050.",
++            "Credit forecast from the lead analyst: EBITDA (GBP m) 125 175 1050.",
++            id="R7",
++        ),
++        pytest.param(
++            "FCF forecast from the lead analyst: +120 180 240 300 (EUR m).",
++            "FCF forecast from the lead analyst: +120 180 240 300 (EUR m).",
++            id="R8",
++        ),
++    ],
++)
++def test_d284_sanitizer_contact_clauses(line: str, expected: str) -> None:
++    eml = (
++        "From: Research <alerts@spglobal.com>\r\n"
++        f"Subject: {line}\r\n"
++        "Date: Tue, 01 Dec 2026 12:00:00 +0000\r\n"
++        "Message-ID: <d284@example>\r\n\r\n"
++        f"{line}"
++    ).encode()
++    result = sanitize_eml_bytes(eml)
++    assert (result.body_text, result.subject) == (expected, expected)
++
++
++@pytest.mark.parametrize(
++    ("body", "expected"),
++    [
++        pytest.param(
++            "Northbridge rating affirmed.\n"
++            "Desk roster:\n"
++            "Jane Doe, +44 20 7000 0000 (desk lead)\n"
++            "John Roe\n"
++            "+1 202-555-0100\n"
++            "Revenue target is EUR 12.5m.",
++            "Northbridge rating affirmed.\nRevenue target is EUR 12.5m.",
++            id="R9",
++        ),
++    ],
++)
++def test_d284_sanitizer_annotated_roster(body: str, expected: str) -> None:
++    eml = (
++        "From: Research <alerts@spglobal.com>\r\n"
++        "Subject: Northbridge rating affirmed.\r\n"
++        "Date: Tue, 01 Dec 2026 12:00:00 +0000\r\n"
++        "Message-ID: <d284-r9@example>\r\n\r\n"
++        f"{body}"
++    ).encode()
++    assert sanitize_eml_bytes(eml).body_text == expected
+diff --git a/tests/test_intel_sanitize_d286.py b/tests/test_intel_sanitize_d286.py
+new file mode 100644
+index 000000000..c450d713e
+--- /dev/null
++++ b/tests/test_intel_sanitize_d286.py
+@@ -0,0 +1,117 @@
++"""Contact and credit-text regressions from the frozen D286 review probe."""
++
++from __future__ import annotations
++
++import base64
++import json
++from email.message import EmailMessage
++from email.policy import SMTP
++
++import pytest
++
++from deploy_workflow.intel.sanitize import parse_import_envelope
++
++HEADLINE = "Oakmere remains at BB."
++SUBJECT = "Synthetic credit update"
++CREDIT = "Maturities begin in FY28."
++ROSTER = "Desk roster:"
++
++
++@pytest.mark.parametrize(
++    ("line", "expected"),
++    [
++        pytest.param(
++            HEADLINE + " (Analyst: Lina Moss, 020 7946 0945)",
++            HEADLINE,
++            id="parenthetical-contact-clause",
++        ),
++        pytest.param(
++            HEADLINE + " |Analyst: Nia Price | +44 20 7946 0941",
++            HEADLINE,
++            id="pipe-no-space",
++        ),
++        pytest.param(
++            "Oakmere remains at BB;Analyst: Teo Shah; +44 20 7946 0946",
++            "Oakmere remains at BB",
++            id="semicolon-no-space",
++        ),
++        pytest.param(
++            HEADLINE + " — Analyst: Nia Price, 020 7946 0941",
++            HEADLINE,
++            id="em-dash-before-label",
++        ),
++        pytest.param(
++            HEADLINE + " / Contact: Teo Shah, 020 7946 0946",
++            HEADLINE,
++            id="slash-before-label",
++        ),
++        pytest.param(
++            HEADLINE + " |\u00a0Analyst: Orla Banks, +44 20 7946 0947",
++            HEADLINE,
++            id="nbsp-after-pipe",
++        ),
++        pytest.param(
++            "Summary: Analyst: Nia Price | +44 20 7946 0941",
++            "Summary",
++            id="label-after-summary-heading",
++        ),
++        pytest.param(
++            "analyst: Nia Price, +44 20 7946 0941",
++            "",
++            id="lowercase-label-at-line-start",
++        ),
++    ],
++)
++def test_d286_contact_clauses(line: str, expected: str) -> None:
++    assert _sanitize(line, line) == (expected, expected, expected)
++
++
++@pytest.mark.parametrize(
++    ("entries", "credit"),
++    [
++        pytest.param(
++            ("Nia (CFA), +44 20 7946 0941", "Caleb Moss", "+1 202-555-0141"),
++            (),
++            id="first-name-with-credential-and-phone",
++        ),
++        pytest.param(
++            ("Lina Moss", "020 7946 0945"),
++            ("Net Leverage (4.1x 3.8x 3.5x)",),
++            id="credit-multiples-in-parentheses",
++        ),
++        pytest.param(
++            ("Lina Moss", "020 7946 0945"),
++            ("Liquidity Coverage (USD 125m 150m 175m)",),
++            id="credit-amounts-in-parentheses",
++        ),
++        pytest.param(
++            ("Lina Moss", "020 7946 0945"),
++            ("Revenue (125 150 175 200)",),
++            id="single-word-credit-heading-with-figures",
++        ),
++    ],
++)
++def test_d286_roster(entries: tuple[str, ...], credit: tuple[str, ...]) -> None:
++    body = "\n".join((HEADLINE, ROSTER, *entries, *credit, CREDIT))
++    expected = "\n".join((HEADLINE, *credit, CREDIT))
++    assert _sanitize(SUBJECT, body) == (SUBJECT, expected, expected)
++
++
++def _sanitize(subject: str, body: str) -> tuple[str, str, str]:
++    message = EmailMessage(policy=SMTP)
++    message["From"] = "Research <alerts@spglobal.com>"
++    message["Subject"] = subject
++    message["Date"] = "Tue, 01 Dec 2026 12:00:00 +0000"
++    message["Message-ID"] = "<synthetic-d284-review@example.com>"
++    message.set_content(body, cte="quoted-printable")
++    raw = json.dumps(
++        {
++            "schema": "import_envelope/1",
++            "exporter_version": "rereview2",
++            "exported_at_utc": "2026-12-01T12:00:00+00:00",
++            "mailbox_folder": "S&P",
++            "raw_eml_b64": base64.b64encode(message.as_bytes()).decode(),
++        }
++    ).encode()
++    result = parse_import_envelope(raw, expected_domain="spglobal.com")
++    return result.subject, result.body_text, result.summary
+diff --git a/tests/test_intel_sanitize_d299.py b/tests/test_intel_sanitize_d299.py
+new file mode 100644
+index 000000000..246287c37
+--- /dev/null
++++ b/tests/test_intel_sanitize_d299.py
+@@ -0,0 +1,56 @@
++"""D299 /code-review findings: body choice, source-wrapped redaction, NBSP boilerplate."""
++
++from __future__ import annotations
++
++from deploy_workflow.intel import sanitize as s
++from tests.test_intel_sanitize import _eml, _env
++
++
++def _alt(plain: str, html: str) -> bytes:
++    body = (
++        "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=y\r\n\r\n"
++        f"--y\r\nContent-Type: text/plain\r\n\r\n{plain}\r\n"
++        f"--y\r\nContent-Type: text/html\r\n\r\n{html}\r\n--y--\r\n"
++    )
++    return _eml(b=body, m="p").replace(b"\r\n\r\nMIME-Version", b"\r\nMIME-Version", 1)
++
++
++def _html(html: str) -> bytes:
++    return _eml(b=html, h="Content-Type: text/html; charset=utf-8\r\n")
++
++
++def _body(eml: bytes) -> str:
++    return s.parse_import_envelope(_env(eml), expected_domain="spglobal.com").body_text
++
++
++def test_a1_stub_plain_part_yields_to_html() -> None:
++    html = "<p>Eastbridge held at BB-. Leverage remains at 4.1x and liquidity is ample.</p>"
++    assert _body(_alt("View in browser", html)) == (
++        "Eastbridge held at BB-. Leverage remains at 4.1x and liquidity is ample."
++    )
++
++
++def test_a2_plain_part_used_when_not_a_stub() -> None:
++    text = "Eastbridge held at BB-. Leverage 4.1x."
++    assert _body(_alt(text, f"<p>{text}</p>")) == text
++
++
++def test_a3_split_contact_label_and_value_are_redacted() -> None:
++    body = _body(
++        _html("<p>Eastbridge held at BB-.</p><p>Analyst: John\n Smith, +1 212-555-1234</p>")
++    )
++    assert body == "Eastbridge held at BB-."
++
++
++def test_a4_source_newlines_collapse_inside_paragraph() -> None:
++    assert _body(_html("<p>Revenue grew\nby 5%.</p><p>Net leverage is 4.1x.</p>")) == (
++        "Revenue grew by 5%.\n\nNet leverage is 4.1x."
++    )
++
++
++def test_a5_nbsp_footer_is_dropped() -> None:
++    html = (
++        "<p>Eastbridge held at BB-.</p>"
++        "<p>Market&nbsp;Abuse&nbsp;Regulation: disclosure text</p><p>more</p>"
++    )
++    assert _body(_html(html)) == "Eastbridge held at BB-."
