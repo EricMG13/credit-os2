@@ -5,6 +5,7 @@ import { asOfDate } from "@/pages/connected/runFigures";
 import { readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import type { FigureCell, LibraryDisplayRow, LibraryTableRow } from "./model";
+import { IssuerNameLink } from "../IssuerNameLink";
 import { qualifierSentences } from "./qualifiers";
 
 export type LibraryCellRender = {
@@ -16,6 +17,8 @@ export type LibraryCellRender = {
   completeness?: (row: LibraryTableRow) => ReactNode;
   /** The disclosure control: a button carrying aria-expanded. Gets the issuer display row. */
   expand: (row: Extract<LibraryDisplayRow, { kind: "issuer" }>) => ReactNode;
+  /** The folder of the issuer's latest completed report, or null with none. Absent: the name is plain text. */
+  reportFolder?: (row: LibraryTableRow) => string | null;
   /** The Open link and "View in Coverage" link. */
   open: (row: LibraryTableRow) => ReactNode;
   /** The figure's one source control. Optional: a caller without a source reader draws none. */
@@ -112,9 +115,13 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
       cell: issuerCell((display) => (
         <span className="inline-flex items-center gap-2 whitespace-nowrap">
           {render.expand(display)}
-          <span title={display.row.issuer} className="max-w-[14rem] truncate">
-            {display.row.issuer}
-          </span>
+          {render.reportFolder ? (
+            <IssuerNameLink name={display.row.issuer} folder={render.reportFolder(display.row)} />
+          ) : (
+            <span title={display.row.issuer} className="max-w-[14rem] truncate">
+              {display.row.issuer}
+            </span>
+          )}
         </span>
       )),
     },
