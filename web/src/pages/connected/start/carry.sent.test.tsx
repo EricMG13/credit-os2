@@ -10,6 +10,7 @@ import { webcrypto } from "node:crypto";
 import { StartRun } from "../StartRun";
 import { chooseControl } from "./testControls";
 import { CUSTOM_TEMPLATE } from "./customFixtures";
+import { BICS_FIXTURE } from "./connectedTesting";
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -33,7 +34,7 @@ type Body = {
 };
 
 /** A service holding one earlier run, `earlier`, with the given context; returns the summary bodies. */
-function service(context: Record<string, unknown>, level = "basic") {
+function service(context: Record<string, unknown>, level = "basic", match?: unknown) {
   const bodies: Body[] = [];
   const json = (value: unknown) => Promise.resolve(Response.json(value));
   vi.stubGlobal("crypto", webcrypto);
@@ -42,7 +43,8 @@ function service(context: Record<string, unknown>, level = "basic") {
     vi.fn((path: string, init?: RequestInit) => {
       const url = new URL(path, "http://service.test");
       const method = init?.method ?? "GET";
-      if (path === "/connected/context") return json({ ...template, submission_caps_usd: caps });
+      if (path === "/connected/context")
+        return json({ ...template, bics: BICS_FIXTURE, submission_caps_usd: caps });
       if (path === "/api/runs/earlier/inputs")
         return json({
           run: "earlier",
@@ -54,6 +56,8 @@ function service(context: Record<string, unknown>, level = "basic") {
           modules: [],
           max_turns: 32,
         });
+      if (path.startsWith("/connected/market/match"))
+        return json(match ?? { matchState: "unavailable", classification: null, loans: [] });
       if (path.startsWith("/api/issuers/"))
         return json({ latest_run: "", runs: 0, latest_as_of: "" });
       if (path.startsWith("/api/reference-portfolios")) return json({ portfolios: [] });
@@ -232,4 +236,65 @@ it("B26 a preset run's focus is offered and checked against the modules kept, no
     "Choose the focus again for the research question \u201cRun-rate savings?\u201d: Peer benchmark is not requested in this run.",
   );
   expect(screen.getByRole("heading", { name: "More context" })).toBeTruthy();
+});
+
+const legacyRun = {
+  as_of: "2024-12-31",
+  pathway: "lite_credit_assessment",
+  run_type: "research",
+  case_kind: "public",
+};
+
+it("D428 a copied free-text sector naming a BICS value is shown blank with the earlier-run hint and not sent as level 1", async () => {
+  const bodies = service({
+    identity: { ...base.identity, sector: "Industrials" },
+    run: legacyRun,
+  });
+  await openContext();
+  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+  await screen.findByRole("heading", { name: "More context" });
+  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+  expect(screen.getByLabelText("Sector level 1")).toHaveValue("");
+  expect(screen.getByText("Earlier run: Industrials. Choose a sector.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+  await waitFor(() => {
+    expect(bodies.length).toBeGreaterThan(0);
+  });
+  const identity = (bodies[0] as Body).context.identity as Record<string, unknown>;
+  expect(identity.sector).toBe("Industrials");
+  expect(identity).not.toHaveProperty("sector_l1");
+});
+
+it("D428 the RV Book match fills the selects of a run carrying only free-text sector", async () => {
+  const bodies = service(
+    { identity: { ...base.identity, sector: "Industrials" }, run: legacyRun },
+    "basic",
+    {
+      matchState: "unique",
+      classification: {
+        suggestedSector: "Telecommunications",
+        l1: "Communications",
+        l2: "Telecommunications",
+        bicsL1: "Communications",
+        bicsL2: "Telecommunications",
+      },
+      loans: [],
+    },
+  );
+  await openContext();
+  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+  await screen.findByRole("heading", { name: "More context" });
+  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+  await waitFor(() => {
+    expect(screen.getByLabelText("Sector level 1")).toHaveValue("Communications");
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+  await waitFor(() => {
+    expect(bodies.length).toBeGreaterThan(0);
+  });
+  expect((bodies[0] as Body).context.identity).toMatchObject({
+    sector: "Telecommunications",
+    sector_l1: "Communications",
+    sector_l2: "Telecommunications",
+  });
 });
