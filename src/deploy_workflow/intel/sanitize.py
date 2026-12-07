@@ -84,9 +84,8 @@ _DROP_LN_RE = re.compile(
     r"desk\s+roster\b|(?:credit\s+sales|trading\s+desk)\s*:)"
 )
 _CONTACT_LABEL_PATTERN = r"(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
-_CONTACT_LABEL_RE = re.compile(
-    rf"(?:^|(?<=[.!?;|,] )|(?<= - ))(?=[A-Z])(?i:{_CONTACT_LABEL_PATTERN})"
-)
+# A mid-line boundary requires punctuation. The underscore counts as punctuation.
+_CONTACT_LABEL_RE = re.compile(rf"(?:^|(?<=[^\w\s]|_)\s*(?=[A-Z]))(?i:{_CONTACT_LABEL_PATTERN})")
 _ROSTER_CONTACT_LABEL_RE = re.compile(_CONTACT_LABEL_PATTERN, re.IGNORECASE)
 _ROSTER_ANNOTATION_RE = re.compile(r"\([^()]{0,40}\)")
 _FOOTER_START_RE = re.compile(r"(?i)^(?:market abuse regulation|mar disclosure)\b")
@@ -324,7 +323,7 @@ def _strip_phone_tokens(
     return "".join(kept)
 
 
-def _is_roster_name(line: str) -> bool:
+def _is_roster_name(line: str, *, allow_single: bool = False) -> bool:
     if _NAME_RE.fullmatch(line):
         return True
     particles = {
@@ -349,7 +348,9 @@ def _is_roster_name(line: str) -> bool:
         "von",
     }
     tokens = [token for token in re.split(r"[\s,|/()]+", line.strip()) if token]
-    if len(tokens) < 2 or len(tokens) > 8:
+    # A phone-like figure run can leave an opening parenthesis in the residual.
+    min_tokens = 1 if allow_single and tokens == [line] else 2
+    if not min_tokens <= len(tokens) <= 8:
         return False
     has_name = False
     for token in tokens:
@@ -362,21 +363,44 @@ def _is_roster_name(line: str) -> bool:
     return has_name
 
 
+def _has_single_name_phone(line: str) -> bool:
+    if _PHONE_RE.search(line):
+        return True
+    match = _ROSTER_PHONE_RE.search(line)
+    if match is None:
+        return False
+    number = match[0]
+    # Long, unmarked digit runs after one word can be forecast rows.
+    return number.startswith(("+", "(")) or "-" in number or sum(map(str.isdecimal, number)) <= 11
+
+
 def _is_roster_entry(line: str) -> bool:
     if _ROSTER_CONTACT_LABEL_RE.match(line) or _EMAIL_RE.search(line):
         return True
     # Mask annotations at their original offsets. Roster lines contain no newlines.
-    masked_line = _ROSTER_ANNOTATION_RE.sub(lambda match: "\n" * len(match[0]), line)
-    residual = _strip_phone_tokens(line, True, masked_line=masked_line)
-    residual = residual.replace("\n", "").strip(" \t,;:<>.-—–|")
-    return not residual or (len(residual) <= 65 and _is_roster_name(residual))
+    masked_line = _ROSTER_ANNOTATION_RE.sub(
+        lambda match: (
+            match[0] if any(char.isdigit() for char in match[0]) else "\n" * len(match[0])
+        ),
+        line,
+    )
+    contact_removed = _strip_phone_tokens(line, True, masked_line=masked_line)
+    residual = contact_removed.replace("\n", "").strip(" \t,;:<>.-—–|")
+    if not residual:
+        return True
+    if len(residual) > 65:
+        return False
+    allow_single = masked_line != line or (contact_removed != line and _has_single_name_phone(line))
+    return _is_roster_name(residual, allow_single=allow_single)
 
 
 def _strip_contact_tail(line: str) -> str:
     if (label := _CONTACT_LABEL_RE.search(line)) is None:
         return line
     end = label.start()
-    while end and (line[end - 1].isspace() or line.endswith((",", ";", "|", " -"), 0, end)):
+    while end and (
+        line[end - 1].isspace() or line[end - 1] in ",;|/(:—–" or line.endswith(" -", 0, end)
+    ):
         end -= 1
     return line[:end]
 
