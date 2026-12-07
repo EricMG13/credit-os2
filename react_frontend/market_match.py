@@ -49,20 +49,33 @@ def _reply(
 _ABSENT = RvValue(None)
 
 
+def _cell_text(row: RvRow, header: str) -> str:
+    found = row.values.get(header, _ABSENT).value
+    return "" if found is None else str(found).strip()
+
+
 def _loans(rows: Sequence[RvRow]) -> list[dict[str, Any]]:
     """One entry per matched RV Book row, each cell as written; the parser stores the
-    "Bloomberg ID" header under the `Bloomberg` key (D352)."""
-    return [
-        {
-            "bloombergId": value_token(row.values.get("Bloomberg", _ABSENT)),
-            "figi": value_token(row.values.get("FIGI", _ABSENT)),
-            "loanType": value_token(row.values.get("Loan Type", _ABSENT)),
-            "ranking": value_token(row.values.get("Ranking", _ABSENT)),
-            "maturity": value_token(row.values.get("Maturity", _ABSENT)),
-            "size": value_token(row.values.get("Size", _ABSENT)),
-        }
-        for row in rows
-    ]
+    "Bloomberg ID" header under the `Bloomberg` key (D352). A row with neither a loan id nor a
+    FIGI is not a loan, and a row repeating an earlier (id, FIGI) pair is listed once."""
+    loans: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        key = (_cell_text(row, "Bloomberg"), _cell_text(row, "FIGI"))
+        if key == ("", "") or key in seen:
+            continue
+        seen.add(key)
+        loans.append(
+            {
+                "bloombergId": value_token(row.values.get("Bloomberg", _ABSENT)),
+                "figi": value_token(row.values.get("FIGI", _ABSENT)),
+                "loanType": value_token(row.values.get("Loan Type", _ABSENT)),
+                "ranking": value_token(row.values.get("Ranking", _ABSENT)),
+                "maturity": value_token(row.values.get("Maturity", _ABSENT)),
+                "size": value_token(row.values.get("Size", _ABSENT)),
+            }
+        )
+    return loans
 
 
 def _catalog(rows: Sequence[RvRow], mapping: TabMapping) -> dict[str, Any]:

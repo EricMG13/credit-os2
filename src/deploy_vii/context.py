@@ -621,7 +621,7 @@ class _Rules:
                 "identity.issuer_id",
                 "use lowercase letters, digits and hyphens only, not starting with a hyphen.",
             )
-        for name in ("guarantors", "aliases"):
+        for name in ("guarantors", "aliases", "sponsors"):
             for i, item in enumerate(getattr(ident, name)):
                 if not item.strip():
                     self.bad(f"identity.{name}[{i}]", "list items must not be empty.")
@@ -642,9 +642,6 @@ class _Rules:
             self.bad("identity.sector", "must equal the level 2 sector, or level 1 when none.")
 
     def sponsor_fields(self, ident: Identity) -> None:
-        for i, item in enumerate(ident.sponsors):
-            if not item.strip():
-                self.bad(f"identity.sponsors[{i}]", "list items must not be empty.")
         if ident.sponsors and ident.sponsor:
             self.bad("identity.sponsor", "must be empty when sponsors is given.")
 
@@ -652,7 +649,7 @@ class _Rules:
         seen: set[tuple[str, str]] = set()
         for i, loan in enumerate(ident.loan_ids):
             path = f"identity.loan_ids[{i}]"
-            key = (loan.bloomberg_id, loan.figi)
+            key = (loan.bloomberg_id.strip(), loan.figi.strip())
             if not (loan.bloomberg_id.strip() or loan.figi.strip()):
                 self.bad(path, "give a Bloomberg loan id or a FIGI.")
             elif key in seen:

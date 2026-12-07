@@ -110,3 +110,8 @@ def test_context_with_the_served_bics_key_is_refused() -> None:
     with pytest.raises(ContextRefused) as refused:
         load_context(json.dumps(data).encode())
     assert "bics" in str(refused.value)
+
+
+def test_loan_ids_differing_only_by_surrounding_space_are_a_repeat() -> None:
+    loans = [{"bloomberg_id": "BL1"}, {"bloomberg_id": "BL1 "}]
+    assert _paths(_problems(loan_ids=loans)) == {"identity.loan_ids[1]"}
