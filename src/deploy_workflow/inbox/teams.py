@@ -11,7 +11,7 @@ Off unless the launching environment sets both variables (``config_from_environm
     for the run start service, ``CONNECTED_PAGES`` for the connected app).
 
 What leaves the machine, to Microsoft: the issuer's name, the pathway, the analyst's name, times,
-counts, the cap and, for a finished run, the report's lead bottom line exactly as its module
+counts and, for a finished run, the report's lead bottom line exactly as its module
 wrote it, with whatever figures that sentence holds. Documents and source references are not
 sent. The launcher's child processes do not inherit the webhook (``runs.child_environment``).
 
@@ -55,7 +55,7 @@ from deploy_vii.registry import plan
 from deploy_workflow import platform_io
 from deploy_workflow.inbox import activity
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.inbox.runs import FORECAST_CODE, TEAMS_WEBHOOK_VARIABLE, Record, Status, cap_of
+from deploy_workflow.inbox.runs import FORECAST_CODE, TEAMS_WEBHOOK_VARIABLE, Record, Status
 from deploy_workflow.inbox.startup import StartupRefused
 from deploy_workflow.inbox.teams_brand import BAND, ICONS, LOCKUP, PILLS, SHAPES
 from deploy_workflow.run_events import EVENTS, read_events
@@ -89,7 +89,7 @@ _STATES: Mapping[str, str] = {
     "rejected": "Rejected",
 }
 _WHY_STOPPED: Mapping[str, str] = {
-    "capped": "Stopped at the cap before it finished.",
+    "capped": "Stopped at run limit before it finished.",
     "failed": "The run failed before it finished.",
     "interrupted": "The run was interrupted before it finished.",
     "rejected": "The run was not accepted.",
@@ -243,18 +243,18 @@ def due_slot(now: datetime) -> str:
 # a container or column. A tint is partly transparent, so Teams' own text stays readable on it in
 # the light and the dark theme alike.
 
-_BLUE, _DONE, _AMBER = (0, 26, 255), (29, 78, 216), (224, 168, 0)
-_RED, _GREY = (165, 76, 72), (127, 132, 141)
+_BLUE, _AMBER = (29, 78, 216), (180, 83, 9)
+_RED, _GREY = (220, 38, 38), (127, 132, 141)
 _TONE: Mapping[str, tuple[int, int, int]] = {
     "queued": _GREY,
     "running": _BLUE,
-    "finished": _DONE,
+    "finished": _BLUE,
     "failed": _RED,
     "capped": _AMBER,
     "rejected": _GREY,
     "interrupted": _AMBER,
 }
-_TINT_ALPHA = {_BLUE: 18, _AMBER: 30, _RED: 22, _DONE: 22, _GREY: 22}  # out of 255
+_TINT_ALPHA = {_BLUE: 18, _AMBER: 30, _RED: 22, _GREY: 22}  # out of 255
 _TRACK = (*_GREY, 64)
 _EDGE_PX, _EDGE_SPAN = 3, 1600  # a callout's left rule, and the widest a card is drawn
 _STRIPE_PX = 160  # 1px high, stretched: about 3px high on a card 480px wide
@@ -436,13 +436,6 @@ def _issuer(record: Record) -> str:
     return record.issuer_name or record.issuer_id or "Unnamed issuer"
 
 
-def _cap(record: Record) -> str:
-    try:
-        return f"USD {cap_of(record):.2f} cap"
-    except (ValueError, TypeError):
-        return ""  # a hand-edited record: the cap is left out, as Run activity shows none
-
-
 def _who_when(record: Record, at: str) -> list[tuple[str, str, str]]:
     found = [("person", "Started by", record.submitted_by), ("clock", "Time", _clock(at))]
     return [(icon, alt, text) for icon, alt, text in found if text]
@@ -479,11 +472,10 @@ def started_card(record: Record, link: Links, modules: int) -> Card:
         ("document", "Documents", f"{len(record.files)} docs"),
         ("layers", "Modules", f"{modules} modules"),
     ]
-    cap = _cap(record)
     body = [
         _title(_issuer(record), _pathway(record), _pill("running")),
         *_meta(_who_when(record, record.started_at)),
-        *_meta([*counts, *([("money", "Spending cap", cap)] if cap else [])]),
+        *_meta(counts),
     ]
     speak = f"Credit OS. Run started for {_issuer(record)}."
     return _card("running", body, ("Watch run", link.to("run", record.id)), link, speak)
@@ -500,8 +492,7 @@ def finished_card(record: Record, link: Links, done: tuple[int, int], lead: str)
 
 
 def stopped_card(record: Record, link: Links, done: tuple[int, int]) -> Card:
-    cap = _cap(record)
-    meta = [*_who_when(record, record.ended_at), *([("money", "Spending cap", cap)] if cap else [])]
+    meta = _who_when(record, record.ended_at)
     why = f"{_WHY_STOPPED[record.status]} {_NOT_PUBLISHED}"
     short = _text(f"{done[0]}/{done[1]} modules", size="Small", weight="Bolder", wrap=False)
     body = [
