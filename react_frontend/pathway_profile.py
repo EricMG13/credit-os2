@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PATHWAY_MODULES
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.inbox.runs import FORECAST_CODE
 
 log = logging.getLogger(__name__)
 
@@ -46,10 +47,26 @@ def typical_minutes(durations: list[float]) -> int | None:
     return int(statistics.median(durations) + 0.5) or None
 
 
+def _whole(record: runs.Record, pathway_modules: tuple[str, ...]) -> bool:
+    """D443: a start-page run may narrow its modules; only one that ran the whole pathway is timed.
+
+    ``modules`` empty is the pathway's modules. Otherwise the set must equal the approved preset
+    (``preset_modules``) or, on a record without one, the pathway's list. CP-MODEL publishes the
+    forecast with no model call, so it is left out of both sides of the comparison."""
+    if not record.modules:
+        return True
+    whole = record.preset_modules
+    if whole is None:
+        whole = pathway_modules
+    return {m for m in record.modules if m != FORECAST_CODE} == {
+        m for m in whole if m != FORECAST_CODE
+    }
+
+
 def profiles(layout: Layout) -> dict[str, dict[str, int | None]]:
     """``{pathway: {"typical_minutes": int | None, "depth": 1-5}}`` for the offered pathways."""
     offered = {
-        pathway: len(modules)
+        pathway: modules
         for pathway, modules in PATHWAY_MODULES.items()
         if pathway in PATHWAY_CAP_USD and pathway != CUSTOM and pathway not in DEACTIVATED_PATHWAYS
     }
@@ -57,14 +74,19 @@ def profiles(layout: Layout) -> dict[str, dict[str, int | None]]:
     records, _unreadable = runs.load_readable(layout)
     for record in records:
         # D443: a resumed run times only the tail it re-ran, so it is not a whole run.
-        if record.status == "finished" and record.pathway in offered and not record.resumed_from:
+        if (
+            record.status == "finished"
+            and record.pathway in offered
+            and not record.resumed_from
+            and _whole(record, offered[record.pathway])
+        ):
             minutes = _minutes(record)
             if minutes is not None and minutes >= 0:
                 found[record.pathway].append(minutes)
     return {
         pathway: {
             "typical_minutes": typical_minutes(found[pathway]),
-            "depth": depth(count, offered.values()),
+            "depth": depth(len(modules), [len(m) for m in offered.values()]),
         }
-        for pathway, count in offered.items()
+        for pathway, modules in offered.items()
     }
