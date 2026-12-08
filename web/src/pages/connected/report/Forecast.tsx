@@ -415,7 +415,9 @@ function CaseTile({
       {missing ? (
         <MissingValue subject={title} reason="not in this run" evidenceHref={evidenceHref} />
       ) : (
-        <p className="text-small text-text-secondary">Choose a case to see these figures.</p>
+        <p className="max-w-prose text-small text-text-secondary">
+          Choose a case to see these figures.
+        </p>
       )}
     </Tile>
   );
@@ -589,6 +591,7 @@ function ModelTiles({
       liquidity={liquidity}
       group={group}
       caseName={caseName}
+      units={units}
       source={source}
       schedule={{ ...schedule, entry: schedule.source.entry, trace: scheduleTrace }}
       showForecastLimitationsLink={Boolean(reportPage)}
@@ -661,9 +664,41 @@ function ModelTiles({
       </div>
     </Tile>
   );
+  const leverageSpan: 8 | 12 = reportPage ? 8 : 12;
+  const leverageCard =
+    one || (caseMode === "all" && leverage.measure && canCompareLeverage(leverage.measure)) ? (
+      <LeveragePath
+        span={leverageSpan}
+        measure={leverage.measure}
+        rows={leverage.rows}
+        group={group}
+        caseName={caseName}
+        schedule={{ ...schedule, gap: scheduleGap, trace: scheduleTrace }}
+        trace={
+          leverage.measure
+            ? source("Net leverage path", { row: leverage.measure.label, case: "" })
+            : undefined
+        }
+        noteTrace={(notes) =>
+          leverageNoteTrace(
+            source("Net leverage path", { row: leverage.measure?.label ?? "", case: "" }),
+            notes,
+            evidenceHref,
+          )
+        }
+      />
+    ) : (
+      <CaseTile
+        title="Net leverage path"
+        span={leverageSpan}
+        missing={missing}
+        evidenceHref={evidenceHref}
+      />
+    );
   if (!reportPage)
     return (
       <>
+        {leverageCard}
         {assumptions}
         {!input && (
           <CaseTile title="Assumptions by case" span={12} missing evidenceHref={evidenceHref} />
@@ -696,41 +731,13 @@ function ModelTiles({
           evidenceHref={evidenceHref}
         />
       )}
-      {assumptions}
+      {statement}
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12 lg:grid-rows-[auto_auto_auto_1fr]">
-        {one || (caseMode === "all" && leverage.measure && canCompareLeverage(leverage.measure)) ? (
-          <LeveragePath
-            measure={leverage.measure}
-            rows={leverage.rows}
-            group={group}
-            caseName={caseName}
-            schedule={{ ...schedule, gap: scheduleGap, trace: scheduleTrace }}
-            trace={
-              leverage.measure
-                ? source("Net leverage path", { row: leverage.measure.label, case: "" })
-                : undefined
-            }
-            noteTrace={(notes) =>
-              leverageNoteTrace(
-                source("Net leverage path", { row: leverage.measure?.label ?? "", case: "" }),
-                notes,
-                evidenceHref,
-              )
-            }
-          />
-        ) : (
-          <CaseTile
-            title="Net leverage path"
-            span={8}
-            missing={missing}
-            evidenceHref={evidenceHref}
-          />
-        )}
+        {leverageCard}
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-4 lg:row-span-4">
           {whatBreaks}
           {sourcesAndUses}
         </div>
-        {!input && <AssumptionsByCase document={null} />}
         <ScopeTile
           model={reportPage.model}
           source={source}
@@ -746,8 +753,9 @@ function ModelTiles({
           folder={run.folder}
           select={reportPage.select}
         />
+        {!input && <AssumptionsByCase document={null} />}
       </div>
-      {statement}
+      {assumptions}
     </>
   );
 }
@@ -898,8 +906,8 @@ export function ForwardForecast({
   const source = forecastSources(model, input, href, reading.selectedCase, units);
   return (
     <Bento>
-      {(cases.length > 1 || ownModels.length > 1 || replay || kinds.length > 0) && (
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 lg:col-span-12">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 lg:col-span-12">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <PeriodControl periods={periods} value={kind} onChange={setChosenKind} />
           {replay && (
             <div className="flex items-center gap-2">
@@ -927,7 +935,16 @@ export function ForwardForecast({
           )}
           <ForecastCaseSwitch cases={cases} current={current?.key} onSelect={setChosenCase} />
         </div>
-      )}
+        <Button
+          href="#forecast"
+          color="link-gray"
+          size="sm"
+          iconTrailing={ArrowRight}
+          className="shrink-0 whitespace-nowrap"
+        >
+          Open full Forecast tab
+        </Button>
+      </div>
       {model ? (
         <ModelTiles
           model={model}
