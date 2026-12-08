@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Lows batch: G2 Python analysis and tests
+
+- Gates (exit 0): `tests/test_cpos_cp1_check.py` (261), `tests/test_run_expectations*.py` (130), probes `probe_cp1_gross_profit`, `probe_cp1_gp_retained`, `probe_cp1_gross_profit_ordinary`, `601-amendments-name`; `quality_gate.py --base origin/main` and `--checks security` (0 findings).
+- #593 Low (gross-profit skip too broad: `_OTHER_COST_LINE`/`_OTHER_REVENUE_TOTAL` now name real extra cost or revenue-total rows): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #601 L1 (`_AMENDMENT_WORD` now `amendments?|amending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #598 Low (`gc.unfreeze` is global; Python offers no selective unfreeze): not fixed, reported.
+- Not verified: `601-amendments-name-base.py` (needs a scratch copy of the base module); other cost-of nouns beyond the listed allowlist are not treated as ambiguity.
+
 ## 2026-12-08 — Shaped Credit Narrative, Impeccable & Adversarial Remediation (`restore_credit_narrative`, base `8c1b80bc0` → `2110bd556`)
 
 - **Scope:** Full approved Revision 5 plan (`docs/rulings/2026-12-08-shaped-credit-narrative.md`, `docs/superpowers/specs/2026-12-08-shaped-credit-narrative.md`, `docs/superpowers/plans/2026-12-08-shaped-credit-narrative.md`, ledger run `shaped-credit-narrative-2026-12-08`; owner overrides: Neon `Model="inherit"` for all `mx-*`, concurrency cap 20x, D-01..D-08 defaults, `xloop=no`, `USD 0` paid LLM spend). PR 0 replay superseded by merged `#589`–`#593` on live `origin/main` (`8c1b80bc0`, preserving `#594` lazy `Modules` split, `#596` Teams, `#598` perf budget). Delivered across stacked `<= 800`-line commits: PR 1 (claim-first `narrativeModel.ts`, `ShapedNarrative`, `CommentaryGrid`, Overview D-01/`ModuleViewsRow`/C-09/`StressRow`/`DatesRow`, W-08 `TraceDrawer`/`PublishedTrace`), PR 2a (`BentoGrid` `items-start`, `ConfidenceGauge` D-05, `ModuleFrame`/`ReportContent`/`slotContent`), PR 2b (atomic `Modules.tsx` Tier 1/Tier 2 switch-over, 17 leads + `#594` `cp2gSlots`/`cp3Slots` cleanup, `reportView.ts` D216), PR 2c-1 (`CP-1`..`CP-1D`), PR 2c-2 (`CP-2`/`EdgeMap`, `CP-2A`, `CP-2E`/`CP-0`/`EventAxis`, `CP-3`/`CP-4`/Stage 05 rail), PR 3 (`News` open findings + `#modules/issuer-news` slug in `api.ts`, `Calendar` D-06/pagination/crowding, `EvidenceGaps` W-10, `Changes` N-04, `Forecast`/`CP-2G` C-08 with zero unlabelled delivery arithmetic, `ReportLibrary` Deliverables captions & `Run progress` pill), PR 4a (`Coverage`, `Charts & Compare` W-06, `Library` W-03, `EvidenceHub` W-02), and PR 4b (`Start Run` W-07/D-08/`run_expectations.py`, `Run Activity`/`Run Progress` C-12/`delivered-with-gaps`/`_cpnews_view_hash`, `Signal`, `Settings`, `Help`).
