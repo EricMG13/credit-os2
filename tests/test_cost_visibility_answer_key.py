@@ -7,7 +7,9 @@ account store between requests (the app reads the role on every request)."""
 
 from __future__ import annotations
 
+import copy
 import json
+import threading
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import asdict
@@ -261,3 +263,48 @@ def test_ak_c14_an_analyst_custom_run_launches_at_the_issued_cap(app, monkeypatc
     status, reply = _submit(server, sid, answers, summary["digest"])
     assert status == 200 and "cap" not in reply
     assert [record.cap for record in _records(server)] == ["37"]
+
+
+@pytest.mark.parametrize("role", ["admin", "analyst"])
+def test_a_repeated_submit_returns_the_taken_run_for_either_role(app, role) -> None:
+    """Probe c-b1a2_resubmit_idempotency: 'Submitting again is safe' holds for an Analyst too."""
+    server, accounts = app
+    _role(accounts, role)
+    shown = FULL_CAP if role == "admin" else None
+    sid, answers = _draft(server), answers_for()
+    summary = _summary(server, sid, answers, cap=shown)
+    first = _submit(server, sid, answers, summary["digest"], shown_cap=shown)
+    assert first[0] == 200, first
+    again = _submit(server, sid, answers, summary["digest"], shown_cap=shown)
+    assert again == first, f"{role}: repeat gave {again}, first gave {first}"
+    assert len(_records(server)) == 1
+
+
+def test_a_concurrent_summary_between_bind_and_record_leaks_no_figure(app, monkeypatch) -> None:
+    """Probe c-b1a2_submit_race_leak: the scheduler's changed-cap refusal reaches an Analyst
+    figure-free, with the same text as the service's."""
+    server, accounts = app
+    _role(accounts, "analyst")
+    sid, full = _draft(server), answers_for()
+    lite = copy.deepcopy(full)
+    lite["context"]["run"]["pathway"] = LITE
+    summary = _summary(server, sid, full, cap=None)
+    real_seal = submissions.seal
+    seen: list[object] = []
+
+    def seal_after_a_concurrent_summary(*args: Any, **kwargs: Any) -> Any:
+        if not seen:
+            out: list[object] = []
+            t = threading.Thread(
+                target=lambda: out.append(
+                    _call(server, "POST", f"/api/submissions/{sid}/summary", lite)
+                )
+            )
+            t.start(), t.join(30)
+            seen.append(out)
+        return real_seal(*args, **kwargs)
+
+    monkeypatch.setattr(submissions, "seal", seal_after_a_concurrent_summary)
+    _, reply = _submit(server, sid, full, summary["digest"])
+    assert "USD" not in str(reply), f"Analyst refusal states a figure: {reply}"
+    assert CHANGED in str(reply), reply

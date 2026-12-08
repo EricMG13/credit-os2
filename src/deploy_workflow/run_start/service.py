@@ -263,7 +263,7 @@ _RUN_FIELDS = (
 _DOWNLOADS = "/library/downloads/"
 _OFFICE_REFUSAL = "Use the authenticated application for office access. Run Start is local only."
 SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
-CAP_CHANGED = "The run limit changed since this summary. Review the run again."
+CAP_CHANGED = submissions.CAP_CHANGED
 
 
 def requires_preparer(method: str, path: str) -> bool:
@@ -426,6 +426,8 @@ class Handler(http_base.Handler):
             return
         if sid is None or pathway == submissions.CUSTOM or pathway in DEACTIVATED_PATHWAYS:
             return
+        if self._service.scheduler.record_of_submission(sid) is not None:
+            return  # already taken: a repeat Submit returns that run (the folder is released)
         ruled = PATHWAY_CAP_USD.get(pathway)
         approval = self._guarded(lambda: submissions.issued_approval(self._layout, sid))
         if ruled is not None and approval.digest and approval.cap != str(ruled):
