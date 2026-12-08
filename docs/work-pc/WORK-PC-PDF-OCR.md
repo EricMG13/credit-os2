@@ -1,7 +1,9 @@
 # Work-PC PDF, OCR, and PowerPoint Setup
 
-This guide complements [WORK-PC-INIT-PROMPT.md](WORK-PC-INIT-PROMPT.md) (which remains frozen as
-the 2026-11-16 audit-handoff baseline) and summarizes the approved PDF/OCR/PPTX runtime stack
+This guide complements the [go-live prompt](WORK-PC-GO-LIVE-PROMPT.md) (the 2026-11-16
+audit-handoff prompt stays frozen at
+[docs/audit/2026-11-16-final/work-pc-init-prompt.md](../audit/2026-11-16-final/work-pc-init-prompt.md))
+and summarizes the approved PDF/OCR/PPTX runtime stack
 established in [2026-11-29-work-pc-pdf-stack.md](../rulings/2026-11-29-work-pc-pdf-stack.md).
 
 ## Approved Runtime Stack
