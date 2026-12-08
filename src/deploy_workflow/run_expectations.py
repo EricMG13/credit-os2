@@ -157,7 +157,7 @@ _NOT_PRIMARY = _rx(
     r"\b(?:summary|memo\w*|certificate|compliance|comparison|redline|blackline|schedule|exhibit"
     r"|term sheet|presentation)\b"
 )
-_AMENDMENT_WORD = _rx(r"\bamendment\b")
+_AMENDMENT_WORD = _rx(r"\b(?:amendments?|amending)\b")
 _CONFORMED_AGREEMENT_NAME = _rx(r"\b(?:conformed|as\s+amended|through\s+amendment)\b")
 _PRIMARY_AGREEMENT_WORD = _rx(r"\b(?:credit agreement|indenture)\b")
 _AMENDMENT_TO = _rx(r"\bamendment(?:\s+no\.? ?\d+|\s+\d+)?\s+to\b")
