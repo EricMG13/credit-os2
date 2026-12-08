@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { cx } from "@/utils/cx";
 import { fittingTicks, niceAxis, type AxisTick, type NiceAxis } from "./axis";
 import { GapSlot } from "./GapSlot";
@@ -610,6 +611,31 @@ function PriorMark({ one, f, base }: { one: Laid; f: Frame; base: number }) {
   );
 }
 
+function WrappedLines({
+  lines,
+  x,
+  firstY,
+  pitch,
+}: {
+  lines: readonly string[];
+  x: number;
+  firstY: number;
+  pitch: number;
+}) {
+  return (
+    <>
+      {lines.map((line, at) => (
+        <Fragment key={`${String(at)}-${line}`}>
+          {at > 0 ? " " : null}
+          <tspan x={x} y={firstY + at * pitch}>
+            {line}
+          </tspan>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 function PriorText({
   lines,
   x,
@@ -630,11 +656,7 @@ function PriorText({
       {...HALO}
       className={cx("fill-gap-text font-body", HALO_CLASS)}
     >
-      {lines.map((line, at) => (
-        <tspan key={`${String(at)}-${line}`} x={x} y={y + at * PRIOR_LINE}>
-          {line}
-        </tspan>
-      ))}
+      <WrappedLines lines={lines} x={x} firstY={y} pitch={PRIOR_LINE} />
     </text>
   );
 }
@@ -654,11 +676,7 @@ function RowLabel({ one }: { one: Laid }) {
         total ? "fill-text-primary font-medium" : "fill-text-secondary",
       )}
     >
-      {one.labelLines.map((line, at) => (
-        <tspan key={`${String(at)}-${line}`} x="0" y={one.top + 12 + at * LINE}>
-          {line}
-        </tspan>
-      ))}
+      <WrappedLines lines={one.labelLines} x={0} firstY={one.top + 12} pitch={LINE} />
     </text>
   );
 }
@@ -675,11 +693,7 @@ function Note({ one, f }: { one: Laid; f: Frame }) {
       {...HALO}
       className={cx("fill-gap-text font-body", HALO_CLASS)}
     >
-      {one.noteLines.map((line, at) => (
-        <tspan key={`${String(at)}-${line}`} x={f.plotLeft} y={first + at * LINE}>
-          {line}
-        </tspan>
-      ))}
+      <WrappedLines lines={one.noteLines} x={f.plotLeft} firstY={first} pitch={LINE} />
     </text>
   );
 }

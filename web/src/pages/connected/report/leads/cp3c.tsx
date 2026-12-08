@@ -103,7 +103,9 @@ function Amount({ cell, unit }: { cell: Cell; unit: string }) {
   return cell.value === null ? (
     <MissingMark />
   ) : (
-    <span className="font-mono text-text-primary tabular-nums">{amountLabel(cell, unit)}</span>
+    <span className="font-mono whitespace-nowrap text-text-primary tabular-nums">
+      {amountLabel(cell, unit)}
+    </span>
   );
 }
 
@@ -120,11 +122,12 @@ function YearAxis({
   scale: { value: number; label: string }[];
 }) {
   const columns = { gridTemplateColumns: `repeat(${String(slots.length)}, minmax(0, 1fr))` };
+  const barWidth = slots.length <= 4 ? "sm:w-5" : "sm:w-4";
   return (
     <div
       aria-hidden="true"
       className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2"
-      style={{ minWidth: slots.length * 68 + 44 }}
+      style={slots.length > 6 ? { minWidth: slots.length * 68 + 44 } : undefined}
     >
       <div className="relative h-40 min-w-8">
         {scale.map((tick) => (
@@ -157,7 +160,7 @@ function YearAxis({
                   <span
                     key={MEASURES[at]}
                     data-bar={cell.text}
-                    className={cx("w-3 min-h-0.5 rounded-t-ds-xs sm:w-5", TONE[at])}
+                    className={cx("w-3 min-h-0.5 rounded-t-ds-xs", barWidth, TONE[at])}
                     style={{ height: height(cell.value ?? 0, top) }}
                   />
                 ) : (
@@ -166,7 +169,10 @@ function YearAxis({
                     <span
                       key={MEASURES[at]}
                       data-gap
-                      className="h-3 w-3 rounded-t-ds-xs border border-b-0 border-dashed border-border-gap sm:w-5"
+                      className={cx(
+                        "h-3 w-3 rounded-t-ds-xs border border-b-0 border-dashed border-border-gap",
+                        barWidth,
+                      )}
                     />
                   )
                 ),
@@ -193,7 +199,7 @@ function YearAxis({
                 <span
                   key={MEASURES[at]}
                   data-figure
-                  className="flex items-center gap-1 font-mono text-caption text-text-secondary tabular-nums"
+                  className="flex items-center gap-1 font-mono text-caption whitespace-nowrap text-text-secondary tabular-nums"
                 >
                   <span className={cx("size-1.5 flex-none rounded-ds-xs", TONE[at])} />
                   {amountLabel(cell, unit)}

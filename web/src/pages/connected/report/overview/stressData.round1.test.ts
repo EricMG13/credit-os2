@@ -107,3 +107,132 @@ it("C4-R6 reads the short forms of the row's currency and scale", () => {
     [2.5, null],
   ]);
 });
+
+it("reads ALSN T2DS.1 (s)/(k) shocks and T2DS.4 Stressed metrics FCF/debt parenthetical percents while rejecting mismatches", () => {
+  const alsn = entry(
+    "CP-2A",
+    [],
+    [
+      section(
+        "T2DS.1 Scenarios",
+        265,
+        table(
+          267,
+          [
+            "Scenario ID",
+            "Name",
+            "Designation",
+            "EBITDA decline (s)",
+            "Cash-interest increase (k)",
+            "Anchor",
+            "What the assumption leaves out",
+            "Category",
+            "Confidence",
+            "Source",
+          ],
+          [
+            [
+              "S0",
+              "Unstressed control",
+              "Control",
+              "0",
+              "0",
+              "Reported base",
+              "Not applicable",
+              "Documentary Fact",
+              "High",
+              "CP-1",
+            ],
+            [
+              "S1",
+              "Off-Highway repeat slip",
+              "Sensitivity",
+              "0.0403 (4.03%)",
+              "0",
+              "EBITDA fall",
+              "Legacy flat",
+              "Analyst Interpretation",
+              "Medium",
+              "calc D3",
+            ],
+            [
+              "S2",
+              "Legacy soft-year repeat",
+              "Sensitivity",
+              "0.0786 (7.86%)",
+              "0",
+              "FY2025 decline",
+              "Off-Highway",
+              "Analyst Interpretation",
+              "Medium",
+              "CP-1B",
+            ],
+            [
+              "S3",
+              "Synchronised downturn with rate rise",
+              "Downside",
+              "0.2019 (20.19%)",
+              "0.0918 (9.18%)",
+              "Q2 to Q3 fall",
+              "Legacy resilience",
+              "Analyst Interpretation",
+              "Medium",
+              "calc D2",
+            ],
+          ],
+        ),
+      ),
+      section(
+        "T2DS.4 Stressed metrics",
+        301,
+        table(
+          303,
+          [
+            "Scenario ID",
+            "Name",
+            "Gross leverage (x)",
+            "Net leverage (x)",
+            "Interest cover (x)",
+            "FCF / debt",
+            "Source",
+          ],
+          [
+            ["S0", "Unstressed control", "3.31", "2.90", "6.55", "0.2071 (20.71%)", "CP-1"],
+            ["S1", "Off-Highway repeat slip", "3.45", "3.02", "6.28", "0.1950 (19.50%)", "D15"],
+            ["S2", "Legacy soft-year repeat", "3.60", "3.15", "6.03", "0.10 (25%)", "D19"],
+            [
+              "S3",
+              "Synchronised downturn with rate rise",
+              "4.15",
+              "3.64",
+              "4.79",
+              "0.1420 (14.20%)",
+              "D23",
+            ],
+          ],
+        ),
+      ),
+    ],
+  );
+  const data = downsidePanels(alsn);
+  if (!data) throw new Error("ALSN downsidePanels returned null");
+  expect(data.cases).toEqual([
+    { id: "S0", name: "Unstressed control", control: true },
+    { id: "S1", name: "Off-Highway repeat slip", control: false },
+    { id: "S2", name: "Legacy soft-year repeat", control: false },
+    { id: "S3", name: "Synchronised downturn with rate rise", control: false },
+  ]);
+  expect(data.assumptions).toContain(
+    "Off-Highway repeat slip: EBITDA decline 4.03%, cash interest increase 0%.",
+  );
+  expect(data.assumptions).toContain(
+    "Synchronised downturn with rate rise: EBITDA decline 20.19%, cash interest increase 9.18%.",
+  );
+  expect(data.panels.map((panel) => panel.measure)).toEqual([
+    "Gross leverage (x)",
+    "Net leverage (x)",
+    "Interest cover (x)",
+    "FCF / debt",
+  ]);
+  expect(data.panels[3]?.cells.map((cell) => cell.value)).toEqual([0.2071, 0.195, null, 0.142]);
+});

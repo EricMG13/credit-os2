@@ -391,3 +391,27 @@ it.each([
   if (traced) expect(trace).toHaveAttribute("href", expect.stringContaining("#evidence/"));
   else expect(trace).toBeNull();
 });
+
+it("fits a 5-year 2029-2033 refinancing span without minWidth overflow and keeps amounts nowrap", () => {
+  const alsnNeed = `### Chart data: refinancing need
+
+| Period | Debt maturing | Committed resources | Reporting unit | Basis and limitation |
+| --- | --- | --- | --- | --- |
+| 2026-10 to 2027-09 | 20 | 1493 | US$m | Current maturities. |
+| 2029 | 500 | Not supplied: counted once | US$m | 2029 notes. |
+| 2031 | 1505 | Not supplied: counted once | US$m | 2031 cluster. |
+| 2033 | 1694 | Not supplied: no resource extends to 2033 | US$m | 2033 cluster. |
+`;
+  const markdown = MARKDOWN.replace(NEED, alsnNeed);
+  render(refinancingPage(made(markdown)));
+  const tile = screen.getByRole("region", { name: "Refinancing need" });
+  const figure = within(tile).getByRole("img");
+  expect(slots(figure).map(([year]) => year)).toEqual(["2029", "2030", "2031", "2032", "2033"]);
+  const axis = figure.firstElementChild as HTMLElement;
+  expect(axis.style.minWidth).toBe("");
+  for (const fig of figure.querySelectorAll("[data-figure]")) {
+    expect(fig.className).toContain("whitespace-nowrap");
+  }
+  const otherAmount = within(tile).getByText("$1,493m");
+  expect(otherAmount.className).toContain("whitespace-nowrap");
+});
