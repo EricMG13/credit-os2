@@ -1873,6 +1873,19 @@ def test_a_tab_over_the_row_cap_never_hides_a_valid_rv_tab(monkeypatch):
         snap._source_rows(b"PK\x03\x04")
 
 
+def test_a_csv_over_the_row_cap_is_refused_while_it_is_read(monkeypatch):
+    """The cap trips at the first filled row past it, not after every row of the file is built."""
+    lines = [",".join(RV_HEADER)] + ["x," * (len(RV_HEADER) - 1) + "x"] * 500
+    built = []
+    real = pe.Cell
+    monkeypatch.setattr(pe, "Cell", lambda text: built.append(text) or real(text))
+    monkeypatch.setattr(rp, "MAX_ROWS", 3)
+    with pytest.raises(ValueError, match="more than 3 rows"):
+        snap._source_rows("\n".join(lines).encode())
+    # header + 3 data rows: the fourth filled row is the first past the cap of 3, and the last read
+    assert len(built) == len(RV_HEADER) * 4
+
+
 @pytest.mark.parametrize(
     "names", [("Too many rows", "Loan quotes"), ("Loan quotes", "Loan  quotes")]
 )

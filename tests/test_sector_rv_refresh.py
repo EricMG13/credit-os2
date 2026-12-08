@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from canned_r07_tables import current_answer
 from openpyxl import Workbook
+from rv_book_workbook import loan_row, v3_book
 from test_cpos_launch import (
     INSTRUCTION_BUDGET,
     context_file,
@@ -951,6 +952,39 @@ def test_inspect_sources_classifies_formula_vs_replay_and_skips_non_rv():
     assert by_name["replay_rv.xlsx"].classification == "replay_fixture"
 
 
+def _banner_rv_bytes(header_row: int) -> bytes:
+    """An RV sheet with headers on `header_row`, under a `Date` banner on row 2 (row 1 blank)."""
+    book = Workbook()
+    ws = book.active
+    assert ws is not None
+    ws.title = "RV"
+    if header_row > 1:
+        ws.cell(row=2, column=1, value="Date")
+        ws.cell(row=2, column=2, value="2025-03-31")
+    for col, head in enumerate(RV_HEADERS, 1):
+        ws.cell(row=header_row, column=col, value=head)
+    ws.cell(row=header_row + 1, column=1, value="Synthetic Credit Co")
+    ws.cell(row=header_row + 1, column=2, value="Synthetic Credit Co")
+    return _save_book(book)
+
+
+def test_ak_f9_the_rv_header_is_found_by_search_not_taken_from_the_first_row():
+    """AK-F9: a `Date` banner on row 2 and the RV header on row 5 gives header row 5; a row-1
+    header still gives 1. Credit Snapshot reads the same sheet from the same row."""
+    banner, plain = _banner_rv_bytes(5), _banner_rv_bytes(1)
+    assert srv._rv_header_rows(banner) == {"RV": 5}
+    assert srv._rv_header_rows(plain) == {"RV": 1}
+    inspected = srv.inspect_sources(
+        {"banner.xlsx": banner}, case_kind="private", refresh_configured=False
+    )
+    assert [b.rv_sheets for b in inspected.workbooks] == [("RV",)]
+    tabs = snap._source_rows(banner)
+    assert [tab for tab, _ in tabs] == ["RV"]
+    sheet = snap.market_sheet("banner.xlsx", "0" * 64, tabs[0][1], tab="RV")
+    assert sheet is not None
+    assert len(sheet.rows) == 1
+
+
 def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     assert srv.instructions(srv.NOT_APPLICABLE, "CP-0") == ""
     assert srv.instructions(srv.NOT_APPLICABLE, "CP-3") == ""
@@ -1313,3 +1347,90 @@ def test_a_failed_ooxml_inspection_keeps_the_error_text_out_of_the_reason(
     assert reason == "refreshed workbook failed OOXML inspection"
     assert secret not in (reason or "")
     assert secret in caplog.text
+
+
+_LOANS_REASON = (
+    "Loans layout: the per-run refresh is not available yet, so the book's stale values are not "
+    "used. Submit with the refresh off to use the book as saved."
+)
+
+
+def _formula_loans_book(path: Path) -> bytes:
+    loans = [loan_row(i, **{"Mid YTM": '=BDP("SYN Loan", "YLD_YTM_MID")'}) for i in range(3)]
+    return v3_book(path, loans).read_bytes()
+
+
+def test_d437_a_formula_loans_book_is_not_refreshed_and_its_values_are_withheld(tmp_path: Path):
+    """D437: until row-selective refresh, a formula-bearing `Loans` book is failed."""
+    src = issuer_folder(tmp_path)
+    (src / "desk_rv.xlsx").write_bytes(_formula_loans_book(tmp_path / "built.xlsx"))
+    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+
+    def handler(_req, _out, _n):
+        raise AssertionError("the refresher must not run for a Loans-layout book")
+
+    refresher = _RecordingRefresher(handler)
+    out = tmp_path / "out"
+    prepared = prepare(
+        ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher
+    )
+
+    assert refresher.calls == []
+    assert "desk_rv.xlsx" not in prepared.plan.sources
+    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
+    assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
+
+
+def test_d437_a_static_loans_book_is_a_replay_fixture_and_is_not_refreshed(tmp_path: Path):
+    src = issuer_folder(tmp_path)
+    (src / "desk_rv.xlsx").write_bytes(v3_book(tmp_path / "built.xlsx").read_bytes())
+    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+
+    def handler(_req, _out, _n):
+        raise AssertionError("the refresher must not run for a static book")
+
+    refresher = _RecordingRefresher(handler)
+    out = tmp_path / "out"
+    prepared = prepare(
+        ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher
+    )
+
+    assert refresher.calls == []
+    assert "desk_rv.xlsx" in prepared.plan.sources
+    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
+    assert [r.status for r in receipts] == ["replay_fixture"]
+    assert [r.reason for r in receipts if r.status == "failed"] == []
+
+
+def test_d437_a_formula_loans_book_with_a_padded_upper_case_title_is_still_failed(tmp_path: Path):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    book = load_workbook(BytesIO(_formula_loans_book(tmp_path / "built.xlsx")))
+    book["Loans"].title = " LOANS "
+    buffer = BytesIO()
+    book.save(buffer)
+    src = issuer_folder(tmp_path)
+    (src / "desk_rv.xlsx").write_bytes(buffer.getvalue())
+    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+
+    def handler(_req, _out, _n):
+        raise AssertionError("the refresher must not run for a Loans-layout book")
+
+    refresher = _RecordingRefresher(handler)
+    out = tmp_path / "out"
+    prepare(ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher)
+
+    assert refresher.calls == []
+    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
+    assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
+
+
+def test_d437_with_the_refresh_off_a_formula_loans_book_is_read_as_saved(tmp_path: Path):
+    src = issuer_folder(tmp_path)
+    (src / "desk_rv.xlsx").write_bytes(_formula_loans_book(tmp_path / "built.xlsx"))
+    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+    prepared = prepare(ctx, src, tmp_path / "out", config="sol-medium", cap="30", refresh_rv=False)
+    assert "desk_rv.xlsx" in prepared.plan.sources
+    assert [r.status for r in prepared.sector_rv.workbooks] == ["not_applicable"]

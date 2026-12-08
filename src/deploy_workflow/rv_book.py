@@ -55,7 +55,7 @@ LOANS_REQUIRED_HEADERS = (
     *("Company", "Borrower Name", "Bloomberg", "FIGI"),
     *("Ranking", "Rating", "Maturity"),
 )
-LOANS_SHEET = "loans"
+LOANS_SHEET = sector_rv_refresh.LOANS_SHEET
 INDEX_SHEET = "index & sector rv"
 UNIVERSE_REFUSAL = (
     "RV book uses the Universe layout, which is no longer read. Save it in the Loans layout."
