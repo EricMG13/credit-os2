@@ -1,4 +1,5 @@
 import { serviceText } from "../api";
+import { plainText } from "../richText";
 import type { QueryPayload, QueryRow } from "./workbenchTypes";
 
 export const MAX_SEARCH = 200;
@@ -73,7 +74,7 @@ function toEntry(row: QueryRow, showRec: boolean) {
   const passages: string[] = [];
   const seen = new Set<string>();
   const add = (raw: string | null | undefined) => {
-    const v = clean(raw, pw);
+    const v = plainText(clean(raw, pw)).trim();
     if (v && !seen.has(v)) {
       seen.add(v);
       passages.push(v);
@@ -97,7 +98,9 @@ function toEntry(row: QueryRow, showRec: boolean) {
   const stateLabel = clean(row.runState, pw);
   const meta = [sec, unverified ? "" : stateLabel].filter(Boolean).join(" · ");
   const name = clean(row.name, pw) || "–";
-  const fields = [name, sec, stateLabel, ...tags.map(([, v]) => v), ...passages].filter(Boolean);
+  const fields = [name, sec, stateLabel, ...tags.map(([, v]) => v), ...passages]
+    .filter(Boolean)
+    .map(plainText);
   const [key, traceId, haystack] = [
     row.issuerKey ?? row.key,
     row.traceId ?? null,

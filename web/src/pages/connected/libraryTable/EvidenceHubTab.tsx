@@ -27,6 +27,11 @@ const SEARCH = {
   maxLength: 200,
 };
 const HEADINGS = ["Date", "Document Name", "Issuer", "Document Type", "Run As-Of", "Source"];
+const DOCUMENT_TYPE_LABELS: Record<string, string> = {
+  "htm.jsonl": "HTML (extracted)",
+  "html.jsonl": "HTML (extracted)",
+};
+const documentTypeLabel = (raw: string) => DOCUMENT_TYPE_LABELS[raw.trim().toLowerCase()] ?? raw;
 const labelFor = (doc: EvidenceDocument) =>
   `Open Evidence for ${doc.documentName}, ${doc.issuerName}`;
 
@@ -46,7 +51,13 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
     .filter((doc) => matchesEvidenceDoc(doc, filters))
     .map((doc) => ({
       label: doc.date ?? "–",
-      cells: [doc.documentName, doc.issuerName, doc.documentType, doc.runAsOf, doc.source],
+      cells: [
+        doc.documentName,
+        doc.issuerName,
+        documentTypeLabel(doc.documentType),
+        doc.runAsOf,
+        doc.source,
+      ],
       end: (
         <Button color="link-gray" size="sm" href={doc.evidenceUrl} aria-label={labelFor(doc)}>
           Open Evidence
@@ -69,7 +80,7 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
         />
       ) : (
         <div
-          className="cs-cov-table-wrap rounded-ds-md border border-border-hairline [&>div]:overflow-visible"
+          className="cs-cov-table-wrap rounded-ds-md border border-border-hairline [&_td]:text-left! [&_th]:text-left! [&>div]:overflow-visible"
           {...scrollRegion(true, "Evidence hub table")}
         >
           <ChartTable caption="Evidence hub" head={HEADINGS} rows={rows} endHeading="Evidence" />
@@ -120,9 +131,10 @@ export function EvidenceHubTab() {
   const labels = new Map(
     (f?.issuers?.length ? f.issuers : docs).map((i) => [i.issuerKey, i.issuerName]),
   );
+  const rawTypes = f?.documentTypes ?? [...new Set(docs.map((d) => d.documentType))];
   const choices = {
     issuer: Array.from(labels, ([value, label]) => ({ value, label })),
-    documentType: f?.documentTypes ?? [...new Set(docs.map((d) => d.documentType))],
+    documentType: rawTypes.map((value) => ({ value, label: documentTypeLabel(value) })),
     source: f?.sources ?? [...new Set(docs.map((d) => d.source))],
   };
   return (

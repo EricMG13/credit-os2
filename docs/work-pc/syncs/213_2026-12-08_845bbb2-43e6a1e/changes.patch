@@ -1,0 +1,57 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index e027ed994..ccdba7afd 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Work-PC go-live prompt and checklists, PR A (D334–D347, D445, D446, D448)
++Docs only: `docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md`, five checklists under `docs/work-pc/checklists/`, work-PC-only list in `docs/TODO.md`, README, three links in `WORK-PC-PROMPT.md`. Gates: quality gate 0 (0 lines in scope); repo rules and work-PC delta tests 59 passed; relative link and anchor check 0 bad; size 696. Reviews: mx-advisor on the plan (2 High, 5 Medium applied to the brief); mx-feature review against answer key A1–A14: all rows hold, 1 Medium (office sign-in before gate 4) + 3 Lows → fix round 1 → scoped re-review PASS; credentials read by hand (gitleaks allowlists `docs/work-pc/`).
++- WPC-A: agent=mx-architect fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature). Update for #586 (merged) and open #587–#596: Admin presses Submit, R24 cost hidden from non-admins, R25 launcher typical time, R4/R6 Copilot recovery and 1M tier, S13 Teams light/dark; mx-feature, links 0 bad, 59 passed. REPORT.md saved by the coordinator on owner's word (D448) after a host guard refused the agent's write.
++- Not verified: every work-PC fact (Fusion name and price, Copilot search callability, Playwright policy, share path, IT test address); PR B (old prompt removal, audit rename, remaining link re-points); confidence-review, tournament, sweep and pre-merge review skipped as a docs-only PR (CLAUDE.md).
++
+ ## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
+ Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
+ - C4a profile: agent=mx-feature fix-rounds=0 gates-first-pass=y (D443 figure fixes by mx-feature, Lows, no round counted).
+diff --git a/docs/TODO.md b/docs/TODO.md
+index 8e0aafcef..5f0f250b6 100644
+--- a/docs/TODO.md
++++ b/docs/TODO.md
+@@ -3,6 +3,36 @@
+ Open repository work, owner decisions and Work PC acceptance. Merge closes implementation.
+ Deployment and live evidence stay open until the checks for the relevant environment pass.
+ 
++## Items only the work PC can close
++
++The one list the [go-live prompt](work-pc/WORK-PC-GO-LIVE-PROMPT.md) reads at its open-items step
++and writes results back to. Numbered rows point at the tables below, by section where a number
++is used twice; `W` rows have no other entry. The detail of each stays in its own table or ruling.
++The work PC fills the last column: done (with the evidence location), needs building, needs IT,
++or needs owner decision.
++
++| Ref | Item | Checklist | Result on the work PC |
++|---|---|---|---|
++| 7 | Entra registration, office address, trusted certificate and sign-in with real accounts from a colleague's PC | [Platform](work-pc/checklists/PLATFORM.md) P15–P18 | |
++| 14 (sign-in) | IT's HTTPS reverse proxy with a fixed origin and request limits | Platform P15 | |
++| 15 (sign-in) | The account store's Windows folder rule, run on the work PC | Platform P10 | |
++| 25 | Session cookie on the dedicated HTTPS hostname | Platform P16, P18 | |
++| Open decisions | Sign-in with no client secret; passcode rotation and wrong-attempt limit; the accounts folder | Platform P19 | |
++| 13 | First live fetch by the hosted loop and first paid AI pass, each watched | [Signal](work-pc/checklists/SIGNAL.md) S6, S9 | |
++| 14 (Credit Snapshot) | Bloomberg formulas in the Credit Snapshot workbook (parked; owner ruling first) | [Report](work-pc/checklists/REPORT.md) R21 | |
++| 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | Report R14; [Coverage](work-pc/checklists/COVERAGE.md) C11 | |
++| W1 | Remove Brave and Tavily web search; replace with Copilot's native search if the Python service can call it, or an approved alternative. Tests on the work PC; patch back for repository review | Platform P7; Signal S10; Report R12, R13 | |
++| W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps shown to bind; owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
++| W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | Coverage C12 | |
++| W4 | The desk's real RV book read as saved | Coverage C1, C2 | |
++| W5 | Teams cards posted to a test channel in light and dark themes (#596 D3), no cost shown (D364), and audit items R1-009 and C2-025 | Signal S13, S14 | |
++| W6 | Vendor email bridge bound, exporting and ingesting | Signal S11, S12 | |
++| W7 | Windows limits on the external-PDF worker | Platform P13 | |
++| W8 | The Bloomberg runner check on Coverage, in Chrome and Edge on Windows | Coverage C10 | |
++| W9 | Four paid runs (Deep, one purpose pathway, Credit Screening, Lite rerun), USD 130 or less in total, excluding Signal AI (its own cap and gate 2), each submitted by a person | Report R7–R11; [Library](work-pc/checklists/LIBRARY.md) L7 | |
++| W10 | Release built from a clean copy, copied to the shared folder, host running from it | Platform P23–P27 | |
++| #587–#596 | Pull requests open on 2026-12-08. Where one is not in the download: arrives by change pack; re-check the item | The rows each touches, named by the work PC | |
++
+ ## Sign-in, accounts and landing page
+ 
+ Owner decisions, 2026-11-25:

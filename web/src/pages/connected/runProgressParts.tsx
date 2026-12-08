@@ -150,7 +150,7 @@ export function ResumedNotice({
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <p className="text-small text-text-secondary">
           {count > 0
-            ? `This run resumed from an earlier stopped run, carrying over ${String(count)} accepted ${count === 1 ? "module" : "modules"} without re-running or re-paying for them.`
+            ? `This run resumed from an earlier stopped run, carrying over ${String(count)} accepted ${count === 1 ? "module" : "modules"} without re-running or re-paying for ${count === 1 ? "it" : "them"}.`
             : "This run resumed from an earlier stopped run without re-running or re-paying for already-accepted modules."}
         </p>
         <TextLink

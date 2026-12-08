@@ -505,7 +505,10 @@ describe.each(CODED_VIEWS)("module codes in handoff text on %s", (hash, marker) 
     await screen.findByRole("heading", { level: 1, name: "Northbridge" });
     // The module page keeps its tables in the records region, closed until it is opened.
     if (hash === "#modules")
-      fireEvent.click(await screen.findByRole("button", { name: "Show records" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Show records" }, { timeout: 10_000 }),
+      );
+    await screen.findAllByText(marker, { exact: false }, { timeout: 10_000 });
     expect(document.body.textContent).toContain(marker);
     expect(document.body.textContent).not.toMatch(/\(CP-[A-Za-z0-9]+\)/);
   });

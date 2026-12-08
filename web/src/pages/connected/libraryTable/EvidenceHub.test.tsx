@@ -196,3 +196,44 @@ it("mounts Evidence Hub at /?tab=evidence, supports truncated refetch and error/
     expect(await screen.findByText("Ridge_10Q.pdf")).toBeVisible();
   }
 });
+
+it("left-aligns text columns and renders human-readable HTML extract labels while filtering by raw documentType", async () => {
+  window.history.replaceState(null, "", "/?tab=evidence");
+  const htmDoc = {
+    ...doc("alsn", "Allison Transmission", "ALSN_10K.htm.jsonl", "SEC EDGAR"),
+    documentType: "htm.jsonl",
+    date: "2026-03-01",
+  };
+  const fn = stub(library(), (u) => {
+    if (u.includes("documentType=htm.jsonl")) {
+      return Response.json({ totalCount: 1, documents: [htmDoc] });
+    }
+    return Response.json({
+      totalCount: 5,
+      documents: [D_R, htmDoc],
+      facets: {
+        documentTypes: ["pdf", "htm.jsonl"],
+        sources: ["SEC EDGAR"],
+        issuers: [
+          { issuerKey: "ridge-key", issuerName: "Kestrel Ridge" },
+          { issuerKey: "alsn-key", issuerName: "Allison Transmission" },
+        ],
+      },
+    });
+  });
+  render(<ReportLibrary />);
+  const region = await screen.findByRole("region", { name: "Evidence hub table" });
+  const table = within(region);
+  expect(region).toHaveClass("[&_th]:text-left!", "[&_td]:text-left!");
+  expect(table.getByText("ALSN_10K.htm.jsonl")).toBeVisible();
+  expect(table.getByText("HTML (extracted)")).toBeVisible();
+  expect(table.queryByText("htm.jsonl")).toBeNull();
+
+  await pick(/Document Type/, "HTML (extracted)");
+  expect(fn).toHaveBeenCalledWith(
+    expect.stringContaining("documentType=htm.jsonl"),
+    expect.anything(),
+  );
+  expect(await screen.findByText("ALSN_10K.htm.jsonl")).toBeVisible();
+  expect(screen.queryByText("Ridge_10Q.pdf")).toBeNull();
+});

@@ -1,0 +1,817 @@
+diff --git a/.importlinter b/.importlinter
+index 4301c163b..7093cd30d 100644
+--- a/.importlinter
++++ b/.importlinter
+@@ -34,7 +34,7 @@ exhaustive = true
+ exhaustive_ignores =
+     owners
+ layers =
+-    run_start : inbox : signal : reference_fetch : accounts : market_file : rv_book : bics_sectors : sector_taxonomy : rv_matching : rv_dimensions : openfigi_check
++    run_start : inbox : signal : reference_fetch : accounts : market_file : rv_book : bics_sectors : sector_taxonomy : rv_matching : rv_dimensions : rv_peer_selection : openfigi_check
+     owners.cpos_reader_run : owners.cpos_launch : owners.cpos_launch_host : owners.cpos_history : owners.cpos_custom : method_scripts_completeness : owners.cpos_reader : owners.cpos_launch_prompts : owners.cpos_launch_review : owners.cpos_launch_tables : owners.cpos_security_tables : owners.cpos : rv_history_pin
+     library_index : changes : changes_publication : changes_check : credit_os_catalogue : credit_os_chips : markdown_delivery : handoff_delivery : model_handoff_delivery : reader_summary : owners.cpos_cp1_check : credit_snapshot : credit_snapshot_formulas : credit_snapshot_workbook : credit_snapshot_template : credit_snapshot_trailing : credit_snapshot_model : credit_os : update_library : drawn_names
+     owner_workflow : earnings_workflow : earnings : financial_workflow : owners.cp0_attachments : owners.cp1a : owners.cp1b : owners.cp1c : owners.cp1d : owners.cp2 : owners.cp2a : owners.cp2d : owners.cp2e : owners.cp2g : owners.cp2h : owners.cp3 : owners.cp3c : owners.cp3d : owners.cp4 : owners.cp4c : owners.cp5 : owners.cp6 : owners.cp8 : owners.cpdr : owners.cpl10 : owners.cpos_forecast : owners.cpos_facilities : owners.cpos_periods : owners.blank : owners.page_unit : owners.valuation_basis : owners.period_basis : host : workflow : model : prompts : research : tools : run_inputs : run_events
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 5822f0c30..404db737f 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Last items B2b (#584): RV peer selector, rule D377 (spec §4.2–4.5)
++Gates: quality gate 0; lint-imports 0 (5 kept); 33 selector tests passed (answer key AK-P1–P6, P9–P11, hypothesis properties, edges); mutmut 570/577 killed, 7 equivalent; size 753. Reviews: mx-precise FAIL (order key used FIGI) → fix round 1 → PASS; coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS, 4 Lows parked, Low 1 raised as owner decision D439 (added loans and the three-issuer minimum, needed before B2c); reviewer probe exit 0; /code-review 5 nits, parked.
++- B2.2: agent=mx-feature fix-rounds=1 gates-first-pass=y. CI fix (bandit B101, three asserts → explicit raises): mx-scaffold, no round counted.
++- Not verified: wiring and receipt (B2c, B3); a real desk workbook; full suite (weekly CI).
++
+ ## 2026-12-08 — Last items B1b (#582): RV header search (F1, F10, AK-F9), v3 consumers, D437 Loans refresh guard
+ Gates: quality gate 0; targeted pytest 344 passed (guard) and AK-F9 failed first on main; size 229. Reviews: mx-precise PASS (B1.2, B1.3, D437 guard; probe `probe_d437_loans_detection.py` exit 0); coordinator confidence-review, tournament, sweep: no defect (header-search cost parked); pre-merge (mx-architect, second account) PASS, D436 answered by D437 (a formula-bearing Loans book gets a failed receipt and its values are withheld until B3a); /code-review 4 nits, parked.
+ - B1.2: agent=mx-feature fix-rounds=0 gates-first-pass=y. B1.3: agent=mx-feature fix-rounds=0 gates-first-pass=y. D437 guard: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+diff --git a/src/deploy_workflow/rv_peer_selection.py b/src/deploy_workflow/rv_peer_selection.py
+new file mode 100644
+index 000000000..d5bd6a0aa
+--- /dev/null
++++ b/src/deploy_workflow/rv_peer_selection.py
+@@ -0,0 +1,294 @@
++"""The RV peer selector (D377, spec 2026-12-07 section 4.2). Pure: parsed `Loans` rows, the issuer's
++rows and the analyst's loans in; the selection out. Exact Decimal and date arithmetic; no I/O. The
++rule measures from the anchor's maturity, so the run's as-of date is not an input. Made once before
++the refresh and pinned in the receipt (B2.2)."""
++
++from __future__ import annotations
++
++from collections import Counter, defaultdict
++from collections.abc import Sequence
++from dataclasses import dataclass
++from datetime import date
++from decimal import Decimal
++from typing import Literal
++
++from deploy_workflow.owners.cp2h import COMBINED_SCALE
++from deploy_workflow.rv_book import RvRow, RvValue, is_error
++from deploy_workflow.rv_dimensions import finite, row_ratings, seniority_group, seniority_rank
++from deploy_workflow.rv_dimensions import tranche_order as d13_order
++
++LIMIT = 30
++MIN_PEERS = 3
++MAX_NOTCHES = 1
++MAX_YEARS = 2
++BID_FLOOR = Decimal(80)
++PICKED_LABEL = "picked by the analyst"
++_STEPS = {1: ("Sector", "level 2"), 2: ("Industry", "level 1")}  # step: (column, label)
++_MOODYS = COMBINED_SCALE["Moody's"]
++_NONE = RvValue(None)
++
++Mode = Literal["auto", "picked"]
++Role = Literal["peer", "added", "picked"]
++
++
++@dataclass(frozen=True)
++class Peer:
++    id: str
++    role: Role
++    step: int  # 1 or 2 for an automatic peer, 0 for an added or picked loan
++    row: RvRow
++
++
++@dataclass(frozen=True)
++class Selection:
++    anchor_id: str | None
++    mode: Mode
++    step: int  # 1 or 2: the ladder step the automatic peers came from; 0 when none
++    label: str | None  # "same level 2 sector (<name>)", "same level 1 sector (<name>)", "picked..."
++    peers: tuple[Peer, ...]
++    excluded: tuple[tuple[str, int], ...]  # candidates left out, by reason
++    no_anchor_reason: str | None
++    insufficient: str | None
++    not_selected: str | None
++    absent: tuple[str, ...]  # a listed loan that is not in the workbook
++
++
++def _text(row: RvRow, name: str) -> str:
++    cell = row.values.get(name, _NONE)
++    if cell.token is None and isinstance(cell.value, str) and not is_error(cell.value):
++        return cell.value.strip()
++    return ""
++
++
++def _name(row: RvRow) -> str:
++    return " ".join((_text(row, "Borrower Name") or _text(row, "Company")).casefold().split())
++
++
++def _number(row: RvRow, name: str) -> Decimal | None:
++    value = row.values.get(name, _NONE).value
++    return value if finite(value) else None
++
++
++def _maturity(row: RvRow) -> date | None:
++    value = row.values.get("Maturity", _NONE).value
++    return value if isinstance(value, date) else None
++
++
++def _moodys(row: RvRow) -> int | None:
++    rating = row.values.get("Rating")
++    if rating is None:
++        return None
++    return next(
++        (_MOODYS.get(t) for agency, t, _ in row_ratings(rating) if agency == "Moody's"), None
++    )
++
++
++def _ids(row: RvRow) -> list[str]:
++    """FIGI then Bloomberg id, upper-cased, those the row states."""
++    return [i for c in ("FIGI", "Bloomberg") if (i := _text(row, c).upper())]
++
++
++def _loan_id(row: RvRow) -> str:
++    return next(iter(_ids(row)), "")
++
++
++def _shifted(day: date, years: int) -> date:
++    try:
++        return day.replace(year=day.year + years)
++    except ValueError:  # 29 February in a year without one
++        return day.replace(year=day.year + years, day=28)
++
++
++def _rep_key(row: RvRow) -> tuple[tuple[Decimal, int, str], str, int]:
++    """The D-13 representative order, then the sheet position so the order is total."""
++    order = d13_order(_number(row, "Size"), seniority_rank(_text(row, "Ranking")), _loan_id(row))
++    return order, row.tab, row.line
++
++
++def _anchor(issuer_rows: Sequence[RvRow]) -> tuple[RvRow | None, str | None]:
++    if not issuer_rows:
++        return None, "No issuer row in the RV workbook"
++    row = min(issuer_rows, key=_rep_key)
++    if _moodys(row) is None:
++        return row, "The anchor loan has no Moody's rating on the scale"
++    if _maturity(row) is None:
++        return row, "The anchor loan has no readable maturity"
++    if not _text(row, "Industry"):
++        return row, "The anchor loan has no level 1 sector"
++    return row, None
++
++
++def _limits(row: RvRow, anchor: RvRow, window: tuple[date, date]) -> str | None:
++    """The first of D361's limits (step 3) `row` fails against a checked anchor, else None."""
++    moodys, maturity, anchor_moodys = _moodys(row), _maturity(row), _moodys(anchor)
++    if moodys is None or anchor_moodys is None:
++        return "no Moody's rating"
++    if maturity is None:
++        return "no readable maturity"
++    if abs(moodys - anchor_moodys) > MAX_NOTCHES:
++        return "rating"
++    if not window[0] <= maturity <= window[1]:
++        return "maturity"
++    return None
++
++
++def _filters(row: RvRow, anchor: RvRow) -> str | None:
++    """The first of step 4's filters `row` fails, else None."""
++    if seniority_group(_text(row, "Ranking")) != seniority_group(_text(anchor, "Ranking")):
++        return "seniority"
++    if _number(row, "Mid 3Y DM") is None:
++        return "no measure"
++    base, anchor_base = _text(row, "Base Rate").casefold(), _text(anchor, "Base Rate").casefold()
++    if base and anchor_base and base != anchor_base:
++        return "base rate"
++    bid, ask, anchor_bid = _number(row, "Bid"), _number(row, "Ask"), _number(anchor, "Bid")
++    if bid is None or ask is None:
++        return "no bid or ask"
++    if anchor_bid is not None and anchor_bid >= BID_FLOOR and bid < BID_FLOOR:
++        return "bid under 80"
++    return None
++
++
++def _reason(row: RvRow, anchor: RvRow, window: tuple[date, date]) -> str | None:
++    return _limits(row, anchor, window) or _filters(row, anchor)
++
++
++def _step_of(row: RvRow, anchor: RvRow) -> int:
++    """1 for the anchor's level 2 sector, 2 for its level 1, else 0 (PA-10, as written)."""
++    for step, (column, _) in _STEPS.items():
++        wanted = _text(anchor, column).casefold()
++        if wanted and _text(row, column).casefold() == wanted:
++            return step
++    return 0
++
++
++def _candidates(
++    loans: Sequence[RvRow], issuer_rows: Sequence[RvRow], anchor: RvRow, skip: frozenset[str]
++) -> tuple[list[tuple[int, RvRow]], Counter[str]]:
++    """One tranche per qualifying peer issuer with its ladder step, and the counts of candidates
++    left out by reason (steps 2 to 5)."""
++    carriers: dict[str, set[str]] = defaultdict(set)
++    for row in loans:
++        if bloomberg := _text(row, "Bloomberg").upper():
++            carriers[bloomberg].add(_name(row))
++    own_names = {_name(row) for row in issuer_rows}
++    own_rows = {(row.tab, row.line) for row in issuer_rows}
++    day = _maturity(anchor)
++    if day is None:
++        raise ValueError("the anchor's maturity was not checked")
++    window = (_shifted(day, -MAX_YEARS), _shifted(day, MAX_YEARS))
++    excluded: Counter[str] = Counter()
++    passing: dict[str, list[RvRow]] = defaultdict(list)
++    for row in loans:
++        if (row.tab, row.line) in own_rows:
++            continue  # an issuer row is the anchor's side, not a candidate (step 2)
++        if _name(row) in own_names:
++            excluded["own"] += 1
++        elif not (_text(row, "FIGI") or len(carriers[_text(row, "Bloomberg").upper()]) == 1):
++            excluded["no durable identity"] += 1
++        elif skip.intersection(_ids(row)):
++            excluded["added by the analyst"] += 1
++        elif reason := _reason(row, anchor, window):
++            excluded[reason] += 1
++        else:
++            passing[_name(row)].append(row)
++    reps = [min(rows, key=_rep_key) for rows in passing.values()]
++    excluded["other tranche of the same issuer"] = sum(map(len, passing.values())) - len(reps)
++    tagged = [(_step_of(row, anchor), row) for row in reps]
++    excluded["other sector"] = sum(1 for step, _ in tagged if not step)
++    return [t for t in tagged if t[0]], +excluded
++
++
++def _ordered(anchor: RvRow, tagged: list[tuple[int, RvRow]]) -> list[tuple[int, RvRow]]:
++    """Step 7: ladder step, notch distance, maturity distance in days, Size descending, id."""
++    anchor_moodys, anchor_day = _moodys(anchor), _maturity(anchor)
++    if anchor_moodys is None:
++        raise ValueError("the anchor's Moody's rating was not checked")
++    if anchor_day is None:
++        raise ValueError("the anchor's maturity was not checked")
++
++    def key(item: tuple[int, RvRow]) -> tuple[object, ...]:
++        step, row = item
++        moodys, day = _moodys(row), _maturity(row)
++        if moodys is None:
++            raise ValueError("a candidate's Moody's rating was not checked")
++        if day is None:
++            raise ValueError("a candidate's maturity was not checked")
++        size = d13_order(_number(row, "Size"), 0, "")[0]
++        return (
++            *(step, abs(moodys - anchor_moodys), abs((day - anchor_day).days), size),
++            *(_text(row, "Bloomberg").upper(), row.tab, row.line),
++        )
++
++    return sorted(tagged, key=key)
++
++
++def _analyst_rows(
++    loans: Sequence[RvRow], issuer_rows: Sequence[RvRow], wanted: Sequence[str]
++) -> tuple[list[RvRow], list[str]]:
++    """The listed loans found in the workbook (first LIMIT, in the order listed, none the
++    issuer's own) and the ids not found. An issuer loan in the list is skipped; the `market_peers`
++    contract (B2c) refuses such a loan upstream."""
++    by_id: dict[str, RvRow] = {}
++    for book_row in sorted(loans, key=lambda r: (r.tab, r.line)):
++        for i in _ids(book_row):
++            by_id.setdefault(i, book_row)
++    own = {i for row in issuer_rows for i in _ids(row)}
++    found: list[RvRow] = []
++    absent: list[str] = []
++    for loan in dict.fromkeys(w.strip().upper() for w in wanted if w.strip()):
++        row = by_id.get(loan)
++        if loan in own:
++            continue
++        if row is None:
++            absent.append(loan)
++        elif row not in found:
++            found.append(row)
++    return found[:LIMIT], absent
++
++
++def select_peers(
++    loans: Sequence[RvRow],
++    issuer_rows: Sequence[RvRow],
++    mode: Mode,
++    analyst_loans: Sequence[str] = (),
++) -> Selection:
++    """The D377 selection. `analyst_loans` are loan ids (FIGI or Bloomberg): the added loans in
++    `auto` mode (first, unfiltered, in the order added), the whole set in `picked` mode."""
++    anchor, no_anchor = _anchor(issuer_rows)
++    chosen, absent = _analyst_rows(loans, issuer_rows, analyst_loans)
++    anchor_id = _loan_id(anchor) if anchor else None
++    fixed_role: Role = "picked" if mode == "picked" else "added"
++    fixed = tuple(Peer(_loan_id(row), fixed_role, 0, row) for row in chosen)
++    if mode == "picked":
++        return Selection(
++            *(anchor_id, mode, 0, PICKED_LABEL, fixed, (), None, None, None, tuple(absent))
++        )
++    if anchor is None or no_anchor:
++        return Selection(
++            *(anchor_id, mode, 0, None, fixed, (), no_anchor, None, None, tuple(absent))
++        )
++    skip = frozenset(i for row in chosen for i in _ids(row))
++    tagged, excluded = _candidates(loans, issuer_rows, anchor, skip)
++    step = 1 if sum(1 for s, _ in tagged if s == 1) >= MIN_PEERS else 2
++    qualifying = [t for t in tagged if t[0] == 1] if step == 1 else tagged
++    insufficient = None
++    if len(qualifying) < MIN_PEERS:
++        insufficient = f"Insufficient peers: {len(qualifying)} peer issuers found, three are needed"
++        qualifying, step = [], 0
++    ordered = _ordered(anchor, qualifying)
++    room = LIMIT - len(fixed)
++    peers = tuple(Peer(_loan_id(row), "peer", s, row) for s, row in ordered[:room])
++    more = len(ordered) - room
++    return Selection(
++        anchor_id,
++        mode,
++        step,
++        f"same {_STEPS[step][1]} sector ({_text(anchor, _STEPS[step][0])})" if step else None,
++        fixed + peers,
++        tuple(sorted(excluded.items())),
++        None,
++        insufficient,
++        f"{more} qualifying issuers not selected (limit {LIMIT})" if more > 0 else None,
++        tuple(absent),
++    )
+diff --git a/tests/rv_peer_rows.py b/tests/rv_peer_rows.py
+new file mode 100644
+index 000000000..447d92637
+--- /dev/null
++++ b/tests/rv_peer_rows.py
+@@ -0,0 +1,58 @@
++"""Loans rows built from literals for the peer-selection tests (spec 2026-12-07 section 4.5)."""
++
++from __future__ import annotations
++
++from datetime import date
++from decimal import Decimal
++
++from deploy_workflow.rv_book import RvRow, RvValue
++
++_BASE: dict[str, object] = {
++    "Ranking": "1L",
++    "Rating": "B2 / B",
++    "Maturity": date(2031, 6, 30),
++    "Industry": "Industrials",
++    "Sector": "Industrial Services",
++    "Base Rate": "SOFR",
++    "Size": Decimal(500),
++    "Bid": Decimal(99),
++    "Ask": Decimal("99.5"),
++    "Mid 3Y DM": Decimal(350),
++}
++
++
++def loan(line: int, company: str, bbg: str | None, **over: object) -> RvRow:
++    """A row on the `Loans` tab; `over` replaces a column, None leaves it blank."""
++    values = {"Company": company, "Borrower Name": company, "Bloomberg": bbg, **_BASE, **over}
++    return RvRow(
++        "Loans",
++        line,
++        {k: RvValue(v) for k, v in values.items() if v is not None},  # type: ignore[arg-type]
++    )
++
++
++def anchor(**over: object) -> RvRow:
++    kw: dict[str, object] = {
++        "Size": Decimal(1000), "Bid": Decimal("99.25"), "Ask": Decimal("99.75"),
++        "Mid 3Y DM": Decimal(340),
++    }  # fmt: skip
++    return loan(2, "Northbridge Holdings LLC", "NB1", **{**kw, **over})
++
++
++def book() -> list[RvRow]:
++    """The section 4.5 table: the anchor's second tranche and the eleven candidates."""
++    d = date
++    return [
++        loan(3, "Northbridge Holdings LLC", "NB2", Size=Decimal(400)),
++        loan(4, "Alder Industrial", "ALD", Rating="B1 / B", Maturity=d(2030, 3, 31)),
++        loan(5, "Birch Services", "BIR", Rating="B3 / B-", Maturity=d(2033, 6, 30)),
++        loan(6, "Cedar Logistics", "CED", Maturity=d(2033, 7, 1)),
++        loan(7, "Dunmore", "DUN", Rating="Ba3 / BB-"),
++        loan(8, "Elm Co", "ELM", Ranking="2L"),
++        loan(9, "Fir Group", "FIR1", Size=Decimal(500), Maturity=d(2031, 12, 31)),
++        loan(10, "Fir Group", "FIR2", Size=Decimal(750), Maturity=d(2031, 12, 31)),
++        loan(11, "Gale", "GAL", Sector="Industrial Products"),
++        loan(12, "Hale", "HAL", **{"Mid 3Y DM": None}),
++        loan(13, "Ivy", "IVY", Bid=Decimal("78.5")),
++        loan(14, "Juno", "JUN", **{"Base Rate": "EURIBOR"}),
++    ]
+diff --git a/tests/test_rv_peer_selection_answer_key.py b/tests/test_rv_peer_selection_answer_key.py
+new file mode 100644
+index 000000000..b589b08fd
+--- /dev/null
++++ b/tests/test_rv_peer_selection_answer_key.py
+@@ -0,0 +1,119 @@
++"""Answer key AK-P1..P6, P9..P11 (spec 2026-12-07 section 4.5), values written from the spec."""
++
++from __future__ import annotations
++
++import random
++from datetime import date
++
++from rv_peer_rows import anchor, book, loan
++
++from deploy_workflow.rv_book import RvRow
++from deploy_workflow.rv_peer_selection import Selection, select_peers
++
++L2 = "same level 2 sector (Industrial Services)"
++L1 = "same level 1 sector (Industrials)"
++INSUFFICIENT = "Insufficient peers: 2 peer issuers found, three are needed"
++
++
++def _without(*ids: str) -> list[RvRow]:
++    return [anchor(), *(r for r in book() if r.values["Bloomberg"].value not in ids)]
++
++
++def _run(rows: list[RvRow], mode: str = "auto", mine: tuple[str, ...] = ()) -> Selection:
++    return select_peers(rows, [rows[0]], mode, mine)  # type: ignore[arg-type]
++
++
++def _list(sel: Selection) -> list[tuple[str, str]]:
++    return [(p.id, p.role) for p in sel.peers]
++
++
++def _forty() -> list[RvRow]:
++    return [anchor(), *(loan(10 + i, f"Issuer {i:02d}", f"I{i:02d}") for i in range(40))]
++
++
++def test_ak_p1_table() -> None:
++    sel = _run(_without())
++    assert _list(sel) == [("FIR2", "peer"), ("ALD", "peer"), ("BIR", "peer")]
++    assert (sel.label, sel.step, sel.anchor_id) == (L2, 1, "NB1")
++    assert dict(sel.excluded) == {
++        "own": 1, "maturity": 1, "rating": 1, "seniority": 1, "no measure": 1,
++        "bid under 80": 1, "base rate": 1, "other tranche of the same issuer": 1,
++    }  # fmt: skip
++    assert sel.insufficient is None and sel.not_selected is None
++
++
++def test_ak_p2_level_one_fallback() -> None:
++    sel = _run(_without("BIR"))
++    assert _list(sel) == [("FIR2", "peer"), ("ALD", "peer"), ("GAL", "peer")]
++    assert (sel.label, sel.step) == (L1, 2)
++
++
++def test_ak_p3_insufficient() -> None:
++    sel = _run(_without("BIR", "GAL"))
++    assert sel.peers == () and sel.insufficient == INSUFFICIENT and sel.label is None
++
++
++def test_ak_p4_limit() -> None:
++    sel = _run(_forty())
++    assert [p.id for p in sel.peers] == [f"I{i:02d}" for i in range(30)]
++    assert sel.not_selected == "10 qualifying issuers not selected (limit 30)"
++
++
++def test_ak_p5_no_moodys() -> None:
++    rows = _without()
++    rows[0] = anchor(Rating="NR / B")
++    sel = _run(rows)
++    assert sel.peers == () and sel.insufficient is None
++    assert sel.no_anchor_reason == "The anchor loan has no Moody's rating on the scale"
++
++
++def test_ak_p6_picked() -> None:
++    sel = _run(_without(), "picked", ("ELM", "IVY"))
++    assert _list(sel) == [("ELM", "picked"), ("IVY", "picked")]
++    assert sel.label == "picked by the analyst" and sel.insufficient is None
++
++
++def test_ak_p9_shuffled_rows_same_selection() -> None:
++    rows = _without()
++    first = select_peers(rows, [rows[0]], "auto", ())
++    shuffled = rows[:]
++    random.Random(7).shuffle(shuffled)
++    assert select_peers(shuffled, [rows[0]], "auto", ()) == first
++
++
++def test_ak_p10_added_first() -> None:
++    sel = _run(_without(), mine=("ELM",))
++    assert _list(sel) == [("ELM", "added"), ("FIR2", "peer"), ("ALD", "peer"), ("BIR", "peer")]
++
++
++def test_ak_p11_added_with_insufficient() -> None:
++    sel = _run(_without("BIR", "GAL"), mine=("ELM",))
++    assert _list(sel) == [("ELM", "added")] and sel.insufficient == INSUFFICIENT
++
++
++def test_added_counts_toward_limit_and_absent_is_reported() -> None:
++    sel = _run(_forty(), mine=("I39", "NOPE", "NB1", "I39"))
++    assert len(sel.peers) == 30 and sel.peers[0].id == "I39" and sel.absent == ("NOPE",)
++    assert sel.not_selected == "10 qualifying issuers not selected (limit 30)"
++
++
++def test_boundaries() -> None:
++    """The window is inclusive at both ends; the FIGI counts as an id; no id is no candidate."""
++    rows = [
++        anchor(),
++        loan(10, "Lo", "LO", Maturity=date(2029, 6, 30)),
++        loan(11, "Hi", "HI", Maturity=date(2033, 6, 30), Rating="B1 / B"),
++        loan(12, "Early", "EA", Maturity=date(2029, 6, 29)),
++        loan(13, "Far", "FA", Rating="Ba3 / B"),
++        loan(14, "Fig", None, FIGI="BBG000000001"),
++        loan(15, "NoId", None),
++    ]
++    sel = _run(rows)
++    assert [p.id for p in sel.peers] == ["BBG000000001", "LO", "HI"]
++    assert dict(sel.excluded) == {"maturity": 1, "rating": 1, "no durable identity": 1}
++
++
++def test_shared_bloomberg_id_is_not_durable() -> None:
++    rows = [anchor(), loan(10, "One", "SAME"), loan(11, "Two", "SAME")]
++    sel = _run(rows)
++    assert dict(sel.excluded) == {"no durable identity": 2}
+diff --git a/tests/test_rv_peer_selection_edges.py b/tests/test_rv_peer_selection_edges.py
+new file mode 100644
+index 000000000..ee3cb69cf
+--- /dev/null
++++ b/tests/test_rv_peer_selection_edges.py
+@@ -0,0 +1,219 @@
++"""Edge behaviour of the D377 selector beyond the answer key: each case pins one rule line of spec
++2026-12-07 section 4.2 (found by mutation testing the module)."""
++
++from __future__ import annotations
++
++from datetime import date
++from decimal import Decimal
++
++from rv_peer_rows import anchor, book, loan
++
++from deploy_workflow.rv_book import RvRow
++from deploy_workflow.rv_peer_selection import Selection, select_peers
++
++
++def _run(rows: list[RvRow], mine: tuple[str, ...] = (), mode: str = "auto") -> Selection:
++    return select_peers(rows, [rows[0]], mode, mine)  # type: ignore[arg-type]
++
++
++def _excluded(sel: Selection) -> dict[str, int]:
++    return dict(sel.excluded)
++
++
++def _three(*extra: RvRow) -> list[RvRow]:
++    """The anchor, three passing issuers and `extra` rows."""
++    return [
++        anchor(),
++        loan(20, "P1", "P1"),
++        loan(21, "P2", "P2"),
++        loan(22, "P3", "P3"),
++        *extra,
++    ]
++
++
++def test_company_is_the_name_when_borrower_name_is_missing_and_names_fold() -> None:
++    own = loan(3, "Northbridge Holdings LLC", "NB2", **{"Borrower Name": None})
++    twin = loan(4, "  fir   GROUP ", "F2", Size=Decimal(900))
++    rows = _three(own, loan(5, "Fir Group", "F1"), twin)
++    sel = _run(rows)
++    assert _excluded(sel) == {"own": 1, "other tranche of the same issuer": 1}
++    assert [p.id for p in sel.peers] == ["F2", "P1", "P2", "P3"]
++
++
++def test_non_finite_and_non_date_cells_are_not_stated() -> None:
++    rows = _three(
++        loan(30, "Inf", "IN", **{"Mid 3Y DM": Decimal("Infinity")}),
++        loan(31, "NaN", "NA", Bid=Decimal("NaN")),
++        loan(32, "Text", "TX", Maturity="TBD"),
++        loan(33, "Blank", "BL", Maturity=None),
++    )
++    assert _excluded(_run(rows)) == {
++        "no measure": 1, "no bid or ask": 1, "no readable maturity": 2,
++    }  # fmt: skip
++
++
++def test_missing_ask_and_missing_moodys() -> None:
++    rows = _three(
++        loan(30, "NoAsk", "NK", Ask=None),
++        loan(31, "NoBid", "NB", Bid=None),
++        loan(32, "Err", "ER", Rating="#N/A N/A / B"),
++        loan(33, "NR", "NR", Rating="NR / B"),
++        loan(34, "NoRating", "NT", Rating=None),
++    )
++    assert _excluded(_run(rows)) == {"no bid or ask": 2, "no Moody's rating": 3}
++
++
++def test_leap_day_anchor_window() -> None:
++    rows = [
++        anchor(Maturity=date(2032, 2, 29)),
++        loan(20, "Lo", "LO", Maturity=date(2030, 2, 28)),
++        loan(21, "TooEarly", "EA", Maturity=date(2030, 2, 27)),
++        loan(22, "Hi", "HI", Maturity=date(2034, 2, 28)),
++        loan(23, "TooLate", "LA", Maturity=date(2034, 3, 1)),
++        loan(24, "Mid", "MI", Maturity=date(2032, 2, 29)),
++    ]
++    sel = _run(rows)
++    assert [p.id for p in sel.peers] == ["MI", "HI", "LO"]
++    assert _excluded(sel) == {"maturity": 2}
++
++
++def test_bid_floor_is_at_80_inclusive() -> None:
++    rows = [
++        anchor(Bid=Decimal(80)),
++        loan(20, "AtFloor", "AT", Bid=Decimal(80)),
++        loan(21, "Under", "UN", Bid=Decimal("79.99")),
++        loan(22, "Over", "OV", Bid=Decimal(90)),
++    ]
++    sel = _run(rows)
++    assert _excluded(sel)["bid under 80"] == 1
++    assert {p.id for p in sel.peers} == set()  # two issuers pass: not enough
++    assert sel.insufficient == "Insufficient peers: 2 peer issuers found, three are needed"
++    low = [anchor(Bid=Decimal("79.99")), loan(20, "Low", "LW", Bid=Decimal(50))]
++    assert "bid under 80" not in _excluded(_run(low))
++
++
++def test_anchor_tie_breaks_by_seniority_then_id() -> None:
++    first = anchor(Size=Decimal(100), Ranking="2L", Bloomberg="AAA")
++    second = loan(3, "Northbridge Holdings LLC", "ZZZ", Size=Decimal(100), Ranking="1L")
++    third = loan(4, "Northbridge Holdings LLC", "MMM", Size=Decimal(100), Ranking="1L")
++    sel = select_peers([first, second, third], [first, third, second], "auto", ())
++    assert sel.anchor_id == "MMM"
++
++
++def test_representative_tranche_tie_breaks_by_id() -> None:
++    rows = _three(loan(32, "Twin", "T2"), loan(33, "Twin", "T1"))
++    ids = {p.id for p in _run(rows).peers}
++    assert "T1" in ids and "T2" not in ids
++
++
++def test_anchor_reasons_and_ids() -> None:
++    none = select_peers([loan(3, "Other", "OT")], [], "auto", ())
++    assert none.anchor_id is None
++    assert none.no_anchor_reason == "No issuer row in the RV workbook" and none.peers == ()
++    no_day = _run([anchor(Maturity=None), *book()])
++    assert no_day.no_anchor_reason == "The anchor loan has no readable maturity"
++    no_sector = _run([anchor(Industry=None), *book()])
++    assert no_sector.no_anchor_reason == "The anchor loan has no level 1 sector"
++    assert _run([anchor(Bloomberg=None)]).anchor_id == ""
++
++
++def test_no_sector_match_and_repeated_reasons_are_counted() -> None:
++    rows = _three(
++        loan(30, "Energy", "EN", Industry="Energy", Sector="Oil"),
++        loan(31, "Energy2", "E2", Industry="Energy", Sector="Gas"),
++        loan(32, "Low1", "L1", Rating="Ba3 / BB-"),
++        loan(33, "Low2", "L2", Rating="Ba3 / BB-"),
++    )
++    sel = _run(rows)
++    assert _excluded(sel) == {"other sector": 2, "rating": 2}
++    assert [p.id for p in sel.peers] == ["P1", "P2", "P3"]
++
++
++def test_added_loans_are_counted_and_shaped() -> None:
++    rows = _three(loan(23, "P4", "P4"), loan(24, "P5", "P5"))
++    sel = _run(rows, ("P2", "NB1", "P4"))
++    assert _excluded(sel)["added by the analyst"] == 2
++    assert [(p.id, p.role, p.step) for p in sel.peers] == [
++        ("P2", "added", 0), ("P4", "added", 0),
++        ("P1", "peer", 1), ("P3", "peer", 1), ("P5", "peer", 1),
++    ]  # fmt: skip
++    assert sel.peers[0].row is rows[2] and sel.mode == "auto"
++
++
++def test_an_issuer_loan_listed_first_does_not_stop_the_rest() -> None:
++    sel = _run(_three(), ("NB1", "P1"))
++    assert sel.peers[0].id == "P1" and sel.peers[0].role == "added"
++
++
++def test_sizes_order_descending_then_id() -> None:
++    rows = [
++        anchor(),
++        loan(20, "Small", "S1", Size=Decimal(100)),
++        loan(21, "Big", "B1", Size=Decimal(900)),
++        loan(22, "TieB", "T2", Size=Decimal(500)),
++        loan(23, "TieA", "T1", Size=Decimal(500)),
++    ]
++    assert [p.id for p in _run(rows).peers] == ["B1", "T1", "T2", "S1"]
++
++
++def test_picked_and_anchorless_selections_carry_step_zero() -> None:
++    rows = _three()
++    picked = _run(rows, ("P1",), "picked")
++    assert (picked.step, picked.mode, picked.peers[0].step) == (0, "picked", 0)
++    bad = _run([anchor(Rating="NR / B"), *rows[1:]], ("P1",))
++    assert (bad.step, bad.mode, bad.peers[0].role) == (0, "auto", "added")
++
++
++def test_peer_steps_and_the_limit_boundary() -> None:
++    sel = _run([anchor(), *(loan(10 + i, f"I{i:02d}", f"I{i:02d}") for i in range(30))])
++    assert len(sel.peers) == 30 and sel.not_selected is None
++    assert {p.step for p in sel.peers} == {1}
++    one_more = _run([anchor(), *(loan(10 + i, f"I{i:02d}", f"I{i:02d}") for i in range(31))])
++    assert one_more.not_selected == "1 qualifying issuers not selected (limit 30)"
++    other = [loan(10 + i, f"I{i}", f"I{i}", Sector="Other") for i in range(3)]
++    fallback = _run([anchor(), *other, loan(30, "Energy", "EN", Industry="Energy", Sector="Oil")])
++    assert [p.step for p in fallback.peers] == [2, 2, 2] and fallback.step == 2
++
++
++def test_borrower_name_not_company_names_the_issuer() -> None:
++    """Two brands of one borrower are one issuer; a brand of the issuer's borrower is its own."""
++    rows = _three(
++        loan(30, "Brand A", "BA", **{"Borrower Name": "Parent Co", "Size": Decimal(900)}),
++        loan(31, "Brand B", "BB", **{"Borrower Name": "parent co"}),
++        loan(32, "Northbridge Holdings LLC", "NB9", **{"Borrower Name": "Elsewhere Ltd"}),
++        loan(33, "Subsidiary", "NB8", **{"Borrower Name": "Northbridge Holdings LLC"}),
++    )
++    sel = _run(rows)
++    assert _excluded(sel) == {"own": 1, "other tranche of the same issuer": 1}
++    assert {p.id for p in sel.peers} == {"BA", "P1", "P2", "P3", "NB9"}
++
++
++def test_last_order_key_is_the_bloomberg_id_not_the_figi() -> None:
++    rows = [
++        anchor(),
++        loan(10, "A Co", "AAA", FIGI="BBGZZZ"),
++        loan(11, "B Co", "BBB"),
++        loan(12, "C Co", "CCC", Rating="B1 / B"),
++    ]
++    names = [p.row.values["Company"].value for p in _run(rows).peers]
++    assert names == ["A Co", "B Co", "C Co"]
++
++
++def test_two_rows_sharing_an_id_resolve_to_the_first_in_sheet_order() -> None:
++    first, second = loan(10, "First", "DUP"), loan(11, "Second", "DUP")
++    sel = _run([anchor(), second, first], ("DUP",))
++    assert sel.peers[0].row is first
++
++
++def test_own_tranches_are_counted_and_ids_order_upper_cased() -> None:
++    rows = [
++        anchor(),
++        loan(3, "Northbridge Holdings LLC", "NB2"),
++        loan(4, "Northbridge Holdings LLC", "NB3"),
++        loan(10, "Under", "a_1"),
++        loan(11, "Letter", "ab"),
++        loan(12, "Third", "zz"),
++    ]
++    sel = _run(rows)
++    assert _excluded(sel) == {"own": 2}
++    assert [p.row.values["Company"].value for p in sel.peers] == ["Letter", "Under", "Third"]
+diff --git a/tests/test_rv_peer_selection_properties.py b/tests/test_rv_peer_selection_properties.py
+new file mode 100644
+index 000000000..45e50d88b
+--- /dev/null
++++ b/tests/test_rv_peer_selection_properties.py
+@@ -0,0 +1,68 @@
++"""Properties of the D377 selector (spec 2026-12-07 section 4.4): total and stable order, no peer of
++the issuer's own name, never over 30, never two tranches of one issuer in the automatic part."""
++
++from __future__ import annotations
++
++from datetime import date, timedelta
++from decimal import Decimal
++
++from hypothesis import given, settings
++from hypothesis import strategies as st
++from rv_peer_rows import anchor, loan
++
++from deploy_workflow.rv_book import RvRow
++from deploy_workflow.rv_peer_selection import LIMIT, select_peers
++
++_RATINGS = ["B1 / B", "B2 / B", "B3 / B-", "Ba3 / BB-", "Caa1 / CCC"]
++_BASE = date(2031, 6, 30)
++
++
++@st.composite
++def _books(draw: st.DrawFn) -> list[RvRow]:
++    """The anchor first, then up to 45 candidate rows over a small pool of issuers, so several
++    tranches share an issuer and several rows tie on every sort key but the id."""
++    rows = [anchor()]
++    for i in range(draw(st.integers(0, 45))):
++        issuer = draw(st.integers(0, 14))
++        name = "Northbridge Holdings LLC" if issuer == 0 else f"Issuer {issuer}"
++        over: dict[str, object] = {
++            "Rating": draw(st.sampled_from(_RATINGS)),
++            "Maturity": _BASE + timedelta(days=draw(st.integers(-900, 900))),
++            "Size": Decimal(draw(st.integers(0, 3))),
++            "Sector": draw(st.sampled_from(["Industrial Services", "Industrial Products"])),
++            "Ranking": draw(st.sampled_from(["1L", "2L"])),
++        }
++        rows.append(loan(10 + i, name, f"B{draw(st.integers(0, 60)):02d}", **over))
++    return rows
++
++
++@settings(max_examples=150, deadline=None)
++@given(_books(), st.randoms(use_true_random=False), st.lists(st.integers(0, 60), max_size=8))
++def test_order_total_stable_and_bounded(rows, rnd, added) -> None:
++    mine = tuple(f"B{n:02d}" for n in added)
++    first = select_peers(rows, [rows[0]], "auto", mine)
++    shuffled = rows[:]
++    rnd.shuffle(shuffled)
++    assert select_peers(shuffled, [rows[0]], "auto", mine) == first
++    assert len(first.peers) <= LIMIT
++    ids = [p.id for p in first.peers]
++    assert len(ids) == len(set(ids))
++
++
++@settings(max_examples=150, deadline=None)
++@given(_books(), st.lists(st.integers(0, 60), max_size=8))
++def test_no_own_name_and_one_tranche_per_automatic_issuer(rows, added) -> None:
++    sel = select_peers(rows, [rows[0]], "auto", tuple(f"B{n:02d}" for n in added))
++    automatic = [p for p in sel.peers if p.role == "peer"]
++    names = [p.row.values["Borrower Name"].value for p in automatic]
++    assert len(names) == len(set(names))
++    assert all(p.row.values["Borrower Name"].value != "Northbridge Holdings LLC" for p in automatic)
++    assert all(p.role == "added" for p in sel.peers[: len(sel.peers) - len(automatic)])
++
++
++@settings(max_examples=100, deadline=None)
++@given(_books(), st.lists(st.integers(0, 60), max_size=40))
++def test_picked_is_only_the_picks_up_to_the_limit(rows, picked) -> None:
++    sel = select_peers(rows, [rows[0]], "picked", tuple(f"B{n:02d}" for n in picked))
++    assert len(sel.peers) <= LIMIT
++    assert {p.role for p in sel.peers} <= {"picked"}

@@ -4,10 +4,58 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Last items C-b1a2 (#587): run costs hidden from non-admins (spec §6; D363, D379; splits D440, D442)
+Gates: quality gate 0; security gate 0; AK-C1 failed first on main; AK-C1/2/3/5/6/13/14 service tests and AK-C15 page test passed; mutmut on the gate 10/10 killed; size 761 vs C-b1a1. `proof:connected` Chrome and Edge pass at cad6db952; built-in browser: analyst context, Purpose and Review show no cap, estimate, meter or USD; Admin context keeps `submission_caps_usd`. CI fast-tests shard 2 failed once on `test_coverage_perf_budget` (concurrency p95 ~550 ms on the runner); the test passed locally on this head and on #586's, and the failed job was re-run. Reviews: mx-precise PASS (2 Lows parked); mx-adversary 2 Medium + 1 Low → fix round 1 (idempotent analyst resubmit, figure-free cap refusal) → re-review PASS, 5 probes exit 0; coordinator confidence-review, tournament, sweep: M2 (resume preview) moved to C-b1b, `/activity.js` to C-b2 (D441); pre-merge (mx-architect) PASS, 3 Lows parked; /code-review 4 nits, parked; /security-review no finding at or above the bar.
+- C3a (context, summary, Submit), C4a cost half, C5: agent=mx-feature fix-rounds=1 gates-first-pass=unrecorded (the implementer's first-run gate report was not kept).
+- Not verified: analyst Submit end to end (needs a verified Copilot seat; AK-C15 vitest covers it); resume preview and run page (C-b1b); `/activity.js` and the listing (C-b2); Entra sign-in mode; Impeccable (end of run); full suite (weekly CI).
+## 2026-12-08 — Coverage perf budget: freeze the collected-suite heap during the benchmark (D454)
+Cause (mx-autonomous): in a sharded CI process a full GC over the collected suite (~785k tracked objects, ~240 ms) landed inside `test_perf_budgets`'s 20-request concurrency window, so conc p95 read ~530 ms against 100 ms on #587/#588 shard 2; no leak, no production cause, no #587 test in that shard. Fix: `gc.collect(); gc.freeze()` around the benchmark (test-only); budgets unchanged. New test forces a full collection in the window over ~1M ballast objects: p95 171.9 ms and failed before the fix, passes after. Gates: perf file 5 passed; local shard-2 prefix with a forced collection 368 passed (p95 ~41 ms); quality gate and `--checks security` 0.
+- Perf-budget GC freeze: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+- Not verified: margin on the 2-core CI runner beyond this PR's own CI; other timing tests (e.g. `test_json_limits_and_isolation`, shard 6) that may share the fragility.
+## 2026-12-08 — Unified `both` sweep (`app_performance_optimization_sweep`, section `app`, base `799803503` → `33f7ba94f`, reconciled with `origin/main` `36c44d80d`)
+
+- **Scope:** Connected app refactoring + optimization (`web/`, `react_frontend/`, `apps/issuer-library/`, excl. Signal news per `OD-1`; `USD 0` live spend `OD-3`; zero new deps `OD-5`; zero `*.answerKey.test.*` edits; `docs/sweeps/both/runs/2026-12-07/report.md`). Stage A (`ec336e693`, `5139d3d2c`, sealed `5139d3d2c`): Overview decoupling (`REF-001`), `RunProgress`/`Monitor`/`MonitorRatingTabbedCard` complexity reduction (`CC 82/60/55 -> 9/5/10`, max `18/16/14`; `REF-002..003`), 4 prod clones removed (`jscpd 2.80% -> 2.78%`; `REF-004`), `# type: ignore 1 -> 0` / `PLR0913 6 -> 5` / Fallow warning `1 -> 0` (`REF-005`), and TDD defect fixes in `gapReader.ts` (`REF-006`) and `libraryTable/model.ts` (`REF-007`). Stage B (`059ae801c`, `d399b21af`, `18cd34270`, `5628e8a96`, `6c58e8f45`, Low batch `33f7ba94f`, re-baselined on `5139d3d2c`): `PERF-001` (`ReportLibrary` `1,566.8 -> 236.4 KiB` raw `-84.9%` / `480.1 -> 79.0 KiB` gz9 `-83.6%`; `0` Recharts in `ReportLibrary`, `Forecast` `113.2 KiB`, and `Evidence` `91.1 KiB`), `PERF-002` (`admission_published_hit_120` peak alloc `71,324.9 -> 517.2 KiB` `-99.3%`, latency `-10.5%`, `library_index_120` `-13.1%`, cold-miss single-read fix `5628e8a96` zero regression), `PERF-003` (`sources.scoped` admitted `9.586 -> 0.213 ms` `-97.8%`), `PERF-004` (`coverage_v2_query_miss_120_real` `0.93 -> 0.51 ms` `-45.7%`; `perf-1000` cold miss `44.15 -> 40.04 ms` `-9.3%`, same-cohort page `21.98 ms` `-50.2%`), `PERF-005` (`scale120/report_overview` ready `241.3 -> 144.1 ms` `-40.3%`, `report_forecast` ready `313.5 -> 145.5 ms` `-53.6%`, `AbortController` on discarded `trackAhead`), `PERF-008` (`scale120/library` script `193.1 -> 165.5 ms` `-14.3%`, long task `165 -> 92 ms` `-44.2%`), `PERF-009` (`coverage._order` `1,312 -> 48` `asOf` reads `-96.3%`), `PERF-010` (`live_market.run_stores` ancestor cache, `live_builder_universe_120` `-13.7%`). `PERF-006` reverted (`-7.80 KiB` < `10 KiB` floor); `PERF-007` declined (`D-PERF-007=NO`); `PERF-011` deferred.
+- **Gates, Browser & Reviews:** `quality_gate.py --base origin/main` (`0`), `--checks security` (`0`), `mypy react_frontend` (`0`), `gitleaks` (`0`), `.agents/agents` sync (`0`), `test_repo_rules.py` (`33/33`), affected pytest (`1,919` passed in-scope), `eslint`/`prettier`/`tsc`/`knip`/`fallow@3.51.0`/`jscpd` (`2.78%`)/`build`/`bundle-split.test.mjs` (`4/4`)/`test:scripts` (`128/128`)/`test:file:gates` (`97/97`), affected Vitest (`477/477`, `5,464` passed + `4/4` cold-cache `32/32`). `proof:connected` `2/2` PASS (Chrome `158.0.8127.108`, Edge `158.0.4370.61`); live `browser` subagent (`Model: "flash"`, host-verified `http://127.0.0.1:18421`, `1440×900`) `5/5` journeys + Impeccable PASS (`0` console/page errors). Pre-dispatch `mx-advisor`, per-task `mx-precise`/`mx-adversary`/`mx-invariants`, `confidence-review` (`0`), `rewrite-tournament` (Incumbent holds), whole-branch `mx-architect` `adversarial-reviewer` **PASS (`CLEAN`, `0H/0M/5L/3I`)**, Low batch (`33f7ba94f`) applied.
+- **Ledger:** A1: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; A2: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; A3: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; B1 (incl. Recharts/Evidence & Low batch): `agent=mx-feature model=pro fix-rounds=3 gates-first-pass=n`; B2: `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`; B3: `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`.
+- **Not verified:** Weekly CI full suite + 80% global coverage; Windows I/O & no-GIL Python; OS-limit thread exhaustion (`<= 8` threads macOS cap); `mx-adversary` at `xhigh` (ran at coordinator `high`); live paid runs (`USD 0`).
+
+## 2026-12-08 — ALSN live remediation stack #589–#593 (PR manager; no coordinator recorded)
+
+Five stacked PRs from a session no local client claims (owner D449: the PR manager pushes). PR manager fixes, test first:
+#590 CI failure, the D-ORC-008 pins test could not read `SHOCKS`/`SCENARIOS` (`133593831`); #589 code-review Lows
+(`dda0f8fda`); #589 mx-adversary M1 (split key in the compaction KeyReflected message) and M2 (summariser charge booked twice
+across the call boundary) (`c039ee330`), re-review PASS; #593 CP-1 gross profit read "Revenue" before "Total revenue"
+(`0caf7bd4f`, D452). Merged up the stack by merge commits. Gates on the fix commits under `env -i`: quality gate and
+`--checks security` 0; targeted pytest and vitest 0; reviewer probes 0 (idle-timeout case pre-existing, D451).
+
+- ALSN-1 (#589): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (PR manager round: mx-feature, gates-first-pass=y).
+- ALSN-2a (#590): agent=unrecorded fix-rounds=1 gates-first-pass=n (CI failed on the pins test; PR manager round: mx-feature, gates-first-pass=y).
+- ALSN-2b (#591): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
+- ALSN-3 (#592): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
+- ALSN-4 (#593): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (Low fix D452 and pre-merge Medium fix 2f32cca0b, CP-1 gross profit on multi-line statements: mx-feature, gates-first-pass=y; re-review PASS).
+- Lows to the end batch: open-span charge matched by value, two open spans at a boundary. D451 follow-up PR: idle-timeout and summed-path compaction double-booking (pre-existing).
+- Not verified: ALSN browser render and Impeccable (the live run is not on this Mac; CI `proof:connected` covers the fixture); live Copilot event order; full suite (weekly CI).
+
+## 2026-12-08 — Work-PC go-live, PR B: old prompts out, links re-pointed (D336, D446)
+Docs only, stacked on #595: `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` removed; `WORK-PC-INIT-PROMPT.md` renamed unchanged to `docs/audit/2026-11-16-final/work-pc-init-prompt.md`; seven files re-pointed per the brief's disposition table; hash evidence (`provenance.json`, `installed-tools.log`) and dated spec citations untouched. Gates: quality gate 0; repo rules and work-PC delta tests 59 passed; link and anchor check 0 bad. Review: mx-feature, rename pure (sha256 equal), dispositions exact; 1 Medium (a cached quote or unsettled hold must never become a new submission, lost with the old prompt) + 7 Lows → restored in prompt rule 6, P22, P28–P30, R6, R23, R26; coordinator read the fix diff.
+- WPC-B: agent=mx-scaffold fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature).
+- Follow-up: P29 names the `validate-input` kinds, `--as-of` and `--json` (usage-error exit 2 spot-checked); the three 2026-12-05 specs cite the new homes with "(was …)"; SUMMARY explains why the rehearsal evidence hash differs from the moved file. Not verified: P29 fixtures not run.
+
+## 2026-12-08 — Work-PC go-live prompt and checklists, PR A (D334–D347, D445, D446, D448)
+Docs only: `docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md`, five checklists under `docs/work-pc/checklists/`, work-PC-only list in `docs/TODO.md`, README, three links in `WORK-PC-PROMPT.md`. Gates: quality gate 0 (0 lines in scope); repo rules and work-PC delta tests 59 passed; relative link and anchor check 0 bad; size 696. Reviews: mx-advisor on the plan (2 High, 5 Medium applied to the brief); mx-feature review against answer key A1–A14: all rows hold, 1 Medium (office sign-in before gate 4) + 3 Lows → fix round 1 → scoped re-review PASS; credentials read by hand (gitleaks allowlists `docs/work-pc/`).
+- WPC-A: agent=mx-architect fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature). Update for #586 (merged) and open #587–#596: Admin presses Submit, R24 cost hidden from non-admins, R25 launcher typical time, R4/R6 Copilot recovery and 1M tier, S13 Teams light/dark; mx-feature, links 0 bad, 59 passed. REPORT.md saved by the coordinator on owner's word (D448) after a host guard refused the agent's write.
+- Not verified: every work-PC fact (Fusion name and price, Copilot search callability, Playwright policy, share path, IT test address); PR B (old prompt removal, audit rename, remaining link re-points); confidence-review, tournament, sweep and pre-merge review skipped as a docs-only PR (CLAUDE.md).
+
+
 ## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
 Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
 - C4a profile: agent=mx-feature fix-rounds=0 gates-first-pass=y (D443 figure fixes by mx-feature, Lows, no round counted).
 - Not verified: Impeccable on the rendered cards (end of run); context-reply cost with a large state folder; full suite (weekly CI).
+
+## 2026-12-08 — Last items B2b (#584): RV peer selector, rule D377 (spec §4.2–4.5)
+Gates: quality gate 0; lint-imports 0 (5 kept); 33 selector tests passed (answer key AK-P1–P6, P9–P11, hypothesis properties, edges); mutmut 570/577 killed, 7 equivalent; size 753. Reviews: mx-precise FAIL (order key used FIGI) → fix round 1 → PASS; coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS, 4 Lows parked, Low 1 raised as owner decision D439 (added loans and the three-issuer minimum, needed before B2c); reviewer probe exit 0; /code-review 5 nits, parked.
+- B2.2: agent=mx-feature fix-rounds=1 gates-first-pass=y. CI fix (bandit B101, three asserts → explicit raises): mx-scaffold, no round counted.
+- Not verified: wiring and receipt (B2c, B3); a real desk workbook; full suite (weekly CI).
 
 ## 2026-12-08 — Last items B1b (#582): RV header search (F1, F10, AK-F9), v3 consumers, D437 Loans refresh guard
 Gates: quality gate 0; targeted pytest 344 passed (guard) and AK-F9 failed first on main; size 229. Reviews: mx-precise PASS (B1.2, B1.3, D437 guard; probe `probe_d437_loans_detection.py` exit 0); coordinator confidence-review, tournament, sweep: no defect (header-search cost parked); pre-merge (mx-architect, second account) PASS, D436 answered by D437 (a formula-bearing Loans book gets a failed receipt and its values are withheld until B3a); /code-review 4 nits, parked.
@@ -943,18 +991,3 @@ test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge)
 - M2: agent=mx-feature fix-rounds=0 gates-first-pass=n (only the `VERIFICATION.md` markers and the `AGENTS.md` cap, both the coordinator's).
 - Not verified: a render of Evidence's written-file origin in the three themes (browser run at L-S5c or the end of run).
 - CI: run 46968925834 on `c3f2e3782`, all 16 jobs success (the four web test shards included).
-
-## 2026-12-02 — Design grill L-S3c: S3's end-batch Lows (count clauses, confidence fallback, report chip) (`6a93df18f`)
-
-`design/base` `6cc52eae4` → `6a93df18f`. S3's seven L-S3c commits (`204985c60`, `f1bb507ef`..`8ba6c9c04`) and two coordinator fix
-commits, no conflict; the files equal `design/ls3c-fix`. S3 stopped without a ready line (owner, 2026-12-02), so the coordinator
-reviewed and gated them. `withoutCounts` cuts comma-joined and bracketed count clauses whole; the confidence-band fallback has a
-test; `.cs-report-chip` (12 px) uses small-strong ink; two stale Reported EBITDA comments corrected (C-D6-4). Test first each.
-Review: mx-precise found M1 (a bracketed count running on into a sentence was cut mid-sentence), fixed test first by mx-feature
-(`b851af26f` red, `6a93df18f`); re-review pass, the reviewer's probe exits 0. Gates: web gates 0 (911 files, 12,779 tests); audit,
-unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge); quality gate
-`--base 6cc52eae4` 0, `--checks security` 0; gitleaks 0; repo rules 0; compare_1_9 0. Render: Overview, CP-1, CP-5, Evidence,
-`--stress`, light/dark/dim at 1440/1280/1024, 0.
-
-- S3-L3c: agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (S3's session ended without ledger lines; the fix round: mx-feature, gates-first-pass=y).
-- Low to the end batch: the regex modifier `(?-i:…)` needs Chrome/Edge 125+. Not verified: Impeccable (end of run). CI 46968925834 success on the `main` merge tip `c3f2e3782`, which holds it.

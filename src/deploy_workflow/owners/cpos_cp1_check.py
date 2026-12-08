@@ -1199,6 +1199,82 @@ CASH_RULES: list[tuple[list[str], str, tuple[str, ...]]] = [
     (FLOWS, "Net Cash Change", ("FX Effect on Cash",)),
     (["Opening Cash", "Net Cash Change"], "Closing Cash", ()),
 ]
+_REVENUE_ROWS = ("total revenue", "total revenues", "net sales", "revenue")
+_COST_ROWS = ("cost of sales", "cost of goods sold", "cost of revenue", "cogs")
+_GROSS_PROFIT_ROWS = ("gross profit",)
+
+
+def _income_row(income: Statement, aliases: Sequence[str]) -> str | None:
+    by_name: dict[str, str] = {}
+    for label in income.rows:
+        by_name.setdefault(" ".join(plain(label).casefold().split()), label)
+    return next((by_name[name] for name in aliases if name in by_name), None)
+
+
+def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str) -> bool:
+    """True when the statement carries another cost line or another revenue total than the two
+    rows picked, so Revenue minus the one picked cost row is not the identity it states."""
+    names = {label: " ".join(plain(label).casefold().split()) for label in income.rows}
+    for label, name in names.items():
+        if label == cost_label:
+            continue
+        if name.startswith(("cost of", "total cost of")) or name in _COST_ROWS:
+            return True
+        if name.startswith(("total revenue", "total net revenue")) and label != rev_label:
+            return True
+    return False
+
+
+def _gross_profit_mismatch(
+    income: Statement, at: int, rev_label: str, cost_label: str, gp_label: str
+) -> str | None:
+    """Gross profit must equal Revenue minus Cost of sales (or plus when Cost of sales is
+    reported negative), within `beyond_rounding`."""
+    rev = _stated(income.cell(rev_label, at))
+    cost = _stated(income.cell(cost_label, at))
+    gp = _stated(income.cell(gp_label, at))
+    if rev is None or cost is None or gp is None:
+        return None
+    pers = [income.per(rev_label), income.per(cost_label), income.per(gp_label)]
+    if None in pers and len(set(pers)) > 1:
+        return None
+    if None not in pers and len(set(pers)) > 1:
+        rev_v, cost_v, gp_v = _in_millions([rev, cost, gp], pers)
+        expected = _EXACT.add(rev_v, -cost_v if cost_v >= 0 else cost_v)
+        allowed = half_unit(
+            [v for v, per in zip((rev_v, cost_v, gp_v), pers, strict=True) if per == 1]
+        )
+        if abs(gp_v - expected) <= allowed:
+            return None
+        diff, suffix = abs(gp_v - expected), " in millions"
+    else:
+        expected = _EXACT.add(rev, -cost if cost >= 0 else cost)
+        if not beyond_rounding(gp, expected, [rev, cost]):
+            return None
+        diff, suffix = abs(gp - expected), ""
+    op = "minus" if cost >= 0 else "plus"
+    return (
+        f"`{income.spec.heading}` {income.periods[at]}: {rev_label} {income.cell(rev_label, at)} "
+        f"{op} {cost_label} {income.cell(cost_label, at)} is {_fmt(expected)}{suffix}, not the "
+        f"{gp_label} {income.cell(gp_label, at)} (difference {_fmt(diff)}{suffix}); {IDENTITY}."
+    )
+
+
+def _gross_profit_issues(income: Statement | None) -> list[str]:
+    if income is None:
+        return []
+    rev_label = _income_row(income, _REVENUE_ROWS)
+    cost_label = _income_row(income, _COST_ROWS)
+    gp_label = _income_row(income, _GROSS_PROFIT_ROWS)
+    if rev_label is None or cost_label is None or gp_label is None:
+        return []
+    if _gross_profit_ambiguous(income, rev_label, cost_label):
+        return []
+    issues = (
+        _gross_profit_mismatch(income, at, rev_label, cost_label, gp_label)
+        for at in range(len(income.periods))
+    )
+    return [i for i in issues if i]
 
 
 # --- 2g: the ladder ------------------------------------------------------------------------
@@ -1383,6 +1459,7 @@ def cp1_issues(text: str, *, require_asset_type: bool = False) -> tuple[str, ...
         lambda: _net_debt_ties(balance, net_debt, periods),
         lambda: _statement_sums(balance, BALANCE_RULES),
         lambda: _statement_sums(flow, CASH_RULES),
+        lambda: _gross_profit_issues(income),
         lambda: _reconciliation(lines, net_debt, periods),
         lambda: _asset_type_issues(lines, required=require_asset_type),
     ]

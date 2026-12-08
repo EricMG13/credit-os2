@@ -15,6 +15,7 @@ from deploy_workflow.prose_checks import (
     _stated_cell,
     figure_issues,
     key_figures_issues,
+    lead_issues,
     limitation_items,
     lost_values,
     prose_issues,
@@ -1487,3 +1488,55 @@ def test_unary_minus_before_currency_rejects_unsigned_rounding_annotation() -> N
 
     held_ratio = "| M | V | Unit |\n| --- | --- | --- |\n| FCF | -$29,544 (51.6%) | USD millions |"
     assert fidelity("FCF was -$29.5bn (51.6%).", held_ratio) == ()
+
+
+def test_lead_allows_parenthetical_positive_ratio_after_noun_phrase_in_prose() -> None:
+    doc = (
+        "## Findings\n\n"
+        "### Analytical read-through\n\n"
+        "Lead: Acquired business was 42.6% of third-quarter sales; perimeter breaks on 2026.\n"
+        "The acquisition closed on 2026-01-01 at USD 2,628 million, contributing USD 653 million "
+        "of the USD 1,534 million of third-quarter net sales (42.6%), while FY2023 to FY2025 "
+        "figures are standalone only.\n"
+        "Basis: ALSN-Q3-2026-10Q.htm.jsonl, page 5\n"
+    )
+    assert lead_issues("CP-0", doc) == ()
+
+
+def test_lead_ignores_bare_calendar_years_in_absence_paragraphs() -> None:
+    doc = (
+        "## Findings\n\n"
+        "### Source coverage and period fit\n\n"
+        "Lead: FY2023 to FY2025 Off-Highway history before 1 January 2026 is absent.\n"
+        "The set carries standalone history and the acquired business only from 1 January 2026; "
+        "no carve-out history was found, so comparison is standalone against consolidated 2026.\n"
+        "Basis: ALSN-Q3-2026-10Q.htm.jsonl, page 6\n"
+    )
+    assert lead_issues("CP-0", doc) == ()
+
+    # A bare year in the lead does not satisfy a paragraph that states a real financial figure.
+    missing_fig_doc = (
+        "## Findings\n\n"
+        "### Source coverage and period fit\n\n"
+        "Lead: Debt note reconciles to the balance sheet in 2026.\n"
+        "The debt note lists USD 2,026 million of senior unsecured notes in 2026.\n"
+        "Basis: ALSN-Q3-2026-10Q.htm.jsonl, page 19\n"
+    )
+    (issue,) = lead_issues("CP-0", missing_fig_doc)
+    assert "include a stated figure from the paragraph in the lead" in issue
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "-$50 million of net FCF margin (12.5%)",
+        "debt stood at $500 million with FCF margin of (3.2%)",
+        "revenue of USD 500 million vs prior year (3.2%)",
+        "revenue of USD 500 million after margin compression (2.5%)",
+        "USD 500 million after cash-burn (4.2%)",
+        "USD 500 million in FY2024 (3.2%)",
+    ],
+)
+def test_prose_ratio_annotation_keeps_accounting_negatives(passage: str) -> None:
+    figs = _figures(passage, passage=True)
+    assert figs[-1].negative is True and figs[-1].bracketed is True

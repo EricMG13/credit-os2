@@ -1,6 +1,6 @@
 import { orderPeriods } from "@/utils/periodOrder";
 import { containsReference, type OutputEntry } from "../../publishedReport";
-import { gridOf } from "../../visuals/LegacyForecast";
+import { gridOf } from "../../visuals/legacyForecastGrid";
 import { isForecastPeriod } from "../../visuals/scenarioPeriods";
 import {
   amount,
@@ -12,7 +12,13 @@ import {
   word,
   type SourceTable,
 } from "../../visuals/visualData";
-import { downsideView, registerOrTitled, scenarioShareLabel } from "../Downside";
+import {
+  downsideView,
+  fractionWithPercent,
+  registerOrTitled,
+  scenarioShareLabel,
+  withBracketed,
+} from "../Downside";
 import { isFractionMeasure } from "../downsideReferences";
 import { columnAt, readFigureCell, type Cell } from "./figureData";
 import { labelText, readableWords, readerCell } from "./notes";
@@ -163,13 +169,16 @@ const STATED_GAP = /^Not (?:supplied|calculated):\s*(\S.*)$/;
 function stressCell(text: string, unit: string): Cell {
   const plain = text.replaceAll("−", "-").trim();
   // A measure that states no unit is drawn only for a cell that states its own: a multiple
-  // ("6.53x", "4.88x; pro forma 6.02x"). A bare number there has no scale and is not drawn.
+  // ("6.53x", "4.88x; pro forma 6.02x") or a validated fraction-with-percent ("0.2071 (20.71%)").
+  // A bare number there has no scale and is not drawn.
   const multiple = /^(-?\d+(?:\.\d+)?)x(?:;|$)/.exec(plain)?.[1];
   const value = unit
-    ? (amount(plain, unit) ?? leadValue(plain, unit))
-    : multiple === undefined
-      ? null
-      : Number(multiple);
+    ? (amount(plain, unit) ??
+      leadValue(plain, unit) ??
+      (unit === "fraction" ? fractionWithPercent(plain) : null))
+    : multiple !== undefined
+      ? Number(multiple)
+      : fractionWithPercent(plain);
   const reason = STATED_GAP.exec(text.trim())?.[1] ?? (plain ? null : "No value stated");
   return { text, value, reason: value === null ? reason : null };
 }
@@ -182,6 +191,16 @@ export const stressLabel = (text: string) => QUALIFIED_MULTIPLE.exec(text.trim()
 
 const SCENARIOS = "T2DS.1 Scenarios";
 const SHOCKS = ["EBITDA decline s", "Cash-interest increase k"] as const;
+const DECLINE_SHOCKS = withBracketed(SHOCKS[0]);
+const INTEREST_SHOCKS = withBracketed(SHOCKS[1]);
+
+function firstHeader(headers: readonly string[], candidates: readonly string[]) {
+  for (const name of candidates) {
+    const index = headers.indexOf(name);
+    if (index >= 0) return index;
+  }
+  return -1;
+}
 
 /**
  * The column of the case names: one headed "Name", "Scenario name" or "Case name", else the first
@@ -200,7 +219,8 @@ function register(entry: OutputEntry) {
   const headers = table?.headers ?? [];
   const id = headers.indexOf("Scenario ID");
   const name = nameColumn(headers);
-  const [decline = -1, interest = -1] = SHOCKS.map((header) => headers.indexOf(header));
+  const decline = firstHeader(headers, DECLINE_SHOCKS);
+  const interest = firstHeader(headers, INTEREST_SHOCKS);
   const rows = name < 0 && decline < 0 && interest < 0 ? [] : (table?.rows ?? []);
   return new Map(
     rows.map(({ cells }) => [

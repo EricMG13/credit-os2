@@ -4,6 +4,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -718,6 +719,35 @@ function emptySentence(calendar: Pick<ReturnType<typeof buildCalendar>, "gaps">)
   return calendar.gaps.length
     ? "No events could be plotted. See the recorded gaps below."
     : "No dated events were published for this run.";
+}
+
+export function ReportCalendar({
+  entries,
+  folder,
+  pathway,
+  asOf,
+  initialHidden = false,
+  onHiddenChange,
+}: {
+  entries: OutputEntry[];
+  folder: string;
+  pathway?: string | null;
+  asOf?: string | null;
+  initialHidden?: boolean;
+  onHiddenChange?: (hidden: boolean) => void;
+}) {
+  const calendar = useMemo(
+    () => buildCalendar(entries, folder, pathway),
+    [entries, folder, pathway],
+  );
+  return (
+    <Calendar
+      calendar={calendar}
+      asOf={asOf}
+      initialHidden={initialHidden}
+      onHiddenChange={onHiddenChange}
+    />
+  );
 }
 
 export function Calendar({

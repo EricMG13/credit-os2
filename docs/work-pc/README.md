@@ -13,9 +13,11 @@ it only re-checks those places.
 | `syncs/<NNN>_<date>_<base>-<head>/SYNC.json` | `base` and `head` commits of that pack. |
 | `manifest.json` | The git blob hash of every file at the newest pack's `head`, that `head`, and `last_pack`, the highest pack number issued so far. |
 | `baselines/04e7221.json` | The same for `04e7221`, the version the work PC first adapted (first sync only). |
-| `WORK-PC-PROMPT.md` | The prompt for the work PC's assistant. |
-| `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` | End-to-end Windows setup, RBOT-HTML-main adaptation review, local fixtures, live integration proof and office cutover. |
-| `WORK-PC-INIT-PROMPT.md` | First-time setup from the full audit source archive, including the approval stop, native proof and release scope. |
+| `WORK-PC-GO-LIVE-PROMPT.md` | First-time setup: takes the app from a `main` download to live on the work PC, through five owner approval gates, and releases it to the shared folder. |
+| `checklists/PLATFORM.md` | Install, adaptations, sign-in and the copy to the share. |
+| `checklists/SIGNAL.md`, `COVERAGE.md`, `REPORT.md`, `LIBRARY.md` | One checklist per surface, each signed by the owner. |
+| `../TODO.md` | The open list. Its first table is the items only the work PC can close. |
+| `WORK-PC-PROMPT.md` | The change-pack prompt for every later update. |
 | `WORK-PC-PDF-OCR.md` | Approved work-PC PDF, OCR, and `.pptx` runtime stack (`pypdfium2==5.15.2` optional extra, `pdftoppm`/`tesseract` numeric validation, optional `pdfplumber` `x_tolerance=1.5`). |
 | `audit-baseline.json` | Standalone hash baseline for the audit handoff archive. It preserves the existing numbered pack history. |
 
@@ -51,16 +53,16 @@ With git, the same range is `git diff <head of the copy's manifest> origin/main`
 
 ## On the work PC, after downloading
 
-For a new installation or migration from the work PC's adapted `RBOT-HTML-main`,
-give its coding assistant the [initialisation and validation prompt](WORK-PC-INIT-AND-VALIDATION-PROMPT.md).
+First time: give VS Code Copilot the [go-live prompt](WORK-PC-GO-LIVE-PROMPT.md). It installs and
+adapts the app using the work PC's adapted `RBOT-HTML-main` as its guide, proves it offline and
+live against the five [checklists](checklists/), stops at five owner approval gates, and copies a
+read-only release to the shared folder. One host PC runs the live service; its data stays on
+that PC's local disk.
 
-For a fresh audit handoff, use [the initialisation prompt](WORK-PC-INIT-PROMPT.md)
-with the full source archive linked in the audit PR. It explains the
-separately checksummed runtime ZIP, verified source and archive identities,
-and how to check the standalone baseline.
+The historical 2026-11-16 audit-handoff prompt is kept at
+[docs/audit/2026-11-16-final/work-pc-init-prompt.md](../audit/2026-11-16-final/work-pc-init-prompt.md). Do not start from it.
 
-
-Give the work PC's coding assistant the prompt in [`WORK-PC-PROMPT.md`](WORK-PC-PROMPT.md).
+Every later update: give the assistant the prompt in [`WORK-PC-PROMPT.md`](WORK-PC-PROMPT.md).
 It backs up the adapted copy, reads the new packs, and then runs:
 
 ```

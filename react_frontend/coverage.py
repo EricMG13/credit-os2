@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import cache
@@ -197,8 +198,8 @@ def _table_index(sections: list[dict[str, Any]]) -> dict[object, dict[str, Any]]
 def _table(sections: list[dict[str, Any]], line: object) -> dict[str, Any] | None:
     for section in sections:
         for block in section["blocks"]:
-            if block["type"] == "table" and block["line"] == line:
-                return block  # type: ignore[no-any-return]
+            if isinstance(block, dict) and block["type"] == "table" and block["line"] == line:
+                return block
     return None
 
 
@@ -485,11 +486,10 @@ def _order(issuer: dict[str, Any]) -> None:
     cards do, and each says how many others share its date."""
     runs = issuer["runs"]
     runs.sort(key=lambda run: run["asOf"] or "", reverse=True)  # Stable: equals keep their order.
-    for run in runs:
-        run["sharedWith"] = sum(
-            other is not run and bool(run["asOf"]) and other["asOf"] == run["asOf"]
-            for other in runs
-        )
+    dates = [run["asOf"] for run in runs]
+    counts = Counter(as_of for as_of in dates if as_of)
+    for run, as_of in zip(runs, dates, strict=True):
+        run["sharedWith"] = counts[as_of] - 1 if as_of else 0
 
 
 def _absent_state(record: dict[str, Any], code: str) -> str:

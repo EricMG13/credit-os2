@@ -23,6 +23,7 @@ import { closed, readerCell } from "./leads/read";
 const RETAINED = "T2DS.6 Break points";
 const RANKINGS = ["T2B.7 First-break ranking", "First-break ranking"];
 const FIXED_INTEREST = "EBITDA decline at break (interest held)";
+const SINGLE_DECLINE = "EBITDA decline at break";
 const RATES_COLUMN = /^EBITDA decline at break \(k = (0(?:\.\d+)?|1(?:\.0+)?)\)$/;
 const PERCENT_COLUMN = "EBITDA decline, %";
 const REQUIRED_DECLINE = "Required EBITDA decline";
@@ -64,6 +65,24 @@ export function breakPointView(entry: OutputEntry) {
           ]
         : [];
     return { table: retained, bases, test: 1, status: 4, ranked: false };
+  }
+  const singleDecline = registerOrTitled(entry, "T2DS.6", RETAINED, [
+    "Break ID",
+    "Break",
+    SINGLE_DECLINE,
+    "Source",
+  ]);
+  if (singleDecline?.rows.length) {
+    const unique = (header: string) =>
+      singleDecline.headers.filter((item) => item === header).length === 1;
+    if (!unique("Break") || !unique(SINGLE_DECLINE)) return null;
+    return {
+      table: singleDecline,
+      bases: [{ name: REQUIRED_DECLINE, column: singleDecline.headers.indexOf(SINGLE_DECLINE) }],
+      test: singleDecline.headers.indexOf("Break"),
+      status: unique("Category") ? singleDecline.headers.indexOf("Category") : undefined,
+      ranked: false,
+    };
   }
   const ranked = RANKINGS.map((title) =>
     namedTable(entry, title, ["Break point", REQUIRED_DECLINE]),
@@ -140,13 +159,19 @@ const publicText = (text: string) => readerCell(text);
 function breakRows(table: Table, basis: Basis, test: number, ranked: boolean, status?: number) {
   const rows = table.rows.map(({ line, cells }) => {
     const written = cells[basis.column] ?? "";
-    const text = basis.percent && /^\d+(?:\.\d+)?$/.test(written) ? `${written}%` : written;
+    const multiBasis = written.includes(";");
+    const primary = multiBasis ? (written.split(";")[0]?.trim() ?? "") : written;
+    const text = basis.percent && /^\d+(?:\.\d+)?$/.test(primary) ? `${primary}%` : primary;
+    const value = threshold(text);
+    const display =
+      value === null && multiBasis ? publicText(written) : publicText(scenarioShareLabel(text));
     return {
       line,
       label: publicText(cells[test] ?? ""),
-      text: publicText(scenarioShareLabel(text)),
+      text: display,
+      tableText: multiBasis ? publicText(written) : display,
       status: status === undefined ? null : publicText(cells[status] ?? ""),
-      value: threshold(text),
+      value,
     };
   });
   return ranked
@@ -347,9 +372,10 @@ export function BreakPointsTile({
           data.status === undefined
             ? ["Break point", REQUIRED_DECLINE]
             : ["Break point", REQUIRED_DECLINE, "Qualification"],
-        rows: rows.map(({ line, label, status, text }) => ({
+        rows: rows.map(({ line, label, status, tableText }) => ({
           label,
-          cells: data.status === undefined ? [text || null] : [text || null, status || null],
+          cells:
+            data.status === undefined ? [tableText || null] : [tableText || null, status || null],
           end: <Trace href={href(line)} name={label} />,
         })),
         endHeading: "Source",

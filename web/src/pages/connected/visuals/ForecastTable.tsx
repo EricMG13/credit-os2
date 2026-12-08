@@ -4,7 +4,7 @@ import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { containsReference, readerText } from "../publishedReport";
 import { drawnReason, EVIDENCE_REASON } from "./drawnQualifications";
-import type { Grid } from "./LegacyForecast";
+import type { Grid } from "./legacyForecastGrid";
 import { word } from "./visualData";
 import type { ForecastSource } from "../report/ForecastRecord";
 

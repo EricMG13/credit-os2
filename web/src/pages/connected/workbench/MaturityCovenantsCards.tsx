@@ -247,10 +247,35 @@ const C_GRP = "flex flex-wrap items-center gap-2 text-caption font-semibold text
 const C_UL = "flex min-w-max items-end gap-3 px-1 py-1 text-caption tabular-nums";
 const W_SCR = scrollRegion(true, "Maturity wall chart");
 
+const COV_GAP_LABELS: Record<string, string> = {
+  direction: "direction not stated",
+  threshold: "threshold not stated",
+  current: "current level not stated",
+  unit: "unit not stated",
+  test_date: "test date not stated",
+  waiver_status: "waiver status not stated",
+  applies: "applicability not stated",
+};
+
+function formatCovGap(raw: string): string {
+  return raw
+    .split(";")
+    .map((part) => {
+      const token = part.trim();
+      return COV_GAP_LABELS[token] ?? token;
+    })
+    .filter(Boolean)
+    .join("; ");
+}
+
 function covRowEl(row: QueryRow, t: CovTest, i: number, onIssuer: OnIss, onTrace?: OnTrc) {
   const mk = reportedLeverage(row, t);
   const gap = t.applies !== true || (t.bullet_eligible === false && Boolean(t.gap_reason));
-  const msg = t.gap_reason || (t.applies === false ? "Does not apply" : "Not assessed");
+  const msg = t.gap_reason
+    ? formatCovGap(t.gap_reason)
+    : t.applies === false
+      ? "Does not apply"
+      : "Not assessed";
   const wv = serviceText([t.waiver_status, t.test_date].filter(Boolean).join(" · ") || "–");
   const tLbl = `Trace ${written(row.name)} ${serviceText(t.name || "covenant")}`;
   return (

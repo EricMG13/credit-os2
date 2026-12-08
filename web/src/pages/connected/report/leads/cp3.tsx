@@ -11,8 +11,12 @@ import {
   securityView,
 } from "../Securities";
 import { withDraws } from "./draws";
+import {
+  SECURITY_COMPARABLES_TITLE,
+  SECURITY_MATRIX_TITLE,
+  securityFindingsSlot,
+} from "./cp3Slots";
 import { slotSections } from "./foundation/financialSlots";
-import { slotPassages } from "./kit/slotContent";
 import { LeadGap, Trace } from "./parts";
 import { leadHref, drawsNothing } from "./read";
 import { instrumentRows } from "./instrumentRows";
@@ -20,8 +24,8 @@ import { Comparables, securityComparables } from "./securityComparables";
 import { InstrumentMatrix, instrumentMatrix } from "./securityMatrix";
 import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 
-const COMPARABLES = "Comparables";
-const MATRIX = "Instrument matrix";
+const COMPARABLES = SECURITY_COMPARABLES_TITLE;
+const MATRIX = SECURITY_MATRIX_TITLE;
 
 function comparisons(lead: LeadProps): ModuleSlotContent {
   const { entry, run } = lead;
@@ -110,6 +114,7 @@ function instruments(lead: LeadProps): ModuleSlotContent {
   };
 }
 
+// Keep cp3Slots.ts (SECURITY_SLOTS_FOR_GAPS) in sync if any slot changes or starts returning null.
 const SLOTS: readonly ModuleSlot[] = [
   { id: "comparables", size: "table", label: COMPARABLES, title: COMPARABLES, read: comparisons },
   {
@@ -124,14 +129,7 @@ const SLOTS: readonly ModuleSlot[] = [
     size: "prose",
     label: "Findings",
     title: "Findings",
-    read: (lead) =>
-      slotPassages(lead, [
-        "key findings",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-        "relative value",
-        "portfolio fit",
-      ]),
+    read: securityFindingsSlot,
   },
 ];
 

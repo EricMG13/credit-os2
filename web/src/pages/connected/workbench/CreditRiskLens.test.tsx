@@ -180,3 +180,34 @@ it("renders Base → Downside dumbbells, null domain math, chart negatives, Trac
   fireEvent.click(btn(card, "Trace Northbridge Group"));
   expect(onTrace).toHaveBeenCalledWith("issuer-north", "rev", expect.any(Element));
 });
+
+it("formats raw covenant gap_reason snake_case tokens into human-readable prose", () => {
+  const gapRows: QueryRow[] = [
+    {
+      key: "alsn",
+      name: "Allison Transmission",
+      runState: "Delivered",
+      covenants: {
+        tests: [
+          cov("First-lien net leverage", "x", "4.66", {
+            bullet_eligible: false,
+            applies: null,
+            test_date: null,
+            waiver_status: null,
+            gap_reason: "test_date; waiver_status; applies",
+          }),
+        ],
+      },
+    },
+  ];
+  render(
+    <CreditRiskLens snapshotRevision="rev" onIssuer={vi.fn()} onTrace={vi.fn()} rows={gapRows} />,
+  );
+  const covCard = reg("Covenants & headroom");
+  expect(
+    within(covCard).getByText(
+      "test date not stated; waiver status not stated; applicability not stated",
+    ),
+  ).toBeVisible();
+  expect(covCard.textContent).not.toMatch(/test_date|waiver_status/);
+});
