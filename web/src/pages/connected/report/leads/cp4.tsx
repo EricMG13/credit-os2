@@ -237,21 +237,6 @@ const SLOTS: readonly ModuleSlot[] = [
     title: "Legal dates",
     read: (lead) => datedSlot(lead, "Legal", "Legal dates"),
   },
-  {
-    id: "findings",
-    size: "prose",
-    label: "Findings",
-    title: "Findings",
-    read: (lead) =>
-      slotPassages(lead, [
-        "key findings",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-        "creditor implication",
-        "downside and creditor-control transmission",
-        "intercreditor read-through",
-      ]),
-  },
 ];
 
 export const LegalLead = withDraws(() => null, ["figures", "maps"]);

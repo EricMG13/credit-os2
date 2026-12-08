@@ -466,19 +466,6 @@ const SLOTS: readonly ModuleSlot[] = [
   { id: "allocation", size: "chart", label: "Allocation", title: TITLE, read: allocationSlot },
   { id: "class-recovery", size: "table", label: "Recovery", title: RECOVERY, read: recoverySlot },
   { id: "plan-treatment", size: "list", label: "Plan", title: "Plan treatment", read: planSlot },
-  {
-    id: "findings",
-    size: "prose",
-    label: "Findings",
-    title: "Findings",
-    read: (lead) =>
-      slotPassages(lead, [
-        "key findings",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-        "restructuring view",
-      ]),
-  },
 ];
 
 export const RestructuringLead = withDraws(() => null, ["figures"]);

@@ -153,7 +153,8 @@ it("keeps dated catalysts in order, gaps in place and unrelated drawings under R
     ),
   );
   render(page(made));
-  assertOrder(["Research catalysts", "Findings", "Statements and records"]); // G-6
+  expect(document.getElementById("module-slot-research-findings")).toBeNull();
+  assertOrder(["Findings", "Research catalysts", "Statements and records"]); // G-6
   expect(screen.queryByRole("region", { name: NAMES[0] })).toBeNull(); // G-6
   const list = within(screen.getByRole("list", { name: NAMES[2] }));
   const events = list.getAllByRole("listitem");

@@ -700,7 +700,6 @@ describe("titles and what the lead draws", () => {
       "clearance",
       "remediation",
       "support-map",
-      "findings",
     ]);
   });
   it("uses the one gap tile when the status, the issues and the actions are all absent", () => {

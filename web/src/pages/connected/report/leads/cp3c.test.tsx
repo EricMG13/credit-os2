@@ -188,12 +188,7 @@ it("draws no slot card on empty and blocked reports", () => {
   for (const bottom of ["Thin.", "Not assessable: no debt schedule was supplied."]) {
     render(refinancingPage(handoff(`## Findings\n\n### Bottom line\n\n${bottom}\n`)));
     // G-6: slots that read nothing draw no card.
-    for (const name of [
-      "Refinancing need",
-      "Liability-management paths",
-      "Refinancing dates",
-      "Findings",
-    ])
+    for (const name of ["Refinancing need", "Liability-management paths", "Refinancing dates"])
       expect(screen.queryByRole("region", { name })).toBeNull(); // G-6
     expect(screen.queryByRole("list", { name: "Refinancing dates" })).toBeNull();
     cleanup();
@@ -292,7 +287,6 @@ it("keeps the cards in the same order with and without typed data", () => {
       "Refinancing need",
       "Liability-management paths",
       "Refinancing dates",
-      "Findings",
       "Statements and records",
     ].filter((name) => screen.queryAllByRole("region", { name }).length > 0); // G-6
     const slots = names.map((name) => screen.getByRole("region", { name: name })); // G-6

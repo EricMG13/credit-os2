@@ -16,7 +16,6 @@ const SLOT_NAMES = [
   "Cash runway",
   "Funding dates",
   "Liquidity view",
-  "Findings",
   "Statements and records",
 ];
 
@@ -119,7 +118,7 @@ it("lists the funding dates earliest first and claims no runway the handoff does
   ).toEqual([expect.stringContaining("2025-03-31"), expect.stringContaining("2026")]);
   // The dated lane takes its own row, as on every module.
   expect(regionNamed("Funding dates")).toHaveClass("lg:col-span-12"); // G-6
-  expectOrder(["Cash runway", "Liquidity view", "Findings"]); // G-6
+  expectOrder(["Cash runway", "Liquidity view"]); // G-6
   // G-6: the runway slot read nothing, so it draws no card and no runway is claimed.
   expect(screen.queryByText(/\d+ months/)).toBeNull(); // G-6
 });
@@ -241,7 +240,7 @@ it("states a stated gap or a withheld table of another chart the module publishe
   render(liquidityPage(made));
   const runway = regionNamed("Cash runway"); // G-6
   expect(within(runway).getByText("No monthly cash flow supplied")).toBeVisible();
-  expectOrder(["Liquidity view", "Findings"]); // G-6
+  expectOrder(["Liquidity view"]); // G-6
 });
 
 it("draws a dated lane of three rows on an axis with the run's as-of date", () => {
@@ -295,7 +294,7 @@ No dated financing event is stated for this run.
 `),
   );
   render(liquidityPage(made));
-  expectOrder(["Cash runway", "Liquidity view", "Findings"]); // G-6
+  expectOrder(["Cash runway", "Liquidity view"]); // G-6
   const bridge = within(regionNamed("Liquidity bridge")); // G-6
   // C-S2-I2: a lead-less paragraph is drawn in full
   expect(

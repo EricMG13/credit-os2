@@ -1303,6 +1303,26 @@ describe("what the overview carries for every module", () => {
     }
   });
 
+  it("strips closing Bloomberg instrument codes from bottom line text, markdown, and lead", () => {
+    const { run, view } = overviewFixture(
+      {
+        "CP-0": {
+          bottom:
+            "Lead: Refinancing eases Northbridge Term Loan B, BL4793859 Corp\nCoverage holds for **Northbridge Term Loan B, BL4793859 Corp**",
+        },
+      },
+      null,
+    );
+    const [row] = moduleBottomLines(view, run);
+    expect(row).toMatchObject({
+      id: "CP-0",
+      text: "Coverage holds for Northbridge Term Loan B",
+      markdown: "Coverage holds for **Northbridge Term Loan B**",
+      lead: "Refinancing eases Northbridge Term Loan B",
+      referenced: false,
+    });
+  });
+
   it("takes the summary's limitation only from a module with no Limitations passage, once, and not from a blocked one", () => {
     const { run, view } = overviewFixture(
       {

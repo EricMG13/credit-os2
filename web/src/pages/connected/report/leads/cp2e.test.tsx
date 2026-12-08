@@ -40,7 +40,6 @@ const TITLES = [
   "Hedge terms",
   "Hedge dates",
   "Macro and hedging view",
-  "Findings",
   "Statements and records",
 ];
 

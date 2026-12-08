@@ -1,12 +1,11 @@
 import { breakPointView, BreakPointsTile } from "../BreakPoints";
 import { downsideView, DownsideTile } from "../Downside";
 import { downsideReferences } from "../downsideReferences";
-import { findingBlocks } from "../../ReportContent";
 import type { OutputEntry } from "../../publishedReport";
 import { edgeMap } from "../../visuals/EdgeMap";
 import { Bento } from "../overview/Tile";
 import { withDraws } from "./draws";
-import { edgeTable, LeadFigure, LeadGap, RowsNotDrawn, Trace, WrittenSections } from "./parts";
+import { edgeTable, LeadFigure, LeadGap, RowsNotDrawn, Trace } from "./parts";
 import { drawsNothing, leadHref, mapOf, registerCandidates, type MapRead } from "./read";
 import { slotSections } from "./foundation/financialSlots";
 import type { LeadProps, ModuleSlot } from "./types";
@@ -130,30 +129,10 @@ function flowSlot(props: LeadProps) {
   };
 }
 
-function findingsSlot(props: LeadProps) {
-  const { entry, run } = props;
-  const sections = findingBlocks(entry.sections, entry).flatMap(({ heading, line, blocks }) => {
-    if (
-      !/^(?:Key findings|Against the view|What would change it|Contrary evidence and what would change the view|(?:Chart data|Events|Map): .+)$/iu.test(
-        heading,
-      )
-    )
-      return [];
-    const prose = blocks.filter((block) => block.type === "text");
-    return prose.length ? [{ heading, line, prose }] : [];
-  });
-  if (!sections.length) return null;
-  return {
-    sectionLines: sections.map(({ line }) => line),
-    content: <WrittenSections entry={entry} run={run} written={sections} className="grid gap-4" />,
-  };
-}
-
 const slots: readonly ModuleSlot[] = [
   { id: "scenarios", size: "table", title: SCENARIOS, label: "Scenarios", read: scenarioSlot },
   { id: "breakpoints", size: "chart", title: LADDER, label: "Break points", read: breaksSlot },
   { id: "stress-flow", size: "chart", title: FLOW, label: FLOW, read: flowSlot },
-  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findingsSlot },
 ];
 
 /** CP-2A keeps the same scenario, break-point and stress-flow surfaces for each run. */

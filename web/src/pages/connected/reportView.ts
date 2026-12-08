@@ -1,5 +1,6 @@
 import type { Metric, ModuleState } from "../library/slice";
 import { moduleName, UNNAMED_MODULE } from "./api";
+import { withoutProseInstrumentCodes } from "./drawnNames";
 import { comparePeriodKeys, parsePeriod, periodKey } from "@/utils/periodOrder";
 import { exactDifference } from "./signal";
 import { carriesUnreadId, METHODOLOGY_CODES } from "./report/overview/reason";
@@ -253,11 +254,17 @@ export function moduleBottomLines(view: ReportView, run: PublishedRun) {
         name: moduleName(id, run.pathway),
         state: moduleState(entry),
         entry,
-        text: body && !bodyReferenced ? readerText(body, run.pathway) : null,
-        markdown: body && rawBody && !bodyReferenced ? readerText(rawBody, run.pathway) : null,
+        text:
+          body && !bodyReferenced
+            ? readerText(withoutProseInstrumentCodes(body), run.pathway)
+            : null,
+        markdown:
+          body && rawBody && !bodyReferenced
+            ? readerText(withoutProseInstrumentCodes(rawBody), run.pathway)
+            : null,
         lead:
           rawLead && plainLead && !bodyReferenced && !leadReferenced
-            ? readerText(rawLead, run.pathway)
+            ? readerText(withoutProseInstrumentCodes(rawLead), run.pathway)
             : null,
         referenced,
         withheld: false,

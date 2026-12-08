@@ -507,14 +507,6 @@ const slots: readonly ModuleSlot[] = [
         "credit implication",
       ]),
   },
-  {
-    id: "macro-findings",
-    size: "prose",
-    title: "Findings",
-    label: "Findings",
-    read: (lead) =>
-      slotPassages(lead, ["key findings", "contrary evidence and what would change the view"]),
-  },
 ];
 
 export const MacroLead = withDraws(() => null, ["figures", "events"]);

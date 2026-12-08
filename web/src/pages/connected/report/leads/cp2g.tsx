@@ -1,6 +1,5 @@
 import { ForwardForecast } from "../Forecast";
 import { forecastInput } from "../ForecastRecord";
-import { forwardFindings } from "./cp2gSlots";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
 import { drawsNothing } from "./read";
@@ -30,7 +29,6 @@ const slots: readonly ModuleSlot[] = [
       content: forwardWorkspace(lead),
     }),
   },
-  { id: "findings", size: "prose", label: "Findings", title: "Findings", read: forwardFindings },
 ];
 
 ForwardLead.slots = slots.map((slot) => ({

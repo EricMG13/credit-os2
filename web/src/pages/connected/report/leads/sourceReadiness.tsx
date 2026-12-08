@@ -4,7 +4,7 @@ import { evidencePath } from "../../publishedReport";
 import { traceKey } from "../../reportView";
 import { slotSections } from "./foundation/financialSlots";
 
-import { datedSlot, slotPassages } from "./kit/slotContent";
+import { datedSlot } from "./kit/slotContent";
 import { CardFigureTile, LeadFigure, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
@@ -238,19 +238,6 @@ const SLOTS: readonly ModuleSlot[] = [
     label: "Dates",
     title: "Source dates",
     read: (lead) => datedSlot(lead, "Sources", "Source dates"),
-  },
-  {
-    id: "findings",
-    size: "prose",
-    label: "Findings",
-    title: "Findings",
-    read: (lead) =>
-      slotPassages(lead, [
-        "key findings",
-        "analytical read-through",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-      ]),
   },
 ];
 

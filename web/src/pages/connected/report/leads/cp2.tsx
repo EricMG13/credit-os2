@@ -940,39 +940,6 @@ function outlookSlot(lead: LeadProps) {
   };
 }
 
-function findingsSlot(lead: LeadProps) {
-  const sections = findingBlocks(lead.entry.sections, lead.entry).filter(({ heading }) =>
-    /^(Key findings|Against the view|What would change it|Contrary evidence and what would change the view)$/i.test(
-      heading,
-    ),
-  );
-  const findings = sections.flatMap(({ blocks, heading, line }) => {
-    const prose = blocks.filter((block) => block.type === "text");
-    return prose.length ? [{ heading, line, prose }] : [];
-  });
-  if (!findings.length) return null;
-  return {
-    sectionLines: sections.map(({ line }) => line),
-    content: (
-      <div className="grid gap-4">
-        {findings.map(({ heading, line, prose }) => (
-          <section key={line} className="grid min-w-0 gap-2">
-            <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
-            {prose.map((block) => (
-              <CreditPassage
-                key={block.line}
-                lead={lead}
-                block={block}
-                heading={readerCell(heading)}
-              />
-            ))}
-          </section>
-        ))}
-      </div>
-    ),
-  };
-}
-
 function Transmission({
   map,
   lead,
@@ -1046,7 +1013,6 @@ const creditSlots: readonly ModuleSlot[] = [
     },
   },
   { id: "outlook", size: "prose", title: OUTLOOK, label: OUTLOOK, read: outlookSlot },
-  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findingsSlot },
 ];
 
 CreditLead.slots = creditSlots.map((slot) => ({

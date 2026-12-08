@@ -1,4 +1,3 @@
-import { findingBlocks } from "../../ReportContent";
 import { classifySections, type Section } from "../../publishedReport";
 import { FixedSlot } from "../ModuleProse";
 import { Bento } from "../overview/Tile";
@@ -32,22 +31,6 @@ function writtenSections(lead: LeadProps, sections: Section[]) {
       <WrittenSections entry={entry} run={run} written={written} className="grid min-w-0 gap-4" />
     ),
   };
-}
-
-function findings(lead: LeadProps) {
-  const { entry } = lead;
-  const allowed = new Set(
-    classifySections(entry.sections).flatMap(({ section, role }) =>
-      (role === "finding" || role === "passage") &&
-      !/^(?:Bottom line|Limitations)$/i.test(section.heading)
-        ? [section.line]
-        : [],
-    ),
-  );
-  return writtenSections(
-    lead,
-    findingBlocks(entry.sections, entry).filter(({ line }) => allowed.has(line)),
-  );
 }
 
 function drawingProse(lead: LeadProps, headings: string[]) {
@@ -139,7 +122,6 @@ const businessSlots: readonly ModuleSlot[] = [
       };
     },
   },
-  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findings },
 ];
 
 const slots = businessSlots.map((slot): ModuleSlot => ({

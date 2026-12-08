@@ -113,11 +113,13 @@ const navLabels = () =>
 
 const ORDER = [
   "Bottom line",
+  "Key findings",
+  "Counter-case",
   "Committee stance",
   "Challenged points",
-  "Findings",
   "Portfolio limits",
   "Decision and watch",
+  "Commentary",
   "Records",
 ];
 
@@ -149,16 +151,16 @@ it.each([
   expect(bytes.toString("utf8")).toContain(scope);
 });
 
-it("labels each Findings section after Key findings with a visible subheading in written order", () => {
+it("labels each narrative section after Key findings with a visible subheading in written order", () => {
   renderPage(replay());
   const findings = region("Findings");
-  const names = [
-    "Contrary evidence and what would change the view",
-    "Portfolio posture",
-    "Committee challenge",
-    "Decision and greatest uncertainty",
+  const commentary = region("Analytical commentary");
+  const drawn = [
+    findings.getByRole("heading", { name: "Contrary evidence and what would change the view" }),
+    ...["Portfolio posture", "Committee challenge", "Decision and greatest uncertainty"].map(
+      (name) => commentary.getByRole("heading", { level: 4, name }),
+    ),
   ];
-  const drawn = names.map((name) => findings.getByRole("heading", { level: 4, name }));
   for (const [at, heading] of drawn.entries()) {
     expect(heading).toBeVisible();
     expect(heading.closest("summary")).toBeNull();
@@ -203,34 +205,45 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
   await closePane();
 
   const findings = region("Findings");
-  // C-S2-I3: lead-less sections are drawn in full; no summary to open and no <details> around their paragraphs.
-  for (const heading of [
-    "Contrary evidence and what would change the view",
-    "Portfolio posture",
-    "Decision and greatest uncertainty",
-  ]) {
-    expect(findings.queryByText(heading, { selector: "summary" })).toBeNull(); // C-S2-I3
-    expect(findings.getByText(heading).closest("details")).toBeNull(); // C-S2-I3
-  }
-  expect(findings.getByText("Final Sizing Posture: Requires More Work.")).toBeVisible();
+  const commentary = region("Analytical commentary");
+  // C-S2-I3: lead-less sections are drawn openly; no summary to open and no <details> around their headings.
   expect(
-    findings.getByText(/no supported inclusion, resizing or maintenance instruction/),
-  ).toBeVisible();
-  expect(
-    findings.getByText("Final Sizing Posture: Requires More Work.").closest("details"),
+    findings.queryByText("Contrary evidence and what would change the view", {
+      selector: "summary",
+    }),
   ).toBeNull(); // C-S2-I3
   expect(
-    findings.getByText(
+    findings.getByText("Contrary evidence and what would change the view").closest("details"),
+  ).toBeNull(); // C-S2-I3
+  for (const heading of ["Portfolio posture", "Decision and greatest uncertainty"]) {
+    expect(commentary.queryByText(heading, { selector: "summary" })).toBeNull(); // C-S2-I3
+    expect(commentary.getByText(heading).closest("details")).toBeNull(); // C-S2-I3
+  }
+  const posture = within(commentary.getByRole("region", { name: "Portfolio posture" }));
+  expect(posture.getByText("Final Sizing Posture: Requires More Work.")).toBeVisible();
+  expect(
+    posture.getByText(/no supported inclusion, resizing or maintenance instruction/),
+  ).toBeVisible();
+  expect(
+    posture.getByText("Final Sizing Posture: Requires More Work.").closest("details"),
+  ).toBeNull(); // C-S2-I3
+  expect(
+    commentary.getByText(
       /neither Starter Position nor Core Hold survives challenge.*No existing holding is presumed/,
     ),
   ).toBeVisible();
+  const decision = within(
+    commentary.getByRole("region", { name: "Decision and greatest uncertainty" }),
+  );
+  fireEvent.click(decision.getByRole("button", { name: "Read all 3 paragraphs" }));
   expect(
-    findings.getByText(
+    decision.getByText(
       /A positive answer could support reconsidering Starter Position, subject to approval and portfolio conditions/,
     ),
   ).toBeVisible();
   expect(findings.getAllByText(/outstanding approval objection/)[0]).toBeVisible();
   expect(findings.queryByText(/Resolution matrix|T6A\.7|CP-6-GAP/)).toBeNull();
+  expect(commentary.queryByText(/Resolution matrix|T6A\.7|CP-6-GAP/)).toBeNull();
 
   const limits = inspect(region("Portfolio limits").getByRole("button", { name: /sources.*gap/i }));
   expect(limits.getByText("Not supplied: fund mandate and limits absent")).toBeVisible();
@@ -308,10 +321,12 @@ it("keeps the Northbridge synthetic handoff thin despite its sizing posture and 
   // G-5: an unfilled slot has no navigator entry (its gap is counted on the source icon).
   expect(navLabels()).toEqual([
     "Bottom line",
+    "Key findings",
+    "Counter-case",
     "Challenged points",
-    "Findings",
     "Portfolio limits",
     "Decision and watch",
+    "Commentary",
     "Records",
   ]); // G-5
   expect(screen.getByText("The synthetic issuer shows one observed item.")).toBeVisible();

@@ -590,21 +590,6 @@ const SLOTS: readonly ModuleSlot[] = [
     title: "Challenged points",
     read: challengeSlot,
   },
-  {
-    id: "findings",
-    size: "prose",
-    label: "Findings",
-    title: "Findings",
-    read: (props) =>
-      slotPassages(props, [
-        "key findings",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-        "committee challenge",
-        "decision and greatest uncertainty",
-        "portfolio posture",
-      ]),
-  },
   { id: "portfolio-limits", size: "table", label: LIMITS, title: LIMITS, read: portfolioSlot },
   { id: "decision-watch", size: "list", label: WATCH, title: WATCH, read: watchSlot },
 ];

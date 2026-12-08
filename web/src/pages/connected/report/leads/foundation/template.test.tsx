@@ -40,7 +40,6 @@ const slots = [
   "module-slot-cash-conversion",
   "module-slot-debt-stack",
   "module-slot-maturities",
-  "module-slot-findings",
 ];
 
 it("draws only the CP-1 cards a publication fills, in the template's order", () => {
@@ -147,7 +146,7 @@ it("uses the typed observation and carries its missing reason to the header's so
   ).toBeVisible();
 });
 
-it("the findings slot draws Key findings as S2's numbered lead list (ruling 17)", () => {
+it("draws Key findings as S2's numbered lead list via Tier 1 and removes the legacy findings slot", () => {
   const written = entry(
     "CP-1",
     [],
@@ -169,9 +168,10 @@ it("the findings slot draws Key findings as S2's numbered lead list (ruling 17)"
     ],
   );
   render(foundation(written));
-  const slot = document.getElementById("module-slot-findings");
-  expect(slot).not.toBeNull();
-  const list = within(slot as HTMLElement).getByRole("list", { name: /Key findings, leads/ });
+  expect(document.getElementById("module-slot-findings")).toBeNull();
+  expect(foundationSlots.some(({ id }) => id === "findings")).toBe(false);
+  const findings = screen.getByRole("region", { name: "Findings" });
+  const list = within(findings).getByRole("list", { name: /Key findings, leads/ });
   expect(within(list).getByText("1.")).toBeInTheDocument();
 });
 

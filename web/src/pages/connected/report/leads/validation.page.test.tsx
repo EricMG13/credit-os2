@@ -37,25 +37,51 @@ const navLabels = () =>
     .map((button) => button.textContent.trim());
 
 it.each([
-  ["TransDigm replay", replay],
-  ["Northbridge synthetic", proof],
-])("puts the bottom line, fixed slots and Records in the same order for %s", (_scope, load) => {
-  const { container } = renderValidationPage(load());
-  expect(navLabels()).toEqual([
-    "Bottom line",
-    "Clearance",
-    "Remediation",
-    "Support map",
-    "Findings",
-    "Records",
-  ]);
-  const headings = [...container.querySelectorAll("h2, h3")].map((heading) => heading.textContent);
-  expect(headings.indexOf("Bottom line")).toBeLessThan(headings.indexOf("Clearance"));
-  expect(within(region("Support and contradiction map")).getAllByText(/Supports/)[0]).toBeVisible();
-  expect(screen.queryByText("Confidence inputs")).not.toBeInTheDocument();
-  fireEvent.click(records().getByRole("button", { name: "Show records" }));
-  expect(records().getByRole("link", { name: "Confidence inputs" })).toBeVisible();
-});
+  [
+    "TransDigm replay",
+    replay,
+    [
+      "Bottom line",
+      "Key findings",
+      "Counter-case",
+      "Clearance",
+      "Remediation",
+      "Support map",
+      "Commentary",
+      "Records",
+    ],
+  ],
+  [
+    "Northbridge synthetic",
+    proof,
+    [
+      "Bottom line",
+      "Key findings",
+      "Counter-case",
+      "Clearance",
+      "Remediation",
+      "Support map",
+      "Records",
+    ],
+  ],
+])(
+  "puts the bottom line, narrative, fixed slots and Records in order for %s",
+  (_scope, load, expectedNav) => {
+    const { container } = renderValidationPage(load());
+    expect(document.getElementById("module-slot-findings")).toBeNull();
+    expect(navLabels()).toEqual(expectedNav);
+    const headings = [...container.querySelectorAll("h2, h3")].map(
+      (heading) => heading.textContent,
+    );
+    expect(headings.indexOf("Bottom line")).toBeLessThan(headings.indexOf("Clearance"));
+    expect(
+      within(region("Support and contradiction map")).getAllByText(/Supports/)[0],
+    ).toBeVisible();
+    expect(screen.queryByText("Confidence inputs")).not.toBeInTheDocument();
+    fireEvent.click(records().getByRole("button", { name: "Show records" }));
+    expect(records().getByRole("link", { name: "Confidence inputs" })).toBeVisible();
+  },
+);
 
 it("keeps the clearance counts, open exceptions and separately preserved dispositions traceable", () => {
   const { container } = renderValidationPage(replay());

@@ -120,8 +120,10 @@ it("keeps unranked prose and leaves missing outlook horizons in place", () => {
   // C-S2-I2: drawn in full
   expect(near.getByText("Over the next 12 months to 24 months, funding matters.")).toBeVisible();
   expect(within(outlook.getByRole("region", { name: "3–5y" })).getByText("–")).toBeVisible();
+  expect(screen.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
+  expect(document.getElementById("module-slot-findings")).toBeNull();
   // G-6: the transmission slot read nothing, so it draws no card.
-  expect(document.querySelectorAll("[id^=module-slot-]")).toHaveLength(3); // G-6
+  expect(document.querySelectorAll("[id^=module-slot-]")).toHaveLength(2); // G-6
 });
 
 it("draws no cards when the module states it could not assess the issuer", () => {

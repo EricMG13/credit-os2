@@ -25,7 +25,9 @@ function expectDrawnInFull(text: string, heading: string, headed = true) {
   const paragraph = screen.getByText(text);
   expect(paragraph).toBeVisible();
   expect(paragraph.closest("details")).toBeNull();
-  expect(screen.queryByRole("button", { name: heading })).toBeNull();
+  expect(
+    screen.queryAllByRole("button", { name: heading }).filter((button) => !button.closest("nav")),
+  ).toEqual([]);
   expect(screen.queryByText(heading, { selector: "summary" })).toBeNull();
   // The section heading stays drawn, as a plain heading above its paragraphs.
   if (headed) expect(screen.getByRole("heading", { name: heading })).toBeVisible();

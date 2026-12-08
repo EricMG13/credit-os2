@@ -1,12 +1,6 @@
-import { FindingParagraph, findingBlocks } from "../../../ReportContent";
-import { classifySections, evidencePath } from "../../../publishedReport";
-import { traceKey } from "../../../reportView";
-import { readableTitle } from "../../moduleRecordsModel";
 import { figureSource } from "../../overview/figureData";
-import { KEY_FINDINGS } from "../../moduleFrameModel";
-import { LeadFindings } from "../../ModuleFrame";
 import type { BentoSize } from "@/components/kit/Bento";
-import type { LeadProps, ModuleSlot } from "../types";
+import type { ModuleSlot } from "../types";
 import { tableUnder } from "../kit/tables";
 import {
   capitalStructureLines,
@@ -30,68 +24,6 @@ const slotCaption = (id: string, title: string, size: BentoSize) => ({
   label: title,
   size,
 });
-
-function prose(lead: LeadProps) {
-  const written = new Set(
-    classifySections(lead.entry.sections).flatMap(({ section, role }) =>
-      role === "finding" || role === "passage" ? [section.line] : [],
-    ),
-  );
-  const sections = findingBlocks(lead.entry.sections, lead.entry, [], true)
-    .filter(
-      ({ heading, line }) => written.has(line) && !/^(?:Bottom line|Limitations)$/u.test(heading),
-    )
-    .flatMap(({ line, heading, blocks }) => {
-      const paragraphs = blocks.filter((block) => block.type === "text");
-      return paragraphs.length
-        ? [
-            {
-              line,
-              heading: readableTitle(heading, "Finding", lead.run.pathway),
-              keyFindings: heading.toLowerCase() === KEY_FINDINGS.toLowerCase(),
-              paragraphs,
-            },
-          ]
-        : [];
-    });
-  if (!sections.length) return null;
-  return {
-    sectionLines: sections.map(({ line }) => line),
-    content: (
-      <div className="grid gap-2">
-        {sections.map(({ line, heading, keyFindings, paragraphs }) => {
-          // Ruling 17: Key findings are the numbered lead list every module draws.
-          if (keyFindings)
-            return (
-              <LeadFindings
-                key={line}
-                blocks={paragraphs}
-                entry={lead.entry}
-                folder={lead.run.folder}
-                pathway={lead.run.pathway}
-                heading={heading}
-              />
-            );
-          return (
-            <section key={line} className="grid min-w-0 gap-2">
-              <h4 className="text-small font-medium text-text-primary">{heading}</h4>
-              {paragraphs.map((block) => (
-                <FindingParagraph
-                  key={block.line}
-                  block={block}
-                  trace={traceKey(lead.entry, block.line)}
-                  href={evidencePath(lead.run.folder, lead.entry, block.line)}
-                  pathway={lead.run.pathway}
-                  disclosure={heading}
-                />
-              ))}
-            </section>
-          );
-        })}
-      </div>
-    ),
-  };
-}
 
 // G-28: the cards that follow the page's chip, in page order. The chips sit in the first of them
 // that has figures under the selected kind (`firstShown`).
@@ -200,9 +132,5 @@ export const foundationSlots: readonly ModuleSlot[] = [
             content: <MaturityTile lead={lead} span={12} />,
           };
     },
-  },
-  {
-    ...slotCaption("findings", "Findings", "prose"),
-    read: prose,
   },
 ];

@@ -177,10 +177,16 @@ it("withholds the bars when the run's date is before the last trades", () => {
 
 it("states that the relative-value passage carries comparisons when no peer table exists", () => {
   render(securityPage(handoff(REAL)));
-  // Prose stays in Findings, away from the comparables and instruments.
-  expect(screen.queryByRole("region", { name: "Relative value" })).toBeNull();
-  expect(screen.queryByRole("region", { name: "Portfolio fit" })).toBeNull();
+  // Prose stays in Analytical commentary, away from the comparables and instruments.
+  expect(document.getElementById("module-slot-findings")).toBeNull();
+  const commentary = within(regionNamed("Analytical commentary"));
+  expect(commentary.getByRole("region", { name: "Relative value" })).toBeVisible();
+  expect(commentary.getByRole("region", { name: "Portfolio Fit" })).toBeVisible();
   const peers = regionNamed("Comparables"); // G-6
+  expect(within(peers).queryByRole("region", { name: "Relative value" })).toBeNull();
+  expect(
+    within(regionNamed("Instrument matrix")).queryByRole("region", { name: "Portfolio Fit" }),
+  ).toBeNull();
   expect(
     within(peers).getByText(
       "No separate peer-level table is included; the module reports comparisons in its relative-value findings.",

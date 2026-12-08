@@ -21,7 +21,6 @@ it("registers Evidence validation on a fixed template", () => {
     "Clearance",
     "Remediation",
     "Support and contradiction map",
-    "Findings",
   ]);
 });
 
@@ -29,7 +28,6 @@ it("registers Committee decision on a fixed template", () => {
   expect(leadFor("CP-6")?.slots?.map(({ title }) => title)).toEqual([
     "Committee stance",
     "Challenged points",
-    "Findings",
     "Portfolio limits",
     "Decision and watch",
   ]);
@@ -39,7 +37,6 @@ it("registers Short snapshot on fixed slots and keeps Credit Screening on its ow
   expect(leadFor("CP-L10")?.slots?.map(({ title }) => title)).toEqual([
     "Key figures",
     "Change screen",
-    "Findings",
   ]);
   expect(leadFor("CP-L10", "custom")).toBe(leadFor("CP-L10"));
   expect(leadFor("CP-L10", "credit_screening")?.slots).toBeUndefined();

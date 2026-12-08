@@ -453,7 +453,6 @@ describe("SourceReadinessLead", () => {
         "Readiness by area",
         "Key evidence located and conflicts",
         "Source dates",
-        "Findings",
       ];
       // G-6: only the cards a handoff fills are drawn, each in its declared place.
       const slots = titles
