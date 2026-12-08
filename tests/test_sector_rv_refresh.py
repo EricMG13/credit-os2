@@ -1381,6 +1381,52 @@ def test_d437_a_formula_loans_book_is_not_refreshed_and_its_values_are_withheld(
     assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
 
 
+def test_d437_a_static_loans_book_is_a_replay_fixture_and_is_not_refreshed(tmp_path: Path):
+    src = issuer_folder(tmp_path)
+    (src / "desk_rv.xlsx").write_bytes(v3_book(tmp_path / "built.xlsx").read_bytes())
+    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+
+    def handler(_req, _out, _n):
+        raise AssertionError("the refresher must not run for a static book")
+
+    refresher = _RecordingRefresher(handler)
+    out = tmp_path / "out"
+    prepared = prepare(
+        ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher
+    )
+
+    assert refresher.calls == []
+    assert "desk_rv.xlsx" in prepared.plan.sources
+    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
+    assert [r.status for r in receipts] == ["replay_fixture"]
+    assert [r.reason for r in receipts if r.status == "failed"] == []
+
+
+def test_d437_a_formula_loans_book_with_a_padded_upper_case_title_is_still_failed(tmp_path: Path):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    book = load_workbook(BytesIO(_formula_loans_book(tmp_path / "built.xlsx")))
+    book["Loans"].title = " LOANS "
+    buffer = BytesIO()
+    book.save(buffer)
+    src = issuer_folder(tmp_path)
+    (src / "desk_rv.xlsx").write_bytes(buffer.getvalue())
+    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+
+    def handler(_req, _out, _n):
+        raise AssertionError("the refresher must not run for a Loans-layout book")
+
+    refresher = _RecordingRefresher(handler)
+    out = tmp_path / "out"
+    prepare(ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher)
+
+    assert refresher.calls == []
+    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
+    assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
+
+
 def test_d437_with_the_refresh_off_a_formula_loans_book_is_read_as_saved(tmp_path: Path):
     src = issuer_folder(tmp_path)
     (src / "desk_rv.xlsx").write_bytes(_formula_loans_book(tmp_path / "built.xlsx"))

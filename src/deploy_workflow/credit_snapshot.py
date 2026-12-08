@@ -3194,10 +3194,14 @@ def _source_rows(raw: bytes) -> list[tuple[str | None, Cells]]:
         return _rv_workbook_tabs(raw)
     text = decode_csv_text(raw).removeprefix("\ufeff")  # UTF-8 else Windows-1252, as pe.csv_rows
     rows: list[tuple[int, list[pe.Cell]]] = []
+    filled = 0
     for number, row in enumerate(csv.reader(io.StringIO(text)), 1):
         cells = [pe.Cell(cell) for cell in row]
+        filled += _filled(cells)
+        if filled > rp.MAX_ROWS:  # stop reading at the first row past the cap
+            raise ValueError(f"the sheet has more than {rp.MAX_ROWS:,} rows")
         rows.append((number, cells))
-    return [(None, _capped(rows))] if _has_rv_head(rows) else []
+    return [(None, rows)] if _has_rv_head(rows) else []
 
 
 _SLASH_DATE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")

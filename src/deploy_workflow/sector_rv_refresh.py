@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, Protocol
@@ -496,15 +497,20 @@ def repeat_refusal(head: Sequence[pe.Cell]) -> str | None:
     return f"its header row repeats {'; '.join(repeated)}" if repeated else None
 
 
+# ponytail: ceiling on rows searched per sheet for the RV header (the desk's sits near the top)
+HEADER_SEARCH_ROWS = 50
+
+
 def header_row(
     rows: Iterable[tuple[int, Sequence[pe.Cell]]],
 ) -> tuple[int, Sequence[pe.Cell]] | None:
-    """The first row, in sheet order, whose cells `market_index` accepts or `repeat_refusal`
-    refuses as the RV header: its 1-based number and cells. None when no row is."""
+    """The first of a sheet's first `HEADER_SEARCH_ROWS` rows, in sheet order, whose cells
+    `market_index` accepts or `repeat_refusal` refuses as the RV header: its 1-based number and
+    cells. None when no row is."""
     return next(
         (
             (num, cells)
-            for num, cells in rows
+            for num, cells in islice(rows, HEADER_SEARCH_ROWS)
             if market_index(cells) is not None or repeat_refusal(cells) is not None
         ),
         None,
