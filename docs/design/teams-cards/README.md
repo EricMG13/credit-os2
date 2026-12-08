@@ -22,8 +22,7 @@ posted. With one, or an unusable value, the service refuses to start.
 | `CREDIT_OS_TEAMS_WEBHOOK` | The `https://` address of a Teams Workflows webhook ("Post to a channel when a webhook request is received"). Anyone who holds it can post to the channel: keep it out of files |
 | `CREDIT_OS_TEAMS_LINK` | The address readers open the service at, for example `http://10.0.0.5:8765`. Card buttons open pages under it |
 
-What is sent to Microsoft: the issuer's name, the pathway, the analyst's name, times, counts, the
-cap and, for a finished run, the report's lead bottom line as its module wrote it, with the
+What is sent to Microsoft: the issuer's name, the pathway, the analyst's name, times, counts and, for a finished run, the report's lead bottom line as its module wrote it, with the
 figures that sentence holds. No document or source reference is sent. A synthetic service (`react_frontend` with a test launcher)
 never posts.
 
