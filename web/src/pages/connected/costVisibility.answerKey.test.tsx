@@ -208,3 +208,112 @@ it("a non-admin's resume sheet draws no cap or hold and posts without X-Shown-Ca
   });
   expect(postHeaders?.has("X-Shown-Cap")).toBe(false);
 });
+
+// Round 1 (mx-adversary F1, F2): the record's per-call "Settled USD" column and the resume sheet's
+// "USD 0.00" skip title are money figures too.
+const callsRun = {
+  ...published,
+  evidence: {
+    ...published.evidence,
+    record: {
+      ...published.evidence.record,
+      calls: [
+        {
+          module: "CP-1",
+          attempt: 1,
+          started: "2026-11-17T10:00:00Z",
+          http_status: 200,
+          error_class: null,
+          settled_usd: "7.31",
+        },
+      ],
+    },
+  },
+} as unknown as PublishedRun;
+
+it("a non-admin's report record draws no per-call settled USD column; an Admin's keeps it", async () => {
+  stub(record);
+  const hidden = render(
+    <CostVisibility.Provider value={false}>
+      <ReportRecord run={callsRun} entries={[]} mode="live" />
+    </CostVisibility.Provider>,
+  );
+  await screen.findByText("Elapsed");
+  expect(hidden.container.textContent).toContain("Attempt");
+  for (const text of ["7.31", "1.07", "8.38", "USD", "Settled USD"])
+    expect(hidden.container.textContent).not.toContain(text);
+  cleanup();
+  stub(record);
+  const shown = render(
+    <CostVisibility.Provider value={true}>
+      <ReportRecord run={callsRun} entries={[]} mode="live" />
+    </CostVisibility.Provider>,
+  );
+  await screen.findByText("Elapsed");
+  expect(shown.container.textContent).toContain("Settled USD");
+  expect(shown.container.textContent).toContain("7.31");
+});
+
+async function resumeDialog(show: boolean) {
+  const preview = {
+    run_id: RUN_ID,
+    issuer_id: "northbridge",
+    issuer_name: "Northbridge",
+    as_of: "2025-03-31",
+    pathway: "credit_snapshot",
+    model: "gpt-5.4",
+    effort: "medium",
+    status: "failed",
+    reason: "",
+    accepted_modules: ["CP-0"],
+    remaining_modules: ["CP-1"],
+    ordered_modules: ["CP-0", "CP-1"],
+    estimate_note: "",
+    prior: null,
+    prior_choice: "auto",
+    web_lookup: true,
+    web_search: true,
+    actor_locked: true,
+    submitted_by: "Eric G",
+    digest: "sha256:abc",
+  };
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/resume")) return Promise.resolve(Response.json(preview));
+    return Promise.resolve(
+      Response.json({
+        ...spendRun,
+        status: "failed",
+        reason: "Draft rejected.",
+        stopped_by: "checker",
+        resumable: true,
+        ended_at: "2026-11-24T21:09:00Z",
+      }),
+    );
+  });
+  render(
+    <CostVisibility.Provider value={show}>
+      <RunProgress id={RUN_ID} mode="live" />
+    </CostVisibility.Provider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
+  const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+  await within(dialog).findByRole("checkbox");
+  return dialog;
+}
+
+it("the resume sheet's skipped-modules title states USD 0.00 for an Admin only", async () => {
+  const hidden = await resumeDialog(false);
+  expect(hidden.textContent).toContain("Skipped (already accepted)");
+  expect(hidden.textContent).not.toContain("USD");
+  cleanup();
+  const shown = await resumeDialog(true);
+  expect(shown.textContent).toContain("Skipped (already accepted, USD 0.00)");
+});
+
+it("a page rendered without a provider fails closed", async () => {
+  stub(spendRun);
+  const { container } = render(<RunProgress id={RUN_ID} mode="live" />);
+  await screen.findByText("Module pipeline");
+  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
+});

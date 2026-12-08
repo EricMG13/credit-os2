@@ -237,6 +237,8 @@ function ModuleRecord({
       : synthetic
         ? "Synthetic adapter responses"
         : "Model calls";
+  // A non-admin's record draws no per-call settled amount (spec 6.4, AK-C16).
+  const showCosts = useShowCosts();
   const statusTitle =
     synthetic === null ? "Recorded status" : synthetic ? "Adapter status" : "HTTP status";
   return (
@@ -271,7 +273,13 @@ function ModuleRecord({
             table={{
               type: "table",
               line: 0,
-              headers: ["Attempt", "Started (UTC)", statusTitle, "Error class", "Settled USD"],
+              headers: [
+                "Attempt",
+                "Started (UTC)",
+                statusTitle,
+                "Error class",
+                ...(showCosts ? ["Settled USD"] : []),
+              ],
               rows: group.calls.map((call, line) => ({
                 line,
                 cells: [
@@ -279,7 +287,7 @@ function ModuleRecord({
                   call.started ?? "",
                   call.http_status?.toString() ?? "",
                   call.error_class ?? "",
-                  call.settled_usd ?? "",
+                  ...(showCosts ? [call.settled_usd ?? ""] : []),
                 ],
               })),
             }}

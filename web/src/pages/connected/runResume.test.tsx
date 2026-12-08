@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunActivity } from "./RunActivity";
 import { RunProgress } from "./RunProgress";
 import { ANALYST_NAME_RULE } from "./start/analystName";
+import { AdminCosts } from "./costVisibility.testWrapper";
 
 const RUN_ID = "20261124-210000-01";
 const NEW_RUN_ID = "20261124-220000-02";
@@ -129,7 +130,7 @@ describe("RunProgress fault-tolerant resume", () => {
       if (url === `/connected/activity/${RUN_ID}`) return Response.json(makeRun());
       throw new Error(`Unexpected fetch ${url}`);
     });
-    render(<RunProgress id={RUN_ID} mode="live" />);
+    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
     const alert = await screen.findByRole("alert");
     expect(alert.querySelectorAll("p")).toHaveLength(2);
     expect(within(alert).getByRole("button", { name: "Resume stopped run" })).toBeVisible();
@@ -148,7 +149,7 @@ describe("RunProgress fault-tolerant resume", () => {
         return Response.json(makeRun({ resumable: false }));
       throw new Error(`Unexpected fetch ${url}`);
     });
-    render(<RunProgress id={RUN_ID} mode="live" />);
+    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
     const alert = await screen.findByRole("alert");
     expect(within(alert).queryByRole("button", { name: "Resume stopped run" })).toBeNull();
     expect(within(alert).getByRole("link", { name: "Use this run's inputs" })).toBeVisible();
@@ -186,7 +187,7 @@ describe("RunProgress fault-tolerant resume", () => {
       if (url === `/api/runs/${RUN_ID}/resume`) return Response.json(makePreview(fields));
       throw new Error(`Unexpected fetch ${url}`);
     });
-    render(<RunProgress id={RUN_ID} mode="live" />);
+    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
     fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     expect(await within(dialog).findByText("Fresh spending cap")).toBeVisible();
@@ -217,7 +218,9 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />);
+    render(<RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />, {
+      wrapper: AdminCosts,
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
@@ -293,7 +296,9 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={RUN_ID} mode="live" initialResume onNavigate={onNavigate} />);
+    render(<RunProgress id={RUN_ID} mode="live" initialResume onNavigate={onNavigate} />, {
+      wrapper: AdminCosts,
+    });
     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     expect(await within(dialog).findByText("Locked Analyst")).toBeVisible();
     expect(within(dialog).queryByLabelText("Your name")).toBeNull();
@@ -319,7 +324,7 @@ describe("RunProgress fault-tolerant resume", () => {
     });
     window.history.replaceState(null, "", `/run/${RUN_ID}?resume=1`);
 
-    render(<RunProgress id={RUN_ID} mode="live" />);
+    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     await within(dialog).findByText("USD 20.00");
     expect(previewCalls).toBe(1);
@@ -346,7 +351,7 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
+    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     expect(await within(dialog).findByText("Not measured")).toBeVisible();
     expect(within(dialog).getByText("Cost estimate is unavailable for this model.")).toBeVisible();
@@ -366,7 +371,7 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
+    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent("This run cannot be resumed");
@@ -388,7 +393,7 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
+    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
     const submitDialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     await within(submitDialog).findByText("USD 20.00");
     fireEvent.click(within(submitDialog).getByRole("checkbox"));
@@ -409,7 +414,7 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
+    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent("The service cannot be reached");
@@ -427,7 +432,7 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
+    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
     const submitDialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
     await within(submitDialog).findByText("USD 20.00");
     fireEvent.click(within(submitDialog).getByRole("checkbox"));
@@ -446,7 +451,7 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
+    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
     const alert = await screen.findByRole("alert");
     expect(within(alert).queryByRole("button", { name: "Resume stopped run" })).toBeNull();
     expect(within(alert).getByRole("link", { name: "Open resumed run" })).toHaveAttribute(
@@ -473,7 +478,7 @@ describe("RunProgress fault-tolerant resume", () => {
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    render(<RunProgress id={NEW_RUN_ID} mode="live" />);
+    render(<RunProgress id={NEW_RUN_ID} mode="live" />, { wrapper: AdminCosts });
     expect(await screen.findByText("Resumed")).toBeVisible();
     const link = screen.getByRole("link", { name: "View earlier stopped run" });
     expect(link).toHaveAttribute("href", `/run/${RUN_ID}`);
@@ -503,7 +508,7 @@ describe("RunProgress fault-tolerant resume", () => {
     });
     window.history.replaceState(null, "", `/run/${RUN_ID}?resume=1`);
 
-    render(<RunProgress id={RUN_ID} mode="live" />);
+    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
     const alert = await screen.findByRole("alert");
     await waitFor(() => {
       expect(within(alert).getByText(/Draft rejected/)).toBeVisible();

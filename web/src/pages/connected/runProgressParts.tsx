@@ -426,7 +426,7 @@ function ResumeModalBody({
 
       <div className="grid gap-3 sm:grid-cols-2">
         <ModuleBreakdownPanel
-          title="Skipped (already accepted, USD 0.00)"
+          title={showCosts ? "Skipped (already accepted, USD 0.00)" : "Skipped (already accepted)"}
           modules={plan.accepted_modules}
           pathway={plan.pathway}
           tone="gray"
