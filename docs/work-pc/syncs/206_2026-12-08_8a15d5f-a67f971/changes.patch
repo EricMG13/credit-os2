@@ -1,0 +1,1089 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index e21b5f647..459c6a2f9 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -74,7 +74,7 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
+   the shape of its handoff; Coverage may also read the desk's RV book workbook as saved, map its
+   sector tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
+   identifier, group periods by the calendar quarter they end in, and draw a composite rating
+-  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio. A fourth exception (`docs/rulings/2026-11-11-reader-and-issuer-report.md`, D203 and D230): CP-2G's forecast inputs section is searched on Evidence and drawn raw there when the address targets it, its lines can open in the trace drawer, and the Forecast views draw the recorded assumptions parsed from it. A fifth (the same file, D216): in handoff tables as the issuer library draws them outside Evidence and the trace drawer, a Bloomberg code closing a name is left off, and names that share a base are numbered after the name. A sixth exception (`docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md`): on Coverage only, delivery may read all physical `Financial foundation` statement and calculation rows (`T4.4`, `T4.5`, `T4.6`, `T4.9`), qualified multi-row collections, non-withheld published forecasts, `recommendation.py` proposals labelled `proposed`, written `Portfolio decision` / `Validation & review` posture and clearance, published `Run changes` summaries, `reference_portfolios.Store` holdings and 4-state mandate limits, Bloomberg `Industry`/`Sector` classifications, the standardized 2-tab (`Universe` + `Index Statistics`) and legacy peer-layout RV Book sheets, and Admin-controlled daily deduplicated RV Book snapshot history in `_engine/market.sqlite`, and may compute the explicitly enumerated deterministic statement ratios, indexed/`% change` overlays, weighted and scorecard subfactor averages (`n >= 3`), dated 24M liquidity coverage, `Bid–Ask` spreads, `D-13`-matched peer-issuer spread/yield differentials, and stored-history market deltas and rating transitions — each visibly labelled `computed` with paginated exact operands in the trace drawer. A seventh exception: the Credit Snapshot Model sheet's ruled arithmetic (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`, CS-R6). An eighth exception (`docs/rulings/2026-12-05-cpnews-issuer-news-module.md`): strictly inside the issuer library's Trace drawer and Evidence page for `CP-NEWS` citations, delivery may resolve an opaque `news_pack:<id>` reference against the run's immutable `<run>/inputs/news_pack_sealed.json` to render its sanitized `https://` approved-portal `display_only_url` (badged `Vendor login`, `fetch_eligible = 0`) as a clickable external link so analysts open articles under their own vendor seat; raw URLs remain excluded from News, Overview, Calendar, Purpose Reports, all LLM prompts, and every model-readable `run_comparison()` source.
++  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio. A fourth exception (`docs/rulings/2026-11-11-reader-and-issuer-report.md`, D203 and D230): CP-2G's forecast inputs section is searched on Evidence and drawn raw there when the address targets it, its lines can open in the trace drawer, and the Forecast views draw the recorded assumptions parsed from it. A fifth (the same file, D216): in handoff tables as the issuer library draws them outside Evidence and the trace drawer, a Bloomberg code closing a name is left off, and names that share a base are numbered after the name. A sixth exception (`docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md`): on Coverage only, delivery may read all physical `Financial foundation` statement and calculation rows (`T4.4`, `T4.5`, `T4.6`, `T4.9`), qualified multi-row collections, non-withheld published forecasts, `recommendation.py` proposals labelled `proposed`, written `Portfolio decision` / `Validation & review` posture and clearance, published `Run changes` summaries, `reference_portfolios.Store` holdings and 4-state mandate limits, Bloomberg `Industry`/`Sector` classifications, the `Loans` + `Index & Sector RV` (`loans_v3`) and legacy peer-layout RV Book sheets, and Admin-controlled daily deduplicated RV Book snapshot history in `_engine/market.sqlite`, and may compute the explicitly enumerated deterministic statement ratios, indexed/`% change` overlays, weighted and scorecard subfactor averages (`n >= 3`), dated 24M liquidity coverage, `Bid–Ask` spreads, `D-13`-matched peer-issuer spread/yield differentials, and stored-history market deltas and rating transitions — each visibly labelled `computed` with paginated exact operands in the trace drawer. A seventh exception: the Credit Snapshot Model sheet's ruled arithmetic (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`, CS-R6). An eighth exception (`docs/rulings/2026-12-05-cpnews-issuer-news-module.md`): strictly inside the issuer library's Trace drawer and Evidence page for `CP-NEWS` citations, delivery may resolve an opaque `news_pack:<id>` reference against the run's immutable `<run>/inputs/news_pack_sealed.json` to render its sanitized `https://` approved-portal `display_only_url` (badged `Vendor login`, `fetch_eligible = 0`) as a clickable external link so analysts open articles under their own vendor seat; raw URLs remain excluded from News, Overview, Calendar, Purpose Reports, all LLM prompts, and every model-readable `run_comparison()` source.
+ - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
+   pages for the run populated from its actual module handoffs and checked against
+   them, not just successful handoff generation. Once the Deliverables page is built,
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index e9e5f8c6f..a595402cb 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-07 — Last items B1a1 (#579) and B1a2 (#580): RV Book v3 `Loans` layout, Universe refusal (D356, D382, D400, D401, D430)
++Gates: quality gate 0 (both); targeted pytest 723 passed (B1a1, v2 tests unedited) / 727 passed (B1a2); sweep of 133 rv/market/coverage/snapshot/cp8/sector files 0; sizes 449 and 474 (B1a split from 844 by the plan's default). Reviews: mx-precise PASS (7 deviations ruled acceptable); coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS both; /code-review 8 nits, parked. D430: a Loans book with no Index & Sector RV sheet is accepted.
++- B1.1: agent=mx-feature fix-rounds=0 gates-first-pass=y (split and 3 review Lows by mx-feature, no round counted). B1.4: agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- Not verified: the owner's real workbook header rows (synthetic fixtures, S-D2); full suite (weekly CI); no UI change.
++
+ ## 2026-12-07 — Last items A-b1 (#577) and A-b2 (#578): launcher sector selects, sponsors, tickers, loan checklist (D352–D355, D381, D427–D429)
+ Gates: lint, typecheck 0; vitest start + api + ConnectedApp 1088 (A-b1) / 1093 (A-b2) passed; goldens unchanged; A-b1 800 lines (D427 split); `proof:connected` Chrome 158 and Edge 158 pass at 99527a25f and addbf99fb. Reviews: mx-precise FAIL (listed_equity, AK-L11 on Private) → round 1 PASS; pre-merge (mx-architect, second account) FAIL (carried sector shown not sent; carried loans replaced) → round 2 (D428, D429) PASS; /code-review important (rename on a copied run erased sector / loans) → mx-autonomous root cause, round 3 PASS. Lows parked.
+ - A3: agent=mx-feature fix-rounds=3 gates-first-pass=y (round 3 via mx-autonomous plan).
+@@ -973,22 +978,3 @@ gitleaks 0; repo rules 0; compare_1_9 0. Render: `/library`, Overview, CP-1, CP-
+ 
+ - S2-L-S2h: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+ - Callers to switch to `opens="inline"` (end batch): `libraryTable/NoteMark.tsx:47` (S5), `MarketFileSettings.tsx:563` (S4). Not verified: Impeccable (end of run). CI 46946114628 success.
+-
+-## 2026-12-02 — Design grill T15: one direction rule for tone, movedColour, verdict and trend_word (`da96c74bb`)
+-
+-`design/base` `705c5eed6` → `da96c74bb`. Coordinator task T15 (owner C-D5-2 (c), coordinator C-D6, C-D6-4), 6 picks from
+-`design/t15-tone`, no conflict; the T15 files equal the branch tip. `directionRule.ts` holds the 15 rows of spec §1.9.2 and
+-one verdict function; `tone()`, `movedColour`, `verdict` and `TONE_KEY` read it; the endpoint rule applies to the three
+-multiples only (zero judged; a negative or unread endpoint gives no direction); `reported_ebitda` is higher-is-better
+-(C-D6-4); Python `trend_word` matches for full and bare field names. `DIRECTION`/`TYPED_DIRECTION` stay hand-written and key
+-D2 checks they agree with the table. Keys: `627bc5d15` (A–F, both languages; red only for the stated causes) and the
+-coordinator moves `479868379` (three S3 foundation tests, Reported EBITDA better) and `f448ba0c2` (D2); the code commit
+-changes no test. Review: mx-precise pass (one Low, bare names in Python, fixed test first `d78fe3561`/`f5759cc75`, the
+-reviewer's probe exits 0). Gates: web gates 12,703 passed with 1 failure (`start/requests.golden.paths.test.tsx`, passes
+-alone: load, end batch); audit, unused, duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; quality
+-gate `--base 705c5eed6` 0; Fallow 0; gitleaks 0; repo rules 0; compare_1_9 0; screens pytest 160 passed. Browser: Coverage
+-check-render light/dark/dim 0, K1-B 0, K4-B 0, K-N-B 0; Library, Overview, CP-1 and Changes check-render light/dark/dim 0;
+-`s1-acceptance --landing all` 0.
+-
+-- T15: agent=mx-feature fix-rounds=0 gates-first-pass=n (key by mx-scaffold; the review Low by mx-feature, no round counted).
+-- Known limit (k): a saved Trend cover screen may send one "left" note (the rule correction). Not verified: Impeccable (end of run). CI 46938416272 success.
+diff --git a/docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md b/docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md
+index 746931835..70dab2df6 100644
+--- a/docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md
++++ b/docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md
+@@ -53,7 +53,7 @@ All derived values compute in exact Python `Decimal` (28-digit context) or `Frac
+ 
+ ## 3. Standardized RV Book (`G-21`, `O-13`/`C-R11`), Taxonomy (`G-20`) & `StartRun`
+ 
+-1. Adopts `two_tab_v2` (`Universe` + `Index Statistics`) alongside backwards-compatible `legacy_multitab_v1` including `legacy_peer` tabs (amending `O-13`/`C-R11`), updating `rv_book.py`, `sector_rv_refresh.py` (for leading `Date` banner rows, banner `observation_dates`, legacy peer-only tabs, `two_tab_v2` headers, and workbook-level `Universe` precedence), and `credit_snapshot.py`'s shared RV header delegation and workbook-level `Universe` precedence regardless of tab order, with atomic format cutover (no `merge_last_good()` carry-forward across schema versions), atomic refusal on malformed `Universe` beside legacy tabs, and alias normalization before duplicate-header refusal (`#405`).
++1. Adopts `two_tab_v2` (`Universe` + `Index Statistics`) alongside backwards-compatible `legacy_multitab_v1` including `legacy_peer` tabs (amending `O-13`/`C-R11`), updating `rv_book.py`, `sector_rv_refresh.py` (for leading `Date` banner rows, banner `observation_dates`, legacy peer-only tabs, `two_tab_v2` headers, and workbook-level `Universe` precedence), and `credit_snapshot.py`'s shared RV header delegation and workbook-level `Universe` precedence regardless of tab order, with atomic format cutover (no `merge_last_good()` carry-forward across schema versions), atomic refusal on malformed `Universe` beside legacy tabs, and alias normalization before duplicate-header refusal (`#405`). **Amended 2026-12-07** (`docs/rulings/2026-12-07-last-items.md` §3, D382, D401): the layout read is `Loans` + `Index & Sector RV` (`loans_v3`); a two-tab `Universe` workbook is refused with a message; the Group Relative Value table is not read; stored two-tab rows stay readable; every `Loans` row is in US dollars.
+ 2. Preserves distinct `bloomberg_industry` (`Industry` L1 / `Sector` L2) vs `bics` namespaces (with `Industry / Sector` primary display when both present) plus independent `Sub-Sector`, `Sub-Group`, and `Desk Group`; preserves `G-22` exact matching; adds optional `Currency`, `Asset Class`, `Coupon`, `Next Call Date`, `YTW`, **`OAS`**, and separate **`Z-Spread`** columns.
+ 3. `StartRun` presents unique `rv_matching.py` matches as **editable suggestions** (`matchState: "unique"` → `"overridden"` if edited) with optional cascading L1/L2 dropdowns for unmatched issuers; any pinned classification edit invalidates an approved pre-Submit summary (`2026-11-11-run-start-submit.md`).
+ 4. **Daily Deduplicated RV Book Snapshot History (`O-30` amended):** Existing `_engine/market.sqlite` (`react_frontend/market.py:1331`) adds additive history tables in the same SQLite transaction as active generation commits, retaining one immutable snapshot per `workbook_as_of_date` (updating only on changed `content_sha256` for the current date, skipping unchanged workbooks via `(mtime, size, sha256)`), controlled by Admin `Retain RV history: Off / On` (default **`Off`** until firm Bloomberg data-retention policy is confirmed; toggling `Off` stops future writes without deleting existing rows) and **`Purge stored RV history`** (deletes retained history rows only while keeping the active current RV Book generation intact, bumping `market_history_revision`, and synchronously evicting pre-purge `SnapshotRevision` ring entries so stale revision requests return `410 Gone`).
+diff --git a/src/deploy_workflow/rv_book.py b/src/deploy_workflow/rv_book.py
+index 420a9a427..97e15594b 100644
+--- a/src/deploy_workflow/rv_book.py
++++ b/src/deploy_workflow/rv_book.py
+@@ -18,7 +18,6 @@ from dataclasses import dataclass, replace
+ from datetime import date, datetime
+ from decimal import Decimal
+ from hashlib import sha256
+-from itertools import pairwise
+ from pathlib import Path
+ from types import MappingProxyType
+ from zipfile import BadZipFile
+@@ -37,12 +36,12 @@ SCHEMA_LOANS_V3 = "loans_v3"
+ SCHEMA_VERSIONS = (SCHEMA_LEGACY_V1, SCHEMA_TWO_TAB_V2, SCHEMA_LOANS_V3)
+ TAB_KIND_LEGACY_ISSUER = "legacy_issuer"
+ TAB_KIND_LEGACY_PEER = "legacy_peer"
+-TAB_KIND_UNIVERSE = "universe"
++TAB_KIND_UNIVERSE = "universe"  # a stored label only: no reader produces it (R8)
+ TAB_KIND_LOANS = "loans"
+ TAB_KIND_INDEX = "index"
+ TAB_KIND_OTHER = "other"
+-_ROW_KINDS = (TAB_KIND_LEGACY_ISSUER, TAB_KIND_LEGACY_PEER, TAB_KIND_UNIVERSE, TAB_KIND_LOANS)
+-TAB_KINDS = (*_ROW_KINDS, TAB_KIND_INDEX, TAB_KIND_OTHER)
++_ROW_KINDS = (TAB_KIND_LEGACY_ISSUER, TAB_KIND_LEGACY_PEER, TAB_KIND_LOANS)
++TAB_KINDS = (*_ROW_KINDS, TAB_KIND_UNIVERSE, TAB_KIND_INDEX, TAB_KIND_OTHER)
+ DATE_SOURCE_HEADER = "header"
+ DATE_SOURCE_READ_TIME = "read_time"
+ DATE_SOURCES = (DATE_SOURCE_HEADER, DATE_SOURCE_READ_TIME)
+@@ -52,13 +51,15 @@ IDENTITY_ID_CONFLICT = "id_conflict"
+ IDENTITY_UNRESOLVED_EPHEMERAL = "unresolved_ephemeral"
+ _CONFLICT_NOTICE = "Conflicting "
+ PEER_REQUIRED_HEADERS = ("Group", "Company", "Bloomberg", "Ranking", "Rating", "Maturity")
+-UNIVERSE_REQUIRED_HEADERS = ("Company", "Borrower Name", "Ranking", "Rating", "Maturity")
+ LOANS_REQUIRED_HEADERS = (
+     *("Company", "Borrower Name", "Bloomberg", "FIGI"),
+     *("Ranking", "Rating", "Maturity"),
+ )
+ LOANS_SHEET = "loans"
+ INDEX_SHEET = "index & sector rv"
++UNIVERSE_REFUSAL = (
++    "RV book uses the Universe layout, which is no longer read. Save it in the Loans layout."
++)
+ GROUP_NOTICE = "Group Relative Value table not read: it depends on the sheet's filters"
+ CURRENCY_NOTICE = (
+     "Currency: USD for every row (ruled for the whole book; the sheet has no Currency column)"
+@@ -484,9 +485,8 @@ def _fold(text: str) -> str:
+ 
+ 
+ def _classify(
+-    number: int, cells: Sequence[workbook.Cell], start: int, stop: int, *, layout: str = ""
++    number: int, cells: Sequence[workbook.Cell], start: int, stop: int, *, loans: bool = False
+ ) -> _Header | None:
+-    universe, loans = layout == TAB_KIND_UNIVERSE, layout == TAB_KIND_LOANS
+     columns = tuple(
+         (position, _CANONICAL[key], cells[position].text)
+         for position in range(start, stop)
+@@ -500,24 +500,20 @@ def _classify(
+         kind = TAB_KIND_INDEX
+     elif loans and (row_table or set(LOANS_REQUIRED_HEADERS) <= names):
+         kind = TAB_KIND_LOANS
+-    elif universe and (row_table or set(UNIVERSE_REQUIRED_HEADERS) <= names):
+-        kind = TAB_KIND_UNIVERSE
+-    elif (
+-        not (universe or loans) and row_table and "Group" in names and "Borrower Name" not in names
+-    ):
++    elif not loans and row_table and "Group" in names and "Borrower Name" not in names:
+         kind = TAB_KIND_LEGACY_PEER
+-    elif not (universe or loans) and len(names.intersection(ISSUER_HEADERS)) >= _MIN_TABLE_HEADERS:
++    elif not loans and len(names.intersection(ISSUER_HEADERS)) >= _MIN_TABLE_HEADERS:
+         kind = TAB_KIND_LEGACY_ISSUER
+     else:
+         return None
+     return _Header(kind, number, start, stop, columns)
+ 
+ 
+-def _headers(rows: workbook.Rows, *, layout: str = "") -> list[_Header]:
++def _headers(rows: workbook.Rows, *, loans: bool) -> list[_Header]:
+     found: list[_Header] = []
+     for number, cells in rows:
+         for start, stop in _spans(cells):
+-            header = _classify(number, cells, start, stop, layout=layout)
++            header = _classify(number, cells, start, stop, loans=loans)
+             if header is not None:
+                 found.append(header)
+     return found
+@@ -624,7 +620,6 @@ def _header_problem(header: _Header) -> str | None:
+     required = {
+         TAB_KIND_LEGACY_ISSUER: ISSUER_HEADERS,
+         TAB_KIND_LEGACY_PEER: PEER_REQUIRED_HEADERS,
+-        TAB_KIND_UNIVERSE: UNIVERSE_REQUIRED_HEADERS,
+         TAB_KIND_LOANS: LOANS_REQUIRED_HEADERS,
+     }[header.kind]
+     missing = [name for name in required if name not in names]
+@@ -649,7 +644,7 @@ def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRo
+ def _tab(
+     title: str, rows: workbook.Rows, read_at: datetime, headers: list[_Header] | None = None
+ ) -> TabRead:
+-    headers = _limited(_headers(rows)) if headers is None else headers
++    headers = _limited(_headers(rows, loans=False)) if headers is None else headers
+     averages = tuple(
+         _block(title, rows, h, SECTOR_AVERAGE_COLUMNS) for h in headers if h.kind == "sector"
+     )
+@@ -689,32 +684,6 @@ def _workbook_rows(raw: bytes) -> list[tuple[str, workbook.Rows]]:
+         raise MarketFileError("RV book could not be parsed.") from None
+ 
+ 
+-def _banner_date(rows: workbook.Rows, header: int) -> date | None:
+-    for number, cells in rows:
+-        if number >= header:
+-            break
+-        for label, cell in pairwise(cell for cell in cells if cell.text.strip()):
+-            if (
+-                _fold(label.text) in {"date", "as of date", "as-of date"}
+-                and (day := _banner_cell_date(cell)) is not None
+-            ):
+-                return day
+-    return None
+-
+-
+-def _banner_cell_date(cell: workbook.Cell) -> date | None:
+-    if cell.date_format and _bounded(cell.text):
+-        return workbook.read_date(cell)
+-    text = cell.text.strip()
+-    if len(text) != 10:
+-        return None
+-    try:
+-        day = date.fromisoformat(text)
+-    except ValueError:
+-        return None
+-    return day if day.isoformat() == text else None
+-
+-
+ def _with_conflict_notices(book: RvBookRead) -> RvBookRead:
+     notices = (note for note in book.notices if not note.startswith(_CONFLICT_NOTICE))
+     conflicts = dict.fromkeys(i.reason for i in assign_tranche_identities(book.rows()) if i.reason)
+@@ -735,23 +704,11 @@ def _v2_headers(headers: list[_Header], *, explicit_index: bool) -> list[_Header
+     return indexes if explicit_index else headers
+ 
+ 
+-def _kept_in_cutover(
+-    headers: list[_Header], *, in_universe: bool, in_index_tab: bool, has_index_tabs: bool
+-) -> bool:
+-    if in_universe or in_index_tab:
+-        return True
+-    if has_index_tabs:
+-        return False
+-    return any(h.kind == TAB_KIND_INDEX for h in headers) and not any(
+-        h.kind in _ROW_KINDS for h in headers
+-    )
+-
+-
+ def _titled(sheets: Sequence[tuple[str, workbook.Rows]], name: str) -> str | None:
+     """The one sheet with this stripped, casefolded title; None when none; error when several."""
+     found = [title for title, _ in sheets if title.strip().casefold() == name]
+     if len(found) > 1:
+-        raise MarketFileError(f"RV book has more than one {name} tab.")
++        raise MarketFileError(f"RV book has more than one {found[0].strip()} tab.")
+     return found[0] if found else None
+ 
+ 
+@@ -788,7 +745,7 @@ def _parse_loans(
+     notices: list[str] = []
+     for title, rows in sheets:
+         if title == loans:
+-            headers = _limited(_headers(rows, layout=TAB_KIND_LOANS))
++            headers = _limited(_headers(rows, loans=True))
+             tab = _tab(title, rows, read_at, headers)
+             if tab.tab_kind != TAB_KIND_LOANS or tab.result != READ:
+                 raise MarketFileError(f"RV book Loans: {tab.result}.")
+@@ -798,13 +755,13 @@ def _parse_loans(
+             no_currency = "Currency" not in tab.headers
+             tab = _with_usd(tab, rows=True) if no_currency else tab
+         elif title == index_sheet:
+-            headers = _v2_headers(_limited(_headers(rows)), explicit_index=True)
++            headers = _v2_headers(_limited(_headers(rows, loans=False)), explicit_index=True)
+             tab = _tab(title, rows, read_at, headers)
+             notices.append(GROUP_NOTICE)
+             no_currency = any("Currency" not in b.columns for b in tab.index_statistics)
+             tab = _with_usd(tab, rows=False) if no_currency else tab
+         else:
+-            notices.append(f"Ignored tab during Universe cutover: {_notice_text(title)}")
++            notices.append(f"Ignored tab: {_notice_text(title)}")
+             continue
+         if no_currency and CURRENCY_NOTICE not in notices:
+             notices.append(CURRENCY_NOTICE)
+@@ -814,60 +771,17 @@ def _parse_loans(
+     )
+ 
+ 
+-def _parse_two_tab_or_legacy(
+-    sheets: Sequence[tuple[str, workbook.Rows]], read_at: datetime
+-) -> RvBookRead:
+-    """Read saved values and refuse invalid v2 headers before publishing any tabs."""
+-    universe = [title for title, _ in sheets if title.strip().casefold() == "universe"]
+-    if len(universe) > 1:
+-        raise MarketFileError("RV book has more than one Universe tab.")
+-    index_tabs = [
+-        title for title, _ in sheets if universe and title.strip().casefold() == "index statistics"
+-    ]
+-    if len(index_tabs) > 1:
+-        raise MarketFileError("RV book has more than one Index Statistics tab.")
+-    tabs = []
+-    day = None
+-    notices: list[str] = []
+-    for title, rows in sheets:
+-        in_universe = title in universe
+-        in_index_tab = title in index_tabs
+-        headers = _limited(_headers(rows, layout=TAB_KIND_UNIVERSE if in_universe else ""))
+-        if universe:
+-            if not _kept_in_cutover(
+-                headers,
+-                in_universe=in_universe,
+-                in_index_tab=in_index_tab,
+-                has_index_tabs=bool(index_tabs),
+-            ):
+-                notices.append(f"Ignored tab during Universe cutover: {_notice_text(title)}")
+-                continue
+-            headers = _v2_headers(headers, explicit_index=in_index_tab)
+-        tab = _tab(title, rows, read_at, headers)
+-        if in_universe:
+-            if tab.tab_kind != TAB_KIND_UNIVERSE or tab.result != READ:
+-                raise MarketFileError(f"RV book Universe: {tab.result}.")
+-            day = _banner_date(rows, next(h.number for h in headers if h.kind == TAB_KIND_UNIVERSE))
+-        tabs.append(tab)
+-    book = RvBookRead(
+-        read_at,
+-        tuple(tabs),
+-        SCHEMA_TWO_TAB_V2 if universe else SCHEMA_LEGACY_V1,
+-        day,
+-        DATE_SOURCE_HEADER if day else DATE_SOURCE_READ_TIME,
+-        tuple(notices),
+-    )
+-    return book
+-
+-
+ def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
+-    """A `Loans` sheet makes the book the v3 layout; any other book is read as before."""
++    """Read saved values. A `Loans` book is the v3 layout; a book with `Universe` and no `Loans`
++    is refused (R7, never a fall-through to the legacy reader); any other book is legacy (R9)."""
+     sheets = _workbook_rows(raw)
+     loans = _titled(sheets, LOANS_SHEET)
++    if loans is None and _titled(sheets, "universe") is not None:
++        raise MarketFileError(UNIVERSE_REFUSAL)
+     if loans is not None:
+         book = _parse_loans(sheets, loans, read_at)
+     else:
+-        book = _parse_two_tab_or_legacy(sheets, read_at)
++        book = RvBookRead(read_at, tuple(_tab(title, rows, read_at) for title, rows in sheets))
+     return _with_conflict_notices(book)
+ 
+ 
+diff --git a/tests/test_coverage_workbench_regressions.py b/tests/test_coverage_workbench_regressions.py
+index e79ec0bfc..191aef9ce 100644
+--- a/tests/test_coverage_workbench_regressions.py
++++ b/tests/test_coverage_workbench_regressions.py
+@@ -87,7 +87,7 @@ def workbench(tmp_path, request):
+     path = tmp_path / "desk.xlsx"
+     book = Workbook()
+     universe = book.active
+-    universe.title = "Universe"
++    universe.title = "Loans"
+     universe.append(["Date", "2026-12-05"])
+     universe.append(
+         [
+@@ -101,6 +101,7 @@ def workbench(tmp_path, request):
+             "Currency",
+             getattr(request, "param", "Size"),
+             "Bloomberg",
++            "FIGI",
+         ]
+     )
+     for company, rank, rating, kind, currency, size, code in (
+@@ -109,9 +110,9 @@ def workbench(tmp_path, request):
+         ("Desk Issuer 001", "Senior Unsecured", "B2 / B", None, None, 0, "B30"),
+     ):
+         universe.append(
+-            [company, company, rank, rating, date(2030, 1, 1), 98, kind, currency, size, code]
++            [company, company, rank, rating, date(2030, 1, 1), 98, kind, currency, size, code, None]
+         )
+-    index = book.create_sheet("Index Statistics")
++    index = book.create_sheet("Index & Sector RV")
+     index.append(["Index", "Index ID", "Currency", "YTM", "3Y DM"])
+     index.append(["US HY", "USHY", "USD", 6.5, 310])
+     book.save(path)
+diff --git a/tests/test_market_history_answer_key.py b/tests/test_market_history_answer_key.py
+index 8069817b1..bea3b205c 100644
+--- a/tests/test_market_history_answer_key.py
++++ b/tests/test_market_history_answer_key.py
+@@ -13,9 +13,9 @@ from pathlib import Path
+ from typing import Any
+ 
+ from deploy_workflow.rv_book import (
+-    SCHEMA_TWO_TAB_V2,
++    SCHEMA_LOANS_V3,
+     TAB_KIND_INDEX,
+-    TAB_KIND_UNIVERSE,
++    TAB_KIND_LOANS,
+     Block,
+     RvBookRead,
+     RvRow,
+@@ -40,7 +40,7 @@ def _row(line: int, borrower: str, dm: str, **extra: Any) -> RvRow:
+         vals["Composite Rating"] = RvValue(rating)
+     if qdate := extra.get("qdate"):
+         vals["Quote Date"] = RvValue(qdate)
+-    return RvRow("Universe", line, vals)
++    return RvRow("Loans", line, vals)
+ 
+ 
+ def _book(
+@@ -52,7 +52,7 @@ def _book(
+     date_source: str = "header",
+ ) -> RvBookRead:
+     tabs: list[TabRead] = [
+-        TabRead("Universe", "ok", rows, {}, False, read_at, (), (), (), TAB_KIND_UNIVERSE)
++        TabRead("Loans", "ok", rows, {}, False, read_at, (), (), (), TAB_KIND_LOANS)
+     ]
+     if indices:
+         hdrs = ("Index", "Index ID", "Currency", "3Y DM")
+@@ -66,7 +66,7 @@ def _book(
+     return RvBookRead(
+         read_at=read_at,
+         tabs=tuple(tabs),
+-        schema_version=SCHEMA_TWO_TAB_V2,
++        schema_version=SCHEMA_LOANS_V3,
+         workbook_as_of_date=as_of,
+         date_source=src,
+     )
+diff --git a/tests/test_market_match_answer_key.py b/tests/test_market_match_answer_key.py
+index eb465448c..49e61b5f5 100644
+--- a/tests/test_market_match_answer_key.py
++++ b/tests/test_market_match_answer_key.py
+@@ -12,10 +12,10 @@ from datetime import UTC, datetime
+ from decimal import Decimal
+ 
+ from deploy_workflow.rv_book import (
+-    SCHEMA_TWO_TAB_V2,
++    SCHEMA_LOANS_V3,
+     TAB_KIND_INDEX,
+     TAB_KIND_LEGACY_PEER,
+-    TAB_KIND_UNIVERSE,
++    TAB_KIND_LOANS,
+     RvBookRead,
+     RvRow,
+     RvValue,
+@@ -28,7 +28,7 @@ READ_AT = datetime(2026, 12, 5, 14, 0, tzinfo=UTC)
+ def _v2_book() -> RvBookRead:
+     universe_rows = (
+         RvRow(
+-            "Universe",
++            "Loans",
+             3,
+             {
+                 "Borrower Name": RvValue("Acme Telecom Holdings"),
+@@ -46,7 +46,7 @@ def _v2_book() -> RvBookRead:
+             },
+         ),
+         RvRow(
+-            "Universe",
++            "Loans",
+             4,
+             {
+                 "Borrower Name": RvValue("Conflict Corp"),
+@@ -58,7 +58,7 @@ def _v2_book() -> RvBookRead:
+             },
+         ),
+         RvRow(
+-            "Universe",
++            "Loans",
+             5,
+             {
+                 "Borrower Name": RvValue("Conflict Corp"),
+@@ -70,7 +70,7 @@ def _v2_book() -> RvBookRead:
+             },
+         ),
+         RvRow(
+-            "Universe",
++            "Loans",
+             6,
+             {
+                 "Borrower Name": RvValue("Dual Alpha Borrower"),
+@@ -82,7 +82,7 @@ def _v2_book() -> RvBookRead:
+             },
+         ),
+         RvRow(
+-            "Universe",
++            "Loans",
+             7,
+             {
+                 "Borrower Name": RvValue("Dual Beta Borrower"),
+@@ -111,7 +111,7 @@ def _v2_book() -> RvBookRead:
+         read_at=READ_AT,
+         tabs=(
+             TabRead(
+-                "Universe",
++                "Loans",
+                 "ok",
+                 universe_rows,
+                 {},
+@@ -120,14 +120,14 @@ def _v2_book() -> RvBookRead:
+                 (),
+                 (),
+                 (),
+-                TAB_KIND_UNIVERSE,
++                TAB_KIND_LOANS,
+             ),
+             TabRead(
+                 "Chemicals", "ok", peer_rows, {}, False, READ_AT, (), (), (), TAB_KIND_LEGACY_PEER
+             ),
+             TabRead("Index Statistics", "ok", (), {}, False, READ_AT, (), (), (), TAB_KIND_INDEX),
+         ),
+-        schema_version=SCHEMA_TWO_TAB_V2,
++        schema_version=SCHEMA_LOANS_V3,
+         date_source="header",
+     )
+ 
+diff --git a/tests/test_market_match_http.py b/tests/test_market_match_http.py
+index 047de0034..b90acdf88 100644
+--- a/tests/test_market_match_http.py
++++ b/tests/test_market_match_http.py
+@@ -47,7 +47,7 @@ def _call(
+ 
+ @pytest.mark.parametrize("freshness", ((False, False), (True, False), (False, True)))
+ @pytest.mark.parametrize("variant", (None, (0, False), (0, True), (1, False), (1, True)))
+-@pytest.mark.parametrize("mapping", ({}, {"Universe": ("Communications", "Media")}))
++@pytest.mark.parametrize("mapping", ({}, {"Loans": ("Communications", "Media")}))
+ def test_match_http_classification(
+     tmp_path: Path,
+     monkeypatch: pytest.MonkeyPatch,
+@@ -101,7 +101,7 @@ def test_match_http_auth_roles(tmp_path: Path, method: str) -> None:
+ 
+ 
+ def _northbridge_book() -> rvb.RvBookRead:
+-    """Two loans of one issuer, plus a second issuer, written as the two-tab Universe layout."""
++    """Two loans of one issuer, plus a second issuer, written as the Loans layout."""
+ 
+     def row(line: int, name: str, ids: tuple[str, str], day: date) -> rvb.RvRow:
+         loan_id, figi = ids
+@@ -117,7 +117,7 @@ def _northbridge_book() -> rvb.RvBookRead:
+             "BICS_LEVEL_1_SECTOR_NAME": rvb.RvValue("Technology"),
+             "BICS_LEVEL_2_INDUSTRY_GROUP_NAME": rvb.RvValue("Software & Tech Services"),
+         }
+-        return rvb.RvRow("Universe", line, values)
++        return rvb.RvRow("Loans", line, values)
+ 
+     rows = (
+         row(3, "Northbridge Holdings", ("BL4471234", "BBG00NB1TLB1"), date(2031, 3, 31)),
+@@ -212,7 +212,7 @@ def test_match_reply_reads_the_bloomberg_id_header_through_the_parser(
+ 
+     wb = Workbook()
+     ws = wb.active
+-    ws.title = "Universe"
++    ws.title = "Loans"
+     ws.append(
+         ["Company", "Borrower Name", "Bloomberg ID", "FIGI", "Ranking", "Rating", "Maturity", "OAS"]
+     )
+diff --git a/tests/test_market_match_sector_limit.py b/tests/test_market_match_sector_limit.py
+index f4a1d1253..d0d3529e8 100644
+--- a/tests/test_market_match_sector_limit.py
++++ b/tests/test_market_match_sector_limit.py
+@@ -8,8 +8,8 @@ from datetime import UTC, datetime
+ from deploy_workflow import recommendation as rec
+ from deploy_workflow.reference_portfolios import Limit
+ from deploy_workflow.rv_book import (
+-    SCHEMA_TWO_TAB_V2,
+-    TAB_KIND_UNIVERSE,
++    SCHEMA_LOANS_V3,
++    TAB_KIND_LOANS,
+     RvBookRead,
+     RvRow,
+     RvValue,
+@@ -22,7 +22,7 @@ READ_AT = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
+ 
+ def _book(industry: str, sector: str) -> RvBookRead:
+     row = RvRow(
+-        "Universe",
++        "Loans",
+         3,
+         {
+             "Borrower Name": RvValue("Softco Holdings"),
+@@ -31,9 +31,9 @@ def _book(industry: str, sector: str) -> RvBookRead:
+             "Sector": RvValue(sector),
+         },
+     )
+-    tab = TabRead("Universe", "ok", (row,), {}, False, READ_AT, (), (), (), TAB_KIND_UNIVERSE)
++    tab = TabRead("Loans", "ok", (row,), {}, False, READ_AT, (), (), (), TAB_KIND_LOANS)
+     return RvBookRead(
+-        read_at=READ_AT, tabs=(tab,), schema_version=SCHEMA_TWO_TAB_V2, date_source="header"
++        read_at=READ_AT, tabs=(tab,), schema_version=SCHEMA_LOANS_V3, date_source="header"
+     )
+ 
+ 
+diff --git a/tests/test_pr458_low_findings.py b/tests/test_pr458_low_findings.py
+index 6c13f88e1..56ae4310f 100644
+--- a/tests/test_pr458_low_findings.py
++++ b/tests/test_pr458_low_findings.py
+@@ -41,12 +41,12 @@ def _row(line: int, borrower: str, dm: str, *, figi: str) -> RvRow:
+         "Mid 3Y DM": RvValue(Decimal(dm)),
+         "FIGI": RvValue(figi),
+     }
+-    return RvRow("Universe", line, vals)
++    return RvRow("Loans", line, vals)
+ 
+ 
+ def _book(as_of: date, read_at: datetime, rows: tuple[RvRow, ...]) -> RvBookRead:
+-    tab = TabRead("Universe", "ok", rows, {}, False, read_at, (), (), (), rv_book.TAB_KIND_UNIVERSE)
+-    return RvBookRead(read_at, (tab,), rv_book.SCHEMA_TWO_TAB_V2, as_of, "header")
++    tab = TabRead("Loans", "ok", rows, {}, False, read_at, (), (), (), rv_book.TAB_KIND_LOANS)
++    return RvBookRead(read_at, (tab,), rv_book.SCHEMA_LOANS_V3, as_of, "header")
+ 
+ 
+ def _key(**over: Any) -> ss.SnapshotKey:
+diff --git a/tests/test_rv_book.py b/tests/test_rv_book.py
+index f458647e3..1d6f236cb 100644
+--- a/tests/test_rv_book.py
++++ b/tests/test_rv_book.py
+@@ -85,18 +85,18 @@ def one_row(**changes: Any) -> bytes:
+ 
+ 
+ @pytest.mark.parametrize("side", [True, False])
+-def test_universe_reads_sector_and_index_blocks(side: bool):
+-    head = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "Bid"]
+-    row = ["Acme", "Acme Corp", "1L", "B2", date(2030, 6, 15), 99.5]
++def test_loans_reads_sector_and_index_blocks(side: bool):
++    head = ["Company", "Borrower Name", "Bloomberg", "FIGI", "Ranking", "Rating", "Maturity", "Bid"]
++    row = ["Acme", "Acme Corp", "SYN1", "SYNF1", "1L", "B2", date(2030, 6, 15), 99.5]
+     sector = [list(rv_book.SECTOR_AVERAGE_COLUMNS), ["B2", 4, *([None] * 14)]]
+     index = [list(rv_book.INDEX_COLUMNS), ["US HY", "JNK"]]
+     rows = [head, row]
+     aligned = zip(rows, sector, index, strict=True)
+     rows = [[*a, None, *b, None, *c] for a, b, c in aligned] if side else [*rows, *sector, *index]
+-    tab = parse_rv_book(_book(Universe=rows), read_at=ONE).tab("Universe")
++    tab = parse_rv_book(_book(Loans=rows), read_at=ONE).tab("Loans")
+     assert len(tab.rows) == len(tab.sector_averages) == len(tab.index_statistics) == 1
+     with pytest.raises(MarketFileError, match="missing pricing column"):
+-        parse_rv_book(_book(Universe=[head[:-1]]), read_at=ONE)
++        parse_rv_book(_book(Loans=[head[:-1]]), read_at=ONE)
+ 
+ 
+ @pytest.mark.parametrize(("column", "kind"), [("FIGI", "figi"), ("Bloomberg ID", "bloomberg_id")])
+@@ -196,18 +196,22 @@ def test_a_repeated_header_reads_repeated_and_no_rows():
+     ],
+ )
+ def test_v2_rejects_invalid_index_headers(header: list[str], error: str) -> None:
+-    raw = mini({"Universe": table(SAMPLE), "Index Statistics": [header]})
++    raw = mini({"Loans": table(SAMPLE), "Index & Sector RV": [header]})
+     with pytest.raises(MarketFileError, match=f"RV book Index Statistics: {error}"):
+         parse_rv_book(raw, read_at=ONE)
+ 
+ 
+ def test_v2_prefers_explicit_index_statistics() -> None:
+     index = [["Index", "Index ID"]]
+-    raw = _book(Universe=table(SAMPLE), **{"index-statistics": index, "Index Statistics": index})
++    raw = _book(Loans=table(SAMPLE), **{"index-statistics": index, "Index & Sector RV": index})
+     book = parse_rv_book(raw, read_at=ONE)
+     kinds = [(tab.tab, tab.tab_kind) for tab in book.tabs]
+-    assert kinds == [("Universe", "universe"), ("Index Statistics", "index")]
+-    assert book.notices == ("Ignored tab during Universe cutover: index-statistics",)
++    assert kinds == [("Loans", "loans"), ("Index & Sector RV", "index")]
++    assert book.notices == (
++        rv_book.CURRENCY_NOTICE,
++        "Ignored tab: index-statistics",
++        rv_book.GROUP_NOTICE,
++    )
+ 
+ 
+ def test_a_second_issuer_table_on_a_tab_becomes_a_note():
+@@ -347,9 +351,9 @@ def test_merge_without_a_previous_read_is_the_current_read():
+     current = parse_rv_book(one_row(), read_at=ONE)
+     assert merge_last_good(None, current) is current
+     rows = table({**SAMPLE, "Ranking": "1L"})
+-    previous = parse_rv_book(_book(Universe=rows), read_at=ONE)
+-    current = parse_rv_book(_book(universe=rows), read_at=TWO)
+-    assert [tab.tab for tab in merge_last_good(previous, current).tabs] == ["universe"]
++    previous = parse_rv_book(_book(Loans=rows), read_at=ONE)
++    current = parse_rv_book(_book(loans=rows), read_at=TWO)
++    assert [tab.tab for tab in merge_last_good(previous, current).tabs] == ["loans"]
+ 
+ 
+ def test_a_tab_that_lost_its_table_or_the_sheet_keeps_rows_and_reports_why(
+@@ -796,28 +800,37 @@ def test_a_token_with_extra_spaces_is_still_a_token_and_is_kept_as_written():
+     assert row.values["Company"] == RvValue(None, token=text)
+ 
+ 
+-def test_universe_cutover_ignores_legacy_tabs_with_broken_index_headers():
+-    uni_head = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "Bid"]
+-    uni_row = ["Acme", "Acme Corp", "1L", "B2 / B", date(2030, 6, 15), 99.5]
++def test_loans_layout_ignores_legacy_tabs_with_broken_index_headers():
++    uni_head = [
++        "Company",
++        "Borrower Name",
++        "Bloomberg",
++        "FIGI",
++        "Ranking",
++        "Rating",
++        "Maturity",
++        "Bid",
++    ]
++    uni_row = ["Acme", "Acme Corp", "SYN1", "SYNF1", "1L", "B2 / B", date(2030, 6, 15), 99.5]
+     idx_head = ["Index", "Avg Price", "YTM"]
+     idx_row = ["US HY", 98.5, 6.25]
+     bad_index = ["Index", "Avg Price", "Avg Price"]
+ 
+-    # Case 1: lingering legacy index tab alongside Universe + Index Statistics
++    # Case 1: lingering legacy index tab alongside Loans + Index & Sector RV
+     book1 = parse_rv_book(
+         mini(
+             {
+-                "Universe": [uni_head, uni_row],
+-                "Index Statistics": [idx_head, idx_row],
++                "Loans": [uni_head, uni_row],
++                "Index & Sector RV": [idx_head, idx_row],
+                 "old-index": [bad_index, ["Old HY", 99.0, 99.0]],
+             }
+         ),
+         read_at=ONE,
+     )
+-    assert [t.tab for t in book1.tabs] == ["Universe", "Index Statistics"]
+-    assert "Ignored tab during Universe cutover: old-index" in book1.notices
++    assert [t.tab for t in book1.tabs] == ["Loans", "Index & Sector RV"]
++    assert "Ignored tab: old-index" in book1.notices
+ 
+-    # Case 2: lingering legacy sector tab with broken inline Index block (with Index Statistics)
++    # Case 2: lingering legacy sector tab with broken inline Index block (with Index & Sector RV)
+     sw_rows = [
+         *table({**SAMPLE}),
+         [],
+@@ -827,37 +840,60 @@ def test_universe_cutover_ignores_legacy_tabs_with_broken_index_headers():
+     book2 = parse_rv_book(
+         mini(
+             {
+-                "Universe": [uni_head, uni_row],
+-                "Index Statistics": [idx_head, idx_row],
++                "Loans": [uni_head, uni_row],
++                "Index & Sector RV": [idx_head, idx_row],
+                 "software": sw_rows,
+             }
+         ),
+         read_at=ONE,
+     )
+-    assert [t.tab for t in book2.tabs] == ["Universe", "Index Statistics"]
+-    assert "Ignored tab during Universe cutover: software" in book2.notices
++    assert [t.tab for t in book2.tabs] == ["Loans", "Index & Sector RV"]
++    assert "Ignored tab: software" in book2.notices
+ 
+-    # Case 3: lingering legacy sector tab with broken inline Index block (no Index Statistics)
++    # Case 3: lingering legacy sector tab with broken inline Index block (no Index & Sector RV)
+     book3 = parse_rv_book(
+-        mini({"Universe": [uni_head, uni_row], "software": sw_rows}),
++        mini({"Loans": [uni_head, uni_row], "software": sw_rows}),
+         read_at=ONE,
+     )
+-    assert [t.tab for t in book3.tabs] == ["Universe"]
+-    assert "Ignored tab during Universe cutover: software" in book3.notices
++    assert [t.tab for t in book3.tabs] == ["Loans"]
++    assert "Ignored tab: software" in book3.notices
+ 
+ 
+ def test_book_notices_sanitize_control_characters(monkeypatch: pytest.MonkeyPatch):
+     from deploy_vii.inputs import portfolio_export as wb_mod
+ 
+-    uni_head = ["Company", "Borrower Name", "Bloomberg", "Ranking", "Rating", "Maturity", "Bid"]
++    uni_head = [
++        *("Company", "Borrower Name", "Bloomberg", "FIGI", "Currency"),
++        *("Ranking", "Rating", "Maturity", "Bid"),
++    ]
+     dirty_id = "SYN_DUP\r\nFAKE: note\x85\u2028"
+     book = parse_rv_book(
+         mini(
+             {
+-                "Universe": [
++                "Loans": [
+                     uni_head,
+-                    ["Acme", "Acme Corp", dirty_id, "1L", "B2 / B", date(2029, 1, 1), 99.0],
+-                    ["Beta", "Beta Corp", dirty_id, "1L", "B2 / B", date(2031, 1, 1), 98.0],
++                    [
++                        "Acme",
++                        "Acme Corp",
++                        dirty_id,
++                        None,
++                        "USD",
++                        "1L",
++                        "B2 / B",
++                        date(2029, 1, 1),
++                        99.0,
++                    ],
++                    [
++                        "Beta",
++                        "Beta Corp",
++                        dirty_id,
++                        None,
++                        "USD",
++                        "1L",
++                        "B2 / B",
++                        date(2031, 1, 1),
++                        98.0,
++                    ],
+                 ]
+             }
+         ),
+@@ -870,7 +906,7 @@ def test_book_notices_sanitize_control_characters(monkeypatch: pytest.MonkeyPatc
+     dirty_title = "old\r\nFake\x1b[31m\x00tab"
+     fake_sheets = [
+         (
+-            "Universe",
++            "Loans",
+             [
+                 (1, [wb_mod.Cell(h) for h in uni_head]),
+                 (
+@@ -879,6 +915,8 @@ def test_book_notices_sanitize_control_characters(monkeypatch: pytest.MonkeyPatc
+                         wb_mod.Cell("Acme"),
+                         wb_mod.Cell("Acme Corp"),
+                         wb_mod.Cell("SYN1"),
++                        wb_mod.Cell(""),
++                        wb_mod.Cell("USD"),
+                         wb_mod.Cell("1L"),
+                         wb_mod.Cell("B2 / B"),
+                         wb_mod.Cell("2029-01-01"),
+@@ -892,6 +930,6 @@ def test_book_notices_sanitize_control_characters(monkeypatch: pytest.MonkeyPatc
+     monkeypatch.setattr(rv_book, "_workbook_rows", lambda _raw: fake_sheets)
+     book2 = parse_rv_book(b"unused", read_at=ONE)
+     assert len(book2.notices) == 1
+-    assert book2.notices[0].startswith("Ignored tab during Universe cutover: ")
++    assert book2.notices[0].startswith("Ignored tab: ")
+     assert all(ch.isprintable() for note in book2.notices for ch in note)
+     assert "\r" not in book2.notices[0] and "\n" not in book2.notices[0]
+diff --git a/tests/test_rv_book_v2_answer_key.py b/tests/test_rv_book_v2_answer_key.py
+index 17cc414c9..02a33c979 100644
+--- a/tests/test_rv_book_v2_answer_key.py
++++ b/tests/test_rv_book_v2_answer_key.py
+@@ -3,7 +3,10 @@ alias-normalized duplicate-header refusal, and durable tranche identity.
+ 
+ Derived from `docs/superpowers/specs/2026-12-05-coverage-workbench.md` (§3.1, §7 #5) and
+ `docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md` (§3.1, §3.2). Independent of
+-production code. Production modules are imported inside tests. Implementer MUST NOT edit."""
++production code. Production modules are imported inside tests. Implementer MUST NOT edit.
++
++Retired to refusal cases (B1.1, D382, spec 2.2 of `2026-12-07-last-items.md`): every case that
++parsed a Universe-only workbook now asserts R7's refusal. Legacy and tranche-identity cases stay."""
+ 
+ from __future__ import annotations
+ 
+@@ -33,6 +36,7 @@ INDEX_V2_ROWS: list[list[Any]] = [
+     ["US HY Ba", "USD", Decimal("98.50"), Decimal("6.25"), 260, 265, 255],
+     ["US HY B", "USD", Decimal("95.40"), Decimal("8.40"), 490, 505, 488],
+ ]
++R7_TEXT = "RV book uses the Universe layout, which is no longer read. Save it in the Loans layout."
+ 
+ 
+ def _write_xlsx(path: Path, sheets: Sequence[tuple[str, Sequence[Sequence[Any]]]]) -> Path:
+@@ -100,54 +104,6 @@ def _assert_step_a_legacy(desk: Any) -> None:
+     }
+ 
+ 
+-def _assert_step_b_mixed(desk: Any) -> None:
+-    book = desk.snapshot().book
+-    assert book is not None and book.schema_version == "two_tab_v2"
+-    assert [t.tab for t in book.tabs] == ["Universe"]
+-    assert (book.tab("Universe").tab_kind, len(book.rows()), book.header_changes()) == (
+-        "universe",
+-        50,
+-        (),
+-    )
+-    assert any("software" in note.casefold() for note in book.notices)
+-
+-
+-def _assert_step_c_v2(desk: Any, root: Path, clock: Any) -> Any:
+-    from deploy_workflow.rv_book import RvValue
+-    from react_frontend.market import RvDesk
+-
+-    snap = desk.snapshot()
+-    book = snap.book
+-    assert book is not None
+-    assert (book.schema_version, book.workbook_as_of_date, book.date_source, len(book.rows())) == (
+-        "two_tab_v2",
+-        date(2026, 12, 5),
+-        "header",
+-        55,
+-    )
+-    first = book.tab("Universe").rows[0].values
+-    expected = {
+-        "OAS": RvValue(Decimal(425)),
+-        "Z-Spread": RvValue(Decimal(410)),
+-        "YTW": RvValue(Decimal("6.85")),
+-        "Coupon": RvValue(Decimal("7.25")),
+-        "Next Call Date": RvValue(date(2027, 6, 15)),
+-        "Industry": RvValue("Technology"),
+-        "Desk Group": RvValue("Enterprise SaaS"),
+-    }
+-    assert {k: first[k] for k in expected} == expected and first["OAS"] != first["Z-Spread"]
+-    idx_tab = book.tab("Index Statistics")
+-    assert (idx_tab.tab_kind, len(idx_tab.index_statistics)) == ("index", 1)
+-    idx_rows = idx_tab.index_statistics[0].rows
+-    assert len(idx_rows) == 4
+-    assert (idx_rows[0]["OAS"], idx_rows[0]["Z-Spread"]) == (
+-        RvValue(Decimal(240)),
+-        RvValue(Decimal(232)),
+-    )
+-    assert RvDesk(root, clock).snapshot().book == book
+-    return snap
+-
+-
+ @pytest.mark.parametrize("mixed_order", ["legacy_first", "universe_first"])
+ def test_atomic_migration_replay_legacy_to_mixed_to_v2_and_malformed_refusal(
+     tmp_path: Path, mixed_order: str
+@@ -165,64 +121,49 @@ def test_atomic_migration_replay_legacy_to_mixed_to_v2_and_malformed_refusal(
+     desk.refresh_due()
+     _assert_step_a_legacy(desk)
+ 
++    legacy_book = desk.snapshot().book
+     uni_50 = ("Universe", [UNIVERSE_HEADERS, *_universe_rows(50, prefix="Mix")])
+     sw_80 = _legacy_software_sheet()
+     mixed_sheets = [sw_80, uni_50] if mixed_order == "legacy_first" else [uni_50, sw_80]
+-    shutil.copyfile(_write_xlsx(tmp_path / "mixed.xlsx", mixed_sheets), book)
+-    now[0] += HOUR
+-    desk.refresh_due()
+-    _assert_step_b_mixed(desk)
+-
+     v2_uni = (
+         "Universe",
+         [["Date", "2026-12-05"], [], UNIVERSE_HEADERS, *_universe_rows(55, prefix="V2")],
+     )
+     v2_idx = ("Index Statistics", [INDEX_V2_HEADERS, *INDEX_V2_ROWS])
+-    shutil.copyfile(_write_xlsx(tmp_path / "v2.xlsx", [v2_uni, v2_idx]), book)
+-    now[0] += HOUR
+-    desk.refresh_due()
+-    snap_c = _assert_step_c_v2(desk, root, lambda: now[0])
+-
+     bad_headers = [*UNIVERSE_HEADERS, "Mid YTM"]
+     bad_rows = [[*row, Decimal("7.10")] for row in _universe_rows(5, prefix="Bad")]
+-    malformed = _write_xlsx(
+-        tmp_path / "malformed.xlsx", [sw_80, ("Universe", [bad_headers, *bad_rows])]
+-    )
+-    with pytest.raises(MarketFileError):
+-        read_rv_book(malformed, read_at=now[0])
+-    shutil.copyfile(malformed, book)
+-    now[0] += HOUR
+-    desk.refresh_due()
+-    status_d, snap_d = desk.admin_status(), desk.snapshot()
+-    assert status_d["last_error"] is not None and status_d["stale"] is True
+-    assert snap_d.book == snap_c.book and len(snap_d.book.rows()) == 55
+-    assert len(snap_d.book.tab("Index Statistics").index_statistics[0].rows) == 4
+-
+-
+-def test_banner_date_accepts_excel_date_and_rejects_slash_dates(tmp_path: Path) -> None:
++    refused = {
++        "mixed": mixed_sheets,
++        "v2": [v2_uni, v2_idx],
++        "malformed": [sw_80, ("Universe", [bad_headers, *bad_rows])],
++    }
++    for name, sheets in refused.items():
++        candidate = _write_xlsx(tmp_path / f"{name}.xlsx", sheets)
++        with pytest.raises(MarketFileError) as error:
++            read_rv_book(candidate, read_at=now[0])
++        assert str(error.value) == R7_TEXT
++        shutil.copyfile(candidate, book)
++        now[0] += HOUR
++        desk.refresh_due()
++        status = desk.admin_status()
++        assert status["last_error"] == R7_TEXT and status["stale"] is True
++        assert desk.snapshot().book == legacy_book
++
++
++@pytest.mark.parametrize("banner", [date(2026, 12, 5), "05/12/2026", "15/12/2026"])
++def test_a_universe_workbook_with_any_banner_date_is_refused(tmp_path: Path, banner: Any) -> None:
++    from deploy_workflow.market_file import MarketFileError
+     from deploy_workflow.rv_book import read_rv_book
+ 
+     minimal_headers = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "OAS"]
+     minimal_row = ["Acme", "Acme Corp", "1L Sr. Secd", "B2 / B", date(2030, 1, 15), 425]
+-    excel_book = _write_xlsx(
+-        tmp_path / "excel_date.xlsx",
+-        [("Universe", [["Date", date(2026, 12, 5)], minimal_headers, minimal_row])],
+-    )
+-    parsed = read_rv_book(excel_book, read_at=START)
+-    assert (parsed.schema_version, parsed.workbook_as_of_date, parsed.date_source) == (
+-        "two_tab_v2",
+-        date(2026, 12, 5),
+-        "header",
++    book = _write_xlsx(
++        tmp_path / "banner.xlsx",
++        [("Universe", [["Date", banner], minimal_headers, minimal_row])],
+     )
+-    assert len(parsed.rows()) == 1
+-
+-    for idx, bad_date in enumerate(("05/12/2026", "15/12/2026")):
+-        slash_book = _write_xlsx(
+-            tmp_path / f"slash_{idx}.xlsx",
+-            [("Universe", [["Date", bad_date], minimal_headers, minimal_row])],
+-        )
+-        parsed_slash = read_rv_book(slash_book, read_at=START)
+-        assert (parsed_slash.workbook_as_of_date, parsed_slash.date_source) == (None, "read_time")
++    with pytest.raises(MarketFileError) as error:
++        read_rv_book(book, read_at=START)
++    assert str(error.value) == R7_TEXT
+ 
+ 
+ def test_alias_normalized_duplicate_bloomberg_header_is_refused(tmp_path: Path) -> None:
+@@ -235,8 +176,14 @@ def test_alias_normalized_duplicate_bloomberg_header_is_refused(tmp_path: Path)
+     ]
+     dup_row = ["Acme", "Acme Corp", "SYN1", "SYN2", "1L Sr. Secd", "B2 / B", date(2030, 1, 15), 99]
+     dup_universe = _write_xlsx(tmp_path / "dup_u.xlsx", [("Universe", [dup_headers, dup_row])])
+-    with pytest.raises(MarketFileError, match="Bloomberg"):
++    with pytest.raises(MarketFileError) as refused:
+         read_rv_book(dup_universe, read_at=START)
++    assert str(refused.value) == R7_TEXT
++
++    loans_headers = [*dup_headers, "FIGI"]
++    dup_loans = _write_xlsx(tmp_path / "dup_l.xlsx", [("Loans", [loans_headers, [*dup_row, "F1"]])])
++    with pytest.raises(MarketFileError, match="Bloomberg"):
++        read_rv_book(dup_loans, read_at=START)
+ 
+     dup_legacy = build_rv_book(
+         tmp_path / "dup_legacy.xlsx", extra_columns={"software": {"Bloomberg": {0: "SYN999"}}}
+@@ -264,6 +211,7 @@ def _mk_row(tab: str, line: int, borrower: str, extra: dict[str, Any] | None = N
+ 
+ 
+ def test_tranche_identity_hierarchy_conflicts_and_line_invariance(tmp_path: Path) -> None:
++    from deploy_workflow.market_file import MarketFileError
+     from deploy_workflow.rv_book import assign_tranche_identities, read_rv_book, tranche_identity
+ 
+     d29, d31 = date(2029, 1, 1), date(2031, 1, 1)
+@@ -292,4 +240,13 @@ def test_tranche_identity_hierarchy_conflicts_and_line_invariance(tmp_path: Path
+         ["Delta", "Delta Corp", "SYNBBG_DUP", "1L Sr. Secd", "B2 / B", d31, 98],
+     ]
+     c_book = _write_xlsx(tmp_path / "conflict.xlsx", [("Universe", [hdr, *c_rows])])
+-    assert any("SYNBBG_DUP" in note for note in read_rv_book(c_book, read_at=START).notices)
++    with pytest.raises(MarketFileError) as refused:
++        read_rv_book(c_book, read_at=START)
++    assert str(refused.value) == R7_TEXT
++
++    loans_hdr = [*hdr, "FIGI"]
++    loans_rows = [
++        [*row, None] for row in c_rows
++    ]  # a FIGI header, no FIGI: the Bloomberg id decides
++    c_loans = _write_xlsx(tmp_path / "conflict_loans.xlsx", [("Loans", [loans_hdr, *loans_rows])])
++    assert any("SYNBBG_DUP" in note for note in read_rv_book(c_loans, read_at=START).notices)
+diff --git a/tests/test_rv_book_v3_answer_key.py b/tests/test_rv_book_v3_answer_key.py
+index bc5b90692..96f816d42 100644
+--- a/tests/test_rv_book_v3_answer_key.py
++++ b/tests/test_rv_book_v3_answer_key.py
+@@ -30,6 +30,7 @@ USD_NOTICE = (
+     "Currency: USD for every row (ruled for the whole book; the sheet has no Currency column)"
+ )
+ GROUP_NOTICE = "Group Relative Value table not read: it depends on the sheet's filters"
++R7_TEXT = "RV book uses the Universe layout, which is no longer read. Save it in the Loans layout."
+ 
+ 
+ def _read(tmp_path: Path, **options: object) -> RvBookRead:
+@@ -78,6 +79,22 @@ def test_ak_r5_the_header_row_is_found_not_assumed(tmp_path: Path) -> None:
+     assert [r.line for r in book.tab("Loans").rows] == [10, 11, 12]
+ 
+ 
++def test_ak_r6_a_universe_only_workbook_is_refused(tmp_path: Path) -> None:
++    headers = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "OAS"]
++    row = ["Acme", "Acme Corp", "1L Sr. Secd", "B2 / B", date(2030, 1, 15), 425]
++    path = write_sheets(tmp_path / "universe.xlsx", {"Universe": [headers, row]})
++    with pytest.raises(MarketFileError) as refused:
++        read_rv_book(path, read_at=READ_AT)
++    assert str(refused.value) == R7_TEXT
++
++
++def test_r7_with_both_sheets_loans_is_read_and_universe_is_ignored(tmp_path: Path) -> None:
++    sheets = {"Loans": loans_sheet([loan_row(0)]), "Universe": [["Company"], ["Acme"]]}
++    book = read_rv_book(write_sheets(tmp_path / "both.xlsx", sheets), read_at=READ_AT)
++    assert [t.tab for t in book.tabs] == ["Loans"]
++    assert "Ignored tab: Universe" in book.notices
++
++
+ def test_ak_r7_loans_without_a_figi_header_is_refused(tmp_path: Path) -> None:
+     head = [h for h in LOANS_HEADERS if h != "FIGI"]
+     sheet = {"Loans": [[], [], [], [], head, [None] * len(head)]}
+@@ -107,8 +124,9 @@ def test_ak_r9_a_stored_v2_book_loads_and_the_next_v3_read_replaces_it(
+ ) -> None:
+     from react_frontend.market import Desk, Options
+ 
++    old = rv_book.RvRow("Universe", 3, {"Borrower Name": RvValue("Old Co")})
+     stored_tab = rv_book.TabRead(
+-        "Universe", "rows", (), {}, False, READ_AT, (), (), (), rv_book.TAB_KIND_UNIVERSE
++        "Universe", "read", (old,), {}, False, READ_AT, (), (), (), rv_book.TAB_KIND_UNIVERSE
+     )
+     v2 = RvBookRead(
+         READ_AT, (stored_tab,), rv_book.SCHEMA_TWO_TAB_V2, date(2026, 12, 5), "header", ()
+@@ -120,11 +138,13 @@ def test_ak_r9_a_stored_v2_book_loads_and_the_next_v3_read_replaces_it(
+         with monkeypatch.context() as patch:
+             patch.setattr(rv_book, "read_rv_book", lambda _p, *, read_at: v2)
+             desk.refresh_due()
++    with closing(Desk(tmp_path, clock=lambda: clock[0])) as desk:  # a fresh desk decodes the store
+         stored = desk.snapshot().book
+         assert stored is not None and (stored.schema_version, stored.tabs[0].tab_kind) == (
+             "two_tab_v2",
+             "universe",
+         )
++        assert len(stored.rows()) == 1
+         clock[0] += timedelta(hours=1)
+         desk.refresh_due()
+         book = desk.snapshot().book
+@@ -143,7 +163,7 @@ def test_ak_r10_the_launcher_matches_a_borrower_of_the_fixture(tmp_path: Path) -
+ 
+ def test_ak_r11_a_1560_row_by_32_column_loans_sheet_is_parsed(tmp_path: Path) -> None:
+     pad = [f"Spare {n}" for n in range(32 - len(LOANS_HEADERS))]
+-    rows = [[*loan_row(i), *([None] * len(pad))] for i in range(1560)]
++    rows = [[*loan_row(i), *[f"spare {n}" for n in range(len(pad))]] for i in range(1560)]
+     sheet = loans_sheet(rows)
+     sheet[4] = [*LOANS_HEADERS, *pad]
+     path = write_sheets(tmp_path / "big.xlsx", {"Loans": sheet})
+diff --git a/tests/test_rv_desk.py b/tests/test_rv_desk.py
+index 3721d636d..ec30eab3e 100644
+--- a/tests/test_rv_desk.py
++++ b/tests/test_rv_desk.py
+@@ -1858,7 +1858,7 @@ def test_legacy_peer_rows_are_excluded_from_admin_matching_openfigi_and_cutover_
+         book2,
+         [
+             (
+-                "Universe",
++                "Loans",
+                 [
+                     [
+                         "Company",
+@@ -1888,4 +1888,4 @@ def test_legacy_peer_rows_are_excluded_from_admin_matching_openfigi_and_cutover_
+     desk2.refresh_due()
+     reply = cm.market_reply(desk2.snapshot(), DEFAULT_BANDS, issuers, {})
+     assert reply["matched"] == ["beta"]
+-    assert reply["sectors"]["beta"]["tab"] == "Universe"
++    assert reply["sectors"]["beta"]["tab"] == "Loans"
