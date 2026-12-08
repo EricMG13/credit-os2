@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from canned_r07_tables import current_answer
 from openpyxl import Workbook
+from rv_book_workbook import loan_row, v3_book
 from test_cpos_launch import (
     INSTRUCTION_BUDGET,
     context_file,
@@ -1346,3 +1347,44 @@ def test_a_failed_ooxml_inspection_keeps_the_error_text_out_of_the_reason(
     assert reason == "refreshed workbook failed OOXML inspection"
     assert secret not in (reason or "")
     assert secret in caplog.text
+
+
+_LOANS_REASON = (
+    "Loans layout: the per-run refresh is not available yet, so the book's stale values are not "
+    "used. Submit with the refresh off to use the book as saved."
+)
+
+
+def _formula_loans_book(path: Path) -> bytes:
+    loans = [loan_row(i, **{"Mid YTM": '=BDP("SYN Loan", "YLD_YTM_MID")'}) for i in range(3)]
+    return v3_book(path, loans).read_bytes()
+
+
+def test_d437_a_formula_loans_book_is_not_refreshed_and_its_values_are_withheld(tmp_path: Path):
+    """D437: until row-selective refresh, a formula-bearing `Loans` book is failed."""
+    src = issuer_folder(tmp_path)
+    (src / "desk_rv.xlsx").write_bytes(_formula_loans_book(tmp_path / "built.xlsx"))
+    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+
+    def handler(_req, _out, _n):
+        raise AssertionError("the refresher must not run for a Loans-layout book")
+
+    refresher = _RecordingRefresher(handler)
+    out = tmp_path / "out"
+    prepared = prepare(
+        ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher
+    )
+
+    assert refresher.calls == []
+    assert "desk_rv.xlsx" not in prepared.plan.sources
+    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
+    assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
+
+
+def test_d437_with_the_refresh_off_a_formula_loans_book_is_read_as_saved(tmp_path: Path):
+    src = issuer_folder(tmp_path)
+    (src / "desk_rv.xlsx").write_bytes(_formula_loans_book(tmp_path / "built.xlsx"))
+    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+    prepared = prepare(ctx, src, tmp_path / "out", config="sol-medium", cap="30", refresh_rv=False)
+    assert "desk_rv.xlsx" in prepared.plan.sources
+    assert [r.status for r in prepared.sector_rv.workbooks] == ["not_applicable"]

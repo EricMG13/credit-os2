@@ -158,6 +158,14 @@ def sanitize_text(text: str, *, limit: int = MAX_NOTE_CHARS) -> str:
     return collapsed[: limit - 3].rstrip() + "..."
 
 
+# D437: until row-selective refresh (B3a) a whole-book per-run refresh of a `Loans` book is not run.
+LOANS_SHEET = "loans"
+LOANS_LAYOUT_REASON = (
+    "Loans layout: the per-run refresh is not available yet, so the book's stale values are not "
+    "used. Submit with the refresh off to use the book as saved."
+)
+
+
 # --- Data contracts -------------------------------------------------------------------------------
 
 
@@ -926,6 +934,16 @@ def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock inj
                     original_sha256=book.original_sha256,
                     observation_dates=book.observation_dates,
                     reason="static development replay workbook without Bloomberg formulas",
+                )
+            )
+            continue
+        if any(sheet.strip().casefold() == LOANS_SHEET for sheet in book.rv_sheets):
+            receipts.append(
+                RefreshReceipt(
+                    status="failed",
+                    source_name=book.source_name,
+                    original_sha256=book.original_sha256,
+                    reason=LOANS_LAYOUT_REASON,
                 )
             )
             continue
