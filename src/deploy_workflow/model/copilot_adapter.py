@@ -1682,19 +1682,27 @@ def _compaction_turn(
     spans = _compaction_spans(records, usage_indices)
     if spans is None:
         return None
-    verified = _compaction_charges([records[i]["data"] for i in usage_indices], model)
+    events = [records[i]["data"] for i in usage_indices]
+    verified = _compaction_charges(events, model)
     if verified is None:
         return None
-    charges, summed_usage = verified
+    charges, _ = verified
     prev_usage_idx, last_usage_idx = usage_indices[-2], usage_indices[-1]
     billed: list[Decimal] = []
-    for idx, charge in zip(usage_indices[:-1], charges[:-1]):
+    kept: list[dict[str, Any]] = []
+    for idx, charge, event in zip(usage_indices, charges, events):
         match = next((k for k, (s, e, c) in enumerate(spans) if s < idx < e and c == charge), None)
         if match is not None:
             spans.pop(match)  # already booked by handoff._charge via reply.compactions
         else:
             billed.append(charge)
-    billed.append(charges[-1])
+            kept.append(event)
+    # Counts come from exactly the usages whose charges are billed here. Every usage can match
+    # a span only when the resumed turn itself is booked by a compaction record; then there is
+    # nothing to bill or count (Usage() is the empty count the caller already treats as unread).
+    summed_usage = _sum_usage_counts(kept) if kept else Usage()
+    if summed_usage is None:
+        return None
     cutoff = max(prev_usage_idx, _last_recovery_index(records, last_usage_idx))
     turn_records = [r for i, r in enumerate(records) if r["type"] == SESSION_ERROR or i > cutoff]
     kept_tools = {

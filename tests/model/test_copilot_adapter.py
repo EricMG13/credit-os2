@@ -2899,3 +2899,68 @@ def test_compaction_recovery_pairs_and_pre_compaction_cost(rig: Rig, case: str) 
     assert copilot_adapter._compaction_turn([s.event for s in steps], SPEC.model) is None
     reply = call(rig.make([*steps, Idle()]), request())
     assert reply.kind == "sent_usage" and reply.error_class == "SecondModelRequest"
+
+
+def _compaction_done(nano: int) -> Emit:
+    from tests.model._compaction import COMPLETE_CP8
+
+    used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": nano}}
+    return Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used}))
+
+
+def test_compaction_turn_last_usage_matching_the_span_charge_is_booked_once() -> None:
+    from tests.model._compaction import START_CP8
+
+    def cu(rid: str, nano: int) -> Emit:
+        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano})
+
+    a, x = cu("a", 1_000_000), cu("b", 5_000_000)
+    steps = [Emit(wire("session.compaction_start", START_CP8)), a, said("ok"), x]
+    recs = [s.event for s in (*steps, _compaction_done(5_000_000))]
+    compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
+    assert compacted is not None
+    assert compacted[2] == Decimal("0.00001")  # A only: X is booked by the compaction record
+
+
+def test_compaction_turn_usage_counts_only_the_usages_left_in_billed() -> None:
+    from deploy_workflow.model.turn import Usage
+    from tests.model._compaction import START_CP8
+
+    def cu(rid: str, nano: int, tokens: int) -> Emit:
+        return usage(
+            requestId=rid,
+            copilotUsage={"totalNanoAiu": nano},
+            inputTokens=tokens,
+            outputTokens=tokens // 10,
+        )
+
+    r0, r1 = cu("r0", 5_000_000, 100), cu("r1", 20_000_000, 7)
+    start = Emit(wire("session.compaction_start", START_CP8))
+    recs = [s.event for s in (start, r0, _compaction_done(5_000_000), said("ok"), r1)]
+    compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
+    assert compacted is not None
+    assert compacted[1] == Usage(input_tokens=7, output_tokens=0)
+    assert compacted[2] == Decimal("0.0002")
+
+
+def test_compaction_turn_every_usage_booked_by_compaction_records_bills_nothing() -> None:
+    from deploy_workflow.model.turn import Usage
+    from tests.model._compaction import START_CP8
+
+    def cu(rid: str) -> Emit:
+        return usage(
+            requestId=rid, copilotUsage={"totalNanoAiu": 5_000_000}, inputTokens=9, outputTokens=1
+        )
+
+    start = Emit(wire("session.compaction_start", START_CP8))
+    steps = [
+        start,
+        cu("a"),
+        _compaction_done(5_000_000),
+        start,
+        cu("b"),
+        _compaction_done(5_000_000),
+    ]
+    compacted = copilot_adapter._compaction_turn([s.event for s in steps], SPEC.model)
+    assert compacted is not None
+    assert (compacted[1], compacted[2]) == (Usage(), Decimal(0))
