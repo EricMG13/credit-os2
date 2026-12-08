@@ -1,0 +1,817 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 5cca5e1ed..dab13cff3 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Lows batch: G3 app shell and cost visibility
++
++Gates (exit 0): `npx vitest run src/pages/connected/` (704 files, 8,276 tests); `tsc --noEmit`, eslint `--max-warnings=0` and prettier `--check` on the changed web files; pytest `test_cap_changed_admin_figure`, `test_cost_visibility_answer_key`, `test_pathway_tiers`; `tools/quality_gate.py --base origin/main` and `--checks security`. Red first: the chunk-failure test failed on main's `ReportLibrary.tsx` (no tab boundary); the Admin figure test failed on the figure-free refusal; the role-pending test failed with the guard removed.
++
++- #594 L4 failed tab chunk contained to the tab with a retry (`retryableLazy.tsx`, `TabLoadBoundary`): agent=mx-feature fix-rounds=0 gates-first-pass=y
++- #587 L1 Admin changed-cap refusal states the figure again (`submissions.CapChanged`): agent=mx-feature fix-rounds=0 gates-first-pass=n
++- #588 Admin resume approval waits for the role read (`CostRolePending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
++- #588 fallback "Spend, loading" gating test committed from the probe: agent=mx-feature fix-rounds=0 gates-first-pass=y
++- #606 review Lows (retry scope, boundary key): agent=mx-feature fix-rounds=0 gates-first-pass=n
++
++Not verified: a real failed chunk load in a browser; the role-pending window in the running app (tested through the providers, not `useAdminAccess` timing); Admin refusal over the other submit routes (resume preview keeps its own header check); C-b2 items left to their PR.
++
+ ## 2026-12-08 — Lows batch: G2 Python analysis and tests
+ 
+ - Gates (exit 0): `tests/test_cpos_cp1_check.py` (261), `tests/test_run_expectations*.py` (130), probes `probe_cp1_gross_profit`, `probe_cp1_gp_retained`, `probe_cp1_gross_profit_ordinary`, `601-amendments-name`; `quality_gate.py --base origin/main` and `--checks security` (0 findings).
+diff --git a/src/deploy_workflow/inbox/scheduler.py b/src/deploy_workflow/inbox/scheduler.py
+index 0a604b38d..79e67b775 100644
+--- a/src/deploy_workflow/inbox/scheduler.py
++++ b/src/deploy_workflow/inbox/scheduler.py
+@@ -731,7 +731,7 @@ class Scheduler:
+             )
+         # Report an obsolete cap before checking the roster pin. Older summaries can lack both.
+         if approval.digest and approval.cap != cap:
+-            raise submissions.Refused(submissions.CAP_CHANGED)
++            raise submissions.CapChanged(submissions.CAP_CHANGED, cap)
+         if not answers["modules"] and approval.digest and approval.preset_modules is None:
+             raise submissions.Refused(
+                 "This default module approval cannot be verified; review the summary again."
+diff --git a/src/deploy_workflow/run_start/service.py b/src/deploy_workflow/run_start/service.py
+index 93b29ca58..cd494993d 100644
+--- a/src/deploy_workflow/run_start/service.py
++++ b/src/deploy_workflow/run_start/service.py
+@@ -737,14 +737,25 @@ class Handler(http_base.Handler):
+         if not isinstance(body, dict) or not isinstance(body.get("digest"), str):
+             raise refuse(400, "the request needs the answers and the digest of the summary")
+         actor = self.run_actor()
+-        record = self._guarded(
+-            lambda: self._service.scheduler.submit(
+-                sid,
+-                cast(Answers, body.get("answers")),
+-                body["digest"],  # checked by submit
+-                actor=actor,
+-            )
+-        )
++
++        def submit() -> Any:
++            try:
++                return self._service.scheduler.submit(
++                    sid,
++                    cast(Answers, body.get("answers")),
++                    body["digest"],  # checked by submit
++                    actor=actor,
++                )
++            except submissions.CapChanged as changed:
++                if not self.may_see_costs():
++                    raise
++                # An account that sees costs is told the figure now ruled (rule C3).
++                raise submissions.Refused(
++                    f"the run's cap is now USD {changed.cap}, not the one the summary showed; "
++                    "review the summary again"
++                ) from None
++
++        record = self._guarded(submit)
+         raise Reply(200, {"run": record.id, "status": record.status})
+ 
+     def _require_resume_shown_cap(
+diff --git a/src/deploy_workflow/run_start/submissions.py b/src/deploy_workflow/run_start/submissions.py
+index c4b3e2ceb..91eb4cf9c 100644
+--- a/src/deploy_workflow/run_start/submissions.py
++++ b/src/deploy_workflow/run_start/submissions.py
+@@ -156,6 +156,15 @@ class Refused(ValueError):
+     """The upload or request cannot be accepted; the message says why."""
+ 
+ 
++class CapChanged(Refused):
++    """The run's cap is not the one the summary showed; ``cap`` is the figure now ruled. Only a
++    caller that may see costs puts it in the reply."""
++
++    def __init__(self, message: str, cap: str) -> None:
++        super().__init__(message)
++        self.cap = cap
++
++
+ class DraftForbidden(Refused):
+     """An authenticated account is accessing another account's draft."""
+ 
+diff --git a/tests/test_cap_changed_admin_figure.py b/tests/test_cap_changed_admin_figure.py
+new file mode 100644
+index 000000000..f302d243a
+--- /dev/null
++++ b/tests/test_cap_changed_admin_figure.py
+@@ -0,0 +1,37 @@
++"""An Admin refused for a cap that changed since the summary is told the figure (rule C3).
++
++The shared helpers come from the cost-visibility answer-key module, which is not edited."""
++
++from __future__ import annotations
++
++from decimal import Decimal
++
++from test_cost_visibility_answer_key import (
++    _draft,
++    _role,
++    _submit,
++    _summary,
++)
++from test_run_start_service import answers_for
++
++from deploy_workflow.run_start import submissions
++
++pytest_plugins = ["test_cost_visibility_answer_key"]  # its `app` fixture
++
++
++def _cap_moves_to_25(monkeypatch) -> None:
++    changed = {**submissions.PATHWAY_CAP_USD, "credit_snapshot": Decimal(25)}
++    monkeypatch.setattr(submissions, "PATHWAY_CAP_USD", changed)
++    monkeypatch.setattr("deploy_workflow.inbox.scheduler.PATHWAY_CAP_USD", changed)
++    monkeypatch.setattr("deploy_workflow.run_start.service.PATHWAY_CAP_USD", changed)
++
++
++def test_an_admin_refused_for_a_changed_cap_is_told_the_figure(app, monkeypatch) -> None:
++    server, accounts = app
++    _role(accounts, "admin")
++    sid, answers = _draft(server), answers_for()
++    summary = _summary(server, sid, answers)
++    _cap_moves_to_25(monkeypatch)
++    status, refused = _submit(server, sid, answers, summary["digest"], shown_cap="25")
++    assert status == 400
++    assert "USD 25" in refused["error"], refused
+diff --git a/web/src/pages/connected/ConnectedApp.tsx b/web/src/pages/connected/ConnectedApp.tsx
+index 9b7254b23..4e153b846 100644
+--- a/web/src/pages/connected/ConnectedApp.tsx
++++ b/web/src/pages/connected/ConnectedApp.tsx
+@@ -24,7 +24,7 @@ import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
+ import { RunReadOnly } from "./RunReadOnly";
+ import { canStartRun, PreviewReport } from "./startAction";
+ import { readAccount } from "./account";
+-import { CostVisibility } from "./costVisibility";
++import { CostRolePending, CostVisibility } from "./costVisibility";
+ import { useGlobalPaletteItems } from "./paletteBridge";
+ 
+ type PageFile<P> = { default: ComponentType<P> };
+@@ -308,7 +308,9 @@ function CurrentPage({
+   if (route.kind === "run")
+     return (
+       <CostVisibility.Provider value={showCosts}>
+-        <RunProgress key={route.id} id={route.id} mode={mode} />
++        <CostRolePending.Provider value={adminPending}>
++          <RunProgress key={route.id} id={route.id} mode={mode} />
++        </CostRolePending.Provider>
+       </CostVisibility.Provider>
+     );
+   if (route.kind === "report")
+diff --git a/web/src/pages/connected/ReportLibrary.chunkFailure.test.tsx b/web/src/pages/connected/ReportLibrary.chunkFailure.test.tsx
+new file mode 100644
+index 000000000..1f60ffc4b
+--- /dev/null
++++ b/web/src/pages/connected/ReportLibrary.chunkFailure.test.tsx
+@@ -0,0 +1,71 @@
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ReportReader } from "./ReportLibrary";
++import type { PublishedRun, Snapshot } from "./publishedReport";
++
++// The News tab's file fails to load until `healthy` is set, as after a redeploy with new file names.
++const state = vi.hoisted(() => ({ healthy: false }));
++vi.mock("./report/News", () => {
++  if (!state.healthy) throw new Error("Failed to fetch dynamically imported module");
++  return { ReportNews: () => <p>News loaded</p> };
++});
++
++const snapshot = {
++  catalogue: {
++    real: [
++      {
++        id: "acme",
++        name: "Acme",
++        issuer: "Acme",
++        title: "",
++        date: "",
++        period: "FY2026",
++        sector: "",
++        metrics: {},
++      },
++    ],
++  },
++  workspace: {
++    runs: {
++      acmeKey: {
++        folder: "acme",
++        issuer: "Acme",
++        asOf: "2026-11-16",
++        period: "FY2026",
++        pathway: "credit_snapshot",
++        modules: {},
++        evidence: {
++          sources: [],
++          unused: [],
++          unrecorded: [],
++          handoffs: [],
++          downloads: [],
++          zip: null,
++        },
++      } as unknown as PublishedRun,
++    },
++    outputs: {},
++    handoffs: {},
++    models: [],
++  },
++  chips: {},
++} as unknown as Snapshot;
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/");
++});
++
++it("a failed tab file stays inside the tab, keeps the report header, and can be tried again", async () => {
++  vi.spyOn(console, "error").mockImplementation(() => undefined);
++  window.history.replaceState(null, "", "/#news");
++  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(snapshot)));
++  render(<ReportReader id="acme" mode="synthetic" />);
++  expect(await screen.findByText("This section could not be loaded.")).toBeTruthy();
++  expect(screen.getByRole("region", { name: "Acme" })).toBeTruthy();
++  expect(screen.queryByText(/Reload to try again/)).toBeNull();
++  state.healthy = true;
++  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
++  expect(await screen.findByText("News loaded")).toBeTruthy();
++});
+diff --git a/web/src/pages/connected/ReportLibrary.retryScope.test.tsx b/web/src/pages/connected/ReportLibrary.retryScope.test.tsx
+new file mode 100644
+index 000000000..4637368a0
+--- /dev/null
++++ b/web/src/pages/connected/ReportLibrary.retryScope.test.tsx
+@@ -0,0 +1,100 @@
++import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ReportReader } from "./ReportLibrary";
++import type { PublishedRun, Snapshot } from "./publishedReport";
++
++// News fails to load until `healthy` is set. Changes always loads. Modules renders, but throws for
++// the module named "bad" (a render failure, not a chunk failure).
++const state = vi.hoisted(() => ({ healthy: false }));
++vi.mock("./report/News", () => {
++  if (!state.healthy) throw new Error("Failed to fetch dynamically imported module");
++  return { ReportNews: () => <p>News loaded</p> };
++});
++vi.mock("./report/Changes", () => ({ ReportChanges: () => <p>Changes loaded</p> }));
++vi.mock("./report/Modules", () => ({
++  Modules: ({ module }: { module?: string }) => {
++    if (module === "bad") throw new Error("module render failed");
++    return <p>Module {module} loaded</p>;
++  },
++}));
++
++const snapshot = {
++  catalogue: {
++    real: [
++      {
++        id: "acme",
++        name: "Acme",
++        issuer: "Acme",
++        title: "",
++        date: "",
++        period: "FY2026",
++        sector: "",
++        metrics: {},
++      },
++    ],
++  },
++  workspace: {
++    runs: {
++      acmeKey: {
++        folder: "acme",
++        issuer: "Acme",
++        asOf: "2026-11-16",
++        period: "FY2026",
++        pathway: "credit_snapshot",
++        modules: {},
++        evidence: {
++          sources: [],
++          unused: [],
++          unrecorded: [],
++          handoffs: [],
++          downloads: [],
++          zip: null,
++        },
++      } as unknown as PublishedRun,
++    },
++    outputs: {},
++    handoffs: {},
++    models: [],
++  },
++  chips: {},
++} as unknown as Snapshot;
++
++const go = (hash: string) => {
++  act(() => {
++    window.history.pushState(null, "", `/${hash}`);
++    window.dispatchEvent(new HashChangeEvent("hashchange"));
++  });
++};
++
++afterEach(() => {
++  cleanup();
++  state.healthy = false;
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/");
++});
++
++it("Try again resets only the failed tab, so an already-loaded tab does not suspend again", async () => {
++  vi.spyOn(console, "error").mockImplementation(() => undefined);
++  window.history.replaceState(null, "", "/#changes");
++  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(snapshot)));
++  render(<ReportReader id="acme" mode="synthetic" />);
++  expect(await screen.findByText("Changes loaded")).toBeTruthy();
++  go("#news");
++  expect(await screen.findByText("This section could not be loaded.")).toBeTruthy();
++  state.healthy = true;
++  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
++  expect(await screen.findByText("News loaded")).toBeTruthy();
++  go("#changes");
++  // Synchronous: a reset Changes chunk would show its loading fallback first.
++  expect(screen.getByText("Changes loaded")).toBeTruthy();
++});
++
++it("a failed module section does not hold its failed state for another module in the same tab", async () => {
++  vi.spyOn(console, "error").mockImplementation(() => undefined);
++  window.history.replaceState(null, "", "/#modules/bad");
++  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(snapshot)));
++  render(<ReportReader id="acme" mode="synthetic" />);
++  expect(await screen.findByText("This section could not be loaded.")).toBeTruthy();
++  go("#modules/good");
++  expect(await screen.findByText("Module good loaded")).toBeTruthy();
++});
+diff --git a/web/src/pages/connected/ReportLibrary.tsx b/web/src/pages/connected/ReportLibrary.tsx
+index 528086a8c..c4c2232f6 100644
+--- a/web/src/pages/connected/ReportLibrary.tsx
++++ b/web/src/pages/connected/ReportLibrary.tsx
+@@ -20,6 +20,7 @@ import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
+ import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
+ import { CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
+ import { card } from "./layout";
++import { retryableLazy, TabLoadBoundary } from "./retryableLazy";
+ import {
+   comparisonForRun,
+   getSnapshot,
+@@ -88,14 +89,31 @@ const loadReportEvidence = () =>
+ const loadReportExportRoute = () =>
+   import("./export/ReportExportPreview").then((file) => ({ default: file.ReportExportRoute }));
+ 
+-const RunHistory = lazy(loadRunHistory);
+-const ReportCalendar = lazy(loadReportCalendar);
+-const ReportChanges = lazy(loadReportChanges);
+-const ReportNews = lazy(loadReportNews);
+-const Modules = lazy(loadModules);
+-const Forecast = lazy(loadForecast);
+-const ReportEvidence = lazy(loadReportEvidence);
++const RunHistoryChunk = retryableLazy(loadRunHistory);
++const RunHistory = RunHistoryChunk.Loaded;
++const ReportCalendarChunk = retryableLazy(loadReportCalendar);
++const ReportCalendar = ReportCalendarChunk.Loaded;
++const ReportChangesChunk = retryableLazy(loadReportChanges);
++const ReportChanges = ReportChangesChunk.Loaded;
++const ReportNewsChunk = retryableLazy(loadReportNews);
++const ReportNews = ReportNewsChunk.Loaded;
++const ModulesChunk = retryableLazy(loadModules);
++const Modules = ModulesChunk.Loaded;
++const ForecastChunk = retryableLazy(loadForecast);
++const Forecast = ForecastChunk.Loaded;
++const ReportEvidenceChunk = retryableLazy(loadReportEvidence);
++const ReportEvidence = ReportEvidenceChunk.Loaded;
+ const ReportExportRoute = lazy(loadReportExportRoute);
++// Only the failed tab's chunk is reset: resetting the others would make loaded tabs suspend again.
++const tabChunks: Partial<Record<string, { reset: () => void }>> = {
++  history: RunHistoryChunk,
++  calendar: ReportCalendarChunk,
++  changes: ReportChangesChunk,
++  news: ReportNewsChunk,
++  modules: ModulesChunk,
++  forecast: ForecastChunk,
++  evidence: ReportEvidenceChunk,
++};
+ 
+ /**
+  * The report's sections in the section control's order. History is reached from the run switcher. */
+@@ -529,59 +547,71 @@ const ReportPage = memo(function ReportPage({
+             tab === "modules" ||
+             tab === "forecast" ||
+             tab === "evidence") && (
+-            <Suspense fallback={<TabLoading onSuspend={onTabSuspend} />}>
+-              <TabMounted routeKey={`${routeKey}:${tab}:${parts.join("/")}`} onCommit={onTabCommit}>
+-                {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
+-                {tab === "calendar" && (
+-                  <ReportCalendar
+-                    entries={view.entries}
+-                    folder={run.folder}
+-                    pathway={run.pathway}
+-                    asOf={run.asOf}
+-                    initialHidden={hideSignatures}
+-                    onHiddenChange={setHideSignatures}
+-                  />
+-                )}
+-                {tab === "changes" && (
+-                  <ReportChanges
+-                    snapshot={snapshot}
+-                    run={run}
+-                    entries={view.entries}
+-                    change={change}
+-                  />
+-                )}
+-                {tab === "news" && <ReportNews run={run} view={view} />}
+-                {tab === "modules" && (
+-                  <Modules
+-                    snapshot={snapshot}
+-                    run={run}
+-                    view={view}
+-                    module={parts[0]}
+-                    {...moduleAddress(parts.slice(1))}
+-                  />
+-                )}
+-                {tab === "forecast" && (
+-                  <Forecast
+-                    run={run}
+-                    view={view}
+-                    section={parts[0]}
+-                    preview={Boolean(snapshot.preview)}
+-                  />
+-                )}
+-                {tab === "evidence" && (
+-                  <ReportEvidence
+-                    snapshot={snapshot}
+-                    run={run}
+-                    entries={writtenView(view).entries}
+-                    view={writtenView(view)}
+-                    models={view.models}
+-                    target={parts.join("/")}
+-                    mode={mode}
+-                    change={change}
+-                  />
+-                )}
+-              </TabMounted>
+-            </Suspense>
++            <TabLoadBoundary
++              key={`${tab}:${parts.join("/")}`}
++              onRetry={() => {
++                tabChunks[tab]?.reset();
++              }}
++            >
++              <Suspense fallback={<TabLoading onSuspend={onTabSuspend} />}>
++                <TabMounted
++                  routeKey={`${routeKey}:${tab}:${parts.join("/")}`}
++                  onCommit={onTabCommit}
++                >
++                  {tab === "history" && (
++                    <RunHistory snapshot={snapshot} run={run} issuer={issuer} />
++                  )}
++                  {tab === "calendar" && (
++                    <ReportCalendar
++                      entries={view.entries}
++                      folder={run.folder}
++                      pathway={run.pathway}
++                      asOf={run.asOf}
++                      initialHidden={hideSignatures}
++                      onHiddenChange={setHideSignatures}
++                    />
++                  )}
++                  {tab === "changes" && (
++                    <ReportChanges
++                      snapshot={snapshot}
++                      run={run}
++                      entries={view.entries}
++                      change={change}
++                    />
++                  )}
++                  {tab === "news" && <ReportNews run={run} view={view} />}
++                  {tab === "modules" && (
++                    <Modules
++                      snapshot={snapshot}
++                      run={run}
++                      view={view}
++                      module={parts[0]}
++                      {...moduleAddress(parts.slice(1))}
++                    />
++                  )}
++                  {tab === "forecast" && (
++                    <Forecast
++                      run={run}
++                      view={view}
++                      section={parts[0]}
++                      preview={Boolean(snapshot.preview)}
++                    />
++                  )}
++                  {tab === "evidence" && (
++                    <ReportEvidence
++                      snapshot={snapshot}
++                      run={run}
++                      entries={writtenView(view).entries}
++                      view={writtenView(view)}
++                      models={view.models}
++                      target={parts.join("/")}
++                      mode={mode}
++                      change={change}
++                    />
++                  )}
++                </TabMounted>
++              </Suspense>
++            </TabLoadBoundary>
+           )}
+         </PublishedTraceProvider>
+       </PortfolioBasisProvider>
+diff --git a/web/src/pages/connected/RunProgress.fallbackCosts.test.tsx b/web/src/pages/connected/RunProgress.fallbackCosts.test.tsx
+new file mode 100644
+index 000000000..87a679abf
+--- /dev/null
++++ b/web/src/pages/connected/RunProgress.fallbackCosts.test.tsx
+@@ -0,0 +1,36 @@
++// The loading fallback hides "Spend, loading" and a failed read hides "Spend is not known" without an Admin.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { RunProgress } from "./RunProgress";
++import { AdminCosts } from "./costVisibility.testWrapper";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++const pending = () => vi.stubGlobal("fetch", () => new Promise<Response>(() => undefined));
++const failing = () =>
++  vi.stubGlobal("fetch", () => Promise.resolve(new Response("x", { status: 500 })));
++
++it("non-admin loading: no spend section", async () => {
++  pending();
++  render(<RunProgress id="r1" mode="live" />);
++  await screen.findByLabelText("Pipeline, loading");
++  expect(screen.queryByLabelText("Spend, loading")).toBeNull();
++});
++it("admin loading: spend section", async () => {
++  pending();
++  render(
++    <AdminCosts>
++      <RunProgress id="r1" mode="live" />
++    </AdminCosts>,
++  );
++  expect(await screen.findByLabelText("Spend, loading")).toBeTruthy();
++});
++it("non-admin failed read: no 'Spend is not known'", async () => {
++  vi.spyOn(console, "warn").mockImplementation(() => undefined);
++  failing();
++  const { container } = render(<RunProgress id="r1" mode="live" />);
++  await new Promise((r) => setTimeout(r, 200));
++  expect(container.textContent).not.toContain("Spend is not known");
++});
+diff --git a/web/src/pages/connected/costVisibility.ts b/web/src/pages/connected/costVisibility.ts
+index 3bc039ad4..cc8014731 100644
+--- a/web/src/pages/connected/costVisibility.ts
++++ b/web/src/pages/connected/costVisibility.ts
+@@ -11,3 +11,14 @@ export const CostVisibility = createContext(false);
+ export function useShowCosts(): boolean {
+   return useContext(CostVisibility);
+ }
++
++/**
++ * True while the account's role is still being read. An Admin must send the cap the page shows
++ * with an approval, so an approval waits until the role is known rather than going out without it
++ * (and being refused) or being decided on a guess.
++ */
++export const CostRolePending = createContext(false);
++
++export function useCostRolePending(): boolean {
++  return useContext(CostRolePending);
++}
+diff --git a/web/src/pages/connected/retryableLazy.tsx b/web/src/pages/connected/retryableLazy.tsx
+new file mode 100644
+index 000000000..b2059e213
+--- /dev/null
++++ b/web/src/pages/connected/retryableLazy.tsx
+@@ -0,0 +1,51 @@
++import { Component, createElement, lazy, type ComponentType, type ReactNode } from "react";
++import { Button } from "@/components/base/buttons/button";
++
++/**
++ * A lazy component whose failed chunk load can be tried again. React.lazy keeps a rejected import
++ * for good, so a retry needs a fresh lazy component.
++ */
++export function retryableLazy<P extends object>(
++  loader: () => Promise<{ default: ComponentType<P> }>,
++) {
++  let inner = lazy(loader);
++  const Loaded = (props: P) => createElement(inner as ComponentType<P>, props);
++  return {
++    Loaded,
++    reset() {
++      inner = lazy(loader);
++    },
++  };
++}
++
++type Props = { children: ReactNode; onRetry: () => void };
++
++/** Keeps a failed tab chunk inside the tab: the report header and the app shell stay drawn. */
++export class TabLoadBoundary extends Component<Props, { failed: boolean }> {
++  state = { failed: false };
++
++  static getDerivedStateFromError(): { failed: boolean } {
++    return { failed: true };
++  }
++
++  render() {
++    if (!this.state.failed) return this.props.children;
++    return (
++      <div className="mt-2 grid justify-items-start gap-3">
++        <p className="text-text-secondary" role="alert">
++          This section could not be loaded.
++        </p>
++        <Button
++          color="secondary"
++          size="sm"
++          onClick={() => {
++            this.props.onRetry();
++            this.setState({ failed: false });
++          }}
++        >
++          Try again
++        </Button>
++      </div>
++    );
++  }
++}
+diff --git a/web/src/pages/connected/runProgressParts.tsx b/web/src/pages/connected/runProgressParts.tsx
+index 3e1f6de73..8fdef90fc 100644
+--- a/web/src/pages/connected/runProgressParts.tsx
++++ b/web/src/pages/connected/runProgressParts.tsx
+@@ -7,7 +7,7 @@ import { Missing } from "@/components/gap/Missing";
+ import { Skeleton } from "@/components/gap/Skeleton";
+ import type { PipelineNode, PipelineStage, PipelineState } from "@/components/pipeline";
+ import { TextLink } from "../run/TextLink";
+-import { useShowCosts } from "./costVisibility";
++import { useCostRolePending, useShowCosts } from "./costVisibility";
+ import type { ModuleStep, ModuleWord, RunFigure } from "../run/slice-activity";
+ import {
+   getContext,
+@@ -267,6 +267,7 @@ function ResumeModalBody({
+   const nameErrorId = useId();
+   const [plan, setPlan] = useState<ResumePreview>();
+   const showCosts = useShowCosts();
++  const rolePending = useCostRolePending();
+   const [previewError, setPreviewError] = useState<string>();
+   const [submitError, setSubmitError] = useState<string>();
+   const [approved, setApproved] = useState(false);
+@@ -339,7 +340,7 @@ function ResumeModalBody({
+   const trimmedName = submittedBy.trim();
+   const nameValid = plan.actor_locked || isAnalystName(trimmedName);
+   const showNameError = !plan.actor_locked && (nameTouched || trimmedName !== "") && !nameValid;
+-  const canSubmit = approved && nameValid;
++  const canSubmit = approved && nameValid && !rolePending;
+   // An Admin (or sign-in off) approves a cap the page shows; any other account approves the
+   // summary without a figure and the service binds the cap itself.
+   const shownCap = showCosts ? plan.cap : undefined;
+@@ -497,6 +498,11 @@ function ResumeModalBody({
+         </Alert>
+       )}
+ 
++      {rolePending && (
++        <p role="status" className="text-small text-text-secondary">
++          Checking your account before this run can be approved…
++        </p>
++      )}
+       <div className="flex flex-wrap items-center justify-end gap-3">
+         <Button
+           type="button"
+diff --git a/web/src/pages/connected/runResume.rolePending.test.tsx b/web/src/pages/connected/runResume.rolePending.test.tsx
+new file mode 100644
+index 000000000..b4e10f7ee
+--- /dev/null
++++ b/web/src/pages/connected/runResume.rolePending.test.tsx
+@@ -0,0 +1,131 @@
++import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import type { ReactNode } from "react";
++import { afterEach, expect, it, vi } from "vitest";
++import { RunProgress } from "./RunProgress";
++import { CostRolePending, CostVisibility } from "./costVisibility";
++
++const RUN_ID = "20261124-210000-01";
++const NEW_RUN_ID = "20261124-220000-02";
++
++const run = {
++  id: RUN_ID,
++  status: "failed",
++  issuer_name: "Northbridge",
++  as_of: "2025-03-31",
++  pathway: "credit_snapshot",
++  modules: [
++    ["CP-0", "done"],
++    ["CP-2", "stopped"],
++  ],
++  cap: "30",
++  spent: "6.4",
++  settled_spent: "5.2",
++  held: "1.2",
++  started_at: "2026-11-24T21:00:00Z",
++  ended_at: "2026-11-24T21:05:00Z",
++  observed_at: "2026-11-24T21:05:00Z",
++  stopped_by: "checker",
++  reason: "Draft rejected for CP-2.",
++  events: [],
++  resumable: true,
++};
++const preview = {
++  run_id: RUN_ID,
++  issuer_id: "northbridge",
++  issuer_name: "Northbridge",
++  as_of: "2025-03-31",
++  pathway: "credit_snapshot",
++  model: "gpt-5.4",
++  effort: "medium",
++  status: "failed",
++  reason: "Draft rejected for CP-2.",
++  accepted_modules: ["CP-0"],
++  remaining_modules: ["CP-2"],
++  ordered_modules: ["CP-0", "CP-2"],
++  cap: "20",
++  cap_ceiling: "30",
++  previous_cap: "30",
++  hold: "2.5",
++  estimated_remaining: "6.25",
++  estimate_note: "",
++  previous_spent: "6.4",
++  previous_unsettled: "0",
++  prior: null,
++  prior_choice: "auto",
++  web_lookup: true,
++  web_search: true,
++  actor_locked: true,
++  submitted_by: "Eric G",
++  digest: "sha256:abc123",
++};
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++/** The account's role, as ConnectedApp provides it: read pending, then an Admin. */
++function Role({
++  pending,
++  admin,
++  children,
++}: {
++  pending: boolean;
++  admin: boolean;
++  children: ReactNode;
++}) {
++  return (
++    <CostVisibility.Provider value={admin}>
++      <CostRolePending.Provider value={pending}>{children}</CostRolePending.Provider>
++    </CostVisibility.Provider>
++  );
++}
++
++it("an Admin's resume approval waits for the role read and then sends the cap shown", async () => {
++  let posted: Headers | undefined;
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
++      const url =
++        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
++      if (url === `/connected/activity/${RUN_ID}`) return Promise.resolve(Response.json(run));
++      if (url === `/api/runs/${RUN_ID}/resume` && init?.method === "POST") {
++        posted = new Headers(init.headers);
++        return Promise.resolve(
++          Response.json({
++            run: NEW_RUN_ID,
++            status: "queued",
++            resumed_from: RUN_ID,
++            retained_modules: [],
++            cap: "20",
++          }),
++        );
++      }
++      if (url === `/api/runs/${RUN_ID}/resume`) return Promise.resolve(Response.json(preview));
++      throw new Error(`Unexpected fetch ${url}`);
++    }),
++  );
++  const onNavigate = vi.fn();
++  const view = (pending: boolean, admin: boolean) => (
++    <Role pending={pending} admin={admin}>
++      <RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />
++    </Role>
++  );
++  const { rerender } = render(view(true, false));
++  fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
++  const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
++  fireEvent.click(await within(dialog).findByRole("checkbox"));
++  const approve = within(dialog).getByRole("button", { name: "Approve and resume run" });
++  expect(approve).toBeDisabled();
++  expect(within(dialog).getByText(/Checking your account/)).toBeVisible();
++
++  rerender(view(false, true));
++  await waitFor(() => {
++    expect(approve).toBeEnabled();
++  });
++  fireEvent.click(approve);
++  await waitFor(() => {
++    expect(onNavigate).toHaveBeenCalledWith(`/run/${NEW_RUN_ID}`);
++  });
++  expect(posted?.get("X-Shown-Cap")).toBe("20");
++});
