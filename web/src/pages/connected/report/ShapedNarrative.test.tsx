@@ -283,7 +283,7 @@ describe("ShapedNarrative", () => {
       expect(split.body.startsWith(figure)).toBe(true);
     }
     expect(splitClaim("**Free cash flow** - improved on lower capex through FY25.")).toEqual({
-      headline: "Free cash flow-",
+      headline: "Free cash flow",
       body: "improved on lower capex through FY25.",
       source: "bold",
     });

@@ -84,7 +84,9 @@ function splitOpeningBold(trimmed: string): ClaimSplit | null {
   const rest = (boldMatch[3] ?? "").trim();
   const spanLen = plainText(span).length;
   if (spanLen < 6 || spanLen > 180 || plainText(rest).length === 0) return null;
-  const suffix = sep && !span.endsWith(sep) && !/[:—–-]$/.test(span) ? sep : "";
+  // A dash set off by a space is a separator, not part of the headline; it is not left trailing.
+  const spacedDash = /^\s+[—–-]/.test(boldMatch[2] ?? "");
+  const suffix = sep && !spacedDash && !span.endsWith(sep) && !/[:—–-]$/.test(span) ? sep : "";
   return { headline: `${span}${suffix}`, body: rest, source: "bold" };
 }
 
