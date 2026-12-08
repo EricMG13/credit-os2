@@ -3127,7 +3127,7 @@
   "src/deploy_workflow/run_start/service.py": "40e40d073fcbc6310b9224a2bb99bb935331ed52",
   "src/deploy_workflow/run_start/standing_portfolios.py": "b76936eca21936250435937e196bba225aa6a60f",
   "src/deploy_workflow/run_start/submissions.py": "dd27a12fff92f63cd4a37c67e7955a95bf15b1ee",
-  "src/deploy_workflow/rv_book.py": "97e15594b472c11e61eca0089b4e99b33e05e6a4",
+  "src/deploy_workflow/rv_book.py": "ead9e6866ebe9cf0378749272d2c58dbaef87225",
   "src/deploy_workflow/rv_history_pin.py": "8295b88a28ab2526c9b1aacebd86e934bdce45dc",
   "src/deploy_workflow/rv_matching.py": "44663b95791078e53564493ecda5dac49750a032",
   "src/deploy_workflow/sector_rv_refresh.py": "6d5a1edd186363bf96b281b912809a778f570c4d",
@@ -3814,7 +3814,7 @@
   "tests/test_rv_book_answer_key.py": "14868549f96f3234e9d975602c86e5d9dba3b880",
   "tests/test_rv_book_path.py": "1abc75fbe7def9b8bfa8e140ea041e6450d399b8",
   "tests/test_rv_book_v2_answer_key.py": "02a33c97927a69b682be1cf149806f9b0738e727",
-  "tests/test_rv_book_v3_answer_key.py": "96f816d42295ab7e91011cbe4011140e16a624b4",
+  "tests/test_rv_book_v3_answer_key.py": "218935bc0f52de860d6e793638020c91f1363123",
   "tests/test_rv_book_workbook.py": "1f7db47adbc548fda16953d9c8fbdd928cc64d03",
   "tests/test_rv_desk.py": "ec30eab3e732bdeed13c1eb9873f3aec139894d4",
   "tests/test_rv_desk_admin.py": "369f4aa35256e8bb8b8b79e7dba68e589d204d15",
@@ -6152,7 +6152,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "a67f971fb815bb7d951b364991701d7eb277ce2d",
- "head_date": "2026-12-08T00:17:29Z",
- "last_pack": 206
+ "head": "4ea56ca53cd5dcd003d3586896f876441f63ed89",
+ "head_date": "2026-12-08T00:35:46Z",
+ "last_pack": 207
 }
