@@ -1,3 +1,4 @@
+import { ArrowRight } from "@untitledui/icons";
 import { createElement, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
@@ -7,6 +8,7 @@ import type { Trace } from "@/pages/library/slice";
 import { drawnView } from "../drawnNames";
 import { sectionTraces, traceForConfidence, traceForLine } from "../ReportContent";
 import {
+  blocked,
   CONFIDENCE_INPUTS,
   evidenceHref,
   evidencePath,
@@ -17,6 +19,7 @@ import {
   type Snapshot,
 } from "../publishedReport";
 import { moduleState, traceKey, type ReportView } from "../reportView";
+import { CommentaryGrid } from "./CommentaryGrid";
 import { CompanyProfile, companyProfileContent } from "./CompanyProfile";
 import { ModuleConfidence } from "./Confidence";
 import { leadFor } from "./leads";
@@ -33,16 +36,18 @@ import {
   ModuleFindings,
   ModuleHeader,
   ModuleLimitations,
+  ModuleNarrativeBand,
   NextModule,
   limitationsDrawn,
   chartGaps,
   type FrameModule,
 } from "./ModuleFrame";
-import { FixedSlot, ProseTiles } from "./ModuleProse";
+import { DrawingGapTile, FixedSlot, ProseTiles } from "./ModuleProse";
 import { readModuleSlots, slotRowsBesideGauges } from "./moduleSlotRows";
 import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
+import { moduleCommentary, moduleNarrative } from "./narrativeModel";
 import { Bento, GapNote, Tile } from "./overview/Tile";
 import { filteredOut, useKindChange } from "./leads/foundation/periodKind";
 import { readerTrace, useCleanSheetDrawer } from "./PublishedTrace";
@@ -124,13 +129,39 @@ function pageOf(props: LeadProps) {
     entry.output.confidence && moduleState(entry) !== "Not assessable"
       ? traceForConfidence(snapshot, entry, pathway)
       : undefined;
-  const usedSections = fixed
+  const narrative = fixed ? moduleNarrative(entry, pathway) : undefined;
+  const slotConsumed = fixed
+    ? new Set(fixed.flatMap(({ filled }) => filled?.sectionLines ?? []))
+    : undefined;
+  const drawingGaps =
+    fixed && entry.output.module === "CP-2A" && !entry.output.parseError && !blocked(entry)
+      ? frame.drawingGaps.filter((gap) => !slotConsumed?.has(gap.line))
+      : [];
+  const baseConsumed = fixed
     ? consumedSections(entry, fixed, frame, profileLines(entry, pathway), confidenceTrace)
+    : undefined;
+  const preCommentaryConsumed = baseConsumed
+    ? new Set([
+        ...baseConsumed,
+        ...(narrative?.sectionLines ?? []),
+        ...drawingGaps.map((gap) => gap.line),
+      ])
+    : undefined;
+  // A finding section that still holds an unconsumed table stays prose-and-table together in
+  // Statements and records so table notes never split away from closed tables.
+  const commentary =
+    fixed && preCommentaryConsumed
+      ? moduleCommentary(entry, preCommentaryConsumed, pathway).filter(
+          ({ section }) => !section.blocks.some((block) => block.type === "table"),
+        )
+      : [];
+  const usedSections = preCommentaryConsumed
+    ? new Set([...preCommentaryConsumed, ...commentary.map(({ section }) => section.line)])
     : undefined;
   const gapRows = fixed
     ? headerGaps(entry, run.pathway, [
         ...gaugeGapRows(entry),
-        ...slotRowsBesideGauges(entry, fixed),
+        ...slotRowsBesideGauges(entry, fixed, run.pathway),
       ])
     : undefined;
   const unshownRows = fixed?.flatMap(({ filled }) => filled?.unshownRows ?? []);
@@ -146,6 +177,9 @@ function pageOf(props: LeadProps) {
     limitations,
     hasRecords,
     fixed,
+    narrative,
+    drawingGaps,
+    commentary,
     usedSections,
     unshownRows,
     gapRows,
@@ -200,6 +234,8 @@ function fixedSections(
   slots: readonly { slot: ModuleSlot; filled: ReturnType<ModuleSlot["read"]> }[],
   bottomPresent: boolean,
   limitCount: number,
+  narrative?: ReturnType<typeof moduleNarrative>,
+  commentaryCount = 0,
 ): PageSection[] {
   return [
     {
@@ -207,10 +243,13 @@ function fixedSections(
       label: "Bottom line",
       indicator: bottomPresent ? undefined : "gap",
     },
+    ...(narrative?.keyFindings.length ? [{ id: ANCHOR.findings, label: "Key findings" }] : []),
+    ...(narrative?.counterSections.length ? [{ id: ANCHOR.contrary, label: "Counter-case" }] : []),
     // A slot nothing fills is not drawn, so it has no entry: its gap is counted on the source icon.
     ...slots.flatMap(({ slot, filled }) =>
       filled ? [{ id: ANCHOR.slot(slot.id), label: slot.label, indicator: filled.indicator }] : [],
     ),
+    ...(commentaryCount > 0 ? [{ id: ANCHOR.commentary, label: "Commentary" }] : []),
     { id: ANCHOR.records, label: "Records", indicator: limitCount > 0 ? "limitation" : undefined },
   ];
 }
@@ -223,6 +262,8 @@ function pageSections({
   limitations,
   hasRecords,
   fixed,
+  narrative,
+  commentary,
   limitationNotes,
 }: Page): PageSection[] {
   if (fixed)
@@ -230,6 +271,8 @@ function pageSections({
       fixed,
       Boolean(frame.bottomLine && !frame.parseError),
       limitationNotes?.items.length ?? 0,
+      narrative,
+      commentary.length,
     );
   const has = (passage: string, section: unknown) =>
     Boolean(section) || frame.missing.includes(passage);
@@ -278,6 +321,36 @@ function isEmpty({ frame }: Page) {
   );
 }
 
+function drawingGapSpan(count: number, at: number): 6 | 12 {
+  const paired = count > 1 && (at % 2 === 1 || at + 1 < count);
+  return paired ? 6 : 12;
+}
+
+function headerAbout(
+  moduleId: string,
+  entry: OutputEntry,
+  folder: string,
+  pathway?: string | null,
+) {
+  if (moduleId === "CP-1A") {
+    return <CompanyProfile entry={entry} folder={folder} pathway={pathway} />;
+  }
+  if (moduleId === "CP-NEWS") {
+    return (
+      <Button
+        href="#news"
+        color="link-gray"
+        size="sm"
+        iconTrailing={ArrowRight}
+        className="min-h-8 w-fit max-[480px]:min-h-11"
+      >
+        Open News tab
+      </Button>
+    );
+  }
+  return undefined;
+}
+
 function ModulePage({
   snapshot,
   run,
@@ -320,11 +393,7 @@ function ModulePage({
           basis={frame.basis}
           limitations={page.limitationNotes}
           gapRows={page.gapRows}
-          about={
-            current.id === "CP-1A" ? (
-              <CompanyProfile entry={entry} folder={run.folder} pathway={run.pathway} />
-            ) : undefined
-          }
+          about={headerAbout(current.id, entry, run.folder, run.pathway)}
           confidence={
             // A module that is not assessable or unreadable made no assessment to be confident
             // in: its stored score stays in Evidence and is not drawn as a meter here.
@@ -337,15 +406,49 @@ function ModulePage({
           }
         />
         {fixed ? (
-          <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
-            <div className="min-w-0 empty:hidden lg:col-span-12">
-              <BentoGrid density="module">
-                {fixed.map(({ slot, filled }) => (
-                  <FixedSlot key={slot.id} slot={slot} filled={filled} />
-                ))}
-              </BentoGrid>
-            </div>
-          </LeadEvidence.Provider>
+          <>
+            {page.narrative && (
+              <ModuleNarrativeBand
+                narrative={page.narrative}
+                entry={entry}
+                folder={run.folder}
+                pathway={run.pathway}
+              />
+            )}
+            <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
+              <div className="min-w-0 empty:hidden lg:col-span-12">
+                <BentoGrid density="module">
+                  {fixed.map(({ slot, filled }) => (
+                    <FixedSlot key={slot.id} slot={slot} filled={filled} />
+                  ))}
+                </BentoGrid>
+              </div>
+            </LeadEvidence.Provider>
+            {page.drawingGaps.map((gap, index) => (
+              <DrawingGapTile
+                key={gap.line}
+                gap={gap}
+                entry={entry}
+                folder={run.folder}
+                span={drawingGapSpan(page.drawingGaps.length, index)}
+                pathway={run.pathway}
+              />
+            ))}
+            {page.commentary.length > 0 && (
+              <div
+                id={ANCHOR.commentary}
+                tabIndex={-1}
+                className="min-w-0 scroll-mt-4 outline-focus-ring focus-visible:outline-2 lg:col-span-12"
+              >
+                <CommentaryGrid
+                  sections={page.commentary}
+                  entry={entry}
+                  folder={run.folder}
+                  pathway={run.pathway}
+                />
+              </div>
+            )}
+          </>
         ) : (
           <>
             {isEmpty(page) && <EmptyHandoff run={run} entry={entry} />}
@@ -403,6 +506,7 @@ function ModulePage({
           initiallyOpen={records}
           usedSections={usedSections}
           unshownRows={page.unshownRows}
+          inlineTableLines={page.narrative?.inlineTableLines}
           initialTable={table}
         />
         <NextModule next={next} href={moduleHref} wide />

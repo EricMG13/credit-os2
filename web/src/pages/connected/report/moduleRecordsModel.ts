@@ -114,6 +114,7 @@ export function moduleRecords(
   pathway?: string | null,
   usedSections?: ReadonlySet<number>,
   unshownRows: readonly Table[] = [],
+  inlineTableLines?: ReadonlySet<number>,
 ) {
   const charted = drawingLines(entry);
   const titles = descriptorTitles(entry);
@@ -127,6 +128,7 @@ export function moduleRecords(
     const drawn = registerBlocks(section, entry);
     const title = readableTitle(section.heading, undefined, pathway);
     for (const table of own) {
+      if (inlineTableLines?.has(table.line)) continue;
       const kind = charted.has(table.line)
         ? "charts"
         : kindOf(role, section.heading, drawn.includes(table), entry.output.module);
@@ -142,7 +144,7 @@ export function moduleRecords(
         title: named === undefined ? title : readableTitle(named, undefined, pathway),
         section,
         table,
-        notes: sectionNotes(section),
+        notes: usedSections?.has(section.line) ? [] : sectionNotes(section),
       });
     }
     // A malformed table is never drawn on the page, even where a paragraph of its section is:
@@ -158,6 +160,7 @@ export function moduleRecords(
     }
     // Rows a slot read but did not draw, unless the whole table is already a record here.
     for (const table of unshownRows) {
+      if (inlineTableLines?.has(table.line)) continue;
       if (!own.some(({ line }) => line === table.line)) continue;
       if (tables.some((record) => record.table.line === table.line)) continue;
       tables.push({

@@ -311,7 +311,10 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
     const nav = within(screen.getByRole("list", { name: "On this page" }));
     return nav.getAllByRole("button").map((button) => button.querySelector("span")?.textContent);
   };
-  const first = page(written);
+  const first = page([
+    ...written,
+    section("Supporting trace", 3, 25, [text(26, "Basis: archive.pdf, page 2")]),
+  ]);
   const header = screen.getByRole("region", { name: "Fundamental credit" }); // G-6
   // G-6: the header counts the unfilled slot beside its reader rows; a gap outranks a limitation.
   const limitation = within(header).getByRole("button", { name: /^Sources · 1 gap$/ }); // G-6
@@ -332,31 +335,48 @@ it("keeps a declared module's slots in order across handoff shapes and lists unu
   fireEvent.click(within(header).getByRole("button", { name: /^Sources · 1 gap$/ })); // G-6
   expect(within(screen.getByRole("dialog")).getByText("Outlook: not in this run")).toBeVisible(); // G-6
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
-  fireEvent.click(screen.getByRole("button", { name: "Show records" }));
-  expect(screen.getByRole("link", { name: "Key findings" })).toHaveAttribute(
-    "href",
-    expect.stringMatching(/-5$/),
+  // Tier 1 renders Key findings and Counter-case centrally above BentoGrid, never duplicated into Records.
+  const findings = regionNamed("Findings");
+  expect(within(findings).getByText("Cover is 3.1x.")).toBeVisible();
+  expect(findings.compareDocumentPosition(regionNamed("Net leverage"))).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
   );
-  expect(screen.queryByText("Cover is 3.1x.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show records" }));
+  expect(screen.getByRole("link", { name: "Supporting trace" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-25$/),
+  );
+  expect(screen.queryByRole("link", { name: "Key findings" })).toBeNull();
   expect(screen.queryByText("Legacy body")).toBeNull();
-  expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Records"]); // G-5: no entry for the unfilled Outlook;
+  expect(assertOrder()).toEqual([
+    "Bottom line",
+    "Key findings",
+    "Counter-case",
+    "Leverage",
+    "Records",
+  ]); // G-5: no entry for the unfilled Outlook;
 
   first.unmount();
   page([
     section("Findings", 2, 1),
     section("Legacy leverage", 3, 42, [table(43, ["Metric", "FY2023"], [["Leverage", "5x"]])]),
     section("Historical footnote", 3, 51, [text(52, "Only audited periods are included.")]),
+    section("Unused note", 3, 60, [text(61, "Basis: archive.pdf, page 3")]),
   ]);
-  expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Records"]); // G-5: no entry for the unfilled Outlook;
+  expect(assertOrder()).toEqual(["Bottom line", "Leverage", "Commentary", "Records"]); // G-5: no entry for the unfilled Outlook;
   expect(regionNamed("Net leverage")).toHaveTextContent("5x"); // G-6
+  expect(
+    within(regionNamed("Analytical commentary")).getByText("Only audited periods are included."),
+  ).toBeVisible();
   expect(screen.getByRole("button", { name: "Bottom line · gap" })).toBeVisible();
   // G-8: no limitation row and no gap row, so no count is drawn (nothing collected is not "0").
   expect(screen.queryByText("0 limitations")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show records" }));
-  expect(screen.getByRole("link", { name: "Historical footnote" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Unused note" })).toHaveAttribute(
     "href",
-    expect.stringMatching(/-51$/),
+    expect.stringMatching(/-60$/),
   );
+  expect(screen.queryByRole("link", { name: "Historical footnote" })).toBeNull();
 });
 
 it("counts the written limitations once in the header icon and lists them in its pane", () => {

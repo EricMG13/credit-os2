@@ -2,7 +2,7 @@
 // Modules page. Input is the retained TransDigm FY2024 CP-1 handoff (outdated evidence: shape and
 // scope only), whose Unit cells and entity key say "USD millions". Module-written prose and row
 // labels keep their words (DESIGN.md), so the check reads the structured unit surfaces only.
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { PublishedRun, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -42,8 +42,13 @@ it("draws the CP-1 page's structured money units as $m, not USD millions or US$m
     expect(figures).toHaveTextContent("$m");
     expect(figures).not.toHaveTextContent(/USD millions|US\$m/);
   }
-  expect(regionNamed("Findings")).toHaveTextContent(
-    // G-6
-    "All money columns below are USD millions at the annual end.",
+  expect(regionNamed("Analytical commentary")).toHaveTextContent(
+    "Operating improvement is genuine within the reported annual perimeter",
+  );
+  const records = regionNamed("Statements and records");
+  fireEvent.click(within(records).getByRole("button", { name: "Show records" }));
+  fireEvent.click(within(records).getByRole("button", { name: /^Calculations/ }));
+  expect(records).toHaveTextContent(
+    "All monetary calculations retain USD millions and the consolidated annual perimeter unless the row expressly describes a later event.",
   );
 });

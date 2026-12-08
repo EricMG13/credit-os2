@@ -37,6 +37,7 @@ import {
 } from "./moduleFrameModel";
 import { unitCells } from "../moneyUnits";
 import { holdsCode, proseWithoutMachinery, readableTitle } from "./moduleRecordsModel";
+import type { ModuleNarrative } from "./narrativeModel";
 
 const MISSING_PASSAGE = "Not established for this run. The module wrote no such passage.";
 
@@ -742,6 +743,142 @@ export function ModuleFindings({
         </Tile>
       )}
     </>
+  );
+}
+
+function CounterBlocks({
+  blocks,
+  title,
+  entry,
+  folder,
+  pathway,
+}: {
+  blocks: ModuleNarrative["counterSections"][number]["blocks"];
+  title: string;
+  entry: OutputEntry;
+  folder: string;
+  pathway?: string | null;
+}) {
+  return blocks.map((block) =>
+    block.type === "text" ? (
+      <ModuleParagraph
+        key={block.line}
+        block={block}
+        entry={entry}
+        folder={folder}
+        pathway={pathway}
+        heading={title}
+      />
+    ) : (
+      <PassageTable
+        key={block.line}
+        table={block}
+        title={`${title} table`}
+        entry={entry}
+        folder={folder}
+        pathway={pathway}
+      />
+    ),
+  );
+}
+
+/**
+ * Tier 1 centralized credit narrative (`Key findings` and counter-case) rendered above
+ * `<BentoGrid>` on fixed-slot module pages. Returns `null` when both are empty (G-5).
+ */
+export function ModuleNarrativeBand({
+  narrative,
+  entry,
+  folder,
+  pathway,
+}: {
+  narrative: ModuleNarrative;
+  entry: OutputEntry;
+  folder: string;
+  pathway?: string | null;
+}) {
+  const hasFindings = narrative.keyFindings.length > 0;
+  const hasCounter = narrative.counterSections.length > 0;
+  if (!hasFindings && !hasCounter) return null;
+
+  const findingParagraphs = narrative.keyFindings.filter(
+    (block): block is TextBlock => block.type === "text",
+  );
+  const findingTables = narrative.keyFindings.filter(
+    (block): block is Table => block.type === "table",
+  );
+  const [findingSpan, counterSpan] =
+    hasFindings && hasCounter ? ([7, 5] as const) : ([12, 12] as const);
+  const singleCounter =
+    narrative.counterSections.length === 1 ? narrative.counterSections[0] : undefined;
+  const counterTitle = singleCounter ? singleCounter.title : "Counter-case";
+
+  return (
+    <section
+      aria-label="Findings"
+      className="grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12"
+    >
+      {hasFindings && (
+        <Tile
+          span={findingSpan}
+          className="cs-mod-card self-start"
+          label={KEY_FINDINGS}
+          title={<Anchor id={ANCHOR.findings}>{KEY_FINDINGS}</Anchor>}
+        >
+          {findingParagraphs.length > 0 && (
+            <LeadFindings
+              blocks={findingParagraphs}
+              entry={entry}
+              folder={folder}
+              pathway={pathway}
+              heading={KEY_FINDINGS}
+            />
+          )}
+          {findingTables.map((table) => (
+            <PassageTable
+              key={table.line}
+              table={table}
+              title={`${KEY_FINDINGS} table`}
+              entry={entry}
+              folder={folder}
+              pathway={pathway}
+            />
+          ))}
+        </Tile>
+      )}
+      {hasCounter && (
+        <Tile
+          span={counterSpan}
+          className="cs-mod-card cs-counter-panel self-start"
+          label={counterTitle}
+          title={<Anchor id={ANCHOR.contrary}>{counterTitle}</Anchor>}
+          tone="counter"
+        >
+          {singleCounter ? (
+            <CounterBlocks
+              blocks={singleCounter.blocks}
+              title={singleCounter.title}
+              entry={entry}
+              folder={folder}
+              pathway={pathway}
+            />
+          ) : (
+            narrative.counterSections.map((counter) => (
+              <div key={counter.section.line} className="grid min-w-0 gap-2">
+                <h4 className="text-body font-medium text-text-primary">{counter.title}</h4>
+                <CounterBlocks
+                  blocks={counter.blocks}
+                  title={counter.title}
+                  entry={entry}
+                  folder={folder}
+                  pathway={pathway}
+                />
+              </div>
+            ))
+          )}
+        </Tile>
+      )}
+    </section>
   );
 }
 

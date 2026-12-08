@@ -1,6 +1,7 @@
 import { slotLeadFor } from "./leads/slotLeads";
 import { gaugeGapRows } from "./overview/creditGaugeData";
 import { unfilledSlotRows } from "./leads/kit/unfilledSlots";
+import { moduleNeedsNarrativeGap } from "./narrativeModel";
 import type { Lead, LeadProps } from "./leads/types";
 import type { OutputEntry } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -22,11 +23,26 @@ export function readModuleSlots(props: LeadProps, lead: Lead | undefined) {
 export function slotRowsBesideGauges(
   entry: OutputEntry,
   fixed: NonNullable<ReturnType<typeof readModuleSlots>>,
+  pathway?: string | null,
 ): GapReaderRow[] {
   const hasGaugeRows = gaugeGapRows(entry).length > 0;
-  return unfilledSlotRows(entry.output.module, fixed).filter(
+  const rows = unfilledSlotRows(entry.output.module, fixed).filter(
     ({ dedupKey }) => !(hasGaugeRows && dedupKey.endsWith("|unfilled-slot|gauges")),
   );
+  const findingsKey = `${entry.output.module}|unfilled-slot|findings`;
+  const hasFindingsSlot = rows.some(
+    ({ dedupKey, reason }) => dedupKey === findingsKey || reason === "Findings: not in this run",
+  );
+  if (!hasFindingsSlot && moduleNeedsNarrativeGap(entry, pathway)) {
+    rows.push({
+      kind: "unfilled-slot",
+      module: entry.output.module,
+      severity: null,
+      reason: "Findings: not in this run",
+      dedupKey: findingsKey,
+    });
+  }
+  return rows;
 }
 
 /**
@@ -47,6 +63,6 @@ export function unfilledRowsOf(
       { snapshot, run, view, entry, entryIndex: entries.indexOf(entry) },
       slotLeadFor(module, run.pathway),
     );
-    return fixed ? slotRowsBesideGauges(entry, fixed) : [];
+    return fixed ? slotRowsBesideGauges(entry, fixed, run.pathway) : [];
   });
 }
