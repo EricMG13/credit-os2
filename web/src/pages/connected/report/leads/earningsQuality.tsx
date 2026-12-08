@@ -8,6 +8,7 @@ import { financialCell, slotSections } from "./foundation/financialSlots";
 import { rowLabelled, tableUnder } from "./kit/tables";
 import {
   chartTitleOf,
+  polishQualityLabel,
   readBridge,
   readLeverage,
   qualityLadder,
@@ -53,7 +54,8 @@ function rowsOf(bridge: Bridge): WaterfallRow[] {
     const word = step.support === "Partly supported" && !step.split ? ` (${step.support})` : "";
     const unread =
       bridge.supportStated && step.support === null && !step.stance ? " (support not read)" : "";
-    const label = `${step.label}${word}${unread}`;
+    const label = `${polishQualityLabel(step.label) || step.label}${word}${unread}`;
+    const cleanStance = polishQualityLabel(step.stance) || step.stance;
     if (step.split)
       return {
         ...base,
@@ -88,7 +90,7 @@ function rowsOf(bridge: Bridge): WaterfallRow[] {
         : /^support/i.test(step.stance)
           ? "primary"
           : null;
-    if (tone) return { ...base, label, split: [{ text: step.stance, value: step.value, tone }] };
+    if (tone) return { ...base, label, split: [{ text: cleanStance, value: step.value, tone }] };
     return { ...base, label };
   });
   return [
@@ -348,25 +350,46 @@ EarningsQualityLead.draws = ["figures"];
 type Ladder = NonNullable<ReturnType<typeof qualityLadder>>;
 
 function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
+  const populated = model.cases.filter((item) => item.populated);
+  const unpopulated = model.cases.filter((item) => !item.populated);
+  const visibleCases = populated.length > 0 ? populated : model.cases;
   const [choice, setChoice] = useState("0");
-  const selected = model.cases[Number(choice)] ?? model.cases[0];
+  const selected = visibleCases[Number(choice)] ?? visibleCases[0];
   if (!selected) return null;
   const maximum = Math.max(
     0,
-    ...model.cases.flatMap(({ rows }) =>
+    ...visibleCases.flatMap(({ rows }) =>
       rows.map(({ leverage }) =>
         "value" in leverage && Number.isFinite(leverage.value) ? leverage.value : 0,
       ),
     ),
   );
   const amount = (value: string) => displayNumber(value, model.unit, "table");
-  const sameDebt = choice === "0" || /^same debt\b/i.test(selected.label);
+  const sameDebt = Boolean(selected.isBase) || /^same debt\b/i.test(selected.label);
   const debt = sameDebt ? model.debt : "";
   // Each basis in a metric-shaped table shares the row's source, so the tile uses one
   // source control for that comparison. In the basis-shaped table the control opens the table.
   const line = selected.rows.every((row) => row.line === selected.rows[0]?.line)
     ? selected.rows[0]?.line
     : model.line;
+  if (populated.length === 0) {
+    return (
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between gap-3">
+          {debt && <p className="text-small text-text-secondary">Carrying debt {amount(debt)}</p>}
+          <PublishedSource
+            href={evidencePath(lead.run.folder, lead.entry, line)}
+            name="Leverage ladder"
+          >
+            Source
+          </PublishedSource>
+        </div>
+        <p className="text-small text-text-secondary">
+          No leverage multiple is calculable from the supplied EBITDA bases (see Evidence).
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="grid gap-4">
       <div className="flex items-center justify-between gap-3">
@@ -378,10 +401,10 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
           Source
         </PublishedSource>
       </div>
-      {model.cases.length > 1 && (
+      {visibleCases.length > 1 && (
         <Segmented
           label="EBITDA case"
-          segments={model.cases.map(({ label }, at) => ({ key: String(at), label }))}
+          segments={visibleCases.map(({ label }, at) => ({ key: String(at), label }))}
           current={choice}
           onSelect={setChoice}
         />
@@ -408,6 +431,12 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
             const figure = "value" in leverage && Number.isFinite(leverage.value) ? leverage : null;
             const value = figure?.value ?? null;
             const share = value !== null && value >= 0 && maximum > 0 ? value / maximum : null;
+            const writtenFallback =
+              "gap" in leverage && readCell(leverage.written).kind !== "gap"
+                ? displayNumber(leverage.written) === "–"
+                  ? "–"
+                  : polishQualityLabel(leverage.written) || "–"
+                : "–";
             return (
               <tr key={`${String(line)}-${String(at)}`} className="border-t border-border-hairline">
                 <th scope="row" className="py-2 text-left font-medium">
@@ -419,24 +448,39 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
                     text={
                       figure
                         ? displayNumber(figure.text.replace(/x$/i, ""), "x", "table")
-                        : "gap" in leverage && readCell(leverage.written).kind !== "gap"
-                          ? leverage.written || "–"
-                          : "–"
+                        : writtenFallback
                     }
                     share={share}
                     valueWidth="w-12"
                   />
                 </td>
                 <td className="py-2 text-right tabular-nums">
-                  {delta ? financialCell(delta) : "–"}
+                  {delta ? financialCell(polishQualityLabel(delta) || delta) : "–"}
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      {unpopulated.length > 0 && (
+        <p className="text-caption text-text-tertiary">
+          {`Excluded sensitivities without computable leverage: ${unpopulated.map((item) => item.label).join("; ")} (see Evidence).`}
+        </p>
+      )}
     </div>
   );
+}
+
+function supportLabelOf(verdict: string) {
+  if (/^unresolved\s*\[?\s*insufficient information\s*\]?/i.test(verdict.trim()))
+    return "Unresolved — insufficient information";
+  if (/^\[?\s*insufficient information\s*\]?/i.test(verdict.trim()))
+    return "Insufficient information";
+  const statedGroup =
+    /^(Partly supported|Not supported|Insufficient evidence|Not assessable|Rejected|Challenged|Supported)\b/i.exec(
+      verdict,
+    )?.[1];
+  return statedGroup ?? (polishQualityLabel(verdict) || "–");
 }
 
 function addBackSlot(lead: LeadProps) {
@@ -468,13 +512,11 @@ function addBackSlot(lead: LeadProps) {
         : readCell(written).kind === "number" && unit
           ? displayNumber(written, unit, "table")
           : written;
-      const statedGroup =
-        /^(Partly supported|Not supported|Insufficient evidence|Not assessable|Rejected|Challenged|Supported)\b/i.exec(
-          verdict,
-        )?.[1];
+      const rawDescription = cells[name] ?? "";
+      const cleanDescription = polishQualityLabel(rawDescription) || rawDescription;
       return {
         line,
-        cells: [cells[name] ?? "", financialCell(value), statedGroup ?? (verdict || "–")],
+        cells: [cleanDescription, financialCell(value), supportLabelOf(verdict)],
       };
     })
     .sort((a, b) => (a.cells[2] ?? "").localeCompare(b.cells[2] ?? ""));
@@ -490,6 +532,13 @@ function addBackSlot(lead: LeadProps) {
         heading="Add-backs by support"
         pathway={lead.run.pathway}
         numeric={new Set([1])}
+        drawCell={(column, cell) =>
+          column === 2 && cell !== "–" ? (
+            <span className="inline-flex items-center rounded-ds-sm bg-surface-subtle px-2 py-0.5 text-caption font-medium text-text-secondary">
+              {cell}
+            </span>
+          ) : undefined
+        }
         rowSource={(line, label) => {
           const support = related.get(line);
           return (
