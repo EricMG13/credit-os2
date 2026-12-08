@@ -25,6 +25,7 @@ import {
   LEGAL_DOCUMENTS,
   MODELS,
 } from "./plain";
+import { sponsorNames } from "./sector";
 import { sendableRows, type Row, type RowField, type RowKind } from "./rows";
 import {
   BASIS_FIELD,
@@ -215,24 +216,36 @@ export function dealSummary(view: RowsView) {
 }
 
 const LIST_WORDS: Record<(typeof ISSUER_LIST_BOXES)[number][0], [string, string]> = {
+  sponsors: ["sponsor", "sponsors"],
   aliases: ["other name", "other names"],
   guarantors: ["guarantor", "guarantors"],
 };
 
+/** The text boxes the summary names, the sector (two selects on the page) after the parent. */
+const NAMED_BOXES = [
+  ...ISSUER_TEXT_BOXES.slice(0, 2),
+  ["sector", "Sector"],
+  ...ISSUER_TEXT_BOXES.slice(2),
+] as const;
+
 export function issuerSummary(view: Pick<IntakeView, "identity">) {
   const { identity } = view;
-  const named = ISSUER_TEXT_BOXES.filter(([key]) => (identity[key] ?? "").trim() !== "").map(
+  const named = NAMED_BOXES.filter(([key]) => (identity[key] ?? "").trim() !== "").map(
     ([, title]) => title.replace(/\s*\(.*\)$/, "").toLowerCase(),
   );
-  const lists = ISSUER_LIST_BOXES.map(([key]) => [key, identity[key]?.length ?? 0] as const)
+  const lists = ISSUER_LIST_BOXES.map(
+    ([key]) =>
+      [key, (key === "sponsors" ? sponsorNames(identity) : identity[key])?.length ?? 0] as const,
+  )
     .filter(([, n]) => n > 0)
     .map(([key, n]) => count(n, ...LIST_WORDS[key]));
-  const ticker = (identity.ticker ?? "").trim();
-  const listedEquity =
-    identity.listed_equity === true &&
-    (ticker ? `listed equity, ticker ${ticker}` : "listed equity, no ticker");
-  if (!named.length && !lists.length && !listedEquity) return NOT_GIVEN;
-  return line([named.length > 0 && `${wordList(named)} given`, ...lists, listedEquity]);
+  const loans = count(identity.loan_ids?.length ?? 0, "loan", "loans");
+  if (!named.length && !lists.length && !identity.loan_ids?.length) return NOT_GIVEN;
+  return line([
+    named.length > 0 && `${wordList(named)} given`,
+    ...lists,
+    Boolean(identity.loan_ids?.length) && loans,
+  ]);
 }
 
 function optionLabel(item: RowField, value: string) {

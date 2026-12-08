@@ -10,6 +10,7 @@ import { webcrypto } from "node:crypto";
 import { StartRun } from "../StartRun";
 import { chooseControl } from "./testControls";
 import { CUSTOM_TEMPLATE } from "./customFixtures";
+import { BICS_FIXTURE } from "./connectedTesting";
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -33,7 +34,7 @@ type Body = {
 };
 
 /** A service holding one earlier run, `earlier`, with the given context; returns the summary bodies. */
-function service(context: Record<string, unknown>, level = "basic") {
+function service(context: Record<string, unknown>, level = "basic", match?: unknown) {
   const bodies: Body[] = [];
   const json = (value: unknown) => Promise.resolve(Response.json(value));
   vi.stubGlobal("crypto", webcrypto);
@@ -42,7 +43,8 @@ function service(context: Record<string, unknown>, level = "basic") {
     vi.fn((path: string, init?: RequestInit) => {
       const url = new URL(path, "http://service.test");
       const method = init?.method ?? "GET";
-      if (path === "/connected/context") return json({ ...template, submission_caps_usd: caps });
+      if (path === "/connected/context")
+        return json({ ...template, bics: BICS_FIXTURE, submission_caps_usd: caps });
       if (path === "/api/runs/earlier/inputs")
         return json({
           run: "earlier",
@@ -54,6 +56,8 @@ function service(context: Record<string, unknown>, level = "basic") {
           modules: [],
           max_turns: 32,
         });
+      if (path.startsWith("/connected/market/match"))
+        return json(match ?? { matchState: "unavailable", classification: null, loans: [] });
       if (path.startsWith("/api/issuers/"))
         return json({ latest_run: "", runs: 0, latest_as_of: "" });
       if (path.startsWith("/api/reference-portfolios")) return json({ portfolios: [] });
@@ -80,11 +84,12 @@ const base = {
   identity: { issuer_name: "Northbridge", issuer_id: "northbridge" },
 };
 
-async function openContext() {
+async function openContext(rename = "") {
   render(<StartRun mode="live" navigate={vi.fn()} from="earlier" />);
   expect(await screen.findByText("a.txt")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
   fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-03-31" } });
+  if (rename) fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: rename } });
   fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
   await screen.findByRole("heading", { name: "Purpose" });
 }
@@ -232,4 +237,77 @@ it("B26 a preset run's focus is offered and checked against the modules kept, no
     "Choose the focus again for the research question \u201cRun-rate savings?\u201d: Peer benchmark is not requested in this run.",
   );
   expect(screen.getByRole("heading", { name: "More context" })).toBeTruthy();
+});
+
+/** The identity of the first summary sent, after a run carrying only free-text sector "Industrials" is opened. */
+async function sentFromLegacy(match?: unknown, rename = "") {
+  const run = { as_of: "2024-12-31", pathway: "lite_credit_assessment", case_kind: "public" };
+  const identity = { ...base.identity, sector: "Industrials" };
+  const bodies = service({ identity, run }, "basic", match);
+  await openContext(rename);
+  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+  await screen.findByRole("heading", { name: "More context" });
+  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+  const l1 = screen.getByLabelText("Sector level 1");
+  if (match) await waitFor(() => expect(l1).toHaveValue("Communications"));
+  else expect(l1).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+  await waitFor(() => {
+    expect(bodies.length).toBeGreaterThan(0);
+  });
+  return (bodies[0] as Body).context.identity as Record<string, unknown>;
+}
+
+it("D428 a copied free-text sector naming a BICS value is a hint, not a selection, not sent as level 1, and survives a name change", async () => {
+  const identity = await sentFromLegacy(undefined, "Northbridge Holdings");
+  expect(screen.getByText("Earlier run: Industrials. Choose a sector.")).toBeTruthy();
+  expect(identity.sector).toBe("Industrials");
+  expect(identity).not.toHaveProperty("sector_l1");
+});
+
+it("D428 the RV Book match fills the selects of a run carrying only free-text sector", async () => {
+  const identity = await sentFromLegacy({
+    matchState: "unique",
+    classification: { bicsL1: "Communications", bicsL2: "Telecommunications" },
+  });
+  expect(identity).toMatchObject({ sector_l1: "Communications", sector_l2: "Telecommunications" });
+});
+
+it("D429 loans a copied run carried stay as carried through a name change; the match does not tick its own", async () => {
+  const cell = (text: string) => ({ text, kind: "text" });
+  const carried = [{ bloomberg_id: "BL4471235", figi: "BBG00NB1TLB2" }];
+  const run = { as_of: "2024-12-31", pathway: "lite_credit_assessment", case_kind: "public" };
+  const match = {
+    matchState: "unique",
+    classification: null,
+    loans: [
+      {
+        bloombergId: cell("BL4471234"),
+        figi: cell("BBG00NB1TLB1"),
+        loanType: cell("Term Loan B"),
+        ranking: cell("First Lien"),
+        maturity: { text: "2029-06-30", kind: "date" },
+        size: { text: "500", kind: "number" },
+      },
+    ],
+  };
+  const bodies = service(
+    { identity: { ...base.identity, loan_ids: carried }, run },
+    "basic",
+    match,
+  );
+  await openContext("Northbridge Holdings");
+  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+  await screen.findByRole("heading", { name: "More context" });
+  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+  const row = await screen.findByRole("checkbox", { name: /BL4471234/ });
+  expect(row).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+  await waitFor(() => {
+    expect(bodies.length).toBeGreaterThan(0);
+  });
+  expect((bodies[0] as Body).context.identity).toMatchObject({ loan_ids: carried });
+  expect(((bodies[0] as Body).context.identity as { loan_ids: unknown[] }).loan_ids).toHaveLength(
+    1,
+  );
 });

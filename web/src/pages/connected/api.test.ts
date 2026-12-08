@@ -37,6 +37,21 @@ describe("connected pathway caps", () => {
     expect(result).toHaveProperty("runAccess", { can_prepare: true, analyst_name: "Eric G" });
   });
 
+  it("separates the served BICS list from the issuer context", async () => {
+    const template = {
+      run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
+      identity: { issuer_name: "", issuer_id: "" },
+    };
+    const bics = { l1: ["Technology"], l2ByL1: { Technology: ["Software & Tech Services"] } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...template, bics })));
+
+    const result = await getContext(new AbortController().signal);
+
+    expect(result.template).toEqual(template);
+    expect(result.template).not.toHaveProperty("bics");
+    expect(result.bics).toEqual(bics);
+  });
+
   it("keeps only known pathway ids with finite positive decimal string values", async () => {
     const template = {
       run: {

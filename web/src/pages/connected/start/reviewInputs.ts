@@ -10,9 +10,11 @@ import {
   ISSUER_TEXT_BOXES,
   LEGAL_CHOICES,
   LEGAL_DOCUMENTS,
-  LISTED_EQUITY,
-  TICKER,
+  LOANS_TITLE,
+  SECTOR_L1,
+  SECTOR_L2,
 } from "./plain";
+import { sponsorNames } from "./sector";
 import { CONTEXT_ROW_KINDS, ROW_SPECS, text, type Row, type RowField, type RowKind } from "./rows";
 import {
   BASIS_FIELD,
@@ -110,25 +112,35 @@ export function attachmentFacts(
   ];
 }
 
-function listedWord(listed: boolean | undefined) {
-  if (listed === undefined) return NOT_GIVEN;
-  return listed ? "Yes" : "No";
-}
-
-/** The Issuer details boxes; the ticker only for a listed issuer, as the page draws it. */
+/** The Issuer details boxes, the sector as its two levels, the loans as their id pairs. */
 export function issuerDetails({ identity }: Context): InputGroup {
-  const listed = identity.listed_equity;
-  const ticker: Fact[] =
-    listed || !isBlank(identity.ticker) ? [[TICKER, given(identity.ticker)]] : [];
+  // A ticker is drawn only when given, as the equity ticker was before the checkbox went.
+  const tickers = ["ticker", "bloomberg_ticker"];
+  const texts = ISSUER_TEXT_BOXES.filter(
+    ([key]) => !tickers.includes(key) || !isBlank(identity[key]),
+  ).map(([key, title]): Fact => [title, given(identity[key])]);
   return {
     title: ISSUER_DETAILS,
     facts: [
-      ...[...ISSUER_TEXT_BOXES, ...ISSUER_LIST_BOXES].map(([key, title]): Fact => [
+      ...texts.slice(0, 2),
+      [SECTOR_L1, given(identity.sector_l1)],
+      // An earlier run's free-text sector, not yet chosen from the list, is still sent: shown here.
+      identity.sector_l1 || isBlank(identity.sector)
+        ? [SECTOR_L2, given(identity.sector_l2)]
+        : ["Sector (earlier run)", given(identity.sector)],
+      ...texts.slice(2),
+      ...ISSUER_LIST_BOXES.map(([key, title]): Fact => [
         title,
-        given(identity[key]),
+        given(key === "sponsors" ? sponsorNames(identity) : identity[key]),
       ]),
-      [LISTED_EQUITY, listedWord(listed)],
-      ...ticker,
+      [
+        LOANS_TITLE,
+        given(
+          (identity.loan_ids ?? []).map((loan) =>
+            [loan.bloomberg_id, loan.figi].filter(Boolean).join(" / "),
+          ),
+        ),
+      ],
     ],
     groups: [],
   };

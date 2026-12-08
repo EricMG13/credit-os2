@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
-import { setUpConnectedPage } from "./connectedTesting";
+import { BICS_FIXTURE, setUpConnectedPage } from "./connectedTesting";
 import { chooseControl } from "./testControls";
 
 setUpConnectedPage();
@@ -30,6 +30,7 @@ function stubFetch() {
         reporting_currency: "USD",
       },
       identity: { issuer_name: "", issuer_id: "" },
+      bics: BICS_FIXTURE,
       submission_caps_usd: caps,
     },
     "/api/submissions": { id: "sub-1" },
@@ -132,9 +133,19 @@ describe("the More context step sections", () => {
       expect(deal.getByRole("region", { name })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 4, name: "Ratings" })).toBeInTheDocument();
     const issuer = within(section("Issuer details"));
-    for (const name of ["Borrower (legal entity)", "Guarantors", "Listed equity"])
+    for (const name of [
+      "Borrower (legal entity)",
+      "Sector level 1",
+      "Sector level 2",
+      "Sponsors",
+      "Equity ticker",
+      "Bloomberg ticker",
+      "Guarantors",
+    ])
       expect(issuer.getByLabelText(name)).toBeInTheDocument();
-    expect(issuer.queryByLabelText("Ticker")).toBeNull();
+    expect(issuer.getByText("Issuer's loans in the RV Book")).toBeInTheDocument();
+    expect(issuer.queryByLabelText("Sector")).toBeNull();
+    expect(issuer.queryByRole("checkbox", { name: "Listed equity" })).toBeNull();
   });
 
   it("opens a section from its summary and closes it again; all share one accordion name", async () => {
@@ -193,10 +204,9 @@ describe("the More context step sections", () => {
     fireEvent.change(ratings.getByLabelText(/^Agency/), { target: { value: "Moody's" } });
     expect(said("Ratings, quotes and facilities")).toBe("1 rating · no quotes · no facilities");
 
-    fireEvent.change(screen.getByLabelText("Sector"), { target: { value: "Industrials" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Listed equity" }));
-    fireEvent.change(screen.getByLabelText("Ticker"), { target: { value: "SYN" } });
-    expect(said("Issuer details")).toBe("Sector given · listed equity, ticker SYN");
+    fireEvent.change(screen.getByLabelText("Sector level 1"), { target: { value: "Industrials" } });
+    fireEvent.change(screen.getByLabelText("Equity ticker"), { target: { value: "SYN" } });
+    expect(said("Issuer details")).toBe("Sector and equity ticker given");
   });
 
   it("draws the agreement only when legal documents are named", async () => {

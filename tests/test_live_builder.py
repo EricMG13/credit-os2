@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from openpyxl import load_workbook
-from rv_book_workbook import build_rv_book
+from rv_book_workbook import build_rv_book, loan_row, v3_book
 
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow import rv_book
@@ -655,6 +655,47 @@ def test_recommendation_instrument_draws_the_next_usable_label(
     )
     assert (instrument.price, instrument.level_bp) == (Decimal(99), None)
     assert instrument.name == expected_name
+
+
+def test_ak_r13_loans_tab_row_with_a_loan_type_is_a_loan() -> None:
+    """AK-R13 (spec 2.3): a `loans` row with a Loan Type, no Asset Class, is a loan (R10)."""
+    leg = {
+        "key": "figi:ABC",
+        "tabKind": "loans",
+        "ratingBucket": "B",
+        "rv": {"Loan Type": "TLB", "Borrower Name": "Acme Inc", "Mid": "99"},
+    }
+    instrument = live.live_market._recommendation_instrument(leg)
+    assert instrument is not None
+    assert (instrument.key, instrument.asset_type, instrument.rating_bucket) == (
+        "figi:ABC",
+        "loan",
+        "B",
+    )
+
+
+def test_v3_loans_row_gives_the_standing_valuation_through_the_service(
+    standing_case: StandingCase,
+) -> None:
+    """B1.3: the standing replay of `test_loaded_standing_reference_proposes_modest_ow` (B loan at
+    400 bp against five at 300 bp: Modest OW, credit 2, valuation 1) with the loan on a `Loans`
+    row of a v3 book, through the live builder, the service and the snapshot store."""
+    layout, _, _ = standing_case
+    book = v3_book(
+        layout.root / "rv_v3.xlsx",
+        [loan_row(0, **{"Borrower Name": "Amber Field Lux Sarl", "Mid 3Y DM": 400})],
+    )
+    desk = Desk(layout.root, lambda: NOW)
+    desk.configure(Options(str(book), enabled=True))
+    desk.refresh_due()
+    svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+    with closing(desk), closing(reader):
+        result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert row["ratingBucket"] == "B" and row["rv"]["mid_3y_dm"] == "400"
+    assert (row["status"], row["finalRecommendation"]) == ("proposed", "Modest OW")
+    assert (row["creditScore"], row["valuationScore"], row["capped"]) == (2, 1, False)
 
 
 def test_standing_proposal_preserves_tranche_and_score_with_a_blank_label(

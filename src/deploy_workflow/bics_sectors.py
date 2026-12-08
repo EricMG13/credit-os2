@@ -13,27 +13,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from deploy_vii.bics import BICS
 from deploy_vii.inputs.portfolio_export import folded
 
 from .rv_book import BICS_HEADERS, RvRow
 
-BICS: Mapping[str, tuple[str, ...]] = {
-    "Communications": ("Media", "Telecommunications"),
-    "Consumer Discretionary": (
-        "Consumer Discretionary Products",
-        "Consumer Discretionary Services",
-        "Retail & Wholesale - Discretionary",
-    ),
-    "Consumer Staples": ("Consumer Staple Products", "Retail & Wholesale - Staples"),
-    "Energy": ("Oil & Gas", "Renewable Energy"),
-    "Financials": ("Banking", "Financial Services", "Insurance"),
-    "Health Care": ("Health Care", "Pharmaceuticals & Biotechnology"),
-    "Industrials": ("Industrial Products", "Industrial Services", "Transportation & Logistics"),
-    "Materials": ("Materials",),
-    "Real Estate": ("Real Estate",),
-    "Technology": ("Software & Tech Services", "Tech Hardware & Semiconductors"),
-    "Utilities": ("Utilities",),
-}
 UNCLASSIFIED = "Unclassified"
 OUTSIDE_LIST = "outside the BICS list"
 ONE_BLANK = "one BICS column blank"

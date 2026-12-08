@@ -1,0 +1,643 @@
+diff --git a/react_frontend/coverage_engine/live_market.py b/react_frontend/coverage_engine/live_market.py
+index 6efadf64d..39addedc6 100644
+--- a/react_frontend/coverage_engine/live_market.py
++++ b/react_frontend/coverage_engine/live_market.py
+@@ -429,12 +429,15 @@ def _price(values: Row) -> Decimal | None:
+     )
+ 
+ 
++_LOAN_TYPE_TABS = (rv_book.TAB_KIND_LEGACY_ISSUER, rv_book.TAB_KIND_LOANS)
++
++
+ def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
+     values = leg["rv"]
+     asset = str(values.get("Asset Class") or "").strip().casefold()
+     loan_type = values.get("Loan Type")
+-    if not asset and loan_type and leg["tabKind"] == rv_book.TAB_KIND_LEGACY_ISSUER:
+-        asset = "loan"  # In the legacy issuer book, Loan Type identifies a loan.
++    if not asset and loan_type and leg["tabKind"] in _LOAN_TYPE_TABS:
++        asset = "loan"  # On these tabs, a Loan Type identifies a loan (R10).
+     bucket = leg["ratingBucket"]
+     if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
+         return None
+diff --git a/react_frontend/market_match.py b/react_frontend/market_match.py
+index 2e2d2591e..11c54fd40 100644
+--- a/react_frontend/market_match.py
++++ b/react_frontend/market_match.py
+@@ -16,6 +16,7 @@ from deploy_workflow.bics_sectors import UNCLASSIFIED, TabMapping
+ from deploy_workflow.run_start import service
+ from deploy_workflow.rv_book import (
+     TAB_KIND_LEGACY_ISSUER,
++    TAB_KIND_LOANS,
+     TAB_KIND_UNIVERSE,
+     RvBookRead,
+     RvRow,
+@@ -151,7 +152,7 @@ def match_issuer_suggestion(
+     if book is None:
+         return _reply("unavailable")
+     mapping = inputs.get("mapping", {})
+-    eligible = (TAB_KIND_UNIVERSE, TAB_KIND_LEGACY_ISSUER)
++    eligible = (TAB_KIND_LOANS, TAB_KIND_UNIVERSE, TAB_KIND_LEGACY_ISSUER)
+     rows = tuple(r for tab in book.tabs if tab.tab_kind in eligible for r in tab.rows)
+     catalog = _catalog(rows, mapping)
+     name, figi = name.strip(), figi.strip()
+diff --git a/src/deploy_workflow/coverage_vocabulary.py b/src/deploy_workflow/coverage_vocabulary.py
+index 99f87177a..58fe9e2fd 100644
+--- a/src/deploy_workflow/coverage_vocabulary.py
++++ b/src/deploy_workflow/coverage_vocabulary.py
+@@ -409,6 +409,9 @@ _RV_TEXT_HEADERS = (
+     "Desk Group",
+     "Asset Class",
+     "Next Call Date",
++    "Base Rate",
++    "Moody's Bucket",
++    "BBG Key",
+ )
+ 
+ 
+@@ -449,6 +452,7 @@ def _add_rv(add: Callable[[FieldSpec], None]) -> None:
+     rv("Size", NUMBER, "money", ("Size", "size"), aliases=("rv.size",))
+     rv("Margin", NUMBER)
+     rv("Coupon", NUMBER)
++    rv("OID", NUMBER)
+     rv("quoteDate", DATE, None, ("quoteDate", "quote_date"), aliases=("rv.quote_date",))
+     for header in _RV_TEXT_HEADERS:
+         kind = DATE if header in ("Maturity", "Next Call Date") else STRING
+diff --git a/src/deploy_workflow/rv_book.py b/src/deploy_workflow/rv_book.py
+index 1bcdc750b..420a9a427 100644
+--- a/src/deploy_workflow/rv_book.py
++++ b/src/deploy_workflow/rv_book.py
+@@ -33,13 +33,15 @@ logger = logging.getLogger(__name__)
+ BLOOMBERG_HEADERS: tuple[str, ...] = sector_rv_refresh.BLOOMBERG_HEADERS
+ SCHEMA_LEGACY_V1 = "legacy_multitab_v1"
+ SCHEMA_TWO_TAB_V2 = "two_tab_v2"
+-SCHEMA_VERSIONS = (SCHEMA_LEGACY_V1, SCHEMA_TWO_TAB_V2)
++SCHEMA_LOANS_V3 = "loans_v3"
++SCHEMA_VERSIONS = (SCHEMA_LEGACY_V1, SCHEMA_TWO_TAB_V2, SCHEMA_LOANS_V3)
+ TAB_KIND_LEGACY_ISSUER = "legacy_issuer"
+ TAB_KIND_LEGACY_PEER = "legacy_peer"
+ TAB_KIND_UNIVERSE = "universe"
++TAB_KIND_LOANS = "loans"
+ TAB_KIND_INDEX = "index"
+ TAB_KIND_OTHER = "other"
+-_ROW_KINDS = (TAB_KIND_LEGACY_ISSUER, TAB_KIND_LEGACY_PEER, TAB_KIND_UNIVERSE)
++_ROW_KINDS = (TAB_KIND_LEGACY_ISSUER, TAB_KIND_LEGACY_PEER, TAB_KIND_UNIVERSE, TAB_KIND_LOANS)
+ TAB_KINDS = (*_ROW_KINDS, TAB_KIND_INDEX, TAB_KIND_OTHER)
+ DATE_SOURCE_HEADER = "header"
+ DATE_SOURCE_READ_TIME = "read_time"
+@@ -51,6 +53,17 @@ IDENTITY_UNRESOLVED_EPHEMERAL = "unresolved_ephemeral"
+ _CONFLICT_NOTICE = "Conflicting "
+ PEER_REQUIRED_HEADERS = ("Group", "Company", "Bloomberg", "Ranking", "Rating", "Maturity")
+ UNIVERSE_REQUIRED_HEADERS = ("Company", "Borrower Name", "Ranking", "Rating", "Maturity")
++LOANS_REQUIRED_HEADERS = (
++    *("Company", "Borrower Name", "Bloomberg", "FIGI"),
++    *("Ranking", "Rating", "Maturity"),
++)
++LOANS_SHEET = "loans"
++INDEX_SHEET = "index & sector rv"
++GROUP_NOTICE = "Group Relative Value table not read: it depends on the sheet's filters"
++CURRENCY_NOTICE = (
++    "Currency: USD for every row (ruled for the whole book; the sheet has no Currency column)"
++)
++LOANS_CURRENCY = "USD"  # D401
+ PRICING_HEADERS = ("Bid", "Ask", "Mid YTM", "Mid 3Y DM", "YTW", "OAS", "Z-Spread")
+ INDEX_METRIC_HEADERS = ("Avg Price", "YTM", "3Y DM", "OAS", "Z-Spread")
+ INDEX_EXTRA_COLUMNS = ("Currency", "OAS", "Z-Spread", "Quote Date")
+@@ -128,15 +141,26 @@ _ALIASES: Mapping[str, str] = {
+     "Ratings": "Rating",
+     "Size ($Mn)": "Size",
+     **{f"Δ {span}": f"Δ{span}" for span in _SPANS},
++    "Desk Sector": "Desk Group",
++    "Market Value $bn": "Market Value ($Bn)",
+ }
+ _TABLE_NAMES = (*ISSUER_HEADERS, *BICS_HEADERS, *INDEX_EXTRA_COLUMNS, "Composite Rating", "Mid")
+ _DESK_COLUMNS = ("Group", "Industry", "Sector", "Desk Group", "Asset Class")
+-_OTHER_COLUMNS = ("Coupon", "Next Call Date", "YTW")
++_OTHER_COLUMNS = (
++    "Coupon",
++    "Next Call Date",
++    "YTW",
++    "Base Rate",
++    "Moody's Bucket",
++    "BBG Key",
++    "OID",
++)
++_INDEX_ONLY = ("Bucket",)
+ _ROW_COLUMNS = (*_TABLE_NAMES, *_DESK_COLUMNS, *_OTHER_COLUMNS)
+ _CANONICAL: Mapping[str, str] = {
+     **{
+         workbook.folded(name): name
+-        for name in (*_ROW_COLUMNS, *SECTOR_AVERAGE_COLUMNS, *INDEX_COLUMNS)
++        for name in (*_ROW_COLUMNS, *SECTOR_AVERAGE_COLUMNS, *INDEX_COLUMNS, *_INDEX_ONLY)
+     },
+     **{workbook.folded(form): name for form, name in _ALIASES.items()},
+ }
+@@ -146,6 +170,7 @@ _NUMERIC = frozenset(
+         "Size",
+         "Margin",
+         "Coupon",
++        "OID",
+         "Mid",
+         *PRICING_HEADERS,
+         "# Issuers",
+@@ -459,8 +484,9 @@ def _fold(text: str) -> str:
+ 
+ 
+ def _classify(
+-    number: int, cells: Sequence[workbook.Cell], start: int, stop: int, *, universe: bool = False
++    number: int, cells: Sequence[workbook.Cell], start: int, stop: int, *, layout: str = ""
+ ) -> _Header | None:
++    universe, loans = layout == TAB_KIND_UNIVERSE, layout == TAB_KIND_LOANS
+     columns = tuple(
+         (position, _CANONICAL[key], cells[position].text)
+         for position in range(start, stop)
+@@ -472,22 +498,26 @@ def _classify(
+         kind = "sector"
+     elif "Index" in names and ("Index ID" in names or names.intersection(INDEX_METRIC_HEADERS)):
+         kind = TAB_KIND_INDEX
++    elif loans and (row_table or set(LOANS_REQUIRED_HEADERS) <= names):
++        kind = TAB_KIND_LOANS
+     elif universe and (row_table or set(UNIVERSE_REQUIRED_HEADERS) <= names):
+         kind = TAB_KIND_UNIVERSE
+-    elif not universe and row_table and "Group" in names and "Borrower Name" not in names:
++    elif (
++        not (universe or loans) and row_table and "Group" in names and "Borrower Name" not in names
++    ):
+         kind = TAB_KIND_LEGACY_PEER
+-    elif not universe and len(names.intersection(ISSUER_HEADERS)) >= _MIN_TABLE_HEADERS:
++    elif not (universe or loans) and len(names.intersection(ISSUER_HEADERS)) >= _MIN_TABLE_HEADERS:
+         kind = TAB_KIND_LEGACY_ISSUER
+     else:
+         return None
+     return _Header(kind, number, start, stop, columns)
+ 
+ 
+-def _headers(rows: workbook.Rows, *, universe: bool) -> list[_Header]:
++def _headers(rows: workbook.Rows, *, layout: str = "") -> list[_Header]:
+     found: list[_Header] = []
+     for number, cells in rows:
+         for start, stop in _spans(cells):
+-            header = _classify(number, cells, start, stop, universe=universe)
++            header = _classify(number, cells, start, stop, layout=layout)
+             if header is not None:
+                 found.append(header)
+     return found
+@@ -595,6 +625,7 @@ def _header_problem(header: _Header) -> str | None:
+         TAB_KIND_LEGACY_ISSUER: ISSUER_HEADERS,
+         TAB_KIND_LEGACY_PEER: PEER_REQUIRED_HEADERS,
+         TAB_KIND_UNIVERSE: UNIVERSE_REQUIRED_HEADERS,
++        TAB_KIND_LOANS: LOANS_REQUIRED_HEADERS,
+     }[header.kind]
+     missing = [name for name in required if name not in names]
+     if missing:
+@@ -618,12 +649,12 @@ def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRo
+ def _tab(
+     title: str, rows: workbook.Rows, read_at: datetime, headers: list[_Header] | None = None
+ ) -> TabRead:
+-    headers = _limited(_headers(rows, universe=False)) if headers is None else headers
++    headers = _limited(_headers(rows)) if headers is None else headers
+     averages = tuple(
+         _block(title, rows, h, SECTOR_AVERAGE_COLUMNS) for h in headers if h.kind == "sector"
+     )
+     indexes = tuple(
+-        _block(title, rows, h, INDEX_COLUMNS, INDEX_EXTRA_COLUMNS)
++        _block(title, rows, h, INDEX_COLUMNS, (*INDEX_EXTRA_COLUMNS, *_INDEX_ONLY))
+         for h in headers
+         if h.kind == TAB_KIND_INDEX
+     )
+@@ -716,9 +747,77 @@ def _kept_in_cutover(
+     )
+ 
+ 
+-def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
++def _titled(sheets: Sequence[tuple[str, workbook.Rows]], name: str) -> str | None:
++    """The one sheet with this stripped, casefolded title; None when none; error when several."""
++    found = [title for title, _ in sheets if title.strip().casefold() == name]
++    if len(found) > 1:
++        raise MarketFileError(f"RV book has more than one {name} tab.")
++    return found[0] if found else None
++
++
++def _with_usd(tab: TabRead, *, rows: bool) -> TabRead:
++    """R10: `Currency` = USD on every row of a tab whose sheet has no Currency header."""
++    usd = {"Currency": RvValue(LOANS_CURRENCY)}
++    if rows:
++        found = tuple(replace(r, values=MappingProxyType({**r.values, **usd})) for r in tab.rows)
++        return replace(tab, rows=found)
++    blocks = tuple(
++        b
++        if "Currency" in b.columns
++        else replace(b, rows=tuple(MappingProxyType({**row, **usd}) for row in b.rows))
++        for b in tab.index_statistics
++    )
++    return replace(tab, index_statistics=blocks)
++
++
++def _label_notice(rows: workbook.Rows, header: int) -> list[str]:
++    """R4: cell B2 as written, kept as a notice and used for nothing else. A sheet whose header
++    is on row 2 or above has no label above it: B2 is then a data cell."""
++    cell = _at(next((cells for number, cells in rows if number == 2), []), 1)
++    shown = _notice_text(_shown(cell))
++    return [f"Sheet label (Loans!B2): {shown}"] if header > 2 and cell.text.strip() else []
++
++
++def _parse_loans(
++    sheets: Sequence[tuple[str, workbook.Rows]], loans: str, read_at: datetime
++) -> RvBookRead:
++    """R1-R6, R10: the `Loans` rows and the Index Statistics of `Index & Sector RV`; every other
++    sheet is ignored with a notice. The book states no date (R4, D400)."""
++    index_sheet = _titled(sheets, INDEX_SHEET)
++    tabs: list[TabRead] = []
++    notices: list[str] = []
++    for title, rows in sheets:
++        if title == loans:
++            headers = _limited(_headers(rows, layout=TAB_KIND_LOANS))
++            tab = _tab(title, rows, read_at, headers)
++            if tab.tab_kind != TAB_KIND_LOANS or tab.result != READ:
++                raise MarketFileError(f"RV book Loans: {tab.result}.")
++            notices.extend(
++                _label_notice(rows, next(h.number for h in headers if h.kind == TAB_KIND_LOANS))
++            )
++            no_currency = "Currency" not in tab.headers
++            tab = _with_usd(tab, rows=True) if no_currency else tab
++        elif title == index_sheet:
++            headers = _v2_headers(_limited(_headers(rows)), explicit_index=True)
++            tab = _tab(title, rows, read_at, headers)
++            notices.append(GROUP_NOTICE)
++            no_currency = any("Currency" not in b.columns for b in tab.index_statistics)
++            tab = _with_usd(tab, rows=False) if no_currency else tab
++        else:
++            notices.append(f"Ignored tab during Universe cutover: {_notice_text(title)}")
++            continue
++        if no_currency and CURRENCY_NOTICE not in notices:
++            notices.append(CURRENCY_NOTICE)
++        tabs.append(tab)
++    return RvBookRead(
++        read_at, tuple(tabs), SCHEMA_LOANS_V3, None, DATE_SOURCE_READ_TIME, tuple(notices)
++    )
++
++
++def _parse_two_tab_or_legacy(
++    sheets: Sequence[tuple[str, workbook.Rows]], read_at: datetime
++) -> RvBookRead:
+     """Read saved values and refuse invalid v2 headers before publishing any tabs."""
+-    sheets = _workbook_rows(raw)
+     universe = [title for title, _ in sheets if title.strip().casefold() == "universe"]
+     if len(universe) > 1:
+         raise MarketFileError("RV book has more than one Universe tab.")
+@@ -733,7 +832,7 @@ def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
+     for title, rows in sheets:
+         in_universe = title in universe
+         in_index_tab = title in index_tabs
+-        headers = _limited(_headers(rows, universe=in_universe))
++        headers = _limited(_headers(rows, layout=TAB_KIND_UNIVERSE if in_universe else ""))
+         if universe:
+             if not _kept_in_cutover(
+                 headers,
+@@ -758,6 +857,17 @@ def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
+         DATE_SOURCE_HEADER if day else DATE_SOURCE_READ_TIME,
+         tuple(notices),
+     )
++    return book
++
++
++def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
++    """A `Loans` sheet makes the book the v3 layout; any other book is read as before."""
++    sheets = _workbook_rows(raw)
++    loans = _titled(sheets, LOANS_SHEET)
++    if loans is not None:
++        book = _parse_loans(sheets, loans, read_at)
++    else:
++        book = _parse_two_tab_or_legacy(sheets, read_at)
+     return _with_conflict_notices(book)
+ 
+ 
+@@ -791,7 +901,7 @@ def merge_last_good(previous: RvBookRead | None, current: RvBookRead) -> RvBookR
+     if (
+         previous is None
+         or previous.schema_version != current.schema_version
+-        or current.schema_version == SCHEMA_TWO_TAB_V2
++        or current.schema_version != SCHEMA_LEGACY_V1
+     ):
+         return current
+     earlier = {found.tab: found for found in previous.tabs if found.rows}
+diff --git a/tests/rv_book_workbook.py b/tests/rv_book_workbook.py
+index 1408873b5..99ba0fe27 100644
+--- a/tests/rv_book_workbook.py
++++ b/tests/rv_book_workbook.py
+@@ -253,3 +253,89 @@ def _swap(patches: Mapping[str, Formula | Num], match: re.Match[str]) -> str:
+     if isinstance(patch, Num):
+         return re.sub(r"<v>[^<]*</v>", f"<v>{patch.text}</v>", match.group(0))
+     return _formula_cell(match.group(1), match.group(2), patch)
++
++
++# The v3 ("Loans") layout, synthetic: built from literals, since the owner's real header rows are
++# not available (plan pre-flight S-D2). Header texts are the aliases of spec 2.1.
++LOANS_HEADERS = [
++    *("Company", "Borrower Name", "Industry", "Sector", "Desk Sector", "Bloomberg", "FIGI"),
++    *("BBG Key", "Loan Type", "Ranking", "Ratings", "Moody's Bucket", "Size ($Mn)", "Margin"),
++    *("Base Rate", "OID", "Maturity", "Bid", "Ask", "Mid YTM", "Mid 3Y DM"),
++]
++INDEX_HEADERS = ["Index", "Index ID", "Bucket", "Market Value $bn", "Avg Price", "YTM", "3Y DM"]
++GROUP_HEADERS = ["Desk Sector", "Rating", "# Issuers", "Size ($Mn)", "Margin", "Bid", "Ask"]
++
++
++def loan_row(i: int, **changes: Any) -> list[Any]:
++    """Loan `i`; `changes` overwrite cells by header text."""
++    cells: dict[str, Any] = {
++        "Company": f"Synth {i}",
++        "Borrower Name": f"Synth {i} Holdco LLC",
++        "Industry": "Software",
++        "Sector": "Technology",
++        "Desk Sector": "Industrials",
++        "Bloomberg": f"SYNBBG{i:04d}",
++        "FIGI": f"SYNFIGI{i:05d}",
++        "BBG Key": f"BL{4471234 + i}",
++        "Loan Type": "TLB",
++        "Ranking": "1L Sr. Secd",
++        "Ratings": "B2 / B",
++        "Moody's Bucket": "B",
++        "Size ($Mn)": 1000,
++        "Margin": 350,
++        "Base Rate": "SOFR",
++        "OID": 99.5,
++        "Maturity": date(2030, 6, 15),
++        "Bid": 99.25,
++        "Ask": 99.75,
++        "Mid YTM": 7.1,
++        "Mid 3Y DM": 410,
++        **changes,
++    }
++    return [cells.get(header) for header in LOANS_HEADERS]
++
++
++def write_sheets(path: Path, sheets: Mapping[str, Sequence[Sequence[Any]]]) -> Path:
++    """Plain sheets from rows of literals; a date gets a date format, an int of 1,000 or more
++    gets a thousands separator."""
++    workbook = Workbook()
++    workbook.remove(workbook.active)
++    for title, rows in sheets.items():
++        sheet = workbook.create_sheet(title)
++        for r, row in enumerate(rows, 1):
++            for c, value in enumerate(row, 1):
++                if value is not None:
++                    cell = sheet.cell(row=r, column=c, value=value)
++                    if isinstance(value, date):
++                        cell.number_format = "yyyy-mm-dd"
++                    elif isinstance(value, int) and value >= 1000:
++                        cell.number_format = "#,##0"
++    workbook.save(str(path))
++    return path
++
++
++def loans_sheet(
++    loans: Sequence[Sequence[Any]], *, header_row: int = 5, label: Any = date(2026, 12, 4)
++) -> list[list[Any]]:
++    """`Loans`: `Date` in A2 and the label in B2, the header on `header_row`, the loans under it."""
++    rows: list[list[Any]] = [[] for _ in range(header_row - 1)]
++    rows[1] = ["Date", label]
++    return [*rows, list(LOANS_HEADERS), *map(list, loans)]
++
++
++def index_sheet() -> list[list[Any]]:
++    """`Index & Sector RV`: a 4-row Index Statistics block, then a Group table below it."""
++    index = [
++        ["US Loans Ba", "I38940US", "Ba", 412.6, 99.2, 6.0, 318],
++        ["US Loans Ba/B", "I38941US", "Ba/B", 301.2, 98.1, 6.9, 352],
++        ["US Loans B", "I38942US", "B", 288.4, 96.4, 8.0, 455],
++        ["US Loans Caa", "I38943US", "Caa", 61.9, 88.7, 12.5, 910],
++    ]
++    return [INDEX_HEADERS, *index, [], GROUP_HEADERS, ["Industrials", "B2", 12, 900, 340, 98, 99]]
++
++
++def v3_book(path: Path, loans: Sequence[Sequence[Any]] | None = None, **loans_options: Any) -> Path:
++    """The `rv_v3_min` fixture of spec 2.3 (three loans on rows 6-8) unless `loans` is given."""
++    found = loans if loans is not None else [loan_row(i) for i in range(3)]
++    sheets = {"Loans": loans_sheet(found, **loans_options), "Index & Sector RV": index_sheet()}
++    return write_sheets(path, sheets)
+diff --git a/tests/test_live_builder.py b/tests/test_live_builder.py
+index 883df1f94..9fb734295 100644
+--- a/tests/test_live_builder.py
++++ b/tests/test_live_builder.py
+@@ -657,6 +657,23 @@ def test_recommendation_instrument_draws_the_next_usable_label(
+     assert instrument.name == expected_name
+ 
+ 
++def test_ak_r13_loans_tab_row_with_a_loan_type_is_a_loan() -> None:
++    """AK-R13 (spec 2.3): a `loans` row with a Loan Type, no Asset Class, is a loan (R10)."""
++    leg = {
++        "key": "figi:ABC",
++        "tabKind": "loans",
++        "ratingBucket": "B",
++        "rv": {"Loan Type": "TLB", "Borrower Name": "Acme Inc", "Mid": "99"},
++    }
++    instrument = live.live_market._recommendation_instrument(leg)
++    assert instrument is not None
++    assert (instrument.key, instrument.asset_type, instrument.rating_bucket) == (
++        "figi:ABC",
++        "loan",
++        "B",
++    )
++
++
+ def test_standing_proposal_preserves_tranche_and_score_with_a_blank_label(
+     standing_case: StandingCase,
+ ) -> None:
+diff --git a/tests/test_rv_book_v3_answer_key.py b/tests/test_rv_book_v3_answer_key.py
+new file mode 100644
+index 000000000..bc5b90692
+--- /dev/null
++++ b/tests/test_rv_book_v3_answer_key.py
+@@ -0,0 +1,192 @@
++"""Answer key AK-R1..R13 of `docs/superpowers/specs/2026-12-07-last-items.md` section 2.3: the RV
++Book v3 layout (`Loans` and `Index & Sector RV`). Expected values are the spec's literals. The
++fixtures are synthetic, built in the test from literals: the owner's real header rows are not
++available (plan pre-flight S-D2). Implementer MUST NOT edit expected values."""
++
++from __future__ import annotations
++
++import sqlite3
++from contextlib import closing
++from datetime import UTC, date, datetime, timedelta
++from decimal import Decimal
++from pathlib import Path
++
++import pytest
++from rv_book_workbook import (
++    LOANS_HEADERS,
++    build_rv_book,
++    loan_row,
++    loans_sheet,
++    v3_book,
++    write_sheets,
++)
++
++from deploy_workflow import rv_book
++from deploy_workflow.market_file import MarketFileError
++from deploy_workflow.rv_book import RvBookRead, RvValue, read_rv_book
++
++READ_AT = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
++USD_NOTICE = (
++    "Currency: USD for every row (ruled for the whole book; the sheet has no Currency column)"
++)
++GROUP_NOTICE = "Group Relative Value table not read: it depends on the sheet's filters"
++
++
++def _read(tmp_path: Path, **options: object) -> RvBookRead:
++    return read_rv_book(v3_book(tmp_path / "rv_v3_min.xlsx", **options), read_at=READ_AT)
++
++
++def test_ak_r1_the_fixture_parses_as_loans_v3_with_no_date(tmp_path: Path) -> None:
++    book = _read(tmp_path)
++    loans = book.tab("Loans")
++    assert book.schema_version == "loans_v3"
++    assert [t.tab for t in book.tabs if t.rows] == ["Loans"]
++    assert (loans.tab_kind, len(loans.rows), loans.rows[0].line) == ("loans", 3, 6)
++    assert (book.workbook_as_of_date, book.date_source) == (None, "read_time")
++    assert "Sheet label (Loans!B2): 2026-12-04" in book.notices
++
++
++def test_ak_r2_aliases_read_under_their_canonical_names(tmp_path: Path) -> None:
++    values = _read(tmp_path).tab("Loans").rows[0].values
++    assert values["Rating"] == RvValue("B2 / B")
++    assert values["Size"] == RvValue(Decimal(1000))
++    assert values["Base Rate"] == RvValue("SOFR")
++    assert values["OID"] == RvValue(Decimal("99.5"))
++    assert values["Desk Group"] == RvValue("Industrials")
++    assert values["BBG Key"] == RvValue("BL4471234")
++
++
++def test_ak_r3_index_statistics_block_keeps_bucket_and_market_value(tmp_path: Path) -> None:
++    (block,) = _read(tmp_path).tab("Index & Sector RV").index_statistics
++    assert len(block.rows) == 4
++    first = block.rows[0]
++    assert first["Index ID"] == RvValue("I38940US")
++    assert first["Bucket"] == RvValue("Ba")
++    assert first["Market Value ($Bn)"] == RvValue(Decimal("412.6"))
++    assert first["3Y DM"] == RvValue(Decimal(318))
++    assert [row["Bucket"].value for row in block.rows] == ["Ba", "Ba/B", "B", "Caa"]
++
++
++def test_ak_r4_the_group_table_is_not_read_and_its_notice_appears_once(tmp_path: Path) -> None:
++    book = _read(tmp_path)
++    assert all(tab.sector_averages == () for tab in book.tabs)
++    assert book.notices.count(GROUP_NOTICE) == 1
++
++
++def test_ak_r5_the_header_row_is_found_not_assumed(tmp_path: Path) -> None:
++    book = _read(tmp_path, header_row=9)
++    assert [r.line for r in book.tab("Loans").rows] == [10, 11, 12]
++
++
++def test_ak_r7_loans_without_a_figi_header_is_refused(tmp_path: Path) -> None:
++    head = [h for h in LOANS_HEADERS if h != "FIGI"]
++    sheet = {"Loans": [[], [], [], [], head, [None] * len(head)]}
++    with pytest.raises(MarketFileError, match="FIGI"):
++        read_rv_book(write_sheets(tmp_path / "nofigi.xlsx", sheet), read_at=READ_AT)
++
++
++def test_a_workbook_with_two_loans_sheets_is_refused(tmp_path: Path) -> None:
++    sheets = {"Loans": loans_sheet([loan_row(0)]), " loans ": loans_sheet([loan_row(1)])}
++    with pytest.raises(MarketFileError, match="more than one"):
++        read_rv_book(write_sheets(tmp_path / "two.xlsx", sheets), read_at=READ_AT)
++
++
++def test_an_index_sheet_without_an_index_table_is_refused(tmp_path: Path) -> None:
++    sheets = {"Loans": loans_sheet([loan_row(0)]), "Index & Sector RV": [["Group", "Rating"]]}
++    with pytest.raises(MarketFileError, match="no valid index table"):
++        read_rv_book(write_sheets(tmp_path / "noindex.xlsx", sheets), read_at=READ_AT)
++
++
++def test_ak_r8_the_legacy_book_is_still_read_as_legacy(tmp_path: Path) -> None:
++    book = read_rv_book(build_rv_book(tmp_path / "legacy.xlsx"), read_at=READ_AT)
++    assert book.schema_version == "legacy_multitab_v1"
++
++
++def test_ak_r9_a_stored_v2_book_loads_and_the_next_v3_read_replaces_it(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    from react_frontend.market import Desk, Options
++
++    stored_tab = rv_book.TabRead(
++        "Universe", "rows", (), {}, False, READ_AT, (), (), (), rv_book.TAB_KIND_UNIVERSE
++    )
++    v2 = RvBookRead(
++        READ_AT, (stored_tab,), rv_book.SCHEMA_TWO_TAB_V2, date(2026, 12, 5), "header", ()
++    )
++    path = v3_book(tmp_path / "rv_v3_min.xlsx")
++    clock = [READ_AT]
++    with closing(Desk(tmp_path, clock=lambda: clock[0])) as desk:
++        desk.configure(Options(path=str(path), interval_minutes=15, enabled=True))
++        with monkeypatch.context() as patch:
++            patch.setattr(rv_book, "read_rv_book", lambda _p, *, read_at: v2)
++            desk.refresh_due()
++        stored = desk.snapshot().book
++        assert stored is not None and (stored.schema_version, stored.tabs[0].tab_kind) == (
++            "two_tab_v2",
++            "universe",
++        )
++        clock[0] += timedelta(hours=1)
++        desk.refresh_due()
++        book = desk.snapshot().book
++    assert book is not None and book.schema_version == "loans_v3"
++    assert [t.tab for t in book.tabs if t.rows] == ["Loans"] and len(book.rows()) == 3
++    assert not any(t.kept for t in book.tabs)
++
++
++def test_ak_r10_the_launcher_matches_a_borrower_of_the_fixture(tmp_path: Path) -> None:
++    from react_frontend.market_match import match_issuer_suggestion
++
++    reply = match_issuer_suggestion(_read(tmp_path), name="Synth 1 Holdco LLC")
++    assert reply["matchState"] == "unique"
++    assert [loan["figi"]["text"] for loan in reply["loans"]] == ["SYNFIGI00001"]
++
++
++def test_ak_r11_a_1560_row_by_32_column_loans_sheet_is_parsed(tmp_path: Path) -> None:
++    pad = [f"Spare {n}" for n in range(32 - len(LOANS_HEADERS))]
++    rows = [[*loan_row(i), *([None] * len(pad))] for i in range(1560)]
++    sheet = loans_sheet(rows)
++    sheet[4] = [*LOANS_HEADERS, *pad]
++    path = write_sheets(tmp_path / "big.xlsx", {"Loans": sheet})
++    assert len(sheet[4]) == 32
++    assert len(read_rv_book(path, read_at=READ_AT).tab("Loans").rows) == 1560
++
++
++def test_ak_r12_bid_and_ask_of_row_6_give_a_half_point_spread(tmp_path: Path) -> None:
++    from react_frontend.coverage_engine import analytics
++
++    values = _read(tmp_path).tab("Loans").rows[0].values
++    bid, ask = values["Bid"].value, values["Ask"].value
++    assert (bid, ask) == (Decimal("99.25"), Decimal("99.75"))
++    assert isinstance(bid, Decimal) and isinstance(ask, Decimal)
++    assert analytics.bid_ask_spread(bid, ask) == Decimal("0.5")
++
++
++def test_ak_r13_currency_is_usd_with_one_notice_and_the_stored_bid_delta_is_half_a_point(
++    tmp_path: Path,
++) -> None:
++    """No `Asset Class` and no `Currency` header. The recommendation-instrument half is
++    `tests/test_live_builder.py::test_ak_r13_loans_tab_row_with_a_loan_type_is_a_loan`."""
++    from react_frontend.market_history import ensure_history_schema, record_snapshot, stored_delta
++
++    assert "Asset Class" not in LOANS_HEADERS and "Currency" not in LOANS_HEADERS
++    days = (READ_AT, READ_AT + timedelta(days=1))
++    books = [
++        read_rv_book(v3_book(tmp_path / f"day{n}.xlsx", [loan_row(0, Bid=bid)]), read_at=when)
++        for n, (when, bid) in enumerate(zip(days, (99.25, 99.75), strict=True))
++    ]
++    row = books[0].tab("Loans").rows[0]
++    assert row.values["Loan Type"] == RvValue("TLB") and row.values["Currency"] == RvValue("USD")
++    assert books[0].notices.count(USD_NOTICE) == 1
++    with closing(sqlite3.connect(tmp_path / "market.sqlite")) as db, db:
++        ensure_history_schema(db)
++        for book in books:
++            assert record_snapshot(db, book)
++        delta = stored_delta(
++            db,
++            tranche_key="figi:SYNFIGI00000",
++            measure="Bid",
++            latest_date=days[1].date(),
++            target_date=days[0].date(),
++            window_days=7,
++        )
++    assert (delta.value, delta.currency, delta.gap_reason) == (Decimal("0.50"), "USD", None)

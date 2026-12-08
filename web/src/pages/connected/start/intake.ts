@@ -9,13 +9,16 @@ import {
   drawnModules,
   FORECAST_CODE,
   type Answers,
+  type BicsList,
   type Context,
   type DocumentRecord,
+  type LoanId,
   type PriorInputs,
   type ReadinessItem,
   type Reading,
   type Summary,
 } from "../api";
+import type { LoanRow, SectorPair } from "./sector";
 import type { ComparisonView } from "./referencePortfolio";
 import type { StandingView } from "./standingPortfoliosModel";
 import type { PublicFilingsView } from "./publicFilingsModel";
@@ -263,11 +266,12 @@ export function missingAtLastReview(
 
 export type RvMatchView = {
   matchState: "unique" | "stale" | "ambiguous" | "unmatched" | "unavailable";
-  suggestedSector: string;
-  /** The RV Book's Level 1 for the match; the run's sector carries Level 2 only. */
-  suggestedL1: string;
+  /** The RV Book's own sector pair for the match (BICS columns, else its taxonomy), as written. */
+  rvPair?: SectorPair;
+  /** `rvPair` as the BICS list spells it; undefined when the list does not hold it. */
+  suggested?: SectorPair;
   overridden: boolean;
-  catalog: { l1: string[]; l2ByL1: Record<string, string[]> };
+  loans: LoanRow[];
 };
 
 export type IntakeView = {
@@ -343,7 +347,11 @@ export type IntakeView = {
     key: keyof Context["identity"],
     value: Context["identity"][keyof Context["identity"]],
   ) => void;
-  changeListedEquity: (checked: boolean) => void;
+  /** Level 1 and 2 of the BICS list, as the service serves them. */
+  bics: BicsList;
+  changeSector: (pair: SectorPair) => void;
+  /** The loans ticked in the checklist, in the order the RV Book lists them. */
+  changeLoanIds: (ids: LoanId[]) => void;
   changeRun: (key: keyof Context["run"], value: string) => void;
   changeIssuerId: (value: string) => void;
   changeSubmittedBy: (value: string) => void;

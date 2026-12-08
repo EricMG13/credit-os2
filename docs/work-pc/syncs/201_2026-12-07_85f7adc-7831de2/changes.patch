@@ -1,0 +1,176 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index a709650bf..22c069b30 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-07 — Last items PR 0 (#573, docs) and A-a (#574): launcher identity fields, BICS list served, match loans
++Gates: quality gate 0; targeted pytest (identity key, context, market match, react frontend) 0; web lint, typecheck, api.test 0. Reviews: mx-precise pass after round 1 (H1 `bics` stripped before post); confidence-review no defects; sweep R1 Low parked; mx-architect pre-merge (second account) pass; /code-review 0 High/Medium.
++- PR0: agent=mx-architect fix-rounds=0 gates-first-pass=n/a. A-a: agent=mx-feature fix-rounds=1 gates-first-pass=y.
++- Not verified: browser and Impeccable (no visible change until A-b); CI not run on PRs (weekly suite).
++- A-a nits (#575): agent=mx-feature fix-rounds=0 gates-first-pass=y (match loans skip id-less/repeated rows, loan-id dedup strips, sponsors in shared loop; 3 tests failed first on main).
++
+ ## 2026-12-07 — Coverage W6 integration (#508, #509, #557–#559, #562) with the CP-8 Credit Direction comparison (D387)
+ 
+ - **Scope:** one integration PR (#572) merging the W6 stack over main after #570 and #571. Capital structure is drawn by written structure only (D385): named EBITDA columns only from an exact handoff header, every other multiple on its own row with its basis and trace, chart Amount never shown as Principal, debt-stack chart tables only from reader sections. The risk gauge shows a prior date only from a published CP-8 `comparable` Credit Direction record (D387, D402–D404, D407; `docs/rulings/2026-12-07-cp8-credit-direction-comparison.md`). Synthetic fixtures only (D403): no retained paid CP-8 response.
+@@ -976,23 +982,3 @@ check-render light/dark/dim 0, K1-B 0, K4-B 0, K-N-B 0; Library, Overview, CP-1
+ 
+ - T15: agent=mx-feature fix-rounds=0 gates-first-pass=n (key by mx-scaffold; the review Low by mx-feature, no round counted).
+ - Known limit (k): a saved Trend cover screen may send one "left" note (the rule correction). Not verified: Impeccable (end of run). CI 46938416272 success.
+-
+-## 2026-12-02 — Design grill L-S2g: a "below" label keeps off the as-of line (`1ef8c2625`)
+-
+-`design/base` `e470ffbbb` → `1ef8c2625`. S2 (2 picks: `eaad2195e`, `0117cb564`), no conflict; `visuals/EventAxis.tsx` and its new
+-test equal S2's tip. A period label drawn whole on its own row ("below", C-S2-OI3b) goes through the same `struck(rule, …)`
+-check as side labels: it moves to the side of the as-of rule that holds its bar's end, or to the next row, and one that must
+-cross the rule leaves the rule visible (C-S2-EA extended to S2 for this fix, L-S2g ruling). Test first
+-(`EventAxis.belowRule.test.tsx`). Gates: web gates 0 (903 files, 12,594 tests); audit, unused, duplication, build,
+-test:scripts, test:file:gates 0; `proof:connected` 0 (Chrome and Edge); quality gate `--base e470ffbbb` 0; Fallow 0;
+-gitleaks 0; repo rules 0; compare_1_9 0. Render: check-render on `#calendar`, `#modules/CP-2E` and `#overview` of a served
+-synthetic run, `--stress`, light, dark and dim, 1440/1280/1024, all 0. S2's review: pass; its own full run on the candidate
+-had two load timeouts (`ConnectedApp.test.tsx`, `case-choice.test.tsx`) that pass alone (end batch).
+-
+-- S2-L-S2g: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+-- Not verified: Impeccable (end of run). CI 46935218212 success.
+-
+-## 2026-12-07 — Last items PR 0 (#573, docs) and A-a (#574): launcher identity fields, BICS list served, match loans
+-Gates: quality gate 0; targeted pytest (identity key, context, market match, react frontend) 0; web lint, typecheck, api.test 0. Reviews: mx-precise pass after round 1 (H1 `bics` stripped before post); confidence-review no defects; sweep R1 Low parked; mx-architect pre-merge (second account) pass; /code-review 0 High/Medium.
+-- PR0: agent=mx-architect fix-rounds=0 gates-first-pass=n/a. A-a: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+-- Not verified: browser and Impeccable (no visible change until A-b); CI not run on PRs (weekly suite).
+diff --git a/react_frontend/market_match.py b/react_frontend/market_match.py
+index a6f936fe4..2e2d2591e 100644
+--- a/react_frontend/market_match.py
++++ b/react_frontend/market_match.py
+@@ -49,20 +49,33 @@ def _reply(
+ _ABSENT = RvValue(None)
+ 
+ 
++def _cell_text(row: RvRow, header: str) -> str:
++    found = row.values.get(header, _ABSENT).value
++    return "" if found is None else str(found).strip()
++
++
+ def _loans(rows: Sequence[RvRow]) -> list[dict[str, Any]]:
+     """One entry per matched RV Book row, each cell as written; the parser stores the
+-    "Bloomberg ID" header under the `Bloomberg` key (D352)."""
+-    return [
+-        {
+-            "bloombergId": value_token(row.values.get("Bloomberg", _ABSENT)),
+-            "figi": value_token(row.values.get("FIGI", _ABSENT)),
+-            "loanType": value_token(row.values.get("Loan Type", _ABSENT)),
+-            "ranking": value_token(row.values.get("Ranking", _ABSENT)),
+-            "maturity": value_token(row.values.get("Maturity", _ABSENT)),
+-            "size": value_token(row.values.get("Size", _ABSENT)),
+-        }
+-        for row in rows
+-    ]
++    "Bloomberg ID" header under the `Bloomberg` key (D352). A row with neither a loan id nor a
++    FIGI is not a loan, and a row repeating an earlier (id, FIGI) pair is listed once."""
++    loans: list[dict[str, Any]] = []
++    seen: set[tuple[str, str]] = set()
++    for row in rows:
++        key = (_cell_text(row, "Bloomberg"), _cell_text(row, "FIGI"))
++        if key == ("", "") or key in seen:
++            continue
++        seen.add(key)
++        loans.append(
++            {
++                "bloombergId": value_token(row.values.get("Bloomberg", _ABSENT)),
++                "figi": value_token(row.values.get("FIGI", _ABSENT)),
++                "loanType": value_token(row.values.get("Loan Type", _ABSENT)),
++                "ranking": value_token(row.values.get("Ranking", _ABSENT)),
++                "maturity": value_token(row.values.get("Maturity", _ABSENT)),
++                "size": value_token(row.values.get("Size", _ABSENT)),
++            }
++        )
++    return loans
+ 
+ 
+ def _catalog(rows: Sequence[RvRow], mapping: TabMapping) -> dict[str, Any]:
+diff --git a/src/deploy_vii/context.py b/src/deploy_vii/context.py
+index 4c22142b6..28e5c7686 100644
+--- a/src/deploy_vii/context.py
++++ b/src/deploy_vii/context.py
+@@ -621,7 +621,7 @@ class _Rules:
+                 "identity.issuer_id",
+                 "use lowercase letters, digits and hyphens only, not starting with a hyphen.",
+             )
+-        for name in ("guarantors", "aliases"):
++        for name in ("guarantors", "aliases", "sponsors"):
+             for i, item in enumerate(getattr(ident, name)):
+                 if not item.strip():
+                     self.bad(f"identity.{name}[{i}]", "list items must not be empty.")
+@@ -642,9 +642,6 @@ class _Rules:
+             self.bad("identity.sector", "must equal the level 2 sector, or level 1 when none.")
+ 
+     def sponsor_fields(self, ident: Identity) -> None:
+-        for i, item in enumerate(ident.sponsors):
+-            if not item.strip():
+-                self.bad(f"identity.sponsors[{i}]", "list items must not be empty.")
+         if ident.sponsors and ident.sponsor:
+             self.bad("identity.sponsor", "must be empty when sponsors is given.")
+ 
+@@ -652,7 +649,7 @@ class _Rules:
+         seen: set[tuple[str, str]] = set()
+         for i, loan in enumerate(ident.loan_ids):
+             path = f"identity.loan_ids[{i}]"
+-            key = (loan.bloomberg_id, loan.figi)
++            key = (loan.bloomberg_id.strip(), loan.figi.strip())
+             if not (loan.bloomberg_id.strip() or loan.figi.strip()):
+                 self.bad(path, "give a Bloomberg loan id or a FIGI.")
+             elif key in seen:
+diff --git a/tests/test_identity_fields_answer_key.py b/tests/test_identity_fields_answer_key.py
+index 82b437973..4f8e16e92 100644
+--- a/tests/test_identity_fields_answer_key.py
++++ b/tests/test_identity_fields_answer_key.py
+@@ -110,3 +110,8 @@ def test_context_with_the_served_bics_key_is_refused() -> None:
+     with pytest.raises(ContextRefused) as refused:
+         load_context(json.dumps(data).encode())
+     assert "bics" in str(refused.value)
++
++
++def test_loan_ids_differing_only_by_surrounding_space_are_a_repeat() -> None:
++    loans = [{"bloomberg_id": "BL1"}, {"bloomberg_id": "BL1 "}]
++    assert _paths(_problems(loan_ids=loans)) == {"identity.loan_ids[1]"}
+diff --git a/tests/test_market_match_http.py b/tests/test_market_match_http.py
+index e2b2cf089..047de0034 100644
+--- a/tests/test_market_match_http.py
++++ b/tests/test_market_match_http.py
+@@ -225,3 +225,35 @@ def test_match_reply_reads_the_bloomberg_id_header_through_the_parser(
+     body = _loans(monkeypatch, tmp_path, "?name=Zenith+Corp", book=book)
+     loans = body["loans"]
+     assert isinstance(loans, list) and [x["bloombergId"]["text"] for x in loans] == ["BL5550001"]
++
++
++def _book_with_extra_northbridge_row(**override: rvb.RvValue) -> rvb.RvBookRead:
++    book = _northbridge_book()
++    tab = book.tabs[0]
++    extra = replace(tab.rows[0], line=6, values={**tab.rows[0].values, **override})
++    return replace(book, tabs=(replace(tab, rows=(*tab.rows, extra)), *book.tabs[1:]))
++
++
++def _pairs(body: dict[str, object]) -> list[tuple[str, str]]:
++    loans = body["loans"]
++    assert isinstance(loans, list)
++    return [(x["bloombergId"]["text"], x["figi"]["text"]) for x in loans]
++
++
++_TWO_LOANS = [("BL4471234", "BBG00NB1TLB1"), ("BL4471235", "BBG00NB1TLB2")]
++
++
++def test_match_reply_skips_a_row_with_no_loan_id_and_no_figi(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    book = _book_with_extra_northbridge_row(Bloomberg=rvb.RvValue(" "), FIGI=rvb.RvValue(None))
++    body = _loans(monkeypatch, tmp_path, "?name=Northbridge+Holdings", book=book)
++    assert _pairs(body) == _TWO_LOANS
++
++
++def test_match_reply_lists_a_repeated_loan_once(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    book = _book_with_extra_northbridge_row()
++    body = _loans(monkeypatch, tmp_path, "?name=Northbridge+Holdings", book=book)
++    assert _pairs(body) == _TWO_LOANS

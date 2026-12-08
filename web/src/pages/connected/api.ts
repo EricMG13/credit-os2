@@ -23,8 +23,14 @@ export type Context = {
     listed_equity?: boolean;
     ticker?: string;
     sector?: string;
+    sector_l1?: string;
+    sector_l2?: string;
     country?: string;
+    /** Legacy: a run that names sponsors sends `""` here and the names in `sponsors`. */
     sponsor?: string;
+    sponsors?: string[];
+    bloomberg_ticker?: string;
+    loan_ids?: LoanId[];
   };
   attachments?: {
     legal_documents: string;
@@ -33,6 +39,8 @@ export type Context = {
     prior_case: boolean;
   };
 };
+/** One RV Book loan as written: either id may be empty, never both. */
+export type LoanId = { bloomberg_id: string; figi: string };
 export type RunAccess = { can_prepare: boolean; analyst_name: string | null };
 const PRIVATE_RUN_CONTEXT_FIELDS = new Set([
   "account",
@@ -465,17 +473,22 @@ export function issuerContext(value: Context): Context {
   ) as Context;
 }
 
+/** The owner's BICS level 1 / level 2 list as served; never part of the posted context. */
+export type BicsList = { l1: string[]; l2ByL1: Record<string, string[]> };
+
 export async function getContext(signal: AbortSignal, signIn = false) {
   const {
     submission_caps_usd: amounts,
     copilot_models: copilotModels,
     run_access: access,
+    bics,
     ...receivedTemplate
   } = await request<
     Context & {
       submission_caps_usd?: Record<string, string>;
       copilot_models?: Record<string, string[]>;
       run_access?: unknown;
+      bics?: BicsList;
     }
   >("/connected/context", { signal });
   const template = Object.fromEntries(
@@ -495,6 +508,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     template,
     copilotModels,
     caps,
+    bics,
     ...(signIn ? { runAccess: readRunAccess(access) } : {}),
   };
 }

@@ -215,28 +215,27 @@ describe("the one-line summaries", () => {
 
   it("names the issuer details given and counts the lists", () => {
     expect(issuerSummary({ identity: identity() })).toBe("Not given");
-    expect(issuerSummary({ identity: identity({ sector: "  ", ticker: "NBG" }) })).toBe(
-      "Not given",
+    expect(issuerSummary({ identity: identity({ sector: "  " }) })).toBe("Not given");
+    expect(issuerSummary({ identity: identity({ ticker: "NBG" }) })).toBe("Equity ticker given");
+    expect(issuerSummary({ identity: identity({ bloomberg_ticker: "NBRG US Equity" }) })).toBe(
+      "Bloomberg ticker given",
     );
-    expect(issuerSummary({ identity: identity({ sponsor: "Harbour Peak" }) })).toBe(
-      "Sponsor given",
-    );
+    // An earlier run's single sponsor is the first line of the Sponsors box.
+    expect(issuerSummary({ identity: identity({ sponsor: "Harbour Peak" }) })).toBe("1 sponsor");
     expect(
       issuerSummary({
         identity: identity({
           borrower_name: "Northbridge Holdings LLC",
           sector: "Industrials",
           country: "United States",
+          sponsors: ["Harbour Peak Capital", "Calder Partners"],
           aliases: ["NB"],
           guarantors: ["A", "B"],
-          listed_equity: true,
+          loan_ids: [{ bloomberg_id: "BL4471234", figi: "BBG00NB1TLB1" }],
         }),
       }),
     ).toBe(
-      "Borrower, sector and country given · 1 other name · 2 guarantors · listed equity, no ticker",
-    );
-    expect(issuerSummary({ identity: identity({ listed_equity: true, ticker: " NBG " }) })).toBe(
-      "Listed equity, ticker NBG",
+      "Borrower, sector and country given · 2 sponsors · 1 other name · 2 guarantors · 1 loan",
     );
   });
 

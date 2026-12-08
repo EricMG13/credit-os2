@@ -137,18 +137,20 @@ def _quote(row: Mapping[str, RvValue]) -> str | None:
 
 
 def _rating(row: Mapping[str, RvValue]) -> tuple[str | None, int | None]:
-    from .coverage_market import _SYMBOL, _mapped, _row_ratings
+    from deploy_workflow.rv_dimensions import row_ratings
+
+    from .coverage_market import _SYMBOL, _mapped
 
     cell = _text(row, "Composite Rating") or _text(row, "Rating")
     rank = _RATINGS.get(cell.upper())
     if rank is None and "/" in cell and len(parts := agency_parts(cell)) == 2:
-        label = _mapped(_row_ratings(RvValue(" / ".join(parts))))[2]
+        label = _mapped(row_ratings(RvValue(" / ".join(parts))))[2]
         return (label, _RATINGS[label]) if label in _RATINGS else (None, None)
     return _SYMBOL.get(rank) if rank is not None else None, rank
 
 
 def _instruments(book: RvBookRead) -> list[_Observation]:
-    from .coverage_market import seniority_rank
+    from deploy_workflow.rv_dimensions import seniority_rank
 
     rows = ((row, tab.kept) for tab in book.tabs for row in tab.rows)
     identities = rv_book.assign_tranche_identities(book.rows())

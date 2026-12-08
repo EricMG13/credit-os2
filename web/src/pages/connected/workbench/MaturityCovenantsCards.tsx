@@ -4,8 +4,10 @@ import { Button } from "@/components/base/buttons/button";
 import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
 import { displayNumber, type NumberContext } from "@/utils/displayNumber";
 import { serviceText } from "../api";
+import { IssuerNameLink } from "../IssuerNameLink";
+import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { scrollRegion } from "../report/overview/useFrameWidth";
-import { LinkBtn, written } from "./MonitorLens";
+import { written } from "./MonitorLens";
 import { WorkbenchBentoCard, WorkbenchBentoRow } from "./WorkbenchBentoCard";
 import type { LocalTrace, QueryRow, TraceOperand } from "./workbenchTypes";
 
@@ -178,7 +180,15 @@ const wrapTd = (a: ReactNode, b?: ReactNode, c?: ReactNode) => (
 );
 const linkTh = (r: QueryRow, onIssuer: OnIss) => (
   <th scope="row" className="wrap-anywhere whitespace-normal">
-    <LinkBtn onPress={onIssuer.bind(null, r.issuerKey ?? r.key)}>{written(r.name)}</LinkBtn>
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <IssuerNameLink name={written(r.name)} folder={r.runFolder} />
+      <IssuerDetailsButton
+        name={written(r.name)}
+        onOpen={(e) => {
+          onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
+        }}
+      />
+    </span>
   </th>
 );
 const riskTable = (label: string, hdr: string, body: ReactNode) => (

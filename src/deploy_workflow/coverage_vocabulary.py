@@ -409,6 +409,9 @@ _RV_TEXT_HEADERS = (
     "Desk Group",
     "Asset Class",
     "Next Call Date",
+    "Base Rate",
+    "Moody's Bucket",
+    "BBG Key",
 )
 
 
@@ -449,6 +452,7 @@ def _add_rv(add: Callable[[FieldSpec], None]) -> None:
     rv("Size", NUMBER, "money", ("Size", "size"), aliases=("rv.size",))
     rv("Margin", NUMBER)
     rv("Coupon", NUMBER)
+    rv("OID", NUMBER)
     rv("quoteDate", DATE, None, ("quoteDate", "quote_date"), aliases=("rv.quote_date",))
     for header in _RV_TEXT_HEADERS:
         kind = DATE if header in ("Maturity", "Next Call Date") else STRING

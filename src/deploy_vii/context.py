@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 from pydantic import SerializerFunctionWrapHandler, ValidationError, model_serializer
 
+from deploy_vii.bics import BICS
 from deploy_vii.contracts import Contract, PathwayId, Run
 from deploy_vii.preparation import (
     MAX_BYTES,
@@ -99,6 +100,13 @@ class RunSettings(Contract):
         return dumped
 
 
+class LoanId(Contract):
+    """One RV Book loan the issuer carries, as written there (D352); at least one id is given."""
+
+    bloomberg_id: str = ""
+    figi: str = ""
+
+
 class Identity(Contract):
     issuer_name: str
     issuer_id: str
@@ -113,15 +121,32 @@ class Identity(Contract):
     sector: str
     country: str
     sponsor: str
+    # Launcher fields (D352-D355). Unset = omitted on dump, so a file written before them loads and
+    # dumps byte-identically. ``sector`` stays the one sector readers use: ``sector_l2 or
+    # sector_l1`` when ``sector_l1`` is set. ``sponsor`` is legacy: "" once ``sponsors`` is given.
+    sector_l1: str = ""
+    sector_l2: str = ""
+    sponsors: tuple[str, ...] = ()
+    bloomberg_ticker: str = ""
+    loan_ids: tuple[LoanId, ...] = ()
+
+    def sponsor_names(self) -> tuple[str, ...]:
+        """The sponsors in order: the list when given, else the legacy single sponsor."""
+        if self.sponsors:
+            return self.sponsors
+        return (self.sponsor,) if self.sponsor.strip() else ()
 
     @model_serializer(mode="wrap")
     def _omit_unstated_classification(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
-        """An older file dumps without ``issue_classification``, so it round-trips unchanged."""
+        """An older file dumps without the optional fields, so it round-trips unchanged."""
         dumped: dict[str, Any] = handler(self)
         if self.issue_classification == "":
             dumped.pop("issue_classification", None)
+        for name in ("sector_l1", "sector_l2", "sponsors", "bloomberg_ticker", "loan_ids"):
+            if not getattr(self, name):
+                dumped.pop(name, None)
         return dumped
 
 
@@ -596,12 +621,40 @@ class _Rules:
                 "identity.issuer_id",
                 "use lowercase letters, digits and hyphens only, not starting with a hyphen.",
             )
-        for name in ("guarantors", "aliases"):
+        for name in ("guarantors", "aliases", "sponsors"):
             for i, item in enumerate(getattr(ident, name)):
                 if not item.strip():
                     self.bad(f"identity.{name}[{i}]", "list items must not be empty.")
-        if ident.ticker and not ident.listed_equity:
-            self.bad("identity.ticker", "must be empty for an unlisted issuer.")
+        self.sector_fields(ident)
+        self.sponsor_fields(ident)
+        self.loan_fields(ident)
+
+    def sector_fields(self, ident: Identity) -> None:
+        """Level 1 and level 2 come from the BICS list; ``sector`` mirrors the deepest one set."""
+        l1, l2 = ident.sector_l1, ident.sector_l2
+        if l1 and l1 not in BICS:
+            self.bad("identity.sector_l1", "must be a BICS level 1 name.")
+        if l2 and not l1:
+            self.bad("identity.sector_l2", "needs a level 1 sector.")
+        elif l2 and l1 in BICS and l2 not in BICS[l1]:
+            self.bad("identity.sector_l2", f"is not a BICS level 2 name under {l1}.")
+        if l1 and ident.sector != (l2 or l1):
+            self.bad("identity.sector", "must equal the level 2 sector, or level 1 when none.")
+
+    def sponsor_fields(self, ident: Identity) -> None:
+        if ident.sponsors and ident.sponsor:
+            self.bad("identity.sponsor", "must be empty when sponsors is given.")
+
+    def loan_fields(self, ident: Identity) -> None:
+        seen: set[tuple[str, str]] = set()
+        for i, loan in enumerate(ident.loan_ids):
+            path = f"identity.loan_ids[{i}]"
+            key = (loan.bloomberg_id.strip(), loan.figi.strip())
+            if not (loan.bloomberg_id.strip() or loan.figi.strip()):
+                self.bad(path, "give a Bloomberg loan id or a FIGI.")
+            elif key in seen:
+                self.bad(path, "repeats an earlier loan.")
+            seen.add(key)
 
     def deal_section(self) -> None:
         deals = self.ctx.deal_terms

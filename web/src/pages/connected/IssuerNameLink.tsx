@@ -1,0 +1,38 @@
+import type { ReactNode } from "react";
+import { textLinkClass } from "@/pages/run/TextLink";
+import { reportPath } from "./publishedReport";
+
+/**
+ * An issuer name that opens the issuer's latest completed report (D362). With no completed
+ * report, or a folder that is not a single path segment (`.`, `..`), it is plain text followed
+ * by "No report yet".
+ */
+export function IssuerNameLink({
+  name,
+  folder,
+  children,
+}: {
+  name: string;
+  folder: string | null | undefined;
+  /** The label when it is more than the plain name (a search highlight); defaults to the name. */
+  children?: ReactNode;
+}) {
+  const usable = folder && folder !== "." && folder !== "..";
+  if (!usable) {
+    return (
+      <span className="inline-flex items-baseline gap-2">
+        <span title={name} className="max-w-[14rem] truncate">
+          {children ?? name}
+        </span>
+        <span className="text-text-tertiary">No report yet</span>
+      </span>
+    );
+  }
+  return (
+    <a href={reportPath(folder)} title={name} className={textLinkClass()}>
+      <span data-text className="max-w-[14rem] truncate">
+        {children ?? name}
+      </span>
+    </a>
+  );
+}

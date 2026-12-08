@@ -16,7 +16,13 @@ from typing import Any
 from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
-from deploy_workflow.rv_book import Block, RvRow, RvValue, TabRead, is_error
+from deploy_workflow.rv_book import Block, RvRow, RvValue, TabRead
+from deploy_workflow.rv_dimensions import (
+    is_error_text,
+    row_ratings,
+    seniority_group,
+    seniority_rank,
+)
 from deploy_workflow.rv_matching import SECTORS_DIFFER, IssuerMatch, MatchResult, match_issuers
 from react_frontend.market import (
     Snapshot,
@@ -34,54 +40,11 @@ NO_MATURITY = "maturity not stated"
 UNREAD_MATURITY = "maturity not read"
 NO_READ_TIME = "read time not stated"
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
-# The RV book's Rating cell is "<Moody's> / <S&P>", in that order (B-O1); no dates, no Fitch.
-_RATING_SEPARATOR = " / "
-_RATING_AGENCIES = ("Moody's", "S&P")
+_WATCH = re.compile(r"(?P<symbol>\S+)\s+(?P<mark>\*[+-]?)")
 _UNITS = {"yield": "%", "dm": "bps", "spread": "bps"}
 _UNIT_IN_HEADER = re.compile(r"\(([^()]*)\)")
 # One position is one notch; Moody's and S&P/Fitch share positions 1-21, so the S&P list names them.
 _SYMBOL = {n: s for s, n in COMBINED_SCALE["S&P"].items()}
-# R15-26: the written words that mean each seniority, whole text, case-insensitive.
-_SENIORITY_WORDS = {
-    "1L": ("1l", "1st lien", "first lien"),
-    "2L": ("2l", "2nd lien", "second lien"),
-    "secured": ("secured", "senior secured", "sr secured"),
-    "unsecured": ("unsecured", "senior unsecured", "sr unsecured"),
-}
-_SENIORITY = {
-    word: (rank, name)
-    for rank, (name, words) in enumerate(_SENIORITY_WORDS.items())
-    for word in words
-}
-# B-O2 (owner, 2026-12-02): the RV book writes "1L Gtd Sr. Secd", "2L Gtd Sr. Secd", "1L SuperP
-# Sr. Secd" and the like. The leading lien token decides the group; R15-26's whole-text words above
-# are tried first and keep their groups. Any other word keeps its own text as its group (C-B-O2a).
-_LIEN_TOKENS = {"1l": (0, "1L"), "2l": (1, "2L")}
-_OTHER = 4
-_WATCH = re.compile(r"(?P<symbol>\S+)\s+(?P<mark>\*[+-]?)")
-
-
-def _seniority_of(written: str) -> tuple[int, str]:
-    """(rank, group): R15-26's whole-text words, else the leading lien token (B-O2), else rank 4
-    and the text as written."""
-    folded = written.strip().casefold()
-    known = _SENIORITY.get(folded)
-    if known is not None:
-        return known
-    first = folded.split(maxsplit=1)[0] if folded else ""
-    return _LIEN_TOKENS.get(first, (_OTHER, written))
-
-
-def seniority_rank(written: str) -> int:
-    """0 for 1L, 1 for 2L, 2 secured, 3 unsecured, 4 any other wording (R15-26, B-O2)."""
-    return _seniority_of(written)[0]
-
-
-def seniority_group(written: str) -> str:
-    """The market-group label of a written seniority: 1L, 2L, secured or unsecured for the words
-    that mean them (R15-26) and for a Ranking led by a lien token (B-O2), else the text as
-    written."""
-    return _seniority_of(written)[1]
 
 
 def bucket(symbol: str) -> str:
@@ -127,28 +90,6 @@ def _mapped(
         else:
             unmapped.append({"agency": agency, "rating": rating, "reason": "not on the scale"})
     return agencies, unmapped, composite(mapped)
-
-
-def _is_error_text(text: str) -> bool:
-    """Trimmed Rating text (a whole cell or one half of it) that is empty or an error token by
-    `rv_book.is_error`: not supplied."""
-    return not text or is_error(text)
-
-
-def _row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
-    """The Rating cell split on its one " / ": Moody's, then S&P, `date` None. A cell that is not
-    text, or has no or more than one separator, gives no ratings; an error-token half is left
-    out."""
-    if not isinstance(cell.value, str):
-        return []
-    halves = [half.strip() for half in cell.value.split(_RATING_SEPARATOR)]
-    if len(halves) != len(_RATING_AGENCIES):
-        return []
-    return [
-        (agency, half, None)
-        for agency, half in zip(_RATING_AGENCIES, halves, strict=True)
-        if not _is_error_text(half)
-    ]
 
 
 def _add_years(day: date, years: int) -> date | None:
@@ -256,7 +197,7 @@ def _instrument(
     """One matched RV row as the reply's instrument (phase-b-plan 3.5, B-L2): nothing is computed
     that is not ruled; a field the book lacks is sent in the reply's missing form."""
     read_at = tab.rows_read_at.isoformat() if tab.rows_read_at else None
-    agencies, unmapped, combined = _mapped(_row_ratings(row.values.get("Rating", RvValue(None))))
+    agencies, unmapped, combined = _mapped(row_ratings(row.values.get("Rating", RvValue(None))))
     maturity, bucket_ = _maturity(row, read_at)
     ranking = _text_of(row, "Ranking")
     item: dict[str, Any] = {
@@ -407,7 +348,7 @@ def _supplied_rating(row: RvRow) -> str | None:
     if cell is None or not isinstance(cell.value, str):
         return None
     text = cell.value.strip()
-    return None if _is_error_text(text) else text
+    return None if is_error_text(text) else text
 
 
 def issuer_index_ratings(

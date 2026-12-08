@@ -24,10 +24,11 @@ from types import MappingProxyType
 from typing import Any, cast
 from urllib.parse import SplitResult
 
+from deploy_vii.bics import BICS
 from deploy_vii.inputs.portfolio_export import folded as folded_title
 from deploy_workflow import http_base, openfigi_check, rv_book
 from deploy_workflow.accounts import store as account_store
-from deploy_workflow.bics_sectors import BICS, admin_notes, check_tab_mapping
+from deploy_workflow.bics_sectors import admin_notes, check_tab_mapping
 from deploy_workflow.market_file import (
     MarketFileError,
     MarketIssuer,
