@@ -56,7 +56,8 @@ not need it.
    [Submit ruling](../rulings/2026-11-11-run-start-submit.md)). You and any browser automation
    stop at the summary and never press Submit or Confirm on a service that has a live provider
    configured. The bundled offline proof's canned confirmation makes no paid call and is the
-   only exception.
+   only exception. An earlier approval, temporary draft, cached quote or unsettled provider hold
+   never becomes a new submission.
 7. **Secrets.** Write no credential, token, passcode, webhook address or user name into any file,
    log, patch or evidence. Provider keys come only from the environment that launches the
    service, set by the owner. Record settings by variable name only.
@@ -89,12 +90,18 @@ not need it.
 4. Inventory `<LEGACY>` without changing it: its upstream revision, adaptation notes, launch
    scripts and shortcuts, package and lock files, proxy and certificate settings, local paths,
    and any Excel or Bloomberg refresh wrapper. For each adaptation you find, note the file and
-   what it changes.
+   what it changes. Tell Windows newline and generated-file differences apart from real
+   adaptations, and log only the real ones.
 5. Compare the required versions in `<SOURCE>` (`.python-version`, `pyproject.toml`, `uv.lock`,
    `web/package.json`, `web/package-lock.json`) with what this PC can install from its approved
    sources. Where they differ, look at what `<LEGACY>` uses first.
 6. List `<CORPUS>`: issuer, document types, latest period covered, and whether the issuer is
    public or private. Record file names and hashes only in `<RECORD>`.
+7. Ask the owner once for what is still missing, and IT through the owner: IT's office HTTPS
+   address, Entra tenant and client IDs, callback registration and Reader, Analyst and Admin test
+   identities; approved issuer cases (identity, case kind, as-of date); sanitised test files of
+   each input kind with known answers; and the legacy folder's adaptation notes. Secrets arrive
+   only through the launch environment or an interactive owner prompt.
 
 ## 2. Review everything still open
 

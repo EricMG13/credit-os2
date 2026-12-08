@@ -18,8 +18,6 @@ it only re-checks those places.
 | `checklists/SIGNAL.md`, `COVERAGE.md`, `REPORT.md`, `LIBRARY.md` | One checklist per surface, each signed by the owner. |
 | `../TODO.md` | The open list. Its first table is the items only the work PC can close. |
 | `WORK-PC-PROMPT.md` | The change-pack prompt for every later update. |
-| `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` | Superseded by `WORK-PC-GO-LIVE-PROMPT.md`; removed in the next PR. |
-| `WORK-PC-INIT-PROMPT.md` | Superseded; the historical 2026-11-16 audit-handoff prompt, moved to the audit folder in the next PR. |
 | `WORK-PC-PDF-OCR.md` | Approved work-PC PDF, OCR, and `.pptx` runtime stack (`pypdfium2==5.15.2` optional extra, `pdftoppm`/`tesseract` numeric validation, optional `pdfplumber` `x_tolerance=1.5`). |
 | `audit-baseline.json` | Standalone hash baseline for the audit handoff archive. It preserves the existing numbered pack history. |
 
@@ -61,9 +59,8 @@ live against the five [checklists](checklists/), stops at five owner approval ga
 read-only release to the shared folder. One host PC runs the live service; its data stays on
 that PC's local disk.
 
-The two earlier first-time prompts, [initialisation and validation](WORK-PC-INIT-AND-VALIDATION-PROMPT.md)
-and the [audit-handoff initialisation](WORK-PC-INIT-PROMPT.md), are superseded and leave this
-folder in the next PR. Do not start from them.
+The historical 2026-11-16 audit-handoff prompt is kept at
+[docs/audit/2026-11-16-final/work-pc-init-prompt.md](../audit/2026-11-16-final/work-pc-init-prompt.md). Do not start from it.
 
 Every later update: give the assistant the prompt in [`WORK-PC-PROMPT.md`](WORK-PC-PROMPT.md).
 It backs up the adapted copy, reads the new packs, and then runs:
