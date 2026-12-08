@@ -104,28 +104,36 @@ describe("theme-init.js", () => {
     return document.documentElement.getAttribute("data-theme");
   };
 
-  it("resolves system from the OS scheme", () => {
+  it("paints light when nothing is stored, whatever the OS scheme", () => {
+    stubMedia(true);
+    expect(run()).toBe("light");
+    stubMedia(false);
+    expect(run()).toBe("light");
+  });
+
+  it("resolves a stored system choice from the OS scheme", () => {
+    window.localStorage.setItem("credit-os:theme", "system");
     stubMedia(true);
     expect(run()).toBe("dark");
     stubMedia(false);
     expect(run()).toBe("light");
   });
 
-  it("lets a stored choice beat the OS, and ignores an unknown value", () => {
+  it("lets a stored choice beat the OS, and treats an unknown value as light", () => {
     stubMedia(true);
     window.localStorage.setItem("credit-os:theme", "dim");
     expect(run()).toBe("dim");
     window.localStorage.setItem("credit-os:theme", "sepia");
-    expect(run()).toBe("dark");
+    expect(run()).toBe("light");
   });
 
-  it("falls back to system when storage throws, and logs it", () => {
+  it("falls back to light when storage throws, and logs it", () => {
     stubMedia(true);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
     });
-    expect(run()).toBe("dark");
+    expect(run()).toBe("light");
     expect(warn).toHaveBeenCalledWith(
       "Could not read display preference credit-os:theme",
       expect.any(Error),

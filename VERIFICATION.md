@@ -7,7 +7,8 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-08 — Light theme is the default (owner request)
 
 Gates: `web/src/shell/theme.test.tsx` failed first (2 of 8: unknown stored value and nothing stored expected `light`, got `system`), then passed after `readChoice()` fell back to `"light"`; the CleanShell Account-menu test's default radio changed from System to Light. vitest on `src/shell`, `src/clean-sheet`, `src/pages/connected/ConnectedApp*` and `ReportLibrary*` 0; `tsc --noEmit` 0; eslint `--max-warnings=0` and prettier on changed files 0; `tests/test_repo_rules.py` 0. A stored choice (including System) is still honoured.
-- Light default: agent=mx-scaffold fix-rounds=0 gates-first-pass=n
+Fix round 1 (pre-merge M1): `web/public/assets/theme-init.js` still defaulted to `system` at first paint. Its tests in `theme.test.tsx` were changed first (nothing stored with OS dark, `sepia` and blocked storage expect `light`; stored `system` follows the OS) and failed 3 of 9, then passed once the script defaulted and fell back to `light` and accepted a stored `system`; probe `602-first-paint-default.sh` exit 1 then 0. `DESIGN.md` and the `kit-chrome.mjs` comment now say Light default.
+- Light default: agent=mx-scaffold fix-rounds=1 gates-first-pass=n
 - Not verified: browser rendering of the first-visit theme; full web suite (weekly CI).
 
 ## 2026-12-08 — Last items C-b1b (#588): run detail, run page and resume preview hide costs from non-admins (C3a second half, C4c; mx-adversary M2 from #587)
@@ -972,25 +973,3 @@ Reviews (S6): C9s mx-precise, mx-invariants and mx-adversary PASS; C6 to C11 and
 - Known limits (final PR): `casefold()` against `toLowerCase()`; rule 9's silence on mixed sector and rating screens (S6r2-Q3); a pre-C9s screen's first re-save raises its revision and drops its baseline once; no currency inferred.
 - Not verified: `/security-review` and the whole-branch review (once, at the end of the run); Impeccable, confidence-review, rewrite-tournament and sweep (end of run); a real RV book.
 - CI: run 46987345894 on `b83c2f0d8`, all 16 jobs success.
-
-## 2026-12-02 — Design grill L-S5c: the Library's RV desk fields, NoteMark toggle, run sector (`009fb5d96`)
-
-`design/base` `e99106f01` → `009fb5d96`. S5's 16 picks (`ab4e2e3cc`..`c1a7fb436`), no conflict; the tree equals S5's tip
-`6b62be428` apart from the report and this file. The Library reply carries `rv` (desk status, BICS L1/L2 and index rating per
-identity key, one desk snapshot and one identity list per reply, S4's readers); a market- or Signal-store failure reads
-"unreadable", logged once per failure streak. The web adapter looks `rv` up by Coverage's key (issuer key, else the folder, of the
-folder's last record); S6's StaleMark beside a stale Sector L1/L2/Rating. C-D3-6: NoteMark is an inline toggle (`aria-expanded`, no
-popup). R2-Q1/C-O22: "Run sector: …" in the expanded row only for "no RV book row", nothing for a placeholder sector. Keys in their own commits; `adapter.test.ts`'s one changed
-expectation is the ruled lookup. Gates on `009fb5d96`: 47 affected Python test files 1,168 passed, 1 skipped (APFS);
-`test_react_performance.py` 0; quality gate `--base e99106f01` 0, security 0, imports 0; `lint-imports` 0; gitleaks 0; repo rules 0;
-compare_1_9 0; web gates 0 (915 files, 12,813 tests); audit, unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0;
-`proof:connected` 0 (Chrome and Edge). Render on a scratch local-admin server with a synthetic RV book (171 rows, one alias):
-`/library` and `/coverage` with `--stress` in light, dark and dim at 1440/1280/1024, 0; `/library` drew the desk's rating. S5 in the cloud
-(real reply, transport intercepted): last good, not configured, never read and configured; Run sector drawn once for an unheld issuer.
-Reviews (S5): mx-precise on the keys, T5d-b, T5d-d and T5d-e (one Medium, fixed test-first and re-reviewed PASS); no open High or Medium.
-
-- S5-T5d-a: agent=mx-feature fix-rounds=0 gates-first-pass=n. S5-T5d-b: agent=mx-feature fix-rounds=0 gates-first-pass=n. S5-T5d-d: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S5-T5d-e: agent=mx-feature fix-rounds=1 gates-first-pass=n.
-- Lows to the end batch: one failure streak covers both stores; the placeholder-sector rule is a copy of `coverage/model.ts` `sectorStated`; `CatalogueRun.sector` typed required.
-- Not verified: a stale desk served end to end on this Mac (a re-read takes the 15-minute minimum interval; S5 checked it on an intercepted real reply); `/connected/library` latency (the reply now reads the desk per request); Impeccable, confidence-review, rewrite-tournament and sweep (end of run).
-- CI: run 46980396963 on `9d38345f5`, all 16 jobs success.
-
