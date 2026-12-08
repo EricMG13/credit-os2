@@ -21,6 +21,33 @@ function singleChunk(files, pattern, label) {
   return matches[0];
 }
 
+const STATIC_ESM_IMPORT =
+  /(?<=^|[;}\n])import(?:\s*\{[^}]*\}\s*from|\s*\*?\s*as\s+[\w$]+\s*from|\s*[\w$]+\s*from|\s*)["']\.\/([^"']+\.js)["']/gu;
+
+function stripVitePreloadMap(code) {
+  return code.replace(/^const __vite__mapDeps=.*?;\s*/u, "");
+}
+
+function staticImportsOf(entryFile) {
+  const visited = [];
+  const queue = [entryFile];
+  const seen = new Set();
+  while (queue.length > 0) {
+    const file = queue.shift();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    visited.push(file);
+    const code = stripVitePreloadMap(readFileSync(path.join(connectedAssetsDir, file), "utf8"));
+    for (const match of code.matchAll(STATIC_ESM_IMPORT)) {
+      const target = match[1];
+      if (target && !seen.has(target)) queue.push(target);
+    }
+  }
+  return visited;
+}
+
+const RECHARTS_RUNTIME = /recharts-surface|ResponsiveContainer|ScatterChart|ComposedChart/u;
+
 test("connected ReportLibrary chunk is reduced by >= 150 KiB raw / >= 50 KiB gz and free of Recharts", () => {
   const files = readdirSync(connectedAssetsDir);
   const reportChunk = singleChunk(files, /^ReportLibrary-.*\.js$/u, "ReportLibrary");
@@ -57,6 +84,32 @@ test("lazy report tabs and PDF preview emit separate connected chunks", () => {
     "ReportExportPreview",
   ]) {
     singleChunk(files, new RegExp(`^${prefix}-.*\\.js$`, "u"), prefix);
+  }
+});
+
+test("ReportLibrary, Forecast, and Evidence static ESM closures carry no Recharts runtime", () => {
+  const files = readdirSync(connectedAssetsDir);
+  for (const prefix of ["ReportLibrary", "Forecast", "Evidence"]) {
+    const entry = singleChunk(files, new RegExp(`^${prefix}-.*\\.js$`, "u"), prefix);
+    const closure = staticImportsOf(entry);
+    for (const chunk of closure) {
+      assert.ok(
+        !/^(?:LegacyForecast|ScatterPlot)-/u.test(chunk),
+        `${prefix} static closure unexpectedly pulls ${chunk}`,
+      );
+      if (prefix !== "Forecast") {
+        assert.ok(
+          !/^(?:Forecast|Modules)-/u.test(chunk),
+          `${prefix} static closure unexpectedly pulls ${chunk}`,
+        );
+      }
+      const code = stripVitePreloadMap(readFileSync(path.join(connectedAssetsDir, chunk), "utf8"));
+      assert.doesNotMatch(
+        code,
+        RECHARTS_RUNTIME,
+        `${prefix} static closure chunk ${chunk} contains Recharts runtime code`,
+      );
+    }
   }
 });
 

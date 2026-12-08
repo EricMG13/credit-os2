@@ -6,8 +6,8 @@ export function snapshotAddress(folder?: string) {
   return `/connected/snapshot${folder === undefined ? "" : `?run=${encodeURIComponent(folder)}`}`;
 }
 
-function startAhead(address: string) {
-  const answer = fetch(address, { cache: "no-store" });
+function startAhead(address: string, signal?: AbortSignal) {
+  const answer = fetch(address, signal ? { cache: "no-store", signal } : { cache: "no-store" });
   // A failure is reported to the page that takes this answer, not as an unhandled rejection.
   answer.catch(() => undefined);
   asked.set(address, answer);
@@ -19,11 +19,15 @@ export function askAhead(address: string): void {
   void startAhead(address);
 }
 
-/** Asks ahead and returns an eviction callback that drops this exact entry on chunk failure. */
+/** Asks ahead and returns an eviction callback that aborts and drops this entry on chunk failure. */
 export function trackAhead(address: string): () => void {
-  const answer = startAhead(address);
+  const controller = new AbortController();
+  const answer = startAhead(address, controller.signal);
   return () => {
-    if (asked.get(address) === answer) asked.delete(address);
+    if (asked.get(address) === answer) {
+      asked.delete(address);
+      controller.abort();
+    }
   };
 }
 

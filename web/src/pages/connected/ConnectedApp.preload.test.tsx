@@ -49,7 +49,10 @@ it("asks for nothing a read-only preview does not draw, nor at an address with n
 it("draws a page loaded ahead in the first drawing, with no loading state, and reads its index once", async () => {
   const fetch = serve();
   await preloadPage("/", false);
-  expect(fetch.mock.calls).toEqual([[LIBRARY_ADDRESS, { cache: "no-store" }]]);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0]?.[0]).toBe(LIBRARY_ADDRESS);
+  expect(fetch.mock.calls[0]?.[1]?.cache).toBe("no-store");
+  expect(fetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   render(<ConnectedApp path="/" mode="synthetic" />);
   expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
   expect(screen.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
@@ -71,7 +74,11 @@ it("asks ahead for a report's snapshot in parallel before the report page finish
 it("evicts the ahead request when the preloaded page chunk fails to load", async () => {
   const fetch = serve();
   await preloadPage("/coverage", false);
-  expect(fetch.mock.calls).toEqual([[COVERAGE_META_ADDRESS, { cache: "no-store" }]]);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0]?.[0]).toBe(COVERAGE_META_ADDRESS);
+  expect(fetch.mock.calls[0]?.[1]?.cache).toBe("no-store");
+  expect(fetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   await requestAhead(COVERAGE_META_ADDRESS, new AbortController().signal);
   expect(fetch).toHaveBeenCalledTimes(2);
 });

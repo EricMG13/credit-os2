@@ -114,6 +114,7 @@ function instruments(lead: LeadProps): ModuleSlotContent {
   };
 }
 
+// Keep cp3Slots.ts (SECURITY_SLOTS_FOR_GAPS) in sync if any slot changes or starts returning null.
 const SLOTS: readonly ModuleSlot[] = [
   { id: "comparables", size: "table", label: COMPARABLES, title: COMPARABLES, read: comparisons },
   {

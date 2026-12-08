@@ -17,6 +17,7 @@ export const ForwardLead = withDraws(function ForwardLead(lead: LeadProps) {
   return drawsNothing(lead.entry) ? null : forwardWorkspace(lead);
 }, []);
 
+// Keep cp2gSlots.ts (FORWARD_SLOTS_FOR_GAPS) in sync if any slot changes or starts returning null.
 const slots: readonly ModuleSlot[] = [
   {
     id: "forward-model",
