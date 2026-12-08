@@ -338,3 +338,34 @@ def test_t49_ltm_date_binding_rejects_pro_forma_and_hybrid_9m_while_allowing_ltm
     )
     ratio = ok_res.ratio("net_debt_to_ebitda", "LTM Q3 2026")
     assert (ratio.origin, ratio.value, ratio.unit) == ("stated", Decimal("2.90"), "x")
+
+
+def test_t49_ltm_binding_ignores_fiscal_periods_cited_from_filings_in_source_cells() -> None:
+    """A Denominator Source citing the filings an LTM is built from still binds the LTM ratio."""
+    periods = """### Period table
+| Period | Start | End |
+| --- | --- | --- |
+| LTM Q3 2026 | 2025-10-01 | 2026-09-30 |
+"""
+    hdr = (
+        "### T4.9 Calculation register\n"
+        "| Metric Name | Formula | Numerator Value | Numerator Source"
+        " | Denominator Value | Denominator Source | Period | Currency"
+        " | Unit | Calculated Value | Calculation Status | Evidence Quality Tier"
+        " | Limitations |\n" + "| --- " * 13 + "|\n"
+    )
+    sources = (
+        "10-K FY2025 p41; 10-Q Q3 2026 p5 (FY2025 + 9M 2026 - 9M 2025)",
+        "ALSN-Q3-2026-10Q.htm.jsonl, page 5",
+    )
+    for source in sources:
+        row = (
+            "| Net debt / EBITDA | Net debt / LTM EBITDA (Reported) | 3515"
+            f" | Net debt data 2026-09-30 | 1211 | {source}"
+            " | 2026-09-30 | USD | US$m | 2.90 | Calculated | Tier 2b | None |\n"
+        )
+        res = extract_statements(
+            issuer_key="alsn", run_folder="src", run_as_of="2026-09-30", markdown=periods + hdr + row
+        )
+        ratio = res.ratio("net_debt_to_ebitda", "LTM Q3 2026")
+        assert (ratio.origin, ratio.value, ratio.unit) == ("stated", Decimal("2.90"), "x"), source
