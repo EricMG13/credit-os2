@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectedRun as Run } from "../api";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import { ReportEvidence } from "./Evidence";
+import { AdminCosts } from "../costVisibility.testWrapper";
 
 const evidence = {
   sources: [],
@@ -67,6 +68,7 @@ function showRecord(run: Partial<PublishedRun>, entries: OutputEntry[] = [], tar
       target={target}
       mode="synthetic"
     />,
+    { wrapper: AdminCosts },
   );
   // The run record is closed by default (screen map, Evidence · Record): open it to read it.
   const record = screen.getByText("Show the run record", { selector: "summary" });

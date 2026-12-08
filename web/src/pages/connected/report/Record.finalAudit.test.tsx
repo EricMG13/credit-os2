@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ConnectedRun as Run } from "../api";
 import type { OutputEntry, PublishedRun } from "../publishedReport";
 import { ReportRecord } from "./Record";
+import { AdminCosts } from "../costVisibility.testWrapper";
 
 const record: Run = {
   id: "case",
@@ -62,7 +63,7 @@ function response(value: unknown = record) {
 
 it("uses the run's own execution rather than the service mode and names empty call fields", async () => {
   response();
-  render(<ReportRecord run={run} entries={[]} mode="synthetic" />);
+  render(<ReportRecord run={run} entries={[]} mode="synthetic" />, { wrapper: AdminCosts });
   expect(await screen.findByText("Live provider")).toBeVisible();
   const module = screen.getByText("Liquidity", { exact: true }).closest("details");
   if (!module) throw new Error("Missing module record");
@@ -76,7 +77,7 @@ it.each([null, undefined])(
   "keeps settled unknown execution (%s) distinct from the synthetic service mode",
   async (execution) => {
     response({ ...record, execution });
-    render(<ReportRecord run={run} entries={[]} mode="synthetic" />);
+    render(<ReportRecord run={run} entries={[]} mode="synthetic" />, { wrapper: AdminCosts });
     await screen.findByText("Original execution provenance is not recorded in this run record.");
     expect(screen.getByText("Run type").parentElement).toHaveTextContent("Unavailable");
     expect(screen.queryByText("Synthetic test")).toBeNull();
@@ -98,7 +99,7 @@ it.each([
   "keeps settled %s labels and recorded call values",
   async (execution, label, title, status) => {
     response({ ...record, execution });
-    render(<ReportRecord run={run} entries={[]} mode="live" />);
+    render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
     expect(await screen.findByText(label)).toBeVisible();
     const module = screen.getByText("Liquidity", { exact: true }).closest("details");
     if (!module) throw new Error("Missing module record");
@@ -115,7 +116,7 @@ it("shows the service's record failure as an explicit explanation", async () => 
       new Response(JSON.stringify({ error: "The record could not be read." }), { status: 500 }),
     ),
   );
-  render(<ReportRecord run={run} entries={[]} mode="live" />);
+  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
   expect(await screen.findByText("The record could not be read.")).toBeVisible();
 });
 
@@ -133,7 +134,9 @@ it("names handoff issues by the module and removes nested record borders", async
     },
     sections: [],
   };
-  const { container } = render(<ReportRecord run={run} entries={[entry]} mode="live" />);
+  const { container } = render(<ReportRecord run={run} entries={[entry]} mode="live" />, {
+    wrapper: AdminCosts,
+  });
   await screen.findByText("Live provider");
   const title = screen.getByRole("heading", { name: "Liquidity · Handoff issues", hidden: true });
   expect(title).not.toHaveTextContent("CP-2D");
@@ -142,7 +145,7 @@ it("names handoff issues by the module and removes nested record borders", async
 
 it("states missing library admission and original execution rather than inferring either", async () => {
   response();
-  render(<ReportRecord run={run} entries={[]} mode="live" />);
+  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
   await screen.findByText("Live provider");
   expect(screen.getByText("Library admission is not recorded in this run record.")).toBeVisible();
   expect(
@@ -163,7 +166,7 @@ it("shows exact approved-summary limit labels and distinguishes old records", as
       },
     ],
   });
-  render(<ReportRecord run={run} entries={[]} mode="live" />);
+  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
   expect(
     await screen.findByText("No quotes and no price talk were entered — €5.10."),
   ).toBeVisible();
@@ -187,7 +190,7 @@ it("R4-004 preserves approved wording when the service labels name modules", asy
       },
     ],
   });
-  render(<ReportRecord run={run} entries={[]} mode="live" />);
+  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
   expect(
     await screen.findByText(
       "Peer benchmark has no peer sources; Research questions can retain this gap.",
@@ -201,7 +204,7 @@ it.each([undefined, null])(
   "states historical missing approved-summary metadata (%s)",
   async (approved_summary_limits) => {
     response({ ...record, approved_summary_limits });
-    render(<ReportRecord run={run} entries={[]} mode="live" />);
+    render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
     expect(
       await screen.findByText("Approved summary limits were not recorded for this run."),
     ).toBeVisible();
@@ -210,7 +213,7 @@ it.each([undefined, null])(
 
 it("states a recorded empty approved-summary limit list separately from missing metadata", async () => {
   response({ ...record, approved_summary_limits: [] });
-  render(<ReportRecord run={run} entries={[]} mode="live" />);
+  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
   expect(
     await screen.findByText("The approved summary recorded no limits requiring a decision."),
   ).toBeVisible();

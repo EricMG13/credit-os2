@@ -19,6 +19,7 @@ import {
   type Mode,
   type RunStatus,
 } from "./api";
+import { useShowCosts } from "./costVisibility";
 import { Breadcrumb } from "./layout";
 import { Bento, Figure, GapNote, Tile, Well } from "./report/overview/Tile";
 import {
@@ -653,10 +654,11 @@ function RunPipelineTile({
   checked?: string;
   assessmentGaps: string[];
 }) {
+  const showCosts = useShowCosts();
   return (
     <Tile span={12} label="Pipeline" className="cs-ops-card gap-2 p-3 sm:p-4">
       <div className={HEADER_GRID}>
-        <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />
+        {showCosts && <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />}
         <div className={HEADER_BLOCK}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 className="text-h4 font-medium text-text-primary">Module pipeline</h2>
@@ -746,6 +748,7 @@ function RunActivityTile({
 }
 
 function RunProgressFallback({ problem }: { problem?: Problem }) {
+  const showCosts = useShowCosts();
   return (
     <div
       role="status"
@@ -755,11 +758,13 @@ function RunProgressFallback({ problem }: { problem?: Problem }) {
       <Bento>
         <Tile span={12} label="Pipeline, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
           <div className={HEADER_GRID}>
-            <section aria-label="Spend, loading" className={SPEND_BLOCK}>
-              <Well className="border border-border-hairline p-3">
-                {problem ? <GapNote>Spend is not known.</GapNote> : <Skeleton lines={3} />}
-              </Well>
-            </section>
+            {showCosts && (
+              <section aria-label="Spend, loading" className={SPEND_BLOCK}>
+                <Well className="border border-border-hairline p-3">
+                  {problem ? <GapNote>Spend is not known.</GapNote> : <Skeleton lines={3} />}
+                </Well>
+              </section>
+            )}
             {/* A run that cannot be read is not loading: no skeleton beside its gaps. */}
             {!problem && (
               <div className={HEADER_BLOCK}>

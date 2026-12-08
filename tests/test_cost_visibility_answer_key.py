@@ -308,3 +308,59 @@ def test_a_concurrent_summary_between_bind_and_record_leaks_no_figure(app, monke
     _, reply = _submit(server, sid, full, summary["digest"])
     assert "USD" not in str(reply), f"Analyst refusal states a figure: {reply}"
     assert CHANGED in str(reply), reply
+
+
+# --- AK-C4: run detail ---------------------------------------------------------------------
+
+RUN_FIGURES = ("cap", "spent", "settled_spent", "held")
+
+
+@pytest.fixture
+def app_with_run() -> Iterator[tuple[Any, Path]]:
+    from deploy_workflow.inbox.layout import Layout
+    from deploy_workflow.model.budget import Budget
+
+    with short_folder() as name:
+        root, web, accounts = (Path(name) / d for d in ("root", "web", "accounts"))
+        root.mkdir(), web.mkdir(), (web / "index.html").write_text(PAGE, encoding="utf-8")
+        layout = Layout(root)
+        layout.state.mkdir(parents=True, exist_ok=True)
+        runs.save(
+            layout,
+            runs.Record(
+                id="ak-c4",
+                pathway="credit_snapshot",
+                folder="ak-c4",
+                status="running",
+                claimed_at="2026-12-07T08:00:00Z",
+            ),
+        )
+        live = layout.runs / "ak-c4"
+        live.mkdir(parents=True, exist_ok=True)
+        budget = Budget(Decimal(20), live / "live")
+        budget.reserve("a", Decimal(8), config_id="sol-medium")
+        budget.settle("a", Decimal("7.31"))
+        budget.reserve("b", Decimal("1.07"), config_id="sol-medium")
+        seat = {"gpt-6.1-sol": frozenset({"medium", "high"})}
+        with _served(
+            root, web, local_user="Eric Green", accounts_dir=accounts, copilot_models=seat
+        ) as server:
+            yield server, accounts
+
+
+@pytest.mark.parametrize("role", ["analyst", "reader"])
+def test_ak_c4_run_detail_has_no_figures_for_a_non_admin(app_with_run, role) -> None:
+    server, accounts = app_with_run
+    _role(accounts, role)
+    status, run = _call(server, "GET", "/connected/activity/ak-c4")
+    assert status == 200
+    assert not [key for key in RUN_FIGURES if key in run]
+    assert {"held_reason", "modules", "events"} <= run.keys()
+
+
+def test_ak_c4_an_admin_run_detail_keeps_the_figures_as_on_main(app_with_run) -> None:
+    server, accounts = app_with_run
+    _role(accounts, "admin")
+    _, run = _call(server, "GET", "/connected/activity/ak-c4")
+    assert (run["spent"], run["settled_spent"], run["held"]) == ("8.38", "7.31", "1.07")
+    assert "cap" in run

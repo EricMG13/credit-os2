@@ -1522,7 +1522,8 @@ def test_react_frontend_auth_and_readonly_resume(
         assert preview["submitted_by"] == "Alice A"
 
         payload = {"approved": True, "digest": preview["digest"], "submitted_by": "Forged Z"}
-        cap_hdr = {service.SHOWN_CAP_HEADER: str(preview["cap"])}
+        assert "cap" not in preview  # a non-Admin is shown no figure and sends no X-Shown-Cap
+        cap_hdr: dict[str, str] = {}
 
         # Second Analyst cannot reuse first Analyst's issued approval before or after submit
         assert _http_call(port, "POST", path, payload, headers={**a2_hdr, **cap_hdr})[0] == 400
@@ -1865,7 +1866,7 @@ def _post_resume_http(
         "POST",
         f"/api/runs/{run_id}/resume",
         {"approved": True, "digest": preview["digest"], "submitted_by": submitted_by},
-        headers={**hdr, service.SHOWN_CAP_HEADER: str(preview["cap"])},
+        headers=hdr,  # a signed-in Analyst is shown no cap and sends no X-Shown-Cap
     )
 
 

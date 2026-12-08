@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ConnectedRun as Run } from "../api";
 import type { PublishedRun } from "../publishedReport";
 import { ReportRecord } from "./Record";
+import { AdminCosts } from "../costVisibility.testWrapper";
 
 const record: Run = {
   id: "case",
@@ -46,7 +47,7 @@ afterEach(() => {
 
 async function showSpent(spent: string) {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ...record, spent }))));
-  render(<ReportRecord run={run} entries={[]} mode="live" />);
+  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
   return screen.findByRole("progressbar", { name: /cap usage/ });
 }
 

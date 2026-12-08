@@ -24,6 +24,7 @@ import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
 import { readAccount } from "./account";
+import { CostVisibility } from "./costVisibility";
 import { useGlobalPaletteItems } from "./paletteBridge";
 
 type PageFile<P> = { default: ComponentType<P> };
@@ -302,8 +303,20 @@ function CurrentPage({
       />
     );
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
-  if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
-  if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
+  // Only an Admin (or sign-in off) is shown a run's cap and spend (spec 6.3, C1).
+  const showCosts = !signedIn || admin;
+  if (route.kind === "run")
+    return (
+      <CostVisibility.Provider value={showCosts}>
+        <RunProgress key={route.id} id={route.id} mode={mode} />
+      </CostVisibility.Provider>
+    );
+  if (route.kind === "report")
+    return (
+      <CostVisibility.Provider value={showCosts}>
+        <ReportReader key={route.id} id={route.id} mode={mode} />
+      </CostVisibility.Provider>
+    );
   if (route.kind === "signal") return <SignalLive profileRevision={signalProfileRevision} />;
   return <PageNotFound readOnly={readOnly} />;
 }
