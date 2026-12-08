@@ -58,7 +58,7 @@ export function ConfidenceGauge({ value, band }: { value: number; band: string }
         aria-valuenow={value}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-ds-full border border-border-subtle bg-surface-subtle px-2.5 py-1 text-small font-medium text-text-secondary"
+        className="inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-ds-full border border-border-subtle bg-surface-subtle px-2.5 py-1 text-small font-medium text-text-small-strong"
       >
         <span className="font-semibold text-text-primary tabular-nums">{value}</span>
         <span aria-hidden="true">{" · "}</span>

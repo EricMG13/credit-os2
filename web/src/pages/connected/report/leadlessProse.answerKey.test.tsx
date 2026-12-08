@@ -1,8 +1,7 @@
-// S2 answer key, Item I (coordinator ruling 2026-12-02, extends O-20): a lead-less paragraph in ANY
-// module prose section is drawn in full; "Read more" exists only for a paragraph with a written
-// `Lead:` line. Surfaces: the Modules page prose tile (ModuleProse), the passage blocks of
-// ModuleFrame, and the slot passage (leads/kit/slotContent).
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+// Controller answer key re-keyed under docs/rulings/2026-12-08-shaped-credit-narrative.md (amends
+// D-34 & G-4): both lead-less paragraphs and Lead-line paragraphs draw their claim and supporting
+// body visibly open (no zero-line "Read more" collapse), stripping the "Lead:" prefix.
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { RunContext } from "@/pages/library/parts/RunContext";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
@@ -113,16 +112,14 @@ for (const [name, draw] of [
     expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
   });
 
-  it(`${name}: a paragraph with a Lead line shows the lead and Read more opens the body as written`, () => {
+  it(`${name}: a paragraph with a Lead line shows both the lead and supporting body openly with no Read more`, () => {
     draw(CONTRARY, [LONG, LED]);
     expect(paragraphOf("Maturities are manageable until the second year.")).toBeVisible();
     expect(screen.getByText("Pricing is the open point")).toBeVisible();
-    const more = screen.getAllByRole("button", { name: "Read more" });
-    expect(more).toHaveLength(1);
-    fireEvent.click(more[0] as HTMLElement);
     expect(
       screen.getByText("The sponsor has funded gaps before. Terms are untested."),
     ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
     expect(within(document.body).queryByText("Lead:", { exact: false })).toBeNull();
   });
 }

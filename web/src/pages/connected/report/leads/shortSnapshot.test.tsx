@@ -596,7 +596,8 @@ This additional passage belongs in Records.
         ? ["Bottom line", "Key figures", "Findings", "Records"]
         : ["Bottom line", "Findings", "Records"], // G-5: no entry for an unfilled slot
     );
-    expect(screen.getByText("Synthetic fixture only. No issuer conclusion is made.")).toBeVisible();
+    expect(screen.getByText("Synthetic fixture only.")).toBeVisible();
+    expect(screen.getByText("No issuer conclusion is made.")).toBeVisible();
     const findings = within(regionNamed("Findings")); // G-6
     // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open.
     expect(findings.queryByText("Key findings", { selector: "summary" })).toBeNull();

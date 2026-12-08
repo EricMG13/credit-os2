@@ -1,7 +1,7 @@
-// Answer key S3, coordinator item C-S2-I2 (lead-less prose, C-O20 and C-S2-18 revised): in a
-// module section, a paragraph with no `Lead:` line is drawn in full, never behind a control named
-// by its section heading; "Read more" appears only on a paragraph with a `Lead:` line, whose lead
-// is always visible (G-4). The implementer does not edit this file.
+// Controller answer key re-keyed under docs/rulings/2026-12-08-shaped-credit-narrative.md (amends
+// D-34 & G-4): both lead-less paragraphs and Lead-line paragraphs draw their body visibly open
+// without a zero-line "Read more" collapse or <details> summary; long supporting bodies clamp at 3
+// lines with an inline More/Less toggle (aria-expanded). The implementer does not edit this file.
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,23 +43,31 @@ describe("C-S2-I2 a lead-less paragraph in a module section", () => {
   });
 });
 
-describe("C-S2-I2 a paragraph with a Lead line", () => {
+describe("C-S2-I2 a paragraph with a Lead line (2026-12-08 ruling: open shaped narrative)", () => {
   const led = "Lead: Liquidity holds\nCash covers two years of maturities.";
 
-  it("shows its lead, and Read more opens the paragraph", () => {
+  it("shows both its lead and short supporting body openly with no Read more collapse", () => {
     draw(led);
     expect(screen.getByText("Liquidity holds")).toBeVisible();
-    expect(screen.queryByText("Cash covers two years of maturities.")).not.toBeVisible();
-    const more = screen.getByRole("button", { name: "Read more" });
+    expect(screen.getByText("Cash covers two years of maturities.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
+  });
+
+  it("applies the 3-line visual clamp toggle (More/Less) when the supporting body is long", () => {
+    const longBody =
+      "Cash balances and undrawn revolving commitments together cover more than twenty-four months of scheduled debt service, interest expense, and maintenance capital expenditures even under a severe downturn scenario with compressed operating margins and higher working capital outflows across all segments.";
+    draw(`Lead: Liquidity holds\n${longBody}`);
+    expect(screen.getByText("Liquidity holds")).toBeVisible();
+    expect(screen.getByText(longBody)).toBeVisible();
+    const more = screen.getByRole("button", { name: "More" });
     expect(more).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(more);
-    expect(more).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Cash covers two years of maturities.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Less" })).toHaveAttribute("aria-expanded", "true");
   });
 });
 
-// C-S3-13: on the module page, a Contrary evidence paragraph with a Lead line (proof CP-5) has its
-// own Read more, beside the Key findings one; it opens that paragraph and no other.
+// C-S3-13 (updated under 2026-12-08 ruling): CP-5 Contrary evidence with a Lead line renders both
+// its lead and short supporting body visibly open on the module page without requiring a click.
 describe("C-S3-13 CP-5 Contrary evidence with a Lead line", () => {
   const CP5 = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -86,20 +94,10 @@ describe("C-S3-13 CP-5 Contrary evidence with a Lead line", () => {
     render(<Modules snapshot={{ chips: {} } as Snapshot} run={run} view={view} module="CP-5" />);
   };
 
-  it("shows the lead, and its own Read more opens the paragraph", () => {
+  it("shows both the lead and the short supporting body openly without Read more", () => {
     page();
     expect(screen.getByText(LEAD)).toBeVisible();
-    const panelOf = (button: HTMLElement) =>
-      document.getElementById(button.getAttribute("aria-controls") ?? "");
-    // Open each Read more in turn; the paragraph's own control is the one whose panel holds it.
-    const own = screen.getAllByRole("button", { name: "Read more" }).find((button) => {
-      fireEvent.click(button);
-      const holds = panelOf(button)?.textContent.includes(BODY) ?? false;
-      if (!holds) fireEvent.click(button);
-      return holds;
-    });
-    expect(own, "a Read more whose panel holds the Contrary evidence paragraph").toBeDefined();
-    expect(own).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(BODY)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
   });
 });

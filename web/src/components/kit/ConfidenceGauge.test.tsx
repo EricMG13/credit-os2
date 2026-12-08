@@ -49,7 +49,7 @@ it("draws a compact neutral pill instead of an empty ring for 0 Insufficient Inf
 
   const gauge = container.querySelector("[data-gauge]");
   expect(gauge).toBe(meter);
-  expect(gauge).toHaveClass("border-border-subtle", "bg-surface-subtle", "text-text-secondary");
+  expect(gauge).toHaveClass("border-border-subtle", "bg-surface-subtle", "text-text-small-strong");
   expect(gauge).toHaveTextContent("0 · Insufficient Information");
   expect(screen.getByText("0", { exact: true })).toBeVisible();
   expect(screen.getByText("Insufficient Information", { exact: true })).toBeVisible();

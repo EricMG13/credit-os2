@@ -1,8 +1,7 @@
-// C-S2-I2 (C-O20, C-S2-18 revised; ruling 2026-12-01-lead-less-prose): in each module page whose
-// slots draw findings through FindingParagraph, a paragraph with no `Lead:` line is drawn in full,
-// never behind a <details> or a control named by its section heading. A paragraph with a `Lead:`
-// line shows the lead and its own "Read more".
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+// Under docs/rulings/2026-12-08-shaped-credit-narrative.md (amending D-34 & G-4): in each module
+// page whose slots draw findings through FindingParagraph, both lead-less paragraphs and paragraphs
+// with a Lead line render openly via ShapedNarrative (no zero-line "Read more" or <details>).
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { Modules } from "../Modules";
 import { leadProps, markdownHandoff } from "./lead.fixture";
@@ -46,7 +45,7 @@ it("CP-1A: a lead-less paragraph is drawn in full", () => {
   );
 });
 
-it("CP-2G: a lead-less paragraph is drawn in full, and a led one opens with Read more", () => {
+it("CP-2G: both lead-less and led paragraphs render openly without Read more", () => {
   page(
     "CP-2G",
     "Forward view",
@@ -54,13 +53,8 @@ it("CP-2G: a lead-less paragraph is drawn in full, and a led one opens with Read
   );
   expectDrawnInFull("A receipts shortfall would reverse the case.", "Against the view");
   expect(screen.getByText("Cash follows the stated case")).toBeVisible();
-  const body = screen.getByText("Cash improves with higher receipts.");
-  expect(body).not.toBeVisible();
-  const more = screen.getByRole("button", { name: "Read more" });
-  expect(more).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(more);
-  expect(more).toHaveAttribute("aria-expanded", "true");
-  expect(body).toBeVisible();
+  expect(screen.getByText("Cash improves with higher receipts.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
 });
 
 it("CP-2A: a lead-less paragraph is drawn in full", () => {
@@ -116,17 +110,14 @@ it("CP-2G: two lead-less sections each keep their own heading", () => {
   expectDrawnInFull("A receipts shortfall would reverse the case.", "Against the view");
 });
 
-it("CP-2A: a led paragraph shows its lead and its own Read more", () => {
+it("CP-2A: a led paragraph renders its lead and supporting body openly with no Read more", () => {
   page(
     "CP-2A",
     "Downside",
     `${FOUND}### Against the view\n\nLead: Outages deepen the shortfall\nA longer outage would deepen the shortfall.\n`,
   );
   expect(screen.getByText("Outages deepen the shortfall")).toBeVisible();
-  const body = screen.getByText("A longer outage would deepen the shortfall.");
-  expect(body).not.toBeVisible();
+  expect(screen.getByText("A longer outage would deepen the shortfall.")).toBeVisible();
   expect(screen.queryByText("Against the view", { selector: "summary" })).toBeNull();
-  const more = screen.getByRole("button", { name: "Read more" });
-  fireEvent.click(more);
-  expect(body).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
 });

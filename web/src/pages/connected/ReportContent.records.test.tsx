@@ -230,8 +230,10 @@ describe("coded registers leave the module page", () => {
 });
 
 // Sentences copied from tests/fixtures/esg/CP-2E-h4.md lines 132-136 and 223-234 (retained TDG handoff).
-const DEBT_SENTENCE =
-  "All debt amounts below retain the annual filing's reporting precision. Credit-spread exposure remains even where the base rate is hedged; instrument-specific allocation of portfolio derivatives is not supplied.";
+const DEBT_HEAD = "All debt amounts below retain the annual filing's reporting precision.";
+const DEBT_BODY =
+  "Credit-spread exposure remains even where the base rate is hedged; instrument-specific allocation of portfolio derivatives is not supplied.";
+const DEBT_SENTENCE = `${DEBT_HEAD} ${DEBT_BODY}`;
 const MACRO_SENTENCE =
   "Macro Risk Level is Moderate. Current fixed coupons and effective derivatives limit a defined rate shock relative to historical FCF, but inflation recovery and future hedge replacement are not assured. Rates, FX & hedging is completed with limitations; numerical FX/input-cost shocks and a single reconciled forward interest result remain restricted.";
 const codedWith = (heading: string, line: number, body: string, headers: string[]): Section => ({
@@ -274,10 +276,12 @@ describe("prose in a coded section goes with its table", () => {
   it("draws a table's note with its table, once, under the title without the code and its dash", () => {
     page(coded());
     // Closed, the page draws neither the tables nor their notes: a note belongs to its table.
-    expect(screen.queryByText(DEBT_SENTENCE)).toBeNull();
+    expect(screen.queryByText(DEBT_HEAD)).toBeNull();
+    expect(screen.queryByText(DEBT_BODY)).toBeNull();
     expect(screen.queryByRole("region", { name: "Debt and rate exposure" })).toBeNull();
     openRecords();
-    expect(screen.getAllByText(DEBT_SENTENCE)).toHaveLength(1);
+    expect(screen.getAllByText(DEBT_HEAD)).toHaveLength(1);
+    expect(screen.getAllByText(DEBT_BODY)).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "Debt and rate exposure" })).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("T2F.2");
     expect(screen.getByRole("columnheader", { name: "Amount" })).toBeInTheDocument();
@@ -297,7 +301,8 @@ describe("prose in a coded section goes with its table", () => {
       /T2F|\u2014/,
     );
     // The note is drawn once, with its table.
-    expect(screen.getAllByText(DEBT_SENTENCE)).toHaveLength(1);
+    expect(screen.getAllByText(DEBT_HEAD)).toHaveLength(1);
+    expect(screen.getAllByText(DEBT_BODY)).toHaveLength(1);
   });
 
   it("keeps a promoted section whole in the records when the module's lead draws its figures", () => {

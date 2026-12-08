@@ -212,13 +212,12 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
     expect(findings.queryByText(heading, { selector: "summary" })).toBeNull(); // C-S2-I3
     expect(findings.getByText(heading).closest("details")).toBeNull(); // C-S2-I3
   }
+  expect(findings.getByText("Final Sizing Posture: Requires More Work.")).toBeVisible();
   expect(
-    findings.getByText(
-      /Final Sizing Posture: Requires More Work.*no supported inclusion, resizing or maintenance instruction/,
-    ),
+    findings.getByText(/no supported inclusion, resizing or maintenance instruction/),
   ).toBeVisible();
   expect(
-    findings.getByText(/Final Sizing Posture: Requires More Work/).closest("details"),
+    findings.getByText("Final Sizing Posture: Requires More Work.").closest("details"),
   ).toBeNull(); // C-S2-I3
   expect(
     findings.getByText(

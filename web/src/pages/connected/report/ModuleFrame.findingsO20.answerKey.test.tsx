@@ -1,7 +1,7 @@
-// S2 answer key T8b (O-20, rulings 18 and 22): lead-less paragraphs are drawn in full; "Read more"
-// exists only for a paragraph with a Lead line; written order is kept; one trace control per
-// paragraph; every key finding is drawn in full, none behind "Show N more" (ruling 18, revised).
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+// Controller answer key re-keyed under docs/rulings/2026-12-08-shaped-credit-narrative.md (amends
+// D-34 & G-4): both lead-less and Lead-line paragraphs draw openly without "Read more"; written
+// order, numbering, and one trace control per paragraph hold; none behind "Show N more".
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -71,22 +71,19 @@ it("draws lead-less Bottom line paragraphs in full", () => {
   expect(screen.getByText("A second paragraph.")).toBeVisible();
 });
 
-it("keeps written order in a mixed section and opens only the led paragraph", () => {
+it("keeps written order in a mixed section and renders the led paragraph openly with no Read more", () => {
   page([], ["Alpha stands.", "Lead: Beta lead\nBeta body.", "Gamma stands."]);
   const a = screen.getByText("Alpha stands.");
   const b = screen.getByText("Beta lead");
+  const body = screen.getByText("Beta body.");
   const c = screen.getByText("Gamma stands.");
   expect(a).toBeVisible();
+  expect(b).toBeVisible();
+  expect(body).toBeVisible();
   expect(c).toBeVisible();
   expect(position(a, b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(position(b, c) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const more = screen.getAllByRole("button", { name: "Read more" });
-  expect(more).toHaveLength(1);
-  expect(more[0]).toHaveAttribute("aria-expanded");
-  const body = screen.queryByText("Beta body.");
-  if (body) expect(body).not.toBeVisible();
-  fireEvent.click(more[0] as HTMLElement);
-  expect(screen.getByText("Beta body.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
   const numbers = ["1.", "2.", "3."].map((n) =>
     screen.getAllByText(n, { exact: false }).find((el) => el.textContent.trim() === n),
   );
