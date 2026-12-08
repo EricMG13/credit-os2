@@ -11,6 +11,7 @@ import {
   type Activity,
   type EndedRun,
 } from "../pages/connected/api";
+import { readCompletedReports, type CompletedReport } from "../pages/connected/runActivityParts";
 import { stamp } from "../pages/connected/runFigures";
 import { CleanEmptyState, CleanErrorState } from "./Limitations";
 import {
@@ -21,6 +22,76 @@ import {
 } from "./screenNotifications";
 
 const READ_AT_STORAGE_KEY = "credit-os:notifications-read-at";
+const CLEARED_RUNS_STORAGE_KEY = "credit-os:notifications-cleared-runs";
+const DATED_RUN_ID = /^(\d{8}-\d{6})-(\d+)\b/;
+
+function compareDatedRunIds(a: string, b: string): number {
+  const ma = DATED_RUN_ID.exec(a);
+  const mb = DATED_RUN_ID.exec(b);
+  if (!ma || !mb) return 0;
+  const [, dateA = "", seqAStr = "0"] = ma;
+  const [, dateB = "", seqBStr = "0"] = mb;
+  if (dateA !== dateB) return dateA > dateB ? 1 : -1;
+  const seqA = Number(seqAStr);
+  const seqB = Number(seqBStr);
+  return seqA === seqB ? 0 : seqA > seqB ? 1 : -1;
+}
+
+const clearedRunKey = (run: EndedRun): string => `${run.id}@${run.ended_at}`;
+
+function readClearedRuns(): Set<string> {
+  try {
+    if (typeof window === "undefined") return new Set();
+    const raw = window.localStorage.getItem(CLEARED_RUNS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((item): item is string => typeof item === "string"))
+      : new Set();
+  } catch (error: unknown) {
+    // Fail-open when browser storage is blocked or corrupted in restricted contexts.
+    console.warn("Unable to read cleared notification runs from localStorage", error);
+    return new Set();
+  }
+}
+
+function writeClearedRuns(ids: ReadonlySet<string>): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(CLEARED_RUNS_STORAGE_KEY, JSON.stringify([...ids]));
+  } catch (error: unknown) {
+    // Fail-open when browser storage is blocked or full; in-memory state still updates.
+    console.warn("Unable to save cleared notification runs to localStorage", error);
+  }
+}
+
+function maxTimestamp(...values: (string | undefined)[]): string {
+  let best: string | undefined;
+  let bestMs = Number.NEGATIVE_INFINITY;
+  for (const value of values) {
+    if (!value) continue;
+    const ms = Date.parse(value);
+    if (!Number.isNaN(ms) && ms > bestMs) {
+      bestMs = ms;
+      best = value;
+    }
+  }
+  return best ?? new Date().toISOString();
+}
+
+function isSupersededByReport(
+  run: EndedRun & { active_resume?: string },
+  reports: readonly CompletedReport[] | null,
+): boolean {
+  if (run.active_resume) return true;
+  if (!reports || !DATED_RUN_ID.test(run.id)) return false;
+  return reports.some(
+    (report) =>
+      compareDatedRunIds(report.id, run.id) > 0 &&
+      report.pathway === run.pathway &&
+      report.issuer.trim().toLowerCase() === run.issuer_name.trim().toLowerCase(),
+  );
+}
 
 /** How often the closed bell reads the unread count again (R17-32), besides on mount and focus. */
 const UNREAD_POLL_MS = 60_000;
@@ -193,6 +264,8 @@ export function NotificationsBell({
   // The drawer's own screen read: "All caught up" needs it done and not failed (E-SH-05).
   const [screensRead, setScreensRead] = useState<"pending" | "done" | "failed">("pending");
   const [readAt, setReadAt] = useState<string | null>(() => readStoredReadAt());
+  const [clearedRunIds, setClearedRunIds] = useState<Set<string>>(() => readClearedRuns());
+  const [reports, setReports] = useState<CompletedReport[] | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const quietRef = useRef<AbortController | null>(null);
 
@@ -228,9 +301,13 @@ export function NotificationsBell({
       },
     );
     try {
-      const next = await getActivity(controller.signal);
+      const [next, nextReports] = await Promise.all([
+        getActivity(controller.signal),
+        readCompletedReports(controller.signal),
+      ]);
       if (controller.signal.aborted) return;
       setActivity(next);
+      if (nextReports !== null) setReports(nextReports);
     } catch (failure: unknown) {
       if (
         controller.signal.aborted ||
@@ -273,7 +350,10 @@ export function NotificationsBell({
   if (readOnly) return null;
 
   const liveRuns = activity?.runs ?? [];
-  const endedRuns = activity?.ended ?? [];
+  const rawEndedRuns = (activity?.ended ?? []) as (EndedRun & { active_resume?: string })[];
+  const endedRuns = rawEndedRuns.filter(
+    (run) => !clearedRunIds.has(clearedRunKey(run)) && !isSupersededByReport(run, reports),
+  );
   const screenItems = screens ?? [];
   const screenUnread = screenItems.filter((item) => !item.read).length;
   const runUnread = activity
@@ -283,9 +363,13 @@ export function NotificationsBell({
   const unreadCount = runUnread + screenUnread;
 
   const markAllRead = () => {
-    // The run marker moves only when run activity was loaded: it is that list's timestamp.
+    // Advance past every visible item timestamp so clock or snapshot skew never leaves stale unread counts.
     if (activity) {
-      const now = (activity.updated && activity.updated.trim()) || new Date().toISOString();
+      const now = maxTimestamp(
+        activity.updated,
+        ...liveRuns.map((run) => run.started_at),
+        ...endedRuns.map((run) => run.ended_at),
+      );
       setReadAt(now);
       writeStoredReadAt(now);
     }
@@ -306,6 +390,14 @@ export function NotificationsBell({
         setScreensError(MARK_FAILED);
       },
     );
+  };
+
+  const clearResolved = () => {
+    if (endedRuns.length === 0) return;
+    const next = new Set(clearedRunIds);
+    for (const run of endedRuns) next.add(clearedRunKey(run));
+    setClearedRunIds(next);
+    writeClearedRuns(next);
   };
 
   // Following a link marks that notification read (R17-41): the request is sent with keepalive
@@ -382,6 +474,14 @@ export function NotificationsBell({
                   onPress={markAllRead}
                 >
                   Mark all read
+                </Button>
+                <Button
+                  size="sm"
+                  color="tertiary"
+                  isDisabled={endedRuns.length === 0}
+                  onPress={clearResolved}
+                >
+                  Clear resolved
                 </Button>
                 <Button
                   size="sm"

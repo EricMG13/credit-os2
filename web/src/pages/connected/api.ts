@@ -282,7 +282,7 @@ export type ConnectedRun = {
   module_outputs?:
     | {
         module: string;
-        assessment: "not-assessable" | "readable" | null;
+        assessment: "not-assessable" | "delivered-with-gaps" | "readable" | null;
         provenance: "retained-response" | "new-response" | null;
         response_sha256: string | null;
       }[]
@@ -328,6 +328,8 @@ type ReportEntry = {
   pathway: string;
   /** Designated published outputs explicitly marked not assessable; absent in older replies. */
   not_assessable?: string[];
+  /** Designated published outputs delivered with chart gaps or Restricted/Draft Only status. */
+  delivered_with_gaps?: string[];
 };
 export class RequestError extends Error {
   constructor(

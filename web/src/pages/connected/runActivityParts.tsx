@@ -12,7 +12,7 @@ import {
   type LiveRun,
 } from "./api";
 import { Figure, Tile } from "./report/overview/Tile";
-import { finishedFigure, stamp } from "./runFigures";
+import { finishedFigure, shortAsOfDate, stamp } from "./runFigures";
 import { Meter } from "./runMeter";
 
 export type LiveRunWithResume = LiveRun & { resumed_from?: string };
@@ -21,6 +21,45 @@ export type EndedRunWithResume = EndedRun & {
   active_resume?: string;
   resumed_from?: string;
 };
+
+export type CompletedReport = {
+  id: string;
+  issuer: string;
+  asOf: string;
+  pathway: string;
+  not_assessable?: string[];
+  delivered_with_gaps?: string[];
+};
+
+/** Best-effort read of published reports; returns null on 404/failure so /runs and Notifications stay fail-open. */
+export async function readCompletedReports(signal: AbortSignal): Promise<CompletedReport[] | null> {
+  try {
+    const response = await fetch("/connected/reports", { signal });
+    if (!response.ok) return null;
+    const payload: unknown = await response.json();
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      !Array.isArray((payload as { reports?: unknown }).reports)
+    ) {
+      return null;
+    }
+    return (payload as { reports: unknown[] }).reports
+      .filter(
+        (entry): entry is CompletedReport =>
+          typeof entry === "object" &&
+          entry !== null &&
+          typeof (entry as CompletedReport).id === "string" &&
+          typeof (entry as CompletedReport).issuer === "string" &&
+          typeof (entry as CompletedReport).asOf === "string" &&
+          typeof (entry as CompletedReport).pathway === "string",
+      )
+      .slice()
+      .sort((a, b) => b.id.localeCompare(a.id));
+  } catch {
+    return null;
+  }
+}
 
 const ENDED = {
   failed: "Failed",
@@ -65,7 +104,7 @@ export function RunGroup({
   children,
 }: {
   title: string;
-  group: LiveRun["status"] | "ended";
+  group: LiveRun["status"] | "ended" | "completed";
   count: number;
   intro?: ReactNode;
   children: ReactNode;
@@ -183,7 +222,7 @@ export function WaitingRow({ run, held }: { run: LiveRunWithResume; held: string
 /** A run that stopped without a report: its state, when, and the reason in words on the row. */
 export function EndedRow({ run, canPrepare }: { run: EndedRunWithResume; canPrepare: boolean }) {
   const reason = (
-    <p className="reading-copy text-small text-text-secondary wrap-anywhere">
+    <p className="reading-copy max-w-prose text-small text-text-secondary wrap-anywhere">
       {serviceText(run.reason, run.pathway) || "The run record gives no reason."}
     </p>
   );
@@ -244,6 +283,62 @@ export function EndedRow({ run, canPrepare }: { run: EndedRunWithResume; canPrep
       ) : (
         reason
       )}
+    </li>
+  );
+}
+
+/** A completed run with a published report: issuer report link, assessment status, pathway and run details. */
+export function CompletedRow({ report }: { report: CompletedReport }) {
+  const blockedCount = report.not_assessable?.length ?? 0;
+  const gapCount = report.delivered_with_gaps?.length ?? 0;
+  const hasGaps = blockedCount > 0 || gapCount > 0;
+  const summaryNotes = [
+    blockedCount > 0
+      ? blockedCount === 1
+        ? "1 module marked not assessable"
+        : `${String(blockedCount)} modules marked not assessable`
+      : null,
+    gapCount > 0
+      ? gapCount === 1
+        ? "1 module delivered with gaps"
+        : `${String(gapCount)} modules delivered with gaps`
+      : null,
+  ].filter((line): line is string => line !== null);
+  return (
+    <li
+      data-run-path={runPath(report)}
+      className={`${ROW} md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.6fr)_auto] md:items-center`}
+    >
+      <div className="flex min-w-0 flex-col gap-1">
+        <TextLink
+          href={`/report/${encodeURIComponent(report.id)}`}
+          className="min-h-8 items-center whitespace-normal wrap-break-word max-[480px]:min-h-11"
+        >
+          {report.issuer || "Issuer not named"}
+        </TextLink>
+        {summaryNotes.length > 0 && (
+          <p className="reading-copy max-w-prose text-caption text-text-secondary">
+            {`${summaryNotes.join("; ")}.`}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <StatusBadge set="Module state" state={hasGaps ? "Delivered with gaps" : "Delivered"} />
+        <Badge color="gray">{pathwayName(report.pathway)}</Badge>
+        {report.asOf && (
+          <span className="text-caption text-text-tertiary">
+            As of <time className="tabular-nums">{shortAsOfDate(report.asOf)}</time>
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 md:justify-end">
+        <TextLink
+          href={runPath(report)}
+          className="min-h-8 items-center font-normal text-text-secondary max-[480px]:min-h-11"
+        >
+          Run details
+        </TextLink>
+      </div>
     </li>
   );
 }
