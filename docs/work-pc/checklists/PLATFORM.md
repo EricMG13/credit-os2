@@ -43,12 +43,15 @@ own: its rows close at gates 1, 2, 4 and 5 as marked.
 |---|---|---|---|---|---|
 | P20 | All seven integrations are live, or replaced by an approved alternative | Status line per integration from the Signal and Report checklists; each switch logged with who refused and who approved | Assistant | 4 | |
 | P21 | A backup can be restored | Consistent SQLite backup after a clean stop, restored to a pilot copy, service started on it | Assistant | 4 | |
-| P22 | One service owns the live root | One process; no legacy writer or old queue attached; old queued jobs reviewed one by one, none resubmitted | Assistant | 4 | |
+| P22 | One service owns the live root | One process; no legacy writer or old queue attached; old queued jobs, cached quotes and unsettled provider holds reviewed one by one, none resubmitted | Assistant | 4 | |
 | P23 | The release holds only what the app needs | Clean-copy launch and smoke check (prompt step 9); none of the excluded kinds present; `RELEASE-MANIFEST.md` written | Assistant | 5 | |
 | P24 | The share copy is exact and read-only | Every file hash on `<SHARE>` matches the manifest; IT confirms read-only | Assistant, IT | 5 | |
 | P25 | The host runs from the share with data on its local disk | Service launched from `<SHARE>`; root, stores and accounts on the local disk; nothing new on `<SHARE>` after a restart and a smoke check | Assistant | 5 | |
 | P26 | A colleague can use the live app | Sign-in, open a report and a source, reach the run summary, open Signal | Person, on a colleague's PC | 5 | |
 | P27 | The next update has a baseline | `manifest.json` and the changed-file list with hashes saved in `<RECORD>` | Assistant | 5 | |
+| P28 | Legacy data is migrated safely | On a copy, reconcile issuer IDs, case kind, as-of date, source hashes and quarantine status, and check old publications, before promoting anything | Assistant | 4 | |
+| P29 | The gates and input validators pass on this PC | `npm run gates` with `CI=true`; `deploy-vii validate-input <kind> <file|folder>...` with kind `portfolio`, `portfolio-exports` (alias `portfolio-export`) or `rv`; `--as-of YYYY-MM-DD` for `portfolio` and `portfolio-exports` (checks dates against the run's as-of); `--json` prints the report as JSON; one good and one invalid fixture per kind; exits 0 on a good fixture, 1 on an invalid input and 2 on a usage error; exit codes kept | Assistant | | |
+| P30 | Parallel execution stays off and IT's limits are known | Parallel execution off until separately authorised and proven; IT's Entra deadlines and request limits checked and recorded | Assistant, IT | 2 | |
 
 ## Prove Windows PDF resource limits
 
