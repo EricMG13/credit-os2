@@ -1,0 +1,1222 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 42ce9918f..3867b8265 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Last items C-b1b (#588): run detail, run page and resume preview hide costs from non-admins (C3a second half, C4c; mx-adversary M2 from #587)
++Gates (as the PR reports): AK-C4 failed first on the base; targeted pytest pass; quality gate and `--checks security` 0; lint, typecheck, prettier pass. PR manager (D470): merged #587 + main; RunProgress.tsx conflict with the #594 sweep refactor resolved by mx-feature, role gating re-applied in `RunPipelineTile` and `RunProgressFallback`; tsc, eslint 0; 13 vitest files / 116 tests incl. `costVisibility.answerKey.test.tsx` pass. Ledger line added by the PR manager; the implementing agent was not recorded by its session.
++- C3a second half, C4c: agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded
++- Not verified: browser AK-C16 and Impeccable; `/activity.js` and listing cost fields (C-b2); full suite (weekly CI).
++
+ ## 2026-12-08 — Last items C-b1a2 (#587): run costs hidden from non-admins (spec §6; D363, D379; splits D440, D442)
+ Gates: quality gate 0; security gate 0; AK-C1 failed first on main; AK-C1/2/3/5/6/13/14 service tests and AK-C15 page test passed; mutmut on the gate 10/10 killed; size 761 vs C-b1a1. `proof:connected` Chrome and Edge pass at cad6db952; built-in browser: analyst context, Purpose and Review show no cap, estimate, meter or USD; Admin context keeps `submission_caps_usd`. CI fast-tests shard 2 failed once on `test_coverage_perf_budget` (concurrency p95 ~550 ms on the runner); the test passed locally on this head and on #586's, and the failed job was re-run. Reviews: mx-precise PASS (2 Lows parked); mx-adversary 2 Medium + 1 Low → fix round 1 (idempotent analyst resubmit, figure-free cap refusal) → re-review PASS, 5 probes exit 0; coordinator confidence-review, tournament, sweep: M2 (resume preview) moved to C-b1b, `/activity.js` to C-b2 (D441); pre-merge (mx-architect) PASS, 3 Lows parked; /code-review 4 nits, parked; /security-review no finding at or above the bar.
+ - C3a (context, summary, Submit), C4a cost half, C5: agent=mx-feature fix-rounds=1 gates-first-pass=unrecorded (the implementer's first-run gate report was not kept).
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index b3dca54b0..59e7bed1c 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -386,6 +386,16 @@ def _require_writable(read_only: bool) -> None:
+         raise http_base.refuse(405, "read-only retained preview")
+ 
+ 
++def _activity_reply(layout: Layout, run_id: str | None, show_costs: bool) -> http_base.Reply:
++    """One run by its ID, or the runs in progress; a non-Admin's one-run reply has no figure."""
++    if not run_id:
++        return run_activity.listing(layout)
++    one = run_activity.reply(layout, run_id)
++    if show_costs:
++        return one
++    return http_base.Reply(one.status, without_costs(one.body), one.headers)
++
++
+ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
+     layout: Layout,
+     url: SplitResult,
+@@ -412,7 +422,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
+             answer["run_access"] = run_access
+         return http_base.Reply(200, answer)
+     if match := RUN_ACTIVITY.fullmatch(path):  # one run by its ID, or the runs in progress
+-        return run_activity.reply(layout, match[1]) if match[1] else run_activity.listing(layout)
++        return _activity_reply(layout, match[1], show_costs)
+     if path == "/connected/library":
+         return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
+     if path == "/connected/snapshot":
+diff --git a/src/deploy_workflow/accounts/cost_visibility.py b/src/deploy_workflow/accounts/cost_visibility.py
+index a2e93ff88..b512ea914 100644
+--- a/src/deploy_workflow/accounts/cost_visibility.py
++++ b/src/deploy_workflow/accounts/cost_visibility.py
+@@ -15,7 +15,22 @@ from deploy_workflow.accounts import store
+ 
+ # The top-level reply keys that carry a cost figure (spec 6.2, rows 1-5 and 7).
+ COST_KEYS = frozenset(
+-    {"cap", "estimate", "submission_caps_usd", "spent", "settled_spent", "held", "cap_usd"}
++    {
++        "cap",
++        "estimate",
++        "submission_caps_usd",
++        "spent",
++        "settled_spent",
++        "held",
++        "cap_usd",
++        # The resume preview (row 3): the limit, its ceiling, the hold and the spend so far.
++        "cap_ceiling",
++        "previous_cap",
++        "hold",
++        "estimated_remaining",
++        "previous_spent",
++        "previous_unsettled",
++    }
+ )
+ 
+ 
+diff --git a/src/deploy_workflow/run_start/service.py b/src/deploy_workflow/run_start/service.py
+index f865c029e..93b29ca58 100644
+--- a/src/deploy_workflow/run_start/service.py
++++ b/src/deploy_workflow/run_start/service.py
+@@ -782,7 +782,7 @@ class Handler(http_base.Handler):
+         )
+         if isinstance(preview.get("reason"), str):
+             preview["reason"] = served_reason(self._layout, preview["reason"])
+-        return preview
++        return preview if self.may_see_costs() else without_costs(preview)
+ 
+     def _resume(self, run_id: str, body: Any) -> None:
+         if not isinstance(body, dict) or body.get("approved") is not True:
+diff --git a/tests/test_cost_visibility_answer_key.py b/tests/test_cost_visibility_answer_key.py
+index dc971a060..8bacc40c8 100644
+--- a/tests/test_cost_visibility_answer_key.py
++++ b/tests/test_cost_visibility_answer_key.py
+@@ -308,3 +308,59 @@ def test_a_concurrent_summary_between_bind_and_record_leaks_no_figure(app, monke
+     _, reply = _submit(server, sid, full, summary["digest"])
+     assert "USD" not in str(reply), f"Analyst refusal states a figure: {reply}"
+     assert CHANGED in str(reply), reply
++
++
++# --- AK-C4: run detail ---------------------------------------------------------------------
++
++RUN_FIGURES = ("cap", "spent", "settled_spent", "held")
++
++
++@pytest.fixture
++def app_with_run() -> Iterator[tuple[Any, Path]]:
++    from deploy_workflow.inbox.layout import Layout
++    from deploy_workflow.model.budget import Budget
++
++    with short_folder() as name:
++        root, web, accounts = (Path(name) / d for d in ("root", "web", "accounts"))
++        root.mkdir(), web.mkdir(), (web / "index.html").write_text(PAGE, encoding="utf-8")
++        layout = Layout(root)
++        layout.state.mkdir(parents=True, exist_ok=True)
++        runs.save(
++            layout,
++            runs.Record(
++                id="ak-c4",
++                pathway="credit_snapshot",
++                folder="ak-c4",
++                status="running",
++                claimed_at="2026-12-07T08:00:00Z",
++            ),
++        )
++        live = layout.runs / "ak-c4"
++        live.mkdir(parents=True, exist_ok=True)
++        budget = Budget(Decimal(20), live / "live")
++        budget.reserve("a", Decimal(8), config_id="sol-medium")
++        budget.settle("a", Decimal("7.31"))
++        budget.reserve("b", Decimal("1.07"), config_id="sol-medium")
++        seat = {"gpt-6.1-sol": frozenset({"medium", "high"})}
++        with _served(
++            root, web, local_user="Eric Green", accounts_dir=accounts, copilot_models=seat
++        ) as server:
++            yield server, accounts
++
++
++@pytest.mark.parametrize("role", ["analyst", "reader"])
++def test_ak_c4_run_detail_has_no_figures_for_a_non_admin(app_with_run, role) -> None:
++    server, accounts = app_with_run
++    _role(accounts, role)
++    status, run = _call(server, "GET", "/connected/activity/ak-c4")
++    assert status == 200
++    assert not [key for key in RUN_FIGURES if key in run]
++    assert {"held_reason", "modules", "events"} <= run.keys()
++
++
++def test_ak_c4_an_admin_run_detail_keeps_the_figures_as_on_main(app_with_run) -> None:
++    server, accounts = app_with_run
++    _role(accounts, "admin")
++    _, run = _call(server, "GET", "/connected/activity/ak-c4")
++    assert (run["spent"], run["settled_spent"], run["held"]) == ("8.38", "7.31", "1.07")
++    assert "cap" in run
+diff --git a/tests/test_cost_visibility_gate.py b/tests/test_cost_visibility_gate.py
+index 8208d3db3..39dee738d 100644
+--- a/tests/test_cost_visibility_gate.py
++++ b/tests/test_cost_visibility_gate.py
+@@ -42,4 +42,10 @@ def test_without_costs_removes_exactly_the_cost_keys_and_keeps_the_argument() ->
+         "settled_spent",
+         "held",
+         "cap_usd",
++        "cap_ceiling",
++        "previous_cap",
++        "hold",
++        "estimated_remaining",
++        "previous_spent",
++        "previous_unsettled",
+     }
+diff --git a/tests/test_run_fault_resume.py b/tests/test_run_fault_resume.py
+index edf34c5a7..0966045a3 100644
+--- a/tests/test_run_fault_resume.py
++++ b/tests/test_run_fault_resume.py
+@@ -1522,7 +1522,8 @@ def test_react_frontend_auth_and_readonly_resume(
+         assert preview["submitted_by"] == "Alice A"
+ 
+         payload = {"approved": True, "digest": preview["digest"], "submitted_by": "Forged Z"}
+-        cap_hdr = {service.SHOWN_CAP_HEADER: str(preview["cap"])}
++        assert "cap" not in preview  # a non-Admin is shown no figure and sends no X-Shown-Cap
++        cap_hdr: dict[str, str] = {}
+ 
+         # Second Analyst cannot reuse first Analyst's issued approval before or after submit
+         assert _http_call(port, "POST", path, payload, headers={**a2_hdr, **cap_hdr})[0] == 400
+@@ -1865,7 +1866,7 @@ def _post_resume_http(
+         "POST",
+         f"/api/runs/{run_id}/resume",
+         {"approved": True, "digest": preview["digest"], "submitted_by": submitted_by},
+-        headers={**hdr, service.SHOWN_CAP_HEADER: str(preview["cap"])},
++        headers=hdr,  # a signed-in Analyst is shown no cap and sends no X-Shown-Cap
+     )
+ 
+ 
+diff --git a/web/src/pages/connected/ConnectedApp.tsx b/web/src/pages/connected/ConnectedApp.tsx
+index a545eaf60..9b7254b23 100644
+--- a/web/src/pages/connected/ConnectedApp.tsx
++++ b/web/src/pages/connected/ConnectedApp.tsx
+@@ -24,6 +24,7 @@ import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
+ import { RunReadOnly } from "./RunReadOnly";
+ import { canStartRun, PreviewReport } from "./startAction";
+ import { readAccount } from "./account";
++import { CostVisibility } from "./costVisibility";
+ import { useGlobalPaletteItems } from "./paletteBridge";
+ 
+ type PageFile<P> = { default: ComponentType<P> };
+@@ -302,8 +303,20 @@ function CurrentPage({
+       />
+     );
+   if (route.kind === "run-list") return <RunActivity mode={mode} />;
+-  if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
+-  if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
++  // Only an Admin (or sign-in off) is shown a run's cap and spend (spec 6.3, C1).
++  const showCosts = !signedIn || admin;
++  if (route.kind === "run")
++    return (
++      <CostVisibility.Provider value={showCosts}>
++        <RunProgress key={route.id} id={route.id} mode={mode} />
++      </CostVisibility.Provider>
++    );
++  if (route.kind === "report")
++    return (
++      <CostVisibility.Provider value={showCosts}>
++        <ReportReader key={route.id} id={route.id} mode={mode} />
++      </CostVisibility.Provider>
++    );
+   if (route.kind === "signal") return <SignalLive profileRevision={signalProfileRevision} />;
+   return <PageNotFound readOnly={readOnly} />;
+ }
+diff --git a/web/src/pages/connected/RunProgress.tsx b/web/src/pages/connected/RunProgress.tsx
+index 325b4c6b1..581ac5f05 100644
+--- a/web/src/pages/connected/RunProgress.tsx
++++ b/web/src/pages/connected/RunProgress.tsx
+@@ -19,6 +19,7 @@ import {
+   type Mode,
+   type RunStatus,
+ } from "./api";
++import { useShowCosts } from "./costVisibility";
+ import { Breadcrumb } from "./layout";
+ import { Bento, Figure, GapNote, Tile, Well } from "./report/overview/Tile";
+ import {
+@@ -653,10 +654,11 @@ function RunPipelineTile({
+   checked?: string;
+   assessmentGaps: string[];
+ }) {
++  const showCosts = useShowCosts();
+   return (
+     <Tile span={12} label="Pipeline" className="cs-ops-card gap-2 p-3 sm:p-4">
+       <div className={HEADER_GRID}>
+-        <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />
++        {showCosts && <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />}
+         <div className={HEADER_BLOCK}>
+           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+             <h2 className="text-h4 font-medium text-text-primary">Module pipeline</h2>
+@@ -746,6 +748,7 @@ function RunActivityTile({
+ }
+ 
+ function RunProgressFallback({ problem }: { problem?: Problem }) {
++  const showCosts = useShowCosts();
+   return (
+     <div
+       role="status"
+@@ -755,11 +758,13 @@ function RunProgressFallback({ problem }: { problem?: Problem }) {
+       <Bento>
+         <Tile span={12} label="Pipeline, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
+           <div className={HEADER_GRID}>
+-            <section aria-label="Spend, loading" className={SPEND_BLOCK}>
+-              <Well className="border border-border-hairline p-3">
+-                {problem ? <GapNote>Spend is not known.</GapNote> : <Skeleton lines={3} />}
+-              </Well>
+-            </section>
++            {showCosts && (
++              <section aria-label="Spend, loading" className={SPEND_BLOCK}>
++                <Well className="border border-border-hairline p-3">
++                  {problem ? <GapNote>Spend is not known.</GapNote> : <Skeleton lines={3} />}
++                </Well>
++              </section>
++            )}
+             {/* A run that cannot be read is not loading: no skeleton beside its gaps. */}
+             {!problem && (
+               <div className={HEADER_BLOCK}>
+diff --git a/web/src/pages/connected/costVisibility.answerKey.test.tsx b/web/src/pages/connected/costVisibility.answerKey.test.tsx
+new file mode 100644
+index 000000000..fa0f1b9c4
+--- /dev/null
++++ b/web/src/pages/connected/costVisibility.answerKey.test.tsx
+@@ -0,0 +1,319 @@
++import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import type { ConnectedRun as Run } from "./api";
++import { CostVisibility } from "./costVisibility";
++import type { PublishedRun } from "./publishedReport";
++import { ReportRecord } from "./report/Record";
++import { RunProgress } from "./RunProgress";
++
++// AK-C16 (spec 2026-12-07-last-items, 6.4): a non-admin's run page and report record draw no
++// spend block and no "Cap usage" item, decided by the account's role and not by a missing field.
++
++const RUN_ID = "20261124-210000-01";
++const FIGURES = [
++  "Spend against the cap",
++  "Cap usage is unavailable",
++  "Cap is unavailable",
++  "Recorded cap",
++  "Cap usage",
++  "8.38",
++  "7.31",
++  "1.07",
++];
++
++const spendRun = {
++  id: RUN_ID,
++  status: "running",
++  issuer_name: "Northbridge",
++  as_of: "2025-03-31",
++  pathway: "credit_snapshot",
++  modules: [
++    ["CP-0", "done"],
++    ["CP-1", "running"],
++    ["Report", "waiting"],
++  ],
++  cap: "30",
++  spent: "8.38",
++  settled_spent: "7.31",
++  held: "1.07",
++  started_at: "2026-11-24T21:00:00Z",
++  observed_at: "2026-11-24T21:05:00Z",
++  events: [],
++};
++const record: Run = {
++  id: "case",
++  issuer_name: "Issuer",
++  as_of: "2026-11-17",
++  pathway: "credit_snapshot",
++  status: "finished",
++  reason: "",
++  modules: [],
++  observed_at: "2026-11-17T12:00:00Z",
++  execution: "live-provider",
++  cap: "30",
++  spent: "8.38",
++  settled_spent: "7.31",
++  held: "1.07",
++  events: [],
++};
++const published = {
++  folder: "case",
++  issuer: "Issuer",
++  title: "Issuer credit view",
++  period: "2026",
++  asOf: "2026-11-17",
++  pathway: "credit_snapshot",
++  modules: {},
++  record: { steps: [] },
++  evidence: {
++    sources: [],
++    unused: [],
++    unrecorded: [],
++    noSourcesModules: [],
++    handoffs: [],
++    downloads: [],
++    zip: null,
++    record: { hashes: [], instructions: [], calls: [], cap: "30" },
++  },
++} as unknown as PublishedRun;
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++function stub(body: unknown) {
++  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(body)));
++}
++
++function runPage(show: boolean) {
++  return render(
++    <CostVisibility.Provider value={show}>
++      <RunProgress id={RUN_ID} mode="live" />
++    </CostVisibility.Provider>,
++  );
++}
++
++it("a non-admin's run page draws no spend block even when the reply still carries the figures", async () => {
++  stub(spendRun);
++  const { container } = runPage(false);
++  await screen.findByText("Module pipeline");
++  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
++});
++
++it("a non-admin's run page draws none when the figures are absent, and no note about them", async () => {
++  stub(
++    Object.fromEntries(
++      Object.entries(spendRun).filter(
++        ([key]) => !["cap", "spent", "settled_spent", "held"].includes(key),
++      ),
++    ),
++  );
++  const { container } = runPage(false);
++  await screen.findByText("Module pipeline");
++  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
++});
++
++it("an Admin's run page draws the spend block as on main, and the note when spent is null", async () => {
++  stub(spendRun);
++  const first = runPage(true);
++  expect(await screen.findByText("Spend against the cap")).toBeVisible();
++  expect(first.container.textContent).toContain("8.38");
++  cleanup();
++  stub({ ...spendRun, spent: null });
++  runPage(true);
++  expect(
++    await screen.findByText("Cap usage is unavailable; the budget journal could not be read"),
++  ).toBeVisible();
++});
++
++it("a non-admin's report record has no Cap usage item; an Admin's keeps it", async () => {
++  stub(record);
++  const hidden = render(
++    <CostVisibility.Provider value={false}>
++      <ReportRecord run={published} entries={[]} mode="live" />
++    </CostVisibility.Provider>,
++  );
++  await screen.findByText("Elapsed");
++  for (const text of FIGURES) expect(hidden.container.textContent).not.toContain(text);
++  cleanup();
++  stub(record);
++  render(
++    <CostVisibility.Provider value={true}>
++      <ReportRecord run={published} entries={[]} mode="live" />
++    </CostVisibility.Provider>,
++  );
++  expect(await screen.findByText("Cap usage")).toBeVisible();
++});
++
++it("a non-admin's resume sheet draws no cap or hold and posts without X-Shown-Cap", async () => {
++  let postHeaders: Headers | undefined;
++  const preview = {
++    run_id: RUN_ID,
++    issuer_id: "northbridge",
++    issuer_name: "Northbridge",
++    as_of: "2025-03-31",
++    pathway: "credit_snapshot",
++    model: "gpt-5.4",
++    effort: "medium",
++    status: "failed",
++    reason: "",
++    accepted_modules: ["CP-0"],
++    remaining_modules: ["CP-1"],
++    ordered_modules: ["CP-0", "CP-1"],
++    estimate_note: "",
++    prior: null,
++    prior_choice: "auto",
++    web_lookup: true,
++    web_search: true,
++    actor_locked: true,
++    submitted_by: "Eric G",
++    digest: "sha256:abc",
++  };
++  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
++    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
++    if (url.endsWith("/resume") && init?.method === "POST") {
++      postHeaders = new Headers(init.headers);
++      return Promise.resolve(
++        Response.json({ run: "n", status: "queued", resumed_from: RUN_ID, retained_modules: [] }),
++      );
++    }
++    if (url.endsWith("/resume")) return Promise.resolve(Response.json(preview));
++    return Promise.resolve(
++      Response.json({
++        ...spendRun,
++        status: "failed",
++        reason: "Draft rejected.",
++        stopped_by: "checker",
++        resumable: true,
++        ended_at: "2026-11-24T21:09:00Z",
++      }),
++    );
++  });
++  const onNavigate = vi.fn();
++  render(
++    <CostVisibility.Provider value={false}>
++      <RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />
++    </CostVisibility.Provider>,
++  );
++  fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
++  const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
++  await within(dialog).findByRole("checkbox");
++  for (const text of ["Fresh spending cap", "Single-call hold", "Estimated remaining"])
++    expect(dialog.textContent).not.toContain(text);
++  fireEvent.click(within(dialog).getByRole("checkbox"));
++  fireEvent.click(within(dialog).getByRole("button", { name: "Approve and resume run" }));
++  await waitFor(() => {
++    expect(onNavigate).toHaveBeenCalledWith("/run/n");
++  });
++  expect(postHeaders?.has("X-Shown-Cap")).toBe(false);
++});
++
++// Round 1 (mx-adversary F1, F2): the record's per-call "Settled USD" column and the resume sheet's
++// "USD 0.00" skip title are money figures too.
++const callsRun = {
++  ...published,
++  evidence: {
++    ...published.evidence,
++    record: {
++      ...published.evidence.record,
++      calls: [
++        {
++          module: "CP-1",
++          attempt: 1,
++          started: "2026-11-17T10:00:00Z",
++          http_status: 200,
++          error_class: null,
++          settled_usd: "7.31",
++        },
++      ],
++    },
++  },
++} as unknown as PublishedRun;
++
++it("a non-admin's report record draws no per-call settled USD column; an Admin's keeps it", async () => {
++  stub(record);
++  const hidden = render(
++    <CostVisibility.Provider value={false}>
++      <ReportRecord run={callsRun} entries={[]} mode="live" />
++    </CostVisibility.Provider>,
++  );
++  await screen.findByText("Elapsed");
++  expect(hidden.container.textContent).toContain("Attempt");
++  for (const text of ["7.31", "1.07", "8.38", "USD", "Settled USD"])
++    expect(hidden.container.textContent).not.toContain(text);
++  cleanup();
++  stub(record);
++  const shown = render(
++    <CostVisibility.Provider value={true}>
++      <ReportRecord run={callsRun} entries={[]} mode="live" />
++    </CostVisibility.Provider>,
++  );
++  await screen.findByText("Elapsed");
++  expect(shown.container.textContent).toContain("Settled USD");
++  expect(shown.container.textContent).toContain("7.31");
++});
++
++async function resumeDialog(show: boolean) {
++  const preview = {
++    run_id: RUN_ID,
++    issuer_id: "northbridge",
++    issuer_name: "Northbridge",
++    as_of: "2025-03-31",
++    pathway: "credit_snapshot",
++    model: "gpt-5.4",
++    effort: "medium",
++    status: "failed",
++    reason: "",
++    accepted_modules: ["CP-0"],
++    remaining_modules: ["CP-1"],
++    ordered_modules: ["CP-0", "CP-1"],
++    estimate_note: "",
++    prior: null,
++    prior_choice: "auto",
++    web_lookup: true,
++    web_search: true,
++    actor_locked: true,
++    submitted_by: "Eric G",
++    digest: "sha256:abc",
++  };
++  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
++    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
++    if (url.endsWith("/resume")) return Promise.resolve(Response.json(preview));
++    return Promise.resolve(
++      Response.json({
++        ...spendRun,
++        status: "failed",
++        reason: "Draft rejected.",
++        stopped_by: "checker",
++        resumable: true,
++        ended_at: "2026-11-24T21:09:00Z",
++      }),
++    );
++  });
++  render(
++    <CostVisibility.Provider value={show}>
++      <RunProgress id={RUN_ID} mode="live" />
++    </CostVisibility.Provider>,
++  );
++  fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
++  const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
++  await within(dialog).findByRole("checkbox");
++  return dialog;
++}
++
++it("the resume sheet's skipped-modules title states USD 0.00 for an Admin only", async () => {
++  const hidden = await resumeDialog(false);
++  expect(hidden.textContent).toContain("Skipped (already accepted)");
++  expect(hidden.textContent).not.toContain("USD");
++  cleanup();
++  const shown = await resumeDialog(true);
++  expect(shown.textContent).toContain("Skipped (already accepted, USD 0.00)");
++});
++
++it("a page rendered without a provider fails closed", async () => {
++  stub(spendRun);
++  const { container } = render(<RunProgress id={RUN_ID} mode="live" />);
++  await screen.findByText("Module pipeline");
++  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
++});
+diff --git a/web/src/pages/connected/costVisibility.role.test.tsx b/web/src/pages/connected/costVisibility.role.test.tsx
+new file mode 100644
+index 000000000..cb6765af4
+--- /dev/null
++++ b/web/src/pages/connected/costVisibility.role.test.tsx
+@@ -0,0 +1,73 @@
++// F5 (C-b1b round 1): ConnectedApp feeds the role to the run page: only an Admin (or sign-in off)
++// is shown a run's cap and spend (spec 6.3, C1, C8).
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ConnectedApp } from "./ConnectedApp";
++
++const RUN = {
++  id: "20261124-210000-01",
++  status: "running",
++  issuer_name: "Northbridge",
++  as_of: "2025-03-31",
++  pathway: "credit_snapshot",
++  modules: [
++    ["CP-0", "done"],
++    ["CP-1", "running"],
++    ["Report", "waiting"],
++  ],
++  cap: "30",
++  spent: "8.38",
++  settled_spent: "7.31",
++  held: "1.07",
++  started_at: "2026-11-24T21:00:00Z",
++  observed_at: "2026-11-24T21:05:00Z",
++  events: [],
++};
++const pathOf = (input: RequestInfo | URL) =>
++  typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++function serve(me: "analyst" | "admin" | "reader" | "pending" | "fail") {
++  vi.spyOn(console, "warn").mockImplementation(() => undefined);
++  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
++    const path = pathOf(input);
++    if (path === "/auth/me") {
++      if (me === "pending") return new Promise<Response>(() => undefined);
++      if (me === "fail") return Promise.resolve(new Response("x", { status: 500 }));
++      return Promise.resolve(
++        Response.json({ account: { id: 7, display_name: "Ada L", profile_type: me } }),
++      );
++    }
++    if (path === `/connected/activity/${RUN.id}`) return Promise.resolve(Response.json(RUN));
++    return Promise.resolve(new Response(null, { status: 404 }));
++  });
++}
++
++it.each(["analyst", "reader", "pending", "fail"] as const)(
++  "signed in as %s: no spend block",
++  async (me) => {
++    serve(me);
++    const { container } = render(<ConnectedApp path={`/run/${RUN.id}`} mode="live" signIn />);
++    await screen.findByText("Module pipeline");
++    await new Promise((r) => setTimeout(r, 50));
++    for (const text of ["Spend against the cap", "8.38", "7.31", "1.07", "Cap usage"])
++      expect(container.textContent).not.toContain(text);
++  },
++);
++
++it("signed in as admin: spend block", async () => {
++  serve("admin");
++  render(<ConnectedApp path={`/run/${RUN.id}`} mode="live" signIn />);
++  expect(await screen.findByText("Spend against the cap")).toBeVisible();
++});
++
++it("sign-in off: spend block (S-C1)", async () => {
++  serve("analyst");
++  render(<ConnectedApp path={`/run/${RUN.id}`} mode="live" />);
++  expect(await screen.findByText("Spend against the cap")).toBeVisible();
++});
+diff --git a/web/src/pages/connected/costVisibility.testWrapper.tsx b/web/src/pages/connected/costVisibility.testWrapper.tsx
+new file mode 100644
+index 000000000..d109b0f3f
+--- /dev/null
++++ b/web/src/pages/connected/costVisibility.testWrapper.tsx
+@@ -0,0 +1,7 @@
++import type { ReactNode } from "react";
++import { CostVisibility } from "./costVisibility";
++
++/** Test wrapper: a page drawn for an Admin (or sign-in off), who sees a run's cap and spend. */
++export function AdminCosts({ children }: { children: ReactNode }) {
++  return <CostVisibility.Provider value={true}>{children}</CostVisibility.Provider>;
++}
+diff --git a/web/src/pages/connected/costVisibility.ts b/web/src/pages/connected/costVisibility.ts
+new file mode 100644
+index 000000000..3bc039ad4
+--- /dev/null
++++ b/web/src/pages/connected/costVisibility.ts
+@@ -0,0 +1,13 @@
++import { createContext, useContext } from "react";
++
++/**
++ * Whether the signed-in account may see a run's cap and spend. ConnectedApp provides the account's
++ * role (an Admin, or sign-in off). A page rendered without a provider, or before the role is
++ * known, draws no figures: the default is `false` (fail closed; drawn only once an Admin or
++ * sign-in off is confirmed).
++ */
++export const CostVisibility = createContext(false);
++
++export function useShowCosts(): boolean {
++  return useContext(CostVisibility);
++}
+diff --git a/web/src/pages/connected/report/Record.capMeter.test.tsx b/web/src/pages/connected/report/Record.capMeter.test.tsx
+index fa440bdea..2f0dd878e 100644
+--- a/web/src/pages/connected/report/Record.capMeter.test.tsx
++++ b/web/src/pages/connected/report/Record.capMeter.test.tsx
+@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
+ import type { ConnectedRun as Run } from "../api";
+ import type { PublishedRun } from "../publishedReport";
+ import { ReportRecord } from "./Record";
++import { AdminCosts } from "../costVisibility.testWrapper";
+ 
+ const record: Run = {
+   id: "case",
+@@ -46,7 +47,7 @@ afterEach(() => {
+ 
+ async function showSpent(spent: string) {
+   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ...record, spent }))));
+-  render(<ReportRecord run={run} entries={[]} mode="live" />);
++  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
+   return screen.findByRole("progressbar", { name: /cap usage/ });
+ }
+ 
+diff --git a/web/src/pages/connected/report/Record.finalAudit.test.tsx b/web/src/pages/connected/report/Record.finalAudit.test.tsx
+index c035ea514..649ee340e 100644
+--- a/web/src/pages/connected/report/Record.finalAudit.test.tsx
++++ b/web/src/pages/connected/report/Record.finalAudit.test.tsx
+@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
+ import type { ConnectedRun as Run } from "../api";
+ import type { OutputEntry, PublishedRun } from "../publishedReport";
+ import { ReportRecord } from "./Record";
++import { AdminCosts } from "../costVisibility.testWrapper";
+ 
+ const record: Run = {
+   id: "case",
+@@ -62,7 +63,7 @@ function response(value: unknown = record) {
+ 
+ it("uses the run's own execution rather than the service mode and names empty call fields", async () => {
+   response();
+-  render(<ReportRecord run={run} entries={[]} mode="synthetic" />);
++  render(<ReportRecord run={run} entries={[]} mode="synthetic" />, { wrapper: AdminCosts });
+   expect(await screen.findByText("Live provider")).toBeVisible();
+   const module = screen.getByText("Liquidity", { exact: true }).closest("details");
+   if (!module) throw new Error("Missing module record");
+@@ -76,7 +77,7 @@ it.each([null, undefined])(
+   "keeps settled unknown execution (%s) distinct from the synthetic service mode",
+   async (execution) => {
+     response({ ...record, execution });
+-    render(<ReportRecord run={run} entries={[]} mode="synthetic" />);
++    render(<ReportRecord run={run} entries={[]} mode="synthetic" />, { wrapper: AdminCosts });
+     await screen.findByText("Original execution provenance is not recorded in this run record.");
+     expect(screen.getByText("Run type").parentElement).toHaveTextContent("Unavailable");
+     expect(screen.queryByText("Synthetic test")).toBeNull();
+@@ -98,7 +99,7 @@ it.each([
+   "keeps settled %s labels and recorded call values",
+   async (execution, label, title, status) => {
+     response({ ...record, execution });
+-    render(<ReportRecord run={run} entries={[]} mode="live" />);
++    render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
+     expect(await screen.findByText(label)).toBeVisible();
+     const module = screen.getByText("Liquidity", { exact: true }).closest("details");
+     if (!module) throw new Error("Missing module record");
+@@ -115,7 +116,7 @@ it("shows the service's record failure as an explicit explanation", async () =>
+       new Response(JSON.stringify({ error: "The record could not be read." }), { status: 500 }),
+     ),
+   );
+-  render(<ReportRecord run={run} entries={[]} mode="live" />);
++  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
+   expect(await screen.findByText("The record could not be read.")).toBeVisible();
+ });
+ 
+@@ -133,7 +134,9 @@ it("names handoff issues by the module and removes nested record borders", async
+     },
+     sections: [],
+   };
+-  const { container } = render(<ReportRecord run={run} entries={[entry]} mode="live" />);
++  const { container } = render(<ReportRecord run={run} entries={[entry]} mode="live" />, {
++    wrapper: AdminCosts,
++  });
+   await screen.findByText("Live provider");
+   const title = screen.getByRole("heading", { name: "Liquidity · Handoff issues", hidden: true });
+   expect(title).not.toHaveTextContent("CP-2D");
+@@ -142,7 +145,7 @@ it("names handoff issues by the module and removes nested record borders", async
+ 
+ it("states missing library admission and original execution rather than inferring either", async () => {
+   response();
+-  render(<ReportRecord run={run} entries={[]} mode="live" />);
++  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
+   await screen.findByText("Live provider");
+   expect(screen.getByText("Library admission is not recorded in this run record.")).toBeVisible();
+   expect(
+@@ -163,7 +166,7 @@ it("shows exact approved-summary limit labels and distinguishes old records", as
+       },
+     ],
+   });
+-  render(<ReportRecord run={run} entries={[]} mode="live" />);
++  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
+   expect(
+     await screen.findByText("No quotes and no price talk were entered — €5.10."),
+   ).toBeVisible();
+@@ -187,7 +190,7 @@ it("R4-004 preserves approved wording when the service labels name modules", asy
+       },
+     ],
+   });
+-  render(<ReportRecord run={run} entries={[]} mode="live" />);
++  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
+   expect(
+     await screen.findByText(
+       "Peer benchmark has no peer sources; Research questions can retain this gap.",
+@@ -201,7 +204,7 @@ it.each([undefined, null])(
+   "states historical missing approved-summary metadata (%s)",
+   async (approved_summary_limits) => {
+     response({ ...record, approved_summary_limits });
+-    render(<ReportRecord run={run} entries={[]} mode="live" />);
++    render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
+     expect(
+       await screen.findByText("Approved summary limits were not recorded for this run."),
+     ).toBeVisible();
+@@ -210,7 +213,7 @@ it.each([undefined, null])(
+ 
+ it("states a recorded empty approved-summary limit list separately from missing metadata", async () => {
+   response({ ...record, approved_summary_limits: [] });
+-  render(<ReportRecord run={run} entries={[]} mode="live" />);
++  render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
+   expect(
+     await screen.findByText("The approved summary recorded no limits requiring a decision."),
+   ).toBeVisible();
+diff --git a/web/src/pages/connected/report/Record.test.tsx b/web/src/pages/connected/report/Record.test.tsx
+index 26ac02afa..b3f16a62b 100644
+--- a/web/src/pages/connected/report/Record.test.tsx
++++ b/web/src/pages/connected/report/Record.test.tsx
+@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
+ import type { ConnectedRun as Run } from "../api";
+ import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
+ import { ReportEvidence } from "./Evidence";
++import { AdminCosts } from "../costVisibility.testWrapper";
+ 
+ const evidence = {
+   sources: [],
+@@ -67,6 +68,7 @@ function showRecord(run: Partial<PublishedRun>, entries: OutputEntry[] = [], tar
+       target={target}
+       mode="synthetic"
+     />,
++    { wrapper: AdminCosts },
+   );
+   // The run record is closed by default (screen map, Evidence · Record): open it to read it.
+   const record = screen.getByText("Show the run record", { selector: "summary" });
+diff --git a/web/src/pages/connected/report/Record.tsx b/web/src/pages/connected/report/Record.tsx
+index e4aa58964..23854a071 100644
+--- a/web/src/pages/connected/report/Record.tsx
++++ b/web/src/pages/connected/report/Record.tsx
+@@ -13,6 +13,7 @@ import {
+ import { card, heading } from "../layout";
+ import { PublishedTable } from "../ReportContent";
+ import { publishedHref, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
++import { useShowCosts } from "../costVisibility";
+ import { elapsedFigure, spendFigure, stamp } from "../runFigures";
+ import { CapBandKey, CapReading, Meter } from "../runMeter";
+ import { useResource } from "../useResource";
+@@ -123,7 +124,8 @@ function RunTotals({
+   pending: boolean;
+ }) {
+   const elapsed = value && elapsedFigure(value);
+-  const spend = value && spendFigure(value);
++  const showCosts = useShowCosts();
++  const spend = showCosts && value ? spendFigure(value) : undefined;
+   const runType = value?.execution
+     ? EXECUTION[value.execution]
+     : pending && mode === "synthetic"
+@@ -135,7 +137,7 @@ function RunTotals({
+       <RunTypeItem value={runType} missing={missing} />
+       <ElapsedItem elapsed={elapsed} missing={missing} />
+       <DeliveryItem value={value} missing={missing} />
+-      <CapUsageItem spend={spend} missing={missing} cap={cap} />
++      {showCosts && <CapUsageItem spend={spend} missing={missing} cap={cap} />}
+     </dl>
+   );
+ }
+@@ -235,6 +237,8 @@ function ModuleRecord({
+       : synthetic
+         ? "Synthetic adapter responses"
+         : "Model calls";
++  // A non-admin's record draws no per-call settled amount (spec 6.4, AK-C16).
++  const showCosts = useShowCosts();
+   const statusTitle =
+     synthetic === null ? "Recorded status" : synthetic ? "Adapter status" : "HTTP status";
+   return (
+@@ -269,7 +273,13 @@ function ModuleRecord({
+             table={{
+               type: "table",
+               line: 0,
+-              headers: ["Attempt", "Started (UTC)", statusTitle, "Error class", "Settled USD"],
++              headers: [
++                "Attempt",
++                "Started (UTC)",
++                statusTitle,
++                "Error class",
++                ...(showCosts ? ["Settled USD"] : []),
++              ],
+               rows: group.calls.map((call, line) => ({
+                 line,
+                 cells: [
+@@ -277,7 +287,7 @@ function ModuleRecord({
+                   call.started ?? "",
+                   call.http_status?.toString() ?? "",
+                   call.error_class ?? "",
+-                  call.settled_usd ?? "",
++                  ...(showCosts ? [call.settled_usd ?? ""] : []),
+                 ],
+               })),
+             }}
+diff --git a/web/src/pages/connected/runProgressParts.tsx b/web/src/pages/connected/runProgressParts.tsx
+index 2c14807ee..123440cef 100644
+--- a/web/src/pages/connected/runProgressParts.tsx
++++ b/web/src/pages/connected/runProgressParts.tsx
+@@ -7,6 +7,7 @@ import { Missing } from "@/components/gap/Missing";
+ import { Skeleton } from "@/components/gap/Skeleton";
+ import type { PipelineNode, PipelineStage, PipelineState } from "@/components/pipeline";
+ import { TextLink } from "../run/TextLink";
++import { useShowCosts } from "./costVisibility";
+ import type { ModuleStep, ModuleWord, RunFigure } from "../run/slice-activity";
+ import {
+   getContext,
+@@ -46,14 +47,15 @@ type ResumePreview = {
+   accepted_modules: string[];
+   remaining_modules: string[];
+   ordered_modules: string[];
+-  cap: string;
+-  cap_ceiling: string;
+-  previous_cap: string;
+-  hold: string;
+-  estimated_remaining: string | null;
++  // The five figures below are sent to an Admin (and with sign-in off) only.
++  cap?: string;
++  cap_ceiling?: string;
++  previous_cap?: string;
++  hold?: string;
++  estimated_remaining?: string | null;
+   estimate_note: string;
+-  previous_spent: string | null;
+-  previous_unsettled: string | null;
++  previous_spent?: string | null;
++  previous_unsettled?: string | null;
+   prior: { id: string; as_of: string; pathway: string } | null;
+   prior_history?: Summary["prior_history"];
+   overflow_count?: Summary["overflow_count"];
+@@ -80,13 +82,13 @@ function getResumePreview(id: string, signal?: AbortSignal): Promise<ResumePrevi
+ function approveResume(
+   id: string,
+   body: { approved: true; digest: string; submitted_by?: string },
+-  shownCap: string,
++  shownCap: string | undefined,
+ ): Promise<ResumeAccepted> {
+   return request<ResumeAccepted>(`/api/runs/${encodeURIComponent(id)}/resume`, {
+     method: "POST",
+     headers: {
+       "Content-Type": "application/json",
+-      "X-Shown-Cap": shownCap,
++      ...(shownCap === undefined ? {} : { "X-Shown-Cap": shownCap }),
+     },
+     body: JSON.stringify(body),
+   });
+@@ -264,6 +266,7 @@ function ResumeModalBody({
+ }) {
+   const nameErrorId = useId();
+   const [plan, setPlan] = useState<ResumePreview>();
++  const showCosts = useShowCosts();
+   const [previewError, setPreviewError] = useState<string>();
+   const [submitError, setSubmitError] = useState<string>();
+   const [approved, setApproved] = useState(false);
+@@ -337,22 +340,29 @@ function ResumeModalBody({
+   const nameValid = plan.actor_locked || isAnalystName(trimmedName);
+   const showNameError = !plan.actor_locked && (nameTouched || trimmedName !== "") && !nameValid;
+   const canSubmit = approved && nameValid;
+-  const formattedCap = formatUsd(plan.cap);
++  // An Admin (or sign-in off) approves a cap the page shows; any other account approves the
++  // summary without a figure and the service binds the cap itself.
++  const shownCap = showCosts ? plan.cap : undefined;
++  const formattedCap = shownCap === undefined ? undefined : formatUsd(shownCap);
+   const historyLine = comparisonHistoryLine(plan);
+   const unsettled =
+-    plan.previous_unsettled && Number(plan.previous_unsettled) > 0
++    showCosts && plan.previous_unsettled && Number(plan.previous_unsettled) > 0
+       ? `Includes USD ${formatUsd(plan.previous_unsettled)} unsettled or unknown`
+       : undefined;
+ 
+   async function handleApprove() {
+     if (!plan || !canSubmit || submitting) return;
++    if (showCosts && shownCap === undefined) {
++      setSubmitError("The resume summary did not state its spending cap. Reload and try again.");
++      return;
++    }
+     setSubmitting(true);
+     setSubmitError(undefined);
+     const body: { approved: true; digest: string; submitted_by?: string } = plan.actor_locked
+       ? { approved: true, digest: plan.digest }
+       : { approved: true, digest: plan.digest, submitted_by: trimmedName };
+     try {
+-      const accepted = await approveResume(runId, body, plan.cap);
++      const accepted = await approveResume(runId, body, shownCap);
+       setSubmitting(false);
+       onApproved(accepted);
+     } catch (failure: unknown) {
+@@ -387,28 +397,36 @@ function ResumeModalBody({
+         </p>
+       </div>
+ 
+-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+-        <BudgetStat term="Fresh spending cap" value={`USD ${formattedCap}`} emphasis />
+-        <BudgetStat term="Single-call hold" value={`USD ${formatUsd(plan.hold)}`} />
+-        <BudgetStat
+-          term="Estimated remaining"
+-          value={
+-            plan.estimated_remaining !== null ? `USD ${formatUsd(plan.estimated_remaining)}` : null
+-          }
+-          emptyLabel="Not measured"
+-          note={plan.estimate_note ? serviceText(plan.estimate_note, plan.pathway) : undefined}
+-        />
+-        <BudgetStat
+-          term="Previous run spent"
+-          value={plan.previous_spent !== null ? `USD ${formatUsd(plan.previous_spent)}` : null}
+-          emptyLabel="Unavailable"
+-          note={plan.previous_spent !== null ? unsettled : undefined}
+-        />
+-      </div>
++      {formattedCap !== undefined && plan.hold !== undefined && (
++        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
++          <BudgetStat term="Fresh spending cap" value={`USD ${formattedCap}`} emphasis />
++          <BudgetStat term="Single-call hold" value={`USD ${formatUsd(plan.hold)}`} />
++          <BudgetStat
++            term="Estimated remaining"
++            value={
++              typeof plan.estimated_remaining === "string"
++                ? `USD ${formatUsd(plan.estimated_remaining)}`
++                : null
++            }
++            emptyLabel="Not measured"
++            note={plan.estimate_note ? serviceText(plan.estimate_note, plan.pathway) : undefined}
++          />
++          <BudgetStat
++            term="Previous run spent"
++            value={
++              typeof plan.previous_spent === "string"
++                ? `USD ${formatUsd(plan.previous_spent)}`
++                : null
++            }
++            emptyLabel="Unavailable"
++            note={typeof plan.previous_spent === "string" ? unsettled : undefined}
++          />
++        </div>
++      )}
+ 
+       <div className="grid gap-3 sm:grid-cols-2">
+         <ModuleBreakdownPanel
+-          title="Skipped (already accepted, USD 0.00)"
++          title={showCosts ? "Skipped (already accepted, USD 0.00)" : "Skipped (already accepted)"}
+           modules={plan.accepted_modules}
+           pathway={plan.pathway}
+           tone="gray"
+@@ -466,7 +484,9 @@ function ResumeModalBody({
+             }}
+           />
+           <span>
+-            {`I approve resuming this run on the same source files with a fresh spending cap of USD ${formattedCap} (already-accepted modules will be skipped without re-paying).`}
++            {formattedCap === undefined
++              ? "I approve resuming this run on the same source files (already-accepted modules will be skipped without re-paying)."
++              : `I approve resuming this run on the same source files with a fresh spending cap of USD ${formattedCap} (already-accepted modules will be skipped without re-paying).`}
+           </span>
+         </label>
+       </div>
+diff --git a/web/src/pages/connected/runResume.test.tsx b/web/src/pages/connected/runResume.test.tsx
+index d2708b0d9..ed3df9b34 100644
+--- a/web/src/pages/connected/runResume.test.tsx
++++ b/web/src/pages/connected/runResume.test.tsx
+@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { RunActivity } from "./RunActivity";
+ import { RunProgress } from "./RunProgress";
+ import { ANALYST_NAME_RULE } from "./start/analystName";
++import { AdminCosts } from "./costVisibility.testWrapper";
+ 
+ const RUN_ID = "20261124-210000-01";
+ const NEW_RUN_ID = "20261124-220000-02";
+@@ -129,7 +130,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       if (url === `/connected/activity/${RUN_ID}`) return Response.json(makeRun());
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+-    render(<RunProgress id={RUN_ID} mode="live" />);
++    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
+     const alert = await screen.findByRole("alert");
+     expect(alert.querySelectorAll("p")).toHaveLength(2);
+     expect(within(alert).getByRole("button", { name: "Resume stopped run" })).toBeVisible();
+@@ -148,7 +149,7 @@ describe("RunProgress fault-tolerant resume", () => {
+         return Response.json(makeRun({ resumable: false }));
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+-    render(<RunProgress id={RUN_ID} mode="live" />);
++    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
+     const alert = await screen.findByRole("alert");
+     expect(within(alert).queryByRole("button", { name: "Resume stopped run" })).toBeNull();
+     expect(within(alert).getByRole("link", { name: "Use this run's inputs" })).toBeVisible();
+@@ -186,7 +187,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       if (url === `/api/runs/${RUN_ID}/resume`) return Response.json(makePreview(fields));
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+-    render(<RunProgress id={RUN_ID} mode="live" />);
++    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
+     fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
+     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+     expect(await within(dialog).findByText("Fresh spending cap")).toBeVisible();
+@@ -217,7 +218,9 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />);
++    render(<RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />, {
++      wrapper: AdminCosts,
++    });
+     fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
+ 
+     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+@@ -293,7 +296,9 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" initialResume onNavigate={onNavigate} />);
++    render(<RunProgress id={RUN_ID} mode="live" initialResume onNavigate={onNavigate} />, {
++      wrapper: AdminCosts,
++    });
+     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+     expect(await within(dialog).findByText("Locked Analyst")).toBeVisible();
+     expect(within(dialog).queryByLabelText("Your name")).toBeNull();
+@@ -319,7 +324,7 @@ describe("RunProgress fault-tolerant resume", () => {
+     });
+     window.history.replaceState(null, "", `/run/${RUN_ID}?resume=1`);
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" />);
++    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
+     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+     await within(dialog).findByText("USD 20.00");
+     expect(previewCalls).toBe(1);
+@@ -346,7 +351,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
++    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
+     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+     expect(await within(dialog).findByText("Not measured")).toBeVisible();
+     expect(within(dialog).getByText("Cost estimate is unavailable for this model.")).toBeVisible();
+@@ -366,7 +371,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
++    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
+     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+     const alert = await within(dialog).findByRole("alert");
+     expect(alert).toHaveTextContent("This run cannot be resumed");
+@@ -388,7 +393,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
++    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
+     const submitDialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+     await within(submitDialog).findByText("USD 20.00");
+     fireEvent.click(within(submitDialog).getByRole("checkbox"));
+@@ -409,7 +414,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
++    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
+     const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+     const alert = await within(dialog).findByRole("alert");
+     expect(alert).toHaveTextContent("The service cannot be reached");
+@@ -427,7 +432,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
++    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
+     const submitDialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+     await within(submitDialog).findByText("USD 20.00");
+     fireEvent.click(within(submitDialog).getByRole("checkbox"));
+@@ -446,7 +451,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" initialResume />);
++    render(<RunProgress id={RUN_ID} mode="live" initialResume />, { wrapper: AdminCosts });
+     const alert = await screen.findByRole("alert");
+     expect(within(alert).queryByRole("button", { name: "Resume stopped run" })).toBeNull();
+     expect(within(alert).getByRole("link", { name: "Open resumed run" })).toHaveAttribute(
+@@ -473,7 +478,7 @@ describe("RunProgress fault-tolerant resume", () => {
+       throw new Error(`Unexpected fetch ${url}`);
+     });
+ 
+-    render(<RunProgress id={NEW_RUN_ID} mode="live" />);
++    render(<RunProgress id={NEW_RUN_ID} mode="live" />, { wrapper: AdminCosts });
+     expect(await screen.findByText("Resumed")).toBeVisible();
+     const link = screen.getByRole("link", { name: "View earlier stopped run" });
+     expect(link).toHaveAttribute("href", `/run/${RUN_ID}`);
+@@ -503,7 +508,7 @@ describe("RunProgress fault-tolerant resume", () => {
+     });
+     window.history.replaceState(null, "", `/run/${RUN_ID}?resume=1`);
+ 
+-    render(<RunProgress id={RUN_ID} mode="live" />);
++    render(<RunProgress id={RUN_ID} mode="live" />, { wrapper: AdminCosts });
+     const alert = await screen.findByRole("alert");
+     await waitFor(() => {
+       expect(within(alert).getByText(/Draft rejected/)).toBeVisible();
