@@ -1,4 +1,5 @@
 import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
 import type { ReactNode } from "react";
 import { useForecastWidth } from "../visuals/useForecastWidth";
 import { cx } from "@/utils/cx";
@@ -12,13 +13,16 @@ import {
   wroteGap,
   cellsOf,
   absentText,
+  cp1LiquidityFallback,
   covenantTests,
   fundingGap,
   NOT_STATED_IN_ROW,
+  writtenLiquiditySeries,
   type MeasureRead,
   type MeasureCell,
   type ScheduleYear,
 } from "./forecastData";
+import { record, word } from "../visuals/visualData";
 import { gapLine } from "./gapLine";
 import { ForecastGapChip, ModuleGap } from "./ForecastGaps";
 import {
@@ -518,19 +522,98 @@ function ColumnFigure({
 }
 
 function LiquidityPart({
+  view,
+  folder,
   liquidity,
   group,
   caseName,
+  units,
   source,
 }: {
+  view: ReportView;
+  folder: string;
   liquidity: MeasureRead;
   group: string | undefined;
   caseName: string;
+  units?: string;
   source?: ForecastSource;
 }) {
   const { measure } = liquidity;
   const cells: MeasureCell[] = measure ? cellsOf(measure, group) : [];
   const title = `Accessible liquidity, ${caseName}`;
+  const hasValues = cells.some((cell) => cell.value !== null);
+  const modelUnit = units ?? (word(record(record(view.models[0]).cashflow).units) || "");
+  const written = !hasValues
+    ? writtenLiquiditySeries(view.entries, group, caseName, modelUnit)
+    : [];
+  const writtenItems: ColumnItem[] = written.flatMap((item) => {
+    const val = Number(item.exact);
+    if (!Number.isFinite(val)) return [];
+    const periodText = periodLabel(item.period);
+    return [
+      {
+        key: `${item.period}-${String(item.line)}`,
+        label: periodText,
+        text: displayNumber(item.exact, item.unit, "table"),
+        value: val,
+        trace: rowTrace(
+          folder,
+          item.entry,
+          item.line,
+          `${moduleName("CP-2G")} accessible liquidity, ${periodText}`,
+        ),
+      },
+    ];
+  });
+  if (writtenItems.length > 0) {
+    const writtenUnit = written[0]?.unit ?? modelUnit;
+    return (
+      <Part
+        title={title}
+        detail={`As written · ${moduleName("CP-2G")}${writtenUnit ? ` · ${unitLabel(writtenUnit)}` : ""}`}
+      >
+        <ColumnFigure
+          ariaTitle={title}
+          unit={writtenUnit}
+          scrollLabel="Accessible liquidity figure, scrolls sideways"
+          dated={writtenItems}
+        />
+      </Part>
+    );
+  }
+  const stated = !hasValues ? cp1LiquidityFallback(view.entries) : null;
+  const statedValue = stated?.accessible ? Number(stated.accessible) : NaN;
+  if (stated?.accessible && Number.isFinite(statedValue)) {
+    const shown = displayNumber(stated.accessible, stated.unit, "table");
+    const periodText = stated.period ? periodLabel(stated.period) : "Latest reported";
+    const items: ColumnItem[] = [
+      {
+        key: periodText,
+        label: periodText,
+        text: shown,
+        value: statedValue,
+        trace: rowTrace(
+          folder,
+          stated.entry,
+          stated.line,
+          `${moduleName("CP-1")} accessible liquidity, ${periodText}`,
+        ),
+      },
+    ];
+    return (
+      <Part
+        title={title}
+        detail={`Latest stated liquidity · ${moduleName("CP-1")}${stated.unit ? ` · ${unitLabel(stated.unit)}` : ""}`}
+      >
+        <ColumnFigure
+          ariaTitle={title}
+          unit={stated.unit}
+          scrollLabel="Accessible liquidity figure, scrolls sideways"
+          dated={items}
+        />
+      </Part>
+    );
+  }
   if (!measure || !cells.length)
     return (
       <Part title={title}>
@@ -1089,6 +1172,7 @@ export function WhatBreaks({
   liquidity,
   group,
   caseName,
+  units,
   schedule,
   source,
   trace,
@@ -1099,6 +1183,7 @@ export function WhatBreaks({
   liquidity: MeasureRead;
   group: string | undefined;
   caseName: string;
+  units?: string;
   schedule: BreaksSchedule;
   source?: ForecastSource;
   trace?: ReactNode;
@@ -1107,7 +1192,15 @@ export function WhatBreaks({
   return (
     <Tile span={4} label="What breaks, and when" title="What breaks, and when" trace={trace}>
       <FundingGapPart view={view} folder={folder} />
-      <LiquidityPart liquidity={liquidity} group={group} caseName={caseName} source={source} />
+      <LiquidityPart
+        view={view}
+        folder={folder}
+        liquidity={liquidity}
+        group={group}
+        caseName={caseName}
+        units={units}
+        source={source}
+      />
       <p className="grid gap-1 rounded-ds-sm border border-info-edge bg-info-fill p-3 text-caption text-info-text">
         <span>
           This page shows the model&apos;s liquidity and the maturity schedule apart; it does not

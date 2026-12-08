@@ -9,7 +9,11 @@ export { leadPath } from "./cp2gPath";
 
 function forwardWorkspace({ entry, view, run }: LeadProps) {
   const key = JSON.stringify([run.folder, entry.output.id, entry.output.sha256]);
-  return <ForwardForecast key={key} entry={entry} view={view} run={run} />;
+  return (
+    <div className="min-w-0">
+      <ForwardForecast key={key} entry={entry} view={view} run={run} />
+    </div>
+  );
 }
 
 export const ForwardLead = withDraws(function ForwardLead(lead: LeadProps) {

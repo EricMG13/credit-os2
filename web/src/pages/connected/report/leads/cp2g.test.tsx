@@ -351,3 +351,21 @@ it("keeps the historical model lead's upside when its main cases have gaps", () 
   });
   expect(leadPath({ cashflow: { ...cashflow, other: undefined } })).toBeNull();
 });
+
+it("D-03: renders Net leverage by case parity, canonical Forecast cross-link, keeps Findings slot, and wraps wide tables in focusable overflow-x-auto scroll containers", () => {
+  const selected = output("a", undefined, true);
+  open([selected], [model(selected)]);
+  expect(screen.getByRole("region", { name: "Net leverage path" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Net leverage by case" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Findings" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open full Forecast tab" })).toHaveAttribute(
+    "href",
+    "#forecast",
+  );
+  const gridRegion = screen.getByRole("region", { name: "Forecast grid table" });
+  expect(gridRegion).toHaveAttribute("tabindex", "0");
+  expect(gridRegion.className).toContain("overflow-x-auto");
+  const assumptionsRegion = screen.getByRole("region", { name: "Assumptions by case table" });
+  expect(assumptionsRegion).toHaveAttribute("tabindex", "0");
+  expect(assumptionsRegion.className).toContain("overflow-x-auto");
+});

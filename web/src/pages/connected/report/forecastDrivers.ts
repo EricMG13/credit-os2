@@ -276,14 +276,16 @@ function planningValue(raw: unknown, index: number) {
   return values?.[typeof raw === "number" || typeof raw === "string" ? 0 : index] ?? null;
 }
 
-function displayDriver(text: Recorded, key: string, unit: string) {
+const MULTIPLE = /^-?\d+(?:\.\d+)?\s*x$/iu;
+
+function displayDriver(text: Recorded, unit: string) {
   if (text === null) return "–";
   const original = plainDecimal(text.trim());
   if (containsReference(original)) return "See Evidence";
-  const presentation = displayNumber(original, PERCENT.test(original) ? "" : unit, "table");
-  return FRACTIONS.has(key) && PERCENT.test(original)
-    ? displayNumber(original.replace(/\s*%$/u, ""), "%", "table")
-    : readerText(presentation);
+  if (PERCENT.test(original)) return displayNumber(original.replace(/\s*%$/u, ""), "%", "table");
+  if (MULTIPLE.test(original)) return displayNumber(original.replace(/\s*x$/iu, ""), "x", "table");
+  const presentation = displayNumber(original, unit, "table");
+  return readerText(presentation);
 }
 
 export type DownsideInputs = "drivers" | "shock" | "shock-own" | "unresolved";
@@ -352,12 +354,12 @@ export function planningGrid(
           if (label === null) return { base: "–", changes: [] };
           const value = planningValue(base?.drivers[key], index);
           return {
-            base: displayDriver(value, key, displayUnit),
+            base: displayDriver(value, displayUnit),
             changes: compare.flatMap((item) => {
               const other = planningValue(item.drivers[key], index);
               return !shock && compareOne(value, other) === "same"
                 ? []
-                : [{ name: item.name, text: displayDriver(other, key, displayUnit) }];
+                : [{ name: item.name, text: displayDriver(other, displayUnit) }];
             }),
           };
         }),
