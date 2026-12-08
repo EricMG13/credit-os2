@@ -1,3 +1,4 @@
+import { InfoCircle } from "@untitledui/icons";
 import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { citedSourceNames } from "@/pages/connected/sourceFiles";
 import { NewsPackText } from "@/pages/connected/report/newsPackLinks";
@@ -33,6 +34,8 @@ export type TraceNotes = {
   references?: readonly string[];
   /** When supplied, the basis and references were read separately from the written row. */
   basisSeparated?: boolean;
+  /** Count of caller-injected `context.details` prepended to `derivation.children` by `addContext`. */
+  contextDetailCount?: number;
 };
 
 /** A trace that also knows its citations: an array, empty when none were recorded; absent when unknown. */
@@ -55,21 +58,32 @@ export function localTrace(heading: string, notes: TraceNotes): SourcedTrace {
   };
 }
 
+const isNoPagePlaceholder = (node: TreeNode) =>
+  node.label === "no page" &&
+  node.value === "" &&
+  node.note === "the row cites no page or register" &&
+  node.children.length === 0;
+
+const isStrippedBasisOrPlaceholder = (node: TreeNode) =>
+  node.label === "Basis" || node.label === MISSING_BASIS || isNoPagePlaceholder(node);
+
 /** The derivation without the separate basis and the generated no-citation marker. */
 export function withoutBasis(node: TreeNode): TreeNode {
   return {
     ...node,
-    children: node.children.filter(
-      ({ label, value, note, children }) =>
-        label !== "Basis" &&
-        label !== MISSING_BASIS &&
-        !(
-          label === "no page" &&
-          value === "" &&
-          note === "the row cites no page or register" &&
-          !children.length
-        ),
-    ),
+    children: node.children.flatMap((child) => {
+      if (isStrippedBasisOrPlaceholder(child)) return [];
+      const stripped = withoutBasis(child);
+      if (
+        child.children.length > 0 &&
+        stripped.children.length === 0 &&
+        stripped.value === "" &&
+        !stripped.note?.trim()
+      ) {
+        return [];
+      }
+      return [stripped];
+    }),
   };
 }
 
@@ -179,11 +193,142 @@ export function TraceClaim({ trace }: { trace: SourcedTrace }) {
   );
 }
 
+const RECORDED_LABEL_ALIASES: Readonly<Record<string, string>> = {
+  "reporting unit": "unit",
+  unit: "unit",
+  "written figure": "value",
+  "written value": "value",
+  value: "value",
+};
+
+function canonicalFieldLabel(label: string) {
+  const normalized = label.trim().replace(/\s+/g, " ").toLowerCase();
+  return RECORDED_LABEL_ALIASES[normalized] ?? normalized;
+}
+
+/**
+ * Deduplicate recorded fields preserving first-occurrence order.
+ * Equivalent unit/value aliases with identical values collapse to the first entry while genuinely
+ * distinct values remain preserved.
+ */
+export function dedupeRecordedFields(fields: readonly WrittenField[]): WrittenField[] {
+  const seen = new Set<string>();
+  const result: WrittenField[] = [];
+  for (const field of fields) {
+    const value = field.value.trim().replace(/\s+/g, " ");
+    const key = `${canonicalFieldLabel(field.label)}\u0000${value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(field);
+  }
+  return result;
+}
+
+const BARE_POINTER_LABEL =
+  /^(?:table source|handoff line(?:\s+\d+)?|source line(?:\s+\d+)?|source table row(?:\s+\d+)?)$/i;
+
+const CALCULATION_STEP_LABEL =
+  /^(?:formula|calculation|operation|operands?|inputs?|method|[A-Z]\d{1,4})(?:\b|:)/i;
+
+function hasMeaningfulDerivationStep(node: TreeNode, allowBareValue = false): boolean {
+  if (isStrippedBasisOrPlaceholder(node) || BARE_POINTER_LABEL.test(node.label.trim())) {
+    return false;
+  }
+  if (node.children.some((child) => hasMeaningfulDerivationStep(child, true))) return true;
+  if (allowBareValue && node.value?.trim()) return true;
+  const note = node.note?.trim() ?? "";
+  if (CALCULATION_STEP_LABEL.test(node.label.trim())) {
+    return Boolean(node.value?.trim() || note);
+  }
+  return Boolean(note) && (node.value !== "" || lineDocumentsDerivation(note));
+}
+
+const DERIVATION_KEYWORD_PATTERN =
+  /\b(?:calculat(?:ion|ed|ing)|comput(?:ed|ing|ation)|derived(?:\s+from)?|formula|operands?|reconcil(?:ed|iation)\s+from|chart data:|coverage data)\b/gi;
+
+const SUBCLAUSE_BOUNDARY = /[.;,\n()]|\b(?:but|though|although|however|yet|whereas|while)\b/gi;
+
+const SUBCLAUSE_NEGATOR =
+  /(?:^|\s)(?:not|no|never|without|neither|nor|cannot|can't|unable\s+to)\b|\bnon-?$/i;
+
+const NUMERIC_EXPRESSION_PATTERN = /(?:^|[\s(])(\d[\d,.]*)\s+([/÷×+−])\s+(\d[\d,.]*)(?=$|[\s),.])/g;
+
+const DERIVATION_BASIS_PATTERNS: readonly RegExp[] = [
+  /\bT\d+[A-Z]?\.\d+\b/,
+  /\((?!(?:Q[1-4]|H[12])\b)[A-Z]\d{1,4}(?:\s*,\s*[A-Z]\d{1,4})*\)/,
+  /\b(?:(?:total|net|gross|adjusted|reported|covenant)\s+)?(?:debt|ebitda|interest|cash|capex|fcf|revenue|ebit)\s*(?:\/|over|divided\s+by)\s*(?:(?:reported|adjusted|cash|total|net|gross|covenant)\s+)?(?:ebitda|interest|cash|debt|revenue|liquidity)\b/i,
+  /\S\s+(?:[−×÷]|minus|divided\s+by|multiplied\s+by)\s+\S/i,
+];
+
+function isYearRange(left: string, operator: string, right: string): boolean {
+  if (operator !== "/" || !/^(?:19|20)\d{2}$/.test(left) || !/^(?:19|20)\d{2}$/.test(right)) {
+    return false;
+  }
+  const diff = Number(right) - Number(left);
+  return diff >= 1 && diff <= 5;
+}
+
+function hasPositiveDerivationKeyword(line: string): boolean {
+  for (const match of line.matchAll(DERIVATION_KEYWORD_PATTERN)) {
+    const prefix = line.slice(0, match.index);
+    let boundaryEnd = 0;
+    for (const boundary of prefix.matchAll(SUBCLAUSE_BOUNDARY)) {
+      boundaryEnd = boundary.index + boundary[0].length;
+    }
+    if (!SUBCLAUSE_NEGATOR.test(prefix.slice(boundaryEnd))) return true;
+  }
+  return false;
+}
+
+function hasNumericArithmetic(line: string): boolean {
+  for (const match of line.matchAll(NUMERIC_EXPRESSION_PATTERN)) {
+    const [, left = "", operator = "", right = ""] = match;
+    if (!isYearRange(left, operator, right)) return true;
+  }
+  return false;
+}
+
+function lineDocumentsDerivation(line: string): boolean {
+  return (
+    hasPositiveDerivationKeyword(line) ||
+    hasNumericArithmetic(line) ||
+    DERIVATION_BASIS_PATTERNS.some((pattern) => pattern.test(line))
+  );
+}
+
+function basisLinesForDerivation(trace: Partial<SourcedTrace>): string[] {
+  const { notes, statement } = trace;
+  const basis = basisOf(trace);
+  const lines = (statement ?? "").split("\n");
+  return distinct([
+    ...(basis?.kind === "recorded" ? basis.text.split("\n") : []),
+    ...lines.map((line) => INLINE_BASIS.exec(line)?.[1]),
+    ...(notes?.basis ?? []),
+    ...(notes?.limitations ?? []),
+  ]).filter((line) => !isSourceReference(line));
+}
+
+/** Whether the trace's recorded basis explicitly documents a calculation formula or upstream derivation. */
+export function basisDocumentsDerivation(trace: Partial<SourcedTrace>): boolean {
+  return basisLinesForDerivation(trace).some(lineDocumentsDerivation);
+}
+
+function isDerivedWithoutDirectPassage(trace: SourcedTrace, evidenceHref?: string): boolean {
+  const contextCount = Math.max(0, trace.notes?.contextDetailCount ?? 0);
+  const derivation = contextCount
+    ? { ...trace.derivation, children: trace.derivation.children.slice(contextCount) }
+    : trace.derivation;
+  if (withoutBasis(derivation).children.some((child) => hasMeaningfulDerivationStep(child)))
+    return true;
+  return Boolean(evidenceHref) && basisDocumentsDerivation(trace);
+}
+
 function TraceFields({ fields }: { fields: readonly WrittenField[] }) {
   const newsPack = useTraceNewsPack();
+  const unique = dedupeRecordedFields(fields);
   return (
     <dl className="grid gap-1 text-small">
-      {fields.map(({ label, value }, index) => (
+      {unique.map(({ label, value }, index) => (
         <div key={`${String(index)}-${label}`} className="flex flex-wrap gap-x-2">
           <dt className="text-text-secondary">{label}</dt>
           <dd className="font-medium wrap-anywhere text-text-primary tabular-nums">
@@ -221,9 +366,13 @@ export function TraceLimitations({ trace }: { trace: SourcedTrace }) {
 export function TraceReferences({
   trace,
   cleanSheet,
+  evidenceHref,
+  onNavigate,
 }: {
   trace: SourcedTrace;
   cleanSheet?: boolean;
+  evidenceHref?: string;
+  onNavigate?: () => void;
 }) {
   const newsPack = useTraceNewsPack();
   const { references } = paneNotes(trace);
@@ -245,7 +394,12 @@ export function TraceReferences({
           ))}
         </ul>
       )}
-      <TraceSourcePassage trace={trace} cleanSheet={cleanSheet} />
+      <TraceSourcePassage
+        trace={trace}
+        cleanSheet={cleanSheet}
+        evidenceHref={evidenceHref}
+        onNavigate={onNavigate}
+      />
       <CitedSources links={trace.sourceLinks ?? []} />
     </section>
   );
@@ -303,17 +457,67 @@ function Citation({
   );
 }
 
+function DerivedSourceNote({
+  cleanSheet,
+  evidenceHref,
+  onNavigate,
+}: {
+  cleanSheet: boolean;
+  evidenceHref?: string;
+  onNavigate?: () => void;
+}) {
+  const content = (
+    <>
+      Derived figure — inspect the calculation inputs above or open the upstream source table in
+      Evidence.
+      {evidenceHref && (
+        <>
+          {" "}
+          <a
+            href={evidenceHref}
+            onClick={onNavigate}
+            className="font-medium text-text-primary underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-hidden"
+          >
+            Open upstream source in Evidence
+          </a>
+        </>
+      )}
+    </>
+  );
+  if (cleanSheet) {
+    return (
+      <InlineLimitation tone="scope" ariaLabel="Derived figure source context">
+        {content}
+      </InlineLimitation>
+    );
+  }
+  return (
+    <aside
+      aria-label="Derived figure source context"
+      className="flex items-start gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-small text-text-secondary"
+    >
+      <InfoCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-pastel-blue-ink" />
+      <div className="min-w-0 flex-1">{content}</div>
+    </aside>
+  );
+}
+
 /**
  * The passage the claim rests on and where it was read. A trace that lists its citations says what
- * each holds, and says none were recorded when the list is empty; a trace that does not know its
- * citations draws the excerpt it carries, capped, and otherwise nothing.
+ * each holds, and explains derived upstream context or flags missing passages when the list is
+ * empty; a trace that does not know its citations draws the excerpt it carries, capped, and
+ * otherwise nothing.
  */
 export function TraceSourcePassage({
   trace,
   cleanSheet = false,
+  evidenceHref,
+  onNavigate,
 }: {
   trace: SourcedTrace;
   cleanSheet?: boolean;
+  evidenceHref?: string;
+  onNavigate?: () => void;
 }) {
   const newsPack = useTraceNewsPack();
   if (trace.citations !== undefined) {
@@ -321,7 +525,13 @@ export function TraceSourcePassage({
       return (
         <div className="flex min-w-0 flex-col gap-1.5">
           <span className={CAPTION}>Source</span>
-          {cleanSheet ? (
+          {isDerivedWithoutDirectPassage(trace, evidenceHref) ? (
+            <DerivedSourceNote
+              cleanSheet={cleanSheet}
+              evidenceHref={evidenceHref}
+              onNavigate={onNavigate}
+            />
+          ) : cleanSheet ? (
             <InlineLimitation>No source passage was recorded for this item.</InlineLimitation>
           ) : (
             <GapNote>No source passage was recorded for this item.</GapNote>
