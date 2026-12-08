@@ -59,3 +59,5 @@ The approved per-pathway cap and the analyst's Submit action apply to every mode
 CP-DR retains the separately approved public lookup tools. Native Copilot search
 for public and private cases is pending deployment qualification of its evidence
 retention and spending bound. OpenAI-hosted search is retired for new runs.
+
+Amendment 2026-12-07 (cost display by role, D363, D379): the approved summary shown to an account that is not an Admin states the pathway and the modules and no cost figure. The explicit paid action is still Submit on an approved summary. The pathway's cap, the custom estimate, the per-call hold and the run record's cap are computed, enforced and recorded by the service as before. Admins see every figure.

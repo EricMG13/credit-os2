@@ -71,6 +71,7 @@ function confirmationFacts(
   review: Review,
   synthetic: boolean,
   capText: string | null,
+  showCosts: boolean,
 ): readonly (readonly [string, string])[] {
   const { run, identity } = review.answers.context;
   const { groups } = groupLimits(review.summary.items);
@@ -86,7 +87,11 @@ function confirmationFacts(
     ["Limits accepted", groups.length ? String(groups.length) : "No limits found"],
     ...(refusing.length ? ([["Will refuse", refusing.join(", ")]] as const) : []),
     ["Submitted by", review.answers.submitted_by],
-    synthetic ? ["Cost", "USD 0.00 · No-cost test"] : ["Cap", capText ?? "Unavailable"],
+    ...(synthetic
+      ? ([["Cost", "USD 0.00 · No-cost test"]] as const)
+      : showCosts
+        ? ([["Cap", capText ?? "Unavailable"]] as const)
+        : []),
   ];
 }
 
@@ -141,6 +146,7 @@ function ReviewSubmit({
   busy,
   capText,
   capAvailable,
+  showCosts = true,
   ready,
   error,
   onSubmit,
@@ -155,12 +161,13 @@ function ReviewSubmit({
   | "busy"
   | "capText"
   | "capAvailable"
+  | "showCosts"
   | "ready"
   | "error"
   | "onSubmit"
 > & { blocker: string; facts: readonly (readonly [string, string])[] }) {
-  const submitLabel = submitLabelFor({ busy, synthetic, capText });
-  const confirmation = confirmationFor(synthetic, capText);
+  const submitLabel = submitLabelFor({ busy, synthetic, capText, showCosts });
+  const confirmation = confirmationFor(synthetic, capText, showCosts);
   const submitDisabled =
     !checksComplete ||
     !approved ||
@@ -175,6 +182,7 @@ function ReviewSubmit({
           <SubmissionCost
             synthetic={synthetic}
             capText={capText}
+            showCosts={showCosts}
             disabled={submitDisabled}
             modelVerified={modelVerified}
           />
@@ -213,6 +221,7 @@ export function ReviewConfirmation({
   submitUncertain,
   capText,
   capAvailable,
+  showCosts = true,
   synthetic,
   ready,
   idNote,
@@ -234,6 +243,8 @@ export function ReviewConfirmation({
   submitUncertain: boolean;
   capText: string | null;
   capAvailable: boolean;
+  /** False for an account that may not see costs: no cap is drawn, said or sent. */
+  showCosts?: boolean;
   synthetic: boolean;
   ready: string;
   onAccept: (ids: readonly string[], checked: boolean) => void;
@@ -268,13 +279,14 @@ export function ReviewConfirmation({
             </h2>
           ),
           mode: <ModeChip synthetic={synthetic} />,
-          cost: (
-            <CostLead
-              synthetic={synthetic}
-              capText={capText}
-              pathway={review.answers.context.run.pathway}
-            />
-          ),
+          cost:
+            showCosts || synthetic ? (
+              <CostLead
+                synthetic={synthetic}
+                capText={capText}
+                pathway={review.answers.context.run.pathway}
+              />
+            ) : null,
           notes: <ReviewNotes synthetic={synthetic} idNote={idNote} />,
           submit: (
             <div className="grid gap-3">
@@ -295,8 +307,9 @@ export function ReviewConfirmation({
                 error={error}
                 capText={capText}
                 capAvailable={capAvailable}
+                showCosts={showCosts}
                 ready={ready}
-                facts={confirmationFacts(review, synthetic, capText)}
+                facts={confirmationFacts(review, synthetic, capText, showCosts)}
                 onSubmit={onSubmit}
               />
             </div>
@@ -320,11 +333,13 @@ function submitBlocker(undecided: number, approved: boolean) {
 function SubmissionCost({
   synthetic,
   capText,
+  showCosts,
   disabled,
   modelVerified,
 }: {
   synthetic: boolean;
   capText: string | null;
+  showCosts: boolean;
   disabled: boolean;
   modelVerified: boolean;
 }) {
@@ -333,6 +348,12 @@ function SubmissionCost({
     return <>{opens}The test uses the supplied documents and makes no paid provider calls.</>;
   const unverified =
     "Submit is unavailable: this model and effort are not verified for this service.";
+  if (!showCosts)
+    return modelVerified ? (
+      <>{opens}Once confirmed, this run starts and stops at its run limit.</>
+    ) : (
+      <>{unverified}</>
+    );
   if (capText === null)
     return (
       <>
@@ -353,22 +374,30 @@ function submitLabelFor({
   busy,
   synthetic,
   capText,
+  showCosts,
 }: {
   busy?: "review" | "submit" | "documents" | "copy";
   synthetic: boolean;
   capText: string | null;
+  showCosts: boolean;
 }) {
   if (busy === "submit") return "Submitting…";
-  if (synthetic) return "Submit run";
+  if (synthetic || !showCosts) return "Submit run";
   return `Submit, spend up to ${capText ?? "the cap"}`;
 }
 
-function confirmationFor(synthetic: boolean, capText: string | null) {
+function confirmationFor(synthetic: boolean, capText: string | null, showCosts: boolean) {
   if (synthetic)
     return {
       title: "Start a no-cost test?",
       text: "This test runs the workflow with the supplied documents and spends USD 0.00.",
       action: "Start no-cost test",
+    };
+  if (!showCosts)
+    return {
+      title: "Start a paid run?",
+      text: "This run stops when it reaches its run limit. Once it starts, what it has spent cannot be taken back.",
+      action: "Start run",
     };
   return {
     title: "Start a paid run?",

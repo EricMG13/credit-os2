@@ -1266,6 +1266,7 @@ def issued(layout: Layout, sid: str) -> str:
     return issued_approval(layout, sid).digest
 
 
+CAP_CHANGED = "The run limit changed since this summary. Review the run again."
 NO_SUMMARY_ISSUED = "review the summary again; no summary was issued for this run"
 _CAP_LINE = "cap="
 _LIMITS_LINE = "limits="

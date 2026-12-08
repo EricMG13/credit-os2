@@ -4,6 +4,10 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Last items C-b1a2 (#587): run costs hidden from non-admins (spec §6; D363, D379; splits D440, D442)
+Gates: quality gate 0; security gate 0; AK-C1 failed first on main; AK-C1/2/3/5/6/13/14 service tests and AK-C15 page test passed; mutmut on the gate 10/10 killed; size 761 vs C-b1a1. `proof:connected` Chrome and Edge pass at cad6db952; built-in browser: analyst context, Purpose and Review show no cap, estimate, meter or USD; Admin context keeps `submission_caps_usd`. CI fast-tests shard 2 failed once on `test_coverage_perf_budget` (concurrency p95 ~550 ms on the runner); the test passed locally on this head and on #586's, and the failed job was re-run. Reviews: mx-precise PASS (2 Lows parked); mx-adversary 2 Medium + 1 Low → fix round 1 (idempotent analyst resubmit, figure-free cap refusal) → re-review PASS, 5 probes exit 0; coordinator confidence-review, tournament, sweep: M2 (resume preview) moved to C-b1b, `/activity.js` to C-b2 (D441); pre-merge (mx-architect) PASS, 3 Lows parked; /code-review 4 nits, parked; /security-review no finding at or above the bar.
+- C3a (context, summary, Submit), C4a cost half, C5: agent=mx-feature fix-rounds=1 gates-first-pass=unrecorded (the implementer's first-run gate report was not kept).
+- Not verified: analyst Submit end to end (needs a verified Copilot seat; AK-C15 vitest covers it); resume preview and run page (C-b1b); `/activity.js` and the listing (C-b2); Entra sign-in mode; Impeccable (end of run); full suite (weekly CI).
 ## 2026-12-08 — Last items PR D (#596): Teams Adaptive Cards, no cost, DESIGN.md colours (D363, D364)
 Gates (as the PR reports): quality gate 0; security gate 0; `tests/test_inbox_teams.py` + `tests/test_repo_rules.py` pass; `node --test tools/teams_brand_images.test.mjs` pass; 620 changed lines. CI 20/20 green at 088c38341. Reviews: mx-precise D1 PASS, D2 PASS (2 Low, 3 Info parked); confidence review no defect; pre-merge mx-architect (PR comment). Ledger line added by the PR manager (D467); the implementing agent was not recorded by its session.
 - D1 Teams cards: agent=unrecorded fix-rounds=0 gates-first-pass=n/a
@@ -48,6 +52,7 @@ Docs only, stacked on #595: `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` removed; `WO
 Docs only: `docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md`, five checklists under `docs/work-pc/checklists/`, work-PC-only list in `docs/TODO.md`, README, three links in `WORK-PC-PROMPT.md`. Gates: quality gate 0 (0 lines in scope); repo rules and work-PC delta tests 59 passed; relative link and anchor check 0 bad; size 696. Reviews: mx-advisor on the plan (2 High, 5 Medium applied to the brief); mx-feature review against answer key A1–A14: all rows hold, 1 Medium (office sign-in before gate 4) + 3 Lows → fix round 1 → scoped re-review PASS; credentials read by hand (gitleaks allowlists `docs/work-pc/`).
 - WPC-A: agent=mx-architect fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature). Update for #586 (merged) and open #587–#596: Admin presses Submit, R24 cost hidden from non-admins, R25 launcher typical time, R4/R6 Copilot recovery and 1M tier, S13 Teams light/dark; mx-feature, links 0 bad, 59 passed. REPORT.md saved by the coordinator on owner's word (D448) after a host guard refused the agent's write.
 - Not verified: every work-PC fact (Fusion name and price, Copilot search callability, Playwright policy, share path, IT test address); PR B (old prompt removal, audit rename, remaining link re-points); confidence-review, tournament, sweep and pre-merge review skipped as a docs-only PR (CLAUDE.md).
+
 
 ## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
 Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
@@ -977,19 +982,3 @@ Reviews (S5): mx-precise on the keys, T5d-b, T5d-d and T5d-e (one Medium, fixed 
 - Not verified: a stale desk served end to end on this Mac (a re-read takes the 15-minute minimum interval; S5 checked it on an intercepted real reply); `/connected/library` latency (the reply now reads the desk per request); Impeccable, confidence-review, rewrite-tournament and sweep (end of run).
 - CI: run 46980396963 on `9d38345f5`, all 16 jobs success.
 
-## 2026-12-02 — Design grill: `origin/main` merge (#319 to #334) into `design/base` (`c43771500`)
-
-`origin/main` `930f56724` (free market sources S0/S2a/S3, refactoring sweep #321, PR manager role, Codex labels, Decision Maker tool,
-CI #333: web tests in four shards, superseded runs cancelled) merged into `49310f3cb` with a merge commit. Conflicts:
-`VERIFICATION.md` (both sides' entries kept, oldest trimmed); `react_frontend/market.py` imports (base's); `EvidenceSources.test.tsx`
-(both tests); `cp1a`/`cp2g` (base's `WrittenSections`; main's `LeadParagraphs` then had no user and is removed); `cp4` (base's imports
-with main's `chartGapTile`). `AGENTS.md`: two wrapped lines of base's own paragraphs joined, words unchanged, for the 201-line cap.
-Gates on `c43771500`: 173 affected Python test files 7,338 passed, 2 skipped, and 5 that failed only on this Mac's temp path length
-(over 80 characters); those three files pass (52) with a short `--basetemp`. Quality gate `--base origin/main` 0 and `--base 49310f3cb` 0,
-`--checks security` 0; `lint-imports` 0; gitleaks 0; compare_1_9 0; repo rules 0; web lint, format, typecheck 0; web tests 12,788 passed,
-1 failed under load (`MarketFileSettings.m1fix.test.tsx:139`, 9 of 9 pass alone; end batch); audit, unused, duplication, build,
-test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge).
-
-- M2: agent=mx-feature fix-rounds=0 gates-first-pass=n (only the `VERIFICATION.md` markers and the `AGENTS.md` cap, both the coordinator's).
-- Not verified: a render of Evidence's written-file origin in the three themes (browser run at L-S5c or the end of run).
-- CI: run 46968925834 on `c3f2e3782`, all 16 jobs success (the four web test shards included).

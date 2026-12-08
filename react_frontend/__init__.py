@@ -21,6 +21,7 @@ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import http_base, reference_fetch, reference_portfolios, sector_rv_refresh
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.cost_visibility import may_see_costs, without_costs
 from deploy_workflow.accounts.entra import (
     ACCOUNTS_DIR_ENV,
     CLIENT_ENV,
@@ -394,6 +395,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     *,
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
+    show_costs: bool = True,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
@@ -404,6 +406,8 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
             "pathway_profiles": pathway_profile.profiles(layout),
             "bics": {"l1": list(BICS), "l2ByL1": {k: list(v) for k, v in BICS.items()}},
         }
+        if not show_costs:
+            answer = without_costs(answer)
         if run_access is not None:
             answer["run_access"] = run_access
         return http_base.Reply(200, answer)
@@ -830,6 +834,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         run_access,
         market_desk=routes.market_desk,
         signal_root=routes.signal.loop.root if routes.signal is not None else None,
+        show_costs=may_see_costs(handler.accounts, handler.account),
     )
     if reply is not None:
         raise reply
@@ -857,6 +862,9 @@ def _handler(
 
         def run_actor(self) -> RunActor | None:
             return _run_actor(self.accounts, self.account)
+
+        def may_see_costs(self) -> bool:
+            return may_see_costs(self.accounts, self.account)
 
         def send_reply(self, reply: http_base.Reply) -> None:
             if isinstance(reply.body, bytes):

@@ -7,6 +7,7 @@ test. Offline: the launcher prepares, nothing is sent to any provider; spend is 
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -391,7 +392,7 @@ def test_a_summary_issued_before_per_pathway_caps_must_be_made_again(root: Path)
     issued.write_text(f"{digest}\n{prior}\n", encoding="ascii")  # as the earlier service wrote it
     w = Scheduler(settings(root))
     try:
-        with pytest.raises(Refused, match="not the one the summary showed; review the summary"):
+        with pytest.raises(Refused, match=re.escape(submissions.CAP_CHANGED)):
             w.submit(sid, answers, str(got["digest"]))
         assert runs.load_all(layout(root)) == []
     finally:
