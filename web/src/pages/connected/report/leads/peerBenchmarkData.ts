@@ -84,6 +84,15 @@ type Drawing =
       median: number | null;
       issuer: number | null;
     }
+  /** Strictly one stated peer exists from numeric CP-1C tables: directional 2-dot comparison (no cohort range). */
+  | {
+      kind: "pair";
+      issuer: number;
+      peer: number;
+      peerText: string;
+      peerWritten?: string;
+      peerName: string;
+    }
   /** The band is not stated: only the labelled gap row. */
   | { kind: "gap" }
   /** The stated values contradict each other: no strip. */
@@ -107,9 +116,204 @@ export type PeerRow = {
 /** `a <= b`, exact over the stated texts. */
 const atMost = (a: string, b: string) => (signOf(difference(b, a)) ?? -1) >= 0;
 
-function drawingOf(row: Omit<PeerRow, "drawing" | "notes">): Drawing {
-  const { low, median, high, issuer } = row;
-  if (low.kind !== "number" || high.kind !== "number") return { kind: "gap" };
+const METRIC_ALIASES: Record<string, string> = {
+  "rev growth": "revenue growth",
+  "total lev": "total leverage",
+  "total debt ebitda": "total leverage",
+  "total debt / ebitda": "total leverage",
+  "net lev": "net leverage",
+  "net debt ebitda": "net leverage",
+  "net debt / ebitda": "net leverage",
+  "sr sec lev": "senior secured leverage",
+  "int coverage": "interest coverage",
+  "interest cover": "interest coverage",
+  "adj int coverage": "adjusted interest coverage",
+  "capex rev": "capex / revenue",
+  "capex revenue": "capex / revenue",
+  "capex ebitda": "capex / ebitda",
+  "wc rev": "wc / revenue",
+  "wc revenue": "wc / revenue",
+  "ffo debt": "ffo / debt",
+  "ffo / debt": "ffo / debt",
+  "ev rev": "ev / revenue",
+  "ev ebitda": "ev / ebitda",
+};
+
+function normMetric(name: string) {
+  const cleaned = name
+    .toLowerCase()
+    .replace(/[^a-z0-9/%]+/g, " ")
+    .replace(/\s*\/\s*/g, " / ")
+    .trim();
+  return METRIC_ALIASES[cleaned] ?? cleaned;
+}
+
+function numericPeerValue(raw: string, unit: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const pct = /^(.*)%\s*$/.exec(trimmed);
+  const mult = /^(.*)x\s*$/i.exec(trimmed);
+  const targetUnit = unit.trim();
+  if (pct && !/^(?:%|percent|percentage)$/i.test(targetUnit)) return null;
+  if (mult && !/^x$/i.test(targetUnit)) return null;
+  const cleaned = pct ? (pct[1] ?? "").trim() : mult ? (mult[1] ?? "").trim() : trimmed;
+  const value = valueOf(cleaned);
+  if (value.kind !== "number") return null;
+  return pct || mult ? { ...value, written: value.written ?? value.text } : value;
+}
+
+const EXCLUDED_COMP_STATUS = /^(?:excluded|not comparable)\b/i;
+const BORROWER_ENTITY = /\((?:borrower|issuer)\)/i;
+
+function entityRoles(entry: OutputEntry) {
+  const tables = allTables(entry);
+  const universe = tables.find(
+    ({ heading, table }) =>
+      /^(?:T4\.1\b|Peer universe register)/i.test(heading.trim()) ||
+      table.tableId?.toLowerCase() === "t4.1",
+  )?.table;
+  const excluded = new Set<string>(["borrower", "issuer"]);
+  const included = new Set<string>();
+  if (!universe) return { excluded, included };
+  const entityAt = universe.headers.indexOf("Entity Name");
+  const catAt = universe.headers.indexOf("Peer Category Label");
+  const useAt = universe.headers.indexOf("Usable For");
+  if (entityAt < 0) return { excluded, included };
+  for (const row of universe.rows) {
+    const name = safe(row.cells[entityAt] ?? "").toLowerCase();
+    if (!name) continue;
+    const cat = (catAt >= 0 ? row.cells[catAt] : "")?.trim() ?? "";
+    const usable = (useAt >= 0 ? row.cells[useAt] : "")?.trim() ?? "";
+    if (/^(?:borrower\/issuer|excluded\/not comparable)$/i.test(cat) || /^none$/i.test(usable)) {
+      excluded.add(name);
+    } else {
+      included.add(name);
+    }
+  }
+  return { excluded, included };
+}
+
+const SKIP_BENCH_COL = new Set([
+  "entity",
+  "period",
+  "currency",
+  "calc status",
+  "comp status",
+  "metric def",
+  "source",
+  "mkt cap date",
+]);
+
+type SinglePeerHit = {
+  peerName: string;
+  value: Extract<Value, { kind: "number" }>;
+};
+
+type PeerRoles = { excluded: ReadonlySet<string>; included: ReadonlySet<string> };
+
+function singlePeerFromTables(
+  entry: OutputEntry,
+  metric: string,
+  unit: string,
+  roles: PeerRoles,
+): SinglePeerHit | null {
+  const target = normMetric(metric);
+  if (!target) return null;
+  const tables = allTables(entry);
+  const allowed = (name: string) => {
+    const key = name.toLowerCase();
+    if (roles.excluded.has(key)) return false;
+    return roles.included.size === 0 || roles.included.has(key);
+  };
+
+  const usablePeer = (peerName: string, compStatus: string) =>
+    Boolean(peerName) &&
+    allowed(peerName) &&
+    !BORROWER_ENTITY.test(peerName) &&
+    !EXCLUDED_COMP_STATUS.test(compStatus);
+
+  // 1. T4.2 Metric Alignment Register (`Metric | ... | Peer Entity | Peer Value | ...`)
+  const alignment = tables.find(
+    ({ heading, table }) =>
+      (/^(?:T4\.2\b|Metric Alignment)/i.test(heading.trim()) ||
+        table.tableId?.toLowerCase() === "t4.2") &&
+      ["Metric", "Peer Entity", "Peer Value"].every((h) => table.headers.includes(h)),
+  )?.table;
+  if (alignment) {
+    const mAt = alignment.headers.indexOf("Metric");
+    const eAt = alignment.headers.indexOf("Peer Entity");
+    const vAt = alignment.headers.indexOf("Peer Value");
+    const cAt = alignment.headers.findIndex((h) =>
+      /^comparability status$|^comp status$/i.test(h.trim()),
+    );
+    const hits = new Map<string, SinglePeerHit>();
+    for (const row of alignment.rows) {
+      if (normMetric(row.cells[mAt] ?? "") !== target) continue;
+      const peerName = safe(row.cells[eAt] ?? "");
+      const compStatus = (cAt >= 0 ? row.cells[cAt] : "")?.trim() ?? "";
+      if (!usablePeer(peerName, compStatus)) continue;
+      const parsed = numericPeerValue(row.cells[vAt] ?? "", unit);
+      if (!parsed) continue;
+      const key = peerName.toLowerCase();
+      if (hits.has(key) && hits.get(key)?.value.value !== parsed.value) return null;
+      hits.set(key, { peerName, value: parsed });
+    }
+    if (hits.size === 1) return [...hits.values()][0] ?? null;
+    if (hits.size > 1) return null;
+  }
+
+  // 2. T4.3 / T4.4 / T4.5 / T4.8 numeric benchmark tables (`Entity | ...metric columns...`)
+  const benchHits = new Map<string, SinglePeerHit>();
+  for (const { heading, table } of tables) {
+    const isPeerBench =
+      /^(?:T4\.[3458]\b|Operating Benchmark|Cash Flow & Capital|Credit Metric Benchmark|Public Trading Comps)/i.test(
+        heading.trim(),
+      ) || /^t4\.[3458]$/i.test(table.tableId?.trim() ?? "");
+    if (!isPeerBench) continue;
+    const entityAt = table.headers.indexOf("Entity");
+    const compAt = table.headers.indexOf("Comp Status");
+    if (entityAt < 0) continue;
+    const colAt = table.headers.findIndex(
+      (header, at) =>
+        at !== entityAt &&
+        !SKIP_BENCH_COL.has(header.trim().toLowerCase()) &&
+        normMetric(header) === target,
+    );
+    if (colAt < 0) continue;
+    for (const row of table.rows) {
+      const peerName = safe(row.cells[entityAt] ?? "");
+      const compStatus = (compAt >= 0 ? row.cells[compAt] : "")?.trim() ?? "";
+      if (!usablePeer(peerName, compStatus)) continue;
+      const parsed = numericPeerValue(row.cells[colAt] ?? "", unit);
+      if (!parsed) continue;
+      const key = peerName.toLowerCase();
+      if (benchHits.has(key) && benchHits.get(key)?.value.value !== parsed.value) return null;
+      benchHits.set(key, { peerName, value: parsed });
+    }
+  }
+  return benchHits.size === 1 ? ([...benchHits.values()][0] ?? null) : null;
+}
+
+function drawingOf(
+  row: Omit<PeerRow, "drawing" | "notes">,
+  singlePeer: SinglePeerHit | null,
+): Drawing {
+  const { low, median, high, issuer, count } = row;
+  if (low.kind !== "number" || high.kind !== "number") {
+    if (count.kind === "number" && count.value === 1 && issuer.kind === "number" && singlePeer) {
+      return {
+        kind: "pair",
+        issuer: issuer.value,
+        peer: singlePeer.value.value,
+        peerText: singlePeer.value.text,
+        ...(singlePeer.value.written !== undefined
+          ? { peerWritten: singlePeer.value.written }
+          : {}),
+        peerName: singlePeer.peerName,
+      };
+    }
+    return { kind: "gap" };
+  }
   if (!atMost(low.text, high.text))
     return {
       kind: "conflict",
@@ -185,7 +389,12 @@ export type PeerRead = {
   outliers: boolean;
 };
 
-function readRows(headers: string[], rows: { cells: string[]; line: number }[]) {
+function readRows(
+  entry: OutputEntry,
+  roles: PeerRoles,
+  headers: string[],
+  rows: { cells: string[]; line: number }[],
+) {
   const at = (name: string) => headers.indexOf(name);
   const basisAt = headers.indexOf("Basis and limitation");
   return rows.map(({ cells, line }): PeerRow => {
@@ -201,7 +410,14 @@ function readRows(headers: string[], rows: { cells: string[]; line: number }[]) 
       count: countOf(cell("Peer count")),
       basis: basisAt < 0 || !(cells[basisAt] ?? "").trim() ? null : safe(cells[basisAt] ?? ""),
     };
-    const drawing = drawingOf(base);
+    const singlePeer =
+      base.count.kind === "number" &&
+      base.count.value === 1 &&
+      base.issuer.kind === "number" &&
+      (base.low.kind !== "number" || base.high.kind !== "number")
+        ? singlePeerFromTables(entry, base.metric, base.unit, roles)
+        : null;
+    const drawing = drawingOf(base, singlePeer);
     return { ...base, drawing, notes: notesOf(base, drawing) };
   });
 }
@@ -221,6 +437,7 @@ function groupByUnit(rows: PeerRow[]): PeerGroup[] {
 /** The peer range tables of a CP-1C handoff, or why one is not drawn. */
 export function readPeerBenchmark(entry: OutputEntry): PeerRead {
   const tables = allTables(entry);
+  const roles = entityRoles(entry);
   const read: PeerRead = {
     tables: [],
     gaps: [],
@@ -249,7 +466,7 @@ export function readPeerBenchmark(entry: OutputEntry): PeerRead {
       else if (!one.table.rows.length)
         read.gaps.push(`This page could not read a row of the peer range for ${names[kind]}.`);
       else {
-        const rows = readRows(one.table.headers, one.table.rows);
+        const rows = readRows(entry, roles, one.table.headers, one.table.rows);
         read.tables.push({
           kind,
           heading: one.heading,

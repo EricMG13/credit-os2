@@ -577,4 +577,222 @@ describe("PeerBenchmarkLead", () => {
       );
     expect(document.body.textContent).not.toContain("..");
   });
+
+  it("draws a clearly labelled n = 1 directional 2-dot comparison strictly from stated CP-1C numeric table columns, with zero prose extraction and zero cohort range", () => {
+    const n1 = peers(
+      [
+        [
+          "EBITDA margin",
+          "25.9",
+          "Not supplied: only 1 peer (Dana) — range omitted for n < 3",
+          "Not supplied: only 1 peer (Dana)",
+          "Not supplied: only 1 peer (Dana)",
+          "1",
+          "%",
+          "",
+        ],
+      ],
+      [
+        [
+          "Total debt / EBITDA",
+          "3.4",
+          "Not supplied: only 1 peer (Dana) — range omitted for n < 3",
+          "Not supplied: only 1 peer (Dana)",
+          "Not supplied: only 1 peer (Dana)",
+          "1",
+          "x",
+          "",
+        ],
+      ],
+      [
+        section(
+          "T4.2 Metric Alignment Register",
+          60,
+          table(
+            61,
+            [
+              "Metric",
+              "Borrower Value",
+              "Borrower Period",
+              "Peer Entity",
+              "Peer Value",
+              "Peer Period",
+              "Comparability Status",
+            ],
+            [
+              ["EBITDA margin", "25.9%", "LTM Q3-26", "Dana", "10.1%", "LTM Q3-26", "Comparable"],
+              [
+                "Total debt / EBITDA",
+                "3.4x",
+                "LTM Q3-26",
+                "Dana",
+                "4.8x",
+                "LTM Q3-26",
+                "Comparable",
+              ],
+            ],
+          ),
+        ) as never,
+      ],
+    );
+    const read = readPeerBenchmark(n1);
+    expect(read.tables[0]?.rows[0]?.drawing).toMatchObject({
+      kind: "pair",
+      issuer: 25.9,
+      peer: 10.1,
+      peerName: "Dana",
+    });
+    const { container } = render(<PeerBenchmarkLead {...leadProps(n1)} />);
+    expect(container.querySelectorAll("[data-band]")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-median]")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-gap]")).toHaveLength(0);
+    expect(container.querySelector('[data-issuer="25.9"]')).not.toBeNull();
+    expect(container.querySelector('[data-peer="10.1"]')).not.toBeNull();
+    expect(screen.getAllByText("n = 1 · directional only (no cohort range)")).toHaveLength(2);
+    expect(container.textContent).toContain("Dana 10.1%");
+    expect(container.textContent).toContain("Dana 4.8x");
+
+    // Negative control: never extract peer figures from Findings prose when no numeric peer column exists.
+    cleanup();
+    const proseOnly = peers(
+      [
+        [
+          "EBITDA margin",
+          "25.9",
+          "Not supplied: only 1 peer (Dana)",
+          "Not supplied: only 1 peer (Dana)",
+          "Not supplied: only 1 peer (Dana)",
+          "1",
+          "%",
+          "",
+        ],
+      ],
+      null,
+      [
+        {
+          heading: "Key findings",
+          level: 3,
+          line: 90,
+          blocks: [
+            {
+              type: "text",
+              line: 91,
+              end: 91,
+              text: "EBITDA margin is 25.9% vs Dana 10.1%.",
+            },
+          ],
+        } as never,
+      ],
+    );
+    expect(readPeerBenchmark(proseOnly).tables[0]?.rows[0]?.drawing.kind).toBe("gap");
+
+    // Unit mismatch control: never turn "10%" into bps/USD millions/unstated, nor "4.8x" into USD millions.
+    const wrongUnit = peers(
+      [
+        [
+          "Spread",
+          "250",
+          "Not supplied: only 1 peer (Dana)",
+          "Not supplied",
+          "Not supplied",
+          "1",
+          "bps",
+          "",
+        ],
+        [
+          "Revenue",
+          "1200",
+          "Not supplied: only 1 peer (Dana)",
+          "Not supplied",
+          "Not supplied",
+          "1",
+          "USD millions",
+          "",
+        ],
+        [
+          "Ratio",
+          "3.0",
+          "Not supplied: only 1 peer (Dana)",
+          "Not supplied",
+          "Not supplied",
+          "1",
+          "",
+          "",
+        ],
+      ],
+      null,
+      [
+        section(
+          "T4.2 Metric Alignment Register",
+          70,
+          table(
+            71,
+            [
+              "Metric",
+              "Borrower Value",
+              "Borrower Period",
+              "Peer Entity",
+              "Peer Value",
+              "Peer Period",
+              "Comparability Status",
+            ],
+            [
+              ["Spread", "250", "LTM", "Dana", "10%", "LTM", "Comparable"],
+              ["Revenue", "1200", "LTM", "Dana", "4.8x", "LTM", "Comparable"],
+              ["Ratio", "3.0", "LTM", "Dana", "10%", "LTM", "Comparable"],
+            ],
+          ),
+        ) as never,
+      ],
+    );
+    const wrongRead = readPeerBenchmark(wrongUnit);
+    expect(wrongRead.tables[0]?.rows.map((r) => r.drawing.kind)).toEqual(["gap", "gap", "gap"]);
+
+    // Comparability filter in T4.2: ignore Excluded / Not comparable / (borrower) rows so the single valid peer binds cleanly.
+    const filteredAlignment = peers(
+      [
+        [
+          "EBITDA margin",
+          "25.9",
+          "Not supplied: only 1 peer (Dana)",
+          "Not supplied",
+          "Not supplied",
+          "1",
+          "%",
+          "",
+        ],
+      ],
+      null,
+      [
+        section(
+          "T4.2 Metric Alignment Register",
+          80,
+          table(
+            81,
+            [
+              "Metric",
+              "Borrower Value",
+              "Borrower Period",
+              "Peer Entity",
+              "Peer Value",
+              "Peer Period",
+              "Comparability Status",
+            ],
+            [
+              ["EBITDA margin", "25.9%", "LTM", "Allison (Borrower)", "25.9%", "LTM", "Comparable"],
+              ["EBITDA margin", "25.9%", "LTM", "BorgWarner", "14.2%", "LTM", "Excluded"],
+              ["EBITDA margin", "25.9%", "LTM", "Cummins", "16.1%", "LTM", "Not comparable"],
+              ["EBITDA margin", "25.9%", "LTM", "Dana", "10.1%", "LTM", "Comparable"],
+            ],
+          ),
+        ) as never,
+      ],
+    );
+    expect(readPeerBenchmark(filteredAlignment).tables[0]?.rows[0]?.drawing).toMatchObject({
+      kind: "pair",
+      issuer: 25.9,
+      peer: 10.1,
+      peerName: "Dana",
+    });
+  });
 });
