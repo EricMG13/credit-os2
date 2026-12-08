@@ -161,13 +161,13 @@ describe("Sources (frame 3)", () => {
     expect(header("State").getAttribute("aria-sort")).toBe("none");
   });
 
-  it("fits 1024px by class contract: one column below xl, wrapping tab row, last check in the Source cell below 2xl", () => {
+  it("fits 1024px by class contract: horizontal wrapping tab row, last check in the Source cell below 2xl", () => {
     show("/signal/main/settings/sources");
     const list = page().getByRole("tablist", { name: "Settings sections" });
     expect(list.className).toMatch(/(^| )flex-row( |$)/);
     expect(list.className).toContain("flex-wrap");
-    expect(list.className).toContain("xl:flex-col");
-    expect(list.parentElement?.className).toContain("xl:grid-cols-[200px_minmax(0,1fr)]");
+    expect(list.className).not.toContain("xl:flex-col");
+    expect(list.parentElement?.className).not.toContain("xl:grid-cols-[200px_minmax(0,1fr)]");
     // the column and its copy under the kind are never both shown: each hidden by display
     const column = header("Last check and item");
     // Its own column from 2xl only: at xl five columns were wider than the section (709px in 644px).

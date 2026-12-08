@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { HelpPage } from "./HelpPage";
 
@@ -39,4 +39,31 @@ it.each([
   } else {
     expect(screen.getByRole("link", { name: "Start a run" })).toBeVisible();
   }
+});
+
+it("provides a search filter box, Credit OS glossary, and clear local auto-sign-in guidance", () => {
+  render(<HelpPage signal readOnly={false} />);
+
+  const search = screen.getByRole("searchbox", { name: "Filter help topics" });
+  expect(search).toBeVisible();
+  expect(search.className).toMatch(/\bmin-h-8\b/);
+
+  const glossary = within(screen.getByRole("region", { name: "Glossary" }));
+  expect(glossary.getByText("RV book")).toBeVisible();
+  expect(glossary.getByText("Clearance")).toBeVisible();
+  expect(glossary.getByText("Watchlist")).toBeVisible();
+  expect(glossary.getByText("Status pills [R] [F] [C] [M] [S]")).toBeVisible();
+
+  expect(screen.getByText(/Local work-PC mode signs this device in automatically/i)).toBeVisible();
+
+  fireEvent.change(search, { target: { value: "glossary-miss-xyz" } });
+  expect(screen.getByText(/No help topics match/i)).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Read an issuer report" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(screen.getByRole("region", { name: "Read an issuer report" })).toBeVisible();
+
+  fireEvent.change(search, { target: { value: "RV book" } });
+  expect(screen.getByRole("region", { name: "Glossary" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Follow an issuer in Signal" })).toBeNull();
 });

@@ -139,7 +139,7 @@ function Propose() {
         <FormDialog
           open={open}
           title="Propose a source"
-          intro="A proposed source brings no stories until the owner approves it."
+          intro="A proposed source brings no stories until an Admin approves it."
           fields={PROPOSAL}
           action="Propose"
           onSend={({ text }) => {
