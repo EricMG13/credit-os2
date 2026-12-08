@@ -6,9 +6,11 @@ import sys
 import threading
 import time
 import tracemalloc
+from collections import OrderedDict
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 from unittest.mock import patch
@@ -16,6 +18,9 @@ from unittest.mock import patch
 import coverage_perf_fixtures as pf
 import pytest
 
+from deploy_workflow import coverage_vocabulary as vocab
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.accounts.watchlists import WatchlistStore
 from react_frontend.coverage_engine import csv_export, http_routes, service_projections
 
 _Q, _S, _C, _E = (f"/connected/coverage/{x}" for x in ("query", "series", "compare", "export"))
@@ -326,3 +331,288 @@ def test_full_row_json_cache_still_caches_a_new_scope() -> None:
             )
             assert reply is not None and len(pf.json.loads(reply)["data"]["rows"]) == limit
     project_scope.assert_called_once()
+
+
+def _mon_slice(d: dict[str, Any]) -> bytes:
+    keys = ("portfolioSummary", "signalState", "signalStories", "monitor")
+    return pf.json.dumps({k: d[k] for k in keys}, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _mon_spy() -> Any:
+    sp = service_projections
+    return patch.object(sp, "monitor_context", wraps=sp.monitor_context)
+
+
+def _sk(rev: int = 1, runs: Any = (), wl: str = "w") -> Any:
+    return pf.snapshot_store.SnapshotKey("lib", None, 1, rev, "s", runs, "g", "h", wl)
+
+
+def _mk_svc(u: list[dict[str, Any]], stories: Any = None, wl: Any = None, **kw: Any) -> Any:
+    r = kw.get("ring") or pf.snapshot_store.SnapshotRing(history_revision_fn=lambda: 1)
+    au, kb = kw.get("au") or pf.authz.CoverageAuthorizer(wl), kw.get("kb") or (lambda _p: _sk())
+    ub = lambda _p: {"universe": u, "rvLoaded": True, "signalStories": stories or {}}
+    d: dict[str, Any] = {"ring": r, "authorizer": au, "key_builder": kb, "watchlist_store": wl}
+    d |= {"universe_builder": ub, "clock": lambda: datetime(2026, 12, 5, 12, tzinfo=UTC)}
+    return pf.service.CoverageService(**d)
+
+
+def _row(k: str, dm: Any, **kw: Any) -> dict[str, Any]:
+    rv = dm if isinstance(dm, dict) else {"mid_3y_dm": dm}
+    return {"key": k, "runState": "Delivered", "currency": "USD", "rv": rv} | kw
+
+
+def _assert_parity_case() -> None:
+    cx = ("FY", "2024-Q4", "consolidated", "multiple", "USD")
+    cp = ("FY", "2024-Q4", "consolidated", "percent", "USD")
+    rx = lambda v, **kw: {"value": v, "unit": "x", "cohort_key": cx} | kw
+    rp = lambda v, u="%": {"value": v, "unit": u, "cohort_key": cp}
+    em, cy = "ebitda_margin", "FY:2024-Q4"
+    k0 = ("total_debt_to_ebitda", "ebitda_to_cash_interest")
+    k1 = ("gross_leverage", "interest_cover")
+    per = lambda n, e, k, v: {n[0]: rx(n[1]), em: rp(*e), k[0]: rx(v[0]), k[1]: rx(v[1])}
+    d0 = per(("net_debt_to_ebitda", "3.50"), ("0.20", "fraction"), k0, ("4.00", "2.00"))
+    d1 = per(("net_debt_to_ebitda", "4.00"), ("25%",), k0, ("5.00", "2.50"))
+    d2 = per(("net_leverage", "5.00"), ("30.00",), k1, ("6.00", "3.50"))
+    c0 = {"ratio": {em: rp("0.20", "fraction")}, "ratios": {cy: d0}}
+    c1 = {"ratio": {"net_lev": rx("4.00"), em: rp("25%")}}
+    c2 = {"ratio": {"net_leverage": rx("5.00"), em: rp("30.00")}}
+    r0 = _row("i0", {"mid_3y_dm": "300", "Δ1M": "0.50", "mid_ytm": "7.00"}, runFolder="run-0")
+    r0 |= {"runAsOf": "2024-12-31", "cp1": c0, "cp1.ratio.net_lev": rx("3.10", source="dot")}
+    r1 = _row("i1", {"mid_3y_dm": "999", "Δ1M": "0.25", "mid_ytm": "8.00%"}, cp1=c1)
+    r1 |= {"ratios": {cy: d1}, "rv.mid_3y_dm": {"value": "400", "source": "dot-rv"}}
+    r2 = _row("i2", {"mid_3y_dm": "500", "Δ1M": "1.00", "mid_ytm": "9.00"}, cp1=c2)
+    r2 |= {"ratios": {cy: d2}}
+    rows = [r0, r1, r2]
+    for i, r in enumerate(rows):
+        r |= {"name": f"I{i}", "runSector": "Energy", "ratingRank": 14 + i}
+        r["factors"] = {"Scale": (4, 2, 3)[i]}
+    pl = {"universe": rows, "rvLoaded": True}
+    entry = pf.snapshot_store.SnapshotEntry("r1", _sk(0), 0.0, "2026-12-01T00:00:00Z", 0, pl)
+    traces: dict[str, Any] = {}
+    reg = lambda rec: traces.setdefault(f"t{len(traces)}", rec) and f"t{len(traces) - 1}"
+    mc, D = service_projections.monitor_context, pf.D
+    lm = mc(entry, {"kind": "all"}, (rows, rows), {"periodKey": None}, reg)["monitor"]
+    sl = lm["sectors"][0]["medians"]
+    assert (lm["medianDm"], lm["medianChange"]) == (D("400"), D("0.50"))
+    assert (sl["net_lev"]["value"], sl[em]["value"]) == (D("4"), D("25"))
+    assert traces[lm["medianDmTraceId"]]["operands"][1]["source"] == "dot-rv"
+    assert traces[sl["net_lev"]["traceId"]]["operands"][0]["source"] == "dot"
+    dm = mc(entry, {"kind": "all"}, (rows, rows), {"periodKey": cy}, reg)["monitor"]
+    sd, bd = dm["sectors"][0]["medians"], dm["ratingBuckets"][0]["medians"]
+    assert (sd["net_lev"]["value"], sd[em]["value"]) == (D("4"), D("25"))
+    gs = [bd[k]["value"] for k in ("grossLev", "interestCover", "ytm")]
+    assert gs == [D("5"), D("2.5"), D("8")]
+    assert traces[sd["net_lev"]["traceId"]]["operands"][0]["value"] == D("3.50")
+
+
+def test_monitor_context_row_record_budget_and_equivalence(tmp_path: pf.Path) -> None:
+    e_fn = http_routes._encode_safe
+    with pf.open_perf_fixture(tmp_path / "rr150", 150) as fx:
+        prin = fx.principals[0]
+        cold = fx.service.query_json(prin, {"page": {"offset": 0, "limit": 50}}, e_fn)
+        rev = pf.json.loads(cold or "{}")["snapshotRevision"]
+        with patch.object(vocab, "row_record", wraps=vocab.row_record) as rr:
+            out = fx.service.query_json(prin, _m(rev, 1, 150)[0], e_fn)
+            assert out is not None and rr.call_count <= 300
+        with patch.object(vocab, "row_record", wraps=vocab.row_record) as rr:
+            p_res = fx.service.query(prin, {"snapshotRevision": rev, "periodKey": "FY:2024-Q4"})
+            assert rr.call_count == 0
+        mon = p_res["data"]["monitor"]
+        assert (mon["excludedCount"], mon["medianRank"], mon["medianChange"]) == (0, 12, "0.75")
+        assert len(mon["sectors"]) == 8 and len(mon["ratingBuckets"]) == 5
+    _assert_parity_case()
+
+
+def test_monitor_cache_issuers_pagination_sort_reuse_and_isolation(tmp_path: pf.Path) -> None:
+    with pf.open_perf_fixture(tmp_path / "pg60", 60) as fx:
+        prin, svc = fx.principals[0], fx.service
+        rev = svc.meta(prin)["snapshotRevision"]
+        base, s = {"snapshotRevision": rev}, lambda d: [{"field": "issuer.name", "dir": d}]
+        ck_l = ["FY", "2024-Q4", "consolidated", "multiple", "USD"]
+        ex = base | {"mode": "issuers", "search": "", "includeUnverified": False}
+        s_ex = [{"field": "cp1.ratio.net_debt_to_ebitda", "dir": "desc"}]
+        ex |= {"cohortMetric": "net_debt_to_ebitda", "clientNonce": "n1", "cohortKey": ck_l}
+        ex |= {"sort": s_ex, "page": {"offset": 4, "limit": 10}}
+        q = lambda d, o: svc.query(prin, base | {"sort": s(d), "page": {"offset": o, "limit": 10}})
+        with _mon_spy() as spy:
+            pg, rs, xr = [q("asc", i) for i in (0, 1, 2)], q("desc", 0), svc.query(prin, ex)
+            js = base | {"sort": s("desc"), "page": {"offset": 3, "limit": 10}}
+            rj = svc.query_json(prin, js, http_routes._encode_safe)
+        assert spy.call_count == 1 and rj is not None
+        assert len({_mon_slice(r["data"]) for r in (*pg, rs, xr, pf.json.loads(rj))}) == 1
+        orders = [[r["key"] for r in r["data"]["rows"]] for r in (pg[0], pg[1], rs)]
+        assert orders[0] != orders[1] and orders[0] != orders[2]
+        m0 = pg[0]["data"]["monitor"]
+        tk = ("medianDmTraceId", "medianChangeTraceId", "medianRankTraceId")
+        tids = [m0[k] for k in tk if k in m0]
+        grp = (*m0["sectors"], *m0["ratingBuckets"])
+        tids.extend(c["traceId"] for g in grp for c in g["medians"].values() if "traceId" in c)
+        trs = [svc.trace(prin, t, requested_revision=rev) for t in tids]
+        assert len(tids) >= 2 and all(tr and tr["data"]["operands"] for tr in trs)
+        expected = _mon_slice(pg[0]["data"])
+        m0["sectors"].clear()
+        m0["medianRank"] = -1
+        pg[0]["data"]["signalStories"]["poison"] = {"count7d": 99}
+        raw = svc._query_impl(prin, base | {"page": {"offset": 5, "limit": 10}})[3]
+        assert isinstance(raw, dict)
+        raw["monitor"]["sectors"].clear()
+        raw["monitor"]["medianRank"] = -99
+        assert _mon_slice(q("asc", 6)["data"]) == expected
+
+
+def _mk_wl_env(p: pf.Path, specs: list[tuple[int, str, list[str]]]) -> tuple[Any, ...]:
+    p.mkdir(mode=0o700)
+    wl_s, now = WatchlistStore(p), datetime(2026, 12, 5, 12, tzinfo=UTC)
+    em = lambda i: f"u{i}@t.org"
+    mk_a = lambda i: Account(i, "t", f"o{i}", f"U{i}", em(i), None, None, "analyst", now, False)
+    accts = {i: mk_a(i) for i in {s[0] for s in specs}}
+    item = lambda nm, its: {"name": nm, "kind": "issuers", "shared": False, "items": its}
+    wls = {nm: wl_s.create(accts[i], item(nm, its), now=now) for i, nm, its in specs}
+    return wl_s, [accts[i] for i in sorted(accts)], wls, now
+
+
+def _make_isolation_service(tmp_path: pf.Path) -> tuple[Any, WatchlistStore, dict[str, int], Any]:
+    ib = ["iss-3", "iss-4", "iss-5"]
+    specs = [(1, "A1", ["iss-0", "iss-1", "iss-2"]), (1, "A2", ib), (2, "B1", ib)]
+    wl_s, (acct_a, acct_b), wls, now = _mk_wl_env(tmp_path / "accounts", specs)
+    hr, ro, ss = {"v": 1}, {"run-a": 1}, pf.snapshot_store
+    au = pf.authz.CoverageAuthorizer(wl_s, run_owner_lookup=ro.get)
+    rc = {"standing:CLO": "OW", "standing:HY": "UW", "run:run-a:CLO": "Strong OW"}
+    recs = {k: {"finalRecommendation": v} for k, v in rc.items()}
+    tc = (("lo", 100, "0.1"), ("hi", 500, "0.9"))
+    rvt = lambda d, c: {"mid_3y_dm": pf.D(d), "Δ1M": pf.D(c)}
+    u = [_row(f"iss-{i}", pf.D(200 + i), name=f"I{i}", runSector="Energy") for i in range(6)]
+    for i, x in enumerate(u):
+        tr = [{"key": f"iss-{i}:{s}", "rv": rvt(d, c)} for s, d, c in tc]
+        x |= {"ratingRank": 14 + (i % 3), "recommendations": recs, "tranches": tr}
+        x["rv"]["Δ1M"] = pf.D("0.5")
+    stories = {f"iss-{i}": {"count7d": i + 1} for i in range(6)}
+    kb = lambda p: _sk(hr["v"], (("run-a", "r1"),), f"wl-{p.account.id if p.account else 0}")
+    rg = ss.SnapshotRing(history_revision_fn=lambda: hr["v"])
+    svc = _mk_svc(u, stories, wl_s, ring=rg, au=au, kb=kb)
+    pa, pb = pf.authz.Principal(acct_a, "account"), pf.authz.Principal(acct_b, "account")
+    return svc, wl_s, hr, (pa, pb, wls, now, ro)
+
+
+def _assert_ref_and_wl(svc: Any, wl_s: WatchlistStore, meta: Any, revs: tuple[str, str]) -> None:
+    pa, pb, wls, now, ro = meta
+    rev_a, rev_b = revs
+    c_ref, h_ref = {"kind": "standing", "key": "CLO"}, {"kind": "standing", "key": "HY"}
+    r_ref = {"kind": "run", "key": "CLO", "runFolder": "run-a"}
+    refs = ((c_ref, "OW"), (h_ref, "UW"), (None, "Blank"), (r_ref, "Strong OW"))
+    se, ad = pf.snapshot_store.SnapshotExpired, pf.authz.AuthzDenied
+    with _mon_spy() as spy:
+        q = lambda p, rv, **kw: svc.query(p, {"snapshotRevision": rv} | kw)
+        res = [q(pa, rev_a, recommendationReference=rf) if rf else q(pa, rev_a) for rf, _ in refs]
+        got_r = [r["data"]["monitor"]["recommendations"] for r in res]
+        assert spy.call_count == 4 and got_r == [{lb: 6} for _, lb in refs]
+        run_tid = res[-1]["data"]["monitor"]["medianRankTraceId"]
+        assert svc.trace(pa, run_tid, requested_revision=rev_a) is not None
+        pytest.raises(se, svc.trace, pb, run_tid, requested_revision=rev_a)
+        pg_r = q(pa, rev_a, recommendationReference=r_ref, page={"offset": 1, "limit": 2})
+        assert pg_r["data"]["monitor"]["medianRankTraceId"] == run_tid and spy.call_count == 4
+        ro["run-a"] = 2
+        pytest.raises(ad, svc.trace, pa, run_tid, requested_revision=rev_a)
+        ro["run-a"] = 1
+        sc = {k: {"kind": "watchlist", "watchlistId": wls[k]["id"]} for k in ("A1", "A2", "B1")}
+        st = lambda p, rv, k: set(q(p, rv, scope=sc[k])["data"]["signalStories"])
+        assert st(pa, rev_a, "A1") == {"iss-0", "iss-1", "iss-2"}
+        assert st(pa, rev_a, "A2") == st(pb, rev_b, "B1") == {"iss-3", "iss-4", "iss-5"}
+        pytest.raises(ad, svc.query, pb, {"snapshotRevision": rev_b, "scope": sc["A1"]})
+        it4 = ["iss-0", "iss-1", "iss-2", "iss-3"]
+        upd = {"name": "A1", "kind": "issuers", "shared": False, "items": it4}
+        wl_s.update(pa.account, wls["A1"]["id"], upd, expected_revision=1, now=now)
+        assert st(pa, rev_a, "A1") == {"iss-0", "iss-1", "iss-2", "iss-3"} and spy.call_count == 8
+
+
+def test_monitor_cache_isolation_instruments_sort_cap_and_purge(tmp_path: pf.Path) -> None:
+    svc, wl_s, hr, meta = _make_isolation_service(tmp_path)
+    pa, pb = meta[0], meta[1]
+    rev_a, rev_b = svc.meta(pa)["snapshotRevision"], svc.meta(pb)["snapshotRevision"]
+    _assert_ref_and_wl(svc, wl_s, meta, (rev_a, rev_b))
+    pg2, fb = lambda o: {"offset": o, "limit": 2}, {"snapshotRevision": rev_a}
+    ib, sd = fb | {"mode": "instruments"}, lambda d: [{"field": "rv.mid_3y_dm", "dir": d}]
+    with _mon_spy() as spy:
+        im = lambda d, o: svc.query(pa, ib | {"sort": sd(d), "page": pg2(o)})["data"]["monitor"]
+        got_dm = [im(d, o)["medianDm"] for d, o in (("asc", 0), ("asc", 1), ("desc", 0))]
+        assert got_dm == ["100", "100", "500"] and spy.call_count == 2
+    flt = lambda v: {"op": "gt", "field": "rv.mid_3y_dm", "value": v}
+    q_flt = lambda v, o=0: svc.query(pa, fb | {"filter": flt(v), "page": pg2(o)})
+    for i in (*range(128), -1, *range(128, 138)):
+        q_flt(0, 1) if i < 0 else q_flt(i)
+    assert len(svc._monitor_cache[next(g for g in svc._monitor_cache if g[0] == rev_a)]) == 128
+    with _mon_spy() as spy:
+        q_flt(0, 2)
+        assert spy.call_count == 0
+        q_flt(1, 1)
+        assert spy.call_count == 1
+    svc._monitor_cache[("stale", "ts")] = OrderedDict([(("k",), {"x": 1})])
+    hr["v"] = 2
+    svc.on_market_history_purged(2)
+    assert not any((svc._monitor_cache, svc._row_json, svc._row_bytes, svc._traces))
+
+    def pdb(*a: Any, orig: Any = service_projections.monitor_context) -> Any:
+        res = orig(*a)
+        hr["v"] += 1
+        svc.on_market_history_purged(hr["v"])
+        return res
+
+    with patch.object(service_projections, "monitor_context", side_effect=pdb):
+        pytest.raises(pf.snapshot_store.SnapshotExpired, svc.query, pa, {})
+    assert not (svc._monitor_cache or svc._traces)
+
+
+def test_monitor_issuers_sort_dups_and_concurrency(tmp_path: pf.Path) -> None:
+    ks, recs = ("c", "a", "b"), ("OW", "UW", "Neutral")
+    u = [_row(f"iss-{k}", pf.D(300 - i * 50), name=f"I{k}") for i, k in enumerate(ks)]
+    for i, x in enumerate(u):
+        x |= {"runSector": "Energy", "ratingRank": 14 + i, "finalRecommendation": recs[i]}
+        x["factors"], x["rv"]["Δ1M"] = {"Scale": 2 + i}, pf.D(f"0.{i + 1}")
+    stories = {f"iss-{k}": {"count7d": i + 1} for i, k in enumerate(ks)}
+    prin = pf.authz.Principal(None, "local_user")
+    asc = {"sort": [{"field": "rv.mid_3y_dm", "dir": "asc"}]}
+    desc = {"sort": [{"field": "rv.mid_3y_dm", "dir": "desc"}]}
+    s1, s2 = _mk_svc(u, stories), _mk_svc(u, stories)
+    rs = (s1.query(prin, asc), s2.query(prin, desc), s1.query(prin, desc), s2.query(prin, asc))
+    assert len({_mon_slice(r["data"]) for r in rs}) == 1
+    dm1, dm2 = (r["data"]["monitor"]["medianDmTraceId"] for r in rs[:2])
+    assert dm1 == dm2 and list(rs[0]["data"]["signalStories"]) == ["iss-a", "iss-b", "iss-c"]
+    tr1 = s1.trace(prin, dm1, requested_revision=rs[0]["snapshotRevision"])
+    tr2 = s2.trace(prin, dm2, requested_revision=rs[1]["snapshotRevision"])
+    assert tr1 and tr2 and tr1["data"]["operands"] == tr2["data"]["operands"]
+    assert [o["issuerKey"] for o in tr1["data"]["operands"]] == ["iss-a", "iss-b", "iss-c"]
+
+    wl_s, (acct,), wls, _ = _mk_wl_env(tmp_path / "wl", [(1, "W", ["d1", "d2", "x0", "x1"])])
+    d2 = [_row(f"d{i}", pf.D(v), issuerKey="dup2") for i, v in ((1, 100), (2, 500))]
+    rd = [_row(k, pf.D(v)) for k, v in (("dup", 100), ("dup", 500), ("x0", 200), ("x1", 300))] + d2
+    sd, pa = _mk_svc(rd, wl=wl_s), pf.authz.Principal(acct, "account")
+    w = {"scope": {"kind": "watchlist", "watchlistId": wls["W"]["id"]}}
+    dm = lambda q: sd.query(pa, q)["data"]["monitor"]["medianDm"]
+    with _mon_spy() as spy:
+        assert (dm(asc), dm(desc), dm(asc | w), dm(desc | w)) == ("150", "400", "200", "300")
+        assert spy.call_count == 4
+
+    hr, hr_lock, ss = [1], threading.Lock(), pf.snapshot_store
+    rg = ss.SnapshotRing(history_revision_fn=lambda: hr[0])
+    sc = _mk_svc(u, ring=rg, kb=lambda _p: _sk(hr[0]))
+
+    def worker(idx: int) -> None:
+        if idx % 6 == 5:
+            with hr_lock:
+                hr[0] += 1
+                sc.on_market_history_purged(hr[0])
+            return
+        try:
+            srt = [{"field": "rv.mid_3y_dm", "dir": "asc" if idx % 2 else "desc"}]
+            rep = sc.query(prin, {"sort": srt, "page": {"offset": idx % 2, "limit": 2}})
+            tid = rep["data"]["monitor"]["medianDmTraceId"]
+            tr = sc.trace(prin, tid, requested_revision=rep["snapshotRevision"])
+            assert tr is None or len(tr["data"]["operands"]) == 3
+        except ss.SnapshotExpired:
+            pass
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(worker, range(18)))
+    hr[0] += 1
+    sc.on_market_history_purged(hr[0])
+    assert not (sc._monitor_cache or sc._traces)

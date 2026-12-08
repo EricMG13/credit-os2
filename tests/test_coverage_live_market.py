@@ -12,6 +12,8 @@ from test_live_builder import LOCAL, NOW
 from test_market_history_answer_key import _book, _row
 
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.run_start import reference_portfolio
 from deploy_workflow.rv_book import RvValue
 from react_frontend import market_history
 from react_frontend.coverage_engine import live_market
@@ -89,3 +91,94 @@ def test_same_day_conflicting_bids_warn_when_withheld() -> None:
             (series,) = reply["data"]["rvHistory"]
             assert [(p["date"], p["value"]) for p in series["points"]] == expected
             assert reply["warnings"] == warnings
+
+
+def test_run_stores_caches_shared_runs_root_symlink_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = Layout(tmp_path)
+    runs_root = reference_portfolio.standing_root(layout) / "runs"
+    workspace = {
+        "runs": {
+            **{f"k{i:02d}": {"folder": f"run-{i:02d}"} for i in range(24)},
+            "bad": {"folder": "../escape"},
+        }
+    }
+
+    symlink_calls = 0
+    real_is_symlink = Path.is_symlink
+
+    def spy_is_symlink(self: Path) -> bool:
+        nonlocal symlink_calls
+        symlink_calls += 1
+        return real_is_symlink(self)
+
+    monkeypatch.setattr(Path, "is_symlink", spy_is_symlink)
+
+    # When runs_root does not exist, run_stores short-circuits with minimal symlink checks.
+    assert list(live_market.run_stores(layout, workspace)) == []
+    assert symlink_calls == 0
+
+    runs_root.mkdir(parents=True)
+    expected_folders: list[str] = []
+    for i in range(24):
+        folder = f"run-{i:02d}"
+        store_dir = runs_root / folder
+        store_dir.mkdir()
+        if i % 4 == 0:
+            (store_dir / f"{reference_portfolio.KEY}.json").write_text('{"schema": 1}')
+            expected_folders.append(folder)
+
+    symlink_calls = 0
+    found = [(folder, store.root) for folder, store in live_market.run_stores(layout, workspace)]
+    assert found == [(folder, runs_root / folder) for folder in expected_folders]
+    # 3 ancestor checks (_engine, reference_portfolios, runs) + 24 child checks = 27 (vs 96).
+    assert symlink_calls <= 3 + 24
+
+
+def test_run_stores_refuses_symlinks_on_ancestor_and_child_and_falls_back_on_monkeypatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    (outside / "run-01").mkdir(parents=True)
+    (outside / "run-01" / f"{reference_portfolio.KEY}.json").write_text('{"schema": 1}')
+
+    # 1. Symlinked _engine/reference_portfolios/runs and symlinked parent ancestor are refused.
+    ws1 = tmp_path / "ws1"
+    layout1 = Layout(ws1)
+    standing1 = reference_portfolio.standing_root(layout1)
+    standing1.mkdir(parents=True)
+    (standing1 / "runs").symlink_to(outside)
+    workspace = {"runs": {"k1": {"folder": "run-01"}, "k2": {"folder": "run-02"}}}
+    assert list(live_market.run_stores(layout1, workspace)) == []
+
+    ws1b = tmp_path / "ws1b"
+    layout1b = Layout(ws1b)
+    (outside_ref := tmp_path / "outside_ref" / "runs" / "run-01").mkdir(parents=True)
+    (outside_ref / f"{reference_portfolio.KEY}.json").write_text('{"schema": 1}')
+    layout1b.engine.mkdir(parents=True)
+    reference_portfolio.standing_root(layout1b).symlink_to(tmp_path / "outside_ref")
+    assert list(live_market.run_stores(layout1b, workspace)) == []
+
+    # 2. Real runs_root with one real child and one symlinked child folder.
+    ws2 = tmp_path / "ws2"
+    layout2 = Layout(ws2)
+    runs_root2 = reference_portfolio.standing_root(layout2) / "runs"
+    (runs_root2 / "run-01").mkdir(parents=True)
+    (runs_root2 / "run-01" / f"{reference_portfolio.KEY}.json").write_text('{"schema": 1}')
+    (runs_root2 / "run-02").symlink_to(outside / "run-01")
+    found = [folder for folder, _ in live_market.run_stores(layout2, workspace)]
+    assert found == ["run-01"]
+
+    # 3. Monkeypatched run_store returning a non-runs_root parent falls back to full _has_symlink.
+    alt_root = layout2.root / "alt_runs"
+    (alt_root / "run-01").mkdir(parents=True)
+    (alt_root / "run-01" / f"{reference_portfolio.KEY}.json").write_text('{"schema": 1}')
+    (alt_root / "run-02").symlink_to(outside / "run-01")
+    monkeypatch.setattr(
+        reference_portfolio,
+        "run_store",
+        lambda _layout, folder: live_market.portfolios.Store(alt_root / folder),
+    )
+    fallback_found = [folder for folder, _ in live_market.run_stores(layout2, workspace)]
+    assert fallback_found == ["run-01"]

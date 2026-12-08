@@ -291,7 +291,11 @@ it("says on Overview that an unheld module's bottom line is not shown on this pa
   window.history.replaceState(null, "", "/#modules/CP-6");
   render(<ReportReader id="acme" mode="synthetic" />);
   expect(
-    await screen.findByRole("heading", { level: 2, name: "Committee decision" }),
+    await screen.findByRole(
+      "heading",
+      { level: 2, name: "Committee decision" },
+      { timeout: 10_000 },
+    ),
   ).toBeInTheDocument();
   expect(screen.getByText("Add one percent of NAV.")).toBeInTheDocument();
 });

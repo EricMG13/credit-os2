@@ -7,6 +7,18 @@ import { readerCell, readerCellOf, WITHHELD, type Chart } from "./read";
 
 export type Step = { label: string; cell: Cell; line: number };
 
+const UNGROUPED_THOUSANDS =
+  /^([+\-−(]?\s*)(\d{4,})((?:\.\d+)?(?:\s*\))?(?:\s*(?:%|x|m|bn|millions?|billions?))?)$/i;
+
+/** Insert thousands commas on ungrouped numbers with magnitude >= 1,000 while keeping sign/decimals/gaps intact. */
+function formatBridgeText(text: string, value: number | null): string {
+  if (value === null || Math.abs(value) < 1000) return text;
+  const match = UNGROUPED_THOUSANDS.exec(text.trim());
+  if (!match) return text;
+  const [, prefix = "", whole = "", suffix = ""] = match;
+  return `${prefix}${whole.replace(/\B(?=(\d{3})+$)/g, ",")}${suffix}`;
+}
+
 /**
  * A published step table (`Step | Amount | Reporting unit | …`): the opening, the signed changes and
  * the closing, as written. `drawable` only when every amount is a number, the rows share one unit and
@@ -16,11 +28,14 @@ function bridgeSteps(table: SourceTable, amountColumn = 1) {
   const texts = table.rows.map((row) => row[amountColumn] ?? "");
   const units = new Set(table.rows.map((row) => row.at(-2) ?? ""));
   const unit = units.size === 1 ? ([...units][0] ?? "") : "";
-  const steps: Step[] = table.rows.map((row, at) => ({
-    label: readerCell(row[0] ?? "") || "Not stated",
-    cell: readerCellOf(readFigureCell(texts[at] ?? "", texts, unit)),
-    line: table.rowLines?.[at] ?? table.line,
-  }));
+  const steps: Step[] = table.rows.map((row, at) => {
+    const raw = readerCellOf(readFigureCell(texts[at] ?? "", texts, unit));
+    return {
+      label: readerCell(row[0] ?? "") || "Not stated",
+      cell: { ...raw, text: formatBridgeText(raw.text, raw.value) },
+      line: table.rowLines?.[at] ?? table.line,
+    };
+  });
   const stated = steps.find((step) => step.cell.value === null);
   const why = (() => {
     if (steps.length < 3) return "The bridge states fewer than an opening, a change and a closing.";
@@ -74,7 +89,7 @@ export function stepTable(
     head: ["Step", "Amount"],
     rows: steps.map((step) => ({
       label: step.label,
-      cells: [step.cell.text || null],
+      cells: [formatBridgeText(step.cell.text, step.cell.value) || null],
       end: <Trace href={href(step.line)} name={step.label} />,
     })),
     endHeading: "Source",
@@ -169,6 +184,7 @@ export function Bridge({ steps, unit, label }: { steps: Step[]; unit: string; la
           const total = index === 0 || index === last;
           const from = total ? 0 : (ends[index - 1] ?? 0);
           const tone = toneOf(values[index] ?? 0, total);
+          const figureText = formatBridgeText(step.cell.text, step.cell.value);
           return (
             <li key={step.line} className="contents">
               <span className="flex min-w-0 flex-col gap-0.5 self-center">
@@ -178,7 +194,7 @@ export function Bridge({ steps, unit, label }: { steps: Step[]; unit: string; la
                   {step.label}
                 </span>
                 <span data-figure className="font-mono text-small text-text-primary tabular-nums">
-                  {step.cell.text}
+                  {figureText}
                 </span>
               </span>
               <span className="relative flex min-w-0 items-center self-stretch">
@@ -191,7 +207,7 @@ export function Bridge({ steps, unit, label }: { steps: Step[]; unit: string; la
                   tone={tone}
                   ticks={marks}
                   zero={at(0)}
-                  bar={{ "data-bar": step.cell.text, "data-tone": tone }}
+                  bar={{ "data-bar": figureText, "data-tone": tone }}
                   className="w-full"
                 />
                 {index < last && (

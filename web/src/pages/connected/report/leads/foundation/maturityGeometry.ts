@@ -50,9 +50,10 @@ const GAP_MARK = 22;
 const BREAK = 26;
 const PLOT = 116;
 const TOP = 22;
-const MAX_SLOT_WRAP = 132;
+const RIGHT_PAD = 10;
+const MAX_SLOT_WRAP = 52;
 /** The two words a gap column writes above its slot. */
-export const GAP_WORDS = { gap: ["Not", "supplied"], none: ["No row"] } as const;
+export const GAP_WORDS = { gap: ["Not", "supplied"], none: ["No", "row"] } as const;
 
 const valueOf = (slot: WallSlot) => slot.cell?.value ?? null;
 const kindOf = (slot: WallSlot): WallMark["kind"] =>
@@ -69,12 +70,28 @@ function nonLabelNeed(slot: WallSlot) {
   );
 }
 
-/** Minimum horizontal slot width a column needs after wrapping long period labels. */
-function columnNeed(slot: WallSlot) {
+function rawNeed(slot: WallSlot) {
   const baseNeed = nonLabelNeed(slot);
   const lines = wrap(slot.label, Math.max(MAX_SLOT_WRAP, baseNeed), SIZE.tick);
   const labelNeed = Math.max(...lines.map((line) => textWidth(line, SIZE.tick)));
-  return Math.max(baseNeed, labelNeed) + 8;
+  return Math.max(baseNeed, labelNeed);
+}
+
+/** Minimum horizontal slot width a column needs after wrapping long period labels. */
+function columnNeed(slot: WallSlot) {
+  return rawNeed(slot) + 6;
+}
+
+/** Room needed by dated slots: sum of individual needs, floored by any neighbouring pair's clear pitch. */
+function datedRoomNeed(dated: readonly WallSlot[]) {
+  if (dated.length === 0) return 0;
+  const raw = dated.map(rawNeed);
+  const sum = raw.reduce((total, width) => total + width + 6, 0);
+  let maxPitch = Math.max(raw[0] ?? 0, raw.at(-1) ?? 0);
+  for (let i = 1; i < raw.length; i += 1) {
+    maxPitch = Math.max(maxPitch, ((raw[i - 1] ?? 0) + (raw[i] ?? 0)) / 2 + 4);
+  }
+  return Math.max(sum, dated.length * maxPitch);
 }
 
 /** The wall at `width` px: always columns on the X-axis, expanding `width` when slots need room. */
@@ -83,13 +100,16 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
   const axis = niceAxis(values, { zero: true });
   const gutter = Math.max(0, ...axis.ticks.map((tick) => textWidth(tick.label, SIZE.tick))) + 10;
   const split = dated.length > 0 && undated.length > 0;
-  const needDated = Math.max(0, ...dated.map(columnNeed));
+  const datedRoom = datedRoomNeed(dated);
   const needUndated = Math.max(0, ...undated.map(columnNeed));
-  const minRoom = dated.length * needDated + undated.length * needUndated;
-  const layoutWidth = Math.max(width, Math.ceil(gutter + 4 + (split ? BREAK : 0) + minRoom));
-  const room = layoutWidth - gutter - 4 - (split ? BREAK : 0);
+  const minRoom = datedRoom + undated.length * needUndated;
+  const layoutWidth = Math.max(
+    width,
+    Math.ceil(gutter + RIGHT_PAD + (split ? BREAK : 0) + minRoom),
+  );
+  const room = layoutWidth - gutter - RIGHT_PAD - (split ? BREAK : 0);
   const even = room / Math.max(1, dated.length + undated.length);
-  const maxUndated = undated.length ? (room - dated.length * needDated) / undated.length : 0;
+  const maxUndated = undated.length ? (room - datedRoom) / undated.length : 0;
   const undatedSlot = undated.length ? Math.min(maxUndated, Math.max(even, needUndated)) : 0;
   const datedSlot = dated.length ? (room - undated.length * undatedSlot) / dated.length : 0;
   const maxGapLines = Math.max(
@@ -130,7 +150,7 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
     const height = value === 0 ? 0 : Math.max(THINNEST, span);
     return {
       label: slot.label,
-      labelLines: wrap(periodLabel(slot.label), Math.max(1, slotWidth - 6), SIZE.tick),
+      labelLines: wrap(periodLabel(slot.label), Math.max(1, slotWidth - 8), SIZE.tick),
       cell: slot.cell,
       undated: isUndated,
       kind,
@@ -143,10 +163,17 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
       centre,
     };
   });
+  const last = marks.at(-1);
+  const lastLineHalf = last
+    ? Math.max(...last.labelLines.map((line) => textWidth(line, SIZE.tick))) / 2
+    : 0;
+  const finalWidth = last
+    ? Math.max(layoutWidth, Math.ceil(last.centre + lastLineHalf + 8))
+    : layoutWidth;
   const maxLines = Math.max(1, ...marks.map((mark) => mark.labelLines.length));
   return {
     layout: "columns",
-    width: layoutWidth,
+    width: finalWidth,
     height: labelTop + (maxLines - 1) * LINE + 8,
     marks,
     base: zero,
@@ -154,6 +181,6 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
     breakAt: split ? gutter + dated.length * datedSlot + BREAK / 2 : null,
     ticks: axis.ticks.map((tick) => ({ value: tick.value, label: tick.label, at: y(tick.value) })),
     from: gutter,
-    to: layoutWidth - 4,
+    to: finalWidth - RIGHT_PAD,
   };
 }

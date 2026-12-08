@@ -215,27 +215,121 @@ type WorkbenchEntry = {
   initialSearch?: URLSearchParams;
 };
 
-function Monitor({
+type ViewState = ReturnType<typeof useSavedViewState>;
+type MonitorQueryResult = NonNullable<Awaited<ReturnType<typeof queryWithRevisionRecovery>>> & {
+  baseKey: string;
+  queryMode: "issuers" | "instruments";
+  selection: ViewState["selection"];
+  activeSort: ViewState["screener"]["sort"] | undefined;
+  refreshed: boolean;
+};
+
+function buildQuerySpec(
+  snapshotRevision: string,
+  selection: ViewState["selection"],
+  periodKey: string | null,
+  queryMode: "issuers" | "instruments",
+  activeSort: ViewState["screener"]["sort"] | undefined,
+) {
+  return {
+    snapshotRevision,
+    scope: selection.scope.selector,
+    recommendationReference: selection.reference.selector,
+    periodKey,
+    ...(queryMode === "instruments" ? { mode: "instruments" as const } : {}),
+    ...(activeSort ? { sort: activeSort } : {}),
+    cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
+    filter: filterAst({ ...selection.filters, heatmap: undefined }),
+  };
+}
+
+function derivePendingFlags(
+  okValue: MonitorQueryResult | undefined,
+  baseKey: string,
+  queryMode: "issuers" | "instruments",
+  snapshotRevision: string,
+  activeSort: ViewState["screener"]["sort"] | undefined,
+  selection: ViewState["selection"],
+) {
+  const result =
+    okValue?.baseKey === baseKey && okValue.queryMode === queryMode ? okValue : undefined;
+  const modePending = Boolean(
+    okValue && okValue.baseKey === baseKey && okValue.queryMode !== queryMode,
+  );
+  const revisionPending = Boolean(result && result.snapshotRevision !== snapshotRevision);
+  const viewPending =
+    modePending || revisionPending || Boolean(result && result.activeSort !== activeSort);
+  const updating = viewPending || Boolean(result && result.selection !== selection);
+  return { result, modePending, viewPending, updating };
+}
+
+function deriveMonitorState({
+  value,
+  error,
+  meta,
+  baseKey,
+  queryMode,
+  activeSort,
+  selection,
+  lens,
+  issuer,
+}: {
+  value: MonitorQueryResult | CoverageHttpError | undefined;
+  error: string;
+  meta: CoverageEnvelope<MetaPayload>;
+  baseKey: string;
+  queryMode: "issuers" | "instruments";
+  activeSort: ViewState["screener"]["sort"] | undefined;
+  selection: ViewState["selection"];
+  lens: ViewState["lens"];
+  issuer: ViewState["selection"]["filters"]["leaves"][number] | undefined;
+}) {
+  const okValue = !error && !(value instanceof CoverageHttpError) ? value : undefined;
+  const pending = derivePendingFlags(
+    okValue,
+    baseKey,
+    queryMode,
+    meta.snapshotRevision,
+    activeSort,
+    selection,
+  );
+  const { result, modePending } = pending;
+  const { data, snapshotRevision, warnings = [] } = result ?? {};
+  return {
+    ...pending,
+    showScreener: lens === "screener" && Boolean(result || modePending),
+    data,
+    snapshotRevision,
+    warnings,
+    rows: data?.rows ?? [],
+    bands: deskBands(data?.creditBands ?? meta.data.creditBands ?? undefined),
+    failure: value instanceof CoverageHttpError ? value : undefined,
+    linked: issuer?.op === "eq" && typeof issuer.value === "string" ? issuer.value : null,
+  };
+}
+
+function topPeers(rows: NonNullable<MonitorQueryResult["data"]>["rows"]) {
+  return Array.from(
+    new Map(rows.map((r) => [r.issuerKey ?? r.key, { ...r, key: r.issuerKey ?? r.key }])).values(),
+  ).slice(0, 15);
+}
+
+function useMonitorQuery({
   initialMeta,
-  readOnly = false,
-  initialIssuerKey,
+  readOnly,
+  linkedIssuer,
   initialSearch,
   initialView,
-}: WorkbenchEntry & { initialMeta: CoverageEnvelope<MetaPayload>; initialView?: SavedViewV2 }) {
+}: {
+  initialMeta: CoverageEnvelope<MetaPayload>;
+  readOnly: boolean;
+  linkedIssuer: string | undefined;
+  initialSearch?: URLSearchParams;
+  initialView?: SavedViewV2;
+}) {
   const revision = useRef(initialMeta.snapshotRevision);
   const [meta, setMeta] = useState(initialMeta);
-  const linkedIssuer = initialView
-    ? undefined
-    : (initialIssuerKey ?? initialSearch?.get("issuer"))?.trim();
-  const [inspector, setInspector] = useState(linkedIssuer || null);
-  const autoRecovered = useRef<string | null>(null);
   const refreshedNotice = useRef(false);
-  const [trace, setTrace] = useState<{
-    id: string;
-    revision: string;
-    localTrace?: LocalTrace;
-  } | null>(null);
-  const checked = useState(() => new Set<string>());
   const preview = meta.data.runStates.includes("Test preview");
   const view = useSavedViewState(
     meta.data,
@@ -244,10 +338,9 @@ function Monitor({
     initialSearch,
     initialView,
   );
-  const { selection, setSelection, lens, setLens, screenerMode, unsupported } = view;
+  const { selection, lens, screenerMode, unsupported } = view;
   const queryMode = lens === "screener" ? screenerMode : "issuers";
   const activeSort = lens === "screener" ? view.screener.sort : undefined;
-  const { heatmap } = selection.filters;
   const baseKey = JSON.stringify([
     selection.scope,
     selection.reference,
@@ -267,16 +360,7 @@ function Monitor({
     async (signal: AbortSignal) => {
       if (unsupported) return undefined;
       const snapshotRevision = revision.current;
-      const spec = {
-        snapshotRevision,
-        scope: selection.scope.selector,
-        recommendationReference: selection.reference.selector,
-        periodKey,
-        ...(queryMode === "instruments" ? { mode: "instruments" as const } : {}),
-        ...(activeSort ? { sort: activeSort } : {}),
-        cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
-        filter: filterAst({ ...selection.filters, heatmap: undefined }),
-      };
+      const spec = buildQuerySpec(snapshotRevision, selection, periodKey, queryMode, activeSort);
       const cellFilter = selection.filters.heatmap ? filterAst(selection.filters) : null;
       let reply = await queryWithRevisionRecovery(spec, cellFilter, refreshRevision, signal).catch(
         asHttpError,
@@ -314,44 +398,67 @@ function Monitor({
     [refreshRevision, retry],
   );
   const getRevision = useCallback(() => revision.current, []);
-  const canStart = useCanStart(readOnly, preview);
-  const okValue = !error && !(value instanceof CoverageHttpError) ? value : undefined;
-  const result =
-    okValue?.baseKey === baseKey && okValue.queryMode === queryMode ? okValue : undefined;
-  const modePending = Boolean(
-    okValue && okValue.baseKey === baseKey && okValue.queryMode !== queryMode,
-  );
-  const revisionPending = Boolean(result && result.snapshotRevision !== meta.snapshotRevision);
-  const viewPending =
-    modePending || revisionPending || Boolean(result && result.activeSort !== activeSort);
-  const updating = viewPending || Boolean(result && result.selection !== selection);
-  const showScreener = lens === "screener" && Boolean(result || modePending);
-  const workspaceEmpty = meta.data.totalCount === 0;
-  const clearAll = setSelection.bind(null, DEFAULT_SELECTION);
-  const toggleHeatmap = ({ credit, valuation }: HeatmapCell) => {
-    setSelection((current) => {
-      const active = current.filters.heatmap;
-      return {
-        ...current,
-        filters: {
-          ...current.filters,
-          heatmap:
-            active?.credit === credit && active.valuation === valuation
-              ? undefined
-              : { credit, valuation },
-        },
-      };
-    });
+  const markRefreshed = useCallback(() => {
+    refreshedNotice.current = true;
+  }, []);
+  return {
+    meta,
+    preview,
+    view,
+    queryMode,
+    activeSort,
+    baseKey,
+    issuer,
+    periodKey,
+    refreshRevision,
+    value,
+    error,
+    retry,
+    reloadRevision,
+    getRevision,
+    markRefreshed,
   };
-  const libraryAction = canStart
-    ? { label: "Start a run", href: "/start" }
-    : { label: "Open the Library", href: "/" };
-  const { data, snapshotRevision, warnings = [] } = result ?? {};
-  const rows = data?.rows ?? [];
-  const bands = deskBands(data?.creditBands ?? meta.data.creditBands ?? undefined);
-  const failure = value instanceof CoverageHttpError ? value : undefined;
-  const scope = selection.scope.selector;
-  const recRef = selection.reference.selector;
+}
+
+type MonitorQuery = ReturnType<typeof useMonitorQuery>;
+type MonitorState = ReturnType<typeof deriveMonitorState>;
+
+function useMonitorInspector({
+  linkedIssuer,
+  getRevision,
+  markRefreshed,
+  snapshotRevision,
+  scope,
+  recRef,
+  periodKey,
+  showRec,
+  rows,
+  failure,
+  error,
+  refreshRevision,
+  retry,
+}: {
+  linkedIssuer: string | undefined;
+  getRevision: () => string;
+  markRefreshed: () => void;
+  snapshotRevision: string | undefined;
+  scope: ViewState["selection"]["scope"]["selector"];
+  recRef: ViewState["selection"]["reference"]["selector"];
+  periodKey: string | null;
+  showRec: boolean;
+  rows: NonNullable<MonitorQueryResult["data"]>["rows"];
+  failure: CoverageHttpError | undefined;
+  error: string;
+  refreshRevision: (next: string, freshMeta?: CoverageEnvelope<MetaPayload>) => boolean;
+  retry: () => void;
+}) {
+  const [inspector, setInspector] = useState(linkedIssuer || null);
+  const autoRecovered = useRef<string | null>(null);
+  const [trace, setTrace] = useState<{
+    id: string;
+    revision: string;
+    localTrace?: LocalTrace;
+  } | null>(null);
   const loadIssuer = useCallback(
     (signal: AbortSignal) => {
       if (!inspector || !snapshotRevision) return Promise.resolve(undefined);
@@ -359,21 +466,28 @@ function Monitor({
         refreshRevision(next, m);
         if (autoRecovered.current === inspector) return false;
         autoRecovered.current = inspector;
-        refreshedNotice.current = true;
+        markRefreshed();
         retry();
         return true;
       };
-      const opts = { snapshotRevision: revision.current || snapshotRevision, scope, recRef };
+      const opts = { snapshotRevision: getRevision() || snapshotRevision, scope, recRef };
       return issuerWithRevisionRecovery(inspector, opts, onRefresh, signal);
     },
-    [inspector, snapshotRevision, scope, recRef, refreshRevision, retry],
+    [
+      inspector,
+      snapshotRevision,
+      scope,
+      recRef,
+      refreshRevision,
+      retry,
+      getRevision,
+      markRefreshed,
+    ],
   );
-  const showRec = recRef.kind !== "none";
-  const linked = issuer?.op === "eq" && typeof issuer.value === "string" ? issuer.value : null;
   const onRetry = () => {
     autoRecovered.current = null;
-    if (!failure && !error && revision.current === snapshotRevision) return false;
-    if (!failure && !error) refreshedNotice.current = true;
+    if (!failure && !error && getRevision() === snapshotRevision) return false;
+    if (!failure && !error) markRefreshed();
     retry();
     return true;
   };
@@ -391,16 +505,11 @@ function Monitor({
       onClose={setTrace.bind(null, null)}
     />
   );
-  const peerList = Array.from(
-    new Map(
-      (data?.rows ?? []).map((r) => [r.issuerKey ?? r.key, { ...r, key: r.issuerKey ?? r.key }]),
-    ).values(),
-  ).slice(0, 15);
   const dw = {
     load: loadIssuer,
     periodKey,
     showRec,
-    peers: peerList,
+    peers: topPeers(rows),
     onClose: () => {
       autoRecovered.current = null;
       setInspector(null);
@@ -410,6 +519,268 @@ function Monitor({
     onRetry,
     onTrace: openTrace,
     overlay: drawer,
+  };
+  return { inspector, setInspector, setTrace, openTrace, drawer, dw };
+}
+
+function MonitorBanners({
+  updating,
+  viewPending,
+  preview,
+  refreshed,
+  warnings,
+}: {
+  updating: boolean;
+  viewPending: boolean;
+  preview: boolean;
+  refreshed: boolean;
+  warnings: readonly string[];
+}) {
+  return (
+    <>
+      {updating && (
+        <Alert tone="info" title={viewPending ? "Updating view…" : "Updating issuer filter…"} />
+      )}
+      {preview && <Alert tone="info" title="Test preview" />}
+      {refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
+      {warnings.map((warning) => (
+        <Alert key={warning} tone="warning" title={serviceText(warning)} />
+      ))}
+    </>
+  );
+}
+
+function MonitorEmptyState({
+  workspaceEmpty,
+  canStart,
+  onClear,
+}: {
+  workspaceEmpty: boolean;
+  canStart: boolean;
+  onClear: () => void;
+}) {
+  const libraryAction = canStart
+    ? { label: "Start a run", href: "/start" }
+    : { label: "Open the Library", href: "/" };
+  return (
+    <CleanEmptyState
+      title={workspaceEmpty ? "No published runs yet" : "No issuers match current filters"}
+      description={
+        workspaceEmpty ? "Coverage fills in as runs are published." : "Change or clear the filters."
+      }
+      action={workspaceEmpty ? libraryAction : { label: "Clear all", onPress: onClear }}
+      icon={BarChartSquare02}
+    />
+  );
+}
+
+function MonitorScreenerPanel({
+  q,
+  state,
+  onIssuer,
+}: {
+  q: MonitorQuery;
+  state: MonitorState;
+  onIssuer: (key: string) => void;
+}) {
+  const { view, meta, periodKey, reloadRevision } = q;
+  const { selection, screenerMode } = view;
+  const { data, rows, bands, updating, linked } = state;
+  return (
+    <ReportBands value={bands}>
+      <ScreenerLens
+        rows={rows}
+        totalCount={data?.totalCount ?? 0}
+        cohortStats={data?.cohortStats ?? null}
+        unavailableFields={data?.unavailableFields}
+        loading={updating}
+        snapshotRevision={meta.snapshotRevision}
+        scope={selection.scope.selector}
+        recommendationReference={selection.reference.selector}
+        periodKey={periodKey}
+        filter={filterAst(selection.filters)}
+        mode={screenerMode}
+        key={view.seq}
+        {...view.screener}
+        selectedIssuer={linked}
+        onRevisionRefresh={reloadRevision}
+        onIssuer={onIssuer}
+      />
+    </ReportBands>
+  );
+}
+
+function MonitorLensContent({
+  q,
+  state,
+  canStart,
+  showRec,
+  checked,
+  toggleHeatmap,
+  onIssuer,
+  onTrace,
+  onOpenLocalTrace,
+}: {
+  q: MonitorQuery;
+  state: MonitorState;
+  canStart: boolean;
+  showRec: boolean;
+  checked: CheckedIssuers;
+  toggleHeatmap: (cell: HeatmapCell) => void;
+  onIssuer: (key: string) => void;
+  onTrace: (id: string) => void;
+  onOpenLocalTrace: (id: string, revision: string, localTrace?: LocalTrace) => void;
+}) {
+  const { view, meta, periodKey, error, retry, reloadRevision, getRevision } = q;
+  const { selection, setSelection, lens, setLens, unsupported } = view;
+  const { result, data, rows, bands, failure, showScreener, linked } = state;
+  const scope = selection.scope.selector;
+  const recRef = selection.reference.selector;
+  if (unsupported) return <Alert tone="info" title={unsupported} />;
+  if (showScreener) return <MonitorScreenerPanel q={q} state={state} onIssuer={onIssuer} />;
+  if (!data) return <Pending value={failure} error={error} retry={retry} />;
+  if (data.rows.length === 0 && (!data.portfolioSummary || filterAst(selection.filters))) {
+    return (
+      <MonitorEmptyState
+        workspaceEmpty={meta.data.totalCount === 0}
+        canStart={canStart}
+        onClear={setSelection.bind(null, DEFAULT_SELECTION)}
+      />
+    );
+  }
+  if (lens === "charts_compare" && result) {
+    return (
+      <ChartsCompareLens
+        context={{ scope, recommendationReference: recRef }}
+        getRevision={getRevision}
+        snapshotRevision={meta.snapshotRevision}
+        cohortRevision={result.snapshotRevision}
+        rows={rows}
+        selectedKeys={checked[0]}
+        reloadRevision={reloadRevision}
+        periodKey={periodKey}
+        marketOnly={result.data.excludedCounts.marketOnly}
+        onIssuer={onIssuer}
+        onTrace={onTrace}
+      />
+    );
+  }
+  if (lens === "credit_risk" && result) {
+    return (
+      <CreditRiskLens
+        rows={rows}
+        snapshotRevision={result.snapshotRevision}
+        onIssuer={onIssuer}
+        onTrace={(id, rev, _trigger, localTrace) => {
+          onOpenLocalTrace(id, rev, localTrace);
+        }}
+      />
+    );
+  }
+  if (lens === "qualitative" && result) {
+    return (
+      <QualitativeLens
+        data={result.data}
+        showRec={showRec}
+        selectedIssuer={linked}
+        onIssuer={onIssuer}
+        onTrace={onTrace}
+      />
+    );
+  }
+  return (
+    <MonitorLens
+      data={data}
+      periodKey={periodKey}
+      showRec={showRec}
+      canStart={canStart}
+      heatmapRows={result?.heatmapRows ?? []}
+      activeCell={selection.filters.heatmap ?? null}
+      onSelectCell={toggleHeatmap}
+      onTrace={onTrace}
+      onIssuer={onIssuer}
+    >
+      {data.rows.length > 0 && (
+        <MonitorSummary
+          checked={checked}
+          data={data}
+          issuer={linked}
+          periodKey={periodKey}
+          showRec={showRec}
+          bands={bands}
+          onIssuer={onIssuer}
+          onTrace={onTrace}
+          onOpenScreener={setLens.bind(null, "screener")}
+        />
+      )}
+    </MonitorLens>
+  );
+}
+
+function Monitor({
+  initialMeta,
+  readOnly = false,
+  initialIssuerKey,
+  initialSearch,
+  initialView,
+}: WorkbenchEntry & { initialMeta: CoverageEnvelope<MetaPayload>; initialView?: SavedViewV2 }) {
+  const linkedIssuer = initialView
+    ? undefined
+    : (initialIssuerKey ?? initialSearch?.get("issuer"))?.trim();
+  const checked = useState(() => new Set<string>());
+  const q = useMonitorQuery({
+    initialMeta,
+    readOnly,
+    linkedIssuer,
+    initialSearch,
+    initialView,
+  });
+  const { view, meta, queryMode, activeSort, baseKey, issuer, periodKey } = q;
+  const { selection, setSelection, lens } = view;
+  const canStart = useCanStart(readOnly, q.preview);
+  const state = deriveMonitorState({
+    value: q.value,
+    error: q.error,
+    meta,
+    baseKey,
+    queryMode,
+    activeSort,
+    selection,
+    lens,
+    issuer,
+  });
+  const scope = selection.scope.selector;
+  const recRef = selection.reference.selector;
+  const showRec = recRef.kind !== "none";
+  const ins = useMonitorInspector({
+    linkedIssuer,
+    getRevision: q.getRevision,
+    markRefreshed: q.markRefreshed,
+    snapshotRevision: state.snapshotRevision,
+    scope,
+    recRef,
+    periodKey,
+    showRec,
+    rows: state.rows,
+    failure: state.failure,
+    error: q.error,
+    refreshRevision: q.refreshRevision,
+    retry: q.retry,
+  });
+  const toggleHeatmap = ({ credit, valuation }: HeatmapCell) => {
+    setSelection((current) => {
+      const active = current.filters.heatmap;
+      return {
+        ...current,
+        filters: {
+          ...current.filters,
+          heatmap:
+            active?.credit === credit && active.valuation === valuation
+              ? undefined
+              : { credit, valuation },
+        },
+      };
+    });
   };
   return (
     <>
@@ -421,119 +792,29 @@ function Monitor({
             : view.scopeBar.meta
         }
       />
-      {updating && (
-        <Alert tone="info" title={viewPending ? "Updating view…" : "Updating issuer filter…"} />
-      )}
-      {preview && <Alert tone="info" title="Test preview" />}
-      {result?.refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
-      {Array.from(new Set([...meta.warnings, ...warnings]), (warning) => (
-        <Alert key={warning} tone="warning" title={serviceText(warning)} />
-      ))}
-      {unsupported ? (
-        <Alert tone="info" title={unsupported} />
-      ) : showScreener ? (
-        <ReportBands value={bands}>
-          <ScreenerLens
-            rows={data?.rows ?? []}
-            totalCount={data?.totalCount ?? 0}
-            cohortStats={data?.cohortStats ?? null}
-            unavailableFields={data?.unavailableFields}
-            loading={updating}
-            snapshotRevision={meta.snapshotRevision}
-            scope={scope}
-            recommendationReference={recRef}
-            periodKey={periodKey}
-            filter={filterAst(selection.filters)}
-            mode={screenerMode}
-            key={view.seq}
-            {...view.screener}
-            selectedIssuer={linked}
-            onRevisionRefresh={reloadRevision}
-            onIssuer={(key) => {
-              setInspector(key);
-            }}
-          />
-        </ReportBands>
-      ) : !data ? (
-        <Pending value={failure} error={error} retry={retry} />
-      ) : data.rows.length === 0 && (!data.portfolioSummary || filterAst(selection.filters)) ? (
-        <CleanEmptyState
-          title={workspaceEmpty ? "No published runs yet" : "No issuers match current filters"}
-          description={
-            workspaceEmpty
-              ? "Coverage fills in as runs are published."
-              : "Change or clear the filters."
-          }
-          action={workspaceEmpty ? libraryAction : { label: "Clear all", onPress: clearAll }}
-          icon={BarChartSquare02}
-        />
-      ) : lens === "charts_compare" && result ? (
-        <ChartsCompareLens
-          context={{ scope, recommendationReference: recRef }}
-          getRevision={getRevision}
-          snapshotRevision={meta.snapshotRevision}
-          cohortRevision={result.snapshotRevision}
-          rows={rows}
-          selectedKeys={checked[0]}
-          reloadRevision={reloadRevision}
-          periodKey={periodKey}
-          marketOnly={result.data.excludedCounts.marketOnly}
-          onIssuer={setInspector}
-          onTrace={openTrace}
-        />
-      ) : lens === "credit_risk" && result ? (
-        <CreditRiskLens
-          rows={rows}
-          snapshotRevision={result.snapshotRevision}
-          onIssuer={(key) => {
-            setInspector(key);
-          }}
-          onTrace={(id, revision, _trigger, localTrace) => {
-            setTrace({ id, revision, localTrace });
-          }}
-        />
-      ) : lens === "qualitative" && result ? (
-        <QualitativeLens
-          data={result.data}
-          showRec={showRec}
-          selectedIssuer={linked}
-          onIssuer={(key) => {
-            setInspector(key);
-          }}
-          onTrace={openTrace}
-        />
-      ) : (
-        <MonitorLens
-          data={data}
-          periodKey={periodKey}
-          showRec={showRec}
-          canStart={canStart}
-          heatmapRows={result?.heatmapRows ?? []}
-          activeCell={heatmap ?? null}
-          onSelectCell={toggleHeatmap}
-          onTrace={openTrace}
-          onIssuer={(key) => {
-            setInspector(key);
-          }}
-        >
-          {data.rows.length > 0 && (
-            <MonitorSummary
-              checked={checked}
-              data={data}
-              issuer={linked}
-              periodKey={periodKey}
-              showRec={showRec}
-              bands={bands}
-              onIssuer={(key) => {
-                setInspector(key);
-              }}
-              onTrace={openTrace}
-              onOpenScreener={setLens.bind(null, "screener")}
-            />
-          )}
-        </MonitorLens>
-      )}
-      {inspector ? <IssuerInspector {...dw} /> : drawer}
+      <MonitorBanners
+        updating={state.updating}
+        viewPending={state.viewPending}
+        preview={q.preview}
+        refreshed={Boolean(state.result?.refreshed)}
+        warnings={Array.from(new Set([...meta.warnings, ...state.warnings]))}
+      />
+      <MonitorLensContent
+        q={q}
+        state={state}
+        canStart={canStart}
+        showRec={showRec}
+        checked={checked}
+        toggleHeatmap={toggleHeatmap}
+        onIssuer={(key) => {
+          ins.setInspector(key);
+        }}
+        onTrace={ins.openTrace}
+        onOpenLocalTrace={(id, rev, localTrace) => {
+          ins.setTrace({ id, revision: rev, localTrace });
+        }}
+      />
+      {ins.inspector ? <IssuerInspector {...ins.dw} /> : ins.drawer}
     </>
   );
 }

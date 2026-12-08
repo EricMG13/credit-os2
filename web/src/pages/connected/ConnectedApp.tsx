@@ -18,7 +18,7 @@ import { LandingPage } from "../../clean-sheet/LandingPage";
 import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
 import { AdminConsole } from "../../clean-sheet/AdminConsole";
 import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/RecoveryStates";
-import { askAhead, LIBRARY_ADDRESS, snapshotAddress } from "./ahead";
+import { LIBRARY_ADDRESS, snapshotAddress, trackAhead } from "./ahead";
 import { COVERAGE_META_ADDRESS } from "./workbench/workbenchApi";
 import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
@@ -165,21 +165,27 @@ function routeOf(path: string, signal: boolean, signedIn = false): Route {
   return report ? { kind: "report", id: report } : { kind: "missing" };
 }
 
+function preloadWithData(chunk: { ask: () => Promise<unknown> }, address: string) {
+  const drop = trackAhead(address);
+  return chunk.ask().then(
+    () => undefined,
+    () => {
+      drop();
+    },
+  );
+}
+
 /**
- * Ask for the file that draws this route. For the library and reports, start their first data
- * request once the file arrives, while React draws the page.
+ * Ask for the file that draws this route. For the library, reports, and coverage, start their
+ * first data request in parallel with loading the page file, evicting it if the chunk fails.
  */
 export function preloadPage(path: string, readOnly: boolean, signal = false): Promise<unknown> {
   watchSessionEnd(); // before the first page read below, so a 401 on it is noticed
   const route = routeOf(path, signal && !readOnly);
-  const reads = (address: string) => () => {
-    askAhead(address);
-  };
   const unloaded = () => undefined;
-  if (route.kind === "library") return ReportLibrary.ask().then(reads(LIBRARY_ADDRESS), unloaded);
-  if (route.kind === "report")
-    return ReportReader.ask().then(reads(snapshotAddress(route.id)), unloaded);
-  if (route.kind === "coverage") return Coverage.ask().then(reads(COVERAGE_META_ADDRESS), unloaded);
+  if (route.kind === "library") return preloadWithData(ReportLibrary, LIBRARY_ADDRESS);
+  if (route.kind === "report") return preloadWithData(ReportReader, snapshotAddress(route.id));
+  if (route.kind === "coverage") return preloadWithData(Coverage, COVERAGE_META_ADDRESS);
   if (route.kind === "settings") return AccountSettings.ask().catch(unloaded);
   if (route.kind === "help") return HelpPage.ask().catch(unloaded);
   if (readOnly) return Promise.resolve();

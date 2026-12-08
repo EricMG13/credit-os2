@@ -205,3 +205,136 @@ def test_prose_only_fraction_above_one_is_an_ambiguous_scale_gap() -> None:
     ratio = extract_statements(**RUN, markdown=DATES + register).ratio("gross_margin", PERIOD)
     assert (ratio.origin, ratio.value) == ("missing", None)
     assert ratio.gap_reason and "Ambiguous scale" in ratio.gap_reason
+
+
+def test_alsn_ltm_t49_and_coverage_data_bind_without_violating_stated_only() -> None:
+    """ALSN T4.9 rows dated 2026-09-30 with LTM formula/denominator bind to LTM Q3 2026."""
+    periods = """### Period table
+| Period | Start | End |
+| --- | --- | --- |
+| FY2025 | 2025-01-01 | 2025-12-31 |
+| Q3 2026 | 2026-07-01 | 2026-09-30 |
+| 9M 2026 | 2026-01-01 | 2026-09-30 |
+| LTM Q3 2026 | 2025-10-01 | 2026-09-30 |
+"""
+    coverage_data = """### Coverage data
+| Field | Period | Value | Unit | Basis |
+| --- | --- | --- | --- | --- |
+| revenue | LTM Q3 2026 | 5243 | US$m | Calculation K16 |
+| gross leverage | LTM Q3 2026 | 3.31 | x | Calculation K67 |
+| net leverage | LTM Q3 2026 | 2.90 | x | Calculation K68 |
+| interest cover | LTM Q3 2026 | 6.55 | x | Calculation K69 |
+"""
+    t49 = (
+        "### T4.9 Calculation register\n"
+        "| Metric Name | Formula | Numerator Value | Numerator Source"
+        " | Denominator Value | Denominator Source | Period | Currency"
+        " | Unit | Calculated Value | Calculation Status | Evidence Quality Tier"
+        " | Limitations |\n" + "| --- " * 13 + "|\n"
+        "| Total debt / EBITDA | Total debt / LTM EBITDA (Reported) | 4012"
+        " | T4.6 Total Debt 9M 2026 | 1211 | T4.8 LTM EBITDA (Reported)"
+        " | 2026-09-30 | USD | US$m | 3.31 | Calculated | Tier 2b"
+        " | Nine months of Off-Highway in EBITDA |\n"
+        "| Net debt / EBITDA | Net debt / LTM EBITDA (Reported) | 3515"
+        " | Net debt data 2026-09-30 | 1211 | T4.8 LTM EBITDA (Reported)"
+        " | 2026-09-30 | USD | US$m | 2.90 | Calculated | Tier 2b"
+        " | Nine months of Off-Highway in EBITDA |\n"
+        "| EBITDA / cash interest | LTM EBITDA (Reported) / LTM Cash Interest Paid | 1211"
+        " | T4.8 | 185 | T4.8 LTM cash interest paid"
+        " | 2026-09-30 | USD | US$m | 6.55 | Calculated | Tier 2b"
+        " | One pre-acquisition quarter of interest |\n"
+        "| Net debt / FY2026 guidance midpoint adjusted EBITDA"
+        " | Net debt / guidance midpoint | 3515 | Net debt data 2026-09-30"
+        " | 1555 | Earnings release | 2026-09-30 | USD | x | 2.26"
+        " | Estimated | Tier 2c | Management guidance |\n"
+        "| Off-Highway share of nine-month sales"
+        " | Off-Highway net sales / consolidated net sales | 2032"
+        " | Segment schedule 9M 2026 | 4506 | T4.4 9M 2026"
+        " | 2026-09-30 | USD | fraction | 0.4510 | Calculated | Tier 2b | None |\n"
+    )
+    expected = {
+        "total_debt_to_ebitda": Decimal("3.31"),
+        "net_debt_to_ebitda": Decimal("2.90"),
+        "ebitda_to_cash_interest": Decimal("6.55"),
+    }
+    for md in (periods + t49 + coverage_data, periods + t49, periods + coverage_data):
+        res = extract_statements(
+            issuer_key="alsn", run_folder="r1", run_as_of="2026-09-30", markdown=md
+        )
+        for metric, val in expected.items():
+            ratio = res.ratio(metric, "LTM Q3 2026")
+            assert (ratio.origin, ratio.value, ratio.unit) == ("stated", val, "x"), metric
+            assert ratio.cohort_key == ("LTM", "2026-Q3", "consolidated", "multiple", "USD")
+            if t49 in md:
+                assert ratio.physical_cell is not None
+                assert ratio.physical_cell.statement_kind == "T4.9"
+
+    # Non-LTM T4.9 rows dated 2026-09-30 and ambiguous multi-LTM periods must never bind.
+    non_ltm = t49.replace("Total debt / LTM EBITDA (Reported)", "Total debt / 9M EBITDA")
+    non_ltm = non_ltm.replace("T4.8 LTM EBITDA (Reported)", "T4.4 9M EBITDA")
+    res_non_ltm = extract_statements(
+        issuer_key="alsn", run_folder="r2", run_as_of="2026-09-30", markdown=periods + non_ltm
+    )
+    assert res_non_ltm.ratio("total_debt_to_ebitda", "LTM Q3 2026").value is None
+
+    two_ltms = periods + "| LTM Q3 2026 pro forma | 2025-10-01 | 2026-09-30 |\n"
+    res_ambig = extract_statements(
+        issuer_key="alsn", run_folder="r3", run_as_of="2026-09-30", markdown=two_ltms + t49
+    )
+    assert res_ambig.ratio("net_debt_to_ebitda", "LTM Q3 2026").value is None
+
+
+def test_t49_ltm_date_binding_rejects_pro_forma_and_hybrid_9m_while_allowing_ltm_q_labels() -> None:
+    """Reject pro-forma LTM and 9M/LTM flow hybrids; allow explicit 'LTM Q3 2026' hints."""
+    periods = """### Period table
+| Period | Start | End |
+| --- | --- | --- |
+| LTM Q3 2026 | 2025-10-01 | 2026-09-30 |
+"""
+    hdr = (
+        "### T4.9 Calculation register\n"
+        "| Metric Name | Formula | Numerator Value | Numerator Source"
+        " | Denominator Value | Denominator Source | Period | Currency"
+        " | Unit | Calculated Value | Calculation Status | Evidence Quality Tier"
+        " | Limitations |\n" + "| --- " * 13 + "|\n"
+    )
+    pro_forma_row = (
+        "| Net debt / EBITDA | Net debt / pro forma LTM EBITDA | 3515"
+        " | Net debt data 2026-09-30 | 1400 | Pro forma LTM EBITDA"
+        " | 2026-09-30 | USD | US$m | 2.51 | Calculated | Tier 2b | Pro forma |\n"
+    )
+    hybrid_flow_row = (
+        "| EBITDA / cash interest | EBITDA / LTM cash interest | 1007"
+        " | T4.4 9M 2026 | 185 | T4.8 LTM cash interest paid"
+        " | 2026-09-30 | USD | US$m | 5.44 | Calculated | Tier 2b | Hybrid |\n"
+    )
+    explicit_ltm_q_row = (
+        "| Net debt / EBITDA | Net debt / LTM Q3 2026 EBITDA (Reported) | 3515"
+        " | Net debt data 2026-09-30 | 1211 | T4.8 LTM Q3 2026 EBITDA"
+        " | 2026-09-30 | USD | US$m | 2.90 | Calculated | Tier 2b | None |\n"
+    )
+
+    pf_res = extract_statements(
+        issuer_key="alsn",
+        run_folder="pf",
+        run_as_of="2026-09-30",
+        markdown=periods + hdr + pro_forma_row,
+    )
+    assert pf_res.ratio("net_debt_to_ebitda", "LTM Q3 2026").value is None
+
+    hy_res = extract_statements(
+        issuer_key="alsn",
+        run_folder="hy",
+        run_as_of="2026-09-30",
+        markdown=periods + hdr + hybrid_flow_row,
+    )
+    assert hy_res.ratio("ebitda_to_cash_interest", "LTM Q3 2026").value is None
+
+    ok_res = extract_statements(
+        issuer_key="alsn",
+        run_folder="ok",
+        run_as_of="2026-09-30",
+        markdown=periods + hdr + explicit_ltm_q_row,
+    )
+    ratio = ok_res.ratio("net_debt_to_ebitda", "LTM Q3 2026")
+    assert (ratio.origin, ratio.value, ratio.unit) == ("stated", Decimal("2.90"), "x")

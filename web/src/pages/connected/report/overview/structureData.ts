@@ -152,21 +152,22 @@ function segmentHeight(value: number | null, total: number) {
 }
 
 /** A segment's label: `room` tall, its first line `middle` below its top. */
-export const STACK_LABEL = { room: 44, middle: 18, bracket: 24 } as const;
+export const STACK_LABEL = { room: 60, middle: 18, bracket: 24 } as const;
 
 /** Each label's top: level with its segment's middle, pushed down only to clear the one above. */
-function labelTops(segments: { y: number; height: number }[]) {
+function labelTops(segments: { y: number; height: number }[], rooms?: readonly number[]) {
   let floor = 0;
-  return segments.map(({ y, height }) => {
+  return segments.map(({ y, height }, at) => {
     const top = Math.max(floor, y + height / 2 - STACK_LABEL.middle);
-    floor = top + STACK_LABEL.room;
-    return top;
+    const room = Math.max(STACK_LABEL.room, rooms?.[at] ?? STACK_LABEL.room);
+    floor = top + room;
+    return { top, room };
   });
 }
 
 /** Segment heights in proportion to the amounts; a row with no amount is a fixed gap mark. Each
  * segment carries its label's top; `height` holds the stack and its labels. */
-export function stackGeometry(rows: StackRow[]) {
+export function stackGeometry(rows: StackRow[], rooms?: readonly number[]) {
   const total = rows.reduce((sum, row) => sum + Math.max(0, row.amount.value ?? 0), 0);
   let y = 0;
   const segments = rows.map((row, at) => {
@@ -177,9 +178,13 @@ export function stackGeometry(rows: StackRow[]) {
     y += height;
     return segment;
   });
-  const tops = labelTops(segments);
-  const placed = segments.map((segment, at) => ({ ...segment, labelTop: tops[at] ?? 0 }));
-  const labels = (tops.at(-1) ?? 0) + STACK_LABEL.room;
+  const placements = labelTops(segments, rooms);
+  const placed = segments.map((segment, at) => ({
+    ...segment,
+    labelTop: placements[at]?.top ?? 0,
+  }));
+  const last = placements.at(-1);
+  const labels = last ? last.top + last.room : 0;
   return { segments: placed, height: Math.max(y, labels) };
 }
 

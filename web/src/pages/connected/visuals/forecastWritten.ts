@@ -1,7 +1,7 @@
 import { displayNumber } from "@/utils/displayNumber";
 import { parsePeriod } from "@/utils/periodOrder";
 import { latestReported, periodPlace } from "../reportView";
-import { gridOf, type Grid } from "./LegacyForecast";
+import { gridOf, type Grid } from "./legacyForecastGrid";
 import { record, word } from "./visualData";
 
 type Column = Grid["columns"][number];

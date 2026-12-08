@@ -690,3 +690,153 @@ it("resolves T2DS.1 by tableId under a reworded heading and rejects T2DS.10 pref
   casesBlock.tableId = "T2DS.10";
   expect(downsideView(source)?.cases).toEqual([]);
 });
+
+function alsnDownsideEntry(
+  fcfCells = ["0.2071 (20.71%)", "0.1950 (19.50%)", "0.1834 (18.34%)", "0.1420 (14.20%)"],
+): OutputEntry {
+  const scenarios = table(
+    265,
+    [
+      "Scenario ID",
+      "Name",
+      "Designation",
+      "EBITDA decline (s)",
+      "Cash-interest increase (k)",
+      "Anchor",
+      "What the assumption leaves out",
+      "Category",
+      "Confidence",
+      "Source",
+    ],
+    [
+      [
+        "S0",
+        "Unstressed control",
+        "Control",
+        "0",
+        "0",
+        "Reported LTM Q3 2026 base",
+        "Not applicable",
+        "Documentary Fact",
+        "High",
+        "Financial foundation (CP-1)",
+      ],
+      [
+        "S1",
+        "Off-Highway repeat slip",
+        "Sensitivity",
+        "0.0403 (4.03%)",
+        "0",
+        "Off-Highway EBITDA fall",
+        "Legacy flat",
+        "Analyst Interpretation",
+        "Medium",
+        "calculation D3",
+      ],
+      [
+        "S2",
+        "Legacy soft-year repeat",
+        "Sensitivity",
+        "0.0786 (7.86%)",
+        "0",
+        "FY2025 reported EBITDA decline",
+        "Off-Highway behaviour",
+        "Analyst Interpretation",
+        "Medium",
+        "Earnings changes (CP-1B)",
+      ],
+      [
+        "S3",
+        "Synchronised downturn with rate rise",
+        "Downside",
+        "0.2019 (20.19%)",
+        "0.0918 (9.18%)",
+        "Off-Highway Q2 to Q3 EBITDA fall",
+        "Legacy margin resilience",
+        "Analyst Interpretation",
+        "Medium",
+        "calculation D2",
+      ],
+    ],
+  );
+  const metrics = table(
+    301,
+    [
+      "Scenario ID",
+      "Name",
+      "Gross leverage (x)",
+      "Net leverage (x)",
+      "Interest cover (x)",
+      "FCF / debt",
+      "Source",
+    ],
+    [
+      ["S0", "Unstressed control", "3.31", "2.90", "6.55", fcfCells[0] ?? "", "CP-1"],
+      ["S1", "Off-Highway repeat slip", "3.45", "3.02", "6.28", fcfCells[1] ?? "", "calc D15"],
+      ["S2", "Legacy soft-year repeat", "3.60", "3.15", "6.03", fcfCells[2] ?? "", "calc D19"],
+      [
+        "S3",
+        "Synchronised downturn with rate rise",
+        "4.15",
+        "3.64",
+        "4.79",
+        fcfCells[3] ?? "",
+        "calc D23",
+      ],
+    ],
+  );
+  return {
+    output: { module: "CP-2A", id: "alsn", label: "Downside", sha256: "hash", href: "CP-2A.md" },
+    selected: true,
+    sections: [
+      { heading: "T2DS.1 Scenarios", level: 4, line: 264, blocks: [scenarios] },
+      { heading: "T2DS.4 Stressed metrics", level: 4, line: 300, blocks: [metrics] },
+    ],
+  };
+}
+
+it("reads ALSN T2DS.4 Stressed metrics and T2DS.1 Scenarios, plotting S0-S3 with exact parenthetical FCF/debt", () => {
+  const data = downsideView(alsnDownsideEntry());
+  if (!data) throw new Error("ALSN T2DS.4 Stressed metrics was rejected");
+  expect(data.control?.id).toBe("S0");
+  expect(data.cases.map(({ id }) => id)).toEqual(["S0", "S1", "S2", "S3"]);
+  expect(data.matrix.rows.map(({ cells }) => cells[0])).toEqual([
+    "Gross leverage (x)",
+    "Net leverage (x)",
+    "Interest cover (x)",
+    "FCF / debt",
+  ]);
+  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
+  const figure = within(tile()).getByRole("img");
+  for (const text of ["3.31x", "4.15x", "2.90x", "3.64x", "6.55x", "4.79x", "20.7%", "14.2%"]) {
+    expect(within(figure).getAllByText(text).length).toBeGreaterThanOrEqual(1);
+  }
+  expect(figure.querySelector('[data-bar="0.2071 (20.71%)"]')).not.toBeNull();
+  expect(figure.querySelector('[data-bar="0.1420 (14.20%)"]')).not.toBeNull();
+  const fcfRow = within(tile()).getByRole("row", { name: /^FCF \/ debt/ });
+  expect(
+    within(fcfRow)
+      .getAllByRole("cell")
+      .slice(0, 4)
+      .map((cell) => cell.textContent),
+  ).toEqual(["20.7%", "19.5%", "18.3%", "14.2%"]);
+});
+
+it("rejects mismatched parenthetical and bare FCF/debt cells in T2DS.4 Stressed metrics", () => {
+  const data = downsideView(
+    alsnDownsideEntry(["0.2071 (20.71%)", "0.10 (25%)", "0.1834", "0.1420 (14.20%)"]),
+  );
+  if (!data) throw new Error("ALSN T2DS.4 Stressed metrics was rejected");
+  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
+  const figure = within(tile()).getByRole("img");
+  expect(figure.querySelector('[data-bar="0.2071 (20.71%)"]')).not.toBeNull();
+  expect(figure.querySelector('[data-bar="0.10 (25%)"]')).toBeNull();
+  expect(figure.querySelector('[data-bar="0.1834"]')).toBeNull();
+  const fcfRow = within(tile()).getByRole("row", { name: /^FCF \/ debt/ });
+  expect(
+    within(fcfRow)
+      .getAllByRole("cell")
+      .slice(0, 4)
+      .map((cell) => cell.textContent),
+  ).toEqual(["20.7%", "–Value not available", "–Value not available", "14.2%"]);
+});

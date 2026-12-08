@@ -66,7 +66,10 @@ export function runwaySlot(lead: LeadProps): ModuleSlotContent | null {
       sectionLines: [],
       indicator: reading.gap ? "gap" : undefined,
       content: reading.gap ? (
-        <MissingValue subject={RUNWAY} reason={reading.gap} evidenceHref={href(reading.line)} />
+        <div className="flex min-w-0 flex-col items-start gap-1.5">
+          <MissingValue subject={RUNWAY} reason={reading.gap} evidenceHref={href(reading.line)} />
+          <p className="text-small wrap-anywhere text-text-secondary">{reading.gap}</p>
+        </div>
       ) : (
         <div className="flex min-w-0 items-start justify-between gap-2">
           <div className="min-w-0">

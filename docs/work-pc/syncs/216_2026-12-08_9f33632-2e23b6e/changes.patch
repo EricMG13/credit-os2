@@ -1,0 +1,1019 @@
+diff --git a/web/src/pages/connected/report/BreakPoints.test.tsx b/web/src/pages/connected/report/BreakPoints.test.tsx
+index 4d7e33ae2..c1934bde0 100644
+--- a/web/src/pages/connected/report/BreakPoints.test.tsx
++++ b/web/src/pages/connected/report/BreakPoints.test.tsx
+@@ -443,3 +443,109 @@ it("keeps only the first and last axis tick label below the width that fits them
+     expect(middle.className).toContain("@2xl:block");
+   }
+ });
++
++const ALSN_BREAK_HEADERS = [
++  "Break ID",
++  "Break",
++  "Rank",
++  "EBITDA decline at break",
++  "EBITDA at break (USD million)",
++  "Basis of level",
++  "Category",
++  "Source",
++];
++
++const ALSN_BREAK_ROWS = [
++  [
++    "B1",
++    "Gross leverage reaches 4.0x watch level",
++    "1",
++    "0.1718 (17.18%)",
++    "1003",
++    "House rubric boundary",
++    "Analyst Interpretation",
++    "Fundamental credit (CP-2)",
++  ],
++  [
++    "B2",
++    "Net leverage reaches 4.0x watch level",
++    "2",
++    "0.2744 (27.44%)",
++    "878.75",
++    "Same rubric boundary",
++    "Analyst Interpretation",
++    "calculation D30",
++  ],
++  [
++    "B3",
++    "Cash interest cover reaches 4.0x watch level",
++    "3",
++    "0.3889 (38.89%)",
++    "740",
++    "Rubric cover boundary",
++    "Analyst Interpretation",
++    "calculation D34",
++  ],
++  [
++    "B4",
++    "Free cash flow reaches zero",
++    "4",
++    "0.6862 (68.62%); 0.6722 (67.22%) with the 9.18% rate rise",
++    "380",
++    "Working capital held at base",
++    "Calculation",
++    "calculation D27; calculation D36",
++  ],
++  [
++    "B5",
++    "EBITDA equals cash interest",
++    "5",
++    "0.8472 (84.72%)",
++    "185",
++    "Interest held at base",
++    "Calculation",
++    "calculation D29",
++  ],
++];
++
++it("reads ALSN T2DS.6 Break points, parsing primary base decline before semicolon and keeping full written cell in table", () => {
++  const data = breakPointView(entry("T2DS.6 Break points", ALSN_BREAK_HEADERS, ALSN_BREAK_ROWS));
++  if (!data) throw new Error("ALSN T2DS.6 Break points was rejected");
++  render(<BreakPoints data={data} href={(line) => `#evidence/${String(line)}`} />);
++  const figure = within(tile()).getByRole("img");
++  expect(figure.querySelector('[data-decline="0.1718"]')).not.toBeNull();
++  expect(figure.querySelector('[data-decline="0.6862"]')).not.toBeNull();
++  expect(figure.querySelector('[data-decline="0.8472"]')).not.toBeNull();
++  expect(within(figure).getByText("17.18%", { exact: true })).toBeInTheDocument();
++  expect(within(figure).getByText("68.62%", { exact: true })).toBeInTheDocument();
++  fireEvent.click(within(tile()).getByRole("button", { name: "Table" }));
++  expect(
++    within(tile()).getByRole("cell", {
++      name: "0.6862 (68.62%); 0.6722 (67.22%) with the 9.18% rate rise",
++    }),
++  ).toBeInTheDocument();
++});
++
++it("rejects mismatched parenthetical declines in ALSN T2DS.6 Break points", () => {
++  const firstRow = ALSN_BREAK_ROWS[0];
++  if (!firstRow) throw new Error("missing ALSN_BREAK_ROWS[0]");
++  const rows = [
++    firstRow,
++    [
++      "B2",
++      "Net leverage reaches 4.0x watch level",
++      "2",
++      "0.10 (25%)",
++      "878.75",
++      "Same rubric boundary",
++      "Analyst Interpretation",
++      "calculation D30",
++    ],
++  ];
++  const data = breakPointView(entry("T2DS.6 Break points", ALSN_BREAK_HEADERS, rows));
++  if (!data) throw new Error("ALSN T2DS.6 Break points was rejected");
++  render(<BreakPoints data={data} href={(line) => `#evidence/${String(line)}`} />);
++  const figure = within(tile()).getByRole("img");
++  expect(figure.querySelectorAll("[data-decline]")).toHaveLength(1);
++  expect(within(figure).getByText("0.10 (25%)")).toBeInTheDocument();
++});
+diff --git a/web/src/pages/connected/report/BreakPoints.tsx b/web/src/pages/connected/report/BreakPoints.tsx
+index d9f28494b..12fa90fdb 100644
+--- a/web/src/pages/connected/report/BreakPoints.tsx
++++ b/web/src/pages/connected/report/BreakPoints.tsx
+@@ -23,6 +23,7 @@ import { closed, readerCell } from "./leads/read";
+ const RETAINED = "T2DS.6 Break points";
+ const RANKINGS = ["T2B.7 First-break ranking", "First-break ranking"];
+ const FIXED_INTEREST = "EBITDA decline at break (interest held)";
++const SINGLE_DECLINE = "EBITDA decline at break";
+ const RATES_COLUMN = /^EBITDA decline at break \(k = (0(?:\.\d+)?|1(?:\.0+)?)\)$/;
+ const PERCENT_COLUMN = "EBITDA decline, %";
+ const REQUIRED_DECLINE = "Required EBITDA decline";
+@@ -65,6 +66,24 @@ export function breakPointView(entry: OutputEntry) {
+         : [];
+     return { table: retained, bases, test: 1, status: 4, ranked: false };
+   }
++  const singleDecline = registerOrTitled(entry, "T2DS.6", RETAINED, [
++    "Break ID",
++    "Break",
++    SINGLE_DECLINE,
++    "Source",
++  ]);
++  if (singleDecline?.rows.length) {
++    const unique = (header: string) =>
++      singleDecline.headers.filter((item) => item === header).length === 1;
++    if (!unique("Break") || !unique(SINGLE_DECLINE)) return null;
++    return {
++      table: singleDecline,
++      bases: [{ name: REQUIRED_DECLINE, column: singleDecline.headers.indexOf(SINGLE_DECLINE) }],
++      test: singleDecline.headers.indexOf("Break"),
++      status: unique("Category") ? singleDecline.headers.indexOf("Category") : undefined,
++      ranked: false,
++    };
++  }
+   const ranked = RANKINGS.map((title) =>
+     namedTable(entry, title, ["Break point", REQUIRED_DECLINE]),
+   ).filter(Boolean);
+@@ -140,13 +159,19 @@ const publicText = (text: string) => readerCell(text);
+ function breakRows(table: Table, basis: Basis, test: number, ranked: boolean, status?: number) {
+   const rows = table.rows.map(({ line, cells }) => {
+     const written = cells[basis.column] ?? "";
+-    const text = basis.percent && /^\d+(?:\.\d+)?$/.test(written) ? `${written}%` : written;
++    const multiBasis = written.includes(";");
++    const primary = multiBasis ? (written.split(";")[0]?.trim() ?? "") : written;
++    const text = basis.percent && /^\d+(?:\.\d+)?$/.test(primary) ? `${primary}%` : primary;
++    const value = threshold(text);
++    const display =
++      value === null && multiBasis ? publicText(written) : publicText(scenarioShareLabel(text));
+     return {
+       line,
+       label: publicText(cells[test] ?? ""),
+-      text: publicText(scenarioShareLabel(text)),
++      text: display,
++      tableText: multiBasis ? publicText(written) : display,
+       status: status === undefined ? null : publicText(cells[status] ?? ""),
+-      value: threshold(text),
++      value,
+     };
+   });
+   return ranked
+@@ -347,9 +372,10 @@ export function BreakPointsTile({
+           data.status === undefined
+             ? ["Break point", REQUIRED_DECLINE]
+             : ["Break point", REQUIRED_DECLINE, "Qualification"],
+-        rows: rows.map(({ line, label, status, text }) => ({
++        rows: rows.map(({ line, label, status, tableText }) => ({
+           label,
+-          cells: data.status === undefined ? [text || null] : [text || null, status || null],
++          cells:
++            data.status === undefined ? [tableText || null] : [tableText || null, status || null],
+           end: <Trace href={href(line)} name={label} />,
+         })),
+         endHeading: "Source",
+diff --git a/web/src/pages/connected/report/Downside.test.tsx b/web/src/pages/connected/report/Downside.test.tsx
+index b29ffdbef..a863f8fcb 100644
+--- a/web/src/pages/connected/report/Downside.test.tsx
++++ b/web/src/pages/connected/report/Downside.test.tsx
+@@ -690,3 +690,153 @@ it("resolves T2DS.1 by tableId under a reworded heading and rejects T2DS.10 pref
+   casesBlock.tableId = "T2DS.10";
+   expect(downsideView(source)?.cases).toEqual([]);
+ });
++
++function alsnDownsideEntry(
++  fcfCells = ["0.2071 (20.71%)", "0.1950 (19.50%)", "0.1834 (18.34%)", "0.1420 (14.20%)"],
++): OutputEntry {
++  const scenarios = table(
++    265,
++    [
++      "Scenario ID",
++      "Name",
++      "Designation",
++      "EBITDA decline (s)",
++      "Cash-interest increase (k)",
++      "Anchor",
++      "What the assumption leaves out",
++      "Category",
++      "Confidence",
++      "Source",
++    ],
++    [
++      [
++        "S0",
++        "Unstressed control",
++        "Control",
++        "0",
++        "0",
++        "Reported LTM Q3 2026 base",
++        "Not applicable",
++        "Documentary Fact",
++        "High",
++        "Financial foundation (CP-1)",
++      ],
++      [
++        "S1",
++        "Off-Highway repeat slip",
++        "Sensitivity",
++        "0.0403 (4.03%)",
++        "0",
++        "Off-Highway EBITDA fall",
++        "Legacy flat",
++        "Analyst Interpretation",
++        "Medium",
++        "calculation D3",
++      ],
++      [
++        "S2",
++        "Legacy soft-year repeat",
++        "Sensitivity",
++        "0.0786 (7.86%)",
++        "0",
++        "FY2025 reported EBITDA decline",
++        "Off-Highway behaviour",
++        "Analyst Interpretation",
++        "Medium",
++        "Earnings changes (CP-1B)",
++      ],
++      [
++        "S3",
++        "Synchronised downturn with rate rise",
++        "Downside",
++        "0.2019 (20.19%)",
++        "0.0918 (9.18%)",
++        "Off-Highway Q2 to Q3 EBITDA fall",
++        "Legacy margin resilience",
++        "Analyst Interpretation",
++        "Medium",
++        "calculation D2",
++      ],
++    ],
++  );
++  const metrics = table(
++    301,
++    [
++      "Scenario ID",
++      "Name",
++      "Gross leverage (x)",
++      "Net leverage (x)",
++      "Interest cover (x)",
++      "FCF / debt",
++      "Source",
++    ],
++    [
++      ["S0", "Unstressed control", "3.31", "2.90", "6.55", fcfCells[0] ?? "", "CP-1"],
++      ["S1", "Off-Highway repeat slip", "3.45", "3.02", "6.28", fcfCells[1] ?? "", "calc D15"],
++      ["S2", "Legacy soft-year repeat", "3.60", "3.15", "6.03", fcfCells[2] ?? "", "calc D19"],
++      [
++        "S3",
++        "Synchronised downturn with rate rise",
++        "4.15",
++        "3.64",
++        "4.79",
++        fcfCells[3] ?? "",
++        "calc D23",
++      ],
++    ],
++  );
++  return {
++    output: { module: "CP-2A", id: "alsn", label: "Downside", sha256: "hash", href: "CP-2A.md" },
++    selected: true,
++    sections: [
++      { heading: "T2DS.1 Scenarios", level: 4, line: 264, blocks: [scenarios] },
++      { heading: "T2DS.4 Stressed metrics", level: 4, line: 300, blocks: [metrics] },
++    ],
++  };
++}
++
++it("reads ALSN T2DS.4 Stressed metrics and T2DS.1 Scenarios, plotting S0-S3 with exact parenthetical FCF/debt", () => {
++  const data = downsideView(alsnDownsideEntry());
++  if (!data) throw new Error("ALSN T2DS.4 Stressed metrics was rejected");
++  expect(data.control?.id).toBe("S0");
++  expect(data.cases.map(({ id }) => id)).toEqual(["S0", "S1", "S2", "S3"]);
++  expect(data.matrix.rows.map(({ cells }) => cells[0])).toEqual([
++    "Gross leverage (x)",
++    "Net leverage (x)",
++    "Interest cover (x)",
++    "FCF / debt",
++  ]);
++  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
++  const figure = within(tile()).getByRole("img");
++  for (const text of ["3.31x", "4.15x", "2.90x", "3.64x", "6.55x", "4.79x", "20.7%", "14.2%"]) {
++    expect(within(figure).getAllByText(text).length).toBeGreaterThanOrEqual(1);
++  }
++  expect(figure.querySelector('[data-bar="0.2071 (20.71%)"]')).not.toBeNull();
++  expect(figure.querySelector('[data-bar="0.1420 (14.20%)"]')).not.toBeNull();
++  const fcfRow = within(tile()).getByRole("row", { name: /^FCF \/ debt/ });
++  expect(
++    within(fcfRow)
++      .getAllByRole("cell")
++      .slice(0, 4)
++      .map((cell) => cell.textContent),
++  ).toEqual(["20.7%", "19.5%", "18.3%", "14.2%"]);
++});
++
++it("rejects mismatched parenthetical and bare FCF/debt cells in T2DS.4 Stressed metrics", () => {
++  const data = downsideView(
++    alsnDownsideEntry(["0.2071 (20.71%)", "0.10 (25%)", "0.1834", "0.1420 (14.20%)"]),
++  );
++  if (!data) throw new Error("ALSN T2DS.4 Stressed metrics was rejected");
++  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
++  const figure = within(tile()).getByRole("img");
++  expect(figure.querySelector('[data-bar="0.2071 (20.71%)"]')).not.toBeNull();
++  expect(figure.querySelector('[data-bar="0.10 (25%)"]')).toBeNull();
++  expect(figure.querySelector('[data-bar="0.1834"]')).toBeNull();
++  const fcfRow = within(tile()).getByRole("row", { name: /^FCF \/ debt/ });
++  expect(
++    within(fcfRow)
++      .getAllByRole("cell")
++      .slice(0, 4)
++      .map((cell) => cell.textContent),
++  ).toEqual(["20.7%", "–Value not available", "–Value not available", "14.2%"]);
++});
+diff --git a/web/src/pages/connected/report/Downside.tsx b/web/src/pages/connected/report/Downside.tsx
+index 10828cf71..caca35d66 100644
+--- a/web/src/pages/connected/report/Downside.tsx
++++ b/web/src/pages/connected/report/Downside.tsx
+@@ -39,7 +39,12 @@ const SCENARIOS = [
+   "What the assumption leaves out",
+   "Category",
+   "Confidence",
+-];
++] as const;
++/** A shock header as written in the pinned form and with its symbol bracketed ("… decline (s)"). */
++export const withBracketed = (name: string) => [name, name.replace(/ (\w+)$/, " ($1)")];
++const DECLINE_HEADERS = withBracketed(SCENARIOS[2]);
++const INTEREST_HEADERS = withBracketed(SCENARIOS[3]);
++const SCENARIOS_COMMON = SCENARIOS.filter((_, at) => at !== 2 && at !== 3);
+ const RESULTS = "T2DS.4 Stressed flows and metrics";
+ const TYPED_SCENARIOS = [
+   "Scenario ID",
+@@ -93,18 +98,35 @@ export function registerOrTitled(
+   return source === "id" ? undefined : namedTable(entry, title, headers);
+ }
+ 
++function firstHeaderIndex(headers: readonly string[], names: readonly string[]) {
++  for (const name of names) {
++    const index = headers.indexOf(name);
++    if (index >= 0) return index;
++  }
++  return -1;
++}
++
++function hasScenarioHeaders(headers: readonly string[]) {
++  return (
++    SCENARIOS_COMMON.every((name) => headers.includes(name)) &&
++    firstHeaderIndex(headers, DECLINE_HEADERS) >= 0 &&
++    firstHeaderIndex(headers, INTEREST_HEADERS) >= 0
++  );
++}
++
+ /**
+  * One T2DS.1 row read by header name, so an optional column (`Designation`, written after `Name`
+  * since the CP-2A designation contract) leaves every case as it was.
+  */
+ function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
+   const at = (name: string) => cells[headers.indexOf(name)] ?? "";
++  const ofAny = (names: readonly string[]) => cells[firstHeaderIndex(headers, names)] ?? "";
+   return {
+     line,
+     id: at("Scenario ID"),
+     name: at("Name"),
+-    decline: at("EBITDA decline s"),
+-    interest: at("Cash-interest increase k"),
++    decline: ofAny(DECLINE_HEADERS),
++    interest: ofAny(INTEREST_HEADERS),
+     anchor: at("Anchor"),
+     scope: at("What the assumption leaves out"),
+     category: at("Category"),
+@@ -189,19 +211,22 @@ export function canReadDownside(entry: OutputEntry) {
+ }
+ 
+ /**
+- * The results as the module may write them, one row per case (`Case | <measure> … | Source`), turned
+- * into one row per measure (`Metric | <case> … | Source`) with every cell as written.
++ * The results as the module may write them, one row per case (`Case | <measure> … | Source`) or
++ * per scenario (`Scenario ID | Name | <measure> … | Source`), turned into one row per measure
++ * (`Metric | <case> … | Source`) with every cell as written.
+  */
+-function perMeasure(table: Table): Table {
+-  const measures = table.headers.slice(1, -1);
++function perMeasure(table: Table, skip: readonly string[] = []): Table {
++  const measureIndexes = table.headers
++    .slice(1, -1)
++    .flatMap((header, offset) => (skip.includes(header) ? [] : [offset + 1]));
+   const rows = table.rows;
+   return {
+     ...table,
+     headers: ["Metric", ...rows.map(({ cells }) => cells[0] ?? ""), "Source"],
+-    rows: measures.map((measure, at) => ({
++    rows: measureIndexes.map((col) => ({
+       // A transposed measure spans all source rows.
+       line: table.line,
+-      cells: [measure, ...rows.map(({ cells }) => cells[at + 1] ?? ""), ""],
++      cells: [table.headers[col] ?? "", ...rows.map(({ cells }) => cells[col] ?? ""), ""],
+     })),
+   };
+ }
+@@ -242,23 +267,33 @@ export function downsideView(entry: OutputEntry) {
+   const found = registerOrTitled(entry, "T2DS.4", RESULTS, ["Metric", "Source"]);
+   const byCase = found ? undefined : registerOrTitled(entry, "T2DS.4", RESULTS, ["Case", "Source"]);
+   const typed = !found && !byCase ? typedMetricMatrix(entry) : undefined;
+-  const matrix = found ?? (byCase?.headers[0] === "Case" ? perMeasure(byCase) : undefined) ?? typed;
++  const byScenario =
++    !found && !byCase && !typed
++      ? registerOrTitled(entry, "T2DS.4", "T2DS.4 Stressed metrics", ["Scenario ID", "Source"])
++      : undefined;
++  const matrix =
++    found ??
++    (byCase?.headers[0] === "Case" ? perMeasure(byCase) : undefined) ??
++    typed ??
++    (byScenario?.headers[0] === "Scenario ID" && byScenario.headers.at(-1) === "Source"
++      ? perMeasure(byScenario, ["Name", "Designation"])
++      : undefined);
+   if (!matrix?.rows.length || matrix.headers[0] !== "Metric" || matrix.headers.at(-1) !== "Source")
+     return null;
+   const names = matrix.headers.slice(1, -1);
+-  const register = registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", SCENARIOS);
++  const register = registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", SCENARIOS_COMMON);
++  const matchedRegister = register && hasScenarioHeaders(register.headers) ? register : undefined;
+   const written = registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenario assumptions", ["Case"]);
+-  const typedRegister = !register
++  const typedRegister = !matchedRegister
+     ? registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", TYPED_SCENARIOS)
+     : undefined;
+-  const cases: Scenario[] =
+-    register && SCENARIOS.every((name) => register.headers.includes(name))
+-      ? register.rows.map((row) => scenario(register.headers, row))
+-      : written
+-        ? writtenCases(written)
+-        : typedRegister
+-          ? typedScenarioCases(entry, typedRegister)
+-          : [];
++  const cases: Scenario[] = matchedRegister
++    ? matchedRegister.rows.map((row) => scenario(matchedRegister.headers, row))
++    : written
++      ? writtenCases(written)
++      : typedRegister
++        ? typedScenarioCases(entry, typedRegister)
++        : [];
+   const control = cases.filter(
+     ({ decline, interest }) => sharePosition(decline) === 0 && sharePosition(interest) === 0,
+   );
+@@ -278,25 +313,42 @@ export function downsideView(entry: OutputEntry) {
+     control.length === 1;
+   return {
+     matrix,
+-    registerLine: (register ?? written ?? typedRegister)?.line,
++    registerLine: (matchedRegister ?? written ?? typedRegister)?.line,
+     control: consistent ? control[0] : undefined,
+     cases: consistent ? cases : [],
+   };
+ }
+ 
++/** A fraction paired with an agreeing parenthetical percent ("0.2071 (20.71%)"); null on mismatch. */
++export function fractionWithPercent(cell: string): number | null {
++  const numeric = cell.trim().replaceAll("−", "-");
++  const match = /^(-?\d+(?:\.\d+)?) \((-?\d+(?:\.\d+)?)%\)$/.exec(numeric);
++  if (!match) return null;
++  const value = Number(match[1]);
++  const percent = Number(match[2]);
++  return Number.isFinite(value) &&
++    Number.isFinite(percent) &&
++    Math.abs(percent - value * 100) < 1e-10
++    ? value
++    : null;
++}
++
+ /** A stressed measure's cell as a number on the measure's stated unit; null when it does not read. */
+ function position(measure: string, cell: string) {
+   const unit = /\(([A-Z]{3}) millions?\)$/.exec(measure)?.[1];
+   if (!unit && !isFractionMeasure(measure) && !/\((?:x|%)\)$/.test(measure)) {
+-    // A measure with no stated unit: a cell opening with a multiple ("6.53x", "4.88x; pro forma 6.02x") is read as that multiple.
++    // A measure with no stated unit: a cell opening with a multiple ("6.53x", "4.88x; pro forma 6.02x")
++    // or a validated fraction-with-percent ("0.2071 (20.71%)") is read on that stated unit.
+     const multiple = /^(-?\d+(?:\.\d+)?)x(?:;|$)/.exec(cell.trim())?.[1];
+-    return multiple === undefined ? null : amount(multiple);
++    if (multiple !== undefined) return amount(multiple);
++    return fractionWithPercent(cell);
+   }
+   const numeric = cell.replaceAll("−", "-");
+   if (/\(x\)$/u.test(measure)) return amount(numeric.split(";")[0] ?? "", "x");
+   if (/\(%\)$/u.test(measure)) return amount(numeric, "%");
+   const direct = amount(numeric);
+   if (direct !== null) return direct;
++  if (isFractionMeasure(measure)) return fractionWithPercent(numeric);
+   if (!unit) return null;
+   const match = /^(-?\d[\d,]*(?:\.\d+)?) \((-?)([A-Z]{3}) (\d[\d,]*(?:\.\d+)?) million\)$/.exec(
+     numeric,
+@@ -527,7 +579,12 @@ function formatMeasure(measure: string, cell: string, context: "table" | "inline
+   if (value === null) return "–";
+   const unit =
+     /\(([A-Z]{3} millions?)\)$/u.exec(measure)?.[1] ??
+-    (isFractionMeasure(measure) ? "fraction" : /\(%\)$/u.test(measure) ? "%" : "x");
++    (isFractionMeasure(measure) ||
++    (!/\((?:x|%)\)$/u.test(measure) && fractionWithPercent(cell) !== null)
++      ? "fraction"
++      : /\(%\)$/u.test(measure)
++        ? "%"
++        : "x");
+   const written = (cell.split(/;| \(/u)[0] ?? cell).trim().replace(/\s*[x%]$/iu, "");
+   return displayNumber(readDecimal(written) ? written : String(value), unit, context);
+ }
+diff --git a/web/src/pages/connected/report/leads/cp3c.test.tsx b/web/src/pages/connected/report/leads/cp3c.test.tsx
+index ed8765c1d..45d0e585f 100644
+--- a/web/src/pages/connected/report/leads/cp3c.test.tsx
++++ b/web/src/pages/connected/report/leads/cp3c.test.tsx
+@@ -391,3 +391,27 @@ it.each([
+   if (traced) expect(trace).toHaveAttribute("href", expect.stringContaining("#evidence/"));
+   else expect(trace).toBeNull();
+ });
++
++it("fits a 5-year 2029-2033 refinancing span without minWidth overflow and keeps amounts nowrap", () => {
++  const alsnNeed = `### Chart data: refinancing need
++
++| Period | Debt maturing | Committed resources | Reporting unit | Basis and limitation |
++| --- | --- | --- | --- | --- |
++| 2026-10 to 2027-09 | 20 | 1493 | US$m | Current maturities. |
++| 2029 | 500 | Not supplied: counted once | US$m | 2029 notes. |
++| 2031 | 1505 | Not supplied: counted once | US$m | 2031 cluster. |
++| 2033 | 1694 | Not supplied: no resource extends to 2033 | US$m | 2033 cluster. |
++`;
++  const markdown = MARKDOWN.replace(NEED, alsnNeed);
++  render(refinancingPage(made(markdown)));
++  const tile = screen.getByRole("region", { name: "Refinancing need" });
++  const figure = within(tile).getByRole("img");
++  expect(slots(figure).map(([year]) => year)).toEqual(["2029", "2030", "2031", "2032", "2033"]);
++  const axis = figure.firstElementChild as HTMLElement;
++  expect(axis.style.minWidth).toBe("");
++  for (const fig of figure.querySelectorAll("[data-figure]")) {
++    expect(fig.className).toContain("whitespace-nowrap");
++  }
++  const otherAmount = within(tile).getByText("$1,493m");
++  expect(otherAmount.className).toContain("whitespace-nowrap");
++});
+diff --git a/web/src/pages/connected/report/leads/cp3c.tsx b/web/src/pages/connected/report/leads/cp3c.tsx
+index 463d87bf9..aa28cc8af 100644
+--- a/web/src/pages/connected/report/leads/cp3c.tsx
++++ b/web/src/pages/connected/report/leads/cp3c.tsx
+@@ -103,7 +103,9 @@ function Amount({ cell, unit }: { cell: Cell; unit: string }) {
+   return cell.value === null ? (
+     <MissingMark />
+   ) : (
+-    <span className="font-mono text-text-primary tabular-nums">{amountLabel(cell, unit)}</span>
++    <span className="font-mono whitespace-nowrap text-text-primary tabular-nums">
++      {amountLabel(cell, unit)}
++    </span>
+   );
+ }
+ 
+@@ -120,11 +122,12 @@ function YearAxis({
+   scale: { value: number; label: string }[];
+ }) {
+   const columns = { gridTemplateColumns: `repeat(${String(slots.length)}, minmax(0, 1fr))` };
++  const barWidth = slots.length <= 4 ? "sm:w-5" : "sm:w-4";
+   return (
+     <div
+       aria-hidden="true"
+       className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2"
+-      style={{ minWidth: slots.length * 68 + 44 }}
++      style={slots.length > 6 ? { minWidth: slots.length * 68 + 44 } : undefined}
+     >
+       <div className="relative h-40 min-w-8">
+         {scale.map((tick) => (
+@@ -157,7 +160,7 @@ function YearAxis({
+                   <span
+                     key={MEASURES[at]}
+                     data-bar={cell.text}
+-                    className={cx("w-3 min-h-0.5 rounded-t-ds-xs sm:w-5", TONE[at])}
++                    className={cx("w-3 min-h-0.5 rounded-t-ds-xs", barWidth, TONE[at])}
+                     style={{ height: height(cell.value ?? 0, top) }}
+                   />
+                 ) : (
+@@ -166,7 +169,10 @@ function YearAxis({
+                     <span
+                       key={MEASURES[at]}
+                       data-gap
+-                      className="h-3 w-3 rounded-t-ds-xs border border-b-0 border-dashed border-border-gap sm:w-5"
++                      className={cx(
++                        "h-3 w-3 rounded-t-ds-xs border border-b-0 border-dashed border-border-gap",
++                        barWidth,
++                      )}
+                     />
+                   )
+                 ),
+@@ -193,7 +199,7 @@ function YearAxis({
+                 <span
+                   key={MEASURES[at]}
+                   data-figure
+-                  className="flex items-center gap-1 font-mono text-caption text-text-secondary tabular-nums"
++                  className="flex items-center gap-1 font-mono text-caption whitespace-nowrap text-text-secondary tabular-nums"
+                 >
+                   <span className={cx("size-1.5 flex-none rounded-ds-xs", TONE[at])} />
+                   {amountLabel(cell, unit)}
+diff --git a/web/src/pages/connected/report/leads/foundation/Margins.test.tsx b/web/src/pages/connected/report/leads/foundation/Margins.test.tsx
+index 8185f31f5..b3baf1221 100644
+--- a/web/src/pages/connected/report/leads/foundation/Margins.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Margins.test.tsx
+@@ -164,3 +164,34 @@ it("S3-T9b: a chosen FY keeps the latest period form only, as the annual view do
+   // The latest column is CY2024, so its form is the one kept: FY2023 and FY2024 are not set beside it.
+   expect(fy?.periods).toEqual(["CY2024"]);
+ });
++
++it("reads bare decimal margin cells when the Metric Name declares a percent unit like (rate, %)", () => {
++  const input = withMargins(
++    [...KPI, "FY2024", "FY2025", "Analyst Note"],
++    [
++      [
++        "Margin",
++        "Adjusted EBITDA margin, issuer-reported (rate, %)",
++        "36.1",
++        "37.5",
++        "Issuer rates.",
++      ],
++      ["Margin", "Reported EBITDA margin (%)", "34.33", "33.89", "Reported."],
++      ["Margin", "Unannotated margin without percent", "12.5", "14.0", "No unit in name or cell."],
++    ],
++  );
++  render(<FoundationLead {...leadProps(input)} />);
++  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
++  const adjusted = within(scope.getByRole("row", { name: /Adjusted EBITDA margin/ }));
++  expect(adjusted.getByText("36.1%")).toBeVisible();
++  expect(adjusted.getByText("37.5%")).toBeVisible();
++  expect(adjusted.getByText("+140bps YoY")).toBeVisible();
++
++  const reported = within(scope.getByRole("row", { name: /Reported EBITDA margin/ }));
++  expect(reported.getByText("34.3%")).toBeVisible();
++  expect(reported.getByText("33.9%")).toBeVisible();
++  expect(reported.getByText("–44bps YoY")).toBeVisible();
++
++  const unannotated = within(scope.getByRole("row", { name: /Unannotated margin/ }));
++  expect(unannotated.getAllByText("–")).toHaveLength(3);
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/Margins.tsx b/web/src/pages/connected/report/leads/foundation/Margins.tsx
+index 910ee93ae..bbe568144 100644
+--- a/web/src/pages/connected/report/leads/foundation/Margins.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Margins.tsx
+@@ -18,10 +18,11 @@ import type { LeadProps } from "../types";
+ const TITLE = "Margins and KPIs";
+ const DASH = "–";
+ const HEADINGS = ["T4.10 KPI dashboard", "KPI dashboard"];
++const LABEL_PERCENT = /\((?:[^)]*,\s*)?%\)\s*$/u;
+ 
+-function percent(written: string) {
++function percent(written: string, declaredPercent = false) {
+   const amount = written.replace(/%(\)?)$/u, "$1");
+-  if (amount === written) return null;
++  if (amount === written && !declaredPercent) return null;
+   const parsed = readDecimal(amount);
+   if (!parsed) return null;
+   return { exact: decimalText(parsed.n, parsed.places) };
+@@ -78,9 +79,10 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">, kind: PeriodKin
+   const rows = table.rows.flatMap(({ cells, line }) => {
+     const label = cells[metric]?.trim();
+     if (cells[category]?.trim().toLowerCase() !== "margin" || !label) return [];
++    const declaredPercent = LABEL_PERCENT.test(label);
+     const levels = columns.map(({ item }) => {
+       const written = cells[item]?.trim() ?? "";
+-      return { written, read: percent(written) };
++      return { written, read: percent(written, declaredPercent) };
+     });
+     const [before, after] = levels.map(({ read }) => read);
+     const exact = comparable && before && after ? exactDifference(after.exact, before.exact) : null;
+diff --git a/web/src/pages/connected/report/leads/kit/marks/Waterfall.tsx b/web/src/pages/connected/report/leads/kit/marks/Waterfall.tsx
+index cb95eb284..1442b9ca9 100644
+--- a/web/src/pages/connected/report/leads/kit/marks/Waterfall.tsx
++++ b/web/src/pages/connected/report/leads/kit/marks/Waterfall.tsx
+@@ -1,3 +1,4 @@
++import { Fragment } from "react";
+ import { cx } from "@/utils/cx";
+ import { fittingTicks, niceAxis, type AxisTick, type NiceAxis } from "./axis";
+ import { GapSlot } from "./GapSlot";
+@@ -610,6 +611,31 @@ function PriorMark({ one, f, base }: { one: Laid; f: Frame; base: number }) {
+   );
+ }
+ 
++function WrappedLines({
++  lines,
++  x,
++  firstY,
++  pitch,
++}: {
++  lines: readonly string[];
++  x: number;
++  firstY: number;
++  pitch: number;
++}) {
++  return (
++    <>
++      {lines.map((line, at) => (
++        <Fragment key={`${String(at)}-${line}`}>
++          {at > 0 ? " " : null}
++          <tspan x={x} y={firstY + at * pitch}>
++            {line}
++          </tspan>
++        </Fragment>
++      ))}
++    </>
++  );
++}
++
+ function PriorText({
+   lines,
+   x,
+@@ -630,11 +656,7 @@ function PriorText({
+       {...HALO}
+       className={cx("fill-gap-text font-body", HALO_CLASS)}
+     >
+-      {lines.map((line, at) => (
+-        <tspan key={`${String(at)}-${line}`} x={x} y={y + at * PRIOR_LINE}>
+-          {line}
+-        </tspan>
+-      ))}
++      <WrappedLines lines={lines} x={x} firstY={y} pitch={PRIOR_LINE} />
+     </text>
+   );
+ }
+@@ -654,11 +676,7 @@ function RowLabel({ one }: { one: Laid }) {
+         total ? "fill-text-primary font-medium" : "fill-text-secondary",
+       )}
+     >
+-      {one.labelLines.map((line, at) => (
+-        <tspan key={`${String(at)}-${line}`} x="0" y={one.top + 12 + at * LINE}>
+-          {line}
+-        </tspan>
+-      ))}
++      <WrappedLines lines={one.labelLines} x={0} firstY={one.top + 12} pitch={LINE} />
+     </text>
+   );
+ }
+@@ -675,11 +693,7 @@ function Note({ one, f }: { one: Laid; f: Frame }) {
+       {...HALO}
+       className={cx("fill-gap-text font-body", HALO_CLASS)}
+     >
+-      {one.noteLines.map((line, at) => (
+-        <tspan key={`${String(at)}-${line}`} x={f.plotLeft} y={first + at * LINE}>
+-          {line}
+-        </tspan>
+-      ))}
++      <WrappedLines lines={one.noteLines} x={f.plotLeft} firstY={first} pitch={LINE} />
+     </text>
+   );
+ }
+diff --git a/web/src/pages/connected/report/leads/kit/marks/waterfallExtensions.test.tsx b/web/src/pages/connected/report/leads/kit/marks/waterfallExtensions.test.tsx
+index b68866500..cf2092ff2 100644
+--- a/web/src/pages/connected/report/leads/kit/marks/waterfallExtensions.test.tsx
++++ b/web/src/pages/connected/report/leads/kit/marks/waterfallExtensions.test.tsx
+@@ -299,3 +299,34 @@ describe("Waterfall tick labels", () => {
+     });
+   });
+ });
++
++describe("Waterfall wrapped tspan word spacing", () => {
++  it("keeps spaces between words across wrapped tspan lines in labels, notes, and prior text", () => {
++    const rows: WaterfallRow[] = [
++      {
++        kind: "level",
++        label: "Cash flow after distributions in the cash flow statement",
++        value: 1000,
++        text: "1,000",
++      },
++      {
++        kind: "gap",
++        label: "Other items",
++        reason: "Not supplied in the condensed interim financial statements and notes",
++        prior: {
++          gap: "Not supplied for the comparative prior period financial statements and notes",
++        },
++      },
++    ];
++    const { container } = render(<Waterfall rows={rows} unit="USD m" width={540} />);
++    const labelText = container.querySelector('[data-part="label"]')?.textContent ?? "";
++    expect(labelText).toBe("Cash flow after distributions in the cash flow statement");
++    const reasonText = container.querySelector('[data-part="reason"]')?.textContent ?? "";
++    expect(reasonText).toBe("Not supplied in the condensed interim financial statements and notes");
++    const priorReasonText =
++      container.querySelector('[data-part="prior-reason"]')?.textContent ?? "";
++    expect(priorReasonText).toBe(
++      "Not supplied for the comparative prior period financial statements and notes",
++    );
++  });
++});
+diff --git a/web/src/pages/connected/report/overview/stressData.round1.test.ts b/web/src/pages/connected/report/overview/stressData.round1.test.ts
+index 1e97d5a38..33d467456 100644
+--- a/web/src/pages/connected/report/overview/stressData.round1.test.ts
++++ b/web/src/pages/connected/report/overview/stressData.round1.test.ts
+@@ -107,3 +107,132 @@ it("C4-R6 reads the short forms of the row's currency and scale", () => {
+     [2.5, null],
+   ]);
+ });
++
++it("reads ALSN T2DS.1 (s)/(k) shocks and T2DS.4 Stressed metrics FCF/debt parenthetical percents while rejecting mismatches", () => {
++  const alsn = entry(
++    "CP-2A",
++    [],
++    [
++      section(
++        "T2DS.1 Scenarios",
++        265,
++        table(
++          267,
++          [
++            "Scenario ID",
++            "Name",
++            "Designation",
++            "EBITDA decline (s)",
++            "Cash-interest increase (k)",
++            "Anchor",
++            "What the assumption leaves out",
++            "Category",
++            "Confidence",
++            "Source",
++          ],
++          [
++            [
++              "S0",
++              "Unstressed control",
++              "Control",
++              "0",
++              "0",
++              "Reported base",
++              "Not applicable",
++              "Documentary Fact",
++              "High",
++              "CP-1",
++            ],
++            [
++              "S1",
++              "Off-Highway repeat slip",
++              "Sensitivity",
++              "0.0403 (4.03%)",
++              "0",
++              "EBITDA fall",
++              "Legacy flat",
++              "Analyst Interpretation",
++              "Medium",
++              "calc D3",
++            ],
++            [
++              "S2",
++              "Legacy soft-year repeat",
++              "Sensitivity",
++              "0.0786 (7.86%)",
++              "0",
++              "FY2025 decline",
++              "Off-Highway",
++              "Analyst Interpretation",
++              "Medium",
++              "CP-1B",
++            ],
++            [
++              "S3",
++              "Synchronised downturn with rate rise",
++              "Downside",
++              "0.2019 (20.19%)",
++              "0.0918 (9.18%)",
++              "Q2 to Q3 fall",
++              "Legacy resilience",
++              "Analyst Interpretation",
++              "Medium",
++              "calc D2",
++            ],
++          ],
++        ),
++      ),
++      section(
++        "T2DS.4 Stressed metrics",
++        301,
++        table(
++          303,
++          [
++            "Scenario ID",
++            "Name",
++            "Gross leverage (x)",
++            "Net leverage (x)",
++            "Interest cover (x)",
++            "FCF / debt",
++            "Source",
++          ],
++          [
++            ["S0", "Unstressed control", "3.31", "2.90", "6.55", "0.2071 (20.71%)", "CP-1"],
++            ["S1", "Off-Highway repeat slip", "3.45", "3.02", "6.28", "0.1950 (19.50%)", "D15"],
++            ["S2", "Legacy soft-year repeat", "3.60", "3.15", "6.03", "0.10 (25%)", "D19"],
++            [
++              "S3",
++              "Synchronised downturn with rate rise",
++              "4.15",
++              "3.64",
++              "4.79",
++              "0.1420 (14.20%)",
++              "D23",
++            ],
++          ],
++        ),
++      ),
++    ],
++  );
++  const data = downsidePanels(alsn);
++  if (!data) throw new Error("ALSN downsidePanels returned null");
++  expect(data.cases).toEqual([
++    { id: "S0", name: "Unstressed control", control: true },
++    { id: "S1", name: "Off-Highway repeat slip", control: false },
++    { id: "S2", name: "Legacy soft-year repeat", control: false },
++    { id: "S3", name: "Synchronised downturn with rate rise", control: false },
++  ]);
++  expect(data.assumptions).toContain(
++    "Off-Highway repeat slip: EBITDA decline 4.03%, cash interest increase 0%.",
++  );
++  expect(data.assumptions).toContain(
++    "Synchronised downturn with rate rise: EBITDA decline 20.19%, cash interest increase 9.18%.",
++  );
++  expect(data.panels.map((panel) => panel.measure)).toEqual([
++    "Gross leverage (x)",
++    "Net leverage (x)",
++    "Interest cover (x)",
++    "FCF / debt",
++  ]);
++  expect(data.panels[3]?.cells.map((cell) => cell.value)).toEqual([0.2071, 0.195, null, 0.142]);
++});
+diff --git a/web/src/pages/connected/report/overview/stressData.ts b/web/src/pages/connected/report/overview/stressData.ts
+index 07bf21d4b..4c399c16a 100644
+--- a/web/src/pages/connected/report/overview/stressData.ts
++++ b/web/src/pages/connected/report/overview/stressData.ts
+@@ -12,7 +12,13 @@ import {
+   word,
+   type SourceTable,
+ } from "../../visuals/visualData";
+-import { downsideView, registerOrTitled, scenarioShareLabel } from "../Downside";
++import {
++  downsideView,
++  fractionWithPercent,
++  registerOrTitled,
++  scenarioShareLabel,
++  withBracketed,
++} from "../Downside";
+ import { isFractionMeasure } from "../downsideReferences";
+ import { columnAt, readFigureCell, type Cell } from "./figureData";
+ import { labelText, readableWords, readerCell } from "./notes";
+@@ -163,13 +169,16 @@ const STATED_GAP = /^Not (?:supplied|calculated):\s*(\S.*)$/;
+ function stressCell(text: string, unit: string): Cell {
+   const plain = text.replaceAll("−", "-").trim();
+   // A measure that states no unit is drawn only for a cell that states its own: a multiple
+-  // ("6.53x", "4.88x; pro forma 6.02x"). A bare number there has no scale and is not drawn.
++  // ("6.53x", "4.88x; pro forma 6.02x") or a validated fraction-with-percent ("0.2071 (20.71%)").
++  // A bare number there has no scale and is not drawn.
+   const multiple = /^(-?\d+(?:\.\d+)?)x(?:;|$)/.exec(plain)?.[1];
+   const value = unit
+-    ? (amount(plain, unit) ?? leadValue(plain, unit))
+-    : multiple === undefined
+-      ? null
+-      : Number(multiple);
++    ? (amount(plain, unit) ??
++      leadValue(plain, unit) ??
++      (unit === "fraction" ? fractionWithPercent(plain) : null))
++    : multiple !== undefined
++      ? Number(multiple)
++      : fractionWithPercent(plain);
+   const reason = STATED_GAP.exec(text.trim())?.[1] ?? (plain ? null : "No value stated");
+   return { text, value, reason: value === null ? reason : null };
+ }
+@@ -182,6 +191,16 @@ export const stressLabel = (text: string) => QUALIFIED_MULTIPLE.exec(text.trim()
+ 
+ const SCENARIOS = "T2DS.1 Scenarios";
+ const SHOCKS = ["EBITDA decline s", "Cash-interest increase k"] as const;
++const DECLINE_SHOCKS = withBracketed(SHOCKS[0]);
++const INTEREST_SHOCKS = withBracketed(SHOCKS[1]);
++
++function firstHeader(headers: readonly string[], candidates: readonly string[]) {
++  for (const name of candidates) {
++    const index = headers.indexOf(name);
++    if (index >= 0) return index;
++  }
++  return -1;
++}
+ 
+ /**
+  * The column of the case names: one headed "Name", "Scenario name" or "Case name", else the first
+@@ -200,7 +219,8 @@ function register(entry: OutputEntry) {
+   const headers = table?.headers ?? [];
+   const id = headers.indexOf("Scenario ID");
+   const name = nameColumn(headers);
+-  const [decline = -1, interest = -1] = SHOCKS.map((header) => headers.indexOf(header));
++  const decline = firstHeader(headers, DECLINE_SHOCKS);
++  const interest = firstHeader(headers, INTEREST_SHOCKS);
+   const rows = name < 0 && decline < 0 && interest < 0 ? [] : (table?.rows ?? []);
+   return new Map(
+     rows.map(({ cells }) => [

@@ -248,13 +248,25 @@ function comparatorFor({ column, direction }: LibrarySort): Comparator {
   }
 }
 
-/** By the event's start when both rows carry it (day, month, quarter and year dates alike); else by the written ISO date. */
+const finiteFrom = (event: NonNullable<LibraryTableRow["nextEvent"]>) =>
+  typeof event.from === "number" && Number.isFinite(event.from) ? event.from : null;
+
+/** Rows with finite numeric `from` sort ahead of fallback rows without `from`; within each bucket, order by `from` or written date. */
 function nextEventComparator(sign: 1 | -1): Comparator {
   return withMissingLast<NonNullable<LibraryTableRow["nextEvent"]>>(
     (row) => row.nextEvent,
-    (a, b) =>
-      a.from !== undefined && b.from !== undefined ? a.from - b.from : compareIso(a.date, b.date),
-    sign,
+    (a, b) => {
+      const aFrom = finiteFrom(a);
+      const bFrom = finiteFrom(b);
+      if (aFrom !== null && bFrom !== null) {
+        const diff = aFrom - bFrom;
+        return diff === 0 ? 0 : sign * diff;
+      }
+      if (aFrom !== null || bFrom !== null) return aFrom !== null ? -1 : 1;
+      const dateOrder = compareIso(a.date, b.date);
+      return dateOrder === 0 ? 0 : sign * dateOrder;
+    },
+    1,
   );
 }
 

@@ -43,6 +43,11 @@ const TICK_PAD_PX = 5;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** Under about two years the axis is ticked by month, otherwise by year. */
 const MONTH_TICK_RANGE = 2 * 366 * DAY;
+const YEAR_MS = 365.25 * DAY;
+const OUTLIER_MIN_SPAN = 40 * YEAR_MS;
+const OUTLIER_MIN_GAP = 25 * YEAR_MS;
+const MAX_OUTLIER_PREFIX = 3;
+const EARLIER_COL_PX = 192;
 
 type Category = EventRecord["category"];
 
@@ -579,6 +584,98 @@ function axisRange(events: EventRecord[], asOf: number | null) {
   return { min, max, range: max - min };
 }
 
+/**
+ * Separate a small historical prefix (1-3 events) separated from the main cluster by a >25-year
+ * empty gap when total span exceeds 40 years, so ancient outliers do not compress recent events.
+ */
+function splitAncientOutliers(events: EventRecord[], asOfTime: number | null) {
+  if (events.length < 2) return { earlier: [] as EventRecord[], main: events };
+  const sorted = [...events].sort((a, b) => a.from - b.from || a.to - b.to || a.index - b.index);
+  const minStart = sorted[0]?.from ?? 0;
+  const maxEnd = Math.max(...sorted.map(endOf));
+  if (maxEnd - minStart <= OUTLIER_MIN_SPAN) {
+    return { earlier: [] as EventRecord[], main: events };
+  }
+  const limit = Math.min(MAX_OUTLIER_PREFIX, sorted.length - 1);
+  let prefixLen = 0;
+  let prefixMaxEnd = -Infinity;
+  for (let k = 1; k <= limit; k += 1) {
+    const candidate = sorted[k - 1];
+    const next = sorted[k];
+    if (!candidate || !next || candidate.category !== "Historical") break;
+    prefixMaxEnd = Math.max(prefixMaxEnd, endOf(candidate));
+    const gap = next.from - prefixMaxEnd;
+    const asOfClear = asOfTime === null || asOfTime - prefixMaxEnd > OUTLIER_MIN_GAP;
+    if (gap > OUTLIER_MIN_GAP && asOfClear) prefixLen = k;
+  }
+  if (prefixLen === 0) return { earlier: [] as EventRecord[], main: events };
+  const earlier = sorted.slice(0, prefixLen);
+  const earlierIds = new Set(earlier.map((event) => event.index));
+  return { earlier, main: events.filter((event) => !earlierIds.has(event.index)) };
+}
+
+function AxisBreakGlyph() {
+  return (
+    <svg
+      viewBox="0 0 14 20"
+      width={14}
+      height={20}
+      aria-hidden="true"
+      data-axis-break="earlier"
+      className="shrink-0 text-text-tertiary"
+    >
+      <path
+        d="M2 17L7 3M7 17L12 3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function EarlierEventButton({
+  event,
+  rowId,
+  tabStop,
+  onFocus,
+  onSelect,
+}: {
+  event: EventRecord;
+  rowId: string;
+  tabStop: boolean;
+  onFocus: () => void;
+  onSelect: () => void;
+}) {
+  const { date, precision, status, category } = event;
+  return (
+    <button
+      type="button"
+      aria-label={`${event.event}, ${eventDateLabel(date)}, ${precision}, ${status}`}
+      aria-controls={rowId}
+      data-event-category={category}
+      data-event-precision={precision}
+      data-event-shape={isPeriod(event) ? "span" : "mark"}
+      data-event-stop=""
+      data-earlier-event=""
+      tabIndex={tabStop ? 0 : -1}
+      onFocus={onFocus}
+      onClick={onSelect}
+      title={`${event.event} · ${eventDateLabel(date)}`}
+      className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-sm px-1.5 text-left hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
+    >
+      <Mark category={category} />
+      <span className="flex-none font-mono text-caption text-text-secondary tabular-nums">
+        {eventDateLabel(date)}
+      </span>
+      <span className="min-w-0 truncate text-small font-medium text-text-primary">
+        {event.event}
+      </span>
+    </button>
+  );
+}
+
 /** `text` is the date as recorded; `label`, when given, is how the rule's words write it. */
 type AsOf = { time: number; text: string; label?: string };
 type Range = ReturnType<typeof axisRange>;
@@ -611,6 +708,7 @@ function moveBetweenEvents(press: KeyboardEvent<HTMLElement>) {
 
 function HorizontalAxis({
   events,
+  earlier,
   asOf,
   hidden,
   label,
@@ -621,6 +719,7 @@ function HorizontalAxis({
   minPlotPx,
 }: {
   events: EventRecord[];
+  earlier: EventRecord[];
   asOf: AsOf | null;
   hidden: ReadonlySet<Category>;
   label: string;
@@ -632,10 +731,15 @@ function HorizontalAxis({
 }) {
   const [plot, plotPx] = usePlotWidth();
   const { measure, probes } = useTextWidth();
+  const hasBreak = earlier.length > 0;
+  const shownEarlier = earlier.filter((event) => !hidden.has(event.category));
   const x = (time: number) => ((time - min) / range) * 100;
   const rule = asOf === null ? null : (x(asOf.time) / 100) * plotPx;
   const lanes = EVENT_LANES.filter(
-    (lane) => !hidden.has(lane) && events.some((event) => event.category === lane),
+    (lane) =>
+      !hidden.has(lane) &&
+      (events.some((event) => event.category === lane) ||
+        (lane === "Historical" && shownEarlier.length > 0)),
   ).map((lane) => {
     const placed = place(
       events.filter((event) => event.category === lane),
@@ -649,10 +753,24 @@ function HorizontalAxis({
   });
   const ticks = axisTicks(min, max, plotPx);
   const labelled = tickLabels(ticks, min, range, plotPx, measure);
-  const drawn = lanes.flatMap(({ placed }) => placed.map(({ event }) => event.index));
+  const drawn = [
+    ...shownEarlier.map((event) => event.index),
+    ...lanes.flatMap(({ placed }) => placed.map(({ event }) => event.index)),
+  ];
   const [focused, setFocused] = useState<number | null>(null);
   const stop = focused !== null && drawn.includes(focused) ? focused : drawn[0];
   const right = asOf !== null && x(asOf.time) > 80;
+  const minWidthStyle = hasBreak
+    ? minPlotPx > 0
+      ? { minWidth: `${String(minPlotPx + EARLIER_COL_PX)}px` }
+      : { minWidth: "0px" }
+    : minPlotPx === DEFAULT_MIN_PLOT_PX
+      ? undefined
+      : { minWidth: `${String(minPlotPx)}px` };
+  const firstEarlier = eventDateLabel(earlier[0]?.date ?? "");
+  const lastEarlier = eventDateLabel(earlier.at(-1)?.date ?? "");
+  const earlierSpanLabel =
+    firstEarlier === lastEarlier ? firstEarlier : `${firstEarlier}–${lastEarlier}`;
   return (
     <>
       <div
@@ -665,16 +783,21 @@ function HorizontalAxis({
       >
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
         <div
-          className={cx("relative", minPlotPx === DEFAULT_MIN_PLOT_PX && "min-w-[720px]")}
-          style={
-            minPlotPx === DEFAULT_MIN_PLOT_PX ? undefined : { minWidth: `${String(minPlotPx)}px` }
-          }
+          className={cx(
+            "relative",
+            !hasBreak && minPlotPx === DEFAULT_MIN_PLOT_PX && "min-w-[720px]",
+          )}
+          style={minWidthStyle}
           onKeyDown={moveBetweenEvents}
         >
           {probes}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 bottom-7 left-28"
+            className={cx(
+              "pointer-events-none absolute top-0 right-0 bottom-7",
+              !hasBreak && "left-28",
+            )}
+            style={hasBreak ? { left: "19rem" } : undefined}
           >
             <div className="absolute inset-y-0 right-4 left-4">
               {ticks.map(({ key, time }) => (
@@ -690,7 +813,11 @@ function HorizontalAxis({
           {asOf ? (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-6 right-0 bottom-7 left-28"
+              className={cx(
+                "pointer-events-none absolute top-6 right-0 bottom-7",
+                !hasBreak && "left-28",
+              )}
+              style={hasBreak ? { left: "19rem" } : undefined}
             >
               <div className="absolute inset-y-0 right-4 left-4">
                 <div
@@ -703,6 +830,15 @@ function HorizontalAxis({
           ) : null}
           <div className="relative flex h-6 items-end text-caption text-text-tertiary">
             <span className="w-28 flex-none" />
+            {hasBreak ? (
+              <div
+                data-earlier-column=""
+                className="flex h-full w-48 flex-none items-end justify-between border-r border-dashed border-border-hairline px-2"
+              >
+                <span>Earlier</span>
+                <AxisBreakGlyph />
+              </div>
+            ) : null}
             <div ref={plot} className="relative mx-4 h-full flex-1">
               {labelled.map(({ key, label: tick, left }) => (
                 <span
@@ -719,6 +855,9 @@ function HorizontalAxis({
           {asOf ? (
             <div className="relative flex h-5 items-center text-caption font-medium text-pastel-blue-ink">
               <span className="w-28 flex-none" />
+              {hasBreak ? (
+                <span className="h-full w-48 flex-none border-r border-dashed border-border-hairline" />
+              ) : null}
               <div className="relative mx-4 h-full flex-1">
                 <span
                   className={cx(
@@ -732,39 +871,69 @@ function HorizontalAxis({
               </div>
             </div>
           ) : null}
-          {lanes.map(({ lane, placed, rows }) => (
-            <div
-              key={lane}
-              role="group"
-              aria-label={`${lane} lane`}
-              className="flex border-t border-border-hairline"
-              style={{ height: `${String(rows * ROW_PX + 8)}px` }}
-            >
-              <span className="sticky left-0 z-10 flex h-12 w-28 flex-none items-center gap-1.5 bg-surface-card text-small text-text-secondary">
-                <Mark category={lane} />
-                {lane}
-              </span>
-              <div className="relative mx-4 flex-1">
-                {placed.map((item) => (
-                  <EventButton
-                    key={item.event.index}
-                    item={item}
-                    rowId={rowId(item.event.index)}
-                    plotPx={plotPx}
-                    tabStop={item.event.index === stop}
-                    onFocus={() => {
-                      setFocused(item.event.index);
-                    }}
-                    onSelect={() => {
-                      onSelect(item.event.index);
-                    }}
-                  />
-                ))}
+          {lanes.map(({ lane, placed, rows }) => {
+            const laneEarlier = lane === "Historical" ? shownEarlier : [];
+            const laneHeight = Math.max(rows * ROW_PX + 8, laneEarlier.length * ROW_PX + 8);
+            return (
+              <div
+                key={lane}
+                role="group"
+                aria-label={`${lane} lane`}
+                className="flex border-t border-border-hairline"
+                style={{ height: `${String(laneHeight)}px`, minHeight: `${String(laneHeight)}px` }}
+              >
+                <span className="sticky left-0 z-10 flex h-12 w-28 flex-none items-center gap-1.5 bg-surface-card text-small text-text-secondary">
+                  <Mark category={lane} />
+                  {lane}
+                </span>
+                {hasBreak ? (
+                  <div
+                    data-earlier-lane={lane}
+                    className="flex w-48 flex-none flex-col justify-center gap-1 border-r border-dashed border-border-hairline px-2 py-1"
+                  >
+                    {laneEarlier.map((event) => (
+                      <EarlierEventButton
+                        key={event.index}
+                        event={event}
+                        rowId={rowId(event.index)}
+                        tabStop={event.index === stop}
+                        onFocus={() => {
+                          setFocused(event.index);
+                        }}
+                        onSelect={() => {
+                          onSelect(event.index);
+                        }}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+                <div className="relative mx-4 flex-1">
+                  {placed.map((item) => (
+                    <EventButton
+                      key={item.event.index}
+                      item={item}
+                      rowId={rowId(item.event.index)}
+                      plotPx={plotPx}
+                      tabStop={item.event.index === stop}
+                      onFocus={() => {
+                        setFocused(item.event.index);
+                      }}
+                      onSelect={() => {
+                        onSelect(item.event.index);
+                      }}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           <div className="relative flex h-7 items-center border-t border-border-hairline text-caption text-text-secondary">
             <span className="w-28 flex-none">{words ? "Axis range" : null}</span>
+            {hasBreak ? (
+              <span className="flex h-full w-48 flex-none items-center border-r border-dashed border-border-hairline px-2 font-mono text-text-tertiary tabular-nums">
+                {earlierSpanLabel}
+              </span>
+            ) : null}
             {words ? (
               <div className="mx-4 flex flex-1 justify-between font-mono tabular-nums">
                 <span data-axis-end="start">{words.first}</span>
@@ -806,16 +975,18 @@ export function EventAxis({
       return next;
     });
   };
-  const range = axisRange(events, asOf?.time ?? null);
+  const { earlier, main } = splitAncientOutliers(events, asOf?.time ?? null);
+  const range = axisRange(main, asOf?.time ?? null);
   const count = events.length === 1 ? "1 event" : `${String(events.length)} events`;
   const words = recordedRange(events);
-  // An as-of date outside the events draws the axis past them, so their ends are not the axis ends.
+  const mainWords = recordedRange(main);
+  // An as-of date outside the main events draws the axis past them, so their ends are not the axis ends.
   const outside =
     asOf !== null &&
-    events.length > 0 &&
-    (asOf.time < Math.min(...events.map((event) => event.from)) ||
-      asOf.time > Math.max(...events.map(endOf)));
-  const ends = outside ? null : words;
+    main.length > 0 &&
+    (asOf.time < Math.min(...main.map((event) => event.from)) ||
+      asOf.time > Math.max(...main.map(endOf)));
+  const ends = outside ? null : mainWords;
   const label = `Events on a time axis: ${count}${words ? `, ${words.first} to ${words.last}` : ""}`;
   const shown = events.filter((event) => !hidden.has(event.category));
   return (
@@ -827,7 +998,8 @@ export function EventAxis({
         </p>
       )}
       <HorizontalAxis
-        events={events}
+        events={main}
+        earlier={earlier}
         asOf={asOf}
         hidden={hidden}
         label={label}

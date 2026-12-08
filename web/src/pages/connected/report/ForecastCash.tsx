@@ -3,7 +3,7 @@ import { Segmented } from "@/components/kit/Segmented";
 import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
-import { gridOf, type Grid } from "../visuals/LegacyForecast";
+import { gridOf, type Grid } from "../visuals/legacyForecastGrid";
 import { fiscalYear, isForecastPeriod } from "../visuals/scenarioPeriods";
 import { useForecastWidth } from "../visuals/useForecastWidth";
 import { record, word } from "../visuals/visualData";

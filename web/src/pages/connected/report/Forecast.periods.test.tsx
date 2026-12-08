@@ -324,3 +324,21 @@ it("says why more than six cases are not charted, and nothing about their period
   allCases();
   expect(screen.getByRole("button", { name: "Compare one year" })).toBeInTheDocument();
 });
+
+it("D-1: draws compact Forecast years in the header basis without raw ISO start/end dates", () => {
+  page(
+    [
+      { label: "FY2026E", group: "Base case", start: "2025-04-01", end: "2026-03-31" },
+      { label: "FY2027E", group: "Base case", start: "2026-04-01", end: "2027-03-31" },
+      { label: "FY2028E", group: "Base case", start: "2027-04-01", end: "2028-03-31" },
+    ],
+    {
+      [CASH_PROXY]: ["10", "11", "12"].map(value),
+      Revenue: ["100", "101", "102"].map(value),
+    },
+  );
+  const header = within(screen.getByRole("region", { name: "Forecast" }));
+  expect(header.getByText("Forecast years").closest("div")).toHaveTextContent("FY26E to FY28E");
+  expect(header.getByText("Forecast years").closest("div")).not.toHaveTextContent("2025-04-01");
+  expect(header.getByText("Forecast years").closest("div")).not.toHaveTextContent("2028-03-31");
+});
