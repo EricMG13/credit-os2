@@ -70,7 +70,9 @@ def _call(
 # --- AK-C17, AK-C18, AK-C19 (service half) -------------------------------------------------
 
 
-def _finish(server: Any, durations: list[int], status: runs.Status = "finished") -> None:
+def _finish(
+    server: Any, durations: list[int], status: runs.Status = "finished", resumed_from: str = ""
+) -> None:
     layout = server.scheduler.layout
     layout.state.mkdir(parents=True, exist_ok=True)
     for minutes in durations:
@@ -79,7 +81,32 @@ def _finish(server: Any, durations: list[int], status: runs.Status = "finished")
             f"run-{stamp:03d}", LITE, f"run-{stamp:03d}", status, "2026-12-01T09:00:00+00:00"
         )
         end = f"2026-12-01T{9 + (minutes // 60):02d}:{minutes % 60:02d}:00+00:00"
-        runs.save(layout, replace(record, started_at="2026-12-01T09:00:00+00:00", ended_at=end))
+        runs.save(
+            layout,
+            replace(
+                record,
+                started_at="2026-12-01T09:00:00+00:00",
+                ended_at=end,
+                resumed_from=resumed_from,
+            ),
+        )
+
+
+def _finish_seconds(server: Any, seconds: int, count: int) -> None:
+    layout = server.scheduler.layout
+    layout.state.mkdir(parents=True, exist_ok=True)
+    for _ in range(count):
+        stamp = len(list(layout.state.glob("*.json")))
+        record = runs.Record(
+            f"run-{stamp:03d}",
+            LITE,
+            f"run-{stamp:03d}",
+            "finished",
+            "2026-12-01T09:00:00+00:00",
+            started_at="2026-12-01T09:00:00+00:00",
+            ended_at=f"2026-12-01T09:00:{seconds:02d}+00:00",
+        )
+        runs.save(layout, record)
 
 
 def _lite(server: Any) -> dict[str, Any]:
@@ -106,6 +133,31 @@ def test_ak_c18_four_finished_runs_give_no_time(app) -> None:
     _finish(server, [90], "capped")
     _role(accounts, "analyst")
     assert _lite(server)["typical_minutes"] is None
+
+
+def test_resumed_runs_do_not_count_toward_the_median_d443(app) -> None:
+    server, accounts = app
+    _finish(server, [20, 22, 25, 30, 41])
+    _finish(server, [3], resumed_from="run-000")
+    _role(accounts, "analyst")
+    assert _lite(server)["typical_minutes"] == 25
+
+
+def test_four_whole_runs_and_a_resumed_run_give_no_time_d443(app) -> None:
+    server, accounts = app
+    _finish(server, [20, 22, 25, 30])
+    _finish(server, [3], resumed_from="run-000")
+    _role(accounts, "analyst")
+    assert _lite(server)["typical_minutes"] is None
+
+
+def test_a_sub_minute_median_gives_no_time_but_keeps_depth(app) -> None:
+    server, accounts = app
+    _finish_seconds(server, 10, 5)
+    _role(accounts, "analyst")
+    profile = _lite(server)
+    assert profile["typical_minutes"] is None
+    assert 1 <= profile["depth"] <= 5
 
 
 def test_ak_c19_depth_levels_follow_the_module_counts() -> None:
