@@ -3,6 +3,36 @@
 Open repository work, owner decisions and Work PC acceptance. Merge closes implementation.
 Deployment and live evidence stay open until the checks for the relevant environment pass.
 
+## Items only the work PC can close
+
+The one list the [go-live prompt](work-pc/WORK-PC-GO-LIVE-PROMPT.md) reads at its open-items step
+and writes results back to. Numbered rows point at the tables below, by section where a number
+is used twice; `W` rows have no other entry. The detail of each stays in its own table or ruling.
+The work PC fills the last column: done (with the evidence location), needs building, needs IT,
+or needs owner decision.
+
+| Ref | Item | Checklist | Result on the work PC |
+|---|---|---|---|
+| 7 | Entra registration, office address, trusted certificate and sign-in with real accounts from a colleague's PC | [Platform](work-pc/checklists/PLATFORM.md) P15–P18 | |
+| 14 (sign-in) | IT's HTTPS reverse proxy with a fixed origin and request limits | Platform P15 | |
+| 15 (sign-in) | The account store's Windows folder rule, run on the work PC | Platform P10 | |
+| 25 | Session cookie on the dedicated HTTPS hostname | Platform P16, P18 | |
+| Open decisions | Sign-in with no client secret; passcode rotation and wrong-attempt limit; the accounts folder | Platform P19 | |
+| 13 | First live fetch by the hosted loop and first paid AI pass, each watched | [Signal](work-pc/checklists/SIGNAL.md) S6, S9 | |
+| 14 (Credit Snapshot) | Bloomberg formulas in the Credit Snapshot workbook (parked; owner ruling first) | [Report](work-pc/checklists/REPORT.md) R21 | |
+| 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | Report R14; [Coverage](work-pc/checklists/COVERAGE.md) C11 | |
+| W1 | Remove Brave and Tavily web search; replace with Copilot's native search if the Python service can call it, or an approved alternative. Tests on the work PC; patch back for repository review | Platform P7; Signal S10; Report R12, R13 | |
+| W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps shown to bind; owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
+| W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | Coverage C12 | |
+| W4 | The desk's real RV book read as saved | Coverage C1, C2 | |
+| W5 | Teams cards posted to a test channel, no cost shown (D364), and audit items R1-009 and C2-025 | Signal S13, S14 | |
+| W6 | Vendor email bridge bound, exporting and ingesting | Signal S11, S12 | |
+| W7 | Windows limits on the external-PDF worker | Platform P13 | |
+| W8 | The Bloomberg runner check on Coverage, in Chrome and Edge on Windows | Coverage C10 | |
+| W9 | Four paid runs (Deep, one purpose pathway, Credit Screening, Lite rerun), USD 130 or less in total, excluding Signal AI (its own cap and gate 2), each submitted by a person | Report R7–R11; [Library](work-pc/checklists/LIBRARY.md) L7 | |
+| W10 | Release built from a clean copy, copied to the shared folder, host running from it | Platform P23–P27 | |
+| #586–#593 | Pull requests open on 2026-12-08. Where one is not in the download: arrives by change pack; re-check the item | The rows each touches, named by the work PC | |
+
 ## Sign-in, accounts and landing page
 
 Owner decisions, 2026-11-25:
