@@ -1,0 +1,544 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index d9d5f7dcc..5822f0c30 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Last items B1b (#582): RV header search (F1, F10, AK-F9), v3 consumers, D437 Loans refresh guard
++Gates: quality gate 0; targeted pytest 344 passed (guard) and AK-F9 failed first on main; size 229. Reviews: mx-precise PASS (B1.2, B1.3, D437 guard; probe `probe_d437_loans_detection.py` exit 0); coordinator confidence-review, tournament, sweep: no defect (header-search cost parked); pre-merge (mx-architect, second account) PASS, D436 answered by D437 (a formula-bearing Loans book gets a failed receipt and its values are withheld until B3a); /code-review 4 nits, parked.
++- B1.2: agent=mx-feature fix-rounds=0 gates-first-pass=y. B1.3: agent=mx-feature fix-rounds=0 gates-first-pass=y. D437 guard: agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- Not verified: full suite (weekly CI); header-search cost on large non-RV sheets; resume of a failed Loans receipt end to end; a real desk workbook.
++
+ ## 2026-12-08 — Last items B2a (#583): RV helpers moved to rv_dimensions (spec §4.1)
+ Gates: quality gate 0; lint-imports 0; mypy on analytics, query_engine, service_projections 0 (after the review fix); 411 tests passed; size 195 + fix. Reviews: mx-precise PASS (equivalence probe 0 mismatches); pre-merge (mx-architect, second account) PASS, Low fixed (9 mypy attr-defined: `finite` imported from rv_dimensions where used); /code-review 3 nits, parked.
+ - B2.1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (review Low fixed by mx-scaffold, no round counted).
+diff --git a/src/deploy_workflow/credit_snapshot.py b/src/deploy_workflow/credit_snapshot.py
+index da30473b2..45660b70c 100644
+--- a/src/deploy_workflow/credit_snapshot.py
++++ b/src/deploy_workflow/credit_snapshot.py
+@@ -3131,14 +3131,18 @@ Cells = Sequence[tuple[int, Sequence[pe.Cell]]]
+ def _refused_headers(raw: bytes) -> list[tuple[str | None, str]]:
+     """The source's sheets refused for a repeated RV column, as (worksheet title, None for a CSV;
+     why). The sheets looked at are those `_source_rows` tests: each worksheet's, or the CSV's,
+-    first row with text."""
++    RV header row (`srv.header_row`)."""
+     heads: list[tuple[str | None, Sequence[pe.Cell]]]
+     if raw.startswith(b"PK\x03\x04"):
+-        heads = [(name, cells) for name, _, cells in srv.first_rows(raw)]
++        heads = [(name, cells) for name, _, cells in srv.header_rows(raw)]
+     else:
+         text = decode_csv_text(raw).removeprefix("\ufeff")
+-        rows = ([pe.Cell(cell) for cell in row] for row in csv.reader(io.StringIO(text)))
+-        heads = [(None, next(filter(_filled, rows), []))]
++        rows = (
++            (number, [pe.Cell(cell) for cell in row])
++            for number, row in enumerate(csv.reader(io.StringIO(text)), 1)
++        )
++        head = srv.header_row(rows)
++        heads = [(None, head[1] if head else [])]
+     return [(tab, why) for tab, cells in heads if (why := srv.repeat_refusal(cells)) is not None]
+ 
+ 
+@@ -3154,8 +3158,8 @@ def _capped(rows: Cells) -> Cells:
+ 
+ 
+ def _has_rv_head(rows: Cells) -> bool:
+-    first = next((cells for _, cells in rows if _filled(cells)), None)
+-    return first is not None and srv.market_index(first) is not None
++    head = srv.header_row(rows)
++    return head is not None and srv.market_index(head[1]) is not None
+ 
+ 
+ def _rv_workbook_tabs(raw: bytes) -> list[tuple[str | None, Cells]]:
+@@ -3183,7 +3187,7 @@ def _rv_workbook_tabs(raw: bytes) -> list[tuple[str | None, Cells]]:
+ 
+ def _source_rows(raw: bytes) -> list[tuple[str | None, Cells]]:
+     """The exact workbook titles with their rows, or a CSV's rows with no title. CSV cells are as
+-    entered and use the record number. A CSV whose first populated row lacks the RV headers gives
++    entered and use the record number. A CSV with no RV header row gives
+     no sheet. An oversized RV tab is refused independently of other tabs. A CSV that is neither
+     UTF-8 nor Windows-1252 is a `CsvDecodeError` (a `ValueError`)."""
+     if raw.startswith(b"PK\x03\x04"):
+@@ -3193,14 +3197,11 @@ def _source_rows(raw: bytes) -> list[tuple[str | None, Cells]]:
+     filled = 0
+     for number, row in enumerate(csv.reader(io.StringIO(text)), 1):
+         cells = [pe.Cell(cell) for cell in row]
+-        if _filled(cells):
+-            if filled == 0 and srv.market_index(cells) is None:
+-                return []
+-            filled += 1
+-            if filled > rp.MAX_ROWS:
+-                raise ValueError(f"the sheet has more than {rp.MAX_ROWS:,} rows")
++        filled += _filled(cells)
++        if filled > rp.MAX_ROWS:  # stop reading at the first row past the cap
++            raise ValueError(f"the sheet has more than {rp.MAX_ROWS:,} rows")
+         rows.append((number, cells))
+-    return [(None, rows)]
++    return [(None, rows)] if _has_rv_head(rows) else []
+ 
+ 
+ _SLASH_DATE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
+@@ -3236,14 +3237,13 @@ def _maturity(cell: pe.Cell) -> date | None:
+ def market_sheet(
+     file: str, sha256: str, rows: Cells, *, tab: str | None = None
+ ) -> MarketSheet | None:
+-    """`rows` as an RV worksheet, or None when its first non-empty row lacks the headers (compared
+-    ignoring case and spaces) or repeats one of them."""
+-    start = next((i for i, (_, cells) in enumerate(rows) if _filled(cells)), None)
+-    if start is None:
+-        return None
+-    index = srv.market_index(rows[start][1])
+-    if index is None:
++    """`rows` as an RV worksheet, or None when no header row (`srv.header_row`) has the headers
++    (compared ignoring case and spaces) or it repeats one of them."""
++    head = srv.header_row(rows)
++    index = srv.market_index(head[1]) if head else None
++    if head is None or index is None:
+         return None
++    start = next(i for i, (number, _) in enumerate(rows) if number == head[0])
+     body = []
+     for number, cells in rows[start + 1 :]:
+         if not _filled(cells):
+diff --git a/src/deploy_workflow/rv_book.py b/src/deploy_workflow/rv_book.py
+index ead9e6866..6903913a8 100644
+--- a/src/deploy_workflow/rv_book.py
++++ b/src/deploy_workflow/rv_book.py
+@@ -55,7 +55,7 @@ LOANS_REQUIRED_HEADERS = (
+     *("Company", "Borrower Name", "Bloomberg", "FIGI"),
+     *("Ranking", "Rating", "Maturity"),
+ )
+-LOANS_SHEET = "loans"
++LOANS_SHEET = sector_rv_refresh.LOANS_SHEET
+ INDEX_SHEET = "index & sector rv"
+ UNIVERSE_REFUSAL = (
+     "RV book uses the Universe layout, which is no longer read. Save it in the Loans layout."
+diff --git a/src/deploy_workflow/sector_rv_refresh.py b/src/deploy_workflow/sector_rv_refresh.py
+index 6d5a1edd1..6322d9913 100644
+--- a/src/deploy_workflow/sector_rv_refresh.py
++++ b/src/deploy_workflow/sector_rv_refresh.py
+@@ -16,10 +16,11 @@ import re
+ import subprocess
+ import tempfile
+ import zlib
+-from collections.abc import Callable, Mapping, Sequence
++from collections.abc import Callable, Iterable, Mapping, Sequence
+ from collections.abc import Set as AbstractSet
+ from dataclasses import dataclass, field
+ from datetime import UTC, datetime, timedelta
++from itertools import islice
+ from pathlib import Path
+ from types import MappingProxyType
+ from typing import Any, Literal, Protocol
+@@ -158,6 +159,14 @@ def sanitize_text(text: str, *, limit: int = MAX_NOTE_CHARS) -> str:
+     return collapsed[: limit - 3].rstrip() + "..."
+ 
+ 
++# D437: until row-selective refresh (B3a) a whole-book per-run refresh of a `Loans` book is not run.
++LOANS_SHEET = "loans"
++LOANS_LAYOUT_REASON = (
++    "Loans layout: the per-run refresh is not available yet, so the book's stale values are not "
++    "used. Submit with the refresh off to use the book as saved."
++)
++
++
+ # --- Data contracts -------------------------------------------------------------------------------
+ 
+ 
+@@ -488,26 +497,40 @@ def repeat_refusal(head: Sequence[pe.Cell]) -> str | None:
+     return f"its header row repeats {'; '.join(repeated)}" if repeated else None
+ 
+ 
+-def first_rows(raw: bytes) -> list[tuple[str, int, Sequence[pe.Cell]]]:
+-    """Each sheet's first non-empty row: sheet title, 1-based row number, cells."""
++# ponytail: ceiling on rows searched per sheet for the RV header (the desk's sits near the top)
++HEADER_SEARCH_ROWS = 50
++
++
++def header_row(
++    rows: Iterable[tuple[int, Sequence[pe.Cell]]],
++) -> tuple[int, Sequence[pe.Cell]] | None:
++    """The first of a sheet's first `HEADER_SEARCH_ROWS` rows, in sheet order, whose cells
++    `market_index` accepts or `repeat_refusal` refuses as the RV header: its 1-based number and
++    cells. None when no row is."""
++    return next(
++        (
++            (num, cells)
++            for num, cells in islice(rows, HEADER_SEARCH_ROWS)
++            if market_index(cells) is not None or repeat_refusal(cells) is not None
++        ),
++        None,
++    )
++
++
++def header_rows(raw: bytes) -> list[tuple[str, int, Sequence[pe.Cell]]]:
++    """Each sheet's RV header row (`header_row`): sheet title, 1-based row number, cells."""
+     found: list[tuple[str, int, Sequence[pe.Cell]]] = []
+     with pe.reading(cached_formulas=True):
+         for name in pe.workbook_sheets(raw):
+-            rows = pe.sheet_rows(raw, name, exact=True)
+-            if not rows:
+-                continue
+-            first = next(
+-                ((num, cells) for num, cells in rows if any(c.text.strip() for c in cells)),
+-                None,
+-            )
+-            if first is not None:
+-                found.append((name, *first))
++            head = header_row(pe.sheet_rows(raw, name, exact=True) or ())
++            if head is not None:
++                found.append((name, *head))
+     return found
+ 
+ 
+ def _rv_header_rows(raw: bytes) -> dict[str, int]:
+     """Map RV sheet title -> 1-based header row number."""
+-    return {name: num for name, num, cells in first_rows(raw) if market_index(cells) is not None}
++    return {name: num for name, num, cells in header_rows(raw) if market_index(cells) is not None}
+ 
+ 
+ def _refused_sheets(source_name: str, raw: bytes) -> list[str]:
+@@ -515,7 +538,7 @@ def _refused_sheets(source_name: str, raw: bytes) -> list[str]:
+     safe_source = sanitize_text(source_name)
+     found = [
+         f"{safe_source} [worksheet {sanitize_text(name)}]: {why}"
+-        for name, _, cells in first_rows(raw)
++        for name, _, cells in header_rows(raw)
+         if (why := repeat_refusal(cells)) is not None
+     ]
+     for said in found:
+@@ -642,10 +665,7 @@ def _known_not_rv(raw: bytes) -> bool:
+     with pe.reading(cached_formulas=True):
+         if not pe.workbook_sheets(raw):
+             return False
+-        return not any(
+-            market_index(cells) is not None or repeat_refusal(cells) is not None
+-            for _, _, cells in first_rows(raw)
+-        )
++        return not header_rows(raw)
+ 
+ 
+ def inspect_sources(
+@@ -923,6 +943,16 @@ def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock inj
+                 )
+             )
+             continue
++        if any(sheet.strip().casefold() == LOANS_SHEET for sheet in book.rv_sheets):
++            receipts.append(
++                RefreshReceipt(
++                    status="failed",
++                    source_name=book.source_name,
++                    original_sha256=book.original_sha256,
++                    reason=LOANS_LAYOUT_REASON,
++                )
++            )
++            continue
+         receipt, refreshed_bytes = refresh_workbook(
+             book.source_name,
+             files[book.source_name],
+diff --git a/tests/test_credit_snapshot.py b/tests/test_credit_snapshot.py
+index 2f925925b..4e4b21a60 100644
+--- a/tests/test_credit_snapshot.py
++++ b/tests/test_credit_snapshot.py
+@@ -1873,6 +1873,19 @@ def test_a_tab_over_the_row_cap_never_hides_a_valid_rv_tab(monkeypatch):
+         snap._source_rows(b"PK\x03\x04")
+ 
+ 
++def test_a_csv_over_the_row_cap_is_refused_while_it_is_read(monkeypatch):
++    """The cap trips at the first filled row past it, not after every row of the file is built."""
++    lines = [",".join(RV_HEADER)] + ["x," * (len(RV_HEADER) - 1) + "x"] * 500
++    built = []
++    real = pe.Cell
++    monkeypatch.setattr(pe, "Cell", lambda text: built.append(text) or real(text))
++    monkeypatch.setattr(rp, "MAX_ROWS", 3)
++    with pytest.raises(ValueError, match="more than 3 rows"):
++        snap._source_rows("\n".join(lines).encode())
++    # header + 3 data rows: the fourth filled row is the first past the cap of 3, and the last read
++    assert len(built) == len(RV_HEADER) * 4
++
++
+ @pytest.mark.parametrize(
+     "names", [("Too many rows", "Loan quotes"), ("Loan quotes", "Loan  quotes")]
+ )
+diff --git a/tests/test_live_builder.py b/tests/test_live_builder.py
+index 9fb734295..f4fa01465 100644
+--- a/tests/test_live_builder.py
++++ b/tests/test_live_builder.py
+@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
+ 
+ import pytest
+ from openpyxl import load_workbook
+-from rv_book_workbook import build_rv_book
++from rv_book_workbook import build_rv_book, loan_row, v3_book
+ 
+ from deploy_workflow import reference_portfolios as portfolios
+ from deploy_workflow import rv_book
+@@ -674,6 +674,30 @@ def test_ak_r13_loans_tab_row_with_a_loan_type_is_a_loan() -> None:
+     )
+ 
+ 
++def test_v3_loans_row_gives_the_standing_valuation_through_the_service(
++    standing_case: StandingCase,
++) -> None:
++    """B1.3: the standing replay of `test_loaded_standing_reference_proposes_modest_ow` (B loan at
++    400 bp against five at 300 bp: Modest OW, credit 2, valuation 1) with the loan on a `Loans`
++    row of a v3 book, through the live builder, the service and the snapshot store."""
++    layout, _, _ = standing_case
++    book = v3_book(
++        layout.root / "rv_v3.xlsx",
++        [loan_row(0, **{"Borrower Name": "Amber Field Lux Sarl", "Mid 3Y DM": 400})],
++    )
++    desk = Desk(layout.root, lambda: NOW)
++    desk.configure(Options(str(book), enabled=True))
++    desk.refresh_due()
++    svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
++    with closing(desk), closing(reader):
++        result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
++    assert result is not None
++    row = result["data"]
++    assert row["ratingBucket"] == "B" and row["rv"]["mid_3y_dm"] == "400"
++    assert (row["status"], row["finalRecommendation"]) == ("proposed", "Modest OW")
++    assert (row["creditScore"], row["valuationScore"], row["capped"]) == (2, 1, False)
++
++
+ def test_standing_proposal_preserves_tranche_and_score_with_a_blank_label(
+     standing_case: StandingCase,
+ ) -> None:
+diff --git a/tests/test_rv_book_v3_consumers.py b/tests/test_rv_book_v3_consumers.py
+new file mode 100644
+index 000000000..483c25dc3
+--- /dev/null
++++ b/tests/test_rv_book_v3_consumers.py
+@@ -0,0 +1,88 @@
++"""B1.3: the RV Book consumers of spec 2.2 on a parsed v3 book (`rv_v3_min`, spec 2.3). Expected
++values are the fixture's literals (`tests/rv_book_workbook.py`), never computed by production
++code. The service-level replay is `tests/test_live_builder.py::test_v3_loans_row_...`."""
++
++from __future__ import annotations
++
++from contextlib import closing
++from datetime import UTC, datetime
++from decimal import Decimal
++from pathlib import Path
++
++from rv_book_workbook import v3_book
++
++from deploy_workflow.market_file import MarketIssuer
++from deploy_workflow.rv_book import read_rv_book
++from react_frontend import coverage_market
++from react_frontend.coverage_engine import live_market
++from react_frontend.market import DEFAULT_BANDS, Desk, Options
++
++NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
++
++
++def _desk_on(root: Path, book: Path) -> Desk:
++    desk = Desk(root, lambda: NOW)
++    desk.configure(Options(str(book), 60, True))
++    desk.refresh_due()
++    return desk
++
++
++def test_coverage_market_reads_row_7_of_the_v3_fixture(tmp_path: Path) -> None:
++    with closing(_desk_on(tmp_path / "root", v3_book(tmp_path / "rv.xlsx"))) as desk:
++        snapshot = desk.snapshot()
++    issuer = MarketIssuer("synth1", "Synth 1 Holdco LLC")
++    reply = coverage_market.market_reply(snapshot, dict(DEFAULT_BANDS), (issuer,), {})
++    assert reply["matched"] == ["synth1"]
++    (found,) = reply["instruments"]
++    assert (found["tab"], found["line"], found["instrument"]) == ("Loans", 7, "TLB")
++    assert (found["seniority"], found["seniorityGroup"]) == ("1L Sr. Secd", "1L")
++    assert [(r["agency"], r["rating"]) for r in found["ratings"]] == [
++        ("Moody's", "B2"),
++        ("S&P", "B"),
++    ]
++    assert (found["composite"], found["compositeBucket"], found["tenor"]) == (
++        "B",
++        "B",
++        "3 to 5 years",
++    )
++    assert found["size"] == {"text": "1000", "unit": "$Mn"}
++    assert found["yield"] == {"text": "7.1", "unit": "%"}
++    assert found["dm"] == {"text": "410", "unit": "bps"}
++
++
++def test_ak_r13_row_6_through_the_live_builders_path_is_a_b_loan(tmp_path: Path) -> None:
++    publication = {
++        "workspace": {"runs": {"f0": {"folder": "f0", "issuer": "Synth 0", "issuerKey": "synth0"}}},
++        "catalogue": {"real": [{"id": "f0", "name": "Synth 0 Holdco LLC"}]},
++    }
++    with closing(_desk_on(tmp_path / "root", v3_book(tmp_path / "rv.xlsx"))) as desk:
++        snapshot = desk.snapshot()
++    fields, _ = live_market.market_fields(publication, snapshot, ())
++    (leg,) = fields["synth0"]["tranches"]
++    assert (leg["tab"], leg["line"], leg["tabKind"]) == ("Loans", 6, "loans")
++    assert leg["rv"].get("Asset Class") is None  # the v3 sheet has none (R10)
++    instrument = live_market._recommendation_instrument(leg)
++    assert instrument is not None
++    assert (instrument.key, instrument.asset_type, instrument.rating_bucket) == (
++        "figi:SYNFIGI00000",
++        "loan",
++        "B",
++    )
++    assert instrument.level_bp == Decimal(410)
++
++
++def test_a_stored_loans_v3_book_reloads_unchanged_from_a_fresh_desk(tmp_path: Path) -> None:
++    path = v3_book(tmp_path / "rv.xlsx")
++    with closing(_desk_on(tmp_path / "root", path)):
++        pass
++    with closing(Desk(tmp_path / "root", lambda: NOW)) as fresh:  # decodes the store
++        stored = fresh.snapshot().book
++    assert stored is not None and stored.schema_version == "loans_v3"
++    assert [t.tab for t in stored.tabs if t.rows] == ["Loans"]
++    loans = stored.tab("Loans")
++    assert [row.line for row in loans.rows] == [6, 7, 8]
++    values = loans.rows[0].values
++    assert (values["Bid"].value, values["Ask"].value) == (Decimal("99.25"), Decimal("99.75"))
++    assert values["FIGI"].value == "SYNFIGI00000" and values["Rating"].value == "B2 / B"
++    parsed = read_rv_book(path, read_at=NOW).tab("Loans")
++    assert [row.values for row in loans.rows] == [row.values for row in parsed.rows]
+diff --git a/tests/test_sector_rv_refresh.py b/tests/test_sector_rv_refresh.py
+index 4d3aae3c0..750ef9f2f 100644
+--- a/tests/test_sector_rv_refresh.py
++++ b/tests/test_sector_rv_refresh.py
+@@ -20,6 +20,7 @@ from typing import Any
+ import pytest
+ from canned_r07_tables import current_answer
+ from openpyxl import Workbook
++from rv_book_workbook import loan_row, v3_book
+ from test_cpos_launch import (
+     INSTRUCTION_BUDGET,
+     context_file,
+@@ -951,6 +952,39 @@ def test_inspect_sources_classifies_formula_vs_replay_and_skips_non_rv():
+     assert by_name["replay_rv.xlsx"].classification == "replay_fixture"
+ 
+ 
++def _banner_rv_bytes(header_row: int) -> bytes:
++    """An RV sheet with headers on `header_row`, under a `Date` banner on row 2 (row 1 blank)."""
++    book = Workbook()
++    ws = book.active
++    assert ws is not None
++    ws.title = "RV"
++    if header_row > 1:
++        ws.cell(row=2, column=1, value="Date")
++        ws.cell(row=2, column=2, value="2025-03-31")
++    for col, head in enumerate(RV_HEADERS, 1):
++        ws.cell(row=header_row, column=col, value=head)
++    ws.cell(row=header_row + 1, column=1, value="Synthetic Credit Co")
++    ws.cell(row=header_row + 1, column=2, value="Synthetic Credit Co")
++    return _save_book(book)
++
++
++def test_ak_f9_the_rv_header_is_found_by_search_not_taken_from_the_first_row():
++    """AK-F9: a `Date` banner on row 2 and the RV header on row 5 gives header row 5; a row-1
++    header still gives 1. Credit Snapshot reads the same sheet from the same row."""
++    banner, plain = _banner_rv_bytes(5), _banner_rv_bytes(1)
++    assert srv._rv_header_rows(banner) == {"RV": 5}
++    assert srv._rv_header_rows(plain) == {"RV": 1}
++    inspected = srv.inspect_sources(
++        {"banner.xlsx": banner}, case_kind="private", refresh_configured=False
++    )
++    assert [b.rv_sheets for b in inspected.workbooks] == [("RV",)]
++    tabs = snap._source_rows(banner)
++    assert [tab for tab, _ in tabs] == ["RV"]
++    sheet = snap.market_sheet("banner.xlsx", "0" * 64, tabs[0][1], tab="RV")
++    assert sheet is not None
++    assert len(sheet.rows) == 1
++
++
+ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
+     assert srv.instructions(srv.NOT_APPLICABLE, "CP-0") == ""
+     assert srv.instructions(srv.NOT_APPLICABLE, "CP-3") == ""
+@@ -1313,3 +1347,90 @@ def test_a_failed_ooxml_inspection_keeps_the_error_text_out_of_the_reason(
+     assert reason == "refreshed workbook failed OOXML inspection"
+     assert secret not in (reason or "")
+     assert secret in caplog.text
++
++
++_LOANS_REASON = (
++    "Loans layout: the per-run refresh is not available yet, so the book's stale values are not "
++    "used. Submit with the refresh off to use the book as saved."
++)
++
++
++def _formula_loans_book(path: Path) -> bytes:
++    loans = [loan_row(i, **{"Mid YTM": '=BDP("SYN Loan", "YLD_YTM_MID")'}) for i in range(3)]
++    return v3_book(path, loans).read_bytes()
++
++
++def test_d437_a_formula_loans_book_is_not_refreshed_and_its_values_are_withheld(tmp_path: Path):
++    """D437: until row-selective refresh, a formula-bearing `Loans` book is failed."""
++    src = issuer_folder(tmp_path)
++    (src / "desk_rv.xlsx").write_bytes(_formula_loans_book(tmp_path / "built.xlsx"))
++    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
++
++    def handler(_req, _out, _n):
++        raise AssertionError("the refresher must not run for a Loans-layout book")
++
++    refresher = _RecordingRefresher(handler)
++    out = tmp_path / "out"
++    prepared = prepare(
++        ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher
++    )
++
++    assert refresher.calls == []
++    assert "desk_rv.xlsx" not in prepared.plan.sources
++    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
++    assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
++
++
++def test_d437_a_static_loans_book_is_a_replay_fixture_and_is_not_refreshed(tmp_path: Path):
++    src = issuer_folder(tmp_path)
++    (src / "desk_rv.xlsx").write_bytes(v3_book(tmp_path / "built.xlsx").read_bytes())
++    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
++
++    def handler(_req, _out, _n):
++        raise AssertionError("the refresher must not run for a static book")
++
++    refresher = _RecordingRefresher(handler)
++    out = tmp_path / "out"
++    prepared = prepare(
++        ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher
++    )
++
++    assert refresher.calls == []
++    assert "desk_rv.xlsx" in prepared.plan.sources
++    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
++    assert [r.status for r in receipts] == ["replay_fixture"]
++    assert [r.reason for r in receipts if r.status == "failed"] == []
++
++
++def test_d437_a_formula_loans_book_with_a_padded_upper_case_title_is_still_failed(tmp_path: Path):
++    from io import BytesIO
++
++    from openpyxl import load_workbook
++
++    book = load_workbook(BytesIO(_formula_loans_book(tmp_path / "built.xlsx")))
++    book["Loans"].title = " LOANS "
++    buffer = BytesIO()
++    book.save(buffer)
++    src = issuer_folder(tmp_path)
++    (src / "desk_rv.xlsx").write_bytes(buffer.getvalue())
++    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
++
++    def handler(_req, _out, _n):
++        raise AssertionError("the refresher must not run for a Loans-layout book")
++
++    refresher = _RecordingRefresher(handler)
++    out = tmp_path / "out"
++    prepare(ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher)
++
++    assert refresher.calls == []
++    receipts = srv.load_receipt(out / "sector-rv-refresh.json")
++    assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
++
++
++def test_d437_with_the_refresh_off_a_formula_loans_book_is_read_as_saved(tmp_path: Path):
++    src = issuer_folder(tmp_path)
++    (src / "desk_rv.xlsx").write_bytes(_formula_loans_book(tmp_path / "built.xlsx"))
++    ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
++    prepared = prepare(ctx, src, tmp_path / "out", config="sol-medium", cap="30", refresh_rv=False)
++    assert "desk_rv.xlsx" in prepared.plan.sources
++    assert [r.status for r in prepared.sector_rv.workbooks] == ["not_applicable"]
