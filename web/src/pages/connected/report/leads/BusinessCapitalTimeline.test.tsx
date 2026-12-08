@@ -192,7 +192,7 @@ it("C-10 / D-1: extracts billions, shareholder returns, new debt, and closed acq
   const ltm = within(screen.getByRole("region", { name: "LTM capital allocation" }));
   expect(ltm.getByText("$2,628m")).toBeVisible();
   expect(ltm.getByText("$195m")).toBeVisible();
-  expect(ltm.getByText("$2,000m")).toBeVisible();
+  expect(ltm.getByText("USD 2.0bn")).toBeVisible();
   // D-1: no raw YYYY-MM-DD to YYYY-MM-DD ISO span in the timeline figure (sr-only or visible).
   const axis = screen.getByRole("region", { name: "24-month capital timeline" });
   expect(axis.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}\s+to\s+\d{4}-\d{2}-\d{2}/);
