@@ -154,7 +154,7 @@ function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: numb
           y1={centre}
           y2={centre}
           strokeWidth="2"
-          className="stroke-border-muted"
+          className="stroke-border-container"
         />
         <circle
           data-peer={drawing.peerText}
