@@ -12,6 +12,7 @@ from typing import Any, TypeGuard
 from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.prose_checks import ISO_4217
 from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead, number_in_bounds
+from deploy_workflow.rv_dimensions import finite
 from deploy_workflow.sector_taxonomy import MatchState, classify_row
 
 from . import analytics as an
@@ -159,7 +160,7 @@ def _number(value: object) -> Decimal | None:
         number = Decimal(value)
     except InvalidOperation:
         return None
-    return number if an.finite(number) else None
+    return number if finite(number) else None
 
 
 @dataclass
@@ -236,7 +237,7 @@ def _check_bound(arg: object, *, flags: bool, numeric: bool) -> None:
             raise QueryError("invalid_predicate")
         if number.copy_abs() > MAX_SAFE_INT and number == number.to_integral_value():
             raise QueryError("unsafe_integer")
-    elif not isinstance(arg, (type(None), str, int)) and not an.finite(arg):
+    elif not isinstance(arg, (type(None), str, int)) and not finite(arg):
         raise QueryError("invalid_predicate")
 
 
@@ -524,11 +525,11 @@ def _matches_headroom(row: Row, node: Row, unit: str) -> bool:
 
 
 def _is_missing(value: object) -> bool:
-    return value in _MISSING or (isinstance(value, Decimal) and not an.finite(value))
+    return value in _MISSING or (isinstance(value, Decimal) and not finite(value))
 
 
 def _eval_leaf(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
-    if not numeric and isinstance(value, Decimal) and not an.finite(value):
+    if not numeric and isinstance(value, Decimal) and not finite(value):
         return op == "is_missing" or node.get("includeMissing") is True
     if op in _EQUALITY_OPS:
         return _eval_equality(node, op, value, numeric=numeric)
@@ -558,7 +559,7 @@ def _eval_equality(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
 def _sort_key(value: Any, descending: bool, *, numeric: bool) -> tuple[bool, int, Any]:
     if numeric:
         value = _number(value)
-    if type(value) is int or an.finite(value):
+    if type(value) is int or finite(value):
         return descending, 0, value
     if isinstance(value, str) and value not in _MISSING:
         return descending, 1, value.casefold()
@@ -623,7 +624,7 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
         observations.append((key, value, _period_grain(grain, parts)))
     if (requested := spec.get("cohortKey")) is None:
         grains = {key for _, _, key in observations if key}
-        keys = {key for _, value, key in observations if key and an.finite(value)} or grains
+        keys = {key for _, value, key in observations if key and finite(value)} or grains
         requested = keys.pop() if len(keys) == 1 else None
     result = an.evaluate_cohort(observations, cohort_key=_period_grain(requested, parts) or ())
     counts["missing"] = len(result[2])
