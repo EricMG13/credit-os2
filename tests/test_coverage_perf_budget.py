@@ -1,11 +1,15 @@
 """Performance budget & admission tests for Coverage v2 (Spec §4.3 L166-L170)."""
 
+import gc
 import statistics
+import sys
 import threading
 import time
 import tracemalloc
 from collections import OrderedDict
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -138,43 +142,83 @@ def _run_rebuilt_and_conc(fx: pf.PerfFixture, rev_1: str) -> tuple[float, Any, A
     return first_ms, rebuilt, lat
 
 
-def test_perf_budgets(tmp_path: pf.Path) -> None:
-    o = pf.open_perf_fixture
-    with o(tmp_path / "p150", 150) as fx150:
-        r150 = _run_scale(fx150)
-        reb_1, reb, conc = _run_rebuilt_and_conc(fx150, r150["rev"])
-        c150, body = fx150.clients[0], b"{" + b" " * 66_000 + b"}"
-        ms_big, (st_big, err_big, _) = _ms(lambda: c150.raw("POST", _Q, body))
-        assert st_big == 413 and pf.json.loads(err_big)["error"] == "body_too_large"
-        measured = {"body_65kb": ms_big}
-        for key, req in pf.invalid_payloads().items():
-            path = _S if key.startswith("series_") else _C if key == "compare_7" else _Q
-            ms, (st, err, _) = _ms(partial(c150.send, "POST", path, req))
-            assert st == 400 and err.get("error")
-            measured[key] = ms
-    with o(tmp_path / "p1000", 1000) as fx1000:
-        r1000 = _run_scale(fx1000)
-        exp = {"columns": ["qualitative.text"] * 450}
-        ms_exp, (st_exp, _, _) = _ms(lambda: fx1000.clients[0].send("POST", _E, exp))
-        assert st_exp == 413
-    cells = [["A" * 20_000] for _ in range(500)]
-    pytest.raises(csv_export.ExportTooLarge, csv_export.build_csv_bytes, ["Big"], cells)
+@contextmanager
+def _suite_heap_frozen() -> Iterator[None]:
+    """Keep objects the session already holds (the collected suite) out of collections the
+    benchmark triggers; their full-GC pause stalls every in-flight request. The test's own
+    garbage is still collected and timed."""
+    gc.collect()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
 
-    with o(tmp_path / "p4", 4, text_pad=1_200_000) as f4:
-        status, page, _ = f4.clients[0].send("POST", _Q, {"page": {"limit": 4}})
-        assert status == 200 and page["data"]["totalCount"] == 4
-        assert len(page["data"]["rows"]) == 2
-    with o(tmp_path / "p1", 1, text_pad=4_194_304) as f1:
-        send = f1.clients[0].send
-        ms_413, (st_413, e4, _) = _ms(lambda: send("POST", _Q, {"page": {"limit": 4}}))
-        assert st_413 == 413 and e4["error"] == "response_too_large"
-    print("Benchmarks in ms", r150, r1000, reb_1, reb, conc, measured, ms_exp, ms_413)
-    queries = ("http_hit", "http_miss", "svc_hit", "svc_miss")
-    for result, budget in ((r150, 50), (r1000, 200)):
-        assert all(result[k]["p95"] < budget for k in queries)
-        assert result["series_http"]["p95"] < 60 and result["series_svc"]["p95"] < 60
-    assert reb["p95"] < 50.0 and conc["p95"] < 100.0
-    assert all(ms < 50.0 for ms in (*measured.values(), ms_413))
+
+def test_perf_budgets(tmp_path: pf.Path) -> None:
+    with _suite_heap_frozen():
+        o = pf.open_perf_fixture
+        with o(tmp_path / "p150", 150) as fx150:
+            r150 = _run_scale(fx150)
+            reb_1, reb, conc = _run_rebuilt_and_conc(fx150, r150["rev"])
+            c150, body = fx150.clients[0], b"{" + b" " * 66_000 + b"}"
+            ms_big, (st_big, err_big, _) = _ms(lambda: c150.raw("POST", _Q, body))
+            assert st_big == 413 and pf.json.loads(err_big)["error"] == "body_too_large"
+            measured = {"body_65kb": ms_big}
+            for key, req in pf.invalid_payloads().items():
+                path = _S if key.startswith("series_") else _C if key == "compare_7" else _Q
+                ms, (st, err, _) = _ms(partial(c150.send, "POST", path, req))
+                assert st == 400 and err.get("error")
+                measured[key] = ms
+        with o(tmp_path / "p1000", 1000) as fx1000:
+            r1000 = _run_scale(fx1000)
+            exp = {"columns": ["qualitative.text"] * 450}
+            ms_exp, (st_exp, _, _) = _ms(lambda: fx1000.clients[0].send("POST", _E, exp))
+            assert st_exp == 413
+        cells = [["A" * 20_000] for _ in range(500)]
+        pytest.raises(csv_export.ExportTooLarge, csv_export.build_csv_bytes, ["Big"], cells)
+
+        with o(tmp_path / "p4", 4, text_pad=1_200_000) as f4:
+            status, page, _ = f4.clients[0].send("POST", _Q, {"page": {"limit": 4}})
+            assert status == 200 and page["data"]["totalCount"] == 4
+            assert len(page["data"]["rows"]) == 2
+        with o(tmp_path / "p1", 1, text_pad=4_194_304) as f1:
+            send = f1.clients[0].send
+            ms_413, (st_413, e4, _) = _ms(lambda: send("POST", _Q, {"page": {"limit": 4}}))
+            assert st_413 == 413 and e4["error"] == "response_too_large"
+        print("Benchmarks in ms", r150, r1000, reb_1, reb, conc, measured, ms_exp, ms_413)
+        queries = ("http_hit", "http_miss", "svc_hit", "svc_miss")
+        for result, budget in ((r150, 50), (r1000, 200)):
+            assert all(result[k]["p95"] < budget for k in queries)
+            assert result["series_http"]["p95"] < 60 and result["series_svc"]["p95"] < 60
+        assert reb["p95"] < 50.0 and conc["p95"] < 100.0
+        assert all(ms < 50.0 for ms in (*measured.values(), ms_413))
+
+
+def test_a_full_collection_over_the_suite_heap_leaves_the_concurrency_budget(tmp_path, monkeypatch):
+    ballast = [
+        pf._issuer_row(i) for i in range(4000)
+    ]  # ~1M tracked objects, like a collected CI shard
+    timers: list[threading.Timer] = []
+
+    class _ForcedCollection(ThreadPoolExecutor):
+        def __enter__(self):
+            timers.append(t := threading.Timer(0.03, gc.collect))
+            t.start()
+            return super().__enter__()
+
+    monkeypatch.setattr(sys.modules[__name__], "ThreadPoolExecutor", _ForcedCollection)
+    try:
+        with _suite_heap_frozen(), pf.open_perf_fixture(tmp_path / "p150", 150) as fx:
+            rev = fx.clients[0].send("POST", _Q, {"page": {"offset": 0, "limit": 50}})[1][
+                "snapshotRevision"
+            ]
+            _, _, conc = _run_rebuilt_and_conc(fx, rev)
+    finally:
+        for t in timers:
+            t.join()
+    del ballast
+    assert conc["p95"] < 100.0
 
 
 def test_json_limits_and_isolation(tmp_path: pf.Path) -> None:
