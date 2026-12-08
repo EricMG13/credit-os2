@@ -32,13 +32,20 @@ const CUMULATIVE_LEVERAGE = /^cumulative leverage(?:\s*\(.+\))?$/i;
 const COLS_L = "Tranche|Principal|Spread / Margin|Maturity|Ranking".split("|");
 const HEADERS = [...COLS_L, ...BASES.map(([name]) => name)];
 const DEBT_STACK = "Chart data: debt stack";
+const NET_DEBT = "Net debt data";
+const LIQUIDITY = "Chart data: liquidity";
+const COVERAGE = "Coverage data";
+const INTEREST_COVER = "Chart data: interest cover";
+const DEBT_RECONCILIATION = "Debt principal to carrying value";
 const TBLS = [
   DEBT_STACK,
-  "Net debt data",
-  "Chart data: liquidity",
-  "Coverage data",
-  "Chart data: interest cover",
+  NET_DEBT,
+  LIQUIDITY,
+  COVERAGE,
+  INTEREST_COVER,
+  DEBT_RECONCILIATION,
 ] as const;
+const CARRYING_COLS = ["Carrying Value", "Carrying value"];
 const NAME_COLS = ["Facility", "Instrument", "Tranche"];
 const PERIOD_COLS = ["Period ID", "Period"];
 const UNIT_COLS = ["Reporting unit", "Currency"];
@@ -195,6 +202,17 @@ function trancheRow(t: Table, row: Row, pw?: string | null, declared = ""): Obse
   const unit = rawAt(t, row, UNIT_COLS);
   const amountColumn = columnOf(t, "Amount");
   const lev = rowLev(t, row, pw);
+  const unitScale =
+    rawAt(t, row, ["Reporting unit"]) || declaredFor(declared, rawAt(t, row, ["Currency"]));
+  const currency = rawAt(t, row, ["Currency"]);
+  const principalRaw = row.cells[uniqueColumnOf(t, "Principal")];
+  const carryingRaw = rawAt(t, row, CARRYING_COLS);
+  const principalKind = readCell((principalRaw ?? "").trim()).kind;
+  const carryingKind = readCell(carryingRaw).kind;
+  const principalCell =
+    principalKind !== "number" && carryingKind === "number"
+      ? `${principalText(carryingRaw, unitScale, currency, pw)} (carrying)`
+      : principalText(principalRaw, unitScale, currency, pw);
   return {
     name,
     line: row.line,
@@ -203,12 +221,7 @@ function trancheRow(t: Table, row: Row, pw?: string | null, declared = ""): Obse
     leverage: lev.observations,
     basis: basisText(rawAt(t, row, BASIS_COLS)),
     cells: [
-      principalText(
-        row.cells[uniqueColumnOf(t, "Principal")],
-        rawAt(t, row, ["Reporting unit"]) || declaredFor(declared, rawAt(t, row, ["Currency"])),
-        rawAt(t, row, ["Currency"]),
-        pw,
-      ),
+      principalCell,
       spreadText(t, row, pw),
       fmt(rawAt(t, row, ["Maturity"]), undefined, pw),
       fmt(rawAt(t, row, ["Ranking"]), undefined, pw),
@@ -237,12 +250,13 @@ function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: s
     return { text, period: period(picked), line: picked.line };
   };
   const cash =
-    pick(TBLS[1], ["Cash"]) ?? pick(TBLS[2], ["Cash"]) ?? pick(TBLS[3], ["Value"], "cash");
+    pick(NET_DEBT, ["Cash"]) ?? pick(LIQUIDITY, ["Cash"]) ?? pick(COVERAGE, ["Value"], "cash");
   const undrawn =
-    pick(TBLS[3], ["Value"], "undrawn committed facilities") ??
-    pick(TBLS[2], ["Undrawn committed facilities"]);
+    pick(COVERAGE, ["Value"], "undrawn committed facilities") ??
+    pick(LIQUIDITY, ["Undrawn committed facilities"]);
   const icCols = ["EBITDA / cash interest", "Adjusted EBITDA / cash interest"];
-  const ic = pick(TBLS[4], icCols, undefined, "x") ?? pick(TBLS[3], ["Value"], "interest cover");
+  const ic =
+    pick(INTEREST_COVER, icCols, undefined, "x") ?? pick(COVERAGE, ["Value"], "interest cover");
   const datesDiffer = cash && undrawn && cash.period !== undrawn.period;
   const tag = (v: Val) => {
     if (!datesDiffer || !v.period) return "";
@@ -256,7 +270,7 @@ function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: s
     entries.find((e) => e.output.module === "CP-1D" && e.selected) ??
     entries.find((e) => e.output.module === "CP-1D");
   const cp1d = cp1dRaw && !blocked(cp1dRaw) && !cp1dRaw.output.parseError ? cp1dRaw : undefined;
-  const qa = cp1d ? pick(TBLS[3], ["Value"], "quality-adjusted leverage", undefined, cp1d) : null;
+  const qa = cp1d ? pick(COVERAGE, ["Value"], "quality-adjusted leverage", undefined, cp1d) : null;
   return {
     cash: cash?.text ?? "–",
     cashLine: cash?.line,
@@ -276,13 +290,85 @@ function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: s
   };
 }
 
+type ReconciliationRow = { name: string; value: string; note?: string | null; line?: number };
+
+const compactPeriodTag = (raw: string, pw?: string | null) => {
+  const cleanPeriod = /^FY\d{4}$/i.test(raw) ? periodLabel(raw) : safeText(raw, pw);
+  return cleanPeriod ? ` (${cleanPeriod})` : "";
+};
+
+function latestRow(t: Table) {
+  const dateCols = ["Observation date", "As-of date", "As of date", "Date", ...PERIOD_COLS];
+  const period = (row: Row) => dateCols.map((key) => rawAt(t, row, [key])).find(Boolean) ?? "";
+  const row = col(t, dateCols) >= 0 ? latestReportedItem(t.rows, period) : t.rows.at(-1);
+  return row ? { row, period: period(row) } : null;
+}
+
+const unitFor = (t: Table, row: Row) =>
+  rawAt(t, row, ["Reporting unit", "Unit"]) || rawAt(t, row, ["Currency"]) || undefined;
+
+function reconciliationData(entry: OutputEntry, pw?: string | null): ReconciliationRow[] {
+  let grossPeriod = "";
+  let grossValue = "–";
+  let grossLine: number | undefined;
+  const netDebtTable = tableUnder(entry, NET_DEBT);
+  if (netDebtTable) {
+    const grossPicked = latestRow(netDebtTable);
+    if (grossPicked) {
+      grossPeriod = grossPicked.period;
+      grossLine = grossPicked.row.line;
+      grossValue = fmt(
+        rawAt(netDebtTable, grossPicked.row, ["Gross debt"]),
+        unitFor(netDebtTable, grossPicked.row),
+        pw,
+      );
+    }
+  }
+
+  const table = tableUnder(entry, DEBT_RECONCILIATION);
+  const picked = table ? latestRow(table) : null;
+  if (table && picked) {
+    const unit = unitFor(table, picked.row);
+    const tag = compactPeriodTag(picked.period, pw);
+    const contractual = fmt(rawAt(table, picked.row, ["Contractual principal"]), unit, pw);
+    const items = fmt(rawAt(table, picked.row, ["Reconciling items"]), unit, pw);
+    const carrying = fmt(rawAt(table, picked.row, ["Carrying value"]), unit, pw);
+    const note = basisText(rawAt(table, picked.row, BASIS_COLS));
+    const total = carrying !== "–" ? carrying : grossValue;
+    const rows: ReconciliationRow[] = [];
+    if (contractual !== "–")
+      rows.push({ name: `Contractual principal${tag}`, value: contractual, line: picked.row.line });
+    if (items !== "–" || note)
+      rows.push({ name: `Reconciling items${tag}`, value: items, note, line: picked.row.line });
+    if (total !== "–") {
+      rows.push({
+        name: `Carrying total debt${carrying !== "–" ? tag : compactPeriodTag(grossPeriod, pw)}`,
+        value: total,
+        line: carrying !== "–" ? picked.row.line : grossLine,
+      });
+    }
+    if (rows.length > 0) return rows;
+  }
+
+  if (grossValue !== "–") {
+    return [
+      {
+        name: `Carrying total debt${compactPeriodTag(grossPeriod, pw)}`,
+        value: grossValue,
+        line: grossLine,
+      },
+    ];
+  }
+  return [];
+}
+
 const thC = (i: number) =>
-  `py-1.5 font-medium ${i ? "px-2" : "pr-3"} ${[1, 5, 6, 7].includes(i) ? "text-right" : ""}`;
-const tdC = (c: boolean, i: number) => {
-  if (c && i) return "px-2 py-1.5 text-text-small-strong";
-  if ([0, 4, 5, 6].includes(i))
-    return "px-2 py-1.5 text-right font-mono whitespace-nowrap tabular-nums";
-  return `px-2 py-1.5 text-text-small-strong ${i === 2 ? "font-mono tabular-nums" : ""}`;
+  `py-1.5 font-medium whitespace-nowrap ${i ? "px-2" : "pr-3"} ${[1, 5, 6, 7].includes(i) ? "text-right" : ""}`;
+const tdC = (c: boolean, i: number, value = "") => {
+  const wrap = value.length > 40 ? "min-w-40 max-w-64 wrap-anywhere" : "whitespace-nowrap";
+  if (c && i) return `px-2 py-1.5 text-text-small-strong ${wrap}`;
+  if ([0, 4, 5, 6].includes(i)) return `px-2 py-1.5 text-right font-mono tabular-nums ${wrap}`;
+  return `px-2 py-1.5 text-text-small-strong ${i === 2 ? "font-mono tabular-nums" : ""} ${wrap}`;
 };
 
 export const hasCapitalStructureView = (entry: OutputEntry) => capitalGroups(entry).length > 0;
@@ -328,7 +414,7 @@ function CapitalRows({
           {heading}
         </th>
         {cells.map((value, i) => (
-          <td key={HEADERS[i + 1]} className={tdC(cash, i)}>
+          <td key={HEADERS[i + 1]} className={tdC(cash, i, value)}>
             {value}
           </td>
         ))}
@@ -377,6 +463,7 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
   const groups = capitalGroups(lead.entry);
   if (!groups.length) return null;
   const { cash, cashLine, metrics } = summaryData(lead.entry, lead.view.entries, lead.run.pathway);
+  const reconciliation = reconciliationData(lead.entry, lead.run.pathway);
   const showAmount = groups.some(({ tables }) => tables.some((t) => columnOf(t, "Amount") >= 0));
   const headers = [...HEADERS, ...(showAmount ? ["Amount and basis"] : []), "Source"];
   const src = (e: OutputEntry, line: number | undefined, name: string) =>
@@ -387,12 +474,12 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
     );
   const rowSource = (line: number | undefined, name: string) => src(lead.entry, line, name);
   return (
-    <div className="grid min-w-0 gap-3 border-t border-border-hairline pt-4">
+    <div className="grid grid-cols-1 min-w-0 gap-3 border-t border-border-hairline pt-4">
       <div
-        className="cs-cov-table-wrap overflow-x-auto"
+        className="cs-cov-table-wrap w-full max-w-full min-w-0 overflow-x-auto"
         {...scrollRegion(true, "Multi-basis capital structure table")}
       >
-        <table className="w-full border-collapse text-small">
+        <table className="w-full min-w-max border-collapse text-small">
           <thead>
             <tr className="border-b border-border-hairline text-left text-caption text-text-small-strong">
               {headers.map((h, i) => (
@@ -429,6 +516,46 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
               </tbody>
             );
           })}
+          {reconciliation.length > 0 && (
+            <tbody
+              aria-label="Principal-to-carrying reconciliation"
+              className="divide-y divide-border-hairline"
+            >
+              <tr>
+                <th scope="rowgroup" colSpan={headers.length} className={ROW_HEADING}>
+                  <span className="sticky left-0 block w-fit bg-surface-card">
+                    Principal-to-carrying reconciliation
+                  </span>
+                </th>
+              </tr>
+              {reconciliation.map((item) => (
+                <tr key={item.name}>
+                  <th scope="row" className={`${ROW_HEADING} ${PINNED_TRANCHE} bg-surface-card`}>
+                    {item.name}
+                  </th>
+                  <td className={tdC(false, 0, item.value)}>{item.value}</td>
+                  {item.note ? (
+                    <td
+                      colSpan={PAD.length + Number(showAmount)}
+                      className="px-2 py-1.5 text-text-small-strong"
+                    >
+                      <div className="max-w-md wrap-anywhere">{item.note}</div>
+                    </td>
+                  ) : (
+                    <>
+                      {PAD.map((dash, idx) => (
+                        <td key={HEADERS[idx + 2]} className={tdC(false, idx + 1, dash)}>
+                          {dash}
+                        </td>
+                      ))}
+                      {showAmount && <td className="px-2 py-1.5 text-text-small-strong" />}
+                    </>
+                  )}
+                  <td className="py-1.5 pl-2 text-right">{rowSource(item.line, item.name)}</td>
+                </tr>
+              ))}
+            </tbody>
+          )}
           <tbody>
             <CapitalRows
               row={{ name: "Cash", line: cashLine, cells: [cash, ...PAD] }}
