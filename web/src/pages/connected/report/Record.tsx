@@ -13,6 +13,7 @@ import {
 import { card, heading } from "../layout";
 import { PublishedTable } from "../ReportContent";
 import { publishedHref, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
+import { useShowCosts } from "../costVisibility";
 import { elapsedFigure, spendFigure, stamp } from "../runFigures";
 import { CapBandKey, CapReading, Meter } from "../runMeter";
 import { useResource } from "../useResource";
@@ -123,7 +124,8 @@ function RunTotals({
   pending: boolean;
 }) {
   const elapsed = value && elapsedFigure(value);
-  const spend = value && spendFigure(value);
+  const showCosts = useShowCosts();
+  const spend = showCosts && value ? spendFigure(value) : undefined;
   const runType = value?.execution
     ? EXECUTION[value.execution]
     : pending && mode === "synthetic"
@@ -135,7 +137,7 @@ function RunTotals({
       <RunTypeItem value={runType} missing={missing} />
       <ElapsedItem elapsed={elapsed} missing={missing} />
       <DeliveryItem value={value} missing={missing} />
-      <CapUsageItem spend={spend} missing={missing} cap={cap} />
+      {showCosts && <CapUsageItem spend={spend} missing={missing} cap={cap} />}
     </dl>
   );
 }

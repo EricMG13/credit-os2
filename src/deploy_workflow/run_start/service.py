@@ -782,7 +782,7 @@ class Handler(http_base.Handler):
         )
         if isinstance(preview.get("reason"), str):
             preview["reason"] = served_reason(self._layout, preview["reason"])
-        return preview
+        return preview if self.may_see_costs() else without_costs(preview)
 
     def _resume(self, run_id: str, body: Any) -> None:
         if not isinstance(body, dict) or body.get("approved") is not True:

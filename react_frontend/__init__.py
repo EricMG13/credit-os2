@@ -386,6 +386,16 @@ def _require_writable(read_only: bool) -> None:
         raise http_base.refuse(405, "read-only retained preview")
 
 
+def _activity_reply(layout: Layout, run_id: str | None, show_costs: bool) -> http_base.Reply:
+    """One run by its ID, or the runs in progress; a non-Admin's one-run reply has no figure."""
+    if not run_id:
+        return run_activity.listing(layout)
+    one = run_activity.reply(layout, run_id)
+    if show_costs:
+        return one
+    return http_base.Reply(one.status, without_costs(one.body), one.headers)
+
+
 def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
     layout: Layout,
     url: SplitResult,
@@ -412,7 +422,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
             answer["run_access"] = run_access
         return http_base.Reply(200, answer)
     if match := RUN_ACTIVITY.fullmatch(path):  # one run by its ID, or the runs in progress
-        return run_activity.reply(layout, match[1]) if match[1] else run_activity.listing(layout)
+        return _activity_reply(layout, match[1], show_costs)
     if path == "/connected/library":
         return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
     if path == "/connected/snapshot":

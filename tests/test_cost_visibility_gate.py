@@ -42,4 +42,10 @@ def test_without_costs_removes_exactly_the_cost_keys_and_keeps_the_argument() ->
         "settled_spent",
         "held",
         "cap_usd",
+        "cap_ceiling",
+        "previous_cap",
+        "hold",
+        "estimated_remaining",
+        "previous_spent",
+        "previous_unsettled",
     }

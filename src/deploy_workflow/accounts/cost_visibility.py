@@ -15,7 +15,22 @@ from deploy_workflow.accounts import store
 
 # The top-level reply keys that carry a cost figure (spec 6.2, rows 1-5 and 7).
 COST_KEYS = frozenset(
-    {"cap", "estimate", "submission_caps_usd", "spent", "settled_spent", "held", "cap_usd"}
+    {
+        "cap",
+        "estimate",
+        "submission_caps_usd",
+        "spent",
+        "settled_spent",
+        "held",
+        "cap_usd",
+        # The resume preview (row 3): the limit, its ceiling, the hold and the spend so far.
+        "cap_ceiling",
+        "previous_cap",
+        "hold",
+        "estimated_remaining",
+        "previous_spent",
+        "previous_unsettled",
+    }
 )
 
 

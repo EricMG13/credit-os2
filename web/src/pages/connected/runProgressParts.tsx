@@ -7,6 +7,7 @@ import { Missing } from "@/components/gap/Missing";
 import { Skeleton } from "@/components/gap/Skeleton";
 import type { PipelineNode, PipelineStage, PipelineState } from "@/components/pipeline";
 import { TextLink } from "../run/TextLink";
+import { useShowCosts } from "./costVisibility";
 import type { ModuleStep, ModuleWord, RunFigure } from "../run/slice-activity";
 import {
   getContext,
@@ -46,14 +47,15 @@ type ResumePreview = {
   accepted_modules: string[];
   remaining_modules: string[];
   ordered_modules: string[];
-  cap: string;
-  cap_ceiling: string;
-  previous_cap: string;
-  hold: string;
-  estimated_remaining: string | null;
+  // The five figures below are sent to an Admin (and with sign-in off) only.
+  cap?: string;
+  cap_ceiling?: string;
+  previous_cap?: string;
+  hold?: string;
+  estimated_remaining?: string | null;
   estimate_note: string;
-  previous_spent: string | null;
-  previous_unsettled: string | null;
+  previous_spent?: string | null;
+  previous_unsettled?: string | null;
   prior: { id: string; as_of: string; pathway: string } | null;
   prior_history?: Summary["prior_history"];
   overflow_count?: Summary["overflow_count"];
@@ -80,13 +82,13 @@ function getResumePreview(id: string, signal?: AbortSignal): Promise<ResumePrevi
 function approveResume(
   id: string,
   body: { approved: true; digest: string; submitted_by?: string },
-  shownCap: string,
+  shownCap: string | undefined,
 ): Promise<ResumeAccepted> {
   return request<ResumeAccepted>(`/api/runs/${encodeURIComponent(id)}/resume`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-Shown-Cap": shownCap,
+      ...(shownCap === undefined ? {} : { "X-Shown-Cap": shownCap }),
     },
     body: JSON.stringify(body),
   });
@@ -264,6 +266,7 @@ function ResumeModalBody({
 }) {
   const nameErrorId = useId();
   const [plan, setPlan] = useState<ResumePreview>();
+  const showCosts = useShowCosts();
   const [previewError, setPreviewError] = useState<string>();
   const [submitError, setSubmitError] = useState<string>();
   const [approved, setApproved] = useState(false);
@@ -337,22 +340,29 @@ function ResumeModalBody({
   const nameValid = plan.actor_locked || isAnalystName(trimmedName);
   const showNameError = !plan.actor_locked && (nameTouched || trimmedName !== "") && !nameValid;
   const canSubmit = approved && nameValid;
-  const formattedCap = formatUsd(plan.cap);
+  // An Admin (or sign-in off) approves a cap the page shows; any other account approves the
+  // summary without a figure and the service binds the cap itself.
+  const shownCap = showCosts ? plan.cap : undefined;
+  const formattedCap = shownCap === undefined ? undefined : formatUsd(shownCap);
   const historyLine = comparisonHistoryLine(plan);
   const unsettled =
-    plan.previous_unsettled && Number(plan.previous_unsettled) > 0
+    showCosts && plan.previous_unsettled && Number(plan.previous_unsettled) > 0
       ? `Includes USD ${formatUsd(plan.previous_unsettled)} unsettled or unknown`
       : undefined;
 
   async function handleApprove() {
     if (!plan || !canSubmit || submitting) return;
+    if (showCosts && shownCap === undefined) {
+      setSubmitError("The resume summary did not state its spending cap. Reload and try again.");
+      return;
+    }
     setSubmitting(true);
     setSubmitError(undefined);
     const body: { approved: true; digest: string; submitted_by?: string } = plan.actor_locked
       ? { approved: true, digest: plan.digest }
       : { approved: true, digest: plan.digest, submitted_by: trimmedName };
     try {
-      const accepted = await approveResume(runId, body, plan.cap);
+      const accepted = await approveResume(runId, body, shownCap);
       setSubmitting(false);
       onApproved(accepted);
     } catch (failure: unknown) {
@@ -387,24 +397,32 @@ function ResumeModalBody({
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <BudgetStat term="Fresh spending cap" value={`USD ${formattedCap}`} emphasis />
-        <BudgetStat term="Single-call hold" value={`USD ${formatUsd(plan.hold)}`} />
-        <BudgetStat
-          term="Estimated remaining"
-          value={
-            plan.estimated_remaining !== null ? `USD ${formatUsd(plan.estimated_remaining)}` : null
-          }
-          emptyLabel="Not measured"
-          note={plan.estimate_note ? serviceText(plan.estimate_note, plan.pathway) : undefined}
-        />
-        <BudgetStat
-          term="Previous run spent"
-          value={plan.previous_spent !== null ? `USD ${formatUsd(plan.previous_spent)}` : null}
-          emptyLabel="Unavailable"
-          note={plan.previous_spent !== null ? unsettled : undefined}
-        />
-      </div>
+      {formattedCap !== undefined && plan.hold !== undefined && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <BudgetStat term="Fresh spending cap" value={`USD ${formattedCap}`} emphasis />
+          <BudgetStat term="Single-call hold" value={`USD ${formatUsd(plan.hold)}`} />
+          <BudgetStat
+            term="Estimated remaining"
+            value={
+              typeof plan.estimated_remaining === "string"
+                ? `USD ${formatUsd(plan.estimated_remaining)}`
+                : null
+            }
+            emptyLabel="Not measured"
+            note={plan.estimate_note ? serviceText(plan.estimate_note, plan.pathway) : undefined}
+          />
+          <BudgetStat
+            term="Previous run spent"
+            value={
+              typeof plan.previous_spent === "string"
+                ? `USD ${formatUsd(plan.previous_spent)}`
+                : null
+            }
+            emptyLabel="Unavailable"
+            note={typeof plan.previous_spent === "string" ? unsettled : undefined}
+          />
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <ModuleBreakdownPanel
@@ -466,7 +484,9 @@ function ResumeModalBody({
             }}
           />
           <span>
-            {`I approve resuming this run on the same source files with a fresh spending cap of USD ${formattedCap} (already-accepted modules will be skipped without re-paying).`}
+            {formattedCap === undefined
+              ? "I approve resuming this run on the same source files (already-accepted modules will be skipped without re-paying)."
+              : `I approve resuming this run on the same source files with a fresh spending cap of USD ${formattedCap} (already-accepted modules will be skipped without re-paying).`}
           </span>
         </label>
       </div>
