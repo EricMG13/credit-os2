@@ -984,3 +984,54 @@ it("resolves CP-1 Accessible liquidity cleanly without mutating model cells or m
     }),
   ).toHaveAttribute("href", expect.stringContaining("-75"));
 });
+
+it("fails closed when the designated selected CP-2G entry is blocked or has parseError and trims padded header units", () => {
+  const mkCp2g = (
+    overrides: Partial<OutputEntry> & {
+      parseError?: string;
+      established?: boolean;
+      header?: string;
+    },
+  ): OutputEntry => ({
+    selected: overrides.selected ?? false,
+    output: {
+      id: overrides.output?.id ?? "cp2g-entry",
+      sha256: "f".repeat(64),
+      module: "CP-2G",
+      label: "",
+      href: "",
+      ...(overrides.parseError ? { parseError: overrides.parseError } : {}),
+      state: { established: overrides.established ?? true, declared: null },
+    },
+    sections: [
+      {
+        heading: "T2H.5 Liquidity roll-forward",
+        level: 3,
+        line: 70,
+        blocks: [
+          table(
+            72,
+            ["Period", "Case", overrides.header ?? "Accessible liquidity (USD millions)"],
+            [["FY2027E", "Base case", "1250"]],
+          ),
+        ],
+      },
+    ],
+  });
+
+  const cleanDraft = mkCp2g({ selected: false });
+  const parseErroredSelected = mkCp2g({ selected: true, parseError: "Corrupt markdown" });
+  const blockedSelected = mkCp2g({ selected: true, established: false });
+
+  expect(writtenLiquidityFromForward([parseErroredSelected, cleanDraft], "USD millions").size).toBe(
+    0,
+  );
+  expect(writtenLiquidityFromForward([blockedSelected, cleanDraft], "USD millions").size).toBe(0);
+
+  const paddedHeaderEntry = mkCp2g({
+    selected: true,
+    header: "Accessible liquidity ( USD millions )",
+  });
+  const liquidity = writtenLiquidityFromForward([paddedHeaderEntry], "USD millions");
+  expect(liquidity.get("FY2027E\0base")?.unit).toBe("USD millions");
+});

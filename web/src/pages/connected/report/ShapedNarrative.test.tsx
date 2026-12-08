@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { splitClaim } from "./narrativeModel";
 import { ShapedNarrative } from "./ShapedNarrative";
 
 afterEach(cleanup);
@@ -252,5 +253,21 @@ describe("ShapedNarrative", () => {
     expect(p).not.toHaveClass("line-clamp-2");
     expect(p).not.toHaveClass("line-clamp-3");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps quoted single-letter initials and backticked inline code spans intact in splitClaim", () => {
+    const quoted = '"J. Smith guided to 2.4x leverage." Management reiterated FY26 targets.';
+    expect(splitClaim(quoted)).toEqual({
+      headline: '"J. Smith guided to 2.4x leverage."',
+      body: "Management reiterated FY26 targets.",
+      source: "sentence",
+    });
+
+    const coded = "Field `net. Income` rose 14% YoY. Margin expanded 120 bps on mix.";
+    expect(splitClaim(coded)).toEqual({
+      headline: "Field `net. Income` rose 14% YoY.",
+      body: "Margin expanded 120 bps on mix.",
+      source: "sentence",
+    });
   });
 });

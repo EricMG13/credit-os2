@@ -297,11 +297,8 @@ function activeModuleEntry(
   entries: readonly OutputEntry[],
   moduleId: string,
 ): OutputEntry | undefined {
-  const selected = entries.find(
-    (item) =>
-      item.output.module === moduleId && item.selected && !blocked(item) && !item.output.parseError,
-  );
-  if (selected) return selected;
+  const selected = entries.find((item) => item.output.module === moduleId && item.selected);
+  if (selected) return !blocked(selected) && !selected.output.parseError ? selected : undefined;
   return entries.find(
     (item) => item.output.module === moduleId && !blocked(item) && !item.output.parseError,
   );
@@ -346,7 +343,7 @@ export function writtenLiquidityFromForward(
     const caseCol = findColumn(table.headers, /^Case$/iu);
     const liqCol = findColumn(table.headers, /^Accessible liquidity(?:\s*\([^)]+\))?$/iu);
     if (periodCol < 0 || caseCol < 0 || liqCol < 0) continue;
-    const headerUnit = /\(([^()]+)\)\s*$/u.exec(table.headers[liqCol] ?? "")?.[1] ?? "";
+    const headerUnit = (/\(([^()]+)\)\s*$/u.exec(table.headers[liqCol] ?? "")?.[1] ?? "").trim();
     const unitCol = findColumn(table.headers, /^(?:Unit|Reporting unit)$/iu);
     if (headerUnit && !unitsCompatible(modelUnits, headerUnit)) continue;
     if (!headerUnit && unitCol < 0) continue;

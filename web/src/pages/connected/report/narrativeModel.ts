@@ -49,7 +49,8 @@ export interface CommentarySection {
 
 const BOLD_OPEN = /^\*\*((?:(?!\*\*).)+)\*\*(\s*[:—–-]\s*|\s+)(\S[\s\S]*)$/;
 const TOKEN_BEFORE_DOT = /([A-Za-z](?:\.[A-Za-z])*|[A-Za-z]+)$/;
-const SINGLE_INITIAL = /(?:^|[\s.(])[A-Za-z]$/;
+const SINGLE_INITIAL = /(?:^|[\s.("“‘'])[A-Za-z]$/;
+const SENTENCE_AFTER = /(["'”’)]*)\s+([A-Z0-9"“‘([$£€¥*])/y;
 const ABBREVIATIONS = new Set([
   "u.s",
   "u.k",
@@ -115,6 +116,69 @@ function isAbbreviationOrInitial(before: string): boolean {
   return SINGLE_INITIAL.test(before);
 }
 
+function splitOpeningBold(trimmed: string): ClaimSplit | null {
+  const boldMatch = BOLD_OPEN.exec(trimmed);
+  if (!boldMatch) return null;
+  const span = (boldMatch[1] ?? "").trim();
+  const sep = (boldMatch[2] ?? "").trim();
+  const rest = (boldMatch[3] ?? "").trim();
+  const spanLen = plainText(span).length;
+  if (spanLen < 6 || spanLen > 180 || plainText(rest).length === 0) return null;
+  const suffix = sep && !span.endsWith(sep) && !/[:—–-]$/.test(span) ? sep : "";
+  return { headline: `${span}${suffix}`, body: rest, source: "bold" };
+}
+
+function sentenceSplitIndex(normalized: string, punctIndex: number): number | null {
+  const ch = normalized[punctIndex];
+  if (ch !== "." && ch !== "!" && ch !== "?") return null;
+  SENTENCE_AFTER.lastIndex = punctIndex + 1;
+  const after = SENTENCE_AFTER.exec(normalized);
+  if (!after) return null;
+  if (ch === ".") {
+    const prefix = normalized.slice(Math.max(0, punctIndex - 12), punctIndex);
+    if (isAbbreviationOrInitial(prefix)) return null;
+  }
+  return punctIndex + 1 + (after[1] ?? "").length;
+}
+
+function splitOpeningSentence(trimmed: string): ClaimSplit | null {
+  const normalized = trimmed.replace(/\s+/g, " ");
+  let depth = 0;
+  let inBold = false;
+  let inCode = false;
+  for (let i = 0; i < normalized.length; i += 1) {
+    if (!inCode && normalized.startsWith("**", i)) {
+      inBold = !inBold;
+      i += 1;
+      continue;
+    }
+    const ch = normalized[i];
+    if (ch === "`") {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) continue;
+    if (ch === "(") {
+      depth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth !== 0 || inBold) continue;
+    const splitAt = sentenceSplitIndex(normalized, i);
+    if (splitAt === null) continue;
+    const headline = normalized.slice(0, splitAt).trim();
+    if (plainText(headline).length > 220) return null;
+    const body = normalized.slice(splitAt).trim();
+    if (plainText(body).length >= 15) {
+      return { headline, body, source: "sentence" };
+    }
+  }
+  return null;
+}
+
 /**
  * Partition an existing credit narrative paragraph into a visually promoted opening claim
  * (written Lead, opening Markdown bold clause, or opening sentence) and the remaining body.
@@ -126,50 +190,10 @@ export function splitClaim(rawBody: string, explicitLead?: string | null): Claim
   if (lead) {
     return { headline: lead, body: trimmed, source: "lead" };
   }
-
-  const boldMatch = BOLD_OPEN.exec(trimmed);
-  if (boldMatch) {
-    const span = (boldMatch[1] ?? "").trim();
-    const sep = (boldMatch[2] ?? "").trim();
-    const rest = (boldMatch[3] ?? "").trim();
-    const spanLen = plainText(span).length;
-    if (spanLen >= 6 && spanLen <= 180 && plainText(rest).length > 0) {
-      const suffix = sep && !span.endsWith(sep) && !/[:—–-]$/.test(span) ? sep : "";
-      return { headline: `${span}${suffix}`, body: rest, source: "bold" };
-    }
-  }
-
-  const normalized = trimmed.replace(/\s+/g, " ");
-  let depth = 0;
-  let inBold = false;
-  for (let i = 0; i < normalized.length; i += 1) {
-    if (normalized.startsWith("**", i)) {
-      inBold = !inBold;
-      i += 1;
-      continue;
-    }
-    const ch = normalized[i];
-    if (ch === "(") {
-      depth += 1;
-      continue;
-    }
-    if (ch === ")") {
-      depth = Math.max(0, depth - 1);
-      continue;
-    }
-    if (depth !== 0 || inBold || (ch !== "." && ch !== "!" && ch !== "?")) continue;
-    const after = /^(["'”’)]*)\s+([A-Z0-9"“‘([$£€¥*])/.exec(normalized.slice(i + 1));
-    if (!after) continue;
-    if (ch === "." && isAbbreviationOrInitial(normalized.slice(0, i))) continue;
-    const splitAt = i + 1 + (after[1] ?? "").length;
-    const headline = normalized.slice(0, splitAt).trim();
-    const body = normalized.slice(splitAt).trim();
-    if (plainText(headline).length <= 220 && plainText(body).length >= 15) {
-      return { headline, body, source: "sentence" };
-    }
-  }
-
-  return { headline: null, body: trimmed, source: "plain" };
+  return (
+    splitOpeningBold(trimmed) ??
+    splitOpeningSentence(trimmed) ?? { headline: null, body: trimmed, source: "plain" }
+  );
 }
 
 const KEY_FINDINGS_RE = /^key findings$/i;
