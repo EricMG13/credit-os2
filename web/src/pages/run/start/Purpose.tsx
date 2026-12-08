@@ -13,6 +13,10 @@ type CardItem = Step["purposes"][number] & {
   eligibility?: string;
   /** The cap in USD, drawn as a bar against the largest cap shown. */
   capAmount?: number;
+  /** "~25 min", or "time varies": how long the pathway usually takes. */
+  time?: string;
+  /** 1 to 5: how deep the pathway goes, drawn as a bar. */
+  depth?: number;
 };
 
 const CAP_LEGEND = [
@@ -39,6 +43,28 @@ function CapBar({ amount, largest }: { amount: number; largest: number }) {
           style={{ width: `${String(share * 100)}%`, background: step(share, AMOUNT) }}
         />
       )}
+    </span>
+  );
+}
+
+const DEPTH_LEVELS = [1, 2, 3, 4, 5] as const;
+
+/** How deep a pathway goes, 1 to 5, as five blocks of one blue: filled up to the level. */
+function DepthBar({ level }: { level: number }) {
+  return (
+    <span
+      role="img"
+      aria-label={`Depth ${String(level)} of 5`}
+      data-part="depth"
+      className="flex items-center gap-0.5"
+    >
+      {DEPTH_LEVELS.map((at) => (
+        <span
+          key={at}
+          aria-hidden="true"
+          className={cx("h-2 w-3 rounded-ds-xs", at <= level ? "bg-action" : "bg-surface-subtle")}
+        />
+      ))}
     </span>
   );
 }
@@ -139,10 +165,18 @@ export function PurposeCards({
                       <p className="text-small font-medium text-text-primary">{p.eligibility}</p>
                     )}
                     <span className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3">
-                      <span className="rounded-ds-xs border border-border-hairline px-1.5 py-0.5 font-mono text-caption text-text-secondary">
-                        {p.modules}
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-ds-xs border border-border-hairline px-1.5 py-0.5 font-mono text-caption text-text-secondary">
+                          {p.modules}
+                        </span>
+                        {p.time && (
+                          <span className="text-caption tabular-nums text-text-secondary">
+                            {p.time}
+                          </span>
+                        )}
                       </span>
                       <span className="flex items-center gap-2">
+                        {p.depth === undefined ? null : <DepthBar level={p.depth} />}
                         {p.capAmount === undefined ? null : (
                           <CapBar amount={p.capAmount} largest={largest} />
                         )}
