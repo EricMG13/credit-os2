@@ -279,3 +279,27 @@ def test_the_librarys_rebuild_note_reaches_the_page_without_the_error(
 
     assert listing(layout).body["held"] == shown
     assert reply(layout, "queued").body["held_reason"] == shown
+
+
+def test_turn_limit_stop_is_distinct_from_checker_rejection(tmp_path):
+    from deploy_workflow.run_events import ModuleNotAccepted, stop_fields
+
+    turn_error = ModuleNotAccepted(
+        "cpos_live_not_accepted: CP-1 not accepted within bounds",
+        (),
+        turn_limit_exhausted=True,
+    )
+    assert stop_fields(turn_error) == {"reason": "turn_limit"}
+
+    checker_error = ModuleNotAccepted(
+        "cpos_live_not_accepted: CP-1 not accepted within bounds",
+        ("CP-1: bad table",),
+    )
+    assert stop_fields(checker_error) == {"reason": "checker"}
+
+    layout = Layout(tmp_path)
+    _save_ended(layout, "failed", "stopped: turn_limit")
+    body = reply(layout, "ended").body
+    assert body["stopped_by"] == "turn_limit"
+    assert "turn limit" in body["reason"].casefold()
+    assert "did not pass the checks" not in body["reason"]

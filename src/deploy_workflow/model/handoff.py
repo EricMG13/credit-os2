@@ -3060,6 +3060,11 @@ class HandoffExecutor:
             if (tokens := prompt_tokens_estimate(size, config)) > budget:
                 estimate, input_limit, basis = tokens, budget, "long budget"
             combined_limit = input_limit + request.max_output_tokens
+        elif budget is not None:
+            estimate = prompt_tokens_estimate(size, config)
+            input_limit = budget
+            basis = "long budget"
+            combined_limit = input_limit + request.max_output_tokens
         else:
             estimate = prompt_tokens_estimate(size, config)
             combined_limit = COMPACT_COMBINED_LIMIT
@@ -3456,6 +3461,7 @@ class HandoffExecutor:
         raise ModuleNotAccepted(
             f"cpos_live_not_accepted: {task.module_id} not accepted within bounds",
             module.rejected[-1][1] if module.rejected else (),
+            turn_limit_exhausted=not module.rejected and nudges <= 2,
         )
 
     def _web_lookup(self, task: HandoffTask) -> WebLookup:
