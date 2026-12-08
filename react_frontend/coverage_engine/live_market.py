@@ -429,12 +429,15 @@ def _price(values: Row) -> Decimal | None:
     )
 
 
+_LOAN_TYPE_TABS = (rv_book.TAB_KIND_LEGACY_ISSUER, rv_book.TAB_KIND_LOANS)
+
+
 def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     values = leg["rv"]
     asset = str(values.get("Asset Class") or "").strip().casefold()
     loan_type = values.get("Loan Type")
-    if not asset and loan_type and leg["tabKind"] == rv_book.TAB_KIND_LEGACY_ISSUER:
-        asset = "loan"  # In the legacy issuer book, Loan Type identifies a loan.
+    if not asset and loan_type and leg["tabKind"] in _LOAN_TYPE_TABS:
+        asset = "loan"  # On these tabs, a Loan Type identifies a loan (R10).
     bucket = leg["ratingBucket"]
     if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
         return None

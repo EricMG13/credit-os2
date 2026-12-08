@@ -16,6 +16,7 @@ from deploy_workflow.bics_sectors import UNCLASSIFIED, TabMapping
 from deploy_workflow.run_start import service
 from deploy_workflow.rv_book import (
     TAB_KIND_LEGACY_ISSUER,
+    TAB_KIND_LOANS,
     TAB_KIND_UNIVERSE,
     RvBookRead,
     RvRow,
@@ -151,7 +152,7 @@ def match_issuer_suggestion(
     if book is None:
         return _reply("unavailable")
     mapping = inputs.get("mapping", {})
-    eligible = (TAB_KIND_UNIVERSE, TAB_KIND_LEGACY_ISSUER)
+    eligible = (TAB_KIND_LOANS, TAB_KIND_UNIVERSE, TAB_KIND_LEGACY_ISSUER)
     rows = tuple(r for tab in book.tabs if tab.tab_kind in eligible for r in tab.rows)
     catalog = _catalog(rows, mapping)
     name, figi = name.strip(), figi.strip()

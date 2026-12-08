@@ -657,6 +657,23 @@ def test_recommendation_instrument_draws_the_next_usable_label(
     assert instrument.name == expected_name
 
 
+def test_ak_r13_loans_tab_row_with_a_loan_type_is_a_loan() -> None:
+    """AK-R13 (spec 2.3): a `loans` row with a Loan Type, no Asset Class, is a loan (R10)."""
+    leg = {
+        "key": "figi:ABC",
+        "tabKind": "loans",
+        "ratingBucket": "B",
+        "rv": {"Loan Type": "TLB", "Borrower Name": "Acme Inc", "Mid": "99"},
+    }
+    instrument = live.live_market._recommendation_instrument(leg)
+    assert instrument is not None
+    assert (instrument.key, instrument.asset_type, instrument.rating_bucket) == (
+        "figi:ABC",
+        "loan",
+        "B",
+    )
+
+
 def test_standing_proposal_preserves_tranche_and_score_with_a_blank_label(
     standing_case: StandingCase,
 ) -> None:
