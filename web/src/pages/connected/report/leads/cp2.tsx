@@ -81,6 +81,61 @@ type Ledger = {
 
 type Table = Extract<OutputEntry["sections"][number]["blocks"][number], { type: "table" }>;
 
+const EFFECT_HEADERS = [
+  "credit effect",
+  "credit_effect",
+  "credit implication",
+  "credit_implication",
+  "credit consequence",
+  "credit_consequence",
+  "credit impact",
+  "credit_impact",
+  "effect",
+] as const;
+
+const WHY_HEADERS = ["why", "risk mechanic", "risk_mechanic", "mechanic"] as const;
+
+const FILTER_EFFECT_HEADERS = [
+  "Credit Implication",
+  "Credit implication",
+  "credit_implication",
+  "Credit Effect",
+  "Credit effect",
+  "credit_effect",
+  "Credit Consequence",
+  "Credit consequence",
+  "Credit Impact",
+  "Effect",
+] as const;
+
+const FILTER_WHY_HEADERS = [
+  "Risk Mechanic",
+  "Risk mechanic",
+  "risk_mechanic",
+  "Why",
+  "Mechanism",
+] as const;
+
+function uniqueAliasColumn(table: Table, aliases: readonly string[]): number {
+  for (const alias of aliases) {
+    const column = uniqueColumnOf(table, alias);
+    if (column >= 0) return column;
+  }
+  return -1;
+}
+
+const MECHANISM_EFFECT =
+  /^(.*?)(?:^|[.;|\n]\s*)(?:credit\s+(?:effect|implication|consequence|impact))\s*:\s*(.+)$/is;
+
+function splitMechanismEffect(raw: string): { mechanism: string; effect: string } {
+  const match = MECHANISM_EFFECT.exec(raw);
+  if (!match) return { mechanism: written(raw), effect: "" };
+  const effect = written(match[2] ?? "");
+  if (!effect) return { mechanism: written(raw), effect: "" };
+  const body = written(match[1] ?? "");
+  return { mechanism: body, effect };
+}
+
 /** The typed table's columns a reader may see; the rest are source identities held in Evidence. */
 const TYPED_READER = [
   "direction",
@@ -93,8 +148,14 @@ const TYPED_READER = [
   "as_of",
 ];
 
+function readerColumnFor(table: Table, name: string): number {
+  if (name === "why") return uniqueAliasColumn(table, WHY_HEADERS);
+  if (name === "credit effect") return uniqueAliasColumn(table, EFFECT_HEADERS);
+  return uniqueColumnOf(table, name);
+}
+
 function readerColumns(table: Table, names: readonly string[]): Table {
-  const kept = names.map((name) => uniqueColumnOf(table, name)).filter((column) => column >= 0);
+  const kept = names.map((name) => readerColumnFor(table, name)).filter((column) => column >= 0);
   return {
     ...table,
     // A column key ("as_of") drawn as words ("As of").
@@ -110,11 +171,20 @@ function readerColumns(table: Table, names: readonly string[]): Table {
   };
 }
 
+/** Driver name normalized for typography/punctuation matching without collapsing distinct phrases. */
 const nameOf = (text: string) => {
   const name = text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replaceAll("**", "")
+    .replaceAll("__", "")
+    .replaceAll("*", "")
     .replaceAll("`", "")
+    .replace(/[\u2012\u2013\u2014\u2015\u2212]/g, "-")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/^(?:#?\d+[.:)]\s+|[sw]\d+\s*[-:]\s*)/i, "")
     .replace(/\s+/g, " ")
+    .replace(/[.:;]+$/, "")
     .trim()
     .toLowerCase();
   return name === "—" || name === "-" ? "" : name;
@@ -148,12 +218,25 @@ function place(ledger: Ledger, sides: Sides, direction: string, item: Item) {
 /** The typed strengths and weaknesses table, wherever the module put it. */
 function typedLedger(entry: LeadProps["entry"]): Ledger | null {
   const required = LEDGER_HEADER.split("|");
-  const matches = entry.sections.flatMap(({ blocks }) =>
+  const fullMatches = entry.sections.flatMap(({ blocks }) =>
     blocks.filter(
       (block) =>
         block.type === "table" && required.every((header) => uniqueColumnOf(block, header) >= 0),
     ),
   );
+  const slimMatches = fullMatches.length
+    ? []
+    : entry.sections.flatMap(({ blocks }) =>
+        blocks.filter(
+          (block) =>
+            block.type === "table" &&
+            ["direction", "rank", "label"].every((header) => uniqueColumnOf(block, header) >= 0) &&
+            (uniqueColumnOf(block, "mechanism") >= 0 ||
+              uniqueAliasColumn(block, WHY_HEADERS) >= 0) &&
+            uniqueAliasColumn(block, EFFECT_HEADERS) >= 0,
+        ),
+      );
+  const matches = fullMatches.length ? fullMatches : slimMatches;
   const [found] = matches;
   if (matches.length !== 1 || found?.type !== "table") return null;
   const columns = {
@@ -161,8 +244,8 @@ function typedLedger(entry: LeadProps["entry"]): Ledger | null {
     rank: uniqueColumnOf(found, "rank"),
     label: uniqueColumnOf(found, "label"),
     mechanism: uniqueColumnOf(found, "mechanism"),
-    why: uniqueColumnOf(found, "why"),
-    effect: uniqueColumnOf(found, "credit effect"),
+    why: uniqueAliasColumn(found, WHY_HEADERS),
+    effect: uniqueAliasColumn(found, EFFECT_HEADERS),
     figure: uniqueColumnOf(found, "figure"),
   };
   const ledger: Ledger = {
@@ -175,13 +258,18 @@ function typedLedger(entry: LeadProps["entry"]): Ledger | null {
   };
   const sides = { strength: "strengths", weakness: "weaknesses" } as const;
   for (const { cells, line } of found.rows) {
-    const item = {
+    const rawMechanism = cells[columns.mechanism] ?? "";
+    const explicitEffect = written(cells[columns.effect] ?? "");
+    const parsed = explicitEffect
+      ? { mechanism: written(rawMechanism), effect: explicitEffect }
+      : splitMechanismEffect(rawMechanism);
+    const item: Item = {
       rank: rankOf(cells[columns.rank] ?? ""),
       label: labelOf(cells[columns.label] ?? ""),
       name: nameOf(cells[columns.label] ?? ""),
-      mechanism: written(cells[columns.mechanism] ?? ""),
+      mechanism: parsed.mechanism,
       why: written(cells[columns.why] ?? ""),
-      effect: written(cells[columns.effect] ?? ""),
+      effect: parsed.effect,
       figure: written(cells[columns.figure] ?? "").replace(/^In Evidence$/, ""),
       line,
     };
@@ -198,8 +286,8 @@ function filterLedger(entry: LeadProps["entry"]): Ledger | null {
     rank: uniqueColumnOf(found, "Rank"),
     driver: uniqueColumnOf(found, "Driver"),
     direction: uniqueColumnOf(found, "Direction"),
-    mechanic: uniqueColumnOf(found, "Risk Mechanic"),
-    implication: uniqueColumnOf(found, "Credit Implication"),
+    mechanic: uniqueAliasColumn(found, FILTER_WHY_HEADERS),
+    implication: uniqueAliasColumn(found, FILTER_EFFECT_HEADERS),
   };
   if (at.rank < 0 || at.driver < 0 || at.direction < 0) return null;
   const ledger: Ledger = {
@@ -252,14 +340,16 @@ function Column({
                 <span className="text-small font-medium wrap-anywhere text-text-primary">
                   {item.label}
                 </span>
-                {item.mechanism && (
+                {(item.why || item.mechanism) && (
                   <span
                     className={cx(
                       "text-small wrap-anywhere",
-                      item.mechanism === CELL_IN_EVIDENCE ? "text-gap-text" : "text-text-secondary",
+                      (item.why || item.mechanism) === CELL_IN_EVIDENCE
+                        ? "text-gap-text"
+                        : "text-text-secondary",
                     )}
                   >
-                    {item.mechanism}
+                    {item.why || item.mechanism}
                   </span>
                 )}
               </span>
@@ -857,42 +947,48 @@ const HORIZONS = [
   },
   {
     label: "Downside",
-    heading: /^(?:downside|qualitative downside)$/i,
-    paragraph: /^a realistic downside\b/i,
+    heading:
+      /^(?:(?:qualitative\s+)?downside(?:\s*\/\s*stress)?(?:\s+(?:scenario|case|path|triggers?|risks?))?|stress\s+scenario)$/i,
+    paragraph:
+      /^(?:(?:a|the|one)\s+(?:realistic|primary|main|key|severe|stress|qualitative)?\s*(?:downside|stress)(?:\s+(?:scenario|case|path|triggers?|risk))?\b|(?:qualitative\s+)?downside(?:\s+(?:scenario|case|path|triggers?|risks?))?\s*[:—–-]|(?:under|in)\s+(?:a|the)\s+(?:realistic\s+)?(?:downside|stress)\b|downside\s+(?:begins|starts|would|could|comes|arises|centers|centres|transmits)\b)/i,
   },
   {
     label: "Management levers",
-    heading: /^management levers$/i,
-    paragraph: /^management could\b/i,
+    heading:
+      /^(?:management\s+(?:levers?|actions?|responses?|mitigants?|mitigation|options)(?:\s+and\s+\w+)?|levers\s+available\s+to\s+management)$/i,
+    paragraph:
+      /^(?:management\s+(?:levers?|actions?|responses?|mitigants?|options|tools|could|can|may|would|might)\b|management\s+(?:has|retains)\s+(?:(?:ample|meaningful|substantial|some|additional|several|limited|sufficient)\s+)?(?:flexibility|room|capacity|scope|options?|levers?|mitigants?|discretion\s+to\s+(?:cut|pause|defer|halt|reduce|suspend|preserve|limit|delay|trim|curtail))\b|(?:available|potential|possible|key|primary|realistic)?\s*management\s+(?:levers?|actions?|responses?|mitigants?|options)\b|levers\s+(?:available\s+to\s+management|include)\b|(?:to\s+(?:preserve|protect|mitigate|offset|address)\b[^.]*,\s*)?management\s+(?:could|can|may|would|might)\b)/i,
   },
 ] as const;
 
 /** A section holding several horizons' paragraphs: the module's own, or step 08's name. */
-const OUTLOOK_SECTION = /^Outlook(?: and qualitative downside|, tailwinds (?:and|&) headwinds)?$/i;
+const OUTLOOK_SECTION =
+  /^Outlook(?:(?:\s*[,/&-]|\s+(?:and|&))\s*(?:qualitative\s+downside|stress\s+scenario|tailwinds|headwinds|management\s+levers))*$/i;
+
+const cleanOpening = (text: string) =>
+  readFinding(text)
+    .body.replace(/^\s*(?:[-*•]+|\d+\.)\s+/, "")
+    .replace(/^[*_]+/, "");
 
 function outlookSlot(lead: LeadProps) {
   const sections = findingBlocks(lead.entry.sections, lead.entry);
-  const horizons = HORIZONS.map(({ label, heading, paragraph }) => {
-    const blocks = sections
-      .flatMap((section) =>
-        section.blocks.filter(
-          (block) =>
-            block.type === "text" &&
-            (heading.test(section.heading) ||
-              (OUTLOOK_SECTION.test(section.heading) &&
-                paragraph.test(readFinding(block.text).body.replace(/^[*_]+/, "")))),
-        ),
-      )
-      .filter((block) => block.type === "text");
-    return { label, blocks };
-  });
+  const buckets = new Map<string, WrittenBlock[]>(HORIZONS.map(({ label }) => [label, []]));
+  const others: WrittenBlock[] = [];
+  for (const section of sections) {
+    const isOutlook = OUTLOOK_SECTION.test(section.heading);
+    const headingHorizon = HORIZONS.find(({ heading }) => heading.test(section.heading));
+    if (!isOutlook && !headingHorizon) continue;
+    for (const block of section.blocks) {
+      if (block.type !== "text") continue;
+      const openingText = cleanOpening(block.text);
+      const target =
+        HORIZONS.find(({ paragraph }) => paragraph.test(openingText)) ?? headingHorizon;
+      if (target) buckets.get(target.label)?.push(block);
+      else if (isOutlook) others.push(block);
+    }
+  }
+  const horizons = HORIZONS.map(({ label }) => ({ label, blocks: buckets.get(label) ?? [] }));
   const placed = horizons.flatMap(({ blocks }) => blocks.map(({ line }) => line));
-  // The slot takes the whole section, so every paragraph of it is drawn here.
-  const others = sections
-    .filter(({ heading }) => OUTLOOK_SECTION.test(heading))
-    .flatMap(({ blocks }) => blocks)
-    .filter((block) => block.type === "text")
-    .filter(({ line }) => !placed.includes(line));
   return {
     sectionLines: slotSections(lead.entry, [...placed, ...others.map(({ line }) => line)]),
     indicator: horizons.some(({ blocks }) => blocks.length) ? undefined : ("gap" as const),
@@ -950,18 +1046,21 @@ function Transmission({
   const href = leadHref(lead);
   const graph =
     map.state === "ready" && map.edges.length > 1 && !map.gaps.length
-      ? edgeMap({
-          line: map.line,
-          headers: ["From", "Relationship", "Edge type", "To", "Evidence"],
-          rows: map.edges.map(({ from, relationship, type, to }) => [
-            from,
-            relationship,
-            type,
-            to,
-            "",
-          ]),
-          evidenceInDrawer: true,
-        })
+      ? edgeMap(
+          {
+            line: map.line,
+            headers: ["From", "Relationship", "Edge type", "To", "Evidence"],
+            rows: map.edges.map(({ from, relationship, type, to }) => [
+              from,
+              relationship,
+              type,
+              to,
+              "",
+            ]),
+            evidenceInDrawer: true,
+          },
+          { scrollWhenWide: true },
+        )
       : null;
   if (graph && map.state === "ready") {
     return (
@@ -998,7 +1097,7 @@ const creditSlots: readonly ModuleSlot[] = [
   },
   {
     id: "transmission",
-    size: "chart",
+    size: "table",
     title: TRANSMISSION,
     label: "Transmission",
     read: (lead) => {
