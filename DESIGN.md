@@ -287,10 +287,10 @@ The keys and fields each row covers, and the endpoint rule, are in the spec's §
 ## Tokens
 
 Three themes (G-27; owner, 2026-12-01): Light, Dark and Dim. Dim is a warm mid-grey ground with
-off-white text and muted pastels. The default follows the system (`prefers-color-scheme` gives
-Light or Dark; Dim is chosen only by the user). The switch is in the account menu (System,
+off-white text and muted pastels. The default is Light, at first paint too (owner, 2026-12-08: with no valid stored
+choice the app is Light; a stored `system` follows `prefers-color-scheme`, Light or Dark). The switch is in the account menu (System,
 Light, Dark, Dim). The choice is kept per browser in `localStorage` under `credit-os:theme`
-(`system`, `light`, `dark` or `dim`; absent means `system`) and is applied as
+(`system`, `light`, `dark` or `dim`; absent or unknown means `light`) and is applied as
 `data-theme="light|dark|dim"` on `<html>` before the page first draws
 (`web/public/assets/theme-init.js`). The printable report paper stays Light in every theme.
 

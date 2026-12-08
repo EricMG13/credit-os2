@@ -178,7 +178,7 @@ describe("CleanShell", () => {
           radio.getAttribute("aria-label") ?? radio.closest("label")?.getAttribute("aria-label"),
       ),
     ).toEqual(["System", "Light", "Dark", "Dim"]);
-    expect(within(group).getByRole("radio", { name: "System" })).toBeChecked();
+    expect(within(group).getByRole("radio", { name: "Light" })).toBeChecked();
     // Review fix: the native radio takes the action accent and draws no outline of its own.
     const option = within(group).getByRole("radio", { name: "Dim" }).closest("label");
     expect(option).toHaveClass("accent-[var(--color-action)]", "[&_input]:outline-none");

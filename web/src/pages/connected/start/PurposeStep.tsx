@@ -146,7 +146,8 @@ export function PurposeFields({ view }: { view: IntakeView }) {
           purposes={PATHWAY_CARDS.filter(
             (pathway) => pathway.id !== CUSTOM || view.level === "advanced",
           ).map((pathway) => {
-            const cap = view.caps[pathway.id];
+            const showCosts = view.showCosts !== false;
+            const cap = showCosts ? view.caps[pathway.id] : undefined;
             const capText = cap && shownCapText(Number(cap));
             const custom = pathway.id === CUSTOM;
             const profile = view.profiles?.[pathway.id];
@@ -168,9 +169,13 @@ export function PurposeFields({ view }: { view: IntakeView }) {
                 : undefined,
               ...(time ? { time } : {}),
               ...(depth === undefined ? {} : { depth }),
-              cap: capText
-                ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
-                : "Cap unavailable",
+              ...(showCosts
+                ? {
+                    cap: capText
+                      ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
+                      : "Cap unavailable",
+                  }
+                : {}),
               ...(cap !== undefined && Number.isFinite(amount) && amount >= 0
                 ? { capAmount: amount }
                 : {}),

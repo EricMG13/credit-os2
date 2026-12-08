@@ -95,7 +95,7 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   (`docs/rulings/2026-11-25-registration-passcodes.md`).
   Paid execution is a separate, explicit action after offline readiness. For the run
   start page (`deploy_workflow.run_start`) the explicit action is an analyst choosing Submit
-  on a summary they approved, under the standing ruling
+  on a summary they approved (a summary shown to a non-Admin states modules and pathway and no cost figure; the service enforces and records the cap), under the standing ruling
   `docs/rulings/2026-11-11-run-start-submit.md` and the pathway's cap per run: Lite USD 20,
   Full 30, Deep 50, the five purpose pathways 20 (owner, 2026-11-25;
   `docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md`, amending

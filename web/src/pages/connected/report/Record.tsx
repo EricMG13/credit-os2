@@ -13,6 +13,7 @@ import {
 import { card, heading } from "../layout";
 import { PublishedTable } from "../ReportContent";
 import { publishedHref, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
+import { useShowCosts } from "../costVisibility";
 import { elapsedFigure, spendFigure, stamp } from "../runFigures";
 import { CapBandKey, CapReading, Meter } from "../runMeter";
 import { useResource } from "../useResource";
@@ -123,7 +124,8 @@ function RunTotals({
   pending: boolean;
 }) {
   const elapsed = value && elapsedFigure(value);
-  const spend = value && spendFigure(value);
+  const showCosts = useShowCosts();
+  const spend = showCosts && value ? spendFigure(value) : undefined;
   const runType = value?.execution
     ? EXECUTION[value.execution]
     : pending && mode === "synthetic"
@@ -135,7 +137,7 @@ function RunTotals({
       <RunTypeItem value={runType} missing={missing} />
       <ElapsedItem elapsed={elapsed} missing={missing} />
       <DeliveryItem value={value} missing={missing} />
-      <CapUsageItem spend={spend} missing={missing} cap={cap} />
+      {showCosts && <CapUsageItem spend={spend} missing={missing} cap={cap} />}
     </dl>
   );
 }
@@ -235,6 +237,8 @@ function ModuleRecord({
       : synthetic
         ? "Synthetic adapter responses"
         : "Model calls";
+  // A non-admin's record draws no per-call settled amount (spec 6.4, AK-C16).
+  const showCosts = useShowCosts();
   const statusTitle =
     synthetic === null ? "Recorded status" : synthetic ? "Adapter status" : "HTTP status";
   return (
@@ -269,7 +273,13 @@ function ModuleRecord({
             table={{
               type: "table",
               line: 0,
-              headers: ["Attempt", "Started (UTC)", statusTitle, "Error class", "Settled USD"],
+              headers: [
+                "Attempt",
+                "Started (UTC)",
+                statusTitle,
+                "Error class",
+                ...(showCosts ? ["Settled USD"] : []),
+              ],
               rows: group.calls.map((call, line) => ({
                 line,
                 cells: [
@@ -277,7 +287,7 @@ function ModuleRecord({
                   call.started ?? "",
                   call.http_status?.toString() ?? "",
                   call.error_class ?? "",
-                  call.settled_usd ?? "",
+                  ...(showCosts ? [call.settled_usd ?? ""] : []),
                 ],
               })),
             }}

@@ -198,6 +198,7 @@ from typing import Any, BinaryIO, cast
 
 from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD
 from deploy_workflow import http_base
+from deploy_workflow.accounts.cost_visibility import without_costs
 from deploy_workflow.http_base import Body, Reply, refuse
 from deploy_workflow.inbox import activity, runs, teams
 from deploy_workflow.inbox.layout import Layout
@@ -262,6 +263,7 @@ _RUN_FIELDS = (
 _DOWNLOADS = "/library/downloads/"
 _OFFICE_REFUSAL = "Use the authenticated application for office access. Run Start is local only."
 SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
+CAP_CHANGED = submissions.CAP_CHANGED
 
 
 def requires_preparer(method: str, path: str) -> bool:
@@ -332,6 +334,12 @@ class Handler(http_base.Handler):
         """An authenticated app may supply an actor; the standalone service remains unbound."""
         return None
 
+    def may_see_costs(self) -> bool:
+        """Whether this request's account may see and approve a cap (rules C2, C5, C8). The
+        standalone service has no accounts, so it shows every figure; an authenticated app
+        overrides this with ``accounts.cost_visibility.may_see_costs``."""
+        return True
+
     @property
     def _service(self) -> _Server:
         return cast(_Server, self.server)
@@ -373,7 +381,13 @@ class Handler(http_base.Handler):
 
         A custom run's cap is computed by the launcher, so a summary request shows the ceiling (the
         page has no computed cap yet) and a submit (``sid`` given) shows the cap the latest summary
-        issued; a submit with no issued cap shows none and is refused."""
+        issued; a submit with no issued cap shows none and is refused.
+
+        An account that may not see costs sends no header and is sent none (rule C5): the service
+        binds the cap itself, see ``_bind_cap``."""
+        if not self.may_see_costs():
+            self._bind_cap(answers, sid)
+            return
         try:
             pathway = answers["context"]["run"]["pathway"]
             cap: Decimal | str | None = (
@@ -401,6 +415,23 @@ class Handler(http_base.Handler):
                 f"this page is out of date: it does not show this pathway's cap of USD {cap}. "
                 "Reload the page.",
             )
+
+    def _bind_cap(self, answers: Any, sid: str | None) -> None:
+        """For an account that sees no cap, refuse a submit whose pathway cap changed since the
+        summary issued (the text states no figure). A preset launches at its pathway's ruled cap
+        and a custom run at the cap its summary issued, both enforced by the scheduler."""
+        try:
+            pathway = answers["context"]["run"]["pathway"]
+        except (KeyError, TypeError):
+            return
+        if sid is None or pathway == submissions.CUSTOM or pathway in DEACTIVATED_PATHWAYS:
+            return
+        if self._service.scheduler.record_of_submission(sid) is not None:
+            return  # already taken: a repeat Submit returns that run (the folder is released)
+        ruled = PATHWAY_CAP_USD.get(pathway)
+        approval = self._guarded(lambda: submissions.issued_approval(self._layout, sid))
+        if ruled is not None and approval.digest and approval.cap != str(ruled):
+            raise refuse(400, CAP_CHANGED)
 
     # -- routes -----------------------------------------------------------------------------
 
@@ -656,7 +687,7 @@ class Handler(http_base.Handler):
                 result["model"], result["effort"]
             )
             result["public_sources"] = public_sources.listed(self._layout, sid)
-        return result
+        return result if self.may_see_costs() else without_costs(result)
 
     def _public_get(self, action: str, query: str) -> dict[str, Any]:
         """A public-filings lookup: whether filings can be fetched here, a registrant search, a
@@ -751,7 +782,7 @@ class Handler(http_base.Handler):
         )
         if isinstance(preview.get("reason"), str):
             preview["reason"] = served_reason(self._layout, preview["reason"])
-        return preview
+        return preview if self.may_see_costs() else without_costs(preview)
 
     def _resume(self, run_id: str, body: Any) -> None:
         if not isinstance(body, dict) or body.get("approved") is not True:
@@ -761,7 +792,8 @@ class Handler(http_base.Handler):
         if not isinstance(digest, str) or not digest or not isinstance(submitted_by, str):
             raise refuse(400, "the request needs explicit approval and the resume preview digest")
         actor = self.run_actor()
-        self._require_resume_shown_cap(run_id, digest, actor)
+        if self.may_see_costs():
+            self._require_resume_shown_cap(run_id, digest, actor)
         record = self._guarded(
             lambda: self._service.scheduler.resume(
                 run_id,
@@ -770,16 +802,14 @@ class Handler(http_base.Handler):
                 submitted_by=submitted_by,
             )
         )
-        raise Reply(
-            200,
-            {
-                "run": record.id,
-                "status": record.status,
-                "resumed_from": record.resumed_from,
-                "retained_modules": list(record.retained_modules),
-                "cap": record.cap,
-            },
-        )
+        answer = {
+            "run": record.id,
+            "status": record.status,
+            "resumed_from": record.resumed_from,
+            "retained_modules": list(record.retained_modules),
+            "cap": record.cap,
+        }
+        raise Reply(200, answer if self.may_see_costs() else without_costs(answer))
 
     def _run(self, run_id: str) -> dict[str, Any]:
         records, unreadable = runs.load_readable(self._layout)
@@ -801,7 +831,7 @@ class Handler(http_base.Handler):
             answer["reason"] = served_reason(self._layout, answer["reason"])
         if record.status == "finished":
             answer["library_report"] = self._library_report(record.id)
-        return answer
+        return answer if self.may_see_costs() else without_costs(answer)
 
     def _library_report(self, run_id: str) -> str:
         """The connected report route for this finished run."""

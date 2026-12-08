@@ -617,6 +617,7 @@ function inputNames(group: InputGroup): string[] {
 export type DecisionParts = {
   head: ReactNode;
   mode: ReactNode;
+  /** The cap; null for an account that may not see costs, which draws no cost region. */
   cost: ReactNode;
   notes: ReactNode;
   submit: ReactNode;
@@ -670,12 +671,14 @@ export function ReviewSheet({
             </div>
             <RunFacts answers={answers} summary={summary} />
           </div>
-          <section
-            aria-label="What it will cost"
-            className="grid min-w-0 content-start gap-0.5 wrap-anywhere sm:justify-items-end sm:text-right"
-          >
-            {decision?.cost}
-          </section>
+          {decision?.cost !== null && (
+            <section
+              aria-label="What it will cost"
+              className="grid min-w-0 content-start gap-0.5 wrap-anywhere sm:justify-items-end sm:text-right"
+            >
+              {decision?.cost}
+            </section>
+          )}
         </div>
         <SectorRvBanner
           readiness={summary.sector_rv}

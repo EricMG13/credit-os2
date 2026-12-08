@@ -80,6 +80,10 @@ launcher, as its default when `--cap` is not given and as the most `--cap` may a
   page"). A tab opened before this change shows USD 20 and sends none, so it can neither get a
   summary nor start a run. The page's per-pathway caps are a copy of the table; a test holds the
   copy to hand-written figures and to the table.
+  D379 (2026-12-07, `docs/rulings/2026-12-07-last-items.md` §3): this check applies to Admin accounts
+  only. For other accounts the service binds the cap itself: the pathway's ruled cap at Submit, or
+  the estimate-based cap the latest summary issued for a custom selection (at most USD 50); a cap
+  that changed since the summary refuses Submit without stating a figure.
 - A run folder started under the earlier USD 20 resumes only at that cap: the launcher refuses the
   pathway's new default with the folder's cap named, and `--cap 20` resumes it. A folder's cap
   never rises.

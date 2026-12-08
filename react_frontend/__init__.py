@@ -21,6 +21,7 @@ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import http_base, reference_fetch, reference_portfolios, sector_rv_refresh
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.cost_visibility import may_see_costs, without_costs
 from deploy_workflow.accounts.entra import (
     ACCOUNTS_DIR_ENV,
     CLIENT_ENV,
@@ -389,6 +390,16 @@ def _require_writable(read_only: bool) -> None:
         raise http_base.refuse(405, "read-only retained preview")
 
 
+def _activity_reply(layout: Layout, run_id: str | None, show_costs: bool) -> http_base.Reply:
+    """One run by its ID, or the runs in progress; a non-Admin's one-run reply has no figure."""
+    if not run_id:
+        return run_activity.listing(layout)
+    one = run_activity.reply(layout, run_id)
+    if show_costs:
+        return one
+    return http_base.Reply(one.status, without_costs(one.body), one.headers)
+
+
 def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
     layout: Layout,
     url: SplitResult,
@@ -398,6 +409,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     *,
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
+    show_costs: bool = True,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
@@ -408,11 +420,13 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
             "pathway_profiles": pathway_profile.profiles(layout),
             "bics": {"l1": list(BICS), "l2ByL1": {k: list(v) for k, v in BICS.items()}},
         }
+        if not show_costs:
+            answer = without_costs(answer)
         if run_access is not None:
             answer["run_access"] = run_access
         return http_base.Reply(200, answer)
     if match := RUN_ACTIVITY.fullmatch(path):  # one run by its ID, or the runs in progress
-        return run_activity.reply(layout, match[1]) if match[1] else run_activity.listing(layout)
+        return _activity_reply(layout, match[1], show_costs)
     if path == "/connected/library":
         return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
     if path == "/connected/snapshot":
@@ -834,6 +848,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         run_access,
         market_desk=routes.market_desk,
         signal_root=routes.signal.loop.root if routes.signal is not None else None,
+        show_costs=may_see_costs(handler.accounts, handler.account),
     )
     if reply is not None:
         raise reply
@@ -861,6 +876,9 @@ def _handler(
 
         def run_actor(self) -> RunActor | None:
             return _run_actor(self.accounts, self.account)
+
+        def may_see_costs(self) -> bool:
+            return may_see_costs(self.accounts, self.account)
 
         def send_reply(self, reply: http_base.Reply) -> None:
             if isinstance(reply.body, bytes):

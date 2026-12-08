@@ -21,6 +21,7 @@ import {
   STEPPER_STEPS,
   STEP_TOTAL,
   FORM_STEP_KEYS,
+  PURPOSE_GUIDANCE_NO_COSTS,
   STEP_GUIDANCE,
   EARNINGS_CONTEXT_GUIDANCE,
   type Review,
@@ -167,7 +168,9 @@ export function IntakePanels(props: IntakePanelsProps) {
         },
       ];
   const capLabel = synthetic ? "Paid-run cap" : "Cap";
-  const ready = `${String(readiness.filter((row) => row.met).length)} of ${String(readiness.length)} ready · ${capLabel} ${shownCap ?? "unavailable"}`;
+  const counted = `${String(readiness.filter((row) => row.met).length)} of ${String(readiness.length)} ready`;
+  const ready =
+    view.showCosts !== false ? `${counted} · ${capLabel} ${shownCap ?? "unavailable"}` : counted;
   const planned = view.modules.length ? view.modules : view.requested;
   const checked = review?.summary ?? view.checked;
   const source: ReadinessSource = review ? "review" : view.checked ? "last" : "unchecked";
@@ -220,7 +223,8 @@ export function IntakePanels(props: IntakePanelsProps) {
               error={error}
               submitUncertain={submitUncertain}
               capText={capText}
-              capAvailable={Boolean(cap)}
+              capAvailable={view.showCosts === false || Boolean(cap)}
+              showCosts={view.showCosts}
               synthetic={synthetic}
               modelVerified={modelVerified}
               reviewOnly={reviewOnly}
@@ -249,6 +253,7 @@ export function IntakePanels(props: IntakePanelsProps) {
         <ReadinessRail
           rows={readiness}
           cap={shownCap}
+          showCap={view.showCosts !== false}
           capTitle={capTitle(
             synthetic,
             view.run.pathway === CUSTOM && !review,
@@ -311,7 +316,9 @@ function InputStepForm({
           <p className="reading-copy text-body text-text-secondary">
             {view.step === "context" && view.earnings
               ? EARNINGS_CONTEXT_GUIDANCE
-              : STEP_GUIDANCE[view.step]}
+              : view.step === "purpose" && view.showCosts === false
+                ? PURPOSE_GUIDANCE_NO_COSTS
+                : STEP_GUIDANCE[view.step]}
           </p>
         </div>
         <fieldset
