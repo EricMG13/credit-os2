@@ -365,7 +365,10 @@ def test_t49_ltm_binding_ignores_fiscal_periods_cited_from_filings_in_source_cel
             " | 2026-09-30 | USD | US$m | 2.90 | Calculated | Tier 2b | None |\n"
         )
         res = extract_statements(
-            issuer_key="alsn", run_folder="src", run_as_of="2026-09-30", markdown=periods + hdr + row
+            issuer_key="alsn",
+            run_folder="src",
+            run_as_of="2026-09-30",
+            markdown=periods + hdr + row,
         )
         ratio = res.ratio("net_debt_to_ebitda", "LTM Q3 2026")
         assert (ratio.origin, ratio.value, ratio.unit) == ("stated", Decimal("2.90"), "x"), source

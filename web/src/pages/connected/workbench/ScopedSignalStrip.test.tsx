@@ -13,7 +13,7 @@ const groups = (keys: string[]): Groups =>
         stories: [{ id: `s-${key}`, headline: `Story ${key}`, date: "2026-12-01" }],
       },
     ]),
-  ) as Groups;
+  );
 
 const shownNames = (signalStories: Groups) => {
   const { unmount } = render(<ScopedSignalStrip signalState="ok" signalStories={signalStories} />);
