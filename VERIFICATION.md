@@ -983,3 +983,4 @@ Reviews (S6): C9s mx-precise, mx-invariants and mx-adversary PASS; C6 to C11 and
 - Known limits (final PR): `casefold()` against `toLowerCase()`; rule 9's silence on mixed sector and rating screens (S6r2-Q3); a pre-C9s screen's first re-save raises its revision and drops its baseline once; no currency inferred.
 - Not verified: `/security-review` and the whole-branch review (once, at the end of the run); Impeccable, confidence-review, rewrite-tournament and sweep (end of run); a real RV book.
 - CI: run 46987345894 on `b83c2f0d8`, all 16 jobs success.
+- #601 PR manager (line absent on pm/601-ci at 10af3cf41, so added here): D476 restored three weakened answer-key checks

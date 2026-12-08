@@ -55,7 +55,7 @@ it("gives each lead its source icon", () => {
   // while Key findings stay in numbered <li> items; each carries its single trace control.
   const bottomHost = within(header)
     .getByText("One item was observed")
-    .closest(".cs-mod-bottom-line, li");
+    .closest(".cs-mod-bottom-line");
   expect(bottomHost).not.toBeNull();
   expect(
     bottomHost?.querySelector("[aria-haspopup='dialog'], [aria-disabled='true']"),

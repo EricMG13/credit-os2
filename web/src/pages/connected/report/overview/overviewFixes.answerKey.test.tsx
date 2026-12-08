@@ -118,7 +118,12 @@ it("renders CallRow lead open without hiding behind summary, and keeps any summa
   const root = renderCall();
   expect(root.textContent).toContain("Interest cover is thin at 3.1x");
   expect(root.textContent).toContain("Cover of 3.1x leaves little room for a miss.");
-  for (const control of root.querySelectorAll("summary, button[aria-expanded]")) {
+  expect(root.querySelector("details")).toBeNull();
+  // Non-vacuity: the lead no longer draws a summary, so the 32 px loop also covers the row's
+  // in-page links; it must find at least one control to check.
+  const controls = root.querySelectorAll("summary, button[aria-expanded], a[href^='#']");
+  expect(controls.length).toBeGreaterThan(0);
+  for (const control of controls) {
     const c = classes(control);
     expect(c, control.textContent).toContain("min-h-8");
     expect(c, control.textContent).toContain("items-center");
