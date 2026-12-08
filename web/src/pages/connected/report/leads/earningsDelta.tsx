@@ -3,10 +3,12 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { periodLabel } from "@/utils/periodLabel";
 import { moneyCode } from "@/utils/moneyNotation";
 import { displayNumber } from "@/utils/displayNumber";
+import { PublishedTable } from "../../ReportContent";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
+import { traceKey } from "../../reportView";
 import { changeText, exactDifference } from "../../signal";
 import { PublishedSource } from "../PublishedTrace";
-import { financialTable, slotSections } from "./foundation/financialSlots";
+import { financialCell, financialTable, slotSections } from "./foundation/financialSlots";
 import { PagePeriods, followingKind, type Page } from "./foundation/periodKind";
 import { tableUnder } from "./kit/tables";
 import { GapNote } from "../overview/Tile";
@@ -14,6 +16,7 @@ import {
   NO_BRIDGE,
   NO_KPIS,
   NO_RESULTS,
+  axisOf,
   bridges,
   earningsDelta,
   earningsResults,
@@ -147,6 +150,31 @@ function NoFigureGroup({ group: one, caption }: { group: PairGroup; caption: str
   );
 }
 
+function periodSections<T>(
+  items: readonly T[],
+  periodsOfItem: (item: T) => { prior: string | null; current: string | null },
+) {
+  const sections: {
+    key: string;
+    prior: string | null;
+    current: string | null;
+    label: string | null;
+    items: T[];
+  }[] = [];
+  for (const item of items) {
+    const { prior, current } = periodsOfItem(item);
+    const key = `${prior ?? ""}\0${current ?? ""}`;
+    const existing = sections.find((sec) => sec.key === key);
+    if (existing) {
+      existing.items.push(item);
+    } else {
+      const label = prior && current ? `${periodLabel(prior)} to ${periodLabel(current)}` : null;
+      sections.push({ key, prior, current, label, items: [item] });
+    }
+  }
+  return sections;
+}
+
 function GroupRows({
   group: one,
   several,
@@ -158,22 +186,59 @@ function GroupRows({
 }) {
   const caption = captionOf(one, several);
   if (one.noFigure) return <NoFigureGroup group={one} caption={caption ?? ""} />;
-  const shared = sharedPeriods(one.drawn);
-  const rows = one.drawn.map((pair) => dumbbellRow(pair, one.unit));
+  const sections = periodSections(one.drawn, (pair) => ({
+    prior: pair.priorPeriod,
+    current: pair.currentPeriod,
+  }));
+  if (sections.length <= 1) {
+    const shared = sharedPeriods(one.drawn);
+    const rows = one.drawn.map((pair) => dumbbellRow(pair, one.unit));
+    return (
+      <Measured fallback={640}>
+        {(width) => (
+          <Dumbbell
+            rows={rows}
+            width={width}
+            periods={shared ?? { prior: "Prior period", current: "Current period" }}
+            unit={one.unitNotStated ? "unit not read" : one.unit}
+            legend={legend}
+            {...(caption ? { caption } : {})}
+            {...(one.fromZero ? {} : { axisStart: "auto" as const })}
+          />
+        )}
+      </Measured>
+    );
+  }
   return (
-    <Measured fallback={640}>
-      {(width) => (
-        <Dumbbell
-          rows={rows}
-          width={width}
-          periods={shared ?? { prior: "Prior period", current: "Current period" }}
-          unit={one.unitNotStated ? "unit not read" : one.unit}
-          legend={legend}
-          {...(caption ? { caption } : {})}
-          {...(one.fromZero ? {} : { axisStart: "auto" as const })}
-        />
-      )}
-    </Measured>
+    <div className="flex min-w-0 flex-col divide-y divide-border-hairline">
+      {sections.map((sec, at) => {
+        const rows = sec.items.map((pair) => dumbbellRow(pair, one.unit));
+        const periods =
+          sec.prior && sec.current
+            ? { prior: periodLabel(sec.prior), current: periodLabel(sec.current) }
+            : { prior: "Prior period", current: "Current period" };
+        return (
+          <div key={sec.key} className="grid min-w-0 gap-2 py-3 first:pt-0 last:pb-0">
+            {sec.label && (
+              <h4 className="text-caption font-semibold text-text-secondary">{sec.label}</h4>
+            )}
+            <Measured fallback={640}>
+              {(width) => (
+                <Dumbbell
+                  rows={rows}
+                  width={width}
+                  periods={periods}
+                  unit={one.unitNotStated ? "unit not read" : one.unit}
+                  legend={legend || sections.length > 1}
+                  {...(at === 0 && caption ? { caption } : {})}
+                  {...(one.fromZero ? {} : { axisStart: "auto" as const })}
+                />
+              )}
+            </Measured>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -185,6 +250,7 @@ function pairTable(figure: Ready, caption: string): TableViewData {
     ...figure.groups.flatMap((one) => one.drawn.map((pair) => ({ pair, unit: one.unit }))),
     ...figure.unstated,
   ].sort((a, b) => a.pair.line - b.pair.line);
+  const hasPct = !figure.fallback && pairs.some(({ pair }) => pair.statedPct !== undefined);
   return {
     caption,
     headers: [
@@ -195,6 +261,7 @@ function pairTable(figure: Ready, caption: string): TableViewData {
       "Current period",
       "Current",
       "Change",
+      ...(hasPct ? ["YoY %"] : []),
       ...figure.otherPeriods,
     ],
     rows: pairs.map(({ pair, unit }) => [
@@ -205,6 +272,7 @@ function pairTable(figure: Ready, caption: string): TableViewData {
       pair.currentPeriod ?? "",
       sideText(pair.current, unit),
       changeCell(pair),
+      ...(hasPct ? [pair.statedPct ?? displayNumber(null)] : []),
       ...figure.otherPeriods.map(
         (name) => pair.others.find((other) => other.period === name)?.text ?? "",
       ),
@@ -298,6 +366,12 @@ function PairTile({
   source: string;
 }) {
   const several = figure.groups.length > 1;
+  const allDrawn = figure.groups.flatMap((one) => one.drawn.map((pair) => ({ pair, group: one })));
+  const periods = periodSections(allDrawn, ({ pair }) => ({
+    prior: pair.priorPeriod,
+    current: pair.currentPeriod,
+  }));
+  const multiPeriod = periods.length > 1 && periods.every((sec) => Boolean(sec.label));
   return (
     <FigureTile
       props={props}
@@ -310,14 +384,61 @@ function PairTile({
       notes={figure.notes}
       table={pairTable(figure, `${name}, every pair`)}
     >
-      {figure.groups.map((one, at) => (
-        <GroupRows
-          key={`${one.unit}-${one.axis?.from ?? "none"}-${String(one.drawn[0]?.line ?? at)}`}
-          group={one}
-          several={several}
-          legend={at === 0}
-        />
-      ))}
+      {multiPeriod ? (
+        <div className="flex min-w-0 flex-col divide-y divide-border-hairline">
+          {periods.map((sec) => {
+            const groupOrder: PairGroup[] = [];
+            const buckets = new Map<PairGroup, PairGroup>();
+            for (const item of sec.items) {
+              let target = buckets.get(item.group);
+              if (!target) {
+                target = {
+                  ...item.group,
+                  drawn: [],
+                  rows: [],
+                };
+                buckets.set(item.group, target);
+                groupOrder.push(target);
+              }
+              target.drawn.push(item.pair);
+              if (item.pair.prior.kind === "number" && item.pair.current.kind === "number")
+                target.rows.push(item.pair);
+            }
+            const subGroups = groupOrder.map((group) => ({
+              ...group,
+              axis: group.noFigure ? null : axisOf(group.drawn, group.fromZero),
+            }));
+            return (
+              <section
+                key={sec.key}
+                data-period-group={sec.label ?? sec.key}
+                className="flex min-w-0 flex-col gap-4 py-4 first:pt-0 last:pb-0"
+              >
+                {sec.label && (
+                  <h4 className="text-caption font-semibold text-text-secondary">{sec.label}</h4>
+                )}
+                {subGroups.map((one, at) => (
+                  <GroupRows
+                    key={`${one.unit}-${one.axis?.from ?? "none"}-${String(one.drawn[0]?.line ?? at)}`}
+                    group={one}
+                    several={subGroups.length > 1}
+                    legend={at === 0}
+                  />
+                ))}
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        figure.groups.map((one, at) => (
+          <GroupRows
+            key={`${one.unit}-${one.axis?.from ?? "none"}-${String(one.drawn[0]?.line ?? at)}`}
+            group={one}
+            several={several}
+            legend={at === 0}
+          />
+        ))
+      )}
       {figure.groups.length === 0 && (
         <GapNote>This page could not read a figure for any pair.</GapNote>
       )}
@@ -491,9 +612,12 @@ const BRIDGE = "Variance bridge";
 function writtenResults(lead: LeadProps) {
   const table = tableUnder(lead.entry, "Headline results");
   if (!table) return null;
-  const [measure, prior, current, change] = table.headers;
+  const [measure, prior, current, change, pctHeader] = table.headers;
   if (!prior || !current || measure !== "Measure" || change !== "Change") return null;
   if (!changePeriod(prior) || !changePeriod(current)) return null;
+  const hasPct = Boolean(
+    pctHeader && /^(?:yoy(?:\s+change)?\s*(?:\(%\)|%)|%\s*change)$/i.test(pctHeader.trim()),
+  );
   return financialTable(
     lead,
     {
@@ -503,12 +627,58 @@ function writtenResults(lead: LeadProps) {
         periodLabel(prior),
         periodLabel(current),
         yearApart(prior, current) ? "Δ YoY" : change,
+        ...(hasPct ? ["YoY %"] : []),
       ],
-      rows: table.rows.map(({ line, cells }) => ({ line, cells: cells.slice(0, 4) })),
+      rows: table.rows.map(({ line, cells }) => ({
+        line,
+        cells: cells.slice(0, hasPct ? 5 : 4),
+      })),
     },
     RESULTS,
-    new Set([1, 2, 3]),
+    hasPct ? new Set([1, 2, 3, 4]) : new Set([1, 2, 3]),
   );
+}
+
+function resultRowsTable(
+  pairs: readonly { pair: Pair; unit: string }[],
+  resultsLine: number,
+  priorLabel: string | null,
+  currentLabel: string | null,
+  hasPct: boolean,
+) {
+  const shared = Boolean(priorLabel && currentLabel);
+  const shown = (one: Side, period: string | null, sourceUnit: string) => {
+    const value =
+      one.kind === "number"
+        ? (one.written ?? displayNumber(one.text, sourceUnit, "table"))
+        : one.kind === "gap"
+          ? "–"
+          : one.text;
+    return shared || !period ? value : `${periodLabel(period)} · ${value}`;
+  };
+  return {
+    type: "table" as const,
+    line: resultsLine,
+    headers: [
+      "Measure",
+      priorLabel ? periodLabel(priorLabel) : "Prior",
+      currentLabel ? periodLabel(currentLabel) : "Current",
+      priorLabel && currentLabel && yearApart(priorLabel, currentLabel) ? "Δ YoY" : "Change",
+      ...(hasPct ? ["YoY %"] : []),
+    ],
+    rows: pairs.map(({ pair }) => ({
+      line: pair.line,
+      cells: [
+        pair.label,
+        shown(pair.prior, pair.priorPeriod, pair.sourceUnit),
+        shown(pair.current, pair.currentPeriod, pair.sourceUnit),
+        moneyCode(pair.sourceUnit)
+          ? displayNumber(pair.change?.text || "–", pair.sourceUnit, "table")
+          : (pair.change?.text ?? ""),
+        ...(hasPct ? [pair.statedPct ?? displayNumber(null)] : []),
+      ],
+    })),
+  };
 }
 
 function resultsSlot(lead: LeadProps) {
@@ -520,44 +690,57 @@ function resultsSlot(lead: LeadProps) {
     ...results.groups.flatMap(({ unit, drawn }) => drawn.map((pair) => ({ pair, unit }))),
     ...results.unstated,
   ].sort((a, b) => a.pair.line - b.pair.line);
-  const shared = sharedPeriods(pairs.map(({ pair }) => pair));
-  return financialTable(
-    lead,
-    {
-      type: "table",
-      line: results.line,
-      headers: [
-        "Measure",
-        shared ? periodLabel(shared.prior) : "Prior",
-        shared ? periodLabel(shared.current) : "Current",
-        shared && yearApart(shared.prior, shared.current) ? "Δ YoY" : "Change",
-      ],
-      rows: pairs.map(({ pair }) => {
-        const shown = (one: Side, period: string | null) => {
-          const value =
-            one.kind === "number"
-              ? (one.written ?? displayNumber(one.text, pair.sourceUnit, "table"))
-              : one.kind === "gap"
-                ? "–"
-                : one.text;
-          return shared || !period ? value : `${periodLabel(period)} · ${value}`;
-        };
-        return {
-          line: pair.line,
-          cells: [
-            pair.label,
-            shown(pair.prior, pair.priorPeriod),
-            shown(pair.current, pair.currentPeriod),
-            moneyCode(pair.sourceUnit)
-              ? displayNumber(pair.change?.text || "–", pair.sourceUnit, "table")
-              : (pair.change?.text ?? ""),
-          ],
-        };
-      }),
-    },
-    RESULTS,
-    new Set([1, 2, 3]),
-  );
+  const hasPct = pairs.some(({ pair }) => pair.statedPct !== undefined);
+  const numeric = hasPct ? new Set([1, 2, 3, 4]) : new Set([1, 2, 3]);
+  const sections = periodSections(pairs, ({ pair }) => ({
+    prior: pair.priorPeriod,
+    current: pair.currentPeriod,
+  }));
+  if (sections.length <= 1) {
+    const shared = sharedPeriods(pairs.map(({ pair }) => pair));
+    return financialTable(
+      lead,
+      resultRowsTable(pairs, results.line, shared?.prior ?? null, shared?.current ?? null, hasPct),
+      RESULTS,
+      numeric,
+    );
+  }
+  return {
+    sectionLines: slotSections(lead.entry, [results.line]),
+    content: (
+      <div className="grid min-w-0 gap-4 divide-y divide-border-hairline">
+        {sections.map((sec) => {
+          const sectionTable = resultRowsTable(
+            sec.items,
+            results.line,
+            sec.prior,
+            sec.current,
+            hasPct,
+          );
+          return (
+            <div key={sec.key} className="grid min-w-0 gap-2 pt-4 first:pt-0">
+              {sec.label && (
+                <h4 className="text-caption font-semibold text-text-secondary">{sec.label}</h4>
+              )}
+              <PublishedTable
+                table={sectionTable}
+                heading={`${sec.label ?? RESULTS} table`}
+                pathway={lead.run.pathway}
+                numeric={numeric}
+                region
+                traceAt={(line) => traceKey(lead.entry, line)}
+                rowHref={(line) => evidencePath(lead.run.folder, lead.entry, line)}
+                drawCell={(_column, cell) => {
+                  const drawn = financialCell(cell);
+                  return drawn === cell ? undefined : drawn;
+                }}
+              />
+            </div>
+          );
+        })}
+      </div>
+    ),
+  };
 }
 
 /** The periods the results state: the written table's two columns, else each pair's own. */
