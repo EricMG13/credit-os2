@@ -2322,6 +2322,18 @@ def _gross_profit_refusals(rows: list[tuple[str, str, str]]) -> list[str]:
             ("Cost of services", "496", "447"),
             ("Gross profit", "1,529", "1,463"),
         ],
+        [  # a second cost line outside any fixed vocabulary
+            ("Net sales", "3,225", "3,010"),
+            ("Cost of sales", "1,200", "1,100"),
+            ("Cost of operations", "496", "447"),
+            ("Gross profit", "1,529", "1,463"),
+        ],
+        [  # a revenue total phrased beyond "Total revenues"
+            ("Revenue", "3,000", "2,800"),
+            ("Total revenues and other income", "3,225", "3,010"),
+            ("Cost of sales", "1,696", "1,547"),
+            ("Gross profit", "1,529", "1,463"),
+        ],
         [  # a component cost row before the total
             ("Revenue", "3,225", "3,010"),
             ("Cost of goods sold", "1,200", "1,100"),

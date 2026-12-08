@@ -7,7 +7,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-08 — Lows batch: G2 Python analysis and tests
 
 - Gates (exit 0): `tests/test_cpos_cp1_check.py` (261), `tests/test_run_expectations*.py` (130), probes `probe_cp1_gross_profit`, `probe_cp1_gp_retained`, `probe_cp1_gross_profit_ordinary`, `601-amendments-name`; `quality_gate.py --base origin/main` and `--checks security` (0 findings).
-- #593 Low (gross-profit skip too broad: `_OTHER_COST_LINE`/`_OTHER_REVENUE_TOTAL` now name real extra cost or revenue-total rows): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #593 Low (gross-profit skip too broad: `_OTHER_COST_LINE`/`_OTHER_REVENUE_TOTAL` now skip on any other `cost of ...` or `total revenue...` row, exempting metric and finance rows): agent=mx-feature fix-rounds=1 gates-first-pass=y
 - #601 L1 (`_AMENDMENT_WORD` now `amendments?|amending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
 - #598 Low (`gc.unfreeze` is global; Python offers no selective unfreeze): not fixed, reported.
 - Not verified: `601-amendments-name-base.py` (needs a scratch copy of the base module); other cost-of nouns beyond the listed allowlist are not treated as ambiguity.

@@ -1211,13 +1211,15 @@ def _income_row(income: Statement, aliases: Sequence[str]) -> str | None:
     return next((by_name[name] for name in aliases if name in by_name), None)
 
 
-# Another cost-of-sales line (Cost of services, Total cost of revenue ...) or another revenue total;
-# "Cost of debt" and "Total revenue growth (%)" are other rows and leave the identity checkable.
-_OTHER_COST_LINE = re.compile(
-    r"(?:total )?cost of (?:sales|goods|revenues?|products?|services?|subscriptions?|licen[cs]es?"
-    r"|maintenance|hardware|software|merchandise|rentals?|fuel|energy)\b(?!.*(?:growth|%|margin|ratio))"
+# Any other `cost of ...` row or other `total revenue...` row leaves the identity ambiguous, so the
+# check is skipped; metric rows (growth, %, margin, ratio, per ...) and finance or non-operating
+# terms ("Cost of debt", "Cost of living adjustment", "Total revenue growth (%)") are not cost or
+# revenue lines and leave it checkable.
+_OTHER_COST_LINE = re.compile(r"(?:total )?costs? of\b")
+_OTHER_REVENUE_TOTAL = re.compile(r"total (?:net )?revenues?\b")
+_NOT_A_COST_OR_REVENUE_LINE = re.compile(
+    r"%|\b(?:growth|margin|ratio|per|debt|capital|borrowings?|funds|living|equity|financing)\b"
 )
-_OTHER_REVENUE_TOTAL = re.compile(r"total (?:net )?revenues?(?:, net)?")
 
 
 def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str) -> bool:
@@ -1227,9 +1229,13 @@ def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str) 
     for label, name in names.items():
         if label == cost_label:
             continue
-        if _OTHER_COST_LINE.match(name) or name in _COST_ROWS:
+        if name in _COST_ROWS:
             return True
-        if _OTHER_REVENUE_TOTAL.fullmatch(name) and label != rev_label:
+        if _NOT_A_COST_OR_REVENUE_LINE.search(name):
+            continue
+        if _OTHER_COST_LINE.match(name):
+            return True
+        if _OTHER_REVENUE_TOTAL.match(name) and label != rev_label:
             return True
     return False
 
