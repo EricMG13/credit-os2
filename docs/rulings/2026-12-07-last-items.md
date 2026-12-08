@@ -242,3 +242,10 @@ Evidence page, built in plan B3.2), and the link itself was not run; the "stale"
 architect's reading of the re-host, not an owner decision; the amended rulings' wording at the
 places section 3 points to was located, not re-read in full; `AGENTS.md`'s line count was read, its test was not run; the real workbook, where it lives
 and SIFMA's dates were not available; no code was run.
+
+## 7. Coordinator rulings during the build (2026-12-08)
+
+- D435: the launcher card keeps "N base modules" (AK-C18 reads it so).
+- D440: C-b1a ships as C-b1a1 (typical time and depth, additive) and C-b1a2 (the cost gate with its replies, page and rule text).
+- D442: the gate module `accounts/cost_visibility.py` and its unit tests ship in C-b1a1, unused until C-b1a2 wires them.
+- D443: only whole runs are timed: a resumed run, or a run whose modules differ from its preset, does not count toward the typical time; a median under 30 seconds shows no time.
