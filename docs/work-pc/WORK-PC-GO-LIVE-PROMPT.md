@@ -100,8 +100,17 @@ not need it.
 7. Ask the owner once for what is still missing, and IT through the owner: IT's office HTTPS
    address, Entra tenant and client IDs, callback registration and Reader, Analyst and Admin test
    identities; approved issuer cases (identity, case kind, as-of date); sanitised test files of
-   each input kind with known answers; and the legacy folder's adaptation notes. Secrets arrive
+   each input kind with known answers; the legacy folder's adaptation notes; and, for Impeccable only, the owner's approved source
+   to install it from (it is not in the repository). Secrets arrive
    only through the launch environment or an interactive owner prompt.
+8. Inventory the development skills before installing any (Platform P31). The repository holds
+   them in `<SOURCE>/.agents/skills/`: `grilling`, `prior-art`, `confidence-review`,
+   `rewrite-tournament`, `adversarial-reviewer`, `sweep` and `security-review`. Impeccable is not
+   in the repository. For each skill, check whether this seat already has it, and where the seat
+   loads skills from (a user folder, a workspace folder, or `<ADAPTED>/.agents/skills/` itself).
+   Where one exists, compare its SHA-256 manifest with the repository copy. Record each as
+   installed and identical, installed and different, missing, or unloadable. Also record whether
+   the seat offers a second agent or a fresh chat for independent review.
 
 ## 2. Review everything still open
 
@@ -134,6 +143,7 @@ is refused. It must contain at least:
 - every setting for paths, proxy, certificates, package sources and launch;
 - the web-search replacement (below);
 - Fusion as the default run model (below);
+- the development skills and review workflow (below);
 - every checklist item you propose to drop or prove by a different method.
 
 **Web-search replacement.** Remove the Brave and Tavily adapters from
@@ -162,6 +172,32 @@ the price and cost-estimate entries must be confirmed from the seat's published 
 must show that the AGENTS.md pathway caps still bind with them, before any gate 2 request. If
 the price is unknown, stop and ask the owner; never guess a rate or reuse another model's.
 
+**Development skills and review workflow.** Build and finish every code change here as the
+repository does, adapted to this seat. Skills are instructions you will follow, so the owner
+approves the set at gate 1. Take them only from `<SOURCE>/.agents/skills/` (Impeccable from the
+owner's approved source). Never take one from the internet. Refuse and log any skill that asks
+for the network or a secret, or writes outside `<ADAPTED>` and `<RECORD>`. Use `grilling` when two
+reasonable answers would change the outcome, and `prior-art` before creating anything new. The
+Claude `mx-*` agent routing and model names do not apply on Copilot.
+
+After a change's affected tests pass, run in order:
+
+1. `confidence-review`.
+2. `rewrite-tournament`, in post-edit mode, on each non-trivial changed function.
+3. `sweep`. Run `prepare` once, keeping its contract, goal, register and evidence under
+   `<RECORD>/sweep/`, with a per-file SHA-256 manifest of `<SOURCE>` as the base identity. Then run
+   `sweep refactoring discover changed-update`, with `<ADAPTED>` as the candidate. It registers
+   findings and repairs nothing.
+4. `security-review` on the patch, for a sensitive change. Sensitive means money, ordering,
+   security, auth, secrets or a trust boundary: the web-search replacement, the Fusion price and
+   cap entries, and any proxy, certificate, sign-in or key setting.
+
+Fix each High or Medium finding with a test that fails first. List Low and Info findings in
+`ADAPTATIONS.md` for one batch later. Keep reports free of secrets (rule 7). Run reviews in a
+fresh chat if the seat offers one; otherwise run them in the same chat and record "not
+independent". If the seat cannot follow a skill, say so in the gate 1 table and propose a written
+substitute. Do not skip the step silently (P31 to P34).
+
 **Present at gate 1:** the adaptation table, `OPEN-ITEMS.md`, the version comparison, and the
 list of what you could not establish. **Gate 1 approves intent only.** For the two code changes
 above, the item counts as done only when the affected tests have run on this PC with their
@@ -170,7 +206,10 @@ Rows the owner refuses are not built.
 
 ## 4. Install and adapt
 
-1. Apply only approved rows, one at a time. After each: patch file, log entry, affected tests.
+1. Install the approved skills first (P31): copy each folder from `<SOURCE>/.agents/skills/` to
+   the location this seat loads from, skipping any that is installed and identical. Never
+   overwrite a different one. Put nothing under `.github/`. Then apply only approved rows, one at
+   a time. After each: patch file, log entry, affected tests, and the review chain from step 3.
 2. Install from the approved sources. Run each command separately and record its exit code:
 
    ```powershell
@@ -278,8 +317,8 @@ with an unresolved failed row is not signed unless the owner accepts that row in
 ## 8. Gate 4: go-live
 
 **Present:** the four signed surface checklists; the [Platform checklist](checklists/PLATFORM.md)
-up to its go-live rows; the status of all seven integrations; the adaptations log and patches;
-`OPEN-ITEMS.md` with every item's result; the recorded spend; a rehearsed backup and restore on
+up to its go-live rows; the status of all seven integrations; the adaptations log and patches, with their review
+reports (P33) and security reviews (P34); `OPEN-ITEMS.md` with every item's result; the recorded spend; a rehearsed backup and restore on
 pilot copies; and the rollback plan.
 
 After the owner approves, IT switches the production office address from the test address to the
@@ -328,8 +367,8 @@ the release through steps 9 and 10.
 
 ## Final report
 
-Return one record: the source `head`; `ENVIRONMENT.md`; every adaptation with its patch and test
-results; each checklist with its sign-off; each integration as live, replaced (by what, approved
+Return one record: the source `head`; `ENVIRONMENT.md`; every adaptation with its patch, test
+results and review reports (confidence, tournament, sweep, security); each checklist with its sign-off; each integration as live, replaced (by what, approved
 by whom) or blocked; the four paid runs with pathway, issuer, model, effort and recorded spend;
 which evidence is synthetic, retained or live; every open item with its result; and each
 remaining request with who must act. Claim go-live only for what passed on this PC.
