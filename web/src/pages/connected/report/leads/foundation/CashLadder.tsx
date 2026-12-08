@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Segmented } from "@/components/kit/Segmented";
 import { periodLabel } from "@/utils/periodLabel";
 import type { WaterfallRow } from "../kit/marks";
 import { unplacedNotes } from "../kit/tables";
@@ -64,7 +66,29 @@ function Ladder({
  * is a ladder per stated period, in the one period order; a period stated only as gaps is its
  * reason in words.
  */
+const isAllGapView = (rows: readonly WaterfallRow[]) =>
+  allGaps(rows) && !rows.some(({ prior }) => prior && "value" in prior);
+
+const tabLabel = (periods: LadderPeriods) =>
+  periods.prior
+    ? `${periodLabel(periods.prior)} · ${periodLabel(periods.current)}`
+    : periodLabel(periods.current);
+
+function collapseGapViews(
+  views: readonly { each: LadderPeriods; rows: readonly WaterfallRow[] }[],
+): { periods: string[]; reason: string }[] {
+  const groups: { periods: string[]; reason: string }[] = [];
+  for (const { each, rows } of views) {
+    const reason = gapReasons(rows).join(" ");
+    const existing = groups.find((group) => group.reason === reason);
+    if (existing) existing.periods.push(each.current);
+    else groups.push({ periods: [each.current], reason });
+  }
+  return groups;
+}
+
 export function CashLadderTile({ lead }: { lead: LeadProps }) {
+  const [selectedPeriod, setSelectedPeriod] = useState<string | null>(null);
   const data = cashLadder(lead.entry);
   const periods = data && ladderPeriods(data);
   if (!data || !periods)
@@ -117,6 +141,27 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
       </CardFigureTile>
     );
   const breaks = drawn.some(({ rows }) => !allGaps(rows) && levelsBreak(rows));
+  const drawable = drawn.filter(({ rows }) => !isAllGapView(rows));
+  const expandedGaps = drawn
+    .filter(({ rows }) => isAllGapView(rows))
+    .flatMap(({ each, rows }) =>
+      each.prior !== null
+        ? [alone(each.prior), alone(each.current)].map((single) => ({
+            each: single,
+            rows: ladderRows(data, single),
+          }))
+        : [{ each, rows }],
+    );
+  const periodOrder = new Map(data.periods.map((period, index) => [period.label, index]));
+  expandedGaps.sort(
+    (a, b) =>
+      (periodOrder.get(a.each.current) ?? Number.MAX_SAFE_INTEGER) -
+      (periodOrder.get(b.each.current) ?? Number.MAX_SAFE_INTEGER),
+  );
+  const gapGroups = collapseGapViews(expandedGaps);
+  const tabbed = data.periods.length >= 3 && drawable.length > 1;
+  const active = drawable.find(({ each }) => each.current === selectedPeriod) ?? drawable[0];
+  const visible = tabbed && active ? [active] : drawable;
   return (
     <CardFigureTile
       props={lead}
@@ -132,26 +177,36 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
       ]}
       table={ladderTable(data)}
     >
-      {drawn.map(({ each, rows }) =>
-        allGaps(rows) && !rows.some(({ prior }) => prior && "value" in prior) ? (
-          <p
-            key={each.current}
-            data-ladder-gap={each.current}
-            className="text-caption wrap-anywhere text-gap-text"
-          >
-            {`${periodLabel(each.current)}: ${gapReasons(rows).join(" ")}`}
-          </p>
-        ) : (
-          <div key={each.current} data-ladder={each.current} className="flex flex-col gap-1">
-            {drawn.length > 1 && (
-              <h4 className="text-caption font-medium text-text-primary">
-                {periodLabel(each.current)}
-              </h4>
-            )}
-            <Ladder data={data} periods={each} rows={rows} />
-          </div>
-        ),
+      {tabbed && active && (
+        <Segmented
+          label="Cash conversion periods"
+          segments={drawable.map(({ each }) => ({
+            key: each.current,
+            label: tabLabel(each),
+          }))}
+          current={active.each.current}
+          onSelect={setSelectedPeriod}
+        />
       )}
+      {visible.map(({ each, rows }) => (
+        <div key={each.current} data-ladder={each.current} className="flex flex-col gap-1">
+          {!tabbed && drawable.length > 1 && (
+            <h4 className="text-caption font-medium text-text-primary">
+              {periodLabel(each.current)}
+            </h4>
+          )}
+          <Ladder data={data} periods={each} rows={rows} />
+        </div>
+      ))}
+      {gapGroups.map((group) => (
+        <p
+          key={group.periods.join(", ")}
+          data-ladder-gap={group.periods.join(", ")}
+          className="text-caption wrap-anywhere text-gap-text"
+        >
+          {`${group.periods.map((period) => periodLabel(period)).join(", ")}: ${group.reason}`}
+        </p>
+      ))}
     </CardFigureTile>
   );
 }

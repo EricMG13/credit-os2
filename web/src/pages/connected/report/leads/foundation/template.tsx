@@ -11,7 +11,7 @@ import { CashLadderTile } from "./CashLadder";
 import { CapitalLadder } from "./DebtStack";
 import { capitalLadder } from "../structureCardData";
 import { EarningsDebtTile } from "./EarningsDebt";
-import { foundationGaugeCollected, foundationGauges } from "./Gauges";
+import { foundationGaugeCollected, foundationGaugeCount, foundationGauges } from "./Gauges";
 import { MarginTile, readMargins } from "./Margins";
 import { MaturityTile } from "./Maturity";
 import { cashLadder, debtStack, earningsAgainstDebt } from "./foundationData";
@@ -69,7 +69,14 @@ const readCashConversion: Read = (lead) => {
 };
 
 const CARRIERS = [readGauges, readMarginsCard, readEarningsDebt, readCashConversion];
-const PAGE: Page = { labels: foundationLabels, cards: CARRIERS };
+const PAGE: Page = {
+  labels: foundationLabels,
+  cards: CARRIERS,
+  score: (lead, kind) => [
+    foundationGaugeCount(lead.entry),
+    CARRIERS.filter((read) => read(lead, kind) !== null).length,
+  ],
+};
 const follow = (read: Read) => followingKind(read, firstShown(read, PAGE), PAGE);
 
 export const foundationSlots: readonly ModuleSlot[] = [
@@ -103,7 +110,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
         return {
           sectionLines: lines,
           content: (
-            <div className="grid min-w-0 gap-4">
+            <div className="grid grid-cols-1 min-w-0 gap-4">
               <CapitalLadder lead={lead} />
               <CapitalStructureView lead={lead} />
             </div>

@@ -41,6 +41,7 @@ import {
   statedPeriods,
   type PeriodCell,
 } from "./foundationData";
+import { foundationLabels, labelPeriodKind } from "./periodKind";
 
 const accepted = cp1Entry();
 const relative = relativeValueCp1Entry();
@@ -1624,5 +1625,53 @@ describe("every foundation figure draws its periods in the one period order", ()
     const single = interestCover(withRows(accepted, COVER, [["LTM Jun-2025", "3.40", "x", "-"]]));
     expect(cells(single?.values)).toEqual([["LTM Jun-2025", "3.40"]]);
     expect([single?.comparison, single?.ordered]).toEqual([null, true]);
+  });
+});
+
+describe("period-kind classification and Coverage data label collection (C-06)", () => {
+  it("routes interim 9M/H1/YTD labels to Quarter rather than undefined/FY while keeping PF/non-period undefined", () => {
+    expect(labelPeriodKind("FY2025")).toBe("FY");
+    expect(labelPeriodKind("LTM Q3-2026")).toBe("LTM");
+    expect(labelPeriodKind("Q3 2025")).toBe("Quarter");
+    expect(labelPeriodKind("9M-26")).toBe("Quarter");
+    expect(labelPeriodKind("9M 2025")).toBe("Quarter");
+    expect(labelPeriodKind("H1 2025")).toBe("Quarter");
+    expect(labelPeriodKind("YTD Sep 2025")).toBe("Quarter");
+    expect(labelPeriodKind("PF FY2024")).toBeUndefined();
+    expect(labelPeriodKind("Metric Name")).toBeUndefined();
+  });
+
+  it("foundationLabels reads period labels from Coverage data alongside statedPeriods without mixing 9M into annual comparison", () => {
+    const withNineM = withRows(accepted, "Chart data: liquidity", [
+      ["FY2023 / 2023-09-30", "300", "200", "US$m", "BS."],
+      ["FY2024 / 2024-09-30", "275", "200", "US$m", "BS."],
+    ]);
+    const covTable: OutputEntry = {
+      ...withNineM,
+      sections: [
+        ...withNineM.sections,
+        {
+          heading: "Coverage data",
+          level: 2,
+          line: 900,
+          blocks: [
+            {
+              type: "table",
+              line: 901,
+              headers: ["Field", "Period", "Value", "Unit", "Basis"],
+              rows: [
+                { line: 902, cells: ["cash", "9M-26", "497", "US$m", "BS."] },
+                { line: 903, cells: ["gross leverage", "LTM Q3-2026", "2.60", "x", "Reported."] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const periods = statedPeriods(covTable);
+    expect(periods.comparison).toEqual({ from: "FY2023", to: "FY2024" });
+    expect(foundationLabels(covTable)).toEqual(
+      expect.arrayContaining(["FY2023", "FY2024", "9M-26", "LTM Q3-2026"]),
+    );
   });
 });
