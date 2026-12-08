@@ -234,7 +234,7 @@ const SLOTS: readonly ModuleSlot[] = [
   { id: "source-evidence", size: "list", label: "Evidence", title: EVIDENCE, read: evidenceSlot },
   {
     id: "source-dates",
-    size: "list",
+    size: "table",
     label: "Dates",
     title: "Source dates",
     read: (lead) => datedSlot(lead, "Sources", "Source dates"),

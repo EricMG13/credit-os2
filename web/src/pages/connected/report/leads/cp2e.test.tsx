@@ -701,3 +701,12 @@ it("keeps every written rate step in the pane of a ladder that draws them rounde
   for (const written of ["USD 8.40 million", "USD 16.80 million", "USD 25.20 million"])
     expect(within(pane).getByText(written)).toBeInTheDocument();
 });
+
+it("W-11: renders Hedge dates axis with As of rule separated below badge row and non-overlapping marks", () => {
+  render(macroPage(h3()));
+  const lane = regionNamed("Hedge dates");
+  expect(within(lane).getByTestId("event-axis")).toBeVisible();
+  expect(within(lane).getByText("As of 30 Sep 2024")).toBeVisible();
+  const rule = lane.querySelector<HTMLElement>("[data-as-of-rule]");
+  expect(rule?.parentElement?.parentElement).toHaveClass("top-11");
+});

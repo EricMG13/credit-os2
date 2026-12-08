@@ -32,6 +32,7 @@ const INSIDE_PAD_PX = 6;
 const MIN_LABEL_PX = 56;
 /** The widths a crowded lane's names are cut to, widest first; a cut is kept only if it saves a row. */
 const NARROW_PX = [160, 112, 84, 64];
+const NARROW_COMPACT_PX = [180, 140];
 /** A lane taking more rows than this draws shorter labels. */
 const ROW_CAP = 3;
 /** A period bar this wide can carry its own label. */
@@ -193,15 +194,33 @@ function insideChoice(frame: Frame, wanted: number, rule: number | null): Choice
 function belowChoice(frame: Frame, wanted: number, plotPx: number, rule: number | null): Choice {
   const label = Math.min(wanted, plotPx);
   const end = frame.startPx + frame.widthPx;
-  const home = Math.max(0, end - label);
+  const rawHome = frame.period ? end - label : frame.startPx - label / 2;
+  const home = Math.max(0, Math.min(plotPx - label, rawHome));
   const clear = rule === null || !struck(rule, home, home + label);
   const after = rule === null ? home : Math.ceil(rule + RULE_CLEAR_PX);
   const before = rule === null ? home : Math.floor(rule - RULE_CLEAR_PX) - label;
-  const sides = end >= (rule ?? end) ? [after, before] : [before, after];
+  const anchor = frame.period ? end : frame.startPx;
+  const sides = anchor >= (rule ?? anchor) ? [after, before] : [before, after];
   const moved = sides.find((at) => at >= 0 && at + label <= plotPx);
   const left = clear ? home : (moved ?? home);
   const crossed = !clear && moved === undefined;
   return { side: "below", label, max: label, shift: Math.round(left - frame.startPx), crossed };
+}
+
+function clearSideRoom(
+  hit: Extent,
+  side: "right" | "left",
+  room: number,
+  rule: number | null,
+): number {
+  if (rule === null) return room;
+  if (side === "right" && hit.right < rule) {
+    return Math.min(room, Math.floor(rule - RULE_CLEAR_PX - hit.right - LABEL_GAP_PX));
+  }
+  if (side === "left" && hit.left > rule) {
+    return Math.min(room, Math.floor(hit.left - LABEL_GAP_PX - (rule + RULE_CLEAR_PX)));
+  }
+  return room;
 }
 
 /** The sides a label can take, best first, each with the room it has inside the plot. */
@@ -219,7 +238,7 @@ function choices(frame: Frame, wanted: number, plotPx: number, rule: number | nu
     const { left, right } = extentOf(frame, side, wanted);
     return side === "left" ? !struck(rule, left, hit.left) : !struck(rule, hit.right, right);
   });
-  const whole = (clear.length ? clear : fits).map(({ side, room }) => ({
+  const whole = clear.map(({ side, room }) => ({
     side,
     label: wanted,
     max: room,
@@ -227,12 +246,48 @@ function choices(frame: Frame, wanted: number, plotPx: number, rule: number | nu
   }));
   if (whole.length) return whole;
   if (frame.period) return [belowChoice(frame, wanted, plotPx, rule)];
-  const [best] = [...sides].sort((a, b) => b.room - a.room);
-  if (best && best.room >= MIN_LABEL_PX) {
-    return [{ side: best.side, label: best.room, max: best.room, shift: 0 }];
+  const sideChoices = sides.map((entry) => ({
+    ...entry,
+    clear: clearSideRoom(hit, entry.side, entry.room, rule),
+  }));
+  const [bestClear] = [...sideChoices].sort((a, b) => b.clear - a.clear);
+  const [bestRaw] = [...sideChoices].sort((a, b) => b.room - a.room);
+  const below = belowChoice(frame, wanted, plotPx, rule);
+  const clearWidth = bestClear ? Math.min(wanted, bestClear.clear) : 0;
+  if (
+    !below.crossed &&
+    below.label >= MIN_LABEL_PX &&
+    (below.label >= wanted || (below.label > clearWidth + 24 && clearWidth < Math.min(wanted, 140)))
+  ) {
+    return [below];
   }
-  const side = best?.side ?? "right";
-  return [{ side, label: MIN_LABEL_PX, max: MIN_LABEL_PX, shift: 0 }];
+  if (bestClear && bestClear.clear >= MIN_LABEL_PX) {
+    const cap = Math.min(wanted, bestClear.clear);
+    return [{ side: bestClear.side, label: cap, max: cap, shift: 0 }];
+  }
+  if (!below.crossed && below.label >= MIN_LABEL_PX) return [below];
+  if (bestRaw && bestRaw.room >= MIN_LABEL_PX) {
+    const cap = Math.min(wanted, bestRaw.room);
+    return [
+      {
+        side: bestRaw.side,
+        label: cap,
+        max: cap,
+        shift: 0,
+        crossed: bestRaw.room > bestRaw.clear,
+      },
+    ];
+  }
+  const side = bestRaw?.side ?? "right";
+  return [
+    {
+      side,
+      label: MIN_LABEL_PX,
+      max: MIN_LABEL_PX,
+      shift: 0,
+      crossed: rule !== null && clearSideRoom(hit, side, MIN_LABEL_PX, rule) < MIN_LABEL_PX,
+    },
+  ];
 }
 
 /** `extra` is the label's extent on the row under the bar, for a `below` label. */
@@ -256,8 +311,8 @@ function slot(rows: Slotted[][], options: Option[]) {
   }
 }
 
-/** A cut label may take any room its row leaves free beside it, up to the plot's edge. */
-function grow(rows: Slotted[][], plotPx: number) {
+/** A cut label may take any room its row leaves free beside it, up to the plot's edge or as-of rule. */
+function grow(rows: Slotted[][], plotPx: number, rule: number | null) {
   for (const row of rows) {
     for (const entry of row) {
       const { item, frame, extent } = entry;
@@ -266,16 +321,27 @@ function grow(rows: Slotted[][], plotPx: number) {
       const rest = row.filter((other) => other !== entry);
       if (item.side === "right") {
         const next = rest.filter((o) => o.extent.left >= hit.right).map((o) => o.extent.left);
+        const boundedByRule = !item.crossed && rule !== null && hit.right < rule;
+        const ruleEdge = boundedByRule ? rule - RULE_CLEAR_PX : Infinity;
         const edge = Math.min(
           plotPx + BOUND_PX + LABEL_GAP_PX,
+          ruleEdge,
           ...next.map((n) => n - LABEL_GAP_PX),
         );
-        item.labelPx = Math.max(item.labelPx, Math.floor(edge - hit.right - LABEL_GAP_PX));
+        const available = Math.floor(edge - hit.right - LABEL_GAP_PX);
+        item.labelPx = boundedByRule
+          ? Math.max(MIN_LABEL_PX, Math.min(item.labelPx, available))
+          : Math.max(item.labelPx, available);
         extent.right = hit.right + LABEL_GAP_PX + item.labelPx;
       } else {
         const prev = rest.filter((o) => o.extent.right <= hit.left).map((o) => o.extent.right);
-        const edge = Math.max(-BOUND_PX, ...prev.map((p) => p + LABEL_GAP_PX));
-        item.labelPx = Math.max(item.labelPx, Math.floor(hit.left - LABEL_GAP_PX - edge));
+        const boundedByRule = !item.crossed && rule !== null && hit.left > rule;
+        const ruleEdge = boundedByRule ? rule + RULE_CLEAR_PX : -Infinity;
+        const edge = Math.max(-BOUND_PX, ruleEdge, ...prev.map((p) => p + LABEL_GAP_PX));
+        const available = Math.floor(hit.left - LABEL_GAP_PX - edge);
+        item.labelPx = boundedByRule
+          ? Math.max(MIN_LABEL_PX, Math.min(item.labelPx, available))
+          : Math.max(item.labelPx, available);
         extent.left = hit.left - LABEL_GAP_PX - item.labelPx;
       }
     }
@@ -335,7 +401,7 @@ function stack(
       if (option.extra) (rows[row + 1] ??= []).push({ extent: option.extra, frame, item });
       return item;
     });
-  if (Number.isFinite(cap)) grow(rows, plotPx);
+  if (Number.isFinite(cap)) grow(rows, plotPx, rule);
   return placed;
 }
 
@@ -358,8 +424,11 @@ function place(
 ): Placed[] {
   const pack = (cap: number) => stack(events, min, range, plotPx, measure, cap, rule);
   let best = pack(Infinity);
-  for (const cap of NARROW_PX) {
-    if (rowCount(best) <= ROW_CAP) break;
+  const compact = plotPx < 700;
+  const rowCap = compact ? 5 : ROW_CAP;
+  const steps = compact ? NARROW_COMPACT_PX : NARROW_PX;
+  for (const cap of steps) {
+    if (rowCount(best) <= rowCap) break;
     const next = pack(cap);
     if (rowCount(next) < rowCount(best)) best = next;
   }
@@ -457,12 +526,14 @@ function usePlotWidth() {
 function EventLabel({
   event,
   side,
+  period,
   px,
   shift,
   crossed,
 }: {
   event: EventRecord;
   side: Side;
+  period: boolean;
   px: number;
   shift: number;
   crossed: boolean;
@@ -478,7 +549,8 @@ function EventLabel({
         // lines pass behind its text, not through it.
         side !== "inside" && !crossed && "bg-surface-card",
         side === "inside" && "top-1/2 left-1.5 -translate-y-1/2 text-caption",
-        side === "below" && "top-[calc(50%+48px)] left-0 -translate-y-1/2 text-left",
+        side === "below" &&
+          cx("top-[calc(50%+48px)] -translate-y-1/2 text-left", period ? "left-0" : "left-1/2"),
         side === "left" && "top-1/2 right-full mr-1.5 -translate-y-1/2 flex-row-reverse text-right",
         side === "right" && "top-1/2 left-full ml-1.5 -translate-y-1/2 text-left",
       )}
@@ -565,7 +637,14 @@ function EventButton({
           <Mark category={category} />
         </span>
       )}
-      <EventLabel event={event} side={side} px={labelPx} shift={shift} crossed={crossed} />
+      <EventLabel
+        event={event}
+        side={side}
+        period={period}
+        px={labelPx}
+        shift={shift}
+        crossed={crossed}
+      />
     </button>
   );
 }
@@ -759,7 +838,13 @@ function HorizontalAxis({
   ];
   const [focused, setFocused] = useState<number | null>(null);
   const stop = focused !== null && drawn.includes(focused) ? focused : drawn[0];
-  const right = asOf !== null && x(asOf.time) > 80;
+  const asOfText = asOf ? `As of ${asOf.label ?? periodLabel(asOf.text, { kind: "as-of" })}` : "";
+  const asOfWidth = asOf ? Math.ceil(measure(asOfText, "tick")) + 16 : 0;
+  const asOfAtPx = asOf !== null ? (x(asOf.time) / 100) * plotPx : 0;
+  const right =
+    asOf !== null &&
+    (x(asOf.time) > 80 ||
+      (asOfAtPx + asOfWidth > plotPx + BOUND_PX && asOfAtPx >= asOfWidth - BOUND_PX));
   const minWidthStyle = hasBreak
     ? minPlotPx > 0
       ? { minWidth: `${String(minPlotPx + EARLIER_COL_PX)}px` }
@@ -814,7 +899,7 @@ function HorizontalAxis({
             <div
               aria-hidden="true"
               className={cx(
-                "pointer-events-none absolute top-6 right-0 bottom-7",
+                "pointer-events-none absolute top-11 right-0 bottom-7",
                 !hasBreak && "left-28",
               )}
               style={hasBreak ? { left: "19rem" } : undefined}
@@ -861,12 +946,12 @@ function HorizontalAxis({
               <div className="relative mx-4 h-full flex-1">
                 <span
                   className={cx(
-                    "absolute top-0 whitespace-nowrap",
+                    "absolute top-0 rounded-ds-xs bg-surface-card whitespace-nowrap",
                     right ? "-translate-x-full pr-1.5" : "pl-1.5",
                   )}
                   style={{ left: `${String(x(asOf.time))}%` }}
                 >
-                  {`As of ${asOf.label ?? periodLabel(asOf.text, { kind: "as-of" })}`}
+                  {asOfText}
                 </span>
               </div>
             </div>

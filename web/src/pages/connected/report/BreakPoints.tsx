@@ -1,10 +1,17 @@
 import { useState, type ReactNode } from "react";
+import { cx } from "@/utils/cx";
 import { displayNumber } from "@/utils/displayNumber";
 import { Segmented } from "@/components/kit/Segmented";
 import type { OutputEntry, Table } from "../publishedReport";
 import { namedTable } from "../reportView";
 import { distinct, sharePosition, ticks as niceTicks } from "../visuals/visualData";
-import { canReadDownside, registerOrTitled, scenarioShareLabel, share } from "./Downside";
+import {
+  canReadDownside,
+  PLAIN_FIGURE,
+  registerOrTitled,
+  scenarioShareLabel,
+  share,
+} from "./Downside";
 import { sourceOf, writtenTable } from "./leads/written";
 import { Bento } from "./overview/Tile";
 import { Legend } from "./leads/kit/marks/Legend";
@@ -273,7 +280,14 @@ export function Ladder({
                 <span className="text-caption wrap-anywhere text-text-tertiary">{rung.detail}</span>
               )}
             </span>
-            <span className="text-right font-mono text-small wrap-anywhere text-text-primary tabular-nums @md:order-3">
+            <span
+              className={cx(
+                "text-right font-mono text-small text-text-primary tabular-nums @md:order-3",
+                typeof rung.figure === "string" && PLAIN_FIGURE.test(rung.figure)
+                  ? "whitespace-nowrap"
+                  : "wrap-anywhere",
+              )}
+            >
               {rung.figure}
             </span>
             {rung.at === null ? (

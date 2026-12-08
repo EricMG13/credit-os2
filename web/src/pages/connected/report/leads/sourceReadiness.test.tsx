@@ -582,4 +582,9 @@ describe("SourceReadinessLead", () => {
     // Text on a phone is the page's caption size or larger, never smaller.
     expect(row.querySelector("[class*='text-[']")).toBeNull();
   });
+  it("W-11: gives Source dates a full-width bento card so timeline labels have room", () => {
+    lead(cp0Entry());
+    const card = regionNamed("Source dates");
+    expect(card).toHaveClass("col-span-12");
+  });
 });
