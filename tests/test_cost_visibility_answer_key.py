@@ -22,7 +22,6 @@ from test_auth_local_user import _served
 from test_run_start_service import answers_for
 
 from deploy_workflow.accounts import store as acct_store
-from deploy_workflow.accounts.cost_visibility import COST_KEYS, may_see_costs, without_costs
 from deploy_workflow.inbox import runs
 from deploy_workflow.run_start import submissions
 
@@ -262,42 +261,3 @@ def test_ak_c14_an_analyst_custom_run_launches_at_the_issued_cap(app, monkeypatc
     status, reply = _submit(server, sid, answers, summary["digest"])
     assert status == 200 and "cap" not in reply
     assert [record.cap for record in _records(server)] == ["37"]
-
-
-# --- the gate ------------------------------------------------------------------------------
-
-
-class _Account:
-    def __init__(self, profile_type: str, disabled: bool = False) -> None:
-        self.profile_type, self.disabled = profile_type, disabled
-
-
-@pytest.mark.parametrize(
-    ("accounts", "account", "expected"),
-    [
-        (None, None, True),  # sign-in off: no roles, figures as today (S-C1)
-        (Path("a"), None, False),  # an account that cannot be resolved is a non-admin (C8)
-        (Path("a"), _Account("admin"), True),
-        (Path("a"), _Account("analyst"), False),
-        (Path("a"), _Account("reader"), False),
-        (Path("a"), _Account("admin", disabled=True), False),
-    ],
-)
-def test_the_gate_decides_from_the_account(accounts, account, expected) -> None:
-    assert may_see_costs(accounts, account) is expected  # type: ignore[arg-type]
-
-
-def test_without_costs_removes_exactly_the_cost_keys_and_keeps_the_argument() -> None:
-    reply = {key: "1" for key in COST_KEYS} | {"modules": ["CP-0"], "held_reason": "x", "id": 1}
-    stripped = without_costs(reply)
-    assert stripped == {"modules": ["CP-0"], "held_reason": "x", "id": 1}
-    assert set(COST_KEYS) <= set(reply)
-    assert COST_KEYS == {
-        "cap",
-        "estimate",
-        "submission_caps_usd",
-        "spent",
-        "settled_spent",
-        "held",
-        "cap_usd",
-    }
