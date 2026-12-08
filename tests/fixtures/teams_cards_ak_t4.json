@@ -1,0 +1,1370 @@
+{
+  "capped": {
+    "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+    "actions": [
+      {
+        "style": "positive",
+        "title": "Run activity",
+        "type": "Action.OpenUrl",
+        "url": ""
+      },
+      {
+        "iconUrl": "icon:Library",
+        "title": "Library",
+        "type": "Action.OpenUrl",
+        "url": ""
+      }
+    ],
+    "body": [
+      {
+        "items": [
+          {
+            "backgroundImage": {
+              "fillMode": "Cover",
+              "horizontalAlignment": "Right",
+              "url": "",
+              "verticalAlignment": "Center"
+            },
+            "bleed": true,
+            "items": [
+              {
+                "altText": "Credit OS",
+                "height": "28px",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Container"
+          },
+          {
+            "bleed": true,
+            "items": [
+              {
+                "altText": "",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "None",
+            "type": "Container"
+          }
+        ],
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "size": "Large",
+                "style": "heading",
+                "text": "Northbridge Holdings",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": true
+              },
+              {
+                "isSubtle": true,
+                "size": "Small",
+                "spacing": "None",
+                "text": "Full credit assessment",
+                "type": "TextBlock",
+                "wrap": true
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "altText": "Capped",
+                "height": "22px",
+                "id": "status",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "type": "ColumnSet"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Started by",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "None",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "Priya R",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "Time",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "Default",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "14:32",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Small",
+        "type": "ColumnSet"
+      },
+      {
+        "backgroundImage": {
+          "fillMode": "RepeatVertically",
+          "horizontalAlignment": "Left",
+          "url": ""
+        },
+        "items": [
+          {
+            "text": "Stopped at run limit before it finished. No report has been published.",
+            "type": "TextBlock",
+            "wrap": true
+          }
+        ],
+        "roundedCorners": true,
+        "spacing": "Medium",
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Modules",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "11 of 14 modules done",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "11/14 modules",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Medium",
+        "type": "ColumnSet"
+      }
+    ],
+    "speak": "Credit OS. The run for Northbridge Holdings stopped. Stopped at run limit before it finished. No report has been published.",
+    "type": "AdaptiveCard",
+    "version": "1.5"
+  },
+  "failed": {
+    "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+    "actions": [
+      {
+        "style": "positive",
+        "title": "Run activity",
+        "type": "Action.OpenUrl",
+        "url": ""
+      },
+      {
+        "iconUrl": "icon:Library",
+        "title": "Library",
+        "type": "Action.OpenUrl",
+        "url": ""
+      }
+    ],
+    "body": [
+      {
+        "items": [
+          {
+            "backgroundImage": {
+              "fillMode": "Cover",
+              "horizontalAlignment": "Right",
+              "url": "",
+              "verticalAlignment": "Center"
+            },
+            "bleed": true,
+            "items": [
+              {
+                "altText": "Credit OS",
+                "height": "28px",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Container"
+          },
+          {
+            "bleed": true,
+            "items": [
+              {
+                "altText": "",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "None",
+            "type": "Container"
+          }
+        ],
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "size": "Large",
+                "style": "heading",
+                "text": "Northbridge Holdings",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": true
+              },
+              {
+                "isSubtle": true,
+                "size": "Small",
+                "spacing": "None",
+                "text": "Full credit assessment",
+                "type": "TextBlock",
+                "wrap": true
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "altText": "Failed",
+                "height": "22px",
+                "id": "status",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "type": "ColumnSet"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Started by",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "None",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "Priya R",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "Time",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "Default",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "14:32",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Small",
+        "type": "ColumnSet"
+      },
+      {
+        "backgroundImage": {
+          "fillMode": "RepeatVertically",
+          "horizontalAlignment": "Left",
+          "url": ""
+        },
+        "items": [
+          {
+            "text": "The run failed before it finished. No report has been published.",
+            "type": "TextBlock",
+            "wrap": true
+          }
+        ],
+        "roundedCorners": true,
+        "spacing": "Medium",
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Modules",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "11 of 14 modules done",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "11/14 modules",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Medium",
+        "type": "ColumnSet"
+      }
+    ],
+    "speak": "Credit OS. The run for Northbridge Holdings stopped. The run failed before it finished. No report has been published.",
+    "type": "AdaptiveCard",
+    "version": "1.5"
+  },
+  "finished": {
+    "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+    "actions": [
+      {
+        "style": "positive",
+        "title": "Open report",
+        "type": "Action.OpenUrl",
+        "url": ""
+      },
+      {
+        "iconUrl": "icon:Library",
+        "title": "Library",
+        "type": "Action.OpenUrl",
+        "url": ""
+      }
+    ],
+    "body": [
+      {
+        "items": [
+          {
+            "backgroundImage": {
+              "fillMode": "Cover",
+              "horizontalAlignment": "Right",
+              "url": "",
+              "verticalAlignment": "Center"
+            },
+            "bleed": true,
+            "items": [
+              {
+                "altText": "Credit OS",
+                "height": "28px",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Container"
+          },
+          {
+            "bleed": true,
+            "items": [
+              {
+                "altText": "",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "None",
+            "type": "Container"
+          }
+        ],
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "size": "Large",
+                "style": "heading",
+                "text": "Northbridge Holdings",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": true
+              },
+              {
+                "isSubtle": true,
+                "size": "Small",
+                "spacing": "None",
+                "text": "Full credit assessment",
+                "type": "TextBlock",
+                "wrap": true
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "altText": "Finished",
+                "height": "22px",
+                "id": "status",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "type": "ColumnSet"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Started by",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "None",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "Priya R",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "Time",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "Default",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "14:32",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "Modules",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "Default",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "14/14 modules",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Small",
+        "type": "ColumnSet"
+      },
+      {
+        "backgroundImage": {
+          "fillMode": "RepeatVertically",
+          "horizontalAlignment": "Left",
+          "url": ""
+        },
+        "items": [
+          {
+            "text": "Northbridge leverage is stable at 3.1x and the covenant has headroom.",
+            "type": "TextBlock",
+            "wrap": true
+          }
+        ],
+        "roundedCorners": true,
+        "spacing": "Medium",
+        "type": "Container"
+      }
+    ],
+    "speak": "Credit OS. The report for Northbridge Holdings is ready.",
+    "type": "AdaptiveCard",
+    "version": "1.5"
+  },
+  "interrupted": {
+    "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+    "actions": [
+      {
+        "style": "positive",
+        "title": "Run activity",
+        "type": "Action.OpenUrl",
+        "url": ""
+      },
+      {
+        "iconUrl": "icon:Library",
+        "title": "Library",
+        "type": "Action.OpenUrl",
+        "url": ""
+      }
+    ],
+    "body": [
+      {
+        "items": [
+          {
+            "backgroundImage": {
+              "fillMode": "Cover",
+              "horizontalAlignment": "Right",
+              "url": "",
+              "verticalAlignment": "Center"
+            },
+            "bleed": true,
+            "items": [
+              {
+                "altText": "Credit OS",
+                "height": "28px",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Container"
+          },
+          {
+            "bleed": true,
+            "items": [
+              {
+                "altText": "",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "None",
+            "type": "Container"
+          }
+        ],
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "size": "Large",
+                "style": "heading",
+                "text": "Northbridge Holdings",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": true
+              },
+              {
+                "isSubtle": true,
+                "size": "Small",
+                "spacing": "None",
+                "text": "Full credit assessment",
+                "type": "TextBlock",
+                "wrap": true
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "altText": "Interrupted",
+                "height": "22px",
+                "id": "status",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "type": "ColumnSet"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Started by",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "None",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "Priya R",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "Time",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "Default",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "14:32",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Small",
+        "type": "ColumnSet"
+      },
+      {
+        "backgroundImage": {
+          "fillMode": "RepeatVertically",
+          "horizontalAlignment": "Left",
+          "url": ""
+        },
+        "items": [
+          {
+            "text": "The run was interrupted before it finished. No report has been published.",
+            "type": "TextBlock",
+            "wrap": true
+          }
+        ],
+        "roundedCorners": true,
+        "spacing": "Medium",
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Modules",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "11 of 14 modules done",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "11/14 modules",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Medium",
+        "type": "ColumnSet"
+      }
+    ],
+    "speak": "Credit OS. The run for Northbridge Holdings stopped. The run was interrupted before it finished. No report has been published.",
+    "type": "AdaptiveCard",
+    "version": "1.5"
+  },
+  "rejected": {
+    "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+    "actions": [
+      {
+        "style": "positive",
+        "title": "Run activity",
+        "type": "Action.OpenUrl",
+        "url": ""
+      },
+      {
+        "iconUrl": "icon:Library",
+        "title": "Library",
+        "type": "Action.OpenUrl",
+        "url": ""
+      }
+    ],
+    "body": [
+      {
+        "items": [
+          {
+            "backgroundImage": {
+              "fillMode": "Cover",
+              "horizontalAlignment": "Right",
+              "url": "",
+              "verticalAlignment": "Center"
+            },
+            "bleed": true,
+            "items": [
+              {
+                "altText": "Credit OS",
+                "height": "28px",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Container"
+          },
+          {
+            "bleed": true,
+            "items": [
+              {
+                "altText": "",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "None",
+            "type": "Container"
+          }
+        ],
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "size": "Large",
+                "style": "heading",
+                "text": "Northbridge Holdings",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": true
+              },
+              {
+                "isSubtle": true,
+                "size": "Small",
+                "spacing": "None",
+                "text": "Full credit assessment",
+                "type": "TextBlock",
+                "wrap": true
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "altText": "Rejected",
+                "height": "22px",
+                "id": "status",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "type": "ColumnSet"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Started by",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "None",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "Priya R",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "Time",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "Default",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "14:32",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Small",
+        "type": "ColumnSet"
+      },
+      {
+        "backgroundImage": {
+          "fillMode": "RepeatVertically",
+          "horizontalAlignment": "Left",
+          "url": ""
+        },
+        "items": [
+          {
+            "text": "The run was not accepted. No report has been published.",
+            "type": "TextBlock",
+            "wrap": true
+          }
+        ],
+        "roundedCorners": true,
+        "spacing": "Medium",
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Modules",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "11 of 14 modules done",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "11/14 modules",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Medium",
+        "type": "ColumnSet"
+      }
+    ],
+    "speak": "Credit OS. The run for Northbridge Holdings stopped. The run was not accepted. No report has been published.",
+    "type": "AdaptiveCard",
+    "version": "1.5"
+  },
+  "started": {
+    "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+    "actions": [
+      {
+        "style": "positive",
+        "title": "Watch run",
+        "type": "Action.OpenUrl",
+        "url": ""
+      },
+      {
+        "iconUrl": "icon:Library",
+        "title": "Library",
+        "type": "Action.OpenUrl",
+        "url": ""
+      }
+    ],
+    "body": [
+      {
+        "items": [
+          {
+            "backgroundImage": {
+              "fillMode": "Cover",
+              "horizontalAlignment": "Right",
+              "url": "",
+              "verticalAlignment": "Center"
+            },
+            "bleed": true,
+            "items": [
+              {
+                "altText": "Credit OS",
+                "height": "28px",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Container"
+          },
+          {
+            "bleed": true,
+            "items": [
+              {
+                "altText": "",
+                "size": "Stretch",
+                "spacing": "None",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "spacing": "None",
+            "type": "Container"
+          }
+        ],
+        "type": "Container"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "size": "Large",
+                "style": "heading",
+                "text": "Northbridge Holdings",
+                "type": "TextBlock",
+                "weight": "Bolder",
+                "wrap": true
+              },
+              {
+                "isSubtle": true,
+                "size": "Small",
+                "spacing": "None",
+                "text": "Full credit assessment",
+                "type": "TextBlock",
+                "wrap": true
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "stretch"
+          },
+          {
+            "items": [
+              {
+                "altText": "Running",
+                "height": "22px",
+                "id": "status",
+                "type": "Image",
+                "url": ""
+              }
+            ],
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "type": "ColumnSet"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Started by",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "None",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "Priya R",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "Time",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "Default",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "13:45",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Small",
+        "type": "ColumnSet"
+      },
+      {
+        "columns": [
+          {
+            "items": [
+              {
+                "altText": "Documents",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "None",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "4 docs",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "altText": "Modules",
+                "height": "14px",
+                "type": "Image",
+                "url": "",
+                "width": "14px"
+              }
+            ],
+            "spacing": "Default",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          },
+          {
+            "items": [
+              {
+                "size": "Small",
+                "text": "14 modules",
+                "type": "TextBlock",
+                "wrap": false
+              }
+            ],
+            "spacing": "Small",
+            "type": "Column",
+            "verticalContentAlignment": "Center",
+            "width": "auto"
+          }
+        ],
+        "spacing": "Small",
+        "type": "ColumnSet"
+      }
+    ],
+    "speak": "Credit OS. Run started for Northbridge Holdings.",
+    "type": "AdaptiveCard",
+    "version": "1.5"
+  }
+}

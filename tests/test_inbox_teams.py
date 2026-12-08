@@ -11,6 +11,7 @@ import json
 import logging
 import tempfile
 import threading
+import typing
 import zlib
 from collections.abc import Iterator
 from dataclasses import replace
@@ -27,7 +28,7 @@ from inbox_fixtures import pump, settings, status, submit_run
 from deploy_vii.contracts import PATHWAY_MODULES
 from deploy_workflow.inbox import runs as runs_module
 from deploy_workflow.inbox import scheduler as scheduler_module
-from deploy_workflow.inbox import teams
+from deploy_workflow.inbox import teams, teams_brand
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.runs import Record
 from deploy_workflow.inbox.scheduler import Scheduler
@@ -1048,3 +1049,31 @@ def test_a_brand_shape_is_drawn_in_the_nearest_palette_colour_of_its_state(state
     solid = colours[list(alpha).index(255)]
     grid = (0, 85, 170, 255)
     assert solid == tuple(min(grid, key=lambda level, c=c: abs(level - c)) for c in target)
+
+
+def test_the_icon_names_are_exactly_the_generated_icons():
+    assert set(typing.get_args(teams.IconName)) == set(teams_brand.ICONS)
+
+
+def _blank_urls(part: Any) -> Any:
+    if isinstance(part, dict):
+        return {k: "" if k == "url" else _blank_urls(v) for k, v in part.items()}
+    if isinstance(part, list):
+        return [_blank_urls(v) for v in part]
+    return part
+
+
+def test_every_card_matches_the_golden_made_from_mains_cards():
+    """AK-T4: main's cards for the same records, less the cap item and the capped sentence."""
+    lead = "Northbridge leverage is stable at 3.1x and the covenant has headroom."
+    ended = "2026-11-16T14:32:00Z"
+    cards = {
+        "started": teams.started_card(record(), LINK, 14),
+        "finished": teams.finished_card(
+            record(status="finished", ended_at=ended), LINK, (14, 14), lead
+        ),
+    }
+    for state in ("capped", "failed", "interrupted", "rejected"):
+        cards[state] = teams.stopped_card(record(status=state, ended_at=ended), LINK, (11, 14))
+    golden = json.loads((Path(__file__).parent / "fixtures" / "teams_cards_ak_t4.json").read_text())
+    assert _blank_urls(cards) == golden

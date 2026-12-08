@@ -38,7 +38,10 @@ const SHAPES = {
   pause:
     '<rect x="1.5" y="1" width="2.5" height="8" fill="currentColor"/><rect x="6" y="1" width="2.5" height="8" fill="currentColor"/>',
 };
-// Tone -> [text, fill, edge, mark], the app's status colours (web/src/styles/theme.css).
+// Tone -> [text, fill, edge, mark]: the app's status tokens in web/src/styles/theme.css
+// (--color-{success,warning,error}-{text,fill,edge,mark}), except the warning mark, which is
+// #b45309 (DESIGN.md amber; spec AK-T2's capped/interrupted colour), not theme.css's
+// --color-warning-mark #ea580c. `action` reuses the success tone.
 const TONES = {
   success: ["#1e40af", "#eff6ff", "#bfdbfe", "#1d4ed8"],
   warning: ["#9a3412", "#fff7ed", "#fed7aa", "#b45309"],

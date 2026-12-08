@@ -48,7 +48,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 from deploy_vii import report_view
 from deploy_vii.registry import plan
@@ -63,6 +63,7 @@ from deploy_workflow.run_events import EVENTS, read_events
 WEBHOOK_VARIABLE = TEAMS_WEBHOOK_VARIABLE
 LINK_VARIABLE = "CREDIT_OS_TEAMS_LINK"
 SLOTS = (9, 13, 17, 21)  # UK hours a summary is due, Monday to Friday
+IconName = Literal["person", "clock", "document", "layers"]  # the keys of teams_brand.ICONS
 FINISHED_SHOWN = 5  # the summary lists this many finished runs, then counts the rest
 # The other groups are cut too, and rows stop where the posted card would pass _CARD_BYTES:
 # Teams refuses a card of about 25 KB, and a summary row is about 1.6 KB.
@@ -295,7 +296,7 @@ def _image(url: str, alt: str, height: str, **more: Any) -> Card:
     return {"type": "Image", "url": url, "altText": alt, "height": height, **more}
 
 
-def _icon(name: str, alt: str) -> Card:
+def _icon(name: IconName, alt: str) -> Card:
     return _image(ICONS[name], alt, "14px", width="14px")
 
 
@@ -386,7 +387,7 @@ def _title(name: str, sub: str, right: Card) -> Card:
     }
 
 
-def _meta(items: Sequence[tuple[str, str, str]]) -> list[Card]:
+def _meta(items: Sequence[tuple[IconName, str, str]]) -> list[Card]:
     """One line of icon and value pairs; no line at all when there is nothing to show."""
     columns: list[Card] = []
     for icon, alt, text in items:
@@ -436,8 +437,11 @@ def _issuer(record: Record) -> str:
     return record.issuer_name or record.issuer_id or "Unnamed issuer"
 
 
-def _who_when(record: Record, at: str) -> list[tuple[str, str, str]]:
-    found = [("person", "Started by", record.submitted_by), ("clock", "Time", _clock(at))]
+def _who_when(record: Record, at: str) -> list[tuple[IconName, str, str]]:
+    found: list[tuple[IconName, str, str]] = [
+        ("person", "Started by", record.submitted_by),
+        ("clock", "Time", _clock(at)),
+    ]
     return [(icon, alt, text) for icon, alt, text in found if text]
 
 
@@ -468,7 +472,7 @@ def progress(layout: Layout, record: Record) -> tuple[int, int]:
 
 
 def started_card(record: Record, link: Links, modules: int) -> Card:
-    counts = [
+    counts: list[tuple[IconName, str, str]] = [
         ("document", "Documents", f"{len(record.files)} docs"),
         ("layers", "Modules", f"{modules} modules"),
     ]
@@ -482,7 +486,7 @@ def started_card(record: Record, link: Links, modules: int) -> Card:
 
 
 def finished_card(record: Record, link: Links, done: tuple[int, int], lead: str) -> Card:
-    modules = ("layers", "Modules", f"{done[0]}/{done[1]} modules")
+    modules: tuple[IconName, str, str] = ("layers", "Modules", f"{done[0]}/{done[1]} modules")
     meta = [*_who_when(record, record.ended_at), modules]
     body = [_title(_issuer(record), _pathway(record), _pill("finished")), *_meta(meta)]
     if lead:
