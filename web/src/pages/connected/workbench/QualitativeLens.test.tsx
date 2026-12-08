@@ -247,3 +247,74 @@ it("keeps live events with mid-sentence 'excluded' on the timeline", () => {
   ).toBeVisible();
   expect(within(tl).queryByRole("alert")).toBeNull();
 });
+
+it("caps unsearched passages at 5 with accessible toggle, strips **bold**, and avoids wrap-anywhere on issuer header", () => {
+  const passages = [
+    "**We view Allison Transmission** as cash-generative.",
+    "Passage two with **strong** margins.",
+    "Passage three liquidity.",
+    "Passage four leverage.",
+    "Passage five maturity.",
+    "Passage six hidden initially.",
+    "Passage seven also hidden with targetkeyword.",
+  ];
+  renderLens([
+    {
+      key: "alsn",
+      name: "Allison Transmission Holdings, Inc.",
+      runAsOf: "2026-09-30",
+      qualitativeText: passages.join("\n"),
+    },
+  ]);
+  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  expect(within(grid).getByText("1 issuer · 7 passages")).toBeVisible();
+  const issuerTh = within(grid).getByText("Allison Transmission Holdings, Inc.").closest("th");
+  expect(issuerTh).not.toBeNull();
+  expect(issuerTh).toHaveClass("break-words", "min-w-36");
+  expect(issuerTh).not.toHaveClass("wrap-anywhere");
+  expect(grid.textContent).not.toContain("**");
+  expect(within(grid).getByText("We view Allison Transmission as cash-generative.")).toBeVisible();
+  expect(within(grid).getByText("Passage five maturity.")).toBeVisible();
+  expect(within(grid).queryByText("Passage six hidden initially.")).toBeNull();
+  expect(within(grid).queryByText("Passage seven also hidden with targetkeyword.")).toBeNull();
+
+  const toggle = within(grid).getByRole("button", { name: "Show all 7 passages" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle);
+  expect(within(grid).getByText("Passage six hidden initially.")).toBeVisible();
+  expect(within(grid).getByText("Passage seven also hidden with targetkeyword.")).toBeVisible();
+  const collapse = within(grid).getByRole("button", { name: "Show fewer passages" });
+  expect(collapse).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(collapse);
+  expect(within(grid).queryByText("Passage six hidden initially.")).toBeNull();
+
+  fireEvent.change(screen.getByLabelText("Search passages"), {
+    target: { value: "targetkeyword" },
+  });
+  expect(
+    within(grid).getByText(
+      (_, el) =>
+        el?.tagName === "P" && el.textContent === "Passage seven also hidden with targetkeyword.",
+    ),
+  ).toBeVisible();
+  expect(grid.querySelector("mark")).toHaveTextContent("targetkeyword");
+});
+
+it("strips inline markdown in search haystack so terms spanning bold boundaries match", () => {
+  renderLens([
+    {
+      key: "alsn",
+      name: "ALSN",
+      runAsOf: "2026-09-30",
+      qualitativeText: "**We view** **Alli**son as cash-generative.",
+    },
+  ]);
+  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const input = screen.getByLabelText("Search passages");
+  fireEvent.change(input, { target: { value: "view Allison" } });
+  expect(within(grid).getByText("1 of 1 issuers · 2 literal matches")).toBeVisible();
+  expect(Array.from(grid.querySelectorAll("mark"), (m) => m.textContent)).toEqual([
+    "view",
+    "Allison",
+  ]);
+});
