@@ -2241,3 +2241,51 @@ def test_t44_gross_profit_aliases_and_mixed_units_are_checked():
     mixed_issues = [i for i in _cp1_issues(bad) if "Gross profit" in i]
     assert len(mixed_issues) == 1, mixed_issues
     named(mixed_issues[0], "FY2024", "in millions", "1,529")
+
+
+def test_t44_gross_profit_skips_arithmetic_when_units_mix_known_and_unknown():
+    # Mixed known (millions / thousands) and unknown (US$m -> None) units must not fall through
+    # to an unscaled raw comparison like 3,225 - 1,696,000.
+    base = (
+        build(
+            income={
+                "Net sales": ("3,225", "3,010"),
+                "Cost of sales": ("1,696,000", "1,547,000"),
+                "Gross profit": ("1,529", "1,463"),
+                "EBITDA (Reported)": ("3,813", "3,148"),
+            }
+        )
+        .replace(
+            "| Cost of sales | 1,696,000 | 1,547,000 | USD millions |",
+            "| Cost of sales | 1,696,000 | 1,547,000 | USD thousands |",
+        )
+        .replace(
+            "| Gross profit | 1,529 | 1,463 | USD millions |",
+            "| Gross profit | 1,529 | 1,463 | US$m |",
+        )
+    )
+    issues = _cp1_issues(base)
+    assert [i for i in issues if "Gross profit" in i] == []
+    assert [i for i in issues if check.IDENTITY in i] == []
+
+    # When all three rows share an unparseable unit (pers == [None, None, None]), compare as before.
+    all_unknown = build(
+        income={
+            "Net sales": ("3,225", "3,010"),
+            "Cost of sales": ("1,547", "1,547"),
+            "Gross profit": ("1,529", "1,463"),
+            "EBITDA (Reported)": ("3,813", "3,148"),
+        }
+    )
+    for line_item, a, b in (
+        ("Net sales", "3,225", "3,010"),
+        ("Cost of sales", "1,547", "1,547"),
+        ("Gross profit", "1,529", "1,463"),
+    ):
+        all_unknown = all_unknown.replace(
+            f"| {line_item} | {a} | {b} | {UNIT} |",
+            f"| {line_item} | {a} | {b} | US$m |",
+        )
+    gp_issues = [i for i in _cp1_issues(all_unknown) if check.IDENTITY in i and "Gross profit" in i]
+    assert len(gp_issues) == 1, gp_issues
+    named(gp_issues[0], "FY2024", "1,678", "1,529")

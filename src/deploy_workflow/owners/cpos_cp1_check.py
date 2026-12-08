@@ -1222,6 +1222,8 @@ def _gross_profit_mismatch(
     if rev is None or cost is None or gp is None:
         return None
     pers = [income.per(rev_label), income.per(cost_label), income.per(gp_label)]
+    if None in pers and len(set(pers)) > 1:
+        return None
     if None not in pers and len(set(pers)) > 1:
         rev_v, cost_v, gp_v = _in_millions([rev, cost, gp], pers)
         expected = _EXACT.add(rev_v, -cost_v if cost_v >= 0 else cost_v)

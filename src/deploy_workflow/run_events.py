@@ -226,8 +226,6 @@ def stop_fields(error: BaseException) -> dict[str, str]:
 
 
 def _message_stop_reason(message: str) -> str | None:
-    if "compact prompt exceeds" in message.lower():
-        return "context_limit"
     if message.startswith("cpos_live_stopped"):
         return "budget" if "overrun=True" in message else "provider"
     for prefixes, code in (
@@ -236,6 +234,8 @@ def _message_stop_reason(message: str) -> str | None:
     ):
         if message.startswith(prefixes):
             return code
+    if "compact prompt exceeds" in message.lower():
+        return "context_limit"
     return None
 
 
