@@ -2018,6 +2018,13 @@ def _lead_problem(paragraph: list[_Line]) -> str | None:
         if not _is_bare_prose_year(fig)
     ]
     shown = [fig for fig in _figures(lead, passage=True) if not _is_bare_prose_year(fig)]
+    body_text = " ".join(line.text for line in body)
+    if any(
+        not re.search(rf"(?<![\d.]){fig.number}(?![\d])", body_text)
+        for fig in _figures(lead, passage=True)
+        if _is_bare_prose_year(fig)
+    ):
+        return "name only years the paragraph states"
     if written and not shown:
         return "include a stated figure from the paragraph in the lead"
     if any(_fidelity_problem(figure, written) is not None for figure in shown):
