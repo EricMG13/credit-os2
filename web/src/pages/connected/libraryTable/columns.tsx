@@ -57,13 +57,20 @@ function textCell(
   field: string,
   read: (row: LibraryTableRow) => string | null,
 ) {
+  const sector = field === "sectorL1" || field === "sectorL2";
   return issuerCell(({ row }) => {
     const value = read(row);
     if (value === null) return missing(render, row, field);
     const note = row.gaps?.find((gap) => gap.field === field && gap.besideValue);
     return (
-      <span className="inline-flex items-center gap-2 whitespace-nowrap">
-        <span>{value}</span>
+      <span className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap">
+        {sector ? (
+          <span title={value} className="max-w-[10rem] truncate">
+            {value}
+          </span>
+        ) : (
+          <span>{value}</span>
+        )}
         {row.stale ? <StaleMark /> : null}
         {note ? render.gap?.(row, field, note.reason, true) : null}
       </span>
@@ -144,8 +151,8 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
       cell: issuerCell((display) => {
         const report = [display.row.pathway, display.row.period].filter(Boolean).join(" · ");
         return (
-          <span className="inline-flex items-center gap-2 whitespace-nowrap">
-            <span className="max-w-[14rem] truncate" title={report}>
+          <span className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap">
+            <span className="max-w-[11rem] truncate" title={report}>
               {report}
             </span>
             {render.state(display.row)}
@@ -206,9 +213,9 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
         !row.nextEvent ? (
           nextEventWords(render, row)
         ) : (
-          <span className="inline-flex items-center gap-2 whitespace-nowrap">
+          <span className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap">
             <span>{asOfDate(row.nextEvent.date)}</span>
-            <span title={row.nextEvent.label} className="max-w-[12rem] truncate">
+            <span title={row.nextEvent.label} className="max-w-[10rem] truncate">
               {row.nextEvent.label}
             </span>
             {qualified(render, row)}

@@ -273,7 +273,7 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
   const canStart = useCanStart(readOnly, Boolean(value?.preview));
   const empty = value === null || value?.catalogue.real.length === 0;
   return (
-    <Tabs selectedKey={tab} onSelectionChange={select}>
+    <Tabs selectedKey={tab} onSelectionChange={select} className="min-w-0">
       <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--cs-border)] pb-2">
         <h1 className="cs-heading font-display text-h1 text-text-primary">Library</h1>
         <TabList aria-label="Library sections" className={TAB_LIST}>
@@ -284,11 +284,11 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
           ))}
         </TabList>
       </header>
-      <TabPanel id="evidence" className="mt-2 grid gap-2">
+      <TabPanel id="evidence" className="mt-2 grid min-w-0 gap-2">
         {tab === "evidence" && <EvidenceHubTab />}
       </TabPanel>
-      <TabPanel id="issuers">
-        <section className="mt-2 grid gap-2">
+      <TabPanel id="issuers" className="min-w-0">
+        <section className="mt-2 grid min-w-0 gap-2">
           {problem && (
             <CleanErrorState
               title={PROBLEMS[problem].title}
