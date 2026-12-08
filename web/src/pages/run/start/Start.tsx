@@ -110,8 +110,8 @@ export function SubmitConfirmation({
         <Modal className="max-w-100">
           <Dialog>
             {({ close }) => (
-              <div className="flex flex-col gap-8 p-6">
-                <div className="flex flex-col gap-4">
+              <div className="flex max-h-[inherit] flex-col">
+                <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 pb-4">
                   <FeaturedIcon
                     color={noCost ? "brand" : "warning"}
                     size="md"
@@ -145,7 +145,7 @@ export function SubmitConfirmation({
                     </dl>
                   )}
                 </div>
-                <div className="flex flex-col gap-3 sm:flex-row">
+                <div className="sticky bottom-0 flex flex-col gap-3 border-t border-border-hairline bg-primary px-6 py-4 sm:flex-row">
                   <CancelButton onPress={close} />
                   <Button
                     className="max-[480px]:min-h-11 sm:flex-1"

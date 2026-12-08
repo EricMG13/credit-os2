@@ -219,6 +219,26 @@ describe("Documents step: the labelled fields", () => {
     expect(screen.getAllByText("Required")).toHaveLength(4);
     expect(screen.queryByText("*")).toBeNull();
   });
+
+  it("applies AA semantic placeholder token on text fields so placeholders do not fall back to 3.7:1", () => {
+    renderStep(makeView());
+    for (const name of ["Issuer name", "Issuer ID", "Your name"]) {
+      expect(screen.getByLabelText(name).className).toContain("placeholder:text-text-secondary");
+    }
+  });
+
+  it("explains why Inspect documents is disabled beside the button until documents are added", () => {
+    renderStep(makeView({ canRead: false }));
+    const inspect = screen.getByRole("button", { name: "Inspect documents" });
+    expect(inspect).toBeDisabled();
+    expect(inspect).toHaveAccessibleDescription(/Add at least one issuer document to inspect/);
+    cleanup();
+    renderStep(makeView({ canRead: true }));
+    const enabledInspect = screen.getByRole("button", { name: "Inspect documents" });
+    expect(enabledInspect).toBeEnabled();
+    expect(screen.queryByText(/Add at least one issuer document to inspect/)).toBeNull();
+    expect(screen.getByText("Optional. Continue reads the documents too.")).toBeVisible();
+  });
 });
 
 describe("Documents step: optional portfolios", () => {

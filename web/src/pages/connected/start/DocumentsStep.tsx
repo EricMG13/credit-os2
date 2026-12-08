@@ -432,13 +432,19 @@ export function DocumentFields({
           <Button
             color="secondary"
             className={TARGET}
+            aria-describedby={!view.canRead ? "run-inspect-hint" : undefined}
             isDisabled={!view.canRead || view.busy !== undefined}
             onPress={view.inspectDocuments}
           >
             {view.busy === "documents" ? "Reading documents…" : "Inspect documents"}
           </Button>
-          <p className="text-small text-text-tertiary">
-            Optional. Continue reads the documents too.
+          <p
+            id={!view.canRead ? "run-inspect-hint" : undefined}
+            className="text-small text-text-tertiary"
+          >
+            {!view.canRead
+              ? "Add at least one issuer document to inspect. Optional — Continue reads the documents too."
+              : "Optional. Continue reads the documents too."}
           </p>
         </div>
         <p role="status" className="text-small text-text-small-strong empty:hidden">

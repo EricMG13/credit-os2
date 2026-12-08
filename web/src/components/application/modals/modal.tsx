@@ -37,8 +37,8 @@ export const Modal = (props: AriaModalOverlayProps) => (
     className={(state) =>
       cx(
         "w-full rounded-ds-lg bg-primary align-middle shadow-2 outline-hidden max-sm:overflow-y-auto",
-        // Max height based on parent's vertical padding
-        "max-h-[calc(var(--visual-viewport-height)-var(--modal-pt)-var(--modal-pb))]",
+        // Max height bounded to 85vh and visual viewport so tall dialogs scroll smoothly.
+        "max-h-[min(85vh,calc(var(--visual-viewport-height,100vh)-var(--modal-pt)-var(--modal-pb)))] overflow-hidden",
         // Animations
         state.isEntering && "duration-200 ease-out animate-in zoom-in-95",
         state.isExiting && "duration-200 ease-in animate-out zoom-out-95",

@@ -157,5 +157,8 @@ describe("the readiness rail", () => {
     const cap = screen.getByText("USD 30.00", { exact: true });
     expect(cap).toHaveClass("font-mono", "text-h4");
     expect(cap).not.toHaveClass("text-metric");
+    const aside = screen.getByRole("complementary", { name: "Readiness" });
+    expect(aside.className).toContain("xl:max-h-[calc(100dvh-2rem)]");
+    expect(aside.className).toContain("xl:overflow-y-auto");
   });
 });

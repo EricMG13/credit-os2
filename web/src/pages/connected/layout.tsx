@@ -5,7 +5,7 @@ export const card =
   "cs-standard-card flex flex-col rounded-ds-lg border border-border-subtle bg-surface-card shadow-1";
 export const heading = "min-w-0 font-display text-h3 text-balance wrap-anywhere text-text-primary";
 export const field =
-  "w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-text-primary aria-invalid:border-error-mark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+  "w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-text-primary placeholder:text-text-secondary aria-invalid:border-error-mark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 export const label = "flex min-w-0 flex-col gap-1.5 text-sm font-medium text-text-primary";
 
 export function Breadcrumb({
