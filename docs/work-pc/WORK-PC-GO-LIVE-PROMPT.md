@@ -285,6 +285,11 @@ approved the alternative. An integration that is neither live nor replaced block
 | Credit Screening | A different issuer | USD 10 |
 | Lite rerun, to prove Run changes (CP-8) | The Deep issuer again, adding its 2026 documents | USD 20 |
 
+A Custom selection is not one of the four paid runs here; prepare it without `--live` (Report row
+R3). Its cap is the sum of its modules' estimates plus one call's hold, rounded up to the whole
+dollar, at most USD 50 ([custom-routing ruling](../rulings/2026-11-26-custom-routing.md)); it launches at
+that cap, never at the table's 50.
+
 For each: prepare the run, stop at the summary, and hand over to a person. After that person has
 approved the summary and gate 2 is given, the person, signed in as an Admin, presses Submit. Then reconcile the retained
 requests and responses, the model and effort used, tool calls, recorded spend against the cap, the
