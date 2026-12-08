@@ -18,10 +18,11 @@ import type { LeadProps } from "../types";
 const TITLE = "Margins and KPIs";
 const DASH = "–";
 const HEADINGS = ["T4.10 KPI dashboard", "KPI dashboard"];
+const LABEL_PERCENT = /\((?:[^)]*,\s*)?%\)\s*$/u;
 
-function percent(written: string) {
+function percent(written: string, declaredPercent = false) {
   const amount = written.replace(/%(\)?)$/u, "$1");
-  if (amount === written) return null;
+  if (amount === written && !declaredPercent) return null;
   const parsed = readDecimal(amount);
   if (!parsed) return null;
   return { exact: decimalText(parsed.n, parsed.places) };
@@ -78,9 +79,10 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">, kind: PeriodKin
   const rows = table.rows.flatMap(({ cells, line }) => {
     const label = cells[metric]?.trim();
     if (cells[category]?.trim().toLowerCase() !== "margin" || !label) return [];
+    const declaredPercent = LABEL_PERCENT.test(label);
     const levels = columns.map(({ item }) => {
       const written = cells[item]?.trim() ?? "";
-      return { written, read: percent(written) };
+      return { written, read: percent(written, declaredPercent) };
     });
     const [before, after] = levels.map(({ read }) => read);
     const exact = comparable && before && after ? exactDifference(after.exact, before.exact) : null;

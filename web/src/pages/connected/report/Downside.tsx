@@ -30,16 +30,16 @@ import {
   type DownsideReference,
 } from "./downsideReferences";
 
-const SCENARIOS = [
+const SCENARIOS_COMMON = [
   "Scenario ID",
   "Name",
-  "EBITDA decline s",
-  "Cash-interest increase k",
   "Anchor",
   "What the assumption leaves out",
   "Category",
   "Confidence",
-];
+] as const;
+const DECLINE_HEADERS = ["EBITDA decline s", "EBITDA decline (s)"] as const;
+const INTEREST_HEADERS = ["Cash-interest increase k", "Cash-interest increase (k)"] as const;
 const RESULTS = "T2DS.4 Stressed flows and metrics";
 const TYPED_SCENARIOS = [
   "Scenario ID",
@@ -93,18 +93,35 @@ export function registerOrTitled(
   return source === "id" ? undefined : namedTable(entry, title, headers);
 }
 
+function firstHeaderIndex(headers: readonly string[], names: readonly string[]) {
+  for (const name of names) {
+    const index = headers.indexOf(name);
+    if (index >= 0) return index;
+  }
+  return -1;
+}
+
+function hasScenarioHeaders(headers: readonly string[]) {
+  return (
+    SCENARIOS_COMMON.every((name) => headers.includes(name)) &&
+    firstHeaderIndex(headers, DECLINE_HEADERS) >= 0 &&
+    firstHeaderIndex(headers, INTEREST_HEADERS) >= 0
+  );
+}
+
 /**
  * One T2DS.1 row read by header name, so an optional column (`Designation`, written after `Name`
  * since the CP-2A designation contract) leaves every case as it was.
  */
 function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
   const at = (name: string) => cells[headers.indexOf(name)] ?? "";
+  const ofAny = (names: readonly string[]) => cells[firstHeaderIndex(headers, names)] ?? "";
   return {
     line,
     id: at("Scenario ID"),
     name: at("Name"),
-    decline: at("EBITDA decline s"),
-    interest: at("Cash-interest increase k"),
+    decline: ofAny(DECLINE_HEADERS),
+    interest: ofAny(INTEREST_HEADERS),
     anchor: at("Anchor"),
     scope: at("What the assumption leaves out"),
     category: at("Category"),
@@ -189,19 +206,22 @@ export function canReadDownside(entry: OutputEntry) {
 }
 
 /**
- * The results as the module may write them, one row per case (`Case | <measure> … | Source`), turned
- * into one row per measure (`Metric | <case> … | Source`) with every cell as written.
+ * The results as the module may write them, one row per case (`Case | <measure> … | Source`) or
+ * per scenario (`Scenario ID | Name | <measure> … | Source`), turned into one row per measure
+ * (`Metric | <case> … | Source`) with every cell as written.
  */
-function perMeasure(table: Table): Table {
-  const measures = table.headers.slice(1, -1);
+function perMeasure(table: Table, skip: readonly string[] = []): Table {
+  const measureIndexes = table.headers
+    .slice(1, -1)
+    .flatMap((header, offset) => (skip.includes(header) ? [] : [offset + 1]));
   const rows = table.rows;
   return {
     ...table,
     headers: ["Metric", ...rows.map(({ cells }) => cells[0] ?? ""), "Source"],
-    rows: measures.map((measure, at) => ({
+    rows: measureIndexes.map((col) => ({
       // A transposed measure spans all source rows.
       line: table.line,
-      cells: [measure, ...rows.map(({ cells }) => cells[at + 1] ?? ""), ""],
+      cells: [table.headers[col] ?? "", ...rows.map(({ cells }) => cells[col] ?? ""), ""],
     })),
   };
 }
@@ -242,23 +262,33 @@ export function downsideView(entry: OutputEntry) {
   const found = registerOrTitled(entry, "T2DS.4", RESULTS, ["Metric", "Source"]);
   const byCase = found ? undefined : registerOrTitled(entry, "T2DS.4", RESULTS, ["Case", "Source"]);
   const typed = !found && !byCase ? typedMetricMatrix(entry) : undefined;
-  const matrix = found ?? (byCase?.headers[0] === "Case" ? perMeasure(byCase) : undefined) ?? typed;
+  const byScenario =
+    !found && !byCase && !typed
+      ? registerOrTitled(entry, "T2DS.4", "T2DS.4 Stressed metrics", ["Scenario ID", "Source"])
+      : undefined;
+  const matrix =
+    found ??
+    (byCase?.headers[0] === "Case" ? perMeasure(byCase) : undefined) ??
+    typed ??
+    (byScenario?.headers[0] === "Scenario ID" && byScenario.headers.at(-1) === "Source"
+      ? perMeasure(byScenario, ["Name", "Designation"])
+      : undefined);
   if (!matrix?.rows.length || matrix.headers[0] !== "Metric" || matrix.headers.at(-1) !== "Source")
     return null;
   const names = matrix.headers.slice(1, -1);
-  const register = registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", SCENARIOS);
+  const register = registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", SCENARIOS_COMMON);
+  const matchedRegister = register && hasScenarioHeaders(register.headers) ? register : undefined;
   const written = registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenario assumptions", ["Case"]);
-  const typedRegister = !register
+  const typedRegister = !matchedRegister
     ? registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", TYPED_SCENARIOS)
     : undefined;
-  const cases: Scenario[] =
-    register && SCENARIOS.every((name) => register.headers.includes(name))
-      ? register.rows.map((row) => scenario(register.headers, row))
-      : written
-        ? writtenCases(written)
-        : typedRegister
-          ? typedScenarioCases(entry, typedRegister)
-          : [];
+  const cases: Scenario[] = matchedRegister
+    ? matchedRegister.rows.map((row) => scenario(matchedRegister.headers, row))
+    : written
+      ? writtenCases(written)
+      : typedRegister
+        ? typedScenarioCases(entry, typedRegister)
+        : [];
   const control = cases.filter(
     ({ decline, interest }) => sharePosition(decline) === 0 && sharePosition(interest) === 0,
   );
@@ -278,25 +308,42 @@ export function downsideView(entry: OutputEntry) {
     control.length === 1;
   return {
     matrix,
-    registerLine: (register ?? written ?? typedRegister)?.line,
+    registerLine: (matchedRegister ?? written ?? typedRegister)?.line,
     control: consistent ? control[0] : undefined,
     cases: consistent ? cases : [],
   };
+}
+
+/** A fraction paired with an agreeing parenthetical percent ("0.2071 (20.71%)"); null on mismatch. */
+export function fractionWithPercent(cell: string): number | null {
+  const numeric = cell.trim().replaceAll("−", "-");
+  const match = /^(-?\d+(?:\.\d+)?) \((-?\d+(?:\.\d+)?)%\)$/.exec(numeric);
+  if (!match) return null;
+  const value = Number(match[1]);
+  const percent = Number(match[2]);
+  return Number.isFinite(value) &&
+    Number.isFinite(percent) &&
+    Math.abs(percent - value * 100) < 1e-10
+    ? value
+    : null;
 }
 
 /** A stressed measure's cell as a number on the measure's stated unit; null when it does not read. */
 function position(measure: string, cell: string) {
   const unit = /\(([A-Z]{3}) millions?\)$/.exec(measure)?.[1];
   if (!unit && !isFractionMeasure(measure) && !/\((?:x|%)\)$/.test(measure)) {
-    // A measure with no stated unit: a cell opening with a multiple ("6.53x", "4.88x; pro forma 6.02x") is read as that multiple.
+    // A measure with no stated unit: a cell opening with a multiple ("6.53x", "4.88x; pro forma 6.02x")
+    // or a validated fraction-with-percent ("0.2071 (20.71%)") is read on that stated unit.
     const multiple = /^(-?\d+(?:\.\d+)?)x(?:;|$)/.exec(cell.trim())?.[1];
-    return multiple === undefined ? null : amount(multiple);
+    if (multiple !== undefined) return amount(multiple);
+    return fractionWithPercent(cell);
   }
   const numeric = cell.replaceAll("−", "-");
   if (/\(x\)$/u.test(measure)) return amount(numeric.split(";")[0] ?? "", "x");
   if (/\(%\)$/u.test(measure)) return amount(numeric, "%");
   const direct = amount(numeric);
   if (direct !== null) return direct;
+  if (isFractionMeasure(measure)) return fractionWithPercent(numeric);
   if (!unit) return null;
   const match = /^(-?\d[\d,]*(?:\.\d+)?) \((-?)([A-Z]{3}) (\d[\d,]*(?:\.\d+)?) million\)$/.exec(
     numeric,
@@ -527,7 +574,12 @@ function formatMeasure(measure: string, cell: string, context: "table" | "inline
   if (value === null) return "–";
   const unit =
     /\(([A-Z]{3} millions?)\)$/u.exec(measure)?.[1] ??
-    (isFractionMeasure(measure) ? "fraction" : /\(%\)$/u.test(measure) ? "%" : "x");
+    (isFractionMeasure(measure) ||
+    (!/\((?:x|%)\)$/u.test(measure) && fractionWithPercent(cell) !== null)
+      ? "fraction"
+      : /\(%\)$/u.test(measure)
+        ? "%"
+        : "x");
   const written = (cell.split(/;| \(/u)[0] ?? cell).trim().replace(/\s*[x%]$/iu, "");
   return displayNumber(readDecimal(written) ? written : String(value), unit, context);
 }
