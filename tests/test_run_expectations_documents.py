@@ -107,6 +107,8 @@ def test_a_workbook_finding_is_unchanged() -> None:
         "Amendment_1_to_Credit_Agreement.pdf",  # BASE: unrecognised
         "TDG_Second_Amendment_Credit_Agreement_executed.pdf",  # BASE: unrecognised
         "TDG_Credit_Agreement_blackline.pdf",  # BASE: unrecognised
+        "Amendments-to-Credit-Agreement.pdf",  # BASE: unrecognised
+        "Amending-Agreement-to-Credit-Agreement.pdf",  # BASE: unrecognised
     ],
 )
 def test_a_file_name_with_a_summary_or_amendment_word_is_not_a_primary_agreement(
