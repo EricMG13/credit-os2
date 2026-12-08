@@ -31,6 +31,7 @@ or needs owner decision.
 | W8 | The Bloomberg runner check on Coverage, in Chrome and Edge on Windows | Coverage C10 | |
 | W9 | Four paid runs (Deep, one purpose pathway, Credit Screening, Lite rerun), USD 130 or less in total, excluding Signal AI (its own cap and gate 2), each submitted by a person | Report R7–R11; [Library](work-pc/checklists/LIBRARY.md) L7 | |
 | W10 | Release built from a clean copy, copied to the shared folder, host running from it | Platform P23–P27 | |
+| W11 | Module confidence scores on real runs. For the work PC's completed runs and W9's paid runs, list each module's score, band, `Source gate` and CRITICAL, MATERIAL and MINOR counts (`src/deploy_workflow/confidence.py`). On 2026-12-08, 274 of the 282 model-written handoffs stored on the development Mac scored Low or Insufficient Information. Most stated `partial` (score × 0.7) and one or more MATERIAL findings (each takes off 15 points and caps the score at 59). The module instructions define neither term. Confirm whether the same holds here; the remedy (a rubric in the instructions, or a ruling changing the formula) is an owner decision | Report R7–R11 | |
 | #587–#596 | Pull requests open on 2026-12-08. Where one is not in the download: arrives by change pack; re-check the item | The rows each touches, named by the work PC | |
 
 ## Sign-in, accounts and landing page
