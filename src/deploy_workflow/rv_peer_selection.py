@@ -174,7 +174,8 @@ def _candidates(
     own_names = {_name(row) for row in issuer_rows}
     own_rows = {(row.tab, row.line) for row in issuer_rows}
     day = _maturity(anchor)
-    assert day is not None  # _anchor checked it
+    if day is None:
+        raise ValueError("the anchor's maturity was not checked")
     window = (_shifted(day, -MAX_YEARS), _shifted(day, MAX_YEARS))
     excluded: Counter[str] = Counter()
     passing: dict[str, list[RvRow]] = defaultdict(list)
@@ -201,12 +202,18 @@ def _candidates(
 def _ordered(anchor: RvRow, tagged: list[tuple[int, RvRow]]) -> list[tuple[int, RvRow]]:
     """Step 7: ladder step, notch distance, maturity distance in days, Size descending, id."""
     anchor_moodys, anchor_day = _moodys(anchor), _maturity(anchor)
-    assert anchor_moodys is not None and anchor_day is not None  # _anchor checked
+    if anchor_moodys is None:
+        raise ValueError("the anchor's Moody's rating was not checked")
+    if anchor_day is None:
+        raise ValueError("the anchor's maturity was not checked")
 
     def key(item: tuple[int, RvRow]) -> tuple[object, ...]:
         step, row = item
         moodys, day = _moodys(row), _maturity(row)
-        assert moodys is not None and day is not None  # _reason checked
+        if moodys is None:
+            raise ValueError("a candidate's Moody's rating was not checked")
+        if day is None:
+            raise ValueError("a candidate's maturity was not checked")
         size = d13_order(_number(row, "Size"), 0, "")[0]
         return (
             *(step, abs(moodys - anchor_moodys), abs((day - anchor_day).days), size),
