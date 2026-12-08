@@ -1199,7 +1199,7 @@ CASH_RULES: list[tuple[list[str], str, tuple[str, ...]]] = [
     (FLOWS, "Net Cash Change", ("FX Effect on Cash",)),
     (["Opening Cash", "Net Cash Change"], "Closing Cash", ()),
 ]
-_REVENUE_ROWS = ("total revenue", "net sales", "revenue")
+_REVENUE_ROWS = ("total revenue", "total revenues", "net sales", "revenue")
 _COST_ROWS = ("cost of sales", "cost of goods sold", "cost of revenue", "cogs")
 _GROSS_PROFIT_ROWS = ("gross profit",)
 
@@ -1209,6 +1209,20 @@ def _income_row(income: Statement, aliases: Sequence[str]) -> str | None:
     for label in income.rows:
         by_name.setdefault(" ".join(plain(label).casefold().split()), label)
     return next((by_name[name] for name in aliases if name in by_name), None)
+
+
+def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str) -> bool:
+    """True when the statement carries another cost line or another revenue total than the two
+    rows picked, so Revenue minus the one picked cost row is not the identity it states."""
+    names = {label: " ".join(plain(label).casefold().split()) for label in income.rows}
+    for label, name in names.items():
+        if label == cost_label:
+            continue
+        if name.startswith(("cost of", "total cost of")) or name in _COST_ROWS:
+            return True
+        if name.startswith(("total revenue", "total net revenue")) and label != rev_label:
+            return True
+    return False
 
 
 def _gross_profit_mismatch(
@@ -1253,6 +1267,8 @@ def _gross_profit_issues(income: Statement | None) -> list[str]:
     cost_label = _income_row(income, _COST_ROWS)
     gp_label = _income_row(income, _GROSS_PROFIT_ROWS)
     if rev_label is None or cost_label is None or gp_label is None:
+        return []
+    if _gross_profit_ambiguous(income, rev_label, cost_label):
         return []
     issues = (
         _gross_profit_mismatch(income, at, rev_label, cost_label, gp_label)

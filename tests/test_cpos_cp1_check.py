@@ -2303,3 +2303,49 @@ def test_t44_gross_profit_uses_total_revenue_when_a_component_revenue_row_is_als
         "EBITDA (Reported)": ("3,813", "3,148"),
     }
     assert [i for i in _cp1_issues(build(income=income)) if "Gross profit" in i] == []
+
+
+def _gross_profit_refusals(rows: list[tuple[str, str, str]]) -> list[str]:
+    head = "| Line item | FY2024 | FY2025 | Unit | Basis | Source |\n|---|---|---|---|---|---|\n"
+    body = "".join(f"| {n} | {a} | {b} | USD millions | Reported | 10-K |\n" for n, a, b in rows)
+    text = "## Findings\n\n### T4.4 Income statement\n\n" + head + body + "\n"
+    income = check._statement(check._findings(text), check.STATEMENTS[0])
+    return check._gross_profit_issues(income)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [  # a second cost line beside Cost of sales
+            ("Net sales", "3,225", "3,010"),
+            ("Cost of sales", "1,200", "1,100"),
+            ("Cost of services", "496", "447"),
+            ("Gross profit", "1,529", "1,463"),
+        ],
+        [  # a component cost row before the total
+            ("Revenue", "3,225", "3,010"),
+            ("Cost of goods sold", "1,200", "1,100"),
+            ("Cost of services", "496", "447"),
+            ("Cost of revenue", "1,696", "1,547"),
+            ("Gross profit", "1,529", "1,463"),
+        ],
+        [  # the plural total beside a Net sales component
+            ("Net sales", "3,000", "2,800"),
+            ("Franchise and other revenue", "225", "210"),
+            ("Total revenues", "3,225", "3,010"),
+            ("Cost of sales", "1,696", "1,547"),
+            ("Gross profit", "1,529", "1,463"),
+        ],
+    ],
+)
+def test_a_correct_multi_line_gross_profit_is_not_refused(rows):
+    assert _gross_profit_refusals(rows) == []
+
+
+def test_a_transposed_gross_profit_on_plain_rows_is_still_refused():
+    rows = [
+        ("Net sales", "3,225", "3,010"),
+        ("Cost of sales", "1,547", "1,547"),
+        ("Gross profit", "1,529", "1,463"),
+    ]
+    assert _gross_profit_refusals(rows)
