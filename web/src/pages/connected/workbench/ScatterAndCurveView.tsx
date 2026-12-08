@@ -1,6 +1,7 @@
 import { createElement as h, Fragment, useCallback, useId, useState } from "react";
 import { ChartTable, type TableRowData } from "@/components/chart/ChartTable";
 import { decimalText, readDecimal } from "@/utils/decimalText";
+import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import { fitLine } from "../coverage/coverageMath";
 import { useWidth } from "../coverage/useWidth";
@@ -20,7 +21,12 @@ type Props = Pick<SeriesRequest, "scope" | "recommendationReference"> & {
   onIssuer: (key: string) => void;
 };
 type Choice = { key: string; label: string };
-type Point = Choice & { issuer: string; x: string; y: string };
+type Point = Choice & {
+  issuer: string;
+  x: string;
+  y: string;
+  units?: readonly (string | undefined)[];
+};
 const axes = grid.availableColumnsForMode("issuers").filter((c) => c.align === "right");
 const choices = axes.map(({ id, label }) => ({ key: id, label }));
 const defaultMeasure = { key: "mid_3y_dm", label: "Mid 3Y DM", index: "3Y DM", unit: "bps" };
@@ -73,7 +79,7 @@ type PlotProps = {
   labels: [string, string];
   curve?: boolean;
   fitState?: { comparable: boolean; show: boolean; unit?: string };
-  index?: { label: string; value: string };
+  index?: { label: string; value: string; unit?: string };
   onIssuer: Props["onIssuer"];
 };
 const fraction = (text: string) => {
@@ -100,7 +106,12 @@ function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
     right,
   );
   const y = scale(points.map((p) => Number(p.y)).concat(indexY ?? []), 240, 20);
-  const format = (v: string) => (curve ? dateText(Number(v)) : v);
+  const formatX = (p: Point) =>
+    curve ? dateText(Number(p.x)) : p.units?.[0] ? displayNumber(p.x, p.units[0], "table") : p.x;
+  const formatY = (p: Point) => {
+    const unitForY = p.units?.[1] ?? fitState?.unit;
+    return unitForY ? displayNumber(p.y, unitForY, "table") : p.y;
+  };
   const tick = (v: number) => Number(v.toPrecision(5)).toLocaleString("en-US");
   const distinct = [...new Map(points.map((p) => [p.issuer, p])).values()];
   const unit = fitState?.unit;
@@ -114,7 +125,7 @@ function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
   const line = (y1: number, y2: number, label: string, clipPath?: string) =>
     h("line", { ...fitStroke, y1, y2, "aria-label": label, clipPath });
   const dot = (p: Point) => {
-    const caption = [p.label, format(p.x), p.y].join(" · ");
+    const caption = [p.label, formatX(p), formatY(p)].join(" · ");
     const position = { cx: x.at(Number(p.x)), cy: y.at(Number(p.y)) };
     const open = onIssuer.bind(null, p.issuer);
     const onKeyDown = (e: React.KeyboardEvent<SVGCircleElement>) => {
@@ -146,8 +157,16 @@ function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
       {points.map(dot)}
     </svg>
   );
-  const rows: TableRowData[] = points.map(({ label, x, y }) => ({ label, cells: [format(x), y] }));
-  if (index) rows.push({ label: index.label, cells: [null, index.value] });
+  const rows: TableRowData[] = points.map((p) => ({
+    label: p.label,
+    cells: [formatX(p), formatY(p)],
+  }));
+  if (index) {
+    rows.push({
+      label: index.label,
+      cells: [null, index.unit ? displayNumber(index.value, index.unit, "table") : index.value],
+    });
+  }
   const region = scrollRegion(true, "Scatter and curve chart");
   const canvas = h("div", { ...region, ref, className: "min-w-0 overflow-x-auto" }, chart);
   const hint = distinct.length < 5 ? "at least 5 issuers" : "variation on the X axis";
@@ -240,7 +259,19 @@ function CreditCurve({ rows, selectedKeys, onIssuer, reloadRevision, ...props }:
   const candidates = legs.flatMap((leg) => {
     const x = maturity(leg);
     const y = figure(leg, `rv.${measure.key}`);
-    return x && y ? [{ key: leg.key, issuer, label, x, y, currency: grid.currencyOf(leg) }] : [];
+    return x && y
+      ? [
+          {
+            key: leg.key,
+            issuer,
+            label,
+            x,
+            y,
+            units: [undefined, measure.unit] as [string?, string?],
+            currency: grid.currencyOf(leg),
+          },
+        ]
+      : [];
   });
   const points = candidates.filter((p) => p.currency === currency);
   points.sort((a, b) => Number(a.x) - Number(b.x));
@@ -266,7 +297,11 @@ function CreditCurve({ rows, selectedKeys, onIssuer, reloadRevision, ...props }:
   const codes = currencies.map((key) => ({ key, label: key }));
   const indices = [{ key: "", label: "No index" }, ...benchmarks];
   const overlay = picker("Index Statistics", selected?.key ?? "", indices, setIndex);
-  const index = selected && { label: selected.label, value: selected.point.value };
+  const index = selected && {
+    label: selected.label,
+    value: selected.point.value,
+    unit: measure.unit,
+  };
   const labels: PlotProps["labels"] = ["Maturity", axisLabel(measure.label, measure.unit)];
   const withheld = candidates.length - points.length;
   const byIssuer = picker("Curve issuer", issuer, names, setIssuer);
