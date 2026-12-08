@@ -62,7 +62,7 @@ connected proof are separate from the checkout tests. The [gates and
 release evidence](7-send-off/gates.md) record the build, offline scope,
 native proof, and screen findings.
 
-Use the [first-time work-PC prompt](../../../work-pc/WORK-PC-INIT-PROMPT.md)
+Use the [first-time work-PC prompt](../work-pc-init-prompt.md)
 with the full source archive from the final PR. The archive carries a
 verified hash baseline and the runtime ZIP has its own proof procedure.
 The [rehearsal](7-send-off/prompt-dry-run.md) withheld two exact pins in an
