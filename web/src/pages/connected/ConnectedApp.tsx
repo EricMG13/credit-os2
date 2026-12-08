@@ -24,7 +24,7 @@ import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
 import { readAccount } from "./account";
-import { CostVisibility } from "./costVisibility";
+import { CostRolePending, CostVisibility } from "./costVisibility";
 import { useGlobalPaletteItems } from "./paletteBridge";
 
 type PageFile<P> = { default: ComponentType<P> };
@@ -308,7 +308,9 @@ function CurrentPage({
   if (route.kind === "run")
     return (
       <CostVisibility.Provider value={showCosts}>
-        <RunProgress key={route.id} id={route.id} mode={mode} />
+        <CostRolePending.Provider value={adminPending}>
+          <RunProgress key={route.id} id={route.id} mode={mode} />
+        </CostRolePending.Provider>
       </CostVisibility.Provider>
     );
   if (route.kind === "report")

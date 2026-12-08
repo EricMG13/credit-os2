@@ -11,3 +11,14 @@ export const CostVisibility = createContext(false);
 export function useShowCosts(): boolean {
   return useContext(CostVisibility);
 }
+
+/**
+ * True while the account's role is still being read. An Admin must send the cap the page shows
+ * with an approval, so an approval waits until the role is known rather than going out without it
+ * (and being refused) or being decided on a guess.
+ */
+export const CostRolePending = createContext(false);
+
+export function useCostRolePending(): boolean {
+  return useContext(CostRolePending);
+}

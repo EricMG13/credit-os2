@@ -731,7 +731,7 @@ class Scheduler:
             )
         # Report an obsolete cap before checking the roster pin. Older summaries can lack both.
         if approval.digest and approval.cap != cap:
-            raise submissions.Refused(submissions.CAP_CHANGED)
+            raise submissions.CapChanged(submissions.CAP_CHANGED, cap)
         if not answers["modules"] and approval.digest and approval.preset_modules is None:
             raise submissions.Refused(
                 "This default module approval cannot be verified; review the summary again."
