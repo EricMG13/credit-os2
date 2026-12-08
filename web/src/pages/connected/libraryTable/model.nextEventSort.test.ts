@@ -50,6 +50,94 @@ describe("Next event sort over Calendar precisions", () => {
   });
 });
 
+describe("REF-007: strict total order on mixed nextEvent rows (with and without from)", () => {
+  const strictlyBefore = (
+    a: LibraryTableRow,
+    b: LibraryTableRow,
+    direction: "ascending" | "descending",
+  ) =>
+    ids(
+      sortLibraryRows(
+        [
+          { ...b, id: "B" },
+          { ...a, id: "A" },
+        ],
+        {
+          column: "nextEvent",
+          direction,
+        },
+      ),
+    )[0] === "A";
+
+  it("orders finite-from rows ahead of fallback rows without from, transitively across all mixed triples", () => {
+    const lateFromEarlyText = row("late-from-early-text", at("2026-01-01", "2026-12-15"));
+    const fallbackMid = row("fallback-mid", { date: "2026-06-01", label: "e" });
+    const earlyFromLateText = row("early-from-late-text", at("2026-12-01", "2026-11-01"));
+    const sample: LibraryTableRow[] = [
+      lateFromEarlyText,
+      fallbackMid,
+      earlyFromLateText,
+      row("fallback-early", { date: "2026-02-01", label: "e" }),
+      row("nan-from", { date: "2026-03-01", label: "e", from: Number.NaN }),
+      row("tie-from-1", at("2026-Q4", "2026-10-01")),
+      row("tie-from-2", at("2026-10-01", "2026-10-01")),
+      row("none", null),
+    ];
+
+    expect(
+      ids(
+        sortLibraryRows([lateFromEarlyText, fallbackMid, earlyFromLateText], {
+          column: "nextEvent",
+          direction: "ascending",
+        }),
+      ),
+    ).toEqual(["early-from-late-text", "late-from-early-text", "fallback-mid"]);
+
+    expect(
+      ids(
+        sortLibraryRows([fallbackMid, earlyFromLateText, lateFromEarlyText], {
+          column: "nextEvent",
+          direction: "ascending",
+        }),
+      ),
+    ).toEqual(["early-from-late-text", "late-from-early-text", "fallback-mid"]);
+
+    expect(
+      ids(
+        sortLibraryRows([lateFromEarlyText, fallbackMid, earlyFromLateText], {
+          column: "nextEvent",
+          direction: "descending",
+        }),
+      ),
+    ).toEqual(["late-from-early-text", "early-from-late-text", "fallback-mid"]);
+
+    for (const direction of ["ascending", "descending"] as const) {
+      for (const x of sample) {
+        expect(strictlyBefore(x, x, direction)).toBe(false);
+        for (const y of sample) {
+          const xy = strictlyBefore(x, y, direction);
+          const yx = strictlyBefore(y, x, direction);
+          // Anti-symmetry of strict order
+          expect(xy && yx).toBe(false);
+          for (const z of sample) {
+            const yz = strictlyBefore(y, z, direction);
+            const xz = strictlyBefore(x, z, direction);
+            // Transitivity of strict order (<)
+            if (xy && yz) expect(xz).toBe(true);
+            // Transitivity of incomparability (~, i.e., neither < nor >)
+            const eqXY = !xy && !yx;
+            const eqYZ = !yz && !strictlyBefore(z, y, direction);
+            if (eqXY && eqYZ) {
+              expect(xz).toBe(false);
+              expect(strictlyBefore(z, x, direction)).toBe(false);
+            }
+          }
+        }
+      }
+    }
+  });
+});
+
 describe("Sector L1 sort", () => {
   const rows = [
     row("a", null, "Energy"),

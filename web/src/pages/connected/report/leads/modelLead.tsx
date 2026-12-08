@@ -9,7 +9,7 @@ import { evidencePath } from "../../publishedReport";
 import { periodPlace } from "../../reportView";
 import { PublishedSource } from "../PublishedTrace";
 import { forwardStatement, pathGeometry, PATH, type forwardPath } from "../overview/stressData";
-import { leadPath } from "./cp2g";
+import { leadPath } from "./cp2gPath";
 import { CardFigureTile, CardGapTile } from "./parts";
 import { LeadFrame } from "./kit/LeadFrame";
 import { BAR, GapSlot, Legend, LINE, Measured, NARROW, SIZE, textWidth, wrap } from "./kit/marks";

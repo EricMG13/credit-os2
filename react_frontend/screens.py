@@ -521,7 +521,9 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is 
     before = set(baseline["members"]) if baseline is not None else set()
     first_known: set[str] = set()
     if _needs_market(filters):
-        now_members = _market_members(now_members, names, baseline, reply, screen, news)
+        now_members = _market_members(
+            now_members, names, _MarketPass(screen, reply, news, baseline)
+        )
         # A sector-only screen takes no silent read, so it has no `left_pending` to keep (rule 9).
         if baseline is not None and _reads_first(filters):
             first_known, state["left_pending"] = _first_reads(
@@ -613,19 +615,23 @@ def _matched(reply: Mapping[str, Any], names: Mapping[str, str] | set[str]) -> s
     return set(reply["market"].get("matched") or ()) & set(names)
 
 
-def _market_members(  # noqa: PLR0913 - the pass's reply, news and baseline decide who is held
-    computed: set[str],
-    names: Mapping[str, str],
-    baseline: Mapping[str, Any] | None,
-    reply: Mapping[str, Any],
-    screen: Mapping[str, Any],
-    news: Mapping[str, Any] | None,
-) -> set[str]:
+@dataclasses.dataclass(frozen=True, slots=True)
+class _MarketPass:
+    """One pass's screen, reply, news and baseline for holding unknown market members."""
+
+    screen: Mapping[str, Any]
+    reply: Mapping[str, Any]
+    news: Mapping[str, Any] | None
+    baseline: Mapping[str, Any] | None
+
+
+def _market_members(computed: set[str], names: Mapping[str, str], ctx: _MarketPass) -> set[str]:
     """The members of a screen that reads the market. An issuer
     whose inputs for this screen are not known now (`_known_now`) keeps the baseline's membership
     of it only while it passes every filter whose input is known for it (C-S4-P7f): a known filter
     that fails, such as a leverage range, takes it out with a normal "left". An unknown issuer
     that was not a member stays out."""
+    screen, reply, news, baseline = ctx.screen, ctx.reply, ctx.news, ctx.baseline
     filters = screen["filters"]
     known_now = _known_now(names, filters, reply)
     before = set(baseline["members"]) if baseline is not None else set()

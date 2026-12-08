@@ -1,5 +1,5 @@
 import { moduleName } from "../api";
-import { forecastCaseNames, gridOf, type Grid } from "../visuals/LegacyForecast";
+import { forecastCaseNames, gridOf, type Grid } from "../visuals/legacyForecastGrid";
 import { orderPeriods } from "@/utils/periodOrder";
 import { periodLabel } from "@/utils/periodLabel";
 import {

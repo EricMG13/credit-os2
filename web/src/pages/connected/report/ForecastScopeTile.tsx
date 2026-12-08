@@ -3,7 +3,7 @@ import { Button } from "@/components/base/buttons/button";
 import { ArrowRight, ChevronDown, ChevronUp, Download01 } from "@untitledui/icons";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { useResource } from "../useResource";
-import { scopeQualifications } from "../visuals/LegacyForecast";
+import { scopeQualifications } from "../visuals/legacyForecastGrid";
 import { moduleName } from "../api";
 import type { ForecastSource } from "./ForecastRecord";
 import type { Limitation } from "./forecastData";

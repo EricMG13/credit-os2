@@ -35,7 +35,7 @@ import {
   forecastCaseNames,
   forecastCaseLabel,
   gridOf,
-} from "../visuals/LegacyForecast";
+} from "../visuals/legacyForecastGrid";
 import { canCompareLeverage, LeveragePath, type PathNote } from "../visuals/ForecastPath";
 import { ForecastStatement } from "../visuals/ForecastStatement";
 import { withChartNotes } from "./leverageNotes";

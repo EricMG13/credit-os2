@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Unified `both` sweep (`app_performance_optimization_sweep`, section `app`, base `799803503` → `33f7ba94f`, reconciled with `origin/main` `36c44d80d`)
+
+- **Scope:** Connected app refactoring + optimization (`web/`, `react_frontend/`, `apps/issuer-library/`, excl. Signal news per `OD-1`; `USD 0` live spend `OD-3`; zero new deps `OD-5`; zero `*.answerKey.test.*` edits; `docs/sweeps/both/runs/2026-12-07/report.md`). Stage A (`ec336e693`, `5139d3d2c`, sealed `5139d3d2c`): Overview decoupling (`REF-001`), `RunProgress`/`Monitor`/`MonitorRatingTabbedCard` complexity reduction (`CC 82/60/55 -> 9/5/10`, max `18/16/14`; `REF-002..003`), 4 prod clones removed (`jscpd 2.80% -> 2.78%`; `REF-004`), `# type: ignore 1 -> 0` / `PLR0913 6 -> 5` / Fallow warning `1 -> 0` (`REF-005`), and TDD defect fixes in `gapReader.ts` (`REF-006`) and `libraryTable/model.ts` (`REF-007`). Stage B (`059ae801c`, `d399b21af`, `18cd34270`, `5628e8a96`, `6c58e8f45`, Low batch `33f7ba94f`, re-baselined on `5139d3d2c`): `PERF-001` (`ReportLibrary` `1,566.8 -> 236.4 KiB` raw `-84.9%` / `480.1 -> 79.0 KiB` gz9 `-83.6%`; `0` Recharts in `ReportLibrary`, `Forecast` `113.2 KiB`, and `Evidence` `91.1 KiB`), `PERF-002` (`admission_published_hit_120` peak alloc `71,324.9 -> 517.2 KiB` `-99.3%`, latency `-10.5%`, `library_index_120` `-13.1%`, cold-miss single-read fix `5628e8a96` zero regression), `PERF-003` (`sources.scoped` admitted `9.586 -> 0.213 ms` `-97.8%`), `PERF-004` (`coverage_v2_query_miss_120_real` `0.93 -> 0.51 ms` `-45.7%`; `perf-1000` cold miss `44.15 -> 40.04 ms` `-9.3%`, same-cohort page `21.98 ms` `-50.2%`), `PERF-005` (`scale120/report_overview` ready `241.3 -> 144.1 ms` `-40.3%`, `report_forecast` ready `313.5 -> 145.5 ms` `-53.6%`, `AbortController` on discarded `trackAhead`), `PERF-008` (`scale120/library` script `193.1 -> 165.5 ms` `-14.3%`, long task `165 -> 92 ms` `-44.2%`), `PERF-009` (`coverage._order` `1,312 -> 48` `asOf` reads `-96.3%`), `PERF-010` (`live_market.run_stores` ancestor cache, `live_builder_universe_120` `-13.7%`). `PERF-006` reverted (`-7.80 KiB` < `10 KiB` floor); `PERF-007` declined (`D-PERF-007=NO`); `PERF-011` deferred.
+- **Gates, Browser & Reviews:** `quality_gate.py --base origin/main` (`0`), `--checks security` (`0`), `mypy react_frontend` (`0`), `gitleaks` (`0`), `.agents/agents` sync (`0`), `test_repo_rules.py` (`33/33`), affected pytest (`1,919` passed in-scope), `eslint`/`prettier`/`tsc`/`knip`/`fallow@3.51.0`/`jscpd` (`2.78%`)/`build`/`bundle-split.test.mjs` (`4/4`)/`test:scripts` (`128/128`)/`test:file:gates` (`97/97`), affected Vitest (`477/477`, `5,464` passed + `4/4` cold-cache `32/32`). `proof:connected` `2/2` PASS (Chrome `158.0.8127.108`, Edge `158.0.4370.61`); live `browser` subagent (`Model: "flash"`, host-verified `http://127.0.0.1:18421`, `1440×900`) `5/5` journeys + Impeccable PASS (`0` console/page errors). Pre-dispatch `mx-advisor`, per-task `mx-precise`/`mx-adversary`/`mx-invariants`, `confidence-review` (`0`), `rewrite-tournament` (Incumbent holds), whole-branch `mx-architect` `adversarial-reviewer` **PASS (`CLEAN`, `0H/0M/5L/3I`)**, Low batch (`33f7ba94f`) applied.
+- **Ledger:** A1: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; A2: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; A3: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; B1 (incl. Recharts/Evidence & Low batch): `agent=mx-feature model=pro fix-rounds=3 gates-first-pass=n`; B2: `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`; B3: `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`.
+- **Not verified:** Weekly CI full suite + 80% global coverage; Windows I/O & no-GIL Python; OS-limit thread exhaustion (`<= 8` threads macOS cap); `mx-adversary` at `xhigh` (ran at coordinator `high`); live paid runs (`USD 0`).
+
 ## 2026-12-08 — ALSN live remediation stack #589–#593 (PR manager; no coordinator recorded)
 
 Five stacked PRs from a session no local client claims (owner D449: the PR manager pushes). PR manager fixes, test first:
@@ -975,18 +982,3 @@ test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge)
 - M2: agent=mx-feature fix-rounds=0 gates-first-pass=n (only the `VERIFICATION.md` markers and the `AGENTS.md` cap, both the coordinator's).
 - Not verified: a render of Evidence's written-file origin in the three themes (browser run at L-S5c or the end of run).
 - CI: run 46968925834 on `c3f2e3782`, all 16 jobs success (the four web test shards included).
-
-## 2026-12-02 — Design grill L-S3c: S3's end-batch Lows (count clauses, confidence fallback, report chip) (`6a93df18f`)
-
-`design/base` `6cc52eae4` → `6a93df18f`. S3's seven L-S3c commits (`204985c60`, `f1bb507ef`..`8ba6c9c04`) and two coordinator fix
-commits, no conflict; the files equal `design/ls3c-fix`. S3 stopped without a ready line (owner, 2026-12-02), so the coordinator
-reviewed and gated them. `withoutCounts` cuts comma-joined and bracketed count clauses whole; the confidence-band fallback has a
-test; `.cs-report-chip` (12 px) uses small-strong ink; two stale Reported EBITDA comments corrected (C-D6-4). Test first each.
-Review: mx-precise found M1 (a bracketed count running on into a sentence was cut mid-sentence), fixed test first by mx-feature
-(`b851af26f` red, `6a93df18f`); re-review pass, the reviewer's probe exits 0. Gates: web gates 0 (911 files, 12,779 tests); audit,
-unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge); quality gate
-`--base 6cc52eae4` 0, `--checks security` 0; gitleaks 0; repo rules 0; compare_1_9 0. Render: Overview, CP-1, CP-5, Evidence,
-`--stress`, light/dark/dim at 1440/1280/1024, 0.
-
-- S3-L3c: agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (S3's session ended without ledger lines; the fix round: mx-feature, gates-first-pass=y).
-- Low to the end batch: the regex modifier `(?-i:…)` needs Chrome/Edge 125+. Not verified: Impeccable (end of run). CI 46968925834 success on the `main` merge tip `c3f2e3782`, which holds it.

@@ -207,9 +207,18 @@ def pinned_identities(
 
 def run_stores(layout: Layout, workspace: Row) -> Iterator[tuple[str, portfolios.Store]]:
     folders = {record["folder"] for record in workspace["runs"].values()}
+    runs_root = reference_portfolio.standing_root(layout) / "runs"
+    runs_root_ok: bool | None = None
     for folder in filter(submissions._valid_run_id, sorted(folders)):
         store = reference_portfolio.run_store(layout, folder)
-        if _has_symlink(store.root, layout.root):
+        if store.root.parent == runs_root:
+            if runs_root_ok is None:
+                runs_root_ok = runs_root.is_dir(follow_symlinks=False) and not _has_symlink(
+                    runs_root, layout.root
+                )
+            if not runs_root_ok or store.root.is_symlink():
+                continue
+        elif _has_symlink(store.root, layout.root):
             continue
         keys = store.keys()
         if reference_portfolio.KEY in keys:

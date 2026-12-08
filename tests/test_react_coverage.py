@@ -901,3 +901,45 @@ def test_stated_gaps_counts_every_reader_stated_gap_wording(cell: str) -> None:
     assert page is not None
     # One chart gap entry plus the one stated cell.
     assert page["issuers"][0]["runs"][0]["cells"]["CP-1"] == {"state": "assessed", "gaps": 2}
+
+
+def test_order_uses_counter_and_bounds_as_of_reads() -> None:
+    reads = 0
+
+    class _TrackedRun(dict[str, Any]):
+        def __getitem__(self, key: str) -> Any:
+            nonlocal reads
+            if key == "asOf":
+                reads += 1
+            return super().__getitem__(key)
+
+    dates: list[str | None] = (
+        ["2026-03-31"] * 4
+        + ["2025-12-31"] * 3
+        + ["2026-03-31"] * 2
+        + [None] * 4
+        + ["2024-06-30"]
+        + [""] * 4
+        + ["2025-06-30"] * 6
+    )
+    assert len(dates) == 24
+    runs = [_TrackedRun(key=f"r{idx:02d}", asOf=as_of) for idx, as_of in enumerate(dates)]
+    coverage._order({"runs": runs})
+
+    assert reads <= 60
+    assert [run["key"] for run in runs] == [
+        "r00", "r01", "r02", "r03", "r07", "r08",
+        "r04", "r05", "r06",
+        "r18", "r19", "r20", "r21", "r22", "r23",
+        "r13",
+        "r09", "r10", "r11", "r12", "r14", "r15", "r16", "r17",
+    ]  # fmt: skip
+    expected_shared = {
+        "2026-03-31": 5,
+        "2025-12-31": 2,
+        "2025-06-30": 5,
+        "2024-06-30": 0,
+        None: 0,
+        "": 0,
+    }
+    assert all(run["sharedWith"] == expected_shared[run["asOf"]] for run in runs)

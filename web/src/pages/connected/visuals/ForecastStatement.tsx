@@ -14,7 +14,7 @@ import {
   type GridRow,
   type KeyRows,
 } from "./ForecastGrid";
-import { forecastCaseNames, gridOf, type CaseNames, type Grid } from "./LegacyForecast";
+import { forecastCaseNames, gridOf, type CaseNames, type Grid } from "./legacyForecastGrid";
 import { record, stringsIn, word } from "./visualData";
 import { latestReported, periodPlace } from "../reportView";
 import {

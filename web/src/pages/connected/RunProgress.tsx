@@ -121,40 +121,21 @@ const REPORT_PROBLEMS = {
   },
 } as const;
 
-export function RunProgress({
-  id,
-  mode,
-  initialResume,
-  onNavigate,
-}: {
-  id: string;
-  mode: Mode;
-  initialResume?: boolean;
-  onNavigate?: (path: string) => void;
-}) {
+type RunProblemInfo = (typeof RUN_PROBLEMS)[Problem];
+type ReportProblemInfo = (typeof REPORT_PROBLEMS)[Exclude<ReportState, "pending" | "ready">];
+
+function notAssessableOf(run: RunWithResume): string[] {
+  return (run.module_outputs ?? [])
+    .filter((output) => output.assessment === "not-assessable")
+    .map((output) => output.module);
+}
+
+function failureWhy(found: Problem, failure: unknown): string {
+  return found === "failed" && failure instanceof RequestError ? asSentence(failure.message) : "";
+}
+
+function useRunPolling(id: string) {
   const [run, setRun] = useState<RunWithResume>();
-  const canPrepare = useCanPrepare();
-  const wantsResume =
-    initialResume ??
-    (typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("resume") === "1");
-  const navigate =
-    onNavigate ??
-    ((path: string) => {
-      window.location.assign(path);
-    });
-  const [dismissedForId, setDismissedForId] = useState<string | null>(null);
-  const [manualOpenForId, setManualOpenForId] = useState<string | null>(null);
-  const autoOpen = Boolean(
-    wantsResume && canPrepare && run?.resumable && !run.active_resume && dismissedForId !== id,
-  );
-  const resumeOpen = manualOpenForId === id || autoOpen;
-  // The state leads the tab's title: a run left in a background tab says there whether it landed.
-  const issuer = run?.issuer_name;
-  const state = run ? WORDS[run.status] : undefined;
-  useEffect(() => {
-    document.title = `${state ? `${state} · ` : ""}${issuer || "Run progress"}${issuer ? " run" : ""} — Credit OS`;
-  }, [issuer, state]);
   // Reading the run and reading its report fail apart, so one poll never clears the other's
   // alert: an alert that is removed and inserted again is announced again.
   const [problem, setProblem] = useState<Problem>();
@@ -165,6 +146,7 @@ export function RunProgress({
   // Counts of presses of "Try again" (the run) and "Check for report" (the report); each restarts the poll.
   const [retries, setRetries] = useState(0);
   const [rechecks, setRechecks] = useState(0);
+
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -223,11 +205,7 @@ export function RunProgress({
         const next = await getRun(id, signal);
         if (cancelled()) return;
         setRun(next);
-        setNotAssessable(
-          (next.module_outputs ?? [])
-            .filter((output) => output.assessment === "not-assessable")
-            .map((output) => output.module),
-        );
+        setNotAssessable(notAssessableOf(next));
         setProblem(undefined);
         setWhy("");
         lastReadLive =
@@ -251,9 +229,7 @@ export function RunProgress({
         if (cancelled()) return;
         const found = problemOf(failure);
         setProblem(found);
-        setWhy(
-          found === "failed" && failure instanceof RequestError ? asSentence(failure.message) : "",
-        );
+        setWhy(failureWhy(found, failure));
         if (found !== "missing") retry();
       }
     }
@@ -272,380 +248,630 @@ export function RunProgress({
   const checkAgain = () => {
     setRechecks((count) => count + 1);
   };
-  const restartable = run && RESTARTABLE.includes(run.status);
-  const live = run?.status === "queued" || run?.status === "running";
+
+  return { run, problem, why, report, notAssessable, tryAgain, checkAgain };
+}
+
+function useResumeModal(
+  id: string,
+  initialResume: boolean | undefined,
+  canPrepare: boolean,
+  run: RunWithResume | undefined,
+  onNavigate?: (path: string) => void,
+) {
+  const wantsResume =
+    initialResume ??
+    (typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("resume") === "1");
+  const navigate =
+    onNavigate ??
+    ((path: string) => {
+      window.location.assign(path);
+    });
+  const [dismissedForId, setDismissedForId] = useState<string | null>(null);
+  const [manualOpenForId, setManualOpenForId] = useState<string | null>(null);
+  const autoOpen = Boolean(
+    wantsResume && canPrepare && run?.resumable && !run.active_resume && dismissedForId !== id,
+  );
+  const resumeOpen = manualOpenForId === id || autoOpen;
+  const openManual = () => {
+    setManualOpenForId(id);
+  };
+  const closeModal = () => {
+    setManualOpenForId(null);
+    setDismissedForId(id);
+  };
+  const handleApproved = (accepted: ResumeAccepted) => {
+    setManualOpenForId(null);
+    setDismissedForId(id);
+    navigate(`/run/${encodeURIComponent(accepted.run)}`);
+  };
+  return { resumeOpen, openManual, closeModal, handleApproved };
+}
+
+function assessmentGapsOf(run: RunWithResume, notAssessable: readonly string[]) {
+  return run.modules
+    .filter(
+      ([code, state]) =>
+        code !== "Report" &&
+        state === "done" &&
+        !notAssessable.includes(code) &&
+        !(run.module_outputs ?? []).some(
+          (output) => output.module === code && output.assessment !== null,
+        ),
+    )
+    .map(([code]) => moduleName(code, run.pathway));
+}
+
+function derivePipelineStages(run: RunWithResume, steps: ReturnType<typeof moduleSteps>) {
+  // Only the module the checks stopped a failed run at carries a detail: the graph marks it as the failure.
+  return pipelineStages(run.modules, steps).map((stage) => ({
+    ...stage,
+    nodes: stage.nodes.map((node) =>
+      run.status === "failed" && node.detail !== undefined ? { ...node, stopped: true } : node,
+    ),
+  }));
+}
+
+function reportProblemOf(
+  run: RunWithResume | undefined,
+  report: ReportState,
+): ReportProblemInfo | undefined {
+  return run?.status === "finished" && report !== "pending" && report !== "ready"
+    ? REPORT_PROBLEMS[report]
+    : undefined;
+}
+
+function deriveRunView(
+  run: RunWithResume | undefined,
+  problem: Problem | undefined,
+  report: ReportState,
+  canPrepare: boolean,
+  notAssessable: readonly string[],
+) {
+  const restartable = Boolean(run && RESTARTABLE.includes(run.status));
+  const live = Boolean(run && (run.status === "queued" || run.status === "running"));
   const lines = run ? feedLines(run) : [];
   // The report's own row is its delivery, not a module: `moduleName` keeps its name as written.
   const steps = run ? moduleSteps(run, live, notAssessable) : [];
-  const assessmentGaps =
-    run?.modules
-      .filter(
-        ([code, state]) =>
-          code !== "Report" &&
-          state === "done" &&
-          !notAssessable.includes(code) &&
-          !(run.module_outputs ?? []).some(
-            (output) => output.module === code && output.assessment !== null,
-          ),
-      )
-      .map(([code]) => moduleName(code, run.pathway)) ?? [];
+  const assessmentGaps = run ? assessmentGapsOf(run, notAssessable) : [];
   const runProblem = problem && RUN_PROBLEMS[problem];
-  const reportProblem =
-    run?.status === "finished" && report !== "pending" && report !== "ready"
-      ? REPORT_PROBLEMS[report]
-      : undefined;
+  const reportProblem = reportProblemOf(run, report);
   const mayRestart = canPrepare && (restartable || report === "ready" || report === "absent");
-  const restartNote = (
+  const stopped = restartable ? stoppedAt(steps) : undefined;
+  const finished = run ? finishedFigure(run) : undefined;
+  const stages = run ? derivePipelineStages(run, steps) : [];
+  // A key of one entry explains nothing the run's own state badge does not.
+  const keyed = new Set(steps.map((step) => step.state)).size > 1;
+  const checked = run && live ? clockOf(run.observed_at) : undefined;
+  return {
+    restartable,
+    live,
+    lines,
+    assessmentGaps,
+    runProblem,
+    reportProblem,
+    mayRestart,
+    stopped,
+    finished,
+    stages,
+    keyed,
+    checked,
+  };
+}
+
+function RestartNote() {
+  return (
     <span id="run-restart-note">
       Review the inputs in a new draft. The new run has its own spending cap.
     </span>
   );
-  const stopped = restartable ? stoppedAt(steps) : undefined;
-  const finished = run ? finishedFigure(run) : undefined;
-  // Only the module the checks stopped a failed run at carries a detail: the graph marks it as the failure.
-  const stages = run
-    ? pipelineStages(run.modules, steps).map((stage) => ({
-        ...stage,
-        nodes: stage.nodes.map((node) =>
-          run.status === "failed" && node.detail !== undefined ? { ...node, stopped: true } : node,
-        ),
-      }))
-    : [];
-  // A key of one entry explains nothing the run's own state badge does not.
-  const keyed = new Set(steps.map((step) => step.state)).size > 1;
-  const checked = live ? clockOf(run.observed_at) : undefined;
+}
+
+function RunHeaderBadges({ run, mode }: { run?: RunWithResume; mode: Mode }) {
+  return (
+    <>
+      {run && (
+        <>
+          <span role="status">
+            <StatusBadge set="Run states" state={WORDS[run.status]} live />
+          </span>
+          <Badge color="brand">{pathwayName(run.pathway)}</Badge>
+          {run.resumed_from && <Badge color="brand">Resumed</Badge>}
+        </>
+      )}
+      {mode === "synthetic" && <Badge color="gray">Synthetic test</Badge>}
+      {run?.as_of && (
+        <Badge color="gray">
+          <span>
+            As of{" "}
+            <time className="tabular-nums" dateTime={run.as_of}>
+              {asOfDate(run.as_of)}
+            </time>
+          </span>
+        </Badge>
+      )}
+    </>
+  );
+}
+
+function RunHeaderActions({
+  id,
+  report,
+  showRestart,
+}: {
+  id: string;
+  report: ReportState;
+  showRestart: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5 lg:items-end">
+      <div className="flex flex-wrap items-start gap-3">
+        {report === "ready" && (
+          <Button href={`/report/${encodeURIComponent(id)}`} className="max-md:min-h-11">
+            Open report
+          </Button>
+        )}
+        {showRestart && (
+          <Button
+            color="secondary"
+            href={`/start?from=${encodeURIComponent(id)}`}
+            aria-describedby="run-restart-note"
+            className="max-md:min-h-11"
+          >
+            Use this run's inputs
+          </Button>
+        )}
+      </div>
+      {/* The second button's footnote, under it: never the page's opening sentence. */}
+      {showRestart && (
+        <p className="text-caption text-text-tertiary">
+          <RestartNote />
+        </p>
+      )}
+    </div>
+  );
+}
+
+function RunProblemBanner({
+  problem,
+  runProblem,
+  why,
+  onRetry,
+}: {
+  problem: Problem;
+  runProblem: RunProblemInfo;
+  why: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="mt-4">
+      <Alert
+        tone={runProblem.tone}
+        title={runProblem.title}
+        action={
+          problem === "missing" ? (
+            <TextLink href="/runs" className="min-h-8 items-center max-[480px]:min-h-11">
+              Back to Run activity
+            </TextLink>
+          ) : (
+            <Button size="sm" color="secondary" onPress={onRetry} className="max-md:min-h-11">
+              Try again
+            </Button>
+          )
+        }
+      >
+        {problem === "failed" && why ? `${why} ${runProblem.text}` : runProblem.text}
+      </Alert>
+    </div>
+  );
+}
+
+function StoppedRunAlert({
+  id,
+  run,
+  stopped,
+  canPrepare,
+  onOpenResume,
+}: {
+  id: string;
+  run: RunWithResume;
+  stopped: ReturnType<typeof stoppedAt>;
+  canPrepare: boolean;
+  onOpenResume: () => void;
+}) {
+  return (
+    <Alert
+      tone={run.status === "capped" ? "warning" : "error"}
+      title="Why this run ended without a report"
+      action={
+        <div className="flex flex-col gap-2">
+          {run.active_resume ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Button
+                size="sm"
+                color="primary"
+                href={`/run/${encodeURIComponent(run.active_resume)}`}
+                className="max-md:min-h-11"
+              >
+                Open resumed run
+              </Button>
+              <span className="text-small text-text-primary">
+                A resumed run for these files is already in progress.
+              </span>
+            </div>
+          ) : (
+            run.resumable &&
+            canPrepare && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Button
+                  size="sm"
+                  color="primary"
+                  onPress={onOpenResume}
+                  aria-describedby="run-resume-note"
+                  className="max-md:min-h-11"
+                >
+                  Resume stopped run
+                </Button>
+                <span id="run-resume-note" className="text-small text-text-primary">
+                  Continue on the same source files and skip already-accepted modules without
+                  re-paying.
+                </span>
+              </div>
+            )
+          )}
+          {canPrepare && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Button
+                size="sm"
+                color="secondary"
+                href={`/start?from=${encodeURIComponent(id)}`}
+                aria-describedby="run-restart-note"
+                className="max-md:min-h-11"
+              >
+                Use this run's inputs
+              </Button>
+              <span className="text-small text-text-primary">
+                <RestartNote />
+              </span>
+            </div>
+          )}
+        </div>
+      }
+    >
+      {/* Why, then where, each on its own line; what to do is the notice's action. */}
+      <p className="wrap-anywhere">
+        {run.reason
+          ? sentence(serviceText(run.reason, run.pathway))
+          : "The run record gives no reason."}
+      </p>
+      <p className="mt-1 wrap-anywhere text-text-primary">
+        {stopped.names.length > 0
+          ? `Where it stopped: ${stopped.names.join(", ")}.${stopped.detail ? ` ${stopped.detail}` : ""}`
+          : "Where it stopped: the run record does not say."}
+      </p>
+    </Alert>
+  );
+}
+
+function RunStatusNotices({
+  id,
+  run,
+  live,
+  stopped,
+  report,
+  reportProblem,
+  canPrepare,
+  onOpenResume,
+  onCheckReport,
+}: {
+  id: string;
+  run: RunWithResume;
+  live: boolean;
+  stopped?: ReturnType<typeof stoppedAt>;
+  report: ReportState;
+  reportProblem?: ReportProblemInfo;
+  canPrepare: boolean;
+  onOpenResume: () => void;
+  onCheckReport: () => void;
+}) {
+  return (
+    <>
+      {stopped ? (
+        <StoppedRunAlert
+          id={id}
+          run={run}
+          stopped={stopped}
+          canPrepare={canPrepare}
+          onOpenResume={onOpenResume}
+        />
+      ) : (
+        run.reason && (
+          <Alert tone="error" title="Why this run ended without a report">
+            <span className="wrap-anywhere">{serviceText(run.reason, run.pathway)}</span>
+          </Alert>
+        )
+      )}
+      {live && run.held_reason && (
+        <Alert tone="warning" title="Held by the service">
+          <span className="wrap-anywhere">{serviceText(run.held_reason, run.pathway)}</span>
+        </Alert>
+      )}
+      {run.status === "queued" && !run.held_reason && !run.reason && (
+        <p className="reading-copy text-body text-text-secondary">
+          Waiting for an available run slot.
+        </p>
+      )}
+      {run.stalled && (
+        <p className="reading-copy text-body text-text-secondary">
+          No activity has been recorded in the last hour.
+        </p>
+      )}
+      {run.status === "finished" && report === "pending" && (
+        <p role="status" className="reading-copy text-body text-text-secondary">
+          Waiting for the report to become available…
+        </p>
+      )}
+      {reportProblem && (
+        <Alert
+          tone={reportProblem.tone}
+          title={reportProblem.title}
+          action={
+            <Button size="sm" color="secondary" onPress={onCheckReport} className="max-md:min-h-11">
+              Check for report
+            </Button>
+          }
+        >
+          {reportProblem.text}
+        </Alert>
+      )}
+      {run.resumed_from && (
+        <ResumedNotice
+          resumedFrom={run.resumed_from}
+          retainedModules={run.retained_modules ?? []}
+          pathway={run.pathway}
+        />
+      )}
+    </>
+  );
+}
+
+function RunPipelineTile({
+  run,
+  live,
+  finished,
+  stages,
+  keyed,
+  checked,
+  assessmentGaps,
+}: {
+  run: RunWithResume;
+  live: boolean;
+  finished?: ReturnType<typeof finishedFigure>;
+  stages: ReturnType<typeof pipelineStages>;
+  keyed: boolean;
+  checked?: string;
+  assessmentGaps: string[];
+}) {
+  return (
+    <Tile span={12} label="Pipeline" className="cs-ops-card gap-2 p-3 sm:p-4">
+      <div className={HEADER_GRID}>
+        <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />
+        <div className={HEADER_BLOCK}>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h2 className="text-h4 font-medium text-text-primary">Module pipeline</h2>
+            {keyed && <PipelineKey stages={stages} />}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {finished?.bar ? (
+              <div className="flex min-w-[16rem] flex-1 items-center gap-3">
+                <Meter
+                  value={finished.bar.value}
+                  max={finished.bar.max}
+                  name="Modules finished"
+                  valueText={finished.bar.label}
+                />
+                <p className="flex-none text-small text-text-secondary">
+                  <Figure className="font-medium">{finished.value}</Figure> modules
+                </p>
+              </div>
+            ) : (
+              <p className="text-small text-text-tertiary">{finished?.note}</p>
+            )}
+            {run.status === "queued" && !run.started_at ? (
+              <p className="text-small text-text-secondary">Not started</p>
+            ) : (
+              <ElapsedLine elapsed={elapsedFigure(run)} />
+            )}
+            {/* The page's heartbeat: the time of the service's latest answer, as it gave it. */}
+            {checked && (
+              <p className="text-small text-text-tertiary">
+                Checked{" "}
+                <time className="font-mono tabular-nums" dateTime={run.observed_at}>
+                  {checked}
+                </time>{" "}
+                UTC
+              </p>
+            )}
+          </div>
+          {assessmentGaps.length > 0 && (
+            <p className="text-caption text-text-secondary">
+              No assessment status is recorded for {assessmentGaps.join(", ")}.
+            </p>
+          )}
+        </div>
+      </div>
+      {stages.length > 0 && (
+        <Well className="border border-border-hairline p-3">
+          <Pipeline
+            label="Modules in this run"
+            stages={stages}
+            flow={live ? "running" : "none"}
+            stageLevel={3}
+            legend={false}
+          />
+        </Well>
+      )}
+    </Tile>
+  );
+}
+
+function RunActivityTile({
+  events,
+  lines,
+}: {
+  events: RunWithResume["events"];
+  lines: ReturnType<typeof feedLines>;
+}) {
+  return (
+    <Tile span={12} label="Activity" className="cs-ops-card gap-2 p-3 sm:p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="text-h4 font-medium text-text-primary">What just happened</h2>
+        {lines.length > 0 && (
+          <p className="text-caption text-text-tertiary">Newest first · times in UTC</p>
+        )}
+      </div>
+      {events === null && (
+        <p className="text-small text-text-secondary">The activity log is unavailable.</p>
+      )}
+      {lines.length > 0 ? (
+        <Feed lines={lines} compact />
+      ) : (
+        events !== null && (
+          <p className="text-small text-text-secondary">No activity recorded yet.</p>
+        )
+      )}
+    </Tile>
+  );
+}
+
+function RunProgressFallback({ problem }: { problem?: Problem }) {
+  return (
+    <div
+      role="status"
+      aria-label={problem ? "Run progress unknown" : "Loading run progress"}
+      className="mt-4"
+    >
+      <Bento>
+        <Tile span={12} label="Pipeline, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
+          <div className={HEADER_GRID}>
+            <section aria-label="Spend, loading" className={SPEND_BLOCK}>
+              <Well className="border border-border-hairline p-3">
+                {problem ? <GapNote>Spend is not known.</GapNote> : <Skeleton lines={3} />}
+              </Well>
+            </section>
+            {/* A run that cannot be read is not loading: no skeleton beside its gaps. */}
+            {!problem && (
+              <div className={HEADER_BLOCK}>
+                <Skeleton lines={2} />
+              </div>
+            )}
+          </div>
+          <Well className="border border-border-hairline p-3">
+            {problem ? (
+              <GapNote>Progress is not known while this run cannot be read.</GapNote>
+            ) : (
+              <Skeleton lines={7} />
+            )}
+          </Well>
+        </Tile>
+        <Tile span={12} label="Activity, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
+          {problem ? <GapNote>No activity is known.</GapNote> : <Skeleton lines={3} />}
+        </Tile>
+      </Bento>
+    </div>
+  );
+}
+
+export function RunProgress({
+  id,
+  mode,
+  initialResume,
+  onNavigate,
+}: {
+  id: string;
+  mode: Mode;
+  initialResume?: boolean;
+  onNavigate?: (path: string) => void;
+}) {
+  const { run, problem, why, report, notAssessable, tryAgain, checkAgain } = useRunPolling(id);
+  const canPrepare = useCanPrepare();
+  const { resumeOpen, openManual, closeModal, handleApproved } = useResumeModal(
+    id,
+    initialResume,
+    canPrepare,
+    run,
+    onNavigate,
+  );
+  // The state leads the tab's title: a run left in a background tab says there whether it landed.
+  const issuer = run?.issuer_name;
+  const state = run ? WORDS[run.status] : undefined;
+  useEffect(() => {
+    document.title = `${state ? `${state} · ` : ""}${issuer || "Run progress"}${issuer ? " run" : ""} — Credit OS`;
+  }, [issuer, state]);
+
+  const view = deriveRunView(run, problem, report, canPrepare, notAssessable);
+  const title = run?.issuer_name || "Run";
   return (
     <div className="cs-ops-page">
       <Breadcrumb href="/runs" root="Run activity">
-        {run?.issuer_name || "Run"}
+        {title}
       </Breadcrumb>
       <PageHeader
-        title={run?.issuer_name || "Run"}
-        badges={
-          <>
-            {run && (
-              <>
-                <span role="status">
-                  <StatusBadge set="Run states" state={WORDS[run.status]} live />
-                </span>
-                <Badge color="brand">{pathwayName(run.pathway)}</Badge>
-                {run.resumed_from && <Badge color="brand">Resumed</Badge>}
-              </>
-            )}
-            {mode === "synthetic" && <Badge color="gray">Synthetic test</Badge>}
-            {run?.as_of && (
-              <Badge color="gray">
-                <span>
-                  As of{" "}
-                  <time className="tabular-nums" dateTime={run.as_of}>
-                    {asOfDate(run.as_of)}
-                  </time>
-                </span>
-              </Badge>
-            )}
-          </>
-        }
+        title={title}
+        badges={<RunHeaderBadges run={run} mode={mode} />}
         actions={
-          <div className="flex flex-col gap-1.5 lg:items-end">
-            <div className="flex flex-wrap items-start gap-3">
-              {report === "ready" && (
-                <Button href={`/report/${encodeURIComponent(id)}`} className="max-md:min-h-11">
-                  Open report
-                </Button>
-              )}
-              {mayRestart && !restartable && (
-                <Button
-                  color="secondary"
-                  href={`/start?from=${encodeURIComponent(id)}`}
-                  aria-describedby="run-restart-note"
-                  className="max-md:min-h-11"
-                >
-                  Use this run's inputs
-                </Button>
-              )}
-            </div>
-            {/* The second button's footnote, under it: never the page's opening sentence. */}
-            {mayRestart && !restartable && (
-              <p className="text-caption text-text-tertiary">{restartNote}</p>
-            )}
-          </div>
+          <RunHeaderActions
+            id={id}
+            report={report}
+            showRestart={view.mayRestart && !view.restartable}
+          />
         }
       />
-      {runProblem && (
-        <div className="mt-4">
-          <Alert
-            tone={runProblem.tone}
-            title={runProblem.title}
-            action={
-              problem === "missing" ? (
-                <TextLink href="/runs" className="min-h-8 items-center max-[480px]:min-h-11">
-                  Back to Run activity
-                </TextLink>
-              ) : (
-                <Button size="sm" color="secondary" onPress={tryAgain} className="max-md:min-h-11">
-                  Try again
-                </Button>
-              )
-            }
-          >
-            {problem === "failed" && why ? `${why} ${runProblem.text}` : runProblem.text}
-          </Alert>
-        </div>
+      {view.runProblem && problem && (
+        <RunProblemBanner
+          problem={problem}
+          runProblem={view.runProblem}
+          why={why}
+          onRetry={tryAgain}
+        />
       )}
       {run ? (
         <section aria-label="Run activity" className="mt-3 grid gap-3">
-          {stopped ? (
-            <Alert
-              tone={run.status === "capped" ? "warning" : "error"}
-              title="Why this run ended without a report"
-              action={
-                <div className="flex flex-col gap-2">
-                  {run.active_resume ? (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <Button
-                        size="sm"
-                        color="primary"
-                        href={`/run/${encodeURIComponent(run.active_resume)}`}
-                        className="max-md:min-h-11"
-                      >
-                        Open resumed run
-                      </Button>
-                      <span className="text-small text-text-primary">
-                        A resumed run for these files is already in progress.
-                      </span>
-                    </div>
-                  ) : (
-                    run.resumable &&
-                    canPrepare && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <Button
-                          size="sm"
-                          color="primary"
-                          onPress={() => {
-                            setManualOpenForId(id);
-                          }}
-                          aria-describedby="run-resume-note"
-                          className="max-md:min-h-11"
-                        >
-                          Resume stopped run
-                        </Button>
-                        <span id="run-resume-note" className="text-small text-text-primary">
-                          Continue on the same source files and skip already-accepted modules
-                          without re-paying.
-                        </span>
-                      </div>
-                    )
-                  )}
-                  {canPrepare && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <Button
-                        size="sm"
-                        color="secondary"
-                        href={`/start?from=${encodeURIComponent(id)}`}
-                        aria-describedby="run-restart-note"
-                        className="max-md:min-h-11"
-                      >
-                        Use this run's inputs
-                      </Button>
-                      <span className="text-small text-text-primary">{restartNote}</span>
-                    </div>
-                  )}
-                </div>
-              }
-            >
-              {/* Why, then where, each on its own line; what to do is the notice's action. */}
-              <p className="wrap-anywhere">
-                {run.reason
-                  ? sentence(serviceText(run.reason, run.pathway))
-                  : "The run record gives no reason."}
-              </p>
-              <p className="mt-1 wrap-anywhere text-text-primary">
-                {stopped.names.length > 0
-                  ? `Where it stopped: ${stopped.names.join(", ")}.${stopped.detail ? ` ${stopped.detail}` : ""}`
-                  : "Where it stopped: the run record does not say."}
-              </p>
-            </Alert>
-          ) : (
-            run.reason && (
-              <Alert tone="error" title="Why this run ended without a report">
-                <span className="wrap-anywhere">{serviceText(run.reason, run.pathway)}</span>
-              </Alert>
-            )
-          )}
-          {live && run.held_reason && (
-            <Alert tone="warning" title="Held by the service">
-              <span className="wrap-anywhere">{serviceText(run.held_reason, run.pathway)}</span>
-            </Alert>
-          )}
-          {run.status === "queued" && !run.held_reason && !run.reason && (
-            <p className="reading-copy text-body text-text-secondary">
-              Waiting for an available run slot.
-            </p>
-          )}
-          {run.stalled && (
-            <p className="reading-copy text-body text-text-secondary">
-              No activity has been recorded in the last hour.
-            </p>
-          )}
-          {run.status === "finished" && report === "pending" && (
-            <p role="status" className="reading-copy text-body text-text-secondary">
-              Waiting for the report to become available…
-            </p>
-          )}
-          {reportProblem && (
-            <Alert
-              tone={reportProblem.tone}
-              title={reportProblem.title}
-              action={
-                <Button
-                  size="sm"
-                  color="secondary"
-                  onPress={checkAgain}
-                  className="max-md:min-h-11"
-                >
-                  Check for report
-                </Button>
-              }
-            >
-              {reportProblem.text}
-            </Alert>
-          )}
-          {run.resumed_from && (
-            <ResumedNotice
-              resumedFrom={run.resumed_from}
-              retainedModules={run.retained_modules ?? []}
-              pathway={run.pathway}
-            />
-          )}
+          <RunStatusNotices
+            id={id}
+            run={run}
+            live={view.live}
+            stopped={view.stopped}
+            report={report}
+            reportProblem={view.reportProblem}
+            canPrepare={canPrepare}
+            onOpenResume={openManual}
+            onCheckReport={checkAgain}
+          />
           <Bento>
-            <Tile span={12} label="Pipeline" className="cs-ops-card gap-2 p-3 sm:p-4">
-              <div className={HEADER_GRID}>
-                <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />
-                <div className={HEADER_BLOCK}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                    <h2 className="text-h4 font-medium text-text-primary">Module pipeline</h2>
-                    {keyed && <PipelineKey stages={stages} />}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                    {finished?.bar ? (
-                      <div className="flex min-w-[16rem] flex-1 items-center gap-3">
-                        <Meter
-                          value={finished.bar.value}
-                          max={finished.bar.max}
-                          name="Modules finished"
-                          valueText={finished.bar.label}
-                        />
-                        <p className="flex-none text-small text-text-secondary">
-                          <Figure className="font-medium">{finished.value}</Figure> modules
-                        </p>
-                      </div>
-                    ) : (
-                      <p className="text-small text-text-tertiary">{finished?.note}</p>
-                    )}
-                    {run.status === "queued" && !run.started_at ? (
-                      <p className="text-small text-text-secondary">Not started</p>
-                    ) : (
-                      <ElapsedLine elapsed={elapsedFigure(run)} />
-                    )}
-                    {/* The page's heartbeat: the time of the service's latest answer, as it gave it. */}
-                    {checked && (
-                      <p className="text-small text-text-tertiary">
-                        Checked{" "}
-                        <time className="font-mono tabular-nums" dateTime={run.observed_at}>
-                          {checked}
-                        </time>{" "}
-                        UTC
-                      </p>
-                    )}
-                  </div>
-                  {assessmentGaps.length > 0 && (
-                    <p className="text-caption text-text-secondary">
-                      No assessment status is recorded for {assessmentGaps.join(", ")}.
-                    </p>
-                  )}
-                </div>
-              </div>
-              {stages.length > 0 && (
-                <Well className="border border-border-hairline p-3">
-                  <Pipeline
-                    label="Modules in this run"
-                    stages={stages}
-                    flow={live ? "running" : "none"}
-                    stageLevel={3}
-                    legend={false}
-                  />
-                </Well>
-              )}
-            </Tile>
-            <Tile span={12} label="Activity" className="cs-ops-card gap-2 p-3 sm:p-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <h2 className="text-h4 font-medium text-text-primary">What just happened</h2>
-                {lines.length > 0 && (
-                  <p className="text-caption text-text-tertiary">Newest first · times in UTC</p>
-                )}
-              </div>
-              {run.events === null && (
-                <p className="text-small text-text-secondary">The activity log is unavailable.</p>
-              )}
-              {lines.length > 0 ? (
-                <Feed lines={lines} compact />
-              ) : (
-                run.events !== null && (
-                  <p className="text-small text-text-secondary">No activity recorded yet.</p>
-                )
-              )}
-            </Tile>
+            <RunPipelineTile
+              run={run}
+              live={view.live}
+              finished={view.finished}
+              stages={view.stages}
+              keyed={view.keyed}
+              checked={view.checked}
+              assessmentGaps={view.assessmentGaps}
+            />
+            <RunActivityTile events={run.events} lines={view.lines} />
           </Bento>
         </section>
       ) : problem === "missing" ? null : (
-        <div
-          role="status"
-          aria-label={problem ? "Run progress unknown" : "Loading run progress"}
-          className="mt-4"
-        >
-          <Bento>
-            <Tile span={12} label="Pipeline, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
-              <div className={HEADER_GRID}>
-                <section aria-label="Spend, loading" className={SPEND_BLOCK}>
-                  <Well className="border border-border-hairline p-3">
-                    {problem ? <GapNote>Spend is not known.</GapNote> : <Skeleton lines={3} />}
-                  </Well>
-                </section>
-                {/* A run that cannot be read is not loading: no skeleton beside its gaps. */}
-                {!problem && (
-                  <div className={HEADER_BLOCK}>
-                    <Skeleton lines={2} />
-                  </div>
-                )}
-              </div>
-              <Well className="border border-border-hairline p-3">
-                {problem ? (
-                  <GapNote>Progress is not known while this run cannot be read.</GapNote>
-                ) : (
-                  <Skeleton lines={7} />
-                )}
-              </Well>
-            </Tile>
-            <Tile span={12} label="Activity, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
-              {problem ? <GapNote>No activity is known.</GapNote> : <Skeleton lines={3} />}
-            </Tile>
-          </Bento>
-        </div>
+        <RunProgressFallback problem={problem} />
       )}
       {run && (
         <ResumeApprovalModal
           open={resumeOpen}
           runId={id}
           pathway={run.pathway}
-          onClose={() => {
-            setManualOpenForId(null);
-            setDismissedForId(id);
-          }}
-          onApproved={(accepted: ResumeAccepted) => {
-            setManualOpenForId(null);
-            setDismissedForId(id);
-            navigate(`/run/${encodeURIComponent(accepted.run)}`);
-          }}
+          onClose={closeModal}
+          onApproved={handleApproved}
         />
       )}
     </div>

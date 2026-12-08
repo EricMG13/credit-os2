@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { displayMinus } from "@/utils/displayNumber";
 import { containsReference, readerText } from "../publishedReport";
 import { unitCells } from "../moneyUnits";
@@ -26,6 +27,14 @@ export function stringsIn(value: unknown): string[] {
 
 /** Told why a table is not drawn, in words that finish "… is not drawn because"; answers no drawing. */
 export type Refuse = (cause: string) => null;
+
+export interface Frame {
+  title: string;
+  note?: string;
+  actions?: ReactNode;
+  /** The title's heading level; h4 unless the figure sits directly under an h2. */
+  as?: "h3" | "h4";
+}
 
 export interface SourceTable {
   line: number;
@@ -285,4 +294,3 @@ export function chartTable(table: SourceTable, columns = table.headers.map((_, i
     }),
   };
 }
-import type { ReactNode } from "react";

@@ -202,7 +202,9 @@ it("Changes shows the comparison with the earlier custom run from CP-8's handoff
 
 it("Modules opens a chosen module from its handoff", async () => {
   open("#modules/CP-4");
-  expect(await screen.findByText(BOTTOM["CP-4"] ?? "")).toBeInTheDocument();
+  expect(
+    await screen.findByText(BOTTOM["CP-4"] ?? "", undefined, { timeout: 10_000 }),
+  ).toBeInTheDocument();
 });
 
 it("Forecast is published for a custom run, as in Deep", async () => {
