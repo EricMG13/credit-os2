@@ -50,7 +50,7 @@ own: its rows close at gates 1, 2, 4 and 5 as marked.
 | P26 | A colleague can use the live app | Sign-in, open a report and a source, reach the run summary, open Signal | Person, on a colleague's PC | 5 | |
 | P27 | The next update has a baseline | `manifest.json` and the changed-file list with hashes saved in `<RECORD>` | Assistant | 5 | |
 | P28 | Legacy data is migrated safely | On a copy, reconcile issuer IDs, case kind, as-of date, source hashes and quarantine status, and check old publications, before promoting anything | Assistant | 4 | |
-| P29 | The gates and input validators pass on this PC | `npm run gates` with `CI=true`; `deploy-vii validate-input` exits 0 on a good fixture, 1 on an invalid input and 2 on a usage error; exit codes kept | Assistant | | |
+| P29 | The gates and input validators pass on this PC | `npm run gates` with `CI=true`; `deploy-vii validate-input <kind> <file|folder>...` with kind `portfolio`, `portfolio-exports` (alias `portfolio-export`) or `rv`; `--as-of YYYY-MM-DD` for `portfolio` and `portfolio-exports` (checks dates against the run's as-of); `--json` prints the report as JSON; one good and one invalid fixture per kind; exits 0 on a good fixture, 1 on an invalid input and 2 on a usage error; exit codes kept | Assistant | | |
 | P30 | Parallel execution stays off and IT's limits are known | Parallel execution off until separately authorised and proven; IT's Entra deadlines and request limits checked and recorded | Assistant, IT | 2 | |
 
 ## Prove Windows PDF resource limits

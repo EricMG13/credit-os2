@@ -73,7 +73,7 @@ Coverage V1 ships the **Shared Watchlists** store (`/connected/watchlists`, Wave
 
 ## 6. Exact Work-PC Init Reminder Deliverable (Staged in PR 1A-2)
 
-Land this documentation update in **PR 1A-2** once `rv_book.py` (`PR 1A-1`), `sector_rv_refresh.py`, and `credit_snapshot.py` all recognize dated `two_tab_v2` and legacy peer-only workbooks, updating **`docs/work-pc/WORK-PC-INIT-PROMPT.md`** and **`docs/work-pc/WORK-PC-INIT-AND-VALIDATION-PROMPT.md`**:
+Land this documentation update in **PR 1A-2** once `rv_book.py` (`PR 1A-1`), `sector_rv_refresh.py`, and `credit_snapshot.py` all recognize dated `two_tab_v2` and legacy peer-only workbooks, updating **`docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md`** and **`docs/work-pc/checklists/`** (were `docs/work-pc/WORK-PC-INIT-PROMPT.md` and `docs/work-pc/WORK-PC-INIT-AND-VALIDATION-PROMPT.md`, replaced 2026-12-08):
 
 ```markdown
 ## Reminder: Supply the New Standardized 2-Tab RV Book Sheet Design & Confirm Bloomberg Quota/Retention Policy
@@ -118,7 +118,7 @@ duplicating rows, while a malformed `Universe` tab refuses the refresh cleanly):
      total** (5 core + 3 optional) = **88,000**/mo — **before** `Index Statistics` (~10 indices
      × 5 fields × 22d ≈ 1,100/mo), ad-hoc pre-IC refreshes, or live-run refreshes. Twice-weekly
      Coverage refreshes (~8–9×/mo) reduce routine volume by ~60% (~22k–35k observations/mo).
-   - **Distinction from Live-Run Refreshes (`WORK-PC-INIT-PROMPT.md`, "Sector RV on the Work PC"):**
+   - **Distinction from Live-Run Refreshes (`docs/work-pc/checklists/REPORT.md`, "Sector RV on the Work PC" (was `WORK-PC-INIT-PROMPT.md`, replaced 2026-12-08)):**
      Routine scheduled EOD / twice-weekly refreshes serve the Coverage workbench only; they do
      **not** replace the existing requirement to reset and refresh the formula-bearing workbook
      in an authenticated Excel session and retain verified results for each authorized live run
