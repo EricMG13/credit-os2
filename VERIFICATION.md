@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Coverage perf budget: freeze the collected-suite heap during the benchmark (D454)
+Cause (mx-autonomous): in a sharded CI process a full GC over the collected suite (~785k tracked objects, ~240 ms) landed inside `test_perf_budgets`'s 20-request concurrency window, so conc p95 read ~530 ms against 100 ms on #587/#588 shard 2; no leak, no production cause, no #587 test in that shard. Fix: `gc.collect(); gc.freeze()` around the benchmark (test-only); budgets unchanged. New test forces a full collection in the window over ~1M ballast objects: p95 171.9 ms and failed before the fix, passes after. Gates: perf file 5 passed; local shard-2 prefix with a forced collection 368 passed (p95 ~41 ms); quality gate and `--checks security` 0.
+- Perf-budget GC freeze: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+- Not verified: margin on the 2-core CI runner beyond this PR's own CI; other timing tests (e.g. `test_json_limits_and_isolation`, shard 6) that may share the fragility.
+
 ## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
 Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
 - C4a profile: agent=mx-feature fix-rounds=0 gates-first-pass=y (D443 figure fixes by mx-feature, Lows, no round counted).
