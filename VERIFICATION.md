@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Last items B2b (#584): RV peer selector, rule D377 (spec §4.2–4.5)
+Gates: quality gate 0; lint-imports 0 (5 kept); 33 selector tests passed (answer key AK-P1–P6, P9–P11, hypothesis properties, edges); mutmut 570/577 killed, 7 equivalent; size 753. Reviews: mx-precise FAIL (order key used FIGI) → fix round 1 → PASS; coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS, 4 Lows parked, Low 1 raised as owner decision D439 (added loans and the three-issuer minimum, needed before B2c); reviewer probe exit 0; /code-review 5 nits, parked.
+- B2.2: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Not verified: wiring and receipt (B2c, B3); a real desk workbook; full suite (weekly CI).
+
 ## 2026-12-08 — Last items B2a (#583): RV helpers moved to rv_dimensions (spec §4.1)
 Gates: quality gate 0; lint-imports 0; mypy on analytics, query_engine, service_projections 0 (after the review fix); 411 tests passed; size 195 + fix. Reviews: mx-precise PASS (equivalence probe 0 mismatches); pre-merge (mx-architect, second account) PASS, Low fixed (9 mypy attr-defined: `finite` imported from rv_dimensions where used); /code-review 3 nits, parked.
 - B2.1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (review Low fixed by mx-scaffold, no round counted).
