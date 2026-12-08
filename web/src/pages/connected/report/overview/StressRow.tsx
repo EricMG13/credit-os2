@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useId } from "react";
 import {
   FORECAST_INPUTS,
   evidencePath,
@@ -131,11 +131,13 @@ function PanelGap({
   y,
   word,
   layout,
+  patternId,
 }: {
   x: number;
   y: number;
   word: string;
   layout: PanelLayout;
+  patternId: string;
 }) {
   const place = gapPlace(word, layout.zero, layout.room);
   return (
@@ -147,7 +149,7 @@ function PanelGap({
         width="27"
         height="11"
         rx="2"
-        fill="url(#downside-gap)"
+        fill={`url(#${patternId})`}
         strokeDasharray="3 3"
         className="stroke-border-gap"
       />
@@ -188,11 +190,13 @@ function PanelBars({
   head,
   row: height,
   colours,
+  patternId,
 }: {
   layout: PanelLayout & { x: number };
   head: number;
   row: number;
   colours: readonly string[];
+  patternId: string;
 }) {
   const { x, panel, zero, at } = layout;
   const bottom = head + panel.cells.length * height;
@@ -204,7 +208,16 @@ function PanelBars({
       {panel.cells.map((cell, row) => {
         const middle = head + row * height + height / 2;
         if (cell.value === null)
-          return <PanelGap key={row} x={x} y={middle} word={cellWord(cell)} layout={layout} />;
+          return (
+            <PanelGap
+              key={row}
+              x={x}
+              y={middle}
+              word={cellWord(cell)}
+              layout={layout}
+              patternId={patternId}
+            />
+          );
         const end = at(cell.value);
         const lines = layout.values[row] ?? [];
         return (
@@ -241,6 +254,7 @@ function PanelRow({
   panels: DownsidePanel[];
   width: number;
 }) {
+  const patternId = useId();
   const layout = rowLayout(
     cases.map((item) => item.name),
     panels,
@@ -256,7 +270,7 @@ function PanelRow({
       aria-label={`Downside scenarios. ${downsideReading(cases, panels)}.`}
     >
       <defs>
-        <GapPattern id="downside-gap" />
+        <GapPattern id={patternId} />
       </defs>
       {cases.map((item, row) => {
         const lines = layout.nameLines[row] ?? [];
@@ -284,7 +298,14 @@ function PanelRow({
         );
       })}
       {layout.panels.map((panel, at) => (
-        <PanelBars key={at} layout={panel} head={layout.head} row={layout.row} colours={colours} />
+        <PanelBars
+          key={at}
+          layout={panel}
+          head={layout.head}
+          row={layout.row}
+          colours={colours}
+          patternId={patternId}
+        />
       ))}
     </svg>
   );
@@ -314,6 +335,7 @@ function Downside({ data, href }: { data: Downside | null; href: NoteHref }) {
 type Path = NonNullable<ReturnType<typeof forwardPath>>;
 
 function PathChart({ path }: { path: Path }) {
+  const patternId = useId();
   const { frame, measured } = useFrameWidth();
   const width = measured === null || measured <= 0 ? PATH.width : Math.round(measured);
   const geometry = pathLayout(pathGeometry(path.cases), width);
@@ -348,7 +370,7 @@ function PathChart({ path }: { path: Path }) {
         aria-label={`${path.measure}. ${reading}.`}
       >
         <defs>
-          <GapPattern id="path-gap" />
+          <GapPattern id={patternId} />
         </defs>
         <g data-axis-y>
           {geometry.ticks.map((tick) => (
@@ -375,7 +397,7 @@ function PathChart({ path }: { path: Path }) {
             width="35"
             height={PATH.base - PATH.top + 12}
             rx="4"
-            fill="url(#path-gap)"
+            fill={`url(#${patternId})`}
             strokeDasharray="3 3"
             className="stroke-border-gap"
           />
