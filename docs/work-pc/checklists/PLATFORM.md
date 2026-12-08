@@ -62,6 +62,7 @@ own: its rows close at gates 1, 2, 4 and 5 as marked.
 | P28 | Legacy data is migrated safely | On a copy, reconcile issuer IDs, case kind, as-of date, source hashes and quarantine status, and check old publications, before promoting anything | Assistant | 4 | |
 | P29 | The gates and input validators pass on this PC | `npm run gates` with `CI=true`; `deploy-vii validate-input <kind> <file|folder>...` with kind `portfolio`, `portfolio-exports` (alias `portfolio-export`) or `rv`; `--as-of YYYY-MM-DD` for `portfolio` and `portfolio-exports` (checks dates against the run's as-of); `--json` prints the report as JSON; one good and one invalid fixture per kind; exits 0 on a good fixture, 1 on an invalid input and 2 on a usage error; exit codes kept | Assistant | | |
 | P30 | Parallel execution stays off and IT's limits are known | Parallel execution off until separately authorised and proven; IT's Entra deadlines and request limits checked and recorded | Assistant, IT | 2 | |
+| P36 | Packaging and operational tools work on this PC | Windows package checksum and readback, source delta and old-baseline tests, local publish and rebuild on copied state, the input validator, OCR diagnostics, and refusal to mutate an invalid or unverified state; list which legacy and development-only tools were exercised and the supported context of each | Assistant | | |
 
 ## Prove Windows PDF resource limits
 
