@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Last items B1b (#582): RV header search (F1, F10, AK-F9), v3 consumers, D437 Loans refresh guard
+Gates: quality gate 0; targeted pytest 344 passed (guard) and AK-F9 failed first on main; size 229. Reviews: mx-precise PASS (B1.2, B1.3, D437 guard; probe `probe_d437_loans_detection.py` exit 0); coordinator confidence-review, tournament, sweep: no defect (header-search cost parked); pre-merge (mx-architect, second account) PASS, D436 answered by D437 (a formula-bearing Loans book gets a failed receipt and its values are withheld until B3a); /code-review 4 nits, parked.
+- B1.2: agent=mx-feature fix-rounds=0 gates-first-pass=y. B1.3: agent=mx-feature fix-rounds=0 gates-first-pass=y. D437 guard: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- Not verified: full suite (weekly CI); header-search cost on large non-RV sheets; resume of a failed Loans receipt end to end; a real desk workbook.
+
 ## 2026-12-07 — Last items B1a1 (#579) and B1a2 (#580): RV Book v3 `Loans` layout, Universe refusal (D356, D382, D400, D401, D430)
 Gates: quality gate 0 (both); targeted pytest 723 passed (B1a1, v2 tests unedited) / 727 passed (B1a2); sweep of 133 rv/market/coverage/snapshot/cp8/sector files 0; sizes 449 and 474 (B1a split from 844 by the plan's default). Reviews: mx-precise PASS (7 deviations ruled acceptable); coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS both; /code-review 8 nits, parked. D430: a Loans book with no Index & Sector RV sheet is accepted.
 - B1.1: agent=mx-feature fix-rounds=0 gates-first-pass=y (split and 3 review Lows by mx-feature, no round counted). B1.4: agent=mx-feature fix-rounds=0 gates-first-pass=y.
