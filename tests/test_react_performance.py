@@ -483,7 +483,9 @@ def test_http_source_download_only_checks_requested_file_and_rechecks_hash(
                 thread.join()
 
 
-def _counting_reader_opener(real_open_reader: Any, read_sizes: list[int]) -> Any:
+def _counting_reader_opener(
+    real_open_reader: Any, read_sizes: list[int], seek_offsets: list[int] | None = None
+) -> Any:
     class _CountingReader:
         def __init__(self, inner: Any) -> None:
             self._inner = inner
@@ -501,6 +503,8 @@ def _counting_reader_opener(real_open_reader: Any, read_sizes: list[int]) -> Any
             return data
 
         def seek(self, offset: int, whence: int = 0) -> int:
+            if seek_offsets is not None:
+                seek_offsets.append(offset)
             return self._inner.seek(offset, whence)
 
     def spy_reader(path: Path) -> Any:
@@ -580,9 +584,12 @@ def test_published_cache_hit_streams_without_full_allocation_and_handles_toctou(
             admission.published(layout, limit=128)
     assert sum(read_sizes) == 129
 
-    # Anti-TOCTOU on cache miss: if bytes change in place between digest stream and seek(0) read,
+    # Anti-TOCTOU on warm cache miss: if bytes change between digest stream and seek(0) read,
     # the decoded snapshot and _kept digest match the exact decoded bytes.
-    monkeypatch.setattr(admission, "_kept", None)
+    mid_snapshot = json.loads(json.dumps(snapshot))
+    mid_snapshot["catalogue"]["real"][0]["name"] = "ChangedBeforeRead"
+    mid_snapshot["activity"] = {"padding": "M" * 32}
+    data_path.write_bytes(f"window.CREDIT_OS_DATA={json.dumps(mid_snapshot)};".encode())
     updated_snapshot = json.loads(json.dumps(snapshot))
     updated_snapshot["catalogue"]["real"][0]["name"] = "RewrittenMidRead"
     updated_snapshot["activity"] = {"padding": "B" * 32}
@@ -789,3 +796,60 @@ def test_chip_index_evicts_stale_publication_and_ignores_inflight_admitted_copy(
     assert admission._kept_chip_index[0] is p2["chips"]
     assert admission._kept_chip_index[0] is not admitted_inflight["chips"]
     assert admission._kept_chip_index[0] is not p1["chips"]
+
+
+def test_published_cold_miss_reads_and_hashes_once_without_streaming_or_seek(
+    publication: tuple[Layout, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout, snapshot = publication
+    monkeypatch.setattr(admission, "_kept", None)
+    monkeypatch.setattr(admission, "_kept_chip_index", None)
+    _publish(layout, snapshot)
+    size = (layout.engine / "library" / "data.js").stat().st_size
+
+    stream_calls = 0
+    sha_calls = 0
+    read_sizes: list[int] = []
+    seek_offsets: list[int] = []
+    real_stream = admission._stream_digest
+    real_sha256 = hashlib.sha256
+
+    def spy_stream(handle: Any, limit: int | None) -> str:
+        nonlocal stream_calls
+        stream_calls += 1
+        return real_stream(handle, limit)
+
+    def spy_sha256(data: bytes = b"") -> Any:
+        nonlocal sha_calls
+        sha_calls += 1
+        return real_sha256(data)
+
+    monkeypatch.setattr(admission, "_stream_digest", spy_stream)
+    monkeypatch.setattr(admission.hashlib, "sha256", spy_sha256)
+    monkeypatch.setattr(
+        admission,
+        "_open_regular_reader",
+        _counting_reader_opener(admission._open_regular_reader, read_sizes, seek_offsets),
+    )
+
+    first = admission.published(layout)
+    assert first is not None
+    assert (stream_calls, sha_calls, seek_offsets) == (0, 1, [])
+    assert read_sizes == [size]
+
+    # Cold miss still enforces negative and over-limit bounds without calling _stream_digest/seek.
+    monkeypatch.setattr(admission, "_kept", None)
+    read_sizes.clear()
+    with pytest.raises(ValueError, match="size limit"):
+        admission.published(layout, limit=-1)
+    assert (stream_calls, seek_offsets, read_sizes) == (0, [], [])
+
+    with pytest.raises(ValueError, match="size limit"):
+        admission.published(layout, limit=size - 1)
+    assert (stream_calls, seek_offsets, read_sizes) == (0, [], [size])
+
+    # Warm hit after re-populating _kept uses _stream_digest once without seeking or re-decoding.
+    second = admission.published(layout)
+    assert second is not None and second is not first
+    assert admission.published(layout) is second
+    assert (stream_calls, seek_offsets) == (1, [])

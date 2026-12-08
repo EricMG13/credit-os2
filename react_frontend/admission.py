@@ -126,13 +126,19 @@ def published(layout: Layout, *, limit: int | None = None) -> dict[str, Any] | N
     if reader is None:
         return None
     with reader as handle:
-        digest = _stream_digest(handle, limit)
         with _LOCK:
             _sync_chip_index_locked()
-            kept = _kept
-            if kept is not None and kept[0] == digest:
-                return kept[1]
-        handle.seek(0)
+            has_kept = _kept is not None
+        if has_kept:
+            digest = _stream_digest(handle, limit)
+            with _LOCK:
+                _sync_chip_index_locked()
+                kept = _kept
+                if kept is not None and kept[0] == digest:
+                    return kept[1]
+            handle.seek(0)
+        if limit is not None and limit < 0:
+            raise ValueError("issuer library export is over the size limit")
         raw = handle.read() if limit is None else handle.read(limit + 1)
         if limit is not None and len(raw) > limit:
             raise ValueError("issuer library export is over the size limit")
