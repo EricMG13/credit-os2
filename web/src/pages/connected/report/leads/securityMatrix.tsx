@@ -1,10 +1,25 @@
-import { ChevronDown } from "@untitledui/icons";
+import { ChevronDown, InfoCircle } from "@untitledui/icons";
+import { useContext } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { StatusChip, recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
+import { TraceCitations } from "@/pages/library/parts/TraceCitations";
+import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
+import {
+  isSourceReference,
+  localTrace,
+  type TraceNotes,
+  type WrittenGap,
+} from "@/pages/library/parts/TraceParts";
 import { periodLabel } from "@/utils/periodLabel";
-import type { OutputEntry, Table } from "../../publishedReport";
+import {
+  containsReference,
+  displayColumns,
+  type OutputEntry,
+  type Table,
+} from "../../publishedReport";
 import { namedTable } from "../../reportView";
 import { withoutInstrumentCode } from "../../drawnNames";
+import { readerTrace } from "../PublishedTrace";
 import { SecurityBasis } from "../Securities";
 import { GapCell, LeadGap, LeadTile, Trace, statedGap } from "./parts";
 import {
@@ -159,14 +174,7 @@ export function instrumentMatrix(entry: OutputEntry, legacy: Table | null | unde
               statedGap(cell(only.cells, typedColumns[1]))?.reason ?? "No instrument assessed.",
           }
         : null;
-    const agencies = [
-      "Moody's",
-      "S&P",
-      "Fitch",
-      ...typed.headers.filter(
-        (name) => /^Rating \([^)]+\)$/.test(name) && uniqueColumnOf(typed, name) >= 0,
-      ),
-    ];
+    const agencies = ratingHeaders(typed);
     return {
       table: typed,
       rows: gap ? [] : instrumentRows(typed, typedColumns, agencies),
@@ -188,7 +196,28 @@ export function instrumentMatrix(entry: OutputEntry, legacy: Table | null | unde
 type Matrix = NonNullable<ReturnType<typeof instrumentMatrix>>;
 type Fact = { label: string; text: string };
 
+function compactGapReason(data: readonly Fact[]): string {
+  const words = data
+    .map(({ text }) => statedGap(text)?.word)
+    .filter((word): word is string => Boolean(word));
+  const unique = [...new Set(words)];
+  return unique.length === 1 ? (unique[0] ?? "Not stated") : "Not stated";
+}
+
 function Facts({ label, data }: { label: string; data: Fact[] }) {
+  const hasPresent = data.some(({ text }) => present(text));
+  if (!hasPresent) {
+    return (
+      <dl aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1 text-small">
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <dt className="shrink-0 text-text-secondary">{label}</dt>
+          <dd className="min-w-0 wrap-anywhere text-text-primary tabular-nums">
+            <span aria-label={compactGapReason(data)}>–</span>
+          </dd>
+        </div>
+      </dl>
+    );
+  }
   return (
     <dl aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1 text-small">
       {data.map(({ label, text }) => (
@@ -258,6 +287,272 @@ function DecisionRationale({ text }: { text: string }) {
   return <p className="text-body wrap-anywhere text-text-secondary">{readerCell(text)}</p>;
 }
 
+const QUOTE_COLUMNS = new Set([
+  "Price",
+  "Price basis",
+  "Yield",
+  "Yield basis",
+  "DM",
+  "DM tenor",
+  "Spread",
+  "Spread basis",
+  "Quote date",
+]);
+const PRIMARY_QUOTE_COLUMNS = ["Price", "Yield", "DM", "Spread", "Quote date"] as const;
+const COMPANION_QUOTE_COLUMNS = new Set(["Price basis", "Yield basis", "DM tenor", "Spread basis"]);
+const QUALIFIED_BASIS =
+  /\b(?:adjusted|mismatched basis|different bas(?:is|es)|not comparable|pro forma|run[- ]rate|not read|not stated|exclud(?:es|ing))\b/i;
+const BASIS_HEADER = /^basis(?: (?:and|\/) limitation)?$/i;
+const LIMITATION_HEADER = /^(?:limitations?|qualification)$/i;
+const MIXED_LIMITATION_HEADER = /^sources?\s*\/\s*limitation$/i;
+const TABLE_LOCATOR_HEADER =
+  /^(?:sources?|source\(s\)|evidence|references?|citations?|locators?|sha256)$/i;
+
+type SharedGap = { key: string; raw: string; display: string };
+
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+function normalizeGap(raw: string): SharedGap | null {
+  const parsed = statedGap(raw);
+  if (!parsed) return null;
+  const cleanedReason = readerCell(parsed.reason).trim();
+  const display =
+    cleanedReason && !containsReference(cleanedReason)
+      ? `${parsed.word}: ${cleanedReason}`
+      : `${parsed.word}: not supplied for this run`;
+  return {
+    key: raw.trim().replace(/\s+/g, " ").replace(/\.+$/, "").toLowerCase(),
+    raw: raw.trim(),
+    display: sentence(display),
+  };
+}
+
+function singleGapForColumns(table: Table, headers: readonly string[]): SharedGap | null {
+  const indexes = headers
+    .map((header) => uniqueColumnOf(table, header))
+    .filter((index) => index >= 0);
+  if (!indexes.length) return null;
+  let shared: SharedGap | null = null;
+  for (const { cells } of table.rows) {
+    for (const at of indexes) {
+      const text = cell(cells, at);
+      if (present(text)) return null;
+      const gap = normalizeGap(text);
+      if (!gap) continue;
+      if (shared === null) shared = gap;
+      else if (shared.key !== gap.key) return null;
+    }
+  }
+  return shared;
+}
+
+function ratingHeaders(table: Table): string[] {
+  return [
+    "Moody's",
+    "S&P",
+    "Fitch",
+    ...table.headers.filter(
+      (name) => /^Rating \([^)]+\)$/.test(name) && uniqueColumnOf(table, name) >= 0,
+    ),
+  ];
+}
+
+type SharedMatrixGaps = {
+  quoteGap: SharedGap;
+  ratingGap: SharedGap | null;
+  ratingCols: ReadonlySet<string>;
+};
+
+function sharedMatrixGaps(data: Matrix): SharedMatrixGaps | null {
+  if (data.gap || data.rows.length < 2) return null;
+  if (
+    !data.rows.every(
+      (row) => row.terms !== null && !row.terms.quotes.some(({ text }) => present(text)),
+    )
+  ) {
+    return null;
+  }
+  const quoteGap =
+    singleGapForColumns(data.table, [...QUOTE_COLUMNS]) ??
+    singleGapForColumns(data.table, PRIMARY_QUOTE_COLUMNS);
+  if (!quoteGap) return null;
+  const ratingCols = new Set(ratingHeaders(data.table));
+  const ratingGap = singleGapForColumns(data.table, [...ratingCols]);
+  return { quoteGap, ratingGap, ratingCols };
+}
+
+function rowRateState(cells: string[], couponAt: number, marginAt: number, marginIndexAt: number) {
+  const fixed = present(cell(cells, couponAt));
+  const floating = present(cell(cells, marginAt));
+  return {
+    skipFloating: fixed && !floating && !present(cell(cells, marginIndexAt)),
+    skipFixed: floating && !fixed,
+  };
+}
+
+function shouldCollapseGap(
+  header: string,
+  raw: string,
+  ratesState: { skipFloating: boolean; skipFixed: boolean },
+  shared: SharedMatrixGaps,
+): boolean {
+  const key = normalizeGap(raw)?.key;
+  if (QUOTE_COLUMNS.has(header)) {
+    return key === shared.quoteGap.key || COMPANION_QUOTE_COLUMNS.has(header);
+  }
+  if (shared.ratingGap && shared.ratingCols.has(header)) {
+    return key === shared.ratingGap.key;
+  }
+  if (ratesState.skipFloating && (header === "Margin" || header === "Margin index")) return true;
+  return ratesState.skipFixed && header === "Coupon";
+}
+
+function columnRole(header: string, value: string, visible: boolean) {
+  if (
+    LIMITATION_HEADER.test(header) ||
+    (MIXED_LIMITATION_HEADER.test(header) && !isSourceReference(value))
+  ) {
+    return "limitation" as const;
+  }
+  if (BASIS_HEADER.test(header)) {
+    return QUALIFIED_BASIS.test(value) ? ("limitation" as const) : ("basis" as const);
+  }
+  if (!visible || TABLE_LOCATOR_HEADER.test(header) || MIXED_LIMITATION_HEADER.test(header)) {
+    return "reference" as const;
+  }
+  return statedGap(value) ? ("gap" as const) : ("written" as const);
+}
+
+function collectRowNotes(table: Table, line: number, shared: SharedMatrixGaps): TraceNotes {
+  const isWhole = line === table.line;
+  const retained = displayColumns(table.headers, true, table.rows);
+  const visible = new Set(displayColumns(table.headers, false, table.rows));
+  const targetRows = isWhole ? table.rows : table.rows.filter((row) => row.line === line);
+  const instrumentAt = uniqueColumnOf(table, "Instrument");
+  const couponAt = uniqueColumnOf(table, "Coupon");
+  const marginAt = uniqueColumnOf(table, "Margin");
+  const marginIndexAt = uniqueColumnOf(table, "Margin index");
+
+  const gaps: WrittenGap[] = [];
+  const limitations = new Set<string>();
+  const basis = new Set<string>();
+  const references = new Set<string>();
+  const recorded: { label: string; value: string }[] = [];
+
+  for (const row of targetRows) {
+    const ratesState = rowRateState(row.cells, couponAt, marginAt, marginIndexAt);
+    const rowNameValue = isWhole
+      ? withoutInstrumentCode(readerCell(cell(row.cells, instrumentAt)))
+      : "";
+    for (const at of retained) {
+      const label = table.headers[at] ?? "";
+      const header = label.trim();
+      const raw = row.cells[at]?.trim() ?? "";
+      if (!raw) continue;
+      switch (columnRole(header, raw, visible.has(at))) {
+        case "gap":
+          if (shouldCollapseGap(header, raw, ratesState, shared)) break;
+          gaps.push({
+            label: [rowNameValue, label].filter(Boolean).join(" · "),
+            value: raw,
+            rowLabel: rowNameValue || undefined,
+          });
+          break;
+        case "limitation":
+          limitations.add(raw);
+          break;
+        case "basis":
+          basis.add(raw);
+          break;
+        case "reference":
+          references.add(raw);
+          break;
+        case "written":
+          if (!isWhole) recorded.push({ label, value: raw });
+          break;
+      }
+    }
+  }
+
+  const sharedNotes: TraceNotes = {
+    limitations: [...limitations],
+    basis: [...basis],
+    references: [...references],
+    basisSeparated: Boolean(basis.size || limitations.size || references.size),
+  };
+
+  if (!isWhole) return { ...sharedNotes, gaps, recorded };
+
+  const collapsed: WrittenGap[] = [
+    { label: "Market quotes (all rows)", value: shared.quoteGap.raw },
+    ...(shared.ratingGap && shared.ratingGap.key !== shared.quoteGap.key
+      ? [{ label: "Agency ratings (all rows)", value: shared.ratingGap.raw }]
+      : []),
+  ];
+  return { ...sharedNotes, gaps: [...collapsed, ...gaps] };
+}
+
+function MatrixTrace({
+  table,
+  line,
+  name,
+  href,
+  shared,
+}: {
+  table: Table;
+  line: number;
+  name: string;
+  href: string;
+  shared: SharedMatrixGaps | null;
+}) {
+  const lookupCitations = useContext(TraceCitations);
+  if (!shared || !lookupCitations) {
+    return <Trace href={href} name={name} />;
+  }
+  const notes = collectRowNotes(table, line, shared);
+  const citations = lookupCitations(href) ?? [];
+  const prepared = readerTrace(
+    {
+      ...localTrace(name, notes),
+      subtitle: line === table.line ? "Source table" : `Source table row ${String(line)}`,
+      evidenceItem: href,
+      citations,
+    },
+    undefined,
+    { cleanSheet: true, isTable: true },
+  );
+  return <LocalTrace label={`Show sources for ${name}`} trace={prepared} evidenceHref={href} />;
+}
+
+function SharedMatrixNotice({ shared }: { shared: SharedMatrixGaps }) {
+  const sameReason = shared.ratingGap && shared.ratingGap.key === shared.quoteGap.key;
+  return (
+    <div
+      role="note"
+      className="flex items-start gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-small text-text-secondary"
+    >
+      <InfoCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-text-tertiary" />
+      <div className="grid min-w-0 gap-0.5">
+        <p className="wrap-anywhere">
+          <span className="font-medium text-text-primary">
+            {sameReason ? "Market quotes and agency ratings" : "Market quotes"}:
+          </span>{" "}
+          {shared.quoteGap.display}
+        </p>
+        {shared.ratingGap && !sameReason && (
+          <p className="wrap-anywhere">
+            <span className="font-medium text-text-primary">Agency ratings:</span>{" "}
+            {shared.ratingGap.display}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: number) => string }) {
   if (data.gap) {
     return (
@@ -272,51 +567,81 @@ export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: nu
       </LeadGap>
     );
   }
+  const shared = sharedMatrixGaps(data);
   return (
     <LeadTile
       span={12}
       label="Instrument matrix"
       title="Instrument matrix"
       className="cs-mod-card w-full"
-      trace={<Trace href={href(data.table.line)} name="Instrument matrix" />}
+      trace={
+        <MatrixTrace
+          table={data.table}
+          line={data.table.line}
+          name="Instrument matrix"
+          href={href(data.table.line)}
+          shared={shared}
+        />
+      }
     >
       <SecurityBasis notes={data.notes} href={href} label="Instrument basis" />
+      {shared && <SharedMatrixNotice shared={shared} />}
       <ul className="flex min-w-0 flex-col divide-y divide-border-hairline">
-        {data.rows.map(({ line, name, views, bucket, rationale, terms }) => (
-          <li key={line} className="grid min-w-0 gap-3 py-4 first:pt-0 last:pb-0">
-            <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-              <h4 className="min-w-0 flex-1 text-body font-semibold wrap-anywhere text-text-primary">
-                {name}
-              </h4>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {bucket && <BucketChip bucket={bucket} />}
-                <Trace href={href(line)} name={name} />
-              </div>
-            </header>
-            {terms && (
-              <div className="grid gap-1.5">
-                <Facts label="Instrument terms" data={terms.header} />
-                <Facts label="Market quote" data={terms.quotes} />
-                <Facts label="Agency ratings" data={terms.ratings} />
-              </div>
-            )}
-            <ViewChips views={views} />
-            {rationale && (
-              <details className="group min-w-0">
-                <summary className="inline-flex min-h-8 w-fit gap-1 list-none [&::-webkit-details-marker]:hidden cursor-pointer items-center rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-focus">
-                  Why<span className="sr-only"> {name}</span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="size-4 shrink-0 text-current motion-safe:transition-transform group-open:rotate-180"
+        {data.rows.map(({ line, name, views, bucket, rationale, terms }) => {
+          const quotesEmpty = terms ? !terms.quotes.some(({ text }) => present(text)) : false;
+          const ratingsEmpty = terms ? !terms.ratings.some(({ text }) => present(text)) : false;
+          const bothCompact = quotesEmpty && ratingsEmpty;
+          return (
+            <li key={line} className="grid min-w-0 gap-3 py-4 first:pt-0 last:pb-0">
+              <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+                <h4 className="min-w-0 flex-1 text-body font-semibold wrap-anywhere text-text-primary">
+                  {name}
+                </h4>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {bucket && <BucketChip bucket={bucket} />}
+                  <MatrixTrace
+                    table={data.table}
+                    line={line}
+                    name={name}
+                    href={href(line)}
+                    shared={shared}
                   />
-                </summary>
-                <div className="pt-1">
-                  <DecisionRationale text={rationale} />
                 </div>
-              </details>
-            )}
-          </li>
-        ))}
+              </header>
+              {terms && (
+                <div className="grid gap-1.5">
+                  <Facts label="Instrument terms" data={terms.header} />
+                  {bothCompact ? (
+                    <div className="flex flex-wrap gap-x-6 gap-y-1">
+                      <Facts label="Market quote" data={terms.quotes} />
+                      <Facts label="Agency ratings" data={terms.ratings} />
+                    </div>
+                  ) : (
+                    <>
+                      <Facts label="Market quote" data={terms.quotes} />
+                      <Facts label="Agency ratings" data={terms.ratings} />
+                    </>
+                  )}
+                </div>
+              )}
+              <ViewChips views={views} />
+              {rationale && (
+                <details className="group min-w-0">
+                  <summary className="inline-flex min-h-8 w-fit cursor-pointer list-none items-center gap-1 rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
+                    Why<span className="sr-only"> {name}</span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-current motion-safe:transition-transform group-open:rotate-180"
+                    />
+                  </summary>
+                  <div className="pt-1">
+                    <DecisionRationale text={rationale} />
+                  </div>
+                </details>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </LeadTile>
   );
