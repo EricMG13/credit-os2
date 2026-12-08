@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
+Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
+- C4a profile: agent=mx-feature fix-rounds=0 gates-first-pass=y (D443 figure fixes by mx-feature, Lows, no round counted).
+- Not verified: Impeccable on the rendered cards (end of run); context-reply cost with a large state folder; full suite (weekly CI).
+
 ## 2026-12-08 — Last items B2b (#584): RV peer selector, rule D377 (spec §4.2–4.5)
 Gates: quality gate 0; lint-imports 0 (5 kept); 33 selector tests passed (answer key AK-P1–P6, P9–P11, hypothesis properties, edges); mutmut 570/577 killed, 7 equivalent; size 753. Reviews: mx-precise FAIL (order key used FIGI) → fix round 1 → PASS; coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS, 4 Lows parked, Low 1 raised as owner decision D439 (added loans and the three-issuer minimum, needed before B2c); reviewer probe exit 0; /code-review 5 nits, parked.
 - B2.2: agent=mx-feature fix-rounds=1 gates-first-pass=y. CI fix (bandit B101, three asserts → explicit raises): mx-scaffold, no round counted.
@@ -958,38 +963,3 @@ unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:co
 
 - S3-L3c: agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (S3's session ended without ledger lines; the fix round: mx-feature, gates-first-pass=y).
 - Low to the end batch: the regex modifier `(?-i:…)` needs Chrome/Edge 125+. Not verified: Impeccable (end of run). CI 46968925834 success on the `main` merge tip `c3f2e3782`, which holds it.
-
-## 2026-12-02 — Design grill L-S4b2: RV book admin page, clear-binding route, one match rule, screen leavers; T23 (`981c1e639`)
-
-`design/base` `f88ddcea2` → `b95d8d07e` (S4) → `981c1e639` (T23). S4 (46 picks, `05808badd..afa85b075` first-parent without merges and the four report
-commits), no conflict; patch-ids equal S4's and the 28 changed files equal `afa85b075`. T7: the RV book admin page (K7; mapping
-rows from the read tabs and the alias editor, C-S4-T7-M1/M1a/M2). The clear-binding HTTP action and `bindings` status (K-CB-HTTP).
-C-S4-H1/H1a: a stored FIGI identifies the Borrower Name and every match step takes that whole name's rows. C-S4-P7f/M1/M1b: an
-unknown member leaves when a known filter fails, and one exit tells one "left" (`left_pending`). `issuer_index_ratings` (S5-Q16).
-`validate-input rv` and `portfolio` name the typed refusal clause (C-S4-T9). Architect Lows L1, L3, L4 (L5 withdrawn). Keys in
-their own commits; the key corrections are the ruled ones (C-S4-T9 clause, C-S4-H1 `bdf67ce7a`, C-S4-T7-M1 `ad466a860`); the P7f
-change to `tests/test_screens_rv_cutover.py` follows C-S4-P7f but sat in a fix commit (accepted). Outside S4, as ruled:
-`inputs/portfolio.py`, `inputs/rv_quotes.py`, comments in `react_frontend/__init__.py` and `coverage.py`. Gates on `b95d8d07e` (re-run from the
-start by the new coordinator): S4's affected tests 2,821 passed, 1 skipped (APFS); `test_react_performance.py` 0; quality gate
-`--base f88ddcea2` 0, `--checks security` 0, `--checks imports` 0; `lint-imports` 0; gitleaks 0; repo rules 0; compare_1_9 0; web
-gates 0 (910 files, 12,768 tests); audit, unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:connected`
-0 (Chrome and Edge). After T23: lint, format, typecheck, unused, duplication, build, its 6 test files (90), Fallow, gitleaks, quality gate 0. Render (proof server and a scratch local-admin server on a synthetic book): `/coverage` (fixture, `--stress`), `/library`, `/settings`, `/admin` in light, dark and dim at 1440/1280/1024, 0; `/settings` with 171 book rows, mapping, alias and one binding, and its `--stress` light run, 0 (a first run failed on four 22 px targets, fixed by T23); K1-B 0, K4-B 0, K-N-B 0.
-Reviews (S4): mx-adversary on the clear-binding route; mx-precise on T7, the back end and C-S4-H1/H1a; mx-invariants on
-C-S4-P7f; no open High or Medium.
-
-- S4-CBR: agent=mx-feature fix-rounds=0 gates-first-pass=n. S4-IIR: agent=mx-feature fix-rounds=0 gates-first-pass=y. S4-H1: agent=mx-feature fix-rounds=1 gates-first-pass=n. S4-P7f: agent=mx-feature fix-rounds=2 gates-first-pass=n. S4-T7: agent=mx-feature fix-rounds=2 gates-first-pass=n. Each model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=unrecorded cost=subscription.
-- T23: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (coordinator landing fix, test first: the admin page's summaries and RV book link were 22 px targets, classes that predate L-S4b2).
-- M3: S4's P-6/P-14 browser run with the alias step was on its merged candidate `ac313e2c7` (before the L5 revert; Chromium 1440×900, synthetic book).
-- Known limits as worded in the final PR draft. Not verified: the full web suite on T23 (CI); Impeccable (end of run); a real RV book; any live OpenFIGI call; S4's own extra architect review (a High or Medium becomes L-S4b3). CI: run 46955878258 on `6cc52eae4`, all 11 jobs success.
-
-## 2026-12-02 — Design grill L-S2h: GapTile region label and an inline TraceButton (`084a62408`)
-
-`design/base` `bded611d0` → `084a62408`. S2 (3 picks: `423838cbe`, `1b36785c5`, `e256fef3f`), no conflict. S2's end-batch kit
-Lows done early (ruling L-S2h): `GapTile` takes a `regionLabel` its card can blank (no S3 import); `TraceButton` takes
-`opens: "dialog" | "inline"`, default unchanged, inline drops `aria-haspopup` and requires `expanded` (type test). The wheel
-item was already on base (L-S2e). Each change test first. Gates: web gates 0 (906 files, 12,710 tests); audit, unused,
-duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; quality gate `--base bded611d0` 0; Fallow 0;
-gitleaks 0; repo rules 0; compare_1_9 0. Render: `/library`, Overview, CP-1, CP-2E, CP-3, `--stress`, light/dark/dim, 0.
-
-- S2-L-S2h: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Callers to switch to `opens="inline"` (end batch): `libraryTable/NoteMark.tsx:47` (S5), `MarketFileSettings.tsx:563` (S4). Not verified: Impeccable (end of run). CI 46946114628 success.
