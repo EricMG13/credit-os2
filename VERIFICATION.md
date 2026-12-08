@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Lows batch: G2 Python analysis and tests
+
+- Gates (exit 0): `tests/test_cpos_cp1_check.py` (261), `tests/test_run_expectations*.py` (130), probes `probe_cp1_gross_profit`, `probe_cp1_gp_retained`, `probe_cp1_gross_profit_ordinary`, `601-amendments-name`; `quality_gate.py --base origin/main` and `--checks security` (0 findings).
+- #593 Low (gross-profit skip too broad: `_OTHER_COST_LINE`/`_OTHER_REVENUE_TOTAL` now skip on any other `cost of ...` or `total revenue...` row, exempting metric and finance rows): agent=mx-feature fix-rounds=1 gates-first-pass=y
+- #601 L1 (`_AMENDMENT_WORD` now `amendments?|amending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #598 Low (`gc.unfreeze` is global; Python offers no selective unfreeze): not fixed, reported.
+- Not verified: `601-amendments-name-base.py` (needs a scratch copy of the base module); other cost-of nouns beyond the listed allowlist are not treated as ambiguity.
+
 ## 2026-12-08 — Lows batch: docs (G4)
 Docs only. Checks: `quality_gate.py --base origin/main` and `--checks security` (exit codes in the commit report), link check on the edited files.
 - #597 Custom cap in the go-live prompt and the old per-module matrix carried into R27, R28, L12, S16, P36: agent=mx-feature fix-rounds=0 gates-first-pass=n/a
@@ -968,25 +976,3 @@ mx-feature PASS; E7 mx-feature PASS.
 - Pre-existing flake: `coverage/FilterChips.test.tsx` "S6-C9a: a saved spread range keeps its bounds read-only" (two "Dismiss" popovers open, "Remove filter 3Y spread" not found): 10/12 alone at `2f7c42813`, 12/12 at `91947a667`; fixed separately.
 - Not verified: the cause of the CI `ConnectedApp` timeouts; E1's row in dark and dim; the end-of-run reviews.
 - CI: run 47001645895 on `c5396e305`, 14 of 16 jobs success; web shard 2 failed twice on K4-12 (E9 above).
-
-## 2026-12-02 — Design grill L-S6c2: the RV book on Coverage, sector levels in screens (`387278202`)
-
-`design/base` `548c62acb` → `387278202`. S6's 79 commits (`38e20394a`..`a5d9010a2`; S6's ready line named the last 42 and left out the
-37 key and reader commits before them, which the tree comparison caught). One conflict, `membership.cases.json` (base's T15 cases
-and S6's l to v both kept, 32, equal to S6's tip); the tree equals S6's tip apart from L-S5c's files. Coverage: L1/L2, Δ 1M and YTM columns
-(fifteen defaults), the Sector averages and Index statistics cards, "RV book · read", desk states and stale marks, the Sector chip (L1,
-L2, run sector), the disabled 3Y spread range (C-S4-T5b-L3), no inferred currency (C3-Q2), "Unclassified" in the Sector cell (C3-Q1).
-Screens (C9s): `filters.sectorL1` and `sectorL2` in the validator and evaluator, matched members re-checked on their known inputs (S6r2-Q2),
-the Admin desk mark on a pre-C9s screen (S6r2-Q1), no silent first read on a sector-only screen. No answer key shares a commit with product code
-(one key and fixture rename for Fallow, `c27563e95`); the C9-K and C12-K corrections follow §3.5 rule 2, §3.6 rule 5, G-5 and the stored record's shape. Gates on
-`387278202`: 67 affected Python test files 1,657 passed, 1 skipped (APFS); `test_react_performance.py` 0; quality gate `--base 548c62acb` 0, security 0, imports 0;
-`lint-imports` 0; gitleaks 0; repo rules 0; compare_1_9 0; web gates 0 (920 files, 12,985 tests); audit, unused, duplication, build, test:scripts,
-test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge). Render: `/coverage` on the fixture with `--stress` in light, dark and dim at 1440/1280/1024, 0;
-K1-B 0, K4-B 0, K-N-B 0 live on two loopback viewers with synthetic RV books (items 1 to 9, the last-good-read state included; a first
-K-N-B run never reached its viewers, a scratch script's PATH, and was re-run).
-Reviews (S6): C9s mx-precise, mx-invariants and mx-adversary PASS; C6 to C11 and C9 mx-precise PASS/PASS; C12 audit mx-precise; no open High or Medium.
-
-- S6-C6: agent=mx-feature fix-rounds=3 gates-first-pass=n (round 3: mx-autonomous plan, then a fresh mx-feature). S6-C7: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C8: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C9a: agent=mx-scaffold fix-rounds=1 gates-first-pass=n. S6-C9s: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C9: agent=mx-feature fix-rounds=0 gates-first-pass=n. S6-C10: agent=mx-feature fix-rounds=1 gates-first-pass=n. S6-C11: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C4 (reader): no ledger line or review verdict recorded by the stopped session (its review L1 is fixed in `1d18cc2d0`).
-- Known limits (final PR): `casefold()` against `toLowerCase()`; rule 9's silence on mixed sector and rating screens (S6r2-Q3); a pre-C9s screen's first re-save raises its revision and drops its baseline once; no currency inferred.
-- Not verified: `/security-review` and the whole-branch review (once, at the end of the run); Impeccable, confidence-review, rewrite-tournament and sweep (end of run); a real RV book.
-- CI: run 46987345894 on `b83c2f0d8`, all 16 jobs success.
