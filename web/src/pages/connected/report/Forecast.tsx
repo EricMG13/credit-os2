@@ -475,7 +475,9 @@ function basisItems(model: Model, group: string | undefined, units: string, case
             label: "Forecast years",
             value:
               first && last
-                ? `${periodLabel(first.label)}${first.start ? ` (from ${first.start})` : ""} to ${periodLabel(last.label)}${last.end ? ` (to ${last.end})` : ""}`
+                ? first === last || periodLabel(first.label) === periodLabel(last.label)
+                  ? periodLabel(first.label)
+                  : `${periodLabel(first.label)} to ${periodLabel(last.label)}`
                 : "Not recorded",
           },
         ]
