@@ -19,6 +19,7 @@ import pytest
 from signal_app import PAGE, short_folder
 from test_auth_local_user import _served
 
+from deploy_vii.contracts import PATHWAY_MODULES
 from deploy_workflow.accounts import store as acct_store
 from deploy_workflow.inbox import runs
 
@@ -71,7 +72,7 @@ def _call(
 
 
 def _finish(
-    server: Any, durations: list[int], status: runs.Status = "finished", resumed_from: str = ""
+    server: Any, durations: list[int], status: runs.Status = "finished", **fields: Any
 ) -> None:
     layout = server.scheduler.layout
     layout.state.mkdir(parents=True, exist_ok=True)
@@ -87,7 +88,7 @@ def _finish(
                 record,
                 started_at="2026-12-01T09:00:00+00:00",
                 ended_at=end,
-                resumed_from=resumed_from,
+                **fields,
             ),
         )
 
@@ -139,6 +140,27 @@ def test_resumed_runs_do_not_count_toward_the_median_d443(app) -> None:
     server, accounts = app
     _finish(server, [20, 22, 25, 30, 41])
     _finish(server, [3], resumed_from="run-000")
+    _role(accounts, "analyst")
+    assert _lite(server)["typical_minutes"] == 25
+
+
+def test_a_narrowed_module_selection_does_not_count_d443(app) -> None:
+    server, accounts = app
+    _finish(server, [20, 22, 25, 30, 41])
+    _finish(server, [3], modules=("CP-0", "CP-1"))
+    _finish(server, [3], modules=("CP-0",), preset_modules=("CP-0", "CP-1"))
+    _role(accounts, "analyst")
+    assert _lite(server)["typical_minutes"] == 25
+
+
+def test_whole_runs_recorded_with_their_modules_count_d443(app) -> None:
+    server, accounts = app
+    whole = tuple(PATHWAY_MODULES[LITE])
+    without_forecast = tuple(m for m in whole if m != "CP-MODEL")
+    _finish(server, [20, 22], modules=whole)
+    _finish(server, [25], modules=without_forecast)
+    _finish(server, [30], modules=("CP-0",), preset_modules=("CP-0",))
+    _finish(server, [41], modules=whole[:2], preset_modules=tuple(reversed(whole[:2])))
     _role(accounts, "analyst")
     assert _lite(server)["typical_minutes"] == 25
 
