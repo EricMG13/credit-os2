@@ -25,7 +25,8 @@ export function ScreenerControls(p: {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div role="group" aria-label="Screener mode" className="flex flex-wrap items-center gap-2">
         <span className="text-small font-semibold text-text-primary tabular-nums">
-          {p.totalCount} {p.mode}
+          {p.totalCount}{" "}
+          {p.totalCount === 1 ? (p.mode === "issuers" ? "issuer" : "instrument") : p.mode}
         </span>
         {(["issuers", "instruments"] as const).map((m) => (
           <button
