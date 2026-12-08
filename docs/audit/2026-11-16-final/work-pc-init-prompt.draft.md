@@ -1,7 +1,7 @@
 # First-time setup on the work PC (draft)
 
 Stage 7 of the final audit finishes this file and saves it as
-`docs/work-pc/WORK-PC-INIT-PROMPT.md`. `{{…}}` marks what stage 7 fills in; `<…>` marks what the
+`docs/audit/2026-11-16-final/work-pc-init-prompt.md`. `{{…}}` marks what stage 7 fills in; `<…>` marks what the
 person on the work PC replaces. Paste everything below the line into the work PC's coding
 assistant.
 
