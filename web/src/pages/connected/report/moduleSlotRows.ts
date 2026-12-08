@@ -1,13 +1,13 @@
-import { leadFor } from "./leads";
+import { slotLeadFor } from "./leads/slotLeads";
 import { gaugeGapRows } from "./overview/creditGaugeData";
 import { unfilledSlotRows } from "./leads/kit/unfilledSlots";
-import type { LeadProps } from "./leads/types";
+import type { Lead, LeadProps } from "./leads/types";
 import type { OutputEntry } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import type { GapReaderRow } from "./gapReader";
 
 /** Each declared slot of the module's lead with what its reader drew; none for a module without slots. */
-export function readModuleSlots(props: LeadProps, lead: ReturnType<typeof leadFor>) {
+export function readModuleSlots(props: LeadProps, lead: Lead | undefined) {
   return lead?.slots?.map((slot) => ({
     slot,
     filled: props.entry.output.parseError ? null : slot.read(props),
@@ -45,7 +45,7 @@ export function unfilledRowsOf(
     if (!entry.selected && !sole) return [];
     const fixed = readModuleSlots(
       { snapshot, run, view, entry, entryIndex: entries.indexOf(entry) },
-      leadFor(module, run.pathway),
+      slotLeadFor(module, run.pathway),
     );
     return fixed ? slotRowsBesideGauges(entry, fixed) : [];
   });

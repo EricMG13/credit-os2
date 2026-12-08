@@ -17,6 +17,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Protocol, cast
@@ -34,12 +35,15 @@ from deploy_workflow.model.adapter import (
 )
 from deploy_workflow.model.budget import exact_sum
 from deploy_workflow.model.copilot import (
+    COMPACTION_COMPLETE,
+    COMPACTION_START,
     MESSAGE,
     SESSION_ERROR,
     TOKEN_LIMITS,
     TOOL_START,
     USAGE,
     _billed_usd,
+    _compaction_usd,
     _request_id,
     _usage,
     compactions,
@@ -49,6 +53,7 @@ from deploy_workflow.model.copilot import (
 from deploy_workflow.model.pricing import covers_long_context, price_of, reservation_rates
 from deploy_workflow.model.providers import (
     MAX_OUTPUT_TOKENS,
+    ErrorKind,
     ProviderConfigError,
     ProviderError,
     _BadReply,
@@ -309,6 +314,9 @@ class _State:
     # (tool_call_id -> (tool_name, arguments)) of the handler invocations of the current call
     calls: dict[str, tuple[str, Any]] = field(default_factory=dict)
     releasing: asyncio.Task[None] | None = None
+    # charges a call already billed for a summariser usage inside a compaction span that was still
+    # open at its boundary; the span's later ``session.compaction_complete`` carries the same charge
+    booked_open: list[Decimal] = field(default_factory=list)
 
 
 class _ToolCallLost(Exception):
@@ -931,7 +939,7 @@ class CopilotAdapter:
             item = state.queue.get_nowait()
             if item is not _INVOKED:
                 records.append(event_record(item))
-        return compactions(dump_json(records))
+        return _net_of_booked(state, compactions(dump_json(records)))
 
     @staticmethod
     def _run_on_loop(
@@ -1197,24 +1205,27 @@ class CopilotAdapter:
     def _long_tier(self, state: _State, models: list[dict[str, Any]]) -> dict[str, str]:
         """The ``create_session`` option that pins the long tier, and the state's limits for it:
         the seat's long prompt budget alone (the window is that plus the output, which the seat
-        has already counted). Only where this adapter was asked for it, the price covers the
-        long tier, the seat lists a budget the whole-context hold bounds and its listed long-tier
-        prices are no dearer than the hold's rates; else nothing and the default limits stand."""
+        has already counted). Only where this adapter was asked for it, the seat lists a budget
+        (bounded by ``reservation_context_tokens`` when the price sets one) and its listed
+        long-tier prices are no dearer than the hold's rates; else nothing and the default limits
+        stand."""
         config = self._model.config_id
-        if not (self._long_context and covers_long_context(config)):
+        if not self._long_context or (budget := _long_budget(models, self._model.model)) is None:
             return {}
-        budget = _long_budget(models, self._model.model)
         held = price_of(config).reservation_context_tokens
-        if budget is None or held is None:
-            return {}
-        if budget > held:
-            log.warning(
-                "not pinning the long context tier (%s): the seat's long budget %s tokens is "
-                "over the hold's %s",
-                config,
-                f"{budget:,}",
-                f"{held:,}",
-            )
+        if covers_long_context(config):
+            if held is None:
+                return {}
+            if budget > held:
+                log.warning(
+                    "not pinning the long context tier (%s): the seat's long budget %s tokens is "
+                    "over the hold's %s",
+                    config,
+                    f"{budget:,}",
+                    f"{held:,}",
+                )
+                return {}
+        elif held is not None:
             return {}
         problem = _long_price_problem(models, self._model.model, reservation_rates(config))
         if problem is not None:
@@ -1312,7 +1323,7 @@ class CopilotAdapter:
             if call.index == 0:
                 reply = self._with_note(reply, state.tier_note)
             # read back as the parser reads a body: the runtime's charge is a JSON float on the wire
-            reported = compactions(dump_json(records))
+            reported = _net_of_booked(state, compactions(dump_json(records)))
             return dataclasses.replace(reply, compactions=reported) if reported else reply
         except _Refuse as refusal:  # nothing was sent; a live exchange is left as it is
             return self._not_sent(refusal.error_class, refusal.message, call.started)
@@ -1411,17 +1422,9 @@ class CopilotAdapter:
         raw = redactor.bytes_(body)
         finished = self._clock()
         loaded = cast(list[dict[str, Any]], load_json(body.decode("utf-8")))
-        summed = _summed_usages(loaded)
-        if summed is not None:  # more than one model request: settled at the sum of their charges
-            self._release(call.digest)
-            if _joined_message_changed(loaded, redactor):  # as parse_events checks the joined text
-                raw = _REFLECTED_RAW
-            return AdapterReply(
-                "sent_usage", None, _REFLECTED_RAW if raw != body else raw, 200,
-                _summed_class(loaded, self._model.model), None, call.started, finished, *summed,
-                message="the call held more than one model request; their charges are summed",
-            )  # fmt: skip
-        outcome = parse("copilot", 200, body, {}, redactor)
+        outcome, raw, dropped_ids = self._parse_or_sum(call, loaded, body, redactor)
+        if isinstance(outcome, AdapterReply):
+            return dataclasses.replace(outcome, finished_at=finished)
         if isinstance(outcome, ProviderError):
             if outcome.error_class == "KeyReflected":
                 raw = _REFLECTED_RAW
@@ -1429,6 +1432,7 @@ class CopilotAdapter:
                 raw = _UNPARSABLE_RAW
             self._release(call.digest)
             return _reply_from_error(outcome, raw, 200, {}, call.started, finished)
+        _drop_compacted_calls(state, dropped_ids)
         wrong = _routing_error(outcome, records, self._model.model)
         if wrong is None and not _calls_match(outcome, state.calls):
             wrong = TOOL_CALL_MISMATCH
@@ -1454,6 +1458,48 @@ class CopilotAdapter:
             outcome.usage, outcome.billed_usd,
             message=message,
         )  # fmt: skip
+
+    def _parse_or_sum(
+        self,
+        call: _Call,
+        loaded: list[dict[str, Any]],
+        body: bytes,
+        redactor: Redactor,
+    ) -> tuple[Turn | ProviderError | AdapterReply, bytes, frozenset[str]]:
+        raw = redactor.bytes_(body)
+        compacted = _compaction_turn(loaded, self._model.model)
+        if compacted is not None:
+            turn_records, summed_usage, summed_billed, dropped_ids = compacted
+            if (state := self._states.get(call.digest)) is not None:
+                state.booked_open.extend(_open_span_charges(loaded))
+            if raw != body or _joined_message_changed(loaded, redactor):
+                msg = _KEY_REFLECTED_COMPACTION_MSG  # never body text
+                err = ProviderError(
+                    ErrorKind.SENT_CHARGE_USAGE, "KeyReflected", msg, 200,
+                    summed_usage, summed_billed,
+                )  # fmt: skip
+                return err, _REFLECTED_RAW, dropped_ids
+            outcome = parse("copilot", 200, dump_json(turn_records).encode("utf-8"), {}, redactor)
+            if isinstance(outcome, ProviderError) and outcome.error_class == "KeyReflected":
+                raw = _REFLECTED_RAW
+                outcome = dataclasses.replace(outcome, kind=ErrorKind.SENT_CHARGE_USAGE)
+            if isinstance(outcome, Turn) or (
+                isinstance(outcome, ProviderError) and outcome.kind is ErrorKind.SENT_CHARGE_USAGE
+            ):
+                outcome = dataclasses.replace(outcome, usage=summed_usage, billed_usd=summed_billed)
+            return outcome, raw, dropped_ids
+        summed = _summed_usages(loaded)
+        if summed is not None:  # more than one model request: settled at the sum of their charges
+            self._release(call.digest)
+            if _joined_message_changed(loaded, redactor):  # as parse_events checks the joined text
+                raw = _REFLECTED_RAW
+            reply = AdapterReply(
+                "sent_usage", None, _REFLECTED_RAW if raw != body else raw, 200,
+                _summed_class(loaded, self._model.model), None, call.started, call.started, *summed,
+                message="the call held more than one model request; their charges are summed",
+            )  # fmt: skip
+            return reply, raw, frozenset()
+        return parse("copilot", 200, body, {}, redactor), raw, frozenset()
 
     @staticmethod
     def _with_note(reply: AdapterReply, note: str | None) -> AdapterReply:
@@ -1508,6 +1554,211 @@ class CopilotAdapter:
             "sent_usage", None, raw, None, timeout, None, call.started, finished,
             counts, _billed_usd(data), message=text,
         )  # fmt: skip
+
+
+def _sum_usage_counts(events: list[dict[str, Any]]) -> Usage | None:
+    try:
+        counts = [dataclasses.asdict(_usage(data)) for data in events]
+    except _BadReply:
+        return None
+    fields = {
+        name: None if any(c[name] is None for c in counts) else sum(c[name] for c in counts)
+        for name in counts[0]
+    }
+    return Usage(**fields)
+
+
+def _compaction_charges(
+    events: list[dict[str, Any]], model: str
+) -> tuple[list[Decimal], Usage] | None:
+    if any(
+        d.get("model") != model
+        or d.get("isByok") is True
+        or d.get("isAuto") is True
+        or d.get("aiCreditsStatus", "complete") != "complete"
+        for d in events
+    ):
+        return None
+    ids = [rid for rid in map(_request_id, events) if rid is not None]
+    charges = [_billed_usd(data) for data in events]
+    if len(ids) != len(set(ids)) or any(charge is None for charge in charges):
+        return None
+    summed_usage = _sum_usage_counts(events)
+    if summed_usage is None:
+        return None
+    return [c for c in charges if c is not None], summed_usage
+
+
+def _drop_compacted_calls(state: _State, dropped_ids: frozenset[str]) -> None:
+    """Drop pre-compaction tool calls discarded when foreground compaction resumed the turn."""
+    for call_id in dropped_ids:
+        state.calls.pop(call_id, None)
+        if (future := state.pending.pop(call_id, None)) is not None and not future.done():
+            future.cancel()
+
+
+_TOOL_COMPLETE = "tool.execution_complete"
+
+
+def _is_truncated_tool_recovery(record: dict[str, Any]) -> bool:
+    """True when the Copilot CLI intercepted a tool call truncated at the output token limit
+    (without calling our external handler) so the session can run a recovery turn."""
+    if record.get("type") != _TOOL_COMPLETE:
+        return False
+    data = record.get("data")
+    if not isinstance(data, dict) or data.get("success") is not False:
+        return False
+    telemetry = data.get("toolTelemetry")
+    props = telemetry.get("properties") if isinstance(telemetry, dict) else None
+    if (
+        isinstance(props, dict)
+        and str(props.get("wasTruncatedByOutputLimit", "")).lower() == "true"
+    ):
+        return True
+    error = data.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    return (
+        isinstance(message, str) and "truncated by the model output token limit" in message.lower()
+    )
+
+
+def _has_internal_recovery(records: list[dict[str, Any]], *, before: int | None = None) -> bool:
+    """Whether ``records`` contains an explicit Copilot CLI internal recovery signal (foreground
+    compaction or an output-limit-truncated tool call before ``before``)."""
+    limit = len(records) if before is None else before
+    return any(
+        i < limit and (r["type"] == COMPACTION_START or _is_truncated_tool_recovery(r))
+        for i, r in enumerate(records)
+    )
+
+
+def _compaction_spans(
+    records: list[dict[str, Any]], usage_indices: list[int]
+) -> list[tuple[int, int, Decimal]] | None:
+    open_at: set[int] = set()
+    spans: list[tuple[int, int, Decimal]] = []
+    start_idx: int | None = None
+    active = False
+    for i, r in enumerate(records):
+        t = r["type"]
+        if t == COMPACTION_START:
+            start_idx, active = i, True
+        elif t == COMPACTION_COMPLETE:
+            if start_idx is not None and (c := _compaction_usd(r["data"])) is not None:
+                spans.append((start_idx, i, c))
+            start_idx, active = None, False
+        elif t == USAGE and active:
+            open_at.add(i)
+            active = False
+    ok = all(
+        u0 in open_at
+        or any(
+            records[i]["type"] in (COMPACTION_START, COMPACTION_COMPLETE)
+            or _is_truncated_tool_recovery(records[i])
+            for i in range(u0 + 1, u1)
+        )
+        for u0, u1 in pairwise(usage_indices)
+    )
+    return spans if ok else None
+
+
+def _last_recovery_index(records: list[dict[str, Any]], before: int) -> int:
+    return max(
+        (
+            i
+            for i, r in enumerate(records)
+            if i < before and (r["type"] == COMPACTION_COMPLETE or _is_truncated_tool_recovery(r))
+        ),
+        default=-1,
+    )
+
+
+_KEY_REFLECTED_COMPACTION_MSG = (
+    "the call held a compaction and its reply reflected a key; the reply is withheld"
+)
+
+
+def _open_span_charges(records: list[dict[str, Any]]) -> list[Decimal]:
+    """The charge of the summariser usage inside a compaction span still open at the end of
+    ``records`` (a start whose complete has not arrived): ``_compaction_turn`` bills it in this
+    call, and the complete that closes the span later carries the same charge."""
+    open_start = None
+    for i, r in enumerate(records):
+        if r["type"] == COMPACTION_START:
+            open_start = i
+        elif r["type"] == COMPACTION_COMPLETE:
+            open_start = None
+    if open_start is None:
+        return []
+    for r in records[open_start + 1 :]:
+        if r["type"] == USAGE:
+            charge = _billed_usd(r["data"])
+            return [] if charge is None else [charge]
+    return []
+
+
+def _net_of_booked(state: _State, reported: tuple[Compaction, ...]) -> tuple[Compaction, ...]:
+    """``reported`` with each completed compaction whose charge an earlier call already billed
+    (``state.booked_open``) set to zero, once per recorded charge, so it is booked exactly once."""
+    out: list[Compaction] = []
+    for c in reported:
+        if c.kind == "complete" and c.usd is not None and c.usd in state.booked_open:
+            state.booked_open.remove(c.usd)
+            c = dataclasses.replace(c, usd=Decimal(0))  # billed in the call that saw its usage
+        out.append(c)
+    return tuple(out)
+
+
+def _compaction_turn(
+    records: list[dict[str, Any]], model: str
+) -> tuple[list[dict[str, Any]], Usage, Decimal, frozenset[str]] | None:
+    """When Copilot CLI runs an internal recovery sub-turn (foreground compaction or an
+    output-limit-truncated tool call) that emits an extra ``assistant.usage`` inside one call,
+    isolate the resumed turn's events while booking every readable charge (without double-counting
+    a charge already carried on ``session.compaction_complete``). Returns None to fail closed if
+    any usage has an unreadable charge, duplicate request id, or routing mismatch."""
+    usage_indices = [i for i, r in enumerate(records) if r["type"] == USAGE]
+    if len(usage_indices) < 2 or not _has_internal_recovery(records, before=usage_indices[-1]):
+        return None
+    spans = _compaction_spans(records, usage_indices)
+    if spans is None:
+        return None
+    events = [records[i]["data"] for i in usage_indices]
+    verified = _compaction_charges(events, model)
+    if verified is None:
+        return None
+    charges, _ = verified
+    prev_usage_idx, last_usage_idx = usage_indices[-2], usage_indices[-1]
+    billed: list[Decimal] = []
+    kept: list[dict[str, Any]] = []
+    for idx, charge, event in zip(usage_indices, charges, events):
+        match = next((k for k, (s, e, c) in enumerate(spans) if s < idx < e and c == charge), None)
+        if match is not None:
+            spans.pop(match)  # already booked by handoff._charge via reply.compactions
+        else:
+            billed.append(charge)
+            kept.append(event)
+    # Counts come from exactly the usages whose charges are billed here. Every usage can match
+    # a span only when the resumed turn itself is booked by a compaction record; then there is
+    # nothing to bill or count (Usage() is the empty count the caller already treats as unread).
+    summed_usage = _sum_usage_counts(kept) if kept else Usage()
+    if summed_usage is None:
+        return None
+    cutoff = max(prev_usage_idx, _last_recovery_index(records, last_usage_idx))
+    turn_records = [r for i, r in enumerate(records) if r["type"] == SESSION_ERROR or i > cutoff]
+    kept_tools = {
+        cid
+        for r in turn_records
+        if r["type"] == TOOL_START and isinstance((cid := r["data"].get("toolCallId")), str)
+    }
+    dropped_tools = frozenset(
+        cid
+        for r in records
+        if r["type"] == TOOL_START
+        and isinstance((cid := r["data"].get("toolCallId")), str)
+        and cid not in kept_tools
+    )
+    return turn_records, summed_usage, exact_sum(billed), dropped_tools
 
 
 def _summed_usages(records: list[dict[str, Any]]) -> tuple[Usage, Decimal] | None:
@@ -1578,18 +1829,40 @@ async def _attempt(name: str, step: Awaitable[None] | None, bound: float) -> str
 
 
 def _boundary(records: list[dict[str, Any]], calls: Mapping[str, tuple[str, Any]]) -> bool:
-    """The call is complete: a session error, a session.idle or a second usage event (whatever
-    was announced: a second model call is never part of this one); or usage and, for a tool
-    turn, every announced handler invoked and its tool.execution_start seen."""
+    """The call is complete: a session error, a session.idle or a second usage event (outside
+    internal recovery such as foreground compaction or an output-limit-truncated tool call); or
+    usage and, for a tool turn, every announced handler invoked and its tool.execution_start."""
     kinds = [r["type"] for r in records]
-    if SESSION_ERROR in kinds or "session.idle" in kinds or kinds.count(USAGE) > 1:
+    recovering = _has_internal_recovery(records)
+    if (
+        SESSION_ERROR in kinds
+        or "session.idle" in kinds
+        or (not recovering and kinds.count(USAGE) > 1)
+    ):
         return True
-    data = _usage_data(records)
+    usage_indices = [i for i, kind in enumerate(kinds) if kind == USAGE]
+    data = (
+        records[usage_indices[-1]]["data"] if recovering and usage_indices else _usage_data(records)
+    )
     if data is None:
         return False
     announced = data.get("numToolCalls")
     if isinstance(announced, int) and not isinstance(announced, bool) and announced > 0:
-        starts = {r["data"].get("toolCallId") for r in records if r["type"] == TOOL_START}
-        return len(calls) >= announced and starts >= calls.keys()
+        resumed = recovering and len(usage_indices) >= 2
+        start_after = (
+            max(usage_indices[-2], _last_recovery_index(records, usage_indices[-1]))
+            if resumed
+            else -1
+        )
+        starts = {
+            r["data"].get("toolCallId")
+            for i, r in enumerate(records)
+            if i > start_after and r["type"] == TOOL_START
+        }
+        return (
+            len(starts) >= announced and starts <= calls.keys()
+            if resumed
+            else len(calls) >= announced and starts >= calls.keys()
+        )
     # a tool turn that announces no count: parse names it, nothing else will come
     return data.get("finishReason") in _TOOL_FINISH

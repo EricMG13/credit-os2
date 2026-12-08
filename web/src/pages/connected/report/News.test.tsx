@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublishedSource, PublishedTraceProvider } from "./PublishedTrace";
 import { NewsPackText, newsPackTokens } from "./newsPackLinks";
@@ -308,6 +308,12 @@ async function openReport(hash: string, snap: Snapshot): Promise<HTMLElement> {
   await screen.findByRole("navigation", { name: "Report sections" });
   const panel = container.querySelector<HTMLElement>("[data-report-tab]");
   if (!panel) throw new Error(`Missing [data-report-tab] container for ${hash}`);
+  await waitFor(
+    () => {
+      expect(within(panel).queryByRole("status", { name: "Loading this page" })).toBeNull();
+    },
+    { timeout: 10_000 },
+  );
   return panel;
 }
 

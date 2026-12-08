@@ -323,3 +323,64 @@ it("is one Tab stop: the arrow keys, Home and End move between the events", () =
   fireEvent.keyDown(stops.at(-1) as HTMLElement, { key: "Home" });
   expect(document.activeElement).toBe(stops[0]);
 });
+
+it("C-11: puts an ancient historical outlier (>25y gap) into an Earlier pre-break zone while keeping main cluster full-width and interactive", () => {
+  const alsmLike = [
+    row("1915", "year", "Business founded", "Historical"),
+    row("2016-09-23", "day", "Refinancing closed", "Historical"),
+    row("2026-09-30", "day", "Latest reporting", "Historical"),
+    row("2027-11-15", "day", "2027 Notes maturity", "Scheduled"),
+    row("2031-06-01", "day", "2031 Notes maturity", "Scheduled"),
+    row("2033-06-01", "day", "2033 Notes maturity", "Scheduled"),
+  ];
+  const axis = draw("2026-09-30", alsmLike);
+  const earlierCol = document.querySelector("[data-earlier-column]");
+  expect(earlierCol).not.toBeNull();
+  expect(earlierCol).toHaveTextContent("Earlier");
+  expect(document.querySelector("[data-axis-break='earlier']")).not.toBeNull();
+
+  // The ancient event is rendered in the Earlier column as an interactive traceable button.
+  const founded = axis.getByRole("button", { name: /^Business founded,/ });
+  expect(founded).toHaveAttribute("data-earlier-event");
+  expect(document.querySelector("[data-earlier-lane='Historical']")?.contains(founded)).toBe(true);
+  expect(founded).toHaveTextContent("1915");
+  expect(founded).toHaveTextContent("Business founded");
+
+  // Main linear axis range starts at the main cluster (23 Sep 2016), not 1915.
+  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("23 Sep 2016");
+  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("1 Jun 2033");
+
+  // Main-cluster events span the full plot width (0% to 100%) instead of crowding at 85%-100%.
+  const refinancing = axis.getByRole("button", { name: /^Refinancing closed,/ });
+  expect(Number.parseFloat(refinancing.style.left)).toBeCloseTo(0, 5);
+  const ticks = Array.from(document.querySelectorAll("[data-axis-tick]")).map((tick) =>
+    Number(tick.getAttribute("data-axis-tick")),
+  );
+  expect(Math.min(...ticks)).toBeGreaterThanOrEqual(2016);
+
+  // Clicking the Earlier event opens and focuses its matching table row.
+  fireEvent.click(founded);
+  const table = within(screen.getByRole("table", { name: "Published events" }));
+  const target = table.getByRole("rowheader", { name: "Business founded" }).closest("tr");
+  expect(document.activeElement).toBe(target);
+
+  // ArrowRight from the Earlier chip moves focus onto the main axis events.
+  founded.focus();
+  fireEvent.keyDown(founded, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(refinancing);
+
+  // Legend toggle for Historical hides the Earlier chip too.
+  fireEvent.click(screen.getByRole("button", { name: "Historical, 3 events" }));
+  expect(axis.queryByRole("button", { name: /^Business founded,/ })).toBeNull();
+});
+
+it("C-11: keeps single-cluster calendars spanning 15+ years (no >25y gap) 100% free of an Earlier break", () => {
+  draw("2026-09-30", [
+    row("2018-03-01", "day", "Original facility", "Historical"),
+    row("2026-09-30", "day", "Latest reporting", "Historical"),
+    row("2033-06-01", "day", "2033 Notes maturity", "Scheduled"),
+  ]);
+  expect(document.querySelector("[data-earlier-column]")).toBeNull();
+  expect(document.querySelector("[data-axis-break='earlier']")).toBeNull();
+  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("1 Mar 2018");
+});

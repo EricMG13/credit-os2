@@ -59,7 +59,7 @@ never 0.
 
 - `bandit==1.9.4` and `pip-audit==2.10.1` join the `dev` dependency group, exactly pinned and
   hashed in `uv.lock`, and are listed in the dev inventory of
-  `docs/work-pc/WORK-PC-INIT-PROMPT.md`.
+  `docs/audit/2026-11-16-final/work-pc-init-prompt.md`.
 - They bring 18 transitive packages (20 new lock entries with the two tools) into the dev group,
   never the runtime. The work PC's `uv sync --locked` installs them, so a restricted network
   there must allow them.

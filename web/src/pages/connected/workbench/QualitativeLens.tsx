@@ -3,6 +3,7 @@ import { Alert } from "@/components/alert/Alert";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { IssuerNameLink } from "../IssuerNameLink";
+import { plainText } from "../richText";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { buildQualitativeView, matchSpans, MAX_SEARCH } from "./qualitativeModel";
@@ -12,6 +13,8 @@ const FOCUS =
   "min-h-8 min-w-8 outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 const INPUT = `flex-1 min-w-64 rounded-ds-sm border border-border-control bg-surface-card px-3 text-small text-text-primary placeholder:text-text-small-strong ${FOCUS}`;
 const WRAP = "align-top wrap-anywhere whitespace-normal py-2";
+const TH_WRAP = "align-top min-w-36 break-words whitespace-normal py-2";
+const PASSAGE_CAP = 5;
 const CARD = "cs-cov-card col-span-12 grid min-w-0 gap-4";
 const HDR = "flex flex-wrap items-center justify-between gap-2";
 const H3 = "text-base font-semibold text-text-primary";
@@ -48,6 +51,7 @@ type Props = {
 
 export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTrace }: Props) {
   const [search, setSearch] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const searchId = useId();
   const { terms, shown, status, items, disclosures, milestoneCount } = buildQualitativeView(
     data,
@@ -106,75 +110,106 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
                 </tr>
               </thead>
               <tbody>
-                {shown.map(({ entry: e }) => (
-                  <tr
-                    key={e.key}
-                    className={e.key === selectedIssuer ? "bg-surface-selected" : undefined}
-                    aria-current={e.key === selectedIssuer || undefined}
-                  >
-                    <th scope="row" className={WRAP}>
-                      <span className="inline-flex flex-wrap items-center gap-1">
-                        <IssuerNameLink name={e.name} folder={e.runFolder}>
-                          <Highlight text={e.name} terms={terms} />
-                        </IssuerNameLink>
-                        <IssuerDetailsButton
-                          name={e.name}
-                          onOpen={(ev) => {
-                            onIssuer(e.key, { target: ev.currentTarget });
-                          }}
-                        />
-                      </span>
-                      {e.meta && (
-                        <div className="text-caption text-text-small-strong">
-                          <Highlight text={e.meta} terms={terms} />
-                        </div>
-                      )}
-                      {e.unverified && (
-                        <Badge size="sm" color="warning" className="mt-1">
-                          <Highlight text="Unverified" terms={terms} />
-                        </Badge>
-                      )}
-                    </th>
-                    <td className={WRAP}>
-                      {e.tags.length ? (
-                        e.tags.map(([l, v]) => (
-                          <p key={l} className="mt-1 first:mt-0">
-                            <span className="font-medium">{l}: </span>
-                            <Highlight text={v} terms={terms} />
-                          </p>
-                        ))
-                      ) : (
-                        <Dash />
-                      )}
-                    </td>
-                    <td className={WRAP}>
-                      {e.passages.length ? (
-                        e.passages.map((p, i) => (
-                          <p key={i} className="mt-2 first:mt-0 text-small text-text-primary">
-                            <Highlight text={p} terms={terms} />
-                          </p>
-                        ))
-                      ) : (
-                        <span className="text-text-small-strong">
-                          No qualitative passages supplied
+                {shown.map(({ entry: e }) => {
+                  const isSearching = terms.length > 0;
+                  const isExpanded = Boolean(expanded[e.key]);
+                  const plainPassages = e.passages.map((p) => plainText(p));
+                  const matchingPassages = isSearching
+                    ? plainPassages.filter((p) => matchSpans(p, terms).length > 0)
+                    : [];
+                  const useMatches = isSearching && matchingPassages.length > 0;
+                  const visiblePassages = useMatches
+                    ? matchingPassages
+                    : isExpanded
+                      ? plainPassages
+                      : plainPassages.slice(0, PASSAGE_CAP);
+                  const showToggle = !useMatches && plainPassages.length > PASSAGE_CAP;
+                  return (
+                    <tr
+                      key={e.key}
+                      className={e.key === selectedIssuer ? "bg-surface-selected" : undefined}
+                      aria-current={e.key === selectedIssuer || undefined}
+                    >
+                      <th scope="row" className={TH_WRAP}>
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          <IssuerNameLink name={e.name} folder={e.runFolder}>
+                            <Highlight text={e.name} terms={terms} />
+                          </IssuerNameLink>
+                          <IssuerDetailsButton
+                            name={e.name}
+                            onOpen={(ev) => {
+                              onIssuer(e.key, { target: ev.currentTarget });
+                            }}
+                          />
                         </span>
-                      )}
-                    </td>
-                    <td className="align-top">
-                      {e.traceId ? (
-                        <Button
-                          {...TERT}
-                          aria-label={`Trace ${e.name}`}
-                          onPress={onTrace.bind(null, e.traceId)}
-                        >
-                          Trace
-                        </Button>
-                      ) : (
-                        <Dash />
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                        {e.meta && (
+                          <div className="text-caption text-text-small-strong">
+                            <Highlight text={e.meta} terms={terms} />
+                          </div>
+                        )}
+                        {e.unverified && (
+                          <Badge size="sm" color="warning" className="mt-1">
+                            <Highlight text="Unverified" terms={terms} />
+                          </Badge>
+                        )}
+                      </th>
+                      <td className={WRAP}>
+                        {e.tags.length ? (
+                          e.tags.map(([l, v]) => (
+                            <p key={l} className="mt-1 first:mt-0">
+                              <span className="font-medium">{l}: </span>
+                              <Highlight text={v} terms={terms} />
+                            </p>
+                          ))
+                        ) : (
+                          <Dash />
+                        )}
+                      </td>
+                      <td className={WRAP}>
+                        {visiblePassages.length ? (
+                          <>
+                            {visiblePassages.map((p, i) => (
+                              <p key={i} className="mt-2 first:mt-0 text-small text-text-primary">
+                                <Highlight text={p} terms={terms} />
+                              </p>
+                            ))}
+                            {showToggle && (
+                              <Button
+                                {...TERT}
+                                className={`${FOCUS} mt-2`}
+                                aria-expanded={isExpanded}
+                                onPress={() => {
+                                  setExpanded((prev) => ({ ...prev, [e.key]: !prev[e.key] }));
+                                }}
+                              >
+                                {isExpanded
+                                  ? "Show fewer passages"
+                                  : `Show all ${String(plainPassages.length)} passages`}
+                              </Button>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-text-small-strong">
+                            No qualitative passages supplied
+                          </span>
+                        )}
+                      </td>
+                      <td className="align-top">
+                        {e.traceId ? (
+                          <Button
+                            {...TERT}
+                            aria-label={`Trace ${e.name}`}
+                            onPress={onTrace.bind(null, e.traceId)}
+                          >
+                            Trace
+                          </Button>
+                        ) : (
+                          <Dash />
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

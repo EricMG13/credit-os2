@@ -1,3 +1,4 @@
+import { decimalMagnitude, decimalText, halfUp, readDecimal, tenTo } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { parsePeriod } from "@/utils/periodOrder";
@@ -13,7 +14,7 @@ import {
   type GridRow,
   type KeyRows,
 } from "./ForecastGrid";
-import { forecastCaseNames, gridOf, type CaseNames, type Grid } from "./LegacyForecast";
+import { forecastCaseNames, gridOf, type CaseNames, type Grid } from "./legacyForecastGrid";
 import { record, stringsIn, word } from "./visualData";
 import { latestReported, periodPlace } from "../reportView";
 import {
@@ -474,6 +475,25 @@ function trendValues(row: Grid["rows"][number], columns: StatementColumn[]) {
   return { first, last, from: values[0], to: values.at(-1), trend };
 }
 
+function roundBasisFigure(written: string, kind: string | undefined): string {
+  const value = readDecimal(written);
+  if (!value) return written;
+  const magnitude = decimalMagnitude(value.n);
+  const maxPlaces =
+    kind === "multiple"
+      ? 2
+      : kind === "percent"
+        ? 3
+        : kind === "money" && magnitude >= 100n * tenTo(value.places)
+          ? 0
+          : 2;
+  if (value.places <= maxPlaces) return written;
+  const cut = value.places - maxPlaces;
+  const rounded = halfUp(magnitude, tenTo(cut));
+  const signed = value.n < 0n ? -rounded : rounded;
+  return decimalText(signed, maxPlaces, maxPlaces === 0);
+}
+
 function changeOf(
   row: Grid["rows"][number],
   units: string,
@@ -483,8 +503,13 @@ function changeOf(
   const { first, last, from, to } = comparison;
   const change = lenderChange(from, to, row.kind, units);
   const unit = row.writtenUnit ? ` ${row.writtenUnit}` : "";
+  const shownFrom = roundBasisFigure(from, row.kind);
+  const shownTo = roundBasisFigure(to, row.kind);
   return (
-    change && { ...change, basis: `Computed · ${last} ${to}${unit} less ${first} ${from}${unit}` }
+    change && {
+      ...change,
+      basis: `Computed · ${last} ${shownTo}${unit} less ${first} ${shownFrom}${unit}`,
+    }
   );
 }
 

@@ -3,8 +3,7 @@ import { ChartTable } from "@/components/chart/ChartTable";
 import { ChartWithTable } from "@/components/chart/ChartWithTable";
 import { BarRow } from "../report/leads/parts";
 import type { PortfolioBasis } from "../report/PortfolioBasis";
-import type { Frame } from "./charts";
-import { amount, chartTable, distinct, type SourceTable } from "./visualData";
+import { amount, chartTable, distinct, type Frame, type SourceTable } from "./visualData";
 
 type LimitRow = {
   label: string;

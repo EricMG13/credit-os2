@@ -13,7 +13,7 @@ every edit must come from the download or from an adaptation already in my copy.
 - `<ADAPTED>`: my working copy, already adapted to this PC. This is what you update.
 
 `<DOWNLOAD>/docs/work-pc/README.md` explains the change packs and the tool used below.
-For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](WORK-PC-INIT-PROMPT.md#sector-rv-on-the-work-pc) when syncing the adapted copy.
+For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](checklists/REPORT.md#sector-rv-on-the-work-pc) when syncing the adapted copy.
 
 ## 1. Back up and gather
 
@@ -106,8 +106,8 @@ Only when steps 3–6 are done, replace `<ADAPTED>/docs/work-pc/` with
 2. Run this PC's usual fast checks or tests on the changed areas. Do not run anything
    that calls a paid model provider.
 3. When the sync changes Coverage's Bloomberg check or the external-PDF worker, run the
-   [native Bloomberg check proof](WORK-PC-INIT-AND-VALIDATION-PROMPT.md#prove-the-bloomberg-coverage-check-on-windows)
-   and the [Windows PDF limit proof](WORK-PC-INIT-AND-VALIDATION-PROMPT.md#prove-windows-pdf-resource-limits)
+   [native Bloomberg check proof](checklists/COVERAGE.md#prove-the-bloomberg-coverage-check-on-windows)
+   and the [Windows PDF limit proof](checklists/PLATFORM.md#prove-windows-pdf-resource-limits)
    for the affected features.
 
 ## Report

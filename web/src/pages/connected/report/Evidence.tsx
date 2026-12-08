@@ -2,10 +2,11 @@ import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
 import { Segmented } from "@/components/kit/Segmented";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { moduleName, type Mode } from "../api";
-import { field } from "../layout";
+import { card, field, heading } from "../layout";
 import {
+  comparisonRows,
   evidencePath,
   evidenceToken,
   FORECAST_INPUTS,
@@ -13,6 +14,7 @@ import {
   readerText,
   resolveEvidenceLocation,
   sectionContainsLine,
+  type comparisonForRun,
   type NewsPackEvidence,
   type OutputEntry,
   type PublishedRun,
@@ -44,6 +46,24 @@ import { searchEvidence } from "./evidenceSearchModel";
 import { EvidenceSearchField, EvidenceSearchResults, EvidenceSearchStatus } from "./EvidenceSearch";
 
 export { hasRecordedGap } from "./EvidenceGaps";
+
+const LazyComparisonTable = lazy(() =>
+  import("./Changes").then((file) => ({ default: file.ComparisonTable })),
+);
+
+function ComparisonMeasures({ change }: { change: ReturnType<typeof comparisonForRun> }) {
+  if (!change?.pack || change.problem) return null;
+  const rows = comparisonRows(change);
+  if (!rows.length) return null;
+  return (
+    <section className={card}>
+      <h3 className={heading}>Comparison measures</h3>
+      <Suspense fallback={null}>
+        <LazyComparisonTable rows={rows} />
+      </Suspense>
+    </section>
+  );
+}
 
 /** The line of a handoff's own title: the first level-1 section headed by nothing but a module code. */
 function titleLine(sections: Section[]) {
@@ -468,17 +488,28 @@ function EvidenceHandoff({
  */
 function useLandOn(address: string | undefined, id: string | undefined) {
   const landed = useRef<string | undefined>(undefined);
+  const landedNode = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!address || !id) {
       landed.current = undefined;
+      landedNode.current = null;
       return;
     }
-    if (landed.current === address) return;
+    const target = document.getElementById(id);
+    if (
+      landed.current === address &&
+      landedNode.current !== null &&
+      landedNode.current.isConnected &&
+      landedNode.current === target
+    ) {
+      return;
+    }
     // After the frame's own "a new address opens at the top" reset, which runs in the same commit.
     const timer = window.setTimeout(() => {
       const element = document.getElementById(id);
       if (!element) return;
       landed.current = address;
+      landedNode.current = element;
       element.scrollIntoView({ block: "start" });
       element.focus({ preventScroll: true });
     }, 0);
@@ -695,6 +726,7 @@ type EvidenceProps = {
   entries: OutputEntry[];
   target?: string;
   comparison?: ReactNode;
+  change?: ReturnType<typeof comparisonForRun>;
   mode: Mode;
   models?: ForecastModel[];
   view?: ReportView;
@@ -789,7 +821,7 @@ function FindFigure({
 }
 
 export function ReportEvidence(props: EvidenceProps) {
-  const { snapshot, run, entries, target, comparison } = props;
+  const { snapshot, run, entries, target, comparison, change } = props;
   const { evidence } = run;
   const newsPack = publishedNewsPack(run);
   const checks = evidence.scriptChecks ?? [];
@@ -887,8 +919,10 @@ export function ReportEvidence(props: EvidenceProps) {
             </section>
           )}
           {traceIndex && <HandoffIndex entries={entries} module={module} run={run} />}
-          {traceIndex && (!module || module === "CP-8") && comparison && (
-            <div className="min-w-0 lg:col-span-12">{comparison}</div>
+          {traceIndex && (!module || module === "CP-8") && (comparison || change) && (
+            <div className="min-w-0 lg:col-span-12">
+              {comparison ?? <ComparisonMeasures change={change ?? null} />}
+            </div>
           )}
           {tab === "missing" && (
             <EvidenceGaps

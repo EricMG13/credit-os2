@@ -20,7 +20,7 @@ import {
 import { FOCUS } from "./ScreenerControls";
 import { useResource } from "../useResource";
 import { CoverageHttpError, deleteView, listViews, saveView } from "./workbenchApi";
-import { WatchlistManager } from "./WatchlistManager";
+import { useCollectionTask, WatchlistManager } from "./WatchlistManager";
 import type { MetaPayload, SavedViewV2, SavedViewWritePayload, SortSpec } from "./workbenchTypes";
 const POP =
   "right-0 z-40 w-96 max-w-[calc(100vw-2rem)] rounded-ds-md border border-border-hairline bg-surface-card p-3 text-text-primary shadow-2";
@@ -43,23 +43,8 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
   const [items, setItems] = useState<SavedViewV2[] | null>(initial);
   const { value: account } = useResource(readAccount);
   const [target, setTarget] = useState<SavedViewV2>();
-  const [busy, setBusy] = useState(false);
-  const [issue, setIssue] = useState<Error>();
+  const { busy, issue, setIssue, run } = useCollectionTask("Saved views request failed.");
   const canDesk = account?.profile_type === "admin";
-  const run = async (task: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    setIssue(undefined);
-    try {
-      await task();
-    } catch (error) {
-      setIssue(
-        error instanceof CoverageHttpError ? error : new Error("Saved views request failed."),
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
   if (!items) return null;
   const conflict = issue instanceof CoverageHttpError && issue.status === 409;
   const edit = (v?: SavedViewV2) => {

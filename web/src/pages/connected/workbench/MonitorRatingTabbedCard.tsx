@@ -126,6 +126,272 @@ function trendSvg(pts: NonNullable<Tr["trendPoints"]>, showW: boolean) {
     </svg>
   );
 }
+function hasRatingCardData(
+  eligible: readonly QueryRow[],
+  history: Tr | null,
+  idxRows: readonly IndexStatRow[],
+  rvLoaded: boolean,
+) {
+  return (
+    eligible.some((r) => rankOf(r) !== null) ||
+    history?.historyRetained != null ||
+    (rvLoaded && (Boolean(history) || idxRows.length > 0))
+  );
+}
+
+function buildRatingCounts(eligible: readonly QueryRow[]) {
+  const counts = new Map<string, number>();
+  eligible.forEach((r) => {
+    const l = RATINGS[(rankOf(r) ?? 0) - 1] ?? "NR";
+    counts.set(l, (counts.get(l) ?? 0) + 1);
+  });
+  return { counts, maxC: Math.max(1, ...counts.values()) };
+}
+
+function bucketMedianRow({ bucket, total, medians }: RatingBucket, onTrace?: TraceAction) {
+  return [
+    bucket,
+    String(total),
+    ...AVG_COLUMNS.map(([key, unit, label]) => {
+      const cell = medians[key];
+      return cell.value == null ? (
+        "–"
+      ) : (
+        <span key={key}>
+          {SC.fmtGrid(cell.value, unit)}
+          <MonitorTrace id={cell.traceId} label={`${bucket} ${label}`} onTrace={onTrace} />
+        </span>
+      );
+    }),
+  ] as const;
+}
+
+function buildAverageRows(
+  ratingBuckets: readonly RatingBucket[] | undefined,
+  eligible: readonly QueryRow[],
+  periodKey: string | null,
+  onTrace?: TraceAction,
+) {
+  return ratingBuckets
+    ? ratingBuckets.map((b) => bucketMedianRow(b, onTrace))
+    : BUCKETS.flatMap((b) => {
+        const g = eligible.filter((r) => bucketOf(r) === b);
+        return g.length
+          ? [
+              [
+                b,
+                String(g.length),
+                ...AVG_S.map((s) => serviceText(avgCell(g, periodKey, s))),
+              ] as const,
+            ]
+          : [];
+      });
+}
+
+function buildIndexRows(idxRows: readonly IndexStatRow[]) {
+  return idxRows.map(
+    (i) =>
+      [
+        serviceText(i.indexName || "–"),
+        serviceText(i.currency || "–"),
+        ...IDX_COLS.map(([k, u]) => SC.fmtGrid(i[k], u)),
+      ] as const,
+  );
+}
+
+function hasLegacyComparison(history: Tr | null, tr: Tr | null | undefined) {
+  return Boolean(
+    tr && !history?.windows && ((tr.matched ?? 0) > 0 || (!tr.gapReason && tr.matched != null)),
+  );
+}
+
+function deriveTransitionWindow(history: Tr | null, selWin: WinId | null) {
+  const win =
+    selWin ?? (WIN_C.some(([w]) => w === history?.window) ? (history?.window as WinId) : "3M");
+  const tr = history?.windows ? history.windows[win] : history;
+  const available = history?.historyRetained === true && Boolean(history.windows);
+  const legacyComparison = hasLegacyComparison(history, tr);
+  const hasComparison =
+    history?.historyRetained !== false && (tr?.hasComparison ?? legacyComparison);
+  const gap = tr?.gapReason || SC.historyAvailability(history);
+  return { win, tr, available, hasComparison, gap };
+}
+
+function deriveTransitionPoints(
+  history: Tr | null,
+  tr: Tr | null | undefined,
+  win: WinId,
+  available: boolean,
+  hasComparison: boolean,
+  portfolioActive: boolean | undefined,
+) {
+  const wp = hasComparison && tr && portfolioActive ? trPair(tr, true) : "";
+  const sorted = [...(tr?.trendPoints ?? [])].sort((a, b) => a.date.localeCompare(b.date));
+  const last = Date.parse(sorted.at(-1)?.date ?? "");
+  const day = WIN_DAYS[win] * 86_4e5;
+  const cut =
+    !history?.windows && win !== tr?.window && !Number.isNaN(last) ? last - day : -Infinity;
+  const pts = sorted.filter((pt) => !(Date.parse(pt.date) < cut));
+  const hasChart =
+    (available || hasComparison) &&
+    pts.filter((x) => ok(x.medianRank) || (portfolioActive && ok(x.weightedRank))).length >=
+      (available ? 2 : 3);
+  return { wp, pts, hasChart };
+}
+
+function HistogramBars({ counts, maxC }: { counts: Map<string, number>; maxC: number }) {
+  return [...RATINGS, "NR"].map((l) => {
+    const c = counts.get(l) ?? 0;
+    const st = { width: `${String(Math.max(4, Math.round((c / maxC) * 100)))}%` };
+    return (
+      <div key={l} className="grid grid-cols-[3.25rem_1fr_2rem] items-center gap-2 py-0.5">
+        <span className="font-medium text-text-primary">{l}</span>
+        <span aria-hidden="true" className="h-2 rounded-full bg-surface-subtle">
+          {c > 0 && <span className="block h-full rounded-full bg-text-link" style={st} />}
+        </span>
+        <span className="text-right text-text-small-strong">{c}</span>
+      </div>
+    );
+  });
+}
+
+function TransitionComparisonSummary({
+  tr,
+  win,
+  wp,
+  onTrace,
+}: {
+  tr: Tr;
+  win: WinId;
+  wp: string;
+  onTrace?: TraceAction;
+}) {
+  return (
+    <>
+      <div>
+        <span>{`${String(tr.upgrades)} upgrades · ${String(tr.downgrades)} downgrades · ${String(tr.unchanged)} unchanged (${String(tr.matched)} / ${String(tr.total)})`}</span>
+        <MonitorTrace
+          id={tr.traceId}
+          label={`${win} rating transitions and medians`}
+          onTrace={onTrace}
+        />
+      </div>
+      <p className={M}>{`Median composite rating: ${trPair(tr)}`}</p>
+      {wp && wp !== "– → –" && (
+        <p className={M}>
+          {`Portfolio-weighted rating: ${wp} (computed)`}
+          {tr.portfolioWeightedPriorTraceId && (
+            <MonitorTrace
+              id={tr.portfolioWeightedPriorTraceId}
+              label="prior weighted rating"
+              onTrace={onTrace}
+            />
+          )}
+          {tr.portfolioWeightedLatestTraceId && (
+            <MonitorTrace
+              id={tr.portfolioWeightedLatestTraceId}
+              label="latest weighted rating"
+              onTrace={onTrace}
+            />
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
+function TransitionDatedTraces({
+  pts,
+  portfolioActive,
+  onTrace,
+}: {
+  pts: NonNullable<Tr["trendPoints"]>;
+  portfolioActive?: boolean;
+  onTrace?: TraceAction;
+}) {
+  return (
+    <details>
+      <summary className="cursor-pointer">Dated rating values and traces</summary>
+      <ul>
+        {pts.map((pt) => (
+          <li key={pt.date}>
+            {serviceText(pt.date)} · Median {rl(null, pt.medianRank)}
+            {pt.traceId && (
+              <MonitorTrace
+                id={pt.traceId}
+                label={`median rating on ${pt.date}`}
+                onTrace={onTrace}
+              />
+            )}
+            {portfolioActive && (
+              <>
+                {" "}
+                · Weighted {rl(null, pt.weightedRank)}
+                {` (${String(pt.weightedCount ?? 0)} / ${String(pt.total ?? 0)} rated)`}
+                {pt.weightedTraceId && (
+                  <MonitorTrace
+                    id={pt.weightedTraceId}
+                    label={`weighted rating on ${pt.date}`}
+                    onTrace={onTrace}
+                  />
+                )}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function TransitionsPanel({
+  history,
+  win,
+  setSelWin,
+  tr,
+  available,
+  hasComparison,
+  gap,
+  wp,
+  pts,
+  hasChart,
+  portfolioActive,
+  onTrace,
+}: {
+  history: Tr | null;
+  win: WinId;
+  setSelWin: (w: WinId) => void;
+  tr: Tr | null | undefined;
+  available: boolean;
+  hasComparison: boolean;
+  gap: string;
+  wp: string;
+  pts: NonNullable<Tr["trendPoints"]>;
+  hasChart: boolean;
+  portfolioActive?: boolean;
+  onTrace?: TraceAction;
+}) {
+  return (
+    <>
+      {(available || hasComparison) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <SC.Chips label="Rating trend window" items={WIN_C} v={win} set={setSelWin} />
+          {(hasComparison || hasChart) && <Badge size="sm">computed from stored RV history</Badge>}
+        </div>
+      )}
+      {hasComparison && tr && (
+        <TransitionComparisonSummary tr={tr} win={win} wp={wp} onTrace={onTrace} />
+      )}
+      {(!hasComparison || tr?.gapReason) && <p className={M}>{serviceText(gap)}</p>}
+      {portfolioActive && history?.partialWeight && <p className={M}>Partial portfolio weights</p>}
+      {hasChart && trendSvg(pts, Boolean(portfolioActive))}
+      {hasChart && pts.some((pt) => pt.traceId || pt.weightedTraceId) && (
+        <TransitionDatedTraces pts={pts} portfolioActive={portfolioActive} onTrace={onTrace} />
+      )}
+    </>
+  );
+}
+
 export function MonitorRatingTabbedCard(
   p: Record<"rvLoaded" | "expanded", boolean> & {
     rows: readonly QueryRow[];
@@ -142,97 +408,21 @@ export function MonitorRatingTabbedCard(
   const history = p.monitor?.ratingTransitions ?? null;
   const idxRows: readonly IndexStatRow[] = p.monitor?.indexStatistics ?? [];
   const eligible = p.rows.filter(isEligibleRun);
-  if (
-    !eligible.some((r) => rankOf(r) !== null) &&
-    history?.historyRetained == null &&
-    !(p.rvLoaded && (history || idxRows.length > 0))
-  )
-    return null;
+  if (!hasRatingCardData(eligible, history, idxRows, p.rvLoaded)) return null;
 
-  const counts = new Map<string, number>();
-  eligible.forEach((r) => {
-    const l = RATINGS[(rankOf(r) ?? 0) - 1] ?? "NR";
-    counts.set(l, (counts.get(l) ?? 0) + 1);
-  });
-  const maxC = Math.max(1, ...counts.values());
-  const avgRows = p.monitor?.ratingBuckets
-    ? p.monitor.ratingBuckets.map(
-        ({ bucket, total, medians }) =>
-          [
-            bucket,
-            String(total),
-            ...AVG_COLUMNS.map(([key, unit, label]) => {
-              const cell = medians[key];
-              return cell.value == null ? (
-                "–"
-              ) : (
-                <span key={key}>
-                  {SC.fmtGrid(cell.value, unit)}
-                  <MonitorTrace
-                    id={cell.traceId}
-                    label={`${bucket} ${label}`}
-                    onTrace={p.onTrace}
-                  />
-                </span>
-              );
-            }),
-          ] as const,
-      )
-    : BUCKETS.flatMap((b) => {
-        const g = eligible.filter((r) => bucketOf(r) === b);
-        return g.length
-          ? [
-              [
-                b,
-                String(g.length),
-                ...AVG_S.map((s) => serviceText(avgCell(g, p.periodKey, s))),
-              ] as const,
-            ]
-          : [];
-      });
-  const iRows = idxRows.map(
-    (i) =>
-      [
-        serviceText(i.indexName || "–"),
-        serviceText(i.currency || "–"),
-        ...IDX_COLS.map(([k, u]) => SC.fmtGrid(i[k], u)),
-      ] as const,
+  const { counts, maxC } = buildRatingCounts(eligible);
+  const avgRows = buildAverageRows(p.monitor?.ratingBuckets, eligible, p.periodKey, p.onTrace);
+  const iRows = buildIndexRows(idxRows);
+  const { win, tr, available, hasComparison, gap } = deriveTransitionWindow(history, selWin);
+  const { wp, pts, hasChart } = deriveTransitionPoints(
+    history,
+    tr,
+    win,
+    available,
+    hasComparison,
+    p.portfolioActive,
   );
-  const win =
-    selWin ?? (WIN_C.some(([w]) => w === history?.window) ? (history?.window as WinId) : "3M");
-  const tr = history?.windows ? history.windows[win] : history;
-  const available = history?.historyRetained === true && Boolean(history.windows);
-  const legacyComparison = Boolean(
-    tr && !history?.windows && ((tr.matched ?? 0) > 0 || (!tr.gapReason && tr.matched != null)),
-  );
-  const hasComparison =
-    history?.historyRetained !== false && (tr?.hasComparison ?? legacyComparison);
-  const gap = tr?.gapReason || SC.historyAvailability(history);
-  const wp = hasComparison && tr && p.portfolioActive ? trPair(tr, true) : "";
-  const sorted = [...(tr?.trendPoints ?? [])].sort((a, b) => a.date.localeCompare(b.date));
-  const last = Date.parse(sorted.at(-1)?.date ?? "");
-  const day = WIN_DAYS[win] * 86_4e5;
-  const cut =
-    !history?.windows && win !== tr?.window && !Number.isNaN(last) ? last - day : -Infinity;
-  const pts = sorted.filter((pt) => !(Date.parse(pt.date) < cut));
-  const hasChart =
-    (available || hasComparison) &&
-    pts.filter((x) => ok(x.medianRank) || (p.portfolioActive && ok(x.weightedRank))).length >=
-      (available ? 2 : 3);
   const view = tab === "histogram" || (tab === "transitions" && hasChart) ? "chart" : "table";
-  const hEls = [...RATINGS, "NR"].map((l) => {
-    const c = counts.get(l) ?? 0;
-    const st = { width: `${String(Math.max(4, Math.round((c / maxC) * 100)))}%` };
-    return (
-      <div key={l} className="grid grid-cols-[3.25rem_1fr_2rem] items-center gap-2 py-0.5">
-        <span className="font-medium text-text-primary">{l}</span>
-        <span aria-hidden="true" className="h-2 rounded-full bg-surface-subtle">
-          {c > 0 && <span className="block h-full rounded-full bg-text-link" style={st} />}
-        </span>
-        <span className="text-right text-text-small-strong">{c}</span>
-      </div>
-    );
-  });
   return (
     <WorkbenchBentoCard
       title="Ratings & index"
@@ -258,88 +448,24 @@ export function MonitorRatingTabbedCard(
         </TabList>
         <TabPanel id="histogram">
           <div ref={plotRef} data-plot-width={plotWidth} className={P_GRID}>
-            {hEls}
+            <HistogramBars counts={counts} maxC={maxC} />
           </div>
         </TabPanel>
         <TabPanel id="transitions" className="grid gap-2 text-small tabular-nums">
-          {(available || hasComparison) && (
-            <div className="flex flex-wrap items-center gap-2">
-              <SC.Chips label="Rating trend window" items={WIN_C} v={win} set={setSelWin} />
-              {(hasComparison || hasChart) && (
-                <Badge size="sm">computed from stored RV history</Badge>
-              )}
-            </div>
-          )}
-          {hasComparison && tr && (
-            <>
-              <div>
-                <span>{`${String(tr.upgrades)} upgrades · ${String(tr.downgrades)} downgrades · ${String(tr.unchanged)} unchanged (${String(tr.matched)} / ${String(tr.total)})`}</span>
-                <MonitorTrace
-                  id={tr.traceId}
-                  label={`${win} rating transitions and medians`}
-                  onTrace={p.onTrace}
-                />
-              </div>
-              <p className={M}>{`Median composite rating: ${trPair(tr)}`}</p>
-              {wp && wp !== "– → –" && (
-                <p className={M}>
-                  {`Portfolio-weighted rating: ${wp} (computed)`}
-                  {tr.portfolioWeightedPriorTraceId && (
-                    <MonitorTrace
-                      id={tr.portfolioWeightedPriorTraceId}
-                      label="prior weighted rating"
-                      onTrace={p.onTrace}
-                    />
-                  )}
-                  {tr.portfolioWeightedLatestTraceId && (
-                    <MonitorTrace
-                      id={tr.portfolioWeightedLatestTraceId}
-                      label="latest weighted rating"
-                      onTrace={p.onTrace}
-                    />
-                  )}
-                </p>
-              )}
-            </>
-          )}
-          {(!hasComparison || tr?.gapReason) && <p className={M}>{serviceText(gap)}</p>}
-          {p.portfolioActive && history?.partialWeight && (
-            <p className={M}>Partial portfolio weights</p>
-          )}
-          {hasChart && trendSvg(pts, Boolean(p.portfolioActive))}
-          {hasChart && pts.some((pt) => pt.traceId || pt.weightedTraceId) && (
-            <details>
-              <summary className="cursor-pointer">Dated rating values and traces</summary>
-              <ul>
-                {pts.map((pt) => (
-                  <li key={pt.date}>
-                    {serviceText(pt.date)} · Median {rl(null, pt.medianRank)}
-                    {pt.traceId && (
-                      <MonitorTrace
-                        id={pt.traceId}
-                        label={`median rating on ${pt.date}`}
-                        onTrace={p.onTrace}
-                      />
-                    )}
-                    {p.portfolioActive && (
-                      <>
-                        {" "}
-                        · Weighted {rl(null, pt.weightedRank)}
-                        {` (${String(pt.weightedCount ?? 0)} / ${String(pt.total ?? 0)} rated)`}
-                        {pt.weightedTraceId && (
-                          <MonitorTrace
-                            id={pt.weightedTraceId}
-                            label={`weighted rating on ${pt.date}`}
-                            onTrace={p.onTrace}
-                          />
-                        )}
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          <TransitionsPanel
+            history={history}
+            win={win}
+            setSelWin={setSelWin}
+            tr={tr}
+            available={available}
+            hasComparison={hasComparison}
+            gap={gap}
+            wp={wp}
+            pts={pts}
+            hasChart={hasChart}
+            portfolioActive={p.portfolioActive}
+            onTrace={p.onTrace}
+          />
         </TabPanel>
         <TabPanel id="averages" className="grid gap-2">
           <div className="flex flex-wrap items-center gap-2 text-caption text-text-small-strong">

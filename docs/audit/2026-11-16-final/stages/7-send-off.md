@@ -33,7 +33,7 @@ initialisation prompt and writes the audit summary. Changes documentation only.
 5. **Release candidate.** `uv run --locked python tools/package_react_windows.py --revision HEAD`.
    Record the ZIP's checksum and confirm the surface map still describes what is inside.
 6. **Finish the initialisation prompt.** Copy the draft to
-   `docs/work-pc/WORK-PC-INIT-PROMPT.md` and fill in:
+   `docs/audit/2026-11-16-final/work-pc-init-prompt.md` and fill in:
    - `{{HEAD}}`: the final commit;
    - `{{REQUIREMENTS TABLE}}`: Python, uv and Node versions, every direct Python and npm
      dependency with its pinned version and what uses it, and Playwright with the two browsers;
@@ -61,7 +61,7 @@ initialisation prompt and writes the audit summary. Changes documentation only.
 
 | File | Contents |
 | :--- | :--- |
-| `docs/work-pc/WORK-PC-INIT-PROMPT.md` | The finished prompt |
+| `docs/audit/2026-11-16-final/work-pc-init-prompt.md` | The finished prompt |
 | `output/7-send-off/gates.md` | Each final gate's command and exit code, the secrets search, the offline check, the ZIP checksum |
 | `output/7-send-off/screens-diff.md` | Changed screens and their explanations |
 | `output/7-send-off/prompt-dry-run.md` | What the dry-run agent did |

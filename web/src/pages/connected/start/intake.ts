@@ -13,6 +13,7 @@ import {
   type Context,
   type DocumentRecord,
   type LoanId,
+  type PathwayProfile,
   type PriorInputs,
   type ReadinessItem,
   type Reading,
@@ -330,6 +331,8 @@ export type IntakeView = {
   model: string;
   effort: string;
   caps: Record<string, string>;
+  /** Typical run time and depth of each pathway; the card says which when it has them. */
+  profiles?: Record<string, PathwayProfile>;
   synthetic: boolean;
   rvMatch?: RvMatchView;
   addFiles: (selected: Iterable<File> | null) => void;

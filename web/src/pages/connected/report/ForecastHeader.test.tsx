@@ -394,3 +394,16 @@ it("still says no description is recorded when neither the model nor the handoff
   );
   expect(screen.getByText("Case description not recorded.")).toBeInTheDocument();
 });
+
+it("renders a Lead: line in headline typography and the multi-sentence body in text-body", () => {
+  const lead = "Net leverage peaks at 2.78x in FY26E before easing to 2.68x by FY28E.";
+  const body =
+    "Revenue grows steadily across the forecast. EBITDA margin expands modestly. Cash generation covers capex and interest. Liquidity remains adequate throughout.";
+  header([forward(`Lead: ${lead}\n${body}`)]);
+  const tile = within(screen.getByRole("region", { name: "Forecast" }));
+  const headline = tile.getByText(lead);
+  const prose = tile.getByText(body);
+  expect(headline).toHaveClass("lg:text-h1");
+  expect(prose).toHaveClass("text-body");
+  expect(prose).not.toHaveClass("lg:text-h1");
+});

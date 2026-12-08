@@ -359,7 +359,9 @@ function ownLimitationRows(entry: OutputEntry, pathway: string | null | undefine
         module,
         severity: null,
         reason,
-        dedupKey: keyOf(module, "limitation", reason),
+        dedupKey: entry.selected
+          ? keyOf(module, "limitation", reason)
+          : [module, "limitation", entry.output.id, reason].join("|"),
         entry,
         line,
         section: "Limitations",

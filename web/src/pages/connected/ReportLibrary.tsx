@@ -1,5 +1,7 @@
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -17,10 +19,9 @@ import { periodLabel } from "@/utils/periodLabel";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
 import { CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
-import { card, heading } from "./layout";
+import { card } from "./layout";
 import {
   comparisonForRun,
-  comparisonRows,
   getSnapshot,
   outputEntries,
   publishedNewsPack,
@@ -34,19 +35,12 @@ import {
   type PublishedRun,
   type Snapshot,
 } from "./publishedReport";
-import { ReportEvidence } from "./report/Evidence";
 import { getRun, moduleName, PATHWAYS, RequestError, type Mode, type ConnectedRun } from "./api";
 import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
 import { writtenView } from "./drawnNames";
 import { reportDate } from "./issuerEntry";
-import { Calendar, buildCalendar } from "./report/Calendar";
-import { ReportChanges, ComparisonTable } from "./report/Changes";
-import { Forecast } from "./report/Forecast";
-import { RunHistory, RunSwitcher } from "./report/History";
+import { RunSwitcher } from "./report/RunSwitcher";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
-import { ANCHOR } from "./report/ModuleFrame";
-import { Modules } from "./report/Modules";
-import { ReportNews } from "./report/News";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
 import { PortfolioBasisProvider } from "./report/PortfolioBasis";
 import { CallRow } from "./report/overview/CallRow";
@@ -62,13 +56,37 @@ import { overviewView, retainedPreviewLead } from "./report/overview/decision";
 import { ScopedSignalStrip } from "./workbench/ScopedSignalStrip";
 import { useResource } from "./useResource";
 import { useCanStart } from "./startAction";
-import { ReportExportPreview } from "./export/ReportExportPreview";
 import {
   exportHref,
   exportRoute,
   previewQualification,
-  reportExports,
-} from "./export/reportExport";
+  reportExportsMeta,
+  type ExportId,
+  type ReportExportsMeta,
+} from "./export/reportExportMeta";
+
+const loadRunHistory = () =>
+  import("./report/History").then((file) => ({ default: file.RunHistory }));
+const loadReportCalendar = () =>
+  import("./report/Calendar").then((file) => ({ default: file.ReportCalendar }));
+const loadReportChanges = () =>
+  import("./report/Changes").then((file) => ({ default: file.ReportChanges }));
+const loadReportNews = () => import("./report/News").then((file) => ({ default: file.ReportNews }));
+const loadModules = () => import("./report/Modules").then((file) => ({ default: file.Modules }));
+const loadForecast = () => import("./report/Forecast").then((file) => ({ default: file.Forecast }));
+const loadReportEvidence = () =>
+  import("./report/Evidence").then((file) => ({ default: file.ReportEvidence }));
+const loadReportExportRoute = () =>
+  import("./export/ReportExportPreview").then((file) => ({ default: file.ReportExportRoute }));
+
+const RunHistory = lazy(loadRunHistory);
+const ReportCalendar = lazy(loadReportCalendar);
+const ReportChanges = lazy(loadReportChanges);
+const ReportNews = lazy(loadReportNews);
+const Modules = lazy(loadModules);
+const Forecast = lazy(loadForecast);
+const ReportEvidence = lazy(loadReportEvidence);
+const ReportExportRoute = lazy(loadReportExportRoute);
 
 /**
  * The report's sections in the section control's order. History is reached from the run switcher. */
@@ -84,6 +102,22 @@ const tabs = [
 ] as const;
 type ReportTab = (typeof tabs)[number][0];
 type Tab = ReportTab | "history";
+
+const TAB_LOADERS: Partial<Record<Tab, () => Promise<unknown>>> = {
+  history: loadRunHistory,
+  calendar: loadReportCalendar,
+  changes: loadReportChanges,
+  news: loadReportNews,
+  modules: loadModules,
+  forecast: loadForecast,
+  evidence: loadReportEvidence,
+};
+
+function preloadChunk(loader: (() => Promise<unknown>) | undefined) {
+  if (!loader) return;
+  // A failure is reported by React.lazy when the tab mounts, not as an unhandled rejection.
+  loader().catch(() => undefined);
+}
 
 function listenHash(fn: () => void) {
   window.addEventListener("hashchange", fn);
@@ -111,7 +145,7 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   },
 ];
 
-function openPurposePrint(id: ReportExports["options"][number]["id"]) {
+function openPurposePrint(id: ReportExportsMeta["options"][number]["id"]) {
   const currentState: unknown = window.history.state;
   const state =
     typeof currentState === "object" && currentState !== null && !Array.isArray(currentState)
@@ -181,6 +215,20 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
   const left = useRef(new Map<string, number>());
   const shown = useRef<string | null>(null);
   const offset = useRef(0);
+  const pendingPlace = useRef<string | null>(null);
+  const suspendedRef = useRef(false);
+  const [settled, setSettled] = useState(0);
+  const onTabSuspend = useCallback(() => {
+    suspendedRef.current = true;
+  }, []);
+  const onTabCommit = useCallback(() => {
+    if (!suspendedRef.current) return;
+    suspendedRef.current = false;
+    setSettled((count) => count + 1);
+  }, []);
+  const onTabClearSuspend = useCallback(() => {
+    suspendedRef.current = false;
+  }, []);
   useEffect(() => {
     const main = root.current?.closest("main");
     if (!main) return;
@@ -199,16 +247,24 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
     const id = historyEntry();
     const previous = shown.current;
     shown.current = id;
-    if (previous === id) return;
-    if (previous !== null) left.current.set(previous, offset.current);
+    if (previous === id) {
+      if (pendingPlace.current !== id || suspendedRef.current) return;
+      pendingPlace.current = null;
+    } else {
+      if (previous !== null) left.current.set(previous, offset.current);
+      pendingPlace.current = null;
+    }
     const main = root.current?.closest("main");
     const back = left.current.get(id);
     const section =
       {
         "#overview/dates": "overview-dates",
         "#forecast": "forecast-report-nav",
-      }[hash] ?? (namesRecords(hash) ? ANCHOR.records : undefined);
+      }[hash] ?? (namesRecords(hash) ? "module-records" : undefined);
     const target = section && document.getElementById(section);
+    if (suspendedRef.current && ((section && !target) || back !== undefined)) {
+      pendingPlace.current = id;
+    }
     if (target && back === undefined) {
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "start" });
@@ -222,7 +278,8 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
         offset.current = destination;
       }
     }
-  }, [hash, ready, root]);
+  }, [hash, ready, root, settled]);
+  return { onTabSuspend, onTabCommit, onTabClearSuspend };
 }
 
 const TAB =
@@ -268,7 +325,7 @@ function Overview({
   snapshot: Snapshot;
   run: PublishedRun;
   view: ReportView;
-  exports: ReportExports;
+  exports: ReportExportsMeta;
 }) {
   // The Overview's lead is the run's published credit view, never a decision module's passage.
   const reading = useMemo(() => overviewView(view, run), [view, run]);
@@ -311,19 +368,38 @@ function hasPortfolioCharts(entries: OutputEntry[]) {
   );
 }
 
-function ComparisonMeasures({ change }: { change: ReturnType<typeof comparisonForRun> }) {
-  if (!change?.pack || change.problem) return null;
-  return <ComparisonMeasuresTable rows={comparisonRows(change)} />;
+function TabLoading({ onSuspend }: { onSuspend: () => void }) {
+  useLayoutEffect(() => {
+    onSuspend();
+  }, [onSuspend]);
+  return (
+    <div
+      role="status"
+      aria-label="Loading this page"
+      className="mt-2 grid gap-4 text-text-secondary"
+    >
+      <p>Loading section…</p>
+      <div aria-hidden="true" className="grid gap-4">
+        <div className="h-40 rounded-ds-lg bg-surface-subtle" />
+        <div className="h-40 rounded-ds-lg bg-surface-subtle" />
+      </div>
+    </div>
+  );
 }
 
-function ComparisonMeasuresTable({ rows }: { rows: ReturnType<typeof comparisonRows> }) {
-  if (!rows.length) return null;
-  return (
-    <section className={card}>
-      <h3 className={heading}>Comparison measures</h3>
-      <ComparisonTable rows={rows} />
-    </section>
-  );
+function TabMounted({
+  routeKey,
+  onCommit,
+  children,
+}: {
+  routeKey: string;
+  onCommit: () => void;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    onCommit();
+  }, [routeKey, onCommit]);
+  return children;
 }
 
 /** The open tab. It is drawn again only when the report, the run or the place in it changes. */
@@ -337,6 +413,8 @@ const ReportPage = memo(function ReportPage({
   catalogue,
   issuer,
   exports,
+  onTabSuspend,
+  onTabCommit,
 }: {
   snapshot: Snapshot;
   run: PublishedRun;
@@ -346,7 +424,9 @@ const ReportPage = memo(function ReportPage({
   tab: Tab;
   mode: Mode;
   issuer: string;
-  exports: ReportExports;
+  exports: ReportExportsMeta;
+  onTabSuspend: () => void;
+  onTabCommit: () => void;
 }) {
   const view = useMemo(() => buildReportView(snapshot, routeKey, run), [snapshot, routeKey, run]);
   useEffect(() => {
@@ -367,7 +447,6 @@ const ReportPage = memo(function ReportPage({
   // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
   // this report stays open (E-RP-03).
   const [hideSignatures, setHideSignatures] = useState(false);
-  const calendar = tab === "calendar" ? buildCalendar(view.entries, run.folder, run.pathway) : null;
   const change = comparisonForRun(run, snapshot.workspace.runs);
   return (
     <div className="cs-page-sections grid min-w-0" data-report-tab={tab}>
@@ -395,50 +474,8 @@ const ReportPage = memo(function ReportPage({
             }
             utilities={!snapshot.preview && <RunProgressLink id={run.folder} />}
           />
-          {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
           {tab === "overview" && (
             <Overview snapshot={snapshot} run={run} view={view} exports={exports} />
-          )}
-          {tab === "calendar" && calendar && (
-            <Calendar
-              calendar={calendar}
-              asOf={run.asOf}
-              initialHidden={hideSignatures}
-              onHiddenChange={setHideSignatures}
-            />
-          )}
-          {tab === "changes" && (
-            <ReportChanges snapshot={snapshot} run={run} entries={view.entries} change={change} />
-          )}
-          {tab === "news" && <ReportNews run={run} view={view} />}
-          {tab === "modules" && (
-            <Modules
-              snapshot={snapshot}
-              run={run}
-              view={view}
-              module={parts[0]}
-              {...moduleAddress(parts.slice(1))}
-            />
-          )}
-          {tab === "forecast" && (
-            <Forecast
-              run={run}
-              view={view}
-              section={parts[0]}
-              preview={Boolean(snapshot.preview)}
-            />
-          )}
-          {tab === "evidence" && (
-            <ReportEvidence
-              snapshot={snapshot}
-              run={run}
-              entries={writtenView(view).entries}
-              view={writtenView(view)}
-              models={view.models}
-              target={parts.join("/")}
-              mode={mode}
-              comparison={<ComparisonMeasures change={change} />}
-            />
           )}
           {tab === "deliverables" && (
             <Deliverables
@@ -450,6 +487,67 @@ const ReportPage = memo(function ReportPage({
                 run.publicationVerified === true
               }
             />
+          )}
+          {(tab === "history" ||
+            tab === "calendar" ||
+            tab === "changes" ||
+            tab === "news" ||
+            tab === "modules" ||
+            tab === "forecast" ||
+            tab === "evidence") && (
+            <Suspense fallback={<TabLoading onSuspend={onTabSuspend} />}>
+              <TabMounted routeKey={`${routeKey}:${tab}:${parts.join("/")}`} onCommit={onTabCommit}>
+                {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
+                {tab === "calendar" && (
+                  <ReportCalendar
+                    entries={view.entries}
+                    folder={run.folder}
+                    pathway={run.pathway}
+                    asOf={run.asOf}
+                    initialHidden={hideSignatures}
+                    onHiddenChange={setHideSignatures}
+                  />
+                )}
+                {tab === "changes" && (
+                  <ReportChanges
+                    snapshot={snapshot}
+                    run={run}
+                    entries={view.entries}
+                    change={change}
+                  />
+                )}
+                {tab === "news" && <ReportNews run={run} view={view} />}
+                {tab === "modules" && (
+                  <Modules
+                    snapshot={snapshot}
+                    run={run}
+                    view={view}
+                    module={parts[0]}
+                    {...moduleAddress(parts.slice(1))}
+                  />
+                )}
+                {tab === "forecast" && (
+                  <Forecast
+                    run={run}
+                    view={view}
+                    section={parts[0]}
+                    preview={Boolean(snapshot.preview)}
+                  />
+                )}
+                {tab === "evidence" && (
+                  <ReportEvidence
+                    snapshot={snapshot}
+                    run={run}
+                    entries={writtenView(view).entries}
+                    view={writtenView(view)}
+                    models={view.models}
+                    target={parts.join("/")}
+                    mode={mode}
+                    change={change}
+                  />
+                )}
+              </TabMounted>
+            </Suspense>
           )}
         </PublishedTraceProvider>
       </PortfolioBasisProvider>
@@ -463,7 +561,7 @@ function Deliverables({
   workbookAvailable,
 }: {
   folder: string;
-  exports: ReportExports;
+  exports: ReportExportsMeta;
   workbookAvailable: boolean;
 }) {
   const printOptions = exports.options;
@@ -1015,18 +1113,8 @@ export function useReportTitle(issuer: string | null, page: string) {
   );
 }
 
-type ReportExports = ReturnType<typeof reportExports>;
-
-function useReportExport(value: Snapshot | null | undefined, id: string, mode: Mode, hash: string) {
-  const exportId = exportRoute(hash);
-  const exports = useMemo(() => reportExports(value, id, mode), [value, id, mode]);
-  const preview =
-    exportId === null
-      ? ({ state: "unavailable", reason: "This PDF format is unavailable." } as const)
-      : exportId && value !== undefined
-        ? exports.resolve(exportId)
-        : undefined;
-  return { exportId, exports, preview };
+function useReportExportsMeta(value: Snapshot | null | undefined, id: string, mode: Mode) {
+  return useMemo(() => reportExportsMeta(value, id, mode), [value, id, mode]);
 }
 
 function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: () => void }) {
@@ -1039,9 +1127,23 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
   const { value, found, run, catalogue, issuer } = reportPublication(loaded, id);
   useCanStart(false, Boolean(value?.preview));
   const root = useRef<HTMLDivElement>(null);
-  useReportPlace(root, hash, Boolean(run));
-  const { exportId, exports, preview } = useReportExport(value, id, mode, hash);
-  const readyPreview = preview?.state === "ready" ? preview : null;
+  const { onTabSuspend, onTabCommit, onTabClearSuspend } = useReportPlace(root, hash, Boolean(run));
+  const lazyTab = tab !== "overview" && tab !== "deliverables";
+  useLayoutEffect(() => {
+    if (!lazyTab || !value || !found) onTabClearSuspend();
+  }, [lazyTab, value, found, onTabClearSuspend]);
+  const exportId = exportRoute(hash);
+  useLayoutEffect(() => {
+    preloadChunk(exportId !== undefined ? loadReportExportRoute : TAB_LOADERS[tab]);
+  }, [tab, exportId]);
+  const exports = useReportExportsMeta(value, id, mode);
+  const [exportTitle, setExportTitle] = useState<{
+    exportId: ExportId | null;
+    issuer: string | null;
+    page: string;
+  } | null>(null);
+  const activeExportTitle =
+    exportId !== undefined && exportTitle?.exportId === exportId ? exportTitle : null;
   const historyState: unknown = window.history.state;
   const autoPrint =
     exportId !== undefined &&
@@ -1050,21 +1152,36 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
     "reportPrintOnReady" in historyState &&
     historyState.reportPrintOnReady === true;
   const reportPage = run ? readerPageName(tab, parts, run.pathway) : "Credit report";
-  const page = exportId === undefined ? reportPage : (readyPreview?.name ?? "PDF preview");
-  useReportTitle(exportId === undefined ? issuer : (readyPreview?.document.issuer ?? null), page);
+  const page = exportId === undefined ? reportPage : (activeExportTitle?.page ?? "PDF preview");
+  useReportTitle(exportId === undefined ? issuer : (activeExportTitle?.issuer ?? null), page);
   useRegisterQuickItems(run && exportId === undefined ? REPORT_QUICK_ITEMS : EMPTY_QUICK_ITEMS);
   if (exportId !== undefined)
     return (
       <div ref={root}>
-        <ReportExportPreview key={exportId ?? "unsupported"} report={preview} autoPrint={autoPrint}>
-          <ReaderStatus
-            loaded={loaded}
-            found={Boolean(found)}
-            id={id}
-            retry={retry}
-            hidePreviewReason
-          />
-        </ReportExportPreview>
+        <Suspense
+          fallback={
+            <div role="status" className="mt-6 text-small text-text-secondary">
+              Loading PDF preview…
+            </div>
+          }
+        >
+          <ReportExportRoute
+            snapshot={value}
+            folder={id}
+            mode={mode}
+            exportId={exportId}
+            autoPrint={autoPrint}
+            onTitle={setExportTitle}
+          >
+            <ReaderStatus
+              loaded={loaded}
+              found={Boolean(found)}
+              id={id}
+              retry={retry}
+              hidePreviewReason
+            />
+          </ReportExportRoute>
+        </Suspense>
       </div>
     );
   return (
@@ -1096,6 +1213,8 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
           catalogue={catalogue}
           issuer={issuer ?? found[1].issuer}
           exports={exports}
+          onTabSuspend={onTabSuspend}
+          onTabCommit={onTabCommit}
         />
       )}
     </div>

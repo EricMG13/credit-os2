@@ -1,0 +1,1110 @@
+diff --git a/web/src/pages/connected/report/Calendar.axis.test.tsx b/web/src/pages/connected/report/Calendar.axis.test.tsx
+index 4d0ddf160..4181c9dbb 100644
+--- a/web/src/pages/connected/report/Calendar.axis.test.tsx
++++ b/web/src/pages/connected/report/Calendar.axis.test.tsx
+@@ -323,3 +323,64 @@ it("is one Tab stop: the arrow keys, Home and End move between the events", () =
+   fireEvent.keyDown(stops.at(-1) as HTMLElement, { key: "Home" });
+   expect(document.activeElement).toBe(stops[0]);
+ });
++
++it("C-11: puts an ancient historical outlier (>25y gap) into an Earlier pre-break zone while keeping main cluster full-width and interactive", () => {
++  const alsmLike = [
++    row("1915", "year", "Business founded", "Historical"),
++    row("2016-09-23", "day", "Refinancing closed", "Historical"),
++    row("2026-09-30", "day", "Latest reporting", "Historical"),
++    row("2027-11-15", "day", "2027 Notes maturity", "Scheduled"),
++    row("2031-06-01", "day", "2031 Notes maturity", "Scheduled"),
++    row("2033-06-01", "day", "2033 Notes maturity", "Scheduled"),
++  ];
++  const axis = draw("2026-09-30", alsmLike);
++  const earlierCol = document.querySelector("[data-earlier-column]");
++  expect(earlierCol).not.toBeNull();
++  expect(earlierCol).toHaveTextContent("Earlier");
++  expect(document.querySelector("[data-axis-break='earlier']")).not.toBeNull();
++
++  // The ancient event is rendered in the Earlier column as an interactive traceable button.
++  const founded = axis.getByRole("button", { name: /^Business founded,/ });
++  expect(founded).toHaveAttribute("data-earlier-event");
++  expect(document.querySelector("[data-earlier-lane='Historical']")?.contains(founded)).toBe(true);
++  expect(founded).toHaveTextContent("1915");
++  expect(founded).toHaveTextContent("Business founded");
++
++  // Main linear axis range starts at the main cluster (23 Sep 2016), not 1915.
++  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("23 Sep 2016");
++  expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("1 Jun 2033");
++
++  // Main-cluster events span the full plot width (0% to 100%) instead of crowding at 85%-100%.
++  const refinancing = axis.getByRole("button", { name: /^Refinancing closed,/ });
++  expect(Number.parseFloat(refinancing.style.left)).toBeCloseTo(0, 5);
++  const ticks = Array.from(document.querySelectorAll("[data-axis-tick]")).map((tick) =>
++    Number(tick.getAttribute("data-axis-tick")),
++  );
++  expect(Math.min(...ticks)).toBeGreaterThanOrEqual(2016);
++
++  // Clicking the Earlier event opens and focuses its matching table row.
++  fireEvent.click(founded);
++  const table = within(screen.getByRole("table", { name: "Published events" }));
++  const target = table.getByRole("rowheader", { name: "Business founded" }).closest("tr");
++  expect(document.activeElement).toBe(target);
++
++  // ArrowRight from the Earlier chip moves focus onto the main axis events.
++  founded.focus();
++  fireEvent.keyDown(founded, { key: "ArrowRight" });
++  expect(document.activeElement).toBe(refinancing);
++
++  // Legend toggle for Historical hides the Earlier chip too.
++  fireEvent.click(screen.getByRole("button", { name: "Historical, 3 events" }));
++  expect(axis.queryByRole("button", { name: /^Business founded,/ })).toBeNull();
++});
++
++it("C-11: keeps single-cluster calendars spanning 15+ years (no >25y gap) 100% free of an Earlier break", () => {
++  draw("2026-09-30", [
++    row("2018-03-01", "day", "Original facility", "Historical"),
++    row("2026-09-30", "day", "Latest reporting", "Historical"),
++    row("2033-06-01", "day", "2033 Notes maturity", "Scheduled"),
++  ]);
++  expect(document.querySelector("[data-earlier-column]")).toBeNull();
++  expect(document.querySelector("[data-axis-break='earlier']")).toBeNull();
++  expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("1 Mar 2018");
++});
+diff --git a/web/src/pages/connected/report/Calendar.layout.test.tsx b/web/src/pages/connected/report/Calendar.layout.test.tsx
+index b6dcc94e0..cdce67438 100644
+--- a/web/src/pages/connected/report/Calendar.layout.test.tsx
++++ b/web/src/pages/connected/report/Calendar.layout.test.tsx
+@@ -351,3 +351,42 @@ it("phone: a mark opens its table row, and the axis range is still dated", () =>
+   expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("20 Jan 2026"); // §1.1.
+   expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("Q4-26");
+ });
++
++it("C-11: supports a 2-event ancient historical prefix inside the Earlier zone without overflowing its lane", () => {
++  laidOutAt(900);
++  const axis = draw(
++    [
++      row("1915", "year", "Business founded", "Historical"),
++      row("1929", "year", "Acquired by parent", "Historical"),
++      row("2016-09-23", "day", "Refinancing closed", "Historical"),
++      row("2027-11-15", "day", "2027 Notes maturity", "Scheduled"),
++    ],
++    "2026-09-30",
++  );
++  const earlierCol = document.querySelector("[data-earlier-column]");
++  const earlierLane = document.querySelector("[data-earlier-lane='Historical']");
++  expect(earlierCol).not.toBeNull();
++  expect(earlierLane?.contains(axis.getByRole("button", { name: /^Business founded,/ }))).toBe(
++    true,
++  );
++  expect(earlierLane?.contains(axis.getByRole("button", { name: /^Acquired by parent,/ }))).toBe(
++    true,
++  );
++  const historicalLane = screen.getByRole("group", { name: "Historical lane" });
++  expect(Number.parseFloat(historicalLane.style.height)).toBeGreaterThanOrEqual(84);
++});
++
++it("C-11: prints a single date in the Earlier range footer when two ancient events share the same date", () => {
++  laidOutAt(900);
++  draw(
++    [
++      row("1915", "year", "Business founded", "Historical"),
++      row("1915", "year", "Original charter", "Historical"),
++      row("2016-09-23", "day", "Refinancing closed", "Historical"),
++      row("2027-11-15", "day", "2027 Notes maturity", "Scheduled"),
++    ],
++    "2026-09-30",
++  );
++  const axis = screen.getByTestId("event-axis");
++  expect(axis.textContent).not.toContain("1915–1915");
++});
+diff --git a/web/src/pages/connected/report/Forecast.periods.test.tsx b/web/src/pages/connected/report/Forecast.periods.test.tsx
+index 37c3a6dbc..8b9cc3828 100644
+--- a/web/src/pages/connected/report/Forecast.periods.test.tsx
++++ b/web/src/pages/connected/report/Forecast.periods.test.tsx
+@@ -324,3 +324,21 @@ it("says why more than six cases are not charted, and nothing about their period
+   allCases();
+   expect(screen.getByRole("button", { name: "Compare one year" })).toBeInTheDocument();
+ });
++
++it("D-1: draws compact Forecast years in the header basis without raw ISO start/end dates", () => {
++  page(
++    [
++      { label: "FY2026E", group: "Base case", start: "2025-04-01", end: "2026-03-31" },
++      { label: "FY2027E", group: "Base case", start: "2026-04-01", end: "2027-03-31" },
++      { label: "FY2028E", group: "Base case", start: "2027-04-01", end: "2028-03-31" },
++    ],
++    {
++      [CASH_PROXY]: ["10", "11", "12"].map(value),
++      Revenue: ["100", "101", "102"].map(value),
++    },
++  );
++  const header = within(screen.getByRole("region", { name: "Forecast" }));
++  expect(header.getByText("Forecast years").closest("div")).toHaveTextContent("FY26E to FY28E");
++  expect(header.getByText("Forecast years").closest("div")).not.toHaveTextContent("2025-04-01");
++  expect(header.getByText("Forecast years").closest("div")).not.toHaveTextContent("2028-03-31");
++});
+diff --git a/web/src/pages/connected/report/Forecast.tsx b/web/src/pages/connected/report/Forecast.tsx
+index df818723c..4f3294360 100644
+--- a/web/src/pages/connected/report/Forecast.tsx
++++ b/web/src/pages/connected/report/Forecast.tsx
+@@ -475,7 +475,9 @@ function basisItems(model: Model, group: string | undefined, units: string, case
+             label: "Forecast years",
+             value:
+               first && last
+-                ? `${periodLabel(first.label)}${first.start ? ` (from ${first.start})` : ""} to ${periodLabel(last.label)}${last.end ? ` (to ${last.end})` : ""}`
++                ? first === last || periodLabel(first.label) === periodLabel(last.label)
++                  ? periodLabel(first.label)
++                  : `${periodLabel(first.label)} to ${periodLabel(last.label)}`
+                 : "Not recorded",
+           },
+         ]
+diff --git a/web/src/pages/connected/report/ForecastHeader.test.tsx b/web/src/pages/connected/report/ForecastHeader.test.tsx
+index 37df6c29a..882fd5794 100644
+--- a/web/src/pages/connected/report/ForecastHeader.test.tsx
++++ b/web/src/pages/connected/report/ForecastHeader.test.tsx
+@@ -394,3 +394,16 @@ it("still says no description is recorded when neither the model nor the handoff
+   );
+   expect(screen.getByText("Case description not recorded.")).toBeInTheDocument();
+ });
++
++it("renders a Lead: line in headline typography and the multi-sentence body in text-body", () => {
++  const lead = "Net leverage peaks at 2.78x in FY26E before easing to 2.68x by FY28E.";
++  const body =
++    "Revenue grows steadily across the forecast. EBITDA margin expands modestly. Cash generation covers capex and interest. Liquidity remains adequate throughout.";
++  header([forward(`Lead: ${lead}\n${body}`)]);
++  const tile = within(screen.getByRole("region", { name: "Forecast" }));
++  const headline = tile.getByText(lead);
++  const prose = tile.getByText(body);
++  expect(headline).toHaveClass("lg:text-h1");
++  expect(prose).toHaveClass("text-body");
++  expect(prose).not.toHaveClass("lg:text-h1");
++});
+diff --git a/web/src/pages/connected/report/ForecastHeader.tsx b/web/src/pages/connected/report/ForecastHeader.tsx
+index fdf35af48..ba82d5989 100644
+--- a/web/src/pages/connected/report/ForecastHeader.tsx
++++ b/web/src/pages/connected/report/ForecastHeader.tsx
+@@ -192,14 +192,34 @@ function BottomLine({
+         {found.reason ?? `${name} did not run in this run.`}
+       </ModuleGap>
+     );
+-  const [first] = bottomLine(found.entry);
++  const [first, ...rest] = bottomLine(found.entry);
+   if (!first) return <ModuleGap>{`${name} wrote no bottom line.`}</ModuleGap>;
++  const cited = "The forward view cites its sources by name; read it in Evidence.";
++  const headline = first.lead ?? first.text ?? cited;
++  const body = first.lead ? (first.text === null ? cited : first.text) : "";
+   return (
+     // The sentence is the largest text in the tile and needs no label over it.
+     <div className="flex items-start justify-between gap-3">
+-      <p className="max-w-[68rem] text-h3 font-medium text-pretty text-text-primary lg:text-h1">
+-        {first.text ?? "The forward view cites its sources by name; read it in Evidence."}
+-      </p>
++      <div className="grid min-w-0 gap-2">
++        <p className="max-w-[68rem] text-h3 font-medium text-pretty text-text-primary lg:text-h1">
++          {headline}
++        </p>
++        {body && <p className="reading-copy max-w-[68rem] text-body text-text-secondary">{body}</p>}
++        {rest.map((passage) => {
++          const text = passage.text === null ? cited : passage.text;
++          const line = [passage.lead, text].filter(Boolean).join(" ");
++          return (
++            line && (
++              <p
++                key={passage.line}
++                className="reading-copy max-w-[68rem] text-body text-text-secondary"
++              >
++                {line}
++              </p>
++            )
++          );
++        })}
++      </div>
+       <PublishedSource
+         href={evidencePath(folder, found.entry, first.line)}
+         name="the forward view"
+diff --git a/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx b/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
+index ea313b994..1e30ac1a4 100644
+--- a/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
+@@ -11,6 +11,7 @@ import { edited, setCell } from "../fixtures/mutations";
+ import { cp1Entry, distressedCp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
+ import { citesSource } from "../kit/reader";
+ import { MaturityTile } from "./Maturity";
++import { SIZE, textWidth } from "../kit/marks";
+ import { GAP_WORDS, wallLayout, type WallSlot } from "./maturityGeometry";
+ 
+ afterEach(cleanup);
+@@ -500,3 +501,46 @@ describe("MaturityTile: a source dash in a partly stated wall (S15-5-3)", () =>
+     expect(sourcesText(tile)).toMatch(/FY2026: —/);
+   });
+ });
++
++describe("wallLayout right-edge label fit (C-06)", () => {
++  const cell = (text: string) => ({ text, value: Number(text.replace(/,/g, "")), reason: null });
++
++  it("wraps 'Maturity not stated' cleanly inside 508px without horizontal scroll chopping the right edge", () => {
++    const dated: WallSlot[] = [
++      ["2026", "500"],
++      ["2027", "300"],
++      ["2028", "0"],
++      ["2029", "500"],
++      ["2030", "1,194"],
++      ["2031", "1,000"],
++      ["2032", "0"],
++      ["2033", "500"],
++    ].map(([label = "", text = ""]) => ({ label, cell: cell(text) }));
++    const undated: WallSlot[] = [{ label: "Maturity not stated", cell: cell("50") }];
++    const layout = wallLayout(dated, undated, 508);
++    expect(layout.width).toBeLessThanOrEqual(508);
++    const last = layout.marks.at(-1);
++    expect(last).toBeDefined();
++    const maxLine = Math.max(...(last?.labelLines ?? []).map((line) => textWidth(line, SIZE.tick)));
++    expect((last?.centre ?? 0) + maxLine / 2).toBeLessThanOrEqual(layout.width - 8);
++    expect(last?.labelLines).toEqual(["Maturity", "not", "stated"]);
++  });
++
++  it("keeps any long single-word right-edge undated label inside the SVG viewBox with >= 8px margin", () => {
++    const dated: WallSlot[] = [
++      ["2026", "500"],
++      ["2027", "300"],
++      ["2028", "400"],
++    ].map(([label = "", text = ""]) => ({ label, cell: cell(text) }));
++    const undated: WallSlot[] = [{ label: "Undetermined", cell: cell("100") }];
++    for (const width of [412, 508]) {
++      const layout = wallLayout(dated, undated, width);
++      const last = layout.marks.at(-1);
++      expect(last).toBeDefined();
++      const maxLine = Math.max(
++        ...(last?.labelLines ?? []).map((line) => textWidth(line, SIZE.tick)),
++      );
++      expect((last?.centre ?? 0) + maxLine / 2).toBeLessThanOrEqual(layout.width - 8);
++    }
++  });
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts b/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
+index 53dc3266d..8ba29146f 100644
+--- a/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
++++ b/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
+@@ -50,7 +50,8 @@ const GAP_MARK = 22;
+ const BREAK = 26;
+ const PLOT = 116;
+ const TOP = 22;
+-const MAX_SLOT_WRAP = 132;
++const RIGHT_PAD = 12;
++const MAX_SLOT_WRAP = 64;
+ /** The two words a gap column writes above its slot. */
+ export const GAP_WORDS = { gap: ["Not", "supplied"], none: ["No row"] } as const;
+ 
+@@ -86,8 +87,11 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
+   const needDated = Math.max(0, ...dated.map(columnNeed));
+   const needUndated = Math.max(0, ...undated.map(columnNeed));
+   const minRoom = dated.length * needDated + undated.length * needUndated;
+-  const layoutWidth = Math.max(width, Math.ceil(gutter + 4 + (split ? BREAK : 0) + minRoom));
+-  const room = layoutWidth - gutter - 4 - (split ? BREAK : 0);
++  const layoutWidth = Math.max(
++    width,
++    Math.ceil(gutter + RIGHT_PAD + (split ? BREAK : 0) + minRoom),
++  );
++  const room = layoutWidth - gutter - RIGHT_PAD - (split ? BREAK : 0);
+   const even = room / Math.max(1, dated.length + undated.length);
+   const maxUndated = undated.length ? (room - dated.length * needDated) / undated.length : 0;
+   const undatedSlot = undated.length ? Math.min(maxUndated, Math.max(even, needUndated)) : 0;
+@@ -130,7 +134,7 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
+     const height = value === 0 ? 0 : Math.max(THINNEST, span);
+     return {
+       label: slot.label,
+-      labelLines: wrap(periodLabel(slot.label), Math.max(1, slotWidth - 6), SIZE.tick),
++      labelLines: wrap(periodLabel(slot.label), Math.max(1, slotWidth - 8), SIZE.tick),
+       cell: slot.cell,
+       undated: isUndated,
+       kind,
+@@ -143,10 +147,17 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
+       centre,
+     };
+   });
++  const last = marks.at(-1);
++  const lastLineHalf = last
++    ? Math.max(...last.labelLines.map((line) => textWidth(line, SIZE.tick))) / 2
++    : 0;
++  const finalWidth = last
++    ? Math.max(layoutWidth, Math.ceil(last.centre + lastLineHalf + 8))
++    : layoutWidth;
+   const maxLines = Math.max(1, ...marks.map((mark) => mark.labelLines.length));
+   return {
+     layout: "columns",
+-    width: layoutWidth,
++    width: finalWidth,
+     height: labelTop + (maxLines - 1) * LINE + 8,
+     marks,
+     base: zero,
+@@ -154,6 +165,6 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
+     breakAt: split ? gutter + dated.length * datedSlot + BREAK / 2 : null,
+     ticks: axis.ticks.map((tick) => ({ value: tick.value, label: tick.label, at: y(tick.value) })),
+     from: gutter,
+-    to: layoutWidth - 4,
++    to: finalWidth - RIGHT_PAD,
+   };
+ }
+diff --git a/web/src/pages/connected/report/overview/StructureRow.test.tsx b/web/src/pages/connected/report/overview/StructureRow.test.tsx
+index 3d19eadba..2c4e89794 100644
+--- a/web/src/pages/connected/report/overview/StructureRow.test.tsx
++++ b/web/src/pages/connected/report/overview/StructureRow.test.tsx
+@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
+ import { evidencePath } from "../../publishedReport";
+ import { StructureRow } from "./StructureRow";
+ import { entry, rowProps, section, table } from "./rows.fixture";
+-import { wallGeometry, wallWidth } from "./structureData";
++import { stackGeometry, wallGeometry, wallWidth } from "./structureData";
+ 
+ afterEach(cleanup);
+ 
+@@ -547,3 +547,69 @@ it("gives a group whose rows state no amount no colour slot", () => {
+   expect(gap).not.toBeNull();
+   expect((gap as SVGElement).style.fill).toBe("");
+ });
++
++it("C-09: expands Maturity wall viewBox height so a 3-line wrapped caption never clips past the bottom", () => {
++  const { wall } = wallOf([
++    ["FY2026", "500", "US$m", ""],
++    ["FY2027", "400", "US$m", ""],
++    ["FY2028", "300", "US$m", ""],
++    ["FY2029", "200", "US$m", ""],
++    ["FY2030", "100", "US$m", ""],
++    ["FY2031", "100", "US$m", ""],
++    ["FY2032", "100", "US$m", ""],
++    ["FY2033", "100", "US$m", ""],
++    ["Maturity not stated", "50", "US$m", ""],
++  ]);
++  const svg = within(wall).getByRole("img");
++  const viewBoxParts = (svg.getAttribute("viewBox") ?? "").split(/\s+/).map(Number);
++  const svgHeight = viewBoxParts[3] ?? 0;
++  const statedTspan = [...wall.querySelectorAll("tspan")].find(
++    (node) => node.textContent.trim() === "stated",
++  );
++  expect(statedTspan).toBeDefined();
++  const captionText = statedTspan?.closest("text");
++  const firstY = Number(captionText?.getAttribute("y") ?? 0);
++  const tspans = [...(captionText?.querySelectorAll("tspan") ?? [])];
++  const lastBaseline = firstY + (tspans.length - 1) * 14;
++  // 12px text needs ~4px below its last baseline for descenders inside the viewBox.
++  expect(svgHeight).toBeGreaterThanOrEqual(lastBaseline + 16);
++});
++
++it("C-09: enforces collision-free vertical spacing for 7 dense debt tranches even when details wrap", () => {
++  const rows = [
++    ["Term loan", "1", "Yes", "505", "1.0", "US$m", ""],
++    ["Incr TL", "2", "Yes", "1,194", "3.4", "US$m", ""],
++    ["RCF", "3", "Yes", "0", "3.4", "US$m", ""],
++    ["2027 Notes", "4", "No", "300", "4.0", "US$m", ""],
++    ["2029 Notes", "5", "No", "500", "5.0", "US$m", ""],
++    ["2031 Notes", "6", "No", "1,000", "7.0", "US$m", ""],
++    ["2033 Notes", "7", "No", "500", "8.0", "US$m", ""],
++  ];
++  const tile = stackOf(rows);
++  const items = [...tile.querySelectorAll("ol > li")] as HTMLElement[];
++  expect(items).toHaveLength(7);
++  const tops = items.map((item) => Number.parseFloat(item.style.top));
++  for (let i = 1; i < tops.length; i += 1) {
++    // A wrapped 2-line caption (22px line1 + 2px gap + 32px line2 = 56px) needs >= 58px spacing.
++    expect((tops[i] ?? 0) - (tops[i - 1] ?? 0)).toBeGreaterThanOrEqual(58);
++  }
++  const svg = within(tile).getByRole("img");
++  const svgHeight = Number(svg.getAttribute("height"));
++  expect(svgHeight).toBeGreaterThanOrEqual((tops.at(-1) ?? 0) + 58);
++
++  // Also verify stackGeometry directly expands height cleanly for dense rows.
++  const geometry = stackGeometry(
++    rows.map(([label, , secured, amt, lev]) => ({
++      label: label ?? "",
++      secured: secured === "Yes",
++      amount: { text: amt ?? "", value: Number((amt ?? "0").replace(/,/g, "")), reason: null },
++      leverage: { text: lev ?? "", value: Number(lev ?? "0"), reason: null },
++    })),
++  );
++  for (let i = 1; i < geometry.segments.length; i += 1) {
++    const prev = geometry.segments[i - 1];
++    const curr = geometry.segments[i];
++    expect((curr?.labelTop ?? 0) - (prev?.labelTop ?? 0)).toBeGreaterThanOrEqual(58);
++  }
++  expect(geometry.height).toBeGreaterThanOrEqual((geometry.segments.at(-1)?.labelTop ?? 0) + 58);
++});
+diff --git a/web/src/pages/connected/report/overview/StructureRow.tsx b/web/src/pages/connected/report/overview/StructureRow.tsx
+index c27379e69..0b1558680 100644
+--- a/web/src/pages/connected/report/overview/StructureRow.tsx
++++ b/web/src/pages/connected/report/overview/StructureRow.tsx
+@@ -241,6 +241,12 @@ function MaturityWall({ source, href }: { source: Ready; href: NoteHref }) {
+   const { marks, bar, breakAt } = wallGeometry(slots.dated, slots.undated, width);
+   const gaps = marks.filter((mark) => mark.height === null);
+   const largest = Math.max(0, ...marks.map((mark) => mark.cell?.value ?? 0));
++  const room = slotRoom(marks, width);
++  const maxCaptionLines = Math.max(
++    1,
++    ...marks.map((mark) => wrapText(periodLabel(mark.label), room).length),
++  );
++  const svgHeight = Math.max(WALL.height, WALL.base + 24 + (maxCaptionLines - 1) * LINE + 16);
+   const notes = [...gaps.map(wallNote), ...basisNoteList(source.table)];
+   return (
+     <>
+@@ -260,7 +266,7 @@ function MaturityWall({ source, href }: { source: Ready; href: NoteHref }) {
+         {...scrollRegion(scrolls, "Maturity wall figure, scrolls sideways")}
+       >
+         <svg
+-          viewBox={`0 0 ${String(width)} ${String(WALL.height)}`}
++          viewBox={`0 0 ${String(width)} ${String(svgHeight)}`}
+           width={scrolls ? width : "100%"}
+           role="img"
+           aria-label={wallReading(marks, unitLabel(unit))}
+@@ -290,7 +296,7 @@ function MaturityWall({ source, href }: { source: Ready; href: NoteHref }) {
+           ))}
+           <WallAxis breakAt={breakAt} end={width} />
+           {marks.map((mark, at) => (
+-            <WallLabels key={at} mark={mark} room={slotRoom(marks, width)} />
++            <WallLabels key={at} mark={mark} room={room} />
+           ))}
+         </svg>
+       </div>
+@@ -307,6 +313,26 @@ function gapNote(cell: Cell, lead: string, line: number | undefined): Note {
+   return reason === null ? { text: said, line } : { lead: `${said}: `, text: reason, line };
+ }
+ 
++/** The plain-text line(s) rendered by `StackDetail`, for vertical height budgeting. */
++function stackDetailText(row: StackRow): string {
++  const { amount, leverage } = row;
++  if (amount.value === null) {
++    const note = gapNote(amount, "", row.line);
++    return `${note.lead ?? ""}${note.text}`;
++  }
++  const rank = row.secured === null ? null : row.secured ? "Secured" : "Not secured";
++  if (leverage && leverage.value === null && leverage.text.trim()) {
++    const note = gapNote(leverage, "Cumulative leverage", row.line);
++    const lead = rank ? `${rank} · ${note.lead ?? ""}` : (note.lead ?? "");
++    return `${lead}${note.text}`;
++  }
++  const parts = [
++    rank,
++    leverage?.value == null ? null : `${multiple(figureText(leverage.text))} cumulative leverage`,
++  ];
++  return parts.filter(Boolean).join(" · ");
++}
++
+ /** What the list says under a facility: its rank and leverage, or why it states no amount. */
+ function StackDetail({ row, href }: { row: StackRow; href: NoteHref }) {
+   const { amount, leverage } = row;
+@@ -356,7 +382,9 @@ function StackLabels({
+               {row.label}
+             </span>
+             {row.amount.value !== null && (
+-              <Figure className="text-small font-medium">{figureText(row.amount.text)}</Figure>
++              <Figure className="shrink-0 whitespace-nowrap text-small font-medium">
++                {figureText(row.amount.text)}
++              </Figure>
+             )}
+           </span>
+           <span className="text-caption font-normal text-text-small-strong">
+@@ -433,15 +461,21 @@ function groupFills(segments: Segment[]) {
+ }
+ 
+ function CapitalStack({ source, href }: { source: Ready; href: NoteHref }) {
++  const { frame, measured } = useFrameWidth();
+   const unit = unitOf(source.descriptor);
+   const rows = stackRows(source.table, source.descriptor, unit);
+   if (!rows) return <FigureGap reason="The debt stack states no amount for any facility." />;
+-  const { segments, height } = stackGeometry(rows);
+   const width = STACK.width + STACK_LABEL.bracket;
++  const labelRoomWidth = Math.max(160, (measured ?? 240) - width - 8);
++  const rooms = rows.map((row) => {
++    const detailLines = wrapText(stackDetailText(row), labelRoomWidth).length;
++    return Math.max(STACK_LABEL.room, 22 + 2 + detailLines * 16 + 6);
++  });
++  const { segments, height } = stackGeometry(rows, rooms);
+   const fillOf = groupFills(segments);
+   return (
+     <>
+-      <div className="flex items-start gap-2">
++      <div ref={frame} className="flex items-start gap-2">
+         <svg
+           viewBox={`0 0 ${String(width)} ${String(height)}`}
+           width={width}
+diff --git a/web/src/pages/connected/report/overview/structureData.ts b/web/src/pages/connected/report/overview/structureData.ts
+index e83c10201..0394b2926 100644
+--- a/web/src/pages/connected/report/overview/structureData.ts
++++ b/web/src/pages/connected/report/overview/structureData.ts
+@@ -152,21 +152,22 @@ function segmentHeight(value: number | null, total: number) {
+ }
+ 
+ /** A segment's label: `room` tall, its first line `middle` below its top. */
+-export const STACK_LABEL = { room: 44, middle: 18, bracket: 24 } as const;
++export const STACK_LABEL = { room: 60, middle: 18, bracket: 24 } as const;
+ 
+ /** Each label's top: level with its segment's middle, pushed down only to clear the one above. */
+-function labelTops(segments: { y: number; height: number }[]) {
++function labelTops(segments: { y: number; height: number }[], rooms?: readonly number[]) {
+   let floor = 0;
+-  return segments.map(({ y, height }) => {
++  return segments.map(({ y, height }, at) => {
+     const top = Math.max(floor, y + height / 2 - STACK_LABEL.middle);
+-    floor = top + STACK_LABEL.room;
+-    return top;
++    const room = Math.max(STACK_LABEL.room, rooms?.[at] ?? STACK_LABEL.room);
++    floor = top + room;
++    return { top, room };
+   });
+ }
+ 
+ /** Segment heights in proportion to the amounts; a row with no amount is a fixed gap mark. Each
+  * segment carries its label's top; `height` holds the stack and its labels. */
+-export function stackGeometry(rows: StackRow[]) {
++export function stackGeometry(rows: StackRow[], rooms?: readonly number[]) {
+   const total = rows.reduce((sum, row) => sum + Math.max(0, row.amount.value ?? 0), 0);
+   let y = 0;
+   const segments = rows.map((row, at) => {
+@@ -177,9 +178,13 @@ export function stackGeometry(rows: StackRow[]) {
+     y += height;
+     return segment;
+   });
+-  const tops = labelTops(segments);
+-  const placed = segments.map((segment, at) => ({ ...segment, labelTop: tops[at] ?? 0 }));
+-  const labels = (tops.at(-1) ?? 0) + STACK_LABEL.room;
++  const placements = labelTops(segments, rooms);
++  const placed = segments.map((segment, at) => ({
++    ...segment,
++    labelTop: placements[at]?.top ?? 0,
++  }));
++  const last = placements.at(-1);
++  const labels = last ? last.top + last.room : 0;
+   return { segments: placed, height: Math.max(y, labels) };
+ }
+ 
+diff --git a/web/src/pages/connected/visuals/EventAxis.tsx b/web/src/pages/connected/visuals/EventAxis.tsx
+index ca8d8abc0..8a4fdcee8 100644
+--- a/web/src/pages/connected/visuals/EventAxis.tsx
++++ b/web/src/pages/connected/visuals/EventAxis.tsx
+@@ -43,6 +43,11 @@ const TICK_PAD_PX = 5;
+ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+ /** Under about two years the axis is ticked by month, otherwise by year. */
+ const MONTH_TICK_RANGE = 2 * 366 * DAY;
++const YEAR_MS = 365.25 * DAY;
++const OUTLIER_MIN_SPAN = 40 * YEAR_MS;
++const OUTLIER_MIN_GAP = 25 * YEAR_MS;
++const MAX_OUTLIER_PREFIX = 3;
++const EARLIER_COL_PX = 192;
+ 
+ type Category = EventRecord["category"];
+ 
+@@ -579,6 +584,98 @@ function axisRange(events: EventRecord[], asOf: number | null) {
+   return { min, max, range: max - min };
+ }
+ 
++/**
++ * Separate a small historical prefix (1-3 events) separated from the main cluster by a >25-year
++ * empty gap when total span exceeds 40 years, so ancient outliers do not compress recent events.
++ */
++function splitAncientOutliers(events: EventRecord[], asOfTime: number | null) {
++  if (events.length < 2) return { earlier: [] as EventRecord[], main: events };
++  const sorted = [...events].sort((a, b) => a.from - b.from || a.to - b.to || a.index - b.index);
++  const minStart = sorted[0]?.from ?? 0;
++  const maxEnd = Math.max(...sorted.map(endOf));
++  if (maxEnd - minStart <= OUTLIER_MIN_SPAN) {
++    return { earlier: [] as EventRecord[], main: events };
++  }
++  const limit = Math.min(MAX_OUTLIER_PREFIX, sorted.length - 1);
++  let prefixLen = 0;
++  let prefixMaxEnd = -Infinity;
++  for (let k = 1; k <= limit; k += 1) {
++    const candidate = sorted[k - 1];
++    const next = sorted[k];
++    if (!candidate || !next || candidate.category !== "Historical") break;
++    prefixMaxEnd = Math.max(prefixMaxEnd, endOf(candidate));
++    const gap = next.from - prefixMaxEnd;
++    const asOfClear = asOfTime === null || asOfTime - prefixMaxEnd > OUTLIER_MIN_GAP;
++    if (gap > OUTLIER_MIN_GAP && asOfClear) prefixLen = k;
++  }
++  if (prefixLen === 0) return { earlier: [] as EventRecord[], main: events };
++  const earlier = sorted.slice(0, prefixLen);
++  const earlierIds = new Set(earlier.map((event) => event.index));
++  return { earlier, main: events.filter((event) => !earlierIds.has(event.index)) };
++}
++
++function AxisBreakGlyph() {
++  return (
++    <svg
++      viewBox="0 0 14 20"
++      width={14}
++      height={20}
++      aria-hidden="true"
++      data-axis-break="earlier"
++      className="shrink-0 text-text-tertiary"
++    >
++      <path
++        d="M2 17L7 3M7 17L12 3"
++        fill="none"
++        stroke="currentColor"
++        strokeWidth="1.5"
++        strokeLinecap="round"
++      />
++    </svg>
++  );
++}
++
++function EarlierEventButton({
++  event,
++  rowId,
++  tabStop,
++  onFocus,
++  onSelect,
++}: {
++  event: EventRecord;
++  rowId: string;
++  tabStop: boolean;
++  onFocus: () => void;
++  onSelect: () => void;
++}) {
++  const { date, precision, status, category } = event;
++  return (
++    <button
++      type="button"
++      aria-label={`${event.event}, ${eventDateLabel(date)}, ${precision}, ${status}`}
++      aria-controls={rowId}
++      data-event-category={category}
++      data-event-precision={precision}
++      data-event-shape={isPeriod(event) ? "span" : "mark"}
++      data-event-stop=""
++      data-earlier-event=""
++      tabIndex={tabStop ? 0 : -1}
++      onFocus={onFocus}
++      onClick={onSelect}
++      title={`${event.event} · ${eventDateLabel(date)}`}
++      className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-sm px-1.5 text-left hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
++    >
++      <Mark category={category} />
++      <span className="flex-none font-mono text-caption text-text-secondary tabular-nums">
++        {eventDateLabel(date)}
++      </span>
++      <span className="min-w-0 truncate text-small font-medium text-text-primary">
++        {event.event}
++      </span>
++    </button>
++  );
++}
++
+ /** `text` is the date as recorded; `label`, when given, is how the rule's words write it. */
+ type AsOf = { time: number; text: string; label?: string };
+ type Range = ReturnType<typeof axisRange>;
+@@ -611,6 +708,7 @@ function moveBetweenEvents(press: KeyboardEvent<HTMLElement>) {
+ 
+ function HorizontalAxis({
+   events,
++  earlier,
+   asOf,
+   hidden,
+   label,
+@@ -621,6 +719,7 @@ function HorizontalAxis({
+   minPlotPx,
+ }: {
+   events: EventRecord[];
++  earlier: EventRecord[];
+   asOf: AsOf | null;
+   hidden: ReadonlySet<Category>;
+   label: string;
+@@ -632,10 +731,15 @@ function HorizontalAxis({
+ }) {
+   const [plot, plotPx] = usePlotWidth();
+   const { measure, probes } = useTextWidth();
++  const hasBreak = earlier.length > 0;
++  const shownEarlier = earlier.filter((event) => !hidden.has(event.category));
+   const x = (time: number) => ((time - min) / range) * 100;
+   const rule = asOf === null ? null : (x(asOf.time) / 100) * plotPx;
+   const lanes = EVENT_LANES.filter(
+-    (lane) => !hidden.has(lane) && events.some((event) => event.category === lane),
++    (lane) =>
++      !hidden.has(lane) &&
++      (events.some((event) => event.category === lane) ||
++        (lane === "Historical" && shownEarlier.length > 0)),
+   ).map((lane) => {
+     const placed = place(
+       events.filter((event) => event.category === lane),
+@@ -649,10 +753,24 @@ function HorizontalAxis({
+   });
+   const ticks = axisTicks(min, max, plotPx);
+   const labelled = tickLabels(ticks, min, range, plotPx, measure);
+-  const drawn = lanes.flatMap(({ placed }) => placed.map(({ event }) => event.index));
++  const drawn = [
++    ...shownEarlier.map((event) => event.index),
++    ...lanes.flatMap(({ placed }) => placed.map(({ event }) => event.index)),
++  ];
+   const [focused, setFocused] = useState<number | null>(null);
+   const stop = focused !== null && drawn.includes(focused) ? focused : drawn[0];
+   const right = asOf !== null && x(asOf.time) > 80;
++  const minWidthStyle = hasBreak
++    ? minPlotPx > 0
++      ? { minWidth: `${String(minPlotPx + EARLIER_COL_PX)}px` }
++      : { minWidth: "0px" }
++    : minPlotPx === DEFAULT_MIN_PLOT_PX
++      ? undefined
++      : { minWidth: `${String(minPlotPx)}px` };
++  const firstEarlier = eventDateLabel(earlier[0]?.date ?? "");
++  const lastEarlier = eventDateLabel(earlier.at(-1)?.date ?? "");
++  const earlierSpanLabel =
++    firstEarlier === lastEarlier ? firstEarlier : `${firstEarlier}–${lastEarlier}`;
+   return (
+     <>
+       <div
+@@ -665,16 +783,21 @@ function HorizontalAxis({
+       >
+         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+         <div
+-          className={cx("relative", minPlotPx === DEFAULT_MIN_PLOT_PX && "min-w-[720px]")}
+-          style={
+-            minPlotPx === DEFAULT_MIN_PLOT_PX ? undefined : { minWidth: `${String(minPlotPx)}px` }
+-          }
++          className={cx(
++            "relative",
++            !hasBreak && minPlotPx === DEFAULT_MIN_PLOT_PX && "min-w-[720px]",
++          )}
++          style={minWidthStyle}
+           onKeyDown={moveBetweenEvents}
+         >
+           {probes}
+           <div
+             aria-hidden="true"
+-            className="pointer-events-none absolute top-0 right-0 bottom-7 left-28"
++            className={cx(
++              "pointer-events-none absolute top-0 right-0 bottom-7",
++              !hasBreak && "left-28",
++            )}
++            style={hasBreak ? { left: "19rem" } : undefined}
+           >
+             <div className="absolute inset-y-0 right-4 left-4">
+               {ticks.map(({ key, time }) => (
+@@ -690,7 +813,11 @@ function HorizontalAxis({
+           {asOf ? (
+             <div
+               aria-hidden="true"
+-              className="pointer-events-none absolute top-6 right-0 bottom-7 left-28"
++              className={cx(
++                "pointer-events-none absolute top-6 right-0 bottom-7",
++                !hasBreak && "left-28",
++              )}
++              style={hasBreak ? { left: "19rem" } : undefined}
+             >
+               <div className="absolute inset-y-0 right-4 left-4">
+                 <div
+@@ -703,6 +830,15 @@ function HorizontalAxis({
+           ) : null}
+           <div className="relative flex h-6 items-end text-caption text-text-tertiary">
+             <span className="w-28 flex-none" />
++            {hasBreak ? (
++              <div
++                data-earlier-column=""
++                className="flex h-full w-48 flex-none items-end justify-between border-r border-dashed border-border-hairline px-2"
++              >
++                <span>Earlier</span>
++                <AxisBreakGlyph />
++              </div>
++            ) : null}
+             <div ref={plot} className="relative mx-4 h-full flex-1">
+               {labelled.map(({ key, label: tick, left }) => (
+                 <span
+@@ -719,6 +855,9 @@ function HorizontalAxis({
+           {asOf ? (
+             <div className="relative flex h-5 items-center text-caption font-medium text-pastel-blue-ink">
+               <span className="w-28 flex-none" />
++              {hasBreak ? (
++                <span className="h-full w-48 flex-none border-r border-dashed border-border-hairline" />
++              ) : null}
+               <div className="relative mx-4 h-full flex-1">
+                 <span
+                   className={cx(
+@@ -732,39 +871,69 @@ function HorizontalAxis({
+               </div>
+             </div>
+           ) : null}
+-          {lanes.map(({ lane, placed, rows }) => (
+-            <div
+-              key={lane}
+-              role="group"
+-              aria-label={`${lane} lane`}
+-              className="flex border-t border-border-hairline"
+-              style={{ height: `${String(rows * ROW_PX + 8)}px` }}
+-            >
+-              <span className="sticky left-0 z-10 flex h-12 w-28 flex-none items-center gap-1.5 bg-surface-card text-small text-text-secondary">
+-                <Mark category={lane} />
+-                {lane}
+-              </span>
+-              <div className="relative mx-4 flex-1">
+-                {placed.map((item) => (
+-                  <EventButton
+-                    key={item.event.index}
+-                    item={item}
+-                    rowId={rowId(item.event.index)}
+-                    plotPx={plotPx}
+-                    tabStop={item.event.index === stop}
+-                    onFocus={() => {
+-                      setFocused(item.event.index);
+-                    }}
+-                    onSelect={() => {
+-                      onSelect(item.event.index);
+-                    }}
+-                  />
+-                ))}
++          {lanes.map(({ lane, placed, rows }) => {
++            const laneEarlier = lane === "Historical" ? shownEarlier : [];
++            const laneHeight = Math.max(rows * ROW_PX + 8, laneEarlier.length * ROW_PX + 8);
++            return (
++              <div
++                key={lane}
++                role="group"
++                aria-label={`${lane} lane`}
++                className="flex border-t border-border-hairline"
++                style={{ height: `${String(laneHeight)}px`, minHeight: `${String(laneHeight)}px` }}
++              >
++                <span className="sticky left-0 z-10 flex h-12 w-28 flex-none items-center gap-1.5 bg-surface-card text-small text-text-secondary">
++                  <Mark category={lane} />
++                  {lane}
++                </span>
++                {hasBreak ? (
++                  <div
++                    data-earlier-lane={lane}
++                    className="flex w-48 flex-none flex-col justify-center gap-1 border-r border-dashed border-border-hairline px-2 py-1"
++                  >
++                    {laneEarlier.map((event) => (
++                      <EarlierEventButton
++                        key={event.index}
++                        event={event}
++                        rowId={rowId(event.index)}
++                        tabStop={event.index === stop}
++                        onFocus={() => {
++                          setFocused(event.index);
++                        }}
++                        onSelect={() => {
++                          onSelect(event.index);
++                        }}
++                      />
++                    ))}
++                  </div>
++                ) : null}
++                <div className="relative mx-4 flex-1">
++                  {placed.map((item) => (
++                    <EventButton
++                      key={item.event.index}
++                      item={item}
++                      rowId={rowId(item.event.index)}
++                      plotPx={plotPx}
++                      tabStop={item.event.index === stop}
++                      onFocus={() => {
++                        setFocused(item.event.index);
++                      }}
++                      onSelect={() => {
++                        onSelect(item.event.index);
++                      }}
++                    />
++                  ))}
++                </div>
+               </div>
+-            </div>
+-          ))}
++            );
++          })}
+           <div className="relative flex h-7 items-center border-t border-border-hairline text-caption text-text-secondary">
+             <span className="w-28 flex-none">{words ? "Axis range" : null}</span>
++            {hasBreak ? (
++              <span className="flex h-full w-48 flex-none items-center border-r border-dashed border-border-hairline px-2 font-mono text-text-tertiary tabular-nums">
++                {earlierSpanLabel}
++              </span>
++            ) : null}
+             {words ? (
+               <div className="mx-4 flex flex-1 justify-between font-mono tabular-nums">
+                 <span data-axis-end="start">{words.first}</span>
+@@ -806,16 +975,18 @@ export function EventAxis({
+       return next;
+     });
+   };
+-  const range = axisRange(events, asOf?.time ?? null);
++  const { earlier, main } = splitAncientOutliers(events, asOf?.time ?? null);
++  const range = axisRange(main, asOf?.time ?? null);
+   const count = events.length === 1 ? "1 event" : `${String(events.length)} events`;
+   const words = recordedRange(events);
+-  // An as-of date outside the events draws the axis past them, so their ends are not the axis ends.
++  const mainWords = recordedRange(main);
++  // An as-of date outside the main events draws the axis past them, so their ends are not the axis ends.
+   const outside =
+     asOf !== null &&
+-    events.length > 0 &&
+-    (asOf.time < Math.min(...events.map((event) => event.from)) ||
+-      asOf.time > Math.max(...events.map(endOf)));
+-  const ends = outside ? null : words;
++    main.length > 0 &&
++    (asOf.time < Math.min(...main.map((event) => event.from)) ||
++      asOf.time > Math.max(...main.map(endOf)));
++  const ends = outside ? null : mainWords;
+   const label = `Events on a time axis: ${count}${words ? `, ${words.first} to ${words.last}` : ""}`;
+   const shown = events.filter((event) => !hidden.has(event.category));
+   return (
+@@ -827,7 +998,8 @@ export function EventAxis({
+         </p>
+       )}
+       <HorizontalAxis
+-        events={events}
++        events={main}
++        earlier={earlier}
+         asOf={asOf}
+         hidden={hidden}
+         label={label}
+diff --git a/web/src/pages/connected/visuals/ForecastStatement.test.tsx b/web/src/pages/connected/visuals/ForecastStatement.test.tsx
+index ee7ffdbf1..98287fd7c 100644
+--- a/web/src/pages/connected/visuals/ForecastStatement.test.tsx
++++ b/web/src/pages/connected/visuals/ForecastStatement.test.tsx
+@@ -1357,3 +1357,106 @@ it("opens all shown cases on Written when any case wrote a value", () => {
+   render(<ForecastStatement model={twoCases} caseMode="all" />);
+   expect(pressed("Written forecast")).toBe("true");
+ });
++
++it("D-18: rounds excessive Decimal precision in Δ computed basis while keeping trace exact and clean integers unchanged", () => {
++  const columns = [2026, 2027, 2028].map((year) => ({
++    label: `FY${String(year)}E`,
++    group: "Base case",
++    start: `${String(year)}-04-01`,
++    end: `${String(year + 1)}-03-31`,
++  }));
++  const longFrom = "2.7837118230861642452708218124622743353";
++  const longTo = "2.6756169003134988901103631415439007452";
++  const cashflow = {
++    units: "USD millions",
++    limits: [],
++    columns,
++    rows: [
++      {
++        label: "Revenue",
++        band: "Revenue",
++        kind: "money",
++        total: true,
++        cells: ["310", "350", "375"].map(value),
++      },
++      {
++        label: "EBITDA",
++        band: "Revenue",
++        kind: "money",
++        total: false,
++        cells: ["6100.12345678", "6200.5", "6268.67592624"].map(value),
++      },
++      {
++        label: "Capex",
++        band: "Cash and liquidity",
++        kind: "money",
++        total: false,
++        cells: ["10.12345678", "11.5", "12.34567890"].map(value),
++      },
++      {
++        label: "Revenue YoY growth",
++        band: "Revenue",
++        kind: "percent",
++        total: false,
++        cells: [
++          "0.10123456789012345678901234567890123456",
++          "0.11",
++          "0.12345678901234567890123456789012345678",
++        ].map(value),
++      },
++      {
++        label: "Net leverage (net debt / EBITDA)",
++        band: "Credit metrics",
++        kind: "multiple",
++        total: false,
++        cells: [longFrom, "2.73", longTo].map(value),
++      },
++    ],
++  };
++  const traces: Record<string, string> = {};
++  render(
++    <ForecastStatement
++      caseMode="one"
++      selectedRawGroup="Base case"
++      model={{ cashflow }}
++      source={(name, selection = {}) => {
++        traces[name] = forecastTraceContext(
++          publishedModel(cashflow),
++          {},
++          name,
++          selection,
++        ).statement;
++        return <button type="button">{`Trace ${name}`}</button>;
++      }}
++    />,
++  );
++  const scoped = (name: string) =>
++    within(grid().getByRole("rowheader", { name }).closest("tr") as HTMLElement);
++
++  expect(scoped("Revenue").getByRole("cell", { name: /\+\$65m/u })).toHaveAttribute(
++    "title",
++    "Computed · FY2028E 375 less FY2026E 310",
++  );
++  expect(scoped("EBITDA").getByRole("cell", { name: /\+\$169m/u })).toHaveAttribute(
++    "title",
++    "Computed · FY2028E 6,269 less FY2026E 6,100",
++  );
++  expect(scoped("Capex").getByRole("cell", { name: /\+\$2m/u })).toHaveAttribute(
++    "title",
++    "Computed · FY2028E 12.35 less FY2026E 10.12",
++  );
++  expect(scoped("Revenue YoY growth").getByRole("cell", { name: /\+222bps/u })).toHaveAttribute(
++    "title",
++    "Computed · FY2028E 0.123 less FY2026E 0.101",
++  );
++  const leverageCell = scoped("Net leverage (net debt / EBITDA)").getByRole("cell", {
++    name: /\(0\.11x\)/u,
++  });
++  expect(leverageCell).toHaveAttribute("title", "Computed · FY2028E 2.68 less FY2026E 2.78");
++  expect(leverageCell).not.toHaveTextContent(longFrom);
++  expect(leverageCell).not.toHaveTextContent(longTo);
++
++  // Full unrounded values stay in the trace drawer context.
++  expect(traces["Net leverage (net debt / EBITDA)"]).toContain(longFrom);
++  expect(traces["Net leverage (net debt / EBITDA)"]).toContain(longTo);
++});
+diff --git a/web/src/pages/connected/visuals/ForecastStatement.tsx b/web/src/pages/connected/visuals/ForecastStatement.tsx
+index a8853a3b1..1cf096a76 100644
+--- a/web/src/pages/connected/visuals/ForecastStatement.tsx
++++ b/web/src/pages/connected/visuals/ForecastStatement.tsx
+@@ -1,3 +1,4 @@
++import { decimalMagnitude, decimalText, halfUp, readDecimal, tenTo } from "@/utils/decimalText";
+ import { displayNumber } from "@/utils/displayNumber";
+ import { periodLabel } from "@/utils/periodLabel";
+ import { parsePeriod } from "@/utils/periodOrder";
+@@ -474,6 +475,25 @@ function trendValues(row: Grid["rows"][number], columns: StatementColumn[]) {
+   return { first, last, from: values[0], to: values.at(-1), trend };
+ }
+ 
++function roundBasisFigure(written: string, kind: string | undefined): string {
++  const value = readDecimal(written);
++  if (!value) return written;
++  const magnitude = decimalMagnitude(value.n);
++  const maxPlaces =
++    kind === "multiple"
++      ? 2
++      : kind === "percent"
++        ? 3
++        : kind === "money" && magnitude >= 100n * tenTo(value.places)
++          ? 0
++          : 2;
++  if (value.places <= maxPlaces) return written;
++  const cut = value.places - maxPlaces;
++  const rounded = halfUp(magnitude, tenTo(cut));
++  const signed = value.n < 0n ? -rounded : rounded;
++  return decimalText(signed, maxPlaces, maxPlaces === 0);
++}
++
+ function changeOf(
+   row: Grid["rows"][number],
+   units: string,
+@@ -483,8 +503,13 @@ function changeOf(
+   const { first, last, from, to } = comparison;
+   const change = lenderChange(from, to, row.kind, units);
+   const unit = row.writtenUnit ? ` ${row.writtenUnit}` : "";
++  const shownFrom = roundBasisFigure(from, row.kind);
++  const shownTo = roundBasisFigure(to, row.kind);
+   return (
+-    change && { ...change, basis: `Computed · ${last} ${to}${unit} less ${first} ${from}${unit}` }
++    change && {
++      ...change,
++      basis: `Computed · ${last} ${shownTo}${unit} less ${first} ${shownFrom}${unit}`,
++    }
+   );
+ }
+ 

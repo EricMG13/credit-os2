@@ -426,6 +426,31 @@ it("holds ambiguous and wrong-unit runway rows without borrowing an older amount
   expect(runway().queryByText(/8 months|10 months/)).toBeNull();
 });
 
+it("displays the Cash runway gap reason visibly on the card when the business generates cash", () => {
+  const coverage = tableSection(
+    "Coverage data",
+    table(
+      90,
+      ["Field", "Period", "Value", "Unit", "Basis"],
+      [
+        [
+          "runway in months",
+          "FY2025",
+          "Not calculable: business generates cash",
+          "months",
+          "Free cash flow is positive.",
+        ],
+      ],
+    ),
+  );
+  render(liquidityPage(liquidity(BRIDGE, [coverage])));
+  const runway = within(regionNamed("Cash runway"));
+  expect(runway.getByText("Value not available")).toBeVisible();
+  expect(runway.getByText("Business generates cash")).toBeVisible();
+  fireEvent.click(runway.getByRole("button", { name: /Sources/ }));
+  expect(screen.getByRole("dialog")).toHaveTextContent(/business generates cash/i);
+});
+
 // A published gap for the bridge itself: the module's reason in the tile, traced to its table line
 // when the gap names one and untraced when it does not.
 it.each([
