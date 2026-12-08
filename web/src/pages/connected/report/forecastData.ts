@@ -246,7 +246,7 @@ export type MeasureRead = {
  * Parse currency code and scale ("millions" = 1, "thousands" = 1000) from a money unit string
  * such as "USD millions", "US$m", "USD (thousands)", or "GBP thousands". Returns null if ambiguous.
  */
-export function moneyUnitSpec(raw: string): { code: string; scale: 1 | 1000 } | null {
+function moneyUnitSpec(raw: string): { code: string; scale: 1 | 1000 } | null {
   const match =
     /^(USD|US\$|[A-Z]{3})\s*(?:\(\s*(millions?|mn|mm|m|thousands?|k)\s*\)|(millions?|mn|mm|m|thousands?|k))$/iu.exec(
       raw.trim(),

@@ -448,7 +448,7 @@ const ReportPage = memo(function ReportPage({
   const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
   // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
   // this report stays open (E-RP-03).
-  const [hideSignatures, setHideSignatures] = useState(false);
+  const [hideSignatures, setHideSignatures] = useState(true);
   const change = comparisonForRun(run, snapshot.workspace.runs);
   return (
     <div className="cs-page-sections grid min-w-0" data-report-tab={tab}>
@@ -594,12 +594,11 @@ function Deliverables({
               className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
               href={`/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.xlsx`}
             >
-              <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
-                Credit Snapshot
-              </span>
-              <span className="text-small font-semibold text-pastel-blue-ink">
-                Download Excel workbook · XLSX
-              </span>
+              <DeliverableTileBody
+                title="Credit Snapshot"
+                caption="Excel model workbook filled from this run"
+                action="Download Excel workbook · XLSX"
+              />
             </a>
           </li>
         )}
@@ -613,17 +612,38 @@ function Deliverables({
               }}
               className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 text-left shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
             >
-              <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
-                {name}
-              </span>
-              <span className="text-small font-semibold text-pastel-blue-ink">
-                Open print dialog
-              </span>
+              <DeliverableTileBody
+                title={name}
+                caption="Print-ready purpose report for credit committee"
+                action="Open print dialog"
+              />
             </button>
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+function DeliverableTileBody({
+  title,
+  caption,
+  action,
+}: {
+  title: string;
+  caption: string;
+  action: string;
+}) {
+  return (
+    <>
+      <span className="grid gap-1">
+        <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
+          {title}
+        </span>
+        <span className="text-small text-text-secondary">{caption}</span>
+      </span>
+      <span className="text-small font-semibold text-pastel-blue-ink">{action}</span>
+    </>
   );
 }
 
@@ -670,14 +690,12 @@ function Crumbs({ issuer, current }: { issuer: string | null; current: string })
 
 function RunProgressLink({ id }: { id: string }) {
   return (
-    <Button
-      className="min-h-8 max-[480px]:min-h-11"
-      color="link-gray"
-      size="sm"
+    <a
+      className="inline-flex min-h-8 items-center rounded-ds-full border border-border-hairline bg-surface-card px-3 text-caption font-medium whitespace-nowrap text-text-secondary outline-focus-ring transition-colors duration-100 ease-linear hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
       href={`/run/${encodeURIComponent(id)}`}
     >
       Run progress
-    </Button>
+    </a>
   );
 }
 

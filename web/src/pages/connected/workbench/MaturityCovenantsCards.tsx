@@ -117,7 +117,7 @@ function groupBars(rows: readonly QueryRow[]) {
   });
 }
 
-const HEADROOM_RE = /^([+\-−–]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?)\s*(.*)$/;
+const HEADROOM_RE = /^([+\-−–]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(.*)$/;
 const CAVEAT_INLINE_LIMIT = 28;
 const POPOVER_CLS =
   "z-40 w-80 max-w-[calc(100vw-2rem)] rounded-ds-md border border-border-hairline bg-surface-card p-3 text-text-primary shadow-2";

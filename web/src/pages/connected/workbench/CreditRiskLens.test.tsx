@@ -301,3 +301,25 @@ it("surfaces concise 24M liquidity withheld reason and shows horizontal scroll a
   expect(within(covCard).queryByText("Scroll horizontally to see every column.")).toBeNull();
   vi.restoreAllMocks();
 });
+
+it("formats comma-formatted covenant headroom with a unit suffix", () => {
+  const commaRows: QueryRow[] = [
+    {
+      key: "alsn",
+      name: "Allison Transmission",
+      runState: "Delivered",
+      covenants: {
+        tests: [
+          cov("Spread cushion", "bps", "1,200 bps"),
+          cov("Breached cushion", "", "(1,200 bps)"),
+        ],
+      },
+    },
+  ];
+  render(
+    <CreditRiskLens snapshotRevision="rev" onIssuer={vi.fn()} onTrace={vi.fn()} rows={commaRows} />,
+  );
+  const covCard = reg("Covenants & headroom");
+  expect(within(covCard).getByText("1,200bps")).toBeVisible();
+  expect(within(covCard).getByText("(1,200bps)")).toBeVisible();
+});
