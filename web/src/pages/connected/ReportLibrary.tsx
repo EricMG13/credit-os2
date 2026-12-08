@@ -35,7 +35,15 @@ import {
   type PublishedRun,
   type Snapshot,
 } from "./publishedReport";
-import { getRun, moduleName, PATHWAYS, RequestError, type Mode, type ConnectedRun } from "./api";
+import {
+  getRun,
+  moduleName,
+  moduleSlug,
+  PATHWAYS,
+  RequestError,
+  type Mode,
+  type ConnectedRun,
+} from "./api";
 import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
 import { writtenView } from "./drawnNames";
 import { reportDate } from "./issuerEntry";
@@ -162,10 +170,34 @@ function openPurposePrint(id: ReportExportsMeta["options"][number]["id"]) {
   window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: window.location.href }));
 }
 
-function readerPageName(tab: Tab, parts: string[], pathway?: string | null) {
+function resolveModuleTitle(
+  target: string,
+  pathway?: string | null,
+  run?: PublishedRun | null,
+): string {
+  const knownIds = new Set<string>([
+    ...Object.values(PATHWAYS).flatMap(({ modules }) => modules),
+    ...(run ? Object.keys(run.modules) : []),
+    ...(run?.record?.steps ?? []).map((step) => step.module),
+  ]);
+  for (const id of knownIds) {
+    const name = moduleName(id, pathway);
+    if (moduleSlug(name) === target) return name;
+  }
+  return moduleName(target, pathway);
+}
+
+function readerPageName(
+  tab: Tab,
+  parts: string[],
+  pathway?: string | null,
+  run?: PublishedRun | null,
+) {
   if (tab === "calendar") return "Issuer calendar";
   if (tab === "history") return "Runs";
-  if (tab === "modules" && parts[0] && parts[0] !== "CP-8") return moduleName(parts[0], pathway);
+  if (tab === "modules" && parts[0] && parts[0] !== "CP-8") {
+    return resolveModuleTitle(parts[0], pathway, run);
+  }
   if (tab === "evidence" && parts[0]) {
     const names: Record<string, string> = {
       trust: "Trust",
@@ -1171,7 +1203,7 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
     historyState !== null &&
     "reportPrintOnReady" in historyState &&
     historyState.reportPrintOnReady === true;
-  const reportPage = run ? readerPageName(tab, parts, run.pathway) : "Credit report";
+  const reportPage = run ? readerPageName(tab, parts, run.pathway, run) : "Credit report";
   const page = exportId === undefined ? reportPage : (activeExportTitle?.page ?? "PDF preview");
   useReportTitle(exportId === undefined ? issuer : (activeExportTitle?.issuer ?? null), page);
   useRegisterQuickItems(run && exportId === undefined ? REPORT_QUICK_ITEMS : EMPTY_QUICK_ITEMS);

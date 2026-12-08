@@ -1108,6 +1108,14 @@ export function moduleName(id: string, pathway?: string | null) {
   return moduleCodeName(id, pathway) ?? (/^(?:CP-[A-Z0-9]+|\s*)$/.test(id) ? UNNAMED_MODULE : id);
 }
 
+/** Reader-safe URL slug for a module display name (e.g. "Issuer news" -> "issuer-news"). */
+export function moduleSlug(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 /**
  * Replaces each whole, exact methodology module code in written text with the module's name. Any
  * other "CP-…" word (commercial paper's "CP-backed", a case named "CP-10") is the writer's own and

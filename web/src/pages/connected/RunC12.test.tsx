@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
 import { RunActivity } from "./RunActivity";
+import { readCompletedReports } from "./runActivityParts";
 import { RunProgress } from "./RunProgress";
 
 afterEach(() => {
@@ -595,5 +596,22 @@ describe("C-12 NotificationsDrawer stale cleanup and exact count parity", () => 
     expect(
       screen.getByRole("button", { name: "Notifications", hidden: true }),
     ).toHaveAccessibleName("Notifications");
+  });
+
+  it("logs a warning when readCompletedReports fails open while not aborted, and stays silent on abort", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const networkErr = new Error("network down");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(networkErr));
+
+    const liveController = new AbortController();
+    await expect(readCompletedReports(liveController.signal)).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Could not load completed reports:", networkErr);
+
+    warn.mockClear();
+    const abortedController = new AbortController();
+    abortedController.abort();
+    await expect(readCompletedReports(abortedController.signal)).resolves.toBeNull();
+    expect(warn).not.toHaveBeenCalled();
   });
 });

@@ -517,7 +517,7 @@ export function OverlaidTrendsView(p: Props) {
         const v1 = o1 >= 0 ? line.transformedValues[o1] : null;
         const u0 = line.units[o0];
         const u1 = line.units[o1];
-        const sameUnit = indexed || !u0 || !u1 || u0 === u1;
+        const sameUnit = indexed || (u0 ?? "") === (u1 ?? "");
         const rawDelta =
           v0 != null && v1 != null && sameUnit
             ? difference(plainDecimal(v1), plainDecimal(v0))

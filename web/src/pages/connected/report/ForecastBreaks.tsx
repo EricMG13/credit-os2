@@ -582,42 +582,33 @@ function LiquidityPart({
     );
   }
   const stated = !hasValues ? cp1LiquidityFallback(view.entries) : null;
-  const statedValue = stated?.accessible ? Number(stated.accessible) : NaN;
-  if (stated?.accessible && Number.isFinite(statedValue)) {
-    const shown = displayNumber(stated.accessible, stated.unit, "table");
-    const periodText = stated.period ? periodLabel(stated.period) : "Latest reported";
-    const items: ColumnItem[] = [
-      {
-        key: periodText,
-        label: periodText,
-        text: shown,
-        value: statedValue,
-        trace: rowTrace(
-          folder,
-          stated.entry,
-          stated.line,
-          `${moduleName("CP-1")} accessible liquidity, ${periodText}`,
-        ),
-      },
-    ];
-    return (
-      <Part
-        title={title}
-        detail={`Latest stated liquidity · ${moduleName("CP-1")}${stated.unit ? ` · ${unitLabel(stated.unit)}` : ""}`}
-      >
-        <ColumnFigure
-          ariaTitle={title}
-          unit={stated.unit}
-          scrollLabel="Accessible liquidity figure, scrolls sideways"
-          dated={items}
-        />
-      </Part>
-    );
-  }
+  const statedValue = stated ? Number(stated.accessible) : NaN;
+  const historicalReference =
+    stated && Number.isFinite(statedValue)
+      ? (() => {
+          const shown = displayNumber(stated.accessible, stated.unit, "table");
+          const periodText = stated.period ? periodLabel(stated.period) : "Latest reported";
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-caption text-text-small-strong">
+              <span>
+                {`Latest stated historical accessible liquidity (${moduleName("CP-1")} · ${periodText}): `}
+                <span className="font-mono font-medium text-text-primary">{shown}</span>
+              </span>
+              {rowTrace(
+                folder,
+                stated.entry,
+                stated.line,
+                `${moduleName("CP-1")} accessible liquidity, ${periodText}`,
+              )}
+            </div>
+          );
+        })()
+      : null;
   if (!measure || !cells.length)
     return (
       <Part title={title}>
         <ModuleGap>{absentText(liquidity, caseName)}</ModuleGap>
+        {historicalReference}
       </Part>
     );
   return (
@@ -639,6 +630,7 @@ function LiquidityPart({
           }),
         }))}
       />
+      {historicalReference}
     </Part>
   );
 }

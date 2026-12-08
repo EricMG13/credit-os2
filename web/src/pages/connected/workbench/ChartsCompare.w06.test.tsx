@@ -394,3 +394,81 @@ it("surfaces latest LTM/Q3-26 ratio in Side-by-Side Compare when periodKey is nu
   expect(within(row).getByText("2.50x")).toBeVisible();
   expect(within(row).getByText(/Δ vs Benchmark 0\.40x/)).toBeVisible();
 });
+
+it("returns a dash delta instead of subtracting a unitless endpoint from a unit-bearing endpoint", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() =>
+      Promise.resolve(
+        Response.json({
+          schemaVersion: 2,
+          snapshotRevision: "R1",
+          warnings: [],
+          data: {
+            periods: [fy24, fy25],
+            anchorPeriod: null,
+            series: [
+              {
+                entity: "alsn",
+                metric: "ebitda",
+                rawValues: ["100", "240"],
+                transformedValues: ["100", "240"],
+                displayValues: ["100", "240"],
+                units: [null, "USD millions"],
+                origins: ["stated", "stated"],
+                note: null,
+                excludedFromTransform: false,
+              },
+            ],
+          },
+        }),
+      ),
+    ),
+  );
+
+  render(
+    <ChartsCompareLens
+      {...props}
+      rows={[
+        {
+          key: "alsn",
+          name: "Allison Transmission",
+          ratios: {
+            [fy24]: {
+              ebitda: {
+                ...ratioCell("100", fy24),
+                metric: "ebitda",
+                unit: "",
+              },
+            },
+            [fy25]: {
+              ebitda: {
+                ...ratioCell("240", fy25),
+                metric: "ebitda",
+                unit: "USD millions",
+              },
+            },
+          },
+        },
+      ]}
+      selectedKeys={new Set(["alsn"])}
+    />,
+  );
+
+  fireEvent.change(screen.getByLabelText("Chart template"), {
+    target: { value: "FCF & Cash Conversion" },
+  });
+  const metricsBtn = screen.getByRole("button", { name: /Metrics/ });
+  fireEvent.click(metricsBtn);
+  const popover = screen.getByRole("group", { name: "Metrics" });
+  const ebitdaBox = within(popover).getByRole("checkbox", { name: "EBITDA" });
+  const fcfBox = within(popover).getByRole("checkbox", { name: "Free cash flow" });
+  const convBox = within(popover).getByRole("checkbox", { name: "FCF conversion" });
+  if ((fcfBox as HTMLInputElement).checked) fireEvent.click(fcfBox);
+  if ((convBox as HTMLInputElement).checked) fireEvent.click(convBox);
+  if (!(ebitdaBox as HTMLInputElement).checked) fireEvent.click(ebitdaBox);
+
+  const card = await screen.findByTestId("paired-delta-card");
+  expect(within(card).getByText("–")).toBeVisible();
+  expect(within(card).queryByText(/140/)).toBeNull();
+});

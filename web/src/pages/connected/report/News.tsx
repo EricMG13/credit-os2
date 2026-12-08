@@ -5,7 +5,7 @@ import { Table as KitTable } from "@/components/application/table/table";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
-import { moduleName } from "../api";
+import { moduleName, moduleSlug } from "../api";
 import { evidencePath, type OutputEntry, type PublishedRun } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import {
@@ -18,7 +18,6 @@ import {
   type NewsTimelineEvent,
   type TextBlock,
 } from "./newsModel";
-import { moduleSlug } from "./Modules";
 import { PublishedSource } from "./PublishedTrace";
 import { Bento, Figure, GapNote, Tile } from "./overview/Tile";
 

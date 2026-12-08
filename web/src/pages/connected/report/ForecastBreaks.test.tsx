@@ -878,13 +878,8 @@ it("resolves CP-1 Accessible liquidity cleanly without mutating model cells or m
     ],
   };
 
-  // Fallback must use Chart data's own 2026-09-30 period and line (44), NOT Coverage data's 9M 2026 / line 24!
-  const fallback = cp1LiquidityFallback([cp1CrossPeriodAndScale]);
-  expect(fallback).toMatchObject({
-    period: "2026-09-30",
-    line: 44,
-    accessible: "1493",
-  });
+  // CP-1 with only Cash and Undrawn (no explicit Accessible liquidity row) must NOT sum Cash + Undrawn.
+  expect(cp1LiquidityFallback([cp1CrossPeriodAndScale])).toBeNull();
 
   // Parenthesized thousands must NOT be treated as millions (1000x bug check).
   const mixedScaleCp1: OutputEntry = {
@@ -908,10 +903,10 @@ it("resolves CP-1 Accessible liquidity cleanly without mutating model cells or m
     ],
   };
   expect(unitsCompatible("USD millions", "USD (thousands)")).toBe(false);
-  expect(cp1LiquidityFallback([mixedScaleCp1])?.accessible).toBeUndefined();
+  expect(cp1LiquidityFallback([mixedScaleCp1])).toBeNull();
 
-  // Direct WhatBreaks with unresolved n.a. liquidity renders CP-1 baseline $1,493m cleanly.
-  const { unmount } = render(
+  // Direct WhatBreaks with Cash+Undrawn-only CP-1 preserves model n.a. gaps and fabricates no $1,493m sum.
+  const { unmount: unmountCashOnly } = render(
     <WhatBreaks
       view={view([cp1CrossPeriodAndScale])}
       folder="current"
@@ -921,9 +916,60 @@ it("resolves CP-1 Accessible liquidity cleanly without mutating model cells or m
       schedule={schedule}
     />,
   );
+  const unresolvedPath = screen.getByRole("region", { name: "Accessible liquidity, Base case" });
+  expect(within(unresolvedPath).getAllByText(/n\.a\./)).toHaveLength(3);
+  expect(within(unresolvedPath).queryByText(/\$1,493m/)).toBeNull();
+  unmountCashOnly();
+
+  // Explicit numeric CP-1 Accessible liquidity renders strictly as a historical reference alongside forecast gaps.
+  const cp1Explicit: OutputEntry = {
+    ...cp1CrossPeriodAndScale,
+    sections: [
+      {
+        heading: "Chart data: liquidity",
+        level: 3,
+        line: 40,
+        blocks: [
+          table(
+            42,
+            [
+              "Period",
+              "Cash",
+              "Undrawn committed facilities",
+              "Accessible liquidity",
+              "Reporting unit",
+              "Basis",
+            ],
+            [["2026-09-30", "497", "996", "1493", "US$m", "Revolver availability"]],
+          ),
+        ],
+      },
+    ],
+  };
+  expect(cp1LiquidityFallback([cp1Explicit])).toMatchObject({
+    period: "2026-09-30",
+    line: 44,
+    accessible: "1493",
+  });
+  const { unmount } = render(
+    <WhatBreaks
+      view={view([cp1Explicit])}
+      folder="current"
+      liquidity={readMeasure(alsnModel, "accessible liquidity", /^Accessible liquidity\b/)}
+      group="Base case"
+      caseName="Base case"
+      schedule={schedule}
+    />,
+  );
   const fallbackPath = screen.getByRole("region", { name: "Accessible liquidity, Base case" });
-  expect(within(fallbackPath).queryByText(/n\.a\./)).toBeNull();
-  expect(within(fallbackPath).getByText(/\$1,493m/)).toBeInTheDocument();
+  expect(within(fallbackPath).queryByRole("img")).toBeNull();
+  expect(within(fallbackPath).getAllByText(/n\.a\./)).toHaveLength(3);
+  expect(
+    within(fallbackPath).getByText(
+      /Latest stated historical accessible liquidity \(Financial foundation · Sep-26\):/,
+    ),
+  ).toBeInTheDocument();
+  expect(within(fallbackPath).getByText("$1,493m")).toBeInTheDocument();
   expect(
     within(fallbackPath).getByRole("link", {
       name: "Source for Financial foundation accessible liquidity, Sep-26",
@@ -1034,4 +1080,156 @@ it("fails closed when the designated selected CP-2G entry is blocked or has pars
   });
   const liquidity = writtenLiquidityFromForward([paddedHeaderEntry], "USD millions");
   expect(liquidity.get("FY2027E\0base")?.unit).toBe("USD millions");
+});
+
+it("never fabricates Cash + Undrawn as Accessible liquidity and keeps CP-1 historical liquidity strictly as a labelled reference without hiding forecast gaps", () => {
+  const cashAndUndrawnOnly: OutputEntry = {
+    selected: true,
+    output: {
+      id: "cp1-cash-undrawn",
+      sha256: "1".repeat(64),
+      module: "CP-1",
+      label: "",
+      href: "",
+      state: { established: true, declared: null },
+    },
+    sections: [
+      {
+        heading: "Coverage data",
+        level: 3,
+        line: 20,
+        blocks: [
+          table(
+            22,
+            ["Field", "Period", "Value", "Unit"],
+            [
+              ["cash", "9M 2026", "497", "US$m"],
+              ["undrawn committed facilities", "9M 2026", "996", "US$m"],
+            ],
+          ),
+        ],
+      },
+      {
+        heading: "Chart data: liquidity",
+        level: 3,
+        line: 40,
+        blocks: [
+          table(
+            42,
+            ["Period", "Cash", "Undrawn committed facilities", "Reporting unit"],
+            [["2026-09-30", "497", "996", "US$m"]],
+          ),
+        ],
+      },
+    ],
+  };
+  expect(cp1LiquidityFallback([cashAndUndrawnOnly])).toBeNull();
+
+  const explicitGapWithComponents: OutputEntry = {
+    selected: true,
+    output: {
+      id: "cp1-explicit-gap",
+      sha256: "2".repeat(64),
+      module: "CP-1",
+      label: "",
+      href: "",
+      state: { established: true, declared: null },
+    },
+    sections: [
+      {
+        heading: "Coverage data",
+        level: 3,
+        line: 20,
+        blocks: [
+          table(
+            22,
+            ["Field", "Period", "Value", "Unit"],
+            [
+              ["accessible liquidity", "9M 2026", "Not supplied", "US$m"],
+              ["cash", "9M 2026", "497", "US$m"],
+              ["undrawn committed facilities", "9M 2026", "996", "US$m"],
+            ],
+          ),
+        ],
+      },
+    ],
+  };
+  expect(cp1LiquidityFallback([explicitGapWithComponents])).toBeNull();
+
+  const explicitStatedCp1: OutputEntry = {
+    selected: true,
+    output: {
+      id: "cp1-explicit-stated",
+      sha256: "3".repeat(64),
+      module: "CP-1",
+      label: "",
+      href: "",
+      state: { established: true, declared: null },
+    },
+    sections: [
+      {
+        heading: "Coverage data",
+        level: 3,
+        line: 20,
+        blocks: [
+          table(
+            22,
+            ["Field", "Period", "Value", "Unit"],
+            [["accessible liquidity", "9M 2026", "1493", "US$m"]],
+          ),
+        ],
+      },
+    ],
+  };
+  const downsideGapReason = "Not calculated: minimum cash not disclosed";
+  const downsideGapModel = {
+    cashflow: {
+      units: "USD millions",
+      columns: [
+        { label: "FY2027E", group: "Downside case" },
+        { label: "FY2028E", group: "Downside case" },
+      ],
+      rows: [
+        {
+          label: LIQUIDITY,
+          band: "Cash and liquidity",
+          kind: "money",
+          total: false,
+          cells: [
+            { status: "na", exact: null, display: "n.a.", reason: downsideGapReason },
+            { status: "na", exact: null, display: "n.a.", reason: downsideGapReason },
+          ],
+        },
+      ],
+    },
+  };
+
+  const { unmount } = render(
+    <WhatBreaks
+      view={view([explicitStatedCp1])}
+      folder="current"
+      liquidity={readMeasure(downsideGapModel, "accessible liquidity", /^Accessible liquidity\b/)}
+      group="Downside case"
+      caseName="Downside case"
+      units="USD millions"
+      schedule={schedule}
+    />,
+  );
+  const region = within(
+    screen.getByRole("region", { name: "Accessible liquidity, Downside case" }),
+  );
+  expect(region.queryByRole("img")).toBeNull();
+  expect(region.getAllByText(`n.a.: ${downsideGapReason}`)).toHaveLength(2);
+  expect(
+    region.getByText(
+      /Latest stated historical accessible liquidity \(Financial foundation · 9M-26\):/,
+    ),
+  ).toBeInTheDocument();
+  expect(region.getByText("$1,493m")).toBeInTheDocument();
+  expect(
+    region.getByRole("link", {
+      name: "Source for Financial foundation accessible liquidity, 9M-26",
+    }),
+  ).toHaveAttribute("href", expect.stringContaining("-24"));
+  unmount();
 });

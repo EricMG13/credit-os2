@@ -1,6 +1,6 @@
 import { moduleName } from "../api";
 import { forecastCaseNames, gridOf, type Grid } from "../visuals/legacyForecastGrid";
-import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
+import { readDecimal } from "@/utils/decimalText";
 import { orderPeriods } from "@/utils/periodOrder";
 import { periodLabel } from "@/utils/periodLabel";
 import {
@@ -274,23 +274,11 @@ function scenarioMatchKey(group: string): string {
     .replace(/\s+case$/u, "");
 }
 
-const samePeriodLabel = (a: string, b: string) =>
-  a.trim().replace(/\s+/gu, " ").toLowerCase() === b.trim().replace(/\s+/gu, " ").toLowerCase();
-
 const PLAIN_NUMBER = /^-?[\d,]+(?:\.\d+)?$/u;
 
 function cleanDecimal(raw: string): string | null {
   const stripped = raw.replaceAll("−", "-").replace(/,/gu, "").trim();
   return PLAIN_NUMBER.test(stripped) && readDecimal(stripped) ? stripped : null;
-}
-
-function addDecimals(left: string, right: string): string | null {
-  const a = readDecimal(left);
-  const b = readDecimal(right);
-  if (!a || !b) return null;
-  const places = Math.max(a.places, b.places);
-  const sum = a.n * tenTo(places - a.places) + b.n * tenTo(places - b.places);
-  return decimalText(sum, places);
 }
 
 function activeModuleEntry(
@@ -384,9 +372,7 @@ export type StatedLiquidity = {
   line: number;
   period: string;
   unit: string;
-  cash?: string;
-  undrawn?: string;
-  accessible?: string;
+  accessible: string;
 };
 
 function pickLatestRow<T>(rows: readonly T[], periodOf: (row: T) => string): T | undefined {
@@ -401,54 +387,31 @@ function pickLatestRow<T>(rows: readonly T[], periodOf: (row: T) => string): T |
 function coverageLiquidity(
   cp1: OutputEntry,
   tables: { heading: string; table: Table }[],
-): StatedLiquidity | null {
+): { foundRow: boolean; value: StatedLiquidity | null } {
   const coverage = tables.find(({ heading }) => /^Coverage data$/iu.test(heading))?.table;
-  if (!coverage) return null;
+  if (!coverage) return { foundRow: false, value: null };
   const fieldCol = findColumn(coverage.headers, /^Field$/iu);
   const periodCol = findColumn(coverage.headers, /^Period(?:\s+ID)?$/iu);
   const valueCol = findColumn(coverage.headers, /^Value$/iu);
   const unitCol = findColumn(coverage.headers, /^(?:Unit|Reporting unit)$/iu);
-  if (fieldCol < 0 || periodCol < 0 || valueCol < 0 || unitCol < 0) return null;
-  const latestFor = (matcher: RegExp) =>
-    pickLatestRow(
-      coverage.rows.filter(
-        (r) =>
-          matcher.test((r.cells[fieldCol] ?? "").trim()) && cleanDecimal(r.cells[valueCol] ?? ""),
-      ),
-      (r) => (r.cells[periodCol] ?? "").trim(),
-    );
-  const liqRow = latestFor(/^accessible liquidity$/iu);
-  if (liqRow) {
-    return {
+  if (fieldCol < 0 || periodCol < 0 || valueCol < 0 || unitCol < 0)
+    return { foundRow: false, value: null };
+  const liqRows = coverage.rows.filter((r) =>
+    /^accessible liquidity$/iu.test((r.cells[fieldCol] ?? "").trim()),
+  );
+  if (!liqRows.length) return { foundRow: false, value: null };
+  const liqRow = pickLatestRow(liqRows, (r) => (r.cells[periodCol] ?? "").trim());
+  const accessible = liqRow ? cleanDecimal(liqRow.cells[valueCol] ?? "") : null;
+  if (!liqRow || !accessible) return { foundRow: true, value: null };
+  return {
+    foundRow: true,
+    value: {
       entry: cp1,
       line: liqRow.line,
       period: (liqRow.cells[periodCol] ?? "").trim(),
       unit: (liqRow.cells[unitCol] ?? "").trim(),
-      accessible: cleanDecimal(liqRow.cells[valueCol] ?? "") ?? undefined,
-    };
-  }
-  const undrawnRow = latestFor(/^undrawn committed facilities?$/iu);
-  if (!undrawnRow) return null;
-  const undrawnPeriod = (undrawnRow.cells[periodCol] ?? "").trim();
-  const undrawnUnit = (undrawnRow.cells[unitCol] ?? "").trim();
-  const undrawnVal = cleanDecimal(undrawnRow.cells[valueCol] ?? "") ?? undefined;
-  // Same-period requirement: never sum undrawn from one period with cash from a different period.
-  const cashRow = coverage.rows.find(
-    (r) =>
-      /^cash$/iu.test((r.cells[fieldCol] ?? "").trim()) &&
-      samePeriodLabel(r.cells[periodCol] ?? "", undrawnPeriod) &&
-      cleanDecimal(r.cells[valueCol] ?? "") &&
-      unitsCompatible(undrawnUnit, (r.cells[unitCol] ?? "").trim()),
-  );
-  const cashVal = cashRow ? (cleanDecimal(cashRow.cells[valueCol] ?? "") ?? undefined) : undefined;
-  return {
-    entry: cp1,
-    line: undrawnRow.line,
-    period: undrawnPeriod,
-    unit: undrawnUnit,
-    undrawn: undrawnVal,
-    cash: cashVal,
-    accessible: cashVal && undrawnVal ? (addDecimals(cashVal, undrawnVal) ?? undefined) : undefined,
+      accessible,
+    },
   };
 }
 
@@ -459,39 +422,36 @@ function chartLiquidity(
   const chart = tables.find(({ heading }) => /^Chart data: liquidity$/iu.test(heading))?.table;
   if (!chart) return null;
   const periodCol = findColumn(chart.headers, /^Period$/iu);
-  const cashCol = findColumn(chart.headers, /^Cash$/iu);
-  const undrawnCol = findColumn(chart.headers, /^Undrawn(?:\s+committed\s+facilities?)?$/iu);
+  const liqCol = findColumn(chart.headers, /^Accessible liquidity(?:\s*\([^)]+\))?$/iu);
   const unitCol = findColumn(chart.headers, /^(?:Reporting unit|Unit)$/iu);
-  if (periodCol < 0 || undrawnCol < 0 || unitCol < 0) return null;
-  const valid = chart.rows.filter((r) => cleanDecimal(r.cells[undrawnCol] ?? ""));
-  const picked = pickLatestRow(valid, (r) => (r.cells[periodCol] ?? "").trim());
-  if (!picked) return null;
-  const undrawn = cleanDecimal(picked.cells[undrawnCol] ?? "") ?? undefined;
-  const cash = cashCol >= 0 ? (cleanDecimal(picked.cells[cashCol] ?? "") ?? undefined) : undefined;
+  const headerUnit = (
+    /\(([^()]+)\)\s*$/u.exec(liqCol >= 0 ? (chart.headers[liqCol] ?? "") : "")?.[1] ?? ""
+  ).trim();
+  if (periodCol < 0 || liqCol < 0 || (!headerUnit && unitCol < 0)) return null;
+  const rows = chart.rows.filter((r) => (r.cells[liqCol] ?? "").trim() !== "");
+  const picked = pickLatestRow(rows, (r) => (r.cells[periodCol] ?? "").trim());
+  const accessible = picked ? cleanDecimal(picked.cells[liqCol] ?? "") : null;
+  if (!picked || !accessible) return null;
   return {
     entry: cp1,
     line: picked.line,
     period: (picked.cells[periodCol] ?? "").trim(),
-    unit: (picked.cells[unitCol] ?? "").trim(),
-    undrawn,
-    cash,
-    accessible: cash && undrawn ? (addDecimals(cash, undrawn) ?? undefined) : undefined,
+    unit: headerUnit || (unitCol >= 0 ? (picked.cells[unitCol] ?? "").trim() : ""),
+    accessible,
   };
 }
 
 /**
- * Read stated cash, undrawn committed facilities, or accessible liquidity from CP-1's
- * `Coverage data` and `Chart data: liquidity` tables (strict same-table / same-period provenance).
+ * Read an explicitly stated numeric `Accessible liquidity` value from CP-1's
+ * `Coverage data` or `Chart data: liquidity` tables. Never sums Cash + Undrawn.
  */
 export function cp1LiquidityFallback(entries: readonly OutputEntry[]): StatedLiquidity | null {
   const cp1 = activeModuleEntry(entries, "CP-1");
   if (!cp1) return null;
   const tables = tablesInEntry(cp1);
   const cov = coverageLiquidity(cp1, tables);
-  if (cov?.accessible) return cov;
-  const chart = chartLiquidity(cp1, tables);
-  if (chart?.accessible) return chart;
-  return cov ?? chart;
+  if (cov.foundRow) return cov.value;
+  return chartLiquidity(cp1, tables);
 }
 
 export function readMeasure(

@@ -5,6 +5,7 @@ import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
 import { RunContext } from "@/pages/library/parts/RunContext";
 import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { Trace } from "@/pages/library/slice";
+import { moduleSlug } from "../api";
 import { drawnView } from "../drawnNames";
 import { sectionTraces, traceForConfidence, traceForLine } from "../ReportContent";
 import {
@@ -57,13 +58,6 @@ type ModuleItem = ReportView["modules"][number];
 
 const CONFIDENCE_TRACE = "module-confidence";
 const moduleHref = (id: string) => `#modules/${encodeURIComponent(id)}`;
-
-export function moduleSlug(name: string) {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 
 function defaultOutput(outputs: OutputEntry[]) {
   return (

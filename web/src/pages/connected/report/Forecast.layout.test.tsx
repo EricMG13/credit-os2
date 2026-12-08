@@ -207,6 +207,7 @@ it("keeps model n.a. cells and naReason intact in Forecast grid while attributin
       20,
       ["Field", "Period", "Value", "Unit"],
       [
+        ["accessible liquidity", "9M 2026", "1493", "US$m"],
         ["undrawn committed facilities", "9M 2026", "996", "US$m"],
         ["cash", "9M 2026", "497", "US$m"],
       ],
@@ -242,6 +243,13 @@ it("keeps model n.a. cells and naReason intact in Forecast grid while attributin
   const breaksRegion = within(
     screen.getByRole("region", { name: "Accessible liquidity, Base case" }),
   );
+  expect(breaksRegion.queryByRole("img")).toBeNull();
+  expect(breaksRegion.getAllByText(`n.a.: ${naReason}`)).toHaveLength(3);
+  expect(
+    breaksRegion.getByText(
+      /Latest stated historical accessible liquidity \(Financial foundation · 9M-26\):/,
+    ),
+  ).toBeInTheDocument();
   expect(breaksRegion.getByText("$1,493m")).toBeInTheDocument();
   expect(
     breaksRegion.getByRole("link", {

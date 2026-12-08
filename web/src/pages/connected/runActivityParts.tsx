@@ -56,7 +56,10 @@ export async function readCompletedReports(signal: AbortSignal): Promise<Complet
       )
       .slice()
       .sort((a, b) => b.id.localeCompare(a.id));
-  } catch {
+  } catch (error) {
+    if (signal.aborted) return null;
+    // Intentional fail-open: log so failures are observable while keeping live runs visible.
+    console.warn("Could not load completed reports:", error);
     return null;
   }
 }
