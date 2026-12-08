@@ -7,7 +7,7 @@ import { Missing } from "@/components/gap/Missing";
 import { Skeleton } from "@/components/gap/Skeleton";
 import type { PipelineNode, PipelineStage, PipelineState } from "@/components/pipeline";
 import { TextLink } from "../run/TextLink";
-import { useShowCosts } from "./costVisibility";
+import { useCostRolePending, useShowCosts } from "./costVisibility";
 import type { ModuleStep, ModuleWord, RunFigure } from "../run/slice-activity";
 import {
   getContext,
@@ -267,6 +267,7 @@ function ResumeModalBody({
   const nameErrorId = useId();
   const [plan, setPlan] = useState<ResumePreview>();
   const showCosts = useShowCosts();
+  const rolePending = useCostRolePending();
   const [previewError, setPreviewError] = useState<string>();
   const [submitError, setSubmitError] = useState<string>();
   const [approved, setApproved] = useState(false);
@@ -339,7 +340,7 @@ function ResumeModalBody({
   const trimmedName = submittedBy.trim();
   const nameValid = plan.actor_locked || isAnalystName(trimmedName);
   const showNameError = !plan.actor_locked && (nameTouched || trimmedName !== "") && !nameValid;
-  const canSubmit = approved && nameValid;
+  const canSubmit = approved && nameValid && !rolePending;
   // An Admin (or sign-in off) approves a cap the page shows; any other account approves the
   // summary without a figure and the service binds the cap itself.
   const shownCap = showCosts ? plan.cap : undefined;
@@ -497,6 +498,11 @@ function ResumeModalBody({
         </Alert>
       )}
 
+      {rolePending && (
+        <p role="status" className="text-small text-text-secondary">
+          Checking your account before this run can be approved…
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-end gap-3">
         <Button
           type="button"

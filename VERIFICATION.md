@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Lows batch: G3 app shell and cost visibility
+
+Gates (exit 0): `npx vitest run src/pages/connected/` (704 files, 8,276 tests); `tsc --noEmit`, eslint `--max-warnings=0` and prettier `--check` on the changed web files; pytest `test_cap_changed_admin_figure`, `test_cost_visibility_answer_key`, `test_pathway_tiers`; `tools/quality_gate.py --base origin/main` and `--checks security`. Red first: the chunk-failure test failed on main's `ReportLibrary.tsx` (no tab boundary); the Admin figure test failed on the figure-free refusal; the role-pending test failed with the guard removed.
+
+- #594 L4 failed tab chunk contained to the tab with a retry (`retryableLazy.tsx`, `TabLoadBoundary`): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #587 L1 Admin changed-cap refusal states the figure again (`submissions.CapChanged`): agent=mx-feature fix-rounds=0 gates-first-pass=n
+- #588 Admin resume approval waits for the role read (`CostRolePending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #588 fallback "Spend, loading" gating test committed from the probe: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #606 review Lows (retry scope, boundary key): agent=mx-feature fix-rounds=0 gates-first-pass=n
+
+Not verified: a real failed chunk load in a browser; the role-pending window in the running app (tested through the providers, not `useAdminAccess` timing); Admin refusal over the other submit routes (resume preview keeps its own header check); C-b2 items left to their PR.
+
 ## 2026-12-08 — Lows batch: G2 Python analysis and tests
 
 - Gates (exit 0): `tests/test_cpos_cp1_check.py` (261), `tests/test_run_expectations*.py` (130), probes `probe_cp1_gross_profit`, `probe_cp1_gp_retained`, `probe_cp1_gross_profit_ordinary`, `601-amendments-name`; `quality_gate.py --base origin/main` and `--checks security` (0 findings).

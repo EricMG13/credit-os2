@@ -20,6 +20,7 @@ import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
 import { CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
 import { card } from "./layout";
+import { retryableLazy, TabLoadBoundary } from "./retryableLazy";
 import {
   comparisonForRun,
   getSnapshot,
@@ -88,14 +89,31 @@ const loadReportEvidence = () =>
 const loadReportExportRoute = () =>
   import("./export/ReportExportPreview").then((file) => ({ default: file.ReportExportRoute }));
 
-const RunHistory = lazy(loadRunHistory);
-const ReportCalendar = lazy(loadReportCalendar);
-const ReportChanges = lazy(loadReportChanges);
-const ReportNews = lazy(loadReportNews);
-const Modules = lazy(loadModules);
-const Forecast = lazy(loadForecast);
-const ReportEvidence = lazy(loadReportEvidence);
+const RunHistoryChunk = retryableLazy(loadRunHistory);
+const RunHistory = RunHistoryChunk.Loaded;
+const ReportCalendarChunk = retryableLazy(loadReportCalendar);
+const ReportCalendar = ReportCalendarChunk.Loaded;
+const ReportChangesChunk = retryableLazy(loadReportChanges);
+const ReportChanges = ReportChangesChunk.Loaded;
+const ReportNewsChunk = retryableLazy(loadReportNews);
+const ReportNews = ReportNewsChunk.Loaded;
+const ModulesChunk = retryableLazy(loadModules);
+const Modules = ModulesChunk.Loaded;
+const ForecastChunk = retryableLazy(loadForecast);
+const Forecast = ForecastChunk.Loaded;
+const ReportEvidenceChunk = retryableLazy(loadReportEvidence);
+const ReportEvidence = ReportEvidenceChunk.Loaded;
 const ReportExportRoute = lazy(loadReportExportRoute);
+// Only the failed tab's chunk is reset: resetting the others would make loaded tabs suspend again.
+const tabChunks: Partial<Record<string, { reset: () => void }>> = {
+  history: RunHistoryChunk,
+  calendar: ReportCalendarChunk,
+  changes: ReportChangesChunk,
+  news: ReportNewsChunk,
+  modules: ModulesChunk,
+  forecast: ForecastChunk,
+  evidence: ReportEvidenceChunk,
+};
 
 /**
  * The report's sections in the section control's order. History is reached from the run switcher. */
@@ -529,59 +547,71 @@ const ReportPage = memo(function ReportPage({
             tab === "modules" ||
             tab === "forecast" ||
             tab === "evidence") && (
-            <Suspense fallback={<TabLoading onSuspend={onTabSuspend} />}>
-              <TabMounted routeKey={`${routeKey}:${tab}:${parts.join("/")}`} onCommit={onTabCommit}>
-                {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
-                {tab === "calendar" && (
-                  <ReportCalendar
-                    entries={view.entries}
-                    folder={run.folder}
-                    pathway={run.pathway}
-                    asOf={run.asOf}
-                    initialHidden={hideSignatures}
-                    onHiddenChange={setHideSignatures}
-                  />
-                )}
-                {tab === "changes" && (
-                  <ReportChanges
-                    snapshot={snapshot}
-                    run={run}
-                    entries={view.entries}
-                    change={change}
-                  />
-                )}
-                {tab === "news" && <ReportNews run={run} view={view} />}
-                {tab === "modules" && (
-                  <Modules
-                    snapshot={snapshot}
-                    run={run}
-                    view={view}
-                    module={parts[0]}
-                    {...moduleAddress(parts.slice(1))}
-                  />
-                )}
-                {tab === "forecast" && (
-                  <Forecast
-                    run={run}
-                    view={view}
-                    section={parts[0]}
-                    preview={Boolean(snapshot.preview)}
-                  />
-                )}
-                {tab === "evidence" && (
-                  <ReportEvidence
-                    snapshot={snapshot}
-                    run={run}
-                    entries={writtenView(view).entries}
-                    view={writtenView(view)}
-                    models={view.models}
-                    target={parts.join("/")}
-                    mode={mode}
-                    change={change}
-                  />
-                )}
-              </TabMounted>
-            </Suspense>
+            <TabLoadBoundary
+              key={`${tab}:${parts.join("/")}`}
+              onRetry={() => {
+                tabChunks[tab]?.reset();
+              }}
+            >
+              <Suspense fallback={<TabLoading onSuspend={onTabSuspend} />}>
+                <TabMounted
+                  routeKey={`${routeKey}:${tab}:${parts.join("/")}`}
+                  onCommit={onTabCommit}
+                >
+                  {tab === "history" && (
+                    <RunHistory snapshot={snapshot} run={run} issuer={issuer} />
+                  )}
+                  {tab === "calendar" && (
+                    <ReportCalendar
+                      entries={view.entries}
+                      folder={run.folder}
+                      pathway={run.pathway}
+                      asOf={run.asOf}
+                      initialHidden={hideSignatures}
+                      onHiddenChange={setHideSignatures}
+                    />
+                  )}
+                  {tab === "changes" && (
+                    <ReportChanges
+                      snapshot={snapshot}
+                      run={run}
+                      entries={view.entries}
+                      change={change}
+                    />
+                  )}
+                  {tab === "news" && <ReportNews run={run} view={view} />}
+                  {tab === "modules" && (
+                    <Modules
+                      snapshot={snapshot}
+                      run={run}
+                      view={view}
+                      module={parts[0]}
+                      {...moduleAddress(parts.slice(1))}
+                    />
+                  )}
+                  {tab === "forecast" && (
+                    <Forecast
+                      run={run}
+                      view={view}
+                      section={parts[0]}
+                      preview={Boolean(snapshot.preview)}
+                    />
+                  )}
+                  {tab === "evidence" && (
+                    <ReportEvidence
+                      snapshot={snapshot}
+                      run={run}
+                      entries={writtenView(view).entries}
+                      view={writtenView(view)}
+                      models={view.models}
+                      target={parts.join("/")}
+                      mode={mode}
+                      change={change}
+                    />
+                  )}
+                </TabMounted>
+              </Suspense>
+            </TabLoadBoundary>
           )}
         </PublishedTraceProvider>
       </PortfolioBasisProvider>
