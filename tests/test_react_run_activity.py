@@ -303,3 +303,42 @@ def test_turn_limit_stop_is_distinct_from_checker_rejection(tmp_path):
     assert body["stopped_by"] == "turn_limit"
     assert "turn limit" in body["reason"].casefold()
     assert "did not pass the checks" not in body["reason"]
+
+
+def test_context_limit_stop_is_distinct_from_other(tmp_path):
+    from deploy_workflow.run_events import stop_fields
+
+    err = ValueError(
+        "CP-3 compact prompt exceeds estimated input/combined limits "
+        "(120,000/152,000; limits 100,000/160,000; serialized-byte estimate)"
+    )
+    assert stop_fields(err) == {"reason": "context_limit"}
+
+    layout = Layout(tmp_path)
+    _save_ended(layout, "failed", "stopped: context_limit")
+    body = reply(layout, "ended").body
+    assert body["stopped_by"] == "context_limit"
+    assert "context limit" in body["reason"].casefold()
+    assert "did not classify" not in body["reason"]
+    assert listing(layout).body["ended"][0]["reason"] == body["reason"]
+
+
+def test_structured_stop_prefix_takes_precedence_over_compact_prompt_substring():
+    from deploy_workflow.run_events import stop_fields
+
+    checker_err = RuntimeError(
+        "cpos_module_failed: CP-3 checker failed because compact prompt exceeds expected detail"
+    )
+    assert stop_fields(checker_err) == {"reason": "checker"}
+
+    interrupted_err = RuntimeError("cpos_interrupted: compact prompt exceeds check interrupted")
+    assert stop_fields(interrupted_err) == {"reason": "interrupted"}
+
+    provider_err = RuntimeError("cpos_live_stopped: compact prompt exceeds notice")
+    assert stop_fields(provider_err) == {"reason": "provider"}
+
+    budget_err = RuntimeError("cpos_live_stopped: overrun=True compact prompt exceeds notice")
+    assert stop_fields(budget_err) == {"reason": "budget"}
+
+    context_err = ValueError("CP-3 compact prompt exceeds estimated input/combined limits")
+    assert stop_fields(context_err) == {"reason": "context_limit"}

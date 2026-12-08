@@ -392,7 +392,7 @@ it.each([
   else expect(trace).toBeNull();
 });
 
-it("fits a 5-year 2029-2033 refinancing span without minWidth overflow and keeps amounts nowrap", () => {
+it("gives a 5-year 2029-2033 refinancing span a readable minWidth inside its scroll region and keeps amounts nowrap", () => {
   const alsnNeed = `### Chart data: refinancing need
 
 | Period | Debt maturing | Committed resources | Reporting unit | Basis and limitation |
@@ -408,7 +408,8 @@ it("fits a 5-year 2029-2033 refinancing span without minWidth overflow and keeps
   const figure = within(tile).getByRole("img");
   expect(slots(figure).map(([year]) => year)).toEqual(["2029", "2030", "2031", "2032", "2033"]);
   const axis = figure.firstElementChild as HTMLElement;
-  expect(axis.style.minWidth).toBe("");
+  expect(Number.parseInt(axis.style.minWidth, 10)).toBeGreaterThanOrEqual(320);
+  expect(axis.style.minWidth).toBe("364px");
   for (const fig of figure.querySelectorAll("[data-figure]")) {
     expect(fig.className).toContain("whitespace-nowrap");
   }

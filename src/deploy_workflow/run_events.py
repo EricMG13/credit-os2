@@ -225,18 +225,7 @@ def stop_fields(error: BaseException) -> dict[str, str]:
     return fields
 
 
-def stop_reason(error: BaseException) -> str:
-    """Fixed reason a live run stopped: signal_authority_revoked, turn_limit, budget, checker,
-    provider, interrupted, ruling or other."""
-    if isinstance(error, SignalAuthorityRevoked):
-        return "signal_authority_revoked"
-    if isinstance(error, ModuleNotAccepted) and error.turn_limit_exhausted:
-        return "turn_limit"
-    message = str(error)
-    if isinstance(error, RunStopped | BudgetExhausted):
-        # Only a cap or an overrun is a spending stop; any other RunStopped (an unknown charge)
-        # is the provider's, and the cap was not what stopped the run.
-        return "budget" if isinstance(error, BudgetExhausted | OverrunStop) else "provider"
+def _message_stop_reason(message: str) -> str | None:
     if message.startswith("cpos_live_stopped"):
         return "budget" if "overrun=True" in message else "provider"
     for prefixes, code in (
@@ -245,4 +234,22 @@ def stop_reason(error: BaseException) -> str:
     ):
         if message.startswith(prefixes):
             return code
-    return "ruling" if isinstance(error, LivePauseInForce) else "other"
+    if "compact prompt exceeds" in message.lower():
+        return "context_limit"
+    return None
+
+
+def stop_reason(error: BaseException) -> str:
+    """Fixed reason a live run stopped: signal_authority_revoked, turn_limit, context_limit,
+    budget, checker, provider, interrupted, ruling or other."""
+    if isinstance(error, SignalAuthorityRevoked):
+        return "signal_authority_revoked"
+    if isinstance(error, ModuleNotAccepted) and error.turn_limit_exhausted:
+        return "turn_limit"
+    if isinstance(error, RunStopped | BudgetExhausted):
+        # Only a cap or an overrun is a spending stop; any other RunStopped (an unknown charge)
+        # is the provider's, and the cap was not what stopped the run.
+        return "budget" if isinstance(error, BudgetExhausted | OverrunStop) else "provider"
+    return _message_stop_reason(str(error)) or (
+        "ruling" if isinstance(error, LivePauseInForce) else "other"
+    )
