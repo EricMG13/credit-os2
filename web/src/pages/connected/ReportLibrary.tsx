@@ -48,6 +48,7 @@ import { DatesRow } from "./report/overview/DatesRow";
 import { NewsStrip } from "./report/overview/NewsStrip";
 import { OverviewCreditGauges } from "./report/overview/OverviewCreditGauges";
 import { JudgementRow } from "./report/overview/JudgementRow";
+import { ModuleViewsRow } from "./report/overview/ModuleViewsRow";
 import { ResourcesRail, useIssuerSignal } from "./report/overview/OverviewCockpit";
 import { StressRow } from "./report/overview/StressRow";
 import { StructureRow } from "./report/overview/StructureRow";
@@ -348,6 +349,7 @@ function Overview({
             <JudgementRow {...props} view={judgementView} />
             <StructureRow {...props} />
             <StressRow {...props} />
+            <ModuleViewsRow {...props} view={judgementView} />
             <DatesRow {...props} />
             <NewsStrip run={run} view={reading} />
           </Bento>

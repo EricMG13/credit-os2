@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,6 +14,7 @@ import { buildReportView } from "./reportView";
 import { findingBlocks, traceForLine } from "./ReportContent";
 import { calculationNodes } from "./report/calculations";
 import { MetricGrid } from "./report/MetricGrid";
+import { ModuleViewsRow } from "./report/overview/ModuleViewsRow";
 import { cashProxyCases, forecastCaseNames, type Grid } from "./visuals/LegacyForecast";
 
 function table(heading: string, headers: string[], cells: string[][], line: number): Section {
@@ -1155,11 +1156,151 @@ describe("what the overview carries for every module", () => {
       null,
     );
     expect(
-      moduleBottomLines(view, run).map(({ id, text, withheld }) => ({ id, text, withheld })),
+      moduleBottomLines(view, run).map(({ id, text, markdown, lead, withheld }) => ({
+        id,
+        text,
+        markdown,
+        lead,
+        withheld,
+      })),
     ).toEqual([
-      { id: "CP-1", text: "Leverage is high.", withheld: false },
-      { id: "CP-3", text: null, withheld: true },
+      {
+        id: "CP-1",
+        text: "Leverage is high.",
+        markdown: "Leverage is high.",
+        lead: null,
+        withheld: false,
+      },
+      { id: "CP-3", text: null, markdown: null, lead: null, withheld: true },
     ]);
+  });
+
+  it("extracts lead and preserves raw markdown while checking references before exposing either", () => {
+    const { run, view } = overviewFixture(
+      {
+        "CP-0": {
+          bottom: "Lead: Sources are complete\n**Coverage:** Three audited years per CP-1.",
+        },
+        "CP-1": {
+          bottom: "**Key claim:** See **annual_report**.pdf p. 44 for debt.",
+        },
+        "CP-2D": {
+          bottom: "Lead: See indenture.pdf\nLiquidity remains adequate.",
+        },
+      },
+      null,
+    );
+    expect(
+      moduleBottomLines(view, run).map(({ id, text, markdown, lead, referenced }) => ({
+        id,
+        text,
+        markdown,
+        lead,
+        referenced,
+      })),
+    ).toEqual([
+      {
+        id: "CP-0",
+        text: "Coverage: Three audited years per Financial foundation.",
+        markdown: "**Coverage:** Three audited years per Financial foundation.",
+        lead: "Sources are complete",
+        referenced: false,
+      },
+      {
+        id: "CP-1",
+        text: null,
+        markdown: null,
+        lead: null,
+        referenced: true,
+      },
+      {
+        id: "CP-2D",
+        text: "Liquidity remains adequate.",
+        markdown: "Liquidity remains adequate.",
+        lead: null,
+        referenced: false,
+      },
+    ]);
+  });
+
+  it("enforces the Evidence boundary on register IDs, calculation IDs, unnamed module codes, and inline markers in moduleBottomLines", () => {
+    const { run, view } = overviewFixture(
+      {
+        "CP-0": { bottom: "Leverage per T4.18 is 4.2x." },
+        "CP-1": { bottom: "June debt is known; T4.9 retains the missing ratios." },
+        "CP-1A": { bottom: "Calculated C05 from carrying debt 24880." },
+        "CP-1B": { bottom: "Cover is thin [see T2DS.6]." },
+        "CP-1C": { bottom: "CP-PARSE failed to parse table." },
+        "CP-1D": { bottom: "Cover is thin [E3] and falling." },
+        "CP-2A": { bottom: "Cover is thin 【12†L5-L9】 and falling." },
+        "CP-2D": { bottom: "Lead: Coverage per T4.18\nCover holds at 3.1x." },
+        "CP-2E": { bottom: "Lead: Clean lead\n[E3]" },
+        "CP-4": { bottom: "CP-L10 view **CP-1** [E3] holds." },
+      },
+      null,
+      { pathway: "credit_screening" },
+    );
+
+    expect(
+      moduleBottomLines(view, run).map(({ id, text, markdown, lead, referenced }) => ({
+        id,
+        text,
+        markdown,
+        lead,
+        referenced,
+      })),
+    ).toEqual([
+      { id: "CP-0", text: null, markdown: null, lead: null, referenced: true },
+      { id: "CP-1", text: null, markdown: null, lead: null, referenced: true },
+      { id: "CP-1A", text: null, markdown: null, lead: null, referenced: true },
+      { id: "CP-1B", text: null, markdown: null, lead: null, referenced: true },
+      { id: "CP-1C", text: null, markdown: null, lead: null, referenced: true },
+      {
+        id: "CP-1D",
+        text: "Cover is thin and falling.",
+        markdown: "Cover is thin and falling.",
+        lead: null,
+        referenced: false,
+      },
+      {
+        id: "CP-2A",
+        text: "Cover is thin and falling.",
+        markdown: "Cover is thin and falling.",
+        lead: null,
+        referenced: false,
+      },
+      {
+        id: "CP-2D",
+        text: "Cover holds at 3.1x.",
+        markdown: "Cover holds at 3.1x.",
+        lead: null,
+        referenced: false,
+      },
+      { id: "CP-2E", text: null, markdown: null, lead: null, referenced: true },
+      {
+        id: "CP-4",
+        text: "Credit screening view Financial foundation holds.",
+        markdown: "Credit screening view **Financial foundation** holds.",
+        lead: null,
+        referenced: false,
+      },
+    ]);
+
+    const snapshot = { workspace: { runs: {} } } as unknown as Snapshot;
+    const { unmount } = render(createElement(ModuleViewsRow, { snapshot, run, view }));
+    try {
+      const region = screen.getByRole("region", { name: /Module views/i });
+      expect(within(region).queryByText("No bottom line written.")).toBeNull();
+      const cp2eCard = within(region)
+        .getByRole("link", { name: "Rates, FX & hedging" })
+        .closest("li");
+      expect(cp2eCard).not.toBeNull();
+      expect(
+        within(cp2eCard as HTMLElement).getByRole("link", { name: /Read in Evidence/i }),
+      ).toBeVisible();
+    } finally {
+      unmount();
+    }
   });
 
   it("takes the summary's limitation only from a module with no Limitations passage, once, and not from a blocked one", () => {
