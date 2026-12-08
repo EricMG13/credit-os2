@@ -87,6 +87,7 @@ describe("connected pathway caps", () => {
       template,
       copilotModels: { gpt: ["fast", "balanced"], luna: ["xhigh"] },
       caps: { credit_snapshot: "30", lite_credit_assessment: "20.00" },
+      showCosts: true,
       profiles: {},
     });
   });

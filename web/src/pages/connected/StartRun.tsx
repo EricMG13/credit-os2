@@ -504,6 +504,7 @@ function IntakeForm({
   template,
   copilotModels,
   caps,
+  showCosts = true,
   profiles = NO_PROFILES,
   bics = NO_BICS,
   initial,
@@ -518,6 +519,8 @@ function IntakeForm({
   copilotModels?: Record<string, string[]>;
   bics?: BicsList;
   caps: Record<string, string>;
+  /** False when the context reply carried no caps: an account that may not see costs. */
+  showCosts?: boolean;
   profiles?: Record<string, PathwayProfile>;
   initial?: { run: string; prior: PriorInputs };
   warning?: string;
@@ -1310,7 +1313,8 @@ function IntakeForm({
       );
     let answers = makeAnswers(result, details, await settleIssuerId());
     const noteAt = noteIndex(details, analystNote);
-    const shownCap = capForPathway(caps, answers.context.run.pathway);
+    // An account that sees no cap shows none and sends none; the service binds it (rule C5).
+    const shownCap = showCosts ? capForPathway(caps, answers.context.run.pathway) : undefined;
     // The comparison portfolio is settled on the draft first, so the summary's digest covers it.
     await comparison.settle(draft.id);
     await newsPack.settle(draft.id, answers.context.identity.issuer_id);
@@ -1330,7 +1334,7 @@ function IntakeForm({
       answers = { ...answers, submitted_by: authoritativeName };
     }
     const custom = answers.context.run.pathway === CUSTOM;
-    requireSummaryCap(summary, shownCap, custom);
+    if (shownCap !== undefined) requireSummaryCap(summary, shownCap, custom);
     if (comparison.files.length > 0 && !summary.reference_portfolio)
       throw new Error(
         "This summary does not cover the comparison portfolio. Select Review run to request a new summary.",
@@ -1353,7 +1357,7 @@ function IntakeForm({
       answers,
       summary,
       // A custom run is submitted at the cap its summary issued, not the table's ceiling.
-      cap: reviewedCap(summary, shownCap, custom),
+      cap: shownCap === undefined ? "" : reviewedCap(summary, shownCap, custom),
       // The file named in each box, for the review to show: shown only, never sent.
       attachmentNames: {
         management_bridge: attachments.management_bridge,
@@ -1420,10 +1424,10 @@ function IntakeForm({
       !approved ||
       !checksComplete ||
       (mode === "synthetic" && review.summary.synthetic_blocker) ||
-      (mode === "live" && !cap)
+      (mode === "live" && showCosts && !cap)
     )
       return;
-    if (!reviewCapStands(review, caps, run.pathway)) {
+    if (showCosts && !reviewCapStands(review, caps, run.pathway)) {
       setReview(undefined);
       setAccepted(new Set());
       setApproved(false);
@@ -1438,7 +1442,7 @@ function IntakeForm({
           review.id,
           review.answers,
           review.summary.digest,
-          review.cap,
+          showCosts ? review.cap : undefined,
         );
         submittedRef.current = true;
         navigate(`/run/${encodeURIComponent(id)}`);
@@ -1742,6 +1746,7 @@ function IntakeForm({
     model,
     effort,
     caps,
+    showCosts,
     profiles,
     synthetic,
     rvMatch,

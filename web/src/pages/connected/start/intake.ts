@@ -143,7 +143,7 @@ export function requireSummaryCap(summary: Summary, shownCap: string, custom = f
   if (custom) {
     const issued = Number(summary.cap);
     if (
-      !/^[1-9]\d{0,5}$/.test(summary.cap) ||
+      !/^[1-9]\d{0,5}$/.test(summary.cap ?? "") ||
       issued > Number(shownCap) ||
       summary.estimate?.cap !== summary.cap
     )
@@ -158,7 +158,7 @@ export function requireSummaryCap(summary: Summary, shownCap: string, custom = f
 
 /** The cap a review is submitted with: a preset's table cap, a custom run's issued cap. */
 export const reviewedCap = (summary: Summary, shownCap: string, custom: boolean) =>
-  custom ? summary.cap : shownCap;
+  custom ? (summary.cap ?? "") : shownCap;
 
 /**
  * Whether the reviewed cap still stands for the pathway now chosen: a preset's is the table's
@@ -331,6 +331,8 @@ export type IntakeView = {
   model: string;
   effort: string;
   caps: Record<string, string>;
+  /** False for an account that may not see costs: the page draws and sends no cap. */
+  showCosts?: boolean;
   /** Typical run time and depth of each pathway; the card says which when it has them. */
   profiles?: Record<string, PathwayProfile>;
   synthetic: boolean;
@@ -535,7 +537,9 @@ export function intakeRunDetails({
     // A custom run's cap is the summary's once there is one, else the page's estimate.
     cap: custom
       ? review
-        ? Number(review.summary.cap)
+        ? review.summary.cap === undefined
+          ? null
+          : Number(review.summary.cap)
         : (pageEstimate(chosen, effort, caps)?.cap ?? null)
       : selectedCap
         ? Number(selectedCap)

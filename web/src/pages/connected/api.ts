@@ -138,9 +138,10 @@ export type HostSearchSummary = {
 };
 export type Summary = Reading & {
   digest: string;
-  /** A preset's table cap; a custom run's is the launcher's own, equal to `estimate.cap`. */
-  cap: string;
-  /** Present for a custom run only. */
+  /** A preset's table cap; a custom run's is the launcher's own, equal to `estimate.cap`. Absent
+   * for an account that may not see costs. */
+  cap?: string;
+  /** Present for a custom run only, and never for an account that may not see costs. */
   estimate?: CustomEstimate;
   modules: string[];
   items: ReadinessItem[];
@@ -476,8 +477,8 @@ export function issuerContext(value: Context): Context {
 /** The owner's BICS level 1 / level 2 list as served; never part of the posted context. */
 export type BicsList = { l1: string[]; l2ByL1: Record<string, string[]> };
 
-/** How long a pathway usually takes (whole minutes, null below five finished runs) and how deep it is
- * (1 to 5). Neither is a cost, so every role reads them. */
+/** How long a pathway usually takes (whole minutes, null below five finished runs) and how deep
+ * it is (1 to 5). Neither is a cost, so every role reads them. */
 export type PathwayProfile = { typical_minutes: number | null; depth: number };
 
 function readProfiles(value: unknown): Record<string, PathwayProfile> {
@@ -531,6 +532,8 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     template,
     copilotModels,
     caps,
+    // The reply carries the caps for an Admin (and with sign-in off) and no such key otherwise.
+    showCosts: amounts !== undefined,
     profiles: readProfiles(profiles),
     bics,
     ...(signIn ? { runAccess: readRunAccess(access) } : {}),
@@ -798,16 +801,20 @@ export const deleteNewsPackRunLocal = (id: string, itemId: string) =>
     method: "DELETE",
   });
 
-function postShownCap(payload: unknown, shownCap: string): RequestInit {
+/** An account that sees no cap sends no `X-Shown-Cap`: the service binds the cap itself. */
+function postShownCap(payload: unknown, shownCap?: string): RequestInit {
   return {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Shown-Cap": shownCap },
+    headers: {
+      "Content-Type": "application/json",
+      ...(shownCap === undefined ? {} : { "X-Shown-Cap": shownCap }),
+    },
     body: JSON.stringify(payload),
   };
 }
-export const getSummary = (id: string, answers: Answers, shownCap: string) =>
+export const getSummary = (id: string, answers: Answers, shownCap?: string) =>
   request<Summary>(`${submission(id)}/summary`, postShownCap(answers, shownCap));
-export const submit = (id: string, answers: Answers, digest: string, shownCap: string) =>
+export const submit = (id: string, answers: Answers, digest: string, shownCap?: string) =>
   request<{ run: string }>(`${submission(id)}/submit`, postShownCap({ answers, digest }, shownCap));
 /** A 200 reply is the documented shape: `runs` a list of rows each with a `modules` list, and
  * `ended`, when sent, a list. Anything else is a failed read for every page that reads it. */

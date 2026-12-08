@@ -63,7 +63,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
           </Button>
         ))}
       </div>
-      {total ? (
+      {view.showCosts === false ? null : total ? (
         <EstimateFigures
           sum={total.sumCents / 100}
           hold={total.holdCents / 100}
@@ -112,7 +112,8 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                   />
                   {moduleName(module.id, NAME)}
                 </label>
-                {row &&
+                {view.showCosts !== false &&
+                  row &&
                   (chosen ? (
                     <Figure className="text-small">{usd(row.cents)}</Figure>
                   ) : (
@@ -125,7 +126,10 @@ export function CustomPicker({ view }: { view: IntakeView }) {
               <p id={ids[1]} className="text-caption text-text-tertiary">
                 {needs.length ? `Needs first: ${nameSentence(needs)}` : "Needs nothing first"}
                 {module.modulesPageOnly && " · No report section of its own"}
-                {row && !row.measured && " · Not measured: the mean of the measured modules"}
+                {view.showCosts !== false &&
+                  row &&
+                  !row.measured &&
+                  " · Not measured: the mean of the measured modules"}
               </p>
               {reason !== undefined && (
                 <p id={ids[2]} className="text-caption text-text-secondary">
@@ -172,8 +176,10 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                     ))}
                   </ul>
                   <p className="text-caption text-text-tertiary">
-                    This uses the full module estimate because phase-only costs have not been
-                    measured. Selecting a phase does not add a model call.
+                    {view.showCosts !== false
+                      ? "This uses the full module estimate because phase-only costs have not been measured. "
+                      : "This runs the whole module. "}
+                    Selecting a phase does not add a model call.
                   </p>
                 </fieldset>
               )}
