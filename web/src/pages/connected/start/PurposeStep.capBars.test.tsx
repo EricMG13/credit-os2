@@ -8,6 +8,7 @@ afterEach(cleanup);
 it("draws a cap bar on the Custom card and none on a pathway with no cap", () => {
   const view = {
     caps: { lite_credit_assessment: "20", credit_snapshot: "30", custom: "50" },
+    modules: [],
     run: { pathway: "custom", run_type: "research", case_kind: "public" },
     synthetic: false,
     earnings: false,
