@@ -1,31 +1,44 @@
-import { readDecimal, tenTo } from "@/utils/decimalText";
+import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { type OutputEntry } from "../../publishedReport";
 import { tableUnder } from "./kit/tables";
 import { axisAsOf, type LaneEvent, type UnplacedEvent } from "./read";
 
-const MONEY = /\b(?:([Aa]pproximately)\s+)?([A-Z]{3})\s+([\d,.]+)\s+millions?\b/g;
-const ACQUISITION = /\bacquisition\b/i;
-const PAID_DIVIDEND = /\bdividend\b.*\bpaid\b/i;
-const FINANCING = /\b(?:new (?:secured |unsecured )?financing|notes issued|drawn|new borrowing)\b/i;
-const NEW_MONEY = /\b(?:new (?:secured |unsecured )?financing|notes issued|new borrowing)\b/i;
+const MONEY =
+  /\b(?:([Aa]pproximately)\s+)?(USD|US\$|[A-Z]{3})\s*([\d,.]+)\s*([Bb]illions?|[Bb][Nn]|[Mm]illions?|[Mm])\b/g;
+const ACQUISITION = /\bacquisitions?\b|\bbuyout\b/i;
+const DISTRIBUTION =
+  /\b(?:dividends?|shareholder returns?|capital returns?|distributions?|share buy-?backs?|buy-?backs?|share repurchases?|repurchases?)\b/i;
+const PAID_WORD = /\b(?:paid|completed|repurchased|returned|distributed|settled)\b/i;
+const UNPAID_DECLARED = /\b(?:declared|authorized|announced|pending)\b/i;
+const NEW_MONEY =
+  /\b(?:new (?:[\w-]+\s+){0,3}(?:financing|debt|borrowing|notes?|bonds?|term loans?|loans?|credit facilit(?:y|ies))|(?:notes?|bonds?|debentures?|debt|term loans?|loans?)\s+(?:issued|raised|incurred|borrowed)|debt issuance)\b/i;
+const FINANCING = new RegExp(`${NEW_MONEY.source}|\\bdrawn\\b`, "i");
 // Money paid back. "to repay" or "to redeem" states a use of new money, so it is not matched.
 const REPAYMENT =
   /\b(?:repaid|prepaid|redeemed|repays|prepays|redeems|repayments?|prepayments?|redemptions?|paid down|pay-?down)\b/i;
 const UNREALIZED =
-  /\b(?:not (?:paid|acquired|issued|completed|drawn)|proposed|planned|cancell?ed|abandoned)\b/i;
+  /\b(?:not (?:paid|acquired|issued|completed|closed|drawn)|proposed|planned|cancell?ed|abandoned|terminated)\b/i;
+const PROSPECTIVE_STATUS = /\b(?:announced|pending|signed|agreement|declared|authorized)\b/i;
 
 type CapitalKind = "Acquisition" | "Dividend" | "Financing";
 
 function amounts(text: string) {
   return [...text.matchAll(MONEY)].flatMap((match) => {
-    const [, approximate, currency, figure] = match;
-    const decimal = readDecimal(figure ?? "");
-    if (!currency || !figure || !decimal) return [];
-    const value = Number(figure.replaceAll(",", ""));
-    if (!Number.isFinite(value)) return [];
-    const display = `${approximate ? "≈" : ""}${displayNumber(figure, `${currency} millions`)}`;
+    const [, approximate, rawCurrency, figure, unitWord] = match;
+    const currency = rawCurrency?.toUpperCase() === "US$" ? "USD" : rawCurrency?.toUpperCase();
+    const rawDecimal = readDecimal(figure ?? "");
+    if (!currency || !figure || !rawDecimal) return [];
+    const scale = /^(?:billions?|bn)$/i.test(unitWord ?? "") ? 3 : 0;
+    const scaledText =
+      scale > 0
+        ? decimalText(rawDecimal.n, rawDecimal.places - scale, false)
+        : decimalText(rawDecimal.n, rawDecimal.places, false);
+    const decimal = readDecimal(scaledText);
+    const value = Number(scaledText);
+    if (!decimal || !Number.isFinite(value)) return [];
+    const display = `${approximate ? "≈" : ""}${displayNumber(scaledText, `${currency} millions`)}`;
     return [{ decimal, currency, value, display }];
   });
 }
@@ -38,25 +51,47 @@ type Amount = ReturnType<typeof amounts>[number];
  */
 function newMoney(text: string, status: string): "yes" | "no" | "unclear" {
   const financing = FINANCING.exec(text);
-  if (!financing) return "no";
+  const statusIssued =
+    /\b(?:issued|raised|incurred|borrowed|drawn)\b/i.test(status) &&
+    /\b(?:notes?|bonds?|debentures?|debt|term loans?|loans?|credit facilit(?:y|ies)|revolver)\b/i.test(
+      text,
+    );
+  if (!financing && !statusIssued) return "no";
   const repaid = REPAYMENT.exec(text);
-  const stated = NEW_MONEY.test(text);
-  if (REPAYMENT.test(status) || (repaid && repaid.index < financing.index))
+  const stated = NEW_MONEY.test(text) || statusIssued;
+  if (REPAYMENT.test(status) || (repaid && (!financing || repaid.index < financing.index)))
     return stated ? "unclear" : "no";
   return repaid && !stated ? "unclear" : "yes";
 }
 
 type Classed = { kind: CapitalKind; name: string; unclear?: true };
 
+function distributionName(text: string) {
+  if (/\bshareholder returns?\b/i.test(text)) return "Shareholder returns";
+  if (/\b(?:buy-?backs?|repurchases?)\b/i.test(text)) return "Share buyback";
+  return "Dividend paid";
+}
+
 function classification(event: LaneEvent): Classed | null {
   const { event: text, status } = event;
   if (UNREALIZED.test(status) || UNREALIZED.test(text)) return null;
-  if (ACQUISITION.test(text) && /\b(?:acquired|completed|acquisition)\b/i.test(status)) {
+  if (
+    ACQUISITION.test(text) &&
+    (/\b(?:acquired|completed|closed|settled|consummated|paid|acquisition)\b/i.test(status) ||
+      (/^\s*historical\s*$/i.test(status) && !PROSPECTIVE_STATUS.test(text)))
+  ) {
     const name = text.split(ACQUISITION)[0]?.trim();
     return { kind: "Acquisition", name: name || "Acquisition" };
   }
-  if (PAID_DIVIDEND.test(text) || (/\bdividend\b/i.test(text) && /\bpaid\b/i.test(status)))
-    return { kind: "Dividend", name: "Dividend paid" };
+  if (
+    DISTRIBUTION.test(text) &&
+    (PAID_WORD.test(status) ||
+      (PAID_WORD.test(text) && !UNPAID_DECLARED.test(status)) ||
+      (/\b(?:buy-?backs?|repurchases?|shareholder returns?|capital returns?)\b/i.test(text) &&
+        !UNPAID_DECLARED.test(status) &&
+        !REPAYMENT.test(status)))
+  )
+    return { kind: "Dividend", name: distributionName(text) };
   const financing = newMoney(text, status);
   if (financing === "no") return null;
   return {
@@ -124,21 +159,36 @@ function equalsTotal(events: readonly Amount[], total: Amount) {
   return sum === total.decimal.n * tenTo(digits - total.decimal.places);
 }
 
+const SCOPE_KIND: Record<CapitalKind, RegExp> = {
+  Acquisition: /\bacquisitions?\b/i,
+  Dividend: /\b(?:dividends?|distributions?|shareholder returns?|buy-?backs?|repurchases?)\b/i,
+  Financing: /\b(?:financing|new debt|borrowings?|issuance)\b/i,
+};
+
 /** Read a published aggregate only when it reconciles the same currency and recorded events. */
-function acquisitionTotal(entry: OutputEntry, events: readonly Amount[], year: string) {
+function publishedTotal(
+  entry: OutputEntry,
+  kind: CapitalKind,
+  events: readonly Amount[],
+  year: string,
+) {
   const table = tableUnder(entry, "Calculations");
-  if (!table) return null;
+  if (!table || !events.length) return null;
   const operation = table.headers.indexOf("Operation");
   const period = table.headers.indexOf("Period / currency / quantity");
   const output = table.headers.indexOf("Output");
+  const yearPattern = new RegExp(`\\b(?:FY|LTM\\s+)?${year}\\b`, "i");
   const totals = table.rows.flatMap(({ line, cells }) => {
     const scope = cells[period] ?? "";
+    const inPeriod = yearPattern.test(scope);
     if (
-      cells[operation] !== "Sum" ||
-      !scope.startsWith(`FY${year} `) ||
-      !/\bacquisitions?\b/i.test(scope)
+      !inPeriod &&
+      (cells[operation] !== "Sum" ||
+        !scope.startsWith(`FY${year} `) ||
+        !SCOPE_KIND[kind].test(scope))
     )
       return [];
+    if (cells[operation] !== "Sum" || !SCOPE_KIND[kind].test(scope)) return [];
     const entries = amounts(cells[output] ?? "");
     const amount = entries.length === 1 ? entries[0] : undefined;
     return amount && equalsTotal(events, amount) ? [{ display: amount.display, line }] : [];
@@ -159,7 +209,7 @@ const KINDS = [
 function mayBe(kind: CapitalKind, { event: text }: UnplacedEvent) {
   if (UNREALIZED.test(text)) return false;
   if (kind === "Acquisition") return ACQUISITION.test(text);
-  if (kind === "Dividend") return /\bdividend\b/i.test(text);
+  if (kind === "Dividend") return DISTRIBUTION.test(text);
   return newMoney(text, "") !== "no";
 }
 
@@ -188,9 +238,10 @@ function twelveMonths(
   if (counted.length === 1 && single)
     return { total: { display: single.amount.display, line: single.line }, incomplete: false };
   const total =
-    kind === "Acquisition"
-      ? acquisitionTotal(
+    counted.length > 1
+      ? publishedTotal(
           entry,
+          kind,
           counted.map(({ amount }) => amount),
           end.text.slice(0, 4),
         )

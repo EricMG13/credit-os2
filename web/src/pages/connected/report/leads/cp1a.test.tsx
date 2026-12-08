@@ -577,3 +577,75 @@ it("joins operating outcomes from the same saved map and keeps unsupported links
   fireEvent.click(operating.getByRole("button", { name: "Table" }));
   expect(operating.getByRole("cell", { name: "Unclassified result" })).toBeVisible();
 });
+
+it("C-10: reads debt instruments from Transaction and capital allocation summary and supports bn/billions without colons", () => {
+  const made = business({ own: OWN });
+  made.sections.push(
+    tableSection(
+      "Transaction and capital allocation summary",
+      table(
+        70,
+        ["Transaction", "Status", "Credit relevance", "Source"],
+        [
+          [
+            "New senior secured notes, USD 2.0bn due 2033",
+            "Historical — completed",
+            "Refinancing capacity",
+            "Filing p.12",
+          ],
+          [
+            "Incremental Term Loan B (USD 500 million)",
+            "Historical — issued",
+            "Funds acquisition",
+            "Filing p.14",
+          ],
+          [
+            "Subordinated debt repayment, USD 410 million",
+            "Historical — repaid",
+            "Deleveraging",
+            "Filing p.15",
+          ],
+        ],
+      ),
+    ),
+  );
+  render(<BusinessFixture {...leadProps(made)} />);
+  const structure = within(regionNamed("Corporate and debt structure"));
+  const debtSection = within(structure.getByRole("region", { name: "Debt instruments by issuer" }));
+  expect(debtSection.getByText("$2,000m")).toBeVisible();
+  expect(debtSection.getByText("$500m")).toBeVisible();
+  expect(debtSection.queryByText("$410m")).toBeNull();
+});
+
+it("ignores lowercase 'for 150 million' in debt titles and extracts amount when colon follows embedded money", () => {
+  const made = business({ own: OWN });
+  made.sections.push(
+    tableSection(
+      "Transaction and capital allocation summary",
+      table(
+        70,
+        ["Transaction", "Status", "Credit relevance", "Source"],
+        [
+          [
+            "New senior secured notes (USD 2.0bn): refinancing",
+            "Historical — issued",
+            "Refinancing capacity",
+            "Filing p.12",
+          ],
+          [
+            "Senior notes for 150 million cash",
+            "Historical — issued",
+            "Working capital",
+            "Filing p.14",
+          ],
+        ],
+      ),
+    ),
+  );
+  render(<BusinessFixture {...leadProps(made)} />);
+  const structure = within(regionNamed("Corporate and debt structure"));
+  const debtSection = within(structure.getByRole("region", { name: "Debt instruments by issuer" }));
+  expect(debtSection.getByText("New senior secured notes")).toBeVisible();
+  expect(debtSection.getByText("$2,000m")).toBeVisible();
+  expect(debtSection.queryByText("FOR 150m")).toBeNull();
+});

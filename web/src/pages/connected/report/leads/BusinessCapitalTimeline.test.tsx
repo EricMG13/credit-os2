@@ -159,3 +159,101 @@ it("keeps cross-currency events distinct without using their amounts as a common
   const ltm = within(screen.getByRole("region", { name: "LTM capital allocation" }));
   expect(ltm.queryByText("≈$228m")).toBeNull();
 });
+
+it("C-10 / D-1: extracts billions, shareholder returns, new debt, and closed acquisitions while formatting ISO date spans via periodLabel", () => {
+  const report = entry(
+    "CP-1A",
+    [],
+    [
+      tableSection(
+        "Events: Issuer history",
+        table(20, EVENT_HEADERS, [
+          historyRow(
+            "2026-01-15",
+            "Off-Highway acquisition, USD 2,628 million cash",
+            "Historical — closed",
+          ),
+          historyRow(
+            "2026-03-10",
+            "Shareholder returns (buybacks and dividends), USD 195 million",
+            "Historical — completed",
+          ),
+          historyRow("2026-04-01", "New debt issued, USD 2.0bn", "Historical — issued"),
+          historyRow("2026-05-01", "Debt repayment, USD 410 million", "Historical — repaid"),
+        ]),
+      ),
+    ],
+  );
+  const lane = eventsOf(report, "Issuer history");
+  if (!lane) throw new Error("missing timeline fixture");
+  const { container } = render(
+    <BusinessCapitalTimeline lane={lane} entry={report} href={href} asOf="2026-11-13" />,
+  );
+  const ltm = within(screen.getByRole("region", { name: "LTM capital allocation" }));
+  expect(ltm.getByText("$2,628m")).toBeVisible();
+  expect(ltm.getByText("$195m")).toBeVisible();
+  expect(ltm.getByText("$2,000m")).toBeVisible();
+  // D-1: no raw YYYY-MM-DD to YYYY-MM-DD ISO span in the timeline figure (sr-only or visible).
+  const axis = screen.getByRole("region", { name: "24-month capital timeline" });
+  expect(axis.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}\s+to\s+\d{4}-\d{2}-\d{2}/);
+  expect(axis.textContent).toContain("Nov-24 to Nov-26");
+  expect(container.querySelector('span[data-kind="Financing"]')).not.toBeNull();
+});
+
+it("does not misread lowercase 'for 150 million' as FOR 150m currency", () => {
+  const report = entry(
+    "CP-1A",
+    [],
+    [
+      tableSection(
+        "Events: Issuer history",
+        table(20, EVENT_HEADERS, [
+          historyRow(
+            "2026-01-15",
+            "Acquisition of target for 150 million cash",
+            "Historical — closed",
+          ),
+          historyRow(
+            "2026-03-10",
+            "Off-Highway acquisition, USD 2,628 million cash, for 150m earnout",
+            "Historical — closed",
+          ),
+        ]),
+      ),
+    ],
+  );
+  const lane = eventsOf(report, "Issuer history");
+  if (!lane) throw new Error("missing timeline fixture");
+  const { container } = render(
+    <BusinessCapitalTimeline lane={lane} entry={report} href={href} asOf="2026-11-13" />,
+  );
+  expect(container.textContent).not.toContain("FOR 150m");
+  const axis = screen.getByRole("region", { name: "24-month capital timeline" });
+  expect(within(axis).getByText("$2,628m · Mar-26")).toBeVisible();
+  expect(within(axis).queryByText(/Jan-26/)).toBeNull();
+
+  cleanup();
+  const singleAcq = entry(
+    "CP-1A",
+    [],
+    [
+      tableSection(
+        "Events: Issuer history",
+        table(30, EVENT_HEADERS, [
+          historyRow(
+            "2026-03-10",
+            "Off-Highway acquisition, USD 2,628 million cash, for 150m earnout",
+            "Historical — closed",
+          ),
+        ]),
+      ),
+    ],
+  );
+  const singleLane = eventsOf(singleAcq, "Issuer history");
+  if (!singleLane) throw new Error("missing single timeline fixture");
+  render(
+    <BusinessCapitalTimeline lane={singleLane} entry={singleAcq} href={href} asOf="2026-11-13" />,
+  );
+  const ltm = within(screen.getByRole("region", { name: "LTM capital allocation" }));
+  expect(ltm.getByText("$2,628m")).toBeVisible();
+});
