@@ -1,8 +1,11 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
+import { MonitorKpiRow } from "./MonitorKpiRow";
+import { MonitorLens } from "./MonitorLens";
+import { MonitorScorecardCard } from "./MonitorScorecardCard";
 import { ScopedSignalStrip } from "./ScopedSignalStrip";
-import type { QueryPayload } from "./workbenchTypes";
+import type { QueryPayload, QueryRow } from "./workbenchTypes";
 
 const empty: never[] = [];
 const rows = [
@@ -157,4 +160,131 @@ it("handles missing Signal date, unavailable pluralization, and 100%-covered por
   cleanup();
   mount("editable", { ...fund, uncoveredHoldings: empty });
   expect(await screen.findByText("What's missing · 3")).toBeVisible();
+});
+
+it("uses h2 headings across Monitor KPIs, Bento cards, Scope summary, and Mandate compliance without h1->h3 skips", async () => {
+  mount();
+  expect(await screen.findByRole("heading", { level: 2, name: "Scope Coverage" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 1, name: "Coverage" })).toBeVisible();
+  for (const name of [
+    "Composite Rating & Outlook",
+    "Proposed Rec Mix",
+    "Mandate Pulse",
+    "2 issuers in scope",
+    "Credit Score × Valuation",
+    "Mandate compliance",
+    "Uncovered holdings",
+    "Biggest movers",
+  ]) {
+    expect(screen.getByRole("heading", { level: 2, name })).toBeVisible();
+  }
+  const bentoRow = screen.getByRole("region", { name: "Biggest movers" }).parentElement;
+  expect(bentoRow).toHaveClass("items-start");
+  expect(bentoRow).not.toHaveClass("items-stretch");
+});
+
+it("compacts empty rating buckets behind a toggle and omits empty factor progress bars when n < 3", () => {
+  const singleRow = {
+    key: "alsn",
+    name: "Allison Transmission",
+    runState: "Delivered",
+    composite: "BB-",
+    ratingRank: 13,
+    runSector: "Industrials",
+    factors: { Scale: 2, Liquidity: 3 },
+  };
+  const payload: QueryPayload = {
+    rows: [singleRow],
+    totalCount: 1,
+    portfolioSummary: null,
+    signalState: null,
+    cohortStats: null,
+    cohortTraceId: null,
+    cohortQualifyingCount: 0,
+    cohortExcluded: [],
+    excludedCounts: { missing: 0, preview: 0, unverified: 0 },
+    monitor: {
+      rated: 1,
+      medianRank: 13,
+      outlooks: {},
+      runStates: { Delivered: 1 },
+      recommendations: {},
+      cappedCount: 0,
+      rvLoaded: false,
+      hasCovenants: false,
+      hasDownside: false,
+      medianDm: null,
+      medianChange: null,
+    },
+  };
+  const { container } = render(
+    <>
+      <MonitorKpiRow data={payload} showRec={false} />
+      <MonitorLens
+        data={payload}
+        showRec={false}
+        canStart={false}
+        heatmapRows={[singleRow]}
+        activeCell={null}
+        onSelectCell={vi.fn()}
+      >
+        {null}
+      </MonitorLens>
+    </>,
+  );
+  // Fundamental credit: h2 card title -> h3 sector title, and zero empty progress bar tracks when n < 3.
+  const scorecard = within(screen.getByRole("region", { name: "Fundamental credit" }));
+  expect(scorecard.getByRole("heading", { level: 2, name: "Fundamental credit" })).toBeVisible();
+  expect(scorecard.getByRole("heading", { level: 3, name: "Industrials" })).toBeVisible();
+  expect(scorecard.getByText(/Sector mean withheld/i)).toBeVisible();
+  expect(
+    screen.getByRole("region", { name: "Fundamental credit" }).querySelectorAll(".h-1\\.5"),
+  ).toHaveLength(0);
+
+  // Ratings histogram: hides the 23 empty buckets by default and offers an accessible toggle.
+  const ratings = within(screen.getByRole("region", { name: "Ratings & index" }));
+  expect(ratings.getByText("BB-")).toBeVisible();
+  expect(ratings.queryByText("AAA")).toBeNull();
+  expect(ratings.queryByText("NR")).toBeNull();
+  const toggle = ratings.getByRole("button", { name: "Show empty rating buckets" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(toggle).toHaveClass("min-h-8");
+  fireEvent.click(toggle);
+  expect(ratings.getByText("AAA")).toBeVisible();
+  expect(ratings.getByText("NR")).toBeVisible();
+  const hide = ratings.getByRole("button", { name: "Hide empty rating buckets" });
+  expect(hide).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(hide);
+  expect(ratings.queryByText("AAA")).toBeNull();
+  expect(container.querySelectorAll("h1")).toHaveLength(0);
+});
+
+it("does not emit n < 3 inequality when total >= 3 but factor means are still null", () => {
+  const sparseRows: QueryRow[] = [
+    { key: "r1", name: "R1", runState: "Delivered", runSector: "Retail", factors: { Scale: 2 } },
+    { key: "r2", name: "R2", runState: "Delivered", runSector: "Retail", factors: { Scale: 3 } },
+    {
+      key: "r3",
+      name: "R3",
+      runState: "Delivered",
+      runSector: "Retail",
+      factors: { Liquidity: 4 },
+    },
+    { key: "r4", name: "R4", runState: "Delivered", runSector: "Retail", factors: {} },
+  ];
+  render(
+    <MonitorScorecardCard
+      rows={sparseRows}
+      rvLoaded={false}
+      expanded={false}
+      onToggleExpand={vi.fn()}
+    />,
+  );
+  const scorecard = within(screen.getByRole("region", { name: "Fundamental credit" }));
+  expect(
+    scorecard.getByText(
+      "Sector mean withheld (fewer than 3 numeric factor scores) · Supplied counts only",
+    ),
+  ).toBeVisible();
+  expect(scorecard.queryByText(/n = 4 < 3/)).toBeNull();
 });

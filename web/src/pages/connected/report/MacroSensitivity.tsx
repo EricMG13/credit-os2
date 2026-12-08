@@ -1,4 +1,5 @@
-import { useContext, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { cx } from "@/utils/cx";
 import { BarCell } from "@/components/kit/BarCell";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
@@ -768,21 +769,76 @@ function TermsTable({
   columns: readonly string[];
   rows: readonly TermRow[];
 }) {
-  const defined: DataTableColumn<TermRow>[] = columns.map((header, at) => ({
-    key: String(at),
-    header,
-    numeric: header === "Notional",
-    cell: (row) => row.cells[at],
-  }));
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const measure = () => {
+      const region = wrap.querySelector<HTMLElement>("[role='region']");
+      setOverflows(Boolean(region && region.scrollWidth > region.clientWidth + 1));
+    };
+    measure();
+    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    resizes?.observe(wrap);
+    const region = wrap.querySelector<HTMLElement>("[role='region']");
+    if (region) resizes?.observe(region);
+    return () => {
+      resizes?.disconnect();
+    };
+  }, [columns.length, rows.length]);
+
+  const defined: DataTableColumn<TermRow>[] = columns.map((header, at) => {
+    const numeric = header === "Notional";
+    return {
+      key: String(at),
+      header,
+      numeric,
+      cell: (row) => {
+        const value = row.cells[at];
+        if (value === null || value === undefined || value === "") return value;
+        return (
+          <div
+            className={cx(
+              "py-2 leading-snug",
+              numeric
+                ? "whitespace-nowrap"
+                : "max-w-[32ch] min-w-[7rem] whitespace-normal wrap-break-word",
+            )}
+          >
+            {value}
+          </div>
+        );
+      },
+    };
+  });
   // Inside a card of the same name the table's own region would be a second one (G-6).
   const inCard = useContext(NamedCard) === label;
   return (
-    <DataTable
-      label={inCard ? `${label} table` : label}
-      columns={defined}
-      rows={rows}
-      rowId={(row) => row.id}
-    />
+    <div
+      ref={wrapRef}
+      data-overflows={overflows ? "true" : undefined}
+      className="cs-mod-table-wrap relative w-full max-w-full min-w-0 overflow-hidden [&>div[role='region']]:w-full [&>div[role='region']]:max-w-full [&>div[role='region']]:min-w-0 [&_[role='grid']_tr]:h-auto [&_[role='grid']_tr]:min-h-10 [&_[role='grid']_td]:align-top [&_[role='grid']_th]:py-2.5"
+    >
+      <DataTable
+        label={inCard ? `${label} table` : label}
+        columns={defined}
+        rows={rows}
+        rowId={(row) => row.id}
+      />
+      {overflows && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 right-0 bottom-7 w-6 bg-gradient-to-l from-surface-card/90 to-transparent"
+          />
+          <p className="border-t border-border-hairline bg-surface-subtle px-3 py-1.5 text-caption text-text-secondary">
+            Scroll horizontally to view all hedge term columns →
+          </p>
+        </>
+      )}
+    </div>
   );
 }
 

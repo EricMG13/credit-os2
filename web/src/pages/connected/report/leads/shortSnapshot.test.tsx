@@ -593,10 +593,13 @@ This additional passage belongs in Records.
         .map((button) => button.textContent.trim()),
     ).toEqual(
       figures
-        ? ["Bottom line", "Key figures", "Findings", "Records"]
-        : ["Bottom line", "Findings", "Records"], // G-5: no entry for an unfilled slot
+        ? ["Bottom line", "Key findings", "Counter-case", "Key figures", "Commentary", "Records"]
+        : ["Bottom line", "Key findings", "Counter-case", "Commentary", "Records"],
     );
-    expect(screen.getByText("Synthetic fixture only. No issuer conclusion is made.")).toBeVisible();
+    expect(document.getElementById("module-slot-findings")).toBeNull();
+    expect(ShortSnapshotLead.slots?.some(({ id }) => id === "findings")).toBe(false);
+    expect(screen.getByText("Synthetic fixture only.")).toBeVisible();
+    expect(screen.getByText("No issuer conclusion is made.")).toBeVisible();
     const findings = within(regionNamed("Findings")); // G-6
     // O-20: Key findings (lead-less) is drawn in full, so it has no summary to open.
     expect(findings.queryByText("Key findings", { selector: "summary" })).toBeNull();
@@ -610,10 +613,9 @@ This additional passage belongs in Records.
     expect(
       findings.getByText("A real handoff with sourced values would be required."),
     ).toBeVisible();
-    expect(screen.queryByText("This additional passage belongs in Records.")).toBeNull();
-    const records = within(regionNamed("Statements and records")); // G-6
-    fireEvent.click(records.getByRole("button", { name: "Show records" }));
-    expect(records.getByRole("link", { name: "Supplemental note" })).toBeVisible();
+    const commentary = within(regionNamed("Analytical commentary"));
+    expect(commentary.getByText("Supplemental note")).toBeVisible();
+    expect(commentary.getByText("This additional passage belongs in Records.")).toBeVisible();
   });
 
   it("keeps downstream-only tables out of the snapshot", () => {

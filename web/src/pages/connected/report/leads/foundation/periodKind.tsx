@@ -1,8 +1,10 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { PeriodKind } from "@/components/kit/PeriodChips";
 import { periodKinds } from "@/utils/periodKinds";
+import { parsePeriod } from "@/utils/periodOrder";
 import type { OutputEntry, Table } from "../../../publishedReport";
 import { PeriodControl } from "../../PeriodControl";
+import { columnOf, tableUnder } from "../kit/tables";
 import type { LeadProps, ModuleSlotContent } from "../types";
 import { statedPeriods } from "./foundationData";
 
@@ -21,15 +23,61 @@ const views = new WeakMap<OutputEntry, Map<PeriodKind, OutputEntry>>();
 /** The period labels a page states: what its chips offer. A page holds one reader. */
 export type PeriodLabels = (entry: OutputEntry) => readonly string[];
 
-/** Financial foundation states its periods in its figure tables. */
-export const foundationLabels: PeriodLabels = (entry) => statedPeriods(entry).labels;
+const KIND_ORDER: readonly PeriodKind[] = ["FY", "LTM", "Quarter"];
+const WRITTEN_KIND: Record<PeriodKind, string> = { FY: "FY", LTM: "LTM", Quarter: "Q" };
+
+/**
+ * Period kind of a single label (`FY`, `LTM`, `Quarter`), routing interim sub-annual periods
+ * (`9M`, `H1`, `YTD`, `Sep 2025`, `half`/`month` spans) into `Quarter` while leaving `PF`,
+ * `forecast`, ISO dates, and non-period words (`Metric`, `Line`, `Period`) unclassified (`undefined`).
+ */
+export function labelPeriodKind(label: string): PeriodKind | undefined {
+  const head = (label.split(" / ")[0] ?? label).trim();
+  if (!head) return undefined;
+  const known = periodKinds([{ label: head }])[0];
+  if (known) return known;
+  const parsed = parsePeriod(head);
+  if (
+    parsed !== null &&
+    parsed.periodClass !== "pf" &&
+    parsed.periodClass !== "ltm" &&
+    parsed.periodClass !== "forecast" &&
+    (parsed.periodClass === "ytd" || parsed.span === "half" || parsed.span === "month")
+  ) {
+    return "Quarter";
+  }
+  return undefined;
+}
+
+/** Financial foundation states its periods in its figure tables (plus typed Coverage data). */
+export const foundationLabels: PeriodLabels = (entry) => {
+  const base = statedPeriods(entry).labels;
+  const cover = tableUnder(entry, "Coverage data");
+  if (!cover) return base;
+  const col = columnOf(cover, "Period");
+  if (col < 0) return base;
+  const extra: string[] = [];
+  for (const row of cover.rows) {
+    const raw = (row.cells[col] ?? "").trim();
+    const head = (raw.split(" / ")[0] ?? raw).trim();
+    if (raw && !base.includes(raw) && !extra.includes(raw) && parsePeriod(head) !== null) {
+      extra.push(raw);
+    }
+  }
+  return extra.length ? [...base, ...extra] : base;
+};
 
 /**
  * A page that follows the chip: the period labels its tables state, and the cards that can draw
  * figures. The chips offer a kind only when at least one of `cards` draws a figure under it, so a
  * chosen kind always leaves a card (the one hosting the chips) on the page.
  */
-export type Page = { labels: PeriodLabels; cards: readonly Read[] };
+export type Page = {
+  labels: PeriodLabels;
+  cards: readonly Read[];
+  /** Optional richness tuple; higher tuple selects default kind first before `KIND_ORDER` ties. */
+  score?: (lead: LeadProps, kind: PeriodKind) => readonly number[];
+};
 
 /** The kinds the handoff's tables state, FY then LTM then Quarter. */
 export function heldKinds(
@@ -38,7 +86,12 @@ export function heldKinds(
 ): readonly PeriodKind[] {
   const known = held.get(entry);
   if (known) return known;
-  const kinds = periodKinds(labels(entry).map((label) => ({ label })));
+  const present = new Set(
+    labels(entry)
+      .map(labelPeriodKind)
+      .filter((k): k is PeriodKind => k !== undefined),
+  );
+  const kinds = KIND_ORDER.filter((k) => present.has(k));
   held.set(entry, kinds);
   return kinds;
 }
@@ -57,11 +110,32 @@ function offeredKinds(lead: LeadProps, page: Page): readonly PeriodKind[] {
   return kinds;
 }
 
-/** The chosen kind when the page offers it, else the first it offers; null with none. */
+function compareScores(a: readonly number[], b: readonly number[]) {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** The chosen kind when the page offers it, else the richest offered kind (or first); null with none. */
 function selectedKind(lead: LeadProps, page: Page): PeriodKind | null {
   const kinds = offeredKinds(lead, page);
   const pick = chosen.get(lead.entry);
-  return pick !== undefined && kinds.includes(pick) ? pick : (kinds[0] ?? null);
+  if (pick !== undefined && kinds.includes(pick)) return pick;
+  if (!page.score || kinds.length <= 1) return kinds[0] ?? null;
+  let best = kinds[0] ?? null;
+  let bestScore: readonly number[] | null = null;
+  for (const kind of kinds) {
+    const view = { ...lead, entry: entryOfKind(lead.entry, kind, page.labels) };
+    const score = page.score(view, kind);
+    if (!bestScore || compareScores(score, bestScore) > 0) {
+      best = kind;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 function chooseKind(entry: OutputEntry, kind: PeriodKind) {
@@ -87,8 +161,7 @@ function useSelectedKind(lead: LeadProps, page: Page): PeriodKind | null {
   );
 }
 
-const kindOfLabel = (label: string): PeriodKind | undefined =>
-  periodKinds([{ label: label.split(" / ")[0] ?? label }])[0];
+const kindOfLabel = (label: string): PeriodKind | undefined => labelPeriodKind(label);
 
 /** `Period`, `Fiscal period`, and a pair table's `Current period` (its pair is of that period's kind). */
 const PERIOD_COLUMN = /^(?:fiscal |current )?period$/iu;
@@ -115,7 +188,11 @@ export function entryOfKind(
   kind: PeriodKind,
   labels: PeriodLabels = foundationLabels,
 ): OutputEntry {
-  if (heldKinds(entry, labels).length < 2) return entry;
+  const hasOtherKind = labels(entry).some((label) => {
+    const own = kindOfLabel(label);
+    return own !== undefined && own !== kind;
+  });
+  if (!hasOtherKind) return entry;
   const cache = views.get(entry) ?? new Map<PeriodKind, OutputEntry>();
   views.set(entry, cache);
   const known = cache.get(kind);
@@ -244,7 +321,7 @@ export function PagePeriods({ lead, page }: { lead: LeadProps; page: Page }) {
     <PeriodControl
       periods={page.labels(lead.entry).flatMap((label) => {
         const own = kindOfLabel(label);
-        return own !== undefined && kinds.includes(own) ? [{ label }] : [];
+        return own !== undefined && kinds.includes(own) ? [{ label, kind: WRITTEN_KIND[own] }] : [];
       })}
       value={kind}
       onChange={(next) => {

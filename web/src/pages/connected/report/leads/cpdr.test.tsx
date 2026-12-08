@@ -107,9 +107,9 @@ it("uses the written executive question and answer even when there is no locked 
   expect(questions.getAllByRole("link", { name: /^Source for/ })).toHaveLength(1);
   expect(questions.queryByText(/annual\.txt/)).toBeNull();
   const downside = within(screen.getByRole("region", { name: NAMES[1] })); // G-6
-  expect(downside.getByText("Traffic shock lifts leverage")).toBeVisible(); // C-S2-I2
-  fireEvent.click(downside.getByRole("button", { name: "Read more" })); // C-S2-I2
+  expect(downside.getByText("Traffic shock lifts leverage")).toBeVisible();
   expect(downside.getByText("A traffic shock would lift leverage.")).toBeVisible();
+  expect(downside.queryByRole("button", { name: "Read more" })).toBeNull();
 });
 
 it("keeps an older written synthesis and its catalyst gap in their fixed places", () => {
@@ -153,7 +153,8 @@ it("keeps dated catalysts in order, gaps in place and unrelated drawings under R
     ),
   );
   render(page(made));
-  assertOrder(["Research catalysts", "Findings", "Statements and records"]); // G-6
+  expect(document.getElementById("module-slot-research-findings")).toBeNull();
+  assertOrder(["Findings", "Research catalysts", "Statements and records"]); // G-6
   expect(screen.queryByRole("region", { name: NAMES[0] })).toBeNull(); // G-6
   const list = within(screen.getByRole("list", { name: NAMES[2] }));
   const events = list.getAllByRole("listitem");

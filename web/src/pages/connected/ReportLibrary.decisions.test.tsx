@@ -276,8 +276,7 @@ it("leaves the limitations out when the recorded hold's reason cannot be shown",
   expect(screen.queryByText(ELSEWHERE)).toBeNull(); // G-8: the pointer line is gone with the list
 });
 
-const BOTTOM_LINE_NOT_ON_PAGE =
-  "This page does not show a bottom line for the Committee decision module, because no clearance for it is recorded. Its other passages, such as its limitations, may be shown here; the Committee decision page shows its findings.";
+const BOTTOM_LINE_NOT_ON_PAGE = "Bottom line not shown on Overview — no clearance recorded.";
 
 it("says on Overview that an unheld module's bottom line is not shown on this page, and shows it on the module page it names", async () => {
   const data = fullSnapshot({ pathway: "credit_snapshot", lead: true });
@@ -286,6 +285,10 @@ it("says on Overview that an unheld module's bottom line is not shown on this pa
   const first = render(<ReportReader id="acme" mode="synthetic" />);
   await screen.findByText(LEAD);
   expect(screen.getByText(BOTTOM_LINE_NOT_ON_PAGE)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open Committee decision" })).toHaveAttribute(
+    "href",
+    "#modules/CP-6",
+  );
   expect(document.body.textContent).not.toMatch(/in this report|Add one percent of NAV/);
   first.unmount();
   window.history.replaceState(null, "", "/#modules/CP-6");

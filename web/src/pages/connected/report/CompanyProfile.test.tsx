@@ -181,3 +181,120 @@ it.each([
   expect(screen.getByText(shown ?? IN_EVIDENCE)).toBeVisible();
   expect(document.body.textContent).not.toMatch(/T4\.1[89]/);
 });
+
+it("C-10: binds company_description via tableId, snapshot fields, model tables, or prose and displays stated overview facts", () => {
+  // 1. tableId = company_description under a plain heading (e.g. Deploy VII / CP-OS register)
+  const taggedTable = table(
+    30,
+    ["Issuer", "Business description", "Country", "Sector"],
+    [
+      [
+        "Allison",
+        "Designs commercial-duty automatic transmissions.",
+        "United States",
+        "Automotive",
+      ],
+    ],
+  );
+  if (taggedTable.type === "table") taggedTable.tableId = "company_description";
+  draw([section("Company description", 29, [taggedTable])]);
+  expect(screen.getByText("Designs commercial-duty automatic transmissions.")).toBeVisible();
+  expect(screen.getByText("Automotive")).toBeVisible();
+  expect(screen.getByText("United States")).toBeVisible();
+  cleanup();
+
+  // 2. Company profile key-value variants + overview facts (Headquarters, End markets, Employees)
+  draw([
+    section("Company profile", 10, [
+      table(
+        12,
+        ["Field", "Value"],
+        [
+          ["Business description", "Manufactures heavy-duty drivetrains."],
+          ["End markets", "North America on-highway and global off-highway"],
+          ["Headquarters", "Indianapolis, Indiana"],
+          ["Employees", "3,700"],
+        ],
+      ),
+    ]),
+  ]);
+  expect(screen.getByText("Manufactures heavy-duty drivetrains.")).toBeVisible();
+  expect(screen.getByText(/North America on-highway and global off-highway/)).toBeVisible();
+  expect(screen.getByText(/Indianapolis, Indiana/)).toBeVisible();
+  expect(screen.getByText(/3,700/)).toBeVisible();
+  cleanup();
+
+  // 3. Company, business and revenue model table row ("Company description")
+  draw([
+    section("Company, business and revenue model", 40, [
+      table(
+        41,
+        ["Area", "Fact", "Period", "Category"],
+        [
+          [
+            "Company description",
+            "Supplies propulsion systems globally.",
+            "FY2025",
+            "Documentary Fact",
+          ],
+          [
+            "End markets / concentration",
+            "Defense and vocational trucks",
+            "FY2025",
+            "Documentary Fact",
+          ],
+        ],
+      ),
+    ]),
+  ]);
+  expect(screen.getByText("Supplies propulsion systems globally.")).toBeVisible();
+  expect(screen.getByText(/Defense and vocational trucks/)).toBeVisible();
+  cleanup();
+
+  // 4. Explicit ### Business description prose section when no register table is present
+  draw([
+    section("Business description", 50, [
+      {
+        type: "text",
+        line: 51,
+        end: 51,
+        text: "Produces commercial-duty transmissions for fleets worldwide.",
+      },
+    ]),
+  ]);
+  expect(
+    screen.getByText("Produces commercial-duty transmissions for fleets worldwide."),
+  ).toBeVisible();
+  cleanup();
+
+  // 5. Bare dash gap in company_description falls back to Company profile Headquarters
+  const sparseReg = table(
+    60,
+    ["Entity", "Business description", "Country", "Sector"],
+    [["Issuer", "Drivetrain specialist.", "—", "Industrials"]],
+  );
+  if (sparseReg.type === "table") sparseReg.tableId = "company_description";
+  draw([
+    section("Company description", 59, [sparseReg]),
+    section("Company profile", 62, [
+      table(63, ["Field", "Value"], [["Headquarters", "Indianapolis, Indiana"]]),
+    ]),
+  ]);
+  expect(screen.getByText("Indianapolis, Indiana")).toBeVisible();
+  cleanup();
+
+  // 6. Prose Business description ignores method notes and strips trailing Basis lines via readParagraph
+  draw([
+    section("Business description", 70, [
+      { type: "text", line: 71, end: 71, text: "Module status: complete" },
+      {
+        type: "text",
+        line: 72,
+        end: 73,
+        text: "Supplies commercial drivetrains globally.\nBasis: 10-K p. 4 [E1]",
+      },
+    ]),
+  ]);
+  expect(screen.getByText("Supplies commercial drivetrains globally.")).toBeVisible();
+  expect(screen.queryByText("Business description in Evidence")).toBeNull();
+});

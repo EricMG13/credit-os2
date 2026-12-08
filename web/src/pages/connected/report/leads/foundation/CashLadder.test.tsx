@@ -516,24 +516,32 @@ describe("cash ladder: other real handoffs and mutations", () => {
 
   // Rewritten to the ruling of 2026-11-25 (was "…drawn, latest first…": FY2024, FY2023, FY2022):
   // the ladders follow the one period order, oldest fiscal year first.
-  it("three periods: every stated period is drawn, oldest first; an all-gap period is its gap line", () => {
+  it("three periods: leading paired FY23–FY24 opens by default and FY22 sits in period tabs", () => {
     const { tile } = draw(threePeriodCp1());
     expect(tile.textContent).not.toContain("table view");
     expect(tile.textContent).toContain("Cash conversion · $m, FY22, FY23, FY24");
-    const ladders = [...tile.querySelectorAll("[data-ladder], [data-ladder-gap]")];
-    expect(
-      ladders.map(
-        (node) => node.getAttribute("data-ladder") ?? node.getAttribute("data-ladder-gap"),
-      ),
-    ).toEqual(["FY2022", "FY2023", "FY2024"]);
+    const periodTabs = () =>
+      within(
+        tile.querySelector('[role="group"][aria-label="Cash conversion periods"]') as HTMLElement,
+      ).getAllByRole("button");
+    expect(periodTabs().map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["FY23 · FY24", "true"],
+      ["FY22", "false"],
+    ]);
+    // Leading paired FY24 bars with FY23 beneath are open by default, only one waterfall mounted.
+    expect(tile.querySelectorAll("[data-ladder], [data-ladder-gap]")).toHaveLength(1);
     const first = (period: string) =>
       tile.querySelector(`[data-ladder="${period}"] rect[data-bar]`) ?? undefined;
     expect(num(first("FY2024"), "data-to")).toBe(4173);
-    expect(num(first("FY2023"), "data-to")).toBe(3395);
-    // No earlier period beneath: each period is its own ladder.
-    expect(tile.querySelectorAll("[data-prior]")).toHaveLength(0);
-    // FY2022 writes a stated gap on every row but its first level (Reported EBITDA, 2,646): the
-    // ladder draws that level, and the gap reason as written, in the FY2022 ladder. // C-S3-1
+    expect(parts(tile, "prior-value")[0]).toBe("3,395");
+    expect(tile.querySelectorAll("[data-prior]").length).toBeGreaterThan(0);
+
+    // Clicking the 3rd period tab (FY22) renders FY2022's standalone waterfall and gaps.
+    fireEvent.click(periodTabs()[1] as HTMLElement);
+    expect(periodTabs().map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["FY23 · FY24", "false"],
+      ["FY22", "true"],
+    ]);
     expect(tile.querySelector("[data-ladder-gap=FY2022]")).toBeNull(); // G-29, C-S7-9
     expect(num(first("FY2022"), "data-to")).toBe(2646); // G-29, C-S7-9
     const reasons = [...tile.querySelectorAll('[data-ladder="FY2022"] [data-part="reason"]')].map(
@@ -541,6 +549,11 @@ describe("cash ladder: other real handoffs and mutations", () => {
     );
     expect(reasons.length).toBeGreaterThan(0); // C-S3-1
     for (const reason of reasons) expect(reason).toContain("outside the comparison scope"); // C-S3-1
+    expect(first("FY2022")?.getAttribute("data-label")).toBe("EBITDA (Reported)");
+    expect(
+      tile.querySelector('[data-ladder="FY2022"] svg[role=img]')?.getAttribute("aria-label"),
+    ).toContain("EBITDA (Reported) 2,646");
+
     const rows = openTable(tile);
     expect(rows[0]).toEqual(["Step", "FY22", "FY23", "FY24", "Kind"]);
     // C-D3-3: one fixed first row, "EBITDA", each figure carrying its own basis word; no dash.
@@ -553,18 +566,9 @@ describe("cash ladder: other real handoffs and mutations", () => {
     ]);
     expect(rows.filter(([step]) => step?.startsWith("EBITDA"))).toHaveLength(1); // C-D3-3
     expect(rows[1]?.some((cell) => cell.includes("–"))).toBe(false); // C-D3-3
-    // Each period's first level names its own basis.
-    const firstLabel = (period: string) =>
-      tile.querySelector(`[data-ladder="${period}"] rect[data-bar]`)?.getAttribute("data-label");
-    expect(firstLabel("FY2022")).toBe("EBITDA (Reported)");
-    expect(firstLabel("FY2023")).toBe("EBITDA (Adjusted)");
-    expect(firstLabel("FY2024")).toBe("EBITDA (Adjusted)");
-    expect(
-      tile.querySelector('[data-ladder="FY2022"] svg[role=img]')?.getAttribute("aria-label"),
-    ).toContain("EBITDA (Reported) 2,646");
   });
 
-  it("an LTM and a forecast column: a ladder per period, fiscal years, then the LTM, then the forecast", () => {
+  it("an LTM and a forecast column: leading paired fiscal years open, LTM and forecast in tabs", () => {
     // The cash flow statement's FY2024 column is renamed FY2025E and its FY2023 column
     // LTM Jun-2025; EBITDA (Adjusted) still comes from the income statement's FY2023 and FY2024.
     const renamed = edited(cp1Entry(), (table, heading) =>
@@ -579,13 +583,22 @@ describe("cash ladder: other real handoffs and mutations", () => {
     );
     const { tile } = draw(renamed);
     expect(tile.textContent).toContain("Cash conversion · $m, FY23, FY24, LTM Jun-25, FY25E");
-    const ladders = [...tile.querySelectorAll("[data-ladder], [data-ladder-gap]")];
-    expect(
-      ladders.map(
-        (node) => node.getAttribute("data-ladder") ?? node.getAttribute("data-ladder-gap"),
-      ),
-    ).toEqual(["FY2023", "FY2024", "LTM Jun-2025", "FY2025E"]);
-    expect(tile.querySelectorAll("[data-prior]")).toHaveLength(0);
+    const tabs = () =>
+      within(
+        tile.querySelector('[role="group"][aria-label="Cash conversion periods"]') as HTMLElement,
+      ).getAllByRole("button");
+    expect(tabs().map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["FY23 · FY24", "true"],
+      ["LTM Jun-25", "false"],
+      ["FY25E", "false"],
+    ]);
+    expect(tile.querySelectorAll("[data-ladder]")).toHaveLength(1);
+    expect(tile.querySelector("[data-ladder='FY2024']")).not.toBeNull();
+    expect(tile.querySelectorAll("[data-prior]").length).toBeGreaterThan(0);
+    fireEvent.click(tabs()[1] as HTMLElement);
+    expect(tile.querySelector("[data-ladder='LTM Jun-2025']")).not.toBeNull();
+    fireEvent.click(tabs()[2] as HTMLElement);
+    expect(tile.querySelector("[data-ladder='FY2025E']")).not.toBeNull();
     const rows = openTable(tile);
     expect(rows[0]).toEqual(["Step", "FY23", "FY24", "LTM Jun-25", "FY25E", "Kind"]);
     expect(rows.find(([step]) => step === "Net Cash from Operating Activities")).toEqual([
@@ -861,5 +874,135 @@ describe("cash ladder: a period with no basis beside one with a basis (C-D3-3)",
       "410 Reported",
     ); // C-D3-3
     expect(tile.querySelectorAll("[data-ladder]")).toHaveLength(1); // C-D3-3
+  });
+});
+
+describe("cash ladder: 3+ period tabs and collapsed shared all-gap banners (C-06)", () => {
+  it("four periods with two interim 9M columns keep FY23–FY24 paired open and put 9M-25 / 9M-26 into tabs", () => {
+    const withInterim = edited(cp1Entry(), (table, heading) => {
+      if (heading !== "T4.4 Income statement" && heading !== CASH) return table;
+      return {
+        ...table,
+        headers: [table.headers[0] ?? "Line Item", "9M 2025", "9M 2026", ...table.headers.slice(1)],
+        rows: table.rows.map((row) => ({
+          ...row,
+          cells: [row.cells[0] ?? "", "100", "120", ...row.cells.slice(1)],
+        })),
+      };
+    });
+    const { tile } = draw(withInterim);
+    const group = tile.querySelector('[role="group"][aria-label="Cash conversion periods"]');
+    expect(group).not.toBeNull();
+    const tabs = within(group as HTMLElement).getAllByRole("button");
+    expect(tabs.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["FY23 · FY24", "true"],
+      ["9M-25", "false"],
+      ["9M-26", "false"],
+    ]);
+    expect(tile.querySelectorAll("[data-ladder]")).toHaveLength(1);
+    expect(tile.querySelector('[data-ladder="FY2024"] rect[data-prior]')).not.toBeNull();
+    fireEvent.click(tabs[2] as HTMLElement);
+    expect(tile.querySelector('[data-ladder="9M 2026"]')).not.toBeNull();
+  });
+
+  it("collapses repeated identical all-gap periods across 3+ periods into one shared gap banner while keeping distinct reasons separate", () => {
+    const withAllGapHistory = edited(cp1Entry(), (table, heading) => {
+      if (heading !== "T4.4 Income statement" && heading !== CASH) return table;
+      return {
+        ...table,
+        headers: [
+          table.headers[0] ?? "Line Item",
+          "FY2020",
+          "FY2021",
+          "FY2022",
+          ...table.headers.slice(1),
+        ],
+        rows: table.rows.map((row) => ({
+          ...row,
+          cells: [
+            row.cells[0] ?? "",
+            "Not supplied: pre-acquisition restated",
+            "Not supplied: outside comparison scope",
+            "Not supplied: outside comparison scope",
+            ...row.cells.slice(1),
+          ],
+        })),
+      };
+    });
+    const { tile } = draw(withAllGapHistory);
+    // Only one drawable paired view (FY23/FY24), so no empty tabs are offered for all-gap periods.
+    expect(tile.querySelector('[role="group"][aria-label="Cash conversion periods"]')).toBeNull();
+    expect(tile.querySelector('[data-ladder="FY2024"] rect[data-prior]')).not.toBeNull();
+    const banners = [...tile.querySelectorAll("[data-ladder-gap]")].map((node) => node.textContent);
+    expect(banners).toEqual([
+      "FY20: Not supplied: pre-acquisition restated",
+      "FY21, FY22: Not supplied: outside comparison scope",
+    ]);
+  });
+
+  it("preserves distinct gap reasons on paired FY23/FY24 when both are all-gaps alongside a drawable 3rd period", () => {
+    const allGapPaired = edited(cp1Entry(), (table, heading) => {
+      if (heading !== "T4.4 Income statement" && heading !== CASH) return table;
+      const gapFor = (header: string) =>
+        header === "FY2023"
+          ? "Not supplied: FY23 restated"
+          : header === "FY2024"
+            ? "Not supplied: FY24 pending audit"
+            : null;
+      return {
+        ...table,
+        headers: [...table.headers.slice(0, 3), "9M 2025", ...table.headers.slice(3)],
+        rows: table.rows.map((row) => ({
+          ...row,
+          cells: [
+            row.cells[0] ?? "",
+            gapFor(table.headers[1] ?? "") ?? row.cells[1] ?? "",
+            gapFor(table.headers[2] ?? "") ?? row.cells[2] ?? "",
+            "120",
+            ...row.cells.slice(3),
+          ],
+        })),
+      };
+    });
+    const { tile } = draw(allGapPaired);
+    expect(tile.querySelector('[role="group"][aria-label="Cash conversion periods"]')).toBeNull();
+    expect(tile.querySelector('[data-ladder="9M 2025"]')).not.toBeNull();
+    const banners = [...tile.querySelectorAll("[data-ladder-gap]")].map((node) => node.textContent);
+    expect(banners).toEqual([
+      "FY23: Not supplied: FY23 restated",
+      "FY24: Not supplied: FY24 pending audit",
+    ]);
+  });
+
+  it("collapses identical gap reasons across paired FY23/FY24 and a 3rd all-gap period alongside a drawable 4th period", () => {
+    const allGapThreeWithFourth = edited(cp1Entry(), (table, heading) => {
+      if (heading !== "T4.4 Income statement" && heading !== CASH) return table;
+      return {
+        ...table,
+        headers: [
+          table.headers[0] ?? "Line Item",
+          "FY2022",
+          ...table.headers.slice(1, 3),
+          "9M 2025",
+          ...table.headers.slice(3),
+        ],
+        rows: table.rows.map((row) => ({
+          ...row,
+          cells: [
+            row.cells[0] ?? "",
+            "Not supplied: outside comparison scope",
+            "Not supplied: outside comparison scope",
+            "Not supplied: outside comparison scope",
+            "120",
+            ...row.cells.slice(3),
+          ],
+        })),
+      };
+    });
+    const { tile } = draw(allGapThreeWithFourth);
+    expect(tile.querySelector('[role="group"][aria-label="Cash conversion periods"]')).toBeNull();
+    expect(tile.querySelector('[data-ladder="9M 2025"]')).not.toBeNull();
+    const banners = [...tile.querySelectorAll("[data-ladder-gap]")].map((node) => node.textContent);
+    expect(banners).toEqual(["FY22, FY23, FY24: Not supplied: outside comparison scope"]);
   });
 });

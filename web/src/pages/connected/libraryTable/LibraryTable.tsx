@@ -1,5 +1,14 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { DataTable, type DataTableSort } from "@/components/application/table/data-table";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
 import { TextLink, textLinkClass } from "@/pages/run/TextLink";
@@ -321,6 +330,51 @@ const toggled = (set: ReadonlySet<string>, id: string) => {
   return next;
 };
 
+const STAGE_LEGEND = [
+  ["R", "Report", "Published credit report readiness"],
+  ["F", "Forecast", "Financial forecast model availability"],
+  ["C", "Covenants", "Covenants and legal terms coverage"],
+  ["M", "Market", "Secondary market pricing match"],
+  ["S", "Signal", "Recent issuer news signal updates"],
+] as const;
+
+const readScrollEdges = (el: HTMLElement | null) =>
+  el
+    ? { left: el.scrollLeft > 1, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1 }
+    : { left: false, right: false };
+
+function StageBadgeLegend() {
+  return (
+    <div
+      role="group"
+      aria-label="Stage badge legend"
+      className="flex flex-wrap items-center gap-3 text-caption text-text-secondary"
+    >
+      {STAGE_LEGEND.map(([letter, meaning, detail]) => (
+        <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
+          <TooltipTrigger
+            aria-label={`${letter}: ${meaning} — ${detail}`}
+            className="inline-flex min-h-8 cursor-default items-center gap-1 rounded-ds-xs px-1.5 py-0.5 text-caption text-text-secondary outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
+          >
+            <span
+              title={`${letter}: ${meaning} — ${detail}`}
+              className="inline-flex items-center gap-1"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-flex min-w-5 items-center justify-center rounded-ds-xs border border-border-hairline bg-surface-subtle px-1 text-caption font-semibold text-text-primary"
+              >
+                {letter}
+              </span>
+              <span>{meaning}</span>
+            </span>
+          </TooltipTrigger>
+        </Tooltip>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The Library on the table: rows sorted, grouped by Sector L1 and windowed inside one scroll box, so
  * a 300-issuer library draws a few dozen rows.
@@ -342,6 +396,7 @@ export function LibraryTable({
   const [measured, setMeasured] = useState<Measured>(FIRST_MEASURE);
   const [runsHeights, setRunsHeights] = useState<Record<string, number>>({});
   const [boxHeight, setBoxHeight] = useState(MIN_BOX_HEIGHT);
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   const load = useScopedSnapshots();
   const hasSignal = useHasSignal();
 
@@ -410,6 +465,11 @@ export function LibraryTable({
     }
   }, [measured, runsHeights, expanded.size, display, rowWindow.start, rowWindow.end, capped]);
 
+  const syncScrollEdges = useCallback(() => {
+    const next = readScrollEdges(box.current);
+    setScrollEdges((held) => (held.left === next.left && held.right === next.right ? held : next));
+  }, []);
+
   // The box follows window resizes and height changes of bars above it (the initial fit ran above).
   useLayoutEffect(() => {
     const fit = () => {
@@ -417,12 +477,18 @@ export function LibraryTable({
       if (!element) return;
       const next = readBoxHeight(element, BOTTOM_GAP, MIN_BOX_HEIGHT);
       setBoxHeight((held) => (held === next ? held : next));
+      syncScrollEdges();
     };
+    syncScrollEdges();
     window.addEventListener("resize", fit);
-    // Anything drawn above the box (the notice, the filter bar as it wraps) moves its top.
+    // Anything drawn above the wrapper (legend, notice, filter bar as it wraps) moves its top.
     const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    if (box.current) resizes?.observe(box.current);
+    if (box.current?.firstElementChild?.nextElementSibling) {
+      resizes?.observe(box.current.firstElementChild.nextElementSibling);
+    }
     for (
-      let above = box.current?.previousElementSibling;
+      let above = box.current?.parentElement?.previousElementSibling;
       above;
       above = above.previousElementSibling
     )
@@ -431,7 +497,41 @@ export function LibraryTable({
       window.removeEventListener("resize", fit);
       resizes?.disconnect();
     };
-  }, [capped]); // the notice sits above the box: fit again when it appears or goes
+  }, [capped, completeness, display.length, syncScrollEdges]); // track layout, filter bar, and scroll width changes
+
+  const scrollColumns = (delta: number) => {
+    const element = box.current;
+    if (!element) return;
+    const maxScroll = Math.max(0, element.scrollWidth - element.clientWidth);
+    element.scrollLeft = Math.max(0, Math.min(maxScroll, element.scrollLeft + delta));
+    syncScrollEdges();
+  };
+
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const handleRegionClick = (event: globalThis.MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (window.getSelection()?.toString()) return;
+      if (
+        target.closest(
+          'a, button, input, select, textarea, summary, [role="button"], [role="link"], [role="dialog"]',
+        )
+      ) {
+        return;
+      }
+      const rowEl = target.closest("tbody tr");
+      const toggle = rowEl?.querySelector<HTMLButtonElement>(
+        '[role="rowheader"] button[aria-expanded]',
+      );
+      toggle?.click();
+    };
+    element.addEventListener("click", handleRegionClick);
+    return () => {
+      element.removeEventListener("click", handleRegionClick);
+    };
+  }, []);
 
   const context = useMemo<RenderContext>(
     () => ({
@@ -465,6 +565,9 @@ export function LibraryTable({
     drawn: `${String(rowWindow.start)}:${String(rowWindow.end)}`,
   });
 
+  const hasOverflow = scrollEdges.left || scrollEdges.right;
+  const showToolbar = Boolean(completeness) || hasOverflow;
+
   return (
     <>
       {capped ? (
@@ -473,36 +576,90 @@ export function LibraryTable({
           see the rest.
         </p>
       ) : null}
+      {showToolbar ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {completeness ? <StageBadgeLegend /> : <span />}
+          {hasOverflow ? (
+            <div
+              className="flex items-center gap-1.5"
+              role="group"
+              aria-label="Horizontal columns scroll"
+            >
+              <button
+                type="button"
+                aria-label="Scroll columns left"
+                disabled={!scrollEdges.left}
+                onClick={() => {
+                  scrollColumns(-320);
+                }}
+                className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                ← Left
+              </button>
+              <button
+                type="button"
+                aria-label="Scroll columns right"
+                disabled={!scrollEdges.right}
+                onClick={() => {
+                  scrollColumns(320);
+                }}
+                className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                More columns →
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <div
-        ref={setBox}
-        role="region"
-        aria-label="Library"
-        // The grid inside is the one tab stop (Home and End act on it); a second stop here would repeat its name.
-        style={{
-          height: boxHeight,
-          ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
-        }}
-        // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
-        className="overflow-auto outline-focus-ring [overflow-anchor:none] [&_table:focus-visible]:outline-2 [&_table:focus-visible]:outline-focus-ring"
-        {...keys}
+        data-scroll-left={String(scrollEdges.left)}
+        data-scroll-right={String(scrollEdges.right)}
+        className="relative min-w-0"
       >
-        <div aria-hidden="true" style={{ height: rowWindow.before }} />
-        <DataTable
-          label="Library"
-          columns={columns}
-          rows={slice}
-          rowId={(shown) => shown.id}
-          sort={sort}
-          onSortChange={(next) => {
-            setSort(toLibrarySort(next));
+        <div
+          ref={setBox}
+          role="region"
+          aria-label="Library"
+          onScroll={syncScrollEdges}
+          // The grid inside is the one tab stop (Home and End act on it); a second stop here would repeat its name.
+          style={{
+            height: boxHeight,
+            ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
           }}
-          rowHeight={36}
-          stickyHeader
-          fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
-          rowCount={display.length + 1}
-          rowIndex={ariaIndex}
-        />
-        <div aria-hidden="true" style={{ height: rowWindow.after }} />
+          // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
+          className='min-w-0 overflow-auto outline-focus-ring [overflow-anchor:none] [&_tbody_tr:has([role="rowheader"]_button[aria-expanded])]:cursor-pointer [&_tbody_tr:has([role="rowheader"]_button[aria-expanded]):hover]:bg-surface-subtle/50 [&_table:focus-visible]:outline-2 [&_table:focus-visible]:outline-focus-ring'
+          {...keys}
+        >
+          <div aria-hidden="true" style={{ height: rowWindow.before }} />
+          <DataTable
+            label="Library"
+            columns={columns}
+            rows={slice}
+            rowId={(shown) => shown.id}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(toLibrarySort(next));
+            }}
+            rowHeight={36}
+            stickyHeader
+            fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
+            rowCount={display.length + 1}
+            rowIndex={ariaIndex}
+          />
+          <div aria-hidden="true" style={{ height: rowWindow.after }} />
+        </div>
+        {scrollEdges.left ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-[var(--cs-surface)] to-transparent"
+          />
+        ) : null}
+        {scrollEdges.right ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--cs-surface)] to-transparent"
+          />
+        ) : null}
       </div>
     </>
   );

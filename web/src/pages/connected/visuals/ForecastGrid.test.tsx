@@ -197,3 +197,16 @@ it("draws a band once where its only column carries the band's own name", () => 
     .map((cell) => cell.getAttribute("aria-label") ?? cell.textContent);
   expect(cells).toEqual([`n.a. ${NOT_WRITTEN}`, "10", "Show sources for Revenue"]);
 });
+
+it("adds breathing padding on gap-hatch badges and explicit horizontal scroll class + cue", () => {
+  draw([row("Revenue", [gap(NOT_WRITTEN), { status: "value", exact: 10.25, display: "10.3" }])]);
+  const hatch = screen.getByRole("table", { name: "Forecast grid" }).querySelector(".gap-hatch");
+  const badge = hatch?.querySelector("span.rounded-ds-xs");
+  expect(badge).not.toBeNull();
+  expect(badge?.className).toContain("py-0.5");
+  expect(badge?.className).toContain("px-1.5");
+  expect(screen.getByRole("cell", { name: "10.3" })).toHaveAttribute("title", "10.25");
+  const region = screen.getByRole("region", { name: "Forecast grid table" });
+  expect(region.className).toContain("overflow-auto");
+  expect(region.className).toContain("overflow-x-auto");
+});

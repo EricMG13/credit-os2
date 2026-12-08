@@ -57,6 +57,14 @@ const DESC: Record<Key, (c?: CompletenessChip, sig?: Sig) => ReturnType<typeof m
   },
 };
 
+const STAGE_DESC: Readonly<Record<Key, string>> = {
+  R: "Published credit report readiness",
+  F: "Financial forecast model availability",
+  C: "Covenants and legal terms coverage",
+  M: "Secondary market pricing match",
+  S: "Recent issuer news signal updates",
+};
+
 /** Compact 5-chip coverage completeness indicator (R | F | C | M | S). */
 export function CompletenessChips({
   record,
@@ -70,7 +78,7 @@ export function CompletenessChips({
       {KEYS.map((k) => {
         const d = DESC[k](record[k], signalState);
         return (
-          <Tooltip key={k} title={d.label} placement="top">
+          <Tooltip key={k} title={d.label} description={STAGE_DESC[k]} placement="top">
             <TooltipTrigger
               aria-label={d.label}
               data-chip={k}
@@ -78,7 +86,12 @@ export function CompletenessChips({
               data-chip-tone={d.tone}
               className={cx(CHIP, TONES[d.tone])}
             >
-              {k}
+              <span
+                title={d.label}
+                className="inline-flex h-full w-full items-center justify-center"
+              >
+                {k}
+              </span>
             </TooltipTrigger>
           </Tooltip>
         );

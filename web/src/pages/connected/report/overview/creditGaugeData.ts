@@ -91,6 +91,9 @@ export function statedNetProForma(point: Point | undefined) {
 const ordinaryMaintenance = (test: HeadroomTest) =>
   /\bmaintenance\b/i.test(test.label) && !/\b(?:alternative|acquisition)\b/i.test(test.label);
 
+const INCURRENCE_BASKET =
+  /\b(?:incurrence|restricted payments?|rp baskets?|incremental|ratio debt)\b/i;
+
 function relativeRoom(test: HeadroomTest) {
   if (test.current.value === null) return null;
   const written = /^([+−-]?\d+(?:\.\d+)?)\s*(x|%)$/i.exec(test.headroom ?? "");
@@ -137,16 +140,19 @@ export function overviewCovenant(view: ReportView) {
   const tests = written.filter(
     (test) => /^x$/i.test(test.unit.trim()) && test.threshold.value !== null,
   );
+  const maintenance = tests.filter(ordinaryMaintenance);
+  const nonIncurrence = tests.filter((t) => !INCURRENCE_BASKET.test(t.label));
+  const pool =
+    maintenance.length > 0 ? maintenance : nonIncurrence.length > 0 ? nonIncurrence : tests;
   let closest: { test: HeadroomTest; room: RelativeRoom } | undefined;
-  for (const test of tests) {
+  for (const test of pool) {
     const room = relativeRoom(test);
     if (room && (!closest || compareRoom(room, closest.room) < 0)) closest = { test, room };
   }
-  const maintenance = tests.filter(ordinaryMaintenance);
   const test =
     closest?.test ??
     (maintenance.length === 1 ? maintenance[0] : undefined) ??
-    (tests.length === 1 ? tests[0] : undefined);
+    (pool.length === 1 ? pool[0] : undefined);
   return {
     entry: source.entry,
     line: test?.line ?? source.table.line,
@@ -179,7 +185,7 @@ const covenantText = (text: string | undefined) => displayNumber(text?.replace(/
 
 /**
  * Every reading the credit gauges draw, with the text of each figure as drawn (null or undefined
- * where none is). The strip draws from this, and so does the comparison in `drawnFigures.ts`.
+ * where none is). The strip draws from this.
  */
 export function overviewGauges(view: ReportView) {
   const gross = overviewCreditReading(view, "gross");

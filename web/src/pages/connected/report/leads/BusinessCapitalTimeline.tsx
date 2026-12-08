@@ -39,13 +39,13 @@ function CapitalFigures({ data, href }: { data: Capital | null; href: Href }) {
   const earlierLabel =
     earlier &&
     (data.earlier.length === 1
-      ? `${earlier.date} · ${earlier.event}`
+      ? `${periodLabel(earlier.date)} · ${earlier.event}`
       : `${String(data.earlier.length)} earlier events · see Table`);
   return (
     <div className="grid min-w-0 gap-5">
       {data.recent.length || data.earlier.length ? (
         <section aria-label="24-month capital timeline" className="pr-2">
-          <p className="sr-only">{`24-month window from ${data.start.date} to ${data.end.date}.`}</p>
+          <p className="sr-only">{`24-month window from ${data.start.label} to ${data.end.label}.`}</p>
           <CapitalTimeline
             start={data.start}
             end={data.end}

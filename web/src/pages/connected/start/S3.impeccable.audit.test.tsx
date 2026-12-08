@@ -6,7 +6,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
 import { setUpConnectedPage, standingApart } from "./connectedTesting";
-import { FROM_REFUSAL, type IntakeView, type Review } from "./intake";
+import {
+  FROM_REFUSAL,
+  PREFLIGHT_GUIDANCE,
+  STEP_GUIDANCE,
+  type IntakeView,
+  type Review,
+} from "./intake";
+import { IntakePanels } from "./IntakePanels";
 import { PurposeFields } from "./PurposeStep";
 import { ReviewConfirmation } from "./ReviewStep";
 
@@ -201,8 +208,80 @@ describe("L4 (E-ST-05): the review-only span", () => {
       "Ask the person running Credit OS to start the service with --copilot-preflight.",
     );
     expect(cost).not.toContain("You can prepare and review this run");
-    expect(cost).not.toContain("Paid Submit needs a verified Copilot model and effort.");
+    expect(cost).not.toContain("Paid Submit needs a verified model and effort.");
     expect(cost).not.toContain("Refreshing or leaving");
+  });
+
+  it("removes Copilot jargon from PREFLIGHT_GUIDANCE and IntakePanels readiness row", () => {
+    expect(PREFLIGHT_GUIDANCE).toContain("Paid Submit needs a verified model and effort.");
+    expect(PREFLIGHT_GUIDANCE).not.toMatch(/verified Copilot/i);
+    expect(STEP_GUIDANCE.purpose).toMatch(/USD cap|maximum spend/i);
+    const view = {
+      ...purposeView("credit_snapshot", false),
+      step: "documents",
+      canRead: false,
+      documentRows: [],
+      inspected: new Map(),
+      ignored: new Map(),
+      shownDocs: [],
+      repeatedContent: new Map(),
+      publicFilings: { open: false, openPanel: vi.fn(), busy: false },
+      comparison: { name: "", holds: "", files: [], fileProblem: "" },
+      standing: { problem: "", working: {}, notes: {} },
+      identity: { issuer_name: "", issuer_id: "" },
+      issuerId: "",
+      submittedBy: "",
+      requested: ["CP-0"],
+      read: false,
+      inspections: 0,
+      attachments: {},
+      fileChoices: {},
+      legal: "none",
+      analystNote: "",
+      newest: "",
+      forms: {},
+      rawModuleOptions: undefined,
+      carriedAssumptionPins: [],
+      valuation: {},
+      moduleOptions: {},
+      assumptions: {},
+      copilotModels: { gpt: ["balanced"] },
+      model: "gpt",
+      effort: "balanced",
+      turns: "32",
+    } as unknown as IntakeView;
+    render(
+      <IntakePanels
+        step="documents"
+        error=""
+        otherProblems={[]}
+        accepted={new Set()}
+        approved={false}
+        checksComplete
+        submitUncertain={false}
+        capText="USD 30.00"
+        cap={30}
+        synthetic={false}
+        view={view}
+        folderInput={{ current: null }}
+        title="Documents"
+        previous={null}
+        next="Continue to purpose"
+        readiness={[]}
+        focusHeading={false}
+        onAccept={vi.fn()}
+        onApprove={vi.fn()}
+        onEdit={vi.fn()}
+        onModules={vi.fn()}
+        onSubmit={vi.fn()}
+        onAdvance={vi.fn()}
+        onPrevious={vi.fn()}
+      />,
+    );
+    const rail = screen.getByRole("complementary", { name: "Readiness" });
+    expect(within(rail).getByText("Verified model and effort")).toBeVisible();
+    expect(rail.textContent).not.toMatch(/Copilot/i);
+    expect(within(rail).getByText(/set at Step 2/i)).toBeVisible();
   });
 });
 

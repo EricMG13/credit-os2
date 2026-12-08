@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
 import { serviceText } from "../api";
 import { dec } from "../coverage/coverageMath";
 import { useWidth } from "../coverage/useWidth";
@@ -239,8 +240,16 @@ function deriveTransitionPoints(
   return { wp, pts, hasChart };
 }
 
-function HistogramBars({ counts, maxC }: { counts: Map<string, number>; maxC: number }) {
-  return [...RATINGS, "NR"].map((l) => {
+function HistogramBars({
+  buckets,
+  counts,
+  maxC,
+}: {
+  buckets: readonly string[];
+  counts: Map<string, number>;
+  maxC: number;
+}) {
+  return buckets.map((l) => {
     const c = counts.get(l) ?? 0;
     const st = { width: `${String(Math.max(4, Math.round((c / maxC) * 100)))}%` };
     return (
@@ -404,6 +413,7 @@ export function MonitorRatingTabbedCard(
 ) {
   const [tab, setTab] = useState<TabId>("histogram");
   const [selWin, setSelWin] = useState<WinId | null>(null);
+  const [showEmptyBuckets, setShowEmptyBuckets] = useState(false);
   const [plotRef, plotWidth] = useWidth<HTMLDivElement>(460);
   const history = p.monitor?.ratingTransitions ?? null;
   const idxRows: readonly IndexStatRow[] = p.monitor?.indexStatistics ?? [];
@@ -423,6 +433,10 @@ export function MonitorRatingTabbedCard(
     p.portfolioActive,
   );
   const view = tab === "histogram" || (tab === "transitions" && hasChart) ? "chart" : "table";
+  const allBuckets = [...RATINGS, "NR"];
+  const populatedBuckets = allBuckets.filter((l) => (counts.get(l) ?? 0) > 0);
+  const emptyBucketCount = allBuckets.length - populatedBuckets.length;
+  const visibleBuckets = showEmptyBuckets ? allBuckets : populatedBuckets;
   return (
     <WorkbenchBentoCard
       title="Ratings & index"
@@ -446,10 +460,34 @@ export function MonitorRatingTabbedCard(
             </Tab>
           ))}
         </TabList>
-        <TabPanel id="histogram">
-          <div ref={plotRef} data-plot-width={plotWidth} className={P_GRID}>
-            <HistogramBars counts={counts} maxC={maxC} />
-          </div>
+        <TabPanel id="histogram" className="grid gap-2">
+          {visibleBuckets.length > 0 ? (
+            <div ref={plotRef} data-plot-width={plotWidth} className={P_GRID}>
+              <HistogramBars buckets={visibleBuckets} counts={counts} maxC={maxC} />
+            </div>
+          ) : (
+            <p className={M}>No rated issuers in scope.</p>
+          )}
+          {emptyBucketCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-caption text-text-small-strong">
+                {showEmptyBuckets
+                  ? `Showing all ${String(allBuckets.length)} rating buckets`
+                  : `${String(emptyBucketCount)} empty rating ${emptyBucketCount === 1 ? "bucket" : "buckets"} hidden`}
+              </span>
+              <Button
+                size="sm"
+                color="tertiary"
+                className="min-h-8 min-w-8"
+                aria-expanded={showEmptyBuckets}
+                onPress={() => {
+                  setShowEmptyBuckets((prev) => !prev);
+                }}
+              >
+                {showEmptyBuckets ? "Hide empty rating buckets" : "Show empty rating buckets"}
+              </Button>
+            </div>
+          )}
         </TabPanel>
         <TabPanel id="transitions" className="grid gap-2 text-small tabular-nums">
           <TransitionsPanel

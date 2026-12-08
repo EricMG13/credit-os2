@@ -6,6 +6,7 @@ import type { Snapshot } from "../../publishedReport";
 import { entry, table } from "../overview/rows.fixture";
 import { BusinessLead } from "./cp1a";
 import { bottomLine, EVENT_HEADERS, leadProps, tableSection } from "./lead.fixture";
+import { modulePage } from "./lead.page";
 import { proofHandoff } from "./proof.fixture";
 import type { LeadProps } from "./types";
 import { regionNamed } from "../regionQueries";
@@ -106,14 +107,16 @@ it("draws the operating model map as the module wrote it, with a table view", ()
   expect(within(tile).getByRole("cell", { name: "Synthetic B" })).toBeVisible();
 });
 
-it("keeps the revenue gap, ownership, history and written transaction in separate slots", () => {
-  render(<BusinessFixture {...leadProps(business({ op: OP, own: OWN, prose: true }))} />);
+it("keeps the revenue gap, ownership, history and written transaction in separate sections", () => {
+  render(modulePage(business({ op: OP, own: OWN, prose: true }), "CP-1A", "Business & governance"));
   // G-6: the revenue mix slot read nothing, so it draws no card (and no zero).
   expect(screen.queryByRole("region", { name: "Revenue mix" })).toBeNull(); // G-6
+  expect(document.getElementById("module-slot-findings")).toBeNull();
+  expect(BusinessLead.slots?.some(({ id }) => id === "findings")).toBe(false);
   const own = screen.getByRole("list", { name: "Ownership and control" });
   expect(within(own).getByText("Synthetic C")).toBeVisible();
-  const findings = within(regionNamed("Findings")); // G-6
-  const detail = findings.getByText(/A USD 3,000 million secured issue/);
+  const commentary = within(regionNamed("Analytical commentary"));
+  const detail = commentary.getByText(/A USD 3,000 million secured issue/);
   expect(detail).toBeVisible(); // C-S2-I2
   expect(detail.closest("details")).toBeNull(); // C-S2-I2
   const history = within(regionNamed("Capital allocation")); // G-6
@@ -573,4 +576,76 @@ it("joins operating outcomes from the same saved map and keeps unsupported links
   expect(lane.getByText("Credit risk")).toBeVisible();
   fireEvent.click(operating.getByRole("button", { name: "Table" }));
   expect(operating.getByRole("cell", { name: "Unclassified result" })).toBeVisible();
+});
+
+it("C-10: reads debt instruments from Transaction and capital allocation summary and supports bn/billions without colons", () => {
+  const made = business({ own: OWN });
+  made.sections.push(
+    tableSection(
+      "Transaction and capital allocation summary",
+      table(
+        70,
+        ["Transaction", "Status", "Credit relevance", "Source"],
+        [
+          [
+            "New senior secured notes, USD 2.0bn due 2033",
+            "Historical — completed",
+            "Refinancing capacity",
+            "Filing p.12",
+          ],
+          [
+            "Incremental Term Loan B (USD 500 million)",
+            "Historical — issued",
+            "Funds acquisition",
+            "Filing p.14",
+          ],
+          [
+            "Subordinated debt repayment, USD 410 million",
+            "Historical — repaid",
+            "Deleveraging",
+            "Filing p.15",
+          ],
+        ],
+      ),
+    ),
+  );
+  render(<BusinessFixture {...leadProps(made)} />);
+  const structure = within(regionNamed("Corporate and debt structure"));
+  const debtSection = within(structure.getByRole("region", { name: "Debt instruments by issuer" }));
+  expect(debtSection.getByText("$2,000m")).toBeVisible();
+  expect(debtSection.getByText("$500m")).toBeVisible();
+  expect(debtSection.queryByText("$410m")).toBeNull();
+});
+
+it("ignores lowercase 'for 150 million' in debt titles and extracts amount when colon follows embedded money", () => {
+  const made = business({ own: OWN });
+  made.sections.push(
+    tableSection(
+      "Transaction and capital allocation summary",
+      table(
+        70,
+        ["Transaction", "Status", "Credit relevance", "Source"],
+        [
+          [
+            "New senior secured notes (USD 2.0bn): refinancing",
+            "Historical — issued",
+            "Refinancing capacity",
+            "Filing p.12",
+          ],
+          [
+            "Senior notes for 150 million cash",
+            "Historical — issued",
+            "Working capital",
+            "Filing p.14",
+          ],
+        ],
+      ),
+    ),
+  );
+  render(<BusinessFixture {...leadProps(made)} />);
+  const structure = within(regionNamed("Corporate and debt structure"));
+  const debtSection = within(structure.getByRole("region", { name: "Debt instruments by issuer" }));
+  expect(debtSection.getByText("New senior secured notes")).toBeVisible();
+  expect(debtSection.getByText("$2,000m")).toBeVisible();
+  expect(debtSection.queryByText("FOR 150m")).toBeNull();
 });

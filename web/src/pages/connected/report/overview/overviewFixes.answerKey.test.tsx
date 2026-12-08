@@ -112,14 +112,22 @@ function renderCall() {
 
 const classes = (el: Element) => (el.getAttribute("class") ?? "").split(/\s+/);
 
-it("draws every Overview summary at the 32 px target (min-h-8, centred flex)", () => {
-  const summaries = renderCall().querySelectorAll("summary");
-  expect(summaries.length).toBeGreaterThan(0);
-  for (const summary of summaries) {
-    const c = classes(summary);
-    expect(c, summary.textContent).toContain("min-h-8");
-    expect(c, summary.textContent).toContain("items-center");
-    expect(c.includes("inline-flex") || c.includes("flex"), summary.textContent).toBe(true);
+// Re-keyed under docs/rulings/2026-12-08-shaped-credit-narrative.md: CallRow prose renders open
+// without <details><summary>; any disclosure or summary control still keeps the 32 px min-h-8 target.
+it("renders CallRow lead open without hiding behind summary, and keeps any summary/disclosure at 32 px (min-h-8)", () => {
+  const root = renderCall();
+  expect(root.textContent).toContain("Interest cover is thin at 3.1x");
+  expect(root.textContent).toContain("Cover of 3.1x leaves little room for a miss.");
+  expect(root.querySelector("details")).toBeNull();
+  // Non-vacuity: the lead no longer draws a summary, so the 32 px loop also covers the row's
+  // in-page links; it must find at least one control to check.
+  const controls = root.querySelectorAll("summary, button[aria-expanded], a[href^='#']");
+  expect(controls.length).toBeGreaterThan(0);
+  for (const control of controls) {
+    const c = classes(control);
+    expect(c, control.textContent).toContain("min-h-8");
+    expect(c, control.textContent).toContain("items-center");
+    expect(c.includes("inline-flex") || c.includes("flex"), control.textContent).toBe(true);
   }
 });
 

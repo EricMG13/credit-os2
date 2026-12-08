@@ -453,7 +453,6 @@ describe("SourceReadinessLead", () => {
         "Readiness by area",
         "Key evidence located and conflicts",
         "Source dates",
-        "Findings",
       ];
       // G-6: only the cards a handoff fills are drawn, each in its declared place.
       const slots = titles
@@ -582,5 +581,10 @@ describe("SourceReadinessLead", () => {
     expect(reason.closest(".col-span-2")?.className).toContain("@min-[52rem]:col-span-1");
     // Text on a phone is the page's caption size or larger, never smaller.
     expect(row.querySelector("[class*='text-[']")).toBeNull();
+  });
+  it("W-11: gives Source dates a full-width bento card so timeline labels have room", () => {
+    lead(cp0Entry());
+    const card = regionNamed("Source dates");
+    expect(card).toHaveClass("col-span-12");
   });
 });

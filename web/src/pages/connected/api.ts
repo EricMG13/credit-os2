@@ -283,7 +283,7 @@ export type ConnectedRun = {
   module_outputs?:
     | {
         module: string;
-        assessment: "not-assessable" | "readable" | null;
+        assessment: "not-assessable" | "delivered-with-gaps" | "readable" | null;
         provenance: "retained-response" | "new-response" | null;
         response_sha256: string | null;
       }[]
@@ -329,6 +329,8 @@ type ReportEntry = {
   pathway: string;
   /** Designated published outputs explicitly marked not assessable; absent in older replies. */
   not_assessable?: string[];
+  /** Designated published outputs delivered with chart gaps or Restricted/Draft Only status. */
+  delivered_with_gaps?: string[];
 };
 export class RequestError extends Error {
   constructor(
@@ -1111,6 +1113,14 @@ export function moduleCodeName(code: string, pathway?: string | null): string | 
  */
 export function moduleName(id: string, pathway?: string | null) {
   return moduleCodeName(id, pathway) ?? (/^(?:CP-[A-Z0-9]+|\s*)$/.test(id) ? UNNAMED_MODULE : id);
+}
+
+/** Reader-safe URL slug for a module display name (e.g. "Issuer news" -> "issuer-news"). */
+export function moduleSlug(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 /**

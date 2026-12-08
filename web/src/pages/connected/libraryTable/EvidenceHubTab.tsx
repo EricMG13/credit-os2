@@ -1,6 +1,5 @@
 import { useCallback, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
-import { ChartTable } from "@/components/chart/ChartTable";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
@@ -31,6 +30,11 @@ const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   "htm.jsonl": "HTML (extracted)",
   "html.jsonl": "HTML (extracted)",
 };
+const RAW_EXTRACTED_SUFFIX = /(?:\.html?)?\.jsonl$/i;
+const displayDocumentName = (raw: string) => {
+  const cleaned = raw.trim().replace(RAW_EXTRACTED_SUFFIX, "");
+  return cleaned || raw;
+};
 const documentTypeLabel = (raw: string) => DOCUMENT_TYPE_LABELS[raw.trim().toLowerCase()] ?? raw;
 const labelFor = (doc: EvidenceDocument) =>
   `Open Evidence for ${doc.documentName}, ${doc.issuerName}`;
@@ -47,30 +51,14 @@ async function loadEvidence(signal: AbortSignal, query = ""): Promise<EvidenceRe
 type Results = { reply: EvidenceReply; filters: EvidenceFilters; onClear: () => void };
 
 function EvidenceResults({ reply, filters, onClear }: Results) {
-  const rows = reply.documents
-    .filter((doc) => matchesEvidenceDoc(doc, filters))
-    .map((doc) => ({
-      label: doc.date ?? "–",
-      cells: [
-        doc.documentName,
-        doc.issuerName,
-        documentTypeLabel(doc.documentType),
-        doc.runAsOf,
-        doc.source,
-      ],
-      end: (
-        <Button color="link-gray" size="sm" href={doc.evidenceUrl} aria-label={labelFor(doc)}>
-          Open Evidence
-        </Button>
-      ),
-    }));
-  const status = `Showing ${String(rows.length)} of ${String(reply.totalCount)} document${reply.totalCount === 1 ? "" : "s"}`;
+  const docs = reply.documents.filter((doc) => matchesEvidenceDoc(doc, filters));
+  const status = `Showing ${String(docs.length)} of ${String(reply.totalCount)} document${reply.totalCount === 1 ? "" : "s"}`;
   return (
     <>
       <p role="status" className="m-0 text-small text-text-secondary tabular-nums">
         {status}
       </p>
-      {rows.length === 0 ? (
+      {docs.length === 0 ? (
         <CleanEmptyState
           title="No documents match these filters."
           description="Clear filters to see all documents."
@@ -83,7 +71,65 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
           className="cs-cov-table-wrap rounded-ds-md border border-border-hairline [&_td]:text-left! [&_th]:text-left! [&>div]:overflow-visible"
           {...scrollRegion(true, "Evidence hub table")}
         >
-          <ChartTable caption="Evidence hub" head={HEADINGS} rows={rows} endHeading="Evidence" />
+          <div className="relative overflow-x-auto">
+            <table className="w-full border-collapse text-body">
+              <caption className="sr-only">Evidence hub</caption>
+              <thead>
+                <tr className="border-b-2 border-border-hairline">
+                  {HEADINGS.map((heading, index) => (
+                    <th
+                      key={heading}
+                      scope="col"
+                      className={`px-3 py-2 font-medium whitespace-nowrap text-text-tertiary ${index === 0 ? "sticky left-0 bg-surface-card text-left" : "text-left"}`}
+                    >
+                      {heading}
+                    </th>
+                  ))}
+                  <th scope="col" className="w-9 py-2 pl-2 font-medium text-text-tertiary">
+                    <span className="sr-only">Evidence</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {docs.map((doc) => (
+                  <tr
+                    key={`${doc.runFolder}:${doc.documentName}:${doc.source}`}
+                    className="group/trace relative border-b border-border-hairline"
+                  >
+                    <th
+                      scope="row"
+                      className="sticky left-0 bg-surface-card px-3 py-2 text-left font-medium whitespace-nowrap tabular-nums"
+                    >
+                      {doc.date ?? "–"}
+                    </th>
+                    <td className="px-3 py-2 text-left whitespace-nowrap">
+                      <span title={doc.documentName} aria-label={doc.documentName}>
+                        {displayDocumentName(doc.documentName)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-left whitespace-nowrap">{doc.issuerName}</td>
+                    <td className="px-3 py-2 text-left whitespace-nowrap">
+                      {documentTypeLabel(doc.documentType)}
+                    </td>
+                    <td className="px-3 py-2 text-left whitespace-nowrap tabular-nums">
+                      {doc.runAsOf ?? "–"}
+                    </td>
+                    <td className="px-3 py-2 text-left whitespace-nowrap">{doc.source}</td>
+                    <td className="w-9 py-2 pl-2">
+                      <Button
+                        color="link-gray"
+                        size="sm"
+                        href={doc.evidenceUrl}
+                        aria-label={labelFor(doc)}
+                      >
+                        Open Evidence
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </>

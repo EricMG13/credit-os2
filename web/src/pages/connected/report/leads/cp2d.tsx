@@ -105,14 +105,6 @@ const slots: readonly ModuleSlot[] = [
         "liquidity risk assessment",
       ]),
   },
-  {
-    id: "liquidity-findings",
-    size: "prose",
-    title: "Findings",
-    label: "Findings",
-    read: (lead) =>
-      slotPassages(lead, ["key findings", "contrary evidence and what would change the view"]),
-  },
 ];
 
 export const LiquidityLead = withDraws(() => null, ["figures", "events"]);

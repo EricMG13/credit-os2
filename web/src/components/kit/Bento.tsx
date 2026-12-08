@@ -13,7 +13,7 @@ export interface BentoProps {
   children: ReactNode;
 }
 
-const GRID = "grid grid-cols-12 gap-[var(--bento-gap)] [grid-auto-flow:row_dense]";
+const GRID = "grid grid-cols-12 items-start gap-[var(--bento-gap)] [grid-auto-flow:row_dense]";
 const ROWS = {
   module: "[grid-auto-rows:minmax(var(--bento-row),auto)]",
   terminal: "[grid-auto-rows:var(--bento-row-terminal)]",

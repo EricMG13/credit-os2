@@ -93,7 +93,7 @@ export function ReadinessRail({
     <aside
       ref={ref}
       aria-label="Readiness"
-      className="flex min-w-0 flex-col gap-4 lg:col-span-12 xl:sticky xl:top-6 xl:col-span-4 xl:max-h-[calc(100dvh-6rem)] xl:self-start xl:overflow-y-auto"
+      className="flex min-w-0 flex-col gap-3 lg:col-span-12 xl:sticky xl:top-4 xl:col-span-4 xl:max-h-[calc(100dvh-2rem)] xl:self-start xl:overflow-y-auto xl:pb-4"
       // When the rail is taller than the window it scrolls on its own; then the keyboard can reach it.
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={scrolls ? 0 : undefined}
@@ -101,7 +101,7 @@ export function ReadinessRail({
       <Tile
         span={12}
         label={showCap ? "Spending cap and what Submit needs" : "What Submit needs"}
-        className="cs-ops-card"
+        className="cs-ops-card gap-3 p-4 sm:p-5"
       >
         <h2 className="text-h4 font-medium text-text-primary">Readiness</h2>
         {showCap && (
@@ -126,7 +126,7 @@ export function ReadinessRail({
           </p>
           <ul aria-labelledby={needsId} className="flex flex-col divide-y divide-border-hairline">
             {rows.map((row) => (
-              <li key={row.label} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+              <li key={row.label} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
                 <MetMark met={row.met} />
                 <span className="text-small font-medium text-text-primary">{row.label}</span>
                 {row.detail ? (
@@ -144,7 +144,7 @@ export function ReadinessRail({
         label="Modules by stage"
         kicker={`${String(modules.count)} ${modules.count === 1 ? "module" : "modules"} · ${pathway}`}
         title="Modules"
-        className={cx("cs-ops-card", stagesInReview && "max-xl:hidden")}
+        className={cx("cs-ops-card gap-3 p-4 sm:p-5", stagesInReview && "max-xl:hidden")}
       >
         <p className="text-caption text-text-secondary">{SOURCE_NOTE[source]}</p>
         <StagePipeline readiness={modules} label="Stages" />

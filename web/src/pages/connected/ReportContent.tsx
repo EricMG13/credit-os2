@@ -2,14 +2,15 @@ import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
 import { GapPanel } from "@/components/gap/GapPanel";
 import { sourceCitationNote, sourceFileLinks } from "./sourceFiles";
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { BottomLine } from "../library/parts/BottomLine";
 import { RunContext } from "../library/parts/RunContext";
 import { TraceControl, TRACE_HOST } from "../library/parts/TraceControl";
 import { TraceDrawer } from "../library/parts/TraceDrawer";
 import type { Trace, TreeNode } from "../library/slice";
 import { moduleName, serviceText } from "./api";
-import { traceKey } from "./reportView";
+import { citesEvidence, stripInlineMarkers, traceKey } from "./reportView";
+import { ShapedNarrative } from "./report/ShapedNarrative";
 import { writtenPlace } from "./drawnNames";
 import { plainText, richParts } from "./richText";
 import { card, heading } from "./layout";
@@ -797,33 +798,34 @@ export function readFinding(text: string) {
     : readParagraph(text);
 }
 
-/** A lead that is always drawn, and a "Read more" that opens the paragraph in place. */
-function LedBody({ lead, children }: { lead: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  return (
-    <div className="grid min-w-0 flex-1 gap-2">
-      <p className="reading-copy min-w-0 text-body font-medium text-text-primary">{lead}</p>
-      {children && (
-        <>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={panelId}
-            onClick={() => {
-              setOpen((was) => !was);
-            }}
-            className="min-h-8 w-fit cursor-pointer rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          >
-            Read more
-          </button>
-          <div id={panelId} hidden={!open}>
-            {children}
-          </div>
-        </>
-      )}
-    </div>
-  );
+const TRAILING_CITED = /\s*(\([^()]*\)|\[[^\]]*\])$/;
+const CITED_TAG = (text: string) => containsReference(text) || /^[([]\s*CP-[A-Z0-9]+-/i.test(text);
+
+/**
+ * Strips trailing parenthetical or bracketed source citations from an explicit Lead line (e.g.
+ * `"Cover is thin (Annual report p.2)"` -> `"Cover is thin"`), then evaluates Evidence-boundary
+ * safety before `ShapedNarrative` renders the claim.
+ */
+function sanitizeFindingLead(rawLead: string | undefined, pathway?: string | null) {
+  if (!rawLead) return { lead: null as string | null, heldLead: false };
+  const stripped = stripInlineMarkers(rawLead);
+  let rest = stripped;
+  for (
+    let match = TRAILING_CITED.exec(rest);
+    match && CITED_TAG(match[1] ?? "");
+    match = TRAILING_CITED.exec(rest)
+  ) {
+    rest = rest.slice(0, match.index).trimEnd();
+  }
+  const plain = plainText(rest).replaceAll("`", "").trim();
+  const rawPlain = plainText(stripped).replaceAll("`", "").trim();
+  if (!plain) {
+    return { lead: null, heldLead: Boolean(rawPlain && containsReference(rawLead)) };
+  }
+  if (citesEvidence(rest, plain, pathway)) {
+    return { lead: null, heldLead: true };
+  }
+  return { lead: rest, heldLead: false };
 }
 
 export function FindingParagraph({
@@ -831,51 +833,61 @@ export function FindingParagraph({
   trace,
   href,
   pathway,
-  disclosure,
+  clamp = 3,
   traceLabel = "Show sources for this passage",
 }: {
   block: Extract<Block, { type: "text" }>;
   trace: string | null;
   href: string;
   pathway?: string | null;
-  /**
-   * Set for a paragraph in a module section (C-O20, C-S2-18 revised): a paragraph with a `Lead:`
-   * line draws its lead and its own "Read more"; one without is drawn in full. Unset, the
-   * paragraph is drawn as written. The heading is never drawn as a control.
-   */
+  /** Retained for caller compatibility; module prose renders openly via `ShapedNarrative`. */
   disclosure?: string;
+  clamp?: boolean | 2 | 3;
   traceLabel?: string;
 }) {
   const finding = readFinding(block.text);
-  const lead = "lead" in finding ? finding.lead : undefined;
-  if (!finding.body && !lead) return null;
-  const visibleLead = lead && !containsReference(lead) ? readerText(lead, pathway) : "";
-  const heldLead = Boolean(lead && !visibleLead);
-  const heldBody = containsReference(finding.body);
-  // A held lead or body leaves one pointer to Evidence; a clean body is still drawn beside it.
-  const body = (finding.body || heldLead) && (
-    <p className="reading-copy min-w-0 text-body text-text-secondary">
-      {!heldBody && richParts(finding.body, (text) => readerText(text, pathway))}
-      {(heldBody || heldLead) && (
-        <span className="block">
-          <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
-            Read this passage in Evidence
-          </Button>
-        </span>
-      )}
-    </p>
+  const rawLead = "lead" in finding ? finding.lead : undefined;
+  if (!finding.body && !rawLead) return null;
+
+  const { lead, heldLead } = sanitizeFindingLead(rawLead, pathway);
+  const trimmedBody = finding.body.trim();
+  const cleanBody = stripInlineMarkers(trimmedBody);
+  const plainBody = plainText(cleanBody).replaceAll("`", "").trim();
+  const bodyIsEvidence =
+    (trimmedBody !== "" && !plainBody) ||
+    (cleanBody !== "" && citesEvidence(cleanBody, plainBody, pathway));
+  const needsLeadEvidenceLink = heldLead && cleanBody !== "" && !bodyIsEvidence;
+
+  const narrative = (
+    <ShapedNarrative
+      body={finding.body}
+      lead={lead}
+      pathway={pathway}
+      evidenceHref={href}
+      clamp={clamp}
+      headlineClassName="reading-copy"
+      bodyClassName="reading-copy min-w-0"
+      className={needsLeadEvidenceLink ? undefined : "min-w-0 flex-1"}
+    />
   );
+
   return (
     <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
-      {disclosure && visibleLead ? (
-        <LedBody lead={visibleLead}>{body}</LedBody>
-      ) : visibleLead ? (
-        <div className="min-w-0">
-          <p className="reading-copy text-body font-medium text-text-primary">{visibleLead}</p>
-          {body}
+      {needsLeadEvidenceLink ? (
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+          {narrative}
+          <Button
+            href={href}
+            color="link-gray"
+            size="sm"
+            iconTrailing={ArrowRight}
+            className="min-h-8 w-fit"
+          >
+            Read this passage in Evidence
+          </Button>
         </div>
       ) : (
-        body
+        narrative
       )}
       <TraceControl trace={trace} label={traceLabel} />
     </div>

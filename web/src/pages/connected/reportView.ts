@@ -1,7 +1,9 @@
 import type { Metric, ModuleState } from "../library/slice";
-import { moduleName } from "./api";
+import { moduleName, UNNAMED_MODULE } from "./api";
+import { withoutProseInstrumentCodes } from "./drawnNames";
 import { comparePeriodKeys, parsePeriod, periodKey } from "@/utils/periodOrder";
 import { exactDifference } from "./signal";
+import { carriesUnreadId, METHODOLOGY_CODES } from "./report/overview/reason";
 import {
   blocked,
   containsReference,
@@ -162,10 +164,47 @@ function passageTexts(entry: OutputEntry, heading: string) {
  */
 export const DECISION_MODULES: readonly string[] = ["CP-3", "CP-3D", "CP-5", "CP-6"];
 
+const LEAD_LINE = /^\s*(?:(?:[-*]|\d+\.)\s+)?Lead: (\S.*)$/;
+const INLINE_MARKER = /\s*(?:\[E\d+[a-z]?(?:\s*,\s*E\d+[a-z]?)*\]|【[^】]*】)/g;
+const INLINE_MARKER_TEST = /\[E\d+[a-z]?(?:\s*,\s*E\d+[a-z]?)*\]|【[^】]*】/;
+const MODULE_CODE_RUN = /(?<![\w\-\\/.])CP-[A-Z0-9]+(?:\/CP-[A-Z0-9]+)*/gi;
+
+function namesUnnamedModule(text: string, pathway?: string | null) {
+  return [...text.matchAll(MODULE_CODE_RUN)].some(([run]) =>
+    [...(run.match(/CP-[A-Z0-9]+/gi) ?? [])].some((code) => {
+      const upper = code.toUpperCase();
+      return METHODOLOGY_CODES.has(upper) && moduleName(upper, pathway) === UNNAMED_MODULE;
+    }),
+  );
+}
+
+/** Strips inline source markers (`[E3]`, `【...】`) while preserving surrounding spacing. */
+export function stripInlineMarkers(text: string) {
+  return text.replace(INLINE_MARKER, "").trim();
+}
+
 /**
- * One bottom line per module that ran, other than the lead; text is null where there is none to
- * show; `referenced` marks one written but citing a source; `withheld` marks a decision module's,
- * which a summary page does not show.
+ * Whether prose (after marker stripping) cites a source, carries an unread register or
+ * calculation id, or names a methodology module with no reader title.
+ */
+export function citesEvidence(raw: string, plain: string, pathway?: string | null) {
+  if (containsReference(raw) || containsReference(plain)) return true;
+  if (namesUnnamedModule(raw, pathway) || namesUnnamedModule(plain, pathway)) return true;
+  return carriesUnreadId(readerText(plain, pathway)) || carriesUnreadId(readerText(raw, pathway));
+}
+
+function readBottomLine(text: string) {
+  const [first = "", ...rest] = text.split("\n");
+  const lead = LEAD_LINE.exec(first)?.[1];
+  return lead && rest[0]?.trim()
+    ? { lead: lead.trim(), ...readParagraph(rest.join("\n")) }
+    : { lead: null, ...readParagraph(text) };
+}
+
+/**
+ * One bottom line per module that ran, other than the lead; text and markdown are null where
+ * there is none to show; `referenced` marks one written but citing a source; `withheld` marks a
+ * decision module's, which a summary page does not show.
  */
 export function moduleBottomLines(view: ReportView, run: PublishedRun) {
   return overviewModules(run).flatMap((id) => {
@@ -179,6 +218,8 @@ export function moduleBottomLines(view: ReportView, run: PublishedRun) {
           state: moduleState(entry),
           entry,
           text: null,
+          markdown: null,
+          lead: null,
           referenced: false,
           withheld: true,
           line: null,
@@ -186,22 +227,45 @@ export function moduleBottomLines(view: ReportView, run: PublishedRun) {
       ];
     const block = passageTexts(entry, "Bottom line").find((item) => !methodNote(item.text));
     const written = block
-      ? { line: block.line, body: readParagraph(block.text).body }
+      ? { line: block.line, ...readBottomLine(block.text) }
       : entry.output.summary
         ? {
             line: entry.output.summary.line,
-            body: readParagraph(entry.output.summary.bottomLine).body,
+            ...readBottomLine(entry.output.summary.bottomLine),
           }
         : null;
-    const body = written?.body.replaceAll("**", "").replaceAll("`", "");
-    const referenced = body !== undefined && containsReference(body);
+    const rawBody = written ? stripInlineMarkers(written.body) : undefined;
+    const body = rawBody?.replaceAll("**", "").replaceAll("`", "").trim();
+    const rawLead = written?.lead ? stripInlineMarkers(written.lead) : null;
+    const plainLead = rawLead?.replaceAll("**", "").replaceAll("`", "").trim() ?? null;
+    const citationOnly =
+      written !== null &&
+      !body &&
+      (written.basis !== null || INLINE_MARKER_TEST.test(written.body));
+    const bodyReferenced =
+      citationOnly ||
+      (rawBody !== undefined && body !== undefined && citesEvidence(rawBody, body, run.pathway));
+    const leadReferenced =
+      rawLead !== null && plainLead !== null && citesEvidence(rawLead, plainLead, run.pathway);
+    const referenced = bodyReferenced || (!body && leadReferenced);
     return [
       {
         id,
         name: moduleName(id, run.pathway),
         state: moduleState(entry),
         entry,
-        text: body && !referenced ? readerText(body, run.pathway) : null,
+        text:
+          body && !bodyReferenced
+            ? readerText(withoutProseInstrumentCodes(body), run.pathway)
+            : null,
+        markdown:
+          body && rawBody && !bodyReferenced
+            ? readerText(withoutProseInstrumentCodes(rawBody), run.pathway)
+            : null,
+        lead:
+          rawLead && plainLead && !bodyReferenced && !leadReferenced
+            ? readerText(withoutProseInstrumentCodes(rawLead), run.pathway)
+            : null,
         referenced,
         withheld: false,
         line: written?.line ?? null,

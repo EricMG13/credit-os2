@@ -250,11 +250,10 @@ it("C3-015 C3-027 J1-009 attributes the verified credit view to its exact Eviden
   );
   // The committee's bottom line is on its own page only.
   expect(screen.queryByText("The credit view is stable.")).toBeNull();
-  // Both modules write the same second paragraph: only the call's copies are drawn (in full, and
-  // behind Read on).
+  // Both modules write the same second paragraph: only the call's open inset copy is drawn.
   const second = screen.getAllByText("The second paragraph remains qualified.");
-  expect(second).toHaveLength(2);
-  for (const copy of second) expect(call).toContainElement(copy);
+  expect(second).toHaveLength(1);
+  expect(call).toContainElement(second[0] ?? null);
   expect(screen.queryByText("Decision rationale")).toBeNull();
 });
 

@@ -19,10 +19,10 @@ function SlotPassage({
 }) {
   const { entry, run } = lead;
   const paragraphs = section.blocks.filter((block) => block.type === "text");
-  // Key findings are one numbered list in written order (O-20, G-4 rulings 18 and 22). Any other
-  // section draws each paragraph in full, a Lead-line paragraph behind its own "Read more"
-  // (C-S2-I, O-20 extended); no lead-less paragraph sits behind a summary. A slot holding several
-  // sections names each one with a subheading, since the card title names only the slot.
+  // Key findings are one numbered list in written order (O-20, ruling 22). Both Key findings and
+  // other sections render openly through `LeadFindings` / `ModuleParagraph` (`ShapedNarrative`). A
+  // slot holding several sections names each one with a subheading, since the card title names
+  // only the slot.
   const findings = section.heading.toLowerCase() === KEY_FINDINGS.toLowerCase();
   return findings ? (
     <LeadFindings

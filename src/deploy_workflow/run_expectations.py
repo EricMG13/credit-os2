@@ -75,13 +75,36 @@ def _rx(pattern: str) -> re.Pattern[str]:
 # date or "dated as of ...". The unqualified reading (`the`, `this`, `amended and restated`) is as
 # before and matches the start of a line.
 _QUALIFIERS = (
-    r"(?:(?:the|this|first|second|third|fourth|fifth|lien|term|loan|senior|secured|unsecured|"
-    r"notes|revolving|amended|and|restated) )*"
+    r"(?:(?:the|this|conformed|first|second|third|fourth|fifth|sixth|seventh|eighth|"
+    r"lien|term|loan|senior|secured|unsecured|notes|revolving|amended|and|restated|"
+    r"due|(?:19|20)\d{2}|\d+(?:\.\d+)?%) )*"
 )
-_TITLE_END = (
-    r"(?=\s*[.,;:]?\s*(?:\(?dated as of\b.*|[a-z]{3,9} \d{1,2}, \d{4}|\d{1,2} [a-z]{3,9} \d{4})?"
-    r"\s*[.,]?$)"
+_MONTH_NAME = (
+    r"(?:january|jan|february|feb|march|mar|april|apr|may|june|jun|"
+    r"july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\.?"
 )
+_TITLE_DATE = (
+    rf"(?:{_MONTH_NAME}(?: \d{{1,2}})?,? (?:19|20)\d{{2}}"
+    rf"|\d{{1,2}} {_MONTH_NAME} (?:19|20)\d{{2}}"
+    r"|\[[^\]\n]{1,20}\],? (?:19|20)\d{2})"
+)
+_TITLE_DATED = (
+    rf"(?:\(dated(?:\s+as\s+of)?\s+{_TITLE_DATE}\)"
+    rf"|dated(?:\s+as\s+of)?\s+{_TITLE_DATE}"
+    rf"|{_TITLE_DATE})"
+)
+_THROUGH_TARGET = (
+    rf"(?:(?:the\s+[a-z]+\s+)?amendment(?:\s+no\.?\s*\d+|\s+\d+)?"
+    rf"|{_TITLE_DATE})"
+)
+_TITLE_TAIL_CLAUSE = (
+    rf"(?:\([^()\n]{{0,120}}(?:conformed|amended|execution)[^()\n]{{0,120}}\)"
+    rf"|(?:as )?amended(?:\s+and\s+restated)?(?:\s+through\s+{_THROUGH_TARGET})?"
+    rf"|due (?:19|20)\d{{2}}\b"
+    rf"|{_TITLE_DATED})"
+)
+# Bounded clauses without nested whitespace prevent backtracking or prose matches.
+_TITLE_END = rf"(?=(?:[.,;:]?\s+{_TITLE_TAIL_CLAUSE})*(?:[.,;:]|\s+[.,]?)?$)"
 # A title line starts with the phrase, so a sentence that merely mentions a document does not count.
 LINE_PHRASES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -134,7 +157,24 @@ _NOT_PRIMARY = _rx(
     r"\b(?:summary|memo\w*|certificate|compliance|comparison|redline|blackline|schedule|exhibit"
     r"|term sheet|presentation)\b"
 )
-_AMENDMENT_WORD = _rx(r"\bamend")
+_AMENDMENT_WORD = _rx(r"\bamendment\b")
+_CONFORMED_AGREEMENT_NAME = _rx(r"\b(?:conformed|as\s+amended|through\s+amendment)\b")
+_PRIMARY_AGREEMENT_WORD = _rx(r"\b(?:credit agreement|indenture)\b")
+_AMENDMENT_TO = _rx(r"\bamendment(?:\s+no\.? ?\d+|\s+\d+)?\s+to\b")
+_FILE_SUFFIX = _rx(r"(?:\.(?:pdf|html?|docx|pptx|txt|md|xlsx|csv|json|jsonl))+$")
+_TOC_HEADING = _rx(r"^table of contents:?$")
+_EXHIBIT_HEADING = _rx(r"^(?:exhibit|annex)\s+[a-z0-9]+\b(?!.*\bform of\b)")
+_FORM_OF_LINE = _rx(r"^form of\b")
+_REDLINE_BLACKLINE = _rx(r"\b(?:redline|blackline)\b")
+_CONFORMED_EXHIBIT_MARK = _rx(
+    r"\(?(?:conformed(?:\s*\))?\Z|"
+    r"(?:conformed\s+(?:copy|version|credit\s+agreement)|marked\s+conformed)\b)"
+)
+_ATTACHED_CA_TITLE = _rx(
+    rf"^(?:{_QUALIFIERS}(?:conformed|amended and restated|amended)"
+    rf" credit agreement\b{_TITLE_END})"
+)
+_ATTACHED_CONFORMED_CA_TITLE = _rx(rf"^(?:{_QUALIFIERS}credit agreement\b{_TITLE_END})")
 # Cover wording that HTML filings run into one line, found anywhere on page 1. The SEC form title
 # is upper case; the same words in a body sentence are not a cover.
 COVER_PHRASES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -234,6 +274,8 @@ def _hits(lines: list[str]) -> dict[str, str]:
     """Kind -> the text that matched, from title lines (a line, or a line joined to the next)."""
     found: dict[str, str] = {}
     for index, line in enumerate(lines):
+        if _TOC_HEADING.fullmatch(line.strip()):
+            break  # TOC section names (e.g. "Compliance Certificate") are not cover titles.
         if index and _wraps(lines[index - 1], line):
             continue  # A wrapped body line that happens to begin with a document noun.
         if index and _title_continues(lines[index - 1]):
@@ -253,10 +295,19 @@ def _hits(lines: list[str]) -> dict[str, str]:
 def _name_search(spaced: str) -> dict[str, str]:
     """Kind -> matched words for the deal documents named anywhere in a file name. A name with a
     word of a derived document (summary, certificate, redline, ...) is not classified; a name with
-    an amendment word is never a primary agreement."""
+    an amendment word is never a primary agreement unless it names a conformed/amended base."""
     if _NOT_PRIMARY.search(spaced):
         return {}
-    kinds = ("amendment",) if _AMENDMENT_WORD.search(spaced) else NAME_SEARCH_KINDS
+    kinds: Sequence[str] = NAME_SEARCH_KINDS
+    if _AMENDMENT_WORD.search(spaced):
+        match_primary = _PRIMARY_AGREEMENT_WORD.search(spaced)
+        match_amend_to = _AMENDMENT_TO.search(spaced)
+        is_conformed_base = bool(
+            _CONFORMED_AGREEMENT_NAME.search(spaced)
+            and match_primary
+            and (not match_amend_to or match_primary.start() < match_amend_to.start())
+        )
+        kinds = AGREEMENTS if is_conformed_base else ("amendment",)
     found: dict[str, str] = {}
     for kind in kinds:
         if match := LINE_PHRASES_BY_KIND[kind].search(spaced):
@@ -264,17 +315,69 @@ def _name_search(spaced: str) -> dict[str, str]:
     return found
 
 
+def _attached_title_match(
+    page_lines: Sequence[str], index: int, *, conformed_mark: bool
+) -> str | None:
+    """Return a matched credit-agreement title at ``index`` unless marked as a redline."""
+    pattern = _ATTACHED_CONFORMED_CA_TITLE if conformed_mark else _ATTACHED_CA_TITLE
+    match = pattern.match(page_lines[index])
+    if match is None:
+        return None
+    adjacent = page_lines[max(0, index - 1) : index + 2]
+    if any(_REDLINE_BLACKLINE.search(item) for item in adjacent):
+        return None
+    return match.group(0)
+
+
+def _page_attached_credit_agreement(page: str, number: int) -> tuple[str, str] | None:
+    """Inspect one post-cover page for an attached conformed or restated credit agreement."""
+    page_lines = _lines(page, False)
+    seen_exhibit = False
+    conformed_mark = False
+    for index, line in enumerate(page_lines):
+        if _EXHIBIT_HEADING.match(line):
+            seen_exhibit = not _REDLINE_BLACKLINE.search(line)
+            conformed_mark = False
+            continue
+        if not seen_exhibit:
+            continue
+        if _FORM_OF_LINE.match(line) or _REDLINE_BLACKLINE.search(line):
+            seen_exhibit = False
+            conformed_mark = False
+        elif matched := _attached_title_match(page_lines, index, conformed_mark=conformed_mark):
+            return "credit_agreement", f"found {matched!r} attached on page {number}"
+        elif _CONFORMED_EXHIBIT_MARK.match(line):
+            conformed_mark = True
+    return None
+
+
+def _attached_credit_agreement(pages: Sequence[str]) -> tuple[str, str] | None:
+    """When an amendment's following pages attach an Exhibit/Annex restated or conformed credit
+    agreement, promote the filing from amendment to credit_agreement."""
+    for number, page in enumerate(pages[1:], 2):
+        if attached := _page_attached_credit_agreement(page, number):
+            return attached
+    return None
+
+
 def _kind(name: str, lines: list[str], pages: Sequence[str]) -> tuple[str, str]:
     if found := _hits(lines):
         if len(found) > 1:
             return UNRECOGNISED, ""  # Ambiguous cover.
         ((kind, text),) = found.items()
+        if kind == "amendment" and (attached := _attached_credit_agreement(pages)):
+            return attached
         return kind, f"found {text!r} on page 1"
     for number, page in enumerate(pages, 1):
         if match := INDEX_PHRASE.search(" ".join(page.split())):
             return "financial_report", f"found {match.group(0)!r} on page {number}"
-    spaced = " ".join(re.split(r"[-_.]+", name))
-    named = _hits([spaced]) or _name_search(spaced)
+    stem = _FILE_SUFFIX.sub("", name)
+    spaced = " ".join(re.split(r"[-_.\s]+", stem)).strip()
+    named = (
+        _name_search(spaced)
+        if _AMENDMENT_WORD.search(spaced)
+        else (_hits([spaced]) or _name_search(spaced))
+    )
     if len(named) == 1:
         ((kind, text),) = named.items()
         return kind, f"file name contains {text!r}"

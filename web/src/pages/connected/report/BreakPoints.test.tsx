@@ -518,6 +518,11 @@ it("reads ALSN T2DS.6 Break points, parsing primary base decline before semicolo
   expect(figure.querySelector('[data-decline="0.8472"]')).not.toBeNull();
   expect(within(figure).getByText("17.18%", { exact: true })).toBeInTheDocument();
   expect(within(figure).getByText("68.62%", { exact: true })).toBeInTheDocument();
+  for (const pct of ["17.18%", "68.62%", "84.72%"]) {
+    const label = within(figure).getByText(pct, { exact: true });
+    expect(label).toHaveClass("whitespace-nowrap");
+    expect(label).not.toHaveClass("wrap-anywhere");
+  }
   fireEvent.click(within(tile()).getByRole("button", { name: "Table" }));
   expect(
     within(tile()).getByRole("cell", {

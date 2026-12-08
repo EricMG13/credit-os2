@@ -4,11 +4,13 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
-import { readBridge, readLeverage } from "./earningsQualityData";
+import { polishQualityLabel, readBridge, readLeverage } from "./earningsQualityData";
 import { chartTitles } from "./kit/UnreadFigures";
 import { EarningsQualityLead } from "./earningsQuality";
 import { leadProps } from "./fixtures/load";
 import { measuredAs } from "./lead.fixture";
+import { modulePage } from "./lead.page";
+import { regionNamed } from "../regionQueries";
 
 afterEach(() => {
   cleanup();
@@ -735,5 +737,207 @@ describe("EarningsQualityLead", () => {
       expect(el.getAttribute("aria-label"), el.getAttribute("aria-label") ?? "").not.toContain(
         "..",
       );
+  });
+
+  it("W-02: polishes [Insufficient Information] and internal AB-codes on reader surfaces while keeping TraceDrawer verbatim, and hides all-dash leverage tabs", () => {
+    render(
+      modulePage(
+        entry(
+          "CP-1D",
+          [],
+          [
+            section(
+              "T1D.6 Leverage Sensitivity",
+              10,
+              table(
+                11,
+                [
+                  "Metric",
+                  "On Reported EBITDA",
+                  "On Adjusted EBITDA",
+                  "On Quality-Adjusted EBITDA",
+                  "Delta (turns)",
+                ],
+                [
+                  [
+                    "Sensitivity assuming AB-4 [Insufficient Information]",
+                    "Not calculable",
+                    "Not calculable",
+                    "Not calculable",
+                    "Not calculable",
+                  ],
+                  [
+                    "Total leverage (carrying debt 4,600 / annual EBITDA)",
+                    "5.50x; denominator 836",
+                    "5.00x; denominator 920",
+                    "5.20x; denominator 885",
+                    "+0.20x",
+                  ],
+                  [
+                    "Net leverage including unresolved AB-4 [Insufficient Information]",
+                    "Not calculable",
+                    "Not calculable",
+                    "Not calculable",
+                    "Not calculable",
+                  ],
+                ],
+              ),
+            ),
+            section(
+              "T1D.1 Add-Back Register",
+              20,
+              table(
+                21,
+                ["Add-Back ID", "Description", "Amount"],
+                [
+                  ["AB-4", "Integration consulting (AB-4)", "15 US$m"],
+                  ["AB-5", "Restructuring costs", "10 US$m"],
+                ],
+              ),
+            ),
+            section(
+              "T1D.2 Achievability Assessment",
+              30,
+              table(
+                31,
+                ["Add-Back ID", "Assessment"],
+                [
+                  ["AB-4", "Unresolved [Insufficient Information] — see AB-4 breakdown"],
+                  ["AB-5", "[Insufficient Information] — invoice support absent"],
+                ],
+              ),
+            ),
+          ],
+        ),
+        "CP-1D",
+        "Earnings quality",
+      ),
+    );
+    const ladderRegion = regionNamed("Leverage ladder");
+    const ladder = within(ladderRegion);
+    // Populated row is active immediately instead of an all-dash tab, and all-dash AB-4 tabs are not shown as primary tabs.
+    expect(ladder.getByText("5.50x")).toBeVisible();
+    expect(ladder.queryByRole("button", { name: /AB-4/ })).toBeNull();
+    expect(ladderRegion.textContent).not.toMatch(/\[Insufficient Information\]|\bAB-4\b/);
+
+    const addBacksRegion = regionNamed("Add-backs by support");
+    const addBacks = within(addBacksRegion);
+    expect(addBacksRegion.textContent).not.toContain("[Insufficient Information]");
+    expect(addBacksRegion.textContent).not.toMatch(/\bAB-4\b/);
+    expect(addBacks.getByText("Unresolved — insufficient information")).toBeVisible();
+    expect(addBacks.getByText("Insufficient information")).toBeVisible();
+
+    // Exact verbatim wording and AB-4 code stay intact inside TraceDrawer.
+    const ab4Source = addBacks.getByRole("button", { name: /Integration consulting/ });
+    fireEvent.click(ab4Source);
+    expect(screen.getByRole("dialog").textContent).toContain(
+      "Unresolved [Insufficient Information] — see AB-4 breakdown",
+    );
+  });
+
+  it("W-02: renders a clean gap state without empty tabs when all leverage sensitivity rows are unpopulated", () => {
+    render(
+      modulePage(
+        entry(
+          "CP-1D",
+          [],
+          [
+            section(
+              "T1D.6 Leverage Sensitivity",
+              10,
+              table(
+                11,
+                ["Metric", "On Reported EBITDA", "On Quality-Adjusted EBITDA"],
+                [
+                  ["Total leverage", "Not calculable", "Not calculable"],
+                  ["Net leverage", "Not calculable", "Not calculable"],
+                ],
+              ),
+            ),
+          ],
+        ),
+        "CP-1D",
+        "Earnings quality",
+      ),
+    );
+    const ladder = within(regionNamed("Leverage ladder"));
+    expect(ladder.queryByRole("button", { name: /Total leverage/ })).toBeNull();
+    expect(ladder.getByText(/No leverage multiple is calculable/)).toBeVisible();
+  });
+
+  it("W-02 polish: strips dangling joiners/separators/bare AB codes, cleans ladder delta & metric leverage, and checks base row for sameDebt", () => {
+    expect(polishQualityLabel("Net leverage including AB-4 and AB-5")).toBe("Net leverage");
+    expect(polishQualityLabel("AB-4: Integration consulting")).toBe("Integration consulting");
+    expect(polishQualityLabel("AB-4 — Integration consulting")).toBe("Integration consulting");
+    expect(polishQualityLabel("AB-4")).toBe("Add-back item");
+    expect(polishQualityLabel("")).toBe("");
+
+    const metricDoc = entry(
+      "CP-1D",
+      [],
+      [
+        section(
+          "T1D.6 Leverage Sensitivity",
+          10,
+          table(
+            11,
+            ["Metric", "On Reported EBITDA", "On Quality-Adjusted EBITDA", "Delta"],
+            [
+              [
+                "FY2024 inherited carrying debt 24880 / annual EBITDA",
+                "Not calculable",
+                "Not calculable",
+                "See AB-4",
+              ],
+              [
+                "Leverage excluding AB-4",
+                "5.50x; denominator 4000",
+                "5.70x; denominator 3860",
+                "+0.20x (see AB-4)",
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+    const lev = readLeverage(metricDoc);
+    expect(lev.state).toBe("ready");
+    if (lev.state === "ready") {
+      expect(lev.measures[0]?.delta).toBe("Add-back item");
+      expect(lev.measures[1]?.measure).toBe("Leverage");
+      expect(lev.measures[1]?.delta).toBe("+0.20x");
+    }
+
+    render(modulePage(metricDoc, "CP-1D", "Earnings quality"));
+    const ladderRegion = regionNamed("Leverage ladder");
+    expect(ladderRegion.textContent).not.toMatch(/\bAB-4\b/);
+    // Row 0 is unpopulated, so populated Row 1 is active and does NOT claim row 0's carrying debt.
+    expect(ladderRegion.textContent).not.toContain("Carrying debt 24,880");
+
+    cleanup();
+    const basisDoc = entry(
+      "CP-1D",
+      [],
+      [
+        section(
+          "T1D.6 Leverage Sensitivity",
+          20,
+          table(
+            21,
+            ["Basis", "EBITDA", "Total leverage", "vs reported"],
+            [
+              ["Reported EBITDA", "4000", "5.50x", "–"],
+              ["Quality-Adjusted EBITDA", "3860", "5.70x", "+0.20x (see AB-4)"],
+              ["Sensitivity AB-5", "3800", "5.80x", "See AB-5"],
+            ],
+          ),
+        ),
+      ],
+    );
+    render(modulePage(basisDoc, "CP-1D", "Earnings quality"));
+    const basisLadder = regionNamed("Leverage ladder");
+    expect(basisLadder.textContent).not.toMatch(/\bAB-[45]\b/);
+    expect(within(basisLadder).getByText("+0.20x")).toBeVisible();
+    expect(within(basisLadder).getByText("Add-back item")).toBeVisible();
   });
 });

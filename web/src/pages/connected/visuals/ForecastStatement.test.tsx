@@ -1460,3 +1460,69 @@ it("D-18: rounds excessive Decimal precision in Δ computed basis while keeping 
   expect(traces["Net leverage (net debt / EBITDA)"]).toContain(longFrom);
   expect(traces["Net leverage (net debt / EBITDA)"]).toContain(longTo);
 });
+
+it("shows a quiet top marker legend above the table and routes remaining untyped/numeric decimals through displayNumber", () => {
+  const cashflow = {
+    units: "USD millions",
+    columns: [{ label: "FY2027E", group: "Base case" }],
+    rows: [
+      {
+        label: "Revenue",
+        band: "P&L",
+        kind: "money",
+        total: true,
+        cells: [{ status: "value", exact: 1234.5678, display: "1234.5678" }],
+      },
+      {
+        label: "Legacy leverage",
+        band: "Credit metrics",
+        kind: "",
+        total: false,
+        cells: [{ status: "value", display: "1.460123x" }],
+      },
+      {
+        label: "Legacy margin",
+        band: "Credit metrics",
+        kind: "",
+        total: false,
+        cells: [{ status: "value", exact: "0.34125", display: "34.125%" }],
+      },
+      {
+        label: "Spread change",
+        band: "Credit metrics",
+        kind: "bps",
+        total: false,
+        cells: [{ status: "value", exact: "125.6", display: "125.6" }],
+      },
+      {
+        label: "Tiny percentage",
+        band: "Credit metrics",
+        kind: "",
+        total: false,
+        cells: [{ status: "value", exact: "0.002", display: "0.002%" }],
+      },
+      {
+        label: "Missing metric",
+        band: "Credit metrics",
+        kind: "multiple",
+        total: false,
+        cells: [{ status: "na", exact: null, display: "n.a.", reason: "Not calculated" }],
+      },
+    ],
+  };
+  render(<ForecastStatement model={{ cashflow }} />);
+  const tableEl = screen.getByRole("table", { name: "Forecast grid" });
+  const legend = screen.getByText(/no figure published or calculated/i);
+  expect(legend).toHaveClass("max-w-prose");
+  expect(legend.compareDocumentPosition(tableEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const table = within(tableEl);
+  expect(table.getByText("$1,235m")).toBeInTheDocument();
+  expect(table.getByText("1.46x")).toBeInTheDocument();
+  expect(table.getByText("34.1%")).toBeInTheDocument();
+  expect(table.getByText("126bps")).toBeInTheDocument();
+  expect(table.getByText("<0.1%")).toBeInTheDocument();
+  expect(table.queryByText("0.2%")).toBeNull();
+  expect(table.queryByText("1.460123x")).toBeNull();
+  expect(table.queryByText("34.125%")).toBeNull();
+  expect(table.getByText("1.46x").closest("td")).toHaveAttribute("title", "1.460123x");
+});

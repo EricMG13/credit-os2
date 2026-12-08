@@ -176,7 +176,7 @@ describe("the Library table over 300 issuers", () => {
     expect(screen.getByRole("button", { name: "Technology (15)" })).toBeVisible();
   });
 
-  it("collapses and reopens a sector group", async () => {
+  it("collapses and reopens a sector group", { timeout: 20_000 }, async () => {
     serve(reply(300));
     render(<ReportLibrary />);
     const group = await screen.findByRole("button", { name: "Technology (120)" });

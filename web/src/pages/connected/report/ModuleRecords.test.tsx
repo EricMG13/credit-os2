@@ -776,3 +776,31 @@ describe("money units are drawn as the currency's symbol (owner ruling 2026-11-2
     expect(screen.getByRole("cell", { name: "GBP millions" })).toBeVisible();
   });
 });
+
+describe("PR 2b: ModuleRecords threads inlineTableLines and usedSections", () => {
+  it("hides inline Tier 1 tables and suppresses notes for consumed sections", () => {
+    const inlineTbl = table(12, ["Driver", "Impact"], [["Pricing", "+180 bps"]]);
+    const stmtTbl = table(22, ["Item", "FY2024"], [["EBITDA", "450"]]);
+    const entry = entryOf([
+      section("Findings", 2, 1),
+      section("Key findings", 3, 10, [text(11, "Margin rose."), inlineTbl]),
+      section("Segment commentary", 3, 20, [text(21, "Defense rose 12%."), stmtTbl]),
+    ]);
+    const traces = sectionTraces({ chips: {} } as Snapshot, entry, entry.sections);
+    render(
+      <RunContext.Provider value={{ traces, open: vi.fn() }}>
+        <ModuleRecords
+          run={{ folder: FOLDER }}
+          entry={entry}
+          usedSections={new Set([10, 20])}
+          inlineTableLines={new Set([12])}
+        />
+      </RunContext.Provider>,
+    );
+    expect(screen.getByText("1 table")).toBeVisible();
+    openRecords();
+    expect(screen.getByRole("heading", { level: 4, name: "Segment commentary" })).toBeVisible();
+    expect(screen.queryByText("+180 bps")).toBeNull();
+    expect(screen.queryByText("Defense rose 12%.")).toBeNull();
+  });
+});

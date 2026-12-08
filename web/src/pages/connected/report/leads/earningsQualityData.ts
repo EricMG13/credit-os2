@@ -599,13 +599,18 @@ function readMetricLeverage(entry: OutputEntry): Leverage | null {
       : {}),
     ...(deltaAt >= 0 ? { deltaLabel: table.headers[deltaAt] ?? "" } : {}),
     measures: table.rows.map((row) => ({
-      measure: safeText(row.cells[0] ?? ""),
+      measure: polishQualityLabel(row.cells[0] ?? "") || safeText(row.cells[0] ?? ""),
       reported: leadingMultiple(row.cells[from] ?? ""),
       restated: leadingMultiple(row.cells[to] ?? ""),
       ...(otherAts.length > 0
         ? { others: otherAts.map((at) => leadingMultiple(row.cells[at] ?? "")) }
         : {}),
-      ...(deltaAt >= 0 ? { delta: safeText(row.cells[deltaAt] ?? "") } : {}),
+      ...(deltaAt >= 0
+        ? {
+            delta:
+              polishQualityLabel(row.cells[deltaAt] ?? "") || safeText(row.cells[deltaAt] ?? ""),
+          }
+        : {}),
     })),
   };
 }
@@ -656,6 +661,44 @@ export function chartTitleOf(heading: string) {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+/** Remove internal AB-<n> references and polish [Insufficient Information] markers on reader surfaces. */
+export function polishQualityLabel(text: string): string {
+  const raw = safeText(text);
+  if (!raw) return "";
+  const hadInternalCode = /\b(?:add-backs?\s+)?AB-\d+\b/i.test(raw);
+  const cleaned = raw
+    .replace(/\s*[—–-]\s*see\s+AB-\d+\s+breakdown\b/gi, "")
+    .replace(
+      /\(\s*(?:see\s+)?(?:add-backs?\s+)?AB-\d+(?:\s*(?:[,;&/]|\band\b|\bor\b)\s*(?:add-backs?\s+)?AB-\d+)*\s*\)/gi,
+      "",
+    )
+    .replace(
+      /\[\s*(?:see\s+)?(?:add-backs?\s+)?AB-\d+(?:\s*(?:[,;&/]|\band\b|\bor\b)\s*(?:add-backs?\s+)?AB-\d+)*\s*\]/gi,
+      "",
+    )
+    .replace(
+      /\b(?:including|assuming|excluding|with|per|see|for)\s+(?:unresolved\s+)?(?:add-backs?\s+)?AB-\d+(?:\s*(?:[,;&/]|\band\b|\bor\b)\s*(?:unresolved\s+)?(?:add-backs?\s+)?AB-\d+)*\b/gi,
+      "",
+    )
+    .replace(
+      /\b(?:add-backs?\s+)?AB-\d+(?:\s*(?:[,;&/]|\band\b|\bor\b)\s*(?:add-backs?\s+)?AB-\d+)*\b/gi,
+      "",
+    )
+    .replace(
+      /\bUnresolved\s*\[\s*Insufficient Information\s*\]/gi,
+      "Unresolved — insufficient information",
+    )
+    .replace(/\[\s*Insufficient Information\s*\]/gi, "Insufficient information")
+    .replace(/\s*[—–-]\s*breakdown\s*$/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;:])/g, "$1")
+    .replace(/^[;:,\s—–-]+/u, "")
+    .replace(/[;,\s—–:-]+$/u, "")
+    .trim();
+  if (!cleaned && hadInternalCode) return "Add-back item";
+  return cleaned;
+}
+
 type LadderRow = {
   label: string;
   ebitda: string;
@@ -664,7 +707,10 @@ type LadderRow = {
   line: number;
 };
 
-type LadderCase = { label: string; rows: LadderRow[] };
+type LadderCase = { label: string; isBase?: boolean; populated: boolean; rows: LadderRow[] };
+
+const isPopulatedLeverage = (leverage: Side) =>
+  "value" in leverage && Number.isFinite(leverage.value);
 
 export function qualityLadder(entry: OutputEntry) {
   const table = tableUnder(entry, "T1D.6 Leverage Sensitivity");
@@ -674,6 +720,13 @@ export function qualityLadder(entry: OutputEntry) {
   const ebitda = table.headers.indexOf("EBITDA");
   const delta = table.headers.findIndex((header) => /^vs\.? reported$/i.test(header));
   if (table.headers[0] === "Basis" && total >= 0) {
+    const rows = table.rows.map(({ cells, line }) => ({
+      label: polishQualityLabel(cells[0] ?? "") || safeText(cells[0] ?? ""),
+      ebitda: cells[ebitda] ?? "",
+      leverage: sideOf(cells[total] ?? ""),
+      delta: cells[delta] ?? "",
+      line,
+    }));
     return {
       line: table.line,
       debt: "",
@@ -681,13 +734,8 @@ export function qualityLadder(entry: OutputEntry) {
       cases: [
         {
           label: "Leverage",
-          rows: table.rows.map(({ cells, line }) => ({
-            label: safeText(cells[0] ?? ""),
-            ebitda: cells[ebitda] ?? "",
-            leverage: sideOf(cells[total] ?? ""),
-            delta: cells[delta] ?? "",
-            line,
-          })),
+          populated: rows.some(({ leverage }) => isPopulatedLeverage(leverage)),
+          rows,
         },
       ],
     };
@@ -702,21 +750,27 @@ export function qualityLadder(entry: OutputEntry) {
   );
   const debt =
     /\bcarrying debt ([-−]?\d[\d,.]*) \/ annual EBITDA\b/i.exec(main.cells[0] ?? "")?.[1] ?? "";
-  const cases: LadderCase[] = table.rows.map(({ cells, line }, at) => ({
-    label:
-      at === 0 && /\bsupported-only\b/i.test(cells[supported] ?? "")
-        ? "Supported-only"
-        : safeText(cells[0] ?? ""),
-    rows: columns.map(({ label, at }) => {
-      const cell = cells[at] ?? "";
+  const cases: LadderCase[] = table.rows.map(({ cells, line }, at) => {
+    const rows = columns.map(({ label, at: col }) => {
+      const cell = cells[col] ?? "";
       return {
         label,
         ebitda: /\bdenominator ([-−]?\d[\d,.]*)\b/i.exec(cell)?.[1] ?? "",
         leverage: leadingMultiple(cell),
-        delta: at === supported ? (cells[delta] ?? "") : "",
+        delta: col === supported ? (cells[delta] ?? "") : "",
         line,
       };
-    }),
-  }));
+    });
+    const rawLabel =
+      at === 0 && /\bsupported-only\b/i.test(cells[supported] ?? "")
+        ? "Supported-only"
+        : polishQualityLabel(cells[0] ?? "") || safeText(cells[0] ?? "");
+    return {
+      label: rawLabel,
+      isBase: at === 0,
+      populated: rows.some(({ leverage }) => isPopulatedLeverage(leverage)),
+      rows,
+    };
+  });
   return { line: table.line, debt, unit, cases };
 }

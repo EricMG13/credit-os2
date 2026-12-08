@@ -1,5 +1,6 @@
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Table as KitTable } from "@/components/application/table/table";
+import { Button } from "@/components/base/buttons/button";
 import {
   Fragment,
   useEffect,
@@ -464,12 +465,16 @@ function RecordedBy({ owners }: { owners: string[] }) {
   );
 }
 
+const PAGE_SIZE = 25;
+
 function EventsTable({
   events,
   rowId,
+  offset = 0,
 }: {
   events: FoldedEvent<CalendarRow>[];
   rowId: (index: number) => string;
+  offset?: number;
 }) {
   return (
     <table className={cx("w-full border-collapse text-small", STACK)}>
@@ -489,13 +494,14 @@ function EventsTable({
       </thead>
       <tbody className={STACK}>
         {events.map(({ rows }, index) => {
+          const rowIndex = offset + index;
           const cells = rows[0]?.cells ?? [];
           const status = cells[4];
           const relevance = cells[6];
           return (
             <tr
-              key={index}
-              id={rowId(index)}
+              key={rowIndex}
+              id={rowId(rowIndex)}
               tabIndex={-1}
               className="group/trace relative border-b border-border-hairline outline-hidden focus:ring-2 focus:ring-focus focus:ring-inset max-[800px]:block max-[800px]:px-3 max-[800px]:py-3"
             >
@@ -603,6 +609,13 @@ function CalendarFigure({
 }) {
   const prefix = useId();
   const table = useRef<HTMLDetailsElement>(null);
+  const pendingFocus = useRef<number | null>(null);
+  const [pageState, setPageState] = useState({ count: folded.length, page: 0 });
+  const totalPages = Math.max(1, Math.ceil(folded.length / PAGE_SIZE));
+  const safePage = pageState.count === folded.length ? Math.min(pageState.page, totalPages - 1) : 0;
+  const start = safePage * PAGE_SIZE;
+  const pageEvents = folded.slice(start, start + PAGE_SIZE);
+  const end = start + pageEvents.length;
   const rowId = (index: number) => `${prefix}-row-${String(index)}`;
   const events = eventRecords({
     line: 0,
@@ -611,6 +624,14 @@ function CalendarFigure({
   });
   const time = asOfTimestamp(asOf);
   const ordered = [...events].sort((a, b) => a.from - b.from || a.to - b.to);
+
+  useEffect(() => {
+    const index = pendingFocus.current;
+    if (index === null || Math.floor(index / PAGE_SIZE) !== safePage) return;
+    pendingFocus.current = null;
+    focusRow(`${prefix}-row-${String(index)}`);
+  }, [prefix, safePage]);
+
   return (
     <>
       <Tile span={12} label="Dated events" title="Dated events">
@@ -622,7 +643,14 @@ function CalendarFigure({
             rowId={rowId}
             onSelect={(index) => {
               if (table.current) table.current.open = true;
-              focusRow(rowId(index));
+              const targetPage = Math.floor(index / PAGE_SIZE);
+              if (targetPage === safePage) {
+                pendingFocus.current = null;
+                focusRow(`${prefix}-row-${String(index)}`);
+              } else {
+                pendingFocus.current = index;
+                setPageState({ count: folded.length, page: targetPage });
+              }
             }}
           />
           <figcaption className="max-w-prose text-caption text-text-tertiary">{CAPTION}</figcaption>
@@ -630,7 +658,40 @@ function CalendarFigure({
       </Tile>
       <Tile span={12} label="Event list" title="Every event, in date order">
         <TableDisclosure detailsRef={table}>
-          <EventsTable events={folded} rowId={rowId} />
+          <EventsTable events={pageEvents} rowId={rowId} offset={start} />
+          {folded.length > PAGE_SIZE && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-hairline pt-3">
+              <span
+                aria-live="polite"
+                className="mr-auto text-small text-text-secondary tabular-nums"
+              >
+                {`Showing ${String(start + 1)}–${String(end)} of ${String(folded.length)} events`}
+              </span>
+              <Button
+                size="sm"
+                color="secondary"
+                isDisabled={safePage === 0}
+                onPress={() => {
+                  setPageState({ count: folded.length, page: Math.max(0, safePage - 1) });
+                }}
+              >
+                Previous
+              </Button>
+              <Button
+                size="sm"
+                color="secondary"
+                isDisabled={end >= folded.length}
+                onPress={() => {
+                  setPageState({
+                    count: folded.length,
+                    page: Math.min(totalPages - 1, safePage + 1),
+                  });
+                }}
+              >
+                Next
+              </Button>
+            </div>
+          )}
         </TableDisclosure>
       </Tile>
     </>
@@ -762,7 +823,12 @@ export function Calendar({
   initialHidden?: boolean;
   onHiddenChange?: (hidden: boolean) => void;
 }) {
+  const [prevInitialHidden, setPrevInitialHidden] = useState(initialHidden);
   const [hideRoutineSignatures, setHideRoutineSignatures] = useState(initialHidden);
+  if (prevInitialHidden !== initialHidden) {
+    setPrevInitialHidden(initialHidden);
+    setHideRoutineSignatures(initialHidden);
+  }
   const visibleRows = hideRoutineSignatures
     ? calendar.rows.filter((row) => !isRoutineFilingSignature(row))
     : calendar.rows;

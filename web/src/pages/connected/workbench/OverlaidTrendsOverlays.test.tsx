@@ -90,7 +90,7 @@ it.each([true, false])("splits forecast paths with shared start = %s", async (sh
   const request = openTrends((request) => ({
     data: request.includeForecast ? { periods, series } : actual,
   }));
-  await screen.findByTestId("series-path");
+  await screen.findByTestId("paired-delta-card");
   expect(request().includeForecast).toBeUndefined();
   const toggle = button("Show forecast");
   fireEvent.click(toggle);
@@ -126,16 +126,17 @@ it.each([true, false])("splits forecast paths with shared start = %s", async (sh
 });
 
 it.each([
-  { year: 2025, gap: false, commands: ["M", "M"] },
-  { year: 2025, gap: true, commands: ["M", "M"] },
-  { year: 2024, gap: false, commands: ["M", "M", "L"] },
+  { year: 2025, gap: false, commands: ["M", "L", "M"] },
+  { year: 2025, gap: true, commands: ["M", "L", "M"] },
+  { year: 2024, gap: false, commands: ["M", "L", "M", "L"] },
 ])("joins FY2023 to FY$year forecast only when adjacent (explicit gap: $gap)", async (fixture) => {
   const periods = [
+    "FY:2022-Q4",
     "FY:2023-Q4",
     ...(fixture.gap ? ["FY:2024-Q4"] : []),
     `FY:${String(fixture.year)}-Q4E`,
   ];
-  const series = [row("A", fixture.gap ? ["2", null, "3"] : ["2", "3"])];
+  const series = [row("A", fixture.gap ? ["1", "2", null, "3"] : ["1", "2", "3"])];
   openTrends(({ includeForecast }) => ({ data: includeForecast ? { periods, series } : actual }));
   fireEvent.click(button("Show forecast"));
   const forecast = await screen.findByTestId("forecast-path");
@@ -150,10 +151,11 @@ it("names the missing metric while drawing the available forecast", async () => 
   const request = openTrends(({ includeForecast }) => ({
     data: includeForecast ? { periods, series } : actual,
   }));
-  const metrics = screen.getByLabelText<HTMLSelectElement>("Metrics");
-  for (const option of metrics.options)
-    option.selected = ["ebitda", "ebitda_margin"].includes(option.value);
-  fireEvent.change(metrics);
+  fireEvent.click(screen.getByRole("button", { name: /^Metrics:/ }));
+  const metricsGroup = screen.getByRole("group", { name: "Metrics" });
+  fireEvent.click(within(metricsGroup).getByRole("checkbox", { name: "EBITDA margin" }));
+  fireEvent.click(within(metricsGroup).getByRole("checkbox", { name: "EBITDA" }));
+  fireEvent.click(within(metricsGroup).getByRole("checkbox", { name: "Net leverage" }));
   fireEvent.click(button("Show forecast"));
   expect(
     await screen.findByText("No forecast points for EBITDA margin in this selection."),

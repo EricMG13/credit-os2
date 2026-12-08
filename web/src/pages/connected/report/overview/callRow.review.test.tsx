@@ -211,14 +211,9 @@ it("shows or links every bottom-line paragraph, each with its own trace", () => 
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />);
   const call = screen.getByRole("region", { name: "The call" });
   expect(call).not.toHaveTextContent(/annual_report/);
-  // The desktop copy of the continuation (the phone copy behind Read on holds the same).
-  const desktop = call.querySelector<HTMLElement>(".hidden.md\\:flex");
-  if (!desktop) throw new Error("no desktop continuation");
-  expect(within(desktop).getByText("Cover held at 2.1x.")).toBeInTheDocument();
-  expect(
-    within(desktop).getByRole("link", { name: "Read this passage in Evidence" }),
-  ).toBeInTheDocument();
-  expect(within(desktop).getAllByRole("link", { name: /^Source for / })).toHaveLength(2);
+  expect(within(call).getByText("Cover held at 2.1x.")).toBeVisible();
+  expect(within(call).getByRole("link", { name: "Read this passage in Evidence" })).toBeVisible();
+  expect(within(call).getAllByRole("link", { name: /^Source for paragraph/ })).toHaveLength(2);
   expect(within(call).getAllByRole("link", { name: "Source for the bottom line" })).toHaveLength(1);
 });
 
@@ -261,16 +256,17 @@ it("links from the run facts to the dates on this page", () => {
 
 // Coordinator review, part 2, items 3–5.
 
-it("makes a short bottom line the display size at desktop and a step smaller on a phone", () => {
+it("makes a short bottom line the display size at desktop and renders continuation paragraphs open", () => {
   const lead = entry("CP-2", [
     text("Bottom line", "Leverage rose.", "Cover held at 2.1x.", "Liquidity covers two years."),
   ]);
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />);
   const call = screen.getByRole("region", { name: "The call" });
   expect(within(call).getByText("Leverage rose.")).toHaveClass("text-h2", "lg:text-display");
-  const more = within(call).getByText("Read on");
-  expect(more.tagName).toBe("SUMMARY");
-  expect(more.closest("details")).not.toHaveAttribute("open");
+  expect(within(call).getByText("Cover held at 2.1x.")).toBeVisible();
+  expect(within(call).getByText("Liquidity covers two years.")).toBeVisible();
+  expect(within(call).queryByText("Read on")).toBeNull();
+  expect(call.querySelector("details")).toBeNull();
 });
 
 it("does not repeat the lead module's name as a link in the call tile", () => {
@@ -292,9 +288,7 @@ it("names the validation module and links its page, showing none of its bottom l
   const tile = screen.getByRole("region", { name: "Evidence clearance" });
   expect(tile).not.toHaveTextContent(/Pass with Remediation|Four material issues/);
   expect(
-    within(tile).getByText(
-      "This page does not show Evidence validation's bottom line: no clearance for it is recorded.",
-    ),
+    within(tile).getByText("Bottom line held on module page — no clearance recorded."),
   ).toBeVisible();
   expect(within(tile).getByRole("link", { name: "Open Evidence validation" })).toHaveAttribute(
     "href",
@@ -338,14 +332,15 @@ it("sizes the bottom line by its length on the ramp, never below the headline fi
   expect(shown.className).not.toMatch(/text-display/);
 });
 
-it("shows the bottom line's continuation in full from md and behind Read on only below md", () => {
+it("shows the bottom line's continuation once in a visible inset band without Read on", () => {
   const lead = entry("CP-2", [text("Bottom line", "Leverage rose.", "Cover held at 2.1x.")]);
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />);
   const call = screen.getByRole("region", { name: "The call" });
   const copies = within(call).getAllByText("Cover held at 2.1x.");
-  expect(copies).toHaveLength(2);
-  expect(copies.some((copy) => copy.closest(".hidden.md\\:flex"))).toBe(true);
-  expect(within(call).getByText("Read on").closest("details")).toHaveClass("md:hidden");
+  expect(copies).toHaveLength(1);
+  expect(copies[0]).toBeVisible();
+  expect(within(call).queryByText("Read on")).toBeNull();
+  expect(call.querySelector("details")).toBeNull();
 });
 
 it("draws no trace in the clearance tile: it shows no passage to trace", () => {
@@ -466,7 +461,9 @@ it("gives each decision that is not shown one gap line and the way to its module
   const decisions = within(screen.getByRole("region", { name: "The call" })).getByLabelText(
     "Decisions",
   );
-  const reason = within(decisions).getByText(/does not show a bottom line for the Committee/);
+  const reason = within(decisions).getByText(
+    "Bottom line not shown on Overview — no clearance recorded.",
+  );
   // G-18: the grey square became a bullet
   expect(reason.closest("p")?.querySelector("[data-bullet]")).not.toBeNull();
   expect(decisions).not.toHaveTextContent("Add one percent");

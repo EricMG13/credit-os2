@@ -79,9 +79,13 @@ const PLACES: readonly Place[] = [...FORM_STEP_KEYS, "review"];
 export const STEP_GUIDANCE: Record<FormStep, string> = {
   documents:
     "Add annual and interim reports, the credit agreement and any other material the analysis should read.",
-  purpose: "The purpose determines which modules run.",
+  purpose:
+    "The purpose determines which modules run and sets the maximum spend (USD cap) for the entire run.",
   context: "Optional. You can continue if the documents provide all the context.",
 };
+
+/** The purpose guidance for an account that may not see costs: no spend or cap is named. */
+export const PURPOSE_GUIDANCE_NO_COSTS = "The purpose determines which modules run.";
 
 export const EARNINGS_CONTEXT_GUIDANCE =
   "Current period and Prior period are required for Earnings Update. Everything else here is optional: you can continue if the documents provide all the context.";
@@ -449,7 +453,7 @@ export function intakeDocuments(
 }
 
 export const PREFLIGHT_GUIDANCE =
-  "You can prepare and review this run. Paid Submit needs a verified Copilot model and effort. Ask the person running Credit OS to start the service with --copilot-preflight. Refreshing or leaving Start a run discards your browser draft.";
+  "You can prepare and review this run. Paid Submit needs a verified model and effort. Ask the person running Credit OS to start the service with --copilot-preflight. Refreshing or leaving Start a run discards your browser draft.";
 
 export type ReadinessRow = { label: string; met: boolean; detail?: string };
 

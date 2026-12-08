@@ -284,7 +284,6 @@ it("keeps the slot order with and without published baskets, thresholds and maps
       "Baskets and capacity",
       "Structure", // G-13
       "Legal dates",
-      "Findings",
       "Statements and records",
     ].filter((name) => screen.queryAllByRole("region", { name }).length > 0); // G-6
     const slots = names.map((name) => regionNamed(name)); // G-6

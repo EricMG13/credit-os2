@@ -40,16 +40,35 @@ function toneFromValue(value: number): Tone {
 
 /**
  * Ring gauge for a module's published confidence score (0 to 100): the score inside the ring and
- * the module's own status word beside it. Delivery writes no word of its own.
+ * the module's own status word beside it. When the score is 0 with an insufficient-information
+ * band (D-05 / W-01), renders a compact neutral pill instead of an empty red ring. Delivery writes
+ * no word of its own.
  */
 export function ConfidenceGauge({ value, band }: { value: number; band: string }) {
   const word = band.trim();
-  const tone = toneFromWord(word) ?? toneFromValue(value);
-  const clamped = Math.max(0, Math.min(100, value));
-  const offset = CIRCUMFERENCE * (1 - clamped / 100);
   const name = word
     ? `Confidence score ${String(value)}, ${word}`
     : `Confidence score ${String(value)}`;
+  if (value === 0 && /insufficient/i.test(word)) {
+    return (
+      <div
+        data-gauge
+        role="meter"
+        aria-label={name}
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-ds-full border border-border-subtle bg-surface-subtle px-2.5 py-1 text-small font-medium text-text-small-strong"
+      >
+        <span className="font-semibold text-text-primary tabular-nums">{value}</span>
+        <span aria-hidden="true">{" · "}</span>
+        <span>{word}</span>
+      </div>
+    );
+  }
+  const tone = toneFromWord(word) ?? toneFromValue(value);
+  const clamped = Math.max(0, Math.min(100, value));
+  const offset = CIRCUMFERENCE * (1 - clamped / 100);
   return (
     <div className="flex items-center gap-2">
       <div

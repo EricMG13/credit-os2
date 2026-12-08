@@ -66,6 +66,7 @@ function lanes(labels: Label[], total: number) {
 }
 
 function peersText(row: PeerRow) {
+  if (row.drawing.kind === "pair") return "n = 1 · directional only (no cohort range)";
   if (row.count.kind === "gap") return "Peer count not supplied";
   return `${String(row.count.value)} ${row.count.value === 1 ? "peer" : "peers"}`;
 }
@@ -76,6 +77,11 @@ function reading(row: PeerRow) {
   const count = peersText(row);
   if (drawing.kind === "conflict")
     return `${end(`${row.metric}: ${drawing.message}, so no range is drawn`)} ${end(count)}`;
+  if (drawing.kind === "pair") {
+    const peerDisplay = withUnit(drawing.peerWritten ?? drawing.peerText, unit);
+    const issuerDisplay = withUnit(shown(row.issuer), unit);
+    return `${end(`${row.metric}: ${drawing.peerName} ${peerDisplay}, issuer ${issuerDisplay}`)} ${end(count)}`;
+  }
   const stated = (label: string, value: PeerRow["low"]) =>
     `${label} ${value.kind === "number" ? withUnit(shown(value), unit) : shown(value)}`;
   const parts = [
@@ -98,6 +104,93 @@ const issuerWords = (row: PeerRow) =>
 
 function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: number }) {
   const { drawing, unit } = row;
+  if (drawing.kind === "pair") {
+    const x = (value: number) => axis.place(value, PAD, width - PAD);
+    const issuerX = x(drawing.issuer);
+    const peerX = x(drawing.peer);
+    const peerText = `${drawing.peerName} ${withUnit(drawing.peerWritten ?? drawing.peerText, unit)}`;
+    const issuerText = `issuer ${withUnit(shown(row.issuer), unit)}`;
+    const labels: Label[] = [
+      {
+        text: peerText,
+        x: peerX,
+        anchor: drawing.peer <= drawing.issuer ? "end" : "start",
+        kind: "peer",
+      },
+      {
+        text: issuerText,
+        x: issuerX,
+        anchor: drawing.issuer < drawing.peer ? "end" : "start",
+        kind: "issuer",
+      },
+    ];
+    const placed = lanes(labels, width);
+    const laneCount = Math.max(...placed.map((label) => label.lane)) + 1;
+    const centre = laneCount * LANE + 16;
+    const height = centre + 16;
+    const kept = fittingTicks(axis, PAD, width - PAD, (text) => textWidth(text, SIZE.tick));
+    return (
+      <svg
+        viewBox={`0 0 ${String(width)} ${String(height)}`}
+        width="100%"
+        role="img"
+        aria-label={reading(row)}
+        data-row={row.metric}
+        className="block"
+      >
+        {kept.map((tick) => (
+          <line
+            key={tick.label}
+            x1={x(tick.value)}
+            x2={x(tick.value)}
+            y1="2"
+            y2={height - 2}
+            className="stroke-border-hairline"
+          />
+        ))}
+        <line
+          x1={Math.min(peerX, issuerX)}
+          x2={Math.max(peerX, issuerX)}
+          y1={centre}
+          y2={centre}
+          strokeWidth="2"
+          className="stroke-border-container"
+        />
+        <circle
+          data-peer={drawing.peerText}
+          cx={peerX}
+          cy={centre}
+          r={Math.abs(peerX - issuerX) < 2 ? "9" : "6"}
+          strokeWidth="2"
+          className="fill-surface-card stroke-chart-2"
+        />
+        <circle
+          data-issuer={row.issuer.kind === "number" ? row.issuer.text : ""}
+          cx={issuerX}
+          cy={centre}
+          r="7"
+          strokeWidth="2"
+          className="fill-chart-1 stroke-surface-card"
+        />
+        {placed.map((label) => (
+          <text
+            key={label.kind}
+            data-label={label.kind}
+            x={label.from}
+            y={(label.lane + 1) * LANE}
+            fontSize={SIZE.label}
+            className={
+              label.kind === "issuer"
+                ? "fill-text-primary font-mono"
+                : "fill-text-secondary font-mono"
+            }
+          >
+            {label.text}
+          </text>
+        ))}
+      </svg>
+    );
+  }
   if (drawing.kind !== "strip") {
     const text = drawing.kind === "conflict" ? drawing.message : bandGapText(row);
     const room = width - 2 * PAD;
@@ -272,7 +365,11 @@ function Group({
   showIssuerWithoutBand?: boolean;
 }) {
   const values = group.rows.flatMap(({ drawing }) =>
-    drawing.kind === "strip" ? [drawing.low, drawing.high, drawing.median, drawing.issuer] : [],
+    drawing.kind === "strip"
+      ? [drawing.low, drawing.high, drawing.median, drawing.issuer]
+      : drawing.kind === "pair"
+        ? [drawing.issuer, drawing.peer]
+        : [],
   );
   const suffix = /^[%x]$/i.test(group.unit) ? group.unit : "";
   const axis = niceAxis(
@@ -303,6 +400,7 @@ function Group({
                   </div>
                   {showIssuerWithoutBand &&
                     row.drawing.kind !== "strip" &&
+                    row.drawing.kind !== "pair" &&
                     row.issuer.kind === "number" && (
                       <p className="text-small text-text-secondary">
                         Issuer {displayNumber(row.issuer.text, row.unit)}
@@ -317,9 +415,9 @@ function Group({
                 </li>
               ))}
             </ol>
-            {group.rows.some(({ drawing }) => drawing.kind === "strip") && (
-              <Axis axis={axis} width={width} />
-            )}
+            {group.rows.some(
+              ({ drawing }) => drawing.kind === "strip" || drawing.kind === "pair",
+            ) && <Axis axis={axis} width={width} />}
           </>
         )}
       </Measured>
@@ -345,17 +443,36 @@ function PeerTile({
   const basis = [...new Set(table.rows.flatMap(({ basis: note }) => (note ? [note] : [])))];
   const notes = [...new Set([...table.rows.flatMap((row) => row.notes), ...basis])];
   const name = `Peer range, ${KIND_NAME[table.kind]}`;
+  const hasStrip = table.rows.some((row) => row.drawing.kind === "strip");
+  const pairPeers = [
+    ...new Set(
+      table.rows.flatMap((row) => (row.drawing.kind === "pair" ? [row.drawing.peerName] : [])),
+    ),
+  ];
+  const hasGapSwatch = table.rows.some(
+    (row) =>
+      row.drawing.kind === "gap" ||
+      row.drawing.kind === "conflict" ||
+      (row.drawing.kind === "strip" &&
+        (row.issuer.kind !== "number" || row.median.kind !== "number")),
+  );
   const legend: LegendEntry[] = [
-    { kind: "bar", tone: "prior", text: "Peer low to peer high" },
-    { kind: "dot", text: "Issuer" },
-    ...(table.rows.some(
-      (row) =>
-        row.drawing.kind !== "strip" ||
-        row.issuer.kind !== "number" ||
-        row.median.kind !== "number",
-    )
-      ? [{ kind: "hatch" as const, text: "Not stated" }]
+    ...(hasStrip
+      ? [{ kind: "bar" as const, tone: "prior" as const, text: "Peer low to peer high" }]
       : []),
+    ...(pairPeers.length === 1
+      ? [
+          {
+            kind: "ring" as const,
+            tone: "secondary" as const,
+            text: pairPeers[0] ?? "Peer (n = 1)",
+          },
+        ]
+      : pairPeers.length > 1
+        ? [{ kind: "ring" as const, tone: "secondary" as const, text: "Single peer (n = 1)" }]
+        : []),
+    { kind: "dot", text: "Issuer" },
+    ...(hasGapSwatch ? [{ kind: "hatch" as const, text: "Not stated" }] : []),
   ];
   return (
     <CardFigureTile

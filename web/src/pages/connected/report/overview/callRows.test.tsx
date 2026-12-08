@@ -162,8 +162,16 @@ it("draws the call: the published credit view, the decisions not shown, confiden
   expect(within(decisions).getByText("Committee action and size")).toBeVisible();
   expect(within(decisions).getByText("Instrument preference")).toBeVisible();
   expect(
-    within(decisions).getByText(/does not show a bottom line for the Committee decision module/),
-  ).toBeVisible();
+    within(decisions).getAllByText("Bottom line not shown on Overview — no clearance recorded."),
+  ).toHaveLength(2);
+  expect(within(decisions).getByRole("link", { name: "Open Committee decision" })).toHaveAttribute(
+    "href",
+    "#modules/CP-6",
+  );
+  expect(within(decisions).getByRole("link", { name: "Open Security selection" })).toHaveAttribute(
+    "href",
+    "#modules/CP-3",
+  );
   expect(within(call).getByText("4 · all delivered")).toBeVisible();
   const confidence = screen.getByRole("region", { name: "Confidence" });
   // G-9: the score is the ring's figure (role meter), the module name its caption.
@@ -174,11 +182,10 @@ it("draws the call: the published credit view, the decisions not shown, confiden
   );
   expect(within(confidence).getByText("Fundamental credit")).toBeInTheDocument();
   expect(within(confidence).getByText("Security selection 56 · Low")).toBeInTheDocument();
+  expect(screen.getByText("Scope & history")).toBeVisible();
   const clearance = screen.getByRole("region", { name: "Evidence clearance" });
   expect(
-    within(clearance).getByText(
-      "This page does not show Evidence validation's bottom line: no clearance for it is recorded.",
-    ),
+    within(clearance).getByText("Bottom line held on module page — no clearance recorded."),
   ).toBeVisible();
   expect(within(clearance).getByRole("link", { name: "Open Evidence validation" })).toHaveAttribute(
     "href",
@@ -269,27 +276,44 @@ it("keeps a combined legacy passage intact and assigns explicitly labelled trigg
   expect(against.getAllByRole("link", { name: /^Source for / })).toHaveLength(2);
   const triggers = within(screen.getByRole("region", { name: "What would change it" }));
   expect(triggers.getByText("Lower leverage would support an upgrade")).toBeVisible();
-  expect(triggers.getByText(/debt repayment in the coming year/)).not.toBeVisible();
+  expect(triggers.getByText("Upgrade triggers:")).toBeVisible();
+  expect(triggers.getByText("debt repayment in the coming year.")).toBeVisible();
   expect(triggers.getByRole("link", { name: "Source for What would change it 1" })).toBeVisible();
 });
 
-it("opens the authored bottom line with its original paragraph under the lead", () => {
+it("opens the authored bottom line openly with its original paragraph under the lead without clamping", () => {
+  const longBody =
+    "Operating cash flow covers cash interest across every quarter, supported by stable working capital discipline and recurring aftermarket services revenue across North America and Europe throughout the cycle.";
+  const lead = entry("CP-2", [
+    text("Bottom line", `Lead: Debt service remains covered\n${longBody}`),
+  ]);
+  render(<CallRow snapshot={snapshot} run={published(run, lead)} view={view([lead], lead)} />);
+  const call = within(screen.getByRole("region", { name: "The call" }));
+  const headline = call.getByText("Debt service remains covered");
+  const body = call.getByText(longBody);
+  expect(headline).toBeVisible();
+  expect(body).toBeVisible();
+  expect(headline.closest("details")).toBeNull();
+  expect(body.closest("details")).toBeNull();
+  expect(call.queryByRole("button", { name: "More" })).toBeNull();
+});
+
+it("splits opening bold claims in the call and clamps long continuation paragraphs at 3 lines", () => {
+  const longContinuation =
+    "Capital spending moderated materially relative to the prior peak while working capital inflows offset seasonal inventory builds across industrial divisions, regional distribution hubs, and aftermarket service centers worldwide.";
   const lead = entry("CP-2", [
     text(
       "Bottom line",
-      "Lead: Debt service remains covered\nOperating cash flow covers cash interest.",
+      "**Leverage declined:** Net leverage eased to 2.90x on cash generation.",
+      longContinuation,
     ),
   ]);
   render(<CallRow snapshot={snapshot} run={published(run, lead)} view={view([lead], lead)} />);
   const call = within(screen.getByRole("region", { name: "The call" }));
-  const summary = call.getByText("Debt service remains covered", { selector: "summary" });
-  const body = call.getByText("Operating cash flow covers cash interest.");
-  expect(summary).toBeVisible();
-  expect(body).not.toBeVisible();
-  const details = summary.closest("details");
-  if (!details) throw new Error("Missing call disclosure");
-  details.open = true;
-  expect(body).toBeVisible();
+  expect(call.getByText("Leverage declined:")).toBeVisible();
+  expect(call.getByText("Net leverage eased to 2.90x on cash generation.")).toBeVisible();
+  expect(call.getByText(longContinuation)).toHaveClass("line-clamp-3");
+  expect(call.getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "false");
 });
 
 function compared(currentBias: string | null, priorBias: string | null, bottom: string) {

@@ -37,25 +37,51 @@ const navLabels = () =>
     .map((button) => button.textContent.trim());
 
 it.each([
-  ["TransDigm replay", replay],
-  ["Northbridge synthetic", proof],
-])("puts the bottom line, fixed slots and Records in the same order for %s", (_scope, load) => {
-  const { container } = renderValidationPage(load());
-  expect(navLabels()).toEqual([
-    "Bottom line",
-    "Clearance",
-    "Remediation",
-    "Support map",
-    "Findings",
-    "Records",
-  ]);
-  const headings = [...container.querySelectorAll("h2, h3")].map((heading) => heading.textContent);
-  expect(headings.indexOf("Bottom line")).toBeLessThan(headings.indexOf("Clearance"));
-  expect(within(region("Support and contradiction map")).getAllByText(/Supports/)[0]).toBeVisible();
-  expect(screen.queryByText("Confidence inputs")).not.toBeInTheDocument();
-  fireEvent.click(records().getByRole("button", { name: "Show records" }));
-  expect(records().getByRole("link", { name: "Confidence inputs" })).toBeVisible();
-});
+  [
+    "TransDigm replay",
+    replay,
+    [
+      "Bottom line",
+      "Key findings",
+      "Counter-case",
+      "Clearance",
+      "Remediation",
+      "Support map",
+      "Commentary",
+      "Records",
+    ],
+  ],
+  [
+    "Northbridge synthetic",
+    proof,
+    [
+      "Bottom line",
+      "Key findings",
+      "Counter-case",
+      "Clearance",
+      "Remediation",
+      "Support map",
+      "Records",
+    ],
+  ],
+])(
+  "puts the bottom line, narrative, fixed slots and Records in order for %s",
+  (_scope, load, expectedNav) => {
+    const { container } = renderValidationPage(load());
+    expect(document.getElementById("module-slot-findings")).toBeNull();
+    expect(navLabels()).toEqual(expectedNav);
+    const headings = [...container.querySelectorAll("h2, h3")].map(
+      (heading) => heading.textContent,
+    );
+    expect(headings.indexOf("Bottom line")).toBeLessThan(headings.indexOf("Clearance"));
+    expect(
+      within(region("Support and contradiction map")).getAllByText(/Supports/)[0],
+    ).toBeVisible();
+    expect(screen.queryByText("Confidence inputs")).not.toBeInTheDocument();
+    fireEvent.click(records().getByRole("button", { name: "Show records" }));
+    expect(records().getByRole("link", { name: "Confidence inputs" })).toBeVisible();
+  },
+);
 
 it("keeps the clearance counts, open exceptions and separately preserved dispositions traceable", () => {
   const { container } = renderValidationPage(replay());
@@ -102,17 +128,13 @@ it("preserves the Northbridge register gap and written 3.1x without inferring cl
   fireEvent.keyDown(register, { key: "Escape" });
 
   const findings = within(region("Findings"));
-  // G-4: Key findings leads are always open; "Read more" opens the full paragraphs.
+  // 2026-12-08 ruling: Key findings leads AND supporting paragraphs render openly without Read more.
   expect(findings.getByText("Interest cover is thin at 3.1x")).toBeVisible();
-  // C-S2-I (O-20 extended): the Contrary evidence paragraph has a Lead line too, so the finding's
-  // own item is the scope of its single Read more.
   const item = within(
     findings.getByText("Interest cover is thin at 3.1x").closest("li") as HTMLElement,
   );
-  const more = item.getAllByRole("button", { name: "Read more" });
-  expect(more).toHaveLength(1);
-  fireEvent.click(more[0] as HTMLElement);
-  expect(findings.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
+  expect(item.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
+  expect(item.queryByRole("button", { name: "Read more" })).toBeNull();
   // G-16: the count is the reader's (an explicit "None." gap section: 0), not the written Minor 1
   // G-17: the count is the Minor chip
   expect(within(clearance).getByRole("button", { name: /^Minor\s*0$/ })).toBeVisible(); // G-16: was the written Minor 1

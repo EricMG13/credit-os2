@@ -266,5 +266,9 @@ describe("Review and start", () => {
     await waitFor(() => {
       expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     });
+    const modal = dialog.closest("[role='dialog']")?.parentElement;
+    expect(modal?.className).toContain("max-h-[min(85vh");
+    const cancelBtn = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancelBtn.parentElement?.className).toContain("sticky bottom-0");
   });
 });

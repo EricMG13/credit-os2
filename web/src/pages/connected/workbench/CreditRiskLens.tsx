@@ -27,7 +27,7 @@ export function CreditRiskLens({ rows, snapshotRevision, onIssuer, onTrace }: Pr
     else onTrace(id, snapshotRevision, target);
   };
   return (
-    <div className="grid gap-4" role="region" aria-label="Credit risk workspace">
+    <div className="grid min-w-0 gap-4" role="region" aria-label="Credit risk workspace">
       {!ok.length ? (
         <p className="cs-cov-card text-small text-text-small-strong">
           No eligible issuers in scope for Credit Risk summaries (Unverified and Test preview runs

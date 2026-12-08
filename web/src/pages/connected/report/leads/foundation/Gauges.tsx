@@ -211,14 +211,17 @@ export function foundationGaugeGaps(entry: OutputEntry) {
 
 const badgeOf = (change: ReturnType<typeof gaugeChange>) => change && deltaBadgeProps(change);
 
+/** How many of the card's four gauge figures have a place (`Total leverage`, `Net leverage`, `Interest cover`, `Cash`). */
+export const foundationGaugeCount = (entry: OutputEntry) =>
+  (["gross", "net", "cover", "cash"] as const).filter(
+    (key) => foundationGaugeReading(entry, key).place !== null,
+  ).length;
+
 /**
  * True when at least one of the card's four figures has a place (item U, G-5). Undrawn facilities
  * is Overview's, not this card's, so it alone leaves the card empty and undrawn.
  */
-export const foundationGaugeCollected = (entry: OutputEntry) =>
-  (["gross", "net", "cover", "cash"] as const).some(
-    (key) => foundationGaugeReading(entry, key).place !== null,
-  );
+export const foundationGaugeCollected = (entry: OutputEntry) => foundationGaugeCount(entry) > 0;
 
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {

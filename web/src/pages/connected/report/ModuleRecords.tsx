@@ -540,6 +540,7 @@ export function ModuleRecords({
   initialTable,
   usedSections,
   unshownRows,
+  inlineTableLines,
 }: {
   run: Run;
   entry: OutputEntry;
@@ -550,10 +551,17 @@ export function ModuleRecords({
   initialTable?: string;
   usedSections?: ReadonlySet<number>;
   unshownRows?: readonly Table[];
+  inlineTableLines?: ReadonlySet<number>;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const body = useId();
-  const { tables, evidence } = moduleRecords(entry, run.pathway, usedSections, unshownRows);
+  const { tables, evidence } = moduleRecords(
+    entry,
+    run.pathway,
+    usedSections,
+    unshownRows,
+    inlineTableLines,
+  );
   const hasRecords = tables.length > 0 || evidence.length > 0;
   if (!hasRecords && usedSections === undefined) return null;
   const Chevron = open ? ChevronUp : ChevronDown;

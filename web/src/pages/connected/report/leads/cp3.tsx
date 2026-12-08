@@ -11,11 +11,7 @@ import {
   securityView,
 } from "../Securities";
 import { withDraws } from "./draws";
-import {
-  SECURITY_COMPARABLES_TITLE,
-  SECURITY_MATRIX_TITLE,
-  securityFindingsSlot,
-} from "./cp3Slots";
+import { SECURITY_COMPARABLES_TITLE, SECURITY_MATRIX_TITLE } from "./cp3Slots";
 import { slotSections } from "./foundation/financialSlots";
 import { LeadGap, Trace } from "./parts";
 import { leadHref, drawsNothing } from "./read";
@@ -123,13 +119,6 @@ const SLOTS: readonly ModuleSlot[] = [
     label: "Instruments",
     title: MATRIX,
     read: instruments,
-  },
-  {
-    id: "findings",
-    size: "prose",
-    label: "Findings",
-    title: "Findings",
-    read: securityFindingsSlot,
   },
 ];
 

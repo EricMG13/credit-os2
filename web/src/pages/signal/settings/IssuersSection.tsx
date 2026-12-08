@@ -48,7 +48,7 @@ function fieldsFor(issuer: SignalSettingsIssuer | null): FormField[] {
       key: "cik",
       kind: "text",
       label: "SEC number (CIK)",
-      hint: "10 digits. With one, the issuer's SEC filings are proposed as a source for the owner to approve.",
+      hint: "10 digits. With one, the issuer's SEC filings are proposed as a source for an Admin to approve.",
       value: issuer?.cik ?? "",
       maxLength: 10,
     },

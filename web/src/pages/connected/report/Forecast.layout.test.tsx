@@ -85,26 +85,177 @@ it("lays the tiles in the screen map's order, the lead first after the figures",
         "Published model",
       ].includes(name ?? ""),
     );
-  // Scope and the published model sit above the grid, not under it.
+  // Forecast grid promotes immediately after Forecast figures, ahead of path, breaks, scope and assumptions.
   expect(names).toEqual([
     "Forecast",
+    "Forecast grid",
     "Net leverage path",
     "What breaks, and when",
     "Sources and uses",
-    "Assumptions by case",
     "Scope and limits",
     "Published model",
-    "Forecast grid",
+    "Assumptions by case",
   ]);
   // The case list and its cash proxy tile are gone: the figure is the header's.
   expect(screen.queryByRole("region", { name: "Cash proxy by case" })).toBeNull();
   const figures = screen.getByLabelText("Forecast figures");
+  const gridTile = screen.getByRole("region", { name: "Forecast grid" });
   const lead = screen.getByRole("region", { name: "Net leverage path" });
-  expect(figures.compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(figures.compareDocumentPosition(gridTile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(gridTile.compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // The chart labels the selected case's highest published year with its figure, at its point.
   expect(
     within(lead).getByRole("img").querySelector('[data-label="Base case-FY2025E"]'),
   ).toHaveTextContent(/^1\.23x$/);
+});
+
+it("keeps Forecast grid ahead of recorded assumptions and renders the CP-2G module cross-link", () => {
+  const sha = "c".repeat(64);
+  const cp2gEntry = {
+    selected: true,
+    output: {
+      id: "cp2g-out",
+      sha256: sha,
+      module: "CP-2G",
+      label: "Forward credit model",
+      href: "",
+      state: { established: true, declared: null },
+    },
+    sections: [
+      {
+        heading: "Forecast inputs (machine-readable)",
+        level: 3,
+        line: 10,
+        blocks: [
+          {
+            type: "text" as const,
+            line: 12,
+            end: 12,
+            text:
+              "```json\n" +
+              JSON.stringify({
+                years: [{ year: 2025, start: "2025-04-01", end: "2026-03-31" }],
+                currency: "USD",
+                base_drivers: { revenue_growth: { values: [0.05] } },
+              }) +
+              "\n```",
+          },
+        ],
+      },
+    ],
+  };
+  const withInput = {
+    ...model,
+    sources: [{ output: "cp2g-out", sha256: sha, role: "forecast" }],
+  };
+  render(
+    <Forecast
+      view={
+        {
+          catalogue: undefined,
+          lead: undefined,
+          entries: [cp2gEntry],
+          modules: [
+            { id: "CP-2G", name: "Forward credit model", state: "Delivered", outputs: [cp2gEntry] },
+          ],
+          models: [withInput],
+        } as unknown as View
+      }
+      run={run}
+    />,
+  );
+  const gridTile = screen.getByRole("region", { name: "Forecast grid" });
+  const assumptionsTile = screen.getByRole("region", { name: "Assumptions by case" });
+  const lead = screen.getByRole("region", { name: "Net leverage path" });
+  expect(
+    gridTile.compareDocumentPosition(assumptionsTile) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(gridTile.compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: "Open module" })[0]).toHaveAttribute(
+    "href",
+    "#modules/CP-2G",
+  );
+});
+
+it("keeps model n.a. cells and naReason intact in Forecast grid while attributing CP-1 accessible liquidity cleanly in What breaks", () => {
+  const naReason = "Revolver availability stated in Financial foundation tables only.";
+  const withNaLiquidity = {
+    ...model,
+    cashflow: {
+      ...model.cashflow,
+      rows: [
+        ...model.cashflow.rows,
+        row(
+          "Closing cash",
+          ["1050.6", "1624.7", "2219.6", "900", "1100", "1300"].map((v) => value(v)),
+        ),
+        row("Accessible liquidity", [
+          { status: "na", exact: null, display: "n.a.", reason: naReason },
+          { status: "na", exact: null, display: "n.a.", reason: naReason },
+          { status: "na", exact: null, display: "n.a.", reason: naReason },
+          { status: "na", exact: null, display: "n.a.", reason: naReason },
+          { status: "na", exact: null, display: "n.a.", reason: naReason },
+          { status: "na", exact: null, display: "n.a.", reason: naReason },
+        ]),
+      ],
+    },
+  };
+  const cp1Entry = handoff("CP-1", "a".repeat(64), [
+    findings,
+    table(
+      "Coverage data",
+      20,
+      ["Field", "Period", "Value", "Unit"],
+      [
+        ["accessible liquidity", "9M 2026", "1493", "US$m"],
+        ["undrawn committed facilities", "9M 2026", "996", "US$m"],
+        ["cash", "9M 2026", "497", "US$m"],
+      ],
+    ),
+  ]);
+  const cp2gEntry = handoff("CP-2G", "b".repeat(64), [
+    findings,
+    text("Bottom line", 10, "Stable."),
+  ]);
+  render(
+    <Forecast
+      view={
+        {
+          catalogue: undefined,
+          lead: undefined,
+          entries: [cp1Entry, cp2gEntry],
+          modules: [
+            { id: "CP-2G", name: "Forward credit model", state: "Delivered", outputs: [cp2gEntry] },
+          ],
+          models: [withNaLiquidity],
+        } as unknown as View
+      }
+      run={run}
+    />,
+  );
+  const gridRegion = within(screen.getByRole("region", { name: "Forecast grid" }));
+  expect(gridRegion.getByRole("rowheader", { name: "Accessible liquidity" })).toBeInTheDocument();
+  expect(gridRegion.queryByText("$2,047m")).toBeNull();
+  const liqCells = gridRegion.getAllByRole("cell", { name: new RegExp(naReason) });
+  expect(liqCells).toHaveLength(1);
+  expect(liqCells[0]).toHaveAttribute("colspan", "3");
+  expect(liqCells[0]).toHaveAttribute("title", naReason);
+  const breaksRegion = within(
+    screen.getByRole("region", { name: "Accessible liquidity, Base case" }),
+  );
+  expect(breaksRegion.queryByRole("img")).toBeNull();
+  expect(breaksRegion.getAllByText(`n.a.: ${naReason}`)).toHaveLength(3);
+  expect(
+    breaksRegion.getByText(
+      /Latest stated historical accessible liquidity \(Financial foundation · 9M-26\):/,
+    ),
+  ).toBeInTheDocument();
+  expect(breaksRegion.getByText("$1,493m")).toBeInTheDocument();
+  expect(
+    breaksRegion.getByRole("link", {
+      name: "Source for Financial foundation accessible liquidity, 9M-26",
+    }),
+  ).toHaveAttribute("href", expect.stringContaining("-24"));
 });
 
 const handoff = (module: string, sha: string, sections: unknown[]) => ({

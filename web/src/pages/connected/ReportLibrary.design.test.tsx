@@ -572,7 +572,7 @@ describe("Overview credit view and run limitations", () => {
     await screen.findByRole("heading", { level: 1, name: "Northbridge" });
   }
 
-  it("keeps other modules’ bottom lines off Overview and lists each limitation once", async () => {
+  it("shows other non-decision modules’ bottom lines in Module views while withholding decisions and references", async () => {
     const { snapshot, run } = overviewSnapshot([
       ["CP-1", "Leverage is high; Liquidity (CP-2D) covers two years.", [BARE, "See debt.xlsx."]],
       ["CP-2D", "Not assessable: no liquidity schedule was supplied.", ["Blocked limitation."]],
@@ -584,9 +584,11 @@ describe("Overview credit view and run limitations", () => {
     useSnapshot(snapshot);
     await showOverview();
     expect(screen.queryByRole("region", { name: "Bottom line by module" })).toBeNull();
-    expect(document.body).not.toHaveTextContent(
-      /would watch the secured layer|Leverage is high; Liquidity covers/,
-    );
+    const moduleViews = screen.getByRole("region", { name: "Module views" });
+    expect(
+      within(moduleViews).getByText("Leverage is high; Liquidity covers two years."),
+    ).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/would watch the secured layer|debt\.xlsx/);
 
     // G-8: the limitations are not drawn on the Overview; one link counts the reader's rows.
     const view = buildReportView(snapshot, "north", run);
@@ -600,12 +602,13 @@ describe("Overview credit view and run limitations", () => {
     );
   });
 
-  it("says so when no module recorded a limitation, and omits the list of other modules for a lone lead", async () => {
+  it("says so when no module recorded a limitation, and omits Module views for a lone lead", async () => {
     const { snapshot } = overviewSnapshot([["CP-2", "Credit is stable.", []]]);
     useSnapshot(snapshot);
     await showOverview();
     // G-8: with no limitation recorded, nothing is drawn (nothing collected is not "0").
     expect(screen.queryByRole("link", { name: /limitations?$/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Module views" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Bottom line by module" })).toBeNull();
     expect(
       within(screen.getByRole("region", { name: "The call" })).getByText("Credit is stable."),
@@ -638,7 +641,8 @@ describe("Overview credit view and run limitations", () => {
     ];
     useSnapshot(snapshot);
     await showOverview();
-    expect(screen.queryByText("Leverage is high.")).toBeNull();
+    const moduleViews = screen.getByRole("region", { name: "Module views" });
+    expect(within(moduleViews).getByText("Leverage is high.")).toBeVisible();
     // G-8: an earlier-format summary limitation is one of the reader's rows, counted in the link.
     expect(screen.getByRole("link", { name: "1 limitation" })).toHaveAttribute(
       "href",

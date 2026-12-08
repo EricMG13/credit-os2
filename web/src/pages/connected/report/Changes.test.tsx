@@ -306,6 +306,7 @@ describe("connected report Changes", () => {
     expect(screen.getByText("First run of this pathway.")).toBeVisible();
     expect(screen.getByRole("region", { name: "No comparison" })).toBeVisible();
     expect(screen.queryByText(/CP-8|What changed: the analysis/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Review comparison evidence" })).toBeNull();
   });
 
   it.each([

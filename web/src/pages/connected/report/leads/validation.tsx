@@ -724,18 +724,6 @@ const SLOTS: readonly ModuleSlot[] = [
     title: MAP_TITLE,
     read: supportMapSlot,
   },
-  {
-    id: "findings",
-    size: "prose",
-    label: "Findings",
-    title: "Findings",
-    read: (lead) =>
-      slotPassages(lead, [
-        "key findings",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-      ]),
-  },
 ];
 
 export const ClearanceLead: Lead = () => null;

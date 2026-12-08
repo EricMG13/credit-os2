@@ -2,7 +2,9 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import type { buildReportView } from "../reportView";
+import { ModuleNarrativeBand } from "./ModuleFrame";
 import { Modules } from "./Modules";
+import { slotRowsBesideGauges } from "./moduleSlotRows";
 
 type View = ReturnType<typeof buildReportView>;
 function output(id: string, selected = false): OutputEntry {
@@ -718,3 +720,174 @@ it.each([
     else expect(within(decisions).queryByText(/US market quotes/)).toBeNull();
   },
 );
+
+it("D-03: draws a quiet Open News tab link on the CP-NEWS module page", () => {
+  const entry = output("n", true);
+  entry.output = { ...entry.output, module: "CP-NEWS", label: "Issuer news" };
+  entry.sections = [
+    FINDINGS,
+    {
+      heading: "Bottom line",
+      level: 3,
+      line: 2,
+      blocks: [{ type: "text", line: 3, end: 3, text: "No material credit news in window." }],
+    },
+  ];
+  const props = fixture([]);
+  props.view.modules = [
+    { id: "CP-NEWS", name: "Issuer news", state: "Delivered", outputs: [entry] },
+  ];
+  props.view.entries = [entry];
+  render(<Modules {...props} module="CP-NEWS" />);
+  const link = screen.getByRole("link", { name: "Open News tab" });
+  expect(link).toBeVisible();
+  expect(link).toHaveAttribute("href", "#news");
+});
+
+it("lists <= 3 word StageNav labels with matching DOM anchors across Tier 1, slots, Tier 2, and Records", () => {
+  const entry = output("c", true);
+  entry.output = { ...entry.output, module: "CP-1B", label: "Earnings & margin" };
+  entry.sections = [
+    FINDINGS,
+    {
+      heading: "Bottom line",
+      level: 3,
+      line: 2,
+      blocks: [{ type: "text", line: 3, end: 3, text: "Margins held steady." }],
+    },
+    {
+      heading: "Key findings",
+      level: 3,
+      line: 4,
+      blocks: [{ type: "text", line: 5, end: 5, text: "Operating margin expanded 40 bps." }],
+    },
+    {
+      heading: "Against the view",
+      level: 3,
+      line: 6,
+      blocks: [{ type: "text", line: 7, end: 7, text: "Input inflation could compress margin." }],
+    },
+    {
+      heading: "What would change it",
+      level: 3,
+      line: 8,
+      blocks: [{ type: "text", line: 9, end: 9, text: "A 10% volume drop." }],
+    },
+    {
+      heading: "Segment commentary",
+      level: 3,
+      line: 10,
+      blocks: [{ type: "text", line: 11, end: 11, text: "Aftermarket growth stayed resilient." }],
+    },
+  ];
+  const props = fixture([]);
+  props.view.modules = [
+    { id: "CP-1B", name: "Earnings & margin", state: "Delivered", outputs: [entry] },
+  ];
+  props.view.entries = [entry];
+  render(<Modules {...props} module="CP-1B" />);
+
+  expect(screen.getByRole("region", { name: "Counter-case" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 4, name: "Against the view" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 4, name: "What would change it" })).toBeVisible();
+
+  const onThisPage = screen.getByRole("list", { name: "On this page" });
+  const buttons = within(onThisPage).getAllByRole("button");
+  const labels = buttons.map((button) => (button.querySelector("span")?.textContent ?? "").trim());
+  expect(labels).toEqual(["Bottom line", "Key findings", "Counter-case", "Commentary", "Records"]);
+  for (const label of labels) {
+    expect(label.split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(3);
+  }
+  for (const id of [
+    "module-bottom-line",
+    "module-key-findings",
+    "module-contrary",
+    "module-commentary",
+    "module-records",
+  ]) {
+    expect(document.getElementById(id)).not.toBeNull();
+  }
+});
+
+it("ModuleNarrativeBand returns null when both keyFindings and counterSections are empty (G-5)", () => {
+  const { container } = render(
+    <ModuleNarrativeBand
+      narrative={{
+        keyFindings: [],
+        counterSections: [],
+        sectionLines: new Set(),
+        inlineTableLines: new Set(),
+      }}
+      entry={output("e", true)}
+      folder="r"
+    />,
+  );
+  expect(container).toBeEmptyDOMElement();
+});
+
+it("slotRowsBesideGauges emits Findings gap once only when an assessed non-data module lacks Tier 1", () => {
+  const cp1bEmpty = output("e", true);
+  cp1bEmpty.output.module = "CP-1B";
+  expect(slotRowsBesideGauges(cp1bEmpty, [])).toEqual([
+    {
+      kind: "unfilled-slot",
+      module: "CP-1B",
+      severity: null,
+      reason: "Findings: not in this run",
+      dedupKey: "CP-1B|unfilled-slot|findings",
+    },
+  ]);
+  expect(
+    slotRowsBesideGauges(cp1bEmpty, [
+      {
+        slot: {
+          id: "findings",
+          size: "prose",
+          title: "Findings",
+          label: "Findings",
+          read: () => null,
+        },
+        filled: null,
+      },
+    ]),
+  ).toHaveLength(1);
+
+  const cp1cEmpty = output("c", true);
+  cp1cEmpty.output.module = "CP-1C";
+  expect(slotRowsBesideGauges(cp1cEmpty, [])).toEqual([]);
+
+  const cp0Empty = output("z", true);
+  cp0Empty.output.module = "CP-0";
+  expect(slotRowsBesideGauges(cp0Empty, [])).toEqual([]);
+});
+
+it("resolves reader-safe module slugs like issuer-news to CP-NEWS while withholding unknown slugs", () => {
+  const newsOutput: OutputEntry = {
+    selected: true,
+    output: {
+      id: "news-1",
+      module: "CP-NEWS",
+      label: "Issuer news",
+      href: "",
+      sha256: "9".repeat(64),
+    },
+    sections: [],
+  };
+  const props = fixture([output("a", true)]);
+  props.view.entries.push(newsOutput);
+  props.view.modules.push({
+    id: "CP-NEWS",
+    name: "Issuer news",
+    state: "Delivered",
+    outputs: [newsOutput],
+  });
+
+  const { rerender } = render(<Modules {...props} module="issuer-news" />);
+  expect(screen.getByRole("heading", { level: 2, name: "Issuer news" })).toBeInTheDocument();
+
+  rerender(<Modules {...props} module="CP-NEWS" />);
+  expect(screen.getByRole("heading", { level: 2, name: "Issuer news" })).toBeInTheDocument();
+
+  rerender(<Modules {...props} module="no-such-module" />);
+  expect(screen.getByText("This module is unavailable in the published run.")).toBeInTheDocument();
+});

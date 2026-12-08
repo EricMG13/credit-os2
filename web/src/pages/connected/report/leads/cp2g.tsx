@@ -1,6 +1,5 @@
 import { ForwardForecast } from "../Forecast";
 import { forecastInput } from "../ForecastRecord";
-import { forwardFindings } from "./cp2gSlots";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
 import { drawsNothing } from "./read";
@@ -10,7 +9,11 @@ export { leadPath } from "./cp2gPath";
 
 function forwardWorkspace({ entry, view, run }: LeadProps) {
   const key = JSON.stringify([run.folder, entry.output.id, entry.output.sha256]);
-  return <ForwardForecast key={key} entry={entry} view={view} run={run} />;
+  return (
+    <div className="min-w-0">
+      <ForwardForecast key={key} entry={entry} view={view} run={run} />
+    </div>
+  );
 }
 
 export const ForwardLead = withDraws(function ForwardLead(lead: LeadProps) {
@@ -30,7 +33,6 @@ const slots: readonly ModuleSlot[] = [
       content: forwardWorkspace(lead),
     }),
   },
-  { id: "findings", size: "prose", label: "Findings", title: "Findings", read: forwardFindings },
 ];
 
 ForwardLead.slots = slots.map((slot) => ({

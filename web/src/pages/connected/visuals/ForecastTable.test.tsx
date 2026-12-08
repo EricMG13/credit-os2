@@ -287,3 +287,71 @@ it("places the retained interest qualification and its source beside both applic
     expect(within(basis).getByRole("link")).toHaveAttribute("title", interest);
   }
 });
+
+it("routes typed and suffixed unrounded floating-point cells through displayNumber while preserving exact titles", () => {
+  const grid: Grid = {
+    columns: [{ label: "FY2027E", group: "Base case", start: "2027-01-01", end: "2027-12-31" }],
+    rows: [
+      {
+        label: "Net leverage",
+        band: "Credit metrics",
+        kind: "multiple",
+        total: false,
+        cells: [{ status: "value", exact: "2.899999", display: "2.899999" }],
+      },
+      {
+        label: "EBITDA margin",
+        band: "Operating",
+        kind: "percent",
+        total: false,
+        cells: [{ status: "value", exact: "0.34125", display: "0.34125" }],
+      },
+      {
+        label: "Numeric exact ratio",
+        band: "Credit metrics",
+        kind: "multiple",
+        total: false,
+        cells: [{ status: "value", exact: 4.1234, display: "4.1234" }],
+      },
+      {
+        label: "Legacy ratio",
+        band: "Credit metrics",
+        total: false,
+        cells: [{ status: "value", display: "1.460123x" }],
+      },
+      {
+        label: "Legacy growth",
+        band: "Operating",
+        total: false,
+        cells: [{ status: "value", display: "34.125%" }],
+      },
+      {
+        label: "Tiny rate",
+        band: "Operating",
+        total: false,
+        cells: [{ status: "value", exact: "0.002", display: "0.002%" }],
+      },
+      {
+        label: "Non-finite guard",
+        band: "Operating",
+        kind: "money",
+        total: false,
+        cells: [{ status: "value", exact: "9".repeat(400), display: "9".repeat(400) }],
+      },
+    ],
+  };
+  render(<ForecastTable grid={grid} title="Model" limits={[]} />);
+  expect(screen.getByRole("cell", { name: "2.90x" })).toHaveAttribute("title", "2.899999");
+  expect(screen.getByRole("cell", { name: "4.12x" })).toHaveAttribute("title", "4.1234");
+  const marginRow = screen.getByRole("row", { name: /EBITDA margin/ });
+  expect(marginRow.querySelector("td")).toHaveTextContent("34.1%");
+  expect(marginRow.querySelector("td")).toHaveAttribute("title", "0.34125");
+  expect(screen.getByRole("cell", { name: "1.46x" })).toHaveAttribute("title", "1.460123x");
+  expect(screen.getByRole("cell", { name: "<0.1%" })).toHaveAttribute("title", "0.002");
+  expect(screen.queryByText("0.2%")).toBeNull();
+  expect(screen.getByRole("cell", { name: "9".repeat(400) })).toBeInTheDocument();
+  expect(screen.getAllByRole("cell", { name: "34.1%" })).toHaveLength(2);
+  expect(screen.queryByText("2.899999")).toBeNull();
+  expect(screen.queryByText("1.460123x")).toBeNull();
+  expect(screen.queryByText("34.125%")).toBeNull();
+});

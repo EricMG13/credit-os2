@@ -177,9 +177,41 @@ def test_report_metadata_marks_declared_not_assessable_without_changing_delivery
     snapshot["catalogue"]["real"] = [{"id": "case", "name": "Issuer", "date": "2026-03-31"}]
     metadata = _report_entries(snapshot)["case"]
     assert metadata["not_assessable"] == ["CP-6"]
+    assert "delivered_with_gaps" not in metadata
     assert metadata["id"] == "case"
     assert metadata["pathway"] == "credit_snapshot"
     assert _report_entries(None) == {}
+
+
+def test_report_entries_marks_delivered_with_gaps_excluding_not_assessable(
+    tmp_path: Any,
+) -> None:
+    from react_frontend import _report_entries
+
+    layout = publication(
+        tmp_path,
+        [
+            ("CP-0", "Clean sources."),
+            ("CP-1", "Chart gap view."),
+            ("CP-2", "Restricted view."),
+            ("CP-3", "Draft only view."),
+            ("CP-6", "Not assessable: inputs missing."),
+        ],
+    )
+    raw = (layout.engine / "library" / "data.js").read_text()
+    snapshot = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";"))
+    snapshot["catalogue"]["real"] = [{"id": "case", "name": "Issuer", "date": "2026-03-31"}]
+    outputs = snapshot["workspace"]["outputs"]
+    outputs["case/CP-1.md"]["chartGaps"] = [
+        {"heading": "Chart data: EBITDA bridge", "gap": "missing"}
+    ]
+    outputs["case/CP-2.md"]["state"] = {"declared": "Restricted", "established": True}
+    outputs["case/CP-3.md"]["state"] = {"declared": "Draft Only", "established": True}
+    # Blocked/not-assessable modules stay in not_assessable only, never delivered_with_gaps.
+    outputs["case/CP-6.md"]["chartGaps"] = [{"heading": "Chart data: Peer range", "gap": "missing"}]
+    metadata = _report_entries(snapshot)["case"]
+    assert metadata["not_assessable"] == ["CP-6"]
+    assert metadata["delivered_with_gaps"] == ["CP-1", "CP-2", "CP-3"]
 
 
 def test_card_never_uses_another_runs_or_unselected_output(tmp_path: Any) -> None:

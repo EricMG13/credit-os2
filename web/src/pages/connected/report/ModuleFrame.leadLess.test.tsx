@@ -1,7 +1,7 @@
-// Ruling docs/rulings/2026-12-01-lead-less-prose.md, item 5 (a controller application of the
-// owner's "keep the headline call visible"): a module whose opening Bottom line paragraph has no
-// Lead line draws that paragraph open; one with a lead is unchanged, its lead opening to it.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+// Ruling docs/rulings/2026-12-08-shaped-credit-narrative.md: an opening Bottom line paragraph
+// draws openly via ShapedNarrative (whether authored with a Lead line or lead-less), never collapsed
+// behind Read more or <details>.
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -55,11 +55,9 @@ it("draws a lead-less opening Bottom line paragraph open, as the module's call",
   expect(within(header).queryByText("Bottom line", { selector: "summary" })).toBeNull();
 });
 
-it("keeps a paragraph with a lead behind its lead", () => {
+it("draws both the lead and supporting body of an opening Bottom line paragraph openly without Read more", () => {
   const header = page(["Lead: Leverage is stable\nThe covenant holds with room."]);
-  // G-4: the lead is always open; "Read more" opens the paragraph.
   expect(within(header).getByText("Leverage is stable")).toBeVisible();
-  expect(within(header).queryByText("The covenant holds with room.")).toBeNull();
-  fireEvent.click(within(header).getByRole("button", { name: "Read more" }));
   expect(within(header).getByText("The covenant holds with room.")).toBeVisible();
+  expect(within(header).queryByRole("button", { name: "Read more" })).toBeNull();
 });

@@ -1,5 +1,4 @@
-// Settings: the page's h1, the section list as tabs (beside the section from 1280px, a wrapping
-// row above it below that; the current one has the accent tint and edge), and the section's tile. In the sample every change is in memory (state here, so it
+// Settings: the page's h1, the horizontal wrapping section list as tabs, and the section's tile. In the sample every change is in memory (state here, so it
 // survives moving between sections; a reload shows the slice again) and nothing is written. On a
 // service a switch and a group's visibility show at once and are written; a refusal puts them back.
 // A reader's list holds Topics and Notifications; on a service it also holds Digests, which any
@@ -274,17 +273,12 @@ function AccountSettings({ scene, section, writer, state }: SettingsProps) {
   return (
     <>
       <PageTitle>Settings</PageTitle>
-      <Tabs
-        orientation="vertical"
-        selectedKey={open === undefined ? "" : open.id}
-        className="mt-5 grid grid-cols-1 gap-y-4 xl:grid-cols-[200px_minmax(0,1fr)] xl:gap-x-4"
-      >
+      <Tabs selectedKey={open === undefined ? "" : open.id} className="mt-5 grid grid-cols-1 gap-4">
         <TabList
           aria-label="Settings sections"
-          orientation="vertical"
           type="line"
           size="sm"
-          className="w-full flex-row flex-wrap gap-1 xl:flex-col xl:flex-nowrap"
+          className="w-full flex-row flex-wrap gap-1.5"
         >
           {listed.map((s) => (
             <Tab

@@ -295,6 +295,7 @@ function assessmentGapsOf(run: RunWithResume, notAssessable: readonly string[]) 
     .filter(
       ([code, state]) =>
         code !== "Report" &&
+        code !== "CP-MODEL" &&
         state === "done" &&
         !notAssessable.includes(code) &&
         !(run.module_outputs ?? []).some(
@@ -306,12 +307,14 @@ function assessmentGapsOf(run: RunWithResume, notAssessable: readonly string[]) 
 
 function derivePipelineStages(run: RunWithResume, steps: ReturnType<typeof moduleSteps>) {
   // Only the module the checks stopped a failed run at carries a detail: the graph marks it as the failure.
-  return pipelineStages(run.modules, steps).map((stage) => ({
-    ...stage,
-    nodes: stage.nodes.map((node) =>
-      run.status === "failed" && node.detail !== undefined ? { ...node, stopped: true } : node,
-    ),
-  }));
+  return pipelineStages(run.modules, steps, run.module_outputs, run.retained_modules).map(
+    (stage) => ({
+      ...stage,
+      nodes: stage.nodes.map((node) =>
+        run.status === "failed" && node.detail !== undefined ? { ...node, stopped: true } : node,
+      ),
+    }),
+  );
 }
 
 function reportProblemOf(
@@ -343,12 +346,35 @@ function deriveRunView(
   const finished = run ? finishedFigure(run) : undefined;
   const stages = run ? derivePipelineStages(run, steps) : [];
   // A key of one entry explains nothing the run's own state badge does not.
-  const keyed = new Set(steps.map((step) => step.state)).size > 1;
+  const keyed =
+    new Set(stages.flatMap((stage) => stage.nodes.map((node) => node.word))).size > 1 ||
+    stages.some((stage) => stage.nodes.some((node) => Boolean(node.resumed)));
+  const analyticalNodes = stages.flatMap((stage) =>
+    stage.nodes.filter((node) => node.id !== "Report" && node.id !== "CP-MODEL"),
+  );
+  const assessmentParts =
+    run?.module_outputs && run.module_outputs.length > 0 && analyticalNodes.length > 0
+      ? [
+          ["delivered", analyticalNodes.filter((node) => node.word === "Delivered").length],
+          [
+            "delivered with gaps",
+            analyticalNodes.filter((node) => node.word === "Delivered with gaps").length,
+          ],
+          [
+            "not assessable",
+            analyticalNodes.filter((node) => node.word === "Not assessable").length,
+          ],
+          ["carried over", analyticalNodes.filter((node) => Boolean(node.resumed)).length],
+        ]
+          .filter(([, count]) => (count as number) > 0)
+          .map(([label, count]) => `${String(count)} ${String(label)}`)
+      : [];
   const checked = run && live ? clockOf(run.observed_at) : undefined;
   return {
     restartable,
     live,
     lines,
+    assessmentParts,
     assessmentGaps,
     runProblem,
     reportProblem,
@@ -644,6 +670,7 @@ function RunPipelineTile({
   stages,
   keyed,
   checked,
+  assessmentParts,
   assessmentGaps,
 }: {
   run: RunWithResume;
@@ -652,6 +679,7 @@ function RunPipelineTile({
   stages: ReturnType<typeof pipelineStages>;
   keyed: boolean;
   checked?: string;
+  assessmentParts: string[];
   assessmentGaps: string[];
 }) {
   const showCosts = useShowCosts();
@@ -696,15 +724,20 @@ function RunPipelineTile({
               </p>
             )}
           </div>
+          {assessmentParts.length > 0 && (
+            <p className="reading-copy max-w-prose text-caption text-text-secondary">
+              Assessments: {assessmentParts.join(" · ")}.
+            </p>
+          )}
           {assessmentGaps.length > 0 && (
-            <p className="text-caption text-text-secondary">
+            <p className="reading-copy max-w-prose text-caption text-text-secondary">
               No assessment status is recorded for {assessmentGaps.join(", ")}.
             </p>
           )}
         </div>
       </div>
       {stages.length > 0 && (
-        <Well className="border border-border-hairline p-3">
+        <Well className="p-3">
           <Pipeline
             label="Modules in this run"
             stages={stages}
@@ -862,6 +895,7 @@ export function RunProgress({
               stages={view.stages}
               keyed={view.keyed}
               checked={view.checked}
+              assessmentParts={view.assessmentParts}
               assessmentGaps={view.assessmentGaps}
             />
             <RunActivityTile events={run.events} lines={view.lines} />

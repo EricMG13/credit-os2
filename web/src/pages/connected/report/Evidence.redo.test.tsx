@@ -820,3 +820,17 @@ it("keeps the retained TransDigm confidence inputs out of Audit only when the he
     audit.unmount();
   }
 });
+
+it("W-10: tidies Dated YYYY-MM-DD section headers in Source coverage without altering written values", () => {
+  const readiness = readinessCoverage([
+    ["press.pdf", "Event notice", "Dated 2025-11-21", "1"],
+    ["annual.pdf", "Annual filing", "FY2024", "1"],
+  ]);
+  draw({
+    entries: [readiness],
+    picked: { ...run, evidence: { ...emptyEvidence, sources: [sourceFile("annual.pdf")] } },
+    target: "summary/CP-0",
+  });
+  expect(periodHeaders()).toContain("Dated 21 Nov 2025");
+  expect(periodHeaders()).not.toContain("Dated 2025-11-21");
+});

@@ -134,12 +134,12 @@ const ORDER = [
   "Since the earlier run",
   "Credit gauges",
   "Key findings",
-  "Against the view",
-  "What would change it",
+  "Contrary evidence and what would change the view",
   "Maturity wall",
   "Capital structure by rank",
   "Downside scenarios",
   "Forward path",
+  "Module views",
   "Dates to watch",
 ]; // G-8: "What this run could not do" is removed
 

@@ -1,49 +1,52 @@
-import { ArrowRight, ChevronDown } from "@untitledui/icons";
+import { ArrowRight } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { ShapedNarrative } from "../ShapedNarrative";
 import type { Passage } from "./read";
 
 /**
- * A paragraph with a lead is drawn as the lead, opening to the paragraph. One without is open,
- * unless the caller names a `control` for it (the section heading, redesign spec §3.1).
+ * Renders an Overview narrative passage openly as a claim-first shaped block (`ShapedNarrative`),
+ * or links directly to Evidence when the passage cites a source.
  */
 export function OverviewPassage({
   passage,
   href,
+  pathway,
+  clamp = 3,
+  headlineClassName,
+  bodyClassName,
   className,
-  control,
 }: {
   passage: Passage;
   href: string;
-  className: string;
-  control?: string;
+  pathway?: string | null;
+  clamp?: boolean | 2 | 3;
+  headlineClassName?: string;
+  bodyClassName?: string;
+  className?: string;
 }) {
-  const { lead, text } = passage;
-  const body =
-    text === null ? (
-      <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
+  if (passage.text === null) {
+    return (
+      <Button
+        href={href}
+        color="link-gray"
+        size="sm"
+        iconTrailing={ArrowRight}
+        className="min-h-8 w-fit"
+      >
         Read this passage in Evidence
       </Button>
-    ) : (
-      <p className="reading-copy text-body text-text-primary">{text}</p>
     );
-  const label = lead || (text === null ? undefined : control);
-  if (!label) return text === null ? body : <p className={className}>{text}</p>;
+  }
   return (
-    <details className="group min-w-0">
-      <summary
-        className={
-          lead
-            ? `inline-flex min-h-8 items-center gap-1 cursor-pointer list-none [&::-webkit-details-marker]:hidden ${className}`
-            : "inline-flex min-h-8 items-center gap-1 cursor-pointer list-none [&::-webkit-details-marker]:hidden text-small font-medium text-text-primary"
-        }
-      >
-        {label}
-        <ChevronDown
-          aria-hidden="true"
-          className="size-4 shrink-0 text-current motion-safe:transition-transform group-open:rotate-180"
-        />
-      </summary>
-      <div className="mt-2">{body}</div>
-    </details>
+    <ShapedNarrative
+      body={passage.markdown ?? passage.text}
+      lead={passage.lead}
+      pathway={pathway}
+      evidenceHref={href}
+      clamp={clamp}
+      headlineClassName={headlineClassName}
+      bodyClassName={bodyClassName}
+      className={className}
+    />
   );
 }

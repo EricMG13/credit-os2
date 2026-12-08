@@ -294,6 +294,17 @@ describe("report wayfinding", () => {
     expect(document.title).toBe("Credit OS");
   });
 
+  it("titles the document with the resolved module name instead of a raw slug on #modules/issuer-news", async () => {
+    useSnapshot("Northbridge");
+    open("#modules/issuer-news");
+    await screen.findByRole("navigation", { name: "Report sections" });
+    await waitFor(() => {
+      expect(document.title).toContain("Issuer news");
+    });
+    expect(document.title).toBe("Issuer news — Northbridge — Credit OS");
+    expect(document.title).not.toContain("issuer-news");
+  });
+
   it("renders report routes inside CleanShell and registers report tabs in CommandPalette", async () => {
     useSnapshot();
     open("#overview");

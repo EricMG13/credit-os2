@@ -6,8 +6,10 @@ import { signColour } from "@/utils/creditColour";
 import { cx } from "@/utils/cx";
 import { containsReference, readerText } from "../publishedReport";
 import { drawnReason } from "./drawnQualifications";
+import { useOverflows } from "../report/leads/kit/useWidth";
 import { Key } from "../report/overview/figureParts";
 import { word } from "./visualData";
+import { exactValueText } from "./forecastCellFormat";
 import { Sparkline } from "./signal/Sparkline";
 
 type Cell = Record<string, unknown>;
@@ -116,8 +118,8 @@ function GapCell({ run, trend }: { run: CellRun & { gap: Gap }; trend?: GridRow[
       aria-label={reason ? `${display} ${reason}` : undefined}
     >
       <div className="flex items-center justify-center gap-2">
-        <span className="gap-hatch flex min-h-8 flex-1 items-center justify-center rounded-ds-sm border border-dashed border-border-gap px-2">
-          <span className="rounded-ds-xs bg-surface-card px-1.5 text-caption text-gap-text whitespace-nowrap">
+        <span className="gap-hatch flex min-h-8 flex-1 items-center justify-center rounded-ds-sm border border-dashed border-border-gap px-2 py-1">
+          <span className="rounded-ds-xs bg-surface-card px-1.5 py-0.5 text-caption text-gap-text whitespace-nowrap">
             {display}
           </span>
         </span>
@@ -138,7 +140,10 @@ function ValueCell({ cell, trend }: { cell: Cell; trend?: GridRow["trend"] }) {
         "px-3 py-1.5 text-right font-mono text-mono whitespace-nowrap tabular-nums",
         signed && signColour(signed),
       )}
-      title={[word(cell.exact), word(cell.reportingUnit)].filter(Boolean).join(" ") || undefined}
+      title={
+        [exactValueText(cell.exact), word(cell.reportingUnit)].filter(Boolean).join(" ") ||
+        undefined
+      }
     >
       <span
         data-temperature={warm || hot ? temperature : undefined}
@@ -548,6 +553,7 @@ export function ForecastGrid({
   source?: RowSource;
 }) {
   const [all, setAll] = useState(false);
+  const [scroller, overflows] = useOverflows();
   const rows = inputRows.map((row) => ({ ...row, runs: cellRuns(row.cells, columns) }));
   const { collapsed, drawn, key } = rowSets(rows, keyRows, keepEmptyRows);
   const shown = key && !all ? key : drawn;
@@ -557,6 +563,10 @@ export function ForecastGrid({
     shown.some(({ cells }) =>
       cells.some(({ temperature }) => temperature === "warm" || temperature === "hot"),
     );
+  const words = gapWords([...shown, ...collapsed]);
+  const hasMarkerDash = shown.some((row) =>
+    row.runs.some((run) => word(run.cell.display) === "–" || run.gap?.display === "–"),
+  );
   return (
     <div className="grid min-w-0 gap-3">
       {key && keyRows && (
@@ -569,12 +579,26 @@ export function ForecastGrid({
           lender={lender}
         />
       )}
+      {(words.length > 0 || hasMarkerDash || overflows) && (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          {(words.length > 0 || hasMarkerDash) && (
+            <p className="max-w-prose text-caption text-text-secondary">
+              n.a. or – means no figure published or calculated; open a row&apos;s trace for
+              recorded reasons.
+            </p>
+          )}
+          {overflows && (
+            <p className="text-caption text-text-tertiary">Scroll sideways to view all columns →</p>
+          )}
+        </div>
+      )}
       <div
+        ref={scroller}
         role="region"
         aria-label={`${name} table`}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the keyboard scrolls it both ways
         tabIndex={0}
-        className="relative max-h-[50vh] min-w-0 overflow-auto rounded-ds-md border border-border-hairline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+        className="relative max-h-[50vh] min-w-0 overflow-auto overflow-x-auto rounded-ds-md border border-border-hairline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
       >
         <table className="w-full border-collapse text-small">
           <caption className="sr-only">{name}</caption>
@@ -604,7 +628,7 @@ export function ForecastGrid({
           <span className="rounded-ds-xs bg-error-fill px-1.5">◆ Hot</span>
         </p>
       )}
-      <GapKey words={gapWords([...shown, ...collapsed])} notes={gapNotes} />
+      <GapKey words={words} notes={gapNotes} />
     </div>
   );
 }

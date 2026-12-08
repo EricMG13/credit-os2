@@ -74,7 +74,7 @@ function Administration({ local }: { local: boolean }) {
           </TextLink>
           <p className={copy}>
             {local
-              ? "View this device’s account. Multi-user management requires Microsoft sign-in."
+              ? "Local work-PC mode uses this device’s single profile automatically."
               : "Review registered accounts, change profiles and manage access."}
           </p>
         </li>

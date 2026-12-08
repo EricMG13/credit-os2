@@ -13,14 +13,9 @@
     @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
   }
 
-  @media (min-width: 1024px) {
-    .cs-mod-rail {
-      position: sticky;
-      top: calc(var(--cs-topbar-h) + var(--cs-pad-card));
-      max-height: calc(100vh - var(--cs-topbar-h) - var(--cs-pad-card) * 2);
-      overflow-y: auto;
-      scrollbar-gutter: stable;
-    }
+  #module-slot-baskets,
+  #module-slot-structure {
+    @apply pb-3;
   }
 
   .cs-root .cs-mod-rail [aria-current="page"] {
@@ -98,6 +93,19 @@
 }
 .cs-root .cs-mod-frame {
   gap: var(--cs-gap-card);
+}
+
+@media (min-width: 1024px) {
+  .cs-root .cs-mod-rail,
+  .cs-mod-rail {
+    position: sticky;
+    top: calc(var(--cs-topbar-h) + var(--cs-pad-card));
+    max-height: calc(100vh - var(--cs-topbar-h) - var(--cs-pad-card) * 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding-block-end: calc(var(--cs-pad-card) + var(--cs-gap));
+  }
 }
 
 @layer utilities {

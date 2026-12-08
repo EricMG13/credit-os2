@@ -1,3 +1,4 @@
+import { displayColumns } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
 import { leadTests } from "./bullet";
 import { covenantBaskets } from "./covenantBaskets";
@@ -200,13 +201,30 @@ function structure(lead: LeadProps): ModuleSlotContent | null {
     ? entry.sections.flatMap(({ line, heading }) => (heading === "Capital structure" ? [line] : []))
     : [];
   const gapped = drawn.some(({ relationship }) => ["gap", "empty"].includes(relationship.kind));
+  const hasWideCapital = Boolean(
+    capital && displayColumns(capital.headers, false, capital.rows).length >= 4,
+  );
   return {
     sectionLines: [...new Set([...mapLines, ...ownLines])],
     indicator: chain?.skipped.length || gapped ? "gap" : undefined,
     content: (
-      <div className="grid min-w-0 gap-4">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 pb-3">
         {chain && <EntityChain links={chain.links} skipped={chain.skipped} href={href} />}
-        {own?.content}
+        {own && (
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5">
+            {hasWideCapital && (
+              <p className="text-small text-text-secondary">
+                Scroll horizontally to view all columns.
+              </p>
+            )}
+            <div
+              className="min-w-0 max-w-full overflow-x-auto pb-1"
+              data-scroll-affordance="horizontal"
+            >
+              {own.content}
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           <Button href="#modules/CP-1" color="link-gray" size="sm" className={LINK}>
             Capital structure ladder on Financial foundation
@@ -220,6 +238,17 @@ function structure(lead: LeadProps): ModuleSlotContent | null {
   };
 }
 
+function baskets(lead: LeadProps): ModuleSlotContent | null {
+  const filled = covenantBaskets(lead);
+  if (!filled) return null;
+  return {
+    ...filled,
+    content: (
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 pb-3">{filled.content}</div>
+    ),
+  };
+}
+
 const SLOTS: readonly ModuleSlot[] = [
   { id: "covenants", size: "table", label: "Tests", title: TITLE, read: headroom },
   {
@@ -227,30 +256,15 @@ const SLOTS: readonly ModuleSlot[] = [
     size: "table",
     label: "Baskets",
     title: "Baskets and capacity",
-    read: covenantBaskets,
+    read: baskets,
   },
-  { id: "structure", size: "chart", label: "Structure", title: "Structure", read: structure },
+  { id: "structure", size: "table", label: "Structure", title: "Structure", read: structure },
   {
     id: "legal-dates",
     size: "list",
     label: "Dates",
     title: "Legal dates",
     read: (lead) => datedSlot(lead, "Legal", "Legal dates"),
-  },
-  {
-    id: "findings",
-    size: "prose",
-    label: "Findings",
-    title: "Findings",
-    read: (lead) =>
-      slotPassages(lead, [
-        "key findings",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-        "creditor implication",
-        "downside and creditor-control transmission",
-        "intercreditor read-through",
-      ]),
   },
 ];
 

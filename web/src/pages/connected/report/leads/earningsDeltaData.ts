@@ -1,4 +1,6 @@
+import { readDecimal } from "@/utils/decimalText";
 import { orderPeriods } from "@/utils/periodOrder";
+import { displayNumber } from "@/utils/displayNumber";
 import { tone } from "../../signal";
 import { readerText, unitLabel, type OutputEntry, type Table } from "../../publishedReport";
 import { difference, group, readCell, sum } from "./kit/numbers";
@@ -76,6 +78,8 @@ export type Pair = {
   prior: Side;
   current: Side;
   change: Change | null;
+  /** Stated YoY percentage change cell when supplied in a handoff table; undefined when column absent. */
+  statedPct?: string | null;
   tone: Tone;
   others: OtherPeriod[];
 };
@@ -310,10 +314,25 @@ function toneOf(
 type PairInput = Omit<Pair, "change" | "tone" | "others"> & {
   unit: string;
   statedCell?: string | undefined;
+  statedPct?: string | null | undefined;
   others?: OtherPeriod[];
 };
 
-function pairOf({ unit, statedCell, others = [], ...parts }: PairInput): Pair {
+const YOY_PCT_HEADER = /^(?:yoy(?:\s+change)?\s*(?:\(%\)|%)|%\s*change|change\s*\(%\))$/i;
+
+function yoyPercentColumn(table: Table) {
+  return table.headers.findIndex((header) => YOY_PCT_HEADER.test(header.trim()));
+}
+
+function readStatedPct(cell: string | undefined): string | null {
+  const trimmed = (cell ?? "").trim().replaceAll("−", "-");
+  if (!trimmed || readCell(trimmed).kind === "gap") return null;
+  const bare = trimmed.replace(/\s*%$/u, "");
+  if (readDecimal(bare)) return displayNumber(bare, "%");
+  return readable(cell ?? "");
+}
+
+function pairOf({ unit, statedCell, statedPct, others = [], ...parts }: PairInput): Pair {
   const change = changeOf(
     parts.prior,
     parts.current,
@@ -324,6 +343,7 @@ function pairOf({ unit, statedCell, others = [], ...parts }: PairInput): Pair {
   return {
     ...parts,
     change,
+    ...(statedPct !== undefined ? { statedPct } : {}),
     tone: toneOf(parts.label, change, parts.current.value, parts.prior.value),
     others,
   };
@@ -367,7 +387,7 @@ function bandGroups(pairs: readonly Pair[]): { pairs: Pair[]; noFigure: boolean 
 }
 
 /** The ends of the axis a group's figures are drawn on (the kit's own: from zero for amounts, cut for levels). */
-function axisOf(pairs: readonly Pair[], amounts: boolean): AxisEnds {
+export function axisOf(pairs: readonly Pair[], amounts: boolean): AxisEnds {
   const values = pairs.flatMap((pair) =>
     [pair.prior.value, pair.current.value].filter((value): value is number => value !== null),
   );
@@ -444,6 +464,7 @@ function chartPairs(
     "Current",
     "Reporting unit",
   ].map(at);
+  const pctAt = yoyPercentColumn(table);
   if ([measure, prior, current, unit].some((column) => column === undefined || column < 0))
     return { kind: "gap", reason: NO_COLUMNS, line: table.line };
   const cell = (cells: string[], column: number | undefined) => cells[column ?? -1];
@@ -461,6 +482,7 @@ function chartPairs(
         current: side(cell(row.cells, current)),
         unit: unitName,
         sourceUnit: unitText,
+        ...(pctAt >= 0 ? { statedPct: readStatedPct(cell(row.cells, pctAt)) } : {}),
       }),
     };
   });
@@ -595,6 +617,7 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
   const { table, unit, prior, current, others } = read;
   const rows = table.rows.filter((row) => isMargin(row.cells[0] ?? "") === margins);
   const change = columnOf(table, "YoY Change (Abs)");
+  const pctAt = yoyPercentColumn(table);
   const cells = rows.map((row) => [row.cells[prior.at], row.cells[current.at]]);
   if (margins) {
     // A cell that is a figure must carry its percent sign; words and stated gaps are drawn as written.
@@ -609,6 +632,7 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
   const pairs = rows.map((row, at) => {
     const [priorCell, currentCell] = cells[at] ?? [];
     const stateds = change < 0 || !read.statedAgrees ? undefined : row.cells[change];
+    const statedPct = pctAt >= 0 && read.statedAgrees ? readStatedPct(row.cells[pctAt]) : undefined;
     // A row that is no money amount has no stated unit: it takes neither the symbol nor the scale.
     const money = !margins && isMoney(row.cells[0] ?? "", [priorCell, currentCell]);
     const rowUnit = margins || money ? unitName : "";
@@ -624,6 +648,7 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
         unit: rowUnit,
         sourceUnit: margins ? "%" : money ? (unit ?? "") : "",
         statedCell: stateds,
+        ...(statedPct !== undefined ? { statedPct } : {}),
         others: others.map((column) => ({
           period: column.label,
           text: readable(row.cells[column.at] ?? ""),

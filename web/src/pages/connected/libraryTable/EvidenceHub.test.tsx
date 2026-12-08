@@ -225,7 +225,14 @@ it("left-aligns text columns and renders human-readable HTML extract labels whil
   const region = await screen.findByRole("region", { name: "Evidence hub table" });
   const table = within(region);
   expect(region).toHaveClass("[&_th]:text-left!", "[&_td]:text-left!");
-  expect(table.getByText("ALSN_10K.htm.jsonl")).toBeVisible();
+  expect(table.getByText("ALSN_10K")).toBeVisible();
+  expect(table.queryByText(/\.htm\.jsonl/i)).toBeNull();
+  const docLabel = table.getByLabelText("ALSN_10K.htm.jsonl");
+  expect(docLabel).toHaveAttribute("title", "ALSN_10K.htm.jsonl");
+  expect(table.getByRole("link", { name: /ALSN_10K\.htm\.jsonl/ })).toHaveAttribute(
+    "href",
+    "/report/run-alsn#evidence",
+  );
   expect(table.getByText("HTML (extracted)")).toBeVisible();
   expect(table.queryByText("htm.jsonl")).toBeNull();
 
@@ -234,6 +241,20 @@ it("left-aligns text columns and renders human-readable HTML extract labels whil
     expect.stringContaining("documentType=htm.jsonl"),
     expect.anything(),
   );
-  expect(await screen.findByText("ALSN_10K.htm.jsonl")).toBeVisible();
+  expect(await screen.findByText("ALSN_10K")).toBeVisible();
+  expect(screen.getByLabelText("ALSN_10K.htm.jsonl")).toHaveAttribute(
+    "title",
+    "ALSN_10K.htm.jsonl",
+  );
   expect(screen.queryByText("Ridge_10Q.pdf")).toBeNull();
+
+  // Null runAsOf falls back to "–" rather than rendering blank
+  cleanup();
+  stub(library(), () =>
+    Response.json({ totalCount: 1, documents: [{ ...htmDoc, runAsOf: null }] }),
+  );
+  render(<ReportLibrary />);
+  const cellRegion = await screen.findByRole("region", { name: "Evidence hub table" });
+  const docRow = within(cellRegion).getByRole("row", { name: /ALSN_10K/ });
+  expect(within(docRow).getByText("–")).toBeVisible();
 });

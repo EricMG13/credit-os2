@@ -80,3 +80,24 @@ it("traces standalone downside drivers separately from stress on the base case",
   );
   expect(planningGrid(inputs, "downside", "unresolved").available).toBe(false);
 });
+
+it("adds a quiet top legend explaining missing dash markers and formats unrounded percent/multiple drivers", () => {
+  const unrounded = {
+    ...document,
+    base_drivers: {
+      ...document.base_drivers,
+      custom_margin: { values: ["14.234%", "15.678%", "16.012%"] },
+      target_leverage: { values: ["2.899999x", "2.4567x", "2.1001x"] },
+    },
+  };
+  render(<ForecastPlanningGrid document={unrounded} />);
+  const region = screen.getByRole("region", { name: "Assumptions by case table" });
+  const legend = screen.getByText(/means the input does not state a value/i);
+  expect(legend).toHaveClass("max-w-prose");
+  expect(legend.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const table = within(region);
+  expect(table.getByText("14.2%")).toBeInTheDocument();
+  expect(table.getByText("2.90x")).toBeInTheDocument();
+  expect(table.queryByText("14.234%")).toBeNull();
+  expect(table.queryByText("2.899999x")).toBeNull();
+});

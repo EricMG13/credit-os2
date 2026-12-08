@@ -1,6 +1,6 @@
 // The feed's controls: Top or Latest (beside the view title), the kind tabs and the search field.
 // All state lives in FeedPage; these draw it and report changes.
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
@@ -118,6 +118,8 @@ export function FeedControls({
   marketFilter = null,
   onMarketFilter,
   filterMeta = null,
+  collapseEmptyFilters = false,
+  filtersDisabled = false,
   above,
   children,
 }: {
@@ -130,11 +132,15 @@ export function FeedControls({
   marketFilter?: SignalMarketName | null;
   onMarketFilter?: (market: SignalMarketName | null) => void;
   filterMeta?: FeedFilterMeta | null;
+  collapseEmptyFilters?: boolean;
+  filtersDisabled?: boolean;
   /** Drawn between the controls and the panel (the new-stories pill, the alert and the status line). */
   above: ReactNode;
   /** The list for the chosen kind: it sits in the panel the selected tab names. */
   children: ReactNode;
 }) {
+  const [showEmptyFilters, setShowEmptyFilters] = useState(false);
+  const showFilterGroups = !collapseEmptyFilters || showEmptyFilters;
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const listen = (event: KeyboardEvent) => {
@@ -186,20 +192,99 @@ export function FeedControls({
       </div>
       {onWindowFilter || onMarketFilter ? (
         <div className="mt-3 flex flex-col gap-2">
-          {onWindowFilter ? (
-            <Segmented
-              label="Time window"
-              current={windowFilter ?? "all"}
-              onSelect={(selected) => {
-                onWindowFilter(selected === "all" ? null : (selected as SignalWindow));
-              }}
-              segments={[
-                { key: "all", label: "All" },
-                ...SIGNAL_WINDOWS.map((item) => ({ key: item, label: item })),
-              ]}
-            />
+          {collapseEmptyFilters ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {windowFilter && onWindowFilter ? (
+                <button
+                  type="button"
+                  aria-pressed
+                  onClick={() => {
+                    onWindowFilter(null);
+                  }}
+                  className={cx(
+                    "min-h-8 cursor-pointer rounded-ds-sm border border-action bg-surface-selected px-2.5 text-caption font-medium text-text-link",
+                    TARGET,
+                    FOCUS,
+                  )}
+                >
+                  {windowFilter} ×
+                </button>
+              ) : null}
+              {marketFilter && onMarketFilter ? (
+                <button
+                  type="button"
+                  aria-pressed
+                  onClick={() => {
+                    onMarketFilter(null);
+                  }}
+                  className={cx(
+                    "min-h-8 cursor-pointer rounded-ds-sm border border-action bg-surface-selected px-2.5 text-caption font-medium text-text-link",
+                    TARGET,
+                    FOCUS,
+                  )}
+                >
+                  {marketFilter} ×
+                </button>
+              ) : null}
+              <button
+                type="button"
+                aria-expanded={showEmptyFilters}
+                onClick={() => {
+                  setShowEmptyFilters((was) => !was);
+                }}
+                className={cx(
+                  "min-h-8 cursor-pointer rounded-ds-sm border border-border-hairline bg-surface-card px-2.5 text-caption font-medium text-text-secondary hover:bg-surface-subtle hover:text-text-primary",
+                  TARGET,
+                  FOCUS,
+                )}
+              >
+                {showEmptyFilters ? "Hide empty filters" : "Show empty filters"}
+              </button>
+            </div>
           ) : null}
-          {onMarketFilter ? (
+          {showFilterGroups && onWindowFilter ? (
+            filtersDisabled ? (
+              <div
+                role="group"
+                aria-label="Time window"
+                className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-ds-md border border-border-hairline bg-surface-subtle p-1"
+              >
+                {(["all", ...SIGNAL_WINDOWS] as const).map((key) => {
+                  const label = key === "all" ? "All" : key;
+                  const active = (windowFilter ?? "all") === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled
+                      aria-pressed={active}
+                      className={cx(
+                        "flex min-h-8 items-center rounded-ds-sm border px-3 text-small font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 max-[480px]:min-h-11",
+                        active
+                          ? "border-border-hairline bg-surface-card text-text-primary"
+                          : "border-transparent text-text-secondary",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <Segmented
+                label="Time window"
+                current={windowFilter ?? "all"}
+                onSelect={(selected) => {
+                  onWindowFilter(selected === "all" ? null : (selected as SignalWindow));
+                }}
+                segments={[
+                  { key: "all", label: "All" },
+                  ...SIGNAL_WINDOWS.map((item) => ({ key: item, label: item })),
+                ]}
+              />
+            )
+          ) : null}
+          {showFilterGroups && onMarketFilter ? (
             <div
               role="group"
               aria-label="Market filter"
@@ -212,12 +297,14 @@ export function FeedControls({
                   <button
                     key={label}
                     type="button"
+                    disabled={filtersDisabled}
                     aria-pressed={active}
                     onClick={() => {
                       onMarketFilter(value);
                     }}
                     className={cx(
-                      "cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium transition duration-100",
+                      "rounded-ds-sm border px-2.5 text-caption font-medium transition duration-100 disabled:cursor-not-allowed disabled:opacity-50",
+                      !filtersDisabled && "cursor-pointer",
                       TARGET,
                       FOCUS,
                       active

@@ -291,11 +291,11 @@ it("names the page's parts under the title and puts the keyboard inside the part
   Element.prototype.scrollIntoView = shown;
   const index = within(screen.getByRole("list", { name: "Parts of this page" }));
   expect(index.getAllByRole("button").map((part) => part.textContent)).toEqual([
+    "Grid",
     "Path",
     "What breaks",
-    "Assumptions",
     "Scope",
-    "Grid",
+    "Assumptions",
   ]);
   fireEvent.click(index.getByRole("button", { name: "Grid" }));
   expect(shown).toHaveBeenCalledWith({ block: "start" });
@@ -405,5 +405,99 @@ it("renders a Lead: line in headline typography and the multi-sentence body in t
   const prose = tile.getByText(body);
   expect(headline).toHaveClass("lg:text-h1");
   expect(prose).toHaveClass("text-body");
+  expect(prose).toHaveClass("max-w-prose");
   expect(prose).not.toHaveClass("lg:text-h1");
+});
+
+it("formats a unit-bearing funding gap on the KPI strip through displayNumber", () => {
+  const cp2d: OutputEntry = {
+    selected: true,
+    output: {
+      id: "cp2d",
+      sha256: "c".repeat(64),
+      module: "CP-2D",
+      label: "",
+      href: "",
+      state: { established: true, declared: null },
+    },
+    sections: [
+      { heading: "Findings", level: 2, line: 1, blocks: [] },
+      {
+        heading: "T2E.5 Funding gap",
+        level: 3,
+        line: 3,
+        blocks: [
+          {
+            type: "table",
+            line: 5,
+            headers: ["Line", "Value", "Unit"],
+            rows: [{ line: 7, cells: ["Funding gap", "0", "USD millions"] }],
+          },
+        ],
+      },
+    ],
+  };
+  render(
+    <ForecastStats
+      view={view([cp2d])}
+      folder="current"
+      leverage={leverageOf(modelOf({}))}
+      cover={coverOf(modelOf({}))}
+      group="Base case"
+      caseName="Base case"
+      basis="Base case · Adj EBITDA"
+    />,
+  );
+  expect(within(screen.getByLabelText("Forecast figures")).getByText("$0m")).toBeInTheDocument();
+});
+
+it("avoids duplicate #modules/CP-2G links in ForecastHeader and draws funding gap markers as gap text", () => {
+  const cp2dDash: OutputEntry = {
+    selected: true,
+    output: {
+      id: "cp2d",
+      sha256: "c".repeat(64),
+      module: "CP-2D",
+      label: "",
+      href: "",
+      state: { established: true, declared: null },
+    },
+    sections: [
+      { heading: "Findings", level: 2, line: 1, blocks: [] },
+      {
+        heading: "T2E.5 Funding gap",
+        level: 3,
+        line: 3,
+        blocks: [
+          {
+            type: "table",
+            line: 5,
+            headers: ["Line", "Value", "Unit"],
+            rows: [{ line: 7, cells: ["Funding gap", "—", "USD millions"] }],
+          },
+        ],
+      },
+    ],
+  };
+  const { unmount } = render(
+    <ForecastStats
+      view={view([cp2dDash])}
+      folder="current"
+      leverage={leverageOf(modelOf({}))}
+      cover={coverOf(modelOf({}))}
+      group="Base case"
+      caseName="Base case"
+      basis="Base case · Adj EBITDA"
+    />,
+  );
+  const gapCell = within(screen.getByLabelText("Forecast figures")).getByText("—");
+  expect(gapCell).toHaveClass("text-gap-text");
+  expect(gapCell).not.toHaveClass("text-h3");
+  unmount();
+
+  header([forward("Net leverage stays manageable.")]);
+  const moduleLinks = screen
+    .getAllByRole("link")
+    .filter((link) => link.getAttribute("href") === "#modules/CP-2G");
+  expect(moduleLinks).toHaveLength(1);
 });

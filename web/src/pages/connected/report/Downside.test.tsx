@@ -840,3 +840,25 @@ it("rejects mismatched parenthetical and bare FCF/debt cells in T2DS.4 Stressed 
       .map((cell) => cell.textContent),
   ).toEqual(["20.7%", "–Value not available", "–Value not available", "14.2%"]);
 });
+
+it("keeps percentage values like 14.2% nowrap and drops redundant Interest cover basis under Cover", () => {
+  const data = downsideView(alsnDownsideEntry());
+  if (!data) throw new Error("ALSN T2DS.4 Stressed metrics was rejected");
+  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
+  const figure = within(tile()).getByRole("img");
+  for (const pct of ["20.7%", "19.5%", "18.3%", "14.2%"]) {
+    const figureLabels = within(figure).getAllByText(pct);
+    for (const label of figureLabels) {
+      expect(label).toHaveClass("whitespace-nowrap");
+      expect(label).not.toHaveClass("wrap-anywhere");
+    }
+  }
+  const fcfRow = within(tile()).getByRole("row", { name: /^FCF \/ debt/ });
+  for (const pct of ["20.7%", "14.2%"]) {
+    expect(within(fcfRow).getByText(pct)).toHaveClass("whitespace-nowrap");
+  }
+  const coverRow = within(tile()).getByRole("row", { name: /^Cover/ });
+  const coverHeader = within(coverRow).getByRole("rowheader");
+  expect(coverHeader).toHaveTextContent(/^Cover$/);
+  expect(coverHeader).not.toHaveTextContent(/Interest cover/);
+});

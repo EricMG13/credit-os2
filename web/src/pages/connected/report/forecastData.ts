@@ -1,5 +1,6 @@
 import { moduleName } from "../api";
 import { forecastCaseNames, gridOf, type Grid } from "../visuals/legacyForecastGrid";
+import { readDecimal } from "@/utils/decimalText";
 import { orderPeriods } from "@/utils/periodOrder";
 import { periodLabel } from "@/utils/periodLabel";
 import {
@@ -27,8 +28,9 @@ import {
   readerText,
   unitLabel,
   type OutputEntry,
+  type Table,
 } from "../publishedReport";
-import type { ReportView } from "../reportView";
+import { latestReported, periodPlace, type ReportView } from "../reportView";
 import { figureSource, moduleSource, unitOf, type Cell } from "./overview/figureData";
 import { readerReason } from "./overview/reason";
 import { headroomTests, type HeadroomTest } from "./overview/stressData";
@@ -239,6 +241,218 @@ export type MeasureRead = {
   /** The basis the page names when several rows match: "net debt over EBITDA". */
   basis?: string;
 };
+
+/**
+ * Parse currency code and scale ("millions" = 1, "thousands" = 1000) from a money unit string
+ * such as "USD millions", "US$m", "USD (thousands)", or "GBP thousands". Returns null if ambiguous.
+ */
+function moneyUnitSpec(raw: string): { code: string; scale: 1 | 1000 } | null {
+  const match =
+    /^(USD|US\$|[A-Z]{3})\s*(?:\(\s*(millions?|mn|mm|m|thousands?|k)\s*\)|(millions?|mn|mm|m|thousands?|k))$/iu.exec(
+      raw.trim(),
+    );
+  if (!match?.[1]) return null;
+  const code = match[1].toUpperCase() === "US$" ? "USD" : match[1].toUpperCase();
+  const scaleToken = (match[2] ?? match[3] ?? "").trim();
+  return { code, scale: /^(?:thousands?|k)$/iu.test(scaleToken) ? 1000 : 1 };
+}
+
+/** Whether two reporting money units share currency and magnitude scale. */
+export function unitsCompatible(modelUnits: string, candidateUnits: string): boolean {
+  const target = moneyUnitSpec(modelUnits);
+  const source = moneyUnitSpec(candidateUnits);
+  if (!target || !source) return false;
+  return target.code === source.code && target.scale === source.scale;
+}
+
+/** Normalise canonical base/upside/downside ("Downside case" -> "downside") while preserving distinct variant names. */
+function scenarioMatchKey(group: string): string {
+  return group
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/gu, " ")
+    .replace(/\s+case$/u, "");
+}
+
+const PLAIN_NUMBER = /^-?[\d,]+(?:\.\d+)?$/u;
+
+function cleanDecimal(raw: string): string | null {
+  const stripped = raw.replaceAll("−", "-").replace(/,/gu, "").trim();
+  return PLAIN_NUMBER.test(stripped) && readDecimal(stripped) ? stripped : null;
+}
+
+function activeModuleEntry(
+  entries: readonly OutputEntry[],
+  moduleId: string,
+): OutputEntry | undefined {
+  const selected = entries.find((item) => item.output.module === moduleId && item.selected);
+  if (selected) return !blocked(selected) && !selected.output.parseError ? selected : undefined;
+  return entries.find(
+    (item) => item.output.module === moduleId && !blocked(item) && !item.output.parseError,
+  );
+}
+
+function tablesInEntry(entry: OutputEntry): { heading: string; table: Table }[] {
+  return entry.sections.flatMap(({ heading, blocks }) =>
+    blocks.flatMap((block) => (block.type === "table" ? [{ heading, table: block }] : [])),
+  );
+}
+
+function findColumn(headers: readonly string[], pattern: RegExp): number {
+  return headers.findIndex((header) => pattern.test(header.trim()));
+}
+
+export type WrittenLiquidityCell = {
+  period: string;
+  exact: string;
+  line: number;
+  entry: OutputEntry;
+  unit: string;
+};
+
+/**
+ * CP-2G's own written roll-forward table (`T2H.5` or any table carrying `Period`, `Case`, and
+ * `Accessible liquidity`), keyed by `${period}\0${scenarioMatchKey}`. Strictly enforces currency &
+ * scale compatibility against `modelUnits` (returns empty when `modelUnits` is absent/unknown).
+ */
+export function writtenLiquidityFromForward(
+  entries: readonly OutputEntry[],
+  modelUnits: string,
+): Map<string, WrittenLiquidityCell> {
+  const out = new Map<string, WrittenLiquidityCell>();
+  if (!modelUnits || !moneyUnitSpec(modelUnits)) return out;
+  const cp2g = activeModuleEntry(entries, "CP-2G");
+  if (!cp2g) return out;
+  const tables = tablesInEntry(cp2g).sort(
+    (a, b) => Number(/^T2H\.5\b/iu.test(b.heading)) - Number(/^T2H\.5\b/iu.test(a.heading)),
+  );
+  for (const { table } of tables) {
+    const periodCol = findColumn(table.headers, /^Period$/iu);
+    const caseCol = findColumn(table.headers, /^Case$/iu);
+    const liqCol = findColumn(table.headers, /^Accessible liquidity(?:\s*\([^)]+\))?$/iu);
+    if (periodCol < 0 || caseCol < 0 || liqCol < 0) continue;
+    const headerUnit = (/\(([^()]+)\)\s*$/u.exec(table.headers[liqCol] ?? "")?.[1] ?? "").trim();
+    const unitCol = findColumn(table.headers, /^(?:Unit|Reporting unit)$/iu);
+    if (headerUnit && !unitsCompatible(modelUnits, headerUnit)) continue;
+    if (!headerUnit && unitCol < 0) continue;
+    for (const row of table.rows) {
+      const period = (row.cells[periodCol] ?? "").trim();
+      const caseName = (row.cells[caseCol] ?? "").trim();
+      const exact = cleanDecimal(row.cells[liqCol] ?? "");
+      const rowUnit = headerUnit || (unitCol >= 0 ? (row.cells[unitCol] ?? "").trim() : "");
+      if (!period || !caseName || !exact || !rowUnit || !unitsCompatible(modelUnits, rowUnit))
+        continue;
+      const key = `${period}\0${scenarioMatchKey(caseName)}`;
+      if (!out.has(key))
+        out.set(key, { period, exact, line: row.line, entry: cp2g, unit: rowUnit });
+    }
+    if (out.size > 0) break;
+  }
+  return out;
+}
+
+/** Ordered written T2H.5 Accessible liquidity entries for one exact scenario. */
+export function writtenLiquiditySeries(
+  entries: readonly OutputEntry[],
+  group: string | undefined,
+  caseName: string,
+  modelUnits: string,
+): WrittenLiquidityCell[] {
+  const target = scenarioMatchKey(group || caseName);
+  if (!target) return [];
+  const written = writtenLiquidityFromForward(entries, modelUnits);
+  const matching = [...written.entries()]
+    .filter(([key]) => key.endsWith(`\0${target}`))
+    .map(([, cell]) => cell);
+  return orderPeriods(matching, ({ period }) => period).ordered;
+}
+
+export type StatedLiquidity = {
+  entry: OutputEntry;
+  line: number;
+  period: string;
+  unit: string;
+  accessible: string;
+};
+
+function pickLatestRow<T>(rows: readonly T[], periodOf: (row: T) => string): T | undefined {
+  if (!rows.length) return undefined;
+  const picked = latestReported(
+    rows.map((row) => ({ row, period: periodOf(row) })),
+    ({ period }) => periodPlace(period),
+  );
+  return picked ? picked.latest.row : rows.at(-1);
+}
+
+function coverageLiquidity(
+  cp1: OutputEntry,
+  tables: { heading: string; table: Table }[],
+): { foundRow: boolean; value: StatedLiquidity | null } {
+  const coverage = tables.find(({ heading }) => /^Coverage data$/iu.test(heading))?.table;
+  if (!coverage) return { foundRow: false, value: null };
+  const fieldCol = findColumn(coverage.headers, /^Field$/iu);
+  const periodCol = findColumn(coverage.headers, /^Period(?:\s+ID)?$/iu);
+  const valueCol = findColumn(coverage.headers, /^Value$/iu);
+  const unitCol = findColumn(coverage.headers, /^(?:Unit|Reporting unit)$/iu);
+  if (fieldCol < 0 || periodCol < 0 || valueCol < 0 || unitCol < 0)
+    return { foundRow: false, value: null };
+  const liqRows = coverage.rows.filter((r) =>
+    /^accessible liquidity$/iu.test((r.cells[fieldCol] ?? "").trim()),
+  );
+  if (!liqRows.length) return { foundRow: false, value: null };
+  const liqRow = pickLatestRow(liqRows, (r) => (r.cells[periodCol] ?? "").trim());
+  const accessible = liqRow ? cleanDecimal(liqRow.cells[valueCol] ?? "") : null;
+  if (!liqRow || !accessible) return { foundRow: true, value: null };
+  return {
+    foundRow: true,
+    value: {
+      entry: cp1,
+      line: liqRow.line,
+      period: (liqRow.cells[periodCol] ?? "").trim(),
+      unit: (liqRow.cells[unitCol] ?? "").trim(),
+      accessible,
+    },
+  };
+}
+
+function chartLiquidity(
+  cp1: OutputEntry,
+  tables: { heading: string; table: Table }[],
+): StatedLiquidity | null {
+  const chart = tables.find(({ heading }) => /^Chart data: liquidity$/iu.test(heading))?.table;
+  if (!chart) return null;
+  const periodCol = findColumn(chart.headers, /^Period$/iu);
+  const liqCol = findColumn(chart.headers, /^Accessible liquidity(?:\s*\([^)]+\))?$/iu);
+  const unitCol = findColumn(chart.headers, /^(?:Reporting unit|Unit)$/iu);
+  const headerUnit = (
+    /\(([^()]+)\)\s*$/u.exec(liqCol >= 0 ? (chart.headers[liqCol] ?? "") : "")?.[1] ?? ""
+  ).trim();
+  if (periodCol < 0 || liqCol < 0 || (!headerUnit && unitCol < 0)) return null;
+  const rows = chart.rows.filter((r) => (r.cells[liqCol] ?? "").trim() !== "");
+  const picked = pickLatestRow(rows, (r) => (r.cells[periodCol] ?? "").trim());
+  const accessible = picked ? cleanDecimal(picked.cells[liqCol] ?? "") : null;
+  if (!picked || !accessible) return null;
+  return {
+    entry: cp1,
+    line: picked.line,
+    period: (picked.cells[periodCol] ?? "").trim(),
+    unit: headerUnit || (unitCol >= 0 ? (picked.cells[unitCol] ?? "").trim() : ""),
+    accessible,
+  };
+}
+
+/**
+ * Read an explicitly stated numeric `Accessible liquidity` value from CP-1's
+ * `Coverage data` or `Chart data: liquidity` tables. Never sums Cash + Undrawn.
+ */
+export function cp1LiquidityFallback(entries: readonly OutputEntry[]): StatedLiquidity | null {
+  const cp1 = activeModuleEntry(entries, "CP-1");
+  if (!cp1) return null;
+  const tables = tablesInEntry(cp1);
+  const cov = coverageLiquidity(cp1, tables);
+  if (cov.foundRow) return cov.value;
+  return chartLiquidity(cp1, tables);
+}
 
 export function readMeasure(
   model: unknown,

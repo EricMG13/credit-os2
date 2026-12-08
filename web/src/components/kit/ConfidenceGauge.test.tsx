@@ -38,3 +38,48 @@ it("names the meter without a band when none is written", () => {
   render(<ConfidenceGauge value={30} band="  " />);
   expect(screen.getByRole("meter")).toHaveAccessibleName("Confidence score 30");
 });
+
+it("draws a compact neutral pill instead of an empty ring for 0 Insufficient Information (D-05)", () => {
+  const { container } = render(<ConfidenceGauge value={0} band="Insufficient Information" />);
+  const meter = screen.getByRole("meter");
+  expect(meter).toHaveAttribute("aria-label", "Confidence score 0, Insufficient Information");
+  expect(meter).toHaveAttribute("aria-valuenow", "0");
+  expect(meter).toHaveAttribute("aria-valuemin", "0");
+  expect(meter).toHaveAttribute("aria-valuemax", "100");
+
+  const gauge = container.querySelector("[data-gauge]");
+  expect(gauge).toBe(meter);
+  expect(gauge).toHaveClass("border-border-subtle", "bg-surface-subtle", "text-text-small-strong");
+  expect(gauge).toHaveTextContent("0 · Insufficient Information");
+  expect(screen.getByText("0", { exact: true })).toBeVisible();
+  expect(screen.getByText("Insufficient Information", { exact: true })).toBeVisible();
+
+  expect(container.querySelector("svg")).toBeNull();
+  expect(container.querySelector("[data-arc]")).toBeNull();
+  expect(container.querySelector(".stroke-pastel-red-ink, .text-pastel-red-ink")).toBeNull();
+});
+
+it("matches insufficient bands case-insensitively at zero and preserves the trimmed wording", () => {
+  const { container } = render(<ConfidenceGauge value={0} band="  insufficient evidence  " />);
+  const meter = screen.getByRole("meter");
+  expect(meter).toHaveAttribute("aria-label", "Confidence score 0, insufficient evidence");
+  expect(screen.getByText("insufficient evidence", { exact: true })).toBeVisible();
+  expect(container.querySelector("svg")).toBeNull();
+});
+
+it.each([
+  [53, "Low", "stroke-pastel-red-ink"],
+  [78, "High", "stroke-pastel-green-ink"],
+  [0, "Low", "stroke-pastel-red-ink"],
+])("keeps the ring gauge intact for %i / %s", (value, band, arcClass) => {
+  const { container } = render(<ConfidenceGauge value={value} band={band} />);
+  const gauge = container.querySelector("[data-gauge]");
+  expect(gauge).toHaveAttribute("role", "meter");
+  expect(gauge).toHaveAttribute("aria-valuenow", String(value));
+  expect(gauge?.querySelector("svg")).not.toBeNull();
+  const arc = container.querySelector("[data-gauge] svg [data-arc]");
+  expect(arc).not.toBeNull();
+  expect(arc).toHaveClass(arcClass);
+  expect(screen.getByText(String(value), { exact: true })).toBeVisible();
+  expect(screen.getByText(band, { exact: true })).toBeVisible();
+});

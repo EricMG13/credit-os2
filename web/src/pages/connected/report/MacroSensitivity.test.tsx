@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { vi } from "vitest";
 import type { OutputEntry, Section } from "../publishedReport";
 import { tone } from "../signal";
-import { MacroSensitivity, macroView } from "./MacroSensitivity";
+import { HedgeTermsTile, MacroSensitivity, macroView } from "./MacroSensitivity";
 import { rateLadderEntry, table } from "./fixtures/rateLadder";
 
 function dataset(currency: string, net: string): OutputEntry {
@@ -251,4 +252,72 @@ it("G-14: the change after hedges is a badge on the two written amounts, its ton
   // The tone is `tone()`'s answer for the written change (-3.00), whatever the table says today.
   expect(badges[0]).toHaveAttribute("data-tone", tone("added_interest", "-3.00"));
   expect(badges[0]).toHaveTextContent(/[–−-]37\.5% vs before hedges/);
+});
+
+it("W-03: renders Hedge terms inside a constrained scroll box with wrapped cells, comfortable padding, and scroll affordance", () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const origScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth");
+  const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (
+      this.getAttribute("role") === "region" &&
+      this.getAttribute("aria-label")?.includes("Hedge terms")
+    ) {
+      return 1360;
+    }
+    const val: unknown = origScrollWidth?.get?.call(this);
+    return typeof val === "number" ? val : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (
+      this.getAttribute("role") === "region" &&
+      this.getAttribute("aria-label")?.includes("Hedge terms")
+    ) {
+      return 968;
+    }
+    const val: unknown = origClientWidth?.get?.call(this);
+    return typeof val === "number" ? val : 0;
+  });
+
+  const hedgeSection = table(
+    "Hedge register",
+    ["Instrument", "Notional", "Covered", "Rate / Strike", "Maturity"],
+    [
+      [
+        "Interest-rate swaps fixing variable borrowing",
+        "USD 500m",
+        "Senior Secured Term Loan B",
+        "Three-month Term SOFR fixed at 4.15%; collar ceiling 4.75%",
+        "2027-09-30",
+      ],
+    ],
+    40,
+  );
+  const hedges = hedgeSection.blocks[0];
+  if (hedges?.type !== "table") throw new Error("hedges table missing");
+  render(<HedgeTermsTile hedges={hedges} href={(line) => `#evidence/${String(line)}`} />);
+
+  const grid = screen.getByRole("grid", { name: "Hedge terms" });
+  const scroller = grid.closest("[role='region']");
+  expect(scroller).toHaveClass("overflow-x-auto");
+  const wrap = scroller?.closest(".cs-mod-table-wrap");
+  expect(wrap).not.toBeNull();
+  expect(wrap).toHaveClass("w-full", "max-w-full", "min-w-0");
+  expect(wrap).toHaveAttribute("data-overflows", "true");
+  const textCell = screen.getByText("Three-month Term SOFR fixed at 4.15%; collar ceiling 4.75%");
+  expect(textCell).toHaveClass("py-2", "whitespace-normal", "wrap-break-word");
+  expect(screen.getByText(/Scroll horizontally/i)).toBeVisible();
+
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });

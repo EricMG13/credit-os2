@@ -4,7 +4,6 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { CollapsedRows } from "@/components/gap/CollapsedRows";
 import { decimalText, exactDifference, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
-import { periodKinds } from "@/utils/periodKinds";
 import { periodLabel } from "@/utils/periodLabel";
 import { evidencePath } from "../../../publishedReport";
 import { changeSign, changeText, tone } from "../../../signal";
@@ -14,6 +13,7 @@ import { MissingValue } from "@/components/gap/MissingValue";
 import { changePeriodLabel, yearApart } from "../kit/changes";
 import { allTables, columnOf, isReported, statementColumns } from "../kit/tables";
 import type { LeadProps } from "../types";
+import { labelPeriodKind } from "./periodKind";
 
 const TITLE = "Margins and KPIs";
 const DASH = "–";
@@ -45,7 +45,7 @@ export function readMargins({ entry }: Pick<LeadProps, "entry">, kind: PeriodKin
   const annual = ordered.periods.filter(({ period }) =>
     kind === null
       ? period.kind === "annual" && isReported(period.label)
-      : periodKinds([{ label: period.label }])[0] === kind && isReported(period.label),
+      : labelPeriodKind(period.label) === kind && isReported(period.label),
   );
   // One form (FY, not a bare year) except for quarters, which keep every column of the kind.
   const form = annual.at(-1)?.period.form;

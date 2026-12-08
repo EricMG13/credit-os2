@@ -30,10 +30,14 @@ export type LadderPeriods = { current: string; prior: string | null; others: str
  * oldest first, then year to date, last twelve months, pro forma, forecasts).
  */
 export function ladderPeriods(data: CashLadder): LadderPeriods | null {
-  const [first, ...rest] = data.periods.map((period) => period.label);
+  const labels = data.periods.map((period) => period.label);
+  const [first, ...rest] = labels;
   if (first === undefined) return null;
-  if (rest.length === 1 && data.comparison)
-    return { current: data.comparison.to, prior: data.comparison.from, others: [] };
+  if (data.comparison) {
+    const { from, to } = data.comparison;
+    const others = labels.filter((label) => label !== from && label !== to);
+    return { current: to, prior: from, others };
+  }
   return { current: first, prior: null, others: rest };
 }
 
@@ -133,7 +137,7 @@ export function ladderRows(data: CashLadder, periods: LadderPeriods): WaterfallR
 /** The kicker: what the figure is in and which periods are drawn. */
 export function ladderKicker(data: CashLadder, periods: LadderPeriods) {
   if (periods.others.length)
-    return `Cash conversion · ${data.unit}, ${[periods.current, ...periods.others].map((each) => periodLabel(each)).join(", ")}`;
+    return `Cash conversion · ${data.unit}, ${data.periods.map((each) => periodLabel(each.label)).join(", ")}`;
   const beneath = periods.prior ? `; ${periodLabel(periods.prior)} beneath` : "";
   return `Cash conversion · ${data.unit}, ${periodLabel(periods.current)}${beneath}`;
 }

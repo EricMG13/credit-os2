@@ -148,7 +148,7 @@ export function ResumedNotice({
   return (
     <Well className="flex flex-col gap-2 border border-border-hairline px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <p className="text-small text-text-secondary">
+        <p className="max-w-prose text-small text-text-secondary">
           {count > 0
             ? `This run resumed from an earlier stopped run, carrying over ${String(count)} accepted ${count === 1 ? "module" : "modules"} without re-running or re-paying for ${count === 1 ? "it" : "them"}.`
             : "This run resumed from an earlier stopped run without re-running or re-paying for already-accepted modules."}
@@ -574,6 +574,8 @@ export function ResumeApprovalModal({
 
 const REPORT = "Report";
 
+type PipelineAssessment = NonNullable<ConnectedRun["module_outputs"]>[number];
+
 const STATE: Record<ModuleWord, PipelineState> = {
   Finished: "delivered",
   Running: "running",
@@ -583,6 +585,33 @@ const STATE: Record<ModuleWord, PipelineState> = {
   Interrupted: "failed",
 };
 
+function resolvedNodeStatus(
+  code: string,
+  step: ModuleStep,
+  output: PipelineAssessment | undefined,
+  retained: ReadonlySet<string>,
+): { state: PipelineState; word: string; resumed: boolean } {
+  const assessment = output?.assessment;
+  const terminal = step.state === "Finished" || step.state === "Not assessable";
+  const resumed =
+    code !== "Report" &&
+    terminal &&
+    (output?.provenance === "retained-response" ||
+      (retained.has(code) && output?.provenance !== "new-response"));
+  if (step.state === "Finished") {
+    if (assessment === "not-assessable") {
+      return { state: "blocked", word: "Not assessable", resumed };
+    }
+    if (assessment === "delivered-with-gaps") {
+      return { state: "delivered", word: "Delivered with gaps", resumed };
+    }
+    if (assessment === "readable") {
+      return { state: "delivered", word: "Delivered", resumed };
+    }
+  }
+  return { state: STATE[step.state], word: step.state, resumed };
+}
+
 /**
  * The run's modules as the five stages the report uses, then the report's own delivery as a last
  * stage. `modules` and `steps` are the same list (the run's own order), one row each.
@@ -590,16 +619,22 @@ const STATE: Record<ModuleWord, PipelineState> = {
 export function pipelineStages(
   modules: readonly (readonly [string, string])[],
   steps: readonly ModuleStep[],
+  moduleOutputs?: ConnectedRun["module_outputs"],
+  retainedModules?: readonly string[],
 ): PipelineStage[] {
+  const byCode = new Map((moduleOutputs ?? []).map((output) => [output.module, output]));
+  const retained = new Set(retainedModules ?? []);
   const nodes: (PipelineNode & { report: boolean })[] = steps.flatMap((step, index) => {
     const code = modules[index]?.[0];
     if (step.kind !== "module" || code === undefined) return [];
+    const resolved = resolvedNodeStatus(code, step, byCode.get(code), retained);
     return [
       {
         id: code,
         name: step.name,
-        state: STATE[step.state],
-        word: step.state,
+        state: resolved.state,
+        word: resolved.word,
+        ...(resolved.resumed ? { resumed: true } : {}),
         ...(step.detail === null ? {} : { detail: step.detail }),
         report: code === REPORT,
       },
@@ -649,7 +684,7 @@ export function SpendBlock({
   const metered = spend.value !== null && spend.bar !== null;
   return (
     <section aria-label={label} className={SPEND_BLOCK}>
-      <Well className="flex flex-col gap-2 border border-border-hairline p-3">
+      <Well className="flex flex-col gap-2 p-3">
         <p className="text-caption text-text-tertiary">Spend against the cap</p>
         {spend.value !== null && (
           <p className="flex flex-wrap items-baseline gap-x-2 text-small text-text-secondary">

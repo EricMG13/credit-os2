@@ -19,6 +19,8 @@ import {
   TWICE_RESULTS,
 } from "./earningsDeltaData";
 import { cp1bEntry, leadProps } from "./fixtures/load";
+import { modulePage } from "./lead.page";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -1776,5 +1778,131 @@ describe("a stated change written in basis points", () => {
       ["Net margin", "%", "FY2023", "19.7%", "FY2024", "20.2%", "+50 percentage points"],
       ["Cash margin", "%", "FY2023", "10.0%", "FY2024", "10.5%", "+0.5%"],
     ]);
+  });
+});
+
+describe("CP-1B period-group dividers and stated YoY % column", () => {
+  it("groups Q3 and 9M metrics under distinct period-group dividers in the dumbbell figure and displays a stated YoY % column in Table view", () => {
+    const headers = [
+      "Measure",
+      "Prior period",
+      "Prior",
+      "Current period",
+      "Current",
+      "Reporting unit",
+      "YoY %",
+      "Basis and limitation",
+    ];
+    const mixed = delta(
+      section(
+        RESULTS,
+        10,
+        table(11, headers, [
+          ["Revenue", "Q3-25", "800", "Q3-26", "900", "US$m", "+12.5%", "Q3 filing."],
+          ["Adjusted EBITDA", "Q3-25", "200", "Q3-26", "210", "US$m", "+5.0%", "Q3 filing."],
+          ["Revenue", "9M-25", "2,400", "9M-26", "2,640", "US$m", "+10.0%", "9M filing."],
+          ["Adjusted EBITDA", "9M-25", "600", "9M-26", "630", "US$m", "+5.0%", "9M filing."],
+        ]),
+      ),
+    );
+    lead(mixed);
+    const tile = screen.getByRole("region", { name: RESULTS_NAME });
+    // Separate dumbbell plots and visible period-group dividers for Q3 vs 9M (preserving band isolation inside 9M)
+    expect(tile.querySelectorAll("[data-period-group]")).toHaveLength(2);
+    const q3Group = tile.querySelector('[data-period-group="Q3-25 to Q3-26"]') as HTMLElement;
+    const nineMGroup = tile.querySelector('[data-period-group="9M-25 to 9M-26"]') as HTMLElement;
+    expect(drawingsIn(q3Group)).toHaveLength(1);
+    expect(drawingsIn(nineMGroup)).toHaveLength(2);
+    expect(within(tile).getByText("Q3-25 to Q3-26")).toBeVisible();
+    expect(within(tile).getByText("9M-25 to 9M-26")).toBeVisible();
+    // Table view preserves the stated YoY % column cleanly
+    fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
+    const columnHeaders = [...tile.querySelectorAll("table thead th")].map((th) => th.textContent);
+    expect(columnHeaders).toContain("YoY %");
+    const firstRowCells = [
+      ...(tile.querySelector("table tbody tr")?.querySelectorAll("td") ?? []),
+    ].map((td) => td.textContent);
+    expect(firstRowCells).toContain("+12.5%");
+  });
+
+  it("extracts stated YoY Change (%) from T4.4 statement tables into the Results card", () => {
+    const statement = earningsTable(
+      ["Line Item", "FY2024", "FY2025", "YoY Change (Abs)", "YoY Change (%)"],
+      [
+        ["Revenue", "1,000", "1,125", "+125", "+12.5"],
+        ["Adjusted EBITDA", "300", "285", "-15", "-5.0"],
+      ],
+    );
+    render(modulePage(delta(statement), "CP-1B", "Earnings changes"));
+    const results = within(regionNamed("Results"));
+    expect(results.getByRole("columnheader", { name: "YoY %" })).toBeVisible();
+    expect(results.getByText("+12.5%")).toBeVisible();
+    expect(results.getByText("–5.0%")).toBeVisible();
+  });
+
+  it("renders separate Q3 vs 9M tables with YoY % inside the Results card when mixed periods exist", () => {
+    const headers = [
+      "Measure",
+      "Prior period",
+      "Prior",
+      "Current period",
+      "Current",
+      "Reporting unit",
+      "YoY %",
+    ];
+    const mixed = delta(
+      section(
+        RESULTS,
+        10,
+        table(11, headers, [
+          ["Revenue", "Q3-25", "800", "Q3-26", "900", "US$m", "+12.5%"],
+          ["Revenue", "9M-25", "2,400", "9M-26", "2,640", "US$m", "+10.0%"],
+        ]),
+      ),
+    );
+    render(modulePage(mixed, "CP-1B", "Earnings changes"));
+    const results = within(regionNamed("Results"));
+    expect(results.getByText("Q3-25 to Q3-26")).toBeVisible();
+    expect(results.getByText("9M-25 to 9M-26")).toBeVisible();
+    expect(results.getAllByRole("table")).toHaveLength(2);
+    expect(results.getAllByRole("columnheader", { name: "YoY %" })).toHaveLength(2);
+    expect(results.getByText("+12.5%")).toBeVisible();
+    expect(results.getByText("+10.0%")).toBeVisible();
+  });
+
+  it("keeps separate unitNotStated groups isolated and recomputes subgroup axes per period slice", () => {
+    const headers = [
+      "Measure",
+      "Prior period",
+      "Prior",
+      "Current period",
+      "Current",
+      "Reporting unit",
+    ];
+    const multi = delta(
+      section(
+        RESULTS,
+        10,
+        table(11, headers, [
+          ["Revenue", "Q3-25", "800", "Q3-26", "900", "US$m"],
+          ["Margin", "Q3-25", "58.3", "Q3-26", "58.8", "%"],
+          ["Plants", "Q3-25", "10", "Q3-26", "12", ""],
+          ["Stores", "Q3-25", "20", "Q3-26", "24", ""],
+          ["Revenue", "9M-25", "2,400", "9M-26", "2,640", "US$m"],
+          ["Margin", "9M-25", "57.0", "9M-26", "59.0", "%"],
+        ]),
+      ),
+    );
+    lead(multi);
+    const tile = screen.getByRole("region", { name: RESULTS_NAME });
+    const q3Section = tile.querySelector('[data-period-group="Q3-25 to Q3-26"]');
+    const nineMSection = tile.querySelector('[data-period-group="9M-25 to 9M-26"]');
+    expect(q3Section).not.toBeNull();
+    expect(nineMSection).not.toBeNull();
+    // 2 unit-stated groups (US$m, %) + 2 separate unitNotStated groups ("unit not read") = 4 drawings in Q3
+    expect(drawingsIn(q3Section as HTMLElement)).toHaveLength(4);
+    // Q3 US$m axis is sliced to Q3 values (0 to 1,000), while 9M gets 0 to 3,000
+    expect(q3Section?.textContent).toContain("$m, axis 0 to 1,000");
+    expect(nineMSection?.textContent).toContain("$m, axis 0 to 3,000");
   });
 });

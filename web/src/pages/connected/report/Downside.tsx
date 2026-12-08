@@ -391,7 +391,7 @@ type CaseRole = "control" | "other";
 type MultiplePanel = { measure: string; bars: { text: string; value: number | null }[] };
 
 /** A figure and nothing else ("10.00", "-5.1250", "3.1x", "12%"): it is never broken across lines. */
-const PLAIN_FIGURE = /^[\u2212-]?[\d,]+(?:\.\d+)?[x%]?$/;
+export const PLAIN_FIGURE = /^\(?[\u2212–-]?[$€£¥]?[\d,]+(?:\.\d+)?(?:[x%]|m)?\)?$/;
 
 function PanelRows({
   panel,
@@ -459,8 +459,8 @@ function PanelRows({
                 <span
                   className={cx(
                     "text-right font-mono text-small text-text-primary tabular-nums",
-                    // A plain figure never breaks inside itself ("10." / "00"); words may wrap.
-                    PLAIN_FIGURE.test(bar.text) ? "whitespace-nowrap" : "max-w-[60%] wrap-anywhere",
+                    // A plain figure never breaks inside itself ("14.2%" / "$62m"); words may wrap.
+                    PLAIN_FIGURE.test(shown) ? "whitespace-nowrap" : "max-w-[60%] wrap-anywhere",
                   )}
                 >
                   {shown}
@@ -653,9 +653,15 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
         `${String(matching.length)} measures recorded, not chosen between: ${matching
           .map(({ cells }) => basisOf(cells[0] ?? ""))
           .join("; ")}`;
+      const basisText = label === "Cover" ? basisOf(measure) : undefined;
+      const basis =
+        unchosen ||
+        (basisText && !/^(?:interest\s+)?cover(?:age)?$/iu.test(basisText.trim())
+          ? basisText
+          : undefined);
       return {
         label,
-        basis: unchosen || (label === "Cover" ? basisOf(measure) : undefined),
+        basis,
         line: row?.line ?? matrix.line,
         cells: columns.map((at) => {
           const cell = row?.cells[at] ?? "";
@@ -664,7 +670,14 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
           if (value === "–") return <MissingMark />;
           return (
             <>
-              <span className="font-mono tabular-nums">{value}</span>
+              <span
+                className={cx(
+                  "font-mono tabular-nums",
+                  PLAIN_FIGURE.test(value) && "whitespace-nowrap",
+                )}
+              >
+                {value}
+              </span>
               {mark && (
                 <span className="ml-2 text-caption whitespace-nowrap text-text-secondary">
                   PF {mark.label}

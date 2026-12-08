@@ -294,8 +294,9 @@ it("retains authored findings and puts unused passages in Records", () => {
   const selected = output("a", undefined, true);
   open([selected], []);
   const findings = within(screen.getByRole("region", { name: "Findings" }));
-  fireEvent.click(findings.getByRole("button", { name: "Read more" })); // C-S2-I2
+  expect(findings.getByText("The cash figure follows the stated case")).toBeVisible();
   expect(findings.getByText("Cash improves with higher operating receipts.")).toBeVisible();
+  expect(findings.queryByRole("button", { name: "Read more" })).toBeNull();
   expect(screen.queryByText("Original monitoring words.")).toBeNull();
   const records = within(screen.getByRole("region", { name: "Statements and records" }));
   fireEvent.click(records.getByRole("button", { name: "Show records" }));
@@ -349,4 +350,22 @@ it("keeps the historical model lead's upside when its main cases have gaps", () 
     points: [{ value: 2.14 }, { value: 2.04 }],
   });
   expect(leadPath({ cashflow: { ...cashflow, other: undefined } })).toBeNull();
+});
+
+it("D-03: renders Net leverage by case parity, canonical Forecast cross-link, keeps Findings slot, and wraps wide tables in focusable overflow-x-auto scroll containers", () => {
+  const selected = output("a", undefined, true);
+  open([selected], [model(selected)]);
+  expect(screen.getByRole("region", { name: "Net leverage path" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Net leverage by case" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Findings" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open full Forecast tab" })).toHaveAttribute(
+    "href",
+    "#forecast",
+  );
+  const gridRegion = screen.getByRole("region", { name: "Forecast grid table" });
+  expect(gridRegion).toHaveAttribute("tabindex", "0");
+  expect(gridRegion.className).toContain("overflow-x-auto");
+  const assumptionsRegion = screen.getByRole("region", { name: "Assumptions by case table" });
+  expect(assumptionsRegion).toHaveAttribute("tabindex", "0");
+  expect(assumptionsRegion.className).toContain("overflow-x-auto");
 });

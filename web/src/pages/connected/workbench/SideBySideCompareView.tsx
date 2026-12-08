@@ -6,6 +6,7 @@ import { useResource } from "../useResource";
 import type { OverlaidTrendsView } from "./OverlaidTrendsView";
 import * as grid from "./screenerPacks";
 import { pill, pillButton } from "./ScreenerControls";
+import { comparePeriods } from "./trendsHelpers";
 import { fetchCompare } from "./workbenchApi";
 import type { ComparePayload } from "./workbenchTypes";
 type Props = ComponentProps<typeof OverlaidTrendsView> & {
@@ -13,7 +14,7 @@ type Props = ComponentProps<typeof OverlaidTrendsView> & {
   periodKey: string | null;
   revisionPending: boolean;
 };
-type Column = ComparePayload["columns"][number];
+type Column = ComparePayload["columns"][number] & { deltaPeriod?: string | null };
 const columns = grid.availableColumnsForMode("issuers").filter((f) => f.id !== "issuer.name");
 const theme = (group: string) => {
   if (group === "Issuer" || group === "Rating") return "Credit Profile & Ratings";
@@ -24,19 +25,38 @@ const option = (key: string, label: string) => h("option", { key, value: key }, 
 const computed = <span className="cs-cov-computed">computed</span>;
 const exact = (value: string | number | null | undefined, unit?: string) =>
   [value, unit].filter((v) => v != null).join(" ");
+function effectiveRatioPeriod(row: Column, fieldId: string, pk: string | null): string | null {
+  if (pk || !fieldId.startsWith("cp1.ratio.")) return pk;
+  if (grid.readScreenerField(row, fieldId, null) != null) return null;
+  if (row.deltaPeriod && grid.readScreenerField(row, fieldId, row.deltaPeriod) != null) {
+    return row.deltaPeriod;
+  }
+  const periods = Object.keys(row.ratios ?? row.cp1?.ratios ?? {})
+    .sort(comparePeriods)
+    .reverse();
+  return periods.find((p) => grid.readScreenerField(row, fieldId, p) != null) ?? null;
+}
+
 function deltaCell(r: Column, b: Column | undefined, f: grid.ScreenerColumn, pk: string | null) {
   if (!b || r.isBenchmark) return null;
   const delta = grid.compareDelta(r.deltaVsBenchmark, f.id);
-  const unit = grid.screenerUnit(r, f, pk);
-  const operand = (r: Column) => {
-    const raw = f.id === "rating.rank" ? r.ratingRank : grid.readScreenerField(r, f.id, pk);
-    return exact(raw, grid.screenerUnit(r, f, pk));
+  const rPk = effectiveRatioPeriod(r, f.id, pk);
+  const bPk = effectiveRatioPeriod(b, f.id, pk);
+  const unit = grid.screenerUnit(r, f, rPk);
+  const operand = (col: Column, colPk: string | null) => {
+    const raw = f.id === "rating.rank" ? col.ratingRank : grid.readScreenerField(col, f.id, colPk);
+    return exact(raw, grid.screenerUnit(col, f, colPk));
   };
   const value = delta == null ? "–" : displayNumber(delta, unit, "grid");
-  const equation = `${operand(r)} − ${operand(b)} = ${exact(delta, unit)}`;
+  const equation = `${operand(r, rPk)} − ${operand(b, bPk)} = ${exact(delta, unit)}`;
   const details = h("details", null, h("summary", null, "Delta Trace"), h("p", null, equation));
   const note = delta != null && h("div", null, computed, details);
-  return h("div", { className: "text-caption" }, `Δ vs Benchmark ${value}`, note);
+  return h(
+    "div",
+    { className: "text-caption text-text-small-strong" },
+    `Δ vs Benchmark ${value}`,
+    note,
+  );
 }
 export function SideBySideCompareView(props: Props) {
   const { rows, periodKey: pk, onTrace, snapshotRevision: rev, reloadRevision: refresh } = props;
@@ -78,7 +98,7 @@ export function SideBySideCompareView(props: Props) {
   const fieldRow = (field: grid.ScreenerColumn) => {
     if (field.id === "rec.final" && ref?.kind === "none") return null;
     const cells = result.map((row) => {
-      const shown = grid.screenerCell(row, field, pk);
+      const shown = grid.screenerCell(row, field, effectiveRatioPeriod(row, field.id, pk));
       const currency = mode === "instruments" && field.id === "currency";
       const text = currency ? serviceText(String(grid.instrumentCurrency(row) ?? "–")) : shown.text;
       const trace =
@@ -133,7 +153,7 @@ export function SideBySideCompareView(props: Props) {
       <div className="flex flex-wrap items-center gap-2">
         {h("select", entity, option("issuers", "Issuers"), option("instruments", "Instruments"))}
         {h("select", { ...add, disabled: ids.length >= 6 }, option("", "Add entity"), choices)}
-        <span>{ids.length} of 6 selected</span>
+        <span className="text-small text-text-small-strong">{ids.length} of 6 selected</span>
       </div>
       <div className="flex flex-wrap gap-1">{chips}</div>
       {ids.length < 2 && <p>Pick 2 to 6 entities to compare.</p>}

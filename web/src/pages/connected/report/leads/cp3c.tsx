@@ -413,20 +413,6 @@ const SLOTS: readonly ModuleSlot[] = [
     title: "Refinancing dates",
     read: (lead) => datedSlot(lead, "Refinancing", "Refinancing dates"),
   },
-  {
-    id: "findings",
-    size: "prose",
-    label: "Findings",
-    title: "Findings",
-    read: (lead) =>
-      slotPassages(lead, [
-        "key findings",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-        "liquidity view",
-        "overall refinancing and liability-management view",
-      ]),
-  },
 ];
 
 export const RefinancingLead = withDraws(() => null, ["figures", "events"]);

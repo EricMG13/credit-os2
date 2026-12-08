@@ -1,6 +1,7 @@
 import { Button } from "@/components/base/buttons/button";
 import { StatsStrip, type Stat } from "@/components/kit/StatsStrip";
 import { ToggleChips } from "@/components/kit/ToggleChips";
+import { displayNumber } from "@/utils/displayNumber";
 import { ArrowRight } from "@untitledui/icons";
 import type { ReactNode } from "react";
 import { moduleName } from "../api";
@@ -145,17 +146,17 @@ export function CaseFigure({
         </dd>
       </dl>
       {showDescription && (
-        <p className="text-caption text-text-secondary">
+        <p className="max-w-prose text-caption text-text-secondary">
           {described || "Case description not recorded."}
         </p>
       )}
       {why && (
-        <p className="text-caption text-text-secondary">
+        <p className="max-w-prose text-caption text-text-secondary">
           {cites(why) ? CASE_NOTE_IN_EVIDENCE : why}
         </p>
       )}
       {notice && (
-        <p role="status" className="text-caption text-text-secondary">
+        <p role="status" className="max-w-prose text-caption text-text-secondary">
           {notice}
         </p>
       )}
@@ -201,10 +202,10 @@ function BottomLine({
     // The sentence is the largest text in the tile and needs no label over it.
     <div className="flex items-start justify-between gap-3">
       <div className="grid min-w-0 gap-2">
-        <p className="max-w-[68rem] text-h3 font-medium text-pretty text-text-primary lg:text-h1">
+        <p className="max-w-prose text-h3 font-medium text-pretty text-text-primary lg:text-h1">
           {headline}
         </p>
-        {body && <p className="reading-copy max-w-[68rem] text-body text-text-secondary">{body}</p>}
+        {body && <p className="reading-copy max-w-prose text-body text-text-secondary">{body}</p>}
         {rest.map((passage) => {
           const text = passage.text === null ? cited : passage.text;
           const line = [passage.lead, text].filter(Boolean).join(" ");
@@ -212,7 +213,7 @@ function BottomLine({
             line && (
               <p
                 key={passage.line}
-                className="reading-copy max-w-[68rem] text-body text-text-secondary"
+                className="reading-copy max-w-prose text-body text-text-secondary"
               >
                 {line}
               </p>
@@ -233,11 +234,11 @@ function BottomLine({
 
 /** The page's tiles by their region name, in page order, with the short word the index shows. */
 const PARTS = [
+  ["Forecast grid", "Grid"],
   ["Net leverage path", "Path"],
   ["What breaks, and when", "What breaks"],
-  ["Assumptions by case", "Assumptions"],
   ["Scope and limits", "Scope"],
-  ["Forecast grid", "Grid"],
+  ["Assumptions by case", "Assumptions"],
 ] as const;
 
 const PART_LINK =
@@ -315,7 +316,7 @@ export function ForecastHeader({
         <div className="flex min-w-0 flex-col gap-1">
           {/* One step above the tile titles under it, so the page title reads as the page's. */}
           <h2 className="text-h3 font-medium text-balance text-text-primary">Forecast</h2>
-          <p className="text-small text-text-secondary">
+          <p className="max-w-prose text-small text-text-secondary">
             {run.issuerHeading || run.issuer}
             {preview && " · Test preview"}
             {hasModel
@@ -411,6 +412,11 @@ function absence(read: MeasureRead, cells: MeasureCell[], caseName: string) {
   return joined(noFigure(cells)) || `No ${read.what} figure for ${caseName}.`;
 }
 
+function statMultiple(cell: MeasureCell): string {
+  const shown = cell.display || "n.a.";
+  return /\.\d{3,}/u.test(shown) && cell.exact ? displayNumber(cell.exact, "x", "inline") : shown;
+}
+
 function selection(
   label: string,
   read: MeasureRead,
@@ -429,7 +435,7 @@ function selection(
   ];
   return {
     label,
-    value: first.display,
+    value: statMultiple(first),
     trace: trace(first),
     mark: (
       <span className="grid gap-0.5 text-caption text-text-secondary">
@@ -462,10 +468,17 @@ function fundingStat(view: ReportView, folder: string): Stat {
       gap: `${String(figures.length)} figures, stated by ${periodList(gaps.map(({ name }) => name))}: see What breaks, and when`,
     };
   const { gap, figure } = only;
+  const missingMarker =
+    figure.text === NOT_STATED_IN_ROW ||
+    (figure.value === null &&
+      /^(?:[-–—]|n\/?\.?[am]\.?|not\s+(?:stated|reported|supplied|available|calculated|calculable|applicable)(?::.*)?)?$/iu.test(
+        figure.text.trim(),
+      ));
+  const shown = missingMarker ? null : displayNumber(figure.text, gap.unit);
   return {
     label,
     // A figure as written, plain or not; only a row that states none is the gap state.
-    value: figure.text === NOT_STATED_IN_ROW ? null : figure.text,
+    value: shown,
     gap: figure.text,
     trace: (
       <PublishedSource
@@ -535,10 +548,10 @@ export function ForecastStats({
     end && end.value !== null
       ? {
           label: `Net leverage, ${end.period}`,
-          value: end.display,
+          value: statMultiple(end),
           trace: trace("Net leverage", leverageRow)(end),
           ...(start && start !== end && start.value !== null
-            ? { prior: `${start.display} in ${start.period}` }
+            ? { prior: `${statMultiple(start)} in ${start.period}` }
             : {}),
         }
       : {
@@ -561,7 +574,7 @@ export function ForecastStats({
     // The basis line sits inside the strip's tile: the strip's own frame is the tile's.
     <div className="flex min-w-0 flex-col overflow-hidden rounded-ds-lg border border-border-subtle bg-surface-card lg:col-span-12 [&>dl]:rounded-none [&>dl]:border-0">
       <StatsStrip label="Forecast figures" stats={stats} />
-      <p className="border-t border-border-hairline px-4 py-2 text-caption text-text-secondary sm:px-5">
+      <p className="max-w-prose border-t border-border-hairline px-4 py-2 text-caption text-text-secondary sm:px-5">
         {basis}
       </p>
     </div>

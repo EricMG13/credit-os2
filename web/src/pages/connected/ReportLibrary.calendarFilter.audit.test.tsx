@@ -96,14 +96,17 @@ async function open(id: string) {
   return view;
 }
 
-it("holds the Calendar filter across tabs while one report is open, and clears it when the report closes (E-RP-03)", async () => {
+it("hides routine filing signatures by default, holds changes across tabs while one report is open, and resets when closed or switched (E-RP-03)", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(() => Promise.resolve(Response.json(snapshotOf(["acme", "beta"])))),
   );
   const view = await open("acme");
-  fireEvent.click(filter());
   expect(filter()).toBeChecked();
+  expect(screen.queryByRole("rowheader", { name: "10-K filing signature" })).toBeNull();
+  fireEvent.click(filter());
+  expect(filter()).not.toBeChecked();
+  expect(screen.getByRole("rowheader", { name: "10-K filing signature" })).toBeInTheDocument();
   act(() => {
     window.location.hash = "#overview";
   });
@@ -115,19 +118,21 @@ it("holds the Calendar filter across tabs while one report is open, and clears i
   });
   expect(
     await screen.findByRole("checkbox", { name: "Hide routine filing signatures" }),
-  ).toBeChecked();
+  ).not.toBeChecked();
   view.unmount();
   const reopened = await open("acme");
-  expect(filter()).not.toBeChecked();
+  expect(filter()).toBeChecked();
   reopened.unmount();
   const second = await open("acme");
+  expect(filter()).toBeChecked();
   fireEvent.click(filter());
+  expect(filter()).not.toBeChecked();
   second.rerender(<ReportReader id="beta" mode="synthetic" />);
   await vi.waitFor(() => {
-    expect(filter()).not.toBeChecked();
+    expect(filter()).toBeChecked();
   });
   second.rerender(<ReportReader id="acme" mode="synthetic" />);
   await vi.waitFor(() => {
-    expect(filter()).not.toBeChecked();
+    expect(filter()).toBeChecked();
   });
 });

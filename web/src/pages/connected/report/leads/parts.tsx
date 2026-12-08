@@ -1331,7 +1331,7 @@ export function WrittenSections({
               trace={traceKey(entry, block.line)}
               href={evidencePath(run.folder, entry, block.line)}
               pathway={run.pathway}
-              disclosure={readerCell(heading)}
+              clamp={3}
             />
           ))}
         </section>

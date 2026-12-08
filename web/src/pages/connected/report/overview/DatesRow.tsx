@@ -23,13 +23,128 @@ const LANE = 30;
 /** One dated event as the reader sees it: the Calendar's fold of the rows that state it. */
 type Event = { key: string; date: string; name: string; from: number; rows: WatchRow[] };
 
+const PAREN_OR_BRACKET = /\([^()]*\)|\[[^\]]*\]/g;
+const CLAUSE_PUNCT = /\s*(?:—|–|:|;|\s-\s)\s*/;
+const CLAUSE_COMMA_CASE = /\s*,\s*(?=[A-Z]{3}\b)\s*/;
+const CLAUSE_COMMA_ICASE =
+  /\s*,\s*(?=(?:\$|\d+(?:\.\d+)?%|\d+(?:\.\d+)?\s*(?:m|mn|bn|million|billion)\b|scheduled\b|maturity\b|per\b|refinanc))\s*/i;
+
+function firstClause(text: string) {
+  let end = text.length;
+  for (const pattern of [CLAUSE_PUNCT, CLAUSE_COMMA_CASE, CLAUSE_COMMA_ICASE]) {
+    const match = pattern.exec(text);
+    if (match && match.index < end) end = match.index;
+  }
+  return text.slice(0, end);
+}
+
+function normalizeClause(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{N}.%]+/gu, " ")
+    .replace(/(^|\s)\.+|\.+(?=\s|$)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+type TitleSignature = { base: string; head: string; parens: string[] };
+
+function titleSignature(name: string): TitleSignature {
+  const parens = [...name.matchAll(PAREN_OR_BRACKET)]
+    .map((match) => normalizeClause(match[0]))
+    .filter(Boolean);
+  const stripped = name.replace(PAREN_OR_BRACKET, " ");
+  const base = normalizeClause(stripped) || normalizeClause(name);
+  const head = normalizeClause(firstClause(stripped)) || base;
+  return { base, head, parens };
+}
+
+function sameTitle(a: TitleSignature, b: TitleSignature) {
+  if (a.parens.length > 0 && b.parens.length > 0 && a.parens.join("|") !== b.parens.join("|")) {
+    return false;
+  }
+  return a.base === b.base || a.base === b.head || a.head === b.base;
+}
+
+function statusGroupKey(status: string) {
+  const trimmed = status.trim().replace(/\s+/g, " ");
+  for (const lane of ["Historical", "Scheduled", "User reminder"]) {
+    if (trimmed === lane || trimmed.startsWith(`${lane} — `)) return lane.toLowerCase();
+  }
+  return trimmed.toLowerCase();
+}
+
+function canonicalKind(relevance: string) {
+  const normalized = relevance.trim().toLowerCase();
+  if (normalized === "wall" || normalized === "maturity wall") return "wall";
+  if (normalized === "cost" || normalized === "cost-related event") return "cost";
+  if (normalized === "rating" || normalized === "rating-related event") return "rating";
+  return "";
+}
+
+type DedupEntry = {
+  event: Event;
+  title: TitleSignature;
+  to: number;
+  statusKey: string;
+  kind: string;
+  timing: boolean;
+};
+
+function canMergeEvents(existing: DedupEntry, next: DedupEntry) {
+  if (existing.to !== next.to || existing.timing !== next.timing) return false;
+  if (existing.statusKey !== next.statusKey) return false;
+  if (existing.kind && next.kind && existing.kind !== next.kind) return false;
+  return sameTitle(existing.title, next.title);
+}
+
+function isUnnamedEvent(key: string, row: WatchRow, name: string) {
+  return (
+    key.startsWith("unnamed-") ||
+    !row.cells[3] ||
+    row.cells[3] === "See Evidence" ||
+    name === "An event named in Evidence"
+  );
+}
+
 function events(rows: readonly WatchRow[]): Event[] {
-  return foldRows(rows).flatMap(({ key, rows: folded }) => {
+  const result: Event[] = [];
+  const byDay = new Map<number, DedupEntry[]>();
+  for (const { key, rows: folded } of foldRows(rows)) {
     const [first] = folded;
-    if (!first) return [];
+    if (!first) continue;
     const name = first.cells[3] ? labelText(first.cells[3], "An event") : "Dated event";
-    return [{ key, date: first.cells[0] ?? "", name, from: first.from, rows: folded }];
-  });
+    const event: Event = {
+      key,
+      date: first.cells[0] ?? "",
+      name,
+      from: first.from,
+      rows: [...folded],
+    };
+    if (isUnnamedEvent(key, first, name)) {
+      result.push(event);
+      continue;
+    }
+    const candidate: DedupEntry = {
+      event,
+      title: titleSignature(name),
+      to: first.to,
+      statusKey: statusGroupKey(first.cells[4] ?? ""),
+      kind: canonicalKind(first.cells[6] ?? ""),
+      timing: first.timingWithinRecordedPeriod,
+    };
+    const dayBucket = byDay.get(first.from) ?? [];
+    const match = dayBucket.find((existing) => canMergeEvents(existing, candidate));
+    if (match) {
+      match.event.rows.push(...folded);
+    } else {
+      dayBucket.push(candidate);
+      byDay.set(first.from, dayBucket);
+      result.push(event);
+    }
+  }
+  return result;
 }
 
 const shown = (date: string) => asOfDate(date);

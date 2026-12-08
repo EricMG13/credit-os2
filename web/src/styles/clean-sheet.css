@@ -119,6 +119,17 @@
   max-inline-size: var(--cs-measure);
   line-height: var(--cs-body-leading);
   color: var(--cs-ink);
+  text-wrap: pretty;
+}
+.cs-narrative-body:not(.report-export-paper *),
+.cs-root :is(.cs-narrative-body, p.cs-narrative-body):not(.report-export-paper *) {
+  color: var(--cs-ink-secondary);
+  max-inline-size: 68ch;
+  line-height: var(--cs-body-leading);
+  text-wrap: pretty;
+}
+.cs-root :is(h3, h4) {
+  text-wrap: balance;
 }
 /* Unlayered house rhythm beats every Tailwind utility. Only the DataTable kit classes win: a row's
    h-10, h-9, h-8 or h-auto, and a py-1 cell inside an h-9 or h-8 row. */

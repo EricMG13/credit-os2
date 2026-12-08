@@ -331,13 +331,13 @@ export function AssumptionsByCase({
           </tbody>
         </table>
       </div>
-      <div className="flex flex-col gap-1 text-small text-text-secondary">
+      <div className="flex max-w-prose flex-col gap-1 text-small text-text-secondary">
         <p>Values are the module&apos;s recorded fractions (0.05 is 5%) or amounts, as recorded.</p>
         {downsideNote !== undefined && cases.some(({ shock }) => shock) && (
           <p>{readerNote(downsideNote)}</p>
         )}
       </div>
-      <details className="group">
+      <details className="group min-w-0">
         <summary className="flex min-h-8 cursor-pointer items-center gap-1.5 rounded-ds-sm text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11">
           <ChevronRight
             aria-hidden="true"

@@ -4,7 +4,6 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { cx } from "@/utils/cx";
 import { slotSections } from "./foundation/financialSlots";
 import { LeadFrame } from "./kit/LeadFrame";
-import { slotPassages } from "./kit/slotContent";
 import { CardFigureTile, CardGapTile, LeadFigure, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
@@ -313,18 +312,6 @@ const SLOTS: readonly ModuleSlot[] = [
     title: "Change screen",
     label: "Change screen",
     read: changeScreenSlot,
-  },
-  {
-    id: "findings",
-    size: "prose",
-    title: "Findings",
-    label: "Findings",
-    read: (lead) =>
-      slotPassages(lead, [
-        "key findings",
-        "contrary evidence",
-        "contrary evidence and what would change the view",
-      ]),
   },
 ];
 

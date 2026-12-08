@@ -21,6 +21,7 @@ import {
   STEPPER_STEPS,
   STEP_TOTAL,
   FORM_STEP_KEYS,
+  PURPOSE_GUIDANCE_NO_COSTS,
   STEP_GUIDANCE,
   EARNINGS_CONTEXT_GUIDANCE,
   type Review,
@@ -102,9 +103,15 @@ function RefusalNotice({ lines }: { lines: readonly string[] }) {
 }
 
 /** What the rail's cap is: a custom run's is an estimate until its summary issues the cap. */
-function capTitle(synthetic: boolean, estimated: boolean) {
-  if (synthetic) return "Configured cap for paid runs";
-  return estimated ? "Estimated cap from earlier runs" : "Spending cap for this run";
+function capTitle(synthetic: boolean, estimated: boolean, step: FormStep, reviewed: boolean) {
+  if (synthetic) {
+    return !reviewed && step === "documents"
+      ? "Default paid-run cap (set at Step 2)"
+      : "Configured cap for paid runs";
+  }
+  if (estimated) return "Estimated cap from earlier runs";
+  if (!reviewed && step === "documents") return "Default spending cap (set at Step 2)";
+  return "Spending cap for this run";
 }
 
 export function IntakePanels(props: IntakePanelsProps) {
@@ -151,7 +158,7 @@ export function IntakePanels(props: IntakePanelsProps) {
     : [
         ...formReadiness,
         {
-          label: "Verified Copilot model and effort",
+          label: "Verified model and effort",
           met: modelVerified,
           detail: reviewOnly
             ? "Service preflight required"
@@ -247,7 +254,12 @@ export function IntakePanels(props: IntakePanelsProps) {
           rows={readiness}
           cap={shownCap}
           showCap={view.showCosts !== false}
-          capTitle={capTitle(synthetic, view.run.pathway === CUSTOM && !review)}
+          capTitle={capTitle(
+            synthetic,
+            view.run.pathway === CUSTOM && !review,
+            step,
+            review !== undefined,
+          )}
           pathway={pathwayName(view.run.pathway)}
           modules={moduleReadiness(planned, checked, view.run.pathway)}
           source={source}
@@ -304,7 +316,9 @@ function InputStepForm({
           <p className="reading-copy text-body text-text-secondary">
             {view.step === "context" && view.earnings
               ? EARNINGS_CONTEXT_GUIDANCE
-              : STEP_GUIDANCE[view.step]}
+              : view.step === "purpose" && view.showCosts === false
+                ? PURPOSE_GUIDANCE_NO_COSTS
+                : STEP_GUIDANCE[view.step]}
           </p>
         </div>
         <fieldset

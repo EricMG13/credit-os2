@@ -18,6 +18,8 @@ export interface PipelineNode {
   detail?: string;
   /** The module a failed run stopped at: its node and word take the failure tone. */
   stopped?: boolean;
+  /** Carried over from an earlier stopped run rather than run fresh in this run. */
+  resumed?: boolean;
 }
 
 export interface PipelineStage {
@@ -45,7 +47,7 @@ const MARK: Record<Tone, string> = {
   info: "text-info-mark",
   neutral: "text-text-secondary",
   action: "text-pastel-blue-ink",
-  gap: "text-text-secondary",
+  gap: "text-warning-mark",
 };
 
 function stateOf(node: PipelineNode): State & { word: string } {
@@ -77,7 +79,7 @@ interface Placed {
 function place(nodes: readonly PipelineNode[]): { placed: Placed[]; height: number } {
   let top = 0;
   const placed = nodes.map((node): Placed => {
-    const size = showsWord(node) ? TALL : SHORT;
+    const size = showsWord(node) || Boolean(node.resumed) ? TALL : SHORT;
     const entry: Placed = { node, top, size };
     top += size + GAP;
     return entry;
@@ -137,6 +139,7 @@ function NodeBody({ node, at }: { node: PipelineNode; at: Classes }) {
   const quiet = QUIET_WORDS.has(word);
   const drawn = showsWord(node);
   const failure = node.stopped === true;
+  const markTone: Tone = node.resumed && !drawn ? "info" : tone;
   return (
     <>
       <span className="flex min-w-0 items-start justify-between gap-2">
@@ -144,11 +147,14 @@ function NodeBody({ node, at }: { node: PipelineNode; at: Classes }) {
         {/* The mark sits inside the node, beside the name: it never crosses an edge or the well. */}
         {!drawn && (
           <span className={cx("mt-0.5 flex-none", !quiet && at.mark)}>
-            <Mark shape={shape} tone={tone} live={node.state === "running"} />
+            <Mark shape={shape} tone={markTone} live={node.state === "running"} />
           </span>
         )}
       </span>
       {quiet && <span className="sr-only">{word}</span>}
+      {node.resumed && !drawn && (
+        <span className="text-caption font-medium text-info-text">Carried over</span>
+      )}
       {drawn && (
         <span
           className={cx(
@@ -164,7 +170,7 @@ function NodeBody({ node, at }: { node: PipelineNode; at: Classes }) {
         <span
           className={cx(
             "flex w-fit max-w-full items-center gap-1 rounded-ds-xs border border-border-hairline bg-surface-card px-1.5 py-0.5 text-caption font-medium",
-            MARK[tone],
+            MARK[markTone],
             at.tag,
           )}
         >
@@ -187,10 +193,14 @@ const BOX =
 function boxTone(node: PipelineNode) {
   if (node.stopped) return "border-error-mark bg-error-fill";
   if (node.state === "blocked") return "border-dashed border-warning-mark bg-warning-fill";
+  if (node.word === "Delivered with gaps")
+    return "border-dashed border-warning-mark bg-warning-fill/40";
   // A second line of the accent around a running node: it reads as live with no motion at all.
   if (node.state === "running") return "border-action bg-surface-selected ring-1 ring-action";
   if (node.state === "failed")
     return stateOf(node).tone === "error" ? "border-error-mark" : "border-warning-mark";
+  if (node.resumed) return "border-info-mark bg-info-fill";
+  if (node.state === "delivered") return "border-success-mark/50 bg-success-fill/30";
   return "border-border-hairline";
 }
 
@@ -419,11 +429,13 @@ export function PipelineKey({
   stages: readonly PipelineStage[];
   className?: string;
 }) {
-  const words = [
-    ...new Map(
-      stages.flatMap((stage) => stage.nodes.map(stateOf)).map((state) => [state.word, state]),
-    ).values(),
-  ];
+  const map = new Map(
+    stages.flatMap((stage) => stage.nodes.map(stateOf)).map((state) => [state.word, state]),
+  );
+  if (stages.some((stage) => stage.nodes.some((node) => node.resumed && !showsWord(node)))) {
+    map.set("Carried over", { shape: "filled circle", tone: "info", word: "Carried over" });
+  }
+  const words = [...map.values()];
   if (words.length === 0) return null;
   return (
     <ul

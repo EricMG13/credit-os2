@@ -5,6 +5,7 @@ import { DerivationTree } from "./DerivationTree";
 import { useSourcedTrace } from "./TraceCitations";
 import { TraceButton, TraceLegend } from "./TraceControl";
 import {
+  basisDocumentsDerivation,
   basisOf,
   CAPTION,
   TraceBasis,
@@ -44,8 +45,9 @@ export function TraceDrawer({
       ? rawHeading.charAt(0).toUpperCase() + rawHeading.slice(1)
       : rawHeading;
   const derivation = withoutBasis(trace.derivation);
+  const derivedByBasis = basisDocumentsDerivation(trace);
   const hasRecordedBasis =
-    basisOf(trace)?.kind === "recorded" || Boolean(trace.notes?.basis?.length);
+    basisOf(trace)?.kind === "recorded" || Boolean(trace.notes?.basis?.length) || derivedByBasis;
   const emptyDerivation =
     derivation.children.length === 0 && derivation.value?.trim() === "" && !derivation.note;
   return (
@@ -79,14 +81,21 @@ export function TraceDrawer({
             <span className={CAPTION}>How it was derived</span>
             {cleanSheet && hasRecordedBasis && emptyDerivation ? (
               <p className="text-small text-text-secondary">
-                Direct table value — no separate formula steps recorded.
+                {derivedByBasis
+                  ? "Derived figure — formula steps follow the calculation basis recorded above."
+                  : "Direct table value — no separate formula steps recorded."}
               </p>
             ) : (
               <DerivationTree node={derivation} cleanSheet={cleanSheet} />
             )}
           </div>
         )}
-        <TraceReferences trace={trace} cleanSheet={cleanSheet} />
+        <TraceReferences
+          trace={trace}
+          cleanSheet={cleanSheet}
+          evidenceHref={evidenceHref}
+          onNavigate={onClose}
+        />
         <TraceLegend />
       </SlideoutMenu.Content>
       {evidenceHref && (

@@ -18,7 +18,7 @@ export function WorkbenchBentoRow({ children }: { children: ReactNode }) {
   const single = Children.toArray(children).length <= 1;
   return (
     <div
-      className={`@container grid items-stretch gap-4 ${single ? "grid-cols-1 [&>*]:col-span-full" : "grid-cols-12"}`}
+      className={`@container grid min-w-0 items-start gap-4 empty:hidden ${single ? "grid-cols-1 [&>*]:col-span-full" : "grid-cols-12"}`}
     >
       <SingleRowContext.Provider value={single}>{children}</SingleRowContext.Provider>
     </div>
@@ -81,9 +81,9 @@ export function WorkbenchBentoCard({
     >
       <header className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="mr-auto">
-          <h3 id={heading} className="text-base font-semibold">
+          <h2 id={heading} className="text-base font-semibold">
             {serviceText(title)}
-          </h3>
+          </h2>
           {subtitle && <p className="text-small text-text-small-strong">{serviceText(subtitle)}</p>}
         </div>
         {headerActions}

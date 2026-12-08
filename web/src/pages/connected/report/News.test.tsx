@@ -385,7 +385,7 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
         }),
       }),
     );
-    expect(await screen.findByText("Since prior run (2026-09-01)")).toBeVisible();
+    expect(await screen.findByText("Since prior run (1 Sep 2026)")).toBeVisible(); // §1.1 D-1.
     cleanup();
 
     await openReport(
@@ -398,7 +398,7 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
         ],
       }),
     );
-    expect(await screen.findByText("Since prior run (2026-08-15)")).toBeVisible();
+    expect(await screen.findByText("Since prior run (15 Aug 2026)")).toBeVisible(); // §1.1 D-1.
   });
 
   it("renders stated-gap rows cleanly and designed gap state when CP-NEWS was not included", async () => {

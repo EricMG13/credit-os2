@@ -97,32 +97,41 @@ it.each(OPEN)("keeps open a lead-less paragraph repeating no drawn figure: %s", 
   expect(findings.getByText(text).closest("details")).toBeNull();
 });
 
+// Ruling docs/rulings/2026-12-08-shaped-credit-narrative.md supersedes 2026-12-01-lead-less-prose.md:
+// prose in JudgementRow is rendered open as claim-first shaped narrative cards with zero
+// figure-repeat collapsing and zero <details> summary hiding.
 it.each([
   "Net leverage reached 5.2x at the test date.",
   "The test is set at 6.00x.",
   "The wall is $1,250m.",
   "The wall is USD 1,250 million.",
   "The wall is US$1,250m in one year.",
-])("puts behind its section heading a paragraph repeating a drawn figure: %s", (text) => {
+])("keeps open a paragraph even when it repeats a drawn figure: %s", (text) => {
   render(<JudgementRow {...view([text])} />);
   const findings = within(screen.getByRole("region", { name: "Key findings" }));
-  const summary = findings.getByText("Key findings", { selector: "summary" });
-  const body = findings.getByText(text);
-  expect(body).not.toBeVisible();
-  expect(summary.closest("details")).toContainElement(body);
+  const shown = findings.getByText(text);
+  expect(shown).toBeVisible();
+  expect(shown.closest("details")).toBeNull();
+  expect(screen.queryByText("Key findings", { selector: "summary" })).toBeNull();
   expect(screen.queryByText("Read the module's text")).toBeNull();
 });
 
-it("labels a combined passage's control with the heading the module wrote it under", () => {
+it("renders a combined contrary passage open under its combined heading without collapsing", () => {
   const text = "Headroom returns if leverage falls from 5.20x.";
   render(<JudgementRow {...view([], [text])} />);
-  const against = within(screen.getByRole("region", { name: "Against the view" }));
-  expect(against.getByText(CONTRARY, { selector: "summary" })).toBeVisible();
-  expect(against.getByText(text)).not.toBeVisible();
+  const against = within(screen.getByRole("region", { name: CONTRARY }));
+  const shown = against.getByText(text);
+  expect(shown).toBeVisible();
+  expect(shown.closest("details")).toBeNull();
+  expect(against.queryByText(CONTRARY, { selector: "summary" })).toBeNull();
 });
 
-it("leaves a paragraph with a Lead line behind its lead, whether or not it repeats a figure", () => {
+it("renders a paragraph with a Lead line open with both headline and body visible", () => {
   render(<JudgementRow {...view(["Lead: Cash cover holds\nCash covers interest twice."])} />);
-  expect(screen.getByText("Cash cover holds", { selector: "summary" })).toBeVisible();
-  expect(screen.getByText("Cash covers interest twice.")).not.toBeVisible();
+  const headline = screen.getByText("Cash cover holds");
+  const body = screen.getByText("Cash covers interest twice.");
+  expect(headline).toBeVisible();
+  expect(body).toBeVisible();
+  expect(headline.closest("details")).toBeNull();
+  expect(body.closest("details")).toBeNull();
 });

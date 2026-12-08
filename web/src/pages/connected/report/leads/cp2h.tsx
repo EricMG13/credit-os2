@@ -182,14 +182,6 @@ const slots: readonly ModuleSlot[] = [
     label: "Rating dates",
     read: (lead) => datedSlot(lead, "Ratings", "Rating dates"),
   },
-  {
-    id: "rating-findings",
-    size: "prose",
-    title: "Findings",
-    label: "Findings",
-    read: (lead) =>
-      slotPassages(lead, ["key findings", "contrary evidence and what would change the view"]),
-  },
 ];
 
 export const RatingsLead = withDraws(() => null, ["figures", "events"]);

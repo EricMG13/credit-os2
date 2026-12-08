@@ -80,12 +80,13 @@ it("drops previous Admin controls during a profile refresh and shows the returne
     .mockResolvedValueOnce(Response.json({ account: { ...account, profile_type: "analyst" } }));
   vi.stubGlobal("fetch", fetch);
   const page = render(<AccountSettings {...signedIn} />);
-  expect(await screen.findByText(/Local work-PC mode/)).toBeVisible();
+  expect(await screen.findByText(/This device signs you in automatically/)).toBeVisible();
   expect(screen.getByRole("link", { name: "Manage accounts" })).toHaveAttribute(
     "href",
     "/signal#/signal/main/settings/accounts",
   );
-  expect(screen.getByText(/Multi-user management requires Microsoft sign-in/)).toBeVisible();
+  expect(screen.getByText(/Local work-PC mode uses this device’s single profile/)).toBeVisible();
+  expect(screen.queryByText(/Multi-user management requires Microsoft sign-in/)).toBeNull();
   page.rerender(<AccountSettings {...signedIn} profileRevision={1} />);
   expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
   expect(await screen.findByText("Casey · Analyst")).toBeVisible();

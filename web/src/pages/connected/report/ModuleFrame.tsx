@@ -1,7 +1,6 @@
 import { ArrowRight } from "@untitledui/icons";
-import { Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useContext, useState, type ContextType, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
-import { ProseTimeline } from "@/components/kit/ProseTimeline";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { STATUS_SETS } from "@/components/status/sets";
@@ -23,9 +22,7 @@ import {
   type Table,
 } from "../publishedReport";
 import { traceKey } from "../reportView";
-import { richParts } from "../richText";
 import { readGaps, type GapReaderRow } from "./gapReader";
-import { labelText, readableWords } from "./overview/notes";
 import { gaugeGapRows } from "./overview/creditGaugeData";
 import { GapNote, Tile } from "./overview/Tile";
 import { stageOf } from "./stageNumber";
@@ -40,6 +37,7 @@ import {
 } from "./moduleFrameModel";
 import { unitCells } from "../moneyUnits";
 import { holdsCode, proseWithoutMachinery, readableTitle } from "./moduleRecordsModel";
+import type { ModuleNarrative } from "./narrativeModel";
 
 const MISSING_PASSAGE = "Not established for this run. The module wrote no such passage.";
 
@@ -54,6 +52,7 @@ export const ANCHOR = {
   figures: "module-figures",
   findings: "module-key-findings",
   contrary: "module-contrary",
+  commentary: "module-commentary",
   limitations: "module-limitations",
   records: "module-records",
   slot: (id: string) => `module-slot-${id}`,
@@ -91,84 +90,15 @@ function SlashCircle() {
   );
 }
 
-const hasLead = (block: TextBlock) => "lead" in readFinding(block.text);
-
-/** A lead as the reader rule draws it: a trailing citation set aside, the words left readable. */
-function leadText(lead: string, pathway?: string | null) {
-  const words = readableWords(lead);
-  return words === null ? labelText(lead, "Lead") : readerText(words, pathway);
-}
-
-/** One paragraph with a Lead line: its lead, its source icon, and its own "Read more". */
-function LedParagraph({
-  block,
-  lead,
-  entry,
-  folder,
-  pathway,
-  heading,
-}: {
-  block: TextBlock;
-  lead: string;
-  entry: OutputEntry;
-  folder: string;
-  pathway?: string | null;
-  heading: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  const body = readFinding(block.text).body;
-  return (
-    <div className="grid min-w-0 flex-1 gap-2">
-      <div className="reading-copy min-w-0 text-body font-medium text-text-primary">
-        {leadText(lead, pathway)}
-      </div>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => {
-          setOpen((was) => !was);
-        }}
-        className="min-h-8 w-fit cursor-pointer rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-      >
-        Read more
-      </button>
-      <div id={panelId} hidden={!open}>
-        {open && (
-          <ProseTimeline
-            label={`${heading}, full text`}
-            items={[
-              {
-                key: String(block.line),
-                content: containsReference(body) ? (
-                  <Button
-                    href={evidencePath(folder, entry, block.line)}
-                    color="link-gray"
-                    size="sm"
-                    iconTrailing={ArrowRight}
-                  >
-                    Read this passage in Evidence
-                  </Button>
-                ) : (
-                  <p className="reading-copy min-w-0 text-body text-text-secondary">
-                    {richParts(body, (words) => readerText(words, pathway))}
-                  </p>
-                ),
-              },
-            ]}
-          />
-        )}
-      </div>
-    </div>
-  );
+function heldTraceKey(run: ContextType<typeof RunContext>, entry: OutputEntry, line: number) {
+  const trace = traceKey(entry, line);
+  return run !== null && Object.hasOwn(run.traces, trace) ? trace : null;
 }
 
 /**
- * A section's paragraphs as a numbered list in the order the module wrote them (O-20, ruling 22).
- * A paragraph with a `Lead:` line shows the lead and its source icon, and "Read more" opens that
- * paragraph in place; a paragraph with none is drawn in full. Every paragraph is drawn; none
- * sits behind "Show N more" (ruling 18 revised).
+ * A section's paragraphs as a numbered list in written order (O-20, ruling 22), rendered openly
+ * through `FindingParagraph` (`ShapedNarrative`, 3-line visual clamp guardrail) with one trace
+ * control per item and no "Read more" or "Show N more" collapses.
  */
 export function LeadFindings({
   blocks,
@@ -185,61 +115,31 @@ export function LeadFindings({
 }) {
   const run = useContext(RunContext);
   if (!blocks.length) return null;
-  const held = (line: number) => {
-    const trace = traceKey(entry, line);
-    return run !== null && Object.hasOwn(run.traces, trace) ? trace : null;
-  };
-  const row = (block: TextBlock, at: number) => {
-    const finding = readFinding(block.text);
-    return (
-      <li
-        key={block.line}
-        className={`${TRACE_HOST} flex items-start gap-3 rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2`}
-      >
-        <span className="font-mono text-small font-medium text-text-link tabular-nums">
-          {String(at + 1)}.
-        </span>
-        {"lead" in finding ? (
-          <>
-            <LedParagraph
-              block={block}
-              lead={finding.lead}
-              entry={entry}
-              folder={folder}
-              pathway={pathway}
-              heading={heading}
-            />
-            <HeldTrace
-              trace={traceKey(entry, block.line)}
-              label={`Show sources for ${heading.toLowerCase()}`}
-            />
-          </>
-        ) : (
-          <div className="min-w-0 flex-1">
-            <FindingParagraph
-              block={block}
-              trace={held(block.line)}
-              href={evidencePath(folder, entry, block.line)}
-              pathway={pathway}
-            />
-          </div>
-        )}
-      </li>
-    );
-  };
   return (
     <div className="grid min-w-0 gap-3">
       <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label={`${heading}, leads`}>
-        {blocks.map(row)}
+        {blocks.map((block, at) => (
+          <li
+            key={block.line}
+            className={`${TRACE_HOST} flex items-start gap-3 rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2`}
+          >
+            <span className="font-mono text-small font-medium text-text-link tabular-nums">
+              {String(at + 1)}.
+            </span>
+            <div className="min-w-0 flex-1">
+              <FindingParagraph
+                block={block}
+                trace={heldTraceKey(run, entry, block.line)}
+                href={evidencePath(folder, entry, block.line)}
+                pathway={pathway}
+                clamp={3}
+              />
+            </div>
+          </li>
+        ))}
       </ol>
     </div>
   );
-}
-
-/** The Bottom line's paragraphs when any carries a lead, else null (drawn as written). */
-function ledBottomLine(source: NonNullable<BottomLineSource>, original: TextBlock) {
-  const all = [original, ...(source.kind === "passage" ? source.rest : [])];
-  return all.some(hasLead) ? all : null;
 }
 
 function BottomLineText({
@@ -259,24 +159,6 @@ function BottomLineText({
       ? source.block
       : { type: "text" as const, line, end: line, text: source.text };
   const run = useContext(RunContext);
-  const trace = traceKey(entry, line);
-  const led = ledBottomLine(source, original);
-  if (led)
-    return (
-      <div
-        id={ANCHOR.bottomLine}
-        tabIndex={-1}
-        className="cs-mod-bottom-line grid min-w-0 gap-2 scroll-mt-4 rounded-ds-xs outline-focus-ring focus-visible:outline-2"
-      >
-        <LeadFindings
-          blocks={led}
-          entry={entry}
-          folder={folder}
-          pathway={pathway}
-          heading="Bottom line"
-        />
-      </div>
-    );
   return (
     <div
       id={ANCHOR.bottomLine}
@@ -285,39 +167,17 @@ function BottomLineText({
     >
       <FindingParagraph
         block={original}
-        trace={run && Object.hasOwn(run.traces, trace) ? trace : null}
+        trace={heldTraceKey(run, entry, line)}
         href={evidencePath(folder, entry, line)}
         pathway={pathway}
+        clamp={false}
         traceLabel="Show sources for the bottom line"
       />
     </div>
   );
 }
 
-/** Whether the viewport is at least `width` wide; wide where the browser cannot say (tests). */
-function useWideScreen(width: number) {
-  const query = `(min-width: ${String(width)}px)`;
-  const read = () =>
-    typeof window.matchMedia === "function" ? window.matchMedia(query).matches : true;
-  const [wide, setWide] = useState(read);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const list = window.matchMedia(query);
-    const sync = () => {
-      setWide(list.matches);
-    };
-    list.addEventListener("change", sync);
-    return () => {
-      list.removeEventListener("change", sync);
-    };
-  }, [query]);
-  return wide;
-}
-
-/**
- * The bottom line's further paragraphs: in full from md; on a phone behind "Read on", so the
- * meter follows the bottom line's first paragraph directly.
- */
+/** The bottom line's further paragraphs: always rendered openly in a clean stack. */
 function Continuation({
   source,
   entry,
@@ -329,31 +189,21 @@ function Continuation({
   folder: string;
   pathway?: string | null;
 }) {
-  const wide = useWideScreen(768);
-  // A Bottom line in which any paragraph carries a lead draws them all in its own list (O-20).
-  const joined = source.kind === "passage" && [source.block, ...source.rest].some(hasLead);
-  const paragraphs =
-    source.kind === "passage"
-      ? source.rest.map((block) => (
-          <FindingParagraph
-            key={block.line}
-            block={block}
-            trace={traceKey(entry, block.line)}
-            href={evidencePath(folder, entry, block.line)}
-            pathway={pathway}
-          />
-        ))
-      : null;
-  if (source.kind !== "passage" || joined || !source.rest.length) return null;
-  const place = "order-4 flex min-w-0 flex-col gap-3 lg:col-span-2 lg:row-start-3";
-  if (wide) return <div className={place}>{paragraphs}</div>;
+  const run = useContext(RunContext);
+  if (source.kind !== "passage" || !source.rest.length) return null;
   return (
-    <details className={cx(place, "group/readon")}>
-      <summary className="flex min-h-11 cursor-pointer items-center gap-1 text-small font-medium text-text-link">
-        Read on
-      </summary>
-      <div className="flex flex-col gap-3 pt-2">{paragraphs}</div>
-    </details>
+    <div className="order-4 flex min-w-0 flex-col gap-3 lg:col-span-2 lg:row-start-3">
+      {source.rest.map((block) => (
+        <FindingParagraph
+          key={block.line}
+          block={block}
+          trace={heldTraceKey(run, entry, block.line)}
+          href={evidencePath(folder, entry, block.line)}
+          pathway={pathway}
+          clamp={3}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -651,48 +501,31 @@ export function ModuleHeader({
 }
 
 /**
- * One paragraph of a module section. A lead-less paragraph is drawn in full; one with a written
- * `Lead:` line shows the lead and its own "Read more" (C-S2-I, O-20 extended).
+ * One paragraph of a module section: renders openly via `FindingParagraph` (`ShapedNarrative`)
+ * with a 3-line visual clamp guardrail for long supporting text and one trace control.
  */
 export function ModuleParagraph({
   block,
   entry,
   folder,
   pathway,
-  heading,
 }: {
   block: TextBlock;
   entry: OutputEntry;
   folder: string;
   pathway?: string | null;
-  heading: string;
+  /** Retained for caller compatibility; open shaped narrative renders without section disclosure. */
+  heading?: string;
 }) {
-  const finding = readFinding(block.text);
-  if (!("lead" in finding)) {
-    return (
-      <FindingParagraph
-        block={block}
-        trace={traceKey(entry, block.line)}
-        href={evidencePath(folder, entry, block.line)}
-        pathway={pathway}
-      />
-    );
-  }
+  const run = useContext(RunContext);
   return (
-    <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
-      <LedParagraph
-        block={block}
-        lead={finding.lead}
-        entry={entry}
-        folder={folder}
-        pathway={pathway}
-        heading={heading}
-      />
-      <HeldTrace
-        trace={traceKey(entry, block.line)}
-        label={`Show sources for ${heading.toLowerCase()}`}
-      />
-    </div>
+    <FindingParagraph
+      block={block}
+      trace={heldTraceKey(run, entry, block.line)}
+      href={evidencePath(folder, entry, block.line)}
+      pathway={pathway}
+      clamp={3}
+    />
   );
 }
 
@@ -910,6 +743,142 @@ export function ModuleFindings({
         </Tile>
       )}
     </>
+  );
+}
+
+function CounterBlocks({
+  blocks,
+  title,
+  entry,
+  folder,
+  pathway,
+}: {
+  blocks: ModuleNarrative["counterSections"][number]["blocks"];
+  title: string;
+  entry: OutputEntry;
+  folder: string;
+  pathway?: string | null;
+}) {
+  return blocks.map((block) =>
+    block.type === "text" ? (
+      <ModuleParagraph
+        key={block.line}
+        block={block}
+        entry={entry}
+        folder={folder}
+        pathway={pathway}
+        heading={title}
+      />
+    ) : (
+      <PassageTable
+        key={block.line}
+        table={block}
+        title={`${title} table`}
+        entry={entry}
+        folder={folder}
+        pathway={pathway}
+      />
+    ),
+  );
+}
+
+/**
+ * Tier 1 centralized credit narrative (`Key findings` and counter-case) rendered above
+ * `<BentoGrid>` on fixed-slot module pages. Returns `null` when both are empty (G-5).
+ */
+export function ModuleNarrativeBand({
+  narrative,
+  entry,
+  folder,
+  pathway,
+}: {
+  narrative: ModuleNarrative;
+  entry: OutputEntry;
+  folder: string;
+  pathway?: string | null;
+}) {
+  const hasFindings = narrative.keyFindings.length > 0;
+  const hasCounter = narrative.counterSections.length > 0;
+  if (!hasFindings && !hasCounter) return null;
+
+  const findingParagraphs = narrative.keyFindings.filter(
+    (block): block is TextBlock => block.type === "text",
+  );
+  const findingTables = narrative.keyFindings.filter(
+    (block): block is Table => block.type === "table",
+  );
+  const [findingSpan, counterSpan] =
+    hasFindings && hasCounter ? ([7, 5] as const) : ([12, 12] as const);
+  const singleCounter =
+    narrative.counterSections.length === 1 ? narrative.counterSections[0] : undefined;
+  const counterTitle = singleCounter ? singleCounter.title : "Counter-case";
+
+  return (
+    <section
+      aria-label="Findings"
+      className="grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12"
+    >
+      {hasFindings && (
+        <Tile
+          span={findingSpan}
+          className="cs-mod-card self-start"
+          label={KEY_FINDINGS}
+          title={<Anchor id={ANCHOR.findings}>{KEY_FINDINGS}</Anchor>}
+        >
+          {findingParagraphs.length > 0 && (
+            <LeadFindings
+              blocks={findingParagraphs}
+              entry={entry}
+              folder={folder}
+              pathway={pathway}
+              heading={KEY_FINDINGS}
+            />
+          )}
+          {findingTables.map((table) => (
+            <PassageTable
+              key={table.line}
+              table={table}
+              title={`${KEY_FINDINGS} table`}
+              entry={entry}
+              folder={folder}
+              pathway={pathway}
+            />
+          ))}
+        </Tile>
+      )}
+      {hasCounter && (
+        <Tile
+          span={counterSpan}
+          className="cs-mod-card cs-counter-panel self-start"
+          label={counterTitle}
+          title={<Anchor id={ANCHOR.contrary}>{counterTitle}</Anchor>}
+          tone="counter"
+        >
+          {singleCounter ? (
+            <CounterBlocks
+              blocks={singleCounter.blocks}
+              title={singleCounter.title}
+              entry={entry}
+              folder={folder}
+              pathway={pathway}
+            />
+          ) : (
+            narrative.counterSections.map((counter) => (
+              <div key={counter.section.line} className="grid min-w-0 gap-2">
+                <h4 className="text-body font-medium text-text-primary">{counter.title}</h4>
+                <CounterBlocks
+                  blocks={counter.blocks}
+                  title={counter.title}
+                  entry={entry}
+                  folder={folder}
+                  pathway={pathway}
+                />
+              </div>
+            ))
+          )}
+        </Tile>
+      )}
+    </section>
   );
 }
 

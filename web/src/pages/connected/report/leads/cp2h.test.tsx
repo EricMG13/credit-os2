@@ -103,13 +103,7 @@ const REGISTER_ROWS = [
   ],
 ];
 
-const TITLES = [
-  "Rating register",
-  "Rating triggers",
-  "Rating dates",
-  "Findings",
-  "Statements and records",
-];
+const TITLES = ["Rating register", "Rating triggers", "Rating dates", "Statements and records"];
 // G-6: a chart card names its region beside its tile's, so each name is listed once; a slot that
 // read nothing draws no card.
 const slots = () => [

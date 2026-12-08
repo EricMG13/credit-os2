@@ -1046,3 +1046,28 @@ describe("C5: a cited register code goes with the words that govern it", () => {
     expect(proseWithoutMachinery(text)).toBe("");
   });
 });
+
+describe("PR 2b: Tier 1 / Tier 2 deduplication via inlineTableLines and usedSections", () => {
+  it("skips inline Tier 1 tables and suppresses notes for sections already drawn by Tier 1 / Tier 2", () => {
+    const inlineTable = table(12, ["Driver", "Impact"], [["Pricing", "+180 bps"]]);
+    const statementTable = table(22, ["Item", "FY2024"], [["EBITDA", "450"]]);
+    const unconsumedTable = table(32, ["Item", "FY2024"], [["Capex", "50"]]);
+    const e = entry([
+      section("Findings", 2, 1),
+      section("Key findings", 3, 10, [text(11, "Margins held steady."), inlineTable]),
+      section("Segment commentary", 3, 20, [text(21, "Defense segment grew 12%."), statementTable]),
+      section("Other schedule", 3, 30, [text(31, "Schedule note."), unconsumedTable]),
+    ]);
+    const used = new Set([10, 20]);
+    const inline = new Set([12]);
+    const records = moduleRecords(e, null, used, [], inline);
+
+    expect(records.tables.map(({ title }) => title)).toEqual([
+      "Segment commentary",
+      "Other schedule",
+    ]);
+    expect(records.tables[0]?.notes).toEqual([]);
+    expect(records.tables[1]?.notes.map(({ line }) => line)).toEqual([31]);
+    expect(records.evidence).toEqual([]);
+  });
+});

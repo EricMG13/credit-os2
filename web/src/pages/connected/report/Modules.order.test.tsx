@@ -145,10 +145,10 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
   ]);
   const names = [
     "Credit analysis",
+    "Findings",
     "Ranked strengths and weaknesses",
     "Credit-risk transmission",
     "Outlook",
-    "Findings",
     "Statements and records",
   ];
   const regions = names.map((name, at) =>
