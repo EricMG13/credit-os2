@@ -27,7 +27,7 @@ export function writePreference(key: string, value: string) {
 
 function readChoice(): ThemeChoice {
   const stored = readPreference(THEME_KEY);
-  return CHOICES.find((choice) => choice === stored) ?? "system";
+  return CHOICES.find((choice) => choice === stored) ?? "light";
 }
 
 function resolve(choice: ThemeChoice, systemDark: boolean): ResolvedTheme {
@@ -35,7 +35,7 @@ function resolve(choice: ThemeChoice, systemDark: boolean): ResolvedTheme {
   return choice;
 }
 
-/** The stored theme choice, applied to <html data-theme>; "system" follows the OS while chosen. */
+/** The stored theme choice (light when none is stored), applied to <html data-theme>; "system" follows the OS while chosen. */
 export function useTheme(): [ThemeChoice, (choice: ThemeChoice) => void] {
   const [choice, setChoice] = useState<ThemeChoice>(readChoice);
 

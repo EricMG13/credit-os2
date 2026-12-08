@@ -240,7 +240,7 @@ export async function checkKitInChrome({ browser, folder }) {
   try {
     const { send, close } = await connect(profile, child);
     await send("Page.enable");
-    // The gate measures Light whatever the OS appearance (theme-init.js follows it); Dark and Dim are checked by S1's render check with --theme.
+    // The gate measures Light whatever the OS appearance (theme-init.js paints Light unless a stored choice or a stored `system` says otherwise); Dark and Dim are checked by S1's render check with --theme.
     await send("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-color-scheme", value: "light" }],
     });
