@@ -2003,6 +2003,16 @@ def _lead_paragraphs(body: list[tuple[int, str]]) -> Iterator[list[_Line]]:
         yield paragraph
 
 
+def _lead_year_problem(lead: str, body_text: str) -> str | None:
+    """A bare year in the lead is not a figure to match, but the paragraph must state it."""
+    unstated = (
+        fig
+        for fig in _figures(lead, passage=True)
+        if _is_bare_prose_year(fig) and not re.search(rf"(?<![\d.]){fig.number}(?!\d)", body_text)
+    )
+    return "name only years the paragraph states" if next(unstated, None) else None
+
+
 def _lead_problem(paragraph: list[_Line]) -> str | None:
     first, *body = paragraph
     if not first.text.startswith(_LEAD + " "):
@@ -2022,7 +2032,7 @@ def _lead_problem(paragraph: list[_Line]) -> str | None:
         return "include a stated figure from the paragraph in the lead"
     if any(_fidelity_problem(figure, written) is not None for figure in shown):
         return "each figure in the lead must match the paragraph's sign, unit and scale"
-    return None
+    return _lead_year_problem(lead, " ".join(line.text for line in body))
 
 
 def lead_issues(module: str, text: str) -> tuple[str, ...]:

@@ -71,12 +71,9 @@ function transactionAmount(text: string) {
   const currency = rawCurrency?.toUpperCase() === "US$" ? "USD" : rawCurrency?.toUpperCase();
   const parsed = readDecimal(digits ?? "");
   if (!currency || !digits || !parsed || parsed.n < 0n) return null;
-  const scale = /^(?:billions?|bn)$/i.test(unitWord ?? "") ? 3 : 0;
-  const scaled =
-    scale > 0
-      ? decimalText(parsed.n, parsed.places - scale, false)
-      : decimalText(parsed.n, parsed.places, false);
-  return displayNumber(scaled, `${currency} millions`);
+  // A billions amount keeps its written unit: the money-unit notation is millions only.
+  if (/^(?:billions?|bn)$/i.test(unitWord ?? "")) return match[0];
+  return displayNumber(decimalText(parsed.n, parsed.places, false), `${currency} millions`);
 }
 
 function cleanInstrumentTitle(raw: string) {

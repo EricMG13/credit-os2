@@ -38,7 +38,12 @@ function amounts(text: string) {
     const decimal = readDecimal(scaledText);
     const value = Number(scaledText);
     if (!decimal || !Number.isFinite(value)) return [];
-    const display = `${approximate ? "≈" : ""}${displayNumber(scaledText, `${currency} millions`)}`;
+    // A billions amount keeps its written unit: the money-unit notation is millions only.
+    const shown =
+      scale > 0
+        ? match[0].replace(/^approximately\s+/i, "")
+        : displayNumber(scaledText, `${currency} millions`);
+    const display = `${approximate ? "≈" : ""}${shown}`;
     return [{ decimal, currency, value, display }];
   });
 }

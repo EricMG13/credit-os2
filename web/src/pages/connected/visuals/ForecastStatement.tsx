@@ -495,7 +495,7 @@ function roundBasisFigure(written: string, kind: string | undefined): string {
   const cut = value.places - maxPlaces;
   const rounded = halfUp(magnitude, tenTo(cut));
   const signed = value.n < 0n ? -rounded : rounded;
-  return decimalText(signed, maxPlaces, maxPlaces === 0);
+  return decimalText(signed, maxPlaces, true);
 }
 
 function changeOf(
@@ -509,10 +509,13 @@ function changeOf(
   const unit = row.writtenUnit ? ` ${row.writtenUnit}` : "";
   const shownFrom = roundBasisFigure(from, row.kind);
   const shownTo = roundBasisFigure(to, row.kind);
+  // The change is computed from the written values; the operands shown are rounded for display.
+  const rounded =
+    shownFrom !== from || shownTo !== to ? " (operands rounded; written in trace)" : "";
   return (
     change && {
       ...change,
-      basis: `Computed · ${last} ${shownTo}${unit} less ${first} ${shownFrom}${unit}`,
+      basis: `Computed · ${last} ${shownTo}${unit} less ${first} ${shownFrom}${unit}${rounded}`,
     }
   );
 }

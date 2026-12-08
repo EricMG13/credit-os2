@@ -612,7 +612,7 @@ it("C-10: reads debt instruments from Transaction and capital allocation summary
   render(<BusinessFixture {...leadProps(made)} />);
   const structure = within(regionNamed("Corporate and debt structure"));
   const debtSection = within(structure.getByRole("region", { name: "Debt instruments by issuer" }));
-  expect(debtSection.getByText("$2,000m")).toBeVisible();
+  expect(debtSection.getByText("USD 2.0bn")).toBeVisible();
   expect(debtSection.getByText("$500m")).toBeVisible();
   expect(debtSection.queryByText("$410m")).toBeNull();
 });
@@ -646,6 +646,6 @@ it("ignores lowercase 'for 150 million' in debt titles and extracts amount when 
   const structure = within(regionNamed("Corporate and debt structure"));
   const debtSection = within(structure.getByRole("region", { name: "Debt instruments by issuer" }));
   expect(debtSection.getByText("New senior secured notes")).toBeVisible();
-  expect(debtSection.getByText("$2,000m")).toBeVisible();
+  expect(debtSection.getByText("USD 2.0bn")).toBeVisible();
   expect(debtSection.queryByText("FOR 150m")).toBeNull();
 });

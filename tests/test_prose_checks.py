@@ -1526,6 +1526,19 @@ def test_lead_ignores_bare_calendar_years_in_absence_paragraphs() -> None:
     assert "include a stated figure from the paragraph in the lead" in issue
 
 
+def test_lead_year_must_be_stated_in_the_paragraph() -> None:
+    doc = (
+        "## Findings\n\n"
+        "### Source coverage and period fit\n\n"
+        "Lead: Acquired business history is absent before 2027.\n"
+        "The set carries the acquired business only from 1 January 2026; no carve-out history "
+        "was found.\n"
+        "Basis: ALSN-Q3-2026-10Q.htm.jsonl, page 6\n"
+    )
+    (issue,) = lead_issues("CP-0", doc)
+    assert "name only years the paragraph states" in issue
+
+
 @pytest.mark.parametrize(
     "passage",
     [

@@ -95,6 +95,11 @@ _PRO_FORMA_HINT = re.compile(r"\bPF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
 _NON_LTM_PERIOD_HINT = re.compile(
     r"\b(?:9M|PYTD|YTD|PF|FY|Q[1-4]|H[12])(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE
 )
+# A source cell that cites the filings an LTM is built from names their fiscal periods (a bridge
+# such as "FY2025 + 9M 2026 - 9M 2025", a file name "ALSN-Q3-2026-10Q.htm"); those periods are the
+# LTM's inputs, not its own period, so they are dropped before the non-LTM period scan.
+_FILING_FILE = re.compile(r"\S+\.(?:html?|jsonl?|pdf|xlsx?|txt)\b", re.IGNORECASE)
+_FILING_CITATION = re.compile(r"\b(?:10-[KQ]|20-F|40-F|6-K|8-K)\b[^;]*", re.IGNORECASE)
 _STOCK_NUMERATOR_RATIOS = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "debt_to_cap"})
 _CENT = Decimal("0.01")
 _Cohort = tuple[str, str, str, str, str | None]
@@ -408,6 +413,10 @@ def _stated(cell: PhysicalCell, wording: str, column_unit: str) -> tuple[str, De
     )
 
 
+def _without_filing_citations(text: str, is_source: bool) -> str:
+    return _FILING_CITATION.sub("", _FILING_FILE.sub("", text)) if is_source else text
+
+
 def _ltm_period_for_date(
     kind: str,
     heading: str,
@@ -435,8 +444,12 @@ def _ltm_period_for_date(
         return None
     metric = _ratio_metric(heading)
     checked_hints = base_hints if metric in _STOCK_NUMERATOR_RATIOS else (*base_hints, *num_hints)
+    source_cells = (fields.get("denominator source", ""), fields.get("numerator source", ""))
     if any(
-        _NON_LTM_PERIOD_HINT.search(_LTM_QUARTER_PHRASE.sub("", text)) for text in checked_hints
+        _NON_LTM_PERIOD_HINT.search(
+            _LTM_QUARTER_PHRASE.sub("", _without_filing_citations(text, text in source_cells))
+        )
+        for text in checked_hints
     ):
         return None
     return matches[0] if any(_LTM_HINT.search(text) for text in base_hints) else None

@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Lows batch: G1 report delivery
+
+- **Gates (branch `claude/lows-report`, base origin/main):** `quality_gate.py --base origin/main` and `--checks security` 0 findings; affected pytest (coverage statements, prose checks, CP-0 copy, typed, repo rules) 567 passed; web `tsc --noEmit`, eslint `--max-warnings=0` and prettier `--check` on changed files exit 0; vitest on every changed file plus the report, leads, overview, visuals and workbench folders passed; probe `601-bold-dash-figures` exit 0.
+- L1 (T4.9 LTM binding blocked by filing-cited source cells): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- L2 (pro forma only in Limitations): not fixed, parked residual by the reviewer's own ruling.
+- L3 BreakPoints later bases marked: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- L4 forecast tooltip rounded operands and thousands separators: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- L5 Forecast years dates: not fixed, D-1 (`Forecast.periods.test.tsx`) rules compact periods with no raw ISO dates.
+- L6 lead names an unstated year: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #601 L2 billions drawn in the written unit: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #601 claimSplit trailing dash: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #594 L2 Signal preview ties and L3 shadow slot pin: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- Not verified: no browser or Impeccable check; probe_ltm_binding.py still exits 1 on case D (item 2, parked) and C (Info); full suite not run; no real ALSN run output; thousands-separator change for non-money kinds has no dedicated test.
+
 ## 2026-12-08 — Lows batch: G3 app shell and cost visibility
 
 Gates (exit 0): `npx vitest run src/pages/connected/` (704 files, 8,276 tests); `tsc --noEmit`, eslint `--max-warnings=0` and prettier `--check` on the changed web files; pytest `test_cap_changed_admin_figure`, `test_cost_visibility_answer_key`, `test_pathway_tiers`; `tools/quality_gate.py --base origin/main` and `--checks security`. Red first: the chunk-failure test failed on main's `ReportLibrary.tsx` (no tab boundary); the Admin figure test failed on the figure-free refusal; the role-pending test failed with the guard removed.
@@ -960,31 +974,3 @@ mx-feature PASS (Lows fixed in E6c); E9 mx-feature PASS (Info: the per-card test
 - E6: agent=mx-architect then mx-feature fix-rounds=0 gates-first-pass=n/a. E8: agent=mx-feature fix-rounds=0 gates-first-pass=n. E9: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Not verified: docs not rendered.
 - CI: run 47004851959 on `6ffd37866`, all 16 jobs success (web shard 2 included).
-
-## 2026-12-03 — Design grill end batch E1 to E7: the open Lows, the ConnectedApp test split, the synthetic-run driver (`91947a667`)
-
-`design/base` `2f7c42813` → `91947a667`, 31 commits replayed from `design/ei-e1`, `-e2`, `-e3a`, `-e3b`, `-e5`, `-e4` and `-e7` (agents in
-harness-made isolated worktrees, D25); no conflict; every file equals its branch. E1: the admin flag row's trace control is the kit's inline
-toggle (`aria-expanded`, no `aria-haspopup`) and holds the 32 px row (40 px before, measured at 1440). E2: `library_rv` keeps one failure
-streak per store (market and Signal), `sector_rv_refresh.py` gives a fixed clause and logs the error, CP-1B records the G-28 pin, the uid-0
-cleanup test simulates the failure. E3a: the count-clause capital check in a `replace` callback (no `(?-i` modifier); `sectorStated` shared;
-`CatalogueRun.sector` optional; an empty `regionLabel` already drew no attribute (test only); `FigureMark.tsx` no longer exists. E3b: the
-shell writes the title in a layout effect, the report's reset runs in a layout cleanup, so neither overwrites the other (three red-first tests).
-E4: `ConnectedApp.test.tsx` split by describe into five files and one support file, 232 names and bodies unchanged; 29 s for all eleven
-`ConnectedApp.*` files in parallel against 96 s for the old file; the CI timeouts and the late "More context" heading did not reproduce
-under load (3 runs), so their cause is not known. E5: `drive-synthetic-run.cjs` launches through `test-browser.cjs` (Playwright from `web/`,
-`CHROMIUM_PATH`). E7 (landing fix): `sectorStated` in its own module, so Fallow no longer pairs the two `Row` exports.
-Gates on `93adb965b`: 30 affected Python test files 3,475 passed, 1 skipped; `test_react_performance.py` 0; quality gate `--base 2f7c42813` 0,
-security 0, imports 0; `lint-imports` 0; gitleaks 0; repo rules 0; compare_1_9 0; web gates 0 (929 files, 12,997 tests); audit, unused,
-duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; Fallow 1 (the `Row` pair), then on `91947a667`: Fallow 0, quality gate 0,
-unused, duplication, build 0, coverage/libraryTable/libraryRows vitest 1,435 passed twice and once 1 failed (below). Render: the new driver ran
-the synthetic run without `NODE_PATH`; `/`, the report Overview and the `/coverage` fixture with `--stress` in light, dark and dim at 1440/1280/1024, 0;
-K1-B 0, K4-B 0; K-N-B 0 on `91947a667` (a first run on `93adb965b` never reached its viewers, a scratch script's PATH).
-Reviews: E1, E3a, E3b mx-precise PASS (Lows: E3b's report-to-help title, fixed in `59ab6c439`; E3a's first red test failed for a URL error, its
-final form is red for the cause); E2 mx-precise one Medium (the market streak kept through a Signal failure), fixed, re-review PASS; E4 and E5
-mx-feature PASS; E7 mx-feature PASS.
-
-- E1: agent=mx-feature fix-rounds=0 gates-first-pass=y. E2: agent=mx-feature fix-rounds=1 gates-first-pass=n. E3a: agent=mx-feature fix-rounds=0 gates-first-pass=n. E3b: agent=mx-feature fix-rounds=0 gates-first-pass=y. E4: agent=mx-feature fix-rounds=0 gates-first-pass=n. E5: agent=mx-scaffold fix-rounds=0 gates-first-pass=n. E7: agent=mx-scaffold fix-rounds=0 gates-first-pass=n (the pre-existing flake below).
-- Pre-existing flake: `coverage/FilterChips.test.tsx` "S6-C9a: a saved spread range keeps its bounds read-only" (two "Dismiss" popovers open, "Remove filter 3Y spread" not found): 10/12 alone at `2f7c42813`, 12/12 at `91947a667`; fixed separately.
-- Not verified: the cause of the CI `ConnectedApp` timeouts; E1's row in dark and dim; the end-of-run reviews.
-- CI: run 47001645895 on `c5396e305`, 14 of 16 jobs success; web shard 2 failed twice on K4-12 (E9 above).

@@ -518,6 +518,10 @@ it("reads ALSN T2DS.6 Break points, parsing primary base decline before semicolo
   expect(figure.querySelector('[data-decline="0.8472"]')).not.toBeNull();
   expect(within(figure).getByText("17.18%", { exact: true })).toBeInTheDocument();
   expect(within(figure).getByText("68.62%", { exact: true })).toBeInTheDocument();
+  // The chart plots the first basis only, so the later written basis is marked on its row.
+  expect(
+    within(figure).getByText(/Also written: 0\.6722 \(67\.22%\) with the 9\.18% rate rise/),
+  ).toBeInTheDocument();
   for (const pct of ["17.18%", "68.62%", "84.72%"]) {
     const label = within(figure).getByText(pct, { exact: true });
     expect(label).toHaveClass("whitespace-nowrap");

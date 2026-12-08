@@ -28,7 +28,12 @@ export function ScopedSignalStrip({
   const badge = labels[signalState === "ok" && count === 0 ? "empty" : signalState];
   const previews = entries
     .flatMap(([key, { stories, name }]) => stories.map((s, idx) => ({ ...s, key, name, idx })))
-    .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
+    // Same-date ties break by issuer key, then story order, so the six do not depend on the
+    // order the service lists issuers in.
+    .sort(
+      (a, b) =>
+        (b.date ?? "").localeCompare(a.date ?? "") || a.key.localeCompare(b.key) || a.idx - b.idx,
+    )
     .slice(0, 6);
   const toggle = setShow.bind(null, !show);
   return (
