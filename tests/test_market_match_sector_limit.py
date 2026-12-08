@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 from deploy_workflow import recommendation as rec
 from deploy_workflow.reference_portfolios import Limit
 from deploy_workflow.rv_book import (
-    SCHEMA_TWO_TAB_V2,
-    TAB_KIND_UNIVERSE,
+    SCHEMA_LOANS_V3,
+    TAB_KIND_LOANS,
     RvBookRead,
     RvRow,
     RvValue,
@@ -22,7 +22,7 @@ READ_AT = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
 
 def _book(industry: str, sector: str) -> RvBookRead:
     row = RvRow(
-        "Universe",
+        "Loans",
         3,
         {
             "Borrower Name": RvValue("Softco Holdings"),
@@ -31,9 +31,9 @@ def _book(industry: str, sector: str) -> RvBookRead:
             "Sector": RvValue(sector),
         },
     )
-    tab = TabRead("Universe", "ok", (row,), {}, False, READ_AT, (), (), (), TAB_KIND_UNIVERSE)
+    tab = TabRead("Loans", "ok", (row,), {}, False, READ_AT, (), (), (), TAB_KIND_LOANS)
     return RvBookRead(
-        read_at=READ_AT, tabs=(tab,), schema_version=SCHEMA_TWO_TAB_V2, date_source="header"
+        read_at=READ_AT, tabs=(tab,), schema_version=SCHEMA_LOANS_V3, date_source="header"
     )
 
 

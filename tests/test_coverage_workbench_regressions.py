@@ -87,7 +87,7 @@ def workbench(tmp_path, request):
     path = tmp_path / "desk.xlsx"
     book = Workbook()
     universe = book.active
-    universe.title = "Universe"
+    universe.title = "Loans"
     universe.append(["Date", "2026-12-05"])
     universe.append(
         [
@@ -101,6 +101,7 @@ def workbench(tmp_path, request):
             "Currency",
             getattr(request, "param", "Size"),
             "Bloomberg",
+            "FIGI",
         ]
     )
     for company, rank, rating, kind, currency, size, code in (
@@ -109,9 +110,9 @@ def workbench(tmp_path, request):
         ("Desk Issuer 001", "Senior Unsecured", "B2 / B", None, None, 0, "B30"),
     ):
         universe.append(
-            [company, company, rank, rating, date(2030, 1, 1), 98, kind, currency, size, code]
+            [company, company, rank, rating, date(2030, 1, 1), 98, kind, currency, size, code, None]
         )
-    index = book.create_sheet("Index Statistics")
+    index = book.create_sheet("Index & Sector RV")
     index.append(["Index", "Index ID", "Currency", "YTM", "3Y DM"])
     index.append(["US HY", "USHY", "USD", 6.5, 310])
     book.save(path)

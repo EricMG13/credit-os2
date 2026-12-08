@@ -41,12 +41,12 @@ def _row(line: int, borrower: str, dm: str, *, figi: str) -> RvRow:
         "Mid 3Y DM": RvValue(Decimal(dm)),
         "FIGI": RvValue(figi),
     }
-    return RvRow("Universe", line, vals)
+    return RvRow("Loans", line, vals)
 
 
 def _book(as_of: date, read_at: datetime, rows: tuple[RvRow, ...]) -> RvBookRead:
-    tab = TabRead("Universe", "ok", rows, {}, False, read_at, (), (), (), rv_book.TAB_KIND_UNIVERSE)
-    return RvBookRead(read_at, (tab,), rv_book.SCHEMA_TWO_TAB_V2, as_of, "header")
+    tab = TabRead("Loans", "ok", rows, {}, False, read_at, (), (), (), rv_book.TAB_KIND_LOANS)
+    return RvBookRead(read_at, (tab,), rv_book.SCHEMA_LOANS_V3, as_of, "header")
 
 
 def _key(**over: Any) -> ss.SnapshotKey:

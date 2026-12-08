@@ -1858,7 +1858,7 @@ def test_legacy_peer_rows_are_excluded_from_admin_matching_openfigi_and_cutover_
         book2,
         [
             (
-                "Universe",
+                "Loans",
                 [
                     [
                         "Company",
@@ -1888,4 +1888,4 @@ def test_legacy_peer_rows_are_excluded_from_admin_matching_openfigi_and_cutover_
     desk2.refresh_due()
     reply = cm.market_reply(desk2.snapshot(), DEFAULT_BANDS, issuers, {})
     assert reply["matched"] == ["beta"]
-    assert reply["sectors"]["beta"]["tab"] == "Universe"
+    assert reply["sectors"]["beta"]["tab"] == "Loans"

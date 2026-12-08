@@ -30,6 +30,7 @@ USD_NOTICE = (
     "Currency: USD for every row (ruled for the whole book; the sheet has no Currency column)"
 )
 GROUP_NOTICE = "Group Relative Value table not read: it depends on the sheet's filters"
+R7_TEXT = "RV book uses the Universe layout, which is no longer read. Save it in the Loans layout."
 
 
 def _read(tmp_path: Path, **options: object) -> RvBookRead:
@@ -78,6 +79,22 @@ def test_ak_r5_the_header_row_is_found_not_assumed(tmp_path: Path) -> None:
     assert [r.line for r in book.tab("Loans").rows] == [10, 11, 12]
 
 
+def test_ak_r6_a_universe_only_workbook_is_refused(tmp_path: Path) -> None:
+    headers = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "OAS"]
+    row = ["Acme", "Acme Corp", "1L Sr. Secd", "B2 / B", date(2030, 1, 15), 425]
+    path = write_sheets(tmp_path / "universe.xlsx", {"Universe": [headers, row]})
+    with pytest.raises(MarketFileError) as refused:
+        read_rv_book(path, read_at=READ_AT)
+    assert str(refused.value) == R7_TEXT
+
+
+def test_r7_with_both_sheets_loans_is_read_and_universe_is_ignored(tmp_path: Path) -> None:
+    sheets = {"Loans": loans_sheet([loan_row(0)]), "Universe": [["Company"], ["Acme"]]}
+    book = read_rv_book(write_sheets(tmp_path / "both.xlsx", sheets), read_at=READ_AT)
+    assert [t.tab for t in book.tabs] == ["Loans"]
+    assert "Ignored tab: Universe" in book.notices
+
+
 def test_ak_r7_loans_without_a_figi_header_is_refused(tmp_path: Path) -> None:
     head = [h for h in LOANS_HEADERS if h != "FIGI"]
     sheet = {"Loans": [[], [], [], [], head, [None] * len(head)]}
@@ -107,8 +124,9 @@ def test_ak_r9_a_stored_v2_book_loads_and_the_next_v3_read_replaces_it(
 ) -> None:
     from react_frontend.market import Desk, Options
 
+    old = rv_book.RvRow("Universe", 3, {"Borrower Name": RvValue("Old Co")})
     stored_tab = rv_book.TabRead(
-        "Universe", "rows", (), {}, False, READ_AT, (), (), (), rv_book.TAB_KIND_UNIVERSE
+        "Universe", "read", (old,), {}, False, READ_AT, (), (), (), rv_book.TAB_KIND_UNIVERSE
     )
     v2 = RvBookRead(
         READ_AT, (stored_tab,), rv_book.SCHEMA_TWO_TAB_V2, date(2026, 12, 5), "header", ()
@@ -120,11 +138,13 @@ def test_ak_r9_a_stored_v2_book_loads_and_the_next_v3_read_replaces_it(
         with monkeypatch.context() as patch:
             patch.setattr(rv_book, "read_rv_book", lambda _p, *, read_at: v2)
             desk.refresh_due()
+    with closing(Desk(tmp_path, clock=lambda: clock[0])) as desk:  # a fresh desk decodes the store
         stored = desk.snapshot().book
         assert stored is not None and (stored.schema_version, stored.tabs[0].tab_kind) == (
             "two_tab_v2",
             "universe",
         )
+        assert len(stored.rows()) == 1
         clock[0] += timedelta(hours=1)
         desk.refresh_due()
         book = desk.snapshot().book
@@ -143,7 +163,7 @@ def test_ak_r10_the_launcher_matches_a_borrower_of_the_fixture(tmp_path: Path) -
 
 def test_ak_r11_a_1560_row_by_32_column_loans_sheet_is_parsed(tmp_path: Path) -> None:
     pad = [f"Spare {n}" for n in range(32 - len(LOANS_HEADERS))]
-    rows = [[*loan_row(i), *([None] * len(pad))] for i in range(1560)]
+    rows = [[*loan_row(i), *[f"spare {n}" for n in range(len(pad))]] for i in range(1560)]
     sheet = loans_sheet(rows)
     sheet[4] = [*LOANS_HEADERS, *pad]
     path = write_sheets(tmp_path / "big.xlsx", {"Loans": sheet})
