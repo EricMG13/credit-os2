@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sweep"
+  short_description: "Bounded refactoring and performance sweeps"
+  default_prompt: "Use $sweep to prepare a bounded sweep for this project."
