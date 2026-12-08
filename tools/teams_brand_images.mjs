@@ -38,12 +38,15 @@ const SHAPES = {
   pause:
     '<rect x="1.5" y="1" width="2.5" height="8" fill="currentColor"/><rect x="6" y="1" width="2.5" height="8" fill="currentColor"/>',
 };
-// Tone -> [text, fill, edge, mark], the app's status colours (web/src/styles/theme.css).
+// Tone -> [text, fill, edge, mark]: the app's status tokens in web/src/styles/theme.css
+// (--color-{success,warning,error}-{text,fill,edge,mark}), except the warning mark, which is
+// #b45309 (DESIGN.md amber; spec AK-T2's capped/interrupted colour), not theme.css's
+// --color-warning-mark #ea580c. `action` reuses the success tone.
 const TONES = {
   success: ["#1e40af", "#eff6ff", "#bfdbfe", "#1d4ed8"],
-  warning: ["#664f00", "#fff9e5", "#ffe899", "#997700"],
-  error: ["#8e413e", "#fdf0f0", "#f7c5c2", "#a54c48"],
-  action: ["#0015cc", "#e5e8ff", "#b2baff", "#001aff"],
+  warning: ["#9a3412", "#fff7ed", "#fed7aa", "#b45309"],
+  error: ["#991b1b", "#fef2f2", "#fecaca", "#dc2626"],
+  action: ["#1e40af", "#eff6ff", "#bfdbfe", "#1d4ed8"],
   neutral: ["#474a4f", "#f4f4f5", "#d1d4d8", "#63676e"],
 };
 // Run status -> [word, shape, tone], sets.ts "Run states".
@@ -62,7 +65,6 @@ const META = {
   clock: "Clock",
   document: "File05",
   layers: "LayersThree01",
-  money: "CoinsStacked01",
 };
 
 const shape = (name, colour) =>
@@ -71,7 +73,7 @@ const shape = (name, colour) =>
 const parts = [];
 parts.push(
   `<div id="LOCKUP" class="lock"><div class="tile"><svg viewBox="0 0 1521 1515"><path fill="#fff" d="${SYMBOL}"/></svg></div><b>Credit OS</b></div>`,
-  `<div id="BAND" class="band"><svg viewBox="0 0 1521 1515"><path fill="#001aff" d="${SYMBOL}"/></svg></div>`,
+  `<div id="BAND" class="band"><svg viewBox="0 0 1521 1515"><path fill="#1d4ed8" d="${SYMBOL}"/></svg></div>`,
 );
 for (const [status, [word, name, tone]] of Object.entries(STATES)) {
   const [text, fill, edge, mark] = TONES[tone];
@@ -90,7 +92,7 @@ const page = `<!doctype html><meta charset="utf-8"><style>
 @font-face{font-family:Geist;font-weight:600;src:${font("Geist-SemiBold.woff2")}}
 *{margin:0;box-sizing:border-box}body{background:transparent;padding:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
 .lock{display:inline-flex;align-items:center;gap:9px;height:28px;padding-right:2px}
-.lock .tile{width:28px;height:28px;border-radius:7px;background:#001aff;display:grid;place-items:center}
+.lock .tile{width:28px;height:28px;border-radius:7px;background:#1d4ed8;display:grid;place-items:center}
 .lock .tile svg{width:16px;height:16px}.lock b{font:700 17px/1 SG;letter-spacing:-.01em;color:#fff}
 .band{width:640px;height:56px;background:#000533;position:relative;overflow:hidden}
 .band svg{position:absolute;right:-20px;top:-64px;width:230px;height:230px;opacity:.45}

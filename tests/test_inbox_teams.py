@@ -11,6 +11,7 @@ import json
 import logging
 import tempfile
 import threading
+import typing
 import zlib
 from collections.abc import Iterator
 from dataclasses import replace
@@ -27,7 +28,7 @@ from inbox_fixtures import pump, settings, status, submit_run
 from deploy_vii.contracts import PATHWAY_MODULES
 from deploy_workflow.inbox import runs as runs_module
 from deploy_workflow.inbox import scheduler as scheduler_module
-from deploy_workflow.inbox import teams
+from deploy_workflow.inbox import teams, teams_brand
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.runs import Record
 from deploy_workflow.inbox.scheduler import Scheduler
@@ -240,7 +241,7 @@ def test_the_started_card_says_who_when_and_what_will_run():
     band, stripe = card["body"][0]["items"]
     assert band["backgroundImage"]["url"].startswith("data:image/png;base64,iVBOR")
     assert band["items"][0]["altText"] == "Credit OS"
-    assert first_pixel(stripe["items"][0]["url"]) == (0, 26, 255, 255)  # brand blue: running
+    assert first_pixel(stripe["items"][0]["url"]) == (29, 78, 216, 255)  # brand blue: running
     assert texts(card["body"][1:]) == [
         "Northbridge Holdings",
         "Full credit assessment",
@@ -249,7 +250,6 @@ def test_the_started_card_says_who_when_and_what_will_run():
         "13:45",
         "4 docs",
         "14 modules",
-        "USD 25.00 cap",
     ]
     assert actions(card) == [
         ("Watch run", "http://127.0.0.1:8765/run/20261116-134500-01"),
@@ -301,7 +301,7 @@ def test_markdown_marks_in_a_name_or_a_lead_are_shown_as_written():
         (
             "capped",
             "Capped",
-            "Stopped at the cap before it finished. No report has been published.",
+            "Stopped at run limit before it finished. No report has been published.",
         ),
         ("failed", "Failed", "The run failed before it finished. No report has been published."),
         (
@@ -320,7 +320,6 @@ def test_the_stopped_card_says_why_and_how_far_it_got(state, word, sentence):
         word,
         "Priya R",
         "14:07",
-        "USD 25.00 cap",
         sentence,
         "11/14 modules",
     ]
@@ -331,15 +330,15 @@ def test_the_stopped_card_says_why_and_how_far_it_got(state, word, sentence):
         "Stretch",
     )
     width, row = pixel_row(bar["url"])
-    filled = sum(row[i : i + 4] == bytes((0, 26, 255, 255)) for i in range(0, len(row), 4))
+    filled = sum(row[i : i + 4] == bytes((29, 78, 216, 255)) for i in range(0, len(row), 4))
     assert (width, filled) == (600, 471)  # 11/14 of 600, rounded
     stripe = card["body"][0]["items"][1]["items"][0]
     assert (
         first_pixel(stripe["url"])
         == {
-            "capped": (224, 168, 0, 255),
-            "failed": (165, 76, 72, 255),
-            "interrupted": (224, 168, 0, 255),
+            "capped": (180, 83, 9, 255),
+            "failed": (220, 38, 38, 255),
+            "interrupted": (180, 83, 9, 255),
         }[state]
     )
     assert "logs" not in json.dumps(card)  # the record's reason is machinery: not shown
@@ -930,7 +929,7 @@ def test_every_run_state_has_its_pill_and_shape_and_every_meta_icon_is_drawn():
 
     states = {"queued", "running", "finished", "failed", "capped", "rejected", "interrupted"}
     assert set(teams_brand.PILLS) == set(teams_brand.SHAPES) == states
-    assert set(teams_brand.ICONS) == {"person", "clock", "document", "layers", "money"}
+    assert set(teams_brand.ICONS) == {"person", "clock", "document", "layers"}
     for url in (*teams_brand.PILLS.values(), *teams_brand.SHAPES.values()):
         assert (
             base64.b64decode(url.removeprefix("data:image/png;base64,"))[:8] == b"\x89PNG\r\n\x1a\n"
@@ -942,6 +941,139 @@ def test_a_callout_tint_lets_the_theme_show_through_and_its_rule_does_not():
     callout = teams.finished_card(done, LINK, (1, 1), "The lead.")["body"][-1]
     width, row = pixel_row(callout["backgroundImage"]["url"])
     assert callout["backgroundImage"]["fillMode"] == "RepeatVertically"
-    assert row[:12] == bytes((0, 26, 255, 255)) * 3  # a 3px opaque rule
-    assert row[12:16] == bytes((0, 26, 255, 18))  # then the tint, mostly transparent
+    assert row[:12] == bytes((29, 78, 216, 255)) * 3  # a 3px opaque rule
+    assert row[12:16] == bytes((29, 78, 216, 18))  # then the tint, mostly transparent
     assert width == 1600
+
+
+def _all_values(part: Any) -> list[Any]:
+    if isinstance(part, dict):
+        return [v for x in part.values() for v in _all_values(x)] + [part]
+    if isinstance(part, list):
+        return [v for x in part for v in _all_values(x)]
+    return []
+
+
+def test_no_card_shows_a_spending_cap_or_a_dollar_figure():
+    started = teams.started_card(record(), LINK, 14)
+    stopped = teams.stopped_card(
+        record(status="capped", ended_at="2026-11-16T14:07:00Z"), LINK, (11, 14)
+    )
+    for card in (started, stopped):
+        assert all(d.get("altText") != "Spending cap" for d in _all_values(card["body"]))
+        assert not any("USD" in t for t in texts(card["body"]))
+    assert texts(started["body"][1:])[-2:] == ["4 docs", "14 modules"]
+    assert texts(stopped["body"][1:])[4:6] == [
+        "14:07",
+        "Stopped at run limit before it finished. No report has been published.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("state", "rgba"),
+    [
+        ("running", (29, 78, 216, 255)),
+        ("finished", (29, 78, 216, 255)),
+        ("failed", (220, 38, 38, 255)),
+        ("capped", (180, 83, 9, 255)),
+        ("interrupted", (180, 83, 9, 255)),
+        ("queued", (127, 132, 141, 255)),
+        ("rejected", (127, 132, 141, 255)),
+    ],
+)
+def test_each_state_stripe_uses_its_design_colour(state, rgba):
+    card = teams._card(state, [], ("x", "http://x"), LINK, "s")
+    stripe = card["body"][0]["items"][1]["items"][0]
+    assert first_pixel(stripe["url"]) == rgba
+
+
+def test_the_running_callout_tint_is_alpha_18_and_the_money_icon_is_gone():
+    from deploy_workflow.inbox import teams_brand
+
+    assert teams._TINT_ALPHA[(29, 78, 216)] == 18
+    assert "money" not in teams_brand.ICONS
+    assert '"money"' not in Path(teams.__file__).read_text()
+
+
+_CARDS = Path(__file__).resolve().parent.parent / "docs" / "design" / "teams-cards"
+
+
+def test_the_design_folder_shows_no_spending_cap_and_no_dollar_figure():
+    for path in (*sorted(_CARDS.glob("*.json")), _CARDS / "README.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "Spending cap" not in text, path.name
+        assert "USD" not in text, path.name
+    readme = (_CARDS / "README.md").read_text(encoding="utf-8")
+    sent = next(p for p in readme.split("\n\n") if p.startswith("What is sent to Microsoft"))
+    assert "cap" not in sent.lower().replace("capped", "")
+    stopped = json.loads((_CARDS / "run-stopped.json").read_text(encoding="utf-8"))
+    sentence = "Stopped at run limit before it finished. No report has been published."
+    assert sentence in texts(stopped["body"])
+    assert sentence in stopped["speak"]
+
+
+def test_the_generated_brand_file_has_no_money_icon_and_says_do_not_edit():
+    # A consistency check only: byte-equality with the generator needs Chromium, so it is checked
+    # by running the generator twice and seeing the second run change nothing.
+    source = Path(teams.__file__).with_name("teams_brand.py").read_text(encoding="utf-8")
+    assert "do not edit" in source.splitlines()[0]
+    assert "money" not in source
+
+
+def _palette(url: str) -> tuple[list[tuple[int, int, int]], bytes]:
+    data = base64.b64decode(url.removeprefix("data:image/png;base64,"))
+    chunks, at = {}, 8
+    while at < len(data):
+        size = int.from_bytes(data[at : at + 4], "big")
+        chunks[data[at + 4 : at + 8]] = data[at + 8 : at + 8 + size]
+        at += 12 + size
+    plte = chunks[b"PLTE"]
+    return [tuple(plte[i : i + 3]) for i in range(0, len(plte), 3)], chunks[b"tRNS"]
+
+
+@pytest.mark.parametrize(
+    ("state", "target"),
+    [
+        ("finished", (29, 78, 216)),
+        ("failed", (220, 38, 38)),
+        ("capped", (180, 83, 9)),
+        ("interrupted", (180, 83, 9)),
+    ],
+)
+def test_a_brand_shape_is_drawn_in_the_nearest_palette_colour_of_its_state(state, target):
+    # The shapes are quantised to 4 levels a channel (0, 85, 170, 255), so the exact design
+    # colour cannot appear; the stripe, made in teams.py, carries the exact one.
+    from deploy_workflow.inbox import teams_brand
+
+    colours, alpha = _palette(teams_brand.SHAPES[state])
+    solid = colours[list(alpha).index(255)]
+    grid = (0, 85, 170, 255)
+    assert solid == tuple(min(grid, key=lambda level, c=c: abs(level - c)) for c in target)
+
+
+def test_the_icon_names_are_exactly_the_generated_icons():
+    assert set(typing.get_args(teams.IconName)) == set(teams_brand.ICONS)
+
+
+def _blank_urls(part: Any) -> Any:
+    if isinstance(part, dict):
+        return {k: "" if k == "url" else _blank_urls(v) for k, v in part.items()}
+    if isinstance(part, list):
+        return [_blank_urls(v) for v in part]
+    return part
+
+
+def test_every_card_matches_the_golden_made_from_mains_cards():
+    """AK-T4: main's cards for the same records, less the cap item and the capped sentence."""
+    lead = "Northbridge leverage is stable at 3.1x and the covenant has headroom."
+    ended = "2026-11-16T14:32:00Z"
+    cards = {
+        "started": teams.started_card(record(), LINK, 14),
+        "finished": teams.finished_card(
+            record(status="finished", ended_at=ended), LINK, (14, 14), lead
+        ),
+    }
+    for state in ("capped", "failed", "interrupted", "rejected"):
+        cards[state] = teams.stopped_card(record(status=state, ended_at=ended), LINK, (11, 14))
+    golden = json.loads((Path(__file__).parent / "fixtures" / "teams_cards_ak_t4.json").read_text())
+    assert _blank_urls(cards) == golden
