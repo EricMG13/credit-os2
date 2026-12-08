@@ -1524,3 +1524,19 @@ def test_lead_ignores_bare_calendar_years_in_absence_paragraphs() -> None:
     )
     (issue,) = lead_issues("CP-0", missing_fig_doc)
     assert "include a stated figure from the paragraph in the lead" in issue
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "-$50 million of net FCF margin (12.5%)",
+        "debt stood at $500 million with FCF margin of (3.2%)",
+        "revenue of USD 500 million vs prior year (3.2%)",
+        "revenue of USD 500 million after margin compression (2.5%)",
+        "USD 500 million after cash-burn (4.2%)",
+        "USD 500 million in FY2024 (3.2%)",
+    ],
+)
+def test_prose_ratio_annotation_keeps_accounting_negatives(passage: str) -> None:
+    figs = _figures(passage, passage=True)
+    assert figs[-1].negative is True and figs[-1].bracketed is True

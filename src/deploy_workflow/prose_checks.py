@@ -1162,55 +1162,59 @@ _DURATION_AFTER = re.compile(
 
 
 _PROSE_RATIO_BREAK = re.compile(r"[.;:!?|,()\[\]]")
-_PROSE_RATIO_BLOCKERS = frozenset(
-    {
-        "was",
-        "were",
-        "is",
-        "are",
-        "be",
-        "fell",
-        "dropped",
-        "drop",
-        "declined",
-        "decline",
-        "decreased",
-        "decrease",
-        "lost",
-        "narrowed",
-        "widened",
-        "reduced",
-        "cut",
-        "down",
-        "loss",
-        "deficit",
-        "outflow",
-        "shortfall",
-        "negative",
-        "minus",
-    }
+_PROSE_RATIO_TRAILING = frozenset(
+    {"of", "at", "to", "by", "for", "in", "on", "from", "with", "vs", "versus"}
+    | {"after", "before", "against"}
 )
+_PROSE_RATIO_BLOCKERS = frozenset(
+    {"was", "were", "is", "are", "be", "fell", "dropped", "drop", "declined", "decline"}
+    | {"decreased", "decrease", "lost", "narrowed", "widened", "reduced", "cut", "down"}
+    | {"loss", "deficit", "outflow", "shortfall", "negative", "minus", "with", "vs", "versus"}
+    | {"after", "before", "against", "compression", "burn", "contraction", "erosion"}
+    | {"drag", "headwind", "dip", "slip"}
+)
+
+
+def _before_currency_minus(before: re.Match[str], base: str) -> bool:
+    curr = (
+        _ends_at(_CURRENCY_BEFORE, base, before.start("n"))
+        if not (before["minus"] or before["open"])
+        else None
+    )
+    pos = curr.start() if curr is not None else -1
+    return (
+        pos > 0
+        and base[pos - 1] in "-\u2212"
+        and (pos < 2 or not (base[pos - 2].isalnum() or base[pos - 2] in "_)"))
+    )
 
 
 def _prose_ratio_annotation(
     found: re.Match[str],
-    before: re.Match[str] | None,
-    between: str,
+    before: re.Match[str],
+    between_end: int,
     base: str,
     spans: list[tuple[int, int]],
 ) -> bool:
     """In prose, a parenthetical `%` or `x` right after a short noun phrase anchored on a real
     figure (`USD 1,534 million of third-quarter net sales (42.6%)`) is a positive ratio
     annotation, not an accounting negative."""
-    if before is None or _unit(found["u1"] or found["u2"]) not in ("%", "x"):
+    if before["minus"] or _before_currency_minus(before, base):
         return False
-    phrase = between.strip()
-    if not phrase or _PROSE_RATIO_BREAK.search(phrase):
+    if _unit(found["u1"] or found["u2"]) not in ("%", "x"):
         return False
-    words = phrase.split()
-    if len(words) > 6 or any(w.casefold() in _PROSE_RATIO_BLOCKERS for w in words):
+    b_start = before.end()
+    if any(a < between_end and b_start < b for a, b in spans):
         return False
-    return _is_real_figure(before, base, spans)
+    phrase = base[b_start:between_end].strip()
+    if not phrase or _PROSE_RATIO_BREAK.search(phrase) or len(phrase.split()) > 6:
+        return False
+    tokens = re.findall(r"[a-z]+", phrase.casefold())
+    if not tokens or tokens[-1] in _PROSE_RATIO_TRAILING:
+        return False
+    return not any(t in _PROSE_RATIO_BLOCKERS for t in tokens) and _is_real_figure(
+        before, base, spans
+    )
 
 
 def _is_bare_prose_year(fig: _Figure) -> bool:
@@ -1257,19 +1261,19 @@ def _figures_with_spans(
         # rounding of it: 3,395 (51.6%). In prose, a parenthetical ratio right after a short noun
         # phrase anchored on a real figure (e.g. `USD 1,534 million of net sales (42.6%)`) is also
         # a positive annotation. Any other bracketed figure is an accounting negative.
-        between = (
-            base[before.end() : (curr_pos - 1 if bracketed_curr else found.start())]
-            if before is not None
-            else ""
-        )
-        annotation = bracketed and (
-            (
-                before is not None
-                and between.strip(" \t") == ""
-                and _is_real_figure(before, base, spans)
-                and _is_note_on(found, before, before_negative=before_minus_curr)
+        between_end = curr_pos - 1 if bracketed_curr else found.start()
+        between = base[before.end() : between_end] if before is not None else ""
+        annotation = (
+            bracketed
+            and before is not None
+            and (
+                (
+                    between.strip(" \t") == ""
+                    and _is_real_figure(before, base, spans)
+                    and _is_note_on(found, before, before_negative=before_minus_curr)
+                )
+                or (passage and _prose_ratio_annotation(found, before, between_end, base, spans))
             )
-            or (passage and _prose_ratio_annotation(found, before, between, base, spans))
         )
         before = found
         before_minus_curr = minus_curr

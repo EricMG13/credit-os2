@@ -2841,3 +2841,61 @@ def test_m06_shutdown_timeout_settles_inflight_complete(
     assert reply.error_class == (
         copilot_adapter.ADAPTER_CLOSED if sent else copilot_adapter.PRE_SEND_FAILURE
     )
+
+
+@pytest.mark.parametrize("case", ["ReplyCut", "SessionError", "KeyReflected"])
+def test_compaction_errors_preserve_pre_cutoff_usage(rig: Rig, case: str) -> None:
+    from deploy_workflow.model.providers import ErrorKind, ProviderError
+    from deploy_workflow.model.turn import Usage
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    def cu(rid: str, nano: int, **kw: Any) -> Emit:
+        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano}, **kw)
+
+    u1 = cu("r1", 1000, inputTokens=100, outputTokens=20)
+    extra = {"finishReason": "length"} if case == "ReplyCut" else {}
+    u2 = cu("r2", 2000, inputTokens=50, outputTokens=10, **extra)
+    start = Emit(wire("session.compaction_start", START_CP8))
+    done = Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": None}))
+    want_u, want_usd = Usage(input_tokens=150, output_tokens=30), Decimal("0.00000003")
+    if case == "KeyReflected":
+        recs = [s.event for s in (start, said(f"secret {TOKEN}"), u1, done, said("ok"), u2)]
+        c = _Call(request(), DIGEST, 0, "medium", 1000.0, 2000.0, "r1")
+        out, raw, _ = rig.make([])._parse_or_sum(c, recs, dump_json(recs).encode(), Redactor())
+        assert isinstance(out, ProviderError) and out.kind is ErrorKind.SENT_CHARGE_USAGE
+        assert out.error_class == "KeyReflected" and raw == _REFLECTED_RAW
+        assert (out.usage, out.billed_usd) == (want_u, want_usd)
+        return
+    err = Emit(wire("session.error", {"errorType": "server", "message": "boom", "statusCode": 502}))
+    tail = [said("cut"), u2] if case == "ReplyCut" else [u2, err]
+    reply = call(rig.make([start, u1, done, *tail, Idle()]), request())
+    assert reply.kind == "sent_usage" and reply.error_class == case
+    assert (reply.usage, reply.billed_usd) == (want_u, want_usd)
+
+
+@pytest.mark.parametrize("case", ["trailing_start", "completed_before_pair", "pre_cost_match"])
+def test_compaction_recovery_pairs_and_pre_compaction_cost(rig: Rig, case: str) -> None:
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    def cu(rid: str, nano: int) -> Emit:
+        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano})
+
+    start = Emit(wire("session.compaction_start", START_CP8))
+    if case == "pre_cost_match":
+        used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": 5_000_000}}
+        done = Emit(
+            wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used})
+        )
+        r0, r1 = cu("r0", 5_000_000), cu("r1", 20_000_000)
+        recs = [s.event for s in (r0, start, done, said("ok"), r1)]
+        compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
+        assert compacted is not None and compacted[2] == Decimal("0.00025")
+        return
+    u1, u2 = cu("r1", 1000), cu("r2", 2000)
+    done = Emit(wire("session.compaction_complete", COMPLETE_CP8))
+    steps = (
+        [u1, u2, start] if case == "trailing_start" else [start, done, said("a"), u1, said("b"), u2]
+    )
+    assert copilot_adapter._compaction_turn([s.event for s in steps], SPEC.model) is None
+    reply = call(rig.make([*steps, Idle()]), request())
+    assert reply.kind == "sent_usage" and reply.error_class == "SecondModelRequest"

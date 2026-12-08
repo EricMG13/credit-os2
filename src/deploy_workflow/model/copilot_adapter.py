@@ -17,6 +17,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Protocol, cast
@@ -52,6 +53,7 @@ from deploy_workflow.model.copilot import (
 from deploy_workflow.model.pricing import covers_long_context, price_of, reservation_rates
 from deploy_workflow.model.providers import (
     MAX_OUTPUT_TOKENS,
+    ErrorKind,
     ProviderConfigError,
     ProviderError,
     _BadReply,
@@ -1465,10 +1467,20 @@ class CopilotAdapter:
         compacted = _compaction_turn(loaded, self._model.model)
         if compacted is not None:
             turn_records, summed_usage, summed_billed, dropped_ids = compacted
-            if _joined_message_changed(loaded, redactor):
-                raw = _REFLECTED_RAW
+            if raw != body or _joined_message_changed(loaded, redactor):
+                msg = _snippet(redactor, raw.decode("utf-8", errors="replace"))
+                err = ProviderError(
+                    ErrorKind.SENT_CHARGE_USAGE, "KeyReflected", msg, 200,
+                    summed_usage, summed_billed,
+                )  # fmt: skip
+                return err, _REFLECTED_RAW, dropped_ids
             outcome = parse("copilot", 200, dump_json(turn_records).encode("utf-8"), {}, redactor)
-            if isinstance(outcome, Turn):
+            if isinstance(outcome, ProviderError) and outcome.error_class == "KeyReflected":
+                raw = _REFLECTED_RAW
+                outcome = dataclasses.replace(outcome, kind=ErrorKind.SENT_CHARGE_USAGE)
+            if isinstance(outcome, Turn) or (
+                isinstance(outcome, ProviderError) and outcome.kind is ErrorKind.SENT_CHARGE_USAGE
+            ):
                 outcome = dataclasses.replace(outcome, usage=summed_usage, billed_usd=summed_billed)
             return outcome, raw, dropped_ids
         summed = _summed_usages(loaded)
@@ -1610,9 +1622,39 @@ def _has_internal_recovery(records: list[dict[str, Any]], *, before: int | None 
     compaction or an output-limit-truncated tool call before ``before``)."""
     limit = len(records) if before is None else before
     return any(
-        r["type"] == COMPACTION_START or (i < limit and _is_truncated_tool_recovery(r))
+        i < limit and (r["type"] == COMPACTION_START or _is_truncated_tool_recovery(r))
         for i, r in enumerate(records)
     )
+
+
+def _compaction_spans(
+    records: list[dict[str, Any]], usage_indices: list[int]
+) -> list[tuple[int, int, Decimal]] | None:
+    open_at: set[int] = set()
+    spans: list[tuple[int, int, Decimal]] = []
+    start_idx: int | None = None
+    active = False
+    for i, r in enumerate(records):
+        t = r["type"]
+        if t == COMPACTION_START:
+            start_idx, active = i, True
+        elif t == COMPACTION_COMPLETE:
+            if start_idx is not None and (c := _compaction_usd(r["data"])) is not None:
+                spans.append((start_idx, i, c))
+            start_idx, active = None, False
+        elif t == USAGE and active:
+            open_at.add(i)
+            active = False
+    ok = all(
+        u0 in open_at
+        or any(
+            records[i]["type"] in (COMPACTION_START, COMPACTION_COMPLETE)
+            or _is_truncated_tool_recovery(records[i])
+            for i in range(u0 + 1, u1)
+        )
+        for u0, u1 in pairwise(usage_indices)
+    )
+    return spans if ok else None
 
 
 def _last_recovery_index(records: list[dict[str, Any]], before: int) -> int:
@@ -1637,22 +1679,19 @@ def _compaction_turn(
     usage_indices = [i for i, r in enumerate(records) if r["type"] == USAGE]
     if len(usage_indices) < 2 or not _has_internal_recovery(records, before=usage_indices[-1]):
         return None
+    spans = _compaction_spans(records, usage_indices)
+    if spans is None:
+        return None
     verified = _compaction_charges([records[i]["data"] for i in usage_indices], model)
     if verified is None:
         return None
     charges, summed_usage = verified
     prev_usage_idx, last_usage_idx = usage_indices[-2], usage_indices[-1]
-    remaining = [
-        c
-        for i, r in enumerate(records)
-        if i < last_usage_idx
-        and r["type"] == COMPACTION_COMPLETE
-        and (c := _compaction_usd(r["data"])) is not None
-    ]
     billed: list[Decimal] = []
-    for charge in charges[:-1]:
-        if charge in remaining:
-            remaining.remove(charge)  # already booked by handoff._charge via reply.compactions
+    for idx, charge in zip(usage_indices[:-1], charges[:-1]):
+        match = next((k for k, (s, e, c) in enumerate(spans) if s < idx < e and c == charge), None)
+        if match is not None:
+            spans.pop(match)  # already booked by handoff._charge via reply.compactions
         else:
             billed.append(charge)
     billed.append(charges[-1])
