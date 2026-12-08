@@ -1199,7 +1199,7 @@ CASH_RULES: list[tuple[list[str], str, tuple[str, ...]]] = [
     (FLOWS, "Net Cash Change", ("FX Effect on Cash",)),
     (["Opening Cash", "Net Cash Change"], "Closing Cash", ()),
 ]
-_REVENUE_ROWS = ("net sales", "revenue", "total revenue")
+_REVENUE_ROWS = ("total revenue", "net sales", "revenue")
 _COST_ROWS = ("cost of sales", "cost of goods sold", "cost of revenue", "cogs")
 _GROSS_PROFIT_ROWS = ("gross profit",)
 

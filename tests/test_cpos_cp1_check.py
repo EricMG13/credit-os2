@@ -2289,3 +2289,17 @@ def test_t44_gross_profit_skips_arithmetic_when_units_mix_known_and_unknown():
     gp_issues = [i for i in _cp1_issues(all_unknown) if check.IDENTITY in i and "Gross profit" in i]
     assert len(gp_issues) == 1, gp_issues
     named(gp_issues[0], "FY2024", "1,678", "1,529")
+
+
+def test_t44_gross_profit_uses_total_revenue_when_a_component_revenue_row_is_also_stated():
+    # Revenue 3,000 + Other revenue 225 = Total revenue 3,225;
+    # Gross profit 1,529 is exact on the total.
+    income = {
+        "Revenue": ("3,000", "2,800"),
+        "Other revenue": ("225", "210"),
+        "Total revenue": ("3,225", "3,010"),
+        "Cost of sales": ("1,696", "1,547"),
+        "Gross profit": ("1,529", "1,463"),
+        "EBITDA (Reported)": ("3,813", "3,148"),
+    }
+    assert [i for i in _cp1_issues(build(income=income)) if "Gross profit" in i] == []
