@@ -192,6 +192,24 @@ BICS_SERVED = {
 }
 
 
+# Spec 2026-12-07-last-items 6.1A: no finished runs in these roots, so no typical time; depth is
+# 1 + floor(5 * fewer / 9) over the nine offered pathways' module counts, worked by hand.
+NO_RUN_PROFILES = {
+    pathway: {"typical_minutes": None, "depth": depth}
+    for pathway, depth in {
+        "credit_screening": 1,
+        "earnings_update": 1,
+        "portfolio_decision": 1,
+        "lite_credit_assessment": 1,
+        "relative_value": 3,
+        "covenant_refinancing": 3,
+        "distressed_restructuring": 3,
+        "credit_snapshot": 4,
+        "deep_credit_assessment": 5,
+    }.items()
+}
+
+
 def test_start_form_template_names_no_issuer(hosted: _Server) -> None:
     sent = json.loads(request(hosted, "/connected/context")[1])
     assert sent["identity"]["issuer_name"] == ""
@@ -209,6 +227,7 @@ def test_same_origin_service_and_submit_gate(hosted: _Server) -> None:
         **_form_template(),
         "copilot_models": {},
         "submission_caps_usd": {pathway: str(cap) for pathway, cap in PATHWAY_CAP_USD.items()},
+        "pathway_profiles": NO_RUN_PROFILES,
         "bics": BICS_SERVED,
     }
     assert request(hosted, "/connected/context", headers={"Origin": "http://other.test"})[0] == 403
@@ -709,6 +728,7 @@ def test_synthetic_mode_uses_the_explicit_launcher(root: Path, web: Path) -> Non
             expected["submission_caps_usd"] = {
                 pathway: str(cap) for pathway, cap in PATHWAY_CAP_USD.items()
             }
+            expected["pathway_profiles"] = NO_RUN_PROFILES
             expected["bics"] = BICS_SERVED
             assert json.loads(request(server, "/connected/context")[1]) == expected
         finally:
