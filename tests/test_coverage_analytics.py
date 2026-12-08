@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 
+from deploy_workflow.rv_dimensions import finite
 from react_frontend.coverage_engine import analytics as an
 
 USD = ("FY", "2024-Q4", "consolidated", "percent", "USD")
@@ -13,7 +14,7 @@ USD = ("FY", "2024-Q4", "consolidated", "percent", "USD")
 def test_decimal_bounds_on_raw_series_and_traces() -> None:
     numbers = ["1e1000", "1e10000", "1e-10000", "NaN", "Infinity", "sNaN"]
     for value in (True, *map(Decimal, numbers)):
-        assert not an.finite(value)
+        assert not finite(value)
         result = an.transform_series({"a": [Decimal(1), value]}, clip_p5_p95=True)
         assert result.series == result.clipped_series == {"a": [Decimal(1), None]}
         with pytest.raises(ValueError):

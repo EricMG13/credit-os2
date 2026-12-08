@@ -1,6 +1,8 @@
 """RV-book dimensions shared by Coverage's market read and its D-13 benchmark: the seniority
-grouping, the Rating cell split and the representative-tranche order. Pure; moved unchanged from
-`react_frontend.coverage_market` and `react_frontend.coverage_engine.analytics` (B2.1)."""
+grouping, the Rating cell split and the representative-tranche order. Pure; moved from
+`react_frontend.coverage_market` and `react_frontend.coverage_engine.analytics` (B2.1), renamed
+public (`row_ratings`, `is_error_text`); `tranche_order` takes plain values (size, rank,
+tranche id)."""
 
 from __future__ import annotations
 
@@ -80,11 +82,9 @@ def finite(value: object) -> TypeGuard[Decimal]:
     return not isinstance(value, bool) and isinstance(value, Decimal) and number_in_bounds(value)
 
 
-def tranche_order(
-    size: Decimal | None, seniority_rank: int, tranche_id: str
-) -> tuple[Decimal, int, str]:
+def tranche_order(size: Decimal | None, rank: int, tranche_id: str) -> tuple[Decimal, int, str]:
     """D-13 representative order: largest Size first (missing or non-finite as zero, a negative
     Size last), then seniority rank, then the stable tranche id."""
     size = size if finite(size) else Decimal(0)
     order = size.copy_negate() if size > 0 else Decimal(size < 0)
-    return order, seniority_rank, tranche_id
+    return order, rank, tranche_id
