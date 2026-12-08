@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from math import isfinite
-from typing import Any
+from typing import Any, TypeGuard
 
 from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.cp2_scorecard import FACTORS
@@ -43,6 +43,25 @@ _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
 _RV_UNITS = {"rv.mid_3y_dm": "bps", "rv.Δ1M": "pts"}
 _NO_GRAIN = object()
+_MONITOR_MARKET_FIELDS = (("rv.mid_3y_dm", "bps"), ("rv.Δ1M", "pts"), ("rv.mid_ytm", "%"))
+_MONITOR_RATIO_FIELDS = (
+    ("cp1.ratio.net_debt_to_ebitda", "x"),
+    ("cp1.ratio.ebitda_margin", "%"),
+    ("cp1.ratio.total_debt_to_ebitda", "x"),
+    ("cp1.ratio.ebitda_to_cash_interest", "x"),
+)
+_MONITOR_MARKET_SPECS = tuple(
+    (field, unit, (spec.id, *spec.aliases), spec.row_keys)
+    for field, unit in _MONITOR_MARKET_FIELDS
+    for spec in (vocab.resolve(field),)
+)
+_MONITOR_RATIO_SPECS = tuple(
+    (field, unit, (spec.id, *spec.aliases), spec.row_keys)
+    for field, unit in _MONITOR_RATIO_FIELDS
+    for spec in (vocab.resolve(field),)
+)
+_NON_MAPPINGS = (str, int, float, bool, Decimal, list, tuple, date)
+_JSON_PASSTHROUGH = (str, int, bool, type(None))
 
 type PortfolioKey = tuple[str, str, str]
 type Register = Callable[[Row], str]
@@ -50,20 +69,38 @@ type SeriesCells = Mapping[tuple[str, str], Mapping[str, Row]]
 type _MedianObservation = tuple[Row, str, Decimal, object]
 
 
+@dataclass(frozen=True, slots=True)
+class _MonitorExtract:
+    records: dict[str, dict[int, object]]
+    market_nums: dict[str, dict[int, Decimal | None]]
+    ratio_obs: dict[str, dict[int, _MedianObservation | None]]
+
+
+def _json_safe_slow(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return str(value) if value.is_finite() else None
+    if isinstance(value, float):
+        return value if isfinite(value) else None
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [json_safe(item) for item in value]
+    return value
+
+
 def json_safe(value: Any) -> Any:
     kind = type(value)
-    if kind is not str and kind is not int and kind is not bool and value is not None:
-        if isinstance(value, Decimal):
-            return str(value) if value.is_finite() else None
-        if isinstance(value, float) and not isfinite(value):
-            return None
-        if isinstance(value, date):
-            return value.isoformat()
-        if kind is dict or isinstance(value, Mapping):
-            return {key: json_safe(item) for key, item in value.items()}
-        if isinstance(value, (tuple, list)):
-            return [json_safe(item) for item in value]
-    return value
+    if kind in _JSON_PASSTHROUGH:
+        return value
+    if kind is dict:
+        return {key: json_safe(item) for key, item in value.items()}
+    if kind is Decimal:
+        return str(value) if value.is_finite() else None
+    if kind is list or kind is tuple:
+        return [json_safe(item) for item in value]
+    return _json_safe_slow(value)
 
 
 def strings(value: object, key: str) -> Sequence[str]:
@@ -88,8 +125,17 @@ def _identity(spec: Row, kind: str) -> PortfolioKey:
     return kind, folder, key
 
 
+def _is_mapping(value: object) -> TypeGuard[Mapping[Any, Any]]:
+    kind = type(value)
+    if kind is dict:
+        return True
+    if value is None or kind in _NON_MAPPINGS:
+        return False
+    return isinstance(value, Mapping)
+
+
 def _mapping(value: object) -> Mapping[Any, Any]:
-    return value if type(value) is dict or isinstance(value, Mapping) else {}
+    return value if _is_mapping(value) else {}
 
 
 def _reference(container: object, identity: PortfolioKey) -> Any:
@@ -135,8 +181,11 @@ def _issuer_key(row: Row) -> str:
     return str(row.get("issuerKey") or row["key"])
 
 
-def _operand(row: Row, field: str, value: Decimal, unit: str, period: str | None) -> Row:
-    record = _mapping(qe._field_record(row, field, period))
+def _format_operand(
+    row: Row, field: str, value: Decimal, axis: tuple[str, str | None], raw_record: object
+) -> Row:
+    unit, period = axis
+    record = _mapping(raw_record)
     rv = _mapping(row.get("rv"))
     source = record.get("source") or record.get("basis")
     if not source and field.startswith(("cp1.", "cp2.")) and row.get("runFolder"):
@@ -166,15 +215,23 @@ def _operand(row: Row, field: str, value: Decimal, unit: str, period: str | None
     }
 
 
+def _operand(row: Row, field: str, value: Decimal, unit: str, period: str | None) -> Row:
+    raw_record = qe._field_record(row, field, period)
+    return _format_operand(row, field, value, (unit, period), raw_record)
+
+
 def _median_cell(
     items: Sequence[_MedianObservation],
     unit: str,
     register: Register | None,
     period: str | None = None,
+    records: Mapping[str, Mapping[int, object]] | None = None,
 ) -> Row:
     count = len(items)
+    if count < 3:
+        return {"count": count, "value": None}
     grains = {grain for _, _, _, grain in items}
-    if count < 3 or len(grains) != 1 or None in grains:
+    if len(grains) != 1 or None in grains:
         return {"count": count, "value": None}
     values = sorted(value for _, _, value, _ in items)
     left, right = Fraction(values[(count - 1) // 2]), Fraction(values[count // 2])
@@ -188,30 +245,176 @@ def _median_cell(
         "x": "ROUND_HALF_UP to 0.01x",
         "pts": "Exact price points",
     }[unit]
+    field_records = records.get(items[0][1]) if records is not None else None
+    operands = [
+        _format_operand(row, field, value, (unit, period), field_records[id(row)])
+        if field_records is not None and id(row) in field_records
+        else _operand(row, field, value, unit, period)
+        for row, field, value, _ in items
+    ]
     trace_id = register(
         {
             "formula": "Median of one observation per issuer",
             "rounding": rounding,
-            "operands": [
-                _operand(row, field, value, unit, period) for row, field, value, _ in items
-            ],
+            "operands": operands,
         }
     )
     return dict(cell, traceId=trace_id)
 
 
+def _first_present(data: Mapping[Any, Any] | None, keys: tuple[str, ...]) -> object:
+    if data is not None:
+        for key in keys:
+            if key in data:
+                return data[key]
+    return None
+
+
+def _ratio_data_map(row: Row, period: str | None) -> Mapping[Any, Any] | None:
+    ratios = row.get("ratios")
+    if _is_mapping(ratios) and period in ratios:
+        raw = ratios[period]
+    else:
+        cp1 = row.get("cp1")
+        if not _is_mapping(cp1):
+            return None
+        if period in (None, ""):
+            raw = cp1.get("ratio")
+        else:
+            periods = cp1.get("ratios")
+            raw = periods.get(period) if _is_mapping(periods) else None
+    return raw if _is_mapping(raw) else None
+
+
+def _extract_market_record(
+    row: Row, names: tuple[str, ...], row_keys: tuple[str, ...], rv_map: Mapping[Any, Any] | None
+) -> object:
+    for name in names:
+        if name in row:
+            return row[name]
+    if rv_map is None:
+        return None
+    if len(row_keys) == 1:
+        return rv_map.get(row_keys[0])
+    return _first_present(rv_map, row_keys)
+
+
+def _extract_ratio_record(
+    row: Row,
+    names_keys: tuple[tuple[str, ...], tuple[str, ...]],
+    period: str | None,
+    ratio_map: Mapping[Any, Any] | None,
+) -> object:
+    names, row_keys = names_keys
+    nested = (
+        ratio_map.get(row_keys[0])
+        if ratio_map is not None and len(row_keys) == 1
+        else _first_present(ratio_map, row_keys)
+    )
+    if period not in (None, ""):
+        return nested
+    for name in names:
+        if name in row:
+            return row[name]
+    return nested
+
+
+def _market_number(record: object, unit: str) -> Decimal | None:
+    value = record.get("value") if _is_mapping(record) else record
+    if unit == "%" and isinstance(value, str):
+        value = value.strip().removesuffix("%")
+    return qe._number(value)
+
+
+def _parse_ratio_obs(
+    row: Row,
+    field_unit: tuple[str, str],
+    raw_record: object,
+    period_grain: tuple[str, ...] | None,
+    validated_grains: dict[tuple[Any, ...], analytics.CohortKey],
+) -> _MedianObservation | None:
+    field, unit = field_unit
+    record = _mapping(raw_record)
+    raw_grain = record.get("cohort_key")
+    grain = raw_grain if type(raw_grain) is tuple else tuple(raw_grain or ())
+    if not grain or (raw := record.get("value")) is None:
+        return None
+    try:
+        validated = validated_grains.get(grain)
+    except TypeError:
+        # A grain containing a list or mapping cannot be a string-only cohort key.
+        return None
+    if validated is None:
+        if (validated := qe._period_grain(grain, period_grain or grain[:2])) is None:
+            return None
+        validated_grains[grain] = validated
+    raw_unit = record.get("unit")
+    stated = raw_unit if raw_unit in ("x", "%") else str(raw_unit or unit).strip().lower()
+    if unit == "%" and isinstance(raw, str):
+        raw = raw.strip().removesuffix("%")
+    number = qe._number(raw)
+    if number is not None and stated == "fraction" and unit == "%":
+        number = analytics._decimal(Fraction(number) * 100)
+        stated = "%"
+    grain_out = validated if stated == unit else None
+    return (row, field, number, grain_out) if number is not None else None
+
+
+def _extract_monitor(eligible: Sequence[Row], period: str | None) -> _MonitorExtract:
+    records: dict[str, dict[int, object]] = {
+        field: {} for field, _, _, _ in (*_MONITOR_MARKET_SPECS, *_MONITOR_RATIO_SPECS)
+    }
+    records["rating.rank"] = {}
+    market_nums: dict[str, dict[int, Decimal | None]] = {
+        field: {} for field, _, _, _ in _MONITOR_MARKET_SPECS
+    }
+    ratio_obs: dict[str, dict[int, _MedianObservation | None]] = {
+        field: {} for field, _, _, _ in _MONITOR_RATIO_SPECS
+    }
+    period_grain = tuple(period.split(":")) if period else None
+    validated_grains: dict[tuple[Any, ...], analytics.CohortKey] = {}
+    for row in eligible:
+        rid = id(row)
+        rv_raw = row.get("rv")
+        rv_map = rv_raw if _is_mapping(rv_raw) else None
+        for field, unit, names, row_keys in _MONITOR_MARKET_SPECS:
+            record = _extract_market_record(row, names, row_keys, rv_map)
+            records[field][rid] = record
+            market_nums[field][rid] = _market_number(record, unit)
+        rmap = _ratio_data_map(row, period)
+        for field, unit, names, row_keys in _MONITOR_RATIO_SPECS:
+            record = _extract_ratio_record(row, (names, row_keys), period, rmap)
+            records[field][rid] = record
+            ratio_obs[field][rid] = _parse_ratio_obs(
+                row, (field, unit), record, period_grain, validated_grains
+            )
+        if type(rank := row.get("ratingRank")) is int and 1 <= rank <= 23:
+            records["rating.rank"][rid] = rank
+    return _MonitorExtract(records, market_nums, ratio_obs)
+
+
 def _market_items(
-    rows: Sequence[Row], field: str, unit: str, *, kpi: bool = False
+    rows: Sequence[Row],
+    field: str,
+    unit: str,
+    *,
+    kpi: bool = False,
+    extracted: _MonitorExtract | None = None,
 ) -> list[_MedianObservation]:
     out = []
     spec = vocab.resolve(field)
     grain: object = _NO_GRAIN
+    field_records = extracted.records[field] if extracted is not None else None
+    field_nums = extracted.market_nums[field] if extracted is not None else None
     for row in rows:
-        record = vocab.row_record(row, spec, None)
-        value = record.get("value") if isinstance(record, Mapping) else record
-        if unit == "%" and isinstance(value, str):
-            value = value.strip().removesuffix("%")
-        if (number := qe._number(value)) is not None:
+        if field_records is not None and field_nums is not None:
+            rid = id(row)
+            record = field_records[rid]
+            number = field_nums[rid]
+        else:
+            record = vocab.row_record(row, spec, None)
+            number = _market_number(record, unit)
+        if number is not None:
             measure: object = None
             # A mixed grain withholds the median; the remaining points only affect its count.
             if grain is not None:
@@ -240,28 +443,15 @@ def _ratio_items(
     spec = vocab.resolve(field)
     validated_grains: dict[tuple[Any, ...], analytics.CohortKey] = {}
     for row in rows:
-        record = _mapping(vocab.row_record(row, spec, period))
-        grain = tuple(record.get("cohort_key") or ())
-        if not grain or (raw := record.get("value")) is None:
-            continue
-        try:
-            validated = validated_grains.get(grain)
-        except TypeError:
-            # A grain containing a list or mapping cannot be a string-only cohort key.
-            continue
-        if validated is None:
-            if (validated := qe._period_grain(grain, period_grain or grain[:2])) is None:
-                continue
-            validated_grains[grain] = validated
-        stated = str(record.get("unit") or unit).strip().lower()
-        if unit == "%" and isinstance(raw, str):
-            raw = raw.strip().removesuffix("%")
-        number = qe._number(raw)
-        if number is not None and stated == "fraction" and unit == "%":
-            number = analytics._decimal(Fraction(number) * 100)
-            stated = "%"
-        if number is not None:
-            out.append((row, field, number, validated if stated == unit else None))
+        obs = _parse_ratio_obs(
+            row,
+            (field, unit),
+            vocab.row_record(row, spec, period),
+            period_grain,
+            validated_grains,
+        )
+        if obs is not None:
+            out.append(obs)
     return out
 
 
@@ -302,15 +492,23 @@ def _medians(
     fields: Sequence[tuple[str, str, str]],
     period: str | None,
     register: Register,
+    extracted: _MonitorExtract | None = None,
 ) -> Row:
+    records = extracted.records if extracted is not None else None
+    ratio_obs = extracted.ratio_obs if extracted is not None else None
     return {
         key: _median_cell(
-            _market_items(members, field, unit)
+            _market_items(members, field, unit, extracted=extracted)
             if field.startswith("rv.")
-            else _ratio_items(members, field, unit, period),
+            else (
+                [obs for row in members if (obs := ratio_obs[field].get(id(row))) is not None]
+                if ratio_obs is not None
+                else _ratio_items(members, field, unit, period)
+            ),
             unit,
             register,
             None if field.startswith("rv.") else period,
+            records,
         )
         for key, field, unit in fields
     }
@@ -328,8 +526,15 @@ def _factor_means(members: Sequence[Row], register: Register, classified: bool) 
         value = mean.value if classified else None
         cell = {"label": key, "count": mean.scored, "value": value}
         if value is not None:
+            field = f"cp2.factor.{key}"
             operands = [
-                _operand(row, f"cp2.factor.{key}", Decimal(score), "score", None)
+                _format_operand(
+                    row,
+                    field,
+                    Decimal(score),
+                    ("score", None),
+                    row[field] if field in row else factors.get(key),
+                )
                 for row, (_, factors) in zip(members, scores, strict=True)
                 if type(score := factors.get(key)) is int and 1 <= score <= 5
             ]
@@ -346,7 +551,11 @@ def _factor_means(members: Sequence[Row], register: Register, classified: bool) 
 
 
 def _grouped_monitor(
-    rows: Sequence[Row], rv_loaded: bool, period: str | None, register: Register
+    rows: Sequence[Row],
+    rv_loaded: bool,
+    period: str | None,
+    register: Register,
+    extracted: _MonitorExtract | None = None,
 ) -> Row:
     sectors: dict[str, list[Row]] = {}
     buckets: dict[str, list[Row]] = {}
@@ -360,7 +569,11 @@ def _grouped_monitor(
                 "total": len(group),
                 "factors": _factor_means(group, register, sector != "Unclassified"),
                 "medians": _medians(
-                    group, _SECTOR_METRICS if rv_loaded else _SECTOR_METRICS[:2], period, register
+                    group,
+                    _SECTOR_METRICS if rv_loaded else _SECTOR_METRICS[:2],
+                    period,
+                    register,
+                    extracted,
                 ),
             }
             for sector, group in sorted(sectors.items())
@@ -369,7 +582,7 @@ def _grouped_monitor(
             {
                 "bucket": bucket,
                 "total": len(buckets[bucket]),
-                "medians": _medians(buckets[bucket], _BUCKET_METRICS, period, register),
+                "medians": _medians(buckets[bucket], _BUCKET_METRICS, period, register, extracted),
             }
             for bucket in _BUCKETS
             if bucket in buckets
@@ -377,19 +590,26 @@ def _grouped_monitor(
     }
 
 
-def _kpi_medians(rows: Sequence[Row], rated: Sequence[Row], register: Register) -> Row:
+def _kpi_medians(
+    rows: Sequence[Row],
+    rated: Sequence[Row],
+    register: Register,
+    extracted: _MonitorExtract | None = None,
+) -> Row:
+    records = extracted.records if extracted is not None else None
+    dm_items = _market_items(rows, "rv.mid_3y_dm", "bps", kpi=True, extracted=extracted)
+    chg_items = _market_items(rows, "rv.Δ1M", "pts", kpi=True, extracted=extracted)
+    rank_items: list[_MedianObservation] = [
+        (row, "rating.rank", Decimal(row["ratingRank"]), "rank") for row in rated
+    ]
     values: list[tuple[str, list[_MedianObservation], str]] = [
-        ("medianDm", _market_items(rows, "rv.mid_3y_dm", "bps", kpi=True), "bps"),
-        ("medianChange", _market_items(rows, "rv.Δ1M", "pts", kpi=True), "pts"),
-        (
-            "medianRank",
-            [(row, "rating.rank", Decimal(row["ratingRank"]), "rank") for row in rated],
-            "rank",
-        ),
+        ("medianDm", dm_items, "bps"),
+        ("medianChange", chg_items, "pts"),
+        ("medianRank", rank_items, "rank"),
     ]
     result: dict[str, Any] = {}
     for name, items, unit in values:
-        cell = _median_cell(items, unit, register)
+        cell = _median_cell(items, unit, register, records=records)
         value = cell["value"]
         result[name] = (
             int(value + Decimal("0.5")) if value is not None and unit == "rank" else value
@@ -400,11 +620,15 @@ def _kpi_medians(rows: Sequence[Row], rated: Sequence[Row], register: Register) 
 
 
 def _monitor_summary(
-    rows: Sequence[Row], eligible: Sequence[Row], rv_loaded: bool, register: Register
+    rows: Sequence[Row],
+    eligible: Sequence[Row],
+    rv_loaded: bool,
+    register: Register,
+    extracted: _MonitorExtract | None = None,
 ) -> Row:
     rated = [r for r in eligible if type(rank := r.get("ratingRank")) is int and 1 <= rank <= 23]
     return {
-        **_kpi_medians(eligible, rated, register),
+        **_kpi_medians(eligible, rated, register, extracted),
         "rated": len(rated),
         "outlooks": Counter(mark for r in rated if (mark := _outlook(r))),
         "runStates": Counter(r["runState"] for r in rows if "runState" in r),
@@ -679,6 +903,8 @@ def monitor_context(
                 _factorBases=source.get("_factorBases"),
                 _marketSource=source.get("_marketSource"),
             )
+    if spec.get("mode") != "instruments":
+        seen = dict(sorted(seen.items()))
     issuers = list(seen.values())
     eligible = (
         issuers
@@ -696,6 +922,7 @@ def monitor_context(
     rating_rows = {_issuer_key(row): row for row in eligible}
     rating_matches = [row for row in matches if _issuer_key(row) in rating_rows]
     rating_context = _RatingContext(rating_rows, weights or {}, portfolio or {}, register)
+    extracted = _extract_monitor(eligible, spec.get("periodKey"))
     return {
         "portfolioSummary": portfolio,
         "signalState": payload.get("signalState"),
@@ -705,8 +932,8 @@ def monitor_context(
             if key in stories
         },
         "monitor": dict(
-            _monitor_summary(issuers, eligible, rv_loaded, register),
-            **_grouped_monitor(eligible, rv_loaded, spec.get("periodKey"), register),
+            _monitor_summary(issuers, eligible, rv_loaded, register, extracted),
+            **_grouped_monitor(eligible, rv_loaded, spec.get("periodKey"), register, extracted),
             indexStatistics=payload.get("indexStatistics", ()),
             excludedCount=len(issuers) - len(eligible),
             ratingTransitions=_history_context(history, rating_matches, rating_context),

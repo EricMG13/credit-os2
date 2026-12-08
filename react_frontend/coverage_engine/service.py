@@ -1,11 +1,12 @@
 """Authorize and serve Coverage reads from retained caller snapshots."""
 
 import json
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from contextlib import suppress
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from hashlib import sha256
@@ -29,6 +30,26 @@ type Context = tuple[Row, Row]
 type Trace = tuple[str, Row, Row, Row | bytes]
 type SnapshotBuild = tuple[SnapshotKey, Callable[[], Mapping[str, Any]]]
 type _EncFn = Callable[[Any, int], bytes | None]
+_MONITOR_CACHE_LIMIT = 128
+
+
+def _json_key_default(value: object) -> object:
+    return {"decimal": str(value)} if isinstance(value, Decimal) else str(value)
+
+
+def _clone_monitor(value: Any) -> Any:
+    kind = type(value)
+    if kind in (str, int, float, bool, Decimal, date, datetime, type(None)):
+        return value
+    if kind is dict:
+        return {k: _clone_monitor(v) for k, v in value.items()}
+    if kind is Counter:
+        return Counter({k: _clone_monitor(v) for k, v in value.items()})
+    if kind is list:
+        return [_clone_monitor(v) for v in value]
+    if kind is tuple:
+        return tuple(_clone_monitor(v) for v in value)
+    return deepcopy(value)
 
 
 @dataclass(frozen=True)
@@ -37,6 +58,7 @@ class _ScopedRows:
     projected: tuple[Row, ...]
     unavailable: tuple[tuple[str, str], ...]
     duplicate_keys: frozenset[tuple[str, str]] = frozenset()
+    duplicate_issuers: bool = False
 
 
 def _checked[T](items: Iterable[T]) -> Iterable[T]:
@@ -85,6 +107,9 @@ class CoverageService:
     # Scope projections and the sector index share a cap independent of encoded rows.
     _row_json: dict[tuple[str, str], dict[Any, Any]] = field(default_factory=dict, init=False)
     _row_bytes: dict[tuple[str, str], dict[Any, bytes]] = field(default_factory=dict, init=False)
+    _monitor_cache: dict[tuple[str, str], OrderedDict[tuple[Any, ...], Row]] = field(
+        default_factory=dict, init=False
+    )
     _last_stamp: datetime | None = field(default=None, init=False)
     _lock: Lock = field(default_factory=Lock, init=False)
 
@@ -95,7 +120,12 @@ class CoverageService:
             return None
 
     def _prune(self) -> None:
-        gens = set(self._traces) | set(self._row_json) | set(self._row_bytes)
+        gens = (
+            set(self._traces)
+            | set(self._row_json)
+            | set(self._row_bytes)
+            | set(self._monitor_cache)
+        )
         revs = {r for r, _ in gens}.union(self._latest_by_principal.values())
         live = {r: e.created_at for r in revs if (e := self._live(r)) is not None}
         for generation in gens:
@@ -103,6 +133,7 @@ class CoverageService:
                 self._traces.pop(generation, None)
                 self._row_json.pop(generation, None)
                 self._row_bytes.pop(generation, None)
+                self._monitor_cache.pop(generation, None)
         for owner, rev in list(self._latest_by_principal.items()):
             if rev not in live:
                 del self._latest_by_principal[owner]
@@ -280,9 +311,6 @@ class CoverageService:
             if (hit := self._row_json.get(gen, {}).get(key)) is not None:
                 return cast(_ScopedRows, hit)
         scoped = self._project_scope(tuple(self._rows(principal, entry, ctx[0])), ctx[1], inst)
-        keys = ((str(r.get("issuerKey") or ""), r.get("key")) for r in scoped.projected)
-        counts = Counter((owner, key) for owner, key in keys if isinstance(key, str))
-        scoped = replace(scoped, duplicate_keys=frozenset(k for k, n in counts.items() if n > 1))
         with self._lock:
             if self.ring.is_live(*gen) and len(c := self._row_json.setdefault(gen, {})) < 4096:
                 c[key] = scoped
@@ -292,7 +320,81 @@ class CoverageService:
     def _project_scope(rows: tuple[Row, ...], ref: Row, instruments: bool) -> _ScopedRows:
         projected = tuple(_checked(project.project_rows(rows, ref, instruments)))
         unavailable = tuple((f["id"], f["reason"]) for f in project.unavailable_fields(projected))
-        return _ScopedRows(rows, projected, unavailable)
+        keys = ((str(r.get("issuerKey") or ""), r.get("key")) for r in projected)
+        counts = Counter((owner, key) for owner, key in keys if isinstance(key, str))
+        duplicate_keys = frozenset(k for k, n in counts.items() if n > 1)
+        issuer_keys = {str(r.get("issuerKey") or r.get("key") or "") for r in projected}
+        duplicate_issuers = not instruments and len(issuer_keys) < len(projected)
+        return _ScopedRows(rows, projected, unavailable, duplicate_keys, duplicate_issuers)
+
+    @staticmethod
+    def _monitor_key(
+        owner: str,
+        watchlist: Row | None,
+        context: Context,
+        normalized: Row,
+        flags: tuple[bool, bool],
+    ) -> tuple[Any, ...]:
+        instruments, include_sort = flags
+        watchlist_revision = watchlist["revision"] if watchlist is not None else None
+        projection_scope_key = json.dumps(context[0], sort_keys=True, default=_json_key_default)
+        recommendation_ref_key = json.dumps(context[1], sort_keys=True, default=_json_key_default)
+        sort_key = (
+            json.dumps(normalized.get("sort") or [], sort_keys=True, default=_json_key_default)
+            if include_sort
+            else None
+        )
+        cohort_spec = {
+            "filter": normalized.get("filter"),
+            "search": normalized.get("search") or "",
+            "periodKey": normalized.get("periodKey") or None,
+            "includeUnverified": normalized.get("includeUnverified") is True,
+        }
+        cohort_spec_key = json.dumps(cohort_spec, sort_keys=True, default=_json_key_default)
+        return (
+            owner,
+            watchlist_revision,
+            projection_scope_key,
+            recommendation_ref_key,
+            instruments,
+            sort_key,
+            cohort_spec_key,
+        )
+
+    def _get_or_build_monitor(
+        self,
+        entry: SnapshotEntry,
+        context: Context,
+        key: tuple[Any, ...],
+        build: Callable[[project.Register], Row],
+    ) -> Row:
+        generation = entry.revision, entry.created_at
+        owner = entry.payload["_coveragePrincipal"]
+        cached: Row | None = None
+        with self._lock:
+            if (
+                generation in self._traces
+                and (gen_cache := self._monitor_cache.get(generation)) is not None
+                and (hit := gen_cache.get(key)) is not None
+            ):
+                if not self.ring.is_live(*generation):
+                    self._prune()
+                    raise SnapshotExpired(self._latest_by_principal.get(owner, ""), entry.revision)
+                gen_cache.move_to_end(key)
+                cached = hit
+        if cached is not None:
+            return cast(Row, _clone_monitor(cached))
+        register = partial(self._register, entry, context)
+        built = build(register)
+        stored = cast(Row, _clone_monitor(built))
+        with self._lock:
+            if self.ring.is_live(*generation) and generation in self._traces:
+                gen_cache = self._monitor_cache.setdefault(generation, OrderedDict())
+                gen_cache[key] = stored
+                gen_cache.move_to_end(key)
+                while len(gen_cache) > _MONITOR_CACHE_LIMIT:
+                    gen_cache.popitem(last=False)
+        return cast(Row, _clone_monitor(built))
 
     def _query_impl(
         self, principal: Principal, payload: Row
@@ -328,11 +430,14 @@ class CoverageService:
         data["unavailableFields"] = [
             {"id": field, "reason": reason} for field, reason in scoped.unavailable
         ]
-        data.update(
-            project.monitor_context(
-                entry, scope, (scoped.source, result.rows), normalized, register
-            )
+        include_sort = instruments or bool(scoped.duplicate_keys) or scoped.duplicate_issuers
+        monitor_key = self._monitor_key(
+            owner, watchlist, context, normalized, (instruments, include_sort)
         )
+        build_monitor = partial(
+            project.monitor_context, entry, scope, (scoped.source, result.rows), normalized
+        )
+        data.update(self._get_or_build_monitor(entry, context, monitor_key, build_monitor))
         if scope["kind"] == "all":
             result.excluded_counts["marketOnly"] = entry.payload.get("marketOnlyCount", 0)
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
