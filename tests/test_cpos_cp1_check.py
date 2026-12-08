@@ -2166,3 +2166,78 @@ def test_the_first_table_that_states_a_figure_may_be_a_chart_on_the_adjusted_nam
     assert any(
         "`Period table` row `FY2024`" in i and "`Chart data: leverage` states" in i for i in issues
     ), issues
+
+
+def test_t44_gross_profit_transposition_is_refused_while_valid_periods_pass():
+    # ALSN-shape income statement: FY2024 transposed Cost of sales (1547 instead of 1696),
+    # while FY2025, 9M 2025, and 9M 2026 are arithmetically exact.
+    header = ["Line item", "FY2024", "FY2025", "9M 2025", "9M 2026", "Unit", "Basis", "Source"]
+    rows = [
+        ["Net sales", "3225", "3010", "2250", "2310", UNIT, BASIS, "10-K"],
+        ["Cost of sales", "1547", "1547", "1150", "1180", UNIT, BASIS, "10-K"],
+        ["Gross profit", "1529", "1463", "1100", "1130", UNIT, BASIS, "10-K"],
+        ["EBITDA (Reported)", "800", "750", "560", "590", UNIT, BASIS, "10-K"],
+    ]
+    text = "## Findings\n\n" + table("T4.4 Income statement", header, rows) + "\n"
+    issues = [i for i in check.cp1_issues(text) if "Gross profit" in i or "T4.4" in i]
+    gp_issues = [i for i in issues if "Gross profit" in i]
+    assert len(gp_issues) == 1, gp_issues
+    named(gp_issues[0], "T4.4 Income statement", "FY2024", "1529", "1,678", "149")
+    assert "FY2025" not in gp_issues[0]
+    assert "9M 2025" not in gp_issues[0]
+    assert "9M 2026" not in gp_issues[0]
+
+
+@pytest.mark.parametrize(
+    ("rev", "cost", "gp", "refused"),
+    [
+        ("3,225", "1,696", "1,529", False),
+        ("3,225", "-1,696", "1,529", False),
+        ("3,225", "-1,547", "1,529", True),
+        ("100.4", "40.3", "60.1", False),
+        ("100.4", "40.2", "60.1", True),
+        ("3,225", "Not supplied: not broken out", "1,529", False),
+        ("3,225", "1,696", "Not calculable: omitted", False),
+    ],
+)
+def test_t44_gross_profit_handles_sign_conventions_rounding_and_gaps(rev, cost, gp, refused):
+    income = {
+        "Net sales": (rev, "3,010"),
+        "Cost of sales": (cost, "1,547"),
+        "Gross profit": (gp, "1,463"),
+        "EBITDA (Reported)": ("3,813", "3,148"),
+    }
+    issues = [i for i in _cp1_issues(build(income=income)) if "Gross profit" in i]
+    assert bool(issues) is refused, issues
+    if refused:
+        named(issues[0], "T4.4 Income statement", "FY2024", "difference")
+
+
+def test_t44_gross_profit_aliases_and_mixed_units_are_checked():
+    income = {
+        "Total revenue": ("3,225", "3,010"),
+        "Cost of goods sold": ("1,547", "1,547"),
+        "Gross profit": ("1,529", "1,463"),
+        "EBITDA (Reported)": ("3,813", "3,148"),
+    }
+    issues = [i for i in _cp1_issues(build(income=income)) if "Gross profit" in i]
+    assert len(issues) == 1, issues
+    named(issues[0], "FY2024", "1,678", "1,529")
+
+    # Mixed thousands/millions in T4.4: 3,225m - 1,696,000k = 1,529m passes; 1,547,000k fails.
+    base = build(
+        income={
+            "Revenue": ("3,225", "3,010"),
+            "Cost of revenue": ("1,696,000", "1,547,000"),
+            "Gross profit": ("1,529", "1,463"),
+            "EBITDA (Reported)": ("3,813", "3,148"),
+        }
+    ).replace(
+        "| Cost of revenue | 1,696,000 | 1,547,000 | USD millions |",
+        "| Cost of revenue | 1,696,000 | 1,547,000 | USD thousands |",
+    )
+    assert [i for i in _cp1_issues(base) if "Gross profit" in i] == []
+    bad = base.replace("| 1,696,000 | 1,547,000 |", "| 1,547,000 | 1,547,000 |")
+    mixed_issues = [i for i in _cp1_issues(bad) if "Gross profit" in i]
+    assert len(mixed_issues) == 1, mixed_issues
+    named(mixed_issues[0], "FY2024", "in millions", "1,529")
