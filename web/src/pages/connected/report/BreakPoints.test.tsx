@@ -443,3 +443,109 @@ it("keeps only the first and last axis tick label below the width that fits them
     expect(middle.className).toContain("@2xl:block");
   }
 });
+
+const ALSN_BREAK_HEADERS = [
+  "Break ID",
+  "Break",
+  "Rank",
+  "EBITDA decline at break",
+  "EBITDA at break (USD million)",
+  "Basis of level",
+  "Category",
+  "Source",
+];
+
+const ALSN_BREAK_ROWS = [
+  [
+    "B1",
+    "Gross leverage reaches 4.0x watch level",
+    "1",
+    "0.1718 (17.18%)",
+    "1003",
+    "House rubric boundary",
+    "Analyst Interpretation",
+    "Fundamental credit (CP-2)",
+  ],
+  [
+    "B2",
+    "Net leverage reaches 4.0x watch level",
+    "2",
+    "0.2744 (27.44%)",
+    "878.75",
+    "Same rubric boundary",
+    "Analyst Interpretation",
+    "calculation D30",
+  ],
+  [
+    "B3",
+    "Cash interest cover reaches 4.0x watch level",
+    "3",
+    "0.3889 (38.89%)",
+    "740",
+    "Rubric cover boundary",
+    "Analyst Interpretation",
+    "calculation D34",
+  ],
+  [
+    "B4",
+    "Free cash flow reaches zero",
+    "4",
+    "0.6862 (68.62%); 0.6722 (67.22%) with the 9.18% rate rise",
+    "380",
+    "Working capital held at base",
+    "Calculation",
+    "calculation D27; calculation D36",
+  ],
+  [
+    "B5",
+    "EBITDA equals cash interest",
+    "5",
+    "0.8472 (84.72%)",
+    "185",
+    "Interest held at base",
+    "Calculation",
+    "calculation D29",
+  ],
+];
+
+it("reads ALSN T2DS.6 Break points, parsing primary base decline before semicolon and keeping full written cell in table", () => {
+  const data = breakPointView(entry("T2DS.6 Break points", ALSN_BREAK_HEADERS, ALSN_BREAK_ROWS));
+  if (!data) throw new Error("ALSN T2DS.6 Break points was rejected");
+  render(<BreakPoints data={data} href={(line) => `#evidence/${String(line)}`} />);
+  const figure = within(tile()).getByRole("img");
+  expect(figure.querySelector('[data-decline="0.1718"]')).not.toBeNull();
+  expect(figure.querySelector('[data-decline="0.6862"]')).not.toBeNull();
+  expect(figure.querySelector('[data-decline="0.8472"]')).not.toBeNull();
+  expect(within(figure).getByText("17.18%", { exact: true })).toBeInTheDocument();
+  expect(within(figure).getByText("68.62%", { exact: true })).toBeInTheDocument();
+  fireEvent.click(within(tile()).getByRole("button", { name: "Table" }));
+  expect(
+    within(tile()).getByRole("cell", {
+      name: "0.6862 (68.62%); 0.6722 (67.22%) with the 9.18% rate rise",
+    }),
+  ).toBeInTheDocument();
+});
+
+it("rejects mismatched parenthetical declines in ALSN T2DS.6 Break points", () => {
+  const firstRow = ALSN_BREAK_ROWS[0];
+  if (!firstRow) throw new Error("missing ALSN_BREAK_ROWS[0]");
+  const rows = [
+    firstRow,
+    [
+      "B2",
+      "Net leverage reaches 4.0x watch level",
+      "2",
+      "0.10 (25%)",
+      "878.75",
+      "Same rubric boundary",
+      "Analyst Interpretation",
+      "calculation D30",
+    ],
+  ];
+  const data = breakPointView(entry("T2DS.6 Break points", ALSN_BREAK_HEADERS, rows));
+  if (!data) throw new Error("ALSN T2DS.6 Break points was rejected");
+  render(<BreakPoints data={data} href={(line) => `#evidence/${String(line)}`} />);
+  const figure = within(tile()).getByRole("img");
+  expect(figure.querySelectorAll("[data-decline]")).toHaveLength(1);
+  expect(within(figure).getByText("0.10 (25%)")).toBeInTheDocument();
+});

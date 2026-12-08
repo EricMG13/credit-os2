@@ -351,3 +351,42 @@ it("phone: a mark opens its table row, and the axis range is still dated", () =>
   expect(document.querySelector("[data-axis-end='start']")).toHaveTextContent("20 Jan 2026"); // §1.1.
   expect(document.querySelector("[data-axis-end='end']")).toHaveTextContent("Q4-26");
 });
+
+it("C-11: supports a 2-event ancient historical prefix inside the Earlier zone without overflowing its lane", () => {
+  laidOutAt(900);
+  const axis = draw(
+    [
+      row("1915", "year", "Business founded", "Historical"),
+      row("1929", "year", "Acquired by parent", "Historical"),
+      row("2016-09-23", "day", "Refinancing closed", "Historical"),
+      row("2027-11-15", "day", "2027 Notes maturity", "Scheduled"),
+    ],
+    "2026-09-30",
+  );
+  const earlierCol = document.querySelector("[data-earlier-column]");
+  const earlierLane = document.querySelector("[data-earlier-lane='Historical']");
+  expect(earlierCol).not.toBeNull();
+  expect(earlierLane?.contains(axis.getByRole("button", { name: /^Business founded,/ }))).toBe(
+    true,
+  );
+  expect(earlierLane?.contains(axis.getByRole("button", { name: /^Acquired by parent,/ }))).toBe(
+    true,
+  );
+  const historicalLane = screen.getByRole("group", { name: "Historical lane" });
+  expect(Number.parseFloat(historicalLane.style.height)).toBeGreaterThanOrEqual(84);
+});
+
+it("C-11: prints a single date in the Earlier range footer when two ancient events share the same date", () => {
+  laidOutAt(900);
+  draw(
+    [
+      row("1915", "year", "Business founded", "Historical"),
+      row("1915", "year", "Original charter", "Historical"),
+      row("2016-09-23", "day", "Refinancing closed", "Historical"),
+      row("2027-11-15", "day", "2027 Notes maturity", "Scheduled"),
+    ],
+    "2026-09-30",
+  );
+  const axis = screen.getByTestId("event-axis");
+  expect(axis.textContent).not.toContain("1915–1915");
+});

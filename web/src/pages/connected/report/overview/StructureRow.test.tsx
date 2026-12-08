@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { evidencePath } from "../../publishedReport";
 import { StructureRow } from "./StructureRow";
 import { entry, rowProps, section, table } from "./rows.fixture";
-import { wallGeometry, wallWidth } from "./structureData";
+import { stackGeometry, wallGeometry, wallWidth } from "./structureData";
 
 afterEach(cleanup);
 
@@ -546,4 +546,70 @@ it("gives a group whose rows state no amount no colour slot", () => {
   const gap = tile.querySelector('[data-gap="Term loan"]');
   expect(gap).not.toBeNull();
   expect((gap as SVGElement).style.fill).toBe("");
+});
+
+it("C-09: expands Maturity wall viewBox height so a 3-line wrapped caption never clips past the bottom", () => {
+  const { wall } = wallOf([
+    ["FY2026", "500", "US$m", ""],
+    ["FY2027", "400", "US$m", ""],
+    ["FY2028", "300", "US$m", ""],
+    ["FY2029", "200", "US$m", ""],
+    ["FY2030", "100", "US$m", ""],
+    ["FY2031", "100", "US$m", ""],
+    ["FY2032", "100", "US$m", ""],
+    ["FY2033", "100", "US$m", ""],
+    ["Maturity not stated", "50", "US$m", ""],
+  ]);
+  const svg = within(wall).getByRole("img");
+  const viewBoxParts = (svg.getAttribute("viewBox") ?? "").split(/\s+/).map(Number);
+  const svgHeight = viewBoxParts[3] ?? 0;
+  const statedTspan = [...wall.querySelectorAll("tspan")].find(
+    (node) => node.textContent.trim() === "stated",
+  );
+  expect(statedTspan).toBeDefined();
+  const captionText = statedTspan?.closest("text");
+  const firstY = Number(captionText?.getAttribute("y") ?? 0);
+  const tspans = [...(captionText?.querySelectorAll("tspan") ?? [])];
+  const lastBaseline = firstY + (tspans.length - 1) * 14;
+  // 12px text needs ~4px below its last baseline for descenders inside the viewBox.
+  expect(svgHeight).toBeGreaterThanOrEqual(lastBaseline + 16);
+});
+
+it("C-09: enforces collision-free vertical spacing for 7 dense debt tranches even when details wrap", () => {
+  const rows = [
+    ["Term loan", "1", "Yes", "505", "1.0", "US$m", ""],
+    ["Incr TL", "2", "Yes", "1,194", "3.4", "US$m", ""],
+    ["RCF", "3", "Yes", "0", "3.4", "US$m", ""],
+    ["2027 Notes", "4", "No", "300", "4.0", "US$m", ""],
+    ["2029 Notes", "5", "No", "500", "5.0", "US$m", ""],
+    ["2031 Notes", "6", "No", "1,000", "7.0", "US$m", ""],
+    ["2033 Notes", "7", "No", "500", "8.0", "US$m", ""],
+  ];
+  const tile = stackOf(rows);
+  const items = [...tile.querySelectorAll("ol > li")] as HTMLElement[];
+  expect(items).toHaveLength(7);
+  const tops = items.map((item) => Number.parseFloat(item.style.top));
+  for (let i = 1; i < tops.length; i += 1) {
+    // A wrapped 2-line caption (22px line1 + 2px gap + 32px line2 = 56px) needs >= 58px spacing.
+    expect((tops[i] ?? 0) - (tops[i - 1] ?? 0)).toBeGreaterThanOrEqual(58);
+  }
+  const svg = within(tile).getByRole("img");
+  const svgHeight = Number(svg.getAttribute("height"));
+  expect(svgHeight).toBeGreaterThanOrEqual((tops.at(-1) ?? 0) + 58);
+
+  // Also verify stackGeometry directly expands height cleanly for dense rows.
+  const geometry = stackGeometry(
+    rows.map(([label, , secured, amt, lev]) => ({
+      label: label ?? "",
+      secured: secured === "Yes",
+      amount: { text: amt ?? "", value: Number((amt ?? "0").replace(/,/g, "")), reason: null },
+      leverage: { text: lev ?? "", value: Number(lev ?? "0"), reason: null },
+    })),
+  );
+  for (let i = 1; i < geometry.segments.length; i += 1) {
+    const prev = geometry.segments[i - 1];
+    const curr = geometry.segments[i];
+    expect((curr?.labelTop ?? 0) - (prev?.labelTop ?? 0)).toBeGreaterThanOrEqual(58);
+  }
+  expect(geometry.height).toBeGreaterThanOrEqual((geometry.segments.at(-1)?.labelTop ?? 0) + 58);
 });

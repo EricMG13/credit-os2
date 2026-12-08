@@ -11,6 +11,38 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** A1: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; A2: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; A3: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; B1 (incl. Recharts/Evidence & Low batch): `agent=mx-feature model=pro fix-rounds=3 gates-first-pass=n`; B2: `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`; B3: `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`.
 - **Not verified:** Weekly CI full suite + 80% global coverage; Windows I/O & no-GIL Python; OS-limit thread exhaustion (`<= 8` threads macOS cap); `mx-adversary` at `xhigh` (ran at coordinator `high`); live paid runs (`USD 0`).
 
+## 2026-12-08 — ALSN live remediation stack #589–#593 (PR manager; no coordinator recorded)
+
+Five stacked PRs from a session no local client claims (owner D449: the PR manager pushes). PR manager fixes, test first:
+#590 CI failure, the D-ORC-008 pins test could not read `SHOCKS`/`SCENARIOS` (`133593831`); #589 code-review Lows
+(`dda0f8fda`); #589 mx-adversary M1 (split key in the compaction KeyReflected message) and M2 (summariser charge booked twice
+across the call boundary) (`c039ee330`), re-review PASS; #593 CP-1 gross profit read "Revenue" before "Total revenue"
+(`0caf7bd4f`, D452). Merged up the stack by merge commits. Gates on the fix commits under `env -i`: quality gate and
+`--checks security` 0; targeted pytest and vitest 0; reviewer probes 0 (idle-timeout case pre-existing, D451).
+
+- ALSN-1 (#589): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (PR manager round: mx-feature, gates-first-pass=y).
+- ALSN-2a (#590): agent=unrecorded fix-rounds=1 gates-first-pass=n (CI failed on the pins test; PR manager round: mx-feature, gates-first-pass=y).
+- ALSN-2b (#591): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
+- ALSN-3 (#592): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
+- ALSN-4 (#593): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (Low fix D452 and pre-merge Medium fix 2f32cca0b, CP-1 gross profit on multi-line statements: mx-feature, gates-first-pass=y; re-review PASS).
+- Lows to the end batch: open-span charge matched by value, two open spans at a boundary. D451 follow-up PR: idle-timeout and summed-path compaction double-booking (pre-existing).
+- Not verified: ALSN browser render and Impeccable (the live run is not on this Mac; CI `proof:connected` covers the fixture); live Copilot event order; full suite (weekly CI).
+
+## 2026-12-08 — Work-PC go-live, PR B: old prompts out, links re-pointed (D336, D446)
+Docs only, stacked on #595: `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` removed; `WORK-PC-INIT-PROMPT.md` renamed unchanged to `docs/audit/2026-11-16-final/work-pc-init-prompt.md`; seven files re-pointed per the brief's disposition table; hash evidence (`provenance.json`, `installed-tools.log`) and dated spec citations untouched. Gates: quality gate 0; repo rules and work-PC delta tests 59 passed; link and anchor check 0 bad. Review: mx-feature, rename pure (sha256 equal), dispositions exact; 1 Medium (a cached quote or unsettled hold must never become a new submission, lost with the old prompt) + 7 Lows → restored in prompt rule 6, P22, P28–P30, R6, R23, R26; coordinator read the fix diff.
+- WPC-B: agent=mx-scaffold fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature).
+- Follow-up: P29 names the `validate-input` kinds, `--as-of` and `--json` (usage-error exit 2 spot-checked); the three 2026-12-05 specs cite the new homes with "(was …)"; SUMMARY explains why the rehearsal evidence hash differs from the moved file. Not verified: P29 fixtures not run.
+
+## 2026-12-08 — Work-PC go-live prompt and checklists, PR A (D334–D347, D445, D446, D448)
+Docs only: `docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md`, five checklists under `docs/work-pc/checklists/`, work-PC-only list in `docs/TODO.md`, README, three links in `WORK-PC-PROMPT.md`. Gates: quality gate 0 (0 lines in scope); repo rules and work-PC delta tests 59 passed; relative link and anchor check 0 bad; size 696. Reviews: mx-advisor on the plan (2 High, 5 Medium applied to the brief); mx-feature review against answer key A1–A14: all rows hold, 1 Medium (office sign-in before gate 4) + 3 Lows → fix round 1 → scoped re-review PASS; credentials read by hand (gitleaks allowlists `docs/work-pc/`).
+- WPC-A: agent=mx-architect fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature). Update for #586 (merged) and open #587–#596: Admin presses Submit, R24 cost hidden from non-admins, R25 launcher typical time, R4/R6 Copilot recovery and 1M tier, S13 Teams light/dark; mx-feature, links 0 bad, 59 passed. REPORT.md saved by the coordinator on owner's word (D448) after a host guard refused the agent's write.
+- Not verified: every work-PC fact (Fusion name and price, Copilot search callability, Playwright policy, share path, IT test address); PR B (old prompt removal, audit rename, remaining link re-points); confidence-review, tournament, sweep and pre-merge review skipped as a docs-only PR (CLAUDE.md).
+
+## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
+Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
+- C4a profile: agent=mx-feature fix-rounds=0 gates-first-pass=y (D443 figure fixes by mx-feature, Lows, no round counted).
+- Not verified: Impeccable on the rendered cards (end of run); context-reply cost with a large state folder; full suite (weekly CI).
+
 ## 2026-12-08 — Last items B2b (#584): RV peer selector, rule D377 (spec §4.2–4.5)
 Gates: quality gate 0; lint-imports 0 (5 kept); 33 selector tests passed (answer key AK-P1–P6, P9–P11, hypothesis properties, edges); mutmut 570/577 killed, 7 equivalent; size 753. Reviews: mx-precise FAIL (order key used FIGI) → fix round 1 → PASS; coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS, 4 Lows parked, Low 1 raised as owner decision D439 (added loans and the three-issuer minimum, needed before B2c); reviewer probe exit 0; /code-review 5 nits, parked.
 - B2.2: agent=mx-feature fix-rounds=1 gates-first-pass=y. CI fix (bandit B101, three asserts → explicit raises): mx-scaffold, no round counted.
@@ -950,41 +982,3 @@ test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge)
 - M2: agent=mx-feature fix-rounds=0 gates-first-pass=n (only the `VERIFICATION.md` markers and the `AGENTS.md` cap, both the coordinator's).
 - Not verified: a render of Evidence's written-file origin in the three themes (browser run at L-S5c or the end of run).
 - CI: run 46968925834 on `c3f2e3782`, all 16 jobs success (the four web test shards included).
-
-## 2026-12-02 — Design grill L-S3c: S3's end-batch Lows (count clauses, confidence fallback, report chip) (`6a93df18f`)
-
-`design/base` `6cc52eae4` → `6a93df18f`. S3's seven L-S3c commits (`204985c60`, `f1bb507ef`..`8ba6c9c04`) and two coordinator fix
-commits, no conflict; the files equal `design/ls3c-fix`. S3 stopped without a ready line (owner, 2026-12-02), so the coordinator
-reviewed and gated them. `withoutCounts` cuts comma-joined and bracketed count clauses whole; the confidence-band fallback has a
-test; `.cs-report-chip` (12 px) uses small-strong ink; two stale Reported EBITDA comments corrected (C-D6-4). Test first each.
-Review: mx-precise found M1 (a bracketed count running on into a sentence was cut mid-sentence), fixed test first by mx-feature
-(`b851af26f` red, `6a93df18f`); re-review pass, the reviewer's probe exits 0. Gates: web gates 0 (911 files, 12,779 tests); audit,
-unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge); quality gate
-`--base 6cc52eae4` 0, `--checks security` 0; gitleaks 0; repo rules 0; compare_1_9 0. Render: Overview, CP-1, CP-5, Evidence,
-`--stress`, light/dark/dim at 1440/1280/1024, 0.
-
-- S3-L3c: agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (S3's session ended without ledger lines; the fix round: mx-feature, gates-first-pass=y).
-- Low to the end batch: the regex modifier `(?-i:…)` needs Chrome/Edge 125+. Not verified: Impeccable (end of run). CI 46968925834 success on the `main` merge tip `c3f2e3782`, which holds it.
-
-## 2026-12-02 — Design grill L-S4b2: RV book admin page, clear-binding route, one match rule, screen leavers; T23 (`981c1e639`)
-
-`design/base` `f88ddcea2` → `b95d8d07e` (S4) → `981c1e639` (T23). S4 (46 picks, `05808badd..afa85b075` first-parent without merges and the four report
-commits), no conflict; patch-ids equal S4's and the 28 changed files equal `afa85b075`. T7: the RV book admin page (K7; mapping
-rows from the read tabs and the alias editor, C-S4-T7-M1/M1a/M2). The clear-binding HTTP action and `bindings` status (K-CB-HTTP).
-C-S4-H1/H1a: a stored FIGI identifies the Borrower Name and every match step takes that whole name's rows. C-S4-P7f/M1/M1b: an
-unknown member leaves when a known filter fails, and one exit tells one "left" (`left_pending`). `issuer_index_ratings` (S5-Q16).
-`validate-input rv` and `portfolio` name the typed refusal clause (C-S4-T9). Architect Lows L1, L3, L4 (L5 withdrawn). Keys in
-their own commits; the key corrections are the ruled ones (C-S4-T9 clause, C-S4-H1 `bdf67ce7a`, C-S4-T7-M1 `ad466a860`); the P7f
-change to `tests/test_screens_rv_cutover.py` follows C-S4-P7f but sat in a fix commit (accepted). Outside S4, as ruled:
-`inputs/portfolio.py`, `inputs/rv_quotes.py`, comments in `react_frontend/__init__.py` and `coverage.py`. Gates on `b95d8d07e` (re-run from the
-start by the new coordinator): S4's affected tests 2,821 passed, 1 skipped (APFS); `test_react_performance.py` 0; quality gate
-`--base f88ddcea2` 0, `--checks security` 0, `--checks imports` 0; `lint-imports` 0; gitleaks 0; repo rules 0; compare_1_9 0; web
-gates 0 (910 files, 12,768 tests); audit, unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:connected`
-0 (Chrome and Edge). After T23: lint, format, typecheck, unused, duplication, build, its 6 test files (90), Fallow, gitleaks, quality gate 0. Render (proof server and a scratch local-admin server on a synthetic book): `/coverage` (fixture, `--stress`), `/library`, `/settings`, `/admin` in light, dark and dim at 1440/1280/1024, 0; `/settings` with 171 book rows, mapping, alias and one binding, and its `--stress` light run, 0 (a first run failed on four 22 px targets, fixed by T23); K1-B 0, K4-B 0, K-N-B 0.
-Reviews (S4): mx-adversary on the clear-binding route; mx-precise on T7, the back end and C-S4-H1/H1a; mx-invariants on
-C-S4-P7f; no open High or Medium.
-
-- S4-CBR: agent=mx-feature fix-rounds=0 gates-first-pass=n. S4-IIR: agent=mx-feature fix-rounds=0 gates-first-pass=y. S4-H1: agent=mx-feature fix-rounds=1 gates-first-pass=n. S4-P7f: agent=mx-feature fix-rounds=2 gates-first-pass=n. S4-T7: agent=mx-feature fix-rounds=2 gates-first-pass=n. Each model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=unrecorded cost=subscription.
-- T23: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (coordinator landing fix, test first: the admin page's summaries and RV book link were 22 px targets, classes that predate L-S4b2).
-- M3: S4's P-6/P-14 browser run with the alias step was on its merged candidate `ac313e2c7` (before the L5 revert; Chromium 1440×900, synthetic book).
-- Known limits as worded in the final PR draft. Not verified: the full web suite on T23 (CI); Impeccable (end of run); a real RV book; any live OpenFIGI call; S4's own extra architect review (a High or Medium becomes L-S4b3). CI: run 46955878258 on `6cc52eae4`, all 11 jobs success.

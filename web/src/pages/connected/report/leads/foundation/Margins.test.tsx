@@ -164,3 +164,34 @@ it("S3-T9b: a chosen FY keeps the latest period form only, as the annual view do
   // The latest column is CY2024, so its form is the one kept: FY2023 and FY2024 are not set beside it.
   expect(fy?.periods).toEqual(["CY2024"]);
 });
+
+it("reads bare decimal margin cells when the Metric Name declares a percent unit like (rate, %)", () => {
+  const input = withMargins(
+    [...KPI, "FY2024", "FY2025", "Analyst Note"],
+    [
+      [
+        "Margin",
+        "Adjusted EBITDA margin, issuer-reported (rate, %)",
+        "36.1",
+        "37.5",
+        "Issuer rates.",
+      ],
+      ["Margin", "Reported EBITDA margin (%)", "34.33", "33.89", "Reported."],
+      ["Margin", "Unannotated margin without percent", "12.5", "14.0", "No unit in name or cell."],
+    ],
+  );
+  render(<FoundationLead {...leadProps(input)} />);
+  const scope = within(screen.getByRole("region", { name: "Margins and KPIs" }));
+  const adjusted = within(scope.getByRole("row", { name: /Adjusted EBITDA margin/ }));
+  expect(adjusted.getByText("36.1%")).toBeVisible();
+  expect(adjusted.getByText("37.5%")).toBeVisible();
+  expect(adjusted.getByText("+140bps YoY")).toBeVisible();
+
+  const reported = within(scope.getByRole("row", { name: /Reported EBITDA margin/ }));
+  expect(reported.getByText("34.3%")).toBeVisible();
+  expect(reported.getByText("33.9%")).toBeVisible();
+  expect(reported.getByText("–44bps YoY")).toBeVisible();
+
+  const unannotated = within(scope.getByRole("row", { name: /Unannotated margin/ }));
+  expect(unannotated.getAllByText("–")).toHaveLength(3);
+});

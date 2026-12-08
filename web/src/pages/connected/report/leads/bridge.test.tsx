@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { Bridge, BridgeLegend, type Step } from "./bridge";
+import { Bridge, BridgeLegend, bridgeOf, stepTable, type Step } from "./bridge";
 
 afterEach(cleanup);
 
@@ -101,4 +101,29 @@ it("names an allocation's falls Allocated and draws no Adds entry without a rise
     expect(screen.getByText(word)).toBeVisible();
   expect(screen.queryByText("Adds")).toBeNull();
   expect(screen.queryByText("Uses")).toBeNull();
+});
+
+it("formats bridge amounts >= 1000 with thousands commas while preserving < 1000 figures", () => {
+  const read = bridgeOf({
+    state: "ready",
+    descriptor: {},
+    table: {
+      line: 1,
+      rowLines: [4, 5, 6, 7],
+      headers: ["Step", "Amount", "Reporting unit", "Basis"],
+      rows: [
+        ["Opening accessible liquidity", "1493", "US$m", "b"],
+        ["Free cash flow", "900", "US$m", "b"],
+        ["Debt repayment", "-1294.25", "US$m", "b"],
+        ["Closing accessible liquidity", "1098.75", "US$m", "b"],
+      ],
+    },
+  });
+  expect(read).not.toBeNull();
+  if (!read) return;
+  render(<Bridge steps={read.steps} unit="US$m" label="Liquidity bridge" />);
+  for (const text of ["1,493", "900", "-1,294.25", "1,098.75"])
+    expect(screen.getByText(text)).toBeVisible();
+  const table = stepTable(read.steps, (line) => `#${String(line ?? 0)}`);
+  expect(table?.rows.map((row) => row.cells[0])).toEqual(["1,493", "900", "-1,294.25", "1,098.75"]);
 });
