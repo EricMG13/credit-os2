@@ -1,10 +1,10 @@
 import { ArrowRight, ChevronDown } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { cx } from "@/utils/cx";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
 import { passageBlocks, type Passage, type PassageTable, type RowProps } from "./read";
 import { OverviewPassage } from "./OverviewPassage";
-import { drawnFigures, repeatsDrawn, type DrawnFigures } from "./drawnFigures";
 import { GapNote, Tile } from "./Tile";
 
 const CONTRARY = "Contrary evidence and what would change the view";
@@ -100,17 +100,10 @@ function HeldColumns({
 }
 
 /**
- * The module's paragraph or table, or a link to it where it cites a source by name. A paragraph
- * with no lead sits behind its section heading only where it repeats a figure the page draws
- * (docs/rulings/2026-12-01-lead-less-prose.md).
+ * The module's paragraph (open claim-first shaped narrative) or table (collapsible with chevron),
+ * or a direct Evidence link where it cites a source by name.
  */
-function Words({
-  run,
-  entry,
-  passage,
-  className,
-  drawn,
-}: Drawn & { className: string; drawn: DrawnFigures }) {
+function Words({ run, entry, passage }: Drawn) {
   if ("table" in passage)
     return (
       <details className="group min-w-0">
@@ -128,8 +121,8 @@ function Words({
     <OverviewPassage
       passage={passage}
       href={evidencePath(run.folder, entry, passage.line)}
-      className={className}
-      control={repeatsDrawn(passage.text ?? "", drawn) ? passage.heading : undefined}
+      pathway={run.pathway}
+      clamp={3}
     />
   );
 }
@@ -140,36 +133,50 @@ function Passages({
   title,
   passages,
   span,
-  drawn,
+  tone = "plain",
+  className,
+  cardClassName,
+  numbered = false,
 }: Pick<RowProps, "run"> & {
-  drawn: DrawnFigures;
   entry: OutputEntry | undefined;
   title: string;
   passages: Written[];
   span: 6 | 12;
+  tone?: "plain" | "counter";
+  className?: string;
+  cardClassName?: string;
+  numbered?: boolean;
 }) {
   return (
-    <Tile span={span} head="small" label={title} title={title}>
+    <Tile span={span} head="small" label={title} title={title} tone={tone} className={className}>
       {entry && passages.length ? (
-        <ul className="grid gap-2">
+        <ul className={cx("grid grid-cols-1 gap-3", span === 12 && "md:grid-cols-2")}>
           {passages.map((passage, index) => (
             <li
               key={passage.line}
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-t border-border-hairline py-2"
+              className={cx(
+                "flex min-w-0 flex-col gap-2 rounded-ds-sm border p-3.5",
+                cardClassName ?? "border-border-hairline bg-surface-card",
+              )}
             >
-              <Words
-                run={run}
-                entry={entry}
-                passage={passage}
-                drawn={drawn}
-                className="reading-copy text-body font-medium text-pretty text-text-primary"
-              />
-              <Source
-                run={run}
-                entry={entry}
-                passage={passage}
-                name={`${title} ${String(index + 1)}`}
-              />
+              <div className="flex min-w-0 items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  {numbered && (
+                    <span className="cs-num mt-0.5 shrink-0 rounded-ds-xs bg-surface-subtle px-1.5 py-0.5 text-caption font-semibold text-text-small-strong tabular-nums">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <Words run={run} entry={entry} passage={passage} />
+                  </div>
+                </div>
+                <Source
+                  run={run}
+                  entry={entry}
+                  passage={passage}
+                  name={`${title} ${String(index + 1)}`}
+                />
+              </div>
             </li>
           ))}
         </ul>
@@ -180,7 +187,7 @@ function Passages({
   );
 }
 
-// Older combined passages stay intact. Move a paragraph only if the handoff labels it as a trigger.
+// Older combined passages stay intact unless the handoff labels a paragraph as a trigger.
 const TRIGGER =
   /^(?:upgrade triggers?|downgrade triggers?|what would change (?:the view|it))\s*[:.—-]/i;
 
@@ -194,8 +201,18 @@ export function JudgementRow({ run, view }: RowProps) {
   const entry = view.lead;
   const blocks = (heading: string): Written[] =>
     entry ? passageBlocks(entry, heading).map((block) => ({ ...block, heading })) : [];
-  const drawn = drawnFigures(view);
+  const againstExplicit = blocks(AGAINST);
+  const changeExplicit = blocks(CHANGE);
   const combined = blocks(CONTRARY);
+  const against = [...againstExplicit, ...combined.filter((passage) => !isTrigger(passage))];
+  const change = [...changeExplicit, ...combined.filter(isTrigger)];
+  const combinedOnly =
+    Boolean(entry) &&
+    againstExplicit.length === 0 &&
+    changeExplicit.length === 0 &&
+    combined.length > 0 &&
+    change.length === 0;
+
   return (
     <>
       <Passages
@@ -203,25 +220,41 @@ export function JudgementRow({ run, view }: RowProps) {
         entry={entry}
         title="Key findings"
         passages={blocks("Key findings")}
-        drawn={drawn}
         span={12}
+        numbered
       />
-      <Passages
-        run={run}
-        entry={entry}
-        title={AGAINST}
-        passages={[...blocks(AGAINST), ...combined.filter((passage) => !isTrigger(passage))]}
-        drawn={drawn}
-        span={6}
-      />
-      <Passages
-        run={run}
-        entry={entry}
-        title={CHANGE}
-        passages={[...blocks(CHANGE), ...combined.filter(isTrigger)]}
-        drawn={drawn}
-        span={6}
-      />
+      {combinedOnly ? (
+        <Passages
+          run={run}
+          entry={entry}
+          title={CONTRARY}
+          passages={against}
+          span={12}
+          tone="counter"
+          cardClassName="border-info-edge/70 bg-surface-card"
+        />
+      ) : (
+        <>
+          <Passages
+            run={run}
+            entry={entry}
+            title={AGAINST}
+            passages={against}
+            span={6}
+            tone="counter"
+            cardClassName="border-info-edge/70 bg-surface-card"
+          />
+          <Passages
+            run={run}
+            entry={entry}
+            title={CHANGE}
+            passages={change}
+            span={6}
+            className="border-warning-edge/50 bg-warning-fill/30"
+            cardClassName="border-warning-edge/50 bg-surface-card"
+          />
+        </>
+      )}
     </>
   );
 }

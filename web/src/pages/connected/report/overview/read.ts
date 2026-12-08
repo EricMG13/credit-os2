@@ -1,9 +1,12 @@
 import { displayMinus } from "@/utils/displayNumber";
 import {
   classifySections,
+  containsReference,
   displayColumns,
   methodNote,
   passages,
+  readParagraph,
+  readerText,
   type OutputEntry,
   type PublishedRun,
   type Row,
@@ -31,7 +34,13 @@ export type RowProps = { snapshot: Snapshot; run: PublishedRun; view: ReportView
 export const entryOf = (view: ReportView, module: string) =>
   view.entries.find((entry) => entry.selected && entry.output.module === module);
 
-export type Passage = { line: number; text: string | null; lead?: string; cited?: true };
+export type Passage = {
+  line: number;
+  text: string | null;
+  markdown?: string;
+  lead?: string;
+  cited?: true;
+};
 /**
  * A table the module wrote in a passage: a cell that cites a source is null; the columns that are
  * held in Evidence (sources, ids, text for another module) are named in `held`, never drawn.
@@ -42,6 +51,7 @@ export type PassageTable = {
   held: string[];
 };
 
+const MARKER = /\s*(?:\[E\d+[a-z]?(?:\s*,\s*E\d+[a-z]?)*\]|【[^】]*】)/g;
 const plain = (text: string) => text.replaceAll("**", "").replaceAll("`", "").trim();
 
 /** A paragraph through the reader rule (`readerReason`); "" for one with no words at all. */
@@ -50,9 +60,14 @@ function paragraphOf(line: number, text: string): Passage {
   const lead = "lead" in finding ? readerReason(finding.lead) : null;
   if (!plain(finding.body) && !lead) return { line, text: "" };
   const words = readerReason(finding.body);
+  const rawBody = readParagraph(finding.body).body.replace(MARKER, "").trim();
+  const hasMarkdown = rawBody.includes("**") || rawBody.includes("`");
+  const markdown =
+    words !== null && hasMarkdown && !containsReference(rawBody) ? readerText(rawBody) : undefined;
   return {
     line,
     text: words,
+    ...(markdown ? { markdown } : {}),
     ...(lead ? { lead } : {}),
     ...(words === null ? { cited: true } : {}),
   };

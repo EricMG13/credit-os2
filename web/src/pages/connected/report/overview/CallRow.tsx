@@ -18,6 +18,7 @@ import {
 import { moduleBottomLines, moduleState, type ReportView } from "../../reportView";
 import { TextLink } from "../../../run/TextLink";
 import { PublishedSource } from "../PublishedTrace";
+import { splitClaim } from "../narrativeModel";
 import { decisionActions, type Action, type SpecialistOverview } from "../frontPage";
 import { reportSpecialistOverview } from "../../export/reportExportMeta";
 import { plainText, richParts } from "../../richText";
@@ -57,23 +58,27 @@ function EvidenceLink({ href, children }: { href: string; children: string }) {
   );
 }
 
+const LEDGER_POINTER = /; the specific evidence restrictions are recorded in the gaps ledger\./gi;
+
 /**
- * One block of a bottom line in the module's words: a paragraph through the reader rule (inline
- * source markers removed), a link where it cites a source or carries an id the page cannot name,
- * the table it is said in, or the gap when there is none.
+ * One block of a bottom line in the module's words: a paragraph rendered via `OverviewPassage`
+ * (`ShapedNarrative`), a link where it cites a source or carries an id the page cannot name, the
+ * table it is said in, or the gap when there is none.
  */
 function Sentence({
   run,
   entry,
   passage,
-  className,
   of = "bottom line",
+  clamp = 3,
+  leadScale = false,
 }: Pick<RowProps, "run"> & {
   entry: OutputEntry;
   passage: Said | undefined;
-  className: string;
   /** The passage the block is from, in lower case. */
   of?: string;
+  clamp?: boolean | 2 | 3;
+  leadScale?: boolean;
 }) {
   if (!passage)
     return <GapNote>Not established for this run. The module wrote no bottom line.</GapNote>;
@@ -86,7 +91,7 @@ function Sentence({
       </div>
     );
   const words = passage.text === null ? null : readerReason(passage.text);
-  if (words === null && !passage.lead)
+  if (words === null)
     return (
       <div className="flex flex-col items-start gap-1">
         {passage.cited && (
@@ -97,8 +102,44 @@ function Sentence({
         <EvidenceLink href={href}>Read this passage in Evidence</EvidenceLink>
       </div>
     );
+  const markdown = passage.markdown?.replaceAll(LEDGER_POINTER, ".");
+  const nextPassage: Passage = {
+    ...passage,
+    text: words,
+    ...(markdown ? { markdown } : {}),
+  };
+  if (leadScale) {
+    const split = splitClaim(markdown ?? words, passage.lead);
+    const size = bottomLineSize(split.headline ?? words);
+    return (
+      <OverviewPassage
+        passage={nextPassage}
+        href={href}
+        pathway={run.pathway}
+        clamp={false}
+        className="min-w-0 flex-1"
+        {...(split.headline !== null
+          ? {
+              headlineClassName: cx(
+                "max-w-[840px] font-semibold text-pretty text-text-primary",
+                size,
+              ),
+              bodyClassName: "max-w-[840px]",
+            }
+          : {
+              bodyClassName: cx("max-w-[840px] font-medium text-pretty text-text-primary", size),
+            })}
+      />
+    );
+  }
   return (
-    <OverviewPassage passage={{ ...passage, text: words }} className={className} href={href} />
+    <OverviewPassage
+      passage={nextPassage}
+      href={href}
+      pathway={run.pathway}
+      clamp={clamp}
+      className="min-w-0 flex-1"
+    />
   );
 }
 
@@ -182,23 +223,22 @@ function Head({ children, trace }: { children: ReactNode; trace?: ReactNode }) {
 function Decisions({ run, decisions }: { run: RowProps["run"]; decisions: Action[] }) {
   if (!decisions.length) return null;
   return (
-    <dl aria-label="Decisions" className="flex flex-col gap-2">
-      {decisions.map(({ module, label, status, reason, screenReason, owner }) => (
+    <dl aria-label="Decisions" className="flex flex-col gap-2 border-t border-border-hairline pt-3">
+      {decisions.map(({ module, label, status, reason, owner }) => (
         <div key={module} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <dt className="text-small font-medium text-text-primary">{label}</dt>
-          <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
+          <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
             {status === "withheld" ? (
               <span className="text-small text-text-small-strong">{`Withheld: ${reason}`}</span>
+            ) : status === "not shown" ? (
+              <GapSentence>Bottom line not shown on Overview — no clearance recorded.</GapSentence>
             ) : (
-              <GapSentence>{screenReason ?? reason}</GapSentence>
+              <GapSentence>{reason}</GapSentence>
             )}
-            {/* The same quiet arrow link the trust column uses, not a headline-weight link. */}
             {status === "not shown" && (
-              <span className="basis-full pl-6">
-                <EvidenceLink href={`#modules/${module}`}>
-                  {`Open ${moduleName(module)}`}
-                </EvidenceLink>
-              </span>
+              <EvidenceLink href={`#modules/${module}`}>
+                {`Open ${moduleName(module)}`}
+              </EvidenceLink>
             )}
           </dd>
           {owner && (
@@ -246,10 +286,7 @@ function SpecialistCall({
               className={cx(
                 "max-w-[840px] text-pretty text-text-primary",
                 index === 0
-                  ? cx(
-                      "font-medium",
-                      bottomLineSize({ line: finding.line, text: plainText(finding.body) }),
-                    )
+                  ? cx("font-medium", bottomLineSize(plainText(finding.body)))
                   : "text-body",
               )}
             >
@@ -344,10 +381,8 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
             run={run}
             entry={lead}
             passage={first}
-            className={cx(
-              "max-w-[840px] font-medium text-pretty text-text-primary",
-              bottomLineSize(first),
-            )}
+            clamp={false}
+            leadScale
             of={heading.toLowerCase()}
           />
           <Continuation run={run} entry={lead} rest={rest} of={heading.toLowerCase()} />
@@ -359,25 +394,22 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
   );
 }
 
-/** The bottom line's further paragraphs, each shown or linked with its own trace. */
-function Paragraphs({
+/**
+ * Continuation paragraphs (2nd+): always rendered visibly inside an inset band with a 3-line
+ * visual clamp guardrail (`More` / `Less`), never hidden behind `<details>Read on</details>`.
+ */
+function Continuation({
   run,
   entry,
   rest,
-  className,
   of,
-}: Pick<RowProps, "run"> & { entry: OutputEntry; rest: Said[]; className: string; of: string }) {
+}: Pick<RowProps, "run"> & { entry: OutputEntry; rest: Said[]; of: string }) {
+  if (rest.length === 0) return null;
   return (
-    <div className={className}>
+    <div className="flex flex-col gap-3 rounded-ds-sm border border-border-hairline bg-surface-subtle/60 px-4 py-3">
       {rest.map((passage, at) => (
         <div key={passage.line} className="flex items-start justify-between gap-3">
-          <Sentence
-            run={run}
-            entry={entry}
-            passage={passage}
-            className="reading-copy text-body text-text-secondary"
-            of={of}
-          />
+          <Sentence run={run} entry={entry} passage={passage} clamp={3} of={of} />
           <Source
             run={run}
             entry={entry}
@@ -390,47 +422,8 @@ function Paragraphs({
   );
 }
 
-/**
- * The continuation: in full from md, where the decider reads it with the call; on a phone behind
- * "Read on", so the trust tiles stay within the first screens. CSS alone chooses: the hidden copy
- * is out of the accessibility tree.
- */
-function Continuation({
-  run,
-  entry,
-  rest,
-  of,
-}: Pick<RowProps, "run"> & { entry: OutputEntry; rest: Said[]; of: string }) {
-  if (rest.length === 0) return null;
-  return (
-    <>
-      <Paragraphs
-        run={run}
-        entry={entry}
-        rest={rest}
-        className="hidden md:flex md:flex-col md:gap-3"
-        of={of}
-      />
-      <details className="md:hidden">
-        <summary className="flex min-h-11 w-fit cursor-pointer items-center rounded-ds-xs text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2">
-          Read on
-        </summary>
-        <Paragraphs
-          run={run}
-          entry={entry}
-          rest={rest}
-          className="mt-2 flex flex-col gap-3"
-          of={of}
-        />
-      </details>
-    </>
-  );
-}
-
-/** Keep retained multi-sentence prose at reading size. Authored leads are the call's headline. */
-function bottomLineSize(passage: Said | undefined) {
-  if (!passage || !("text" in passage)) return "text-lead";
-  const words = passage.lead ?? passage.text ?? "";
+/** Keep retained multi-sentence prose at reading size. Authored/split headlines take display size. */
+function bottomLineSize(words: string) {
   return words.length <= 90 ? "text-h2 sm:text-h1 lg:text-display" : "text-lead";
 }
 
@@ -510,9 +503,7 @@ function ClearanceTile({ view }: Pick<RowProps, "view">) {
       {moduleState(entry) !== "Delivered" && (
         <StatusBadge set="Module state" state={moduleState(entry)} />
       )}
-      <GapSentence>
-        {`This page does not show ${name}'s bottom line: no clearance for it is recorded.`}
-      </GapSentence>
+      <GapSentence>Bottom line held on module page — no clearance recorded.</GapSentence>
       <div>
         <Button
           className={LINK}
@@ -584,8 +575,11 @@ export function CallRow(props: CallRowProps) {
       <CallTile {...props} />
       <div className="flex min-w-0 flex-col gap-4 self-start lg:col-span-4">
         <ConfidenceTile run={props.run} view={props.view} />
-        {/* Two pointers, one quiet card: neither states a fact of its own, so neither is a tile. */}
+        {/* Consolidated scope & history status card: clearance + prior-run comparison. */}
         <div className="cs-report-card flex min-w-0 flex-col divide-y divide-border-hairline rounded-ds-lg border border-border-subtle bg-surface-card">
+          <div className="px-5 py-3 sm:px-6">
+            <p className="text-caption font-medium text-text-small-strong">Scope &amp; history</p>
+          </div>
           <ClearanceTile view={props.view} />
           <ChangesTile {...props} />
         </div>

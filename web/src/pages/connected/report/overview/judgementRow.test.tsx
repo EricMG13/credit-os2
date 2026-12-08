@@ -85,7 +85,7 @@ it("draws a table-only contrary passage, never as a passage the module did not w
       [grid(42, ["Case", "Leverage"], ["Refinancing", "4.0x"])],
     ),
   );
-  const counter = screen.getByRole("region", { name: AGAINST });
+  const counter = screen.getByRole("region", { name: CONTRARY });
   expect(counter).not.toHaveTextContent(MISSING);
   for (const disclosure of counter.querySelectorAll("details")) disclosure.open = true;
   expect(
@@ -99,18 +99,19 @@ it("heads both tiles with the small head, the kicker a quiet caption at the righ
   const findings = screen.getByRole("region", { name: "Key findings" });
   const heading = within(findings).getByRole("heading", { level: 3, name: "Key findings" });
   expect(heading).toHaveClass("text-small");
-  const counter = screen.getByRole("region", { name: AGAINST });
-  expect(within(counter).getByRole("heading", { level: 3, name: AGAINST })).toHaveClass(
+  const counter = screen.getByRole("region", { name: CONTRARY });
+  expect(within(counter).getByRole("heading", { level: 3, name: CONTRARY })).toHaveClass(
     "text-small",
   );
 });
 
-it("shows a separate gap for what would change the view in a combined legacy passage", () => {
+it("renders a combined legacy passage in one full-width tinted card with no blank What would change it box", () => {
   draw(lead([words(4, "Distributions exceed free cash flow.")], [words(41, "Cash improved.")]));
-  expect(within(screen.getByRole("region", { name: CHANGE })).getByText(MISSING)).toBeVisible();
-  expect(
-    within(screen.getByRole("region", { name: AGAINST })).getByText("Cash improved."),
-  ).toBeVisible();
+  const counter = screen.getByRole("region", { name: CONTRARY });
+  expect(counter).toHaveClass("lg:col-span-12", "bg-info-fill");
+  expect(within(counter).getByText("Cash improved.")).toBeVisible();
+  expect(screen.queryByRole("region", { name: CHANGE })).toBeNull();
+  expect(screen.queryByRole("region", { name: AGAINST })).toBeNull();
 });
 
 it("says under a passage table which columns are held in Evidence, and links the table", () => {
@@ -181,7 +182,7 @@ it("draws findings, counter paragraphs and table cells without inline markers or
   expect(within(shown).getByRole("link", { name: "Read this cell in Evidence" })).toBeVisible();
   expect(document.body).not.toHaveTextContent(/\[E\d|T4\.18/);
   expect(
-    within(screen.getByRole("region", { name: AGAINST })).getByText("Cash generation improved."),
+    within(screen.getByRole("region", { name: CONTRARY })).getByText("Cash generation improved."),
   ).toBeVisible();
 });
 
@@ -209,17 +210,35 @@ it("draws typed contrary sections from Findings and ignores the same headings in
     },
   );
   draw(item);
+  const against = screen.getByRole("region", { name: AGAINST });
+  expect(against).toHaveClass("lg:col-span-6", "bg-info-fill");
+  expect(within(against).getByText("Payouts remain discretionary.")).toBeVisible();
+  const change = screen.getByRole("region", { name: CHANGE });
+  expect(change).toHaveClass("lg:col-span-6", "border-warning-edge/50", "bg-warning-fill/30");
+  expect(within(change).getByText("Durable deleveraging would help")).toBeVisible();
   expect(
-    within(screen.getByRole("region", { name: AGAINST })).getByText(
-      "Payouts remain discretionary.",
-    ),
+    within(change).getByText("A lower debt balance would reduce the funding burden."),
   ).toBeVisible();
-  const change = within(screen.getByRole("region", { name: CHANGE }));
-  expect(
-    change.getByText("Durable deleveraging would help", { selector: "summary" }),
-  ).toBeVisible();
-  expect(
-    change.getByText("A lower debt balance would reduce the funding burden."),
-  ).not.toBeVisible();
+  expect(change.querySelector("details")).toBeNull();
   expect(screen.queryByText("This text belongs to another module.")).toBeNull();
+});
+
+it("renders Key findings as a numbered 2-column Bento grid with shaped bold claims", () => {
+  draw(
+    lead(
+      [
+        words(4, "**Leverage rose:** Net leverage reached 4.2x in FY2025."),
+        words(5, "Cash cover held at 3.1x."),
+      ],
+      [words(41, "Cash improved.")],
+    ),
+  );
+  const findings = screen.getByRole("region", { name: "Key findings" });
+  const list = within(findings).getByRole("list");
+  expect(list).toHaveClass("grid-cols-1", "md:grid-cols-2");
+  expect(within(findings).getByText("01")).toBeVisible();
+  expect(within(findings).getByText("02")).toBeVisible();
+  expect(within(findings).getByText("Leverage rose:")).toBeVisible();
+  expect(within(findings).getByText("Net leverage reached 4.2x in FY2025.")).toBeVisible();
+  expect(within(findings).getByText("Cash cover held at 3.1x.")).toBeVisible();
 });

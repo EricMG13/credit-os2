@@ -51,7 +51,6 @@ const FILES = [
   "pages/connected/report/leads/shortSnapshotData.ts",
   "pages/connected/report/leads/sourceReadinessData.ts",
   "pages/connected/report/leads/foundation/financialSlots.tsx",
-  "pages/connected/report/overview/drawnFigures.ts",
   "pages/connected/report/overview/markLayout.ts",
   "pages/connected/report/overview/pathLayout.ts",
   "pages/connected/report/overview/read.ts",

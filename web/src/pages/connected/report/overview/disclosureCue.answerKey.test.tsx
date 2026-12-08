@@ -160,12 +160,22 @@ function expectCue(container: Element, only?: (s: Element) => boolean) {
   }
 }
 
-it("draws a chevron cue on every Overview call/lead summary", () => {
+// Ruling 2026-12-08-shaped-credit-narrative.md supersedes 2026-12-01-lead-less-prose.md and
+// amends D-34: Overview CallRow and JudgementRow prose are rendered open as claim-first shaped
+// narratives (not behind <details><summary>). Remaining <details> disclosures (JudgementRow tables
+// and CP-3 security matrix Why summaries) keep their chevron cue.
+it("renders Overview call prose open without hiding the lead paragraph behind a summary disclosure", () => {
   const { run, view } = fixture();
-  expectCue(render(<CallRow snapshot={snapshot} run={run} view={view} />).container);
+  const { container } = render(<CallRow snapshot={snapshot} run={run} view={view} />);
+  expect(container.textContent).toContain("Interest cover is thin at 3.1x");
+  expect(container.textContent).toContain("Cover of 3.1x leaves little room for a miss.");
+  const summaries = Array.from(container.querySelectorAll("summary"));
+  expect(summaries.some((s) => s.textContent.includes("Interest cover is thin at 3.1x"))).toBe(
+    false,
+  );
 });
 
-it("draws a chevron cue on the JudgementRow passage summary", () => {
+it("draws a chevron cue on the JudgementRow passage table summary", () => {
   expectCue(judgement());
 });
 
