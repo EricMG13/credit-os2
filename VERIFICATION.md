@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Unified `both` sweep (`app_performance_optimization_sweep`, section `app`, base `799803503` → `6c58e8f45`)
+
+- **Scope:** Connected app refactoring + optimization (`web/`, `react_frontend/`, `apps/issuer-library/`, excl. Signal news per `OD-1`; `USD 0` live spend `OD-3`; zero new deps `OD-5`; zero `*.answerKey.test.*` edits; `docs/sweeps/both/runs/2026-12-07/report.md`). Stage A (`ec336e693`, `5139d3d2c`, sealed `5139d3d2c`): Overview decoupling (`REF-001`), `RunProgress`/`Monitor`/`MonitorRatingTabbedCard` complexity reduction (`CC 82/60/55 -> 9/5/10`, max `18/16/14`; `REF-002..003`), 4 prod clones removed (`jscpd 2.80% -> 2.78%`; `REF-004`), `# type: ignore 1 -> 0` / `PLR0913 6 -> 5` / Fallow warning `1 -> 0` (`REF-005`), and TDD defect fixes in `gapReader.ts` (`REF-006`) and `libraryTable/model.ts` (`REF-007`). Stage B (`059ae801c`, `d399b21af`, `18cd34270`, `5628e8a96`, `6c58e8f45`, re-baselined on `5139d3d2c`): `PERF-001` (`ReportLibrary` `1,566.8 -> 236.4 KiB` raw `-84.9%` / `480.1 -> 79.0 KiB` gz9 `-83.6%`; `0` Recharts in `ReportLibrary`, `Forecast` `113.2 KiB`, and `Evidence` `91.1 KiB`), `PERF-002` (`admission_published_hit_120` peak alloc `71,324.9 -> 517.2 KiB` `-99.3%`, latency `-10.5%`, `library_index_120` `-13.1%`, cold-miss single-read fix `5628e8a96` zero regression), `PERF-003` (`sources.scoped` admitted `9.586 -> 0.213 ms` `-97.8%`), `PERF-004` (`coverage_v2_query_miss_120_real` `0.93 -> 0.51 ms` `-45.7%`; `perf-1000` cold miss `44.15 -> 40.04 ms` `-9.3%`, same-cohort page `21.98 ms` `-50.2%`), `PERF-005` (`scale120/report_overview` ready `241.3 -> 144.1 ms` `-40.3%`, `report_forecast` ready `313.5 -> 145.5 ms` `-53.6%`), `PERF-008` (`scale120/library` script `193.1 -> 165.5 ms` `-14.3%`, long task `165 -> 92 ms` `-44.2%`), `PERF-009` (`coverage._order` `1,312 -> 48` `asOf` reads `-96.3%`), `PERF-010` (`live_market.run_stores` ancestor cache, `live_builder_universe_120` `-13.7%`). `PERF-006` reverted (`-7.80 KiB` < `10 KiB` floor); `PERF-007` declined (`D-PERF-007=NO`); `PERF-011` deferred.
+- **Gates & Tests (all exit `0`):** `quality_gate.py --base 799803503` (`0` findings), `quality_gate.py --checks security` (`0`), `mypy react_frontend` (`0` / 46 files), `gitleaks_tracked.sh` & `gitleaks_pr_history.sh` (`0`), `.agents/agents` sync (`0`), affected pytest `1,919` passed (`0` in-scope failures; 2 pre-existing macOS `/tmp` symlink failures in out-of-scope `test_react_frontend_signal.py`), `eslint`, `prettier`, `tsc`, `knip`, `fallow@3.51.0` (`0`), `jscpd` (`2.78%`), `build` (`deterministic_match: true`), `bundle-split.test.mjs` (`3/3`), `test:scripts` (`127/127`), `test:file:gates` (`97/97`), affected Vitest `477/477` (`5,464` passed, `10` todo) + `4/4` cold-cache Vitest (`32/32`).
+- **Browser & Impeccable:** `npm --prefix web run proof:connected` `2/2` PASS (Chrome `158.0.8127.108`, Edge `158.0.4370.61`); live `browser` subagent (`Model: "flash"`, host-verified `http://127.0.0.1:18421`, `1440×900`): `5/5` journeys PASS (`Library`, `Coverage` Monitor/Screener, `Report Overview`, `Report Forecast`, `Report Evidence` Missing/Audit), `0` console/page errors, Impeccable desktop visual audit PASS.
+- **Reviews:** Pre-dispatch `mx-advisor` (`R-ADV-01..12` applied); `mx-precise` PASS on all 6 tasks; `mx-adversary` PASS on B2 (incl. `5628e8a96`) & B3; `mx-invariants` PASS on B3 after Fix Round 1; `confidence-review` (`0` defects) & `rewrite-tournament` (Incumbent holds on `_get_or_build_monitor` & `published`); whole-branch `mx-architect` `adversarial-reviewer` (`799803503..6c58e8f45`) **PASS (`CLEAN`, `0H/0M/5L/3I`)**.
+- **Ledger:** Task A1 (`REF-001/006/007`): `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`. Task A2 (`REF-004/005`): `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`. Task A3 (`REF-002/003`): `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`. Task B1 (`PERF-001/005/008`, incl. Stage C Recharts/Evidence decoupling): `agent=mx-feature model=pro fix-rounds=3 gates-first-pass=n` (all rounds verified `PASS` by `mx-precise`; `0` open findings). Task B2 (`PERF-002/003/009/010`, incl. cold-miss fix): `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`. Task B3 (`PERF-004`): `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`.
+- **Not verified:** Full weekly CI pytest/Vitest + 80% global coverage; Windows I/O & no-GIL Python; OS-limit thread exhaustion (capped `<= 8` threads on macOS); `mx-adversary` ran at coordinator `high` (no per-subagent `xhigh` override); live paid runs (`USD 0`); reconciliation against upstream `origin/main` (`36c44d80d`).
+
 ## 2026-12-07 — Coverage W6 integration (#508, #509, #557–#559, #562) with the CP-8 Credit Direction comparison (D387)
 
 - **Scope:** one integration PR (#572) merging the W6 stack over main after #570 and #571. Capital structure is drawn by written structure only (D385): named EBITDA columns only from an exact handoff header, every other multiple on its own row with its basis and trace, chart Amount never shown as Principal, debt-stack chart tables only from reader sections. The risk gauge shows a prior date only from a published CP-8 `comparable` Credit Direction record (D387, D402–D404, D407; `docs/rulings/2026-12-07-cp8-credit-direction-comparison.md`). Synthetic fixtures only (D403): no retained paid CP-8 response.
@@ -957,37 +966,3 @@ gitleaks 0; repo rules 0; compare_1_9 0. Render: `/library`, Overview, CP-1, CP-
 
 - S2-L-S2h: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Callers to switch to `opens="inline"` (end batch): `libraryTable/NoteMark.tsx:47` (S5), `MarketFileSettings.tsx:563` (S4). Not verified: Impeccable (end of run). CI 46946114628 success.
-
-## 2026-12-02 — Design grill T15: one direction rule for tone, movedColour, verdict and trend_word (`da96c74bb`)
-
-`design/base` `705c5eed6` → `da96c74bb`. Coordinator task T15 (owner C-D5-2 (c), coordinator C-D6, C-D6-4), 6 picks from
-`design/t15-tone`, no conflict; the T15 files equal the branch tip. `directionRule.ts` holds the 15 rows of spec §1.9.2 and
-one verdict function; `tone()`, `movedColour`, `verdict` and `TONE_KEY` read it; the endpoint rule applies to the three
-multiples only (zero judged; a negative or unread endpoint gives no direction); `reported_ebitda` is higher-is-better
-(C-D6-4); Python `trend_word` matches for full and bare field names. `DIRECTION`/`TYPED_DIRECTION` stay hand-written and key
-D2 checks they agree with the table. Keys: `627bc5d15` (A–F, both languages; red only for the stated causes) and the
-coordinator moves `479868379` (three S3 foundation tests, Reported EBITDA better) and `f448ba0c2` (D2); the code commit
-changes no test. Review: mx-precise pass (one Low, bare names in Python, fixed test first `d78fe3561`/`f5759cc75`, the
-reviewer's probe exits 0). Gates: web gates 12,703 passed with 1 failure (`start/requests.golden.paths.test.tsx`, passes
-alone: load, end batch); audit, unused, duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; quality
-gate `--base 705c5eed6` 0; Fallow 0; gitleaks 0; repo rules 0; compare_1_9 0; screens pytest 160 passed. Browser: Coverage
-check-render light/dark/dim 0, K1-B 0, K4-B 0, K-N-B 0; Library, Overview, CP-1 and Changes check-render light/dark/dim 0;
-`s1-acceptance --landing all` 0.
-
-- T15: agent=mx-feature fix-rounds=0 gates-first-pass=n (key by mx-scaffold; the review Low by mx-feature, no round counted).
-- Known limit (k): a saved Trend cover screen may send one "left" note (the rule correction). Not verified: Impeccable (end of run). CI 46938416272 success.
-
-## 2026-12-02 — Design grill L-S2g: a "below" label keeps off the as-of line (`1ef8c2625`)
-
-`design/base` `e470ffbbb` → `1ef8c2625`. S2 (2 picks: `eaad2195e`, `0117cb564`), no conflict; `visuals/EventAxis.tsx` and its new
-test equal S2's tip. A period label drawn whole on its own row ("below", C-S2-OI3b) goes through the same `struck(rule, …)`
-check as side labels: it moves to the side of the as-of rule that holds its bar's end, or to the next row, and one that must
-cross the rule leaves the rule visible (C-S2-EA extended to S2 for this fix, L-S2g ruling). Test first
-(`EventAxis.belowRule.test.tsx`). Gates: web gates 0 (903 files, 12,594 tests); audit, unused, duplication, build,
-test:scripts, test:file:gates 0; `proof:connected` 0 (Chrome and Edge); quality gate `--base e470ffbbb` 0; Fallow 0;
-gitleaks 0; repo rules 0; compare_1_9 0. Render: check-render on `#calendar`, `#modules/CP-2E` and `#overview` of a served
-synthetic run, `--stress`, light, dark and dim, 1440/1280/1024, all 0. S2's review: pass; its own full run on the candidate
-had two load timeouts (`ConnectedApp.test.tsx`, `case-choice.test.tsx`) that pass alone (end batch).
-
-- S2-L-S2g: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: Impeccable (end of run). CI 46935218212 success.
