@@ -2056,16 +2056,18 @@ async function waitForFinishedRun(page, endpoint, workspace, channel, run) {
   return open;
 }
 
-// The proof's call has an authored lead: the lead is drawn, opening to the paragraph (spec §3.1).
+// The proof's call has an authored lead: an open headline with its paragraph visible beneath, no
+// <details> (docs/rulings/2026-12-08-shaped-credit-narrative.md, D-34 amended).
 async function checkLedCall(report) {
-  const lead = report.locator("summary").filter({ hasText: "One item was observed" }).first();
+  const call = report.getByRole("region", { name: "The call" });
+  const lead = call.getByText("One item was observed", { exact: true }).first();
   await lead.waitFor();
-  const body = report
+  const body = call
     .getByText("The synthetic issuer shows one observed item.", { exact: false })
     .first();
-  assert.equal(await body.isVisible(), false);
-  await lead.click();
   await body.waitFor();
+  assert.equal(await lead.evaluate((el) => el.closest("details") === null), true);
+  assert.equal(await body.evaluate((el) => el.closest("details") === null), true);
 }
 
 async function checkFinishedReport(page, open, scriptRequests, channel, run) {
