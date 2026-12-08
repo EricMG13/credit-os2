@@ -27,6 +27,7 @@ import {
   type PriorInputs,
   type Reading,
   type Mode,
+  type PathwayProfile,
 } from "./api";
 import { fileRoles, selectedRunPair } from "./start/contextSummary";
 import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
@@ -126,6 +127,8 @@ import {
   useIntakeFocus,
   useRvMatchPrefill,
 } from "./start/intakeHooks";
+
+const NO_PROFILES: Record<string, PathwayProfile> = {};
 
 function useIntakeIdentityState(
   template: Context,
@@ -501,6 +504,7 @@ function IntakeForm({
   template,
   copilotModels,
   caps,
+  profiles = NO_PROFILES,
   bics = NO_BICS,
   initial,
   warning,
@@ -514,6 +518,7 @@ function IntakeForm({
   copilotModels?: Record<string, string[]>;
   bics?: BicsList;
   caps: Record<string, string>;
+  profiles?: Record<string, PathwayProfile>;
   initial?: { run: string; prior: PriorInputs };
   warning?: string;
   navigate: (path: string) => void;
@@ -1737,6 +1742,7 @@ function IntakeForm({
     model,
     effort,
     caps,
+    profiles,
     synthetic,
     rvMatch,
     addFiles,

@@ -3,7 +3,7 @@ import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { Well } from "../report/overview/Tile";
 import { PurposeCards } from "../../run/start/Purpose";
-import { PATHWAYS, drawnModules } from "../api";
+import { PATHWAYS, drawnModules, pathwayModules } from "../api";
 import {
   CASE_KIND_LABEL,
   CASE_KINDS,
@@ -14,7 +14,8 @@ import {
 } from "./plain";
 import { SYNTHETIC_LIMITS, type IntakeView, shownCapText } from "./intake";
 import { PATHWAY_QUESTIONS } from "./pathways";
-import { CUSTOM } from "./customSelection";
+import { CUSTOM, complete } from "./customSelection";
+import { depthLevel, typicalTime } from "./pathwayProfile";
 
 // A custom selection joins the cards at the Advanced level only (owner, 2026-11-26): its modules
 // are the analyst's own, so its card counts none.
@@ -147,6 +148,16 @@ export function PurposeFields({ view }: { view: IntakeView }) {
           ).map((pathway) => {
             const cap = view.caps[pathway.id];
             const capText = cap && shownCapText(Number(cap));
+            const custom = pathway.id === CUSTOM;
+            const profile = view.profiles?.[pathway.id];
+            const sizes = Object.keys(PATHWAYS)
+              .filter((id) => id !== CUSTOM)
+              .map((id) => pathwayModules(id).length);
+            // Custom reads "time varies"; its depth is its selected modules against the presets'.
+            const time = custom ? "time varies" : typicalTime(profile?.typical_minutes);
+            const depth = custom
+              ? depthLevel(complete(view.modules).modules.length, sizes)
+              : profile?.depth;
             // A custom run's cap is computed from its modules: the table's figure is its ceiling.
             const word = pathway.id === CUSTOM ? "Cap from your modules, at most" : "Cap";
             const amount = Number(cap);
@@ -155,6 +166,8 @@ export function PurposeFields({ view }: { view: IntakeView }) {
               eligibility: view.synthetic
                 ? (WALKTHROUGHS[pathway.id] ?? "Explore only · Review available")
                 : undefined,
+              ...(time ? { time } : {}),
+              ...(depth === undefined ? {} : { depth }),
               cap: capText
                 ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
                 : "Cap unavailable",

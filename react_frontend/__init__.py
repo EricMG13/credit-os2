@@ -59,6 +59,7 @@ from . import (
     library_evidence,
     market,
     market_match,
+    pathway_profile,
     portfolio,
     run_activity,
     screens,
@@ -400,6 +401,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
             "copilot_models": {},
             **context,
             "submission_caps_usd": caps,
+            "pathway_profiles": pathway_profile.profiles(layout),
             "bics": {"l1": list(BICS), "l2ByL1": {k: list(v) for k, v in BICS.items()}},
         }
         if run_access is not None:

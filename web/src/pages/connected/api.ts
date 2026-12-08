@@ -476,9 +476,31 @@ export function issuerContext(value: Context): Context {
 /** The owner's BICS level 1 / level 2 list as served; never part of the posted context. */
 export type BicsList = { l1: string[]; l2ByL1: Record<string, string[]> };
 
+/** How long a pathway usually takes (whole minutes, null below five finished runs) and how deep it is
+ * (1 to 5). Neither is a cost, so every role reads them. */
+export type PathwayProfile = { typical_minutes: number | null; depth: number };
+
+function readProfiles(value: unknown): Record<string, PathwayProfile> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([pathway, profile]): [string, PathwayProfile][] => {
+      if (!Object.hasOwn(PATHWAYS, pathway) || typeof profile !== "object" || profile === null)
+        return [];
+      const { typical_minutes: minutes, depth } = profile as Record<string, unknown>;
+      return Number.isInteger(depth) &&
+        (depth as number) >= 1 &&
+        (depth as number) <= 5 &&
+        (minutes === null || (Number.isInteger(minutes) && (minutes as number) > 0))
+        ? [[pathway, { typical_minutes: minutes as number | null, depth: depth as number }]]
+        : [];
+    }),
+  );
+}
+
 export async function getContext(signal: AbortSignal, signIn = false) {
   const {
     submission_caps_usd: amounts,
+    pathway_profiles: profiles,
     copilot_models: copilotModels,
     run_access: access,
     bics,
@@ -486,6 +508,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
   } = await request<
     Context & {
       submission_caps_usd?: Record<string, string>;
+      pathway_profiles?: unknown;
       copilot_models?: Record<string, string[]>;
       run_access?: unknown;
       bics?: BicsList;
@@ -508,6 +531,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     template,
     copilotModels,
     caps,
+    profiles: readProfiles(profiles),
     bics,
     ...(signIn ? { runAccess: readRunAccess(access) } : {}),
   };
