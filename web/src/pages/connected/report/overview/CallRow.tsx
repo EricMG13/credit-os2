@@ -18,7 +18,7 @@ import {
 import { moduleBottomLines, moduleState, type ReportView } from "../../reportView";
 import { TextLink } from "../../../run/TextLink";
 import { PublishedSource } from "../PublishedTrace";
-import { splitClaim } from "../narrativeModel";
+import { splitClaim } from "../claimSplit";
 import { decisionActions, type Action, type SpecialistOverview } from "../frontPage";
 import { reportSpecialistOverview } from "../../export/reportExportMeta";
 import { plainText, richParts } from "../../richText";

@@ -79,13 +79,13 @@ _QUALIFIERS = (
     r"lien|term|loan|senior|secured|unsecured|notes|revolving|amended|and|restated|"
     r"due|(?:19|20)\d{2}|\d+(?:\.\d+)?%) )*"
 )
-_MONTH_TOKEN = (
+_MONTH_NAME = (
     r"(?:january|jan|february|feb|march|mar|april|apr|may|june|jun|"
     r"july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\.?"
 )
 _TITLE_DATE = (
-    rf"(?:{_MONTH_TOKEN}(?: \d{{1,2}})?,? (?:19|20)\d{{2}}"
-    rf"|\d{{1,2}} {_MONTH_TOKEN} (?:19|20)\d{{2}}"
+    rf"(?:{_MONTH_NAME}(?: \d{{1,2}})?,? (?:19|20)\d{{2}}"
+    rf"|\d{{1,2}} {_MONTH_NAME} (?:19|20)\d{{2}}"
     r"|\[[^\]\n]{1,20}\],? (?:19|20)\d{2})"
 )
 _TITLE_DATED = (

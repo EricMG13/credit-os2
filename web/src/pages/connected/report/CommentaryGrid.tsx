@@ -7,7 +7,8 @@ import { readFinding } from "../ReportContent";
 import { traceKey } from "../reportView";
 import { PublishedSource } from "./PublishedTrace";
 import { ShapedNarrative } from "./ShapedNarrative";
-import type { CommentarySection, TextBlock } from "./narrativeModel";
+import type { TextBlock } from "./moduleFrameModel";
+import type { CommentarySection } from "./narrativeModel";
 
 export interface CommentaryGridProps {
   sections: readonly CommentarySection[];

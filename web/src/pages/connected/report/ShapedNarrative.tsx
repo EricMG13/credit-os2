@@ -5,7 +5,7 @@ import { cx } from "@/utils/cx";
 import { readerText } from "../publishedReport";
 import { citesEvidence, stripInlineMarkers } from "../reportView";
 import { plainText, richParts } from "../richText";
-import { splitClaim } from "./narrativeModel";
+import { splitClaim } from "./claimSplit";
 
 export interface ShapedNarrativeProps {
   body: string;

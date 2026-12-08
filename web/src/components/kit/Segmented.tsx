@@ -6,7 +6,7 @@ const ITEM =
 const ON = "border-border-hairline bg-surface-card text-text-primary";
 const OFF = "border-transparent text-text-secondary hover:bg-surface-card hover:text-text-primary";
 
-export interface Segment {
+interface Segment {
   key: string;
   label: ReactNode;
   /** A link segment navigates; without it the segment is a button that calls `onSelect`. */
