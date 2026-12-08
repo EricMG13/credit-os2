@@ -13,7 +13,7 @@ import {
   type PublishedRun,
 } from "../publishedReport";
 import type { ReportView } from "../reportView";
-import type { forecastCaseOptions } from "../visuals/LegacyForecast";
+import type { forecastCaseOptions } from "../visuals/legacyForecastGrid";
 import {
   absentText,
   cellsOf,

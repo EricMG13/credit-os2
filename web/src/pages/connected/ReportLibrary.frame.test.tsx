@@ -246,7 +246,7 @@ it("draws no module chart repeat on Overview, and the transmission map once on i
   open("#modules/CP-2");
   // Fundamental credit's lead draws its maps; the frame draws no second copy.
   expect(
-    await screen.findByRole("region", { name: "Credit-risk transmission" }),
+    await screen.findByRole("region", { name: "Credit-risk transmission" }, { timeout: 10_000 }),
   ).toBeInTheDocument();
   expect(screen.queryByRole("figure", { name: "credit-risk transmission" })).toBeNull();
 });

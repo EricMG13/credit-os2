@@ -2,7 +2,7 @@ import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
 import { Segmented } from "@/components/kit/Segmented";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
-import { lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { moduleName, type Mode } from "../api";
 import { card, field, heading } from "../layout";
 import {
@@ -34,6 +34,7 @@ import { ScriptChecks } from "./ScriptChecks";
 import { BARE_MODULE_CODE, handoffName } from "./evidenceLabels";
 import { EvidenceGaps, untitledGapRows } from "./EvidenceGaps";
 import { EvidenceTrust } from "./EvidenceTrust";
+import { EvidenceAuditDetails } from "./EvidenceAudit";
 import { EvidenceHandoffs } from "./EvidenceHandoffs";
 import { drawnSections, lineIsHidden } from "./evidenceDrawn";
 import { Disclosure } from "./evidenceKit";
@@ -49,98 +50,6 @@ export { hasRecordedGap } from "./EvidenceGaps";
 const LazyComparisonTable = lazy(() =>
   import("./Changes").then((file) => ({ default: file.ComparisonTable })),
 );
-
-const LazyEvidenceAuditDetails = lazy(() =>
-  import("./EvidenceAudit").then((file) => ({ default: file.EvidenceAuditDetails })),
-);
-
-function AuditMounted({ onMount }: { onMount: () => void }) {
-  useEffect(() => {
-    onMount();
-  }, [onMount]);
-  return null;
-}
-
-function AuditDetailsFallback({
-  open,
-  initiallyOpen,
-  onToggle,
-  children,
-}: {
-  open: boolean;
-  initiallyOpen: boolean;
-  onToggle: (next: boolean) => void;
-  children: ReactNode;
-}) {
-  return (
-    <details
-      open={open}
-      onToggle={(event) => {
-        onToggle(event.currentTarget.open);
-      }}
-      className="min-w-0 lg:col-span-12"
-    >
-      <summary className="cursor-pointer rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-focus">
-        Audit records
-      </summary>
-      {open && (
-        <div className="mt-4 grid min-w-0 gap-4">
-          {initiallyOpen && children}
-          <p className="text-small text-text-secondary" role="status">
-            {initiallyOpen ? "Loading unused handoff sections..." : "Loading audit records..."}
-          </p>
-        </div>
-      )}
-    </details>
-  );
-}
-
-function AuditSection({
-  initiallyOpen,
-  onReady,
-  run,
-  snapshot,
-  view,
-  entries,
-  module,
-  children,
-}: {
-  initiallyOpen: boolean;
-  onReady: () => void;
-  run: PublishedRun;
-  snapshot: Snapshot;
-  view?: ReportView;
-  entries: OutputEntry[];
-  module?: string;
-  children: ReactNode;
-}) {
-  const [fallbackOpen, setFallbackOpen] = useState(initiallyOpen);
-  return (
-    <Suspense
-      fallback={
-        <AuditDetailsFallback
-          open={fallbackOpen}
-          initiallyOpen={initiallyOpen}
-          onToggle={setFallbackOpen}
-        >
-          {children}
-        </AuditDetailsFallback>
-      }
-    >
-      <AuditMounted onMount={onReady} />
-      <LazyEvidenceAuditDetails
-        initiallyOpen={fallbackOpen}
-        run={run}
-        snapshot={snapshot}
-        view={view}
-        entries={entries}
-        module={module}
-      >
-        {children}
-      </LazyEvidenceAuditDetails>
-    </Suspense>
-  );
-}
 
 function ComparisonMeasures({ change }: { change: ReturnType<typeof comparisonForRun> }) {
   if (!change?.pack || change.problem) return null;
@@ -924,7 +833,6 @@ export function ReportEvidence(props: EvidenceProps) {
     entry && line !== undefined && !lineIsHidden(entry, line) && handoffBlockAt(entry, line),
   );
   const landing = landingId({ ...route, claim });
-  const [, notifyAuditReady] = useReducer((tick: number) => tick + 1, 0);
   useLandOn(landing && target, landing);
   const modules = [
     ...new Set([
@@ -1027,10 +935,9 @@ export function ReportEvidence(props: EvidenceProps) {
             />
           )}
           {tab === "audit" && (
-            <AuditSection
+            <EvidenceAuditDetails
               key={JSON.stringify([run.folder, target])}
               initiallyOpen={route.explicitAudit}
-              onReady={notifyAuditReady}
               run={run}
               snapshot={snapshot}
               view={props.view}
@@ -1047,7 +954,7 @@ export function ReportEvidence(props: EvidenceProps) {
               {!route.checksOnly && (
                 <AuditRecord {...props} module={module} recordTarget={recordTarget} />
               )}
-            </AuditSection>
+            </EvidenceAuditDetails>
           )}
           {tab === "audit" && props.view && !module && (
             <div

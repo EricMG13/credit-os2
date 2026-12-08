@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PublishedRun, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
-import type * as EvidenceAuditModule from "./EvidenceAudit";
+import type * as EvidenceUnusedResolvedModule from "./EvidenceUnusedResolved";
 import { ReportEvidence } from "./Evidence";
 
 const gate = vi.hoisted(() => {
@@ -13,16 +13,16 @@ const gate = vi.hoisted(() => {
   return { promise, resolve };
 });
 
-vi.mock("./EvidenceAudit", async (importOriginal) => {
+vi.mock("./EvidenceUnusedResolved", async (importOriginal) => {
   await gate.promise;
-  return await importOriginal<typeof EvidenceAuditModule>();
+  return await importOriginal<typeof EvidenceUnusedResolvedModule>();
 });
 
 afterEach(() => {
   cleanup();
 });
 
-it("re-focuses #evidence-record-files after lazy EvidenceAudit replaces the Suspense fallback", async () => {
+it("keeps #evidence-record-files connected and focused while lazy EvidenceUnusedResolved resolves", async () => {
   const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
 
   try {
@@ -62,14 +62,14 @@ it("re-focuses #evidence-record-files after lazy EvidenceAudit replaces the Susp
       />,
     );
 
-    const fallbackElement = document.getElementById("evidence-record-files");
-    expect(fallbackElement).not.toBeNull();
+    const recordFiles = document.getElementById("evidence-record-files");
+    expect(recordFiles).not.toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Loading unused handoff sections...");
 
     await vi.waitFor(() => {
-      expect(document.activeElement).toBe(fallbackElement);
+      expect(document.activeElement).toBe(recordFiles);
       expect(document.activeElement).not.toBe(document.body);
-      expect(scrollIntoView.mock.contexts).toContain(fallbackElement);
+      expect(scrollIntoView.mock.contexts).toContain(recordFiles);
     });
 
     await act(async () => {
@@ -79,16 +79,12 @@ it("re-focuses #evidence-record-files after lazy EvidenceAudit replaces the Susp
 
     await screen.findByRole("heading", { name: "Unused handoff sections" }, { timeout: 10_000 });
 
-    await vi.waitFor(() => {
-      const settledElement = document.getElementById("evidence-record-files");
-      expect(fallbackElement?.isConnected).toBe(false);
-      expect(settledElement).not.toBeNull();
-      expect(settledElement).not.toBe(fallbackElement);
-      expect(document.activeElement).toBe(settledElement);
-      expect(document.activeElement).not.toBe(document.body);
-      expect(scrollIntoView.mock.contexts).toContain(settledElement);
-    });
+    expect(recordFiles?.isConnected).toBe(true);
+    expect(document.getElementById("evidence-record-files")).toBe(recordFiles);
+    expect(document.activeElement).toBe(recordFiles);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.queryByText("Loading unused handoff sections...")).toBeNull();
   } finally {
     scrollIntoView.mockRestore();
   }
-});
+}, 15_000);

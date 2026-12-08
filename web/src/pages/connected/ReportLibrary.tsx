@@ -65,28 +65,28 @@ import {
   type ReportExportsMeta,
 } from "./export/reportExportMeta";
 
-const RunHistory = lazy(() =>
-  import("./report/History").then((file) => ({ default: file.RunHistory })),
-);
-const ReportCalendar = lazy(() =>
-  import("./report/Calendar").then((file) => ({ default: file.ReportCalendar })),
-);
-const ReportChanges = lazy(() =>
-  import("./report/Changes").then((file) => ({ default: file.ReportChanges })),
-);
-const ReportNews = lazy(() =>
-  import("./report/News").then((file) => ({ default: file.ReportNews })),
-);
-const Modules = lazy(() => import("./report/Modules").then((file) => ({ default: file.Modules })));
-const Forecast = lazy(() =>
-  import("./report/Forecast").then((file) => ({ default: file.Forecast })),
-);
-const ReportEvidence = lazy(() =>
-  import("./report/Evidence").then((file) => ({ default: file.ReportEvidence })),
-);
-const ReportExportRoute = lazy(() =>
-  import("./export/ReportExportPreview").then((file) => ({ default: file.ReportExportRoute })),
-);
+const loadRunHistory = () =>
+  import("./report/History").then((file) => ({ default: file.RunHistory }));
+const loadReportCalendar = () =>
+  import("./report/Calendar").then((file) => ({ default: file.ReportCalendar }));
+const loadReportChanges = () =>
+  import("./report/Changes").then((file) => ({ default: file.ReportChanges }));
+const loadReportNews = () => import("./report/News").then((file) => ({ default: file.ReportNews }));
+const loadModules = () => import("./report/Modules").then((file) => ({ default: file.Modules }));
+const loadForecast = () => import("./report/Forecast").then((file) => ({ default: file.Forecast }));
+const loadReportEvidence = () =>
+  import("./report/Evidence").then((file) => ({ default: file.ReportEvidence }));
+const loadReportExportRoute = () =>
+  import("./export/ReportExportPreview").then((file) => ({ default: file.ReportExportRoute }));
+
+const RunHistory = lazy(loadRunHistory);
+const ReportCalendar = lazy(loadReportCalendar);
+const ReportChanges = lazy(loadReportChanges);
+const ReportNews = lazy(loadReportNews);
+const Modules = lazy(loadModules);
+const Forecast = lazy(loadForecast);
+const ReportEvidence = lazy(loadReportEvidence);
+const ReportExportRoute = lazy(loadReportExportRoute);
 
 /**
  * The report's sections in the section control's order. History is reached from the run switcher. */
@@ -102,6 +102,22 @@ const tabs = [
 ] as const;
 type ReportTab = (typeof tabs)[number][0];
 type Tab = ReportTab | "history";
+
+const TAB_LOADERS: Partial<Record<Tab, () => Promise<unknown>>> = {
+  history: loadRunHistory,
+  calendar: loadReportCalendar,
+  changes: loadReportChanges,
+  news: loadReportNews,
+  modules: loadModules,
+  forecast: loadForecast,
+  evidence: loadReportEvidence,
+};
+
+function preloadChunk(loader: (() => Promise<unknown>) | undefined) {
+  if (!loader) return;
+  // A failure is reported by React.lazy when the tab mounts, not as an unhandled rejection.
+  loader().catch(() => undefined);
+}
 
 function listenHash(fn: () => void) {
   window.addEventListener("hashchange", fn);
@@ -1117,6 +1133,9 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
     if (!lazyTab || !value || !found) onTabClearSuspend();
   }, [lazyTab, value, found, onTabClearSuspend]);
   const exportId = exportRoute(hash);
+  useLayoutEffect(() => {
+    preloadChunk(exportId !== undefined ? loadReportExportRoute : TAB_LOADERS[tab]);
+  }, [tab, exportId]);
   const exports = useReportExportsMeta(value, id, mode);
   const [exportTitle, setExportTitle] = useState<{
     exportId: ExportId | null;

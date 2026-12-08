@@ -2,7 +2,7 @@ import { ChevronDown } from "@untitledui/icons";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cx } from "@/utils/cx";
 import { readParagraph, type Table } from "../../publishedReport";
-import { LegacyVisuals } from "../../visuals";
+import { PortfolioLimitsVisual } from "../../visuals/LimitsVisual";
 import { publishedTables } from "../../visuals/visualData";
 import { DrawingGapTile } from "../ModuleProse";
 import { drawingGaps } from "../moduleFrameModel";
@@ -463,7 +463,7 @@ function portfolioSlot(props: LeadProps): ModuleSlotContent | null {
       sectionLines: slotSections(entry, [chart.table.line]),
       content: (
         <LeadTile span={12} label={LIMITS} className="cs-mod-card">
-          <LegacyVisuals
+          <PortfolioLimitsVisual
             output={{
               ...entry.output,
               charts: [chart.descriptor],
