@@ -25,13 +25,13 @@ or needs owner decision.
 | W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps shown to bind; owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
 | W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | Coverage C12 | |
 | W4 | The desk's real RV book read as saved | Coverage C1, C2 | |
-| W5 | Teams cards posted to a test channel, no cost shown (D364), and audit items R1-009 and C2-025 | Signal S13, S14 | |
+| W5 | Teams cards posted to a test channel in light and dark themes (#596 D3), no cost shown (D364), and audit items R1-009 and C2-025 | Signal S13, S14 | |
 | W6 | Vendor email bridge bound, exporting and ingesting | Signal S11, S12 | |
 | W7 | Windows limits on the external-PDF worker | Platform P13 | |
 | W8 | The Bloomberg runner check on Coverage, in Chrome and Edge on Windows | Coverage C10 | |
 | W9 | Four paid runs (Deep, one purpose pathway, Credit Screening, Lite rerun), USD 130 or less in total, excluding Signal AI (its own cap and gate 2), each submitted by a person | Report R7–R11; [Library](work-pc/checklists/LIBRARY.md) L7 | |
 | W10 | Release built from a clean copy, copied to the shared folder, host running from it | Platform P23–P27 | |
-| #586–#593 | Pull requests open on 2026-12-08. Where one is not in the download: arrives by change pack; re-check the item | The rows each touches, named by the work PC | |
+| #587–#596 | Pull requests open on 2026-12-08. Where one is not in the download: arrives by change pack; re-check the item | The rows each touches, named by the work PC | |
 
 ## Sign-in, accounts and landing page
 

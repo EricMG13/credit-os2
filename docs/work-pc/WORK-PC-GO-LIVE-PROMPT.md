@@ -51,7 +51,7 @@ not need it.
    blocked with the missing permission, release or service, and who can unblock it.
 6. **Money.** Nothing that costs money or sends data to an outside service runs before its gate 2
    approval; the one exception is fetching packages from the approved sources in step 4
-   (`uv sync`, `npm ci`), which sends no issuer data. A person presses Submit on every paid run, on a summary that person approved
+   (`uv sync`, `npm ci`), which sends no issuer data. A person, signed in as an Admin so the cost is visible, presses Submit on every paid run, on a summary that person approved
    ([AGENTS.md](../../AGENTS.md) run-start rule,
    [Submit ruling](../rulings/2026-11-11-run-start-submit.md)). You and any browser automation
    stop at the summary and never press Submit or Confirm on a service that has a live provider
@@ -107,7 +107,7 @@ your inventory found that is unbuilt, unproven or blocked.
    **done** (name the evidence), **needs building**, **needs IT**, **needs owner decision**.
 2. Add each item that is not done to the checklist that owns its surface, as a new row with an
    outcome and a default method. Platform owns install, adaptations, sign-in and the share.
-3. Pull requests #586 to #593 were open when this prompt was written. For each, check whether
+3. Pull requests #587 to #596 were open when this prompt was written. For each, check whether
    `<SOURCE>` already holds it (the merged-PR list in the newest pack's `CHANGES.md`). If not,
    list it as "arrives by change pack; re-check the item" and name the checklist rows it touches.
 4. "Needs building" has two kinds. A work-PC adaptation is built here after gate 1. A missing
@@ -240,7 +240,7 @@ approved the alternative. An integration that is neither live nor replaced block
 | Lite rerun, to prove Run changes (CP-8) | The Deep issuer again, adding its 2026 documents | USD 20 |
 
 For each: prepare the run, stop at the summary, and hand over to a person. After that person has
-approved the summary and gate 2 is given, the person presses Submit. Then reconcile the retained
+approved the summary and gate 2 is given, the person, signed in as an Admin, presses Submit. Then reconcile the retained
 requests and responses, the model and effort used, tool calls, recorded spend against the cap, the
 accepted handoffs and the published pages. If the four runs' recorded spend would pass USD 130,
 stop before the next Submit and ask the owner. Signal AI spends under its own monthly cap
