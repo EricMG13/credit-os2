@@ -57,7 +57,8 @@ First time: give VS Code Copilot the [go-live prompt](WORK-PC-GO-LIVE-PROMPT.md)
 adapts the app using the work PC's adapted `RBOT-HTML-main` as its guide, proves it offline and
 live against the five [checklists](checklists/), stops at five owner approval gates, and copies a
 read-only release to the shared folder. One host PC runs the live service; its data stays on
-that PC's local disk.
+that PC's local disk. The development skills it uses (`confidence-review`, `sweep`, `security-review`
+and others) are saved in `.agents/skills/`; it checks what the seat already has, then installs the rest.
 
 The historical 2026-11-16 audit-handoff prompt is kept at
 [docs/audit/2026-11-16-final/work-pc-init-prompt.md](../audit/2026-11-16-final/work-pc-init-prompt.md). Do not start from it.
