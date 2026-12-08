@@ -14,6 +14,7 @@ from typing import Any
 from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.http_base import check_deadline
+from deploy_workflow.rv_dimensions import finite
 from react_frontend import market_history
 
 from . import analytics, statements
@@ -986,7 +987,7 @@ def _series_anchor(periods: Sequence[str], anchor: str | None, raw: analytics.Se
         (
             i
             for i in ordered
-            if raw and all(analytics.finite(v := line[i]) and v > 0 for line in raw.values())
+            if raw and all(finite(v := line[i]) and v > 0 for line in raw.values())
         ),
         None,
     )
@@ -1016,7 +1017,7 @@ def _implicit_ratio_unit(
     if any(
         any(str(cell.get(field) or "").strip() for field in metadata)
         for cell, value in zip(cells, values, strict=True)
-        if analytics.finite(value)
+        if finite(value)
     ):
         return None
     with suppress(vocab.UnknownField):
@@ -1046,7 +1047,7 @@ def _comparable_series(
             v if base is not None and unit == base else None
             for v, unit in zip(values, units, strict=True)
         ]
-        if not analytics.finite(anchor := values[index]) or anchor <= 0:
+        if not finite(anchor := values[index]) or anchor <= 0:
             continue
         if base is None:
             notes[name] = "Anchor reporting unit or currency is unavailable"
