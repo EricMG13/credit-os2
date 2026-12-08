@@ -39,10 +39,11 @@ def _minutes(record: runs.Record) -> float | None:
 
 
 def typical_minutes(durations: list[float]) -> int | None:
-    """The median in whole minutes (halves round up); None below ``MIN_RUNS`` runs."""
+    """The median in whole minutes (halves round up); None below ``MIN_RUNS`` runs or when it
+    rounds to 0 (a zero would read as no time at all)."""
     if len(durations) < MIN_RUNS:
         return None
-    return int(statistics.median(durations) + 0.5)
+    return int(statistics.median(durations) + 0.5) or None
 
 
 def profiles(layout: Layout) -> dict[str, dict[str, int | None]]:
@@ -55,7 +56,8 @@ def profiles(layout: Layout) -> dict[str, dict[str, int | None]]:
     found: dict[str, list[float]] = {pathway: [] for pathway in offered}
     records, _unreadable = runs.load_readable(layout)
     for record in records:
-        if record.status == "finished" and record.pathway in offered:
+        # D443: a resumed run times only the tail it re-ran, so it is not a whole run.
+        if record.status == "finished" and record.pathway in offered and not record.resumed_from:
             minutes = _minutes(record)
             if minutes is not None and minutes >= 0:
                 found[record.pathway].append(minutes)
