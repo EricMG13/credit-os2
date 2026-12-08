@@ -12,8 +12,17 @@
   ".agents/hooks.json": "2e317f3531c93cebbe74efcb07fa5b30ed1b23d3",
   ".agents/hooks/lint_edited.py": "80e3ae0310efecc5493c8611451e4296634e09a6",
   ".agents/skills/adversarial-reviewer/SKILL.md": "d0d6e65e993f70e91d5e83822c47e0b75b1a6a33",
+  ".agents/skills/confidence-review/SKILL.md": "7d37ae58cf86a6f6f3da1f358f0f809472a0a1f9",
   ".agents/skills/dev/SKILL.md": "fa6339adc4ef39762887b71bf8195fca5380d681",
+  ".agents/skills/grilling/SKILL.md": "219930f78b238d0980f5036af7d7736b855bbaea",
   ".agents/skills/pr-manager/SKILL.md": "ab770a2b9ea5e4c861b90219de73d8d2f0765616",
+  ".agents/skills/prior-art/SKILL.md": "2d0f9bd8ef5caa8f5adbd716337d5fc976904575",
+  ".agents/skills/rewrite-tournament/SKILL.md": "b5f7f5647226d444f7b00a86c6d710e4955956d0",
+  ".agents/skills/security-review/SKILL.md": "b4a9d54a380f6be1638dfdb51763d258351e5ec7",
+  ".agents/skills/sweep/SKILL.md": "39e29f42762eb7848d5c03a4101088fd43334e51",
+  ".agents/skills/sweep/agents/openai.yaml": "96f5c2ba4be18182218cdd9067221d57d0e0c5a3",
+  ".agents/skills/sweep/references/optimization.md": "15363d8776aef860755c68809266df2861c9db9e",
+  ".agents/skills/sweep/references/refactoring.md": "c72fe73b47d4104a90c39597e8cc7d38e3cbb481",
   ".claude/agents/mx-adversary.md": "719045586ea2f556e9008b8db7b1459eb1e282d6",
   ".claude/agents/mx-advisor.md": "0b9adb13e161c511c46158366db8a75c32927331",
   ".claude/agents/mx-architect.md": "cd59c79cbc5e7af2e25b361736c42c0276617ff8",
@@ -62,7 +71,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "3867b826509e0b46449152b9ec10a51ab04e6504",
+  "VERIFICATION.md": "bc0b76457831370187325fd9c3cad03cb1029071",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -6201,7 +6210,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "7c2b38e33ee1395b9289634449073544f82a9a6a",
- "head_date": "2026-12-08T12:33:04Z",
- "last_pack": 225
+ "head": "2b3cd70e8afcc486575ac7f930a0f0fa8f711542",
+ "head_date": "2026-12-08T12:33:35Z",
+ "last_pack": 226
 }
