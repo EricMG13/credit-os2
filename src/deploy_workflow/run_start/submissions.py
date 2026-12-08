@@ -156,6 +156,15 @@ class Refused(ValueError):
     """The upload or request cannot be accepted; the message says why."""
 
 
+class CapChanged(Refused):
+    """The run's cap is not the one the summary showed; ``cap`` is the figure now ruled. Only a
+    caller that may see costs puts it in the reply."""
+
+    def __init__(self, message: str, cap: str) -> None:
+        super().__init__(message)
+        self.cap = cap
+
+
 class DraftForbidden(Refused):
     """An authenticated account is accessing another account's draft."""
 

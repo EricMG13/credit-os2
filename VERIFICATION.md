@@ -18,6 +18,32 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - #594 L2 Signal preview ties and L3 shadow slot pin: agent=mx-feature fix-rounds=0 gates-first-pass=y
 - Not verified: no browser or Impeccable check; probe_ltm_binding.py still exits 1 on case D (item 2, parked) and C (Info); full suite not run; no real ALSN run output; thousands-separator change for non-money kinds has no dedicated test.
 
+## 2026-12-08 — Lows batch: G3 app shell and cost visibility
+
+Gates (exit 0): `npx vitest run src/pages/connected/` (704 files, 8,276 tests); `tsc --noEmit`, eslint `--max-warnings=0` and prettier `--check` on the changed web files; pytest `test_cap_changed_admin_figure`, `test_cost_visibility_answer_key`, `test_pathway_tiers`; `tools/quality_gate.py --base origin/main` and `--checks security`. Red first: the chunk-failure test failed on main's `ReportLibrary.tsx` (no tab boundary); the Admin figure test failed on the figure-free refusal; the role-pending test failed with the guard removed.
+
+- #594 L4 failed tab chunk contained to the tab with a retry (`retryableLazy.tsx`, `TabLoadBoundary`): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #587 L1 Admin changed-cap refusal states the figure again (`submissions.CapChanged`): agent=mx-feature fix-rounds=0 gates-first-pass=n
+- #588 Admin resume approval waits for the role read (`CostRolePending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #588 fallback "Spend, loading" gating test committed from the probe: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #606 review Lows (retry scope, boundary key): agent=mx-feature fix-rounds=0 gates-first-pass=n
+
+Not verified: a real failed chunk load in a browser; the role-pending window in the running app (tested through the providers, not `useAdminAccess` timing); Admin refusal over the other submit routes (resume preview keeps its own header check); C-b2 items left to their PR.
+
+## 2026-12-08 — Lows batch: G2 Python analysis and tests
+
+- Gates (exit 0): `tests/test_cpos_cp1_check.py` (261), `tests/test_run_expectations*.py` (130), probes `probe_cp1_gross_profit`, `probe_cp1_gp_retained`, `probe_cp1_gross_profit_ordinary`, `601-amendments-name`; `quality_gate.py --base origin/main` and `--checks security` (0 findings).
+- #593 Low (gross-profit skip too broad: `_OTHER_COST_LINE`/`_OTHER_REVENUE_TOTAL` now skip on any other `cost of ...` or `total revenue...` row, exempting metric and finance rows): agent=mx-feature fix-rounds=1 gates-first-pass=y
+- #601 L1 (`_AMENDMENT_WORD` now `amendments?|amending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #598 Low (`gc.unfreeze` is global; Python offers no selective unfreeze): not fixed, reported.
+- Not verified: `601-amendments-name-base.py` (needs a scratch copy of the base module); other cost-of nouns beyond the listed allowlist are not treated as ambiguity.
+
+## 2026-12-08 — Lows batch: docs (G4)
+Docs only. Checks: `quality_gate.py --base origin/main` and `--checks security` (exit codes in the commit report), link check on the edited files.
+- #597 Custom cap in the go-live prompt and the old per-module matrix carried into R27, R28, L12, S16, P36: agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+- #599/#600 ledger lines added to the work-PC skills entry: agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+- Not verified: no red test applies (docs); the new checklist rows were not run on a work PC; the old matrix was compared by term search, not row by row against a live run.
+
 ## 2026-12-08 — Shaped Credit Narrative, Impeccable & Adversarial Remediation (`restore_credit_narrative`, base `8c1b80bc0` → `2110bd556`)
 
 - **Scope:** Full approved Revision 5 plan (`docs/rulings/2026-12-08-shaped-credit-narrative.md`, `docs/superpowers/specs/2026-12-08-shaped-credit-narrative.md`, `docs/superpowers/plans/2026-12-08-shaped-credit-narrative.md`, ledger run `shaped-credit-narrative-2026-12-08`; owner overrides: Neon `Model="inherit"` for all `mx-*`, concurrency cap 20x, D-01..D-08 defaults, `xloop=no`, `USD 0` paid LLM spend). PR 0 replay superseded by merged `#589`–`#593` on live `origin/main` (`8c1b80bc0`, preserving `#594` lazy `Modules` split, `#596` Teams, `#598` perf budget). Delivered across stacked `<= 800`-line commits: PR 1 (claim-first `narrativeModel.ts`, `ShapedNarrative`, `CommentaryGrid`, Overview D-01/`ModuleViewsRow`/C-09/`StressRow`/`DatesRow`, W-08 `TraceDrawer`/`PublishedTrace`), PR 2a (`BentoGrid` `items-start`, `ConfidenceGauge` D-05, `ModuleFrame`/`ReportContent`/`slotContent`), PR 2b (atomic `Modules.tsx` Tier 1/Tier 2 switch-over, 17 leads + `#594` `cp2gSlots`/`cp3Slots` cleanup, `reportView.ts` D216), PR 2c-1 (`CP-1`..`CP-1D`), PR 2c-2 (`CP-2`/`EdgeMap`, `CP-2A`, `CP-2E`/`CP-0`/`EventAxis`, `CP-3`/`CP-4`/Stage 05 rail), PR 3 (`News` open findings + `#modules/issuer-news` slug in `api.ts`, `Calendar` D-06/pagination/crowding, `EvidenceGaps` W-10, `Changes` N-04, `Forecast`/`CP-2G` C-08 with zero unlabelled delivery arithmetic, `ReportLibrary` Deliverables captions & `Run progress` pill), PR 4a (`Coverage`, `Charts & Compare` W-06, `Library` W-03, `EvidenceHub` W-02), and PR 4b (`Start Run` W-07/D-08/`run_expectations.py`, `Run Activity`/`Run Progress` C-12/`delivered-with-gaps`/`_cpnews_view_hash`, `Signal`, `Settings`, `Help`).
@@ -83,7 +109,8 @@ across the call boundary) (`c039ee330`), re-review PASS; #593 CP-1 gross profit 
 Docs only, stacked on #595: `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` removed; `WORK-PC-INIT-PROMPT.md` renamed unchanged to `docs/audit/2026-11-16-final/work-pc-init-prompt.md`; seven files re-pointed per the brief's disposition table; hash evidence (`provenance.json`, `installed-tools.log`) and dated spec citations untouched. Gates: quality gate 0; repo rules and work-PC delta tests 59 passed; link and anchor check 0 bad. Review: mx-feature, rename pure (sha256 equal), dispositions exact; 1 Medium (a cached quote or unsettled hold must never become a new submission, lost with the old prompt) + 7 Lows → restored in prompt rule 6, P22, P28–P30, R6, R23, R26; coordinator read the fix diff.
 - WPC-B: agent=mx-scaffold fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature).
 - Follow-up: P29 names the `validate-input` kinds, `--as-of` and `--json` (usage-error exit 2 spot-checked); the three 2026-12-05 specs cite the new homes with "(was …)"; SUMMARY explains why the rehearsal evidence hash differs from the moved file. Not verified: P29 fixtures not run.
-- Follow-up 2: development skills saved in `.agents/skills/` (`grilling`, `prior-art`, `confidence-review`, `rewrite-tournament`, `adversarial-reviewer`, `sweep` copied unchanged from `~/.claude/skills`; `security-review` written new; Impeccable and `project-gates` not copied), go-live prompt step 1 item 8, step 3 workflow and step 4 install, Platform P31–P35. Review: mx-feature (2 Medium, 4 Low, all applied). Gates: quality gate 0, repo rules and delta tests 59 passed, link check 0 bad, gitleaks clean. Not verified: whether the work PC seat loads `SKILL.md` folders; the sweep chain not run without git.
+- Follow-up 2: development skills saved in `.agents/skills/` (`grilling`, `prior-art`, `confidence-review`, `rewrite-tournament`, `adversarial-reviewer`, `sweep` copied unchanged from `~/.claude/skills`; `security-review` written new; Impeccable and `project-gates` not copied), go-live prompt step 1 item 8, step 3 workflow and step 4 install, Platform P31–P35. Review: mx-feature (2 Medium, 4 Low, all applied). Gates: quality gate 0, repo rules and delta tests 59 passed, link check 0 bad, gitleaks clean. Not verified: whether the work PC seat loads `SKILL.md` folders; the sweep chain not run without git. agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (#599; the Medium and Low fixes were applied after the mx-feature review; the session did not record the agent).
+- #600 (`adversarial-reviewer` skill saved in `.agents/skills/`, docs only): agent=unrecorded fix-rounds=unrecorded gates-first-pass=unrecorded (the session did not record them).
 
 ## 2026-12-08 — Work-PC go-live prompt and checklists, PR A (D334–D347, D445, D446, D448)
 Docs only: `docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md`, five checklists under `docs/work-pc/checklists/`, work-PC-only list in `docs/TODO.md`, README, three links in `WORK-PC-PROMPT.md`. Gates: quality gate 0 (0 lines in scope); repo rules and work-PC delta tests 59 passed; relative link and anchor check 0 bad; size 696. Reviews: mx-advisor on the plan (2 High, 5 Medium applied to the brief); mx-feature review against answer key A1–A14: all rows hold, 1 Medium (office sign-in before gate 4) + 3 Lows → fix round 1 → scoped re-review PASS; credentials read by hand (gitleaks allowlists `docs/work-pc/`).
@@ -947,31 +974,3 @@ mx-feature PASS (Lows fixed in E6c); E9 mx-feature PASS (Info: the per-card test
 - E6: agent=mx-architect then mx-feature fix-rounds=0 gates-first-pass=n/a. E8: agent=mx-feature fix-rounds=0 gates-first-pass=n. E9: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Not verified: docs not rendered.
 - CI: run 47004851959 on `6ffd37866`, all 16 jobs success (web shard 2 included).
-
-## 2026-12-03 — Design grill end batch E1 to E7: the open Lows, the ConnectedApp test split, the synthetic-run driver (`91947a667`)
-
-`design/base` `2f7c42813` → `91947a667`, 31 commits replayed from `design/ei-e1`, `-e2`, `-e3a`, `-e3b`, `-e5`, `-e4` and `-e7` (agents in
-harness-made isolated worktrees, D25); no conflict; every file equals its branch. E1: the admin flag row's trace control is the kit's inline
-toggle (`aria-expanded`, no `aria-haspopup`) and holds the 32 px row (40 px before, measured at 1440). E2: `library_rv` keeps one failure
-streak per store (market and Signal), `sector_rv_refresh.py` gives a fixed clause and logs the error, CP-1B records the G-28 pin, the uid-0
-cleanup test simulates the failure. E3a: the count-clause capital check in a `replace` callback (no `(?-i` modifier); `sectorStated` shared;
-`CatalogueRun.sector` optional; an empty `regionLabel` already drew no attribute (test only); `FigureMark.tsx` no longer exists. E3b: the
-shell writes the title in a layout effect, the report's reset runs in a layout cleanup, so neither overwrites the other (three red-first tests).
-E4: `ConnectedApp.test.tsx` split by describe into five files and one support file, 232 names and bodies unchanged; 29 s for all eleven
-`ConnectedApp.*` files in parallel against 96 s for the old file; the CI timeouts and the late "More context" heading did not reproduce
-under load (3 runs), so their cause is not known. E5: `drive-synthetic-run.cjs` launches through `test-browser.cjs` (Playwright from `web/`,
-`CHROMIUM_PATH`). E7 (landing fix): `sectorStated` in its own module, so Fallow no longer pairs the two `Row` exports.
-Gates on `93adb965b`: 30 affected Python test files 3,475 passed, 1 skipped; `test_react_performance.py` 0; quality gate `--base 2f7c42813` 0,
-security 0, imports 0; `lint-imports` 0; gitleaks 0; repo rules 0; compare_1_9 0; web gates 0 (929 files, 12,997 tests); audit, unused,
-duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; Fallow 1 (the `Row` pair), then on `91947a667`: Fallow 0, quality gate 0,
-unused, duplication, build 0, coverage/libraryTable/libraryRows vitest 1,435 passed twice and once 1 failed (below). Render: the new driver ran
-the synthetic run without `NODE_PATH`; `/`, the report Overview and the `/coverage` fixture with `--stress` in light, dark and dim at 1440/1280/1024, 0;
-K1-B 0, K4-B 0; K-N-B 0 on `91947a667` (a first run on `93adb965b` never reached its viewers, a scratch script's PATH).
-Reviews: E1, E3a, E3b mx-precise PASS (Lows: E3b's report-to-help title, fixed in `59ab6c439`; E3a's first red test failed for a URL error, its
-final form is red for the cause); E2 mx-precise one Medium (the market streak kept through a Signal failure), fixed, re-review PASS; E4 and E5
-mx-feature PASS; E7 mx-feature PASS.
-
-- E1: agent=mx-feature fix-rounds=0 gates-first-pass=y. E2: agent=mx-feature fix-rounds=1 gates-first-pass=n. E3a: agent=mx-feature fix-rounds=0 gates-first-pass=n. E3b: agent=mx-feature fix-rounds=0 gates-first-pass=y. E4: agent=mx-feature fix-rounds=0 gates-first-pass=n. E5: agent=mx-scaffold fix-rounds=0 gates-first-pass=n. E7: agent=mx-scaffold fix-rounds=0 gates-first-pass=n (the pre-existing flake below).
-- Pre-existing flake: `coverage/FilterChips.test.tsx` "S6-C9a: a saved spread range keeps its bounds read-only" (two "Dismiss" popovers open, "Remove filter 3Y spread" not found): 10/12 alone at `2f7c42813`, 12/12 at `91947a667`; fixed separately.
-- Not verified: the cause of the CI `ConnectedApp` timeouts; E1's row in dark and dim; the end-of-run reviews.
-- CI: run 47001645895 on `c5396e305`, 14 of 16 jobs success; web shard 2 failed twice on K4-12 (E9 above).

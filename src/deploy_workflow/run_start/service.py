@@ -737,14 +737,25 @@ class Handler(http_base.Handler):
         if not isinstance(body, dict) or not isinstance(body.get("digest"), str):
             raise refuse(400, "the request needs the answers and the digest of the summary")
         actor = self.run_actor()
-        record = self._guarded(
-            lambda: self._service.scheduler.submit(
-                sid,
-                cast(Answers, body.get("answers")),
-                body["digest"],  # checked by submit
-                actor=actor,
-            )
-        )
+
+        def submit() -> Any:
+            try:
+                return self._service.scheduler.submit(
+                    sid,
+                    cast(Answers, body.get("answers")),
+                    body["digest"],  # checked by submit
+                    actor=actor,
+                )
+            except submissions.CapChanged as changed:
+                if not self.may_see_costs():
+                    raise
+                # An account that sees costs is told the figure now ruled (rule C3).
+                raise submissions.Refused(
+                    f"the run's cap is now USD {changed.cap}, not the one the summary showed; "
+                    "review the summary again"
+                ) from None
+
+        record = self._guarded(submit)
         raise Reply(200, {"run": record.id, "status": record.status})
 
     def _require_resume_shown_cap(
