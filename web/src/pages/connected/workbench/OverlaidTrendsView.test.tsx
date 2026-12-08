@@ -113,13 +113,15 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   click("Close");
   click("Data Table");
   expect(screen.getByRole("columnheader", { name: "2024-Q1" })).toBeVisible();
-  const earlyBand = /Median 5x · Q1 5x · Q3 5x · n = 7.*Trace 2024-Q1/;
+  const earlyBand = /Median 5\.00x · Q1 5\.00x · Q3 5\.00x · n = 7.*Trace 2024-Q1/;
   expect(screen.getByRole("cell", { name: earlyBand })).toBeVisible();
-  expect(screen.getAllByText("5x · computed")).toHaveLength(2);
+  expect(screen.getAllByText("5.00x · computed")).toHaveLength(2);
   click("Chart");
-  const picker = screen.getByLabelText<HTMLSelectElement>("Issuers");
-  for (const option of picker.options) option.selected = true;
-  fireEvent.change(picker);
+  fireEvent.click(screen.getByRole("button", { name: /^Issuers:/ }));
+  const issuerPopover = screen.getByRole("group", { name: "Issuers" });
+  for (const checkbox of within(issuerPopover).getAllByRole<HTMLInputElement>("checkbox")) {
+    if (!checkbox.checked) fireEvent.click(checkbox);
+  }
   const paths = await screen.findAllByTestId("series-path");
   expect(paths).toHaveLength(7);
   expect(paths[0]?.getAttribute("d")).toMatch(/^M [^ML]+ M [^ML]+ L /);
@@ -196,9 +198,12 @@ it("sends all five templates and the financial controls to series, and explains 
     expect(request?.includeForecast ?? false).toBe(name === "Trailing vs Forecast Leverage");
   }
   change("Chart template", "Leverage Path");
-  const gross = screen.getByRole<HTMLOptionElement>("option", { name: "Gross margin" });
-  gross.selected = true;
-  fireEvent.change(screen.getByLabelText("Metrics"));
+  fireEvent.click(screen.getByRole("button", { name: /^Metrics:/ }));
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Metrics" })).getByRole("checkbox", {
+      name: "Gross margin",
+    }),
+  );
   expect(request?.metrics).toEqual([metric, "gross_margin"]);
   for (const periodKind of ["FQ", "LTM"]) {
     change("Period kind", periodKind);

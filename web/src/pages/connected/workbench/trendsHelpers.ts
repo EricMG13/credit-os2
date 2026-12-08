@@ -2,10 +2,51 @@ import { dec, roundedRatio, stats } from "../coverage/coverageMath";
 import { plainDecimal } from "../report/forecastDrivers";
 import type { QueryRow, SeriesPayload } from "./workbenchTypes";
 
-export const periodLabel = (period: string) => period.split(":")[1] ?? period;
-const quarter = (period: string) =>
-  Number(periodLabel(period).slice(0, 4)) * 4 + Number(periodLabel(period)[6]);
+const SHORT_YEAR_BODY = /^(\d{4})(E?)-Q([1-4])$/;
+const PREFIX_RANK: Record<string, number> = {
+  FY: 0,
+  LTM: 1,
+  TTM: 1,
+  "9M": 2,
+  H2: 3,
+  H1: 3,
+  "6M": 3,
+  "3M": 4,
+  FQ: 5,
+};
+
+export const periodLabel = (period: string) => {
+  const [kind = "", body] = period.split(":");
+  if (!body) return period;
+  if (kind === "FY" || kind === "FQ") return body;
+  const match = SHORT_YEAR_BODY.exec(body);
+  if (!match) return `${kind} ${body}`;
+  const [, year = "", est = "", q = ""] = match;
+  const prefix = kind === "TTM" ? "LTM" : kind;
+  return `${prefix} Q${q}-${year.slice(2)}${est}`;
+};
+
+const quarter = (period: string) => {
+  const body = period.split(":")[1] ?? period;
+  const match = SHORT_YEAR_BODY.exec(body);
+  if (match) return Number(match[1]) * 4 + Number(match[3]);
+  return Number(body.slice(0, 4)) * 4 + Number(body[6]);
+};
+
 export const forecastPoint = (period: string) => period.startsWith("FY:") && period.endsWith("E");
+
+export function comparePeriods(a: string, b: string) {
+  const qa = quarter(a);
+  const qb = quarter(b);
+  if (Number.isFinite(qa) && Number.isFinite(qb) && qa !== qb) return qa - qb;
+  const fa = Number(forecastPoint(a));
+  const fb = Number(forecastPoint(b));
+  if (fa !== fb) return fa - fb;
+  const ra = PREFIX_RANK[a.split(":")[0] ?? ""] ?? 6;
+  const rb = PREFIX_RANK[b.split(":")[0] ?? ""] ?? 6;
+  if (ra !== rb) return ra - rb;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 export function missingForecast(
   metrics: string[],
@@ -43,8 +84,10 @@ export function forecastBoundary(
 }
 
 function adjacent(prev: string, curr: string) {
-  const step = curr.startsWith("FY:") ? 4 : 1;
-  return quarter(curr) - quarter(prev) === step;
+  const diff = quarter(curr) - quarter(prev);
+  if (prev.startsWith("LTM:") || curr.startsWith("LTM:")) return diff >= 1 && diff <= 4;
+  if (curr.startsWith("FY:") || curr.startsWith("9M:")) return diff === 4;
+  return diff === 1;
 }
 
 type Scale = (value: number) => number;

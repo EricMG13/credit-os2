@@ -1,21 +1,46 @@
 import { createElement as svg } from "react";
 import { Mark } from "@/components/chart/marks";
 import { SERIES } from "@/components/chart/series";
+import { displayNumber } from "@/utils/displayNumber";
+import { plainDecimal } from "../report/forecastDrivers";
 import { forecastBoundary, forecastPoint, periodLabel, trendPaths } from "./trendsHelpers";
 import type { SeriesCohortBucket } from "./workbenchTypes";
 
 type Line = { key: string; name: string; values: (string | null)[]; bars?: boolean };
 const width = 624;
 const pathV = (x: number, a: number, b: number) => `M ${String(x)} ${String(a)} V ${String(b)}`;
-const label = (key: string, x: number, y: number, text: string) =>
-  svg("text", { key, x, y, textAnchor: "middle", className: "cs-cov-axis" }, text);
+const label = (
+  key: string,
+  x: number,
+  y: number,
+  text: string,
+  textAnchor: "start" | "middle" | "end" = "middle",
+) => svg("text", { key, x, y, textAnchor, className: "cs-cov-axis" }, text);
 
-function axis(values: number[], x: number, precision?: number) {
+function formatAxisTick(value: number, precision?: number, unit?: string) {
+  if (precision !== undefined) return value.toFixed(precision);
+  const raw = plainDecimal(String(value));
+  return unit
+    ? displayNumber(raw, unit, "inline")
+    : displayNumber(value.toFixed(2), undefined, "inline");
+}
+
+function axis(
+  values: number[],
+  x: number,
+  precision?: number,
+  unit?: string,
+  textAnchor: "start" | "middle" | "end" = "middle",
+) {
   const [lo, hi] = [Math.min(...values), Math.max(...values)] as const;
   const y = (v: number) => (lo === hi ? 105 : 184 - (164 * (v - lo)) / (hi - lo));
   const limits = values.length ? [...new Set([lo, hi])] : [];
-  const tick = (v: number) => (precision === undefined ? v.toPrecision(4) : v.toFixed(precision));
-  return { y, ticks: limits.map((v) => label(String(v), x, y(v), tick(v))) };
+  return {
+    y,
+    ticks: limits.map((v) =>
+      label(String(v), x, y(v), formatAxisTick(v, precision, unit), textAnchor),
+    ),
+  };
 }
 function style(i: number) {
   const slot = SERIES[Math.min(i, 6)];
@@ -31,16 +56,27 @@ type Props = {
   bands: Map<string, SeriesCohortBucket>;
   showForecast: boolean;
   precision?: 1 | 2;
+  leftUnit?: string;
+  rightUnit?: string;
 };
-export function TrendPlot({ caption, periods, lines, bands, showForecast, precision }: Props) {
+export function TrendPlot({
+  caption,
+  periods,
+  lines,
+  bands,
+  showForecast,
+  precision,
+  leftUnit,
+  rightUnit,
+}: Props) {
   const combo = lines.some((l) => l.bars);
   const values = (right: boolean) => {
     const group = lines.filter((l) => (combo && !l.bars) === right);
     return group.flatMap((l) => l.values.filter((v) => v !== null).map(Number));
   };
   const ranges = [...bands.values()].flatMap(({ q1, q3 }) => [Number(q1), Number(q3)]);
-  const left = axis(values(false).concat(combo ? [0] : [], ranges), 27, precision);
-  const right = axis(values(true), width - 27, precision);
+  const left = axis(values(false).concat(combo ? [0] : [], ranges), 50, precision, leftUnit, "end");
+  const right = axis(values(true), width - 50, precision, rightUnit, "start");
   const x = (i: number) =>
     periods.length <= 1 ? width / 2 : 56 + ((width - 112) * i) / (periods.length - 1);
   const plot = ({ key, name, values, bars }: Line, i: number) => {
