@@ -23,6 +23,8 @@ const ROW_PX = 48;
 /** Half the widest hit area, so neighbouring targets never overlap. */
 const HALF_HIT_PX = 22;
 const LABEL_GAP_PX = 6;
+/** Minimum gap between adjacent axis tick labels so year/month marks never crowd. */
+const TICK_LABEL_GAP_PX = 12;
 /** A label may reach this far past the plot into its margin. */
 const BOUND_PX = 12;
 /** Space kept between the as-of rule and any label text, and inside a bar before its label. */
@@ -311,8 +313,8 @@ function slot(rows: Slotted[][], options: Option[]) {
   }
 }
 
-/** A cut label may take any room its row leaves free beside it, up to the plot's edge or as-of rule. */
-function grow(rows: Slotted[][], plotPx: number, rule: number | null) {
+/** Fits each side label inside the gap before its same-row neighbour or as-of rule (expanding only cut labels). */
+function fitRowLabels(rows: Slotted[][], plotPx: number, rule: number | null, expand: boolean) {
   for (const row of rows) {
     for (const entry of row) {
       const { item, frame, extent } = entry;
@@ -328,21 +330,29 @@ function grow(rows: Slotted[][], plotPx: number, rule: number | null) {
           ruleEdge,
           ...next.map((n) => n - LABEL_GAP_PX),
         );
-        const available = Math.floor(edge - hit.right - LABEL_GAP_PX);
-        item.labelPx = boundedByRule
-          ? Math.max(MIN_LABEL_PX, Math.min(item.labelPx, available))
-          : Math.max(item.labelPx, available);
-        extent.right = hit.right + LABEL_GAP_PX + item.labelPx;
+        const room = Math.max(0, Math.floor(edge - hit.right - LABEL_GAP_PX));
+        if (!expand) {
+          item.labelPx = Math.min(item.labelPx, room);
+        } else {
+          item.labelPx = boundedByRule
+            ? Math.max(MIN_LABEL_PX, Math.min(item.labelPx, room))
+            : Math.max(item.labelPx, room);
+          extent.right = hit.right + LABEL_GAP_PX + item.labelPx;
+        }
       } else {
         const prev = rest.filter((o) => o.extent.right <= hit.left).map((o) => o.extent.right);
         const boundedByRule = !item.crossed && rule !== null && hit.left > rule;
         const ruleEdge = boundedByRule ? rule + RULE_CLEAR_PX : -Infinity;
         const edge = Math.max(-BOUND_PX, ruleEdge, ...prev.map((p) => p + LABEL_GAP_PX));
-        const available = Math.floor(hit.left - LABEL_GAP_PX - edge);
-        item.labelPx = boundedByRule
-          ? Math.max(MIN_LABEL_PX, Math.min(item.labelPx, available))
-          : Math.max(item.labelPx, available);
-        extent.left = hit.left - LABEL_GAP_PX - item.labelPx;
+        const room = Math.max(0, Math.floor(hit.left - LABEL_GAP_PX - edge));
+        if (!expand) {
+          item.labelPx = Math.min(item.labelPx, room);
+        } else {
+          item.labelPx = boundedByRule
+            ? Math.max(MIN_LABEL_PX, Math.min(item.labelPx, room))
+            : Math.max(item.labelPx, room);
+          extent.left = hit.left - LABEL_GAP_PX - item.labelPx;
+        }
       }
     }
   }
@@ -401,7 +411,7 @@ function stack(
       if (option.extra) (rows[row + 1] ??= []).push({ extent: option.extra, frame, item });
       return item;
     });
-  if (Number.isFinite(cap)) grow(rows, plotPx, rule);
+  fitRowLabels(rows, plotPx, rule, Number.isFinite(cap));
   return placed;
 }
 
@@ -478,7 +488,7 @@ function axisTicks(min: number, max: number, plotPx: number): Tick[] {
   const years = Array.from({ length: last - first + 2 }, (_, at) => first + at).filter(
     (year) => Date.UTC(year, 0, 1) >= min && Date.UTC(year, 0, 1) < max,
   );
-  const step = Math.max(1, Math.ceil(years.length / Math.max(2, Math.floor(plotPx / 56))));
+  const step = Math.max(1, Math.ceil(years.length / Math.max(2, Math.floor(plotPx / TICK_GAP_PX))));
   return years
     .filter((_, at) => at % step === 0)
     .map((year) => ({ key: String(year), label: String(year), time: Date.UTC(year, 0, 1) }));
@@ -496,7 +506,7 @@ function tickLabels(ticks: Tick[], min: number, range: number, plotPx: number, m
     const at = ((time - min) / range) * plotPx;
     const width = Math.ceil(measure(label, "tick")) + TICK_PAD_PX;
     const left = Math.min(at, plotPx + BOUND_PX - width);
-    if (left < end + LABEL_GAP_PX) return [];
+    if (left < end + TICK_LABEL_GAP_PX) return [];
     end = left + width;
     const slid = left < at;
     return [{ key, label, left: slid ? `${String(left)}px` : `${String((at / plotPx) * 100)}%` }];
@@ -843,8 +853,7 @@ function HorizontalAxis({
   const asOfAtPx = asOf !== null ? (x(asOf.time) / 100) * plotPx : 0;
   const right =
     asOf !== null &&
-    (x(asOf.time) > 80 ||
-      (asOfAtPx + asOfWidth > plotPx + BOUND_PX && asOfAtPx >= asOfWidth - BOUND_PX));
+    (x(asOf.time) > 80 || (asOfAtPx + asOfWidth > plotPx && asOfAtPx >= asOfWidth - BOUND_PX));
   const minWidthStyle = hasBreak
     ? minPlotPx > 0
       ? { minWidth: `${String(minPlotPx + EARLIER_COL_PX)}px` }
@@ -945,6 +954,7 @@ function HorizontalAxis({
               ) : null}
               <div className="relative mx-4 h-full flex-1">
                 <span
+                  data-as-of-side={right ? "left" : "right"}
                   className={cx(
                     "absolute top-0 rounded-ds-xs bg-surface-card whitespace-nowrap",
                     right ? "-translate-x-full pr-1.5" : "pl-1.5",

@@ -1,4 +1,5 @@
 import { StatsStrip } from "@/components/kit/StatsStrip";
+import { periodLabel } from "@/utils/periodLabel";
 import type { OutputEntry, PublishedRun, ScriptCheckRecord, Snapshot } from "../publishedReport";
 import { lineIsHidden } from "./evidenceDrawn";
 import { GapSummary } from "./EvidenceGaps";
@@ -13,6 +14,13 @@ const timelineRule =
 const timelineGutter = "block pl-6";
 
 type CoveragePeriods = ReturnType<typeof sourceCoverage>["timeline"];
+
+function formatCoveragePeriodHeader(period: string | null): string {
+  if (!period) return "Period not recorded";
+  const match = /^Dated\s+(\d{4}-\d{2}-\d{2})$/i.exec(period.trim());
+  if (match?.[1]) return `Dated ${periodLabel(match[1], { kind: "as-of" })}`;
+  return period;
+}
 
 function CoveragePeriods({
   periods,
@@ -50,7 +58,7 @@ function CoveragePeriods({
                 />
               )}
               <span className={ordered ? timelineGutter : undefined}>
-                {period ?? "Period not recorded"}
+                {formatCoveragePeriodHeader(period)}
               </span>
             </th>
           </tr>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Badge } from "@/components/base/badges/badges";
 import { StatsStrip } from "@/components/kit/StatsStrip";
 import { moduleName } from "../api";
 import {
@@ -65,20 +66,29 @@ function GapSource({ folder, item }: { folder: string; item: RegisterGapRow }) {
   );
 }
 
-function highestGaps(items: RegisterGapRow[]) {
-  const seen = new Set<string>();
-  return ordered(items)
-    .filter(({ reason }) => {
-      const title = reason
-        .replace(/^[A-Z]{1,4}-?\d+[a-z]? · /, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .toLowerCase();
-      if (seen.has(title)) return false;
-      seen.add(title);
-      return true;
-    })
-    .slice(0, 5);
+const GAP_PREFIX_RE =
+  /^(?:(?!(?:FY|CY)\d|Q[1-4]\b|H[12]\b|[369]M\b)(?:[A-Z]{1,4}-?\d+[a-z]?|CP-[A-Z0-9-]+(?:GAP-\d+)?|(?:[A-Z0-9]+-)*GAP-\d+)(?:\s*[·:—–:]|\s+-\s+)\s*|\[[^\]]+\]\s*)+/i;
+
+function gapSummaryKey(reason: string, pathway?: string | null): string {
+  const plain = reason.replace(/\*\*|__|`/g, "").trim();
+  const withoutPrefix = plain.replace(GAP_PREFIX_RE, "");
+  return readerText(withoutPrefix, pathway)
+    .replace(/\*\*|__|`/g, "")
+    .replace(/[.;:,]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function highestGaps(items: RegisterGapRow[], pathway?: string | null) {
+  const groups = new Map<string, { item: RegisterGapRow; count: number }>();
+  for (const item of ordered(items)) {
+    const key = gapSummaryKey(item.reason, pathway);
+    const existing = groups.get(key);
+    if (existing) existing.count += 1;
+    else groups.set(key, { item, count: 1 });
+  }
+  return Array.from(groups.values()).slice(0, 5);
 }
 
 type GapProps = {
@@ -91,13 +101,13 @@ type GapProps = {
 
 export function GapSummary({ run, entries, module }: GapProps) {
   const items = rowsOf(entries, module);
-  const highest = highestGaps(items);
+  const highest = highestGaps(items, run.pathway);
   return (
     <Tile span={12} label="Gaps summary" title="Highest gaps" className="cs-mod-card">
       <GapCounts items={items} />
       {highest.length > 0 ? (
         <ol className="divide-y divide-border-hairline">
-          {highest.map((item) => {
+          {highest.map(({ item, count }) => {
             const { entry, line, reason, severity } = item;
             return (
               <li
@@ -108,6 +118,11 @@ export function GapSummary({ run, entries, module }: GapProps) {
                 <span className="line-clamp-1 min-w-0 flex-1 wrap-anywhere text-text-primary">
                   {richParts(readerText(reason, run.pathway))}
                 </span>
+                {count > 1 && (
+                  <Badge size="sm" color="gray" className="shrink-0">
+                    {`×${String(count)}`}
+                  </Badge>
+                )}
                 <GapSource folder={run.folder} item={item} />
               </li>
             );
