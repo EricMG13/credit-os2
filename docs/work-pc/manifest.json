@@ -103,7 +103,7 @@
   "conftest.py": "97b0d12c2c403548d35416b72af51f267943c652",
   "docs/COPILOT.md": "8eb4c8d943bc053da6709cc2f28a16a27fbd6d4d",
   "docs/QUALITY-GATE.md": "48ac825c5fcd4673df75080d9f1af024454b98f4",
-  "docs/TODO.md": "5f0f250b6d823e83e81df806ef17e4e857998f55",
+  "docs/TODO.md": "c6bb538b2dadfb39559239a3f2195f90176dd2db",
   "docs/audit/2026-11-16-final/CLOUD-PROMPT.md": "e30bd59936db2491ff13b7de4bc8e555a5f62aaf",
   "docs/audit/2026-11-16-final/FINDINGS-SCHEMA.md": "dea06b94972a733f85cc2ee94bff3cfacb096a26",
   "docs/audit/2026-11-16-final/README.md": "a605b8f7d0683b6dce3befa547cc4c9e95f60304",
@@ -6243,7 +6243,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "c447e63ad4ad0f64a9fd950b7b8391b773dfa324",
- "head_date": "2026-12-08T13:23:48Z",
- "last_pack": 228
+ "head": "944fe2c8ca40f40e0d6e42bb7277dd93376db893",
+ "head_date": "2026-12-08T13:30:16Z",
+ "last_pack": 229
 }
