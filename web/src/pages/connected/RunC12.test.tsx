@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
 import { RunActivity } from "./RunActivity";
 import { readCompletedReports } from "./runActivityParts";
+import { CostVisibility } from "./costVisibility";
 import { RunProgress } from "./RunProgress";
 
 afterEach(() => {
@@ -342,7 +343,11 @@ describe("C-12 RunProgress real module statuses, node differentiation & flat car
       }),
     );
 
-    render(<RunProgress id="20261208-001144-01" mode="live" />);
+    render(
+      <CostVisibility.Provider value={true}>
+        <RunProgress id="20261208-001144-01" mode="live" />
+      </CostVisibility.Provider>,
+    );
 
     const pipeline = await screen.findByRole("list", { name: "Modules in this run" });
     const cp0 = within(pipeline).getByText("Source readiness").closest("li") as HTMLElement;

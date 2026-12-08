@@ -6,7 +6,8 @@ export type ClaimSplit = {
   source: "lead" | "bold" | "sentence" | "plain";
 };
 
-const BOLD_OPEN = /^\*\*((?:(?!\*\*).)+)\*\*(\s*[:—–-]\s*|\s+)(\S[\s\S]*)$/;
+// A dash is a separator only when it does not open a signed figure (`-$45m`, `–120bps`, `-(5)`).
+const BOLD_OPEN = /^\*\*((?:(?!\*\*).)+)\*\*(\s*(?::|[—–-](?!\s*[\d$£€¥(]))\s*|\s+)(\S[\s\S]*)$/;
 const TOKEN_BEFORE_DOT = /([A-Za-z](?:\.[A-Za-z])*|[A-Za-z]+)$/;
 const SINGLE_INITIAL = /(?:^|[\s.("“‘'])[A-Za-z]$/;
 const SENTENCE_AFTER = /(["'”’)]*)\s+([A-Z0-9"“‘([$£€¥*])/y;

@@ -270,4 +270,22 @@ describe("ShapedNarrative", () => {
       source: "sentence",
     });
   });
+  it("keeps a negative figure's sign in the body after an opening bold label", () => {
+    for (const [raw, figure] of [
+      ["**Free cash flow** -$45m in FY25 after working capital outflows.", "-$45m"],
+      ["**EBITDA margin** -120bps versus the prior year on mix.", "-120bps"],
+      ["**Free cash flow** \u2013$45m in FY25 after working capital outflows.", "\u2013$45m"],
+      ["**Free cash flow** -(45)m in FY25 after working capital outflows.", "-(45)m"],
+    ] as const) {
+      const split = splitClaim(raw);
+      expect(split.source).toBe("bold");
+      expect(split.headline).toBe(raw.slice(0, raw.indexOf("**", 2) + 2).replaceAll("**", ""));
+      expect(split.body.startsWith(figure)).toBe(true);
+    }
+    expect(splitClaim("**Free cash flow** - improved on lower capex through FY25.")).toEqual({
+      headline: "Free cash flow-",
+      body: "improved on lower capex through FY25.",
+      source: "bold",
+    });
+  });
 });
