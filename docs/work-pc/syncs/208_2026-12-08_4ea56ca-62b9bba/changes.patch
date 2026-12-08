@@ -1,0 +1,426 @@
+diff --git a/.importlinter b/.importlinter
+index 6c242c864..4301c163b 100644
+--- a/.importlinter
++++ b/.importlinter
+@@ -34,7 +34,7 @@ exhaustive = true
+ exhaustive_ignores =
+     owners
+ layers =
+-    run_start : inbox : signal : reference_fetch : accounts : market_file : rv_book : bics_sectors : sector_taxonomy : rv_matching : openfigi_check
++    run_start : inbox : signal : reference_fetch : accounts : market_file : rv_book : bics_sectors : sector_taxonomy : rv_matching : rv_dimensions : openfigi_check
+     owners.cpos_reader_run : owners.cpos_launch : owners.cpos_launch_host : owners.cpos_history : owners.cpos_custom : method_scripts_completeness : owners.cpos_reader : owners.cpos_launch_prompts : owners.cpos_launch_review : owners.cpos_launch_tables : owners.cpos_security_tables : owners.cpos : rv_history_pin
+     library_index : changes : changes_publication : changes_check : credit_os_catalogue : credit_os_chips : markdown_delivery : handoff_delivery : model_handoff_delivery : reader_summary : owners.cpos_cp1_check : credit_snapshot : credit_snapshot_formulas : credit_snapshot_workbook : credit_snapshot_template : credit_snapshot_trailing : credit_snapshot_model : credit_os : update_library : drawn_names
+     owner_workflow : earnings_workflow : earnings : financial_workflow : owners.cp0_attachments : owners.cp1a : owners.cp1b : owners.cp1c : owners.cp1d : owners.cp2 : owners.cp2a : owners.cp2d : owners.cp2e : owners.cp2g : owners.cp2h : owners.cp3 : owners.cp3c : owners.cp3d : owners.cp4 : owners.cp4c : owners.cp5 : owners.cp6 : owners.cp8 : owners.cpdr : owners.cpl10 : owners.cpos_forecast : owners.cpos_facilities : owners.cpos_periods : owners.blank : owners.page_unit : owners.valuation_basis : owners.period_basis : host : workflow : model : prompts : research : tools : run_inputs : run_events
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index a595402cb..d9d5f7dcc 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Last items B2a (#583): RV helpers moved to rv_dimensions (spec §4.1)
++Gates: quality gate 0; lint-imports 0; mypy on analytics, query_engine, service_projections 0 (after the review fix); 411 tests passed; size 195 + fix. Reviews: mx-precise PASS (equivalence probe 0 mismatches); pre-merge (mx-architect, second account) PASS, Low fixed (9 mypy attr-defined: `finite` imported from rv_dimensions where used); /code-review 3 nits, parked.
++- B2.1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (review Low fixed by mx-scaffold, no round counted).
++- Not verified: full suite (weekly CI).
++
+ ## 2026-12-07 — Last items B1a1 (#579) and B1a2 (#580): RV Book v3 `Loans` layout, Universe refusal (D356, D382, D400, D401, D430)
+ Gates: quality gate 0 (both); targeted pytest 723 passed (B1a1, v2 tests unedited) / 727 passed (B1a2); sweep of 133 rv/market/coverage/snapshot/cp8/sector files 0; sizes 449 and 474 (B1a split from 844 by the plan's default). Reviews: mx-precise PASS (7 deviations ruled acceptable); coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS both; /code-review 8 nits, parked. D430: a Loans book with no Index & Sector RV sheet is accepted.
+ - B1.1: agent=mx-feature fix-rounds=0 gates-first-pass=y (split and 3 review Lows by mx-feature, no round counted). B1.4: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+diff --git a/react_frontend/coverage_engine/analytics.py b/react_frontend/coverage_engine/analytics.py
+index f5d2b3705..25e1a2d0e 100644
+--- a/react_frontend/coverage_engine/analytics.py
++++ b/react_frontend/coverage_engine/analytics.py
+@@ -5,10 +5,10 @@ from dataclasses import asdict, dataclass, field
+ from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
+ from fractions import Fraction
+ from statistics import median, quantiles
+-from typing import Any, Literal, TypeGuard
++from typing import Any, Literal
+ 
+ from deploy_workflow.prose_checks import ISO_4217
+-from deploy_workflow.rv_book import number_in_bounds
++from deploy_workflow.rv_dimensions import finite, tranche_order
+ 
+ type CohortKey = tuple[str | None, ...]
+ type Series = dict[str, list[Decimal | None]]
+@@ -18,10 +18,6 @@ type Scorecard = Mapping[str, int | str | None]
+ type FractionTrace = dict[str, str]
+ 
+ 
+-def finite(value: object) -> TypeGuard[Decimal]:
+-    return not isinstance(value, bool) and isinstance(value, Decimal) and number_in_bounds(value)
+-
+-
+ def _rounded(value: Fraction, places: int = 2) -> Decimal:
+     magnitude = int(abs(value) * 10**places + Fraction(1, 2))
+     return Decimal(f"{-magnitude if value < 0 else magnitude}e-{places}")
+@@ -269,12 +265,6 @@ def _grain(p: BenchmarkTranche) -> tuple[str | None, ...] | None:
+     return grain if all(isinstance(part, str) and part.strip() for part in grain) else None
+ 
+ 
+-def _tranche_order(peer: BenchmarkTranche) -> tuple[Decimal, int, str]:
+-    size = peer.size if finite(peer.size) else Decimal(0)
+-    order = size.copy_negate() if size > 0 else Decimal(size < 0)
+-    return order, peer.seniority_rank, peer.tranche_id
+-
+-
+ def _fraction_trace(value: Fraction) -> FractionTrace | None:
+     return _fraction_parts(value) if value != _decimal(value) else None
+ 
+@@ -304,7 +294,7 @@ def dynamic_benchmark(
+         if finite(idx.value)
+     }
+     reps: dict[str, BenchmarkTranche] = {}
+-    for peer in sorted(peers, key=_tranche_order):
++    for peer in sorted(peers, key=lambda p: tranche_order(p.size, p.seniority_rank, p.tranche_id)):
+         if peer.issuer_key != target.issuer_key and _grain(peer) == grain and finite(peer.value):
+             reps.setdefault(peer.issuer_key, peer)
+     operands = tuple(asdict(peer) for peer in reps.values())
+diff --git a/react_frontend/coverage_engine/query_engine.py b/react_frontend/coverage_engine/query_engine.py
+index 01d401afe..7376532d8 100644
+--- a/react_frontend/coverage_engine/query_engine.py
++++ b/react_frontend/coverage_engine/query_engine.py
+@@ -12,6 +12,7 @@ from typing import Any, TypeGuard
+ from deploy_workflow import coverage_vocabulary as vocab
+ from deploy_workflow.prose_checks import ISO_4217
+ from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead, number_in_bounds
++from deploy_workflow.rv_dimensions import finite
+ from deploy_workflow.sector_taxonomy import MatchState, classify_row
+ 
+ from . import analytics as an
+@@ -159,7 +160,7 @@ def _number(value: object) -> Decimal | None:
+         number = Decimal(value)
+     except InvalidOperation:
+         return None
+-    return number if an.finite(number) else None
++    return number if finite(number) else None
+ 
+ 
+ @dataclass
+@@ -236,7 +237,7 @@ def _check_bound(arg: object, *, flags: bool, numeric: bool) -> None:
+             raise QueryError("invalid_predicate")
+         if number.copy_abs() > MAX_SAFE_INT and number == number.to_integral_value():
+             raise QueryError("unsafe_integer")
+-    elif not isinstance(arg, (type(None), str, int)) and not an.finite(arg):
++    elif not isinstance(arg, (type(None), str, int)) and not finite(arg):
+         raise QueryError("invalid_predicate")
+ 
+ 
+@@ -524,11 +525,11 @@ def _matches_headroom(row: Row, node: Row, unit: str) -> bool:
+ 
+ 
+ def _is_missing(value: object) -> bool:
+-    return value in _MISSING or (isinstance(value, Decimal) and not an.finite(value))
++    return value in _MISSING or (isinstance(value, Decimal) and not finite(value))
+ 
+ 
+ def _eval_leaf(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
+-    if not numeric and isinstance(value, Decimal) and not an.finite(value):
++    if not numeric and isinstance(value, Decimal) and not finite(value):
+         return op == "is_missing" or node.get("includeMissing") is True
+     if op in _EQUALITY_OPS:
+         return _eval_equality(node, op, value, numeric=numeric)
+@@ -558,7 +559,7 @@ def _eval_equality(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
+ def _sort_key(value: Any, descending: bool, *, numeric: bool) -> tuple[bool, int, Any]:
+     if numeric:
+         value = _number(value)
+-    if type(value) is int or an.finite(value):
++    if type(value) is int or finite(value):
+         return descending, 0, value
+     if isinstance(value, str) and value not in _MISSING:
+         return descending, 1, value.casefold()
+@@ -623,7 +624,7 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
+         observations.append((key, value, _period_grain(grain, parts)))
+     if (requested := spec.get("cohortKey")) is None:
+         grains = {key for _, _, key in observations if key}
+-        keys = {key for _, value, key in observations if key and an.finite(value)} or grains
++        keys = {key for _, value, key in observations if key and finite(value)} or grains
+         requested = keys.pop() if len(keys) == 1 else None
+     result = an.evaluate_cohort(observations, cohort_key=_period_grain(requested, parts) or ())
+     counts["missing"] = len(result[2])
+diff --git a/react_frontend/coverage_engine/service_projections.py b/react_frontend/coverage_engine/service_projections.py
+index a3a538e61..e656e54e1 100644
+--- a/react_frontend/coverage_engine/service_projections.py
++++ b/react_frontend/coverage_engine/service_projections.py
+@@ -14,6 +14,7 @@ from typing import Any
+ from deploy_workflow import coverage_vocabulary as vocab
+ from deploy_workflow.cp2_scorecard import FACTORS
+ from deploy_workflow.http_base import check_deadline
++from deploy_workflow.rv_dimensions import finite
+ from react_frontend import market_history
+ 
+ from . import analytics, statements
+@@ -986,7 +987,7 @@ def _series_anchor(periods: Sequence[str], anchor: str | None, raw: analytics.Se
+         (
+             i
+             for i in ordered
+-            if raw and all(analytics.finite(v := line[i]) and v > 0 for line in raw.values())
++            if raw and all(finite(v := line[i]) and v > 0 for line in raw.values())
+         ),
+         None,
+     )
+@@ -1016,7 +1017,7 @@ def _implicit_ratio_unit(
+     if any(
+         any(str(cell.get(field) or "").strip() for field in metadata)
+         for cell, value in zip(cells, values, strict=True)
+-        if analytics.finite(value)
++        if finite(value)
+     ):
+         return None
+     with suppress(vocab.UnknownField):
+@@ -1046,7 +1047,7 @@ def _comparable_series(
+             v if base is not None and unit == base else None
+             for v, unit in zip(values, units, strict=True)
+         ]
+-        if not analytics.finite(anchor := values[index]) or anchor <= 0:
++        if not finite(anchor := values[index]) or anchor <= 0:
+             continue
+         if base is None:
+             notes[name] = "Anchor reporting unit or currency is unavailable"
+diff --git a/react_frontend/coverage_market.py b/react_frontend/coverage_market.py
+index 56130e0f6..b17de9ead 100644
+--- a/react_frontend/coverage_market.py
++++ b/react_frontend/coverage_market.py
+@@ -16,7 +16,13 @@ from typing import Any
+ from deploy_vii.inputs.portfolio_export import Cell, read_date
+ from deploy_workflow.market_file import MarketIssuer
+ from deploy_workflow.owners.cp2h import COMBINED_SCALE
+-from deploy_workflow.rv_book import Block, RvRow, RvValue, TabRead, is_error
++from deploy_workflow.rv_book import Block, RvRow, RvValue, TabRead
++from deploy_workflow.rv_dimensions import (
++    is_error_text,
++    row_ratings,
++    seniority_group,
++    seniority_rank,
++)
+ from deploy_workflow.rv_matching import SECTORS_DIFFER, IssuerMatch, MatchResult, match_issuers
+ from react_frontend.market import (
+     Snapshot,
+@@ -34,54 +40,11 @@ NO_MATURITY = "maturity not stated"
+ UNREAD_MATURITY = "maturity not read"
+ NO_READ_TIME = "read time not stated"
+ _ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
+-# The RV book's Rating cell is "<Moody's> / <S&P>", in that order (B-O1); no dates, no Fitch.
+-_RATING_SEPARATOR = " / "
+-_RATING_AGENCIES = ("Moody's", "S&P")
++_WATCH = re.compile(r"(?P<symbol>\S+)\s+(?P<mark>\*[+-]?)")
+ _UNITS = {"yield": "%", "dm": "bps", "spread": "bps"}
+ _UNIT_IN_HEADER = re.compile(r"\(([^()]*)\)")
+ # One position is one notch; Moody's and S&P/Fitch share positions 1-21, so the S&P list names them.
+ _SYMBOL = {n: s for s, n in COMBINED_SCALE["S&P"].items()}
+-# R15-26: the written words that mean each seniority, whole text, case-insensitive.
+-_SENIORITY_WORDS = {
+-    "1L": ("1l", "1st lien", "first lien"),
+-    "2L": ("2l", "2nd lien", "second lien"),
+-    "secured": ("secured", "senior secured", "sr secured"),
+-    "unsecured": ("unsecured", "senior unsecured", "sr unsecured"),
+-}
+-_SENIORITY = {
+-    word: (rank, name)
+-    for rank, (name, words) in enumerate(_SENIORITY_WORDS.items())
+-    for word in words
+-}
+-# B-O2 (owner, 2026-12-02): the RV book writes "1L Gtd Sr. Secd", "2L Gtd Sr. Secd", "1L SuperP
+-# Sr. Secd" and the like. The leading lien token decides the group; R15-26's whole-text words above
+-# are tried first and keep their groups. Any other word keeps its own text as its group (C-B-O2a).
+-_LIEN_TOKENS = {"1l": (0, "1L"), "2l": (1, "2L")}
+-_OTHER = 4
+-_WATCH = re.compile(r"(?P<symbol>\S+)\s+(?P<mark>\*[+-]?)")
+-
+-
+-def _seniority_of(written: str) -> tuple[int, str]:
+-    """(rank, group): R15-26's whole-text words, else the leading lien token (B-O2), else rank 4
+-    and the text as written."""
+-    folded = written.strip().casefold()
+-    known = _SENIORITY.get(folded)
+-    if known is not None:
+-        return known
+-    first = folded.split(maxsplit=1)[0] if folded else ""
+-    return _LIEN_TOKENS.get(first, (_OTHER, written))
+-
+-
+-def seniority_rank(written: str) -> int:
+-    """0 for 1L, 1 for 2L, 2 secured, 3 unsecured, 4 any other wording (R15-26, B-O2)."""
+-    return _seniority_of(written)[0]
+-
+-
+-def seniority_group(written: str) -> str:
+-    """The market-group label of a written seniority: 1L, 2L, secured or unsecured for the words
+-    that mean them (R15-26) and for a Ranking led by a lien token (B-O2), else the text as
+-    written."""
+-    return _seniority_of(written)[1]
+ 
+ 
+ def bucket(symbol: str) -> str:
+@@ -129,28 +92,6 @@ def _mapped(
+     return agencies, unmapped, composite(mapped)
+ 
+ 
+-def _is_error_text(text: str) -> bool:
+-    """Trimmed Rating text (a whole cell or one half of it) that is empty or an error token by
+-    `rv_book.is_error`: not supplied."""
+-    return not text or is_error(text)
+-
+-
+-def _row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
+-    """The Rating cell split on its one " / ": Moody's, then S&P, `date` None. A cell that is not
+-    text, or has no or more than one separator, gives no ratings; an error-token half is left
+-    out."""
+-    if not isinstance(cell.value, str):
+-        return []
+-    halves = [half.strip() for half in cell.value.split(_RATING_SEPARATOR)]
+-    if len(halves) != len(_RATING_AGENCIES):
+-        return []
+-    return [
+-        (agency, half, None)
+-        for agency, half in zip(_RATING_AGENCIES, halves, strict=True)
+-        if not _is_error_text(half)
+-    ]
+-
+-
+ def _add_years(day: date, years: int) -> date | None:
+     """The date `years` later, or None when it is past 9999-12-31 (every date is before it)."""
+     if day.year + years > date.max.year:
+@@ -256,7 +197,7 @@ def _instrument(
+     """One matched RV row as the reply's instrument (phase-b-plan 3.5, B-L2): nothing is computed
+     that is not ruled; a field the book lacks is sent in the reply's missing form."""
+     read_at = tab.rows_read_at.isoformat() if tab.rows_read_at else None
+-    agencies, unmapped, combined = _mapped(_row_ratings(row.values.get("Rating", RvValue(None))))
++    agencies, unmapped, combined = _mapped(row_ratings(row.values.get("Rating", RvValue(None))))
+     maturity, bucket_ = _maturity(row, read_at)
+     ranking = _text_of(row, "Ranking")
+     item: dict[str, Any] = {
+@@ -407,7 +348,7 @@ def _supplied_rating(row: RvRow) -> str | None:
+     if cell is None or not isinstance(cell.value, str):
+         return None
+     text = cell.value.strip()
+-    return None if _is_error_text(text) else text
++    return None if is_error_text(text) else text
+ 
+ 
+ def issuer_index_ratings(
+diff --git a/react_frontend/market_history.py b/react_frontend/market_history.py
+index ec3596708..7f221ccd2 100644
+--- a/react_frontend/market_history.py
++++ b/react_frontend/market_history.py
+@@ -137,18 +137,20 @@ def _quote(row: Mapping[str, RvValue]) -> str | None:
+ 
+ 
+ def _rating(row: Mapping[str, RvValue]) -> tuple[str | None, int | None]:
+-    from .coverage_market import _SYMBOL, _mapped, _row_ratings
++    from deploy_workflow.rv_dimensions import row_ratings
++
++    from .coverage_market import _SYMBOL, _mapped
+ 
+     cell = _text(row, "Composite Rating") or _text(row, "Rating")
+     rank = _RATINGS.get(cell.upper())
+     if rank is None and "/" in cell and len(parts := agency_parts(cell)) == 2:
+-        label = _mapped(_row_ratings(RvValue(" / ".join(parts))))[2]
++        label = _mapped(row_ratings(RvValue(" / ".join(parts))))[2]
+         return (label, _RATINGS[label]) if label in _RATINGS else (None, None)
+     return _SYMBOL.get(rank) if rank is not None else None, rank
+ 
+ 
+ def _instruments(book: RvBookRead) -> list[_Observation]:
+-    from .coverage_market import seniority_rank
++    from deploy_workflow.rv_dimensions import seniority_rank
+ 
+     rows = ((row, tab.kept) for tab in book.tabs for row in tab.rows)
+     identities = rv_book.assign_tranche_identities(book.rows())
+diff --git a/src/deploy_workflow/rv_dimensions.py b/src/deploy_workflow/rv_dimensions.py
+new file mode 100644
+index 000000000..cbdba7d45
+--- /dev/null
++++ b/src/deploy_workflow/rv_dimensions.py
+@@ -0,0 +1,90 @@
++"""RV-book dimensions shared by Coverage's market read and its D-13 benchmark: the seniority
++grouping, the Rating cell split and the representative-tranche order. Pure; moved unchanged from
++`react_frontend.coverage_market` and `react_frontend.coverage_engine.analytics` (B2.1)."""
++
++from __future__ import annotations
++
++from decimal import Decimal
++from typing import TypeGuard
++
++from deploy_workflow.rv_book import RvValue, is_error, number_in_bounds
++
++# The RV book's Rating cell is "<Moody's> / <S&P>", in that order (B-O1); no dates, no Fitch.
++_RATING_SEPARATOR = " / "
++_RATING_AGENCIES = ("Moody's", "S&P")
++# R15-26: the written words that mean each seniority, whole text, case-insensitive.
++_SENIORITY_WORDS = {
++    "1L": ("1l", "1st lien", "first lien"),
++    "2L": ("2l", "2nd lien", "second lien"),
++    "secured": ("secured", "senior secured", "sr secured"),
++    "unsecured": ("unsecured", "senior unsecured", "sr unsecured"),
++}
++_SENIORITY = {
++    word: (rank, name)
++    for rank, (name, words) in enumerate(_SENIORITY_WORDS.items())
++    for word in words
++}
++# B-O2 (owner, 2026-12-02): the RV book writes "1L Gtd Sr. Secd", "2L Gtd Sr. Secd", "1L SuperP
++# Sr. Secd" and the like. The leading lien token decides the group; R15-26's whole-text words above
++# are tried first and keep their groups. Any other word keeps its own text as its group (C-B-O2a).
++_LIEN_TOKENS = {"1l": (0, "1L"), "2l": (1, "2L")}
++_OTHER = 4
++
++
++def _seniority_of(written: str) -> tuple[int, str]:
++    """(rank, group): R15-26's whole-text words, else the leading lien token (B-O2), else rank 4
++    and the text as written."""
++    folded = written.strip().casefold()
++    known = _SENIORITY.get(folded)
++    if known is not None:
++        return known
++    first = folded.split(maxsplit=1)[0] if folded else ""
++    return _LIEN_TOKENS.get(first, (_OTHER, written))
++
++
++def seniority_rank(written: str) -> int:
++    """0 for 1L, 1 for 2L, 2 secured, 3 unsecured, 4 any other wording (R15-26, B-O2)."""
++    return _seniority_of(written)[0]
++
++
++def seniority_group(written: str) -> str:
++    """The market-group label of a written seniority: 1L, 2L, secured or unsecured for the words
++    that mean them (R15-26) and for a Ranking led by a lien token (B-O2), else the text as
++    written."""
++    return _seniority_of(written)[1]
++
++
++def is_error_text(text: str) -> bool:
++    """Trimmed Rating text (a whole cell or one half of it) that is empty or an error token by
++    `rv_book.is_error`: not supplied."""
++    return not text or is_error(text)
++
++
++def row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
++    """The Rating cell split on its one " / ": Moody's, then S&P, `date` None. A cell that is not
++    text, or has no or more than one separator, gives no ratings; an error-token half is left
++    out."""
++    if not isinstance(cell.value, str):
++        return []
++    halves = [half.strip() for half in cell.value.split(_RATING_SEPARATOR)]
++    if len(halves) != len(_RATING_AGENCIES):
++        return []
++    return [
++        (agency, half, None)
++        for agency, half in zip(_RATING_AGENCIES, halves, strict=True)
++        if not is_error_text(half)
++    ]
++
++
++def finite(value: object) -> TypeGuard[Decimal]:
++    return not isinstance(value, bool) and isinstance(value, Decimal) and number_in_bounds(value)
++
++
++def tranche_order(
++    size: Decimal | None, seniority_rank: int, tranche_id: str
++) -> tuple[Decimal, int, str]:
++    """D-13 representative order: largest Size first (missing or non-finite as zero, a negative
++    Size last), then seniority rank, then the stable tranche id."""
++    size = size if finite(size) else Decimal(0)
++    order = size.copy_negate() if size > 0 else Decimal(size < 0)
++    return order, seniority_rank, tranche_id

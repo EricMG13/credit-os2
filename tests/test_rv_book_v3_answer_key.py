@@ -88,6 +88,16 @@ def test_ak_r6_a_universe_only_workbook_is_refused(tmp_path: Path) -> None:
     assert str(refused.value) == R7_TEXT
 
 
+def test_r7_two_universe_sheets_get_the_layout_refusal(tmp_path: Path) -> None:
+    headers = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "OAS"]
+    row = ["Acme", "Acme Corp", "1L Sr. Secd", "B2 / B", date(2030, 1, 15), 425]
+    sheets = {"Universe": [headers, row], " universe ": [headers, row]}
+    path = write_sheets(tmp_path / "two_universe.xlsx", sheets)
+    with pytest.raises(MarketFileError) as refused:
+        read_rv_book(path, read_at=READ_AT)
+    assert str(refused.value) == R7_TEXT
+
+
 def test_r7_with_both_sheets_loans_is_read_and_universe_is_ignored(tmp_path: Path) -> None:
     sheets = {"Loans": loans_sheet([loan_row(0)]), "Universe": [["Company"], ["Acme"]]}
     book = read_rv_book(write_sheets(tmp_path / "both.xlsx", sheets), read_at=READ_AT)
