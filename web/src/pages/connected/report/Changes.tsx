@@ -602,6 +602,7 @@ function NoComparison({
   const sentence = change?.problem
     ? problemSentence(change.problem, pathway)
     : noComparisonSentence(change?.note);
+  const firstRunWithoutProblem = change?.first_run === true && !change.problem;
   return (
     <Bento>
       <Tile span={12} label="No comparison" className="items-center py-10 text-center">
@@ -613,15 +614,17 @@ function NoComparison({
           <Button href="#overview" color="secondary" size="sm" className={BUTTON}>
             Open the Overview
           </Button>
-          <Button
-            href="#evidence/record"
-            color="link-gray"
-            size="sm"
-            iconTrailing={ArrowRight}
-            className={BUTTON}
-          >
-            Review comparison evidence
-          </Button>
+          {!firstRunWithoutProblem && (
+            <Button
+              href="#evidence/record"
+              color="link-gray"
+              size="sm"
+              iconTrailing={ArrowRight}
+              className={BUTTON}
+            >
+              Review comparison evidence
+            </Button>
+          )}
           <RunsLink />
         </div>
       </Tile>

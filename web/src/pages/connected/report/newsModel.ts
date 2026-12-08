@@ -38,7 +38,8 @@ const PORTAL_HOST = new RegExp(
   String.raw`(?<![\w.-])(?:[\w-]+\.)*(?:${Array.from(APPROVED_PORTAL_HOSTS, (host) => host.replaceAll(".", "\\.")).join("|")})(?![\w-]|\.[\w.-])(?::\d+)?(?:/[^\s)>,;\]]*)?`,
   "gi",
 );
-const WINDOW_PATTERN = /\b(Trailing \d+[MY]|Since prior run(?: ?\([^()]+\))?)(?=$|[\s.,;])/i;
+const WINDOW_PATTERN =
+  /\b(Trailing \d+[MY](?:\s*\([^()]+\))?|Since prior run(?: ?\([^()]+\))?|Since \d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}\s+(?:to|through)\s+\d{4}-\d{2}-\d{2})(?=$|[\s.,;])/i;
 
 export type NewsTimelineEvent = {
   isoDate: string | null;
@@ -99,9 +100,56 @@ function isIsoDay(value: string | null | undefined): value is string {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
 }
 
+const ISO_SPAN_RE = /\b(\d{4}-\d{2}-\d{2})\s*(?:(to|through)|([–—→-]))\s*(\d{4}-\d{2}-\d{2})\b/gi;
+const ISO_DATE_RE = /\b(\d{4}-\d{2}-\d{2})\b/g;
+const POLICY_REFUSAL_RE =
+  /\b(?:policy|compliance|withheld|restricted|prohibited|forbidden|allowlist|cutoff|licensing|blocked by)\b/i;
+const SEARCH_UNCONFIGURED_RE =
+  /(?:search_api_unconfigured|CREDIT_OS_SEARCH_API_KEY|(?:search|api)\s*key\s*(?:is\s*)?(?:not\s+(?:set|configured)|missing|absent)|not\s+configured\s+for\s+this\s+run)/i;
+const BARE_REFUSED_RE = /\bevery query was refused\b/i;
+const SEARCH_TOOL_FALLBACK_RE = /;\s*use\s+sec_[a-z0-9_,\sor]+/gi;
+
+function formatNewsDates(text: string): string {
+  return text
+    .replace(
+      ISO_SPAN_RE,
+      (_, start: string, word: string | undefined, dash: string | undefined, end: string) => {
+        const from = periodLabel(start, { kind: "as-of" });
+        const to = periodLabel(end, { kind: "as-of" });
+        return word ? `${from} ${word.toLowerCase()} ${to}` : `${from}${dash ?? "–"}${to}`;
+      },
+    )
+    .replace(ISO_DATE_RE, (iso) => periodLabel(iso, { kind: "as-of" }));
+}
+
+const UNCONFIGURED_SEARCH_NOTE = "Live news search was not configured for this run.";
+
+function isUnconfiguredSearchReason(text: string): boolean {
+  if (SEARCH_UNCONFIGURED_RE.test(text)) return true;
+  if (POLICY_REFUSAL_RE.test(text)) return false;
+  return BARE_REFUSED_RE.test(text);
+}
+
+function normalizeSearchText(text: string): string {
+  const scrubbed = text.replace(SEARCH_TOOL_FALLBACK_RE, "").trim();
+  if (!SEARCH_UNCONFIGURED_RE.test(scrubbed) && !BARE_REFUSED_RE.test(scrubbed)) {
+    return scrubbed;
+  }
+  const sentences = scrubbed.split(/(?<=[.!?])\s+/);
+  const kept: string[] = [];
+  for (const sentence of sentences) {
+    if (isUnconfiguredSearchReason(sentence)) {
+      if (!kept.includes(UNCONFIGURED_SEARCH_NOTE)) kept.push(UNCONFIGURED_SEARCH_NOTE);
+    } else if (sentence) {
+      kept.push(sentence);
+    }
+  }
+  return kept.join(" ");
+}
+
 /** Strips opaque news_pack / web IDs, URLs, closing Bloomberg codes, and methodology codes. */
 function cleanNewsText(raw: string, pathway?: string | null, fallback = "See Evidence"): string {
-  const cleaned = stripOpaqueTokens(raw);
+  const cleaned = formatNewsDates(normalizeSearchText(stripOpaqueTokens(raw)));
   const read = readerText(withoutProseInstrumentCodes(cleaned), pathway).trim();
   if (!read) return fallback;
   if (!containsReference(read) && !carriesUnreadId(read)) return read;
@@ -128,8 +176,9 @@ function stripOpaqueTokens(raw: string): string {
 
 /** Cleans a narrative paragraph or lead line for non-Evidence reader views. */
 function cleanNewsProse(raw: string, pathway?: string | null): string | null {
-  const cleaned = stripOpaqueTokens(raw).replaceAll("**", "").replaceAll("`", "").trim();
-  if (!cleaned) return null;
+  const stripped = stripOpaqueTokens(raw).replaceAll("**", "").replaceAll("`", "").trim();
+  if (!stripped) return null;
+  const cleaned = formatNewsDates(normalizeSearchText(stripped));
   const read = readerText(withoutProseInstrumentCodes(cleaned), pathway).trim();
   if (!read || containsReference(read) || carriesUnreadId(read)) return null;
   return read;
@@ -298,29 +347,38 @@ function parseCoverage(table: Table | undefined, pathway?: string | null): NewsC
   const statusAt = columnIndex(table.headers, /^status$/i);
   const admittedAt = columnIndex(table.headers, /^admitted/i);
   const notesAt = columnIndex(table.headers, /^notes$/i);
-  return table.rows.map((row) => ({
-    lane: cleanNewsText(
-      (laneAt >= 0 ? row.cells[laneAt] : row.cells[0]) ?? "",
-      pathway,
-      "Source lane",
-    ),
-    status: cleanNewsText(
-      (statusAt >= 0 ? row.cells[statusAt] : row.cells[1]) ?? "",
-      pathway,
-      "Unknown",
-    ),
-    admitted: cleanNewsText(
-      (admittedAt >= 0 ? row.cells[admittedAt] : row.cells[2]) ?? "",
-      pathway,
-      "",
-    ),
-    notes: cleanNewsText(
-      (notesAt >= 0 ? row.cells[notesAt] : row.cells[3]) ?? "",
-      pathway,
-      "Details in Evidence.",
-    ),
-    line: row.line,
-  }));
+  return table.rows.map((row) => {
+    const rawStatusCell = (statusAt >= 0 ? row.cells[statusAt] : row.cells[1]) ?? "";
+    const rawNotesCell = (notesAt >= 0 ? row.cells[notesAt] : row.cells[3]) ?? "";
+    const rawCombined = `${rawStatusCell} ${rawNotesCell}`;
+    const unconfigured = isUnconfiguredSearchReason(rawCombined);
+    const rawStatus = cleanNewsText(rawStatusCell, pathway, "Unknown");
+    const notes = cleanNewsText(rawNotesCell, pathway, "Details in Evidence.");
+    const policyRefused =
+      !unconfigured &&
+      POLICY_REFUSAL_RE.test(rawCombined) &&
+      /refus|block|withheld/i.test(rawCombined);
+    const status = unconfigured
+      ? "Not configured"
+      : policyRefused && /^refused$/i.test(rawStatus.trim())
+        ? "Policy refusal"
+        : rawStatus;
+    return {
+      lane: cleanNewsText(
+        (laneAt >= 0 ? row.cells[laneAt] : row.cells[0]) ?? "",
+        pathway,
+        "Source lane",
+      ),
+      status,
+      admitted: cleanNewsText(
+        (admittedAt >= 0 ? row.cells[admittedAt] : row.cells[2]) ?? "",
+        pathway,
+        "",
+      ),
+      notes,
+      line: row.line,
+    };
+  });
 }
 
 function parseGaps(entry: OutputEntry, pathway?: string | null): NewsGapItem[] {

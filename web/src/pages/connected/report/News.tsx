@@ -6,6 +6,7 @@ import { Table as KitTable } from "@/components/application/table/table";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
+import { moduleName } from "../api";
 import { evidencePath, type OutputEntry, type PublishedRun } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import {
@@ -70,18 +71,18 @@ function PassageItem({
         Read this passage in Evidence
       </Button>
     ) : body ? (
-      <p className="reading-copy min-w-0 text-body text-text-secondary">{body}</p>
+      <p className="reading-copy min-w-0 wrap-anywhere text-body text-text-secondary">{body}</p>
     ) : null;
 
   return (
-    <div className={`${TRACE_HOST} flex items-start justify-between gap-3`}>
+    <div className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3`}>
       <div className="grid min-w-0 flex-1 gap-1.5">
         {lead && (
           <p
             className={
               emphasized
-                ? "reading-copy min-w-0 text-lead font-medium text-pretty text-text-primary"
-                : "reading-copy min-w-0 text-body font-medium text-text-primary"
+                ? "reading-copy min-w-0 wrap-anywhere text-lead font-medium text-pretty text-text-primary"
+                : "reading-copy min-w-0 wrap-anywhere text-body font-medium text-text-primary"
             }
           >
             {lead}
@@ -116,7 +117,7 @@ function PassageItem({
 function laneStatusColor(status: string): "success" | "warning" | "gray" {
   const norm = status.trim().toLowerCase();
   if (norm === "searched") return "success";
-  if (/not |unavailable|withheld/.test(norm)) return "warning";
+  if (/not |unavailable|withheld|refus/.test(norm)) return "warning";
   return "gray";
 }
 
@@ -134,15 +135,17 @@ function CoverageList({
   return (
     <div className="grid min-w-0 gap-4">
       {lanes.length > 0 ? (
-        <ul className="divide-y divide-border-hairline" aria-label="News source coverage">
+        <ul className="min-w-0 divide-y divide-border-hairline" aria-label="News source coverage">
           {lanes.map((item) => (
             <li
               key={`${item.lane}-${String(item.line)}`}
-              className={`${TRACE_HOST} flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0`}
+              className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0`}
             >
               <div className="grid min-w-0 flex-1 gap-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-small font-medium text-text-primary">{item.lane}</span>
+                  <span className="min-w-0 wrap-anywhere text-small font-medium text-text-primary">
+                    {item.lane}
+                  </span>
                   <Badge size="sm" color={laneStatusColor(item.status)}>
                     {item.status}
                   </Badge>
@@ -156,7 +159,9 @@ function CoverageList({
                     )}
                   </span>
                 </div>
-                <p className="text-caption text-text-secondary">{item.notes}</p>
+                <p className="min-w-0 wrap-anywhere text-caption text-text-secondary">
+                  {item.notes}
+                </p>
               </div>
               <NewsTrace run={run} entry={entry} line={item.line} name={`${item.lane} coverage`} />
             </li>
@@ -166,18 +171,22 @@ function CoverageList({
         <GapNote>No source coverage table was recorded.</GapNote>
       )}
       {gaps.length > 0 && (
-        <div className="border-t border-border-hairline pt-3">
+        <div className="min-w-0 border-t border-border-hairline pt-3">
           <p className="mb-2 text-caption font-medium text-text-small-strong">Recorded gaps</p>
-          <ul className="grid gap-2">
+          <ul className="grid min-w-0 gap-2">
             {gaps.map((gap) => (
               <li
                 key={gap.line}
-                className={`${TRACE_HOST} flex items-start justify-between gap-2 text-small`}
+                className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-2 text-small`}
               >
                 <div className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="font-medium text-text-primary">{gap.gap}</span>
+                  <span className="min-w-0 wrap-anywhere font-medium text-text-primary">
+                    {gap.gap}
+                  </span>
                   {gap.impact && (
-                    <span className="text-caption text-text-secondary">{gap.impact}</span>
+                    <span className="min-w-0 wrap-anywhere text-caption text-text-secondary">
+                      {gap.impact}
+                    </span>
                   )}
                 </div>
                 <NewsTrace
@@ -208,8 +217,10 @@ function StatedGaps({
 }) {
   return gaps.map(({ text, line }) => (
     <GapNote key={`${String(line)}-${text}`}>
-      <span className={`${TRACE_HOST} inline-flex items-center gap-2`}>
-        <span>{text}</span>
+      <span
+        className={`${TRACE_HOST} flex min-w-0 max-w-full flex-wrap items-start justify-between gap-2`}
+      >
+        <span className="min-w-0 flex-1 wrap-anywhere">{text}</span>
         <NewsTrace run={run} entry={entry} line={line} name={name} />
       </span>
     </GapNote>
@@ -282,11 +293,11 @@ function CatalystsList({
   items: readonly NewsCatalystItem[];
 }) {
   return (
-    <ul className="divide-y divide-border-hairline" aria-label="Forward news catalysts">
+    <ul className="min-w-0 divide-y divide-border-hairline" aria-label="Forward news catalysts">
       {items.map((item) => (
         <li
           key={item.line}
-          className={`${TRACE_HOST} flex items-start justify-between gap-3 py-2.5 first:pt-0`}
+          className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3 py-2.5 first:pt-0`}
         >
           <div className="grid min-w-0 flex-1 gap-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -299,8 +310,10 @@ function CatalystsList({
                 </Badge>
               )}
             </div>
-            <p className="text-small font-medium text-text-primary">{item.event}</p>
-            <p className="text-caption text-text-secondary">{item.status}</p>
+            <p className="min-w-0 wrap-anywhere text-small font-medium text-text-primary">
+              {item.event}
+            </p>
+            <p className="min-w-0 wrap-anywhere text-caption text-text-secondary">{item.status}</p>
           </div>
           <NewsTrace
             run={run}
@@ -409,15 +422,26 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
             <span className="text-small text-text-small-strong">Frozen as of {frozenDate}</span>
           )}
         </div>
-        <Button
-          href="#calendar"
-          color="secondary"
-          size="sm"
-          iconLeading={CalendarIcon}
-          className="min-h-8 max-[480px]:min-h-11"
-        >
-          View calendar catalysts
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            href="#calendar"
+            color="secondary"
+            size="sm"
+            iconLeading={CalendarIcon}
+            className="min-h-8 max-[480px]:min-h-11"
+          >
+            View calendar catalysts
+          </Button>
+          <Button
+            href={`#modules/${entry.output.module}`}
+            color="link-gray"
+            size="sm"
+            iconTrailing={ArrowRight}
+            className="min-h-8 max-[480px]:min-h-11"
+          >
+            {`Open ${moduleName(entry.output.module, run.pathway)} module`}
+          </Button>
+        </div>
       </div>
 
       <Bento>
@@ -432,7 +456,7 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
           }
         >
           {bottomLine.length > 0 ? (
-            <div className="grid gap-3">
+            <div className="grid min-w-0 gap-3">
               {bottomLine.map((block, index) => (
                 <PassageItem
                   key={block.line}
@@ -457,11 +481,11 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
 
         <Tile span={7} label="Key findings" title="Key findings" head="small">
           {keyFindings.length > 0 ? (
-            <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Key findings">
+            <ol className="m-0 flex min-w-0 list-none flex-col gap-2 p-0" aria-label="Key findings">
               {keyFindings.map((block, index) => (
                 <li
                   key={block.line}
-                  className="flex items-start gap-3 rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2"
+                  className="flex min-w-0 items-start gap-3 rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2"
                 >
                   <span className="font-mono text-small font-medium text-text-link tabular-nums">
                     {String(index + 1)}.
@@ -491,7 +515,7 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
           tone={contrary.length > 0 ? "counter" : "plain"}
         >
           {contrary.length > 0 ? (
-            <div className="grid gap-3">
+            <div className="grid min-w-0 gap-3">
               {contrary.map((block, index) => (
                 <PassageItem
                   key={block.line}
@@ -527,7 +551,7 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
         </Tile>
 
         <Tile span={7} label="Forward catalysts" title="Forward catalysts" head="small">
-          <div className="grid gap-3">
+          <div className="grid min-w-0 gap-3">
             <StatedGaps
               run={run}
               entry={entry}
@@ -553,9 +577,9 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
 
         <Tile span={5} label="Limitations" title="Limitations" head="small">
           {limitations.length > 0 ? (
-            <ul className="divide-y divide-border-hairline" aria-label="News limitations">
+            <ul className="min-w-0 divide-y divide-border-hairline" aria-label="News limitations">
               {limitations.map((block, index) => (
-                <li key={block.line} className="py-2.5 first:pt-0 last:pb-0">
+                <li key={block.line} className="min-w-0 py-2.5 first:pt-0 last:pb-0">
                   <PassageItem
                     block={block}
                     run={run}
