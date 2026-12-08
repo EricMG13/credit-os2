@@ -13,7 +13,13 @@ import { deskBands, ReportBands } from "@/utils/creditColour";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
 import { TraceCitations, TraceMetadata, TraceNewsPack } from "@/pages/library/parts/TraceCitations";
 import { LocalTrace, TraceDrawer } from "@/pages/library/parts/TraceDrawer";
-import type { SourcedTrace } from "@/pages/library/parts/TraceParts";
+import {
+  dedupeRecordedFields,
+  localTrace,
+  traceState,
+  type SourcedTrace,
+  type TraceNotes,
+} from "@/pages/library/parts/TraceParts";
 import { writtenEntry } from "../drawnNames";
 import { handoffBlockAt, traceForLine } from "../ReportContent";
 import { lineIsHidden } from "./evidenceDrawn";
@@ -29,7 +35,6 @@ import {
   type OutputEntry,
   type Snapshot,
 } from "../publishedReport";
-import { localTrace, traceState, type TraceNotes } from "@/pages/library/parts/TraceParts";
 
 export type PublishedTraceContext = {
   heading: string;
@@ -125,6 +130,7 @@ const TraceContext = createContext<OpenTrace | null>(null);
 function addContext(trace: SourcedTrace, context?: PublishedTraceContext): SourcedTrace {
   if (!context) return trace;
   const { heading, statement, details, qualification, notes } = context;
+  const contextDetailCount = (trace.notes?.contextDetailCount ?? 0) + details.length;
   return {
     ...trace,
     title: `Sources for ${heading}`,
@@ -139,8 +145,12 @@ function addContext(trace: SourcedTrace, context?: PublishedTraceContext): Sourc
         ...(qualification ? [qualification] : []),
       ],
       basis: [...(trace.notes?.basis ?? []), ...(notes?.basis ?? [])],
-      recorded: [...(notes?.recorded ?? []), ...(trace.notes?.recorded ?? [])],
+      recorded: dedupeRecordedFields([
+        ...(notes?.recorded ?? []),
+        ...(trace.notes?.recorded ?? []),
+      ]),
       references: [...(trace.notes?.references ?? []), ...(notes?.references ?? [])],
+      ...(contextDetailCount ? { contextDetailCount } : {}),
     },
     derivation: {
       ...trace.derivation,
