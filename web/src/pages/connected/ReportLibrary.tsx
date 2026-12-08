@@ -104,17 +104,15 @@ const Forecast = ForecastChunk.Loaded;
 const ReportEvidenceChunk = retryableLazy(loadReportEvidence);
 const ReportEvidence = ReportEvidenceChunk.Loaded;
 const ReportExportRoute = lazy(loadReportExportRoute);
-const retryTabChunks = () => {
-  for (const chunk of [
-    RunHistoryChunk,
-    ReportCalendarChunk,
-    ReportChangesChunk,
-    ReportNewsChunk,
-    ModulesChunk,
-    ForecastChunk,
-    ReportEvidenceChunk,
-  ])
-    chunk.reset();
+// Only the failed tab's chunk is reset: resetting the others would make loaded tabs suspend again.
+const tabChunks: Partial<Record<string, { reset: () => void }>> = {
+  history: RunHistoryChunk,
+  calendar: ReportCalendarChunk,
+  changes: ReportChangesChunk,
+  news: ReportNewsChunk,
+  modules: ModulesChunk,
+  forecast: ForecastChunk,
+  evidence: ReportEvidenceChunk,
 };
 
 /**
@@ -549,7 +547,12 @@ const ReportPage = memo(function ReportPage({
             tab === "modules" ||
             tab === "forecast" ||
             tab === "evidence") && (
-            <TabLoadBoundary key={tab} onRetry={retryTabChunks}>
+            <TabLoadBoundary
+              key={`${tab}:${parts.join("/")}`}
+              onRetry={() => {
+                tabChunks[tab]?.reset();
+              }}
+            >
               <Suspense fallback={<TabLoading onSuspend={onTabSuspend} />}>
                 <TabMounted
                   routeKey={`${routeKey}:${tab}:${parts.join("/")}`}

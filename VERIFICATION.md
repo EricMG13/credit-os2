@@ -12,6 +12,7 @@ Gates (exit 0): `npx vitest run src/pages/connected/` (704 files, 8,276 tests); 
 - #587 L1 Admin changed-cap refusal states the figure again (`submissions.CapChanged`): agent=mx-feature fix-rounds=0 gates-first-pass=n
 - #588 Admin resume approval waits for the role read (`CostRolePending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
 - #588 fallback "Spend, loading" gating test committed from the probe: agent=mx-feature fix-rounds=0 gates-first-pass=y
+- #606 review Lows (retry scope, boundary key): agent=mx-feature fix-rounds=0 gates-first-pass=n
 
 Not verified: a real failed chunk load in a browser; the role-pending window in the running app (tested through the providers, not `useAdminAccess` timing); Admin refusal over the other submit routes (resume preview keeps its own header check); C-b2 items left to their PR.
 
