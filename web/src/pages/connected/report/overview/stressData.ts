@@ -17,6 +17,7 @@ import {
   fractionWithPercent,
   registerOrTitled,
   scenarioShareLabel,
+  withBracketed,
 } from "../Downside";
 import { isFractionMeasure } from "../downsideReferences";
 import { columnAt, readFigureCell, type Cell } from "./figureData";
@@ -189,8 +190,9 @@ const QUALIFIED_MULTIPLE = /^(-?\d+(?:\.\d+)?x);/;
 export const stressLabel = (text: string) => QUALIFIED_MULTIPLE.exec(text.trim())?.[1] ?? text;
 
 const SCENARIOS = "T2DS.1 Scenarios";
-const DECLINE_SHOCKS = ["EBITDA decline s", "EBITDA decline (s)"] as const;
-const INTEREST_SHOCKS = ["Cash-interest increase k", "Cash-interest increase (k)"] as const;
+const SHOCKS = ["EBITDA decline s", "Cash-interest increase k"] as const;
+const DECLINE_SHOCKS = withBracketed(SHOCKS[0]);
+const INTEREST_SHOCKS = withBracketed(SHOCKS[1]);
 
 function firstHeader(headers: readonly string[], candidates: readonly string[]) {
   for (const name of candidates) {

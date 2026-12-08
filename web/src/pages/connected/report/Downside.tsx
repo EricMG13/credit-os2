@@ -30,16 +30,21 @@ import {
   type DownsideReference,
 } from "./downsideReferences";
 
-const SCENARIOS_COMMON = [
+const SCENARIOS = [
   "Scenario ID",
   "Name",
+  "EBITDA decline s",
+  "Cash-interest increase k",
   "Anchor",
   "What the assumption leaves out",
   "Category",
   "Confidence",
 ] as const;
-const DECLINE_HEADERS = ["EBITDA decline s", "EBITDA decline (s)"] as const;
-const INTEREST_HEADERS = ["Cash-interest increase k", "Cash-interest increase (k)"] as const;
+/** A shock header as written in the pinned form and with its symbol bracketed ("… decline (s)"). */
+export const withBracketed = (name: string) => [name, name.replace(/ (\w+)$/, " ($1)")];
+const DECLINE_HEADERS = withBracketed(SCENARIOS[2]);
+const INTEREST_HEADERS = withBracketed(SCENARIOS[3]);
+const SCENARIOS_COMMON = SCENARIOS.filter((_, at) => at !== 2 && at !== 3);
 const RESULTS = "T2DS.4 Stressed flows and metrics";
 const TYPED_SCENARIOS = [
   "Scenario ID",
