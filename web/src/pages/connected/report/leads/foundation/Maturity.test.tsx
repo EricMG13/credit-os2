@@ -543,4 +543,42 @@ describe("wallLayout right-edge label fit (C-06)", () => {
       expect((last?.centre ?? 0) + maxLine / 2).toBeLessThanOrEqual(layout.width - 8);
     }
   });
+
+  it("fits a 7-year wall with No row gaps and 'Maturity not stated' inside 412px without horizontal overflow or label overlap", () => {
+    const dated: WallSlot[] = [
+      { label: "2027", cell: cell("300") },
+      { label: "2028", cell: null },
+      { label: "2029", cell: cell("500") },
+      { label: "2030", cell: null },
+      { label: "2031", cell: cell("1505") },
+      { label: "2032", cell: null },
+      { label: "2033", cell: cell("1694") },
+    ];
+    const undated: WallSlot[] = [{ label: "Maturity not stated", cell: cell("38") }];
+    const layout = wallLayout(dated, undated, 412);
+    expect(layout.width).toBeLessThanOrEqual(412);
+    const maxLineWidth = (mark: (typeof layout.marks)[number]) =>
+      Math.max(
+        textWidth(mark.text ?? "", SIZE.value),
+        ...mark.labelLines.map((line) => textWidth(line, SIZE.tick)),
+        ...(mark.kind === "bar" ? [] : GAP_WORDS[mark.kind].map((w) => textWidth(w, SIZE.tick))),
+      );
+    for (const mark of layout.marks) {
+      expect(mark.x).toBeGreaterThanOrEqual(0);
+      expect(mark.x + mark.width).toBeLessThanOrEqual(layout.width);
+      const half = maxLineWidth(mark) / 2;
+      expect(mark.centre - half).toBeGreaterThanOrEqual(0);
+      expect(mark.centre + half).toBeLessThanOrEqual(layout.width);
+    }
+    for (let i = 1; i < layout.marks.length; i += 1) {
+      const prev = layout.marks[i - 1];
+      const curr = layout.marks[i];
+      if (!prev || !curr) continue;
+      expect(prev.centre + maxLineWidth(prev) / 2).toBeLessThanOrEqual(
+        curr.centre - maxLineWidth(curr) / 2,
+      );
+    }
+    const last = layout.marks.at(-1);
+    expect(last?.labelLines).toEqual(["Maturity", "not", "stated"]);
+  });
 });

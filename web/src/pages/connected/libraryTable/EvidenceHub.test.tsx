@@ -224,7 +224,7 @@ it("left-aligns text columns and renders human-readable HTML extract labels whil
   render(<ReportLibrary />);
   const region = await screen.findByRole("region", { name: "Evidence hub table" });
   const table = within(region);
-  expect(region).toHaveClass("[&_th]:text-left", "[&_td]:text-left");
+  expect(region).toHaveClass("[&_th]:text-left!", "[&_td]:text-left!");
   expect(table.getByText("ALSN_10K.htm.jsonl")).toBeVisible();
   expect(table.getByText("HTML (extracted)")).toBeVisible();
   expect(table.queryByText("htm.jsonl")).toBeNull();

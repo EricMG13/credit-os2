@@ -80,7 +80,7 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
         />
       ) : (
         <div
-          className="cs-cov-table-wrap rounded-ds-md border border-border-hairline [&_td]:text-left [&_th]:text-left [&>div]:overflow-visible"
+          className="cs-cov-table-wrap rounded-ds-md border border-border-hairline [&_td]:text-left! [&_th]:text-left! [&>div]:overflow-visible"
           {...scrollRegion(true, "Evidence hub table")}
         >
           <ChartTable caption="Evidence hub" head={HEADINGS} rows={rows} endHeading="Evidence" />

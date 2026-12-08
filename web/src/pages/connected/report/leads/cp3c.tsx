@@ -127,7 +127,7 @@ function YearAxis({
     <div
       aria-hidden="true"
       className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2"
-      style={slots.length > 6 ? { minWidth: slots.length * 68 + 44 } : undefined}
+      style={slots.length >= 4 ? { minWidth: slots.length * 64 + 44 } : undefined}
     >
       <div className="relative h-40 min-w-8">
         {scale.map((tick) => (
