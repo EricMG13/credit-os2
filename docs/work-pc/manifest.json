@@ -11,6 +11,7 @@
   ".agents/environment.json": "0b7c2f3f4594f713cb4c86ef78ccb9e95bd4e957",
   ".agents/hooks.json": "2e317f3531c93cebbe74efcb07fa5b30ed1b23d3",
   ".agents/hooks/lint_edited.py": "80e3ae0310efecc5493c8611451e4296634e09a6",
+  ".agents/skills/adversarial-reviewer/SKILL.md": "d0d6e65e993f70e91d5e83822c47e0b75b1a6a33",
   ".agents/skills/dev/SKILL.md": "fa6339adc4ef39762887b71bf8195fca5380d681",
   ".agents/skills/pr-manager/SKILL.md": "ab770a2b9ea5e4c861b90219de73d8d2f0765616",
   ".claude/agents/mx-adversary.md": "719045586ea2f556e9008b8db7b1459eb1e282d6",
@@ -6200,7 +6201,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "376d53a3c0380677409500bd2a27bab49632ad28",
- "head_date": "2026-12-08T12:09:27Z",
- "last_pack": 224
+ "head": "7c2b38e33ee1395b9289634449073544f82a9a6a",
+ "head_date": "2026-12-08T12:33:04Z",
+ "last_pack": 225
 }
