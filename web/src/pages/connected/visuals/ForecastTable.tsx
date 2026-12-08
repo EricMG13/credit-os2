@@ -1,4 +1,5 @@
 import { displayNumber } from "@/utils/displayNumber";
+import { formatForecastCellValue } from "./forecastCellFormat";
 import { Fragment, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
@@ -118,24 +119,33 @@ function Disclosure({
 
 function ForecastCell({
   cell,
+  kind,
+  rowUnit,
   showReason,
   evidenceOnlyQualifications,
 }: {
   cell: Record<string, unknown>;
+  kind?: string;
+  rowUnit: string;
   showReason: boolean;
   evidenceOnlyQualifications?: boolean;
 }) {
-  const display = word(cell.display);
   const recorded = drawnReason(word(cell.reason));
   const reason = recorded && evidenceOnlyQualifications ? EVIDENCE_REASON : recorded;
-  const exact = word(cell.exact);
+  const { display: shown, exactForTitle } = formatForecastCellValue({
+    cell,
+    kind,
+    reportingUnit: word(cell.reportingUnit) || rowUnit,
+    scaleThousandsToMillions: false,
+    requireExplicitValueStatus: false,
+  });
   return (
     <td
       className="px-3 py-2 text-right whitespace-nowrap tabular-nums"
-      title={reason || exact || undefined}
-      aria-label={reason ? `${display} ${reason}` : undefined}
+      title={reason || exactForTitle || undefined}
+      aria-label={reason ? `${shown} ${reason}` : undefined}
     >
-      {display}
+      {shown}
       {showReason && reason && (
         <span className="mt-1 block min-w-40 max-w-56 wrap-anywhere whitespace-normal text-left text-small text-text-tertiary">
           {reason}
@@ -183,6 +193,8 @@ function ForecastRows({
               <ForecastCell
                 key={position}
                 cell={cell}
+                kind={row.kind}
+                rowUnit={word(cell.reportingUnit) || row.writtenUnit || ""}
                 showReason={expanded && unpopulated(row)}
                 evidenceOnlyQualifications={evidenceOnlyQualifications}
               />
@@ -376,7 +388,7 @@ function ForecastGridRegion({
     <div
       className={
         statement
-          ? "max-h-[28rem] overflow-auto rounded-ds-md border border-border-hairline [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_thead]:bg-surface-subtle [&_thead_th:first-child[rowspan]]:sticky [&_thead_th:first-child[rowspan]]:left-0 [&_thead_th:first-child[rowspan]]:bg-surface-subtle"
+          ? "max-h-[28rem] overflow-auto overflow-x-auto rounded-ds-md border border-border-hairline [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_thead]:bg-surface-subtle [&_thead_th:first-child[rowspan]]:sticky [&_thead_th:first-child[rowspan]]:left-0 [&_thead_th:first-child[rowspan]]:bg-surface-subtle"
           : "overflow-x-auto"
       }
       role="region"

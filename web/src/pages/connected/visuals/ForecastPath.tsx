@@ -254,6 +254,8 @@ type Box = {
 type Wanted = {
   key: string;
   text: string;
+  /** Optional wrapped lines for multi-line SVG labels; single-line when absent. */
+  lines?: readonly string[];
   /** Point labels are mono 14px; gap words are 12px captions. */
   kind: "figure" | "gap";
   spots: Spot[];
@@ -268,7 +270,7 @@ type Label = Wanted & Spot & { width: number };
 type TextWidth = (text: string, kind: Wanted["kind"]) => number;
 const estimate: TextWidth = (text, kind) => text.length * (kind === "figure" ? 8.4 : 6.4);
 
-function boxOf({ x, y, anchor }: Spot, width: number, kind: Wanted["kind"]): Box {
+function boxOf({ x, y, anchor }: Spot, width: number, kind: Wanted["kind"], lineCount = 1): Box {
   const size = kind === "figure" ? 14 : 12;
   const left = anchor === "start" ? x : anchor === "end" ? x - width : x - width / 2;
   return {
@@ -276,7 +278,7 @@ function boxOf({ x, y, anchor }: Spot, width: number, kind: Wanted["kind"]): Box
     right: left + width + 2,
     // The box the browser draws the text in, ascent and descent, with 2px of air.
     top: y - size - 2,
-    bottom: y + size * 0.3 + 2,
+    bottom: y + Math.max(0, lineCount - 1) * 14 + size * 0.3 + 2,
   };
 }
 
@@ -292,10 +294,13 @@ const overlap = (a: Box, b: Box) =>
 function place(wanted: Wanted[], marks: Box[], bounds: Box, widthOf: TextWidth): Label[] {
   const taken = [...marks];
   return wanted.flatMap((label) => {
-    const width = widthOf(label.text, label.kind);
+    const lineCount = label.lines?.length ?? 1;
+    const width = label.lines
+      ? Math.max(...label.lines.map((line) => widthOf(line, label.kind)))
+      : widthOf(label.text, label.kind);
     let best: { spot: Spot; box: Box; cost: number } | undefined;
     for (const [rank, spot] of label.spots.entries()) {
-      const box = boxOf(spot, width, label.kind);
+      const box = boxOf(spot, width, label.kind, lineCount);
       const outside =
         box.left < bounds.left ||
         box.right > bounds.right ||
@@ -470,17 +475,35 @@ function pointLabels(
   }
   // The selected case's gap words, inside its hatched column, clear of every other case's marks.
   for (const slot of gapSlots(selected, slots)) {
+    const text = cellAt(selected, slot) ? "Not calculated" : "Not published";
+    const singleW = widthOf(text, "gap");
+    const wrapped = g.step < singleW + 8 ? text.split(" ") : undefined;
+    const labelW = wrapped ? Math.max(...wrapped.map((part) => widthOf(part, "gap"))) : singleW;
+    const lineCount = wrapped?.length ?? 1;
     const x = g.x(slots.indexOf(slot));
-    const rows = Math.max(1, Math.floor((BOTTOM - TOP - 24) / 18));
+    const maxY = BOTTOM - 6 - (lineCount - 1) * 14;
+    const rows = Math.max(1, Math.floor((maxY - (TOP + 16)) / 18) + 1);
+    const half = labelW / 2;
+    const anchor: Anchor =
+      x - half < LEFT + 2 ? "start" : x + half > g.width - 4 ? "end" : "middle";
+    const safeX =
+      anchor === "start" ? Math.max(x, LEFT + 2) : anchor === "end" ? Math.min(x, g.width - 4) : x;
+    const ys = Array.from({ length: rows }, (_, at) => TOP + 16 + at * 18);
+    const spots: Spot[] = [
+      ...ys.map((y) => ({ x: safeX, y, anchor })),
+      ...(anchor === "middle"
+        ? ys.flatMap((y) => [
+            { x: Math.min(x, g.width - 4), y, anchor: "end" as const },
+            { x: Math.max(x, LEFT + 2), y, anchor: "start" as const },
+          ])
+        : []),
+    ];
     wanted.push({
       key: `gap-${slot.label}`,
-      text: cellAt(selected, slot) ? "Not calculated" : "Not published",
+      text,
+      lines: wrapped,
       kind: "gap",
-      spots: Array.from({ length: rows + 1 }, (_, at) => ({
-        x,
-        y: TOP + 16 + at * 18,
-        anchor: "middle" as const,
-      })),
+      spots,
     });
   }
   const bounds = { left: LEFT, right: g.width - 2, top: 2, bottom: BOTTOM - 2 };
@@ -688,7 +711,18 @@ function Labels({ labels }: { labels: Label[] }) {
               : "fill-text-primary stroke-surface-card font-mono text-small font-medium"
           }
         >
-          {label.text}
+          {label.lines && label.lines.length > 1 ? (
+            <>
+              <tspan x={label.x}>{label.lines[0]}</tspan>{" "}
+              {label.lines.slice(1).map((line, at) => (
+                <tspan key={at} x={label.x} dy="14">
+                  {line}
+                </tspan>
+              ))}
+            </>
+          ) : (
+            label.text
+          )}
         </text>
       ))}
     </g>
@@ -1322,6 +1356,7 @@ function useTextWidth() {
     };
     const figure = read("font-mono text-small font-medium", "0000000000");
     const gap = read("text-caption", "Not calculated Not published");
+    node.textContent = "";
     if (figure > 0 && gap > 0) setWidths({ figure, gap });
   }, []);
   const widthOf: TextWidth = (text, kind) =>
@@ -1425,6 +1460,7 @@ function Chart({
  * figures are not covenant tests.
  */
 export function LeveragePath({
+  span = 8,
   measure,
   rows = [],
   group,
@@ -1433,6 +1469,7 @@ export function LeveragePath({
   trace,
   noteTrace,
 }: {
+  span?: 8 | 12;
   measure: Measure | null;
   /** Every net leverage row the model publishes, to say what is true when none is read. */
   rows?: string[];
@@ -1457,19 +1494,19 @@ export function LeveragePath({
   // The axis runs from the first period drawn, reported or forecast, to the last forecast period.
   // Each end compacts on its own: an end with no parsable date ("LTM", "Thereafter") keeps its label.
   const first = slots[0];
-  const span = forecast.length
+  const periodSpan = forecast.length
     ? `, ${periodLabel(first?.label ?? "")}${first && isForecast(first) ? "–" : " → "}${periodLabel(forecast.at(-1)?.label ?? "")}`
     : "";
   return (
     <Tile
-      span={8}
+      span={span}
       label="Net leverage path"
       title={
         drawn.length > 1
           ? "Net leverage by case"
           : `Net leverage, ${caseName ?? selected?.name ?? "model"}`
       }
-      kicker={span ? span.slice(2) : undefined}
+      kicker={periodSpan ? periodSpan.slice(2) : undefined}
       className="lg:self-start"
       trace={
         <div className="flex flex-none items-center gap-2">

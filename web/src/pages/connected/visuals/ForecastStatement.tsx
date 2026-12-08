@@ -1,5 +1,5 @@
 import { decimalMagnitude, decimalText, halfUp, readDecimal, tenTo } from "@/utils/decimalText";
-import { displayNumber } from "@/utils/displayNumber";
+import { exactValueText, formatForecastCellValue } from "./forecastCellFormat";
 import { periodLabel } from "@/utils/periodLabel";
 import { parsePeriod } from "@/utils/periodOrder";
 import { useContext, useState } from "react";
@@ -26,7 +26,6 @@ import {
 import { orderPeriods } from "@/utils/periodOrder";
 import {
   lenderChange,
-  lenderMoney,
   lenderSection,
   lenderSections,
   lenderTemperature,
@@ -332,13 +331,19 @@ function statementCell(
   kind: string | undefined,
   units: string,
 ) {
-  if (cell?.status !== "value" || typeof cell.exact !== "string") return cell ?? {};
-  if (!DECIMAL.test(cell.exact) || !Number.isFinite(Number(cell.exact))) return cell;
-  const reportingUnit = word(cell.reportingUnit) || units;
-  const amount = kind === "money" ? lenderMoney(cell.exact, reportingUnit) : null;
-  if (amount) return { ...cell, display: displayNumber(amount.exact, amount.unit, "table") };
-  const unit = kind === "percent" ? "fraction" : kind === "multiple" ? "x" : "";
-  return unit ? { ...cell, display: displayNumber(cell.exact, unit, "table") } : cell;
+  if (cell?.status !== "value") return cell ?? {};
+  const formatted = formatForecastCellValue({
+    cell,
+    kind,
+    reportingUnit: word(cell.reportingUnit) || units,
+    scaleThousandsToMillions: true,
+    requireExplicitValueStatus: true,
+  });
+  return {
+    ...cell,
+    ...(formatted.setExactIfOmitted !== undefined ? { exact: formatted.setExactIfOmitted } : {}),
+    display: formatted.display,
+  };
 }
 
 function gridRows(
@@ -399,8 +404,7 @@ const DECIMAL = /^-?\d+(?:\.\d+)?$/u;
 
 function exactFigure(cell: Record<string, unknown> | undefined): string | null {
   if (!cell || cell.status !== "value") return null;
-  const exact = cell.exact;
-  const value = typeof exact === "string" ? exact : exact === undefined ? word(cell.display) : "";
+  const value = cell.exact !== undefined ? exactValueText(cell.exact) : word(cell.display);
   return DECIMAL.test(value) ? value : null;
 }
 
@@ -640,7 +644,7 @@ function StatementView({
         <ColumnControls facts={facts} setView={setView} setPeriod={setPeriod} caseMode={caseMode} />
       </div>
       {facts.notice && (
-        <p role="status" className="text-small text-text-secondary">
+        <p role="status" className="max-w-prose text-small text-text-secondary">
           {facts.notice}
         </p>
       )}
@@ -756,7 +760,7 @@ export function ForecastStatement({
             ]}
           />
           {written && (
-            <p className="text-caption text-text-secondary">
+            <p className="max-w-prose text-caption text-text-secondary">
               Credit stats use the calculated model.
             </p>
           )}

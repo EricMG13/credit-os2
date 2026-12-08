@@ -154,3 +154,105 @@ for (const width of [480, 520, 680]) {
     expect(Math.max(...bottoms)).toBeLessThanOrEqual(height);
   });
 }
+
+for (const [page, width] of [
+  [1024, 480],
+  [1280, 680],
+  [1440, 780],
+] as const) {
+  it(`clears SVG probe text and wraps/staggers Not calculated and Not published without overlap or clipping at ${String(page)} px`, () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: (entries: unknown[]) => void) {}
+        observe() {
+          this.callback([{ contentRect: { width } }]);
+        }
+        disconnect() {}
+      },
+    );
+    const proto = SVGElement.prototype as unknown as { getComputedTextLength?: () => number };
+    const originalMeasure = proto.getComputedTextLength;
+    proto.getComputedTextLength = function (this: SVGTextElement) {
+      return this.textContent.length * 6.5;
+    };
+    try {
+      const periods = [
+        ...cols("Fiscal year", ["FY2022", "FY2023", "FY2024", "FY2025"]),
+        ...cols("Last twelve months", ["LTM FY2025"]),
+        ...cols("Base case", ["FY2026E", "FY2027E"]),
+        ...cols("Downside case", ["FY2026E", "FY2027E", "FY2028E", "FY2029E"]),
+      ];
+      const m = forecastMeasure(
+        {
+          cashflow: {
+            columns: periods,
+            rows: [
+              {
+                label: NET,
+                band: "Leverage",
+                kind: "multiple",
+                total: false,
+                cells: [
+                  { status: "value", exact: "3.1", display: "3.10x" },
+                  { status: "value", exact: "2.9", display: "2.90x" },
+                  { status: "value", exact: "2.7", display: "2.70x" },
+                  { status: "value", exact: "2.5", display: "2.50x" },
+                  { status: "value", exact: "2.4", display: "2.40x" },
+                  { status: "value", exact: "2.2", display: "2.20x" },
+                  { status: "na", display: "n.a.", reason: "EBITDA missing" },
+                  { status: "value", exact: "3.3", display: "3.30x" },
+                  { status: "value", exact: "3.1", display: "3.10x" },
+                  { status: "value", exact: "2.9", display: "2.90x" },
+                  { status: "value", exact: "2.7", display: "2.70x" },
+                ],
+              },
+            ],
+          },
+        },
+        /^Net leverage\b/,
+        /net debt \/ Adj EBITDA/,
+      );
+      const { container } = render(
+        <LeveragePath measure={m} group="Base case" caseName="Base case" schedule={noSchedule} />,
+      );
+      const svg = container.querySelector("svg[role='img']") as SVGSVGElement;
+      // Hidden width probe must never leave "Not calculated Not published" at (0,0) in SVG textContent.
+      expect(svg.textContent).not.toContain("Not calculated Not published");
+      const gapNodes = [...svg.querySelectorAll("text[data-label^='gap-']")];
+      expect(gapNodes).toHaveLength(3);
+      const boxes = gapNodes.map((node) => {
+        const spans = [...node.querySelectorAll("tspan")];
+        const lineTexts = spans.length ? spans.map((s) => s.textContent) : [node.textContent];
+        const maxW = Math.max(...lineTexts.map((t) => t.length * 6.5));
+        const x = Number(node.getAttribute("x"));
+        const y = Number(node.getAttribute("y"));
+        const anchor = node.getAttribute("text-anchor") ?? "middle";
+        const left = anchor === "start" ? x : anchor === "end" ? x - maxW : x - maxW / 2;
+        return {
+          left,
+          right: left + maxW,
+          top: y - 12,
+          bottom: y + Math.max(0, lineTexts.length - 1) * 14 + 4,
+        };
+      });
+      for (const b of boxes) {
+        expect(b.left).toBeGreaterThanOrEqual(52 - 1);
+        expect(b.right).toBeLessThanOrEqual(width - 2 + 1);
+      }
+      for (let i = 0; i < boxes.length; i += 1) {
+        for (let j = i + 1; j < boxes.length; j += 1) {
+          const a = boxes[i];
+          const b = boxes[j];
+          if (!a || !b) continue;
+          const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          expect(overlapX > 0 && overlapY > 0).toBe(false);
+        }
+      }
+    } finally {
+      if (originalMeasure) proto.getComputedTextLength = originalMeasure;
+      else delete proto.getComputedTextLength;
+    }
+  });
+}
