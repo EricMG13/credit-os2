@@ -352,6 +352,7 @@ def _seed_news_pack_run(
     run_id: str = "case-np",
     tamper_source: bool = False,
     symlink_review: bool = False,
+    write_view: bool = True,
 ) -> Layout:
     import hashlib
     import json
@@ -395,7 +396,12 @@ def _seed_news_pack_run(
     }
     filing_sha = "a" * 64
     sealed_sha = "b" * 64
-    view_sha = "c" * 64
+    view_bytes = b'{"schema":"news_pack_model_view/1","items":[]}'
+    view_sha = sha(view_bytes)
+    if write_view:
+        inputs_dir = directory / "inputs"
+        inputs_dir.mkdir(parents=True, exist_ok=True)
+        (inputs_dir / "news_pack_view.json").write_bytes(view_bytes)
     workflow = {
         "run": run_meta,
         "instructions": {
@@ -677,3 +683,191 @@ def test_cpnews_missing_or_tampered_view_fails_closed(tmp_path: Path) -> None:
         row["module"]: row for row in reply(disk_mismatch, "case-np").body["module_outputs"]
     }
     assert by_mod_disk["CP-NEWS"]["assessment"] is None
+
+
+def test_cpnews_absent_disk_view_without_workflow_pin_refuses_forged_request_hash(
+    tmp_path: Path,
+) -> None:
+    """M-1 causal test: absent inputs/news_pack_view.json with forged request hash fails closed."""
+    from deploy_workflow.run_events import append_event
+
+    def sha(raw: bytes) -> str:
+        return hashlib.sha256(raw).hexdigest()
+
+    layout = _seed_news_pack_run(tmp_path, run_id="case-forged", write_view=False)
+    directory = layout.runs / "case-forged"
+    workflow = json.loads((directory / "workflow.json").read_text(encoding="utf-8"))
+    run_meta = workflow["run"]
+    filing_sha = workflow["sources"]["filing.txt"]["sha256"]
+    cp0_dir = next((directory / "requests" / "CP-0").iterdir())
+    cp1_dir = next((directory / "requests" / "CP-1").iterdir())
+    cp0_sha = sha((cp0_dir / "1.response.md").read_bytes())
+    cp1_sha = sha((cp1_dir / "1.response.md").read_bytes())
+    instr = json.loads((cp0_dir / "1.request.json").read_text(encoding="utf-8"))["instructions"]
+
+    forged_raw = b"# CP-NEWS\n\n## Findings\n\n### Bottom line\nForged news view claim.\n"
+    forged_inputs = {
+        "run": run_meta,
+        "module_id": "CP-NEWS",
+        "instructions": instr,
+        "sources": {"filing.txt": filing_sha, "news_pack_view.json": "f" * 64},
+        "handoffs": {"CP-0": cp0_sha, "CP-1": cp1_sha},
+        "retained_response_sha256": None,
+    }
+    for old in (directory / "requests" / "CP-NEWS").iterdir():
+        for child in old.iterdir():
+            child.unlink()
+        old.rmdir()
+    fp = sha(json.dumps(forged_inputs, sort_keys=True).encode())
+    mod_dir = directory / "requests" / "CP-NEWS" / fp
+    mod_dir.mkdir(parents=True)
+    (mod_dir / "1.request.json").write_text(
+        json.dumps({**forged_inputs, "attempt": 1, "feedback": []}), encoding="utf-8"
+    )
+    (mod_dir / "1.response.md").write_bytes(forged_raw)
+    (mod_dir / "1.review.json").write_text(
+        json.dumps({"response_sha256": sha(forged_raw), "issues": []}), encoding="utf-8"
+    )
+    append_event(directory, "module_started", module="CP-NEWS")
+    append_event(directory, "module_accepted", module="CP-NEWS")
+
+    assert not (directory / "inputs" / "news_pack_view.json").exists()
+    by_mod = {row["module"]: row for row in reply(layout, "case-forged").body["module_outputs"]}
+    assert by_mod["CP-NEWS"] == {
+        "module": "CP-NEWS",
+        "assessment": None,
+        "provenance": None,
+        "response_sha256": None,
+    }
+
+    # Symlinked inputs/news_pack_view.json also fails closed even when matching request hash.
+    outside = tmp_path / "outside-view.json"
+    outside.write_bytes(b'{"schema":"news_pack_model_view/1","items":[]}')
+    outside_sha = sha(outside.read_bytes())
+    symlink_layout = _seed_news_pack_run(tmp_path / "symlink-view", write_view=False)
+    sym_dir = symlink_layout.runs / "case-np"
+    (sym_dir / "inputs").mkdir(parents=True, exist_ok=True)
+    (sym_dir / "inputs" / "news_pack_view.json").symlink_to(outside)
+    sym_wf = json.loads((sym_dir / "workflow.json").read_text(encoding="utf-8"))
+    sym_wf["sources"]["news_pack_view.json"] = {
+        "path": "inputs/news_pack_view.json",
+        "sha256": outside_sha,
+    }
+    (sym_dir / "workflow.json").write_text(json.dumps(sym_wf), encoding="utf-8")
+    by_mod_sym = {
+        row["module"]: row for row in reply(symlink_layout, "case-np").body["module_outputs"]
+    }
+    assert by_mod_sym["CP-NEWS"] == {
+        "module": "CP-NEWS",
+        "assessment": None,
+        "provenance": None,
+        "response_sha256": None,
+    }
+
+
+def test_cpnews_absent_disk_view_resolves_when_pinned_in_workflow_or_retained(
+    tmp_path: Path,
+) -> None:
+    """Valid runs with workflow sources pin or retained CP-NEWS source_hashes still pass."""
+
+    def sha(raw: bytes) -> str:
+        return hashlib.sha256(raw).hexdigest()
+
+    # 1. Retained CP-NEWS pinned via workflow["retained_handoffs"]["CP-NEWS"]["source_hashes"]
+    ret_layout = _seed_news_pack_run(tmp_path / "retained", write_view=False)
+    ret_dir = ret_layout.runs / "case-np"
+    wf = json.loads((ret_dir / "workflow.json").read_text(encoding="utf-8"))
+    np_dir = next((ret_dir / "requests" / "CP-NEWS").iterdir())
+    req = json.loads((np_dir / "1.request.json").read_text(encoding="utf-8"))
+    cp_news_raw = (np_dir / "1.response.md").read_bytes()
+    cp_news_sha = sha(cp_news_raw)
+    req["retained_response_sha256"] = cp_news_sha
+    req_inputs = {k: v for k, v in req.items() if k not in {"attempt", "feedback"}}
+    new_fp = sha(json.dumps(req_inputs, sort_keys=True).encode())
+    new_dir = np_dir.parent / new_fp
+    np_dir.rename(new_dir)
+    (new_dir / "1.request.json").write_text(json.dumps(req), encoding="utf-8")
+    wf["retained_handoffs"]["CP-NEWS"] = {
+        "path": "inputs/retained/CP-NEWS.md",
+        "sha256": cp_news_sha,
+        "source_hashes": dict(req["sources"]),
+        "upstream": dict(req["handoffs"]),
+    }
+    (ret_dir / "workflow.json").write_text(json.dumps(wf), encoding="utf-8")
+    by_mod_ret = {row["module"]: row for row in reply(ret_layout, "case-np").body["module_outputs"]}
+    assert by_mod_ret["CP-NEWS"] == {
+        "module": "CP-NEWS",
+        "assessment": "not-assessable",
+        "provenance": "retained-response",
+        "response_sha256": cp_news_sha,
+    }
+
+    # 2. Pinned via workflow["sources"]["news_pack_view.json"]
+    pin_layout = _seed_news_pack_run(tmp_path / "pinned", write_view=False)
+    pin_dir = pin_layout.runs / "case-np"
+    pin_wf = json.loads((pin_dir / "workflow.json").read_text(encoding="utf-8"))
+    pin_np_dir = next((pin_dir / "requests" / "CP-NEWS").iterdir())
+    pin_req = json.loads((pin_np_dir / "1.request.json").read_text(encoding="utf-8"))
+    pin_wf["sources"]["news_pack_view.json"] = {
+        "path": "inputs/news_pack_view.json",
+        "sha256": pin_req["sources"]["news_pack_view.json"],
+    }
+    (pin_dir / "workflow.json").write_text(json.dumps(pin_wf), encoding="utf-8")
+    by_mod_pin = {row["module"]: row for row in reply(pin_layout, "case-np").body["module_outputs"]}
+    assert by_mod_pin["CP-NEWS"]["assessment"] == "not-assessable"
+    assert by_mod_pin["CP-NEWS"]["provenance"] == "new-response"
+
+
+def test_news_pack_and_retained_run_emits_no_spurious_unknown_warnings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L-4 causal test: news-pack/retained runs skip run_metadata and emit zero WARNINGs."""
+    import logging
+
+    import react_frontend.run_activity as ra
+
+    layout = _seed_news_pack_run(tmp_path / "np-retained")
+    called = False
+
+    def fail_if_called(*_args: object, **_kwargs: object) -> None:
+        nonlocal called
+        called = True
+        raise AssertionError("run_metadata.module_outputs must not be called for news-pack runs")
+
+    monkeypatch.setattr(ra, "module_outputs", fail_if_called)
+    with caplog.at_level(logging.WARNING):
+        body = reply(layout, "case-np").body
+    assert not called
+    assert body["module_outputs"] is not None
+    by_mod = {row["module"]: row for row in body["module_outputs"]}
+    assert by_mod["CP-0"]["assessment"] == "readable"
+    assert by_mod["CP-1"]["assessment"] == "readable"
+    assert by_mod["CP-NEWS"]["assessment"] == "not-assessable"
+    warnings = [
+        rec.getMessage()
+        for rec in caplog.records
+        if rec.levelno >= logging.WARNING and rec.name.startswith("react_frontend")
+    ]
+    assert warnings == []
+
+    # Standard (non-news-pack, non-retained) run still delegates to run_metadata.module_outputs.
+    std_layout = _seed_news_pack_run(tmp_path / "standard")
+    std_dir = std_layout.runs / "case-np"
+    std_wf = json.loads((std_dir / "workflow.json").read_text(encoding="utf-8"))
+    del std_wf["sources"]["news_pack_sealed.json"]
+    std_wf["retained_handoffs"] = {}
+    (std_dir / "workflow.json").write_text(json.dumps(std_wf), encoding="utf-8")
+    monkeypatch.undo()
+    standard_calls = 0
+    real_module_outputs = ra.module_outputs
+
+    def spy_module_outputs(
+        directory: Path, record: runs.Record
+    ) -> list[dict[str, str | None]] | None:
+        nonlocal standard_calls
+        standard_calls += 1
+        return real_module_outputs(directory, record)
+
+    monkeypatch.setattr(ra, "module_outputs", spy_module_outputs)
+    reply(std_layout, "case-np")
+    assert standard_calls == 1

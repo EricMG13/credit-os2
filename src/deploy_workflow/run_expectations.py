@@ -158,7 +158,7 @@ _NOT_PRIMARY = _rx(
     r"|term sheet|presentation)\b"
 )
 _AMENDMENT_WORD = _rx(r"\bamendment\b")
-_CONFORMED_AGREEMENT_NAME = _rx(r"\b(?:conformed|(?:as )?amended)\b")
+_CONFORMED_AGREEMENT_NAME = _rx(r"\b(?:conformed|as\s+amended|through\s+amendment)\b")
 _PRIMARY_AGREEMENT_WORD = _rx(r"\b(?:credit agreement|indenture)\b")
 _AMENDMENT_TO = _rx(r"\bamendment(?:\s+no\.? ?\d+|\s+\d+)?\s+to\b")
 _FILE_SUFFIX = _rx(r"(?:\.(?:pdf|html?|docx|pptx|txt|md|xlsx|csv|json|jsonl))+$")
@@ -166,10 +166,15 @@ _TOC_HEADING = _rx(r"^table of contents:?$")
 _EXHIBIT_HEADING = _rx(r"^(?:exhibit|annex)\s+[a-z0-9]+\b(?!.*\bform of\b)")
 _FORM_OF_LINE = _rx(r"^form of\b")
 _REDLINE_BLACKLINE = _rx(r"\b(?:redline|blackline)\b")
+_CONFORMED_EXHIBIT_MARK = _rx(
+    r"\(?(?:conformed(?:\s*\))?\Z|"
+    r"(?:conformed\s+(?:copy|version|credit\s+agreement)|marked\s+conformed)\b)"
+)
 _ATTACHED_CA_TITLE = _rx(
     rf"^(?:{_QUALIFIERS}(?:conformed|amended and restated|amended)"
     rf" credit agreement\b{_TITLE_END})"
 )
+_ATTACHED_CONFORMED_CA_TITLE = _rx(rf"^(?:{_QUALIFIERS}credit agreement\b{_TITLE_END})")
 # Cover wording that HTML filings run into one line, found anywhere on page 1. The SEC form title
 # is upper case; the same words in a body sentence are not a cover.
 COVER_PHRASES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -314,7 +319,7 @@ def _attached_title_match(
     page_lines: Sequence[str], index: int, *, conformed_mark: bool
 ) -> str | None:
     """Return a matched credit-agreement title at ``index`` unless marked as a redline."""
-    pattern = LINE_PHRASES_BY_KIND["credit_agreement"] if conformed_mark else _ATTACHED_CA_TITLE
+    pattern = _ATTACHED_CONFORMED_CA_TITLE if conformed_mark else _ATTACHED_CA_TITLE
     match = pattern.match(page_lines[index])
     if match is None:
         return None
@@ -339,10 +344,10 @@ def _page_attached_credit_agreement(page: str, number: int) -> tuple[str, str] |
         if _FORM_OF_LINE.match(line) or _REDLINE_BLACKLINE.search(line):
             seen_exhibit = False
             conformed_mark = False
-        elif EXECUTION_MARK.match(line):
-            conformed_mark = True
         elif matched := _attached_title_match(page_lines, index, conformed_mark=conformed_mark):
             return "credit_agreement", f"found {matched!r} attached on page {number}"
+        elif _CONFORMED_EXHIBIT_MARK.match(line):
+            conformed_mark = True
     return None
 
 
@@ -368,7 +373,11 @@ def _kind(name: str, lines: list[str], pages: Sequence[str]) -> tuple[str, str]:
             return "financial_report", f"found {match.group(0)!r} on page {number}"
     stem = _FILE_SUFFIX.sub("", name)
     spaced = " ".join(re.split(r"[-_.\s]+", stem)).strip()
-    named = _hits([spaced]) or _name_search(spaced)
+    named = (
+        _name_search(spaced)
+        if _AMENDMENT_WORD.search(spaced)
+        else (_hits([spaced]) or _name_search(spaced))
+    )
     if len(named) == 1:
         ((kind, text),) = named.items()
         return kind, f"file name contains {text!r}"

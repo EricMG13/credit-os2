@@ -467,23 +467,55 @@ def _needs_module_source_resolution(workflow: dict[str, Any]) -> bool:
     return bool(has_reserved or (isinstance(retained, dict) and retained))
 
 
+def _valid_sha(value: Any) -> str | None:
+    return value if isinstance(value, str) and run_metadata._SHA.fullmatch(value) else None
+
+
+def _retained_cpnews_sources(workflow: dict[str, Any]) -> dict[str, Any] | None:
+    retained = workflow.get("retained_handoffs")
+    if not isinstance(retained, dict):
+        return None
+    cp_news = retained.get("CP-NEWS")
+    if not isinstance(cp_news, dict):
+        return None
+    source_hashes = cp_news.get("source_hashes")
+    return source_hashes if isinstance(source_hashes, dict) else None
+
+
+def _cpnews_has_view_pin(workflow: dict[str, Any]) -> bool:
+    workflow_sources = workflow.get("sources")
+    if isinstance(workflow_sources, dict) and (
+        NEWS_PACK_SEALED_NAME in workflow_sources or NEWS_PACK_VIEW_NAME in workflow_sources
+    ):
+        return True
+    retained_sources = _retained_cpnews_sources(workflow)
+    return retained_sources is not None and NEWS_PACK_VIEW_NAME in retained_sources
+
+
+def _workflow_cpnews_view_hash(workflow: dict[str, Any]) -> str | None:
+    workflow_sources = workflow.get("sources")
+    if isinstance(workflow_sources, dict) and NEWS_PACK_VIEW_NAME in workflow_sources:
+        pinned = workflow_sources[NEWS_PACK_VIEW_NAME]
+        return _valid_sha(pinned.get("sha256")) if isinstance(pinned, dict) else None
+    retained_sources = _retained_cpnews_sources(workflow)
+    if retained_sources is None:
+        return None
+    return _valid_sha(retained_sources.get(NEWS_PACK_VIEW_NAME))
+
+
 def _cpnews_view_hash(
     reader: run_metadata._Reads,
-    workflow_sources: dict[str, Any],
-    req_sources: dict[str, Any],
+    workflow: dict[str, Any],
 ) -> str | None:
+    pinned = _workflow_cpnews_view_hash(workflow)
     try:
         disk_raw = reader.raw(f"inputs/{NEWS_PACK_VIEW_NAME}")
     except FileNotFoundError:
-        pinned = workflow_sources.get(NEWS_PACK_VIEW_NAME)
-        if isinstance(pinned, dict) and isinstance(pinned.get("sha256"), str):
-            digest = pinned["sha256"]
-            return digest if run_metadata._SHA.fullmatch(digest) else None
-        view_hash = req_sources.get(NEWS_PACK_VIEW_NAME)
-        if isinstance(view_hash, str) and run_metadata._SHA.fullmatch(view_hash):
-            return view_hash
+        return pinned
+    disk_sha = run_metadata._sha(disk_raw)
+    if pinned is not None and disk_sha != pinned:
         return None
-    return run_metadata._sha(disk_raw)
+    return disk_sha
 
 
 def _expected_module_sources(
@@ -491,7 +523,6 @@ def _expected_module_sources(
 ) -> dict[str, str] | None:
     if not isinstance(req_sources, dict):
         return None
-    workflow_sources = workflow.get("sources", {})
     base = {
         name: digest
         for name, digest in run_metadata._source_hashes(workflow, code).items()
@@ -501,12 +532,8 @@ def _expected_module_sources(
         extra = req_sources.get("changes.json")
         if isinstance(extra, str) and run_metadata._SHA.fullmatch(extra):
             base["changes.json"] = extra
-    if (
-        code == "CP-NEWS"
-        and isinstance(workflow_sources, dict)
-        and NEWS_PACK_SEALED_NAME in workflow_sources
-    ):
-        view_hash = _cpnews_view_hash(reader, workflow_sources, req_sources)
+    if code == "CP-NEWS" and _cpnews_has_view_pin(workflow):
+        view_hash = _cpnews_view_hash(reader, workflow)
         if view_hash is None:
             return None
         base[NEWS_PACK_VIEW_NAME] = view_hash
@@ -650,52 +677,57 @@ def _retained_dependency_map(workflow: dict[str, Any]) -> dict[str, list[str]]:
     return result
 
 
+def _module_outputs_with_sources(
+    reader: run_metadata._Reads, workflow: dict[str, Any]
+) -> list[dict[str, str | None]] | None:
+    selected = run_metadata._selection(reader, workflow)
+    events = run_metadata._events(reader)
+    if events is None and not selected:
+        return None
+    states = progress(events or []).modules
+    accepted = {code for code, state in states.items() if state == "done"}
+    accepted.update(code for code in selected if code not in states)
+    ordered = tuple(code for code in plan(workflow["instructions"]) if code in accepted)
+    producers = dependencies(
+        tuple(workflow["instructions"]), retained=_retained_dependency_map(workflow)
+    )
+    context: dict[str, Any] = {
+        "selected": selected,
+        "hashes": {},
+        "producers": producers,
+        "latest": {
+            event["module"]: event["event"]
+            for event in events or []
+            if event.get("event") in {"module_started", "module_accepted", "draft_rejected"}
+            and isinstance(event.get("module"), str)
+        },
+    }
+    result: list[dict[str, str | None]] = []
+    for code in ordered:
+        value = _one_module_output(reader, workflow, code, context)
+        result.append(value)
+        if value["response_sha256"] is not None:
+            context["hashes"][code] = value["response_sha256"]
+    return result
+
+
 def _module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str | None]] | None:
-    outputs = module_outputs(directory, record)
-    if outputs is None or not outputs or all(row.get("assessment") is not None for row in outputs):
-        return outputs
+    if not os.path.lexists(directory / "workflow.json"):
+        return None
     reader = run_metadata._Reads(directory)
     try:
         workflow = run_metadata._workflow(reader, record)
         if not _needs_module_source_resolution(workflow):
-            return outputs
-        selected = run_metadata._selection(reader, workflow)
-        events = run_metadata._events(reader)
-        if events is None and not selected:
-            return outputs
-        states = progress(events or []).modules
-        accepted = {code for code, state in states.items() if state == "done"}
-        accepted.update(code for code in selected if code not in states)
-        ordered = tuple(code for code in plan(workflow["instructions"]) if code in accepted)
-        producers = dependencies(
-            tuple(workflow["instructions"]), retained=_retained_dependency_map(workflow)
-        )
-        context: dict[str, Any] = {
-            "selected": selected,
-            "hashes": {},
-            "producers": producers,
-            "latest": {
-                event["module"]: event["event"]
-                for event in events or []
-                if event.get("event") in {"module_started", "module_accepted", "draft_rejected"}
-                and isinstance(event.get("module"), str)
-            },
-        }
-        result: list[dict[str, str | None]] = []
-        for code in ordered:
-            value = _one_module_output(reader, workflow, code, context)
-            result.append(value)
-            if value["response_sha256"] is not None:
-                context["hashes"][code] = value["response_sha256"]
-        return result
+            return module_outputs(directory, record)
+        return _module_outputs_with_sources(reader, workflow)
     except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         _LOG.warning(
-            "run %s news/retained module outputs unavailable: %s: %s",
+            "run %s module outputs unavailable: %s: %s",
             record.id,
             type(error).__name__,
             error,
         )
-        return outputs
+        return None
 
 
 def reply(layout: Layout, run_id: str) -> http_base.Reply:

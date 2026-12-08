@@ -321,3 +321,65 @@ def test_prose_tails_and_non_primary_exhibits_stay_unpromoted(
     pages: list[str], expected_kind: str
 ) -> None:
     assert guess_kind("a.pdf", pages).kind == expected_kind
+
+
+def test_pure_amendment_with_execution_version_exhibit_prose_stays_amendment() -> None:
+    """M-2(a) causal test: EXECUTION VERSION + prose about Credit Agreement must not promote."""
+    pages = [
+        "AMENDMENT NO. 5 TO CREDIT AGREEMENT\nSection 1. Definitions.",
+        (
+            "EXHIBIT A\nEXECUTION VERSION\n"
+            "The Credit Agreement is hereby amended by deleting Section 7.01 in its entirety."
+        ),
+    ]
+    assert guess_kind("a.pdf", pages).kind == "amendment"
+
+    # Prose under an explicit CONFORMED COPY marker also never promotes without a standalone title.
+    conformed_prose_pages = [
+        "AMENDMENT NO. 5 TO CREDIT AGREEMENT\nSection 1. Definitions.",
+        (
+            "EXHIBIT A\nCONFORMED COPY\n"
+            "The Credit Agreement is hereby amended by deleting Section 7.01 in its entirety."
+        ),
+    ]
+    assert guess_kind("a.pdf", conformed_prose_pages).kind == "amendment"
+
+    # Generic EXECUTION VERSION without conformed/amended title skips conformed promotion.
+    exec_only_pages = [
+        "AMENDMENT NO. 5 TO CREDIT AGREEMENT",
+        "EXHIBIT A\nEXECUTION VERSION\nCREDIT AGREEMENT",
+    ]
+    assert guess_kind("a.pdf", exec_only_pages).kind == "amendment"
+
+    # Explicit conformed markers with standalone Credit Agreement title DO promote.
+    for marker in ("CONFORMED COPY", "MARKED CONFORMED"):
+        conformed_pages = [
+            "AMENDMENT NO. 5 TO CREDIT AGREEMENT",
+            f"EXHIBIT A\n{marker}\nFIRST LIEN CREDIT AGREEMENT dated as of June 1, 2024",
+        ]
+        assert guess_kind("a.pdf", conformed_pages).kind == "credit_agreement"
+
+
+def test_amendment_filename_with_amended_and_restated_base_stays_amendment() -> None:
+    """M-2(b) causal test: bare 'Amended' + Amendment No. N in name classifies as amendment."""
+    assert (
+        guess_kind(
+            "Issuer - Amended and Restated Credit Agreement - Amendment No. 5.pdf",
+            [""],
+        ).kind
+        == "amendment"
+    )
+    assert (
+        guess_kind(
+            "Amended and Restated Credit Agreement - Amendment No. 5.pdf",
+            ["Signature Page Follows"],
+        ).kind
+        == "amendment"
+    )
+    # Real conformed agreements with explicit conformed markers still classify as credit_agreement.
+    for name in (
+        "Conformed Credit Agreement through Amendment No. 5.pdf",
+        "Credit Agreement (as amended through Amendment No. 3).pdf",
+        "Issuer - Credit Agreement (as amended through Amendment No. 5).pdf",
+    ):
+        assert guess_kind(name, [""]).kind == "credit_agreement"
