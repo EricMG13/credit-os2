@@ -1439,20 +1439,23 @@ it("D-18: rounds excessive Decimal precision in Δ computed basis while keeping 
   );
   expect(scoped("EBITDA").getByRole("cell", { name: /\+\$169m/u })).toHaveAttribute(
     "title",
-    "Computed · FY2028E 6,269 less FY2026E 6,100",
+    "Computed · FY2028E 6,269 less FY2026E 6,100 (operands rounded; written in trace)",
   );
   expect(scoped("Capex").getByRole("cell", { name: /\+\$2m/u })).toHaveAttribute(
     "title",
-    "Computed · FY2028E 12.35 less FY2026E 10.12",
+    "Computed · FY2028E 12.35 less FY2026E 10.12 (operands rounded; written in trace)",
   );
   expect(scoped("Revenue YoY growth").getByRole("cell", { name: /\+222bps/u })).toHaveAttribute(
     "title",
-    "Computed · FY2028E 0.123 less FY2026E 0.101",
+    "Computed · FY2028E 0.123 less FY2026E 0.101 (operands rounded; written in trace)",
   );
   const leverageCell = scoped("Net leverage (net debt / EBITDA)").getByRole("cell", {
     name: /\(0\.11x\)/u,
   });
-  expect(leverageCell).toHaveAttribute("title", "Computed · FY2028E 2.68 less FY2026E 2.78");
+  expect(leverageCell).toHaveAttribute(
+    "title",
+    "Computed · FY2028E 2.68 less FY2026E 2.78 (operands rounded; written in trace)",
+  );
   expect(leverageCell).not.toHaveTextContent(longFrom);
   expect(leverageCell).not.toHaveTextContent(longTo);
 
