@@ -1,4 +1,3 @@
-import { useId, useState } from "react";
 import { Announcement02, ArrowRight, Calendar as CalendarIcon } from "@untitledui/icons";
 import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
@@ -50,18 +49,14 @@ function PassageItem({
   run,
   entry,
   name,
-  expandable = false,
   emphasized = false,
 }: {
   block: TextBlock;
   run: PublishedRun;
   entry: OutputEntry;
   name: string;
-  expandable?: boolean;
   emphasized?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
   const { lead, body, heldLead, heldBody } = newsParagraphParts(block, run.pathway);
   const href = evidencePath(run.folder, entry, block.line);
   if (!lead && !body && !heldLead && !heldBody) return null;
@@ -89,26 +84,7 @@ function PassageItem({
             {lead}
           </p>
         )}
-        {expandable && lead && bodyNode ? (
-          <>
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={panelId}
-              onClick={() => {
-                setOpen((was) => !was);
-              }}
-              className="min-h-8 w-fit cursor-pointer rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11"
-            >
-              {open ? "Show less" : "Read more"}
-            </button>
-            <div id={panelId} hidden={!open}>
-              {bodyNode}
-            </div>
-          </>
-        ) : (
-          bodyNode
-        )}
+        {bodyNode}
       </div>
       <NewsTrace run={run} entry={entry} line={block.line} name={name} />
     </div>
@@ -498,7 +474,6 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
                       run={run}
                       entry={entry}
                       name={`news key finding ${String(index + 1)}`}
-                      expandable
                     />
                   </div>
                 </li>

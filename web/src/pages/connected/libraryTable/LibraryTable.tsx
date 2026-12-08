@@ -354,7 +354,7 @@ function StageBadgeLegend() {
         <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
           <TooltipTrigger
             aria-label={`${letter}: ${meaning} — ${detail}`}
-            className="inline-flex cursor-default items-center gap-1 rounded-ds-xs px-1 py-0.5 text-caption text-text-secondary outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
+            className="inline-flex min-h-8 cursor-default items-center gap-1 rounded-ds-xs px-1.5 py-0.5 text-caption text-text-secondary outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
           >
             <span
               title={`${letter}: ${meaning} — ${detail}`}

@@ -1,4 +1,4 @@
-import { cleanup, render, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Block, NewsPackEvidence, PublishedRun, Section, Snapshot } from "../publishedReport";
 import { buildReportView } from "../reportView";
@@ -250,5 +250,20 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
     expect(link).toHaveAttribute("href", "#modules/issuer-news");
     expect(container.textContent).not.toContain("CP-NEWS");
     expect(container.innerHTML).not.toContain("CP-NEWS");
+  });
+
+  it("renders Key findings headline and supporting body openly with zero Read more collapse buttons", () => {
+    const { run, view } = buildNewsFixture({
+      keyFindings: [
+        "1. Lead: Refinancing reduced near-term maturity risk.\nLiquidity improved after the senior secured notes closed cleanly.",
+      ],
+    });
+    render(<ReportNews run={run} view={view} />);
+    const findings = within(screen.getByRole("list", { name: "Key findings" }));
+    expect(findings.getByText("Refinancing reduced near-term maturity risk.")).toBeVisible();
+    expect(
+      findings.getByText("Liquidity improved after the senior secured notes closed cleanly."),
+    ).toBeVisible();
+    expect(findings.queryByRole("button", { name: /Read more|Show less/i })).toBeNull();
   });
 });

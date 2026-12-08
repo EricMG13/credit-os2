@@ -13,7 +13,7 @@ const GLOSSARY = [
   {
     term: "Status pills [R] [F] [C] [M] [S]",
     detail:
-      "Readiness indicators on Library rows: [R] Report delivered, [F] Forecast published, [C] Changes vs prior run, [M] Financial model, [S] Signal stories linked.",
+      "Readiness indicators on Library rows: [R] Report delivered, [F] Forecast published, [C] Covenants and legal terms, [M] Market pricing match (RV book), [S] Signal stories linked.",
   },
   {
     term: "RV book",
@@ -66,8 +66,11 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
       render: () => (
         <ol className={steps}>
           <li>
-            Open the <TextLink href="/">Library</TextLink>, select an issuer report and read the
-            Overview for the credit view.
+            Open the{" "}
+            <TextLink href="/" className="min-h-8">
+              Library
+            </TextLink>
+            , select an issuer report and read the Overview for the credit view.
           </li>
           <li>
             Where a finding or figure has a source control, select it to trace the evidence. Choose
@@ -97,7 +100,9 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
               {readOnly ? (
                 "In the connected app, open Start run"
               ) : (
-                <TextLink href="/start">Start a run</TextLink>
+                <TextLink href="/start" className="min-h-8">
+                  Start a run
+                </TextLink>
               )}
               , name the issuer and add its source documents.
             </li>
@@ -114,7 +119,10 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
                 "Open Run activity in the connected app"
               ) : (
                 <>
-                  Open <TextLink href="/runs">Run activity</TextLink>
+                  Open{" "}
+                  <TextLink href="/runs" className="min-h-8">
+                    Run activity
+                  </TextLink>
                 </>
               )}{" "}
               to find the submitted run and check its progress.
@@ -131,12 +139,18 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
         signal && !readOnly ? (
           <ol className={steps}>
             <li>
-              Open <TextLink href="/signal">Signal</TextLink>. When your profile offers Follow,
-              select it beside an issuer or topic to see matching stories in For you.
+              Open{" "}
+              <TextLink href="/signal" className="min-h-8">
+                Signal
+              </TextLink>
+              . When your profile offers Follow, select it beside an issuer or topic to see matching
+              stories in For you.
             </li>
             <li>
               With a signed-in profile, open{" "}
-              <TextLink href="/signal#/signal/main/settings/notifications">Notifications</TextLink>{" "}
+              <TextLink href="/signal#/signal/main/settings/notifications" className="min-h-8">
+                Notifications
+              </TextLink>{" "}
               to choose which events reach you in Signal.
             </li>
             <li>

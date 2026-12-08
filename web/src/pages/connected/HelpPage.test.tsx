@@ -7,19 +7,26 @@ afterEach(cleanup);
 it("takes a colleague from Help to the Library, run setup and hosted Signal", () => {
   render(<HelpPage signal readOnly={false} />);
   const report = within(screen.getByRole("region", { name: "Read an issuer report" }));
-  expect(report.getByRole("link", { name: "Library" })).toHaveAttribute("href", "/");
+  const libraryLink = report.getByRole("link", { name: "Library" });
+  expect(libraryLink).toHaveAttribute("href", "/");
+  expect(libraryLink).toHaveClass("min-h-8");
   expect(report.getByText(/Open in Evidence/)).toBeVisible();
   expect(report.getByText(/Open Deliverables/)).toBeVisible();
   const run = within(screen.getByRole("region", { name: "Prepare an issuer run" }));
-  expect(run.getByRole("link", { name: "Start a run" })).toHaveAttribute("href", "/start");
-  expect(run.getByRole("link", { name: "Run activity" })).toHaveAttribute("href", "/runs");
+  const startLink = run.getByRole("link", { name: "Start a run" });
+  expect(startLink).toHaveAttribute("href", "/start");
+  expect(startLink).toHaveClass("min-h-8");
+  const activityLink = run.getByRole("link", { name: "Run activity" });
+  expect(activityLink).toHaveAttribute("href", "/runs");
+  expect(activityLink).toHaveClass("min-h-8");
   expect(run.getByText(/Approve the summary, select Submit and confirm/)).toBeVisible();
-  expect(screen.getByRole("link", { name: "Signal" })).toHaveAttribute("href", "/signal");
+  const signalLink = screen.getByRole("link", { name: "Signal" });
+  expect(signalLink).toHaveAttribute("href", "/signal");
+  expect(signalLink).toHaveClass("min-h-8");
   expect(screen.getByText(/With a signed-in profile, open/)).toBeVisible();
-  expect(screen.getByRole("link", { name: "Notifications" })).toHaveAttribute(
-    "href",
-    "/signal#/signal/main/settings/notifications",
-  );
+  const notificationsLink = screen.getByRole("link", { name: "Notifications" });
+  expect(notificationsLink).toHaveAttribute("href", "/signal#/signal/main/settings/notifications");
+  expect(notificationsLink).toHaveClass("min-h-8");
 });
 
 it.each([
@@ -53,6 +60,9 @@ it("provides a search filter box, Credit OS glossary, and clear local auto-sign-
   expect(glossary.getByText("Clearance")).toBeVisible();
   expect(glossary.getByText("Watchlist")).toBeVisible();
   expect(glossary.getByText("Status pills [R] [F] [C] [M] [S]")).toBeVisible();
+  expect(
+    glossary.getByText(/\[C\] Covenants and legal terms.*\[M\] Market pricing match \(RV book\)/),
+  ).toBeVisible();
 
   expect(screen.getByText(/Local work-PC mode signs this device in automatically/i)).toBeVisible();
 

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { textLinkClass } from "@/pages/run/TextLink";
+import { cx } from "@/utils/cx";
 import { reportPath } from "./publishedReport";
 
 /**
@@ -29,7 +30,7 @@ export function IssuerNameLink({
     );
   }
   return (
-    <a href={reportPath(folder)} title={name} className={textLinkClass()}>
+    <a href={reportPath(folder)} title={name} className={cx(textLinkClass(), "min-h-8")}>
       <span data-text className="max-w-[14rem] truncate">
         {children ?? name}
       </span>
