@@ -776,7 +776,7 @@ def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
     is refused (R7, never a fall-through to the legacy reader); any other book is legacy (R9)."""
     sheets = _workbook_rows(raw)
     loans = _titled(sheets, LOANS_SHEET)
-    if loans is None and _titled(sheets, "universe") is not None:
+    if loans is None and any(title.strip().casefold() == "universe" for title, _ in sheets):
         raise MarketFileError(UNIVERSE_REFUSAL)
     if loans is not None:
         book = _parse_loans(sheets, loans, read_at)
