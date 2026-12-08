@@ -1,0 +1,1367 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 459c6a2f9..7e003416f 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -95,7 +95,7 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
+   (`docs/rulings/2026-11-25-registration-passcodes.md`).
+   Paid execution is a separate, explicit action after offline readiness. For the run
+   start page (`deploy_workflow.run_start`) the explicit action is an analyst choosing Submit
+-  on a summary they approved, under the standing ruling
++  on a summary they approved (a summary shown to a non-Admin states modules and pathway and no cost figure; the service enforces and records the cap), under the standing ruling
+   `docs/rulings/2026-11-11-run-start-submit.md` and the pathway's cap per run: Lite USD 20,
+   Full 30, Deep 50, the five purpose pathways 20 (owner, 2026-11-25;
+   `docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md`, amending
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 23212de42..42ce9918f 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,10 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Last items C-b1a2 (#587): run costs hidden from non-admins (spec §6; D363, D379; splits D440, D442)
++Gates: quality gate 0; security gate 0; AK-C1 failed first on main; AK-C1/2/3/5/6/13/14 service tests and AK-C15 page test passed; mutmut on the gate 10/10 killed; size 761 vs C-b1a1. `proof:connected` Chrome and Edge pass at cad6db952; built-in browser: analyst context, Purpose and Review show no cap, estimate, meter or USD; Admin context keeps `submission_caps_usd`. CI fast-tests shard 2 failed once on `test_coverage_perf_budget` (concurrency p95 ~550 ms on the runner); the test passed locally on this head and on #586's, and the failed job was re-run. Reviews: mx-precise PASS (2 Lows parked); mx-adversary 2 Medium + 1 Low → fix round 1 (idempotent analyst resubmit, figure-free cap refusal) → re-review PASS, 5 probes exit 0; coordinator confidence-review, tournament, sweep: M2 (resume preview) moved to C-b1b, `/activity.js` to C-b2 (D441); pre-merge (mx-architect) PASS, 3 Lows parked; /code-review 4 nits, parked; /security-review no finding at or above the bar.
++- C3a (context, summary, Submit), C4a cost half, C5: agent=mx-feature fix-rounds=1 gates-first-pass=unrecorded (the implementer's first-run gate report was not kept).
++- Not verified: analyst Submit end to end (needs a verified Copilot seat; AK-C15 vitest covers it); resume preview and run page (C-b1b); `/activity.js` and the listing (C-b2); Entra sign-in mode; Impeccable (end of run); full suite (weekly CI).
+ ## 2026-12-08 — Last items PR D (#596): Teams Adaptive Cards, no cost, DESIGN.md colours (D363, D364)
+ Gates (as the PR reports): quality gate 0; security gate 0; `tests/test_inbox_teams.py` + `tests/test_repo_rules.py` pass; `node --test tools/teams_brand_images.test.mjs` pass; 620 changed lines. CI 20/20 green at 088c38341. Reviews: mx-precise D1 PASS, D2 PASS (2 Low, 3 Info parked); confidence review no defect; pre-merge mx-architect (PR comment). Ledger line added by the PR manager (D467); the implementing agent was not recorded by its session.
+ - D1 Teams cards: agent=unrecorded fix-rounds=0 gates-first-pass=n/a
+@@ -49,6 +53,7 @@ Docs only: `docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md`, five checklists under `docs
+ - WPC-A: agent=mx-architect fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature). Update for #586 (merged) and open #587–#596: Admin presses Submit, R24 cost hidden from non-admins, R25 launcher typical time, R4/R6 Copilot recovery and 1M tier, S13 Teams light/dark; mx-feature, links 0 bad, 59 passed. REPORT.md saved by the coordinator on owner's word (D448) after a host guard refused the agent's write.
+ - Not verified: every work-PC fact (Fusion name and price, Copilot search callability, Playwright policy, share path, IT test address); PR B (old prompt removal, audit rename, remaining link re-points); confidence-review, tournament, sweep and pre-merge review skipped as a docs-only PR (CLAUDE.md).
+ 
++
+ ## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
+ Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
+ - C4a profile: agent=mx-feature fix-rounds=0 gates-first-pass=y (D443 figure fixes by mx-feature, Lows, no round counted).
+@@ -977,19 +982,3 @@ Reviews (S5): mx-precise on the keys, T5d-b, T5d-d and T5d-e (one Medium, fixed
+ - Not verified: a stale desk served end to end on this Mac (a re-read takes the 15-minute minimum interval; S5 checked it on an intercepted real reply); `/connected/library` latency (the reply now reads the desk per request); Impeccable, confidence-review, rewrite-tournament and sweep (end of run).
+ - CI: run 46980396963 on `9d38345f5`, all 16 jobs success.
+ 
+-## 2026-12-02 — Design grill: `origin/main` merge (#319 to #334) into `design/base` (`c43771500`)
+-
+-`origin/main` `930f56724` (free market sources S0/S2a/S3, refactoring sweep #321, PR manager role, Codex labels, Decision Maker tool,
+-CI #333: web tests in four shards, superseded runs cancelled) merged into `49310f3cb` with a merge commit. Conflicts:
+-`VERIFICATION.md` (both sides' entries kept, oldest trimmed); `react_frontend/market.py` imports (base's); `EvidenceSources.test.tsx`
+-(both tests); `cp1a`/`cp2g` (base's `WrittenSections`; main's `LeadParagraphs` then had no user and is removed); `cp4` (base's imports
+-with main's `chartGapTile`). `AGENTS.md`: two wrapped lines of base's own paragraphs joined, words unchanged, for the 201-line cap.
+-Gates on `c43771500`: 173 affected Python test files 7,338 passed, 2 skipped, and 5 that failed only on this Mac's temp path length
+-(over 80 characters); those three files pass (52) with a short `--basetemp`. Quality gate `--base origin/main` 0 and `--base 49310f3cb` 0,
+-`--checks security` 0; `lint-imports` 0; gitleaks 0; compare_1_9 0; repo rules 0; web lint, format, typecheck 0; web tests 12,788 passed,
+-1 failed under load (`MarketFileSettings.m1fix.test.tsx:139`, 9 of 9 pass alone; end batch); audit, unused, duplication, build,
+-test:scripts, test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge).
+-
+-- M2: agent=mx-feature fix-rounds=0 gates-first-pass=n (only the `VERIFICATION.md` markers and the `AGENTS.md` cap, both the coordinator's).
+-- Not verified: a render of Evidence's written-file origin in the three themes (browser run at L-S5c or the end of run).
+-- CI: run 46968925834 on `c3f2e3782`, all 16 jobs success (the four web test shards included).
+diff --git a/docs/rulings/2026-11-11-run-start-submit.md b/docs/rulings/2026-11-11-run-start-submit.md
+index 1704f25ae..a6a7e2e13 100644
+--- a/docs/rulings/2026-11-11-run-start-submit.md
++++ b/docs/rulings/2026-11-11-run-start-submit.md
+@@ -59,3 +59,5 @@ The approved per-pathway cap and the analyst's Submit action apply to every mode
+ CP-DR retains the separately approved public lookup tools. Native Copilot search
+ for public and private cases is pending deployment qualification of its evidence
+ retention and spending bound. OpenAI-hosted search is retired for new runs.
++
++Amendment 2026-12-07 (cost display by role, D363, D379): the approved summary shown to an account that is not an Admin states the pathway and the modules and no cost figure. The explicit paid action is still Submit on an approved summary. The pathway's cap, the custom estimate, the per-call hold and the run record's cap are computed, enforced and recorded by the service as before. Admins see every figure.
+diff --git a/docs/rulings/2026-11-15-pathway-tiers-and-caps.md b/docs/rulings/2026-11-15-pathway-tiers-and-caps.md
+index 820f8de30..ba9187858 100644
+--- a/docs/rulings/2026-11-15-pathway-tiers-and-caps.md
++++ b/docs/rulings/2026-11-15-pathway-tiers-and-caps.md
+@@ -80,6 +80,10 @@ launcher, as its default when `--cap` is not given and as the most `--cap` may a
+   page"). A tab opened before this change shows USD 20 and sends none, so it can neither get a
+   summary nor start a run. The page's per-pathway caps are a copy of the table; a test holds the
+   copy to hand-written figures and to the table.
++  D379 (2026-12-07, `docs/rulings/2026-12-07-last-items.md` §3): this check applies to Admin accounts
++  only. For other accounts the service binds the cap itself: the pathway's ruled cap at Submit, or
++  the estimate-based cap the latest summary issued for a custom selection (at most USD 50); a cap
++  that changed since the summary refuses Submit without stating a figure.
+ - A run folder started under the earlier USD 20 resumes only at that cap: the launcher refuses the
+   pathway's new default with the folder's cap named, and `--cap 20` resumes it. A folder's cap
+   never rises.
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index 64f5e626d..b3dca54b0 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -21,6 +21,7 @@ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+ from deploy_workflow import http_base, reference_fetch, reference_portfolios, sector_rv_refresh
+ from deploy_workflow.accounts import screens as screen_store
+ from deploy_workflow.accounts import store as account_store
++from deploy_workflow.accounts.cost_visibility import may_see_costs, without_costs
+ from deploy_workflow.accounts.entra import (
+     ACCOUNTS_DIR_ENV,
+     CLIENT_ENV,
+@@ -394,6 +395,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
+     *,
+     market_desk: market.Desk | None = None,
+     signal_root: Path | None = None,
++    show_costs: bool = True,
+ ) -> http_base.Reply | None:
+     path = url.path
+     if path == "/connected/context":
+@@ -404,6 +406,8 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
+             "pathway_profiles": pathway_profile.profiles(layout),
+             "bics": {"l1": list(BICS), "l2ByL1": {k: list(v) for k, v in BICS.items()}},
+         }
++        if not show_costs:
++            answer = without_costs(answer)
+         if run_access is not None:
+             answer["run_access"] = run_access
+         return http_base.Reply(200, answer)
+@@ -830,6 +834,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
+         run_access,
+         market_desk=routes.market_desk,
+         signal_root=routes.signal.loop.root if routes.signal is not None else None,
++        show_costs=may_see_costs(handler.accounts, handler.account),
+     )
+     if reply is not None:
+         raise reply
+@@ -858,6 +863,9 @@ def _handler(
+         def run_actor(self) -> RunActor | None:
+             return _run_actor(self.accounts, self.account)
+ 
++        def may_see_costs(self) -> bool:
++            return may_see_costs(self.accounts, self.account)
++
+         def send_reply(self, reply: http_base.Reply) -> None:
+             if isinstance(reply.body, bytes):
+                 body, headers = reply.body, dict(reply.headers)
+diff --git a/src/deploy_workflow/inbox/scheduler.py b/src/deploy_workflow/inbox/scheduler.py
+index 59ca531b0..0a604b38d 100644
+--- a/src/deploy_workflow/inbox/scheduler.py
++++ b/src/deploy_workflow/inbox/scheduler.py
+@@ -731,10 +731,7 @@ class Scheduler:
+             )
+         # Report an obsolete cap before checking the roster pin. Older summaries can lack both.
+         if approval.digest and approval.cap != cap:
+-            raise submissions.Refused(
+-                f"the run's cap is now USD {cap}, not the one the summary showed; review the "
+-                "summary again"
+-            )
++            raise submissions.Refused(submissions.CAP_CHANGED)
+         if not answers["modules"] and approval.digest and approval.preset_modules is None:
+             raise submissions.Refused(
+                 "This default module approval cannot be verified; review the summary again."
+diff --git a/src/deploy_workflow/run_start/service.py b/src/deploy_workflow/run_start/service.py
+index 40e40d073..f865c029e 100644
+--- a/src/deploy_workflow/run_start/service.py
++++ b/src/deploy_workflow/run_start/service.py
+@@ -198,6 +198,7 @@ from typing import Any, BinaryIO, cast
+ 
+ from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD
+ from deploy_workflow import http_base
++from deploy_workflow.accounts.cost_visibility import without_costs
+ from deploy_workflow.http_base import Body, Reply, refuse
+ from deploy_workflow.inbox import activity, runs, teams
+ from deploy_workflow.inbox.layout import Layout
+@@ -262,6 +263,7 @@ _RUN_FIELDS = (
+ _DOWNLOADS = "/library/downloads/"
+ _OFFICE_REFUSAL = "Use the authenticated application for office access. Run Start is local only."
+ SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
++CAP_CHANGED = submissions.CAP_CHANGED
+ 
+ 
+ def requires_preparer(method: str, path: str) -> bool:
+@@ -332,6 +334,12 @@ class Handler(http_base.Handler):
+         """An authenticated app may supply an actor; the standalone service remains unbound."""
+         return None
+ 
++    def may_see_costs(self) -> bool:
++        """Whether this request's account may see and approve a cap (rules C2, C5, C8). The
++        standalone service has no accounts, so it shows every figure; an authenticated app
++        overrides this with ``accounts.cost_visibility.may_see_costs``."""
++        return True
++
+     @property
+     def _service(self) -> _Server:
+         return cast(_Server, self.server)
+@@ -373,7 +381,13 @@ class Handler(http_base.Handler):
+ 
+         A custom run's cap is computed by the launcher, so a summary request shows the ceiling (the
+         page has no computed cap yet) and a submit (``sid`` given) shows the cap the latest summary
+-        issued; a submit with no issued cap shows none and is refused."""
++        issued; a submit with no issued cap shows none and is refused.
++
++        An account that may not see costs sends no header and is sent none (rule C5): the service
++        binds the cap itself, see ``_bind_cap``."""
++        if not self.may_see_costs():
++            self._bind_cap(answers, sid)
++            return
+         try:
+             pathway = answers["context"]["run"]["pathway"]
+             cap: Decimal | str | None = (
+@@ -402,6 +416,23 @@ class Handler(http_base.Handler):
+                 "Reload the page.",
+             )
+ 
++    def _bind_cap(self, answers: Any, sid: str | None) -> None:
++        """For an account that sees no cap, refuse a submit whose pathway cap changed since the
++        summary issued (the text states no figure). A preset launches at its pathway's ruled cap
++        and a custom run at the cap its summary issued, both enforced by the scheduler."""
++        try:
++            pathway = answers["context"]["run"]["pathway"]
++        except (KeyError, TypeError):
++            return
++        if sid is None or pathway == submissions.CUSTOM or pathway in DEACTIVATED_PATHWAYS:
++            return
++        if self._service.scheduler.record_of_submission(sid) is not None:
++            return  # already taken: a repeat Submit returns that run (the folder is released)
++        ruled = PATHWAY_CAP_USD.get(pathway)
++        approval = self._guarded(lambda: submissions.issued_approval(self._layout, sid))
++        if ruled is not None and approval.digest and approval.cap != str(ruled):
++            raise refuse(400, CAP_CHANGED)
++
+     # -- routes -----------------------------------------------------------------------------
+ 
+     def _get(self, url: urllib.parse.SplitResult) -> None:
+@@ -656,7 +687,7 @@ class Handler(http_base.Handler):
+                 result["model"], result["effort"]
+             )
+             result["public_sources"] = public_sources.listed(self._layout, sid)
+-        return result
++        return result if self.may_see_costs() else without_costs(result)
+ 
+     def _public_get(self, action: str, query: str) -> dict[str, Any]:
+         """A public-filings lookup: whether filings can be fetched here, a registrant search, a
+@@ -761,7 +792,8 @@ class Handler(http_base.Handler):
+         if not isinstance(digest, str) or not digest or not isinstance(submitted_by, str):
+             raise refuse(400, "the request needs explicit approval and the resume preview digest")
+         actor = self.run_actor()
+-        self._require_resume_shown_cap(run_id, digest, actor)
++        if self.may_see_costs():
++            self._require_resume_shown_cap(run_id, digest, actor)
+         record = self._guarded(
+             lambda: self._service.scheduler.resume(
+                 run_id,
+@@ -770,16 +802,14 @@ class Handler(http_base.Handler):
+                 submitted_by=submitted_by,
+             )
+         )
+-        raise Reply(
+-            200,
+-            {
+-                "run": record.id,
+-                "status": record.status,
+-                "resumed_from": record.resumed_from,
+-                "retained_modules": list(record.retained_modules),
+-                "cap": record.cap,
+-            },
+-        )
++        answer = {
++            "run": record.id,
++            "status": record.status,
++            "resumed_from": record.resumed_from,
++            "retained_modules": list(record.retained_modules),
++            "cap": record.cap,
++        }
++        raise Reply(200, answer if self.may_see_costs() else without_costs(answer))
+ 
+     def _run(self, run_id: str) -> dict[str, Any]:
+         records, unreadable = runs.load_readable(self._layout)
+@@ -801,7 +831,7 @@ class Handler(http_base.Handler):
+             answer["reason"] = served_reason(self._layout, answer["reason"])
+         if record.status == "finished":
+             answer["library_report"] = self._library_report(record.id)
+-        return answer
++        return answer if self.may_see_costs() else without_costs(answer)
+ 
+     def _library_report(self, run_id: str) -> str:
+         """The connected report route for this finished run."""
+diff --git a/src/deploy_workflow/run_start/submissions.py b/src/deploy_workflow/run_start/submissions.py
+index dd27a12ff..c4b3e2ceb 100644
+--- a/src/deploy_workflow/run_start/submissions.py
++++ b/src/deploy_workflow/run_start/submissions.py
+@@ -1266,6 +1266,7 @@ def issued(layout: Layout, sid: str) -> str:
+     return issued_approval(layout, sid).digest
+ 
+ 
++CAP_CHANGED = "The run limit changed since this summary. Review the run again."
+ NO_SUMMARY_ISSUED = "review the summary again; no summary was issued for this run"
+ _CAP_LINE = "cap="
+ _LIMITS_LINE = "limits="
+diff --git a/tests/test_cost_visibility_answer_key.py b/tests/test_cost_visibility_answer_key.py
+new file mode 100644
+index 000000000..dc971a060
+--- /dev/null
++++ b/tests/test_cost_visibility_answer_key.py
+@@ -0,0 +1,310 @@
++"""Answer key AK-C1..C3, C5, C6, C13, C14 (docs/superpowers/specs/2026-12-07-last-items.md
++section 6.4, service half): a non-Admin account is shown no cost figure and the service binds the
++cap itself. Expected values are the spec's rows. Do not edit them to pass.
++
++Real app, loopback, no provider: ``--local-user`` mode with the account's role flipped in the
++account store between requests (the app reads the role on every request)."""
++
++from __future__ import annotations
++
++import copy
++import json
++import threading
++from collections.abc import Iterator
++from contextlib import closing
++from dataclasses import asdict
++from decimal import Decimal
++from http.client import HTTPConnection
++from pathlib import Path
++from typing import Any
++
++import pytest
++from signal_app import PAGE, short_folder, start_serving
++from test_auth_local_user import _served
++from test_run_start_service import answers_for
++
++from deploy_workflow.accounts import store as acct_store
++from deploy_workflow.inbox import runs
++from deploy_workflow.run_start import submissions
++
++FULL_CAP = "30"
++CHANGED = "The run limit changed since this summary. Review the run again."
++LITE = "lite_credit_assessment"
++
++
++@pytest.fixture
++def app() -> Iterator[tuple[Any, Path]]:
++    with short_folder() as name:
++        root, web, accounts = (Path(name) / d for d in ("root", "web", "accounts"))
++        root.mkdir(), web.mkdir(), (web / "index.html").write_text(PAGE, encoding="utf-8")
++        seat = {"gpt-6.1-sol": frozenset({"medium", "high"})}
++        with _served(
++            root, web, local_user="Eric Green", accounts_dir=accounts, copilot_models=seat
++        ) as server:
++            yield server, accounts
++
++
++def _role(accounts: Path, role: str) -> None:
++    with closing(acct_store.open_db(accounts)) as db:
++        acct_store.set_profile_type(db, 1, role)
++
++
++def _call(
++    server: Any,
++    method: str,
++    path: str,
++    body: Any = None,
++    *,
++    shown_cap: str | None = None,
++) -> tuple[int, Any]:
++    port = server.server_address[1]
++    headers = {"Host": f"127.0.0.1:{port}"}
++    if method != "GET":
++        headers["Origin"] = f"http://127.0.0.1:{port}"
++    data = body  # bytes go as sent (a file); anything else as JSON
++    if body is not None and not isinstance(body, bytes):
++        data = json.dumps(body).encode()
++        headers["Content-Type"] = "application/json"
++    if shown_cap is not None:
++        headers["X-Shown-Cap"] = shown_cap
++    with closing(HTTPConnection("127.0.0.1", port, timeout=20)) as connection:
++        connection.request(method, path, body=data, headers=headers)
++        response = connection.getresponse()
++        text = response.read()
++        return response.status, json.loads(text) if text else None
++
++
++def _draft(server: Any) -> str:
++    status, made = _call(server, "POST", "/api/submissions")
++    assert status == 200
++    sid = str(made["id"])
++    uploaded, _ = _call(
++        server, "POST", f"/api/submissions/{sid}/files?name=source.txt", b"Revenue was 100."
++    )
++    assert uploaded == 200
++    return sid
++
++
++def _custom_answers() -> dict[str, Any]:
++    answers = answers_for(level="advanced", modules=["CP-4"])
++    answers["context"]["run"]["pathway"] = "custom"
++    return answers
++
++
++def _summary(server: Any, sid: str, answers: dict[str, Any], cap: str | None = FULL_CAP) -> Any:
++    status, summary = _call(
++        server, "POST", f"/api/submissions/{sid}/summary", answers, shown_cap=cap
++    )
++    assert status == 200 and summary["error"] == "", summary
++    return summary
++
++
++def _records(server: Any) -> list[runs.Record]:
++    return runs.load_all(server.scheduler.layout)
++
++
++# --- AK-C1 ---------------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize("role", ["analyst", "reader"])
++def test_ak_c1_context_has_no_caps_for_a_non_admin(app, role) -> None:
++    server, accounts = app
++    _role(accounts, role)
++    status, context = _call(server, "GET", "/connected/context")
++    assert status == 200 and "submission_caps_usd" not in context
++
++
++def test_ak_c1_an_admin_context_keeps_the_caps_as_on_main(app) -> None:
++    server, accounts = app
++    _role(accounts, "admin")
++    _, context = _call(server, "GET", "/connected/context")
++    assert context["submission_caps_usd"][LITE] == "20"
++    assert context["submission_caps_usd"]["credit_snapshot"] == FULL_CAP
++    assert context["submission_caps_usd"]["custom"] == "50"
++
++
++def test_ak_c1_without_sign_in_the_caps_are_shown_as_today() -> None:
++    from react_frontend import make_server
++
++    with short_folder() as name:
++        root, web = Path(name) / "root", Path(name) / "web"
++        root.mkdir(), web.mkdir(), (web / "index.html").write_text(PAGE, encoding="utf-8")
++        with make_server(root, web=web, environ={}) as server:
++            thread = start_serving(server, daemon=False)
++            try:
++                _, context = _call(server, "GET", "/connected/context")
++            finally:
++                server.shutdown(), thread.join()
++    assert context["submission_caps_usd"]["credit_snapshot"] == FULL_CAP
++
++
++# --- AK-C2, AK-C3 --------------------------------------------------------------------------
++
++
++def test_ak_c2_a_full_summary_has_no_cap_or_estimate_for_an_analyst(app) -> None:
++    server, accounts = app
++    _role(accounts, "analyst")
++    summary = _summary(server, _draft(server), answers_for(), cap=None)
++    assert "cap" not in summary and "estimate" not in summary
++    assert summary["modules"] and summary["preset_modules"] and summary["digest"]
++    _role(accounts, "admin")
++    assert _summary(server, _draft(server), answers_for())["cap"] == FULL_CAP
++
++
++def test_ak_c3_a_custom_summary_has_no_estimate_or_cap_for_an_analyst(app) -> None:
++    server, accounts = app
++    _role(accounts, "analyst")
++    summary = _summary(server, _draft(server), _custom_answers(), cap=None)
++    assert "cap" not in summary and "estimate" not in summary and summary["modules"]
++    _role(accounts, "admin")
++    admin = _summary(server, _draft(server), _custom_answers(), cap="50")
++    assert admin["cap"] == admin["estimate"]["cap"] and admin["estimate"]["rows"]
++
++
++# --- AK-C5, AK-C6, AK-C13 -----------------------------------------------------------------
++
++
++def _submit(server: Any, sid: str, answers: dict[str, Any], digest: str, **header: Any) -> Any:
++    return _call(
++        server,
++        "POST",
++        f"/api/submissions/{sid}/submit",
++        {"answers": answers, "digest": digest},
++        **header,
++    )
++
++
++def test_ak_c5_an_analyst_submits_with_no_header_and_the_cap_is_the_pathways(app) -> None:
++    server, accounts = app
++    _role(accounts, "analyst")
++    sid, answers = _draft(server), answers_for()
++    summary = _summary(server, sid, answers, cap=None)
++    status, reply = _submit(server, sid, answers, summary["digest"])
++    assert status == 200 and "cap" not in reply and reply["status"] == "queued"
++    assert [record.cap for record in _records(server)] == [FULL_CAP]
++
++
++def test_a_header_an_analyst_sends_is_ignored(app) -> None:
++    server, accounts = app
++    _role(accounts, "analyst")
++    sid, answers = _draft(server), answers_for()
++    summary = _summary(server, sid, answers, cap="1")
++    assert _submit(server, sid, answers, summary["digest"], shown_cap="1")[0] == 200
++    assert [record.cap for record in _records(server)] == [FULL_CAP]
++
++
++def test_ak_c6_an_admin_submit_with_no_header_is_refused(app) -> None:
++    server, accounts = app
++    _role(accounts, "admin")
++    sid, answers = _draft(server), answers_for()
++    summary = _summary(server, sid, answers)
++    status, refused = _submit(server, sid, answers, summary["digest"])
++    assert status == 400 and "does not show this pathway's cap of USD 30" in refused["error"]
++    assert _records(server) == []
++    assert _submit(server, sid, answers, summary["digest"], shown_cap=FULL_CAP)[0] == 200
++
++
++def _stable(record: runs.Record) -> dict[str, Any]:
++    ignored = {"id", "folder", "claimed_at", "submission"}
++    return {key: value for key, value in asdict(record).items() if key not in ignored}
++
++
++def test_ak_c13_an_analyst_run_is_recorded_as_an_admins_of_the_same_summary(app) -> None:
++    server, accounts = app
++    answers = answers_for()
++    _role(accounts, "admin")
++    first = _draft(server)
++    admin_summary = _summary(server, first, answers)
++    assert _submit(server, first, answers, admin_summary["digest"], shown_cap=FULL_CAP)[0] == 200
++    _role(accounts, "analyst")
++    second = _draft(server)
++    analyst_summary = _summary(server, second, answers, cap=None)
++    assert _submit(server, second, answers, analyst_summary["digest"])[0] == 200
++    admin_run, analyst_run = _records(server)
++    assert _stable(admin_run) == _stable(analyst_run)
++    drops = server.scheduler.layout.drops
++    assert (drops / admin_run.id / "context.json").read_bytes() == (
++        drops / analyst_run.id / "context.json"
++    ).read_bytes()
++
++
++def test_a_cap_changed_since_the_summary_refuses_an_analyst_without_a_figure(
++    app, monkeypatch
++) -> None:
++    server, accounts = app
++    _role(accounts, "analyst")
++    sid, answers = _draft(server), answers_for()
++    summary = _summary(server, sid, answers, cap=None)
++    changed = {**submissions.PATHWAY_CAP_USD, "credit_snapshot": Decimal(25)}
++    monkeypatch.setattr(submissions, "PATHWAY_CAP_USD", changed)
++    monkeypatch.setattr("deploy_workflow.inbox.scheduler.PATHWAY_CAP_USD", changed)
++    monkeypatch.setattr("deploy_workflow.run_start.service.PATHWAY_CAP_USD", changed)
++    status, refused = _submit(server, sid, answers, summary["digest"])
++    assert (status, refused) == (400, {"error": CHANGED})
++    assert _records(server) == []
++
++
++# --- AK-C14 --------------------------------------------------------------------------------
++
++
++def test_ak_c14_an_analyst_custom_run_launches_at_the_issued_cap(app, monkeypatch) -> None:
++    server, accounts = app
++    _role(accounts, "analyst")
++    real = submissions._custom_estimate
++
++    def issued_37(prepared: Any) -> tuple[str, dict[str, Any]]:
++        _, shown = real(prepared)
++        return "37", {**shown, "cap": "37"}
++
++    monkeypatch.setattr(submissions, "_custom_estimate", issued_37)
++    sid, answers = _draft(server), _custom_answers()
++    summary = _summary(server, sid, answers, cap=None)
++    assert "cap" not in summary
++    status, reply = _submit(server, sid, answers, summary["digest"])
++    assert status == 200 and "cap" not in reply
++    assert [record.cap for record in _records(server)] == ["37"]
++
++
++@pytest.mark.parametrize("role", ["admin", "analyst"])
++def test_a_repeated_submit_returns_the_taken_run_for_either_role(app, role) -> None:
++    """Probe c-b1a2_resubmit_idempotency: 'Submitting again is safe' holds for an Analyst too."""
++    server, accounts = app
++    _role(accounts, role)
++    shown = FULL_CAP if role == "admin" else None
++    sid, answers = _draft(server), answers_for()
++    summary = _summary(server, sid, answers, cap=shown)
++    first = _submit(server, sid, answers, summary["digest"], shown_cap=shown)
++    assert first[0] == 200, first
++    again = _submit(server, sid, answers, summary["digest"], shown_cap=shown)
++    assert again == first, f"{role}: repeat gave {again}, first gave {first}"
++    assert len(_records(server)) == 1
++
++
++def test_a_concurrent_summary_between_bind_and_record_leaks_no_figure(app, monkeypatch) -> None:
++    """Probe c-b1a2_submit_race_leak: the scheduler's changed-cap refusal reaches an Analyst
++    figure-free, with the same text as the service's."""
++    server, accounts = app
++    _role(accounts, "analyst")
++    sid, full = _draft(server), answers_for()
++    lite = copy.deepcopy(full)
++    lite["context"]["run"]["pathway"] = LITE
++    summary = _summary(server, sid, full, cap=None)
++    real_seal = submissions.seal
++    seen: list[object] = []
++
++    def seal_after_a_concurrent_summary(*args: Any, **kwargs: Any) -> Any:
++        if not seen:
++            out: list[object] = []
++            t = threading.Thread(
++                target=lambda: out.append(
++                    _call(server, "POST", f"/api/submissions/{sid}/summary", lite)
++                )
++            )
++            t.start(), t.join(30)
++            seen.append(out)
++        return real_seal(*args, **kwargs)
++
++    monkeypatch.setattr(submissions, "seal", seal_after_a_concurrent_summary)
++    _, reply = _submit(server, sid, full, summary["digest"])
++    assert "USD" not in str(reply), f"Analyst refusal states a figure: {reply}"
++    assert CHANGED in str(reply), reply
+diff --git a/tests/test_pathway_tiers.py b/tests/test_pathway_tiers.py
+index bf5ac9777..a878720cb 100644
+--- a/tests/test_pathway_tiers.py
++++ b/tests/test_pathway_tiers.py
+@@ -7,6 +7,7 @@ test. Offline: the launcher prepares, nothing is sent to any provider; spend is
+ from __future__ import annotations
+ 
+ import json
++import re
+ from datetime import UTC, datetime
+ from decimal import Decimal
+ from pathlib import Path
+@@ -391,7 +392,7 @@ def test_a_summary_issued_before_per_pathway_caps_must_be_made_again(root: Path)
+     issued.write_text(f"{digest}\n{prior}\n", encoding="ascii")  # as the earlier service wrote it
+     w = Scheduler(settings(root))
+     try:
+-        with pytest.raises(Refused, match="not the one the summary showed; review the summary"):
++        with pytest.raises(Refused, match=re.escape(submissions.CAP_CHANGED)):
+             w.submit(sid, answers, str(got["digest"]))
+         assert runs.load_all(layout(root)) == []
+     finally:
+diff --git a/web/src/pages/connected/StartRun.tsx b/web/src/pages/connected/StartRun.tsx
+index bb18c30af..b19b872fd 100644
+--- a/web/src/pages/connected/StartRun.tsx
++++ b/web/src/pages/connected/StartRun.tsx
+@@ -504,6 +504,7 @@ function IntakeForm({
+   template,
+   copilotModels,
+   caps,
++  showCosts = true,
+   profiles = NO_PROFILES,
+   bics = NO_BICS,
+   initial,
+@@ -518,6 +519,8 @@ function IntakeForm({
+   copilotModels?: Record<string, string[]>;
+   bics?: BicsList;
+   caps: Record<string, string>;
++  /** False when the context reply carried no caps: an account that may not see costs. */
++  showCosts?: boolean;
+   profiles?: Record<string, PathwayProfile>;
+   initial?: { run: string; prior: PriorInputs };
+   warning?: string;
+@@ -1310,7 +1313,8 @@ function IntakeForm({
+       );
+     let answers = makeAnswers(result, details, await settleIssuerId());
+     const noteAt = noteIndex(details, analystNote);
+-    const shownCap = capForPathway(caps, answers.context.run.pathway);
++    // An account that sees no cap shows none and sends none; the service binds it (rule C5).
++    const shownCap = showCosts ? capForPathway(caps, answers.context.run.pathway) : undefined;
+     // The comparison portfolio is settled on the draft first, so the summary's digest covers it.
+     await comparison.settle(draft.id);
+     await newsPack.settle(draft.id, answers.context.identity.issuer_id);
+@@ -1330,7 +1334,7 @@ function IntakeForm({
+       answers = { ...answers, submitted_by: authoritativeName };
+     }
+     const custom = answers.context.run.pathway === CUSTOM;
+-    requireSummaryCap(summary, shownCap, custom);
++    if (shownCap !== undefined) requireSummaryCap(summary, shownCap, custom);
+     if (comparison.files.length > 0 && !summary.reference_portfolio)
+       throw new Error(
+         "This summary does not cover the comparison portfolio. Select Review run to request a new summary.",
+@@ -1353,7 +1357,7 @@ function IntakeForm({
+       answers,
+       summary,
+       // A custom run is submitted at the cap its summary issued, not the table's ceiling.
+-      cap: reviewedCap(summary, shownCap, custom),
++      cap: shownCap === undefined ? "" : reviewedCap(summary, shownCap, custom),
+       // The file named in each box, for the review to show: shown only, never sent.
+       attachmentNames: {
+         management_bridge: attachments.management_bridge,
+@@ -1420,10 +1424,10 @@ function IntakeForm({
+       !approved ||
+       !checksComplete ||
+       (mode === "synthetic" && review.summary.synthetic_blocker) ||
+-      (mode === "live" && !cap)
++      (mode === "live" && showCosts && !cap)
+     )
+       return;
+-    if (!reviewCapStands(review, caps, run.pathway)) {
++    if (showCosts && !reviewCapStands(review, caps, run.pathway)) {
+       setReview(undefined);
+       setAccepted(new Set());
+       setApproved(false);
+@@ -1438,7 +1442,7 @@ function IntakeForm({
+           review.id,
+           review.answers,
+           review.summary.digest,
+-          review.cap,
++          showCosts ? review.cap : undefined,
+         );
+         submittedRef.current = true;
+         navigate(`/run/${encodeURIComponent(id)}`);
+@@ -1742,6 +1746,7 @@ function IntakeForm({
+     model,
+     effort,
+     caps,
++    showCosts,
+     profiles,
+     synthetic,
+     rvMatch,
+diff --git a/web/src/pages/connected/api.test.ts b/web/src/pages/connected/api.test.ts
+index e2249f4d4..475efdeb6 100644
+--- a/web/src/pages/connected/api.test.ts
++++ b/web/src/pages/connected/api.test.ts
+@@ -87,6 +87,7 @@ describe("connected pathway caps", () => {
+       template,
+       copilotModels: { gpt: ["fast", "balanced"], luna: ["xhigh"] },
+       caps: { credit_snapshot: "30", lite_credit_assessment: "20.00" },
++      showCosts: true,
+       profiles: {},
+     });
+   });
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index 10b2812bd..f7a0d6109 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -138,9 +138,10 @@ export type HostSearchSummary = {
+ };
+ export type Summary = Reading & {
+   digest: string;
+-  /** A preset's table cap; a custom run's is the launcher's own, equal to `estimate.cap`. */
+-  cap: string;
+-  /** Present for a custom run only. */
++  /** A preset's table cap; a custom run's is the launcher's own, equal to `estimate.cap`. Absent
++   * for an account that may not see costs. */
++  cap?: string;
++  /** Present for a custom run only, and never for an account that may not see costs. */
+   estimate?: CustomEstimate;
+   modules: string[];
+   items: ReadinessItem[];
+@@ -476,8 +477,8 @@ export function issuerContext(value: Context): Context {
+ /** The owner's BICS level 1 / level 2 list as served; never part of the posted context. */
+ export type BicsList = { l1: string[]; l2ByL1: Record<string, string[]> };
+ 
+-/** How long a pathway usually takes (whole minutes, null below five finished runs) and how deep it is
+- * (1 to 5). Neither is a cost, so every role reads them. */
++/** How long a pathway usually takes (whole minutes, null below five finished runs) and how deep
++ * it is (1 to 5). Neither is a cost, so every role reads them. */
+ export type PathwayProfile = { typical_minutes: number | null; depth: number };
+ 
+ function readProfiles(value: unknown): Record<string, PathwayProfile> {
+@@ -531,6 +532,8 @@ export async function getContext(signal: AbortSignal, signIn = false) {
+     template,
+     copilotModels,
+     caps,
++    // The reply carries the caps for an Admin (and with sign-in off) and no such key otherwise.
++    showCosts: amounts !== undefined,
+     profiles: readProfiles(profiles),
+     bics,
+     ...(signIn ? { runAccess: readRunAccess(access) } : {}),
+@@ -798,16 +801,20 @@ export const deleteNewsPackRunLocal = (id: string, itemId: string) =>
+     method: "DELETE",
+   });
+ 
+-function postShownCap(payload: unknown, shownCap: string): RequestInit {
++/** An account that sees no cap sends no `X-Shown-Cap`: the service binds the cap itself. */
++function postShownCap(payload: unknown, shownCap?: string): RequestInit {
+   return {
+     method: "POST",
+-    headers: { "Content-Type": "application/json", "X-Shown-Cap": shownCap },
++    headers: {
++      "Content-Type": "application/json",
++      ...(shownCap === undefined ? {} : { "X-Shown-Cap": shownCap }),
++    },
+     body: JSON.stringify(payload),
+   };
+ }
+-export const getSummary = (id: string, answers: Answers, shownCap: string) =>
++export const getSummary = (id: string, answers: Answers, shownCap?: string) =>
+   request<Summary>(`${submission(id)}/summary`, postShownCap(answers, shownCap));
+-export const submit = (id: string, answers: Answers, digest: string, shownCap: string) =>
++export const submit = (id: string, answers: Answers, digest: string, shownCap?: string) =>
+   request<{ run: string }>(`${submission(id)}/submit`, postShownCap({ answers, digest }, shownCap));
+ /** A 200 reply is the documented shape: `runs` a list of rows each with a `modules` list, and
+  * `ended`, when sent, a list. Anything else is a failed read for every page that reads it. */
+diff --git a/web/src/pages/connected/start/CustomPicker.tsx b/web/src/pages/connected/start/CustomPicker.tsx
+index 4c0cb76aa..f492b9e0e 100644
+--- a/web/src/pages/connected/start/CustomPicker.tsx
++++ b/web/src/pages/connected/start/CustomPicker.tsx
+@@ -63,7 +63,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
+           </Button>
+         ))}
+       </div>
+-      {total ? (
++      {view.showCosts === false ? null : total ? (
+         <EstimateFigures
+           sum={total.sumCents / 100}
+           hold={total.holdCents / 100}
+@@ -112,7 +112,8 @@ export function CustomPicker({ view }: { view: IntakeView }) {
+                   />
+                   {moduleName(module.id, NAME)}
+                 </label>
+-                {row &&
++                {view.showCosts !== false &&
++                  row &&
+                   (chosen ? (
+                     <Figure className="text-small">{usd(row.cents)}</Figure>
+                   ) : (
+@@ -125,7 +126,10 @@ export function CustomPicker({ view }: { view: IntakeView }) {
+               <p id={ids[1]} className="text-caption text-text-tertiary">
+                 {needs.length ? `Needs first: ${nameSentence(needs)}` : "Needs nothing first"}
+                 {module.modulesPageOnly && " · No report section of its own"}
+-                {row && !row.measured && " · Not measured: the mean of the measured modules"}
++                {view.showCosts !== false &&
++                  row &&
++                  !row.measured &&
++                  " · Not measured: the mean of the measured modules"}
+               </p>
+               {reason !== undefined && (
+                 <p id={ids[2]} className="text-caption text-text-secondary">
+@@ -172,8 +176,10 @@ export function CustomPicker({ view }: { view: IntakeView }) {
+                     ))}
+                   </ul>
+                   <p className="text-caption text-text-tertiary">
+-                    This uses the full module estimate because phase-only costs have not been
+-                    measured. Selecting a phase does not add a model call.
++                    {view.showCosts !== false
++                      ? "This uses the full module estimate because phase-only costs have not been measured. "
++                      : "This runs the whole module. "}
++                    Selecting a phase does not add a model call.
+                   </p>
+                 </fieldset>
+               )}
+diff --git a/web/src/pages/connected/start/IntakePanels.tsx b/web/src/pages/connected/start/IntakePanels.tsx
+index 8b8eb21a7..9863ad451 100644
+--- a/web/src/pages/connected/start/IntakePanels.tsx
++++ b/web/src/pages/connected/start/IntakePanels.tsx
+@@ -161,7 +161,9 @@ export function IntakePanels(props: IntakePanelsProps) {
+         },
+       ];
+   const capLabel = synthetic ? "Paid-run cap" : "Cap";
+-  const ready = `${String(readiness.filter((row) => row.met).length)} of ${String(readiness.length)} ready · ${capLabel} ${shownCap ?? "unavailable"}`;
++  const counted = `${String(readiness.filter((row) => row.met).length)} of ${String(readiness.length)} ready`;
++  const ready =
++    view.showCosts !== false ? `${counted} · ${capLabel} ${shownCap ?? "unavailable"}` : counted;
+   const planned = view.modules.length ? view.modules : view.requested;
+   const checked = review?.summary ?? view.checked;
+   const source: ReadinessSource = review ? "review" : view.checked ? "last" : "unchecked";
+@@ -214,7 +216,8 @@ export function IntakePanels(props: IntakePanelsProps) {
+               error={error}
+               submitUncertain={submitUncertain}
+               capText={capText}
+-              capAvailable={Boolean(cap)}
++              capAvailable={view.showCosts === false || Boolean(cap)}
++              showCosts={view.showCosts}
+               synthetic={synthetic}
+               modelVerified={modelVerified}
+               reviewOnly={reviewOnly}
+@@ -243,6 +246,7 @@ export function IntakePanels(props: IntakePanelsProps) {
+         <ReadinessRail
+           rows={readiness}
+           cap={shownCap}
++          showCap={view.showCosts !== false}
+           capTitle={capTitle(synthetic, view.run.pathway === CUSTOM && !review)}
+           pathway={pathwayName(view.run.pathway)}
+           modules={moduleReadiness(planned, checked, view.run.pathway)}
+diff --git a/web/src/pages/connected/start/PurposeStep.tsx b/web/src/pages/connected/start/PurposeStep.tsx
+index 0b3d0b3eb..440f506e0 100644
+--- a/web/src/pages/connected/start/PurposeStep.tsx
++++ b/web/src/pages/connected/start/PurposeStep.tsx
+@@ -146,7 +146,8 @@ export function PurposeFields({ view }: { view: IntakeView }) {
+           purposes={PATHWAY_CARDS.filter(
+             (pathway) => pathway.id !== CUSTOM || view.level === "advanced",
+           ).map((pathway) => {
+-            const cap = view.caps[pathway.id];
++            const showCosts = view.showCosts !== false;
++            const cap = showCosts ? view.caps[pathway.id] : undefined;
+             const capText = cap && shownCapText(Number(cap));
+             const custom = pathway.id === CUSTOM;
+             const profile = view.profiles?.[pathway.id];
+@@ -168,9 +169,13 @@ export function PurposeFields({ view }: { view: IntakeView }) {
+                 : undefined,
+               ...(time ? { time } : {}),
+               ...(depth === undefined ? {} : { depth }),
+-              cap: capText
+-                ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
+-                : "Cap unavailable",
++              ...(showCosts
++                ? {
++                    cap: capText
++                      ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
++                      : "Cap unavailable",
++                  }
++                : {}),
+               ...(cap !== undefined && Number.isFinite(amount) && amount >= 0
+                 ? { capAmount: amount }
+                 : {}),
+diff --git a/web/src/pages/connected/start/ReadinessRail.tsx b/web/src/pages/connected/start/ReadinessRail.tsx
+index e953d26d9..f1ead4c19 100644
+--- a/web/src/pages/connected/start/ReadinessRail.tsx
++++ b/web/src/pages/connected/start/ReadinessRail.tsx
+@@ -69,6 +69,7 @@ export function ReadinessRail({
+   modules,
+   source,
+   stagesInReview = false,
++  showCap = true,
+ }: {
+   rows: readonly ReadinessRow[];
+   /** The selected pathway's cap as the page shows it, "USD 30.00"; null when unavailable. */
+@@ -83,6 +84,8 @@ export function ReadinessRail({
+    * form): the rail's own Modules tile then shows only from xl, so the stages are drawn once.
+    */
+   stagesInReview?: boolean;
++  /** False for an account that may not see costs: no cap tile and no "Unavailable". */
++  showCap?: boolean;
+ }) {
+   const needsId = useId();
+   const { ref, scrolls } = useScrolls<HTMLElement>();
+@@ -95,22 +98,28 @@ export function ReadinessRail({
+       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+       tabIndex={scrolls ? 0 : undefined}
+     >
+-      <Tile span={12} label="Spending cap and what Submit needs" className="cs-ops-card">
++      <Tile
++        span={12}
++        label={showCap ? "Spending cap and what Submit needs" : "What Submit needs"}
++        className="cs-ops-card"
++      >
+         <h2 className="text-h4 font-medium text-text-primary">Readiness</h2>
+-        <div className="flex flex-col gap-1">
+-          <p className="text-caption text-text-tertiary">{capTitle}</p>
+-          {cap ? (
+-            <>
+-              {/* On the review the sheet's own cost figure is the page's one metric. */}
+-              <Figure className={cx(stagesInReview ? "text-h4" : "text-metric", "font-medium")}>
+-                {cap}
+-              </Figure>
+-              <p className="text-small text-text-secondary">{`Cap · ${pathway}`}</p>
+-            </>
+-          ) : (
+-            <p className="text-small text-text-secondary">Unavailable</p>
+-          )}
+-        </div>
++        {showCap && (
++          <div className="flex flex-col gap-1">
++            <p className="text-caption text-text-tertiary">{capTitle}</p>
++            {cap ? (
++              <>
++                {/* On the review the sheet's own cost figure is the page's one metric. */}
++                <Figure className={cx(stagesInReview ? "text-h4" : "text-metric", "font-medium")}>
++                  {cap}
++                </Figure>
++                <p className="text-small text-text-secondary">{`Cap · ${pathway}`}</p>
++              </>
++            ) : (
++              <p className="text-small text-text-secondary">Unavailable</p>
++            )}
++          </div>
++        )}
+         <div className="flex flex-col gap-1">
+           <p id={needsId} className="text-caption text-text-tertiary">
+             Before Submit
+diff --git a/web/src/pages/connected/start/ReviewSheet.tsx b/web/src/pages/connected/start/ReviewSheet.tsx
+index 885343e5a..0a8c338a0 100644
+--- a/web/src/pages/connected/start/ReviewSheet.tsx
++++ b/web/src/pages/connected/start/ReviewSheet.tsx
+@@ -617,6 +617,7 @@ function inputNames(group: InputGroup): string[] {
+ export type DecisionParts = {
+   head: ReactNode;
+   mode: ReactNode;
++  /** The cap; null for an account that may not see costs, which draws no cost region. */
+   cost: ReactNode;
+   notes: ReactNode;
+   submit: ReactNode;
+@@ -670,12 +671,14 @@ export function ReviewSheet({
+             </div>
+             <RunFacts answers={answers} summary={summary} />
+           </div>
+-          <section
+-            aria-label="What it will cost"
+-            className="grid min-w-0 content-start gap-0.5 wrap-anywhere sm:justify-items-end sm:text-right"
+-          >
+-            {decision?.cost}
+-          </section>
++          {decision?.cost !== null && (
++            <section
++              aria-label="What it will cost"
++              className="grid min-w-0 content-start gap-0.5 wrap-anywhere sm:justify-items-end sm:text-right"
++            >
++              {decision?.cost}
++            </section>
++          )}
+         </div>
+         <SectorRvBanner
+           readiness={summary.sector_rv}
+diff --git a/web/src/pages/connected/start/ReviewStep.tsx b/web/src/pages/connected/start/ReviewStep.tsx
+index 1f60b7281..60debc2c5 100644
+--- a/web/src/pages/connected/start/ReviewStep.tsx
++++ b/web/src/pages/connected/start/ReviewStep.tsx
+@@ -71,6 +71,7 @@ function confirmationFacts(
+   review: Review,
+   synthetic: boolean,
+   capText: string | null,
++  showCosts: boolean,
+ ): readonly (readonly [string, string])[] {
+   const { run, identity } = review.answers.context;
+   const { groups } = groupLimits(review.summary.items);
+@@ -86,7 +87,11 @@ function confirmationFacts(
+     ["Limits accepted", groups.length ? String(groups.length) : "No limits found"],
+     ...(refusing.length ? ([["Will refuse", refusing.join(", ")]] as const) : []),
+     ["Submitted by", review.answers.submitted_by],
+-    synthetic ? ["Cost", "USD 0.00 · No-cost test"] : ["Cap", capText ?? "Unavailable"],
++    ...(synthetic
++      ? ([["Cost", "USD 0.00 · No-cost test"]] as const)
++      : showCosts
++        ? ([["Cap", capText ?? "Unavailable"]] as const)
++        : []),
+   ];
+ }
+ 
+@@ -141,6 +146,7 @@ function ReviewSubmit({
+   busy,
+   capText,
+   capAvailable,
++  showCosts = true,
+   ready,
+   error,
+   onSubmit,
+@@ -155,12 +161,13 @@ function ReviewSubmit({
+   | "busy"
+   | "capText"
+   | "capAvailable"
++  | "showCosts"
+   | "ready"
+   | "error"
+   | "onSubmit"
+ > & { blocker: string; facts: readonly (readonly [string, string])[] }) {
+-  const submitLabel = submitLabelFor({ busy, synthetic, capText });
+-  const confirmation = confirmationFor(synthetic, capText);
++  const submitLabel = submitLabelFor({ busy, synthetic, capText, showCosts });
++  const confirmation = confirmationFor(synthetic, capText, showCosts);
+   const submitDisabled =
+     !checksComplete ||
+     !approved ||
+@@ -175,6 +182,7 @@ function ReviewSubmit({
+           <SubmissionCost
+             synthetic={synthetic}
+             capText={capText}
++            showCosts={showCosts}
+             disabled={submitDisabled}
+             modelVerified={modelVerified}
+           />
+@@ -213,6 +221,7 @@ export function ReviewConfirmation({
+   submitUncertain,
+   capText,
+   capAvailable,
++  showCosts = true,
+   synthetic,
+   ready,
+   idNote,
+@@ -234,6 +243,8 @@ export function ReviewConfirmation({
+   submitUncertain: boolean;
+   capText: string | null;
+   capAvailable: boolean;
++  /** False for an account that may not see costs: no cap is drawn, said or sent. */
++  showCosts?: boolean;
+   synthetic: boolean;
+   ready: string;
+   onAccept: (ids: readonly string[], checked: boolean) => void;
+@@ -268,13 +279,14 @@ export function ReviewConfirmation({
+             </h2>
+           ),
+           mode: <ModeChip synthetic={synthetic} />,
+-          cost: (
+-            <CostLead
+-              synthetic={synthetic}
+-              capText={capText}
+-              pathway={review.answers.context.run.pathway}
+-            />
+-          ),
++          cost:
++            showCosts || synthetic ? (
++              <CostLead
++                synthetic={synthetic}
++                capText={capText}
++                pathway={review.answers.context.run.pathway}
++              />
++            ) : null,
+           notes: <ReviewNotes synthetic={synthetic} idNote={idNote} />,
+           submit: (
+             <div className="grid gap-3">
+@@ -295,8 +307,9 @@ export function ReviewConfirmation({
+                 error={error}
+                 capText={capText}
+                 capAvailable={capAvailable}
++                showCosts={showCosts}
+                 ready={ready}
+-                facts={confirmationFacts(review, synthetic, capText)}
++                facts={confirmationFacts(review, synthetic, capText, showCosts)}
+                 onSubmit={onSubmit}
+               />
+             </div>
+@@ -320,11 +333,13 @@ function submitBlocker(undecided: number, approved: boolean) {
+ function SubmissionCost({
+   synthetic,
+   capText,
++  showCosts,
+   disabled,
+   modelVerified,
+ }: {
+   synthetic: boolean;
+   capText: string | null;
++  showCosts: boolean;
+   disabled: boolean;
+   modelVerified: boolean;
+ }) {
+@@ -333,6 +348,12 @@ function SubmissionCost({
+     return <>{opens}The test uses the supplied documents and makes no paid provider calls.</>;
+   const unverified =
+     "Submit is unavailable: this model and effort are not verified for this service.";
++  if (!showCosts)
++    return modelVerified ? (
++      <>{opens}Once confirmed, this run starts and stops at its run limit.</>
++    ) : (
++      <>{unverified}</>
++    );
+   if (capText === null)
+     return (
+       <>
+@@ -353,23 +374,31 @@ function submitLabelFor({
+   busy,
+   synthetic,
+   capText,
++  showCosts,
+ }: {
+   busy?: "review" | "submit" | "documents" | "copy";
+   synthetic: boolean;
+   capText: string | null;
++  showCosts: boolean;
+ }) {
+   if (busy === "submit") return "Submitting…";
+-  if (synthetic) return "Submit run";
++  if (synthetic || !showCosts) return "Submit run";
+   return `Submit, spend up to ${capText ?? "the cap"}`;
+ }
+ 
+-function confirmationFor(synthetic: boolean, capText: string | null) {
++function confirmationFor(synthetic: boolean, capText: string | null, showCosts: boolean) {
+   if (synthetic)
+     return {
+       title: "Start a no-cost test?",
+       text: "This test runs the workflow with the supplied documents and spends USD 0.00.",
+       action: "Start no-cost test",
+     };
++  if (!showCosts)
++    return {
++      title: "Start a paid run?",
++      text: "This run stops when it reaches its run limit. Once it starts, what it has spent cannot be taken back.",
++      action: "Start run",
++    };
+   return {
+     title: "Start a paid run?",
+     text: `This run can spend up to ${capText ?? "the configured cap"} and stops when it reaches that cap. Once it starts, what it has spent cannot be taken back.`,
+diff --git a/web/src/pages/connected/start/costVisibility.test.tsx b/web/src/pages/connected/start/costVisibility.test.tsx
+new file mode 100644
+index 000000000..46a19a32b
+--- /dev/null
++++ b/web/src/pages/connected/start/costVisibility.test.tsx
+@@ -0,0 +1,169 @@
++/**
++ * Cost visibility by role, page half (docs/superpowers/specs/2026-12-07-last-items.md 6.1, 6.1A,
++ * 6.4: AK-C2, C3, C15). A context reply with no `submission_caps_usd` is an account
++ * that may not see costs: the page draws no cap, estimate, meter or "Unavailable", enables Submit
++ * once the checks are complete and sends no `X-Shown-Cap`. Expected values are the spec's.
++ */
++import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { ConnectedApp } from "../ConnectedApp";
++import { PurposeFields } from "./PurposeStep";
++import type { IntakeView } from "./intake";
++import {
++  issuerReads,
++  recorded,
++  setUpConnectedPage,
++  standingApart,
++  toContext,
++  toPurpose,
++  type Recorded,
++} from "./connectedTesting";
++import { AGREEMENT, DOCUMENTS, FILES, FILING, ITEMS, TEMPLATE, summaryFor } from "./goldenFixtures";
++
++setUpConnectedPage();
++afterEach(cleanup);
++
++const PROFILES = {
++  lite_credit_assessment: { typical_minutes: 25, depth: 2 },
++  credit_snapshot: { typical_minutes: 85, depth: 4 },
++  deep_credit_assessment: { typical_minutes: null, depth: 5 },
++};
++
++const MODULES = ["CP-0", "CP-1", "CP-1A", "CP-2"];
++
++/** The service as it answers an account that may not see costs: no caps, no cap in the summary. */
++function nonAdminService() {
++  const context: Record<string, unknown> = { ...TEMPLATE };
++  delete context.submission_caps_usd;
++  const summary: Record<string, unknown> = { ...summaryFor("30", MODULES) };
++  delete summary.cap;
++  const log: Recorded[] = [];
++  const stored = new Set<string>();
++  const fetchMock = vi.fn((input: string, init?: RequestInit) => {
++    log.push(recorded(input, init, FILES));
++    const url = new URL(input, "http://service.test");
++    const name = url.searchParams.get("name") ?? "";
++    const reply = (value: unknown, status = 200) =>
++      Promise.resolve(Response.json(value, { status }));
++    if (input === "/connected/context") return reply({ ...context, pathway_profiles: PROFILES });
++    if (input === "/api/submissions") return reply({ id: "sub-1" });
++    if (url.pathname === "/api/submissions/sub-1/files") {
++      stored.add(name);
++      return reply({ name });
++    }
++    if (input === "/api/submissions/sub-1/reading")
++      return reply({
++        documents: DOCUMENTS.filter(({ source }) => stored.has(source)),
++        ignored: [],
++        error: "",
++      });
++    if (input === "/api/submissions/sub-1/summary") return reply({ ...summary, items: ITEMS });
++    if (input === "/api/submissions/sub-1/submit")
++      return reply({ run: "20261207-120000-01", status: "queued" });
++    if (url.pathname.startsWith("/api/issuers/"))
++      return reply({ latest_run: "", runs: 0, latest_as_of: "" });
++    return reply({ error: `unknown path ${input}` }, 404);
++  });
++  vi.stubGlobal("fetch", standingApart(fetchMock));
++  return log;
++}
++
++async function reachPurpose(log: readonly Recorded[]) {
++  fireEvent.change(await screen.findByLabelText("Issuer name", {}, { timeout: 10000 }), {
++    target: { value: "Northbridge Synthetic Group" },
++  });
++  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-03-31" } });
++  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
++  await waitFor(() => {
++    expect(issuerReads(log)).toBeGreaterThan(0);
++  });
++  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [FILING, AGREEMENT] } });
++  fireEvent.click(screen.getByRole("button", { name: "Inspect documents" }));
++  await screen.findByText(/documents? inspected, 0 ignored\./);
++  await toPurpose();
++}
++
++const NO_FIGURE = /USD|Cap unavailable|Unavailable|[Ss]pending cap/;
++
++describe("an account that may not see costs", { timeout: 30000 }, () => {
++  it("AK-C15: Submit is enabled with the checks complete, sends no X-Shown-Cap and the review shows no figure", async () => {
++    const log = nonAdminService();
++    const navigate = vi.fn();
++    render(<ConnectedApp path="/start" mode="live" navigate={navigate} />);
++    await reachPurpose(log);
++    expect(document.body).not.toHaveTextContent(NO_FIGURE);
++    await toContext();
++    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++    const limits = await screen.findByRole("region", { name: "Limits to decide" });
++    for (const box of within(limits).getAllByRole("checkbox")) fireEvent.click(box);
++    fireEvent.click(screen.getByRole("checkbox", { name: /^Approve: I have read this summary/ }));
++    expect(document.body).not.toHaveTextContent(NO_FIGURE);
++    expect(screen.queryByRole("region", { name: "What it will cost" })).not.toBeInTheDocument();
++    const submit = screen.getByRole("button", { name: "Submit run" });
++    expect(submit).toBeEnabled();
++    fireEvent.click(submit);
++    fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
++    await waitFor(() => {
++      expect(navigate).toHaveBeenCalledWith("/run/20261207-120000-01");
++    });
++    const sent = log.filter(({ path }) => /\/(summary|submit)$/.test(path));
++    expect(sent.map(({ path }) => path.split("/").at(-1))).toEqual(["summary", "submit"]);
++    for (const call of sent) expect(call.headers).not.toHaveProperty("X-Shown-Cap");
++  });
++});
++
++function viewOf(over: Partial<IntakeView>) {
++  return {
++    caps: {},
++    modules: [],
++    run: { pathway: "custom", run_type: "research", case_kind: "public" },
++    synthetic: false,
++    earnings: false,
++    level: "advanced",
++    busy: undefined,
++    changePathway: () => undefined,
++    changePurpose: () => undefined,
++    changeRun: () => undefined,
++    changeLevel: () => undefined,
++    ...over,
++  } as unknown as IntakeView;
++}
++
++describe("the pathway cards", () => {
++  it("AK-C18: below five finished runs a card shows no time, only its module count", () => {
++    render(
++      <PurposeFields
++        view={viewOf({
++          showCosts: false,
++          profiles: { lite_credit_assessment: { typical_minutes: null, depth: 2 } },
++        })}
++      />,
++    );
++    const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
++    expect(lite).toHaveTextContent(/\d+ base modules/);
++    expect(lite).not.toHaveTextContent("~");
++    expect(lite).not.toHaveTextContent(NO_FIGURE);
++  });
++
++  it("the Custom card reads 'time varies' and no time, with a depth bar, and shows no cap", () => {
++    render(<PurposeFields view={viewOf({ showCosts: false, profiles: PROFILES })} />);
++    const custom = screen.getByRole("radio", { name: "Custom selection" }).closest("label");
++    expect(custom).toHaveTextContent("time varies");
++    expect(custom).not.toHaveTextContent("~");
++    expect(
++      within(custom as HTMLElement).getByRole("img", { name: /^Depth \d of 5$/ }),
++    ).toBeVisible();
++    expect(document.body).not.toHaveTextContent(NO_FIGURE);
++  });
++
++  it("an Admin's cards carry the USD figure as well as the time and depth", () => {
++    render(
++      <PurposeFields
++        view={viewOf({ caps: { lite_credit_assessment: "20" }, profiles: PROFILES })}
++      />,
++    );
++    const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
++    expect(lite).toHaveTextContent("USD 20.00");
++    expect(lite).toHaveTextContent("~25 min");
++  });
++});
+diff --git a/web/src/pages/connected/start/intake.ts b/web/src/pages/connected/start/intake.ts
+index 6644953fa..71eb879fb 100644
+--- a/web/src/pages/connected/start/intake.ts
++++ b/web/src/pages/connected/start/intake.ts
+@@ -143,7 +143,7 @@ export function requireSummaryCap(summary: Summary, shownCap: string, custom = f
+   if (custom) {
+     const issued = Number(summary.cap);
+     if (
+-      !/^[1-9]\d{0,5}$/.test(summary.cap) ||
++      !/^[1-9]\d{0,5}$/.test(summary.cap ?? "") ||
+       issued > Number(shownCap) ||
+       summary.estimate?.cap !== summary.cap
+     )
+@@ -158,7 +158,7 @@ export function requireSummaryCap(summary: Summary, shownCap: string, custom = f
+ 
+ /** The cap a review is submitted with: a preset's table cap, a custom run's issued cap. */
+ export const reviewedCap = (summary: Summary, shownCap: string, custom: boolean) =>
+-  custom ? summary.cap : shownCap;
++  custom ? (summary.cap ?? "") : shownCap;
+ 
+ /**
+  * Whether the reviewed cap still stands for the pathway now chosen: a preset's is the table's
+@@ -331,6 +331,8 @@ export type IntakeView = {
+   model: string;
+   effort: string;
+   caps: Record<string, string>;
++  /** False for an account that may not see costs: the page draws and sends no cap. */
++  showCosts?: boolean;
+   /** Typical run time and depth of each pathway; the card says which when it has them. */
+   profiles?: Record<string, PathwayProfile>;
+   synthetic: boolean;
+@@ -535,7 +537,9 @@ export function intakeRunDetails({
+     // A custom run's cap is the summary's once there is one, else the page's estimate.
+     cap: custom
+       ? review
+-        ? Number(review.summary.cap)
++        ? review.summary.cap === undefined
++          ? null
++          : Number(review.summary.cap)
+         : (pageEstimate(chosen, effort, caps)?.cap ?? null)
+       : selectedCap
+         ? Number(selectedCap)
