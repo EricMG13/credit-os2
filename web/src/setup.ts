@@ -1,4 +1,6 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/react";
+import { fixedResizeObserver } from "./pages/connected/report/overview/resize.fixture";
 
 // Report section links may focus and scroll to a landmark. jsdom has no scrolling layout.
 if (!Object.hasOwn(Element.prototype, "scrollIntoView")) {
@@ -11,25 +13,8 @@ if (!Object.hasOwn(Element.prototype, "scrollIntoView")) {
 
 // jsdom has no layout. A chart's responsive container reads its size from ResizeObserver, so the
 // tests give every observed element a fixed size, as a laid-out browser would.
-class FixedResizeObserver implements ResizeObserver {
-  constructor(private readonly callback: ResizeObserverCallback) {}
-  observe(target: Element): void {
-    const rect = { width: 600, height: 240, x: 0, y: 0, top: 0, left: 0, right: 600, bottom: 240 };
-    const size = [{ inlineSize: 600, blockSize: 240 }];
-    this.callback(
-      [
-        {
-          target,
-          contentRect: { ...rect, toJSON: () => rect },
-          borderBoxSize: size,
-          contentBoxSize: size,
-          devicePixelContentBoxSize: size,
-        },
-      ],
-      this,
-    );
-  }
-  unobserve(): void {}
-  disconnect(): void {}
-}
-globalThis.ResizeObserver = FixedResizeObserver;
+globalThis.ResizeObserver = fixedResizeObserver(600);
+
+// Lazy-split report tab chunks cold-transform on first import() inside Vitest workers, which can
+// exceed RTL's 1,000 ms default asyncUtilTimeout; keep the default below Vitest's 5,000 ms test timeout.
+configure({ asyncUtilTimeout: 4000 });

@@ -1,0 +1,889 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 8da9fc487..3d3fd9cc2 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -17,7 +17,7 @@ across the call boundary) (`c039ee330`), re-review PASS; #593 CP-1 gross profit
+ - ALSN-2a (#590): agent=unrecorded fix-rounds=1 gates-first-pass=n (CI failed on the pins test; PR manager round: mx-feature, gates-first-pass=y).
+ - ALSN-2b (#591): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
+ - ALSN-3 (#592): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
+-- ALSN-4 (#593): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded (Low fix D452: mx-feature, gates-first-pass=y).
++- ALSN-4 (#593): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (Low fix D452 and pre-merge Medium fix 2f32cca0b, CP-1 gross profit on multi-line statements: mx-feature, gates-first-pass=y; re-review PASS).
+ - Lows to the end batch: open-span charge matched by value, two open spans at a boundary. D451 follow-up PR: idle-timeout and summed-path compaction double-booking (pre-existing).
+ - Not verified: ALSN browser render and Impeccable (the live run is not on this Mac; CI `proof:connected` covers the fixture); live Copilot event order; full suite (weekly CI).
+ 
+diff --git a/react_frontend/run_activity.py b/react_frontend/run_activity.py
+index a1bc4d47b..46f6f8f9a 100644
+--- a/react_frontend/run_activity.py
++++ b/react_frontend/run_activity.py
+@@ -204,6 +204,10 @@ _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "cappe
+         "The run stopped because a module reached its turn limit before submitting an answer. "
+         f"Raise Turns per module under Advanced context or start again. {_TRY_AGAIN}"
+     ),
++    "context_limit": (
++        "The run stopped because a module's prompt exceeded the model context limit before "
++        f"finishing. {_TRY_AGAIN}"
++    ),
+     "interrupted": f"The run was interrupted before it finished. {_TRY_AGAIN}",
+     "ruling": (  # ``LivePauseInForce``: the recorded approval of paid model calls is not in place
+         "The run stopped because the approval that lets the service make paid model calls was not "
+diff --git a/src/deploy_workflow/owners/cpos_cp1_check.py b/src/deploy_workflow/owners/cpos_cp1_check.py
+index 4c942c0a5..258f6736e 100644
+--- a/src/deploy_workflow/owners/cpos_cp1_check.py
++++ b/src/deploy_workflow/owners/cpos_cp1_check.py
+@@ -1199,6 +1199,82 @@ CASH_RULES: list[tuple[list[str], str, tuple[str, ...]]] = [
+     (FLOWS, "Net Cash Change", ("FX Effect on Cash",)),
+     (["Opening Cash", "Net Cash Change"], "Closing Cash", ()),
+ ]
++_REVENUE_ROWS = ("total revenue", "total revenues", "net sales", "revenue")
++_COST_ROWS = ("cost of sales", "cost of goods sold", "cost of revenue", "cogs")
++_GROSS_PROFIT_ROWS = ("gross profit",)
++
++
++def _income_row(income: Statement, aliases: Sequence[str]) -> str | None:
++    by_name: dict[str, str] = {}
++    for label in income.rows:
++        by_name.setdefault(" ".join(plain(label).casefold().split()), label)
++    return next((by_name[name] for name in aliases if name in by_name), None)
++
++
++def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str) -> bool:
++    """True when the statement carries another cost line or another revenue total than the two
++    rows picked, so Revenue minus the one picked cost row is not the identity it states."""
++    names = {label: " ".join(plain(label).casefold().split()) for label in income.rows}
++    for label, name in names.items():
++        if label == cost_label:
++            continue
++        if name.startswith(("cost of", "total cost of")) or name in _COST_ROWS:
++            return True
++        if name.startswith(("total revenue", "total net revenue")) and label != rev_label:
++            return True
++    return False
++
++
++def _gross_profit_mismatch(
++    income: Statement, at: int, rev_label: str, cost_label: str, gp_label: str
++) -> str | None:
++    """Gross profit must equal Revenue minus Cost of sales (or plus when Cost of sales is
++    reported negative), within `beyond_rounding`."""
++    rev = _stated(income.cell(rev_label, at))
++    cost = _stated(income.cell(cost_label, at))
++    gp = _stated(income.cell(gp_label, at))
++    if rev is None or cost is None or gp is None:
++        return None
++    pers = [income.per(rev_label), income.per(cost_label), income.per(gp_label)]
++    if None in pers and len(set(pers)) > 1:
++        return None
++    if None not in pers and len(set(pers)) > 1:
++        rev_v, cost_v, gp_v = _in_millions([rev, cost, gp], pers)
++        expected = _EXACT.add(rev_v, -cost_v if cost_v >= 0 else cost_v)
++        allowed = half_unit(
++            [v for v, per in zip((rev_v, cost_v, gp_v), pers, strict=True) if per == 1]
++        )
++        if abs(gp_v - expected) <= allowed:
++            return None
++        diff, suffix = abs(gp_v - expected), " in millions"
++    else:
++        expected = _EXACT.add(rev, -cost if cost >= 0 else cost)
++        if not beyond_rounding(gp, expected, [rev, cost]):
++            return None
++        diff, suffix = abs(gp - expected), ""
++    op = "minus" if cost >= 0 else "plus"
++    return (
++        f"`{income.spec.heading}` {income.periods[at]}: {rev_label} {income.cell(rev_label, at)} "
++        f"{op} {cost_label} {income.cell(cost_label, at)} is {_fmt(expected)}{suffix}, not the "
++        f"{gp_label} {income.cell(gp_label, at)} (difference {_fmt(diff)}{suffix}); {IDENTITY}."
++    )
++
++
++def _gross_profit_issues(income: Statement | None) -> list[str]:
++    if income is None:
++        return []
++    rev_label = _income_row(income, _REVENUE_ROWS)
++    cost_label = _income_row(income, _COST_ROWS)
++    gp_label = _income_row(income, _GROSS_PROFIT_ROWS)
++    if rev_label is None or cost_label is None or gp_label is None:
++        return []
++    if _gross_profit_ambiguous(income, rev_label, cost_label):
++        return []
++    issues = (
++        _gross_profit_mismatch(income, at, rev_label, cost_label, gp_label)
++        for at in range(len(income.periods))
++    )
++    return [i for i in issues if i]
+ 
+ 
+ # --- 2g: the ladder ------------------------------------------------------------------------
+@@ -1383,6 +1459,7 @@ def cp1_issues(text: str, *, require_asset_type: bool = False) -> tuple[str, ...
+         lambda: _net_debt_ties(balance, net_debt, periods),
+         lambda: _statement_sums(balance, BALANCE_RULES),
+         lambda: _statement_sums(flow, CASH_RULES),
++        lambda: _gross_profit_issues(income),
+         lambda: _reconciliation(lines, net_debt, periods),
+         lambda: _asset_type_issues(lines, required=require_asset_type),
+     ]
+diff --git a/src/deploy_workflow/run_events.py b/src/deploy_workflow/run_events.py
+index 4de60e28f..51f4c49e6 100644
+--- a/src/deploy_workflow/run_events.py
++++ b/src/deploy_workflow/run_events.py
+@@ -225,24 +225,31 @@ def stop_fields(error: BaseException) -> dict[str, str]:
+     return fields
+ 
+ 
++def _message_stop_reason(message: str) -> str | None:
++    if message.startswith("cpos_live_stopped"):
++        return "budget" if "overrun=True" in message else "provider"
++    for prefixes, code in (
++        (("cpos_module_failed", "cpos_live_not_accepted", "cpos_retained_rejected"), "checker"),
++        (("cpos_interrupted", "cpos_live_already_started"), "interrupted"),
++    ):
++        if message.startswith(prefixes):
++            return code
++    if "compact prompt exceeds" in message.lower():
++        return "context_limit"
++    return None
++
++
+ def stop_reason(error: BaseException) -> str:
+-    """Fixed reason a live run stopped: signal_authority_revoked, turn_limit, budget, checker,
+-    provider, interrupted, ruling or other."""
++    """Fixed reason a live run stopped: signal_authority_revoked, turn_limit, context_limit,
++    budget, checker, provider, interrupted, ruling or other."""
+     if isinstance(error, SignalAuthorityRevoked):
+         return "signal_authority_revoked"
+     if isinstance(error, ModuleNotAccepted) and error.turn_limit_exhausted:
+         return "turn_limit"
+-    message = str(error)
+     if isinstance(error, RunStopped | BudgetExhausted):
+         # Only a cap or an overrun is a spending stop; any other RunStopped (an unknown charge)
+         # is the provider's, and the cap was not what stopped the run.
+         return "budget" if isinstance(error, BudgetExhausted | OverrunStop) else "provider"
+-    if message.startswith("cpos_live_stopped"):
+-        return "budget" if "overrun=True" in message else "provider"
+-    for prefixes, code in (
+-        (("cpos_module_failed", "cpos_live_not_accepted", "cpos_retained_rejected"), "checker"),
+-        (("cpos_interrupted", "cpos_live_already_started"), "interrupted"),
+-    ):
+-        if message.startswith(prefixes):
+-            return code
+-    return "ruling" if isinstance(error, LivePauseInForce) else "other"
++    return _message_stop_reason(str(error)) or (
++        "ruling" if isinstance(error, LivePauseInForce) else "other"
++    )
+diff --git a/tests/test_cpos_cp1_check.py b/tests/test_cpos_cp1_check.py
+index d7dd14080..665ff84d6 100644
+--- a/tests/test_cpos_cp1_check.py
++++ b/tests/test_cpos_cp1_check.py
+@@ -2166,3 +2166,186 @@ def test_the_first_table_that_states_a_figure_may_be_a_chart_on_the_adjusted_nam
+     assert any(
+         "`Period table` row `FY2024`" in i and "`Chart data: leverage` states" in i for i in issues
+     ), issues
++
++
++def test_t44_gross_profit_transposition_is_refused_while_valid_periods_pass():
++    # ALSN-shape income statement: FY2024 transposed Cost of sales (1547 instead of 1696),
++    # while FY2025, 9M 2025, and 9M 2026 are arithmetically exact.
++    header = ["Line item", "FY2024", "FY2025", "9M 2025", "9M 2026", "Unit", "Basis", "Source"]
++    rows = [
++        ["Net sales", "3225", "3010", "2250", "2310", UNIT, BASIS, "10-K"],
++        ["Cost of sales", "1547", "1547", "1150", "1180", UNIT, BASIS, "10-K"],
++        ["Gross profit", "1529", "1463", "1100", "1130", UNIT, BASIS, "10-K"],
++        ["EBITDA (Reported)", "800", "750", "560", "590", UNIT, BASIS, "10-K"],
++    ]
++    text = "## Findings\n\n" + table("T4.4 Income statement", header, rows) + "\n"
++    issues = [i for i in check.cp1_issues(text) if "Gross profit" in i or "T4.4" in i]
++    gp_issues = [i for i in issues if "Gross profit" in i]
++    assert len(gp_issues) == 1, gp_issues
++    named(gp_issues[0], "T4.4 Income statement", "FY2024", "1529", "1,678", "149")
++    assert "FY2025" not in gp_issues[0]
++    assert "9M 2025" not in gp_issues[0]
++    assert "9M 2026" not in gp_issues[0]
++
++
++@pytest.mark.parametrize(
++    ("rev", "cost", "gp", "refused"),
++    [
++        ("3,225", "1,696", "1,529", False),
++        ("3,225", "-1,696", "1,529", False),
++        ("3,225", "-1,547", "1,529", True),
++        ("100.4", "40.3", "60.1", False),
++        ("100.4", "40.2", "60.1", True),
++        ("3,225", "Not supplied: not broken out", "1,529", False),
++        ("3,225", "1,696", "Not calculable: omitted", False),
++    ],
++)
++def test_t44_gross_profit_handles_sign_conventions_rounding_and_gaps(rev, cost, gp, refused):
++    income = {
++        "Net sales": (rev, "3,010"),
++        "Cost of sales": (cost, "1,547"),
++        "Gross profit": (gp, "1,463"),
++        "EBITDA (Reported)": ("3,813", "3,148"),
++    }
++    issues = [i for i in _cp1_issues(build(income=income)) if "Gross profit" in i]
++    assert bool(issues) is refused, issues
++    if refused:
++        named(issues[0], "T4.4 Income statement", "FY2024", "difference")
++
++
++def test_t44_gross_profit_aliases_and_mixed_units_are_checked():
++    income = {
++        "Total revenue": ("3,225", "3,010"),
++        "Cost of goods sold": ("1,547", "1,547"),
++        "Gross profit": ("1,529", "1,463"),
++        "EBITDA (Reported)": ("3,813", "3,148"),
++    }
++    issues = [i for i in _cp1_issues(build(income=income)) if "Gross profit" in i]
++    assert len(issues) == 1, issues
++    named(issues[0], "FY2024", "1,678", "1,529")
++
++    # Mixed thousands/millions in T4.4: 3,225m - 1,696,000k = 1,529m passes; 1,547,000k fails.
++    base = build(
++        income={
++            "Revenue": ("3,225", "3,010"),
++            "Cost of revenue": ("1,696,000", "1,547,000"),
++            "Gross profit": ("1,529", "1,463"),
++            "EBITDA (Reported)": ("3,813", "3,148"),
++        }
++    ).replace(
++        "| Cost of revenue | 1,696,000 | 1,547,000 | USD millions |",
++        "| Cost of revenue | 1,696,000 | 1,547,000 | USD thousands |",
++    )
++    assert [i for i in _cp1_issues(base) if "Gross profit" in i] == []
++    bad = base.replace("| 1,696,000 | 1,547,000 |", "| 1,547,000 | 1,547,000 |")
++    mixed_issues = [i for i in _cp1_issues(bad) if "Gross profit" in i]
++    assert len(mixed_issues) == 1, mixed_issues
++    named(mixed_issues[0], "FY2024", "in millions", "1,529")
++
++
++def test_t44_gross_profit_skips_arithmetic_when_units_mix_known_and_unknown():
++    # Mixed known (millions / thousands) and unknown (US$m -> None) units must not fall through
++    # to an unscaled raw comparison like 3,225 - 1,696,000.
++    base = (
++        build(
++            income={
++                "Net sales": ("3,225", "3,010"),
++                "Cost of sales": ("1,696,000", "1,547,000"),
++                "Gross profit": ("1,529", "1,463"),
++                "EBITDA (Reported)": ("3,813", "3,148"),
++            }
++        )
++        .replace(
++            "| Cost of sales | 1,696,000 | 1,547,000 | USD millions |",
++            "| Cost of sales | 1,696,000 | 1,547,000 | USD thousands |",
++        )
++        .replace(
++            "| Gross profit | 1,529 | 1,463 | USD millions |",
++            "| Gross profit | 1,529 | 1,463 | US$m |",
++        )
++    )
++    issues = _cp1_issues(base)
++    assert [i for i in issues if "Gross profit" in i] == []
++    assert [i for i in issues if check.IDENTITY in i] == []
++
++    # When all three rows share an unparseable unit (pers == [None, None, None]), compare as before.
++    all_unknown = build(
++        income={
++            "Net sales": ("3,225", "3,010"),
++            "Cost of sales": ("1,547", "1,547"),
++            "Gross profit": ("1,529", "1,463"),
++            "EBITDA (Reported)": ("3,813", "3,148"),
++        }
++    )
++    for line_item, a, b in (
++        ("Net sales", "3,225", "3,010"),
++        ("Cost of sales", "1,547", "1,547"),
++        ("Gross profit", "1,529", "1,463"),
++    ):
++        all_unknown = all_unknown.replace(
++            f"| {line_item} | {a} | {b} | {UNIT} |",
++            f"| {line_item} | {a} | {b} | US$m |",
++        )
++    gp_issues = [i for i in _cp1_issues(all_unknown) if check.IDENTITY in i and "Gross profit" in i]
++    assert len(gp_issues) == 1, gp_issues
++    named(gp_issues[0], "FY2024", "1,678", "1,529")
++
++
++def test_t44_gross_profit_uses_total_revenue_when_a_component_revenue_row_is_also_stated():
++    # Revenue 3,000 + Other revenue 225 = Total revenue 3,225;
++    # Gross profit 1,529 is exact on the total.
++    income = {
++        "Revenue": ("3,000", "2,800"),
++        "Other revenue": ("225", "210"),
++        "Total revenue": ("3,225", "3,010"),
++        "Cost of sales": ("1,696", "1,547"),
++        "Gross profit": ("1,529", "1,463"),
++        "EBITDA (Reported)": ("3,813", "3,148"),
++    }
++    assert [i for i in _cp1_issues(build(income=income)) if "Gross profit" in i] == []
++
++
++def _gross_profit_refusals(rows: list[tuple[str, str, str]]) -> list[str]:
++    head = "| Line item | FY2024 | FY2025 | Unit | Basis | Source |\n|---|---|---|---|---|---|\n"
++    body = "".join(f"| {n} | {a} | {b} | USD millions | Reported | 10-K |\n" for n, a, b in rows)
++    text = "## Findings\n\n### T4.4 Income statement\n\n" + head + body + "\n"
++    income = check._statement(check._findings(text), check.STATEMENTS[0])
++    return check._gross_profit_issues(income)
++
++
++@pytest.mark.parametrize(
++    "rows",
++    [
++        [  # a second cost line beside Cost of sales
++            ("Net sales", "3,225", "3,010"),
++            ("Cost of sales", "1,200", "1,100"),
++            ("Cost of services", "496", "447"),
++            ("Gross profit", "1,529", "1,463"),
++        ],
++        [  # a component cost row before the total
++            ("Revenue", "3,225", "3,010"),
++            ("Cost of goods sold", "1,200", "1,100"),
++            ("Cost of services", "496", "447"),
++            ("Cost of revenue", "1,696", "1,547"),
++            ("Gross profit", "1,529", "1,463"),
++        ],
++        [  # the plural total beside a Net sales component
++            ("Net sales", "3,000", "2,800"),
++            ("Franchise and other revenue", "225", "210"),
++            ("Total revenues", "3,225", "3,010"),
++            ("Cost of sales", "1,696", "1,547"),
++            ("Gross profit", "1,529", "1,463"),
++        ],
++    ],
++)
++def test_a_correct_multi_line_gross_profit_is_not_refused(rows):
++    assert _gross_profit_refusals(rows) == []
++
++
++def test_a_transposed_gross_profit_on_plain_rows_is_still_refused():
++    rows = [
++        ("Net sales", "3,225", "3,010"),
++        ("Cost of sales", "1,547", "1,547"),
++        ("Gross profit", "1,529", "1,463"),
++    ]
++    assert _gross_profit_refusals(rows)
+diff --git a/tests/test_react_run_activity.py b/tests/test_react_run_activity.py
+index c60b969e2..b96b977a0 100644
+--- a/tests/test_react_run_activity.py
++++ b/tests/test_react_run_activity.py
+@@ -303,3 +303,42 @@ def test_turn_limit_stop_is_distinct_from_checker_rejection(tmp_path):
+     assert body["stopped_by"] == "turn_limit"
+     assert "turn limit" in body["reason"].casefold()
+     assert "did not pass the checks" not in body["reason"]
++
++
++def test_context_limit_stop_is_distinct_from_other(tmp_path):
++    from deploy_workflow.run_events import stop_fields
++
++    err = ValueError(
++        "CP-3 compact prompt exceeds estimated input/combined limits "
++        "(120,000/152,000; limits 100,000/160,000; serialized-byte estimate)"
++    )
++    assert stop_fields(err) == {"reason": "context_limit"}
++
++    layout = Layout(tmp_path)
++    _save_ended(layout, "failed", "stopped: context_limit")
++    body = reply(layout, "ended").body
++    assert body["stopped_by"] == "context_limit"
++    assert "context limit" in body["reason"].casefold()
++    assert "did not classify" not in body["reason"]
++    assert listing(layout).body["ended"][0]["reason"] == body["reason"]
++
++
++def test_structured_stop_prefix_takes_precedence_over_compact_prompt_substring():
++    from deploy_workflow.run_events import stop_fields
++
++    checker_err = RuntimeError(
++        "cpos_module_failed: CP-3 checker failed because compact prompt exceeds expected detail"
++    )
++    assert stop_fields(checker_err) == {"reason": "checker"}
++
++    interrupted_err = RuntimeError("cpos_interrupted: compact prompt exceeds check interrupted")
++    assert stop_fields(interrupted_err) == {"reason": "interrupted"}
++
++    provider_err = RuntimeError("cpos_live_stopped: compact prompt exceeds notice")
++    assert stop_fields(provider_err) == {"reason": "provider"}
++
++    budget_err = RuntimeError("cpos_live_stopped: overrun=True compact prompt exceeds notice")
++    assert stop_fields(budget_err) == {"reason": "budget"}
++
++    context_err = ValueError("CP-3 compact prompt exceeds estimated input/combined limits")
++    assert stop_fields(context_err) == {"reason": "context_limit"}
+diff --git a/web/src/pages/connected/libraryTable/EvidenceHub.test.tsx b/web/src/pages/connected/libraryTable/EvidenceHub.test.tsx
+index b16bdcceb..b8cec3eb1 100644
+--- a/web/src/pages/connected/libraryTable/EvidenceHub.test.tsx
++++ b/web/src/pages/connected/libraryTable/EvidenceHub.test.tsx
+@@ -196,3 +196,44 @@ it("mounts Evidence Hub at /?tab=evidence, supports truncated refetch and error/
+     expect(await screen.findByText("Ridge_10Q.pdf")).toBeVisible();
+   }
+ });
++
++it("left-aligns text columns and renders human-readable HTML extract labels while filtering by raw documentType", async () => {
++  window.history.replaceState(null, "", "/?tab=evidence");
++  const htmDoc = {
++    ...doc("alsn", "Allison Transmission", "ALSN_10K.htm.jsonl", "SEC EDGAR"),
++    documentType: "htm.jsonl",
++    date: "2026-03-01",
++  };
++  const fn = stub(library(), (u) => {
++    if (u.includes("documentType=htm.jsonl")) {
++      return Response.json({ totalCount: 1, documents: [htmDoc] });
++    }
++    return Response.json({
++      totalCount: 5,
++      documents: [D_R, htmDoc],
++      facets: {
++        documentTypes: ["pdf", "htm.jsonl"],
++        sources: ["SEC EDGAR"],
++        issuers: [
++          { issuerKey: "ridge-key", issuerName: "Kestrel Ridge" },
++          { issuerKey: "alsn-key", issuerName: "Allison Transmission" },
++        ],
++      },
++    });
++  });
++  render(<ReportLibrary />);
++  const region = await screen.findByRole("region", { name: "Evidence hub table" });
++  const table = within(region);
++  expect(region).toHaveClass("[&_th]:text-left!", "[&_td]:text-left!");
++  expect(table.getByText("ALSN_10K.htm.jsonl")).toBeVisible();
++  expect(table.getByText("HTML (extracted)")).toBeVisible();
++  expect(table.queryByText("htm.jsonl")).toBeNull();
++
++  await pick(/Document Type/, "HTML (extracted)");
++  expect(fn).toHaveBeenCalledWith(
++    expect.stringContaining("documentType=htm.jsonl"),
++    expect.anything(),
++  );
++  expect(await screen.findByText("ALSN_10K.htm.jsonl")).toBeVisible();
++  expect(screen.queryByText("Ridge_10Q.pdf")).toBeNull();
++});
+diff --git a/web/src/pages/connected/libraryTable/EvidenceHubTab.tsx b/web/src/pages/connected/libraryTable/EvidenceHubTab.tsx
+index 724b2e5ea..227291a06 100644
+--- a/web/src/pages/connected/libraryTable/EvidenceHubTab.tsx
++++ b/web/src/pages/connected/libraryTable/EvidenceHubTab.tsx
+@@ -27,6 +27,11 @@ const SEARCH = {
+   maxLength: 200,
+ };
+ const HEADINGS = ["Date", "Document Name", "Issuer", "Document Type", "Run As-Of", "Source"];
++const DOCUMENT_TYPE_LABELS: Record<string, string> = {
++  "htm.jsonl": "HTML (extracted)",
++  "html.jsonl": "HTML (extracted)",
++};
++const documentTypeLabel = (raw: string) => DOCUMENT_TYPE_LABELS[raw.trim().toLowerCase()] ?? raw;
+ const labelFor = (doc: EvidenceDocument) =>
+   `Open Evidence for ${doc.documentName}, ${doc.issuerName}`;
+ 
+@@ -46,7 +51,13 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
+     .filter((doc) => matchesEvidenceDoc(doc, filters))
+     .map((doc) => ({
+       label: doc.date ?? "–",
+-      cells: [doc.documentName, doc.issuerName, doc.documentType, doc.runAsOf, doc.source],
++      cells: [
++        doc.documentName,
++        doc.issuerName,
++        documentTypeLabel(doc.documentType),
++        doc.runAsOf,
++        doc.source,
++      ],
+       end: (
+         <Button color="link-gray" size="sm" href={doc.evidenceUrl} aria-label={labelFor(doc)}>
+           Open Evidence
+@@ -69,7 +80,7 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
+         />
+       ) : (
+         <div
+-          className="cs-cov-table-wrap rounded-ds-md border border-border-hairline [&>div]:overflow-visible"
++          className="cs-cov-table-wrap rounded-ds-md border border-border-hairline [&_td]:text-left! [&_th]:text-left! [&>div]:overflow-visible"
+           {...scrollRegion(true, "Evidence hub table")}
+         >
+           <ChartTable caption="Evidence hub" head={HEADINGS} rows={rows} endHeading="Evidence" />
+@@ -120,9 +131,10 @@ export function EvidenceHubTab() {
+   const labels = new Map(
+     (f?.issuers?.length ? f.issuers : docs).map((i) => [i.issuerKey, i.issuerName]),
+   );
++  const rawTypes = f?.documentTypes ?? [...new Set(docs.map((d) => d.documentType))];
+   const choices = {
+     issuer: Array.from(labels, ([value, label]) => ({ value, label })),
+-    documentType: f?.documentTypes ?? [...new Set(docs.map((d) => d.documentType))],
++    documentType: rawTypes.map((value) => ({ value, label: documentTypeLabel(value) })),
+     source: f?.sources ?? [...new Set(docs.map((d) => d.source))],
+   };
+   return (
+diff --git a/web/src/pages/connected/report/leads/bridge.test.tsx b/web/src/pages/connected/report/leads/bridge.test.tsx
+index 6d3bea6cd..3cc435184 100644
+--- a/web/src/pages/connected/report/leads/bridge.test.tsx
++++ b/web/src/pages/connected/report/leads/bridge.test.tsx
+@@ -1,6 +1,6 @@
+ import { cleanup, render, screen } from "@testing-library/react";
+ import { afterEach, expect, it } from "vitest";
+-import { Bridge, BridgeLegend, type Step } from "./bridge";
++import { Bridge, BridgeLegend, bridgeOf, stepTable, type Step } from "./bridge";
+ 
+ afterEach(cleanup);
+ 
+@@ -102,3 +102,28 @@ it("names an allocation's falls Allocated and draws no Adds entry without a rise
+   expect(screen.queryByText("Adds")).toBeNull();
+   expect(screen.queryByText("Uses")).toBeNull();
+ });
++
++it("formats bridge amounts >= 1000 with thousands commas while preserving < 1000 figures", () => {
++  const read = bridgeOf({
++    state: "ready",
++    descriptor: {},
++    table: {
++      line: 1,
++      rowLines: [4, 5, 6, 7],
++      headers: ["Step", "Amount", "Reporting unit", "Basis"],
++      rows: [
++        ["Opening accessible liquidity", "1493", "US$m", "b"],
++        ["Free cash flow", "900", "US$m", "b"],
++        ["Debt repayment", "-1294.25", "US$m", "b"],
++        ["Closing accessible liquidity", "1098.75", "US$m", "b"],
++      ],
++    },
++  });
++  expect(read).not.toBeNull();
++  if (!read) return;
++  render(<Bridge steps={read.steps} unit="US$m" label="Liquidity bridge" />);
++  for (const text of ["1,493", "900", "-1,294.25", "1,098.75"])
++    expect(screen.getByText(text)).toBeVisible();
++  const table = stepTable(read.steps, (line) => `#${String(line ?? 0)}`);
++  expect(table?.rows.map((row) => row.cells[0])).toEqual(["1,493", "900", "-1,294.25", "1,098.75"]);
++});
+diff --git a/web/src/pages/connected/report/leads/bridge.tsx b/web/src/pages/connected/report/leads/bridge.tsx
+index a23bf83a3..178d0fddc 100644
+--- a/web/src/pages/connected/report/leads/bridge.tsx
++++ b/web/src/pages/connected/report/leads/bridge.tsx
+@@ -7,6 +7,18 @@ import { readerCell, readerCellOf, WITHHELD, type Chart } from "./read";
+ 
+ export type Step = { label: string; cell: Cell; line: number };
+ 
++const UNGROUPED_THOUSANDS =
++  /^([+\-−(]?\s*)(\d{4,})((?:\.\d+)?(?:\s*\))?(?:\s*(?:%|x|m|bn|millions?|billions?))?)$/i;
++
++/** Insert thousands commas on ungrouped numbers with magnitude >= 1,000 while keeping sign/decimals/gaps intact. */
++function formatBridgeText(text: string, value: number | null): string {
++  if (value === null || Math.abs(value) < 1000) return text;
++  const match = UNGROUPED_THOUSANDS.exec(text.trim());
++  if (!match) return text;
++  const [, prefix = "", whole = "", suffix = ""] = match;
++  return `${prefix}${whole.replace(/\B(?=(\d{3})+$)/g, ",")}${suffix}`;
++}
++
+ /**
+  * A published step table (`Step | Amount | Reporting unit | …`): the opening, the signed changes and
+  * the closing, as written. `drawable` only when every amount is a number, the rows share one unit and
+@@ -16,11 +28,14 @@ function bridgeSteps(table: SourceTable, amountColumn = 1) {
+   const texts = table.rows.map((row) => row[amountColumn] ?? "");
+   const units = new Set(table.rows.map((row) => row.at(-2) ?? ""));
+   const unit = units.size === 1 ? ([...units][0] ?? "") : "";
+-  const steps: Step[] = table.rows.map((row, at) => ({
+-    label: readerCell(row[0] ?? "") || "Not stated",
+-    cell: readerCellOf(readFigureCell(texts[at] ?? "", texts, unit)),
+-    line: table.rowLines?.[at] ?? table.line,
+-  }));
++  const steps: Step[] = table.rows.map((row, at) => {
++    const raw = readerCellOf(readFigureCell(texts[at] ?? "", texts, unit));
++    return {
++      label: readerCell(row[0] ?? "") || "Not stated",
++      cell: { ...raw, text: formatBridgeText(raw.text, raw.value) },
++      line: table.rowLines?.[at] ?? table.line,
++    };
++  });
+   const stated = steps.find((step) => step.cell.value === null);
+   const why = (() => {
+     if (steps.length < 3) return "The bridge states fewer than an opening, a change and a closing.";
+@@ -74,7 +89,7 @@ export function stepTable(
+     head: ["Step", "Amount"],
+     rows: steps.map((step) => ({
+       label: step.label,
+-      cells: [step.cell.text || null],
++      cells: [formatBridgeText(step.cell.text, step.cell.value) || null],
+       end: <Trace href={href(step.line)} name={step.label} />,
+     })),
+     endHeading: "Source",
+@@ -169,6 +184,7 @@ export function Bridge({ steps, unit, label }: { steps: Step[]; unit: string; la
+           const total = index === 0 || index === last;
+           const from = total ? 0 : (ends[index - 1] ?? 0);
+           const tone = toneOf(values[index] ?? 0, total);
++          const figureText = formatBridgeText(step.cell.text, step.cell.value);
+           return (
+             <li key={step.line} className="contents">
+               <span className="flex min-w-0 flex-col gap-0.5 self-center">
+@@ -178,7 +194,7 @@ export function Bridge({ steps, unit, label }: { steps: Step[]; unit: string; la
+                   {step.label}
+                 </span>
+                 <span data-figure className="font-mono text-small text-text-primary tabular-nums">
+-                  {step.cell.text}
++                  {figureText}
+                 </span>
+               </span>
+               <span className="relative flex min-w-0 items-center self-stretch">
+@@ -191,7 +207,7 @@ export function Bridge({ steps, unit, label }: { steps: Step[]; unit: string; la
+                   tone={tone}
+                   ticks={marks}
+                   zero={at(0)}
+-                  bar={{ "data-bar": step.cell.text, "data-tone": tone }}
++                  bar={{ "data-bar": figureText, "data-tone": tone }}
+                   className="w-full"
+                 />
+                 {index < last && (
+diff --git a/web/src/pages/connected/report/leads/cp2d.test.tsx b/web/src/pages/connected/report/leads/cp2d.test.tsx
+index e113d681e..8ce510b53 100644
+--- a/web/src/pages/connected/report/leads/cp2d.test.tsx
++++ b/web/src/pages/connected/report/leads/cp2d.test.tsx
+@@ -426,6 +426,31 @@ it("holds ambiguous and wrong-unit runway rows without borrowing an older amount
+   expect(runway().queryByText(/8 months|10 months/)).toBeNull();
+ });
+ 
++it("displays the Cash runway gap reason visibly on the card when the business generates cash", () => {
++  const coverage = tableSection(
++    "Coverage data",
++    table(
++      90,
++      ["Field", "Period", "Value", "Unit", "Basis"],
++      [
++        [
++          "runway in months",
++          "FY2025",
++          "Not calculable: business generates cash",
++          "months",
++          "Free cash flow is positive.",
++        ],
++      ],
++    ),
++  );
++  render(liquidityPage(liquidity(BRIDGE, [coverage])));
++  const runway = within(regionNamed("Cash runway"));
++  expect(runway.getByText("Value not available")).toBeVisible();
++  expect(runway.getByText("Business generates cash")).toBeVisible();
++  fireEvent.click(runway.getByRole("button", { name: /Sources/ }));
++  expect(screen.getByRole("dialog")).toHaveTextContent(/business generates cash/i);
++});
++
+ // A published gap for the bridge itself: the module's reason in the tile, traced to its table line
+ // when the gap names one and untraced when it does not.
+ it.each([
+diff --git a/web/src/pages/connected/report/leads/cp3c.test.tsx b/web/src/pages/connected/report/leads/cp3c.test.tsx
+index 45d0e585f..64a6fe271 100644
+--- a/web/src/pages/connected/report/leads/cp3c.test.tsx
++++ b/web/src/pages/connected/report/leads/cp3c.test.tsx
+@@ -392,7 +392,7 @@ it.each([
+   else expect(trace).toBeNull();
+ });
+ 
+-it("fits a 5-year 2029-2033 refinancing span without minWidth overflow and keeps amounts nowrap", () => {
++it("gives a 5-year 2029-2033 refinancing span a readable minWidth inside its scroll region and keeps amounts nowrap", () => {
+   const alsnNeed = `### Chart data: refinancing need
+ 
+ | Period | Debt maturing | Committed resources | Reporting unit | Basis and limitation |
+@@ -408,7 +408,8 @@ it("fits a 5-year 2029-2033 refinancing span without minWidth overflow and keeps
+   const figure = within(tile).getByRole("img");
+   expect(slots(figure).map(([year]) => year)).toEqual(["2029", "2030", "2031", "2032", "2033"]);
+   const axis = figure.firstElementChild as HTMLElement;
+-  expect(axis.style.minWidth).toBe("");
++  expect(Number.parseInt(axis.style.minWidth, 10)).toBeGreaterThanOrEqual(320);
++  expect(axis.style.minWidth).toBe("364px");
+   for (const fig of figure.querySelectorAll("[data-figure]")) {
+     expect(fig.className).toContain("whitespace-nowrap");
+   }
+diff --git a/web/src/pages/connected/report/leads/cp3c.tsx b/web/src/pages/connected/report/leads/cp3c.tsx
+index aa28cc8af..95acf5af9 100644
+--- a/web/src/pages/connected/report/leads/cp3c.tsx
++++ b/web/src/pages/connected/report/leads/cp3c.tsx
+@@ -127,7 +127,7 @@ function YearAxis({
+     <div
+       aria-hidden="true"
+       className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2"
+-      style={slots.length > 6 ? { minWidth: slots.length * 68 + 44 } : undefined}
++      style={slots.length >= 4 ? { minWidth: slots.length * 64 + 44 } : undefined}
+     >
+       <div className="relative h-40 min-w-8">
+         {scale.map((tick) => (
+diff --git a/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx b/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
+index 1e30ac1a4..2bd0913d8 100644
+--- a/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
+@@ -543,4 +543,42 @@ describe("wallLayout right-edge label fit (C-06)", () => {
+       expect((last?.centre ?? 0) + maxLine / 2).toBeLessThanOrEqual(layout.width - 8);
+     }
+   });
++
++  it("fits a 7-year wall with No row gaps and 'Maturity not stated' inside 412px without horizontal overflow or label overlap", () => {
++    const dated: WallSlot[] = [
++      { label: "2027", cell: cell("300") },
++      { label: "2028", cell: null },
++      { label: "2029", cell: cell("500") },
++      { label: "2030", cell: null },
++      { label: "2031", cell: cell("1505") },
++      { label: "2032", cell: null },
++      { label: "2033", cell: cell("1694") },
++    ];
++    const undated: WallSlot[] = [{ label: "Maturity not stated", cell: cell("38") }];
++    const layout = wallLayout(dated, undated, 412);
++    expect(layout.width).toBeLessThanOrEqual(412);
++    const maxLineWidth = (mark: (typeof layout.marks)[number]) =>
++      Math.max(
++        textWidth(mark.text ?? "", SIZE.value),
++        ...mark.labelLines.map((line) => textWidth(line, SIZE.tick)),
++        ...(mark.kind === "bar" ? [] : GAP_WORDS[mark.kind].map((w) => textWidth(w, SIZE.tick))),
++      );
++    for (const mark of layout.marks) {
++      expect(mark.x).toBeGreaterThanOrEqual(0);
++      expect(mark.x + mark.width).toBeLessThanOrEqual(layout.width);
++      const half = maxLineWidth(mark) / 2;
++      expect(mark.centre - half).toBeGreaterThanOrEqual(0);
++      expect(mark.centre + half).toBeLessThanOrEqual(layout.width);
++    }
++    for (let i = 1; i < layout.marks.length; i += 1) {
++      const prev = layout.marks[i - 1];
++      const curr = layout.marks[i];
++      if (!prev || !curr) continue;
++      expect(prev.centre + maxLineWidth(prev) / 2).toBeLessThanOrEqual(
++        curr.centre - maxLineWidth(curr) / 2,
++      );
++    }
++    const last = layout.marks.at(-1);
++    expect(last?.labelLines).toEqual(["Maturity", "not", "stated"]);
++  });
+ });
+diff --git a/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts b/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
+index 8ba29146f..afd46ffe0 100644
+--- a/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
++++ b/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
+@@ -50,10 +50,10 @@ const GAP_MARK = 22;
+ const BREAK = 26;
+ const PLOT = 116;
+ const TOP = 22;
+-const RIGHT_PAD = 12;
+-const MAX_SLOT_WRAP = 64;
++const RIGHT_PAD = 10;
++const MAX_SLOT_WRAP = 52;
+ /** The two words a gap column writes above its slot. */
+-export const GAP_WORDS = { gap: ["Not", "supplied"], none: ["No row"] } as const;
++export const GAP_WORDS = { gap: ["Not", "supplied"], none: ["No", "row"] } as const;
+ 
+ const valueOf = (slot: WallSlot) => slot.cell?.value ?? null;
+ const kindOf = (slot: WallSlot): WallMark["kind"] =>
+@@ -70,12 +70,28 @@ function nonLabelNeed(slot: WallSlot) {
+   );
+ }
+ 
+-/** Minimum horizontal slot width a column needs after wrapping long period labels. */
+-function columnNeed(slot: WallSlot) {
++function rawNeed(slot: WallSlot) {
+   const baseNeed = nonLabelNeed(slot);
+   const lines = wrap(slot.label, Math.max(MAX_SLOT_WRAP, baseNeed), SIZE.tick);
+   const labelNeed = Math.max(...lines.map((line) => textWidth(line, SIZE.tick)));
+-  return Math.max(baseNeed, labelNeed) + 8;
++  return Math.max(baseNeed, labelNeed);
++}
++
++/** Minimum horizontal slot width a column needs after wrapping long period labels. */
++function columnNeed(slot: WallSlot) {
++  return rawNeed(slot) + 6;
++}
++
++/** Room needed by dated slots: sum of individual needs, floored by any neighbouring pair's clear pitch. */
++function datedRoomNeed(dated: readonly WallSlot[]) {
++  if (dated.length === 0) return 0;
++  const raw = dated.map(rawNeed);
++  const sum = raw.reduce((total, width) => total + width + 6, 0);
++  let maxPitch = Math.max(raw[0] ?? 0, raw.at(-1) ?? 0);
++  for (let i = 1; i < raw.length; i += 1) {
++    maxPitch = Math.max(maxPitch, ((raw[i - 1] ?? 0) + (raw[i] ?? 0)) / 2 + 4);
++  }
++  return Math.max(sum, dated.length * maxPitch);
+ }
+ 
+ /** The wall at `width` px: always columns on the X-axis, expanding `width` when slots need room. */
+@@ -84,16 +100,16 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
+   const axis = niceAxis(values, { zero: true });
+   const gutter = Math.max(0, ...axis.ticks.map((tick) => textWidth(tick.label, SIZE.tick))) + 10;
+   const split = dated.length > 0 && undated.length > 0;
+-  const needDated = Math.max(0, ...dated.map(columnNeed));
++  const datedRoom = datedRoomNeed(dated);
+   const needUndated = Math.max(0, ...undated.map(columnNeed));
+-  const minRoom = dated.length * needDated + undated.length * needUndated;
++  const minRoom = datedRoom + undated.length * needUndated;
+   const layoutWidth = Math.max(
+     width,
+     Math.ceil(gutter + RIGHT_PAD + (split ? BREAK : 0) + minRoom),
+   );
+   const room = layoutWidth - gutter - RIGHT_PAD - (split ? BREAK : 0);
+   const even = room / Math.max(1, dated.length + undated.length);
+-  const maxUndated = undated.length ? (room - dated.length * needDated) / undated.length : 0;
++  const maxUndated = undated.length ? (room - datedRoom) / undated.length : 0;
+   const undatedSlot = undated.length ? Math.min(maxUndated, Math.max(even, needUndated)) : 0;
+   const datedSlot = dated.length ? (room - undated.length * undatedSlot) / dated.length : 0;
+   const maxGapLines = Math.max(
+diff --git a/web/src/pages/connected/report/leads/liquidityRunway.tsx b/web/src/pages/connected/report/leads/liquidityRunway.tsx
+index e71b8ab17..030455f87 100644
+--- a/web/src/pages/connected/report/leads/liquidityRunway.tsx
++++ b/web/src/pages/connected/report/leads/liquidityRunway.tsx
+@@ -66,7 +66,10 @@ export function runwaySlot(lead: LeadProps): ModuleSlotContent | null {
+       sectionLines: [],
+       indicator: reading.gap ? "gap" : undefined,
+       content: reading.gap ? (
+-        <MissingValue subject={RUNWAY} reason={reading.gap} evidenceHref={href(reading.line)} />
++        <div className="flex min-w-0 flex-col items-start gap-1.5">
++          <MissingValue subject={RUNWAY} reason={reading.gap} evidenceHref={href(reading.line)} />
++          <p className="text-small wrap-anywhere text-text-secondary">{reading.gap}</p>
++        </div>
+       ) : (
+         <div className="flex min-w-0 items-start justify-between gap-2">
+           <div className="min-w-0">
+diff --git a/web/src/pages/connected/runProgressParts.test.tsx b/web/src/pages/connected/runProgressParts.test.tsx
+new file mode 100644
+index 000000000..fae90f0bd
+--- /dev/null
++++ b/web/src/pages/connected/runProgressParts.test.tsx
+@@ -0,0 +1,36 @@
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { ResumedNotice } from "./runProgressParts";
++
++afterEach(cleanup);
++
++it("uses singular grammar when carrying over 1 accepted module and plural otherwise", () => {
++  const { rerender } = render(
++    <ResumedNotice resumedFrom="run-0" retainedModules={["CP-0"]} pathway="credit_snapshot" />,
++  );
++  expect(
++    screen.getByText(
++      "This run resumed from an earlier stopped run, carrying over 1 accepted module without re-running or re-paying for it.",
++    ),
++  ).toBeVisible();
++
++  rerender(
++    <ResumedNotice
++      resumedFrom="run-0"
++      retainedModules={["CP-0", "CP-1"]}
++      pathway="credit_snapshot"
++    />,
++  );
++  expect(
++    screen.getByText(
++      "This run resumed from an earlier stopped run, carrying over 2 accepted modules without re-running or re-paying for them.",
++    ),
++  ).toBeVisible();
++
++  rerender(<ResumedNotice resumedFrom="run-0" retainedModules={[]} pathway="credit_snapshot" />);
++  expect(
++    screen.getByText(
++      "This run resumed from an earlier stopped run without re-running or re-paying for already-accepted modules.",
++    ),
++  ).toBeVisible();
++});
+diff --git a/web/src/pages/connected/runProgressParts.tsx b/web/src/pages/connected/runProgressParts.tsx
+index 34e7a8ae6..2c14807ee 100644
+--- a/web/src/pages/connected/runProgressParts.tsx
++++ b/web/src/pages/connected/runProgressParts.tsx
+@@ -148,7 +148,7 @@ export function ResumedNotice({
+       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+         <p className="text-small text-text-secondary">
+           {count > 0
+-            ? `This run resumed from an earlier stopped run, carrying over ${String(count)} accepted ${count === 1 ? "module" : "modules"} without re-running or re-paying for them.`
++            ? `This run resumed from an earlier stopped run, carrying over ${String(count)} accepted ${count === 1 ? "module" : "modules"} without re-running or re-paying for ${count === 1 ? "it" : "them"}.`
+             : "This run resumed from an earlier stopped run without re-running or re-paying for already-accepted modules."}
+         </p>
+         <TextLink

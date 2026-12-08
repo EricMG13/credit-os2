@@ -11,7 +11,12 @@ import {
   type OutputEntry,
 } from "../publishedReport";
 import type { buildReportView } from "../reportView";
-import { forecastCaseLabel, forecastCaseNames, gridOf, type Grid } from "../visuals/LegacyForecast";
+import {
+  forecastCaseLabel,
+  forecastCaseNames,
+  gridOf,
+  type Grid,
+} from "../visuals/legacyForecastGrid";
 import {
   actualForWritten,
   forecastCoordinate,

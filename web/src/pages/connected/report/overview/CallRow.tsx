@@ -19,7 +19,7 @@ import { moduleBottomLines, moduleState, type ReportView } from "../../reportVie
 import { TextLink } from "../../../run/TextLink";
 import { PublishedSource } from "../PublishedTrace";
 import { decisionActions, type Action, type SpecialistOverview } from "../frontPage";
-import { reportSpecialistOverview } from "../../export/reportExport";
+import { reportSpecialistOverview } from "../../export/reportExportMeta";
 import { plainText, richParts } from "../../richText";
 import { problemSentence } from "../changes/model";
 import { callBlocks, retainedPreviewLead } from "./decision";

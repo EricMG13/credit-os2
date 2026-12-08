@@ -51,8 +51,8 @@ fcf_margin|fcf|revenue|%|fcf margin|fcf / revenue
 fcf_conversion|fcf|ebitda_reported|%|fcf conversion|fcf / ebitda|free cash flow conversion
 revenue_growth|||%|revenue growth|revenue yoy growth|revenue year-over-year growth
 debt_to_cap|total_debt|total_equity|%|debt / cap|debt to capital
-total_debt_to_ebitda|total_debt|ebitda_reported|x|total debt / ebitda
-net_debt_to_ebitda|net_debt|ebitda_reported|x|net debt / ebitda
+total_debt_to_ebitda|total_debt|ebitda_reported|x|total debt / ebitda|gross leverage
+net_debt_to_ebitda|net_debt|ebitda_reported|x|net debt / ebitda|net leverage
 ebitda_to_cash_interest|ebitda_reported|cash_interest|x|ebitda / cash interest""".splitlines()
 _RATIOS = {
     metric: (numerator, denominator, unit, names)
@@ -65,6 +65,8 @@ _STATED_ONLY = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "ebitda_
 _STATED_ONLY_GAP = "Not stated in the calculation register"
 _RATIO_BY_NAME = {name: metric for metric, (_, _, _, names) in _RATIOS.items() for name in names}
 _RATIO_BY_NAME["revenue growth yoy"] = "revenue_growth"
+_RATIO_BY_NAME["interest cover"] = "ebitda_to_cash_interest"
+_RATIO_BY_NAME["interest coverage"] = "ebitda_to_cash_interest"
 _STATEMENTS = {
     "t4.4 income statement": "T4.4",
     "t4.5 cash flow statement": "T4.5",
@@ -87,6 +89,13 @@ _NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[+-]?\.\d+")
 _FRACTION = r"\b(?:fraction|ratio)\b"
 _PERCENT = r"\bpercent(?:age)?\b|%"
 _NEGATED = re.compile(rf"\bnot\b[^.;,\n]{{0,30}}?(?:{_FRACTION}|{_PERCENT})")
+_LTM_HINT = re.compile(r"\bLTM\b", re.IGNORECASE)
+_LTM_QUARTER_PHRASE = re.compile(r"\bLTM\s+Q[1-4](?:\s+\d{4})?(?![A-Za-z])", re.IGNORECASE)
+_PRO_FORMA_HINT = re.compile(r"\bPF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
+_NON_LTM_PERIOD_HINT = re.compile(
+    r"\b(?:9M|PYTD|YTD|PF|FY|Q[1-4]|H[12])(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE
+)
+_STOCK_NUMERATOR_RATIOS = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "debt_to_cap"})
 _CENT = Decimal("0.01")
 _Cohort = tuple[str, str, str, str, str | None]
 _Fields = Mapping[str, str]
@@ -399,6 +408,40 @@ def _stated(cell: PhysicalCell, wording: str, column_unit: str) -> tuple[str, De
     )
 
 
+def _ltm_period_for_date(
+    kind: str,
+    heading: str,
+    fields: _Fields,
+    written_period: str,
+    periods: Mapping[str, ResolvedPeriod],
+) -> str | None:
+    if kind != "T4.9" or not valid_date(written_period):
+        return None
+    matches = [
+        label
+        for label, period in periods.items()
+        if period.period_kind == "LTM" and period.period_end.isoformat() == written_period
+    ]
+    if len(matches) != 1:
+        return None
+    base_hints = (
+        heading,
+        fields.get("formula", ""),
+        fields.get("denominator", ""),
+        fields.get("denominator source", ""),
+    )
+    num_hints = (fields.get("numerator", ""), fields.get("numerator source", ""))
+    if any(_PRO_FORMA_HINT.search(text) for text in (*base_hints, *num_hints)):
+        return None
+    metric = _ratio_metric(heading)
+    checked_hints = base_hints if metric in _STOCK_NUMERATOR_RATIOS else (*base_hints, *num_hints)
+    if any(
+        _NON_LTM_PERIOD_HINT.search(_LTM_QUARTER_PHRASE.sub("", text)) for text in checked_hints
+    ):
+        return None
+    return matches[0] if any(_LTM_HINT.search(text) for text in base_hints) else None
+
+
 class _StatementSource(TypedDict, total=False):
     markdown: str | None
     sections: Sequence[Mapping[str, Any]] | None
@@ -455,7 +498,11 @@ def extract_statements(
             )
             ratio_cell = kind in _RATIO_COLUMNS or unit[0] in {"percent", "multiple"}
             for heading, written_period, raw, declaration in _observations(kind, fields, written):
-                label = match_label(written_period, ends) or written_period
+                label = (
+                    match_label(written_period, ends)
+                    or _ltm_period_for_date(kind, heading, fields, written_period, periods)
+                    or written_period
+                )
                 account = kind == "Coverage data" and _name(heading) in _ACCOUNT_BY_NAME
                 value = None if rejected else _amount(raw, ratio_cell=ratio_cell and not account)
                 gap = None if value is not None else ((status if rejected else raw) or "Blank cell")

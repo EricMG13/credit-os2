@@ -1,4 +1,4 @@
-/* eslint-disable jsx-a11y/no-redundant-roles, jsx-a11y/no-interactive-element-to-noninteractive-role -- explicit table roles keep the table semantics when the parts are drawn as stacked blocks on a phone */
+/* eslint-disable jsx-a11y/no-interactive-element-to-noninteractive-role -- explicit table roles keep the table semantics when the parts are drawn as stacked blocks on a phone */
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { Badge } from "@/components/base/badges/badges";
 import { Check, Copy01, FileSearch02 } from "@untitledui/icons";
@@ -26,6 +26,7 @@ import { AMOUNT, step } from "../visuals/signal/scales";
 import { Legend, type LegendEntry } from "./leads/kit/marks/Legend";
 import { STACK } from "./evidenceKit";
 import { handoffName } from "./evidenceLabels";
+import { StackedEvidenceTable } from "./evidenceTableCells";
 import { Tile } from "./overview/Tile";
 
 export type SourceGroup = { label: string; rows: PublishedRun["evidence"]["sources"] };
@@ -311,154 +312,134 @@ function SourceTable({
           {NO_FILES[group.label] ?? "No file is listed in this group."}
         </p>
       ) : (
-        <div
-          role="region"
-          aria-label={`${group.label}: files`}
-          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-          tabIndex={0}
-          className="cs-mod-table-wrap min-w-0 overflow-x-auto rounded-ds-md border border-border-hairline"
+        <StackedEvidenceTable
+          ariaLabel={`${group.label}: files`}
+          caption={group.label}
+          headings={headings}
+          wrapperClassName="cs-mod-table-wrap"
         >
-          <table role="table" className={STACK.table}>
-            <caption className="sr-only">{group.label}</caption>
-            <thead role="rowgroup" className={STACK.head}>
-              <tr role="row">
-                {headings.map((heading) => (
-                  <th
-                    key={heading}
-                    role="columnheader"
-                    scope="col"
-                    className="px-4 py-3 font-medium"
-                  >
-                    {heading}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody role="rowgroup" className={STACK.body}>
-              {group.rows.map((source) => {
-                const citations = citationsOf(cited, source);
-                const place = places.get(source);
-                const landed = place !== undefined && place === rowTarget;
-                return (
-                  <tr
-                    role="row"
-                    key={source.name}
-                    id={place === undefined ? undefined : sourceRowId(place)}
-                    tabIndex={-1}
-                    aria-current={landed ? "true" : undefined}
-                    className={`${STACK.row} outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${landed ? "bg-surface-selected" : ""}`}
-                  >
-                    <th
-                      role="rowheader"
-                      scope="row"
-                      data-label={headings[0]}
-                      className={`${STACK.cell} font-medium wrap-anywhere text-text-primary`}
-                    >
-                      {source.name}
-                      {source.origin && <FetchedOrigin origin={source.origin} name={source.name} />}
-                      {source.sourceWarning && (
-                        <span className="mt-1 block font-normal text-warning-text">
-                          {source.sourceWarning}
-                        </span>
-                      )}
-                    </th>
-                    <td
-                      role="cell"
-                      data-label={headings[1]}
-                      className={`${STACK.cell} text-text-secondary`}
-                    >
-                      {source.type ? (
-                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                          <span
-                            aria-hidden="true"
-                            data-part="type-dot"
-                            className={cx(
-                              "size-2 shrink-0 rounded-full",
-                              TYPE_DOT[slots.get(source.type) ?? 8],
-                            )}
-                          />
-                          {source.type}
-                        </span>
-                      ) : (
-                        <GapText>Document type n.a.</GapText>
-                      )}
-                    </td>
-                    <td
-                      role="cell"
-                      data-label={headings[2]}
-                      className={`${STACK.cell} whitespace-nowrap text-text-secondary tabular-nums`}
-                    >
-                      {source.documentDate || <GapText>Document date n.a.</GapText>}
-                    </td>
-                    <td
-                      role="cell"
-                      data-label={headings[3]}
-                      className={`${STACK.cell} text-text-secondary`}
-                    >
-                      {citations.length > 0 ? (
-                        <ul className="grid gap-1.5">
-                          {citations.map(({ label, sha, kind, note, count }, index) => (
-                            <li key={`${String(index)}-${label}`} className="grid gap-0.5">
-                              {count > 1 && (
-                                <span className="order-last text-caption text-text-tertiary tabular-nums">
-                                  {`${String(count)} citations`}
+          {group.rows.map((source) => {
+            const citations = citationsOf(cited, source);
+            const place = places.get(source);
+            const landed = place !== undefined && place === rowTarget;
+            return (
+              <tr
+                role="row"
+                key={source.name}
+                id={place === undefined ? undefined : sourceRowId(place)}
+                tabIndex={-1}
+                aria-current={landed ? "true" : undefined}
+                className={`${STACK.row} outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${landed ? "bg-surface-selected" : ""}`}
+              >
+                <th
+                  role="rowheader"
+                  scope="row"
+                  data-label={headings[0]}
+                  className={`${STACK.cell} font-medium wrap-anywhere text-text-primary`}
+                >
+                  {source.name}
+                  {source.origin && <FetchedOrigin origin={source.origin} name={source.name} />}
+                  {source.sourceWarning && (
+                    <span className="mt-1 block font-normal text-warning-text">
+                      {source.sourceWarning}
+                    </span>
+                  )}
+                </th>
+                <td
+                  role="cell"
+                  data-label={headings[1]}
+                  className={`${STACK.cell} text-text-secondary`}
+                >
+                  {source.type ? (
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span
+                        aria-hidden="true"
+                        data-part="type-dot"
+                        className={cx(
+                          "size-2 shrink-0 rounded-full",
+                          TYPE_DOT[slots.get(source.type) ?? 8],
+                        )}
+                      />
+                      {source.type}
+                    </span>
+                  ) : (
+                    <GapText>Document type n.a.</GapText>
+                  )}
+                </td>
+                <td
+                  role="cell"
+                  data-label={headings[2]}
+                  className={`${STACK.cell} whitespace-nowrap text-text-secondary tabular-nums`}
+                >
+                  {source.documentDate || <GapText>Document date n.a.</GapText>}
+                </td>
+                <td
+                  role="cell"
+                  data-label={headings[3]}
+                  className={`${STACK.cell} text-text-secondary`}
+                >
+                  {citations.length > 0 ? (
+                    <ul className="grid gap-1.5">
+                      {citations.map(({ label, sha, kind, note, count }, index) => (
+                        <li key={`${String(index)}-${label}`} className="grid gap-0.5">
+                          {count > 1 && (
+                            <span className="order-last text-caption text-text-tertiary tabular-nums">
+                              {`${String(count)} citations`}
+                            </span>
+                          )}
+                          {kind === "different" ? (
+                            <>
+                              <span>{`Cited as ${label} under a different hash`}</span>
+                              <code className="font-mono text-mono wrap-anywhere text-text-tertiary">
+                                {sha}
+                              </code>
+                            </>
+                          ) : (
+                            <>
+                              <span>{label}</span>
+                              {note !== null && (
+                                <span className="text-caption text-text-tertiary">{note}</span>
+                              )}
+                              {kind === "unhashed" && (
+                                <span className="text-caption text-text-tertiary">
+                                  Matched by file name; the source has no hash
                                 </span>
                               )}
-                              {kind === "different" ? (
-                                <>
-                                  <span>{`Cited as ${label} under a different hash`}</span>
-                                  <code className="font-mono text-mono wrap-anywhere text-text-tertiary">
-                                    {sha}
-                                  </code>
-                                </>
-                              ) : (
-                                <>
-                                  <span>{label}</span>
-                                  {note !== null && (
-                                    <span className="text-caption text-text-tertiary">{note}</span>
-                                  )}
-                                  {kind === "unhashed" && (
-                                    <span className="text-caption text-text-tertiary">
-                                      Matched by file name; the source has no hash
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <GapText>
-                          {scope
-                            ? `No citation in ${moduleName(scope, pathway)} names this file`
-                            : "No citation names this file"}
-                        </GapText>
-                      )}
-                    </td>
-                    <td
-                      role="cell"
-                      data-label={headings[4]}
-                      className={`${STACK.cell} text-text-secondary`}
-                    >
-                      <UsedBy source={source} group={group.label} largest={largest} />
-                    </td>
-                    <td
-                      role="cell"
-                      data-label={headings[5]}
-                      className={`${STACK.cell} font-mono text-mono wrap-anywhere text-text-tertiary`}
-                    >
-                      {source.sha256 ? (
-                        <Hash value={source.sha256} name={source.name} />
-                      ) : (
-                        <GapText>No hash recorded</GapText>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <GapText>
+                      {scope
+                        ? `No citation in ${moduleName(scope, pathway)} names this file`
+                        : "No citation names this file"}
+                    </GapText>
+                  )}
+                </td>
+                <td
+                  role="cell"
+                  data-label={headings[4]}
+                  className={`${STACK.cell} text-text-secondary`}
+                >
+                  <UsedBy source={source} group={group.label} largest={largest} />
+                </td>
+                <td
+                  role="cell"
+                  data-label={headings[5]}
+                  className={`${STACK.cell} font-mono text-mono wrap-anywhere text-text-tertiary`}
+                >
+                  {source.sha256 ? (
+                    <Hash value={source.sha256} name={source.name} />
+                  ) : (
+                    <GapText>No hash recorded</GapText>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </StackedEvidenceTable>
       )}
     </div>
   );

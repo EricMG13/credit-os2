@@ -1161,6 +1161,67 @@ _DURATION_AFTER = re.compile(
 )
 
 
+_PROSE_RATIO_BREAK = re.compile(r"[.;:!?|,()\[\]]")
+_PROSE_RATIO_TRAILING = frozenset(
+    {"of", "at", "to", "by", "for", "in", "on", "from", "with", "vs", "versus"}
+    | {"after", "before", "against"}
+)
+_PROSE_RATIO_BLOCKERS = frozenset(
+    {"was", "were", "is", "are", "be", "fell", "dropped", "drop", "declined", "decline"}
+    | {"decreased", "decrease", "lost", "narrowed", "widened", "reduced", "cut", "down"}
+    | {"loss", "deficit", "outflow", "shortfall", "negative", "minus", "with", "vs", "versus"}
+    | {"after", "before", "against", "compression", "burn", "contraction", "erosion"}
+    | {"drag", "headwind", "dip", "slip"}
+)
+
+
+def _before_currency_minus(before: re.Match[str], base: str) -> bool:
+    curr = (
+        _ends_at(_CURRENCY_BEFORE, base, before.start("n"))
+        if not (before["minus"] or before["open"])
+        else None
+    )
+    pos = curr.start() if curr is not None else -1
+    return (
+        pos > 0
+        and base[pos - 1] in "-\u2212"
+        and (pos < 2 or not (base[pos - 2].isalnum() or base[pos - 2] in "_)"))
+    )
+
+
+def _prose_ratio_annotation(
+    found: re.Match[str],
+    before: re.Match[str],
+    between_end: int,
+    base: str,
+    spans: list[tuple[int, int]],
+) -> bool:
+    """In prose, a parenthetical `%` or `x` right after a short noun phrase anchored on a real
+    figure (`USD 1,534 million of third-quarter net sales (42.6%)`) is a positive ratio
+    annotation, not an accounting negative."""
+    if before["minus"] or _before_currency_minus(before, base):
+        return False
+    if _unit(found["u1"] or found["u2"]) not in ("%", "x"):
+        return False
+    b_start = before.end()
+    if any(a < between_end and b_start < b for a, b in spans):
+        return False
+    phrase = base[b_start:between_end].strip()
+    if not phrase or _PROSE_RATIO_BREAK.search(phrase) or len(phrase.split()) > 6:
+        return False
+    tokens = re.findall(r"[a-z]+", phrase.casefold())
+    if not tokens or tokens[-1] in _PROSE_RATIO_TRAILING:
+        return False
+    return not any(t in _PROSE_RATIO_BLOCKERS for t in tokens) and _is_real_figure(
+        before, base, spans
+    )
+
+
+def _is_bare_prose_year(fig: _Figure) -> bool:
+    """A plain calendar year (`2026`, `2029`) with no unit, currency or sign in prose."""
+    return fig.unit is None and not fig.negative and _is_bare_year(fig)
+
+
 def _figures_with_spans(
     text: str, passage: bool = False, amounts_only: bool = False
 ) -> list[tuple[_Figure, int, int]]:
@@ -1197,16 +1258,22 @@ def _figures_with_spans(
             (found["open"] or bracketed_curr) and found["close"] and not found["minus"]
         )
         # A bracketed figure right after a real figure annotates it when it is a ratio or a
-        # rounding of it: 3,395 (51.6%). Any other bracketed figure is an accounting negative.
+        # rounding of it: 3,395 (51.6%). In prose, a parenthetical ratio right after a short noun
+        # phrase anchored on a real figure (e.g. `USD 1,534 million of net sales (42.6%)`) is also
+        # a positive annotation. Any other bracketed figure is an accounting negative.
+        between_end = curr_pos - 1 if bracketed_curr else found.start()
+        between = base[before.end() : between_end] if before is not None else ""
         annotation = (
             bracketed
             and before is not None
-            and base[before.end() : (curr_pos - 1 if bracketed_curr else found.start())].strip(
-                " \t"
+            and (
+                (
+                    between.strip(" \t") == ""
+                    and _is_real_figure(before, base, spans)
+                    and _is_note_on(found, before, before_negative=before_minus_curr)
+                )
+                or (passage and _prose_ratio_annotation(found, before, between_end, base, spans))
             )
-            == ""
-            and _is_real_figure(before, base, spans)
-            and _is_note_on(found, before, before_negative=before_minus_curr)
         )
         before = found
         before_minus_curr = minus_curr
@@ -1945,8 +2012,12 @@ def _lead_problem(paragraph: list[_Line]) -> str | None:
         return "write a lead of one to 15 words"
     if not body or any(line.text.startswith(_LEAD) for line in body):
         return "write the paragraph immediately after exactly one Lead line"
-    written = _figures(" ".join(line.text for line in body), passage=True)
-    shown = _figures(lead, passage=True)
+    written = [
+        fig
+        for fig in _figures(" ".join(line.text for line in body), passage=True)
+        if not _is_bare_prose_year(fig)
+    ]
+    shown = [fig for fig in _figures(lead, passage=True) if not _is_bare_prose_year(fig)]
     if written and not shown:
         return "include a stated figure from the paragraph in the lead"
     if any(_fidelity_problem(figure, written) is not None for figure in shown):

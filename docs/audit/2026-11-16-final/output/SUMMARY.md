@@ -62,8 +62,8 @@ connected proof are separate from the checkout tests. The [gates and
 release evidence](7-send-off/gates.md) record the build, offline scope,
 native proof, and screen findings.
 
-Use the [first-time work-PC prompt](../../../work-pc/WORK-PC-INIT-PROMPT.md)
-with the full source archive from the final PR. The archive carries a
+Use the [first-time work-PC prompt](../work-pc-init-prompt.md)
+with the full source archive from the final PR. The rehearsal evidence (`7-send-off/evidence/rehearsal/provenance.json`, `installed-tools.log`) records this prompt at its earlier path `docs/work-pc/WORK-PC-INIT-PROMPT.md` with its rehearsal-time hash (`f34263f6…`); the file was edited after the rehearsal and moved here unchanged on 2026-12-08, so its current hash (`bb3fb536…`) differs by design. The archive carries a
 verified hash baseline and the runtime ZIP has its own proof procedure.
 The [rehearsal](7-send-off/prompt-dry-run.md) withheld two exact pins in an
 otherwise complete version catalog. The assistant reported the gaps and

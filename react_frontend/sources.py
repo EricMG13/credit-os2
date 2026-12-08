@@ -8,10 +8,11 @@ import json
 import logging
 import re
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, quote, unquote
 from xml.etree.ElementTree import ParseError
@@ -24,12 +25,42 @@ from deploy_workflow import http_base
 from deploy_workflow.changes import HISTORY_SCHEMA
 from deploy_workflow.library_index import Refused, read_inside
 from deploy_workflow.model.handoff import _pages
+from react_frontend import admission
 
 _LOG = logging.getLogger(__name__)
 PREFIX = "/connected/sources/"
 ADDRESS = re.compile(r"/connected/sources/([^/]+)/([0-9a-f]{64})/([^/]+)")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 GROUPS = ("sources", "unused", "unrecorded")
+
+
+def _build_chip_index(chips: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]]:
+    """Group chip entries by output id in a read-only mapping."""
+    grouped: dict[str, dict[str, Any]] = {}
+    for chip_key, value in chips.items():
+        grouped.setdefault(chip_key.rpartition(":")[0], {})[chip_key] = value
+    return MappingProxyType({oid: MappingProxyType(items) for oid, items in grouped.items()})
+
+
+def _linear_scoped_chips(chips: Mapping[str, Any], outputs: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        chip_key: value
+        for chip_key, value in chips.items()
+        if chip_key.rpartition(":")[0] in outputs
+    }
+
+
+def _scoped_chips(chips: Mapping[str, Any], outputs: Mapping[str, Any]) -> dict[str, Any]:
+    """Scope chips to ``outputs``, caching a read-only index for the active published chips."""
+    index = admission.chip_index(chips, _build_chip_index)
+    if index is None:
+        return _linear_scoped_chips(chips, outputs)
+    scoped_chips: dict[str, Any] = {}
+    for output_id in outputs:
+        bucket = index.get(output_id)
+        if bucket:
+            scoped_chips.update(bucket)
+    return scoped_chips
 
 
 @dataclass(frozen=True)
@@ -335,11 +366,7 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
             ],
         },
         "activity": {},
-        "chips": {
-            chip_key: value
-            for chip_key, value in snapshot.get("chips", {}).items()
-            if chip_key.rpartition(":")[0] in outputs
-        },
+        "chips": _scoped_chips(snapshot.get("chips", {}), outputs),
     }
 
 

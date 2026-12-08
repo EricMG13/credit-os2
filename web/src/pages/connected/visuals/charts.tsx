@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { BulletChart } from "@/components/chart/BulletChart";
 import { ColumnsChart } from "@/components/chart/ColumnsChart";
 import { DumbbellChart } from "@/components/chart/DumbbellChart";
@@ -21,17 +20,12 @@ import {
   rangeTicks,
   signedTicks,
   word,
+  type Frame,
   type Refuse,
   type SourceTable,
 } from "./visualData";
 
-export interface Frame {
-  title: string;
-  note?: string;
-  actions?: ReactNode;
-  /** The title's heading level; h4 unless the figure sits directly under an h2. */
-  as?: "h3" | "h4";
-}
+export type { Frame };
 
 type Descriptor = Record<string, unknown>;
 

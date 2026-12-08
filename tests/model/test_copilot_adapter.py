@@ -1478,6 +1478,240 @@ def test_a_late_completion_through_the_executor_is_disclosed_not_lost(
     assert executor.budget.spent == Decimal("0.00000123456")  # the last call's marker is final
 
 
+def test_compaction_with_extra_usage_before_tool_turn_completes_ok_and_books_all_charges(
+    rig: Rig,
+) -> None:
+    """When foreground compaction emits its own assistant.usage before the resumed tool turn,
+    the adapter waits for the resumed turn's tool invocation, returns ok, and books every charge."""
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    script: list[Step] = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        usage(requestId="req-compact", copilotUsage={"totalNanoAiu": 1000}),
+        Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": None})),
+        said(""),
+        usage(
+            requestId="req-turn",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 2000},
+        ),
+        Invoke("c1", "read_pages", {"file": "a.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "ok" and reply.turn is not None
+    assert [c.name for c in reply.turn.tool_calls] == ["read_pages"]
+    assert reply.billed_usd == Decimal("0.00000003")  # 1000 + 2000 nano-AIU
+
+
+def test_compaction_with_second_usage_and_uncompleted_start_waits_for_tool_turn(rig: Rig) -> None:
+    """Exact live CP-1 turn-28 sequence: compaction_start, a compaction usage, then the resumed
+    tool turn before compaction_complete arrives — waits for the tool handler and sums charges."""
+    from tests.model._compaction import START_CP8
+
+    script: list[Step] = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        usage(requestId="req-compact", copilotUsage={"totalNanoAiu": 1500}),
+        said(""),
+        usage(
+            requestId="req-turn",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 2500},
+        ),
+        Invoke("c1", "read_pages", {"file": "a.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "ok" and reply.turn is not None
+    assert [c.name for c in reply.turn.tool_calls] == ["read_pages"]
+    assert reply.billed_usd == Decimal("0.00000004")  # 1500 + 2500 nano-AIU
+
+
+def test_compaction_with_unreadable_extra_usage_fails_closed(rig: Rig) -> None:
+    """If an extra usage event during compaction has no readable charge, fail closed."""
+    from tests.model._compaction import START_CP8
+
+    script: list[Step] = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        usage(requestId="req-compact"),
+        said(""),
+        usage(
+            requestId="req-turn",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 2500},
+        ),
+        Invoke("c1", "read_pages", {"file": "a.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "sent_unknown" and reply.billed_usd is None
+
+
+def test_compaction_with_pre_compaction_tool_start_isolates_resumed_turn(rig: Rig) -> None:
+    """Bug #4b: if a pre-compaction request emitted a tool.execution_start before compaction
+    ran and resumed with a new tool call (numToolCalls=1), isolate the resumed turn's tool call
+    so parse_events does not fail with 'tool count 2 differs from numToolCalls 1'."""
+    from tests.model._compaction import START_CP8
+
+    script: list[Step] = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        Emit(
+            wire(
+                "tool.execution_start",
+                {"toolCallId": "c-old", "toolName": "read_pages", "arguments": {"file": "a.txt"}},
+            )
+        ),
+        usage(
+            requestId="req-pre",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 1200},
+        ),
+        said(""),
+        usage(
+            requestId="req-resumed",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 2300},
+        ),
+        Invoke("c-new", "read_pages", {"file": "b.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "ok" and reply.turn is not None
+    assert [(c.call_id, c.name) for c in reply.turn.tool_calls] == [("c-new", "read_pages")]
+    assert reply.billed_usd == Decimal("0.000000035")  # 1200 + 2300 nano-AIU
+
+
+def test_opus_uses_long_tier_when_seat_prices_are_within_hold_rates(rig: Rig) -> None:
+    """When the Copilot seat lists claude-opus-5.5 longContext at rates no dearer than the hold
+    table ($8/M input-side, $20/M output), open on long_context without inflating the hold."""
+    rig.ruling.write_text(
+        RULING_TEXT.replace("copilot-sol-medium", "copilot-opus-medium"), encoding="utf-8"
+    )
+    row = {
+        "id": "claude-opus-5.5",
+        "supportedReasoningEfforts": ["medium", "high"],
+        "billing": {
+            "tokenPrices": {
+                "batchSize": 1_000_000,
+                "inputPrice": 400.0,
+                "cacheReadPrice": 20.0,
+                "cacheWritePrice": 500.0,
+                "cacheWrite1hPrice": 800.0,
+                "outputPrice": 2000.0,
+                "longContext": {
+                    "maxPromptTokens": 1_000_000,
+                    "inputPrice": 400.0,
+                    "cacheReadPrice": 20.0,
+                    "cacheWritePrice": 500.0,
+                    "cacheWrite1hPrice": 800.0,
+                    "outputPrice": 2000.0,
+                },
+            }
+        },
+    }
+    rig.client.models = [row]
+    script = [
+        said("ok"),
+        usage(model="claude-opus-5.5", copilotUsage={"totalNanoAiu": 1000}),
+        Idle(),
+    ]
+    adapter = rig.make(script, spec=OPUS, long_context=True)
+    reply = call(adapter, request())
+    assert reply.kind == "ok"
+    assert rig.session.options["context_tier"] == "long_context"
+
+
+def test_opus_refuses_long_tier_when_seat_price_exceeds_hold_rates(rig: Rig) -> None:
+    """Opus stays on the default tier if the seat's longContext price exceeds the hold rates."""
+    rig.ruling.write_text(
+        RULING_TEXT.replace("copilot-sol-medium", "copilot-opus-medium"), encoding="utf-8"
+    )
+    row = {
+        "id": "claude-opus-5.5",
+        "supportedReasoningEfforts": ["medium", "high"],
+        "billing": {
+            "tokenPrices": {
+                "batchSize": 1_000_000,
+                "inputPrice": 400.0,
+                "outputPrice": 2000.0,
+                "longContext": {
+                    "maxPromptTokens": 1_000_000,
+                    "inputPrice": 400.0,
+                    "outputPrice": 3000.0,
+                },
+            }
+        },
+    }
+    rig.client.models = [row]
+    script = [
+        said("ok"),
+        usage(model="claude-opus-5.5", copilotUsage={"totalNanoAiu": 1000}),
+        Idle(),
+    ]
+    adapter = rig.make(script, spec=OPUS, long_context=True)
+    reply = call(adapter, request())
+    assert reply.kind == "ok"
+    assert "context_tier" not in rig.session.options
+
+
+def test_truncated_tool_call_recovery_isolates_resumed_turn(rig: Rig) -> None:
+    """Bug #5: when Copilot CLI intercepts a tool call truncated at the output token limit
+    (without invoking the external handler) and runs a recovery turn in the same exchange, wait
+    for the resumed tool call, isolate it from the truncated attempt, and sum both charges."""
+    script: list[Step] = [
+        usage(
+            requestId="req-trunc",
+            finishReason="length",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 100_384_760_000},
+        ),
+        said(""),
+        Emit(
+            wire(
+                "tool.execution_start",
+                {"toolCallId": "c-trunc", "toolName": "read_pages", "arguments": {}},
+            )
+        ),
+        Emit(
+            wire(
+                "tool.execution_complete",
+                {
+                    "toolCallId": "c-trunc",
+                    "success": False,
+                    "error": {
+                        "message": "Tool call arguments truncated by the model output token limit",
+                        "code": "failure",
+                    },
+                    "toolTelemetry": {"properties": {"wasTruncatedByOutputLimit": "true"}},
+                },
+            )
+        ),
+        usage(
+            requestId="req-recovered",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 103_379_300_000},
+        ),
+        said(""),
+        Invoke("c-ok", "read_pages", {"file": "b.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "ok" and reply.turn is not None
+    assert [(c.call_id, c.name) for c in reply.turn.tool_calls] == [("c-ok", "read_pages")]
+    assert reply.billed_usd == Decimal("2.03764060000")
+
+
 # ---------------------------------------------------------------- release at the module's end
 
 
@@ -2607,3 +2841,188 @@ def test_m06_shutdown_timeout_settles_inflight_complete(
     assert reply.error_class == (
         copilot_adapter.ADAPTER_CLOSED if sent else copilot_adapter.PRE_SEND_FAILURE
     )
+
+
+@pytest.mark.parametrize("case", ["ReplyCut", "SessionError", "KeyReflected"])
+def test_compaction_errors_preserve_pre_cutoff_usage(rig: Rig, case: str) -> None:
+    from deploy_workflow.model.providers import ErrorKind, ProviderError
+    from deploy_workflow.model.turn import Usage
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    def cu(rid: str, nano: int, **kw: Any) -> Emit:
+        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano}, **kw)
+
+    u1 = cu("r1", 1000, inputTokens=100, outputTokens=20)
+    extra = {"finishReason": "length"} if case == "ReplyCut" else {}
+    u2 = cu("r2", 2000, inputTokens=50, outputTokens=10, **extra)
+    start = Emit(wire("session.compaction_start", START_CP8))
+    done = Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": None}))
+    want_u, want_usd = Usage(input_tokens=150, output_tokens=30), Decimal("0.00000003")
+    if case == "KeyReflected":
+        recs = [s.event for s in (start, said(f"secret {TOKEN}"), u1, done, said("ok"), u2)]
+        c = _Call(request(), DIGEST, 0, "medium", 1000.0, 2000.0, "r1")
+        out, raw, _ = rig.make([])._parse_or_sum(c, recs, dump_json(recs).encode(), Redactor())
+        assert isinstance(out, ProviderError) and out.kind is ErrorKind.SENT_CHARGE_USAGE
+        assert out.error_class == "KeyReflected" and raw == _REFLECTED_RAW
+        assert (out.usage, out.billed_usd) == (want_u, want_usd)
+        return
+    err = Emit(wire("session.error", {"errorType": "server", "message": "boom", "statusCode": 502}))
+    tail = [said("cut"), u2] if case == "ReplyCut" else [u2, err]
+    reply = call(rig.make([start, u1, done, *tail, Idle()]), request())
+    assert reply.kind == "sent_usage" and reply.error_class == case
+    assert (reply.usage, reply.billed_usd) == (want_u, want_usd)
+
+
+@pytest.mark.parametrize("case", ["trailing_start", "completed_before_pair", "pre_cost_match"])
+def test_compaction_recovery_pairs_and_pre_compaction_cost(rig: Rig, case: str) -> None:
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    def cu(rid: str, nano: int) -> Emit:
+        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano})
+
+    start = Emit(wire("session.compaction_start", START_CP8))
+    if case == "pre_cost_match":
+        used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": 5_000_000}}
+        done = Emit(
+            wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used})
+        )
+        r0, r1 = cu("r0", 5_000_000), cu("r1", 20_000_000)
+        recs = [s.event for s in (r0, start, done, said("ok"), r1)]
+        compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
+        assert compacted is not None and compacted[2] == Decimal("0.00025")
+        return
+    u1, u2 = cu("r1", 1000), cu("r2", 2000)
+    done = Emit(wire("session.compaction_complete", COMPLETE_CP8))
+    steps = (
+        [u1, u2, start] if case == "trailing_start" else [start, done, said("a"), u1, said("b"), u2]
+    )
+    assert copilot_adapter._compaction_turn([s.event for s in steps], SPEC.model) is None
+    reply = call(rig.make([*steps, Idle()]), request())
+    assert reply.kind == "sent_usage" and reply.error_class == "SecondModelRequest"
+
+
+def _compaction_done(nano: int) -> Emit:
+    from tests.model._compaction import COMPLETE_CP8
+
+    used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": nano}}
+    return Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used}))
+
+
+def test_compaction_turn_last_usage_matching_the_span_charge_is_booked_once() -> None:
+    from tests.model._compaction import START_CP8
+
+    def cu(rid: str, nano: int) -> Emit:
+        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano})
+
+    a, x = cu("a", 1_000_000), cu("b", 5_000_000)
+    steps = [Emit(wire("session.compaction_start", START_CP8)), a, said("ok"), x]
+    recs = [s.event for s in (*steps, _compaction_done(5_000_000))]
+    compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
+    assert compacted is not None
+    assert compacted[2] == Decimal("0.00001")  # A only: X is booked by the compaction record
+
+
+def test_compaction_turn_usage_counts_only_the_usages_left_in_billed() -> None:
+    from deploy_workflow.model.turn import Usage
+    from tests.model._compaction import START_CP8
+
+    def cu(rid: str, nano: int, tokens: int) -> Emit:
+        return usage(
+            requestId=rid,
+            copilotUsage={"totalNanoAiu": nano},
+            inputTokens=tokens,
+            outputTokens=tokens // 10,
+        )
+
+    r0, r1 = cu("r0", 5_000_000, 100), cu("r1", 20_000_000, 7)
+    start = Emit(wire("session.compaction_start", START_CP8))
+    recs = [s.event for s in (start, r0, _compaction_done(5_000_000), said("ok"), r1)]
+    compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
+    assert compacted is not None
+    assert compacted[1] == Usage(input_tokens=7, output_tokens=0)
+    assert compacted[2] == Decimal("0.0002")
+
+
+def test_compaction_turn_every_usage_booked_by_compaction_records_bills_nothing() -> None:
+    from deploy_workflow.model.turn import Usage
+    from tests.model._compaction import START_CP8
+
+    def cu(rid: str) -> Emit:
+        return usage(
+            requestId=rid, copilotUsage={"totalNanoAiu": 5_000_000}, inputTokens=9, outputTokens=1
+        )
+
+    start = Emit(wire("session.compaction_start", START_CP8))
+    steps = [
+        start,
+        cu("a"),
+        _compaction_done(5_000_000),
+        start,
+        cu("b"),
+        _compaction_done(5_000_000),
+    ]
+    compacted = copilot_adapter._compaction_turn([s.event for s in steps], SPEC.model)
+    assert compacted is not None
+    assert (compacted[1], compacted[2]) == (Usage(), Decimal(0))
+
+
+def _cunits(rid: str, nano: int, **kw: Any) -> Emit:
+    return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano}, **kw)
+
+
+def test_compaction_recovery_key_reflected_message_never_carries_the_body(rig: Rig) -> None:
+    from tests.model._compaction import START_CP8
+
+    half_a, half_b = TOKEN[:20], TOKEN[20:]  # a key only once the two messages are joined
+    script = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        said(half_a),
+        said(half_b),
+        _cunits("r1", 1000),
+        said(""),
+        _cunits("r2", 2000, finishReason="tool_calls", numToolCalls=1),
+        Invoke("c1", "read_pages", {"p": 1}),
+        Await(),
+    ]
+    reply = call(rig.make(script, idle_s=5.0, overall_s=30.0), request(tools=(TOOL,)))
+    assert reply.error_class == "KeyReflected"
+    msg = reply.message or ""
+    assert half_a not in msg
+    assert half_b not in msg
+
+
+def test_compaction_charge_of_an_open_span_is_booked_once_across_calls(rig: Rig) -> None:
+    from deploy_workflow.model.handoff import _charge
+    from deploy_workflow.model.pricing import price_usage
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": 1500}}
+    done = Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used}))
+    script = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        _cunits("rc", 1500),
+        said(""),
+        _cunits("rt", 2500, finishReason="tool_calls", numToolCalls=1),
+        Invoke("c1", "read_pages", {"p": 1}),
+        Await(),
+        done,
+        said("ANSWER"),
+        _cunits("r3", 3000),
+        Idle(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    first = call(adapter, request(tools=(TOOL,)))
+    second = call(
+        adapter,
+        request(*tool_turn_history(), Message("tool", "PAGE", tool_call_id="c1"), tools=(TOOL,)),
+        1,
+    )
+
+    def booked(reply: Any) -> Decimal:
+        u = reply.turn.usage if reply.turn is not None else reply.usage
+        priced = price_usage(SPEC.config_id, u, reply.billed_usd)
+        out = _charge(reply, priced, reply.turn, Decimal(0))
+        assert out is not None
+        return out
+
+    assert booked(first) + booked(second) == Decimal("0.00000007")

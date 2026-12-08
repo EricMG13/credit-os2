@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Printer } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { ChartPrintContext } from "@/components/chart/ChartPrintContext";
 import { periodLabel } from "@/utils/periodLabel";
-import { containsReference } from "../publishedReport";
+import type { Mode } from "../api";
+import { containsReference, type Snapshot } from "../publishedReport";
 import { asOfDate } from "../runFigures";
-import { containsRunIdentifier, exportRoute, type ReportExport } from "./reportExport";
+import {
+  containsRunIdentifier,
+  exportRoute,
+  reportExports,
+  type ExportId,
+  type ReportExport,
+} from "./reportExport";
 import "./reportExport.css";
 
 function showHash(hash: string) {
@@ -70,6 +77,7 @@ function PrintPaper({
   const root = useRef<HTMLElement>(null);
   const [layout, setLayout] = useState<"waiting" | "ready" | "failed" | "blocked">("waiting");
   const [attempt, setAttempt] = useState(0);
+  const [printOnReady] = useState(autoPrint);
   const printed = useRef(false);
   useEffect(() => {
     const element = root.current;
@@ -119,7 +127,7 @@ function PrintPaper({
     };
   }, [attempt, privateIds]);
   useEffect(() => {
-    if (!autoPrint) return;
+    if (!printOnReady) return;
     const state: unknown = window.history.state;
     if (
       typeof state === "object" &&
@@ -131,12 +139,12 @@ function PrintPaper({
       delete remaining.reportPrintOnReady;
       window.history.replaceState(remaining, "");
     }
-  }, [autoPrint]);
+  }, [printOnReady]);
   useEffect(() => {
-    if (!autoPrint || layout !== "ready" || printed.current) return;
+    if (!printOnReady || layout !== "ready" || printed.current) return;
     printed.current = true;
     window.print();
-  }, [autoPrint, layout]);
+  }, [printOnReady, layout]);
   const scope = [paper.scope, ...qualifiers].join(" · ");
   const identity = [
     paper.ticker,
@@ -255,7 +263,45 @@ function PrintPaper({
   );
 }
 
-export function ReportExportPreview({
+export function ReportExportRoute({
+  snapshot,
+  folder,
+  mode,
+  exportId,
+  autoPrint = false,
+  onTitle,
+  children,
+}: {
+  snapshot: Snapshot | null | undefined;
+  folder: string;
+  mode: Mode;
+  exportId: ExportId | null;
+  autoPrint?: boolean;
+  onTitle?: (title: { exportId: ExportId | null; issuer: string | null; page: string }) => void;
+  children?: ReactNode;
+}) {
+  const preview = useMemo(() => {
+    if (exportId === null) {
+      return { state: "unavailable", reason: "This PDF format is unavailable." } as const;
+    }
+    return snapshot !== undefined
+      ? reportExports(snapshot, folder, mode).resolve(exportId)
+      : undefined;
+  }, [exportId, snapshot, folder, mode]);
+  const ready = preview?.state === "ready" ? preview : null;
+  const titleIssuer = ready?.document.issuer ?? null;
+  const titlePage = ready?.name ?? "PDF preview";
+  useEffect(() => {
+    onTitle?.({ exportId, issuer: titleIssuer, page: titlePage });
+  }, [onTitle, exportId, titleIssuer, titlePage]);
+  return (
+    <ReportExportPreview key={exportId ?? "unsupported"} report={preview} autoPrint={autoPrint}>
+      {children}
+    </ReportExportPreview>
+  );
+}
+
+function ReportExportPreview({
   report,
   children,
   autoPrint = false,

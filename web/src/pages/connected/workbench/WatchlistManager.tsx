@@ -36,8 +36,7 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
   const { value: account, error: accountError } = useResource(loadAccount);
   const [target, setTarget] = useState<Watchlist>();
   const [draft, setDraft] = useState(EMPTY);
-  const [busy, setBusy] = useState(false);
-  const [issue, setIssue] = useState<Error>();
+  const { busy, issue, setIssue, run } = useCollectionTask("Watchlist request failed.");
   const keys = draft.text
     .split(/\r?\n/)
     .map((part) => part.trim())
@@ -79,18 +78,6 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
     } else setDraft(EMPTY);
   };
   const cancel = edit.bind(null, undefined);
-  const run = async (task: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    setIssue(undefined);
-    try {
-      await task();
-    } catch (error) {
-      setIssue(error instanceof CoverageHttpError ? error : new Error("Watchlist request failed."));
-    } finally {
-      setBusy(false);
-    }
-  };
   const write = (request: string, current?: Watchlist, done?: () => void) =>
     void run(async () => {
       if (tooLarge(request)) {
@@ -229,4 +216,23 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
       </Popover>
     </DialogTrigger>
   );
+}
+
+/** Shared busy/error/runner state for saved views and watchlist collection editors. */
+export function useCollectionTask(fallbackMessage: string) {
+  const [busy, setBusy] = useState(false);
+  const [issue, setIssue] = useState<Error>();
+  const run = async (task: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setIssue(undefined);
+    try {
+      await task();
+    } catch (error) {
+      setIssue(error instanceof CoverageHttpError ? error : new Error(fallbackMessage));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, issue, setIssue, run };
 }

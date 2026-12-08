@@ -299,3 +299,34 @@ describe("Waterfall tick labels", () => {
     });
   });
 });
+
+describe("Waterfall wrapped tspan word spacing", () => {
+  it("keeps spaces between words across wrapped tspan lines in labels, notes, and prior text", () => {
+    const rows: WaterfallRow[] = [
+      {
+        kind: "level",
+        label: "Cash flow after distributions in the cash flow statement",
+        value: 1000,
+        text: "1,000",
+      },
+      {
+        kind: "gap",
+        label: "Other items",
+        reason: "Not supplied in the condensed interim financial statements and notes",
+        prior: {
+          gap: "Not supplied for the comparative prior period financial statements and notes",
+        },
+      },
+    ];
+    const { container } = render(<Waterfall rows={rows} unit="USD m" width={540} />);
+    const labelText = container.querySelector('[data-part="label"]')?.textContent ?? "";
+    expect(labelText).toBe("Cash flow after distributions in the cash flow statement");
+    const reasonText = container.querySelector('[data-part="reason"]')?.textContent ?? "";
+    expect(reasonText).toBe("Not supplied in the condensed interim financial statements and notes");
+    const priorReasonText =
+      container.querySelector('[data-part="prior-reason"]')?.textContent ?? "";
+    expect(priorReasonText).toBe(
+      "Not supplied for the comparative prior period financial statements and notes",
+    );
+  });
+});
