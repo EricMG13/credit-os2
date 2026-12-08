@@ -15,9 +15,11 @@ const INPUT = `flex-1 min-w-64 rounded-ds-sm border border-border-control bg-sur
 const WRAP = "align-top wrap-anywhere whitespace-normal py-2";
 const TH_WRAP = "align-top min-w-36 break-words whitespace-normal py-2";
 const PASSAGE_CAP = 5;
+const ISSUER_PAGE_SIZE = 10;
+const TIMELINE_PAGE_SIZE = 20;
 const CARD = "cs-cov-card col-span-12 grid min-w-0 gap-4";
 const HDR = "flex flex-wrap items-center justify-between gap-2";
-const H3 = "text-base font-semibold text-text-primary";
+const H2 = "text-base font-semibold text-text-primary";
 const MUTED = "text-small text-text-small-strong";
 const MARK = "rounded-ds-xs bg-action-subtle-hover px-0.5 text-text-primary";
 const TERT = { size: "sm" as const, color: "tertiary" as const, className: FOCUS };
@@ -41,6 +43,62 @@ function Highlight({ text, terms }: { text: string; terms: readonly string[] }) 
   return <>{out}</>;
 }
 
+function PaginationBar({
+  label,
+  page,
+  totalPages,
+  start,
+  end,
+  total,
+  onPageChange,
+}: {
+  label: string;
+  page: number;
+  totalPages: number;
+  start: number;
+  end: number;
+  total: number;
+  onPageChange: (nextPage: number) => void;
+}) {
+  if (totalPages <= 1) return null;
+  return (
+    <nav
+      aria-label={`${label} pagination`}
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3 text-small"
+    >
+      <p aria-live="polite" className={`${MUTED} tabular-nums`}>
+        {`Page ${String(page)} of ${String(totalPages)} · ${String(start + 1)}–${String(end)} of ${String(total)}`}
+      </p>
+      <div className="flex items-center gap-2">
+        <Button
+          size="sm"
+          color="secondary"
+          className={FOCUS}
+          isDisabled={page <= 1}
+          aria-label={`Previous page of ${label}`}
+          onPress={() => {
+            onPageChange(Math.max(1, page - 1));
+          }}
+        >
+          Previous
+        </Button>
+        <Button
+          size="sm"
+          color="secondary"
+          className={FOCUS}
+          isDisabled={page >= totalPages}
+          aria-label={`Next page of ${label}`}
+          onPress={() => {
+            onPageChange(Math.min(totalPages, page + 1));
+          }}
+        >
+          Next
+        </Button>
+      </div>
+    </nav>
+  );
+}
+
 type Props = {
   data: QueryPayload;
   showRec: boolean;
@@ -58,13 +116,40 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
     search,
     showRec,
   );
+  const externalKey = [showRec ? "1" : "0", data.rows.map((r) => r.key).join("\0")].join("\u0001");
+  const [prevExternal, setPrevExternal] = useState(externalKey);
+  const [gridPage, setGridPage] = useState(1);
+  const [timelinePage, setTimelinePage] = useState(1);
+  if (prevExternal !== externalKey) {
+    setPrevExternal(externalKey);
+    setGridPage(1);
+    setTimelinePage(1);
+  }
+  const updateSearch = (next: string) => {
+    setSearch(next);
+    setGridPage(1);
+    setTimelinePage(1);
+  };
+
+  const gridTotalPages = Math.max(1, Math.ceil(shown.length / ISSUER_PAGE_SIZE));
+  const currentGridPage = Math.min(gridPage, gridTotalPages);
+  const gridStart = (currentGridPage - 1) * ISSUER_PAGE_SIZE;
+  const gridEnd = Math.min(shown.length, gridStart + ISSUER_PAGE_SIZE);
+  const pagedShown = shown.slice(gridStart, gridEnd);
+
+  const tlTotalPages = Math.max(1, Math.ceil(items.length / TIMELINE_PAGE_SIZE));
+  const currentTlPage = Math.min(timelinePage, tlTotalPages);
+  const tlStart = (currentTlPage - 1) * TIMELINE_PAGE_SIZE;
+  const tlEnd = Math.min(items.length, tlStart + TIMELINE_PAGE_SIZE);
+  const pagedItems = items.slice(tlStart, tlEnd);
+
   const gridRegion = scrollRegion(true, "Qualitative research grid");
 
   return (
-    <div className="grid grid-cols-12 gap-4">
+    <div className="grid min-w-0 grid-cols-12 gap-4">
       <section className={CARD} aria-label="Structured research grid">
         <div className={HDR}>
-          <h3 className={H3}>Structured research grid</h3>
+          <h2 className={H2}>Structured research grid</h2>
           <p role="status" aria-live="polite" className={`${MUTED} tabular-nums`}>
             {status}
           </p>
@@ -79,14 +164,14 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
             maxLength={MAX_SEARCH}
             value={search}
             onChange={(e) => {
-              setSearch(e.target.value);
+              updateSearch(e.target.value);
             }}
             placeholder="Literal filter (e.g. liquidity, covenant)"
             autoComplete="off"
             className={INPUT}
           />
           {search.length > 0 && (
-            <Button {...TERT} onPress={setSearch.bind(null, "")}>
+            <Button {...TERT} onPress={updateSearch.bind(null, "")}>
               Clear search
             </Button>
           )}
@@ -110,7 +195,7 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
                 </tr>
               </thead>
               <tbody>
-                {shown.map(({ entry: e }) => {
+                {pagedShown.map(({ entry: e }) => {
                   const isSearching = terms.length > 0;
                   const isExpanded = Boolean(expanded[e.key]);
                   const plainPassages = e.passages.map((p) => plainText(p));
@@ -214,10 +299,21 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
             </table>
           </div>
         )}
+        {!(terms.length > 0 && shown.length === 0) && (
+          <PaginationBar
+            label="Structured research grid"
+            page={currentGridPage}
+            totalPages={gridTotalPages}
+            start={gridStart}
+            end={gridEnd}
+            total={shown.length}
+            onPageChange={setGridPage}
+          />
+        )}
       </section>
       <section className={CARD} aria-label="Catalyst and decision timeline">
         <div className={HDR}>
-          <h3 className={H3}>Catalyst & decision timeline</h3>
+          <h2 className={H2}>Catalyst & decision timeline</h2>
           <span className={`${MUTED} tabular-nums`}>{milestoneCount}</span>
         </div>
         {disclosures.length > 0 && (
@@ -230,33 +326,44 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
           </Alert>
         )}
         {items.length ? (
-          <ol className="divide-y divide-border-hairline text-small">
-            {items.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
-                <time
-                  dateTime={/^\d{4}-\d{2}-\d{2}/.test(item.date) ? item.date : undefined}
-                  className="font-medium text-text-primary tabular-nums"
-                >
-                  {item.date}
-                </time>
-                <span className="inline-flex flex-wrap items-center gap-1">
-                  <IssuerNameLink name={item.issuerName} folder={item.runFolder} />
-                  <IssuerDetailsButton
-                    name={item.issuerName}
-                    onOpen={(ev) => {
-                      onIssuer(item.issuerKey, { target: ev.currentTarget });
-                    }}
-                  />
-                </span>
-                <Badge size="sm" color="gray">
-                  {item.category}
-                </Badge>
-                <span className="text-text-primary">
-                  <Highlight text={item.summary} terms={terms} />
-                </span>
-              </li>
-            ))}
-          </ol>
+          <>
+            <ol start={tlStart + 1} className="divide-y divide-border-hairline text-small">
+              {pagedItems.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
+                  <time
+                    dateTime={/^\d{4}-\d{2}-\d{2}/.test(item.date) ? item.date : undefined}
+                    className="font-medium text-text-primary tabular-nums"
+                  >
+                    {item.date}
+                  </time>
+                  <span className="inline-flex flex-wrap items-center gap-1">
+                    <IssuerNameLink name={item.issuerName} folder={item.runFolder} />
+                    <IssuerDetailsButton
+                      name={item.issuerName}
+                      onOpen={(ev) => {
+                        onIssuer(item.issuerKey, { target: ev.currentTarget });
+                      }}
+                    />
+                  </span>
+                  <Badge size="sm" color="gray">
+                    {item.category}
+                  </Badge>
+                  <span className="text-text-primary">
+                    <Highlight text={item.summary} terms={terms} />
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <PaginationBar
+              label="Catalyst and decision timeline"
+              page={currentTlPage}
+              totalPages={tlTotalPages}
+              start={tlStart}
+              end={tlEnd}
+              total={items.length}
+              onPageChange={setTimelinePage}
+            />
+          </>
         ) : (
           <p className={MUTED}>No dated catalysts or decision milestones in active scope.</p>
         )}

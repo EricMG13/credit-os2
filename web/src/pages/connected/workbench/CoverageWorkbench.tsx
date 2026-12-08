@@ -96,9 +96,9 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
   return (
     <section className="cs-cov-card min-w-0" aria-label="Scope summary">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h3 aria-live="polite" className="text-base font-semibold text-text-primary tabular-nums">
+        <h2 aria-live="polite" className="text-base font-semibold text-text-primary tabular-nums">
           {data.totalCount} {data.totalCount === 1 ? "issuer" : "issuers"} in scope
-        </h3>
+        </h2>
         <p className="text-small text-text-small-strong tabular-nums">
           Showing {rows.length} · Excluded {ex.unverified} unverified, {ex.preview} preview,{" "}
           {ex.missing} missing
@@ -835,7 +835,7 @@ export function CoverageWorkbench(props: WorkbenchEntry) {
   return (
     <>
       <PageHeader title="Coverage" />
-      <section className="mt-6 grid gap-4" aria-label="Coverage workbench">
+      <section className="mt-6 grid min-w-0 gap-4" aria-label="Coverage workbench">
         {meta && (!canLoadView || saved.value !== undefined || saved.error) ? (
           <>
             {viewId && !saved.value && <Alert tone="warning" title="Saved view unavailable" />}

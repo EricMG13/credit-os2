@@ -88,7 +88,7 @@ export function MonitorKpiRow({
     <div className="cs-cov-card grid grid-cols-4 divide-x divide-border-hairline">
       {tiles.map(([title, ...lines]) => (
         <section key={title} className="min-w-0 space-y-1.5 p-3 text-small tabular-nums">
-          <h3 className="font-semibold text-text-primary">{title}</h3>
+          <h2 className="font-semibold text-text-primary">{title}</h2>
           {lines.filter(Boolean).map((line, i) => (
             <p key={i} className={i === 2 && !fund ? "text-text-small-strong" : undefined}>
               {line}

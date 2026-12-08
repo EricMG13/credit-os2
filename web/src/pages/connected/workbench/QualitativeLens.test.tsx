@@ -318,3 +318,81 @@ it("strips inline markdown in search haystack so terms spanning bold boundaries 
     "Allison",
   ]);
 });
+
+it("uses h2 section headings (no h1->h3 skip) and paginates issuers and timeline milestones with page-1 reset on filter change", () => {
+  const rows = Array.from({ length: 12 }, (_, idx) => ({
+    key: `iss-${String(idx + 1).padStart(2, "0")}`,
+    name: `Issuer ${String(idx + 1).padStart(2, "0")}`,
+    runAsOf: `2026-01-${String((idx % 20) + 1).padStart(2, "0")}`,
+    qualitativeText:
+      idx === 11 ? "Specialtarget passage for twelve." : `Routine note ${String(idx + 1)}.`,
+    events: [
+      {
+        "Event date": `2026-02-${String(idx + 1).padStart(2, "0")}`,
+        Event: `Catalyst A${String(idx + 1)}`,
+        Status: "Scheduled",
+      },
+      {
+        "Event date": `2026-03-${String(idx + 1).padStart(2, "0")}`,
+        Event: `Catalyst B${String(idx + 1)}`,
+        Status: "Scheduled",
+      },
+    ],
+  }));
+  renderLens(rows);
+  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const tl = screen.getByRole("region", { name: "Catalyst and decision timeline" });
+  expect(
+    within(grid).getByRole("heading", { level: 2, name: "Structured research grid" }),
+  ).toBeVisible();
+  expect(
+    within(tl).getByRole("heading", { level: 2, name: "Catalyst & decision timeline" }),
+  ).toBeVisible();
+
+  // Grid paginates 10 issuers per page with crisp accessible Previous / Next controls.
+  const gridNav = within(grid).getByRole("navigation", {
+    name: "Structured research grid pagination",
+  });
+  expect(within(gridNav).getByText("Page 1 of 2 · 1–10 of 12")).toBeVisible();
+  const gridPrev = within(gridNav).getByRole("button", { name: /Previous/i });
+  const gridNext = within(gridNav).getByRole("button", { name: /Next/i });
+  expect(gridPrev).toBeDisabled();
+  expect(gridPrev).toHaveClass("min-h-8");
+  expect(gridNext).toBeEnabled();
+  expect(gridNext).toHaveClass("min-h-8");
+  expect(within(grid).getByText("Issuer 01")).toBeVisible();
+  expect(within(grid).queryByText("Issuer 11")).toBeNull();
+
+  fireEvent.click(gridNext);
+  expect(within(gridNav).getByText("Page 2 of 2 · 11–12 of 12")).toBeVisible();
+  expect(within(grid).getByText("Issuer 11")).toBeVisible();
+  expect(within(grid).getByText("Issuer 12")).toBeVisible();
+  expect(within(grid).queryByText("Issuer 01")).toBeNull();
+  expect(gridNext).toBeDisabled();
+  expect(gridPrev).toBeEnabled();
+
+  // Timeline paginates 20 milestones per page (12 * 3 = 36 total).
+  const tlNav = within(tl).getByRole("navigation", {
+    name: "Catalyst and decision timeline pagination",
+  });
+  expect(within(tlNav).getByText("Page 1 of 2 · 1–20 of 36")).toBeVisible();
+  fireEvent.click(within(tlNav).getByRole("button", { name: /Next/i }));
+  expect(within(tlNav).getByText("Page 2 of 2 · 21–36 of 36")).toBeVisible();
+
+  // Changing the search resets both grid and timeline cleanly to page 1.
+  const input = screen.getByLabelText("Search passages");
+  fireEvent.change(input, { target: { value: "Specialtarget" } });
+  expect(within(grid).getByText("Issuer 12")).toBeVisible();
+  expect(within(grid).queryByRole("navigation", { name: /pagination/i })).toBeNull();
+  fireEvent.change(input, { target: { value: "" } });
+  expect(
+    within(
+      within(grid).getByRole("navigation", { name: "Structured research grid pagination" }),
+    ).getByText("Page 1 of 2 · 1–10 of 12"),
+  ).toBeVisible();
+  expect(
+    within(
+      within(tl).getByRole("navigation", { name: "Catalyst and decision timeline pagination" }),
+    ).getByText("Page 1 of 2 · 1–20 of 36"),
+  ).toBeVisible();
+});

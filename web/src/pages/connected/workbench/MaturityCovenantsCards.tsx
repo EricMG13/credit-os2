@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
@@ -116,12 +117,37 @@ function groupBars(rows: readonly QueryRow[]) {
   });
 }
 
+const HEADROOM_RE = /^([+\-−–]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?)\s*(.*)$/;
+const CAVEAT_INLINE_LIMIT = 28;
+const POPOVER_CLS =
+  "z-40 w-80 max-w-[calc(100vw-2rem)] rounded-ds-md border border-border-hairline bg-surface-card p-3 text-text-primary shadow-2";
+
+function parseHeadroomParts(raw: string) {
+  const paren = /^\(([^()+\-−–]+)\)$/.exec(raw)?.[1]?.trim();
+  const body = paren ?? raw;
+  if (readDecimal(body)) return { num: paren ? `-${body}` : body, suffix: "" };
+  const match = HEADROOM_RE.exec(body);
+  if (!match?.[1] || !readDecimal(match[1])) return null;
+  return { num: paren ? `-${match[1]}` : match[1], suffix: (match[2] ?? "").trim() };
+}
+
 function formatHeadroom(t: CovTest) {
-  if (t.applies !== true || String(t.headroom ?? "").trim() === "") return "–";
+  if (t.applies === false) return "–";
+  const raw = String(t.headroom ?? "").trim();
+  if (!raw) return "–";
+  const parsed = parseHeadroomParts(raw);
+  if (!parsed) return "–";
   const u = safeUnit(t.unit);
-  const f = displayNumber(String(t.headroom), u, "table");
+  const inlineUnit = parsed.suffix ? safeUnit(parsed.suffix) : "";
+  if (parsed.suffix && (!inlineUnit || (u && u !== inlineUnit))) return "–";
+  const effectiveUnit = u || inlineUnit;
+  const f = displayNumber(parsed.num, effectiveUnit, "table");
   const out =
-    u === "x" ? f.replace(/x(\)?)$/, "×$1") : u === "%" ? f.replace(/%(\)?)$/, "pp$1") : f;
+    effectiveUnit === "x"
+      ? f.replace(/x(\)?)$/, "×$1")
+      : effectiveUnit === "%" && (u === "%" || /^pp$/i.test(parsed.suffix))
+        ? f.replace(/%(\)?)$/, "pp$1")
+        : f;
   return serviceText(out);
 }
 
@@ -140,6 +166,9 @@ function reportedLeverage(row: QueryRow, t: CovTest) {
     : null;
 }
 const COMP_TAG = <span className="cs-cov-computed">computed</span>;
+const humanizeGap = (raw?: string | null) =>
+  serviceText((raw || "Not supplied").replace(/\bas_of\b/gi, "as-of"));
+
 function liqCell(m: QueryRow["maturities"]) {
   if (m?.coverage_24m_status === "computed" && m.coverage_24m_ratio != null)
     return (
@@ -149,11 +178,11 @@ function liqCell(m: QueryRow["maturities"]) {
       </span>
     );
   if (m?.coverage_24m_status === "No maturities due within 24M") return m.coverage_24m_status;
-  const gap = serviceText(m?.coverage_24m_gap || "Not supplied");
+  const gap = humanizeGap(m?.coverage_24m_gap);
   return (
     <span className={INL}>
       {badge("gap", "24M liquidity withheld")}
-      <span className="text-caption text-text-small-strong">{gap}</span>
+      <span className="max-w-60 text-caption leading-snug text-text-small-strong">{gap}</span>
     </span>
   );
 }
@@ -191,22 +220,56 @@ const linkTh = (r: QueryRow, onIssuer: OnIss) => (
     </span>
   </th>
 );
-const riskTable = (label: string, hdr: string, body: ReactNode) => (
-  <div className="cs-cov-table-wrap" {...scrollRegion(true, label)}>
-    <table className="cs-cov-table tabular-nums" aria-label={label}>
-      <thead>
-        <tr>
-          {hdr.split("|").map((x) => (
-            <th key={x} scope="col">
-              {x}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>{body}</tbody>
-    </table>
-  </div>
-);
+function RiskTable({ label, hdr, children }: { label: string; hdr: string; children: ReactNode }) {
+  const wrapper = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+
+  useEffect(() => {
+    const node = wrapper.current;
+    if (!node) return;
+    const update = () => {
+      setScrollable(node.scrollWidth > node.clientWidth);
+    };
+    const frame = requestAnimationFrame(update);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(node);
+    if (node.firstElementChild) observer?.observe(node.firstElementChild);
+    window.addEventListener("resize", update);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [label]);
+
+  return (
+    <div className="grid min-w-0 gap-1.5">
+      {scrollable && (
+        <p className="text-caption text-text-small-strong">
+          Scroll horizontally to see every column.
+        </p>
+      )}
+      <div
+        ref={wrapper}
+        className="cs-cov-table-wrap w-full max-w-full overflow-x-auto"
+        {...scrollRegion(true, label)}
+      >
+        <table className="cs-cov-table tabular-nums" aria-label={label}>
+          <thead>
+            <tr>
+              {hdr.split("|").map((x) => (
+                <th key={x} scope="col">
+                  {x}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>{children}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 type WallItem = { period: string; gaps: string[]; total: string | null; operands: TraceOperand[] };
 const gapOf = (i: WallItem) =>
@@ -242,7 +305,7 @@ function wallCol(i: WallItem, max: number, unit: string, onTrace?: OnTrc) {
   );
 }
 
-const W_MUT = `${WRAP} text-text-small-strong`;
+const W_MUT = `${WRAP} max-w-52 text-text-small-strong`;
 const C_GRP = "flex flex-wrap items-center gap-2 text-caption font-semibold text-text-small-strong";
 const C_UL = "flex min-w-max items-end gap-3 px-1 py-1 text-caption tabular-nums";
 const W_SCR = scrollRegion(true, "Maturity wall chart");
@@ -255,6 +318,7 @@ const COV_GAP_LABELS: Record<string, string> = {
   test_date: "test date not stated",
   waiver_status: "waiver status not stated",
   applies: "applicability not stated",
+  does_not_apply: "does not apply",
 };
 
 function formatCovGap(raw: string): string {
@@ -262,10 +326,46 @@ function formatCovGap(raw: string): string {
     .split(";")
     .map((part) => {
       const token = part.trim();
-      return COV_GAP_LABELS[token] ?? token;
+      return COV_GAP_LABELS[token] ?? token.replace(/\bas_of\b/gi, "as-of");
     })
     .filter(Boolean)
     .join("; ");
+}
+
+function CaveatPopover({
+  issuerName,
+  testName,
+  message,
+}: {
+  issuerName: string;
+  testName: string;
+  message: string;
+}) {
+  const parts = message
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const label = parts.length > 1 ? `Caveat (${String(parts.length)})` : "Caveat";
+  return (
+    <DialogTrigger>
+      <Button
+        size="sm"
+        color="secondary"
+        className="min-h-8 min-w-8 px-2 py-1 text-caption"
+        aria-label={`View caveat for ${issuerName} ${testName}`}
+      >
+        {label}
+      </Button>
+      <Popover placement="bottom end" className={POPOVER_CLS}>
+        <Dialog aria-label={`${testName} caveat`} className="grid gap-1.5 outline-none">
+          <p className="text-caption font-semibold text-text-primary">Covenant caveat</p>
+          <p className="text-small leading-relaxed whitespace-normal text-text-small-strong">
+            {message}
+          </p>
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
+  );
 }
 
 function covRowEl(row: QueryRow, t: CovTest, i: number, onIssuer: OnIss, onTrace?: OnTrc) {
@@ -276,16 +376,28 @@ function covRowEl(row: QueryRow, t: CovTest, i: number, onIssuer: OnIss, onTrace
     : t.applies === false
       ? "Does not apply"
       : "Not assessed";
+  const testName = serviceText(t.name || "–");
+  const gapEl =
+    gap &&
+    (msg.length > CAVEAT_INLINE_LIMIT ? (
+      <CaveatPopover
+        issuerName={written(row.name)}
+        testName={serviceText(t.name || "Covenant")}
+        message={msg}
+      />
+    ) : (
+      badge("gray", msg)
+    ));
   const wv = serviceText([t.waiver_status, t.test_date].filter(Boolean).join(" · ") || "–");
   const tLbl = `Trace ${written(row.name)} ${serviceText(t.name || "covenant")}`;
   return (
     <tr key={`${row.key}-${String(i)}`}>
       {linkTh(row, onIssuer)}
-      <td>{serviceText(t.name || "–")}</td>
+      <td className={`${WRAP} max-w-52`}>{testName}</td>
       <td>{t.test_direction ?? "–"}</td>
       <td>{fmtNum(t.threshold, t.unit)}</td>
       <td>{fmtNum(t.current, t.unit)}</td>
-      {wrapTd(formatHeadroom(t), meterEl(t), gap && badge("gray", msg))}
+      {wrapTd(formatHeadroom(t), meterEl(t), gapEl)}
       {mk ? wrapTd(mk.v, badge("gap", mk.lbl)) : <td>–</td>}
       <td className={W_MUT}>{wv}</td>
       <td>{traceBtn(row.traceId, tLbl, onTrace) ?? "–"}</td>
@@ -319,7 +431,10 @@ export function MaturityCovenantsCards({ rows, onIssuer, onTrace }: Props) {
   ));
   const wallBody = (
     <div className="grid min-w-0 gap-4">
-      <div className="cs-cov-table-wrap grid min-w-0 gap-4" {...W_SCR}>
+      <div
+        className="cs-cov-table-wrap grid min-w-0 w-full max-w-full gap-4 overflow-x-auto"
+        {...W_SCR}
+      >
         {groupBars(matRows).map((g) => (
           <div key={g.unit} className="grid min-w-0 gap-2">
             <div className={C_GRP}>
@@ -329,10 +444,16 @@ export function MaturityCovenantsCards({ rows, onIssuer, onTrace }: Props) {
           </div>
         ))}
       </div>
-      {riskTable("Maturity and liquidity table", MAT_HDR, matBody)}
+      <RiskTable label="Maturity and liquidity table" hdr={MAT_HDR}>
+        {matBody}
+      </RiskTable>
     </div>
   );
-  const covTbl = riskTable("Covenants and headroom table", COV_HDR, covList);
+  const covTbl = (
+    <RiskTable label="Covenants and headroom table" hdr={COV_HDR}>
+      {covList}
+    </RiskTable>
+  );
   return (
     <WorkbenchBentoRow>
       {matRows.length > 0 && card12("Maturity & liquidity wall", matSub, "chart", wallBody)}

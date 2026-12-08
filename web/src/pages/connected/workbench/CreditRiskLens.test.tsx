@@ -181,7 +181,7 @@ it("renders Base → Downside dumbbells, null domain math, chart negatives, Trac
   expect(onTrace).toHaveBeenCalledWith("issuer-north", "rev", expect.any(Element));
 });
 
-it("formats raw covenant gap_reason snake_case tokens into human-readable prose", () => {
+it("formats raw covenant gap_reason snake_case tokens into human-readable prose inside a compact popover while binding stated numeric headroom", () => {
   const gapRows: QueryRow[] = [
     {
       key: "alsn",
@@ -196,6 +196,23 @@ it("formats raw covenant gap_reason snake_case tokens into human-readable prose"
             waiver_status: null,
             gap_reason: "test_date; waiver_status; applies",
           }),
+          cov("Total leverage", "x", "+2.60x", {
+            bullet_eligible: false,
+            applies: undefined,
+            gap_reason: "test_date",
+          }),
+          cov("Interest cushion", "", "47.3%", {
+            bullet_eligible: true,
+            applies: true,
+          }),
+          cov("Breached leverage", "x", "(0.50x)", {
+            bullet_eligible: true,
+            applies: true,
+          }),
+          cov("Malformed ratio", "x", "20 trailing", {
+            bullet_eligible: false,
+            applies: true,
+          }),
         ],
       },
     },
@@ -205,9 +222,82 @@ it("formats raw covenant gap_reason snake_case tokens into human-readable prose"
   );
   const covCard = reg("Covenants & headroom");
   expect(
-    within(covCard).getByText(
+    within(covCard).getByRole("heading", { level: 2, name: "Covenants & headroom" }),
+  ).toBeVisible();
+  expect(within(covCard).getByText("4.66×")).toBeVisible();
+  expect(within(covCard).getByText("+2.60×")).toBeVisible();
+  expect(within(covCard).getByText("47.3%")).toBeVisible();
+  expect(within(covCard).getByText("(0.50×)")).toBeVisible();
+  expect(within(covCard).queryByText("20 trailing")).toBeNull();
+  expect(covCard.textContent).not.toMatch(/test_date|waiver_status/);
+  // Long multi-part caveat moves out of the stretched table cell into a compact popover.
+  expect(
+    within(covCard).queryByText(
+      "test date not stated; waiver status not stated; applicability not stated",
+    ),
+  ).toBeNull();
+  const caveatTrigger = within(covCard).getByRole("button", {
+    name: /View caveat for Allison Transmission First-lien net leverage/i,
+  });
+  expect(caveatTrigger).toHaveClass("min-h-8");
+  fireEvent.click(caveatTrigger);
+  const dialog = screen.getByRole("dialog", { name: "First-lien net leverage caveat" });
+  expect(
+    within(dialog).getByText(
       "test date not stated; waiver status not stated; applicability not stated",
     ),
   ).toBeVisible();
-  expect(covCard.textContent).not.toMatch(/test_date|waiver_status/);
+  expect(dialog.textContent).not.toMatch(/test_date|waiver_status/);
+});
+
+it("surfaces concise 24M liquidity withheld reason and shows horizontal scroll affordance when table overflows", async () => {
+  let clientWidth = 800;
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => clientWidth);
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(() => 1932);
+  const overflowRows: QueryRow[] = [
+    {
+      key: "alsn",
+      name: "Allison Transmission",
+      runState: "Delivered",
+      maturities: {
+        annual_bars: [bar("FY2027", "500", "US$m")],
+        stacked_by_seniority: false,
+        total_liquidity: "1500",
+        liquidity_unit: "US$m",
+        coverage_24m_status: "withheld",
+        coverage_24m_ratio: null,
+        coverage_24m_gap: "Annual maturities cannot prove 24M coverage from this as_of date",
+      },
+      covenants: {
+        tests: [cov("Net leverage", "x", "2.60x")],
+      },
+    },
+  ];
+  render(
+    <CreditRiskLens
+      snapshotRevision="rev"
+      onIssuer={vi.fn()}
+      onTrace={vi.fn()}
+      rows={overflowRows}
+    />,
+  );
+  const workspace = reg("Credit risk workspace");
+  expect(workspace).toHaveClass("min-w-0");
+  const matCard = reg("Maturity & liquidity wall");
+  expect(within(matCard).getByText("24M liquidity withheld")).toBeVisible();
+  expect(
+    within(matCard).getByText("Annual maturities cannot prove 24M coverage from this as-of date"),
+  ).toBeVisible();
+  const covWrap = reg("Covenants and headroom table");
+  expect(covWrap).toHaveClass("overflow-x-auto");
+  expect(covWrap.tabIndex).toBe(0);
+  const covCard = reg("Covenants & headroom");
+  expect(
+    await within(covCard).findByText("Scroll horizontally to see every column."),
+  ).toBeVisible();
+  expect(within(covCard).getByText("2.60×")).toBeVisible();
+  clientWidth = 2000;
+  fireEvent(window, new Event("resize"));
+  expect(within(covCard).queryByText("Scroll horizontally to see every column.")).toBeNull();
+  vi.restoreAllMocks();
 });

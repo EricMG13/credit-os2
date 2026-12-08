@@ -97,7 +97,7 @@ export function MonitorScorecardCard({
           .sort((a, b) => a.sector.localeCompare(b.sector))
           .map(({ sector, means, total }) => (
             <div key={sector}>
-              <h4 className="text-small font-semibold">{serviceText(sector)}</h4>
+              <h3 className="text-small font-semibold">{serviceText(sector)}</h3>
               <FactorList means={means} total={total} sector={sector} onTrace={onTrace} />
             </div>
           ))}
@@ -117,6 +117,34 @@ function FactorList({
   sector: string;
   onTrace?: TraceAction;
 }) {
+  if (means.every((m) => m.mean === null)) {
+    const withheldReason =
+      total < 3
+        ? `Sector mean withheld (n = ${String(total)} < 3) · Supplied counts only`
+        : "Sector mean withheld (fewer than 3 numeric factor scores) · Supplied counts only";
+    return (
+      <div className="grid gap-1.5 pt-1">
+        <p className="text-caption text-text-small-strong">{withheldReason}</p>
+        <ul className="grid grid-cols-1 gap-x-4 divide-y divide-border-hairline text-small sm:grid-cols-2">
+          {means.map(({ label, count }) => (
+            <li
+              key={label}
+              className="grid grid-cols-[minmax(8rem,1fr)_auto_auto] items-center gap-2 py-1"
+            >
+              <span className="font-medium">{label}</span>
+              <span>–</span>
+              <span
+                className="min-w-10 text-right text-text-secondary"
+                aria-label={`${String(count)} of ${String(total)} issuers supplied`}
+              >
+                {count} / {total}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   return (
     <ul className="divide-y divide-border-hairline text-small">
       {means.map(({ label, count, mean, traceId }) => (

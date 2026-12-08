@@ -197,7 +197,7 @@ export function MonitorLens({
         <section className="cs-cov-card grid gap-4 text-small tabular-nums">
           {fund.limits.length > 0 && (
             <div>
-              <h3 className="font-semibold">Mandate compliance</h3>
+              <h2 className="font-semibold">Mandate compliance</h2>
               <ul className="divide-y divide-border-hairline">
                 {fund.limits.map((l, i) => (
                   <li
@@ -216,7 +216,7 @@ export function MonitorLens({
           )}
           {fund.uncoveredHoldings.length > 0 && (
             <div>
-              <h3 className="font-semibold">Uncovered holdings</h3>
+              <h2 className="font-semibold">Uncovered holdings</h2>
               <ul className="divide-y divide-border-hairline">
                 {fund.uncoveredHoldings.map(({ row, borrower, identifiers, weight }) => (
                   <li key={row} className="flex items-center gap-3 py-1">
