@@ -241,6 +241,12 @@ function MaturityWall({ source, href }: { source: Ready; href: NoteHref }) {
   const { marks, bar, breakAt } = wallGeometry(slots.dated, slots.undated, width);
   const gaps = marks.filter((mark) => mark.height === null);
   const largest = Math.max(0, ...marks.map((mark) => mark.cell?.value ?? 0));
+  const room = slotRoom(marks, width);
+  const maxCaptionLines = Math.max(
+    1,
+    ...marks.map((mark) => wrapText(periodLabel(mark.label), room).length),
+  );
+  const svgHeight = Math.max(WALL.height, WALL.base + 24 + (maxCaptionLines - 1) * LINE + 16);
   const notes = [...gaps.map(wallNote), ...basisNoteList(source.table)];
   return (
     <>
@@ -260,7 +266,7 @@ function MaturityWall({ source, href }: { source: Ready; href: NoteHref }) {
         {...scrollRegion(scrolls, "Maturity wall figure, scrolls sideways")}
       >
         <svg
-          viewBox={`0 0 ${String(width)} ${String(WALL.height)}`}
+          viewBox={`0 0 ${String(width)} ${String(svgHeight)}`}
           width={scrolls ? width : "100%"}
           role="img"
           aria-label={wallReading(marks, unitLabel(unit))}
@@ -290,7 +296,7 @@ function MaturityWall({ source, href }: { source: Ready; href: NoteHref }) {
           ))}
           <WallAxis breakAt={breakAt} end={width} />
           {marks.map((mark, at) => (
-            <WallLabels key={at} mark={mark} room={slotRoom(marks, width)} />
+            <WallLabels key={at} mark={mark} room={room} />
           ))}
         </svg>
       </div>
@@ -305,6 +311,26 @@ function gapNote(cell: Cell, lead: string, line: number | undefined): Note {
   const reason = gapText(cell);
   const said = lead ? (word === "No figure" ? lead : `${lead} ${gapReading(cell.text)}`) : word;
   return reason === null ? { text: said, line } : { lead: `${said}: `, text: reason, line };
+}
+
+/** The plain-text line(s) rendered by `StackDetail`, for vertical height budgeting. */
+function stackDetailText(row: StackRow): string {
+  const { amount, leverage } = row;
+  if (amount.value === null) {
+    const note = gapNote(amount, "", row.line);
+    return `${note.lead ?? ""}${note.text}`;
+  }
+  const rank = row.secured === null ? null : row.secured ? "Secured" : "Not secured";
+  if (leverage && leverage.value === null && leverage.text.trim()) {
+    const note = gapNote(leverage, "Cumulative leverage", row.line);
+    const lead = rank ? `${rank} · ${note.lead ?? ""}` : (note.lead ?? "");
+    return `${lead}${note.text}`;
+  }
+  const parts = [
+    rank,
+    leverage?.value == null ? null : `${multiple(figureText(leverage.text))} cumulative leverage`,
+  ];
+  return parts.filter(Boolean).join(" · ");
 }
 
 /** What the list says under a facility: its rank and leverage, or why it states no amount. */
@@ -356,7 +382,9 @@ function StackLabels({
               {row.label}
             </span>
             {row.amount.value !== null && (
-              <Figure className="text-small font-medium">{figureText(row.amount.text)}</Figure>
+              <Figure className="shrink-0 whitespace-nowrap text-small font-medium">
+                {figureText(row.amount.text)}
+              </Figure>
             )}
           </span>
           <span className="text-caption font-normal text-text-small-strong">
@@ -433,15 +461,21 @@ function groupFills(segments: Segment[]) {
 }
 
 function CapitalStack({ source, href }: { source: Ready; href: NoteHref }) {
+  const { frame, measured } = useFrameWidth();
   const unit = unitOf(source.descriptor);
   const rows = stackRows(source.table, source.descriptor, unit);
   if (!rows) return <FigureGap reason="The debt stack states no amount for any facility." />;
-  const { segments, height } = stackGeometry(rows);
   const width = STACK.width + STACK_LABEL.bracket;
+  const labelRoomWidth = Math.max(160, (measured ?? 240) - width - 8);
+  const rooms = rows.map((row) => {
+    const detailLines = wrapText(stackDetailText(row), labelRoomWidth).length;
+    return Math.max(STACK_LABEL.room, 22 + 2 + detailLines * 16 + 6);
+  });
+  const { segments, height } = stackGeometry(rows, rooms);
   const fillOf = groupFills(segments);
   return (
     <>
-      <div className="flex items-start gap-2">
+      <div ref={frame} className="flex items-start gap-2">
         <svg
           viewBox={`0 0 ${String(width)} ${String(height)}`}
           width={width}

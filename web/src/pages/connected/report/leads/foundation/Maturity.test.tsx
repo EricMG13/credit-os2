@@ -11,6 +11,7 @@ import { edited, setCell } from "../fixtures/mutations";
 import { cp1Entry, distressedCp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
 import { citesSource } from "../kit/reader";
 import { MaturityTile } from "./Maturity";
+import { SIZE, textWidth } from "../kit/marks";
 import { GAP_WORDS, wallLayout, type WallSlot } from "./maturityGeometry";
 
 afterEach(cleanup);
@@ -498,5 +499,48 @@ describe("MaturityTile: a source dash in a partly stated wall (S15-5-3)", () => 
     expect(tile.textContent).not.toMatch(/source dash/i);
     // G-8: the gap reason is read from the source control, not under the figure.
     expect(sourcesText(tile)).toMatch(/FY2026: —/);
+  });
+});
+
+describe("wallLayout right-edge label fit (C-06)", () => {
+  const cell = (text: string) => ({ text, value: Number(text.replace(/,/g, "")), reason: null });
+
+  it("wraps 'Maturity not stated' cleanly inside 508px without horizontal scroll chopping the right edge", () => {
+    const dated: WallSlot[] = [
+      ["2026", "500"],
+      ["2027", "300"],
+      ["2028", "0"],
+      ["2029", "500"],
+      ["2030", "1,194"],
+      ["2031", "1,000"],
+      ["2032", "0"],
+      ["2033", "500"],
+    ].map(([label = "", text = ""]) => ({ label, cell: cell(text) }));
+    const undated: WallSlot[] = [{ label: "Maturity not stated", cell: cell("50") }];
+    const layout = wallLayout(dated, undated, 508);
+    expect(layout.width).toBeLessThanOrEqual(508);
+    const last = layout.marks.at(-1);
+    expect(last).toBeDefined();
+    const maxLine = Math.max(...(last?.labelLines ?? []).map((line) => textWidth(line, SIZE.tick)));
+    expect((last?.centre ?? 0) + maxLine / 2).toBeLessThanOrEqual(layout.width - 8);
+    expect(last?.labelLines).toEqual(["Maturity", "not", "stated"]);
+  });
+
+  it("keeps any long single-word right-edge undated label inside the SVG viewBox with >= 8px margin", () => {
+    const dated: WallSlot[] = [
+      ["2026", "500"],
+      ["2027", "300"],
+      ["2028", "400"],
+    ].map(([label = "", text = ""]) => ({ label, cell: cell(text) }));
+    const undated: WallSlot[] = [{ label: "Undetermined", cell: cell("100") }];
+    for (const width of [412, 508]) {
+      const layout = wallLayout(dated, undated, width);
+      const last = layout.marks.at(-1);
+      expect(last).toBeDefined();
+      const maxLine = Math.max(
+        ...(last?.labelLines ?? []).map((line) => textWidth(line, SIZE.tick)),
+      );
+      expect((last?.centre ?? 0) + maxLine / 2).toBeLessThanOrEqual(layout.width - 8);
+    }
   });
 });

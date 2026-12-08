@@ -1357,3 +1357,106 @@ it("opens all shown cases on Written when any case wrote a value", () => {
   render(<ForecastStatement model={twoCases} caseMode="all" />);
   expect(pressed("Written forecast")).toBe("true");
 });
+
+it("D-18: rounds excessive Decimal precision in Δ computed basis while keeping trace exact and clean integers unchanged", () => {
+  const columns = [2026, 2027, 2028].map((year) => ({
+    label: `FY${String(year)}E`,
+    group: "Base case",
+    start: `${String(year)}-04-01`,
+    end: `${String(year + 1)}-03-31`,
+  }));
+  const longFrom = "2.7837118230861642452708218124622743353";
+  const longTo = "2.6756169003134988901103631415439007452";
+  const cashflow = {
+    units: "USD millions",
+    limits: [],
+    columns,
+    rows: [
+      {
+        label: "Revenue",
+        band: "Revenue",
+        kind: "money",
+        total: true,
+        cells: ["310", "350", "375"].map(value),
+      },
+      {
+        label: "EBITDA",
+        band: "Revenue",
+        kind: "money",
+        total: false,
+        cells: ["6100.12345678", "6200.5", "6268.67592624"].map(value),
+      },
+      {
+        label: "Capex",
+        band: "Cash and liquidity",
+        kind: "money",
+        total: false,
+        cells: ["10.12345678", "11.5", "12.34567890"].map(value),
+      },
+      {
+        label: "Revenue YoY growth",
+        band: "Revenue",
+        kind: "percent",
+        total: false,
+        cells: [
+          "0.10123456789012345678901234567890123456",
+          "0.11",
+          "0.12345678901234567890123456789012345678",
+        ].map(value),
+      },
+      {
+        label: "Net leverage (net debt / EBITDA)",
+        band: "Credit metrics",
+        kind: "multiple",
+        total: false,
+        cells: [longFrom, "2.73", longTo].map(value),
+      },
+    ],
+  };
+  const traces: Record<string, string> = {};
+  render(
+    <ForecastStatement
+      caseMode="one"
+      selectedRawGroup="Base case"
+      model={{ cashflow }}
+      source={(name, selection = {}) => {
+        traces[name] = forecastTraceContext(
+          publishedModel(cashflow),
+          {},
+          name,
+          selection,
+        ).statement;
+        return <button type="button">{`Trace ${name}`}</button>;
+      }}
+    />,
+  );
+  const scoped = (name: string) =>
+    within(grid().getByRole("rowheader", { name }).closest("tr") as HTMLElement);
+
+  expect(scoped("Revenue").getByRole("cell", { name: /\+\$65m/u })).toHaveAttribute(
+    "title",
+    "Computed · FY2028E 375 less FY2026E 310",
+  );
+  expect(scoped("EBITDA").getByRole("cell", { name: /\+\$169m/u })).toHaveAttribute(
+    "title",
+    "Computed · FY2028E 6,269 less FY2026E 6,100",
+  );
+  expect(scoped("Capex").getByRole("cell", { name: /\+\$2m/u })).toHaveAttribute(
+    "title",
+    "Computed · FY2028E 12.35 less FY2026E 10.12",
+  );
+  expect(scoped("Revenue YoY growth").getByRole("cell", { name: /\+222bps/u })).toHaveAttribute(
+    "title",
+    "Computed · FY2028E 0.123 less FY2026E 0.101",
+  );
+  const leverageCell = scoped("Net leverage (net debt / EBITDA)").getByRole("cell", {
+    name: /\(0\.11x\)/u,
+  });
+  expect(leverageCell).toHaveAttribute("title", "Computed · FY2028E 2.68 less FY2026E 2.78");
+  expect(leverageCell).not.toHaveTextContent(longFrom);
+  expect(leverageCell).not.toHaveTextContent(longTo);
+
+  // Full unrounded values stay in the trace drawer context.
+  expect(traces["Net leverage (net debt / EBITDA)"]).toContain(longFrom);
+  expect(traces["Net leverage (net debt / EBITDA)"]).toContain(longTo);
+});
