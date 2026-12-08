@@ -5,10 +5,10 @@ from dataclasses import asdict, dataclass, field
 from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from fractions import Fraction
 from statistics import median, quantiles
-from typing import Any, Literal, TypeGuard
+from typing import Any, Literal
 
 from deploy_workflow.prose_checks import ISO_4217
-from deploy_workflow.rv_book import number_in_bounds
+from deploy_workflow.rv_dimensions import finite, tranche_order
 
 type CohortKey = tuple[str | None, ...]
 type Series = dict[str, list[Decimal | None]]
@@ -16,10 +16,6 @@ type Observation = tuple[str, Decimal | None, CohortKey | None]
 type SeriesMode = Literal["raw", "indexed", "pct_change"]
 type Scorecard = Mapping[str, int | str | None]
 type FractionTrace = dict[str, str]
-
-
-def finite(value: object) -> TypeGuard[Decimal]:
-    return not isinstance(value, bool) and isinstance(value, Decimal) and number_in_bounds(value)
 
 
 def _rounded(value: Fraction, places: int = 2) -> Decimal:
@@ -269,12 +265,6 @@ def _grain(p: BenchmarkTranche) -> tuple[str | None, ...] | None:
     return grain if all(isinstance(part, str) and part.strip() for part in grain) else None
 
 
-def _tranche_order(peer: BenchmarkTranche) -> tuple[Decimal, int, str]:
-    size = peer.size if finite(peer.size) else Decimal(0)
-    order = size.copy_negate() if size > 0 else Decimal(size < 0)
-    return order, peer.seniority_rank, peer.tranche_id
-
-
 def _fraction_trace(value: Fraction) -> FractionTrace | None:
     return _fraction_parts(value) if value != _decimal(value) else None
 
@@ -304,7 +294,7 @@ def dynamic_benchmark(
         if finite(idx.value)
     }
     reps: dict[str, BenchmarkTranche] = {}
-    for peer in sorted(peers, key=_tranche_order):
+    for peer in sorted(peers, key=lambda p: tranche_order(p.size, p.seniority_rank, p.tranche_id)):
         if peer.issuer_key != target.issuer_key and _grain(peer) == grain and finite(peer.value):
             reps.setdefault(peer.issuer_key, peer)
     operands = tuple(asdict(peer) for peer in reps.values())
