@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from deploy_workflow.rv_book import (
-    SCHEMA_TWO_TAB_V2,
+    SCHEMA_LOANS_V3,
     TAB_KIND_INDEX,
-    TAB_KIND_UNIVERSE,
+    TAB_KIND_LOANS,
     Block,
     RvBookRead,
     RvRow,
@@ -40,7 +40,7 @@ def _row(line: int, borrower: str, dm: str, **extra: Any) -> RvRow:
         vals["Composite Rating"] = RvValue(rating)
     if qdate := extra.get("qdate"):
         vals["Quote Date"] = RvValue(qdate)
-    return RvRow("Universe", line, vals)
+    return RvRow("Loans", line, vals)
 
 
 def _book(
@@ -52,7 +52,7 @@ def _book(
     date_source: str = "header",
 ) -> RvBookRead:
     tabs: list[TabRead] = [
-        TabRead("Universe", "ok", rows, {}, False, read_at, (), (), (), TAB_KIND_UNIVERSE)
+        TabRead("Loans", "ok", rows, {}, False, read_at, (), (), (), TAB_KIND_LOANS)
     ]
     if indices:
         hdrs = ("Index", "Index ID", "Currency", "3Y DM")
@@ -66,7 +66,7 @@ def _book(
     return RvBookRead(
         read_at=read_at,
         tabs=tuple(tabs),
-        schema_version=SCHEMA_TWO_TAB_V2,
+        schema_version=SCHEMA_LOANS_V3,
         workbook_as_of_date=as_of,
         date_source=src,
     )

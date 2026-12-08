@@ -47,7 +47,7 @@ def _call(
 
 @pytest.mark.parametrize("freshness", ((False, False), (True, False), (False, True)))
 @pytest.mark.parametrize("variant", (None, (0, False), (0, True), (1, False), (1, True)))
-@pytest.mark.parametrize("mapping", ({}, {"Universe": ("Communications", "Media")}))
+@pytest.mark.parametrize("mapping", ({}, {"Loans": ("Communications", "Media")}))
 def test_match_http_classification(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -101,7 +101,7 @@ def test_match_http_auth_roles(tmp_path: Path, method: str) -> None:
 
 
 def _northbridge_book() -> rvb.RvBookRead:
-    """Two loans of one issuer, plus a second issuer, written as the two-tab Universe layout."""
+    """Two loans of one issuer, plus a second issuer, written as the Loans layout."""
 
     def row(line: int, name: str, ids: tuple[str, str], day: date) -> rvb.RvRow:
         loan_id, figi = ids
@@ -117,7 +117,7 @@ def _northbridge_book() -> rvb.RvBookRead:
             "BICS_LEVEL_1_SECTOR_NAME": rvb.RvValue("Technology"),
             "BICS_LEVEL_2_INDUSTRY_GROUP_NAME": rvb.RvValue("Software & Tech Services"),
         }
-        return rvb.RvRow("Universe", line, values)
+        return rvb.RvRow("Loans", line, values)
 
     rows = (
         row(3, "Northbridge Holdings", ("BL4471234", "BBG00NB1TLB1"), date(2031, 3, 31)),
@@ -212,7 +212,7 @@ def test_match_reply_reads_the_bloomberg_id_header_through_the_parser(
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "Universe"
+    ws.title = "Loans"
     ws.append(
         ["Company", "Borrower Name", "Bloomberg ID", "FIGI", "Ranking", "Rating", "Maturity", "OAS"]
     )
