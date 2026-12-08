@@ -17,7 +17,7 @@ across the call boundary) (`c039ee330`), re-review PASS; #593 CP-1 gross profit 
 - ALSN-2a (#590): agent=unrecorded fix-rounds=1 gates-first-pass=n (CI failed on the pins test; PR manager round: mx-feature, gates-first-pass=y).
 - ALSN-2b (#591): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
 - ALSN-3 (#592): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
-- ALSN-4 (#593): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded (Low fix D452: mx-feature, gates-first-pass=y).
+- ALSN-4 (#593): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (Low fix D452 and pre-merge Medium fix 2f32cca0b, CP-1 gross profit on multi-line statements: mx-feature, gates-first-pass=y; re-review PASS).
 - Lows to the end batch: open-span charge matched by value, two open spans at a boundary. D451 follow-up PR: idle-timeout and summed-path compaction double-booking (pre-existing).
 - Not verified: ALSN browser render and Impeccable (the live run is not on this Mac; CI `proof:connected` covers the fixture); live Copilot event order; full suite (weekly CI).
 
