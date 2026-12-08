@@ -1211,6 +1211,15 @@ def _income_row(income: Statement, aliases: Sequence[str]) -> str | None:
     return next((by_name[name] for name in aliases if name in by_name), None)
 
 
+# Another cost-of-sales line (Cost of services, Total cost of revenue ...) or another revenue total;
+# "Cost of debt" and "Total revenue growth (%)" are other rows and leave the identity checkable.
+_OTHER_COST_LINE = re.compile(
+    r"(?:total )?cost of (?:sales|goods|revenues?|products?|services?|subscriptions?|licen[cs]es?"
+    r"|maintenance|hardware|software|merchandise|rentals?|fuel|energy)\b(?!.*(?:growth|%|margin|ratio))"
+)
+_OTHER_REVENUE_TOTAL = re.compile(r"total (?:net )?revenues?(?:, net)?")
+
+
 def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str) -> bool:
     """True when the statement carries another cost line or another revenue total than the two
     rows picked, so Revenue minus the one picked cost row is not the identity it states."""
@@ -1218,9 +1227,9 @@ def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str) 
     for label, name in names.items():
         if label == cost_label:
             continue
-        if name.startswith(("cost of", "total cost of")) or name in _COST_ROWS:
+        if _OTHER_COST_LINE.match(name) or name in _COST_ROWS:
             return True
-        if name.startswith(("total revenue", "total net revenue")) and label != rev_label:
+        if _OTHER_REVENUE_TOTAL.fullmatch(name) and label != rev_label:
             return True
     return False
 

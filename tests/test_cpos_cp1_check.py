@@ -2349,3 +2349,16 @@ def test_a_transposed_gross_profit_on_plain_rows_is_still_refused():
         ("Gross profit", "1,529", "1,463"),
     ]
     assert _gross_profit_refusals(rows)
+
+
+@pytest.mark.parametrize(
+    "extra", ["Cost of debt", "Cost of sales growth (%)", "Total revenue growth (%)"]
+)
+def test_an_unrelated_cost_or_revenue_row_does_not_skip_the_gross_profit_check(extra):
+    rows = [
+        ("Net sales", "3,225", "3,010"),
+        ("Cost of sales", "1,547", "1,547"),
+        ("Gross profit", "1,529", "1,463"),
+        (extra, "5", "5"),
+    ]
+    assert len(_gross_profit_refusals(rows)) == 1
