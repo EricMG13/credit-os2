@@ -330,6 +330,32 @@ def test_x2_opus_keeps_the_compact_limits(tmp_path) -> None:
     assert stop["event"] == "compact_prompt_stopped" and stop["combined_limit"] == 160_000
 
 
+def test_opus_confirmed_long_turn_uses_long_budget(tmp_path) -> None:
+    """Bug #6: when copilot-opus-medium has a confirmed 1M long-tier session, compact modules
+    (CP-3/CP-5/CP-6) use the confirmed long budget instead of stopping at the 160k default."""
+
+    class LongOpus:
+        config_id = "copilot-opus-medium"
+        ruling = Path("test-ruling")
+
+        def long_tier_budget(self, _digest: str) -> int:
+            return 1_000_000
+
+    loop = HandoffExecutor(
+        tmp_path, adapter=LongOpus(), cap_usd=Decimal(30), check=lambda *_: (), events=tmp_path
+    )
+    # 150,000 estimated tokens at 2.39 B/tok: over 160k - 16k = 144k default, well under 1M budget
+    request = _request_of_bytes(150_000 * 239 // 100)
+    loop._guard_compact_request(_CP3, request, digest="d" * 64)
+    assert not (tmp_path / EVENTS).exists()
+    # Over the 1M confirmed long budget is still stopped
+    over = _request_of_bytes(1_000_001 * 239 // 100)
+    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
+        loop._guard_compact_request(_CP3, over, digest="d" * 64)
+    (stop,) = read_events(tmp_path / EVENTS)
+    assert stop["input_limit"] == 1_000_000
+
+
 def test_x3_a_confirmed_long_turn_over_the_hold_bound_is_stopped(tmp_path) -> None:
     loop = _sol_loop(tmp_path, 1_050_000)
     request = _request_of_bytes(_HOLD_BYTES + 1)
