@@ -26,6 +26,6 @@
 
 ## Deployment handoff
 
-Use [the Work PC initialization prompt](../../work-pc/WORK-PC-INIT-PROMPT.md#confirm-deployment-on-the-installed-work-pc) for installation-specific evidence. Native Windows policy, trusted access from a colleague’s computer, actual tenant roles, the licensed Bloomberg session, deployed source paths, office notifications and installed-browser behavior need proof there. Generic browser fidelity, financial logic, simulated refresh failure, offline authentication, CI and provider experiments can be resolved independently. A missing repository feature goes to its owning slice before the PC repeats the affected check.
+Use [the Work PC go-live prompt](../../work-pc/WORK-PC-GO-LIVE-PROMPT.md#7-prove-each-surface-and-get-its-sign-off-gate-3) for installation-specific evidence. Native Windows policy, trusted access from a colleague’s computer, actual tenant roles, the licensed Bloomberg session, deployed source paths, office notifications and installed-browser behavior need proof there. Generic browser fidelity, financial logic, simulated refresh failure, offline authentication, CI and provider experiments can be resolved independently. A missing repository feature goes to its owning slice before the PC repeats the affected check.
 
 [Project backlog](../../TODO.md) · [Sectioned review](https://github.com/EricMG13/credit-os2/pull/150) · [Coordinator rollout](2026-11-27-dev-coordinator.md)
