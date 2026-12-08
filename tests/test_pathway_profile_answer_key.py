@@ -1,0 +1,124 @@
+"""Answer key AK-C17..C19 (docs/superpowers/specs/2026-12-07-last-items.md 6.4, service half):
+the context reply carries each pathway's typical time and depth. Expected values are the
+spec's rows. Do not edit them to pass.
+
+Real app, loopback, no provider: ``--local-user`` mode with the account's role flipped in the
+account store between requests (the app reads the role on every request)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from contextlib import closing
+from dataclasses import replace
+from http.client import HTTPConnection
+from pathlib import Path
+from typing import Any
+
+import pytest
+from signal_app import PAGE, short_folder
+from test_auth_local_user import _served
+
+from deploy_workflow.accounts import store as acct_store
+from deploy_workflow.inbox import runs
+
+LITE = "lite_credit_assessment"
+
+
+@pytest.fixture
+def app() -> Iterator[tuple[Any, Path]]:
+    with short_folder() as name:
+        root, web, accounts = (Path(name) / d for d in ("root", "web", "accounts"))
+        root.mkdir(), web.mkdir(), (web / "index.html").write_text(PAGE, encoding="utf-8")
+        seat = {"gpt-6.1-sol": frozenset({"medium", "high"})}
+        with _served(
+            root, web, local_user="Eric Green", accounts_dir=accounts, copilot_models=seat
+        ) as server:
+            yield server, accounts
+
+
+def _role(accounts: Path, role: str) -> None:
+    with closing(acct_store.open_db(accounts)) as db:
+        acct_store.set_profile_type(db, 1, role)
+
+
+def _call(
+    server: Any,
+    method: str,
+    path: str,
+    body: Any = None,
+    *,
+    shown_cap: str | None = None,
+) -> tuple[int, Any]:
+    port = server.server_address[1]
+    headers = {"Host": f"127.0.0.1:{port}"}
+    if method != "GET":
+        headers["Origin"] = f"http://127.0.0.1:{port}"
+    data = body  # bytes go as sent (a file); anything else as JSON
+    if body is not None and not isinstance(body, bytes):
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if shown_cap is not None:
+        headers["X-Shown-Cap"] = shown_cap
+    with closing(HTTPConnection("127.0.0.1", port, timeout=20)) as connection:
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        text = response.read()
+        return response.status, json.loads(text) if text else None
+
+
+# --- AK-C17, AK-C18, AK-C19 (service half) -------------------------------------------------
+
+
+def _finish(server: Any, durations: list[int], status: runs.Status = "finished") -> None:
+    layout = server.scheduler.layout
+    layout.state.mkdir(parents=True, exist_ok=True)
+    for minutes in durations:
+        stamp = len(list(layout.state.glob("*.json")))
+        record = runs.Record(
+            f"run-{stamp:03d}", LITE, f"run-{stamp:03d}", status, "2026-12-01T09:00:00+00:00"
+        )
+        end = f"2026-12-01T{9 + (minutes // 60):02d}:{minutes % 60:02d}:00+00:00"
+        runs.save(layout, replace(record, started_at="2026-12-01T09:00:00+00:00", ended_at=end))
+
+
+def _lite(server: Any) -> dict[str, Any]:
+    _, context = _call(server, "GET", "/connected/context")
+    return context["pathway_profiles"][LITE]
+
+
+def test_ak_c17_the_typical_time_is_the_median_of_five_finished_runs(app) -> None:
+    server, accounts = app
+    _finish(server, [20, 22, 25, 30, 41])
+    _finish(server, [90], "capped")
+    _finish(server, [90], "failed")
+    _role(accounts, "analyst")
+    analyst = _lite(server)
+    assert analyst["typical_minutes"] == 25
+    assert set(analyst) == {"typical_minutes", "depth"}
+    _role(accounts, "admin")
+    assert _lite(server)["typical_minutes"] == 25
+
+
+def test_ak_c18_four_finished_runs_give_no_time(app) -> None:
+    server, accounts = app
+    _finish(server, [20, 22, 25, 30])
+    _finish(server, [90], "capped")
+    _role(accounts, "analyst")
+    assert _lite(server)["typical_minutes"] is None
+
+
+def test_ak_c19_depth_levels_follow_the_module_counts() -> None:
+    from react_frontend.pathway_profile import depth
+
+    counts = [4, 9, 9, 20, 24]
+    assert [depth(count, counts) for count in counts] == [1, 2, 2, 4, 5]
+    assert depth(12, counts) == 4  # Custom with 12 selected modules: fewer = 3
+
+
+def test_the_offered_pathways_all_carry_a_depth(app) -> None:
+    server, _ = app
+    _, context = _call(server, "GET", "/connected/context")
+    profiles = context["pathway_profiles"]
+    assert LITE in profiles and "custom" not in profiles and "short_snapshot" not in profiles
+    assert all(1 <= p["depth"] <= 5 for p in profiles.values())
