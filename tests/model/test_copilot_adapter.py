@@ -2964,3 +2964,65 @@ def test_compaction_turn_every_usage_booked_by_compaction_records_bills_nothing(
     compacted = copilot_adapter._compaction_turn([s.event for s in steps], SPEC.model)
     assert compacted is not None
     assert (compacted[1], compacted[2]) == (Usage(), Decimal(0))
+
+
+def _cunits(rid: str, nano: int, **kw: Any) -> Emit:
+    return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano}, **kw)
+
+
+def test_compaction_recovery_key_reflected_message_never_carries_the_body(rig: Rig) -> None:
+    from tests.model._compaction import START_CP8
+
+    half_a, half_b = TOKEN[:20], TOKEN[20:]  # a key only once the two messages are joined
+    script = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        said(half_a),
+        said(half_b),
+        _cunits("r1", 1000),
+        said(""),
+        _cunits("r2", 2000, finishReason="tool_calls", numToolCalls=1),
+        Invoke("c1", "read_pages", {"p": 1}),
+        Await(),
+    ]
+    reply = call(rig.make(script, idle_s=5.0, overall_s=30.0), request(tools=(TOOL,)))
+    assert reply.error_class == "KeyReflected"
+    msg = reply.message or ""
+    assert half_a not in msg
+    assert half_b not in msg
+
+
+def test_compaction_charge_of_an_open_span_is_booked_once_across_calls(rig: Rig) -> None:
+    from deploy_workflow.model.handoff import _charge
+    from deploy_workflow.model.pricing import price_usage
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": 1500}}
+    done = Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used}))
+    script = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        _cunits("rc", 1500),
+        said(""),
+        _cunits("rt", 2500, finishReason="tool_calls", numToolCalls=1),
+        Invoke("c1", "read_pages", {"p": 1}),
+        Await(),
+        done,
+        said("ANSWER"),
+        _cunits("r3", 3000),
+        Idle(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    first = call(adapter, request(tools=(TOOL,)))
+    second = call(
+        adapter,
+        request(*tool_turn_history(), Message("tool", "PAGE", tool_call_id="c1"), tools=(TOOL,)),
+        1,
+    )
+
+    def booked(reply: Any) -> Decimal:
+        u = reply.turn.usage if reply.turn is not None else reply.usage
+        priced = price_usage(SPEC.config_id, u, reply.billed_usd)
+        out = _charge(reply, priced, reply.turn, Decimal(0))
+        assert out is not None
+        return out
+
+    assert booked(first) + booked(second) == Decimal("0.00000007")

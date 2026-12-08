@@ -314,6 +314,9 @@ class _State:
     # (tool_call_id -> (tool_name, arguments)) of the handler invocations of the current call
     calls: dict[str, tuple[str, Any]] = field(default_factory=dict)
     releasing: asyncio.Task[None] | None = None
+    # charges a call already billed for a summariser usage inside a compaction span that was still
+    # open at its boundary; the span's later ``session.compaction_complete`` carries the same charge
+    booked_open: list[Decimal] = field(default_factory=list)
 
 
 class _ToolCallLost(Exception):
@@ -936,7 +939,7 @@ class CopilotAdapter:
             item = state.queue.get_nowait()
             if item is not _INVOKED:
                 records.append(event_record(item))
-        return compactions(dump_json(records))
+        return _net_of_booked(state, compactions(dump_json(records)))
 
     @staticmethod
     def _run_on_loop(
@@ -1320,7 +1323,7 @@ class CopilotAdapter:
             if call.index == 0:
                 reply = self._with_note(reply, state.tier_note)
             # read back as the parser reads a body: the runtime's charge is a JSON float on the wire
-            reported = compactions(dump_json(records))
+            reported = _net_of_booked(state, compactions(dump_json(records)))
             return dataclasses.replace(reply, compactions=reported) if reported else reply
         except _Refuse as refusal:  # nothing was sent; a live exchange is left as it is
             return self._not_sent(refusal.error_class, refusal.message, call.started)
@@ -1467,8 +1470,10 @@ class CopilotAdapter:
         compacted = _compaction_turn(loaded, self._model.model)
         if compacted is not None:
             turn_records, summed_usage, summed_billed, dropped_ids = compacted
+            if (state := self._states.get(call.digest)) is not None:
+                state.booked_open.extend(_open_span_charges(loaded))
             if raw != body or _joined_message_changed(loaded, redactor):
-                msg = _snippet(redactor, raw.decode("utf-8", errors="replace"))
+                msg = _KEY_REFLECTED_COMPACTION_MSG  # never body text
                 err = ProviderError(
                     ErrorKind.SENT_CHARGE_USAGE, "KeyReflected", msg, 200,
                     summed_usage, summed_billed,
@@ -1666,6 +1671,42 @@ def _last_recovery_index(records: list[dict[str, Any]], before: int) -> int:
         ),
         default=-1,
     )
+
+
+_KEY_REFLECTED_COMPACTION_MSG = (
+    "the call held a compaction and its reply reflected a key; the reply is withheld"
+)
+
+
+def _open_span_charges(records: list[dict[str, Any]]) -> list[Decimal]:
+    """The charge of the summariser usage inside a compaction span still open at the end of
+    ``records`` (a start whose complete has not arrived): ``_compaction_turn`` bills it in this
+    call, and the complete that closes the span later carries the same charge."""
+    open_start = None
+    for i, r in enumerate(records):
+        if r["type"] == COMPACTION_START:
+            open_start = i
+        elif r["type"] == COMPACTION_COMPLETE:
+            open_start = None
+    if open_start is None:
+        return []
+    for r in records[open_start + 1 :]:
+        if r["type"] == USAGE:
+            charge = _billed_usd(r["data"])
+            return [] if charge is None else [charge]
+    return []
+
+
+def _net_of_booked(state: _State, reported: tuple[Compaction, ...]) -> tuple[Compaction, ...]:
+    """``reported`` with each completed compaction whose charge an earlier call already billed
+    (``state.booked_open``) set to zero, once per recorded charge, so it is booked exactly once."""
+    out: list[Compaction] = []
+    for c in reported:
+        if c.kind == "complete" and c.usd is not None and c.usd in state.booked_open:
+            state.booked_open.remove(c.usd)
+            c = dataclasses.replace(c, usd=Decimal(0))  # billed in the call that saw its usage
+        out.append(c)
+    return tuple(out)
 
 
 def _compaction_turn(
