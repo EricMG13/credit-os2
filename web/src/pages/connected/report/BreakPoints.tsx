@@ -167,7 +167,10 @@ function breakRows(table: Table, basis: Basis, test: number, ranked: boolean, st
   const rows = table.rows.map(({ line, cells }) => {
     const written = cells[basis.column] ?? "";
     const multiBasis = written.includes(";");
-    const primary = multiBasis ? (written.split(";")[0]?.trim() ?? "") : written;
+    const [first = "", ...others] = written.split(";");
+    const primary = multiBasis ? first.trim() : written;
+    // The chart draws the first written basis; the later ones stay on the row, as written.
+    const alsoWritten = multiBasis ? others.join(";").trim() : "";
     const text = basis.percent && /^\d+(?:\.\d+)?$/.test(primary) ? `${primary}%` : primary;
     const value = threshold(text);
     const display =
@@ -177,6 +180,7 @@ function breakRows(table: Table, basis: Basis, test: number, ranked: boolean, st
       label: publicText(cells[test] ?? ""),
       text: display,
       tableText: multiBasis ? publicText(written) : display,
+      alsoWritten: alsoWritten ? publicText(alsoWritten) : "",
       status: status === undefined ? null : publicText(cells[status] ?? ""),
       value,
     };
@@ -409,7 +413,9 @@ export function BreakPointsTile({
       rungs={rows.map((row) => ({
         key: row.line,
         label: row.label,
-        detail: row.status,
+        detail: [row.status, row.alsoWritten && `Also written: ${row.alsoWritten}`]
+          .filter(Boolean)
+          .join(" · "),
         at: row.value === null ? null : row.value / scale.top,
         words: row.text || displayNumber(null),
         figure: row.value === null ? "" : row.text,
