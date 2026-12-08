@@ -36,7 +36,7 @@ def test_ak_p1_table() -> None:
     assert _list(sel) == [("FIR2", "peer"), ("ALD", "peer"), ("BIR", "peer")]
     assert (sel.label, sel.step, sel.anchor_id) == (L2, 1, "NB1")
     assert dict(sel.excluded) == {
-        "own": 2, "maturity": 1, "rating": 1, "seniority": 1, "no measure": 1,
+        "own": 1, "maturity": 1, "rating": 1, "seniority": 1, "no measure": 1,
         "bid under 80": 1, "base rate": 1, "other tranche of the same issuer": 1,
     }  # fmt: skip
     assert sel.insufficient is None and sel.not_selected is None
@@ -110,10 +110,10 @@ def test_boundaries() -> None:
     ]
     sel = _run(rows)
     assert [p.id for p in sel.peers] == ["BBG000000001", "LO", "HI"]
-    assert dict(sel.excluded) == {"own": 1, "maturity": 1, "rating": 1, "no durable identity": 1}
+    assert dict(sel.excluded) == {"maturity": 1, "rating": 1, "no durable identity": 1}
 
 
 def test_shared_bloomberg_id_is_not_durable() -> None:
     rows = [anchor(), loan(10, "One", "SAME"), loan(11, "Two", "SAME")]
     sel = _run(rows)
-    assert dict(sel.excluded) == {"own": 1, "no durable identity": 2}
+    assert dict(sel.excluded) == {"no durable identity": 2}

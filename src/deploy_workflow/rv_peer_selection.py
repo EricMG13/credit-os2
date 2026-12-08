@@ -179,7 +179,9 @@ def _candidates(
     excluded: Counter[str] = Counter()
     passing: dict[str, list[RvRow]] = defaultdict(list)
     for row in loans:
-        if (row.tab, row.line) in own_rows or _name(row) in own_names:
+        if (row.tab, row.line) in own_rows:
+            continue  # an issuer row is the anchor's side, not a candidate (step 2)
+        if _name(row) in own_names:
             excluded["own"] += 1
         elif not (_text(row, "FIGI") or len(carriers[_text(row, "Bloomberg").upper()]) == 1):
             excluded["no durable identity"] += 1
@@ -208,7 +210,7 @@ def _ordered(anchor: RvRow, tagged: list[tuple[int, RvRow]]) -> list[tuple[int, 
         size = d13_order(_number(row, "Size"), 0, "")[0]
         return (
             *(step, abs(moodys - anchor_moodys), abs((day - anchor_day).days), size),
-            *(_loan_id(row), row.tab, row.line),
+            *(_text(row, "Bloomberg").upper(), row.tab, row.line),
         )
 
     return sorted(tagged, key=key)
@@ -218,8 +220,12 @@ def _analyst_rows(
     loans: Sequence[RvRow], issuer_rows: Sequence[RvRow], wanted: Sequence[str]
 ) -> tuple[list[RvRow], list[str]]:
     """The listed loans found in the workbook (first LIMIT, in the order listed, none the
-    issuer's own) and the ids not found."""
-    by_id = {i: row for row in sorted(loans, key=lambda r: (r.tab, r.line)) for i in _ids(row)}
+    issuer's own) and the ids not found. An issuer loan in the list is skipped; the `market_peers`
+    contract (B2c) refuses such a loan upstream."""
+    by_id: dict[str, RvRow] = {}
+    for book_row in sorted(loans, key=lambda r: (r.tab, r.line)):
+        for i in _ids(book_row):
+            by_id.setdefault(i, book_row)
     own = {i for row in issuer_rows for i in _ids(row)}
     found: list[RvRow] = []
     absent: list[str] = []

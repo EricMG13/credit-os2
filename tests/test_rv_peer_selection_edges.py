@@ -36,7 +36,7 @@ def test_company_is_the_name_when_borrower_name_is_missing_and_names_fold() -> N
     twin = loan(4, "  fir   GROUP ", "F2", Size=Decimal(900))
     rows = _three(own, loan(5, "Fir Group", "F1"), twin)
     sel = _run(rows)
-    assert _excluded(sel) == {"own": 2, "other tranche of the same issuer": 1}
+    assert _excluded(sel) == {"own": 1, "other tranche of the same issuer": 1}
     assert [p.id for p in sel.peers] == ["F2", "P1", "P2", "P3"]
 
 
@@ -48,7 +48,7 @@ def test_non_finite_and_non_date_cells_are_not_stated() -> None:
         loan(33, "Blank", "BL", Maturity=None),
     )
     assert _excluded(_run(rows)) == {
-        "own": 1, "no measure": 1, "no bid or ask": 1, "no readable maturity": 2,
+        "no measure": 1, "no bid or ask": 1, "no readable maturity": 2,
     }  # fmt: skip
 
 
@@ -60,7 +60,7 @@ def test_missing_ask_and_missing_moodys() -> None:
         loan(33, "NR", "NR", Rating="NR / B"),
         loan(34, "NoRating", "NT", Rating=None),
     )
-    assert _excluded(_run(rows)) == {"own": 1, "no bid or ask": 2, "no Moody's rating": 3}
+    assert _excluded(_run(rows)) == {"no bid or ask": 2, "no Moody's rating": 3}
 
 
 def test_leap_day_anchor_window() -> None:
@@ -74,7 +74,7 @@ def test_leap_day_anchor_window() -> None:
     ]
     sel = _run(rows)
     assert [p.id for p in sel.peers] == ["MI", "HI", "LO"]
-    assert _excluded(sel) == {"own": 1, "maturity": 2}
+    assert _excluded(sel) == {"maturity": 2}
 
 
 def test_bid_floor_is_at_80_inclusive() -> None:
@@ -125,7 +125,7 @@ def test_no_sector_match_and_repeated_reasons_are_counted() -> None:
         loan(33, "Low2", "L2", Rating="Ba3 / BB-"),
     )
     sel = _run(rows)
-    assert _excluded(sel) == {"own": 1, "other sector": 2, "rating": 2}
+    assert _excluded(sel) == {"other sector": 2, "rating": 2}
     assert [p.id for p in sel.peers] == ["P1", "P2", "P3"]
 
 
@@ -184,5 +184,36 @@ def test_borrower_name_not_company_names_the_issuer() -> None:
         loan(33, "Subsidiary", "NB8", **{"Borrower Name": "Northbridge Holdings LLC"}),
     )
     sel = _run(rows)
-    assert _excluded(sel) == {"own": 2, "other tranche of the same issuer": 1}
+    assert _excluded(sel) == {"own": 1, "other tranche of the same issuer": 1}
     assert {p.id for p in sel.peers} == {"BA", "P1", "P2", "P3", "NB9"}
+
+
+def test_last_order_key_is_the_bloomberg_id_not_the_figi() -> None:
+    rows = [
+        anchor(),
+        loan(10, "A Co", "AAA", FIGI="BBGZZZ"),
+        loan(11, "B Co", "BBB"),
+        loan(12, "C Co", "CCC", Rating="B1 / B"),
+    ]
+    names = [p.row.values["Company"].value for p in _run(rows).peers]
+    assert names == ["A Co", "B Co", "C Co"]
+
+
+def test_two_rows_sharing_an_id_resolve_to_the_first_in_sheet_order() -> None:
+    first, second = loan(10, "First", "DUP"), loan(11, "Second", "DUP")
+    sel = _run([anchor(), second, first], ("DUP",))
+    assert sel.peers[0].row is first
+
+
+def test_own_tranches_are_counted_and_ids_order_upper_cased() -> None:
+    rows = [
+        anchor(),
+        loan(3, "Northbridge Holdings LLC", "NB2"),
+        loan(4, "Northbridge Holdings LLC", "NB3"),
+        loan(10, "Under", "a_1"),
+        loan(11, "Letter", "ab"),
+        loan(12, "Third", "zz"),
+    ]
+    sel = _run(rows)
+    assert _excluded(sel) == {"own": 2}
+    assert [p.row.values["Company"].value for p in sel.peers] == ["Letter", "Under", "Third"]
