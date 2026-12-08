@@ -22,6 +22,7 @@ Run changes rules: [CP-8 history ruling](../../rulings/2026-11-30-cp8-history.md
 | L8 | Published reports survive a restart and a restore | Restart the service; reopen L4's run and one download. Repeat on the restored backup from Platform row P21 | Assistant | | |
 | L9 | A signed-out visitor gets no report or source | Direct links to a report page and a source download after sign-out are refused | Automated browser | | |
 | L10 | Direct links, Back and Forward, and keyboard use work | Deep links to a report page and a trace; Back and Forward; focus returns after closing a trace | Automated browser | | |
+| L12 | The reader surfaces hold on this PC's setup | Clipboard copy from a trace, the installed fonts, forced-colours mode, desktop and narrow layouts, zero external browser requests in offline mode, and the legacy or static route and file-open tooling checked apart from the office app | Automated browser | | |
 | L11 | The Library looks right | Visual sign-off of the listing, search, Evidence and Changes on the live service | Person | 3 | |
 
 **Gate 3 sign-off:** owner, date, and any failed or blocked row accepted in writing.
