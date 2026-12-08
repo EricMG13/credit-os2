@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-08 — Light theme is the default (owner request)
+
+Gates: `web/src/shell/theme.test.tsx` failed first (2 of 8: unknown stored value and nothing stored expected `light`, got `system`), then passed after `readChoice()` fell back to `"light"`; the CleanShell Account-menu test's default radio changed from System to Light. vitest on `src/shell`, `src/clean-sheet`, `src/pages/connected/ConnectedApp*` and `ReportLibrary*` 0; `tsc --noEmit` 0; eslint `--max-warnings=0` and prettier on changed files 0; `tests/test_repo_rules.py` 0. A stored choice (including System) is still honoured.
+- Light default: agent=mx-scaffold fix-rounds=0 gates-first-pass=n
+- Not verified: browser rendering of the first-visit theme; full web suite (weekly CI).
+
 ## 2026-12-08 — Last items C-b1b (#588): run detail, run page and resume preview hide costs from non-admins (C3a second half, C4c; mx-adversary M2 from #587)
 Gates (as the PR reports): AK-C4 failed first on the base; targeted pytest pass; quality gate and `--checks security` 0; lint, typecheck, prettier pass. PR manager (D470): merged #587 + main; RunProgress.tsx conflict with the #594 sweep refactor resolved by mx-feature, role gating re-applied in `RunPipelineTile` and `RunProgressFallback`; tsc, eslint 0; 13 vitest files / 116 tests incl. `costVisibility.answerKey.test.tsx` pass. Ledger line added by the PR manager; the implementing agent was not recorded by its session.
 - C3a second half, C4c: agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded

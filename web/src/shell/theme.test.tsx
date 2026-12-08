@@ -39,6 +39,7 @@ beforeEach(() => {
 describe("useTheme", () => {
   it("follows the OS while the choice is system and stops listening on unmount", () => {
     const media = stubMedia(false);
+    window.localStorage.setItem("credit-os:theme", "system");
     const { result, unmount } = renderHook(() => useTheme());
     expect(result.current[0]).toBe("system");
     expect(document.documentElement.dataset.theme).toBe("light");
@@ -50,12 +51,19 @@ describe("useTheme", () => {
     expect(media.count()).toBe(0);
   });
 
-  it("treats an unknown stored value as system", () => {
+  it("treats an unknown stored value as light", () => {
     stubMedia(true);
     window.localStorage.setItem("credit-os:theme", "sepia");
     const { result } = renderHook(() => useTheme());
-    expect(result.current[0]).toBe("system");
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(result.current[0]).toBe("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("defaults to light when nothing is stored, even if the OS is dark", () => {
+    stubMedia(true);
+    const { result } = renderHook(() => useTheme());
+    expect(result.current[0]).toBe("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 
   it("writes the choice, applies it at once and ignores the OS afterwards", () => {
