@@ -58,6 +58,13 @@ type ModuleItem = ReportView["modules"][number];
 const CONFIDENCE_TRACE = "module-confidence";
 const moduleHref = (id: string) => `#modules/${encodeURIComponent(id)}`;
 
+export function moduleSlug(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 function defaultOutput(outputs: OutputEntry[]) {
   return (
     outputs.find(({ selected }) => selected) ?? (outputs.length === 1 ? outputs[0] : undefined)
@@ -632,7 +639,8 @@ export function Modules({
   const current =
     module === undefined
       ? (view.modules.find(({ id }) => id === "CP-1") ?? view.modules[0])
-      : view.modules.find(({ id }) => id === module);
+      : (view.modules.find(({ id }) => id === module) ??
+        (module ? view.modules.find(({ name }) => moduleSlug(name) === module) : undefined));
   if (!current)
     return (
       <Bento>

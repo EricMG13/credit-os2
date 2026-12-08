@@ -860,3 +860,34 @@ it("slotRowsBesideGauges emits Findings gap once only when an assessed non-data 
   cp0Empty.output.module = "CP-0";
   expect(slotRowsBesideGauges(cp0Empty, [])).toEqual([]);
 });
+
+it("resolves reader-safe module slugs like issuer-news to CP-NEWS while withholding unknown slugs", () => {
+  const newsOutput: OutputEntry = {
+    selected: true,
+    output: {
+      id: "news-1",
+      module: "CP-NEWS",
+      label: "Issuer news",
+      href: "",
+      sha256: "9".repeat(64),
+    },
+    sections: [],
+  };
+  const props = fixture([output("a", true)]);
+  props.view.entries.push(newsOutput);
+  props.view.modules.push({
+    id: "CP-NEWS",
+    name: "Issuer news",
+    state: "Delivered",
+    outputs: [newsOutput],
+  });
+
+  const { rerender } = render(<Modules {...props} module="issuer-news" />);
+  expect(screen.getByRole("heading", { level: 2, name: "Issuer news" })).toBeInTheDocument();
+
+  rerender(<Modules {...props} module="CP-NEWS" />);
+  expect(screen.getByRole("heading", { level: 2, name: "Issuer news" })).toBeInTheDocument();
+
+  rerender(<Modules {...props} module="no-such-module" />);
+  expect(screen.getByText("This module is unavailable in the published run.")).toBeInTheDocument();
+});

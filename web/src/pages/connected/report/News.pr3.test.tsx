@@ -4,6 +4,7 @@ import type { Block, NewsPackEvidence, PublishedRun, Section, Snapshot } from ".
 import { buildReportView } from "../reportView";
 import { EVENT_HEADERS } from "../visuals/EventLane";
 import { ReportNews } from "./News";
+import { PublishedTraceProvider } from "./PublishedTrace";
 
 const textBlock = (line: number, text: string): Block => ({ type: "text", line, end: line, text });
 const tableBlock = (line: number, headers: string[], rows: string[][]): Block => ({
@@ -124,7 +125,7 @@ function buildNewsFixture({
     chips: {},
   };
   const view = buildReportView(snapshot, run.folder, run);
-  return { run, view };
+  return { snapshot, run, view };
 }
 
 afterEach(() => {
@@ -232,11 +233,22 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
     expect(container.textContent).toContain("Vendor wire access refused under licensing policy.");
   });
 
-  it("D-03: shows a quiet canonical cross-link to #modules/CP-NEWS without rendering literal CP-NEWS text", () => {
-    const { run, view } = buildNewsFixture();
-    const { container } = render(<ReportNews run={run} view={view} />);
+  it("D-03: shows a quiet canonical cross-link to #modules/issuer-news without literal CP-NEWS in text or HTML", () => {
+    const { snapshot, run, view } = buildNewsFixture();
+    const { container } = render(
+      <PublishedTraceProvider
+        route="news"
+        snapshot={snapshot}
+        folder={run.folder}
+        pathway={run.pathway}
+        entries={view.entries}
+      >
+        <ReportNews run={run} view={view} />
+      </PublishedTraceProvider>,
+    );
     const link = within(container).getByRole("link", { name: "Open Issuer news module" });
-    expect(link).toHaveAttribute("href", "#modules/CP-NEWS");
+    expect(link).toHaveAttribute("href", "#modules/issuer-news");
     expect(container.textContent).not.toContain("CP-NEWS");
+    expect(container.innerHTML).not.toContain("CP-NEWS");
   });
 });

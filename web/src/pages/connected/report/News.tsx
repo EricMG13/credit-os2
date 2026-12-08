@@ -19,6 +19,7 @@ import {
   type NewsTimelineEvent,
   type TextBlock,
 } from "./newsModel";
+import { moduleSlug } from "./Modules";
 import { PublishedSource } from "./PublishedTrace";
 import { Bento, Figure, GapNote, Tile } from "./overview/Tile";
 
@@ -406,6 +407,7 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
     );
   }
 
+  const targetModule = moduleName(entry.output.module, run.pathway);
   return (
     <section aria-labelledby="news-title" className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -433,13 +435,13 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
             View calendar catalysts
           </Button>
           <Button
-            href={`#modules/${entry.output.module}`}
+            href={`#modules/${moduleSlug(targetModule)}`}
             color="link-gray"
             size="sm"
             iconTrailing={ArrowRight}
             className="min-h-8 max-[480px]:min-h-11"
           >
-            {`Open ${moduleName(entry.output.module, run.pathway)} module`}
+            {`Open ${targetModule} module`}
           </Button>
         </div>
       </div>
