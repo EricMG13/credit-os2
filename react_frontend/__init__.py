@@ -74,6 +74,7 @@ from .coverage_engine.service import CoverageService
 from .coverage_engine.signal_projection import SignalProjectionReader, projection_path
 from .library_cards import (
     calendar_payload,
+    delivered_with_gaps_modules,
     lead_summary,
     not_assessable_modules,
     run_secured_leverage,
@@ -299,6 +300,9 @@ def _report_entries(snapshot: dict[str, Any] | None) -> dict[str, dict[str, Any]
         blocked = not_assessable_modules(workspace, record, key)
         if blocked:
             entry["not_assessable"] = blocked
+        gaps = delivered_with_gaps_modules(workspace, record, key)
+        if gaps:
+            entry["delivered_with_gaps"] = gaps
         entries[run_id] = entry
     return entries
 

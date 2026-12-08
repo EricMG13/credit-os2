@@ -287,11 +287,19 @@ def lead_summary(
     )
 
 
-def not_assessable_modules(
+_GAP_DECLARED = re.compile(r"^(?:Restricted|Draft Only)$", re.IGNORECASE)
+
+
+def _has_gaps(chart_gaps: Any, state: Any) -> bool:
+    if chart_gaps:
+        return True
+    declared = state.get("declared") if isinstance(state, dict) else None
+    return isinstance(declared, str) and bool(_GAP_DECLARED.fullmatch(declared.strip()))
+
+
+def _designated_sections(
     workspace: dict[str, Any], record: dict[str, Any], key: str
-) -> list[str]:
-    """Designated outputs the published reader marks as blocked or unreadable; no inference."""
-    result = []
+) -> Iterator[tuple[str, dict[str, Any], bool]]:
     for code in record.get("modules", {}):
         output = _designated_output(workspace, record, key, code)
         if output is None:
@@ -302,17 +310,43 @@ def not_assessable_modules(
             if isinstance(sha256, str) and sha256
             else []
         )
-        blocked = _blocked(output, sections)
-        if blocked or output.get("parseError"):
-            result.append(code)
-    return result
+        yield code, output, _blocked(output, sections)
+
+
+def not_assessable_modules(
+    workspace: dict[str, Any], record: dict[str, Any], key: str
+) -> list[str]:
+    """Designated outputs the published reader marks as blocked or unreadable; no inference."""
+    return [
+        code
+        for code, output, blocked in _designated_sections(workspace, record, key)
+        if blocked or output.get("parseError")
+    ]
+
+
+def delivered_with_gaps_modules(
+    workspace: dict[str, Any], record: dict[str, Any], key: str
+) -> list[str]:
+    """Designated assessable outputs carrying chart gaps or Restricted/Draft Only status."""
+    return [
+        code
+        for code, output, blocked in _designated_sections(workspace, record, key)
+        if not blocked
+        and not output.get("parseError")
+        and _has_gaps(output.get("chartGaps"), output.get("state"))
+    ]
 
 
 def response_assessment(raw: bytes) -> str:
-    """Apply the same explicit blocked/unreadable rule before the full run is published."""
+    """Apply the connected reader's blocked and gap assessment rules before publication."""
     sections, problem = structured(raw, strict=False)
-    fields = report_fields(sections, reader_fields(sections)["summary"])
-    return "not-assessable" if problem or _blocked(fields, sections) else "readable"
+    reader = reader_fields(sections)
+    fields = report_fields(sections, reader["summary"])
+    if problem or _blocked(fields, sections):
+        return "not-assessable"
+    if _has_gaps(reader.get("chartGaps"), fields.get("state")):
+        return "delivered-with-gaps"
+    return "readable"
 
 
 def _unplaced(facts: list[dict[str, Any]], reason: str) -> dict[str, Any]:

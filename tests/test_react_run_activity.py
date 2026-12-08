@@ -1,3 +1,5 @@
+import hashlib
+import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -342,3 +344,336 @@ def test_structured_stop_prefix_takes_precedence_over_compact_prompt_substring()
 
     context_err = ValueError("CP-3 compact prompt exceeds estimated input/combined limits")
     assert stop_fields(context_err) == {"reason": "context_limit"}
+
+
+def _seed_news_pack_run(
+    tmp_path: Path,
+    *,
+    run_id: str = "case-np",
+    tamper_source: bool = False,
+    symlink_review: bool = False,
+) -> Layout:
+    import hashlib
+    import json
+
+    from deploy_workflow.run_events import append_event
+
+    def sha(raw: bytes) -> str:
+        return hashlib.sha256(raw).hexdigest()
+
+    layout = Layout(tmp_path)
+    layout.state.mkdir(parents=True, exist_ok=True)
+    record = runs.Record(
+        id=run_id,
+        folder=run_id,
+        pathway="credit_snapshot",
+        status="finished",
+        claimed_at="2026-12-08T00:00:00Z",
+        started_at="2026-12-08T00:01:00Z",
+        ended_at="2026-12-08T00:11:44Z",
+        issuer_id="alsn",
+        issuer_name="Allison Transmission",
+        as_of="2026-11-13",
+        resumed_from="prior-stopped",
+        retained_modules=("CP-0",),
+    )
+    runs.save(layout, record)
+    directory = layout.runs / run_id
+    directory.mkdir(parents=True, exist_ok=True)
+
+    cp0_raw = b"# CP-0\n\n## Findings\n\n### Bottom line\nSources read.\n"
+    cp1_raw = b"# CP-1\n\n## Findings\n\n### Bottom line\nFoundation complete.\n"
+    cp_news_raw = b"# CP-NEWS\n\n## Findings\n\n### Bottom line\nNot assessable: coverage gap.\n"
+    instr = "Recorded instructions."
+    run_meta = {
+        "run_id": f"alsn-2026-11-13-credit_snapshot-{runs.config_for(record.model, record.effort)}",
+        "issuer_id": "alsn",
+        "issuer_name": "Allison Transmission",
+        "as_of": "2026-11-13",
+        "pathway": "credit_snapshot",
+        "requested_modules": ["CP-0", "CP-1", "CP-NEWS"],
+    }
+    filing_sha = "a" * 64
+    sealed_sha = "b" * 64
+    view_sha = "c" * 64
+    workflow = {
+        "run": run_meta,
+        "instructions": {
+            code: {"path": f"instructions/{code}.md", "sha256": sha(instr.encode())}
+            for code in ("CP-0", "CP-1", "CP-NEWS")
+        },
+        "sources": {
+            "filing.txt": {"path": "inputs/filing.txt", "sha256": filing_sha},
+            "news_pack_sealed.json": {"path": "inputs/news_pack_sealed.json", "sha256": sealed_sha},
+        },
+        "retained_handoffs": {
+            "CP-0": {
+                "path": "inputs/retained/CP-0.md",
+                "sha256": sha(cp0_raw),
+                "source_hashes": {"filing.txt": filing_sha},
+                "upstream": {},
+            }
+        },
+        "execution": "live-provider",
+    }
+    (directory / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+    (directory / "identity.json").write_text(json.dumps({"run": run_meta}), encoding="utf-8")
+
+    def write_attempt(
+        module_id: str,
+        sources: dict[str, str],
+        handoffs: dict[str, str],
+        raw: bytes,
+        *,
+        retained_sha: str | None = None,
+    ) -> None:
+        inputs = {
+            "run": run_meta,
+            "module_id": module_id,
+            "instructions": instr,
+            "sources": sources,
+            "handoffs": handoffs,
+            "retained_response_sha256": retained_sha,
+        }
+        fp = sha(json.dumps(inputs, sort_keys=True).encode())
+        mod_dir = directory / "requests" / module_id / fp
+        mod_dir.mkdir(parents=True)
+        (mod_dir / "1.request.json").write_text(
+            json.dumps({**inputs, "attempt": 1, "feedback": []}), encoding="utf-8"
+        )
+        (mod_dir / "1.response.md").write_bytes(raw)
+        review_raw = json.dumps({"response_sha256": sha(raw), "issues": []})
+        review_path = mod_dir / "1.review.json"
+        if symlink_review and module_id == "CP-0":
+            outside = tmp_path / "outside-review.json"
+            outside.write_text(review_raw, encoding="utf-8")
+            review_path.symlink_to(outside)
+        else:
+            review_path.write_text(review_raw, encoding="utf-8")
+        append_event(directory, "module_started", module=module_id)
+        append_event(directory, "module_accepted", module=module_id)
+
+    write_attempt(
+        "CP-0",
+        {"filing.txt": "f" * 64 if tamper_source else filing_sha},
+        {},
+        cp0_raw,
+        retained_sha=sha(cp0_raw),
+    )
+    write_attempt("CP-1", {"filing.txt": filing_sha}, {"CP-0": sha(cp0_raw)}, cp1_raw)
+    write_attempt(
+        "CP-NEWS",
+        {"filing.txt": filing_sha, "news_pack_view.json": view_sha},
+        {"CP-0": sha(cp0_raw), "CP-1": sha(cp1_raw)},
+        cp_news_raw,
+    )
+    return layout
+
+
+def test_module_outputs_resolves_for_news_pack_and_retained_handoffs_runs(tmp_path: Path) -> None:
+    layout = _seed_news_pack_run(tmp_path)
+    body = reply(layout, "case-np").body
+    assert body["module_outputs"] is not None
+    by_mod = {row["module"]: row for row in body["module_outputs"]}
+    assert by_mod["CP-0"]["assessment"] == "readable"
+    assert by_mod["CP-0"]["provenance"] == "retained-response"
+    assert by_mod["CP-1"]["assessment"] == "readable"
+    assert by_mod["CP-1"]["provenance"] == "new-response"
+    assert by_mod["CP-NEWS"]["assessment"] == "not-assessable"
+    assert by_mod["CP-NEWS"]["provenance"] == "new-response"
+
+
+def test_module_outputs_still_refuses_tampered_source_or_symlink_with_news_pack(
+    tmp_path: Path,
+) -> None:
+    tampered = _seed_news_pack_run(tmp_path / "tamper", tamper_source=True)
+    by_mod_tamper = {
+        row["module"]: row for row in reply(tampered, "case-np").body["module_outputs"]
+    }
+    assert by_mod_tamper["CP-0"]["assessment"] is None
+
+    linked = _seed_news_pack_run(tmp_path / "link", symlink_review=True)
+    by_mod_link = {row["module"]: row for row in reply(linked, "case-np").body["module_outputs"]}
+    assert by_mod_link["CP-0"]["assessment"] is None
+
+
+def test_listing_marks_all_eligible_stopped_runs_resumable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow.run_start import submissions
+
+    layout = Layout(tmp_path)
+    layout.state.mkdir(parents=True)
+    for rid, minute, parent, status in (
+        ("stop-oldest", 10, "", "failed"),
+        ("stop-middle", 20, "", "capped"),
+        ("stop-newest", 30, "", "interrupted"),
+        ("stop-active", 40, "", "failed"),
+        ("live-child", 45, "stop-active", "running"),
+        ("stop-done-parent", 50, "", "failed"),
+        ("done-child", 55, "stop-done-parent", "finished"),
+    ):
+        runs.save(
+            layout,
+            runs.Record(
+                id=rid,
+                pathway="credit_snapshot",
+                folder=rid,
+                status=status,
+                claimed_at=f"2026-12-08T00:{minute:02d}:00Z",
+                started_at=f"2026-12-08T00:{minute:02d}:05Z",
+                ended_at="" if status == "running" else f"2026-12-08T00:{minute:02d}:30Z",
+                resumed_from=parent,
+            ),
+        )
+        (layout.runs / rid).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(submissions, "can_resume_fast", lambda *_a, **_k: True)
+    ended = {item["id"]: item for item in listing(layout).body["ended"]}
+    assert ended["stop-oldest"].get("resumable") is True
+    assert ended["stop-middle"].get("resumable") is True
+    assert ended["stop-newest"].get("resumable") is True
+    assert ended["stop-active"].get("active_resume") == "live-child"
+    assert "resumable" not in ended["stop-done-parent"]
+
+
+def test_response_assessment_and_reply_emit_delivered_with_gaps_with_not_assessable_precedence(
+    tmp_path: Path,
+) -> None:
+    from deploy_workflow.run_events import append_event
+    from react_frontend.library_cards import response_assessment
+
+    chart_gap_md = (
+        b"## Findings\n"
+        b"### Bottom line\nSolid liquidity.\n\n"
+        b"### Chart data: EBITDA bridge\n"
+        b"| Step | Amount | Reporting unit | Basis and limitation |\n"
+        b"| --- | --- | --- | --- |\n"
+        b"| Reported EBITDA | Not supplied: bridge missing in filing | US$m | Filing |\n"
+    )
+    restricted_md = (
+        b"---\ncommittee_status: Restricted\n---\n\n"
+        b"## Findings\n### Bottom line\nRestricted view.\n"
+    )
+    draft_md = (
+        b"---\ncommittee_status: draft only\n---\n\n## Findings\n### Bottom line\nDraft view.\n"
+    )
+    blocked_and_gap_md = (
+        b"---\ncommittee_status: Restricted\n---\n\n"
+        b"## Findings\n### Bottom line\nNot assessable: inputs missing.\n"
+    )
+    assert response_assessment(chart_gap_md) == "delivered-with-gaps"
+    assert response_assessment(restricted_md) == "delivered-with-gaps"
+    assert response_assessment(draft_md) == "delivered-with-gaps"
+    assert response_assessment(blocked_and_gap_md) == "not-assessable"
+
+    # End-to-end /connected/runs/<id> module_outputs via run_activity.reply
+    layout = Layout(tmp_path)
+    layout.state.mkdir(parents=True)
+    record = runs.Record(
+        id="case-gaps",
+        pathway="custom",
+        folder="case-gaps",
+        status="finished",
+        claimed_at="2026-12-08T00:00:00Z",
+        started_at="2026-12-08T00:00:05Z",
+        ended_at="2026-12-08T00:01:00Z",
+        issuer_id="gaps",
+        issuer_name="Gap Co",
+        as_of="2026-12-08",
+        modules=("CP-0", "CP-1", "CP-1A"),
+    )
+    runs.save(layout, record)
+    directory = layout.runs / "case-gaps"
+    for folder in ("inputs", "requests"):
+        (directory / folder).mkdir(parents=True)
+    instr = "Follow instructions."
+    filing_sha = "a" * 64
+    run_meta = {
+        "run_id": f"gaps-2026-12-08-custom-{runs.config_for(record.model, record.effort)}",
+        "issuer_id": "gaps",
+        "issuer_name": "Gap Co",
+        "as_of": "2026-12-08",
+        "pathway": "custom",
+        "requested_modules": ["CP-0", "CP-1", "CP-1A"],
+    }
+    workflow = {
+        "run": run_meta,
+        "instructions": {
+            m: {
+                "path": f"instructions/{m}.txt",
+                "sha256": hashlib.sha256(instr.encode()).hexdigest(),
+            }
+            for m in ("CP-0", "CP-1", "CP-1A")
+        },
+        "sources": {"filing.txt": {"path": "inputs/filing.txt", "sha256": filing_sha}},
+        "execution": "live-provider",
+    }
+    (directory / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+    (directory / "identity.json").write_text(json.dumps({"run": run_meta}), encoding="utf-8")
+
+    from deploy_workflow.owners.cpos import dependencies
+
+    def sha(blob: bytes) -> str:
+        return hashlib.sha256(blob).hexdigest()
+
+    deps = dependencies(("CP-0", "CP-1", "CP-1A"))
+    handoffs: dict[str, str] = {}
+    for code, raw in (
+        ("CP-0", chart_gap_md),
+        ("CP-1", restricted_md),
+        ("CP-1A", blocked_and_gap_md),
+    ):
+        upstream = {dep: handoffs[dep] for dep in sorted(deps[code])}
+        inputs = {
+            "run": run_meta,
+            "module_id": code,
+            "instructions": instr,
+            "sources": {"filing.txt": filing_sha},
+            "handoffs": upstream,
+            "retained_response_sha256": None,
+        }
+        fp = sha(json.dumps(inputs, sort_keys=True).encode())
+        mod_dir = directory / "requests" / code / fp
+        mod_dir.mkdir(parents=True)
+        (mod_dir / "1.request.json").write_text(
+            json.dumps({**inputs, "attempt": 1, "feedback": []}), encoding="utf-8"
+        )
+        (mod_dir / "1.response.md").write_bytes(raw)
+        (mod_dir / "1.review.json").write_text(
+            json.dumps({"response_sha256": sha(raw), "issues": []}), encoding="utf-8"
+        )
+        append_event(directory, "module_started", module=code)
+        append_event(directory, "module_accepted", module=code)
+        handoffs[code] = sha(raw)
+
+    by_mod = {row["module"]: row for row in reply(layout, "case-gaps").body["module_outputs"]}
+    assert by_mod["CP-0"]["assessment"] == "delivered-with-gaps"
+    assert by_mod["CP-1"]["assessment"] == "delivered-with-gaps"
+    assert by_mod["CP-1A"]["assessment"] == "not-assessable"
+
+
+def test_cpnews_missing_or_tampered_view_fails_closed(tmp_path: Path) -> None:
+    missing_view = _seed_news_pack_run(tmp_path / "missing-view")
+    # Remove news_pack_view.json from CP-NEWS request while news_pack_sealed.json stays in workflow
+    np_dir = next((missing_view.runs / "case-np" / "requests" / "CP-NEWS").iterdir())
+    req = json.loads((np_dir / "1.request.json").read_text(encoding="utf-8"))
+    del req["sources"]["news_pack_view.json"]
+    inputs = {k: v for k, v in req.items() if k not in {"attempt", "feedback"}}
+    new_fp = hashlib.sha256(
+        json.dumps(inputs, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    new_dir = np_dir.parent / new_fp
+    np_dir.rename(new_dir)
+    (new_dir / "1.request.json").write_text(json.dumps(req), encoding="utf-8")
+    by_mod = {row["module"]: row for row in reply(missing_view, "case-np").body["module_outputs"]}
+    assert by_mod["CP-NEWS"]["assessment"] is None
+
+    # On-disk inputs/news_pack_view.json hash mismatch also refuses CP-NEWS
+    disk_mismatch = _seed_news_pack_run(tmp_path / "disk-mismatch")
+    inputs_dir = disk_mismatch.runs / "case-np" / "inputs"
+    inputs_dir.mkdir(parents=True, exist_ok=True)
+    (inputs_dir / "news_pack_view.json").write_bytes(b"tampered")
+    by_mod_disk = {
+        row["module"]: row for row in reply(disk_mismatch, "case-np").body["module_outputs"]
+    }
+    assert by_mod_disk["CP-NEWS"]["assessment"] is None
