@@ -486,29 +486,34 @@ Overview and all 21 Module pages present module-written credit prose as open, cl
 
 The ledger of the `design-grill` skill (`.agents/skills/design-grill/SKILL.md`). It is an index
 of rules already ruled and adds none: each line restates in short the ruling or section it names,
-which alone holds the rule and may amend it. A
-screen, build or `impeccable` critique is checked against every line. A new line is added only in
-the PR that carries the decision record ruling it.
+which alone holds the rule, its exceptions and any amendment. Where a line and its source differ,
+the source wins. Lines 1 to 14 were indexed on the owner's instruction of 2026-12-10. Any later
+line is added only by the decision record that rules it, in the same PR. The design-grill skill
+checks each screen against this list (its step 1b), and a brief for UI work may cite it. No test
+or other agent enforces it.
 
 1. The form follows the data's shape and question, never a default (§ Choosing the form).
 2. Dates and periods run left to right on the X-axis, oldest first (§ Choosing the form).
 3. Tiles are neutral; colour sits only on the year-on-year change. A warm or hot figure gets a
-   small pastel dot with the band in a tooltip; no tint and no "Warm" word; the bands stay (G-3).
+   small pastel dot with the band in a tooltip; no "Warm" word; the bands stay. No tint by
+   default; Coverage's Screener has an opt-in Pastel Shading (G-3; § Coverage Workbench Redesign).
 4. One delta badge everywhere: money in %, margins and rates in bps, multiples in x (G-7).
 5. Colour says better or worse only where § Colour as signal gives a direction (a measure with
    none, such as cash or yield, is never coloured so), and is never the only signal
    (§ Colour as signal).
-6. Interface chrome is blue on zinc; the saturated blue is for primary actions only (§ Direction,
-   G-27).
+6. Saturated action blue is only on primary actions; links, the focus ring and the current-tab
+   underline use the pastel blue ink (G-27; C-O25 in `01-ruling-design-grill.md`).
 7. Every text-on-pastel pair meets AA in Light, Dim and Dark (G-27).
 8. Prose is claim-first: the opening call and bottom-line leads stay open; supporting text clamps
    (§ Shaped Credit Narrative, amending G-4).
-9. If nothing was collected, nothing is drawn; the gap shows in the source icon and Evidence ›
-   What's missing (G-5).
+9. A card or section with nothing collected is not drawn; its gap is counted on the source icon
+   and listed in Evidence › What's missing. Where a later ruling draws a gap state, that ruling
+   holds (G-5; § Choosing the form; § Shaped Credit Narrative).
 10. Caveats, limitations and machinery sit behind the source icon and on Evidence, not on reading
     pages (G-8, amending § Information architecture item 1; item 4).
-11. Use the width: a bento grid sized by content type, with no empty column gap wider than one
-    cell beside a card and no sideways scroll (G-6).
+11. Module pages use the width: a bento grid sized by content type, with no empty column gap wider
+    than one cell beside a card and no page-level sideways scroll. A narrow chart scrolls inside
+    its own region (G-6; § Choosing the form).
 12. Three toggle styles, never mixed: page tabs, card Figure/Table, period and case chips (G-10).
 13. One metric tile layout everywhere; no figure, no tile (G-15).
 14. No module code is drawn anywhere a reader sees or hears; stored file names listed as stored
