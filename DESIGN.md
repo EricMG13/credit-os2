@@ -481,3 +481,35 @@ Overview and all 21 Module pages present module-written credit prose as open, cl
 - **Claim-first partition (`splitClaim`):** Written `Lead:` lines, opening Markdown bold clauses (`6–180` plain chars), and opening sentences (`<= 220` plain chars, `>= 15` chars remaining, respecting parentheses, bold spans, and credit/corporate abbreviations) promote above the remaining supporting body with zero rewriting. Source references (`containsReference`) are checked before splitting so cited prose links quietly to Evidence without leaking file names, register IDs, or hashes.
 - **3-line visual clamp guardrail:** Supporting prose uses `.cs-narrative-body` (`--cs-ink-secondary`, `68ch` measure, `--cs-body-leading`, `text-wrap: pretty`, with `h3`/`h4` `text-wrap: balance`) and clamps long bodies at 3 lines (`line-clamp-3`, or `line-clamp-2` on Tier 2 commentary previews) with an inline `More` / `Less` toggle (`aria-expanded`, `>= 32 px` hit target) measured via `ResizeObserver` (`> 220` / `150` plain chars when layout height is zero). Opening call and bottom-line leads stay open (`clamp={false}`).
 - **Tiered module flow:** Tier 1 (`Key findings` and `Counter-case`) sits directly under `ModuleHeader` ahead of visual `<BentoGrid>` slots; Tier 2 (`Analytical commentary`) renders as a 2-column responsive Bento of `CommentaryGrid` preview cards expanding in place via `ProseTimeline` with per-paragraph trace controls.
+
+## Taste rules
+
+The ledger of the `design-grill` skill (`.agents/skills/design-grill/SKILL.md`). It is an index
+of rules already ruled and adds none: each line restates in short the ruling or section it names,
+which alone holds the rule and may amend it. A
+screen, build or `impeccable` critique is checked against every line. A new line is added only in
+the PR that carries the decision record ruling it.
+
+1. The form follows the data's shape and question, never a default (§ Choosing the form).
+2. Dates and periods run left to right on the X-axis, oldest first (§ Choosing the form).
+3. Tiles are neutral; colour sits only on the year-on-year change. A warm or hot figure gets a
+   small pastel dot with the band in a tooltip; no tint and no "Warm" word; the bands stay (G-3).
+4. One delta badge everywhere: money in %, margins and rates in bps, multiples in x (G-7).
+5. Colour says better or worse only where § Colour as signal gives a direction (a measure with
+   none, such as cash or yield, is never coloured so), and is never the only signal
+   (§ Colour as signal).
+6. Interface chrome is blue on zinc; the saturated blue is for primary actions only (§ Direction,
+   G-27).
+7. Every text-on-pastel pair meets AA in Light, Dim and Dark (G-27).
+8. Prose is claim-first: the opening call and bottom-line leads stay open; supporting text clamps
+   (§ Shaped Credit Narrative, amending G-4).
+9. If nothing was collected, nothing is drawn; the gap shows in the source icon and Evidence ›
+   What's missing (G-5).
+10. Caveats, limitations and machinery sit behind the source icon and on Evidence, not on reading
+    pages (G-8, amending § Information architecture item 1; item 4).
+11. Use the width: a bento grid sized by content type, with no empty column gap wider than one
+    cell beside a card and no sideways scroll (G-6).
+12. Three toggle styles, never mixed: page tabs, card Figure/Table, period and case chips (G-10).
+13. One metric tile layout everywhere; no figure, no tile (G-15).
+14. No module code is drawn anywhere a reader sees or hears; stored file names listed as stored
+    are the stated exception (§ Information architecture).
