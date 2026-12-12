@@ -16,16 +16,6 @@
   }
 }
 
-/* Motion off under reduced motion: no transition, no animation (the spinner holds still). */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  ::before,
-  ::after {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
 @media (min-width: 1024px) {
   @media (prefers-reduced-motion: no-preference) {
     details::details-content {
@@ -46,5 +36,15 @@
       block-size: auto;
       overflow: visible;
     }
+  }
+}
+
+/* Motion off under reduced motion: no transition, no animation (the spinner holds still). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
   }
 }
