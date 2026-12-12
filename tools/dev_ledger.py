@@ -1912,12 +1912,12 @@ def imported_revision(db: sqlite3.Connection) -> str | None:
 def escape_is_reachable(sha: str, revision: str) -> bool:
     if FULL_GIT_SHA.fullmatch(revision) is None:
         raise ValueError("stored import revision must be a full Git commit SHA")
-    result = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", "--end-of-options", sha, revision], check=False
-    )
-    if result.returncode == 1:
+    try:
+        git_bytes("merge-base", "--is-ancestor", "--end-of-options", sha, revision)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
         return False
-    result.check_returncode()
     return True
 
 
@@ -2042,7 +2042,7 @@ def approval_card(args: argparse.Namespace) -> None:
     """Read current document bytes and Git context without starting a run."""
 
     def git_text(*command: str) -> str:
-        return subprocess.check_output(["git", *command], text=True).strip()
+        return git_bytes(*command).decode().strip()
 
     root = Path(git_text("rev-parse", "--show-toplevel")).resolve(strict=True)
     files = {key: Path(getattr(args, key)).resolve(strict=True) for key in ("spec", "plan")}
