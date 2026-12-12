@@ -1,0 +1,1 @@
+{"run_id":"run-1","approval_decision_id":"D-APPROVE-ROUTE","cohort":{"client":"codex","environment":"local","role":"builder","task_family":"parser-fixes","risk":"low","policy_epoch":"1","scoring_protocol":"frozen-oracle-1"},"incumbent":{"model":"gpt-6.2-astra","effort":"medium"},"challenger":{"model":"gpt-6.2-sol","effort":"high"}}
