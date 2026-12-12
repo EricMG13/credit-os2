@@ -25,8 +25,8 @@ For example, reject an attempt with no result file or any status other than `pas
 even when the dispatcher outcome and ledger state would let `accept_run` accept it.
 
 After the owner approves the spec and plan pair, the planning session starts the coordinator in a new
-session whose start prompt gives the approved files' absolute paths and digests and sets `/goal` to
-all PRs merge-ready with the PR manager. If `/goal` cannot run from a start prompt, print the exact
+session whose start prompt gives the approved files' absolute paths and digests and sets `/goal` to the plan's done line:
+every slice is a PR that is merge-ready with the PR manager, or a global change handed to the owner as a printed diff, and each slice's answer key passes. If `/goal` cannot run from a start prompt, print the exact
 line for the owner to type and say so. The planning session archives itself only after it has seen
 the coordinator's first ledger record; otherwise it says so and stops working.
 

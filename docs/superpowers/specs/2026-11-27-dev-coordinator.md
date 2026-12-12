@@ -13,16 +13,16 @@ If the approved route cannot be verified, bounded or run within capacity, queue 
 2. Before building, show one spec revision and its associated plan revision together. State the intended user outcome, scope, acceptance examples, known limitations, decisions already made, delivery slices, development time/spend ceiling, each permitted route's launch mode and speed tier, and who authorizes merge. Record explicit approval of that pair. “Explain D-04” is always read-only. Approval of an earlier version cannot authorize changed product meaning or a larger budget.
 3. After approval, the coordinator applies its recommended reversible choices, dispatches only independent work, verifies, fixes and seeks owner authorization for merge. Plan review is the "Plan review" route of [Model routes](#model-routes), run once per plan revision, before the first dispatch. It answers side questions without interrupting independent work. A material change of scope, financial meaning, permission or ceiling pauses only dependent work until the owner approves the delta. A pause from the owner stops new dispatch and checkpoints active work.
 4. Use the current project’s task reviewer, fix limits and independent integrated review. Give workers the approved example, relevant context, owned scope and return destination. One writer per slice. The coordinator alone updates shared records. Preserve required reviews, exact amounts and missing-versus-zero behavior. Provider availability is checked per client and environment.
-   A Codex worker with a speed tier is launched only through `tools/dev_dispatch.py
-   --service-tier priority|ultrafast`; native Codex-chat subagents are for untiered routes. A
-   reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a disposable
-   worktree. `accept` applies only to builder attempts. Reserve an attempt launched outside
-   `dev_dispatch.py` (a native Codex-chat or OpenChamber child agent) with
+   Every Codex worker is launched through `tools/dev_dispatch.py`, with
+   `--service-tier priority|ultrafast` where the route has a tier; native agents are for Claude
+   roles only. A reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a
+   disposable worktree. `accept` applies only to builder attempts. Reserve an attempt launched outside
+   `dev_dispatch.py` (a native Claude or OpenChamber child agent) with
    `tools/dev_ledger.py launch ... --role builder|reviewer`. `dev_dispatch.py` reserves its own
    attempt, including an owner-approved separate worker session's, so never reserve that attempt
    again. The tier is not stored in the policy file. Use one run per approved base.
-   In Codex, use native subagents for untiered routes from the coordinating chat so the owner can
-   follow their work on its Sub-agents page. The approval card identifies where the owner can watch workers. Use a
+   In Codex, dispatch every worker through `tools/dev_dispatch.py` from the coordinating chat. The
+   approval card identifies where the owner can watch workers. Use a
    separate worker session only with the owner's approval of ledger and artifact visibility for
    that work.
    In OpenChamber, use native child agents attached to the coordinator chat when that launch
@@ -123,7 +123,7 @@ Launch:
 
 - After the owner approves the spec and plan pair, the planning session starts the coordinator in a new
   session whose start prompt gives the approved files' absolute paths and digests and sets `/goal` to the
-  spec's done line: all PRs merge-ready with the PR manager.
+  plan's done line: every slice is a PR that is merge-ready with the PR manager, or a global change handed to the owner as a printed diff, and each slice's answer key passes.
 - If the client cannot run `/goal` from a start prompt, the planning session prints the exact line for
   the owner to type and says so.
 - The planning session archives itself only after it has seen the coordinator's first ledger record for
@@ -137,8 +137,8 @@ Contract:
   with a decision ID. The existing owner-only list is unchanged (product or financial meaning, access,
   spend, exhausted recovery, merge).
 - (c) Every update lists decisions ranked by impact, then plan progress and task progress in percent.
-  Percent is counted from the ledger: tasks accepted over tasks planned, and slices merge-ready over
-  slices planned. It is never estimated.
+  Percent is counted from the ledger: tasks accepted over tasks planned, and slices merge-ready, or
+  handed to the owner as a printed global diff, over slices planned. It is never estimated.
 - (d) It grills the owner only for a decision that is hard to reverse or genuinely unclear.
 - (e) It hands each ready PR to the PR manager with the candidate SHA, base SHA and cleanup manifest.
   The coordinator writes the cleanup manifest at `<primary checkout>/.superpowers/pr-cleanup/<PR number>.json`
@@ -193,7 +193,7 @@ PR review (D626, with [Model routes](#model-routes) rules 5 to 7): the combined 
 file [`.agents/skills/dev/combined-review-prompt.md`](../../../.agents/skills/dev/combined-review-prompt.md),
 sent unchanged by every client. `/code-review` and `/security-review` run in the coordinator's session.
 Docs/config-only PRs keep one batched review by the vendor that did not write the change, and none of
-the above.
+the above. Changes to agent definitions, hooks, settings, or `tools`, `model` or permission fields are trust-boundary changes (`docs/rulings/2026-12-02-pr-manager.md`) and are not docs/config-only.
 
 ## Measuring and changing model routes
 
@@ -291,11 +291,11 @@ is the primary checkout. Keep the database and local evidence there across sessi
    completed reviews and confirmed escapes into the local coordinator at milestone boundaries.
    Show changes to the selected route with their decision IDs. A model trial, a browser journey
    and a merged change each have their own verification scope.
-4. A Codex worker with a speed tier is launched only through
-   `tools/dev_dispatch.py --service-tier priority|ultrafast`; native Codex-chat subagents are for
-   untiered routes. A reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a
+4. Every Codex worker is launched through `tools/dev_dispatch.py`, with
+   `--service-tier priority|ultrafast` where the route has a tier; native agents are for Claude
+   roles only. A reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a
    disposable worktree. Reserve an attempt launched outside `dev_dispatch.py` (a native
-   Codex-chat or OpenChamber child agent) in the shared ledger before launch
+   Claude or OpenChamber child agent) in the shared ledger before launch
    with `tools/dev_ledger.py launch ... --role builder|reviewer`. `dev_dispatch.py` reserves its
    own attempt, including the separate worker session below, so never reserve that attempt
    again. Bind the worker to the approved task, revision, model and effort. Record

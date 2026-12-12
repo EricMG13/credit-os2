@@ -20,6 +20,9 @@ Rules:
 - Report no finding you have not checked against the code.
 - If you cannot run commands, report the named tests as "not run by this reviewer"; do not claim
   they passed.
+- Report as a finding any stub or fake value standing in for real behaviour, any catch-all that hides
+  a failure unless it is documented and logged, and any edit to the task's answer key (which the
+  implementer does not edit) or weakening of its comparison.
 - A High or Medium finding reopens review; Lows and nits do not.
 
 End with a `Not verified:` line listing what you did not check.

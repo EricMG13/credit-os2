@@ -157,13 +157,13 @@ sub-session once its report is read and its ledger lines are recorded.
 
 ### Launching workers from a Codex chat
 
-Launch untiered writers, reviewers, and verifiers with the native subagent control in the coordinating
-Codex chat. Keep that chat as their parent so their messages, tool activity and captured evidence
-appear on its Sub-agents page. State this launch mode in the approval card and record the assigned
-agent and attempt ID in the run ledger. Launch speed-tiered workers only through `tools/dev_dispatch.py --service-tier`. See [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
+Launch every Codex worker (writer, reviewer or verifier) through `tools/dev_dispatch.py`, adding
+`--service-tier` where the route has a tier; native subagents are for Claude roles only. State the
+launch mode in the approval card and record the attempt ID in the run ledger; a native Claude or
+OpenChamber child agent is reserved with `tools/dev_ledger.py launch`. Routes: [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
 
 Use the approved model, effort and access mode. Record requested settings separately from observed
-settings. An unverifiable route stays ungraded for model trials. If the native client cannot support
+settings. An unverifiable route stays ungraded for model trials. If the client cannot support
 an approved route or verification requirement, report the gap and queue the affected work. Use a
 separate worker session only when the owner explicitly accepts that its activity will appear through
 ledger updates and retained artifacts.
