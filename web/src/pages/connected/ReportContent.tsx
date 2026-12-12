@@ -1323,7 +1323,7 @@ function BottomLineContinuation({
   }
   if (section.blocks.length < 2) return null;
   return (
-    <details className="rounded-lg border border-border-hairline bg-surface-card px-5 py-3">
+    <details className="motion-none rounded-lg border border-border-hairline bg-surface-card px-5 py-3">
       <summary className="cursor-pointer font-medium">
         {overviewLabel ?? (entry.output.module === "CP-1B" ? "Earnings view" : "Credit view")},
         continued

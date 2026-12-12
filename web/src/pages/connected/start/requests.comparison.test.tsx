@@ -271,6 +271,7 @@ describe("a run with a comparison portfolio", { timeout: 30000 }, () => {
     const name = screen.getByLabelText("Portfolio name");
     await waitFor(() => expect(name).toHaveFocus());
     expect(name.closest("details")).toHaveAttribute("open");
+    expect(name.closest("details")).toHaveClass("motion-none");
     expect(log.some(({ path }) => path.endsWith("/summary"))).toBe(false);
   });
 });

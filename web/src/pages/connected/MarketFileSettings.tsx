@@ -98,6 +98,7 @@ const FIELD =
   "min-h-10 w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-body text-text-primary outline-focus-ring focus-visible:outline-2";
 const LABEL = "grid min-w-0 gap-1 text-small font-medium text-text-primary";
 const GROUP = "grid gap-3 rounded-ds-md border border-border-subtle p-4";
+const LIST_GROUP = `motion-none ${GROUP}`;
 const HEADING = "text-small font-semibold text-text-primary";
 const SUMMARY =
   "min-h-8 cursor-pointer rounded-ds-xs py-1.5 text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
@@ -247,7 +248,7 @@ function MarketReadStatus({ status }: { status: Status }) {
         <p className="text-small text-error-text">Last read failed. {status.last_error}</p>
       )}
       {status.history.length > 0 && (
-        <details className={GROUP}>
+        <details className={LIST_GROUP}>
           <summary className={SUMMARY}>Read history</summary>
           <ul className="mt-2 grid divide-y divide-border-hairline">
             {status.history.map((item, index) => (
@@ -563,7 +564,7 @@ function Matching({ status }: { status: Status }) {
   return (
     <>
       {status.unmatched.length > 0 && (
-        <details className={GROUP}>
+        <details className={LIST_GROUP}>
           <summary className={SUMMARY}>
             Issuers with no RV book row · {status.unmatched.length}
           </summary>
@@ -577,7 +578,7 @@ function Matching({ status }: { status: Status }) {
         </details>
       )}
       {status.unmatched_borrowers.length > 0 && (
-        <details className={GROUP}>
+        <details className={LIST_GROUP}>
           <summary className={SUMMARY}>
             Borrower names matching no issuer · {status.unmatched_borrowers.length}
           </summary>
@@ -591,7 +592,7 @@ function Matching({ status }: { status: Status }) {
         </details>
       )}
       {status.sector_notes.length > 0 && (
-        <details className={GROUP}>
+        <details className={LIST_GROUP}>
           <summary className={SUMMARY}>Sector notes · {status.sector_notes.length}</summary>
           <ul className="mt-2 divide-y divide-border-hairline">
             {status.sector_notes.map((note) => (
@@ -749,7 +750,7 @@ function OpenFigiSection({
         </ul>
       )}
       {check.skipped.length > 0 && (
-        <details className={GROUP}>
+        <details className={LIST_GROUP}>
           <summary className={SUMMARY}>Rows skipped · {check.skipped.length}</summary>
           <ul className="mt-2 divide-y divide-border-hairline">
             {check.skipped.map((item) => (

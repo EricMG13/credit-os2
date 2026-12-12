@@ -710,10 +710,13 @@ transition of at most 200 ms; numerals never animate. All of it is off under
 | One-off | Activity feed | A new entry rises 8px and fades in | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Pipeline node, run step marker | Fill, border and ring ease to the new state when it changes on an open page; hover and focus take effect at once; leaving them eases | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Drawer, tabs, accordion | Opens, switches or expands; on the report, one tab underline slides to the new tab | Up to 200ms, `cubic-bezier(.2,0,0,1)` |
+| One-off | Expanding section | The content's height eases open and closed | 200ms, `cubic-bezier(.2,0,0,1)` |
+| One-off | Shell rail | The overlay's width eases between 56 and 240px; the pinned slot snaps | 200ms, `cubic-bezier(.2,0,0,1)` |
 
 Loading anywhere else is the static skeleton, never a spinner: a list that is still loading
 is not live run state. Spend, elapsed time and every other figure change to the new value with no animation. Hover
-and focus change state at once.
+and focus change state at once, except the shell rail, whose width eases over 200ms
+(owner, 2026-12-12, D618).
 
 ## Rulings
 
