@@ -1257,6 +1257,105 @@ def test_dispatch_unknown_tier_is_argparse_error(dispatch_case, monkeypatch, cap
         assert db.execute("SELECT run,id,kind FROM events").fetchall() == [("run", "start", "run")]
 
 
+def test_dispatch_refuses_non_codex_service_tier(dispatch_case, monkeypatch, capsys, tmp_path):
+    from tools import dev_dispatch
+    from tools.dev_route import owner_route
+
+    case = dispatch_case("b_luna")
+    cohort_index = case.argv.index("--cohort") + 1
+    cohort = json.loads(Path(case.argv[cohort_index]).read_text())
+    cohort["client"] = "claude"
+    cohort_path = tmp_path / "claude-cohort.json"
+    cohort_path.write_text(json.dumps(cohort))
+    route_path = tmp_path / "claude-route.json"
+    route_path.write_text(json.dumps({"model": "claude-sonnet-5-5", "effort": "medium"}))
+    owner_route(case.db, cohort_path, route_path, "T2-B-CLAUDE", "Seed the Claude cohort")
+    case.argv[cohort_index] = str(cohort_path)
+    case.argv[case.argv.index("--client") + 1] = "claude"
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("tiered Claude dispatch reached authorization, catalogue, or process start")
+
+    monkeypatch.setattr(dev_dispatch, "authorize_dispatch", forbidden)
+    monkeypatch.setattr(dev_dispatch, "read_service_tiers", forbidden)
+    monkeypatch.setattr(dev_dispatch.subprocess, "Popen", forbidden)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        ledger_before = list(db.iterdump())
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="priority")
+        assert rc == 2
+        assert output["error"] == "--service-tier requires --client codex"
+        case.compare_refusal(db)
+        assert snap(case.db) == before
+        assert list(db.iterdump()) == ledger_before
+
+
+def test_service_tier_catalogue_names_timeout(dispatch_case, monkeypatch):
+    from tools import dev_dispatch
+
+    case = dispatch_case("b_sol")
+    receive = DispatchServer.receive
+
+    def silent(process, line):
+        message = json.loads(line)
+        if message["method"] != "model/list":
+            return receive(process, line)
+        process.captured.append(message)
+        return len(line)
+
+    def select(readers, *_args):
+        return (readers if case.processes[-1].stdout.messages else []), [], []
+
+    monkeypatch.setattr(DispatchServer, "receive", silent)
+    monkeypatch.setattr(dev_dispatch.select, "select", select)
+    with pytest.raises(ValueError, match=r"^Codex service tier catalogue unavailable: .*timed out"):
+        dev_dispatch.read_service_tiers(case.worker, 5)
+    assert len(case.messages("model/list")) == 1
+
+
+def test_service_tier_catalogue_error_survives_cleanup_timeout(dispatch_case, monkeypatch):
+    from tools import dev_dispatch
+
+    case = dispatch_case("b_sol")
+    fixture = case.fixture
+
+    def invalid_page(name):
+        page = fixture(name)
+        if name == "model_list_page1":
+            del page["data"]
+        return page
+
+    def wait(_process, timeout):
+        raise subprocess.TimeoutExpired("catalogue shutdown", timeout)
+
+    monkeypatch.setattr(case, "fixture", invalid_page)
+    monkeypatch.setattr(DispatchServer, "wait", wait)
+    with pytest.raises(
+        ValueError,
+        match=r"^Codex service tier catalogue unavailable: model/list response is missing",
+    ) as error:
+        dev_dispatch.read_service_tiers(case.worker, 5)
+    assert any("catalogue shutdown" in note for note in error.value.__notes__)
+
+
+def test_service_tier_catalogue_merges_repeated_model(dispatch_case, monkeypatch):
+    from tools import dev_dispatch
+
+    case = dispatch_case("b_sol")
+    fixture = case.fixture
+
+    def repeated_model(name):
+        page = fixture(name)
+        if name == "model_list_page2":
+            page["data"].append({"model": "gpt-6.2-sol", "serviceTiers": []})
+        return page
+
+    monkeypatch.setattr(case, "fixture", repeated_model)
+    catalogue = dev_dispatch.read_service_tiers(case.worker, 5)
+    case.compare_catalogue(True)
+    assert catalogue["gpt-6.2-sol"] == {"priority", "ultrafast"}
+
+
 @pytest.mark.parametrize(
     "fault",
     ["error-reply", "not-a-list", "invalid-tiers", "repeated-cursor", "non-string-cursor"],
@@ -1813,6 +1912,26 @@ def test_dispatch_midturn_tier_change_survives_cleanup_failure(
         assert observed["reroutes"] == output["reroutes"]
 
 
+def test_dispatch_completed_turn_survives_cleanup_timeout(dispatch_case, monkeypatch, capsys):
+    case = dispatch_case("b_sol")
+    original_wait = DispatchServer.wait
+
+    def wait(process, timeout):
+        if any(message["method"] == "turn/start" for message in process.captured):
+            raise subprocess.TimeoutExpired("fixture worker shutdown", timeout)
+        return original_wait(process, timeout)
+
+    monkeypatch.setattr(DispatchServer, "wait", wait)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+        assert rc == 0, output
+        assert output["status"] == "completed"
+        observed = case.compare_attempt(db, output, "T2-B-SOL", SOL, (0, "ultrafast", "ultrafast"))
+        assert "fixture worker shutdown" in output["cleanup_error"]
+        assert observed["cleanup_error"] == output["cleanup_error"]
+        assert observed["timed_out"] is False
+
+
 def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkeypatch, capsys):
     from tools import dev_dispatch
 
@@ -1838,7 +1957,12 @@ def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkey
         assert listings == [["--porcelain"], ["--porcelain"]]
 
 
-def test_dispatch_retains_observed_tier_when_turn_start_fails(dispatch_case, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "cleanup_timeout", [False, True], ids=["clean-shutdown", "shutdown-timeout"]
+)
+def test_dispatch_retains_observed_tier_when_turn_start_fails(
+    dispatch_case, monkeypatch, capsys, cleanup_timeout
+):
     case = dispatch_case("b_luna")
     case.response = "luna_medium_observed_default"
     receive = DispatchServer.receive
@@ -1852,10 +1976,18 @@ def test_dispatch_retains_observed_tier_when_turn_start_fails(dispatch_case, mon
         process.stdout.messages.extend(json.dumps(reply).encode() + b"\n")
         return len(line)
 
+    def wait(_process, timeout):
+        raise subprocess.TimeoutExpired("fixture worker shutdown", timeout)
+
     monkeypatch.setattr(DispatchServer, "receive", fail_turn)
+    if cleanup_timeout:
+        monkeypatch.setattr(DispatchServer, "wait", wait)
     with held_reader(case.db) as db:
         rc, output = run_dispatch_cli(case, monkeypatch, capsys)
-        assert rc == 125
+        assert rc == 125, output
         assert "turn unavailable" in output["error"]
         saved = case.compare_attempt(db, output, "T2-B-LUNA", LUNA, (125, None, "default"))
         assert saved["error"] == output["error"]
+        if cleanup_timeout:
+            assert "fixture worker shutdown" in output["cleanup_error"]
+            assert saved["cleanup_error"] == output["cleanup_error"]
