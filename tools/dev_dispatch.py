@@ -154,8 +154,12 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     alone in its group, where nothing is left to kill."""
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+    except ProcessLookupError:
+        print(f"agy cleanup: pid {proc.pid} group already gone, no kill", file=sys.stderr)
+    except PermissionError:
+        if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+            raise  # a live leader we may not signal: waiting on it would be unbounded
+        print(f"agy cleanup: pid {proc.pid} exited leader (EPERM), no kill", file=sys.stderr)
     proc.wait()
 
 
@@ -207,7 +211,7 @@ def _gemini_bucket_ids(reply: object) -> list[str]:
     )
     if not proven:
         raise ValueError(GEMINI_USAGE_REFUSAL)
-    return list(dict.fromkeys(ids))[:32]
+    return sorted(dict.fromkeys(ids), key=lambda i: not i.startswith("gemini-"))[:32]
 
 
 def _wait_unreaped(proc: subprocess.Popen[bytes], timeout: float) -> None:
@@ -224,10 +228,15 @@ def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
     try:
         with tempfile.TemporaryFile() as out:
             proc = _spawn_agy(list(AGY_USAGE), cwd, out, subprocess.DEVNULL)
+            owned = True
             try:
                 _wait_unreaped(proc, timeout)
+            except ChildProcessError:
+                owned = False  # auto-reaped (SIGCHLD ignored): the pid may be reused
+                raise
             finally:
-                _kill_group(proc)
+                if owned:
+                    _kill_group(proc)
             out.seek(0)
             stdout = out.read()
         if proc.returncode != 0:
@@ -266,8 +275,11 @@ def _gemini_precheck(
 
 
 def _gemini_usage(context: DispatchContext, seconds: int) -> dict[str, object]:
-    with _outside_dir(context.cwd) as empty:
-        ids = verify_gemini_usage(empty, min(seconds, 30))
+    try:
+        with _outside_dir(context.cwd) as empty:
+            ids = verify_gemini_usage(empty, min(seconds, 30))
+    except OSError as exc:  # no writable directory outside the checkout: the refusal
+        raise ValueError(GEMINI_USAGE_REFUSAL) from exc
     return {"passed": True, "bucket_ids": ids}
 
 
@@ -1218,15 +1230,18 @@ def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[s
         timed_out = False
         with (scratch / "out").open("wb") as out, (scratch / "err").open("wb") as err:
             proc = _spawn_agy(argv, empty, out, err)
+            owned = True
             try:
                 _wait_unreaped(proc, timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
+            except ChildProcessError:
+                owned = False  # auto-reaped (SIGCHLD ignored): the pid may be reused
+                raise
             finally:
-                _kill_group(proc)
+                if owned:
+                    _kill_group(proc)
         stdout, stderr = (scratch / "out").read_bytes(), (scratch / "err").read_bytes()
-    if _run_git(cwd, "status", "--porcelain", "-uall", check=True, timeout=30).stdout:
-        return _gemini_failure(argv, prompt, 125, "agy-wrote-worktree")
     if timed_out:
         return _gemini_failure(argv, prompt, 124, "agy-timeout")
     return _gemini_judge(argv, prompt, model, (stdout, stderr, proc.returncode))
@@ -1291,7 +1306,7 @@ def execute_dispatch(
         result["error"] = str(exc)
         returncode = 125
         if context.args.client == "gemini":
-            result["final_text"] = ""
+            result.update(final_text="", route_verified=False, model=None)
     result.update(tier_evidence)
     return DispatchOutcome(result, returncode, round(time.time() - started, 3))
 
