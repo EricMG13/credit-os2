@@ -1,0 +1,1136 @@
+"""Drive CP-OS host requests with subscription Codex sessions and retain their evidence."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from pathlib import Path
+from typing import Any
+
+PAGE_BYTES = 8192
+OUTPUT_BYTES = 9728
+VISIBLE_BYTES = 4096
+MODULE = re.compile(r"CP-[A-Z0-9]+")
+HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
+NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
+# Recognize operators before shlex removes quoting. A quoted "|" remains an operand.
+SHELL_LEXEME = re.compile(
+    r"""(?P<space>[ \t\r]+)|(?P<substitution>[<>=]\()|"""
+    r"""(?P<redirect>(?:\d+|&)?(?:<<<|<<-?|<>&?|<&|<|>>[!|]?|>[!|&]?))|"""
+    r"""(?P<separator>\|[|&]?|&&?|[;\n()])|"""
+    r"""(?P<word>(?:[^\s'"\\();<>|&]+|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S])+)"""
+)
+SHELL_QUOTED_OR_ESCAPED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]""")
+SHELL_DOUBLE_ESCAPE = re.compile(r"\\[\s\S]")
+SHELLS = {"bash", "sh", "zsh"}
+SHELL_SCRIPT_FLAG = re.compile(r"-[A-Za-z]*c[A-Za-z]*")
+RESERVED_WORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "time"}
+PRECOMMAND_MODIFIERS = {"builtin", "command", "noglob", "nocorrect", "nohup", "-"}
+UNVERIFIABLE_COMMANDS = {
+    "chdir",
+    "pushd",
+    "popd",
+    "eval",
+    "exec",
+    "source",
+    ".",
+    "emulate",
+    "fc",
+    "r",
+    "alias",
+    "unalias",
+    "function",
+    "autoload",
+    "trap",
+    "setopt",
+    "unsetopt",
+    "hash",
+    "enable",
+    "disable",
+    "zmodload",
+    "read",
+    "vared",
+    "getopts",
+    "mapfile",
+    "readarray",
+    "case",
+    "select",
+    "coproc",
+    "repeat",
+    "foreach",
+    "xargs",
+    "env",
+    "sudo",
+    "doas",
+}
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+SAFE_SET = re.compile(r"[-+][euxv]+|[-+][euxv]*o")
+SHELL_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+LOOP_VARIABLE = re.compile(rf'(?P<quote>"?)\$(?:({SHELL_NAME})|\{{({SHELL_NAME})\}})(?P=quote)')
+MACHINE_ROOTS = {
+    "applications",
+    "library",
+    "system",
+    "users",
+    "volumes",
+    "bin",
+    "cores",
+    "dev",
+    "etc",
+    "home",
+    "opt",
+    "private",
+    "sbin",
+    "tmp",
+    "usr",
+    "var",
+}
+OUTPUT_ROOTS = {"users", "volumes", "private", "tmp", "var"}
+PATH_BOUNDARY = r"""(?:^|(?<=[\s=:,;'"(<>\[{|]))"""
+PATH_CHARS = r"""[^\s'"<>()\[\]{}|;,\x60:]"""
+UNSPACED_PATH = rf"/(?!/){PATH_CHARS}+"
+PATH_TOKEN = re.compile(rf"{PATH_BOUNDARY}({UNSPACED_PATH})")
+GLUED_OPTION = re.compile(r"^-[A-Za-z]+(?=/)")
+PARENT_COMPONENT = re.compile(r"(?:^|/)\.\.(?:/|$)")
+GLOB_CHAR = re.compile(r"[*?\[]")
+LITERAL_GLOBS = str.maketrans("*?[]", "____")
+DENIAL_SUFFIX = re.compile(
+    r"(?:[\w./-]+: )?(.+?): (?:open: )?Operation not permitted(?: \(os error 1\))?",
+    re.IGNORECASE,
+)
+DENIAL_PREFIX = re.compile(r"(?:zsh(?::\d+)?: )?operation not permitted: (.+)", re.IGNORECASE)
+SYSTEM_FILES = {Path("/dev") / name for name in ("null", "stdin", "stdout", "stderr")}
+SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library")))
+CONFIG_WARNING = re.compile(
+    r"ignored|falling back|cannot both be set|failed to load", re.IGNORECASE
+)
+DISABLED_FEATURES = (
+    "apps",
+    "plugins",
+    "remote_plugin",
+    "hooks",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "multi_agent",
+    "image_generation",
+    "goals",
+    "in_app_browser",
+    "in_app_local_automation",
+    "tool_suggest",
+    "skill_mcp_dependency_install",
+    "workspace_dependencies",
+)
+SCOPE_FILE = "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md"
+KNOWN_EVENTS = {
+    "thread.started",
+    "turn.started",
+    "item.started",
+    "item.completed",
+    "turn.completed",
+}
+KNOWN_ITEMS = {"agent_message", "command_execution", "error", "reasoning"}
+TIERS = {"ultrafast": "ultrafast", "fast": "priority"}
+CODEX_ENV = (
+    "PATH",
+    "HOME",
+    "CODEX_HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "SYSTEMROOT",
+    "APPDATA",
+    "LOCALAPPDATA",
+)
+PROMPT = (
+    "Open REQUEST.md in this bundle. Follow its method and use only the named evidence and "
+    "handoffs. Read source pages individually and keep each command output under 9.5 KiB. "
+    "Return only the requested UTF-8 Markdown answer as your final message."
+)
+
+
+@dataclass(frozen=True)
+class BundleInput:
+    label: str
+    path: Path
+    name: str = ""
+    digest: str = ""
+
+
+@dataclass(frozen=True)
+class Request:
+    module: str
+    attempt: int
+    answer: Path
+    inputs: list[BundleInput]
+    feedback: list[str]
+
+
+@dataclass
+class Telemetry:
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cached_tokens_in: int | None = None
+    compacted: bool = False
+    observed: dict[str, str] = field(default_factory=dict)
+    exit_code: int | None = None
+    hidden_lines: set[bytes] = field(default_factory=set)
+    blocked_read: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class CodexRoute:
+    model: str
+    effort: str
+    tier: str
+    timeout: float
+
+
+class TruncatedRead(ValueError):
+    """A command's hidden output lines were absent from later bounded reads."""
+
+
+class OutsideBundle(ValueError):
+    """An event names a path that cannot be verified inside the bundle."""
+
+
+def _absolute(value: str) -> Path:
+    path = Path(value)
+    if not path.is_absolute():
+        raise ValueError(f"expected an absolute pinned or request path: {path}")
+    return path
+
+
+def _pinned_paths(path: Path) -> set[Path]:
+    pins = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        candidate = _absolute(line)
+        if candidate.is_symlink() or candidate.resolve() != candidate:
+            raise ValueError(f"pinned path must be resolved and cannot use symlinks: {candidate}")
+        # Known output paths may be listed before the launcher creates them.
+        if candidate.exists():
+            if not candidate.is_file():
+                raise ValueError(f"pinned path is not a regular file: {candidate}")
+            pins.add(candidate)
+    return pins
+
+
+def _one(lines: Sequence[str], label: str) -> str:
+    values = [line[len(label) :].strip() for line in lines if line.startswith(label)]
+    if len(values) != 1:
+        raise ValueError(f"expected exactly one launcher {label} line")
+    return values[0]
+
+
+def _request_input(line: str) -> BundleInput | None:
+    label, _, value = line.partition(":")
+    if label == "Method":
+        return BundleInput(label, _absolute(value.strip()))
+    if label in {"Source", "Handoff"}:
+        match = NAMED_FILE.fullmatch(value.strip())
+        if match is None:
+            raise ValueError(f"invalid {label} line: {line}")
+        name, digest, path = match.groups()
+        return BundleInput(label, _absolute(path), name, digest)
+    return None
+
+
+def _request(output: str, directory: Path) -> Request:
+    lines = output.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.startswith("Answer needed:")]
+    if len(starts) != 1 or (header := HEADER.fullmatch(lines[starts[0]])) is None:
+        raise ValueError("expected one valid Answer needed: block")
+    module, attempt, maximum = header.groups()
+    block = lines[starts[0] + 1 :]
+    answer = _absolute(_one(block, "Answer:"))
+    request = _absolute(_one(block, "Request:"))
+    response_parts = answer.relative_to(directory).parts
+    if (
+        len(response_parts) != 4
+        or response_parts[:2] != ("requests", module)
+        or int(attempt) > int(maximum)
+        or answer.name != f"{attempt}.response.md"
+        or request != answer.with_name(f"{attempt}.request.json")
+        or not request.is_file()
+        or answer.resolve() != answer
+    ):
+        raise ValueError(f"invalid launcher Answer: path {answer}")
+    _one(block, "Method:")
+    inputs = [item for line in block if (item := _request_input(line)) is not None]
+    feedback = [line for line in block if line.startswith("Feedback:")]
+    return Request(module, int(attempt), answer, inputs, feedback)
+
+
+def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
+    page = bytearray()
+    for line in data.splitlines(keepends=True):
+        if len(page) + len(line) > PAGE_BYTES:
+            if page:
+                yield bytes(page)
+            page.clear()
+        start = 0
+        while len(line) - start > PAGE_BYTES:
+            end = start + PAGE_BYTES
+            while end > start and (line[end] & 0xC0 == 0x80 or line[end - 1 : end + 1] == b"\r\n"):
+                end -= 1
+            if end == start:
+                raise ValueError(f"cannot split source at a UTF-8 boundary: {_path}")
+            yield line[start:end]
+            start = end
+        page.extend(line[start:])
+    if page:
+        yield bytes(page)
+
+
+def _bundle_file(
+    item: BundleInput, pinned: set[Path], folder: Path, request: Request
+) -> list[tuple[Path, bool]]:
+    path = item.path
+    run = request.answer.parents[3]
+    if not _admitted_input(item, pinned, run, request.module) or path.resolve() != path:
+        raise ValueError(f"{item.label} outside pinned files or run-local inputs: {path}")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"{item.label} is not a regular file: {path}")
+        data = stream.read()
+    if item.digest and hashlib.sha256(data).hexdigest() != item.digest:
+        raise ValueError(f"{item.label} digest changed: {item.path}")
+    folder.mkdir()
+    local = folder / item.path.name
+    if item.label != "Source" or len(data) <= PAGE_BYTES:
+        local.write_bytes(data)
+        return [(local, False)]
+    pages = []
+    continuation = False
+    for index, page in enumerate(_pages(data, item.path), 1):
+        target = local.with_name(f"{local.stem}.p{index:02}{local.suffix}")
+        target.write_bytes(page)
+        pages.append((target, continuation))
+        continuation = not page.endswith((b"\n", b"\r"))
+    return pages
+
+
+def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, module: str) -> bool:
+    if item.label == "Handoff":
+        return item.path.is_relative_to(run)
+    return item.path in pinned or (
+        item.label == "Method" and item.path == run / "instructions" / f"{module}.md"
+    )
+
+
+def _build_bundle(request: Request, pinned: set[Path], bundle: Path) -> None:
+    lines = [f"Answer needed: {request.module}, attempt {request.attempt}"]
+    for index, item in enumerate(request.inputs, 1):
+        pages = _bundle_file(item, pinned, bundle / f"input-{index}", request)
+        location = f" {item.name} sha256 {item.digest} at" if item.name else ""
+        lines.append(f"{item.label}:{location}")
+        for page, continuation in pages:
+            name = str(page.relative_to(bundle))
+            note = " (continuation of preceding source line)" if continuation else ""
+            lines.append(f"  {json.dumps(name, ensure_ascii=False)}{note}")
+    lines.extend(request.feedback)
+    (bundle / "REQUEST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@dataclass
+class CommandAudit:
+    bundle: Path
+    cwds: set[Path]
+    outside: set[str]
+    loop_vars: list[str] = field(default_factory=list)
+    compound: bool = False
+
+
+def _unverifiable(construct: str) -> OutsideBundle:
+    return OutsideBundle(f"Codex command uses an unverifiable shell construct: {construct}")
+
+
+def _expansions(word: str) -> str | None:
+    """Check a raw shell word before unquoting and return any whole-word variable."""
+    if variable := LOOP_VARIABLE.fullmatch(word):
+        return variable[2] or variable[3]
+    quote = ""
+    chars = iter(enumerate(word))
+    for index, char in chars:
+        if char == quote:
+            quote = ""
+        elif quote == "'":
+            continue
+        elif char == "\\":
+            next(chars, None)
+        elif not quote and char in "'\"":
+            quote = char
+        elif _shell_hazard(word, index, quote):
+            raise _unverifiable(word)
+    return None
+
+
+def _shell_hazard(word: str, index: int, quote: str) -> bool:
+    char = word[index]
+    if char == "\x60":
+        return True
+    if char == "$":
+        following = word[index + 1 : index + 2]
+        return bool(following and following != quote)
+    return not quote and (char == "~" or (char == "{" and word != "{"))
+
+
+def _command_words(command: str) -> Iterator[tuple[str, str]]:
+    position = 0
+    while position < len(command):
+        match = SHELL_LEXEME.match(command, position)
+        if match is None or match.lastgroup == "substitution":
+            raise _unverifiable(command[position : position + 64])
+        kind, raw = match.lastgroup, match[0]
+        if (
+            kind == "separator"
+            and raw == "("
+            and position
+            and command[position - 1] not in (" \t\r\n;|&(")
+        ):
+            raise _unverifiable(
+                "parenthesis inside a word: " + command[position - 1 : position + 1]
+            )
+        if kind and kind != "space":
+            yield kind, raw
+        position = match.end()
+
+
+def _strip_continuation(match: re.Match[str]) -> str:
+    return "" if match[0] == "\\\n" else match[0]
+
+
+def _join_shell_lines(command: str) -> str:
+    def join(match: re.Match[str]) -> str:
+        if match[0].startswith('"'):
+            return SHELL_DOUBLE_ESCAPE.sub(_strip_continuation, match[0])
+        return _strip_continuation(match)
+
+    return SHELL_QUOTED_OR_ESCAPED.sub(join, command)
+
+
+def _segments(command: str) -> Iterator[tuple[list[str], list[str]]]:
+    """Split commands and preserve redirection targets without changing command position."""
+    words: list[str] = []
+    redirects: list[str] = []
+    target = False
+    for kind, raw in _command_words(command):
+        if target:
+            if kind != "word":
+                raise _unverifiable("redirection without a target")
+            redirects.append(raw)
+            target = False
+        elif kind == "redirect":
+            if "<<" in raw:
+                raise _unverifiable("here-document")
+            target = True
+        elif kind == "separator":
+            yield words, redirects
+            words, redirects = [], []
+        else:
+            words.append(raw)
+    if target:
+        raise _unverifiable("redirection without a target")
+    yield words, redirects
+
+
+def _checked_word(raw: str, audit: CommandAudit) -> str:
+    variable = _expansions(raw)
+    if variable is not None and variable not in audit.loop_vars:
+        raise _unverifiable(raw)
+    return shlex.split(raw)[0]
+
+
+def _audit_script(script: str, audit: CommandAudit) -> None:
+    seen_command = False
+    for words, redirects in _segments(_join_shell_lines(script)):
+        if not words and not redirects:
+            continue
+        audit.compound |= seen_command
+        seen_command = True
+        for raw in redirects:
+            _audit_operand(_checked_word(raw, audit), raw, audit)
+        _audit_segment(words, audit)
+
+
+def _command_start(raw_words: list[str], audit: CommandAudit) -> list[str]:
+    for index, raw in enumerate(raw_words):
+        word = _checked_word(raw, audit)
+        if raw == "done":
+            if audit.loop_vars:
+                audit.loop_vars.pop()
+        elif word in PRECOMMAND_MODIFIERS or raw in RESERVED_WORDS:
+            continue
+        elif ASSIGNMENT.match(raw):
+            name = word.partition("=")[0]
+            if name in audit.loop_vars:
+                raise _unverifiable(name + "=")
+            _audit_operand(word, raw, audit)
+        else:
+            return raw_words[index:]
+    return []
+
+
+def _audit_segment(raw_words: list[str], audit: CommandAudit) -> None:
+    raw_words = _command_start(raw_words, audit)
+    if not raw_words:
+        return
+    if LOOP_VARIABLE.fullmatch(raw_words[0]):
+        raise _unverifiable(raw_words[0])
+    head, *args = [_checked_word(raw, audit) for raw in raw_words]
+    command = Path(head).name or head
+    if raw_words[0] == "for":
+        _audit_for(args, raw_words[1:], audit)
+    elif command == "cd":
+        _audit_cd(args, audit)
+    elif command in UNVERIFIABLE_COMMANDS or head == ".":
+        raise _unverifiable(command)
+    elif command == "set":
+        _audit_set(args)
+    else:
+        _audit_operands([head, *args], raw_words, audit)
+
+
+def _audit_for(args: list[str], raw_args: list[str], audit: CommandAudit) -> None:
+    if len(args) < 2 or re.fullmatch(SHELL_NAME, args[0]) is None or args[1] != "in":
+        raise _unverifiable("for without an explicit word list")
+    for word, raw in zip(args[2:], raw_args[2:], strict=True):
+        _audit_operand(word, raw, audit)
+    audit.loop_vars.append(args[0])
+
+
+def _audit_set(args: list[str]) -> None:
+    if not args:
+        raise _unverifiable("set without options")
+    for index, word in enumerate(args):
+        if word == "pipefail" and index and args[index - 1].endswith("o"):
+            continue
+        if not SAFE_SET.fullmatch(word) or (
+            word.endswith("o") and args[index + 1 : index + 2] != ["pipefail"]
+        ):
+            raise _unverifiable(f"set {' '.join(args)}")
+
+
+def _audit_cd(args: list[str], audit: CommandAudit) -> None:
+    if len(args) != 1 or not args[0] or re.search(r"^-|[$*?\[\]]", args[0]):
+        raise _unverifiable("cd without one literal bundle target")
+    targets = {(cwd / args[0]).resolve() for cwd in audit.cwds}
+    if any(not target.is_relative_to(audit.bundle) for target in targets):
+        raise OutsideBundle(f"Codex cd target is outside the bundle: {args[0]}")
+    audit.cwds.update(targets)
+
+
+def _audit_operands(words: list[str], raw_words: list[str], audit: CommandAudit) -> None:
+    index = 0
+    while index < len(words):
+        word = words[index]
+        _audit_operand(word, raw_words[index], audit)
+        if Path(word).name in SHELLS:
+            flags, script = words[index + 1 : index + 2], words[index + 2 : index + 3]
+            if flags and script and SHELL_SCRIPT_FLAG.fullmatch(flags[0]):
+                if index == 0 and len(words) != 3:
+                    raise _unverifiable("arguments after a shell -c script")
+                nested = CommandAudit(audit.bundle, set(audit.cwds), audit.outside)
+                _audit_script(script[0], nested)
+                audit.compound |= nested.compound
+                index += 3
+                continue
+            if index == 0:
+                raise _unverifiable(f"{word} without a -c script")
+        index += 1
+
+
+def _absolute_tokens(text: str) -> Iterator[str]:
+    for match in PATH_TOKEN.finditer(text):
+        yield match[1]
+
+
+def _allowed_absolute(token: str, bundle: Path) -> bool:
+    path = Path(token)
+    if path in SYSTEM_FILES:
+        return True
+    resolved = path.resolve()
+    return resolved.is_relative_to(bundle) or (
+        any(path.is_relative_to(root) for root in SYSTEM_DIRS)
+        and any(resolved.is_relative_to(root) for root in SYSTEM_DIRS)
+    )
+
+
+def _root(token: str) -> str:
+    return token[1:].partition("/")[0]
+
+
+def _normalise_operand(path: str) -> str:
+    if path.startswith("/"):
+        path = "/" + path.lstrip("/")
+    return os.path.normpath(path)
+
+
+def _check_operand_glob(raw: str, path: str, bundle: Path) -> None:
+    if not path or not GLOB_CHAR.search(path):
+        return
+    # Mask literal metacharacters before unquoting so offsets still match path.
+    masked = SHELL_QUOTED_OR_ESCAPED.sub(lambda match: match[0].translate(LITERAL_GLOBS), raw)
+    shape = shlex.split(masked)[0][-len(path) :]
+    if not (glob := GLOB_CHAR.search(shape)):
+        return
+    if path.startswith("/"):
+        # Require a complete directory before the wildcard. A matching basename
+        # prefix by itself could also select a sibling of the bundle.
+        directory = path[: glob.start()].rpartition("/")[0] or "/"
+        if not Path(directory).resolve().is_relative_to(bundle):
+            raise _unverifiable(raw)
+    if any(
+        part.startswith(".") and part != ".." and fnmatchcase("..", part)
+        for part in shape.split("/")
+    ):
+        raise _unverifiable(raw)
+
+
+def _audit_absolute(path: str, audit: CommandAudit) -> None:
+    normalised = _normalise_operand(path)
+    root = _root(normalised)
+    literal = "/" + path.lstrip("/")
+    if normalised == "/" or (
+        (root.casefold() in MACHINE_ROOTS or os.path.lexists(f"/{root}"))
+        and (
+            not _allowed_absolute(normalised, audit.bundle)
+            or (literal != normalised and not _allowed_absolute(literal, audit.bundle))
+        )
+    ):
+        audit.outside.add(normalised)
+
+
+def _audit_operand(word: str, raw: str, audit: CommandAudit) -> None:
+    operand = GLUED_OPTION.sub("", word)
+    key, equals, value = operand.partition("=")
+    if equals and key.casefold() == "cdpath":
+        raise _unverifiable("CDPATH=")
+    path = value if equals and (key.startswith("-") or key.isidentifier()) else operand
+    if path.casefold().startswith("file://"):
+        raise _unverifiable(raw)
+    _check_operand_glob(raw, path, audit.bundle)
+    if path.startswith("/"):
+        _audit_absolute(path, audit)
+        return
+    # Keep checks for literal paths embedded in tool arguments, such as a
+    # quoted path inside an interpreter expression.
+    for token in _absolute_tokens(operand):
+        _audit_absolute(token, audit)
+    if PARENT_COMPONENT.search(path) and any(
+        not (cwd / path).resolve().is_relative_to(audit.bundle) for cwd in audit.cwds
+    ):
+        audit.outside.add(_normalise_operand(path))
+
+
+def _output_path_pattern(bundle: Path) -> re.Pattern[str]:
+    root = str(bundle)
+    if not any(char.isspace() for char in root):
+        return PATH_TOKEN
+    exact_prefix = rf"{re.escape(root)}(?:/{PATH_CHARS}*)?(?!{PATH_CHARS})"
+    return re.compile(rf"{PATH_BOUNDARY}({exact_prefix}|{UNSPACED_PATH})")
+
+
+def _check_output(output: str, bundle: Path, operands: set[str]) -> set[str]:
+    denied: set[str] = set()
+    pattern = _output_path_pattern(bundle)
+    for line in output.splitlines():
+        match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
+        if match:
+            path = _normalise_operand(match[1])
+            if path.startswith("/") or path in operands:
+                denied.add(path)
+                start, end = match.span(1)
+                line = f"{line[:start]} {line[end:]}"
+        for token in pattern.finditer(line):
+            if _outside_output_path(token[1], bundle):
+                raise OutsideBundle(f"Codex output names a path outside the bundle: {token[1]}")
+    return denied
+
+
+def _check_command(command: str, output: str, bundle: Path, cwd: Path) -> list[str]:
+    """Audit shell operands and output paths. The filesystem profile enforces access."""
+    audit = CommandAudit(bundle, {cwd}, set())
+    _audit_script(command, audit)
+    denied = _check_output(output, bundle, audit.outside)
+    # A compound command shares one output stream, so a denial line cannot
+    # establish which of its commands emitted that line.
+    unaccounted = audit.outside if audit.compound else audit.outside - denied
+    if unaccounted:
+        raise OutsideBundle(f"Codex event names a path outside the bundle: {min(unaccounted)}")
+    return sorted(audit.outside | {path for path in denied if _outside_output_path(path, bundle)})
+
+
+def _outside_output_path(token: str, bundle: Path) -> bool:
+    return (
+        token.startswith("/")
+        and _root(token).casefold() in OUTPUT_ROOTS
+        and not _allowed_absolute(token, bundle)
+    )
+
+
+def _bundle_path(path: Path, bundle: Path) -> Path:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(bundle):
+        raise OutsideBundle(f"Codex event names a path outside the bundle: {path}")
+    return resolved
+
+
+def _event_row(line: str) -> dict[str, Any]:
+    row = json.loads(line)
+    if not isinstance(row, dict):
+        raise TypeError("Codex event must be a JSON object")
+    return row
+
+
+def _read_item(
+    item: dict[str, Any],
+    kind: str,
+    bundle: Path,
+    result: Telemetry,
+    pending: dict[str, dict[str, Any]],
+) -> None:
+    item_type = item.get("type")
+    if not isinstance(item_type, str):
+        raise TypeError(f"invalid Codex item type: {item_type!r}")
+    if "compact" in item_type.lower():
+        result.compacted = True
+        return
+    if item_type not in KNOWN_ITEMS:
+        raise ValueError(f"unknown Codex item type: {item_type}")
+    if item_type == "error":
+        raise ValueError(f"Codex error item: {item.get('message')}")
+    if item_type != "command_execution":
+        return
+    _read_command(item, kind, bundle, result, pending)
+
+
+def _read_command(
+    item: dict[str, Any],
+    kind: str,
+    bundle: Path,
+    result: Telemetry,
+    pending: dict[str, dict[str, Any]],
+) -> None:
+    identity = item.get("id")
+    if not isinstance(identity, str) or not identity:
+        raise ValueError("Codex command event has no item id")
+    if kind == "item.started":
+        if identity in pending:
+            raise ValueError(f"duplicate Codex command start: {identity}")
+        pending[identity] = item
+        return
+    started = pending.pop(identity, None)
+    if started is not None and (
+        started.get("command") != item.get("command")
+        or started.get("cwd", ".") != item.get("cwd", ".")
+    ):
+        raise ValueError(f"Codex command completion differs from its start: {identity}")
+    _audit_item(item, bundle, result, completed=True)
+
+
+def _audit_item(item: dict[str, Any], bundle: Path, result: Telemetry, *, completed: bool) -> None:
+    command = item.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError("Codex command event has no command")
+    cwd = item.get("cwd", ".")
+    if not isinstance(cwd, str):
+        raise TypeError("Codex command cwd must be a string")
+    output = item.get("aggregated_output") if completed else ""
+    if not isinstance(output, str):
+        raise TypeError("completed Codex command has no aggregated_output")
+    actual_cwd = _bundle_path(bundle / cwd, bundle)
+    result.blocked_read.extend(_check_command(command, output, bundle, actual_cwd))
+    if completed:
+        _watch_output(output.encode("utf-8"), result.hidden_lines)
+
+
+def _usage(event: dict[str, Any], result: Telemetry) -> None:
+    usage = event.get("usage")
+    if not isinstance(usage, dict):
+        raise TypeError("completed Codex turn has no token usage")
+    fields = {"input_tokens": "tokens_in", "output_tokens": "tokens_out"}
+    if "cached_input_tokens" in usage:
+        fields["cached_input_tokens"] = "cached_tokens_in"
+    for key, field_name in fields.items():
+        amount = usage.get(key)
+        if type(amount) is not int or amount < 0:
+            raise ValueError(f"invalid Codex token count: {key}")
+        setattr(result, field_name, (getattr(result, field_name) or 0) + amount)
+
+
+def _observe_route(event: dict[str, Any], result: Telemetry) -> None:
+    for field_name, key in (
+        ("model", "model"),
+        ("effort", "reasoning_effort"),
+        ("tier", "service_tier"),
+    ):
+        value = event.get(key)
+        if isinstance(value, str):
+            observed = "fast" if key == "service_tier" and value == "priority" else value
+            result.observed[field_name] = observed
+
+
+def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
+    pending: dict[str, dict[str, Any]] = {}
+    with events.open(encoding="utf-8") as stream:
+        for line in stream:
+            event = _event_row(line)
+            kind = event.get("type")
+            if not isinstance(kind, str):
+                raise TypeError(f"invalid Codex event type: {kind!r}")
+            if "compact" in kind.lower():
+                result.compacted = True
+            elif kind not in KNOWN_EVENTS:
+                raise ValueError(f"unknown Codex event type: {kind}")
+            if kind == "turn.completed":
+                _usage(event, result)
+            if kind.startswith("item."):
+                item = event.get("item")
+                if not isinstance(item, dict):
+                    raise TypeError(f"Codex {kind} event has no item")
+                _read_item(item, kind, bundle, result, pending)
+            if kind in {"thread.started", "turn.started"}:
+                _observe_route(event, result)
+    for item in pending.values():
+        _audit_item(item, bundle, result, completed=False)
+    if result.compacted:
+        raise ValueError("Codex compacted this call")
+
+
+def _hidden_lines(output: bytes) -> set[bytes]:
+    # Include complete lines that intersect the omitted middle, even at its edges.
+    start = output.rfind(b"\n", 0, VISIBLE_BYTES) + 1
+    end = output.find(b"\n", len(output) - VISIBLE_BYTES - 1)
+    return set(output[start : end + 1 if end >= 0 else len(output)].splitlines())
+
+
+def _watch_output(output: bytes, hidden: set[bytes]) -> None:
+    if len(output) > OUTPUT_BYTES:
+        hidden.update(_hidden_lines(output))
+    elif hidden:
+        hidden.difference_update(output.splitlines())
+
+
+def _codex_argv(route: CodexRoute, bundle: Path, answer: Path) -> list[str]:
+    permissions = {
+        ":root": "read",
+        "/Users": "deny",
+        "/Volumes": "deny",
+        "/private/tmp": "deny",
+        "/tmp": "deny",
+        "/private/var/folders": "deny",
+        "/var/folders": "deny",
+        str(bundle): "read",
+    }
+    entries = [
+        f"{json.dumps(path, ensure_ascii=False)} = {json.dumps(mode)}"
+        for path, mode in permissions.items()
+    ]
+    filesystem = ", ".join(entries)
+    settings = (
+        f"model_reasoning_effort={route.effort}",
+        'approval_policy="never"',
+        'web_search="disabled"',
+        *(f"features.{name}=false" for name in DISABLED_FEATURES),
+        'default_permissions="bundle"',
+        f"permissions.bundle.filesystem={{ {filesystem} }}",
+    )
+    flags = [flag for setting in settings for flag in ("-c", setting)]
+    if tier := TIERS.get(route.tier):
+        flags.extend(["-c", f'service_tier="{tier}"'])
+    return [
+        "codex",
+        "exec",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "-m",
+        route.model,
+        *flags,
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "--json",
+        "-C",
+        str(bundle),
+        "-o",
+        str(answer),
+        "-",
+    ]
+
+
+def _read_answer(path: Path) -> bytes:
+    if not path.is_file():
+        raise ValueError("empty answer from Codex")
+    data = path.read_bytes()
+    if not data.decode("utf-8").strip():
+        raise ValueError("empty answer from Codex")
+    return data
+
+
+def _save_answer(path: Path, answer: bytes) -> None:
+    # Exclusive creation prevents an overlapping writer from replacing a retained response.
+    if path.resolve() != path:
+        raise ValueError(f"launcher Answer: path changed during the Codex call: {path}")
+    stream = path.open("xb")
+    try:
+        with stream:
+            stream.write(answer)
+    except OSError:
+        path.unlink()
+        raise
+
+
+def _log_record(path: Path, record: dict[str, object]) -> None:
+    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record) + "\n")
+
+
+def call_codex(route: CodexRoute, bundle: Path, events: Path, telemetry: Telemetry) -> bytes:
+    """Return a checked Codex answer and retain raw events for a caller-provided bundle."""
+    env = {key: os.environ[key] for key in CODEX_ENV if key in os.environ}
+    env["XLOOP_CHILD"] = "1"
+    with tempfile.TemporaryDirectory(prefix="reply-", dir=events.parent) as temp:
+        output_path = Path(temp) / "answer.md"
+        name = events.name.removesuffix(".events.jsonl").removesuffix(".jsonl")
+        with events.open("xb") as stream, events.with_name(f"{name}.stderr.log").open("xb") as log:
+            try:
+                process = subprocess.run(
+                    _codex_argv(route, bundle, output_path),
+                    input=PROMPT.encode("utf-8"),
+                    stdout=stream,
+                    stderr=subprocess.PIPE,
+                    env=env,
+                    timeout=route.timeout,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as error:
+                log.write(error.stderr or b"")
+                raise
+            log.write(process.stderr)
+        telemetry.exit_code = process.returncode
+        message = process.stderr.decode(errors="replace")
+        warning = next((line for line in message.splitlines() if CONFIG_WARNING.search(line)), None)
+        if warning is not None:
+            raise ValueError(f"Codex configuration warning: {warning}")
+        _scan_events(events, bundle, telemetry)
+        if process.returncode:
+            raise ValueError(f"Codex exit {process.returncode}: {message.strip()}")
+        answer = _read_answer(output_path)
+    if telemetry.tokens_in is None or telemetry.tokens_out is None:
+        raise ValueError("Codex events have no completed turn usage")
+    if telemetry.hidden_lines:
+        raise TruncatedRead("truncated read: hidden lines were absent from later small reads")
+    return answer
+
+
+@dataclass
+class Driver:
+    route: CodexRoute
+    logs: Path
+    pinned: set[Path]
+    calls: int = 0
+    writer: str | None = None
+
+    def call(self, request: Request, *, retry: bool) -> None:
+        name = f"{request.module}-{request.attempt}"
+        if retry:
+            name += ".retry"
+        record: dict[str, object] = {
+            "module": request.module,
+            "attempt": request.attempt,
+            "retry": retry,
+            "requested_model": self.route.model,
+            "requested_effort": self.route.effort,
+            "requested_tier": self.route.tier,
+            "writer": self.writer,
+        }
+        result = Telemetry()
+        start = time.monotonic()
+        try:
+            with tempfile.TemporaryDirectory(prefix="host-", dir=self.logs) as temp:
+                bundle = Path(temp) / "bundle"
+                bundle.mkdir()
+                record["bundle_root"] = str(bundle)
+                _build_bundle(request, self.pinned, bundle)
+                self.calls += 1
+                answer = call_codex(self.route, bundle, self.logs / f"{name}.events.jsonl", result)
+        except (OSError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
+            record["error"] = str(error)
+            raise
+        finally:
+            record.update(
+                tokens_in=result.tokens_in,
+                tokens_out=result.tokens_out,
+                cached_tokens_in=result.cached_tokens_in,
+                compacted=result.compacted,
+                blocked_read=result.blocked_read,
+                exit=result.exit_code,
+                wall_seconds=time.monotonic() - start,
+                **{
+                    f"observed_{key}": result.observed.get(key)
+                    for key in ("model", "effort", "tier")
+                },
+            )
+            _log_record(self.logs / "driver-log.jsonl", record)
+        _save_answer(request.answer, answer)
+
+    def answer(self, request: Request, limit: int) -> None:
+        try:
+            self._within_cap(limit)
+            self.call(request, retry=False)
+        except TruncatedRead:
+            self._within_cap(limit)
+            self.call(request, retry=True)
+
+    def _within_cap(self, limit: int) -> None:
+        if self.calls >= limit:
+            raise ValueError(f"max calls ({limit}) reached")
+
+
+def _launcher_options(command: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--context")  # Disambiguate abbreviations of --config.
+    parser.add_argument("--config", action="append")
+    parser.add_argument("--out")
+    parser.add_argument("--live", action="store_true")
+    options, _ = parser.parse_known_args(command)
+    if options.config != ["host"] or options.live:
+        raise ValueError("the driver requires a --config host launcher and refuses --live")
+    return options
+
+
+def _restore_scope(directory: Path) -> Path:
+    scope = Path(__file__).resolve().parents[1] / SCOPE_FILE
+    raw = scope.read_text(encoding="utf-8")
+    cut_line = re.compile(r"^(Register scope in this transport: )do not write\b", re.MULTILINE)
+    text = re.sub(
+        cut_line.pattern + r"[^\n]+?(?=\. Any figure)",
+        r"\1no register is cut",
+        raw,
+        flags=cut_line.flags,
+    )
+    if cut_line.search(text):
+        raise ValueError(f"register cuts remain in generated {scope.name}")
+    directory.mkdir(parents=True, exist_ok=True)
+    local = directory / scope.name
+    try:
+        with local.open("x", encoding="utf-8") as stream:
+            stream.write(text)
+    except FileExistsError:
+        if local.is_symlink() or local.read_text(encoding="utf-8") != text:
+            raise ValueError(f"run-local scope changed: {local}") from None
+    return local
+
+
+def _separate_logs(logs: Path, directory: Path) -> None:
+    if logs.is_relative_to(directory):
+        raise ValueError(f"--log-dir must be outside the run folder: {directory}")
+
+
+def _drive(args: argparse.Namespace) -> int:
+    command = args.launcher[1:]
+    if args.launcher[:1] != ["--"] or not command:
+        raise ValueError("give the launcher command after --")
+    options = _launcher_options(command)
+    logs = args.log_dir.resolve()
+    route = CodexRoute(args.model, args.effort, args.tier, args.call_timeout)
+    driver = Driver(route, logs, _pinned_paths(args.pinned), writer=args.writer)
+    if options.out:
+        _separate_logs(logs, Path(options.out).expanduser().resolve())
+    if args.restore_all_registers:
+        if not options.out:
+            raise ValueError("--restore-all-registers requires an explicit launcher --out")
+        scope = _restore_scope(Path(options.out).expanduser().resolve())
+        command.extend(["--register-scope", str(scope)])
+    limit = args.max_calls
+    while True:
+        launch = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8", check=False
+        )
+        print(launch.stderr, end="", file=sys.stderr)
+        if launch.returncode != 3:
+            print(launch.stdout, end="")
+            return launch.returncode
+        lines = launch.stdout.splitlines()
+        directory = _absolute(_one(lines, "Manifest:")).parent.resolve()
+        _separate_logs(logs, directory)
+        logs.mkdir(parents=True, exist_ok=True)
+        if limit is None:
+            modules = _one(lines, "Modules:").split(", ")
+            if not all(MODULE.fullmatch(module) for module in modules):
+                raise ValueError("invalid launcher Modules: line")
+            limit = len(modules) * 3
+        driver.answer(_request(launch.stdout, directory), limit)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--pinned", type=Path)
+    parser.add_argument("--log-dir", type=Path)
+    parser.add_argument("--model", default="gpt-6.2-sol")
+    parser.add_argument("--effort", choices=("medium", "high"), default="medium")
+    parser.add_argument("--tier", choices=("default", "fast", "ultrafast"), default="ultrafast")
+    parser.add_argument("--writer")
+    parser.add_argument("--max-calls", type=int)
+    parser.add_argument("--call-timeout", type=float, default=45 * 60)
+    parser.add_argument("--restore-all-registers", action="store_true")
+    parser.add_argument("--check-events", type=Path)
+    parser.add_argument("--bundle-root", type=Path)
+    parser.add_argument("launcher", nargs=argparse.REMAINDER)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.check_events:
+            if args.bundle_root is None or args.launcher:
+                parser.error("--check-events requires --bundle-root and no launcher command")
+            return _check_saved_events(args.check_events, args.bundle_root.resolve())
+        if args.pinned is None or args.log_dir is None:
+            parser.error("--pinned and --log-dir are required in run mode")
+        if args.max_calls is not None and args.max_calls < 1:
+            parser.error("--max-calls must be positive")
+        if not math.isfinite(args.call_timeout) or args.call_timeout <= 0:
+            parser.error("--call-timeout must be finite and positive")
+        return _drive(args)
+    except (OSError, TypeError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        print(f"host Codex driver: {error}", file=sys.stderr)
+        return 2
+
+
+def _check_saved_events(events: Path, bundle: Path) -> int:
+    result = Telemetry()
+    _scan_events(events, bundle, result)
+    if result.blocked_read:
+        print(json.dumps({"blocked_read": result.blocked_read}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
