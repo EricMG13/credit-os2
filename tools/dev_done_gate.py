@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 from time import monotonic
-from typing import IO, Any, TextIO, TypeGuard
+from typing import IO, Any, TextIO, TypedDict, TypeGuard, Unpack
 from xml.etree import ElementTree
 
 if not __package__:
@@ -302,19 +302,27 @@ def command_timeout(deadline: float) -> float:
     return min(300, remaining)
 
 
+class LaunchOptions(TypedDict):
+    cwd: Path
+    env: dict[str, str]
+    pass_fds: tuple[int, ...]
+
+
 def execute(
-    argv: list[str], cwd: Path, env: dict[str, str], descriptors: tuple[int, ...], timeout: float
+    argv: list[str],
+    timeout: float,
+    *,
+    stdout: IO[bytes] | None = None,
+    **launch: Unpack[LaunchOptions],
 ) -> tuple[int, str]:
     with TemporaryFile() as output:
         child = subprocess.Popen(
             argv,
-            cwd=cwd,
-            env=env,
-            pass_fds=descriptors,
             stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
+            stdout=output if stdout is None else stdout,
+            stderr=output,
             start_new_session=True,
+            **launch,
         )
         try:
             code = child.wait(timeout=timeout)
@@ -331,7 +339,7 @@ def execute(
 def run_command(
     argv: list[str], cwd: Path, env: dict[str, str], fd: int, timeout: float
 ) -> tuple[int, str]:
-    return execute(argv, cwd, env, (fd,), timeout)
+    return execute(argv, timeout, cwd=cwd, env=env, pass_fds=(fd,))
 
 
 @dataclass(frozen=True)
@@ -340,21 +348,32 @@ class Git:
     deadline: float
     fd: int | None = None
 
-    def run(self, *args: str, index: Path | None = None) -> tuple[int, str]:
+    def run(
+        self, *args: str, index: Path | None = None, stdout: IO[bytes] | None = None
+    ) -> tuple[int, str]:
         env = environment()
         if index is not None:
             env["GIT_INDEX_FILE"] = str(index)
         fds = () if self.fd is None else (self.fd,)
         try:
-            return execute(["git", *args], self.root, env, fds, command_timeout(self.deadline))
+            return execute(
+                ["git", *args],
+                command_timeout(self.deadline),
+                stdout=stdout,
+                cwd=self.root,
+                env=env,
+                pass_fds=fds,
+            )
         except subprocess.TimeoutExpired as exc:
             raise Deadline("deadline") from exc
 
     def output(self, *args: str, index: Path | None = None) -> str:
-        code, output = self.run(*args, index=index)
-        if code:
-            raise GateFailure(f"git {' '.join(args)} failed: {output.strip()}")
-        return output.rstrip("\n")
+        with TemporaryFile() as stdout:
+            code, stderr = self.run(*args, index=index, stdout=stdout)
+            if code:
+                raise GateFailure(f"git {' '.join(args)} failed: {stderr.strip()}")
+            stdout.seek(0)
+            return stdout.read().decode("utf-8", errors="replace").rstrip("\n")
 
     def path(self, flag: str) -> Path:
         return Path(self.output("rev-parse", "--path-format=absolute", flag)).resolve()
@@ -382,7 +401,7 @@ def arm_manifest(args: argparse.Namespace, key: Key, database: Path) -> Json:
         root != git.path("--show-toplevel")
         or git_dir == common
         or common != Git(REPO, deadline).path("--git-common-dir")
-        or any(path.resolve().is_relative_to(root) for path in (database, key.evidence))
+        or any(location.resolve().is_relative_to(root) for location in (database, key.evidence))
     ):
         raise ValueError(
             "worktree must be a separate linked worktree of the coordinator repository"
@@ -412,11 +431,20 @@ def arm_manifest(args: argparse.Namespace, key: Key, database: Path) -> Json:
     }
 
 
+def scanned_manifests(evidence: Path) -> Iterator[tuple[Path, Json]]:
+    for path in evidence.glob("*.manifest.json"):
+        try:
+            manifest = read_json(path)
+        except ValueError as exc:
+            diagnostic(evidence, EvidenceError(f"skipping undecodable manifest {path.name}: {exc}"))
+            continue
+        yield path, manifest
+
+
 def available_for_arm(key: Key, manifest: Json) -> None:
     if any(key.path(kind).exists() for kind in ("manifest", "bound", "result")):
         raise ValueError("run and attempt key already used")
-    for path in key.evidence.glob("*.manifest.json"):
-        other = read_json(path)
+    for path, other in scanned_manifests(key.evidence):
         same_session = manifest["session"] is not None and (
             other.get("session"),
             other.get("agent_type"),
@@ -465,8 +493,7 @@ class Identity:
 
 
 def unfinished(evidence: Path, identity: Identity) -> Iterator[Key]:
-    for path in evidence.glob("*.manifest.json"):
-        manifest = read_json(path)
+    for path, manifest in scanned_manifests(evidence):
         if identity.matches(manifest):
             key = Key.from_file(path, "manifest", manifest)
             if not is_terminal(key.result()):

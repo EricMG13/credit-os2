@@ -11,7 +11,9 @@ The current Claude session ID is `${CLAUDE_SESSION_ID}`. For an approved native 
 assignment, reserve the attempt and bind that attempt to this session and the exact Claude
 agent type before launch, as described in the linked coordinator specification. Keep the worker in this Claude session.
 For a native Claude builder, run `python3 tools/dev_done_gate.py arm` next to the bind
-before launch, passing this session ID with `--session` and the exact `--agent-type`.
+immediately before launching the builder, passing this session ID with `--session` and the exact
+`--agent-type`. Launch no other `mx-scaffold` or `mx-feature` agent in that session while its
+manifest is unfinished.
 
 For an external writer (Codex, agy, or a delegated xloop build), run
 `python3 tools/dev_done_gate.py arm --external` before launch, and run

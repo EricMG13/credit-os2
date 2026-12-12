@@ -1,4 +1,4 @@
-"""The revision 4 done-gate answer key, at the CLI and command boundaries."""
+"""White-box done-gate cases. The black-box cases are frozen probes in the answer-key folder."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ import io
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -1806,3 +1808,95 @@ def test_rootcause_release_recovers_damaged_own_binding(fx: Fixture, broken_json
     assert result["reason"] == "operator recovery"
     assert_idle(result)
     assert_evidence_addition(fx, before, fx.file("result"))
+
+
+@pytest.mark.parametrize("damage", [b"{not json", b"[]"], ids=["undecodable", "non-object"])
+@pytest.mark.parametrize("terminal", [True, False], ids=["terminal", "unfinished"])
+@pytest.mark.parametrize("arm_first", [False, True], ids=["arm-after-damage", "start-after-damage"])
+def test_review_foreign_manifest_damage_isolated(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch, damage: bytes, terminal: bool, arm_first: bool
+) -> None:
+    old_root = fx.worktree("old-builder")
+    assert fx.arm(root=old_root, skip="review") == 0
+    allowed(fx.call("Start"))
+    if terminal:
+        allowed(fx.call("Stop"))
+        assert_idle(fx.result("skipped"))
+    session = "independent-session"
+    if arm_first:
+        assert fx.arm("B", session=session) == 0
+    old = fx.file("manifest")
+    old.write_bytes(damage)
+    old_evidence = {
+        file: file.read_bytes() for file in fx.evidence.glob(f"{digest(fx.run, 'A')}.*")
+    }
+    glob = Path.glob
+
+    def old_first(path: Path, pattern: str, **kwargs: Any) -> Iterator[Path]:
+        entries = glob(path, pattern, **kwargs)
+        if path == fx.evidence and pattern == "*.manifest.json":
+            return iter(sorted(entries, key=lambda entry: entry != old))
+        return entries
+
+    monkeypatch.setattr(Path, "glob", old_first)
+    diagnostics = fx.evidence / "diagnostics"
+    if not arm_first:
+        code = fx.arm("B", session=session)
+        outcome = fx.capsys.readouterr()
+        assert code == 0, outcome.err
+        (diagnostic,) = diagnostics.glob("*.json")
+        assert old.name in read(diagnostic)["reason"] in outcome.err
+    before = set(diagnostics.glob("*.json"))
+    outcome = fx.call("Start", "agent-B", session_id=session)
+    allowed(outcome)
+    bound = fx.file("bound", "B")
+    assert bound.is_file(), outcome.err
+    assert read(bound) == {"run": fx.run, "attempt": "B", "session": session, "agent_id": "agent-B"}
+    (diagnostic,) = set(diagnostics.glob("*.json")) - before
+    reason = read(diagnostic)["reason"]
+    assert old.name in reason in outcome.err
+
+    calls = fake_commands(monkeypatch)
+    proof = snapshot(fx, "B")
+    allowed(fx.call("Stop", "agent-B", session_id=session))
+    assert_gate_launch(fx, fx.result("passed", "B", agent="agent-B", snapshot=proof), calls)
+
+    assert fx.arm(root=old_root, skip="review") != 0
+    assert "run and attempt key already used" in fx.capsys.readouterr().err
+    assert fx.cli("release", "--run", fx.run, "--attempt", "A", "--reason", "review") != 0
+    assert {file: file.read_bytes() for file in old_evidence} == old_evidence
+    assert fx.file("result").exists() is terminal
+
+
+def test_review_git_warnings_leave_parsed_stdout_intact(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_git = shutil.which("git")
+    assert real_git is not None
+    wrapper = fx.tmp / "git"
+    warning = "fixture git warning"
+    wrapper.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" {shlex.quote(warning)} >&2\n'
+        f'exec {shlex.quote(real_git)} "$@"\n',
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o700)
+    fx.write("snapshot-marker", "working tree content")
+    git_dir = git(fx.root, "rev-parse", "--path-format=absolute", "--git-dir")
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", str(fx.tmp), prepend=os.pathsep)
+        code = fx.arm()
+    outcome = fx.capsys.readouterr()
+    assert code == 0, outcome.err
+    assert outcome.err == ""
+    assert read(fx.file("manifest"))["git_dir"] == git_dir
+
+    proof = snapshot(fx)
+    calls = fake_commands(monkeypatch)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", str(fx.tmp), prepend=os.pathsep)
+        allowed(fx.call("Start"))
+        outcome = fx.call("Stop")
+    allowed(outcome)
+    assert outcome.err == ""
+    assert_gate_launch(fx, fx.result("passed", snapshot=proof), calls)
