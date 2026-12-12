@@ -683,3 +683,40 @@ def test_comparisons_refuse_unsupported_crlf_rules(tmp_path, capsys, relative):
     output = capsys.readouterr()
     assert output.out == ""
     assert relative in output.err and "*.cmd" in output.err
+
+
+def test_lf_override_refuses_crlf_normalization(tmp_path):
+    repo, _, _ = _repo(tmp_path)
+    rev = _commit(
+        repo,
+        {
+            ".gitattributes": "run.cmd text eol=crlf\nrun.cmd eol=lf\n",
+            "run.cmd": "echo base\n",
+        },
+        "LF override",
+    )
+    downloaded = _extract(repo, rev, tmp_path / "downloaded")
+    adapted = _extract(repo, rev, tmp_path / "adapted")
+    record = _record(tmp_path, files=work_pc_delta.manifest(repo, rev))
+    assert (downloaded / "run.cmd").read_bytes() == b"echo base\n"
+    (adapted / "run.cmd").write_bytes(b"echo base\r\n")
+    with pytest.raises(work_pc_delta.UnsupportedArchiveAttributes, match=r"run\.cmd"):
+        work_pc_delta.check(adapted, record)
+    with pytest.raises(work_pc_delta.UnsupportedArchiveAttributes, match=r"run\.cmd"):
+        work_pc_delta.plan(downloaded, adapted, record)
+
+
+def test_cr_separator_cannot_hide_an_unsupported_glob(tmp_path):
+    repo, _, _ = _repo(tmp_path)
+    rev = _commit(
+        repo,
+        {".gitattributes": "*.cmd\rtext eol=crlf\n", "run.cmd": "unchanged"},
+        "unsupported glob",
+    )
+    assert _git(repo, "check-attr", "eol", "--", "run.cmd") == "run.cmd: eol: crlf"
+    copied = _extract(repo, rev, tmp_path / "download")
+    record = _record(tmp_path, files=work_pc_delta.manifest(repo, rev))
+    with pytest.raises(
+        work_pc_delta.UnsupportedArchiveAttributes, match=r"unsupported eol=crlf pattern '\*\.cmd'"
+    ):
+        work_pc_delta.check(copied, record)

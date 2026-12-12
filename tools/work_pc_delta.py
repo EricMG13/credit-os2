@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -494,23 +495,51 @@ class UnsupportedArchiveAttributes(Exception):
     """An extracted tree uses a CRLF rule outside the supported literal root paths."""
 
 
+def archive_attribute_rules(path: Path) -> list[tuple[str, set[str]]]:
+    """Split rules on LF and treat CR as whitespace within each line."""
+    rules = []
+    data = path.read_bytes().removeprefix(b"\xef\xbb\xbf")
+    for raw in data.split(b"\n"):
+        line = raw.decode("utf-8", errors="surrogateescape").lstrip(" \t\r")
+        if line.startswith("#"):
+            continue
+        match = ATTRIBUTE_PATTERN.match(line)
+        if match is not None:
+            pattern = match[1] if match[1] is not None else match[2]
+            attributes = set(re.findall(r"\S+", line[match.end() :], flags=re.ASCII))
+            rules.append((pattern, attributes))
+    return rules
+
+
 def archive_crlf_paths(files: dict[str, Path]) -> set[str]:
     """Find literal CRLF rules and reject other CRLF rules within the compared tree."""
     crlf_paths = set()
     for name, path in files.items():
         if path.name != ".gitattributes":
             continue
-        for line in path.read_text(encoding="utf-8-sig", errors="surrogateescape").split("\n"):
-            line = line.lstrip(" \t")
-            if line.startswith("#"):
+        root = name == ".gitattributes"
+        rules = archive_attribute_rules(path)
+        occurrences = Counter(pattern for pattern, _ in rules)
+        # A macro can set text or eol indirectly. Refuse expansion on a CRLF rule.
+        macros = {"binary"}
+        macros.update(
+            pattern.removeprefix("[attr]")
+            for pattern in occurrences
+            if pattern.startswith("[attr]")
+        )
+        for pattern, attributes in rules:
+            if "eol=crlf" not in attributes:
                 continue
-            match = ATTRIBUTE_PATTERN.match(line)
-            if match is None or "eol=crlf" not in re.split(
-                r"\s+", line[match.end() :], flags=re.ASCII
+            conflicting = not macros.isdisjoint(attributes) or any(
+                attribute.lstrip("-!").partition("=")[0] in {"text", "eol"}
+                for attribute in attributes - {"text", "eol=crlf"}
+            )
+            if (
+                not root
+                or any(char in pattern for char in "*?[!\\")
+                or occurrences[pattern] != 1
+                or conflicting
             ):
-                continue
-            pattern = match[1] if match[1] is not None else match[2]
-            if name != ".gitattributes" or any(char in pattern for char in "*?[!\\"):
                 raise UnsupportedArchiveAttributes(
                     f"{path}: unsupported eol=crlf pattern {pattern!r}"
                 )
