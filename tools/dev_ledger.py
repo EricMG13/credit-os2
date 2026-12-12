@@ -655,7 +655,8 @@ def valid_route(route: object) -> bool:
     if service_tier in ("fast", "ultrafast") and (
         "astra" in model_parts or effort.lower() == "xhigh"
     ):
-        return False
+        # D625: Sol alone may run xhigh, and only on ultrafast.
+        return service_tier == "ultrafast" and "sol" in model_parts and effort == "xhigh"
     if "astra" in model_parts or "fable" in model_parts:
         return effort in ("medium", "high")
     return True
