@@ -1384,6 +1384,89 @@ def test_k320_observer_holds_trial_without_its_pending_canary(tmp_path, seed):
         assert notice_ids(db) == expected
 
 
+@pytest.mark.parametrize(
+    "seed,overrun,applicable",
+    [
+        ("k320obs_d_own_canary", True, True),
+        ("k320obs_c_other_canary", True, False),
+        ("k319_registry", False, None),
+    ],
+    ids=["bound-restore", "unbound-restore", "start-canary"],
+)
+def test_export_reports_applicability_only_for_restores(tmp_path, seed, overrun, applicable):
+    db = observer_fixture(tmp_path, seed)
+    reviews = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=overrun)
+    recorded = cli(observer_args(db, "record", reviews, policy=None))
+    assert recorded.returncode == 0, recorded
+    trial = tmp_path / "export.json"
+    manifest = tmp_path / "manifest.json"
+    exported = cli(
+        observer_args(
+            db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
+        )
+    )
+    assert exported.returncode == 0, exported
+    result = json.loads(exported.stdout)
+    if applicable is None:
+        assert "restore_applicable" not in result
+    else:
+        assert result["restore_applicable"] is applicable
+    if applicable is False:
+        assert result["warning"] == (
+            "No pending canary start is recorded for this trial's decision, "
+            "so the manifest cannot authorise a restore."
+        )
+        binding = json.loads(manifest.read_bytes())
+        assert binding["canary_decision_id"] == TRIAL_PREFIX + "-canary"
+        assert binding["canary_trial_sha256"] == hashlib.sha256(trial.read_bytes()).hexdigest()
+    else:
+        assert "warning" not in result
+
+
+@pytest.mark.parametrize("overrun", [True, False], ids=["restore", "start-canary"])
+def test_export_refuses_missing_registry_without_creating_files(tmp_path, overrun):
+    db = observer_fixture(tmp_path, "k320obs_d_own_canary")
+    reviews = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=overrun)
+    recorded = cli(observer_args(db, "record", reviews, policy=None))
+    assert recorded.returncode == 0, recorded
+    registry = tmp_path / "missing #?.sqlite"
+    trial = tmp_path / "export.json"
+    manifest = tmp_path / "manifest.json"
+    args = observer_args(
+        db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
+    )
+    args[args.index("--registry") + 1] = str(registry)
+    exported = cli(args)
+    assert exported.returncode == 2, exported
+    assert "unable to open database file" in json.loads(exported.stderr)["error"]
+    assert not registry.exists()
+    assert not trial.exists()
+    assert not manifest.exists()
+
+
+def test_record_holds_pending_canary_without_start_digest(tmp_path):
+    db = observer_fixture(tmp_path, "k320obs_d_own_canary")
+    with closing(sqlite3.connect(db)) as writer, writer:
+        writer.execute(
+            "UPDATE route_events SET reason='trial_sha256:seeded' WHERE decision_id=?",
+            (TRIAL_PREFIX + "-canary",),
+        )
+    with held_reader(db) as reader:
+        before = snap(db)
+        reviews = record_trial(db, PRE_CANARY_STAGES, overrun=True)
+        notices_sql = "SELECT decision_id, message FROM dev_route_notifications"
+        notice = reader.execute(notices_sql).fetchall()
+        assert len(notice) == 1
+        assert notice[0][0] == TRIAL_PREFIX + "-hold-missing-start-digest"
+        assert "pending canary-start must record a trial_sha256 digest" in notice[0][1]
+        assert snap(db) == before
+        replay = cli(observer_args(db, "record", reviews))
+        assert replay.returncode == 0, replay
+        assert json.loads(replay.stdout)["decisions"] == []
+        assert reader.execute(notices_sql).fetchall() == notice
+        assert snap(db) == before
+
+
 def test_exported_reviewed_restore_cannot_clear_foreign_same_route_canary(tmp_path):
     db = observer_fixture(tmp_path, "k319_registry")
     record_trial(db, PRE_CANARY_STAGES, "trial-2")
@@ -1448,7 +1531,7 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
     restore_digest = "7c533d481e2469a502677ac567bb76467242b9ec0f8b6764bd2662591c9c38ff"
 
     def export_then_start(*args, **kwargs):
-        trial, manifest = export(*args, **kwargs)
+        trial, manifest, restore_applicable = export(*args, **kwargs)
         start = trial | {"challenger_replay": [row.copy() for row in trial["challenger_replay"]]}
         start["challenger_replay"][0]["cost_units"] = 0
         start_bytes = (json.dumps(start, indent=2, sort_keys=True) + "\n").encode()
@@ -1472,7 +1555,7 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
         )
         assert started.returncode == 0, started
         assert resolve_route(db, COHORT)["canary_decision_id"] == TRIAL_PREFIX + "-canary"
-        return trial, manifest
+        return trial, manifest, restore_applicable
 
     monkeypatch.setattr(dev_observe, "export_trial", export_then_start)
     monkeypatch.setattr(sys, "argv", observer_args(db, "record", reviews))
@@ -1488,18 +1571,25 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
 
 
 def test_k320_observer_restores_its_pending_canary(tmp_path, monkeypatch, capsys):
-    from tools import dev_observe
+    from tools import dev_observe, dev_route
 
     db = observer_fixture(tmp_path, "k320obs_d_own_canary")
     path = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=True)
     manifests = []
+    verified_manifests = []
     apply = dev_observe.apply_trial
+    verify = dev_route.verify_manifest
 
     def capture_manifest(trial, manifest, *args):
         manifests.append(json.loads(manifest.read_bytes()))
         return apply(trial, manifest, *args)
 
+    def capture_verified_manifest(trial_bytes, trial, manifest, evidence_root):
+        verified_manifests.append(manifest.read_bytes())
+        return verify(trial_bytes, trial, manifest, evidence_root)
+
     monkeypatch.setattr(dev_observe, "apply_trial", capture_manifest)
+    monkeypatch.setattr(dev_route, "verify_manifest", capture_verified_manifest)
     monkeypatch.setattr(sys, "argv", observer_args(db, "record", path))
     with held_reader(db):
         before = snap(db)
@@ -1507,6 +1597,15 @@ def test_k320_observer_restores_its_pending_canary(tmp_path, monkeypatch, capsys
         after = snap(db)
     expected = ROUTE_FIXTURES / "manifests" / "k320obs_d_own_canary.json"
     assert manifests == [json.loads(expected.read_bytes())]
+    [verified_bytes] = verified_manifests
+    verified_payload = json.loads(verified_bytes)
+    frozen_payload = json.loads(expected.read_bytes())
+    [start] = [row for row in before["route_events"] if row[2] == "canary-start"]
+    for field, actual in {
+        "canary_decision_id": start[0],
+        "canary_trial_sha256": start[5].removeprefix("trial_sha256:"),
+    }.items():
+        assert verified_payload[field] == actual == frozen_payload[field]
     ident = NOTICE_IDS["K3.20_observer_d_rollback"]
     assert notice_ids(db) == {ident}
     assert json.loads(capsys.readouterr().out)["decisions"] == [

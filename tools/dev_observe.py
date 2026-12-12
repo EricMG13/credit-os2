@@ -396,11 +396,17 @@ def verified_merge(db: sqlite3.Connection, event: ReviewEvent) -> bool:
     )
 
 
+def open_registry_reader(registry: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(f"{registry.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    return db
+
+
 def valid_canary_claim(registry: Path, event: ReviewEvent, cohort: Cohort) -> bool:
     if event.route_evidence != "worker-ledger":
         return False
     attempt_key = canary_attempt_key(event.run_id, event.attempt_id)
-    with connect_registry(registry) as route_db:
+    with closing(open_registry_reader(registry)) as route_db:
         claim = route_db.execute(
             "SELECT decision_id,route FROM canary_claims WHERE cohort=? AND attempt_id=?",
             (cohort_key(cohort), attempt_key),
@@ -613,8 +619,8 @@ def export_trial(
     evidence_root: Path,
     registry: Path,
     policy: EffectivePolicy,
-) -> tuple[dict[str, object], dict[str, object]]:
-    """Build the route evaluator input and exact evidence manifest."""
+) -> tuple[dict[str, object], dict[str, object], bool | None]:
+    """Build the evaluator input, evidence manifest, and applicability for restores only."""
     rows = db.execute(
         """WITH observations AS (
             SELECT *, rowid AS ingestion_order,
@@ -676,19 +682,21 @@ def export_trial(
         ),
     }
     manifest: dict[str, object] = {"files": files}
-    trial_model = Trial.model_validate(trial)
-    if assess_trial(trial_model) == "restore-incumbent":
-        with closing(connect_registry(registry)) as route_db:
+    outcome = assess_trial(Trial.model_validate(trial))
+    restore_applicable = None
+    with closing(open_registry_reader(registry)) as route_db:
+        if outcome == "restore-incumbent":
             binding = canary_restore_binding(route_db, policy.cohort, canary_decision)
-        # A start with the restore's own digest would already have applied these bytes.
-        manifest.update(
-            binding
-            or {
-                "canary_decision_id": canary_decision,
-                "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
-            }
-        )
-    return trial, manifest
+            restore_applicable = binding is not None
+            # A start with the restore's own digest would already have applied these bytes.
+            manifest.update(
+                binding
+                or {
+                    "canary_decision_id": canary_decision,
+                    "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
+                }
+            )
+    return trial, manifest, restore_applicable
 
 
 def apply_completed_reviews(
@@ -847,6 +855,7 @@ def process_trial_reviews(
     ).fetchall()
     if rows:
         approved_route_policy(db, context.policy)
+        ensure_registry_schema(db)
     for row in rows:
         message = process_one_trial(db, context, row["trial_id"])
         if message:
@@ -863,7 +872,7 @@ def process_one_trial(
     context: ObserverContext,
     trial_id: str,
 ) -> tuple[str, str] | None:
-    trial, manifest = export_trial(
+    trial, manifest, _ = export_trial(
         db, trial_id, context.evidence_root, context.registry, context.effective_policy
     )
     trial_model = Trial.model_validate(trial)
@@ -895,9 +904,9 @@ def process_one_trial(
     try:
         action = apply_trial_artifact(trial_bytes, manifest, context, decision_id)
     except TrialHold as hold:
-        outcome = str(hold)
+        outcome = hold.status
         record_assessment(db, context.policy.run_id, trial_id, outcome, prefix)
-        return _pending_trial_notice(outcome, prefix)
+        return _pending_trial_notice(outcome, prefix, hold.detail)
     record_assessment(db, context.policy.run_id, trial_id, outcome, prefix)
     suffix, message = route_notice(prefix, action)
     return prefix + suffix, message
@@ -928,13 +937,20 @@ def applied_trial_action(registry: Path, cohort: str, digest: str) -> str | None
 def _pending_trial_notice(
     outcome: str,
     prefix: str,
+    detail: str | None = None,
 ) -> tuple[str, str] | None:
     decision_id = prefix + "-" + outcome
-    return decision_id, f"{decision_id} pending. Route evidence is {outcome.replace('-', ' ')}."
+    reason = detail or f"Route evidence is {outcome.replace('-', ' ')}"
+    return decision_id, f"{decision_id} pending. {reason}."
 
 
 class TrialHold(ValueError):
     """A reconciled trial is pending a prerequisite for its proposed transition."""
+
+    def __init__(self, status: str, detail: str | None = None) -> None:
+        super().__init__(detail or status)
+        self.status = status
+        self.detail = detail
 
 
 def check_route_authority(
@@ -996,7 +1012,10 @@ def apply_trial_artifact(
             if action == "rollback":
                 binding = canary_restore_binding(locked, context.policy.cohort, prefix + "-canary")
                 if binding is None:
-                    raise ValueError("pending canary-start must record a trial_sha256 digest")
+                    raise TrialHold(
+                        "hold-missing-start-digest",
+                        "pending canary-start must record a trial_sha256 digest",
+                    )
                 manifest_path.write_text(json.dumps(payload | binding, indent=2, sort_keys=True))
 
         return apply_trial(
@@ -1202,7 +1221,7 @@ def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
     effective = approved_route_policy(db, policy)
     if policy.run_id != args.run_id:
         raise ValueError("route policy run does not match the requested export")
-    trial, manifest = export_trial(
+    trial, manifest, restore_applicable = export_trial(
         db,
         args.trial_id,
         args.evidence_root,
@@ -1212,7 +1231,19 @@ def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
     args.output.write_bytes(trial_artifact_bytes(trial))
     manifest["trial_sha256"] = hashlib.sha256(args.output.read_bytes()).hexdigest()
     args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    print(json.dumps({"ok": True, "trial": str(args.output), "manifest": str(args.manifest)}))
+    result: dict[str, object] = {
+        "ok": True,
+        "trial": str(args.output),
+        "manifest": str(args.manifest),
+    }
+    if restore_applicable is not None:
+        result["restore_applicable"] = restore_applicable
+    if restore_applicable is False:
+        result["warning"] = (
+            "No pending canary start is recorded for this trial's decision, "
+            "so the manifest cannot authorise a restore."
+        )
+    print(json.dumps(result))
 
 
 def main() -> int:

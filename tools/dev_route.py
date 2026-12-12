@@ -127,7 +127,10 @@ class EvidenceManifest(Evidence):
     @model_validator(mode="after")
     def require_canary_binding_pair(self) -> Self:
         if (self.canary_decision_id is None) != (self.canary_trial_sha256 is None):
-            raise ValueError("canary_decision_id and canary_trial_sha256 must be supplied together")
+            raise ValueError(
+                "canary_decision_id and canary_trial_sha256 must be supplied together; "
+                "re-export the trial with dev_observe.py export-trial"
+            )
         return self
 
 
