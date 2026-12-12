@@ -916,12 +916,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Ledger: S9.1 `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S9.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; S9.3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S9.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S9.7 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
 - Not verified: a very large real call log (parsed in full per Library build; 64 MiB file limit applies); resumed runs (#393); the server-mode report chip (parked Info); Windows; the full Python suite (weekly CI).
 
-## 2026-12-02 — `/dev` hosts xloop as a stage (`claude/dev-xloop-stage`)
-
-- Scope: docs only. `AGENTS.md` one line (200/200); dev-coordinator spec contract item 5 (`xloop: yes/no` on the card) and `### xloop stage` (plan review by the two non-host vendors in place of `/advisor`, code inspection by Claude or Codex before the integrated review, ledger reviewer attempts within the worker ceiling, card routes only, separate CLI launch accepted per run, excluded from reviewer-route experiments). `.claude/commands/dev.md` and `.agents/skills/dev/SKILL.md` restate none of these rules and are unchanged. D13: xloop names no Fable medium route; Claude calls use the card's `mx-*` routing.
-- Gates: `tests/test_repo_rules.py` 33 passed; both `CLAUDE.md` drift checks 0. One `mx-feature` docs review PASS (`0H/0M/3L`, Lows parked: mixed-vendor build inspector, explicit no-change sentence, approval scope of a consolidated plan). Ledger: `agent=coordinator(docs) fix-rounds=0 gates-first-pass=y`.
-- Not verified: xloop itself (not installed); `tools/dev_ledger.py` accepting a CLI-launched reviewer attempt from `codex exec` or `agy -p`.
-
 ## 2026-12-03 — CP-4 refuses a threshold number split by a space, mark or invisible character (#347, `fix/cp4-split-threshold`)
 
 - Scope: V4-Q-04 follow-up after owner D80. `_SPLIT` in `parse_threshold` and `_schedule_issues` refuses five split forms (`4 . 50x`, `4·50 to 1·00`, `5<ZWSP>.0x`, a split numerator or denominator) with reason `split` instead of reading 50 or 0.0; ordinary grid rows, list numbering and sentence ends read as on main. Low batch `bed454097`: ordinary joins read again, quarter and fiscal-year apostrophes read, `4'50x` and similar refused; forms that could be a split decimal (`2. 10 to 1`, `Year 1•5x`) refused by design; `4 .50 to 1.00`, `4-50x`, `4 · 50x` and similar still read, as refusing them would refuse ordinary rows.
@@ -970,35 +964,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
     retained replay, which the library does not list).
 - Parked for the post-phase batch: pre-merge Lows and Infos; D98 Low (`FY2025-26-12M`, `2025/26/4Q`, `FY2025/26-4Q` read 2025, as since the original V2-Q01 change); D99 Lows (`record_overrun` can raise a provider-settled row, unreachable from the gateway; an attempt reconciled before a late cost keeps its old reconciliation; a lower late cost is dropped without a record; the gateway's "reservation retained" warning is wrong for a charged request); no migration for ledgers that already hold a charged-then-overrun row; the Impeccable pre-existing findings (a defect gap drawn like a not-in-period gap, the reason does not name the row, four spellings of a missing value, unstable G ids, ungrouped Evidence lists); `charge-held` charges an in-flight request; an overrun reported after a charge is recorded but `settle` does not enforce it; the `q36r2_rule` compare C exits 1 by design after LOW-8; duplicate keys in the unmetered dispatch policy.
 - Not verified: slow, live and Windows tests (weekly and CI); a gitleaks run on the integration branch (not recorded); the browser rows listed above.
-
-## 2026-12-03 — D23: a money Trend filter over a negative or zero prior (`bd1fd3b0d`)
-
-Owner D23: fixed in its own PR after the final PR (#336 merged as `da51b5054`). Base `6801897bc` (in `main`). Coverage's Trend filter
-dropped an issuer whose money prior is zero or negative (no change text over a non-positive base), while the saved screen's service
-kept it. Answer key first, by a separate author: six `c-trend-money-*` cases in `tests/fixtures/coverage/membership.cases.json`
-(`51da9b9f1`; better, worse, zero base, no change, QoQ, a negative control): Python 39 passed; the page failed five. Fix
-(`bd1fd3b0d`): one prior-finding helper `onlyEarlier` serves `deltaOf` and the filter, which now reads the trend word; the Δ cell
-still shows `–` there (coordinator ruling D23-a). Gates: vitest on Coverage, `Coverage*` and `directionRule.answerKey` (59 files,
-981 tests) 0; tsc, unused 0; duplication 3.00 %; pytest membership cases 39 passed. Browser (headless Chromium 1440, reply patched to
-FY2023 -10, FY2024 5 for EBITDA adjusted): "YoY better" lists the issuer, "worse" none. Advisor: go with changes, applied. Review:
-`mx-precise` PASS.
-
-- D23 T0 key: agent=mx-feature fix-rounds=0 gates-first-pass=n/a. D23 T1: agent=mx-feature fix-rounds=0 gates-first-pass=n.
-- Not verified: a live desk book with a negative money prior; the browser check on the base revision (the key shows the failure).
-
-## 2026-12-03 — Design grill R8: PR #336 reviews and the two `/code-review` nits (`cd0656f33`)
-
-`design/base` `74e7ebb22` → `cd0656f33`. PR #336 (`design/base` → `main`) opened. `/code-review high` (GitHub refuses the PR diff over
-300 files, so the checked-out head was reviewed, the code changed after the area reviews read): two nits, no High or Medium.
-`/security-review` (`mx-adversary` on the server-side diff; web unsafe-sink grep): no findings. The owner asked for both nits applied:
-a refused admin action no longer drops a market re-read that started while it was pending (the re-read fence rises only when the
-action's own reply was applied; test first, `0c525a0c4`, fix `bfe47c107`); `limitationParts` is the one reader of a Limitations
-passage's tables and written text for the module page's span and its tile (`cd0656f33`, no render change).
-Gates on `cd0656f33`: eslint and prettier on the changed files, tsc, unused 0; duplication 3.00 % (exit 0); vitest on
-`src/pages/connected` (621 files, 7,968 tests) 0. Review: `mx-feature` scoped PASS.
-
-- R8-fix: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the new test's failure on the base source was observed by the fixer, not rerun by the coordinator; no browser run.
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
