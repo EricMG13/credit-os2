@@ -15,10 +15,12 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from itertools import count
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 PAGE_BYTES = 8192
 OUTPUT_BYTES = 9728
@@ -26,6 +28,11 @@ VISIBLE_BYTES = 4096
 MODULE = re.compile(r"CP-[A-Z0-9]+")
 HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
 NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
+HANDOFF_PATH = re.compile(
+    rf"requests/({MODULE.pattern})/[0-9a-f]{{64}}/([1-9][0-9]*)\.response\.md"
+)
+PACK_NAME = "changes.json"
+NEWS_PACK_VIEW_NAME = "news_pack_view.json"
 # Recognize operators before shlex removes quoting. A quoted "|" remains an operand.
 SHELL_LEXEME = re.compile(
     r"""(?P<space>[ \t\r]+)|(?P<substitution>[<>=]\()|"""
@@ -184,6 +191,7 @@ class Request:
     answer: Path
     inputs: list[BundleInput]
     feedback: list[str]
+    record: dict[str, object]
 
 
 @dataclass
@@ -194,8 +202,9 @@ class Telemetry:
     compacted: bool = False
     observed: dict[str, str] = field(default_factory=dict)
     exit_code: int | None = None
-    hidden_lines: set[bytes] = field(default_factory=set)
+    truncated_outputs: list[TruncatedOutput] = field(default_factory=list)
     blocked_read: list[str] = field(default_factory=list)
+    events_file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -207,7 +216,7 @@ class CodexRoute:
 
 
 class TruncatedRead(ValueError):
-    """A command's hidden output lines were absent from later bounded reads."""
+    """A command's omitted output bytes were absent from later bounded reads."""
 
 
 class OutsideBundle(ValueError):
@@ -257,6 +266,23 @@ def _request_input(line: str) -> BundleInput | None:
     return None
 
 
+def _read_regular(path: Path, label: str) -> bytes:
+    if path.resolve() != path:
+        raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"{label} is not a regular file: {path}")
+        return stream.read()
+
+
+def _read_record(path: Path) -> dict[str, object]:
+    record = json.loads(_read_regular(path, "Launcher record"))
+    if not isinstance(record, dict):
+        raise TypeError(f"launcher record must be a JSON object: {path}")
+    return record
+
+
 def _request(output: str, directory: Path) -> Request:
     lines = output.splitlines()
     starts = [i for i, line in enumerate(lines) if line.startswith("Answer needed:")]
@@ -273,14 +299,17 @@ def _request(output: str, directory: Path) -> Request:
         or int(attempt) > int(maximum)
         or answer.name != f"{attempt}.response.md"
         or request != answer.with_name(f"{attempt}.request.json")
-        or not request.is_file()
         or answer.resolve() != answer
     ):
         raise ValueError(f"invalid launcher Answer: path {answer}")
+    record = _read_record(request)
+    number = record.get("attempt")
+    if record.get("module_id") != module or type(number) is not int or number != int(attempt):
+        raise ValueError(f"launcher request module or attempt mismatch: {request}")
     _one(block, "Method:")
     inputs = [item for line in block if (item := _request_input(line)) is not None]
     feedback = [line for line in block if line.startswith("Feedback:")]
-    return Request(module, int(attempt), answer, inputs, feedback)
+    return Request(module, number, answer, inputs, feedback, record)
 
 
 def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
@@ -309,13 +338,9 @@ def _bundle_file(
 ) -> list[tuple[Path, bool]]:
     path = item.path
     run = request.answer.parents[3]
-    if not _admitted_input(item, pinned, run, request.module) or path.resolve() != path:
+    if not _admitted_input(item, pinned, run, request):
         raise ValueError(f"{item.label} outside pinned files or run-local inputs: {path}")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError(f"{item.label} is not a regular file: {path}")
-        data = stream.read()
+    data = _read_regular(path, item.label)
     if item.digest and hashlib.sha256(data).hexdigest() != item.digest:
         raise ValueError(f"{item.label} digest changed: {item.path}")
     folder.mkdir()
@@ -333,11 +358,35 @@ def _bundle_file(
     return pages
 
 
-def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, module: str) -> bool:
+def _listed_input(request: Request, section: str, item: BundleInput) -> bool:
+    entries = request.record.get(section)
+    return isinstance(entries, dict) and entries.get(item.name) == item.digest
+
+
+def _accepted_handoff(item: BundleInput, run: Path) -> bool:
+    if not item.path.is_relative_to(run):
+        return False
+    match = HANDOFF_PATH.fullmatch(item.path.relative_to(run).as_posix())
+    if match is None or match[1] != item.name:
+        return False
+    review = _read_record(item.path.with_name(f"{match[2]}.review.json"))
+    return review.get("response_sha256") == item.digest and review.get("issues") == []
+
+
+def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Request) -> bool:
     if item.label == "Handoff":
-        return item.path.is_relative_to(run)
+        return _listed_input(request, "handoffs", item) and _accepted_handoff(item, run)
+    if item.label == "Source" and item.name in {PACK_NAME, NEWS_PACK_VIEW_NAME}:
+        module, filename = (
+            ("CP-8", item.digest) if item.name == PACK_NAME else ("CP-NEWS", NEWS_PACK_VIEW_NAME)
+        )
+        return (
+            request.module == module
+            and item.path == run / "inputs" / filename
+            and _listed_input(request, "sources", item)
+        )
     return item.path in pinned or (
-        item.label == "Method" and item.path == run / "instructions" / f"{module}.md"
+        item.label == "Method" and item.path == run / "instructions" / f"{request.module}.md"
     )
 
 
@@ -765,7 +814,7 @@ def _audit_item(item: dict[str, Any], bundle: Path, result: Telemetry, *, comple
     actual_cwd = _bundle_path(bundle / cwd, bundle)
     result.blocked_read.extend(_check_command(command, output, bundle, actual_cwd))
     if completed:
-        _watch_output(output.encode("utf-8"), result.hidden_lines)
+        _watch_output(output.encode("utf-8"), result.truncated_outputs)
 
 
 def _usage(event: dict[str, Any], result: Telemetry) -> None:
@@ -821,18 +870,45 @@ def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
         raise ValueError("Codex compacted this call")
 
 
-def _hidden_lines(output: bytes) -> set[bytes]:
-    # Include complete lines that intersect the omitted middle, even at its edges.
-    start = output.rfind(b"\n", 0, VISIBLE_BYTES) + 1
-    end = output.find(b"\n", len(output) - VISIBLE_BYTES - 1)
-    return set(output[start : end + 1 if end >= 0 else len(output)].splitlines())
+@dataclass
+class TruncatedOutput:
+    data: bytes
+    start: int
+    uncovered: bytearray
+
+    @classmethod
+    def from_output(cls, output: bytes) -> TruncatedOutput:
+        # Include complete lines that intersect the omitted middle, even at its edges.
+        start = output.rfind(b"\n", 0, VISIBLE_BYTES) + 1
+        newline = output.find(b"\n", len(output) - VISIBLE_BYTES - 1)
+        end = len(output) if newline < 0 else newline + 1
+        return cls(output, start, bytearray(b"\x01") * (end - start))
+
+    def cover(self, output: bytes) -> None:
+        # ponytail: substring search per reread and one coverage byte per omitted position.
+        needle = output.removesuffix(b"\n") or output
+        position = max(0, self.start - len(output) + 1)
+        while (found := self.data.find(needle, position)) >= 0:
+            if found >= self.start + len(self.uncovered):
+                break
+            end = found + len(needle)
+            if len(needle) != len(output) and self.data[end : end + 1] == b"\n":
+                end += 1
+            left = max(0, found - self.start)
+            right = min(end - self.start, len(self.uncovered))
+            if self.uncovered.find(b"\x01", left, right) >= 0:
+                self.uncovered[left:right] = b"\0" * (right - left)
+                return
+            position = found + 1
 
 
-def _watch_output(output: bytes, hidden: set[bytes]) -> None:
+def _watch_output(output: bytes, truncated: list[TruncatedOutput]) -> None:
     if len(output) > OUTPUT_BYTES:
-        hidden.update(_hidden_lines(output))
-    elif hidden:
-        hidden.difference_update(output.splitlines())
+        truncated.append(TruncatedOutput.from_output(output))
+    elif output and truncated:
+        for earlier in truncated:
+            earlier.cover(output)
+        truncated[:] = [earlier for earlier in truncated if 1 in earlier.uncovered]
 
 
 def _codex_argv(route: CodexRoute, bundle: Path, answer: Path) -> list[str]:
@@ -909,14 +985,34 @@ def _log_record(path: Path, record: dict[str, object]) -> None:
         stream.write(json.dumps(record) + "\n")
 
 
+@contextmanager
+def _call_logs(events: Path) -> Iterator[tuple[Path, BinaryIO, BinaryIO]]:
+    name = events.name.removesuffix(".events.jsonl").removesuffix(".jsonl")
+    for attempt in count(1):
+        stem = name if attempt == 1 else f"{name}.{attempt}"
+        chosen = events if attempt == 1 else events.with_name(f"{stem}.events.jsonl")
+        with ExitStack() as stack:
+            try:
+                stream = stack.enter_context(chosen.open("xb"))
+            except FileExistsError:
+                continue
+            try:
+                log = stack.enter_context(events.with_name(f"{stem}.stderr.log").open("xb"))
+            except FileExistsError:
+                chosen.unlink()
+                continue
+            yield chosen, stream, log
+            return
+
+
 def call_codex(route: CodexRoute, bundle: Path, events: Path, telemetry: Telemetry) -> bytes:
     """Return a checked Codex answer and retain raw events for a caller-provided bundle."""
     env = {key: os.environ[key] for key in CODEX_ENV if key in os.environ}
     env["XLOOP_CHILD"] = "1"
     with tempfile.TemporaryDirectory(prefix="reply-", dir=events.parent) as temp:
         output_path = Path(temp) / "answer.md"
-        name = events.name.removesuffix(".events.jsonl").removesuffix(".jsonl")
-        with events.open("xb") as stream, events.with_name(f"{name}.stderr.log").open("xb") as log:
+        with _call_logs(events) as (saved_events, stream, log):
+            telemetry.events_file = saved_events.name
             try:
                 process = subprocess.run(
                     _codex_argv(route, bundle, output_path),
@@ -936,14 +1032,14 @@ def call_codex(route: CodexRoute, bundle: Path, events: Path, telemetry: Telemet
         warning = next((line for line in message.splitlines() if CONFIG_WARNING.search(line)), None)
         if warning is not None:
             raise ValueError(f"Codex configuration warning: {warning}")
-        _scan_events(events, bundle, telemetry)
+        _scan_events(saved_events, bundle, telemetry)
         if process.returncode:
             raise ValueError(f"Codex exit {process.returncode}: {message.strip()}")
         answer = _read_answer(output_path)
     if telemetry.tokens_in is None or telemetry.tokens_out is None:
         raise ValueError("Codex events have no completed turn usage")
-    if telemetry.hidden_lines:
-        raise TruncatedRead("truncated read: hidden lines were absent from later small reads")
+    if telemetry.truncated_outputs:
+        raise TruncatedRead("truncated read: omitted bytes were absent from later small reads")
     return answer
 
 
@@ -978,6 +1074,7 @@ class Driver:
                 _build_bundle(request, self.pinned, bundle)
                 self.calls += 1
                 answer = call_codex(self.route, bundle, self.logs / f"{name}.events.jsonl", result)
+            _save_answer(request.answer, answer)
         except (OSError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
             record["error"] = str(error)
             raise
@@ -990,13 +1087,18 @@ class Driver:
                 blocked_read=result.blocked_read,
                 exit=result.exit_code,
                 wall_seconds=time.monotonic() - start,
+                events_file=result.events_file,
+                observed_route_source=(
+                    "codex events"
+                    if result.observed
+                    else "unknown: codex exec events carry no route"
+                ),
                 **{
                     f"observed_{key}": result.observed.get(key)
                     for key in ("model", "effort", "tier")
                 },
             )
             _log_record(self.logs / "driver-log.jsonl", record)
-        _save_answer(request.answer, answer)
 
     def answer(self, request: Request, limit: int) -> None:
         try:
