@@ -295,8 +295,8 @@ def environment() -> dict[str, str]:
     return {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR") if name in os.environ}
 
 
-def command_timeout(deadline: float) -> float:
-    remaining = deadline - monotonic() - 20
+def command_timeout(deadline: float, *, reserve: float = 20) -> float:
+    remaining = deadline - monotonic() - reserve
     if remaining <= 0:
         raise Deadline("deadline")
     return min(300, remaining)
@@ -358,7 +358,7 @@ class Git:
         try:
             return execute(
                 ["git", *args],
-                command_timeout(self.deadline),
+                command_timeout(self.deadline, reserve=0),
                 stdout=stdout,
                 cwd=self.root,
                 env=env,
@@ -1133,8 +1133,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         command.add_argument("--attempt", required=True)
     arm_args.add_argument("--worktree", required=True)
     arm_args.add_argument("--base", required=True)
-    arm_args.add_argument("--pytest", nargs="+", default=[])
-    arm_args.add_argument("--vitest", nargs="+", default=[])
+    arm_args.add_argument("--pytest", nargs="+", action="extend", default=[])
+    arm_args.add_argument("--vitest", nargs="+", action="extend", default=[])
     arm_args.add_argument("--skip")
     context = arm_args.add_mutually_exclusive_group(required=True)
     context.add_argument("--session")

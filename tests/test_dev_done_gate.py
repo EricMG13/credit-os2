@@ -565,10 +565,11 @@ def test_k2_10_deadline_kills_process_group(fx: Fixture, monkeypatch: pytest.Mon
 
     real_timeout = gate.command_timeout
 
-    def timeout(deadline: float) -> float:
+    def timeout(deadline: float, *, reserve: float = 20) -> float:
         nonlocal now
-        now = [40.0, 440.0][len(processes)]
-        return real_timeout(deadline)
+        if reserve:
+            now = [40.0, 440.0][len(processes)]
+        return real_timeout(deadline, reserve=reserve)
 
     monkeypatch.setattr(gate, "monotonic", lambda: now)
     monkeypatch.setattr(gate, "command_timeout", timeout)
@@ -1900,3 +1901,56 @@ def test_review_git_warnings_leave_parsed_stdout_intact(
     allowed(outcome)
     assert outcome.err == ""
     assert_gate_launch(fx, fx.result("passed", snapshot=proof), calls)
+
+
+@pytest.mark.parametrize(
+    ("runner", "entries"),
+    [
+        ("pytest", ["tests/a.py", "tests/b.py"]),
+        ("vitest", ["web/src/x.test.ts", "web/src/y.test.ts"]),
+    ],
+)
+def test_arm_repeated_test_flags_preserve_manifest_order(
+    fx: Fixture, runner: str, entries: list[str]
+) -> None:
+    flag = f"--{runner}"
+    assert (
+        fx.cli(
+            "arm",
+            "--run",
+            fx.run,
+            "--attempt",
+            "A",
+            "--worktree",
+            str(fx.root),
+            "--base",
+            fx.base,
+            "--external",
+            "writer",
+            flag,
+            entries[0],
+            flag,
+            entries[1],
+        )
+        == 0
+    )
+    assert read(fx.file("manifest"))[runner] == entries
+
+
+def test_git_can_use_time_reserved_by_gate_commands(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate, "monotonic", lambda: 100.0)
+    marker = fx.tmp / "command-started"
+    step = gate.Step(["touch", str(marker)], fx.root)
+    row = step.record()
+    with (fx.tmp / "worktree.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        git_runner = gate.Git(fx.root, 110.0, lock.fileno())
+        with pytest.raises(gate.Deadline, match="^deadline$"):
+            gate.run_step(step, row, {"tail": ""}, git_runner)
+        assert row == step.record()
+        assert not marker.exists()
+        with pytest.raises(gate.Deadline, match="^deadline$"):
+            gate.Git(fx.root, 100.0, lock.fileno()).run("rev-parse", "HEAD")
+        assert git_runner.output("rev-parse", "HEAD") == fx.base
