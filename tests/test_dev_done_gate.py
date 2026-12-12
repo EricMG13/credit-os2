@@ -10,14 +10,17 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from select import select
 from threading import Event
 from typing import Any, TypedDict, Unpack
+from xml.etree import ElementTree
 
 import pytest
 
@@ -76,6 +79,13 @@ class ArmOptions(TypedDict, total=False):
     base: str
     session: str
     external: str
+    role: str
+    skip: str
+
+
+class ResultOptions(TypedDict, total=False):
+    agent: str | None
+    snapshot: tuple[str, str, str]
 
 
 class Fixture:
@@ -88,6 +98,7 @@ class Fixture:
         self.roots: list[Path] = []
         self.root = self.worktree("builder")
         self.run = "fixture"
+        self.inputs: dict[tuple[str, str], dict[str, Any]] = {}
 
     def worktree(self, name: str) -> Path:
         root = (self.tmp / name).resolve()
@@ -106,23 +117,37 @@ class Fixture:
         web: tuple[str, ...] = (),
         **options: Unpack[ArmOptions],
     ) -> int:
-        identity = ["--session", options.get("session", SESSION), "--agent-type", ROLE]
-        if (external := options.get("external")) is not None:
-            identity = ["--external", external]
-        return self.cli(
+        external, skip = options.get("external"), options.get("skip")
+        root, base = options.get("root", self.root), options.get("base", self.base)
+        session, role = options.get("session", SESSION), options.get("role", ROLE)
+        identity = (
+            ["--external", external] if external else ["--session", session, "--agent-type", role]
+        )
+        code = self.cli(
             "arm",
             "--run",
             self.run,
             "--attempt",
             attempt,
             "--worktree",
-            str(options.get("root", self.root)),
+            str(root),
             "--base",
-            options.get("base", self.base),
+            base,
             *identity,
             *(("--pytest", *tests) if tests else ()),
             *(("--vitest", *web) if web else ()),
+            *(("--skip", skip) if skip is not None else ()),
         )
+        if code == 0:
+            self.inputs[self.run, attempt] = {
+                "worktree": str(root),
+                "base": base,
+                "pytest": list(tests),
+                "vitest": list(web),
+                "skip": skip,
+                "writer": external,
+            }
+        return code
 
     def hook(self, event: str, agent: str = "agent-A", **extra: Any) -> int:
         return gate.handle_hook(self.db, io.StringIO(json.dumps(payload(event, agent, **extra))))
@@ -141,23 +166,24 @@ class Fixture:
         ident = hashlib.sha256(str(root or self.root).encode()).hexdigest()
         return self.evidence / "worktrees" / f"{ident}.lock"
 
-    def result(self, status: str, attempt: str = "A", claim: int = 1) -> dict[str, Any]:
+    def result(
+        self, status: str, attempt: str = "A", claim: int = 1, **options: Unpack[ResultOptions]
+    ) -> dict[str, Any]:
         result = read(self.file("result", attempt))
-        assert (result["status"], result["run"], result["attempt"], result["claim"]) == (
-            status,
-            self.run,
-            attempt,
-            claim,
-        )
-        manifest = read(self.file("manifest", attempt))
-        for name in ("worktree", "base", "pytest", "vitest", "skip"):
-            assert result[name] == manifest[name]
-        assert result["writer"] == manifest["external"]
-        binding = self.file("bound", attempt)
-        assert result["agent_id"] == (read(binding)["agent_id"] if binding.exists() else None)
+        expected = self.inputs[self.run, attempt] | {
+            "status": status,
+            "run": self.run,
+            "attempt": attempt,
+            "claim": claim,
+            "agent_id": options.get("agent", "agent-A"),
+        }
+        assert {name: result[name] for name in expected} == expected
+        assert type(result["claim"]) is int
         assert isinstance(result["tail"], str) and len(result["tail"]) <= 4000
         if status == "passed":
             assert result["reason"] is None
+        if "snapshot" in options:
+            assert_snapshot(result, options["snapshot"])
         return result
 
     def write(self, path: str, body: str = "") -> Path:
@@ -244,7 +270,9 @@ def stop_event(attempt: str) -> tuple[str, str, dict[str, str]]:
 
 
 def allowed(out: pytest.CaptureResult[str]) -> None:
-    assert not out.out or "decision" not in json.loads(out.out)
+    if out.out:
+        body = json.loads(out.out)
+        assert isinstance(body, dict) and "decision" not in body
 
 
 def blocked(out: pytest.CaptureResult[str], result: dict[str, Any], reason: str) -> None:
@@ -315,6 +343,56 @@ def command(
     }
 
 
+def assert_reports(fx: Fixture, result: dict[str, Any], *argv: list[str]) -> list[Path]:
+    reports = []
+    key = digest(fx.run, result["attempt"])
+    for args in argv:
+        flag, suffix = ("--junitxml=", "xml") if args[0] == "uv" else ("--outputFile=", "json")
+        (value,) = (arg.removeprefix(flag) for arg in args if arg.startswith(flag))
+        report = Path(value)
+        assert report.parent == fx.evidence / "reports"
+        assert re.fullmatch(rf"{key}-{result['claim']}-[0-9a-f]+\.{suffix}", report.name)
+        if suffix == "xml":
+            assert ElementTree.parse(report).getroot().tag == "testsuites"
+        else:
+            assert isinstance(read(report)["testResults"], list)
+        reports.append(report)
+    assert result["reports"] == [str(report) for report in reports]
+    return reports
+
+
+def assert_junit_node(report: Path, file: str, name: str) -> None:
+    (case,) = ElementTree.parse(report).findall(".//testcase")
+    assert (case.get("file"), case.get("classname"), case.get("name")) == (
+        file,
+        file.removesuffix(".py").replace("/", "."),
+        name,
+    )
+    assert not {"failure", "error", "skipped"} & {child.tag for child in case}
+
+
+def assert_gate_launch(
+    fx: Fixture, result: dict[str, Any], calls: list[tuple[list[str], Path]]
+) -> None:
+    expected = command(fx, "G", 0)
+    assert result["commands"] == [expected]
+    assert calls == [(expected["argv"], fx.root)]
+
+
+def activity_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[object, Path]]:
+    calls: list[tuple[object, Path]] = []
+    original = gate.activity.record_hook
+
+    def observe(body: object, db: Path) -> None:
+        calls.append((body, db))
+        original(body, db)
+
+    monkeypatch.setattr(gate.activity, "record_hook", observe)
+    return calls
+
+
 def xml(*cases: str) -> str:
     return "<testsuites><testsuite name='pytest'>" + "".join(cases) + "</testsuite></testsuites>"
 
@@ -381,19 +459,15 @@ def fresh_web(fx: Fixture, *paths: str) -> None:
     (fx.root / "web/node_modules").mkdir(exist_ok=True)
 
 
-def snapshot(fx: Fixture) -> tuple[str, str, str]:
-    with pytest.MonkeyPatch.context() as patch:
-        idx = fx.tmp / "oracle-index"
-        idx.unlink(missing_ok=True)
-        patch.setenv("GIT_INDEX_FILE", str(idx))
-        git(fx.root, "read-tree", "HEAD")
-        git(fx.root, "add", "-A", "--", ".")
-        tree = git(fx.root, "write-tree")
-    return (
-        git(fx.root, "rev-parse", "HEAD"),
-        tree,
-        hashlib.sha256(fx.file("manifest").read_bytes()).hexdigest(),
-    )
+def snapshot(fx: Fixture, attempt: str = "A") -> tuple[str, str, str]:
+    index = fx.tmp / "oracle-index"
+    index.unlink(missing_ok=True)
+    env = dict(os.environ, GIT_INDEX_FILE=str(index))
+    head = git(fx.root, "rev-parse", "HEAD")
+    git(fx.root, "read-tree", head, env=env)
+    git(fx.root, "add", "-A", "--", ".", env=env)
+    tree = git(fx.root, "write-tree", env=env)
+    return head, tree, hashlib.sha256(fx.file("manifest", attempt).read_bytes()).hexdigest()
 
 
 def assert_snapshot(result: dict[str, Any], expected: tuple[str, str, str]) -> None:
@@ -435,6 +509,7 @@ def test_k2_04_reviewers_only_forward_activity(
 def test_k2_06_missing_uv(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
     assert fx.arm() == 0
     allowed(fx.call("Start"))
+    proof = snapshot(fx)
     attempts = []
     real = subprocess.Popen
 
@@ -447,7 +522,7 @@ def test_k2_06_missing_uv(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "Popen", spawn)
     out = fx.call("Stop")
     allowed(out)
-    result = fx.result("error")
+    result = fx.result("error", snapshot=proof)
     assert "uv" in out.err and "uv" in result["reason"]
     assert_idle(result)
     assert attempts == [(command(fx, "G", None)["argv"], fx.root)]
@@ -458,6 +533,7 @@ def test_k2_10_deadline_kills_process_group(fx: Fixture, monkeypatch: pytest.Mon
     fresh_web(fx, WEB_A)
     assert fx.arm(tests=(PYTEST_NODE,), web=(WEB_A,)) == 0
     allowed(fx.call("Start"))
+    proof = snapshot(fx)
     now = 0.0
     timeouts = []
     processes = []
@@ -498,7 +574,7 @@ def test_k2_10_deadline_kills_process_group(fx: Fixture, monkeypatch: pytest.Mon
     monkeypatch.setattr(os, "killpg", lambda pid, sig: killed.append((pid, sig)))
     out = fx.call("Stop")
     allowed(out)
-    result = fx.result("error")
+    result = fx.result("error", snapshot=proof)
     assert "deadline" in out.err and "deadline" in result["reason"]
     g, p, v = result["commands"]
     assert g == command(fx, "G", 0)
@@ -520,6 +596,7 @@ def test_k2_14_exact_argv_and_lock(
     ids = (PYTEST_NODE,) if mixed else ()
     assert fx.arm(tests=ids, web=(WEB_A,)) == 0
     allowed(fx.call("Start"))
+    proof = snapshot(fx)
     calls = []
     monkeypatch.setenv("TMPDIR", str(fx.tmp))
     fixture_env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR")}
@@ -550,26 +627,29 @@ def test_k2_14_exact_argv_and_lock(
 
     monkeypatch.setattr(subprocess, "Popen", spawn)
     allowed(fx.call("Stop"))
-    result = fx.result("passed")
+    result = fx.result("passed", snapshot=proof)
     expected = [command(fx, "G", 0)]
     if mixed:
         expected.append(command(fx, "P", 0, frame=result["commands"][1], tests=ids))
     expected.append(command(fx, "V", 0, frame=result["commands"][-1], tests=(WEB_A,)))
     assert result["commands"] == expected
     assert calls == [(row["argv"], Path(row["cwd"])) for row in expected]
-    suffixes = [".xml", ".json"] if mixed else [".json"]
-    assert [Path(path).suffix for path in result["reports"]] == suffixes
+    *junit, web = assert_reports(fx, result, *(argv for argv, _ in calls[1:]))
+    assert read(web) == json.loads(vitest(fx.root, (WEB_A, "passed")))
+    if mixed:
+        assert_junit_node(junit[0], PYTEST_FILE, "test_ok")
     assert result["cases"] == dict.fromkeys((*ids, WEB_A), P1)
-    assert_snapshot(result, snapshot(fx))
     with fx.lock().open("rb") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def test_k2_16_duplicate_stop(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    forwarded = activity_calls(monkeypatch)
     fx.reserve("A")
     assert fx.bind("A") == 0
     assert fx.arm() == 0
     allowed(fx.call("Start"))
+    proof = snapshot(fx)
     entered, finish = Event(), Event()
 
     def hold() -> None:
@@ -586,13 +666,14 @@ def test_k2_16_duplicate_stop(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> N
             assert second.result(TIMEOUT) == 0
             assert fx.capsys.readouterr().out == ""
             assert fx.evidence_bytes() == before
+            assert forwarded == [(payload("Start"), fx.db)], "duplicate stop forwarded"
             assert fx.events() == [start_event("A", "agent-A")]
         finally:
             finish.set()
         assert first.result(TIMEOUT) == 0
     allowed(fx.capsys.readouterr())
-    assert calls == [(command(fx, "G", 0)["argv"], fx.root)]
-    assert fx.result("passed")["commands"] == [command(fx, "G", 0)]
+    assert_gate_launch(fx, fx.result("passed", snapshot=proof), calls)
+    assert forwarded == [(payload(event), fx.db) for event in ("Start", "Stop")]
     assert list(fx.evidence.glob("*.result.json")) == [fx.file("result")]
     assert fx.events() == [start_event("A", "agent-A"), stop_event("A")]
 
@@ -617,14 +698,23 @@ def assert_initial_binding(fx: Fixture) -> None:
     assert not fx.file("result").exists()
 
 
-def test_k2_21_child_lock_and_ledger_recovery(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
+def prepare_recovery_ledgers(fx: Fixture) -> tuple[Path, bytes]:
     mirror = fx.db.with_name("mirror.sqlite")
     fx.reserve("A", "B")
     fx.reserve("A", "B", db=mirror)
-    original_mirror = mirror.read_bytes()
-    assert fx.bind("A") == 0 and fx.arm() == 0
+    original = mirror.read_bytes()
+    assert fx.bind("A") == 0
+    assert mirror.read_bytes() == original
+    assert fx.arm() == 0
+    assert mirror.read_bytes() == original
     allowed(fx.call("Start"))
     assert_initial_binding(fx)
+    assert mirror.read_bytes() == original
+    return mirror, original
+
+
+def test_k2_21_child_lock_and_ledger_recovery(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    mirror, original_mirror = prepare_recovery_ledgers(fx)
     child: subprocess.Popen[bytes] | None = None
 
     real = subprocess.Popen
@@ -669,13 +759,19 @@ def test_k2_21_child_lock_and_ledger_recovery(fx: Fixture, monkeypatch: pytest.M
             patch.setattr(subprocess, "Popen", interrupt)
             fx.hook("Stop")
         assert child is not None and child.poll() is None
-        assert fx.cli(*release) != 0 and fx.arm("B", session="other-session") != 0
+        assert fx.cli(*release) != 0
+        assert mirror.read_bytes() == original_mirror
+        assert fx.arm("B", session="other-session") != 0
         assert fx.evidence_bytes() == before
         assert fx.db.read_bytes() == ledger_bytes and mirror.read_bytes() == original_mirror
     finally:
         if child is not None:
             child.communicate(input=b"x", timeout=TIMEOUT)
-    assert fx.arm("B") != 0 and fx.bind("B") != 0
+    other = fx.worktree("same-session")
+    assert fx.arm("B", root=other) != 0
+    assert mirror.read_bytes() == original_mirror
+    assert fx.bind("B") != 0
+    assert mirror.read_bytes() == original_mirror
     assert fx.cli(*release) == 0
     released = fx.result("released")
     assert released["reason"] == reason
@@ -694,6 +790,7 @@ def finish_recovery(
         "attempt": "A",
         "actual": 0,
     }
+    assert mirror.read_bytes() == original_mirror
     with contextlib.closing(connect(fx.db)) as db:
         assert tuple(db.execute("SELECT state,settled FROM attempts WHERE id='A'").fetchone()) == (
             "settled",
@@ -703,12 +800,18 @@ def finish_recovery(
             "SELECT result FROM events WHERE kind='settle' AND id='settle:A'"
         ).fetchone()
         assert json.loads(row[0]) == {"actual": 0}
-    assert fx.bind("B") == 0 and fx.arm("B") == 0
+    assert fx.bind("B") == 0
+    assert mirror.read_bytes() == original_mirror
+    assert fx.arm("B") == 0
+    assert mirror.read_bytes() == original_mirror
     allowed(fx.call("Start", "agent-B"))
+    assert mirror.read_bytes() == original_mirror
+    assert fx.events() == [start_event("A", "agent-A"), start_event("B", "agent-B")]
+    proof = snapshot(fx, "B")
     calls = fake_commands(monkeypatch)
     allowed(fx.call("Stop", "agent-B"))
-    assert fx.result("passed", "B")["commands"] == [command(fx, "G", 0)]
-    assert calls == [(command(fx, "G", 0)["argv"], fx.root)]
+    assert mirror.read_bytes() == original_mirror
+    assert_gate_launch(fx, fx.result("passed", "B", agent="agent-B", snapshot=proof), calls)
     assert fx.events() == [
         start_event("A", "agent-A"),
         start_event("B", "agent-B"),
@@ -762,6 +865,8 @@ def test_k2_22_final_check(fx: Fixture, monkeypatch: pytest.MonkeyPatch, commit:
     assert_snapshot(result, original)
     assert result["commands"] == [command(fx, "G", 0)]
     assert calls == [(command(fx, "G", 0)["argv"], fx.root)]
+    with fx.lock().open("rb") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
     before = fx.evidence_bytes()
     assert fx.arm("B", external="codex") != 0 and fx.arm("B", session="other-session") != 0
     assert fx.evidence_bytes() == before
@@ -807,11 +912,12 @@ def test_k2_23_unchanged_tree_runs_real_commands(
         node = f"{name}::{leaf}"
         assert git(fx.root, "status", "--porcelain") == ""
         assert fx.arm(base=base, tests=(node,)) == 0
-        assert snapshot(fx)[1] == tree
+        proof = snapshot(fx)
+        assert proof[1] == tree
         allowed(fx.call("Start", agent))
         calls.clear()
         out = fx.call("Stop", agent)
-        result = fx.result("blocked" if code else "passed")
+        result = fx.result("blocked" if code else "passed", agent=agent, snapshot=proof)
         g, p = result["commands"]
         assert g == command(fx, "G", 0, base=base)
         assert p == command(fx, "P", code, frame=p, tests=(node,))
@@ -823,7 +929,8 @@ def test_k2_23_unchanged_tree_runs_real_commands(
         else:
             allowed(out)
             assert result["cases"] == {node: P1}
-            assert len(result["reports"]) == 1 and Path(result["reports"][0]).is_file()
+            (report,) = assert_reports(fx, result, calls[1][0])
+            assert_junit_node(report, name, leaf)
 
 
 def test_k2_24_pytest_deselection(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -836,6 +943,7 @@ def test_k2_24_pytest_deselection(fx: Fixture, monkeypatch: pytest.MonkeyPatch) 
     fast, slow = f"{path}::test_fast", f"{path}::test_slow"
     assert fx.arm(tests=(fast, slow)) == 0
     allowed(fx.call("Start"))
+    proof = snapshot(fx)
     real = gate.run_command
     calls = []
 
@@ -847,18 +955,14 @@ def test_k2_24_pytest_deselection(fx: Fixture, monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(gate, "run_command", execute)
     out = fx.call("Stop")
-    result = fx.result("blocked")
+    result = fx.result("blocked", snapshot=proof)
     blocked(out, result, f"named test not run: {slow}")
     g, p = result["commands"]
     assert [g, p] == [command(fx, "G", 0), command(fx, "P", 0, frame=p, tests=(fast, slow))]
     assert calls == [g["argv"], p["argv"]]
     assert result["cases"][fast] == P1 and result["cases"].get(slow, ZERO) == ZERO
-    from xml.etree import ElementTree
-
-    report = ElementTree.parse(result["reports"][0])
-    assert [(case.get("file"), case.get("name")) for case in report.findall(".//testcase")] == [
-        (path, "test_fast")
-    ]
+    (report,) = assert_reports(fx, result, calls[1])
+    assert_junit_node(report, path, "test_fast")
 
 
 SAME = PYTEST_FILE + "::TestInner::test_same"
@@ -887,18 +991,25 @@ def test_k2_24_pytest_report(
     fx.write(PYTEST_FILE)
     assert fx.arm(tests=(node,)) == 0
     allowed(fx.call("Start"))
+    proof = snapshot(fx)
     calls = fake_commands(monkeypatch, junit=report)
     out = fx.call("Stop")
     if counts in (P1, P2):
         allowed(out)
-        result = fx.result("passed")
+        result = fx.result("passed", snapshot=proof)
     else:
-        result = fx.result("blocked")
+        result = fx.result("blocked", snapshot=proof)
         blocked(out, result, f"named test not run: {node}")
     assert result["cases"] == ({} if counts is None else {node: counts})
     g, p = result["commands"]
     assert [g, p] == [command(fx, "G", 0), command(fx, "P", 0, frame=p, tests=(node,))]
     assert calls == [(row["argv"], Path(row["cwd"])) for row in (g, p)]
+    if report is None:
+        assert result["reports"] == []
+        assert not Path(p["argv"][8].removeprefix("--junitxml=")).exists()
+    else:
+        (retained,) = assert_reports(fx, result, calls[1][0])
+        assert retained.read_text(encoding="utf-8") == report
 
 
 def test_k2_27_lock_error_and_unwritable_evidence(
@@ -928,26 +1039,38 @@ def test_k2_27_lock_error_and_unwritable_evidence(
     assert added.parent == fx.evidence / "diagnostics" and added.name.endswith(
         f"-{os.getpid()}.json"
     )
-    assert read(added)
+    stamp = added.name.removesuffix(f"-{os.getpid()}.json")
+    datetime.strptime(stamp, "%Y%m%dT%H%M%S.%fZ")
+    assert "fixture global lock unavailable" in read(added)["reason"]
     assert {key: after[key] for key in before} == before and calls == []
 
-    def fail_write(path: Path, *args: Any, **kwargs: Any) -> None:
-        assert path.parent == fx.evidence / "diagnostics"
-        raise PermissionError(errno.EACCES, "fixture evidence unwritable")
-
-    original_write = gate.write_json
-    monkeypatch.setattr(gate, "write_json", fail_write)
-    out = fx.call("Start", "agent-C")
-    allowed(out)
-    assert "fixture evidence unwritable" in out.err
-    assert fx.evidence_bytes() == after and calls == []
-    monkeypatch.setattr(gate, "write_json", original_write)
     assert (
         gate.handle_hook(fx.db, io.StringIO(json.dumps(payload("Start", "invalid agent id")))) == 0
     )
     out = fx.capsys.readouterr()
     allowed(out)
     assert "identity" in out.err and calls == [(payload("Start", "invalid agent id"), fx.db)]
+
+
+def test_k2_27_first_evidence_access_is_denied(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = Path.mkdir
+    accesses = []
+    forwarded = activity_calls(monkeypatch)
+
+    def fail_mkdir(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path == fx.evidence or fx.evidence in path.parents:
+            accesses.append(path)
+            raise PermissionError(errno.EACCES, "fixture evidence unwritable")
+        original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", fail_mkdir)
+    out = fx.call("Start")
+    allowed(out)
+    assert "fixture evidence unwritable" in out.err
+    assert accesses == [fx.evidence, fx.evidence / "diagnostics"]
+    assert not fx.evidence.exists() and forwarded == []
 
 
 def test_k2_29_other_worktree_binds_while_gate_runs(
@@ -963,7 +1086,8 @@ def test_k2_29_other_worktree_binds_while_gate_runs(
         entered.set()
         assert finish.wait(TIMEOUT)
 
-    fake_commands(monkeypatch, hold=hold)
+    proof = snapshot(fx)
+    calls_to_gate = fake_commands(monkeypatch, hold=hold)
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(fx.hook, "Stop")
         try:
@@ -988,13 +1112,14 @@ def test_k2_29_other_worktree_binds_while_gate_runs(
             finish.set()
         assert first.result(TIMEOUT) == 0
     allowed(fx.capsys.readouterr())
-    assert fx.result("passed")["commands"] == [command(fx, "G", 0)]
+    assert_gate_launch(fx, fx.result("passed", snapshot=proof), calls_to_gate)
 
 
 def test_k2_29_interruption_after_publication(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
     assert fx.arm() == 0
     allowed(fx.call("Start"))
-    fake_commands(monkeypatch)
+    proof = snapshot(fx)
+    calls_to_gate = fake_commands(monkeypatch)
     write = gate.write_json
 
     def interrupt(path: Path, data: dict[str, Any], **options: Any) -> None:
@@ -1006,7 +1131,7 @@ def test_k2_29_interruption_after_publication(fx: Fixture, monkeypatch: pytest.M
     with pytest.raises(Interrupted):
         fx.hook("Stop")
     prior = fx.file("result").read_bytes()
-    assert fx.result("passed")["commands"] == [command(fx, "G", 0)]
+    assert_gate_launch(fx, fx.result("passed", snapshot=proof), calls_to_gate)
     assert fx.arm("B") == 0 and fx.file("result").read_bytes() == prior
     assert {path.relative_to(fx.evidence) for path in fx.evidence.rglob("*") if path.is_file()} == {
         fx.file(kind).relative_to(fx.evidence) for kind in ("manifest", "bound", "result")
@@ -1029,18 +1154,22 @@ def test_k2_30_vitest_verifies_each_file(
     fresh_web(fx, *files, WEB_A + "x")
     assert fx.arm(web=files) == 0
     allowed(fx.call("Start"))
-    calls = fake_commands(monkeypatch, web=vitest(fx.root, row, (WEB_B, "passed")))
+    proof = snapshot(fx)
+    expected_report = vitest(fx.root, row, (WEB_B, "passed"))
+    calls = fake_commands(monkeypatch, web=expected_report)
     out = fx.call("Stop")
     if count == P1:
         allowed(out)
-        result = fx.result("passed")
+        result = fx.result("passed", snapshot=proof)
     else:
-        result = fx.result("blocked")
+        result = fx.result("blocked", snapshot=proof)
         blocked(out, result, f"named test not run: {WEB_A}")
     assert result["cases"].get(WEB_A, ZERO) == count and result["cases"][WEB_B] == P1
     g, v = result["commands"]
     assert [g, v] == [command(fx, "G", 0), command(fx, "V", 0, frame=v, tests=files)]
     assert calls == [(record["argv"], Path(record["cwd"])) for record in (g, v)]
+    (report,) = assert_reports(fx, result, calls[1][0])
+    assert read(report) == json.loads(expected_report)
 
 
 def test_k2_31_pytest_identity_includes_file(fx: Fixture, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1050,6 +1179,7 @@ def test_k2_31_pytest_identity_includes_file(fx: Fixture, monkeypatch: pytest.Mo
     fx.write(other)
     assert fx.arm(tests=ids) == 0
     allowed(fx.call("Start"))
+    proof = snapshot(fx)
     spy = fake_commands(
         monkeypatch,
         junit=xml(
@@ -1058,11 +1188,18 @@ def test_k2_31_pytest_identity_includes_file(fx: Fixture, monkeypatch: pytest.Mo
         ),
     )
     out = fx.call("Stop")
-    result = fx.result("blocked")
+    result = fx.result("blocked", snapshot=proof)
     blocked(out, result, f"named test not run: {SAME}")
     g, p = result["commands"]
     assert [g, p] == [command(fx, "G", 0), command(fx, "P", 0, frame=p, tests=ids)]
     assert spy == [(row["argv"], Path(row["cwd"])) for row in (g, p)]
+    (report,) = assert_reports(fx, result, spy[1][0])
+    (case,) = ElementTree.parse(report).findall(".//testcase")
+    assert (case.get("file"), case.get("classname"), case.get("name")) == (
+        other,
+        "tests.test_a.TestInner",
+        "test_same",
+    )
     assert result["cases"].get(SAME, ZERO) == ZERO and result["cases"][ids[1]] == P1
 
 
@@ -1076,7 +1213,7 @@ def test_k2_32_retry_uses_fresh_reports(
     allowed(fx.call("Start"))
     suffixes = iter(("a1", "b2"))
     monkeypatch.setattr(gate, "report_suffix", lambda: next(suffixes))
-    fake_commands(monkeypatch, junit=xml(XML_OK), web_exit=1)
+    first_calls = fake_commands(monkeypatch, junit=xml(XML_OK), web_exit=1)
 
     def report_path(claim: int, suffix: str, extension: str) -> Path:
         return fx.evidence / "reports" / f"{digest(fx.run, 'A')}-{claim}-{suffix}.{extension}"
@@ -1085,8 +1222,9 @@ def test_k2_32_retry_uses_fresh_reports(
     first_json = report_path(1, "a1", "json")
     second_xml = report_path(2, "b2", "xml")
     second_json = report_path(2, "b2", "json")
+    first_proof = snapshot(fx)
     first = fx.call("Stop")
-    result = fx.result("blocked")
+    result = fx.result("blocked", snapshot=first_proof)
     blocked(first, result, "fixture vitest failed")
     g, p, v = result["commands"]
     assert [g, p, v] == [
@@ -1095,6 +1233,10 @@ def test_k2_32_retry_uses_fresh_reports(
         command(fx, "V", 1, frame=v, tests=(WEB_A,)),
     ]
     assert f"--junitxml={first_xml}" in p["argv"] and f"--outputFile={first_json}" in v["argv"]
+    assert first_calls == [(row["argv"], Path(row["cwd"])) for row in (g, p, v)]
+    assert assert_reports(fx, result, first_calls[1][0]) == [first_xml]
+    assert_junit_node(first_xml, PYTEST_FILE, "test_ok")
+    assert result["cases"] == {PYTEST_NODE: P1}
     previous = first_xml.read_bytes()
     reads = []
     parse = gate.ElementTree.parse
@@ -1110,8 +1252,10 @@ def test_k2_32_retry_uses_fresh_reports(
             second_xml.write_text(xml(XML_OK), encoding="utf-8")
 
     calls = fake_commands(monkeypatch, hold=plant)
+    second_proof = snapshot(fx)
     allowed(fx.call("Stop"))
-    result = fx.result("GATE FAILED", claim=2)
+    result = fx.result("GATE FAILED", claim=2, snapshot=second_proof)
+    assert result["reports"] == []
     assert result["reason"] == f"named test not run: {PYTEST_NODE}"
     g, p, v = result["commands"]
     assert g == command(fx, "G", 0)
@@ -1145,7 +1289,8 @@ def test_k2_34_gate_and_ledger_agree(fx: Fixture, monkeypatch: pytest.MonkeyPatc
         real(body, db)
 
     monkeypatch.setattr(gate.activity, "record_hook", capture)
-    fake_commands(monkeypatch)
+    proof = snapshot(fx)
+    calls_to_gate = fake_commands(monkeypatch)
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(fx.hook, "Start")
         try:
@@ -1173,10 +1318,16 @@ def test_k2_34_gate_and_ledger_agree(fx: Fixture, monkeypatch: pytest.MonkeyPatc
     assert {path: after[path] for path in before} == before
     assert fx.events() == [start_event("A", "agent-A")]
     allowed(fx.call("Stop"))
-    assert fx.result("passed")["commands"] == [command(fx, "G", 0)]
+    assert_gate_launch(fx, fx.result("passed", snapshot=proof), calls_to_gate)
     assert calls == [(payload("Start"), fx.db), (payload("Stop"), fx.db)]
     assert fx.events() == [start_event("A", "agent-A"), stop_event("A")]
     fx.returned("A")
+
+
+def assert_evidence_addition(fx: Fixture, before: dict[Path, bytes], addition: Path) -> None:
+    after = fx.evidence_bytes()
+    assert set(after) - set(before) == {addition}
+    assert {path: after[path] for path in before} == before
 
 
 @pytest.mark.parametrize("bound", [True, False])
@@ -1185,12 +1336,7 @@ def test_k2_35_interrupted_start(fx: Fixture, monkeypatch: pytest.MonkeyPatch, b
         fx.reserve("A")
         assert fx.bind("A") == 0 and fx.arm() == 0
     write = gate.write_json
-    calls = []
-    real = gate.activity.record_hook
-
-    def capture(body: object, db: Path) -> None:
-        calls.append((body, db))
-        real(body, db)
+    calls = activity_calls(monkeypatch)
 
     stop_at = fx.file("bound") if bound else fx.index("agent-A")
 
@@ -1199,14 +1345,13 @@ def test_k2_35_interrupted_start(fx: Fixture, monkeypatch: pytest.MonkeyPatch, b
         if path == stop_at:
             raise Interrupted
 
-    monkeypatch.setattr(gate.activity, "record_hook", capture)
     with monkeypatch.context() as patch:
         patch.setattr(gate, "write_json", interrupt)
         with pytest.raises(Interrupted):
             fx.hook("Start")
     prior = stop_at.read_bytes()
     assert calls == [] and not fx.file("result").exists()
-    fake_commands(monkeypatch)
+    calls_to_gate = fake_commands(monkeypatch)
     if bound:
         assert read(stop_at) == {
             "run": fx.run,
@@ -1215,7 +1360,9 @@ def test_k2_35_interrupted_start(fx: Fixture, monkeypatch: pytest.MonkeyPatch, b
             "agent_id": "agent-A",
         }
         assert not fx.index("agent-A").exists()
+        before = fx.evidence_bytes()
         allowed(fx.call("Start", "agent-B"))
+        assert_evidence_addition(fx, before, fx.index("agent-B"))
         assert read(fx.index("agent-B")) == {"session": SESSION, "agent_id": "agent-B", "key": None}
         assert not fx.index("agent-A").exists() and calls == []
         winner = "agent-A"
@@ -1238,8 +1385,15 @@ def test_k2_35_interrupted_start(fx: Fixture, monkeypatch: pytest.MonkeyPatch, b
         "key": digest(fx.run, "A"),
     }
     assert calls == [(payload("Start", winner), fx.db)]
+    assert read(fx.file("bound")) == {
+        "run": fx.run,
+        "attempt": "A",
+        "session": SESSION,
+        "agent_id": winner,
+    }
+    proof = snapshot(fx)
     allowed(fx.call("Stop", winner))
-    assert fx.result("passed")["commands"] == [command(fx, "G", 0)]
+    assert_gate_launch(fx, fx.result("passed", agent=winner, snapshot=proof), calls_to_gate)
     assert calls == [(payload("Start", winner), fx.db), (payload("Stop", winner), fx.db)]
     assert fx.events() == [start_event("A", winner), stop_event("A")]
 
@@ -1317,9 +1471,189 @@ def test_k2_13_unarmed_replay_cannot_bind_later_attempt(
     assert read(fx.index("agent-genuine"))["key"] == digest(fx.run, "B")
     started = start_event("B", "agent-genuine")
     assert fx.events() == [started]
+    proof = snapshot(fx, "B")
     calls = fake_commands(monkeypatch)
     allowed(fx.call("Stop", "agent-genuine"))
-    assert fx.result("passed", "B")["commands"] == [command(fx, "G", 0)]
-    assert calls == [(command(fx, "G", 0)["argv"], fx.root)]
+    result = fx.result("passed", "B", agent="agent-genuine", snapshot=proof)
+    assert_gate_launch(fx, result, calls)
     assert fx.events() == [started, stop_event("B")]
     fx.returned("B")
+
+
+@pytest.mark.parametrize("event", ["Start", "Stop"])
+def test_review_role_override_uses_existing_binding(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    forwarded = activity_calls(monkeypatch)
+    other = fx.worktree("scaffold")
+    for attempt, root, role in (("A", fx.root, ROLE), ("B", other, "mx-scaffold")):
+        assert (
+            fx.cli(
+                "arm",
+                "--run",
+                fx.run,
+                "--attempt",
+                attempt,
+                "--worktree",
+                str(root),
+                "--base",
+                fx.base,
+                "--session",
+                SESSION,
+                "--agent-type",
+                role,
+                "--skip",
+                "review",
+            )
+            == 0
+        )
+    allowed(fx.call("Start"))
+    if event == "Start":
+        fx.index("agent-A").unlink()
+    before = fx.evidence_bytes()
+    allowed(fx.call(event, agent_type="mx-scaffold", cwd=str(other)))
+    after = fx.evidence_bytes()
+    expected = fx.index("agent-A") if event == "Start" else fx.file("result")
+    assert set(after) - set(before) == {expected}
+    assert {path: after[path] for path in before} == before
+    assert forwarded == [(payload("Start"), fx.db), (payload(event, cwd=str(other)), fx.db)]
+    if event == "Start":
+        assert read(expected) == {
+            "session": SESSION,
+            "agent_id": "agent-A",
+            "key": digest(fx.run, "A"),
+        }
+    else:
+        result = read(expected)
+        assert (result["status"], result["run"], result["attempt"]) == ("skipped", fx.run, "A")
+        assert_idle(result)
+
+
+@pytest.mark.parametrize("field", ["attempt", "pytest", "vitest", "tail"])
+def test_review_corrupt_evidence_has_typed_keyed_error(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    assert fx.arm() == 0
+    allowed(fx.call("Start"))
+    kind = {"attempt": "bound", "tail": "result"}.get(field, "manifest")
+    path = fx.file(kind)
+    calls = fake_commands(monkeypatch)
+    if kind == "result":
+        run = gate.run_command
+
+        def fail(*args: Any) -> tuple[int, str]:
+            run(*args)
+            return 1, "fixture gate failure"
+
+        monkeypatch.setattr(gate, "run_command", fail)
+        blocked(fx.call("Stop"), read(path), "fixture gate failure")
+        calls = fake_commands(monkeypatch)
+    damaged = read(path)
+    damaged[field] = "different-attempt" if field == "attempt" else {"unexpected": "object"}
+    path.write_text(json.dumps(damaged), encoding="utf-8")
+    outcome = fx.call("Stop")
+    allowed(outcome)
+    reason = {
+        "attempt": "bound evidence identity mismatch",
+        "tail": "malformed result",
+    }.get(field, "malformed manifest test list")
+    assert reason in outcome.err
+    result = read(fx.file("result"))
+    assert (result["status"], result["run"], result["attempt"], result["claim"]) == (
+        "error",
+        fx.run,
+        "A",
+        1,
+    )
+    assert result["pytest"] == [] and result["vitest"] == []
+    assert isinstance(result["tail"], str) and reason in result["reason"]
+    assert_idle(result)
+    assert not calls and not (fx.evidence / "diagnostics").exists()
+    if kind != "result":
+        assert read(path) == damaged
+
+
+def test_review_ambiguous_binding_emits_diagnostic(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert fx.arm() == 0
+    allowed(fx.call("Start"))
+    binding = fx.file("bound")
+    binding.write_text(
+        json.dumps(read(binding) | {"attempt": "different-attempt"}), encoding="utf-8"
+    )
+    manifest = fx.file("manifest")
+    manifest.write_text(json.dumps(read(manifest) | {"run": "different-run"}), encoding="utf-8")
+    before = fx.evidence_bytes()
+    calls = fake_commands(monkeypatch)
+    outcome = fx.call("Stop")
+    allowed(outcome)
+    assert "evidence identity mismatch" in outcome.err and not calls
+    after = fx.evidence_bytes()
+    (added,) = set(after) - set(before)
+    assert added.parent == fx.evidence / "diagnostics"
+    assert {path: after[path] for path in before} == before
+
+
+@pytest.mark.parametrize("stdout", ["[]", '"ok"'])
+def test_review_oracle_rejects_non_object_stdout(
+    stdout: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    print(stdout, end="")
+    with pytest.raises(AssertionError):
+        allowed(capsys.readouterr())
+
+
+def test_review_oracle_rejects_consistently_wrong_inputs(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert fx.arm() == 0
+    allowed(fx.call("Start"))
+    fake_commands(monkeypatch)
+    allowed(fx.call("Stop"))
+    wrong = "a" * 40
+    for kind in ("manifest", "result"):
+        path = fx.file(kind)
+        path.write_text(json.dumps(read(path) | {"base": wrong}), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        fx.result("passed")
+
+
+def test_review_oracle_detects_duplicate_activity(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = gate.handle_hook
+
+    def duplicate(db: Path, stream: io.StringIO, deadline: float | None = None) -> int:
+        body = json.loads(stream.getvalue())
+        result = original(db, stream, deadline)
+        if body["hook_event_name"] == "SubagentStop" and not fx.file("result").exists():
+            gate.activity.record_hook(body | {"agent_type": "mx-scaffold"}, db)
+        return result
+
+    monkeypatch.setattr(gate, "handle_hook", duplicate)
+    with pytest.raises(AssertionError, match="duplicate stop forwarded"):
+        test_k2_16_duplicate_stop(fx, monkeypatch)
+
+
+def test_review_interrupted_arm_retries_unused_key(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = gate.write_json
+
+    def interrupt(path: Path, data: dict[str, Any], **options: Any) -> None:
+        if path == fx.file("manifest"):
+            raise Interrupted
+        original(path, data, **options)
+
+    with monkeypatch.context() as patch, pytest.raises(Interrupted):
+        patch.setattr(gate, "write_json", interrupt)
+        fx.arm(external="reviewer")
+    nonce = (
+        Path(git(fx.root, "rev-parse", "--absolute-git-dir")) / f"done-gate-{digest(fx.run, 'A')}"
+    )
+    assert nonce.is_file() and not fx.file("manifest").exists()
+    assert fx.arm(external="reviewer") == 0
+    actual = read(fx.file("manifest"))
+    assert actual["nonce"] == nonce.read_text()
+    assert (actual["run"], actual["attempt"], actual["external"]) == (fx.run, "A", "reviewer")

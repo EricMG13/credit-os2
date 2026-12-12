@@ -15,12 +15,12 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 from time import monotonic
-from typing import Any, TextIO
+from typing import IO, Any, TextIO, TypeGuard
 from xml.etree import ElementTree
 
 if not __package__:
@@ -77,13 +77,12 @@ def read_optional(path: Path) -> Json | None:
         return None
 
 
-def write_json(path: Path, data: Json, *, exclusive: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+@contextmanager
+def publish_text(path: Path, *, exclusive: bool = False) -> Iterator[IO[str]]:
     with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as stream:
         temp = Path(stream.name)
         try:
-            json.dump(data, stream, ensure_ascii=True)
-            stream.write("\n")
+            yield stream.file
             stream.close()
             if exclusive:
                 os.link(temp, path)
@@ -91,6 +90,13 @@ def write_json(path: Path, data: Json, *, exclusive: bool = False) -> None:
                 temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)
+
+
+def write_json(path: Path, data: Json, *, exclusive: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with publish_text(path, exclusive=exclusive) as stream:
+        json.dump(data, stream, ensure_ascii=True)
+        stream.write("\n")
 
 
 @contextmanager
@@ -131,6 +137,8 @@ class Key:
         data = read_optional(self.path(kind))
         if data is not None:
             self.verify(kind, data)
+            if kind == "bound":
+                validate_binding(data)
         return data
 
     def verify(self, kind: str, data: Json) -> None:
@@ -139,8 +147,8 @@ class Key:
 
     def result(self) -> Json | None:
         data = self.read("result")
-        if data is not None and data.get("status") not in ("blocked", *TERMINAL):
-            raise ValueError("malformed result status")
+        if data is not None:
+            validate_result(data)
         return data
 
     def publish(self, result: Json, *, repair_corrupt: bool = False) -> None:
@@ -152,6 +160,8 @@ class Key:
             previous = None
         if is_terminal(previous):
             raise ValueError("attempt already has a terminal result")
+        self.verify("result", result)
+        validate_result(result)
         write_json(self.path("result"), result)
 
     @classmethod
@@ -163,6 +173,70 @@ class Key:
         if key.path(kind) != path:
             raise ValueError(f"{kind} evidence identity mismatch")
         return key
+
+
+def validate_binding(binding: Json) -> None:
+    if not all(activity.hook_token(binding.get(field)) for field in ("session", "agent_id")):
+        raise EvidenceError("invalid bound evidence identity")
+
+
+def text_list(value: object) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def valid_command(row: object) -> bool:
+    return (
+        isinstance(row, dict)
+        and text_list(row.get("argv"))
+        and isinstance(row.get("cwd"), str)
+        and row.get("status") in ("ran", "not run", "timeout")
+        and "exit_code" in row
+        and (row["exit_code"] is None or type(row["exit_code"]) is int)
+    )
+
+
+def valid_counts(counts: object) -> bool:
+    return (
+        isinstance(counts, dict)
+        and set(counts) == {"passed", "failed", "skipped"}
+        and all(type(count) is int and count >= 0 for count in counts.values())
+    )
+
+
+def validate_result(data: Json) -> None:
+    optional = (
+        "agent_id",
+        "writer",
+        "worktree",
+        "base",
+        "head",
+        "candidate_tree",
+        "manifest_sha256",
+        "skip",
+        "reason",
+    )
+    if any(
+        field not in data or not isinstance(data[field], (str, type(None))) for field in optional
+    ):
+        raise EvidenceError("malformed result text fields")
+    if data.get("status") not in ("blocked", *TERMINAL):
+        raise EvidenceError("malformed result status")
+    claim = data.get("claim")
+    tail = data.get("tail")
+    if (
+        type(claim) is not int
+        or claim not in (1, 2)
+        or not isinstance(tail, str)
+        or len(tail) > TAIL_LIMIT
+    ):
+        raise EvidenceError("malformed result claim or tail")
+    if not all(text_list(data.get(field)) for field in ("pytest", "vitest", "reports")):
+        raise EvidenceError("malformed result test or report lists")
+    commands, cases = data.get("commands"), data.get("cases")
+    if not isinstance(commands, list) or not all(valid_command(row) for row in commands):
+        raise EvidenceError("malformed result commands")
+    if not isinstance(cases, dict) or not all(valid_counts(counts) for counts in cases.values()):
+        raise EvidenceError("malformed result cases")
 
 
 def is_terminal(result: Json | None) -> bool:
@@ -356,13 +430,11 @@ def arm(args: argparse.Namespace, key: Key, database: Path) -> None:
     ):
         available_for_arm(key, manifest)
         nonce = Path(manifest["git_dir"]) / f"done-gate-{key.digest}"
-        with nonce.open("x", encoding="utf-8") as stream:
+        # An earlier arm can die after writing a nonce and before publishing its manifest.
+        # With both locks held and the key unused, replacing that nonce is safe.
+        with publish_text(nonce) as stream:
             stream.write(manifest["nonce"])
-        try:
-            write_json(key.path("manifest"), manifest, exclusive=True)
-        except OSError:
-            nonce.unlink()
-            raise
+        write_json(key.path("manifest"), manifest, exclusive=True)
 
 
 @dataclass(frozen=True)
@@ -404,41 +476,84 @@ def seen(index: Path, identity: Identity) -> bool:
     return True
 
 
-def start(evidence: Path, identity: Identity) -> bool:
+def start(evidence: Path, identity: Identity) -> str | None:
     index = evidence / "agents" / f"{identity.digest}.json"
     with global_lock(evidence / "lock"):
         if seen(index, identity):
-            return False
+            return None
+        existing = selected_binding(evidence, identity)
+        if existing is not None:
+            return reconcile_start(existing, identity, index)
         key = next(unfinished(evidence, identity), None)
-        binding = key.read("bound") if key else None
-        if key is not None and binding is None:
-            write_json(key.path("bound"), key.identity | identity.fields, exclusive=True)
-        agrees = binding is None or identity.owns(binding)
-        write_json(index, identity.fields | {"key": key.digest if key and agrees else None})
-        return agrees
+        if key is None:
+            write_json(index, identity.fields | {"key": None})
+            return identity.role
+        if key.read("bound") is not None:
+            write_json(index, identity.fields | {"key": None})
+            return None
+        write_json(key.path("bound"), key.identity | identity.fields, exclusive=True)
+        write_json(index, identity.fields | {"key": key.digest})
+        return identity.role
 
 
-def selected_binding(evidence: Path, identity: Identity) -> Key | None:
+@dataclass(frozen=True)
+class Binding:
+    key: Key
+    fault: ValueError | None = None
+
+
+def recover_binding_key(path: Path, session: str) -> Key:
+    sibling = path.with_name(path.name.removesuffix(".bound.json") + ".manifest.json")
+    manifest = read_json(sibling)
+    key = Key.from_file(sibling, "manifest", manifest)
+    native_role(manifest, session)
+    return key
+
+
+def binding_from_file(path: Path, data: Json, identity: Identity) -> Binding:
+    try:
+        return Binding(Key.from_file(path, "bound", data))
+    except ValueError as fault:
+        try:
+            key = recover_binding_key(path, identity.session)
+        except (OSError, ValueError) as unverified:
+            raise fault from unverified
+        return Binding(key, fault)
+
+
+def selected_binding(evidence: Path, identity: Identity) -> Binding | None:
+    selected = None
     for path in evidence.glob("*.bound.json"):
         data = read_json(path)
+        validate_binding(data)
         if identity.owns(data):
-            return Key.from_file(path, "bound", data)
-    return None
+            if selected is not None:
+                raise EvidenceError("multiple stored bindings for the same hook identity")
+            selected = binding_from_file(path, data, identity)
+    return selected
+
+
+def optional_text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def result_tests(value: object) -> list[str]:
+    return value if text_list(value) else []
 
 
 def initial_result(key: Key, manifest: Json, claim: int, agent: str | None = None) -> Json:
     return key.identity | {
         "status": "error",
         "agent_id": agent,
-        "writer": manifest.get("external"),
-        "worktree": manifest.get("worktree"),
-        "base": manifest.get("base"),
+        "writer": optional_text(manifest.get("external")),
+        "worktree": optional_text(manifest.get("worktree")),
+        "base": optional_text(manifest.get("base")),
         "head": None,
         "candidate_tree": None,
         "manifest_sha256": None,
-        "pytest": manifest.get("pytest", []),
-        "vitest": manifest.get("vitest", []),
-        "skip": manifest.get("skip"),
+        "pytest": result_tests(manifest.get("pytest")),
+        "vitest": result_tests(manifest.get("vitest")),
+        "skip": optional_text(manifest.get("skip")),
         "claim": claim,
         "reports": [],
         "cases": {},
@@ -480,6 +595,14 @@ def validate_manifest_writer(manifest: Json) -> None:
     if activity.hook_token(session) and role in BUILDER_TYPES and external is None:
         return
     raise ValueError("malformed manifest writer")
+
+
+def native_role(manifest: Json, session: str) -> str:
+    validate_manifest_writer(manifest)
+    role = manifest["agent_type"]
+    if manifest["session"] != session or not isinstance(role, str):
+        raise EvidenceError("bound manifest session or writer mismatch")
+    return role
 
 
 def verify_identity(git: Git, key: Key, manifest: Json) -> None:
@@ -775,6 +898,32 @@ def read_claim(key: Key) -> Claim:
     return Claim(key, manifest, manifest_hash, previous, root, fault, corrupt_result)
 
 
+def read_bound_claim(binding: Binding, identity: Identity) -> tuple[Claim, str]:
+    claim = read_claim(binding.key)
+    try:
+        role = native_role(claim.manifest, identity.session)
+    except ValueError as fault:
+        return replace(claim, fault=binding.fault or claim.fault or fault), identity.role
+    return replace(claim, fault=binding.fault or claim.fault), role
+
+
+def reconcile_start(binding: Binding, identity: Identity, index: Path) -> str | None:
+    claim, role = read_bound_claim(binding, identity)
+    if is_terminal(claim.previous):
+        return None
+    if claim.fault is not None:
+        if claim.root is None:
+            publish_claim_error(claim, identity.agent)
+        else:
+            with locked(
+                worktree_lock(binding.key.evidence, claim.root), fcntl.LOCK_EX | fcntl.LOCK_NB
+            ):
+                publish_claim_error(claim, identity.agent)
+        return None
+    write_json(index, identity.fields | {"key": binding.key.digest})
+    return role
+
+
 def run_gate(claim: Claim, result: Json, git: Git, active: bool) -> None:
     try:
         if claim.fault is not None:
@@ -801,7 +950,7 @@ def finish_claim(claim: Claim, git: Git, *, agent: str | None = None, active: bo
     return result
 
 
-def fail_without_worktree(claim: Claim, agent: str | None = None) -> Json:
+def publish_claim_error(claim: Claim, agent: str | None = None) -> Json:
     result = claim.result(agent)
     error_result(result, claim.fault or EvidenceError("malformed manifest worktree"))
     claim.publish(result)
@@ -820,30 +969,28 @@ def unarmed(evidence: Path, identity: Identity) -> bool:
     return next(unfinished(evidence, identity), None) is None
 
 
-def stop(evidence: Path, identity: Identity, active: bool, deadline: float) -> bool:
+def stop(evidence: Path, identity: Identity, active: bool, deadline: float) -> str | None:
     with ExitStack() as worktree:
         with global_lock(evidence / "lock"):
-            key = selected_binding(evidence, identity)
-            if key is None:
-                return unarmed(evidence, identity)
-            claim = read_claim(key)
+            binding = selected_binding(evidence, identity)
+            if binding is None:
+                return identity.role if unarmed(evidence, identity) else None
+            claim, role = read_bound_claim(binding, identity)
             if is_terminal(claim.previous):
-                return False
-            if claim.fault is None and not identity.matches(claim.manifest):
-                return unarmed(evidence, identity)
+                return None
             root = claim.root
             if root is None:
-                fail_without_worktree(claim, identity.agent)
-                return True
+                publish_claim_error(claim, identity.agent)
+                return role
             try:
                 fd = claim_fd(worktree, evidence, root)
             except BlockingIOError:
-                return False
+                return None
         result = finish_claim(claim, Git(root, deadline, fd), agent=identity.agent, active=active)
-    status: str = result["status"]
-    if status == "blocked":
+    if result["status"] == "blocked":
         print(json.dumps({"decision": "block", "reason": result["reason"]}))
-    return status != "blocked"
+        return None
+    return role
 
 
 def check(key: Key, deadline: float) -> Json:
@@ -858,7 +1005,7 @@ def check(key: Key, deadline: float) -> Json:
                 return claim.previous
             root = claim.root
             if root is None:
-                return fail_without_worktree(claim)
+                return publish_claim_error(claim)
             fd = claim_fd(worktree, key.evidence, root)
         return finish_claim(claim, Git(root, deadline, fd))
 
@@ -923,8 +1070,8 @@ def handle_hook(database: Path, stream: TextIO, deadline: float | None = None) -
         except (OSError, ValueError) as exc:
             diagnostic(evidence, exc)
         else:
-            if agreed:
-                forward(database, payload)
+            if agreed is not None:
+                forward(database, body | {"agent_type": agreed})
     return 0
 
 
