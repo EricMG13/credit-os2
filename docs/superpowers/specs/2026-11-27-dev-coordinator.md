@@ -193,7 +193,7 @@ PR review (D626, with [Model routes](#model-routes) rules 5 to 7): the combined 
 file [`.agents/skills/dev/combined-review-prompt.md`](../../../.agents/skills/dev/combined-review-prompt.md),
 sent unchanged by every client. `/code-review` and `/security-review` run in the coordinator's session.
 Docs/config-only PRs keep one batched review by the vendor that did not write the change, and none of
-the above. Changes to agent definitions, hooks, settings, or `tools`, `model` or permission fields are trust-boundary changes (`docs/rulings/2026-12-02-pr-manager.md`) and are not docs/config-only.
+the above. Trust-boundary changes are not docs/config-only: hooks and hook scripts, settings files (`.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`), and the tool lists or model or permission fields of agent definitions (`docs/rulings/2026-12-02-pr-manager.md`); agent prose stays docs.
 
 ## Measuring and changing model routes
 
