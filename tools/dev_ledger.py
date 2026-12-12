@@ -16,10 +16,9 @@ import sys
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import astuple, dataclass
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -1354,8 +1353,12 @@ def accept_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 
 
 RECORD_KEY = r"(?<![\w=-])(?P<key>task|agent|(?P<route>route)|model|fix-rounds|gates-first-pass)="
-RECORD_TOKEN = re.compile(RECORD_KEY + r"(?P<value>[^\s`;)]+)")
-CODE_RECORD_TOKEN = re.compile(RECORD_KEY + r"(?P<value>(?(route)\S+|[^\s`;)]+))")
+UNSTATED_PHRASE = r"not\s+(?:known|recorded)\b"
+UNSTATED = r"n/a|unrecorded|" + UNSTATED_PHRASE
+RECORD_TOKEN = re.compile(RECORD_KEY + rf"(?P<value>{UNSTATED_PHRASE}|[^\s`;)]+)")
+CODE_RECORD_TOKEN = re.compile(
+    RECORD_KEY + rf"(?P<value>(?(route)\S+|(?:{UNSTATED_PHRASE}|[^\s`;)]+)))"
+)
 INLINE_CODE = re.compile(r"(?<!`)(?P<fence>`+)(?!`)(?P<code>.*?)(?<!`)(?P=fence)(?!`)", re.DOTALL)
 LIST_ITEM = re.compile(r"^(\s*)(?:[-+*]|\d+[.)])\s+")
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+)")
@@ -1369,16 +1372,14 @@ GIT_SHA = re.compile(r"[a-fA-F0-9]{4,64}")
 FULL_GIT_SHA = re.compile(r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})")
 
 
-@dataclass(frozen=True)
-class RecordToken:
+class RecordToken(NamedTuple):
     key: str
     value: str
     start: int
     end: int
 
 
-@dataclass(frozen=True)
-class RecordFields:
+class RecordFields(NamedTuple):
     agent: str | None
     route: str | None
     legacy_model: str | None
@@ -1386,27 +1387,33 @@ class RecordFields:
     gates_first_pass: str | None
 
 
-@dataclass(frozen=True)
-class SourceRecord:
+class SourceRecord(NamedTuple):
     task: str | None
     pr: int | None
     context: str | None
     fields: RecordFields
     line: int
     raw_line: str
+    unreadable: bool = False
 
 
 RecordKey = tuple[str | None, str | None]
 
 
-@dataclass
 class TaskRecord:
-    source: SourceRecord
-    ordinal: int
-    first_commit: str | None
-    last_commit: str | None
-    corrections: int = 0
-    ambiguous: bool = False
+    # A plain class: a dataclass needs sys.modules[__module__], which a file-path load lacks.
+    def __init__(
+        self,
+        source: SourceRecord,
+        ordinal: int,
+        first_commit: str | None,
+        last_commit: str | None,
+        *,
+        ambiguous: bool = False,
+    ) -> None:
+        self.source, self.ordinal = source, ordinal
+        self.first_commit, self.last_commit = first_commit, last_commit
+        self.corrections, self.ambiguous = 0, ambiguous
 
     def update(self, source: SourceRecord, commit: str | None) -> None:
         self.corrections += self.source.fields != source.fields
@@ -1415,13 +1422,13 @@ class TaskRecord:
 
     def values(self) -> tuple[object, ...]:
         source = self.source
-        unparsed = source.task is None or source.fields.agent is None
+        unparsed = source.task is None or source.fields.agent is None or source.unreadable
         return (
             source.task,
             source.pr,
             source.context,
             self.ordinal,
-            *astuple(source.fields),
+            *source.fields,
             self.corrections,
             self.first_commit,
             self.last_commit,
@@ -1459,9 +1466,9 @@ def tokens_between(
 ) -> Iterator[RecordToken]:
     for match in pattern.finditer(item, start, end):
         value = match["value"]
-        if not (
-            match["route"] and pattern is CODE_RECORD_TOKEN or item.startswith("`", match.end())
-        ):
+        if not match["route"]:
+            value = value.rstrip(".,:!?")
+        elif not (pattern is CODE_RECORD_TOKEN or item.startswith("`", match.end())):
             value = value.rstrip(".,")
         yield RecordToken(match["key"], value, match.start(), match.start("value") + len(value))
 
@@ -1536,7 +1543,20 @@ def pr_number(text: str, *, explicit: bool = False) -> int | None:
     matches = EXPLICIT_PR.findall(text)
     if not matches and not explicit:
         matches = re.findall(r"#(\d+)", text)
-    return int(matches[-1]) if matches else None
+    if not matches:
+        return None
+    number = int(matches[-1])
+    if number >= 2**63:
+        raise ValueError(f"PR number exceeds SQLite INTEGER range: #{matches[-1]}")
+    return number
+
+
+def lead_in_pr(lead: str) -> int | None:
+    # A lead-in ends at a colon with label text after it ("Ledger #339 owners (48): `Q-01").
+    head, colon, label = lead.partition(":")
+    if not colon or not label.strip(" \t\n`*") or re.search(r"[.;]\s", head):
+        return None
+    return pr_number(head)
 
 
 def source_records(content: str) -> Iterator[SourceRecord]:
@@ -1545,6 +1565,7 @@ def source_records(content: str) -> Iterator[SourceRecord]:
         tokens = list(record_tokens(item))
         starts = list(record_starts(item, tokens))
         heading_pr = pr_number(heading or "")
+        lead_pr = lead_in_pr(item[: tokens[starts[0][1]].start]) if starts else None
         for (_, first, task), (end, stop, _) in pairwise([*starts, (len(item), len(tokens), None)]):
             anchor = tokens[first].start
             entry = item[anchor:end]
@@ -1554,10 +1575,15 @@ def source_records(content: str) -> Iterator[SourceRecord]:
             # K3.2 excludes the prose cross-reference at line 524.
             if fields.keys() == {"agent"} and ", as recorded in their own entries above" in entry:
                 continue
-            pr = pr_number(task or "") or pr_number(entry, explicit=True) or heading_pr
+            pr = pr_number(task or "") or pr_number(entry, explicit=True) or lead_pr or heading_pr
             offset = item.count("\n", 0, anchor)
-            rounds, gate = fields.get("fix-rounds", ""), fields.get("gates-first-pass")
+            rounds, gate = fields.get("fix-rounds", ""), fields.get("gates-first-pass", "")
             fix_rounds = int(rounds) if rounds.isdecimal() else None
+            # A stated outcome that is neither readable nor an unstated marker is kept unparsed.
+            unreadable = any(
+                value and not re.fullmatch(readable + "|" + UNSTATED, value)
+                for value, readable in ((rounds, r"\d+"), (gate, "[yn]"))
+            )
             if fix_rounds is not None and fix_rounds >= 2**63:
                 raise ValueError(f"fix-rounds exceeds SQLite INTEGER range at line {line + offset}")
             yield SourceRecord(
@@ -1573,6 +1599,7 @@ def source_records(content: str) -> Iterator[SourceRecord]:
                 ),
                 line + offset,
                 raw_lines[offset],
+                unreadable,
             )
 
 
@@ -1592,7 +1619,7 @@ def match_record_group(
     used = {row.ordinal for row in matched if row is not None}
     remaining = deque(row for row in active if row.ordinal not in used)
     # A simultaneous count and field change leaves the unmatched identities uncertain.
-    ambiguous = bool(remaining) and None in matched and len(active) != len(incoming)
+    ambiguous = bool(remaining) and None in matched and len(remaining) != matched.count(None)
     if ambiguous:
         for prior in remaining:
             prior.ambiguous = True
@@ -1609,10 +1636,16 @@ def match_record_group(
     return current
 
 
-def unreadable_version(content: bytes, offset: int) -> SourceRecord:
-    line = content.count(b"\n", 0, offset) + 1
-    raw = content.split(b"\n")[line - 1].decode("utf-8", errors="replace").removesuffix("\r")
-    return SourceRecord(None, None, None, RecordFields(None, None, None, None, None), line, raw)
+def version_sources(content: bytes) -> Iterator[SourceRecord]:
+    # A line with bytes that are not UTF-8 becomes a gap row; it never matches a task identity.
+    escaped = content.decode("utf-8", errors="surrogateescape").splitlines()
+    damaged = {n for n, line in enumerate(escaped, 1) if re.search("[\udc80-\udcff]", line)}
+    text = content.decode("utf-8", errors="replace")
+    yield from (source for source in source_records(text) if source.line not in damaged)
+    lines = text.splitlines()
+    empty = RecordFields(None, None, None, None, None)
+    for line in sorted(damaged):
+        yield SourceRecord(None, None, None, empty, line, lines[line - 1])
 
 
 def rebuild_task_records(versions: Iterable[tuple[str | None, bytes]]) -> list[TaskRecord]:
@@ -1623,16 +1656,8 @@ def rebuild_task_records(versions: Iterable[tuple[str | None, bytes]]) -> list[T
         if content == previous:
             continue
         previous = content
-        try:
-            decoded = content.decode("utf-8")
-        except UnicodeDecodeError as error:
-            # Keep a durable gap without using damaged text to match task identities.
-            gaps = known[None, None]
-            gap = unreadable_version(content, error.start)
-            gaps.append(TaskRecord(gap, len(gaps) + 1, commit, commit))
-            continue
         incoming: dict[RecordKey, list[SourceRecord]] = defaultdict(list)
-        for source in source_records(decoded):
+        for source in version_sources(content):
             incoming[source.task, source.context].append(source)
         active = {
             key: match_record_group(known[key], active.get(key, []), sources, commit)
@@ -1687,8 +1712,7 @@ def verification_history(revision: str) -> Iterator[tuple[str, bytes]]:
             commit = line
 
 
-@dataclass(frozen=True)
-class HistoryCommit:
+class HistoryCommit(NamedTuple):
     parents: list[str]
     subject: str
     body: str
@@ -1741,15 +1765,14 @@ def main_first_parents(revision: str) -> set[str] | None:
         for ref in ("refs/remotes/origin/main", "refs/heads/main")
         if (tip := resolve_commit(ref)) is not None
     }
-    if not tips or revision in tips:
+    if not tips:
         return None
     return set(
         git("rev-list", "--first-parent", "--end-of-options", *sorted(tips), "--").splitlines()
     )
 
 
-@dataclass(frozen=True)
-class Escape:
+class Escape(NamedTuple):
     sha: str
     status: str
     target_sha: str | None = None
@@ -1797,12 +1820,14 @@ def commit_escape(
     suffix = trailer[0].removeprefix("This reverts commit").split(maxsplit=1)
     hint = suffix[0].rstrip(".,").lower() if suffix else ""
     target = hint if hint in history else resolve_commit(hint) if GIT_SHA.fullmatch(hint) else None
+    if target is not None and not target.startswith(hint):
+        target = None
     if target is None:
         return Escape(sha, "unresolved-target", pr=pr, evidence=trailer[0])
     post_merge = post_merge_revert(sha, target, history, introductions, shallow=shallow)
     # A divergent tip can have a first-parent container that is still unmerged.
-    if post_merge and mainline is not None:
-        post_merge = introductions[target][1] in mainline
+    if post_merge:
+        post_merge = None if mainline is None else introductions[target][1] in mainline
     return Escape(sha, "verified-revert", target, pr, post_merge)
 
 
@@ -1816,7 +1841,7 @@ def store_escapes(db: sqlite3.Connection, escapes: Iterable[Escape]) -> None:
                          ELSE excluded.status END,
              evidence=CASE WHEN escapes.status='confirmed-escape' THEN escapes.evidence
                            ELSE excluded.evidence END""",
-        (astuple(escape) for escape in escapes),
+        escapes,
     )
 
 
@@ -1827,7 +1852,7 @@ def import_records(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.files:
         records = rebuild_task_records((None, file.read_bytes()) for file in args.files)
     else:
-        requested = args.rev or "origin/main"
+        requested = "origin/main" if args.rev is None else args.rev
         revision = resolve_commit(requested)
         if revision is None:
             raise ValueError(f"unknown import revision: {requested}")
@@ -1890,7 +1915,7 @@ def link_escape(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if GIT_SHA.fullmatch(args.sha) is None:
         raise ValueError("link-escape requires a Git commit SHA")
     sha = resolve_commit(args.sha.lower())
-    if sha is None:
+    if sha is None or not sha.startswith(args.sha.lower()):
         raise ValueError("unknown escape commit")
     db.execute("BEGIN IMMEDIATE")
     existing = db.execute("SELECT * FROM escapes WHERE sha=?", (sha,)).fetchone()
@@ -1957,7 +1982,7 @@ def record_report(db: sqlite3.Connection, args: argparse.Namespace) -> None:
             """SELECT coalesce(route,'unknown') AS route, count(*) AS tasks,
                   avg(gates_first_pass='y') AS first_pass_rate, avg(fix_rounds) AS mean_fix_rounds,
                   count(CASE WHEN fix_rounds > 3 THEN 1 END) AS above_three
-           FROM task_records GROUP BY task_records.route ORDER BY task_records.route"""
+           FROM task_records GROUP BY 1 ORDER BY 1"""
         )
     ]
     quality = dict(

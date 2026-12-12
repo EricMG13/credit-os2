@@ -1899,3 +1899,288 @@ def test_link_escape_requires_confirm_and_nonblank_evidence(tmp_path: Path) -> N
         assert result.returncode == 2
         assert "requires --confirm and nonblank --evidence" in result.stderr
         assert t3_rows(db, query) == before
+
+
+def test_k31_sample_records_match_frozen_rows_file_path_load() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("dev_ledger_path_load", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    assert spec.name not in sys.modules
+    spec.loader.exec_module(module)
+    source = next(module.source_records("- task=T agent=mx-feature fix-rounds=1\n"))
+    record = module.TaskRecord(source, 1, None, None)
+    assert record.values()[:9] == ("T", None, None, 1, "mx-feature", None, None, 1, None)
+    escape = module.Escape("a" * 40, "candidate")
+    assert (escape.sha, escape.status, escape.target_sha) == ("a" * 40, "candidate", None)
+
+
+def test_k32_historical_blob_conserves_records_lead_in_pr(tmp_path: Path) -> None:
+    from collections import Counter
+
+    lines = t3_git(SCRIPT.parent.parent, "show", "46448441c:VERIFICATION.md").splitlines()
+    source = tmp_path / "records.md"
+    source.write_text("\n".join([lines[804], "", *lines[810:816]]) + "\n")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    rows = t3_task_rows(db)
+    assert Counter(row["pr"] for row in rows) == {
+        339: 48,
+        340: 38,
+        341: 24,
+        342: 18,
+        343: 13,
+        344: 57,
+    }
+    assert {row["context"] for row in rows} == {f"#{n}" for n in range(339, 345)}
+
+
+def test_ledger_record_labels_and_missing_agents_value_grammar(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "## Heading (PR #900)\n"
+        "- Colon: agent=mx-feature fix-rounds=0 gates-first-pass=n: the coordinator\n"
+        "- Rounds colon: agent=mx-feature fix-rounds=2: two rounds gates-first-pass=y\n"
+        "- Owner: agent=mx-feature fix-rounds=3+owner gates-first-pass=n\n"
+        "- `task=T1 agent=mx-feature fix-rounds=2 gates-first-pass=y.`\n"
+        "- `task=T2 agent=mx-feature gates-first-pass=y fix-rounds=2.`\n"
+        "- Unknown: agent=not known fix-rounds=not known gates-first-pass=not known.\n"
+        "- Docs: agent=mx-feature fix-rounds=0 gates-first-pass=n/a\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    got = {
+        r["task"]: (
+            r["agent"],
+            r["fix_rounds"],
+            r["gates_first_pass"],
+            r["unparsed"],
+            r["raw_line"],
+        )
+        for r in t3_task_rows(db)
+    }
+    assert got == {
+        "Colon": ("mx-feature", 0, "n", 0, None),
+        "Rounds colon": ("mx-feature", 2, "y", 0, None),
+        "Owner": (
+            "mx-feature",
+            None,
+            "n",
+            1,
+            "- Owner: agent=mx-feature fix-rounds=3+owner gates-first-pass=n",
+        ),
+        "T1": ("mx-feature", 2, "y", 0, None),
+        "T2": ("mx-feature", 2, "y", 0, None),
+        "Unknown": ("not known", None, None, 0, None),
+        "Docs": ("mx-feature", 0, None, 0, None),
+    }
+
+
+def test_revert_of_direct_first_parent_commit_is_post_merge_without_main_refs(
+    tmp_path: Path,
+) -> None:
+    repo = t3_history_repo(tmp_path)
+    t3_git(repo, "branch", "-m", "main", "trunk")
+    (repo / "target.txt").write_text("Direct change\n")
+    t3_git(repo, "add", "target.txt")
+    t3_git(repo, "commit", "-qm", "Direct change")
+    target = t3_git(repo, "rev-parse", "HEAD")
+    t3_git(repo, "commit", "-q", "--allow-empty", "-m", "Later change")
+    t3_git(repo, "revert", "--no-edit", target)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "trunk", cwd=repo)
+    assert [r["post_merge"] for r in t3_rows(db, "SELECT post_merge FROM escapes")] == [None]
+    t3_git(repo, "update-ref", "refs/heads/main", "trunk")
+    t3_cli(db, "import-records", "--rev", "trunk", cwd=repo)
+    assert [r["post_merge"] for r in t3_rows(db, "SELECT post_merge FROM escapes")] == [1]
+
+
+def test_import_reports_a_gap_for_non_utf8_verification_version_keeps_valid_records(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "records.md"
+    source.write_bytes(
+        b"Bad prose \xff\n## PR #77\n- task=A agent=mx-feature fix-rounds=0\n"
+        b"- task=B agent=mx-feature fix-rounds=1 \xfe\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source), str(source))
+    rows = t3_task_rows(db)
+    kept = [(r["task"], r["pr"], r["fix_rounds"], r["unparsed"]) for r in rows if not r["unparsed"]]
+    assert kept == [("A", 77, 0, 0)]
+    gaps = sorted((r["source_line"], r["raw_line"]) for r in rows if r["unparsed"])
+    assert gaps == [
+        (1, "Bad prose �"),
+        (4, "- task=B agent=mx-feature fix-rounds=1 �"),
+    ]
+
+
+def test_invalid_import_arguments_preserve_records_and_scope_empty_rev(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    t3_git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+    result = call(db, "import-records", "--rev", "", cwd=repo)
+    assert result.returncode == 2, result.stderr
+    assert t3_rows(db, "SELECT * FROM task_records") == []
+    assert t3_rows(db, "SELECT * FROM import_scope") == []
+
+
+def test_invalid_import_arguments_preserve_records_and_scope_oversized_pr(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    source = tmp_path / "big.md"
+    source.write_text("## Heading\n- Fix (#99999999999999999999): agent=mx-feature fix-rounds=0\n")
+    result = call(db, "import-records", "--files", str(source))
+    assert result.returncode == 2, result.stderr
+
+
+def test_link_escape_resolves_abbreviated_sha_for_lookup_and_confirmation_hex_named_ref(
+    tmp_path: Path,
+) -> None:
+    repo = t3_history_repo(tmp_path)
+    base = t3_git(repo, "rev-parse", "HEAD")
+    assert not base.startswith("cafe")
+    t3_git(repo, "tag", "cafe", base)
+    t3_git(repo, "commit", "-q", "--allow-empty", "-m", "Undo", "-m", "This reverts commit cafe.")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    assert [r["status"] for r in t3_rows(db, "SELECT status FROM escapes")] == ["unresolved-target"]
+    assert call(db, "link-escape", "cafe", cwd=repo).returncode == 2
+    result = call(db, "link-escape", "cafe", "--confirm", "--evidence", "checked", cwd=repo)
+    assert result.returncode == 2, result.stderr
+    assert "unknown escape commit" in result.stderr
+
+
+def test_k316_record_boundaries_routes_and_outcomes_literal_unknown_route(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "- Legacy: agent=mx-feature fix-rounds=0\n"
+        "- task=T1 agent=mx-feature route=unknown fix-rounds=0\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    routes = t3_cli(db, "report", "--json")["routes"]
+    assert [(r["route"], r["tasks"]) for r in routes] == [("unknown", 2)]
+
+
+def test_k316_record_boundaries_routes_and_outcomes_report_boundaries(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "- task=A agent=a route=r fix-rounds=3 gates-first-pass=y\n"
+        "- task=B agent=a route=r fix-rounds=4 gates-first-pass=n\n"
+        "- task=C agent=a route=r\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    (route,) = t3_cli(db, "report", "--json")["routes"]
+    assert (
+        route["tasks"],
+        route["first_pass_rate"],
+        route["mean_fix_rounds"],
+        route["above_three"],
+    ) == (3, 0.5, 3.5, 1)
+    text = call(db, "report")
+    assert text.returncode == 0 and text.stdout.startswith("Route | Tasks")
+
+
+def test_k318_import_scope_follows_older_and_divergent_tips_non_revert_confirm(
+    tmp_path: Path,
+) -> None:
+    repo, _, _, _ = t3_fixture_repo(tmp_path)
+    target = t3_git(repo, "rev-parse", "x-target^{commit}")
+    db = tmp_path / "ledger.sqlite"
+
+    def count() -> int:
+        return t3_cli(db, "report", "--json", cwd=repo)["escapes"]["confirmed-escape"]
+
+    t3_cli(db, "import-records", "--rev", "x", cwd=repo)
+    t3_cli(db, "link-escape", target, "--confirm", "--evidence", "fixed forward", cwd=repo)
+    assert count() == 1
+    t3_cli(db, "import-records", "--rev", "y", cwd=repo)
+    assert count() == 0
+    t3_cli(db, "import-records", "--rev", "x", cwd=repo)
+    assert count() == 1
+    assert t3_rows(db, "SELECT status, evidence FROM escapes WHERE sha=?", (target,)) == [
+        {"status": "confirmed-escape", "evidence": "fixed forward"}
+    ]
+
+
+def test_k33_rebuild_preserves_identity_corrections_and_trims_first_commit(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    first = t3_git(repo, "rev-parse", "HEAD")
+    (repo / "VERIFICATION.md").write_text("- Base: agent=mx-feature fix-rounds=1\n")
+    t3_git(repo, "commit", "-qam", "Correct")
+    second = t3_git(repo, "rev-parse", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    (row,) = t3_task_rows(db)
+    assert (row["first_commit"], row["last_commit"], row["corrections"]) == (first, second, 1)
+
+
+R1 = "- task=T agent=mx-feature model=sonnet fix-rounds=1 gates-first-pass=y\n"
+R2 = "- task=T agent=mx-feature model=haiku fix-rounds=0 gates-first-pass=y\n"
+R3 = "- task=T agent=mx-feature model=opus fix-rounds=2 gates-first-pass=n\n"
+
+
+def _versions(tmp_path: Path, *texts: str) -> list[str]:
+    out = []
+    for number, text in enumerate(texts, 1):
+        path = tmp_path / f"v{number}.md"
+        path.write_text("## Ledger checks\n\n" + text)
+        out.append(str(path))
+    return out
+
+
+def _project(db: Path) -> list[tuple[object, ...]]:
+    return [
+        (
+            r["ordinal"],
+            r["legacy_model"],
+            r["fix_rounds"],
+            r["gates_first_pass"],
+            r["corrections"],
+            r["ambiguous"],
+        )
+        for r in t3_task_rows(db)
+    ]
+
+
+def test_k33_rebuild_preserves_identity_corrections_and_trims_revived_ambiguous(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(
+        db,
+        "import-records",
+        "--files",
+        *_versions(
+            tmp_path, R1 + R2 + R3, R1 + R3, R2 + R3.replace("fix-rounds=2", "fix-rounds=3")
+        ),
+    )
+    assert _project(db) == [
+        (1, "sonnet", 1, "y", 0, 1),
+        (2, "haiku", 0, "y", 0, 0),
+        (3, "opus", 2, "n", 0, 1),
+        (4, "opus", 3, "n", 0, 1),
+    ]
+    assert t3_cli(db, "report", "--json")["ambiguous"] == 3
+
+
+def test_k33_rebuild_preserves_identity_corrections_and_trims_revived_edit(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(
+        db,
+        "import-records",
+        "--files",
+        *_versions(tmp_path, R1 + R2, R1, R1.replace("fix-rounds=1", "fix-rounds=2") + R2),
+    )
+    assert _project(db) == [(1, "sonnet", 2, "y", 1, 0), (2, "haiku", 0, "y", 0, 0)]
+    assert t3_cli(db, "report", "--json")["ambiguous"] == 0
+
+
+def test_link_escape_requires_confirm_and_nonblank_evidence_unknown_escape(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    result = call(db, "link-escape", t3_git(repo, "rev-parse", "HEAD"), cwd=repo)
+    assert result.returncode == 2 and "unknown escape" in result.stderr
