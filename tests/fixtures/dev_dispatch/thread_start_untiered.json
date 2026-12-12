@@ -1,0 +1,20 @@
+{
+  "id": 2,
+  "method": "thread/start",
+  "params": {
+    "cwd": "/fixture/worker",
+    "model": "gpt-6-luna",
+    "ephemeral": true,
+    "sandbox": "workspace-write",
+    "approvalPolicy": "never",
+    "config": {
+      "model_reasoning_effort": "medium",
+      "sandbox_workspace_write": {
+        "writable_roots": ["/fixture/worker"],
+        "exclude_slash_tmp": true,
+        "exclude_tmpdir_env_var": true,
+        "network_access": false
+      }
+    }
+  }
+}

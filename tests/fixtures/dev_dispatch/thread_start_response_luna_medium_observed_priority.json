@@ -1,0 +1,31 @@
+{
+  "approvalPolicy": "never",
+  "approvalsReviewer": "user",
+  "cwd": "/fixture/worker",
+  "model": "gpt-6-luna",
+  "modelProvider": "openai",
+  "reasoningEffort": "medium",
+  "sandbox": {
+    "type": "workspaceWrite",
+    "writableRoots": ["/fixture/worker"],
+    "excludeSlashTmp": true,
+    "excludeTmpdirEnvVar": true,
+    "networkAccess": false
+  },
+  "serviceTier": "priority",
+  "thread": {
+    "cliVersion": "0.177.3",
+    "createdAt": 1700000100,
+    "cwd": "/fixture/worker",
+    "ephemeral": true,
+    "id": "thread-fixture-1",
+    "modelProvider": "openai",
+    "preview": "",
+    "projectId": null,
+    "sessionId": "session-fixture-1",
+    "source": "appServer",
+    "status": {"type": "idle"},
+    "turns": [],
+    "updatedAt": 1700000100
+  }
+}
