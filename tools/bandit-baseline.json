@@ -84,6 +84,7 @@
     "tools/stress_test.py": {"B101": 4, "B106": 1, "B108": 1, "B404": 1, "B603": 3, "B607": 2},
     "tools/synthetic_market_data.py": {"B311": 1},
     "tools/synthetic_portfolio_exports.py": {"B101": 1},
-    "tools/work_pc_delta.py": {"B404": 1, "B603": 2, "B607": 1}
+    "tools/work_pc_delta.py": {"B404": 1, "B603": 2, "B607": 1},
+    "tools/work_pc_publish.py": {"B404": 1, "B603": 1}
   }
 }
