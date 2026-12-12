@@ -2,14 +2,13 @@
 
 **Status:** approved by the owner 2026-12-12 with the "/dev routing v2" spec and plan. D636 and D637 are the owner's later answers to the coordinator's questions on that plan.
 **Date:** 2026-12-12.
-**By:** owner (D623–D629, D631–D637); drafted by the coordinator's architect.
+**By:** owner (D623–D629, D631–D637); drafted in the S1 sub-session for the coordinator.
 **Spec:** `docs/superpowers/specs/2026-11-27-dev-coordinator.md`, in particular [Model routes](../superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
 
-Why: the role-to-model routes were restated in several instruction files and drifted apart, and
-the xloop launcher added a second review path nobody ran. This record puts one routing table in
-the dev-coordinator spec, gives every role a fallback chain, and writes down the task-review pair,
-the PR review set, the fix rule and the coordinator contract. The table is not restated here; the
-spec is its only copy.
+Why: role-to-model routes were restated in several instruction files; this record puts one routing
+table in the dev-coordinator spec, which the other files link to, removes xloop, gives every role a
+fallback chain, and writes down the task-review pair, the PR review set, the fix rule and the
+coordinator contract. The table is not restated here; the spec is its only copy.
 
 This record changes no permission and no ceiling, authorises no paid run and no merge. Historical
 records (rulings, plans, sweeps, work-PC packs, `VERIFICATION.md`) keep their xloop text and are
