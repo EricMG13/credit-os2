@@ -49,6 +49,7 @@ Ledger:
 - `task=T3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y`
 - `task=T3-sweep-D1-D2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y`
 - `task=615-review-nits agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y` (#618, merged `70de0504d`)
+- `task=617-review-nits agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n` (owner-requested /code-review nits; the security gate failed on two new git call sites and was fixed by routing them through `git_bytes`)
 
 T3's two rounds are fix round 1 and the pre-merge root-cause round (`mx-autonomous` plan, then Sol), which also fixed the CI regression.
 
