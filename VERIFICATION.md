@@ -11,6 +11,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Fidelity:** scratch harness rendering the real `Feed`, `ModuleSteps` and `Pipeline` on the candidate tree; Impeccable motion capture of the module handoff and the run finish, normal and reduced (1000×760); Web Animations checks of page load, collapsed disclosure and interruption. Motion reviewer: ship.
 - Feed entry + state settle: agent=mx-feature fix-rounds=1 gates-first-pass=y
 - Not verified: the connected app with a real live run; Dark and Dim themes; full web suite. Lows parked: marker glyph contrast for ~33 ms mid-transition, labels switch ahead of the fill, instant node reflow undocumented; pre-existing 180 ms `::after` ring curve goes to the owner.
+
 ## 2026-12-12 — Factory gaps Plan 3, PR C2 (T3): run record import, escapes and outcome report
 
 Branch `claude/fg3-c2-run-record`. Commits:
