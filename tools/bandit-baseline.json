@@ -76,6 +76,7 @@
     "tools/dev_claude_activity.py": {"B404": 1},
     "tools/dev_dashboard.py": {"B608": 1},
     "tools/dev_dispatch.py": {"B404": 1, "B603": 9, "B607": 8},
+    "tools/dev_done_gate.py": {"B314": 1, "B404": 1, "B405": 1, "B603": 1},
     "tools/dev_ledger.py": {"B404": 1, "B603": 5, "B607": 5},
     "tools/ocr_benchmark_converters.py": {"B404": 1, "B603": 1},
     "tools/package_react_windows.py": {"B404": 1, "B603": 3, "B607": 1},
