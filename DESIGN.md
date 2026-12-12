@@ -446,10 +446,12 @@ existing call sites follow. Tooltip supporting text is `#D4D4D8`.
   one primary action, in the top bar on every screen except Run start and a read-only preview
   (owner, 2026-11-25). The panel is one landmark, each item reachable by Tab, its open state
   announced; the skip link still reaches the content.
-- **Motion** (owner, 2026-11-25): Motion is for live run state only: a slow dash along the path
-  into a running module (and along delivered edges on a finished report), and a pulse on the
-  Running mark. Under reduced motion nothing moves: the path is a solid accent line, the running
-  node keeps a doubled accent outline, and the page states when the service last answered.
+- **Motion** (owner, 2026-11-25; amended 2026-12-11, "motion permitted"): loops are for live run
+  state only: a slow dash along the path into a running module (and along delivered edges on a
+  finished report), and a pulse on the Running mark. One-off transitions of at most 200 ms may
+  explain other state changes (design-system.md §Motion). Under reduced motion nothing moves: the
+  path is a solid accent line, the running node keeps a doubled accent outline, and the page states
+  when the service last answered.
 - **Trace control:** one icon button, the same everywhere, per paragraph, row or figure: 32 px.
   Every other control is at least 32 px wide and tall.
 - **Desktop only** (owner, 2026-11-25: "no phone screen related work, app is only desktop"):

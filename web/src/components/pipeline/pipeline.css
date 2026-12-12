@@ -36,4 +36,16 @@
     background-size: 1px 8px;
     animation: pipeline-flow-y 1.2s linear infinite;
   }
+
+  .pipeline-node {
+    transition-property: background-color, border-color, box-shadow;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  /* Hover and focus change state at once (design-system.md §Motion); only a state change eases. */
+  .pipeline-node:hover,
+  .pipeline-node:focus-visible {
+    transition-duration: 0s;
+  }
 }

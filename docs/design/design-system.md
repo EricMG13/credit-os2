@@ -697,9 +697,9 @@ focus row 3):
 
 ## Motion
 
-Three rules (ruling 6): only live run state loops; anything else is a one-off transition of at
-most 200 ms; numerals never animate. All of it is off under `prefers-reduced-motion`. Every
-animation is CSS in the stylesheet; none needs script or a library.
+Three rules (ruling 6, amended 2026-12-11): only live run state loops; anything else is a one-off
+transition of at most 200 ms; numerals never animate. All of it is off under
+`prefers-reduced-motion`. Every animation is CSS in the stylesheet; none needs script or a library.
 
 | Kind | Where | What moves | Timing |
 | :--- | :--- | :--- | :--- |
@@ -708,6 +708,7 @@ animation is CSS in the stylesheet; none needs script or a library.
 | Loop, live run only | Spinner | Rotates while a run is live and no step count exists | The source's timing |
 | One-off | Run progress bar | The fill eases to each new value | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Activity feed | A new entry rises 8px and fades in | 200ms, `cubic-bezier(.2,0,0,1)` |
+| One-off | Pipeline node, run step marker | Fill, border and ring ease to the new state when it changes on an open page; hover and focus take effect at once; leaving them eases | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Drawer, tabs, accordion | Opens, switches or expands | Up to 200ms, `cubic-bezier(.2,0,0,1)` |
 
 Loading anywhere else is the static skeleton, never a spinner: a list that is still loading
