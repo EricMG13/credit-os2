@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixtures.dev_route.snap import held_reader, snap
 from tools.dev_dispatch import CodexRequest, rpc_read, run_codex
+
+ROUTE_FIXTURES = Path(__file__).parent / "fixtures" / "dev_route"
 
 
 class FakeInput:
@@ -380,7 +383,7 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
 
     from tools.dev_dispatch import DispatchContext, admit_dispatch, digest
     from tools.dev_ledger import connect, start_run
-    from tools.dev_route import Cohort, owner_route, resolve_route
+    from tools.dev_route import Cohort, connect_registry, resolve_route
 
     db_path = tmp_path / "dev.sqlite"
     doc = tmp_path / "approved.md"
@@ -398,12 +401,9 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
         policy_epoch="legacy",
         scoring_protocol="test",
     )
-    cohort_path = tmp_path / "cohort.json"
-    cohort_path.write_text(cohort.model_dump_json())
     disallowed = {"model": "gpt-6.2-astra", "effort": "xhigh"}
-    route_path = tmp_path / "route.json"
-    route_path.write_text(json.dumps(disallowed))
-    owner_route(db_path, cohort_path, route_path, "D-OLD", "previous approval")
+    with connect_registry(db_path) as registry:
+        registry.executescript((ROUTE_FIXTURES / "seeds" / "dispatch_high_effort.sql").read_text())
     context = DispatchContext(
         context_args,
         cohort,
@@ -432,7 +432,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
 
     from tools.dev_dispatch import DispatchContext, admit_dispatch, authorize_dispatch, digest
     from tools.dev_ledger import connect, start_run
-    from tools.dev_route import Cohort, owner_route, resolve_route
+    from tools.dev_route import Cohort, connect_registry, owner_route, resolve_route
 
     db_path = tmp_path / "dev.sqlite"
     doc = tmp_path / "approved.md"
@@ -469,7 +469,13 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         )
         route_path = tmp_path / f"route-{attempt}.json"
         route_path.write_text(json.dumps(route))
-        owner_route(db_path, cohort_path, route_path, f"D-{attempt}", "route")
+        if attempt == "a-cross":
+            with connect_registry(db_path) as registry:
+                registry.executescript(
+                    (ROUTE_FIXTURES / "seeds" / "dispatch_cross_client.sql").read_text()
+                )
+        else:
+            owner_route(db_path, cohort_path, route_path, f"D-{attempt}", "route")
         args = argparse.Namespace(
             run="run",
             attempt=attempt,
@@ -627,7 +633,12 @@ def test_k317_dispatch_admits_only_launchable_builder_routes(
         if stored:
             admit_dispatch(db, context, policy)
         else:
-            with pytest.raises(ValueError), db:
+            message = (
+                "not an admissible writer route"
+                if registry == "astra63_high"
+                else "Sol requires ultrafast dispatch"
+            )
+            with pytest.raises(ValueError, match=message), db:
                 admit_dispatch(db, context, policy)
     with closing(sqlite3.connect(db_path)) as conn:
         assert conn.execute("SELECT id,role FROM attempts").fetchall() == (
@@ -644,11 +655,72 @@ def test_k317_dispatch_admits_only_launchable_builder_routes(
             assert conn.execute("SELECT count(*) FROM canary_claims").fetchone() == (0,)
 
 
-def test_k317_reviewer_cohort_cannot_parse() -> None:
-    from pydantic import ValidationError
+@pytest.mark.parametrize(
+    "seed,role,message",
+    [
+        ("astra63_builder", "builder", "not an admissible writer route"),
+        ("sol_incumbent", "builder", "Sol requires ultrafast dispatch"),
+        ("sol_canary_over_luna", "builder", "Sol requires ultrafast dispatch"),
+        (None, "reviewer", "reviewer cohort requires candidate isolation"),
+    ],
+)
+def test_k317_prepare_dispatch_refuses_unlaunchable_cohorts(
+    tmp_path: Path, seed: str | None, role: str, message: str
+) -> None:
+    from argparse import Namespace
+    from contextlib import closing
 
-    from tools.dev_route import Cohort
+    from tools import dev_dispatch
+    from tools.dev_ledger import connect, start_run
+    from tools.dev_route import Cohort, ensure_registry_schema, resolve_for_dispatch
 
-    fixture = Path(__file__).parent / "fixtures" / "dev_ledger" / "k317_cohort_reviewer.json"
-    with pytest.raises(ValidationError, match="role"):
-        Cohort.model_validate_json(fixture.read_bytes())
+    db_path = tmp_path / "dispatch.sqlite"
+    doc = tmp_path / "approved.md"
+    doc.write_text("approved fixture")
+    sha = dev_dispatch.digest(doc)
+    args = Namespace(
+        run="run",
+        attempt="attempt",
+        revision=1,
+        reserve=0,
+        client="codex",
+        base="0123456789abcdef0123456789abcdef01234567",
+        task="k317",
+        registry=db_path,
+        db=db_path,
+        cwd=tmp_path,
+        spec=doc,
+        plan=doc,
+        prompt=doc,
+        cohort=ROUTE_FIXTURES / "inputs" / f"cohort_k317_{role}.json",
+    )
+    policy = json.loads((ROUTE_FIXTURES.parent / "dev_ledger" / "k317_policy.json").read_text())
+    with closing(connect(db_path)) as db:
+        ensure_registry_schema(db)
+        start_run(db, Namespace(run="run", spec=sha, plan=sha, cap=0, workers=1))
+        if seed:
+            db.executescript((ROUTE_FIXTURES / "seeds" / f"k317_{seed}.sql").read_text())
+        events_before = db.execute("SELECT * FROM events ORDER BY run,id").fetchall()
+        with held_reader(db_path):
+            before = snap(db_path)
+            if seed and seed.startswith("sol_"):
+                cohort = Cohort.model_validate_json(args.cohort.read_bytes())
+                context = dev_dispatch.DispatchContext(
+                    args,
+                    cohort,
+                    resolve_for_dispatch(db_path, cohort),
+                    "",
+                    tmp_path,
+                    tmp_path,
+                    {doc: sha},
+                    doc,
+                    doc,
+                )
+                with pytest.raises(ValueError, match=message), db:
+                    dev_dispatch.admit_dispatch(db, context, policy)
+            else:
+                with pytest.raises(ValueError, match=message):
+                    dev_dispatch.prepare_dispatch(args)
+            assert snap(db_path) == before
+        assert db.execute("SELECT * FROM attempts").fetchall() == []
+        assert db.execute("SELECT * FROM events ORDER BY run,id").fetchall() == events_before

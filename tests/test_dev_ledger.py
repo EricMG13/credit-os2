@@ -878,7 +878,13 @@ def k38_decision(
     return call(db, "decision", "run", ident, str(revision), raw)
 
 
-def k38_refused(db: Path, ident: str, revision: int, payload: str) -> None:
+def k38_refused(
+    db: Path,
+    ident: str,
+    revision: int,
+    payload: str,
+    message: str = "must revalidate every eligible builder attempt",
+) -> None:
     import sqlite3
     from contextlib import closing
 
@@ -887,6 +893,7 @@ def k38_refused(db: Path, ident: str, revision: int, payload: str) -> None:
         before = conn.execute(revalidations).fetchall()
     result = k38_decision(db, ident, revision, payload)
     assert result.returncode == 2, (payload, result.stdout, result.stderr)
+    assert message in result.stderr, (payload, result.stderr)
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT revision FROM runs WHERE id='run'").fetchone() == (revision,)
         assert conn.execute(
@@ -942,14 +949,42 @@ def test_k38_superseded_and_reviewer_attempts_do_not_block_a_switch(tmp_path: Pa
     k38_advanced(db, "SW", 1, "switch_complete")
 
 
+def test_k38_null_role_attempt_must_be_named(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    db = k38_run(tmp_path, "legacy")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO attempts(run,id,revision,state,reserved,settled,role) "
+            "VALUES('run','w1',1,'settled',0,0,NULL)"
+        )
+    k38_refused(db, "SW", 1, "switch_complete")
+    k38_advanced(db, "SW", 1, "switch_names_w1")
+
+
 def test_k38_switch_requires_well_formed_metadata(tmp_path: Path) -> None:
     db = k38_run(tmp_path, "missing_digest")
-    k38_refused(db, "SW", 1, "switch_missing_policy_sha256")
+    digest_error = "owner route switch requires a lowercase SHA-256 policy digest"
+    k38_refused(db, "SW", 1, "switch_missing_policy_sha256", digest_error)
     k38_advanced(db, "SW", 1, "switch_complete")
 
     k38_advanced(k38_run(tmp_path, "integer_epoch"), "SW", 1, "switch_epoch_int_tier")
+    messages = {
+        "bad_epoch_list": "owner route switch epoch must be a string or an integer",
+        "bad_epoch_null": "owner route switch epoch must be a string or an integer",
+        "bad_previous_object": "previous must be route text in client/model/effort[/tier] form",
+        "bad_ruling_empty": "owner route switch requires a ruling",
+        "bad_ruling_number": "owner route switch requires a ruling",
+        "bad_selected_five_parts": "selected must be route text in client/model/effort[/tier] form",
+        "bad_selected_form": "selected must be route text in client/model/effort[/tier] form",
+        "bad_sha_nonhex": digest_error,
+        "bad_sha_short": digest_error,
+        "bad_sha_upper": digest_error,
+    }
     for path in sorted(KEY_FIXTURES.glob("k38_bad_*.json")):
-        k38_refused(k38_run(tmp_path, path.stem), "SW", 1, path.stem.removeprefix("k38_"))
+        payload = path.stem.removeprefix("k38_")
+        k38_refused(k38_run(tmp_path, path.stem), "SW", 1, payload, messages[payload])
 
 
 def test_k312_role_controls_accept_and_merge(tmp_path: Path, monkeypatch) -> None:
@@ -1051,11 +1086,10 @@ def test_k312_role_controls_accept_and_merge(tmp_path: Path, monkeypatch) -> Non
         )
 
 
-def test_k312_role_migration_preserves_existing_attempts(tmp_path: Path) -> None:
+def seed_legacy_attempt(db: Path) -> None:
     import sqlite3
     from contextlib import closing
 
-    db = tmp_path / "legacy.sqlite"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute(
             """CREATE TABLE attempts (
@@ -1063,7 +1097,18 @@ def test_k312_role_migration_preserves_existing_attempts(tmp_path: Path) -> None
             state TEXT NOT NULL, reserved INTEGER NOT NULL, settled INTEGER, PRIMARY KEY(run,id)
             )"""
         )
-        conn.execute("INSERT INTO attempts VALUES('k312','h1',1,'settled',0,0)")
+        conn.execute(
+            "INSERT INTO attempts(run,id,revision,state,reserved,settled) "
+            "VALUES('k312','h1',1,'settled',0,0)"
+        )
+
+
+def test_k312_role_migration_preserves_existing_attempts(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    db = tmp_path / "legacy.sqlite"
+    seed_legacy_attempt(db)
     assert call(db, "start", "k312", "s", "p", "0", "1").returncode == 0
     assert call(db, "accept", "k312", "h1", "1").returncode == 0
     with closing(sqlite3.connect(db)) as conn:
@@ -1071,6 +1116,51 @@ def test_k312_role_migration_preserves_existing_attempts(tmp_path: Path) -> None
             None,
             "accepted",
         )
+
+
+def test_k312_concurrent_legacy_first_open(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+    from threading import Barrier
+
+    def initialize(db: Path, ready: Barrier) -> subprocess.CompletedProcess[str]:
+        ready.wait(timeout=10)
+        return call(db, "init")
+
+    for index in range(10):
+        db = tmp_path / f"legacy-{index}.sqlite"
+        seed_legacy_attempt(db)
+        ready = Barrier(8)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            processes = [pool.submit(initialize, db, ready) for _ in range(8)]
+            results = [process.result() for process in processes]
+        assert all(result.returncode == 0 for result in results), results
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute(
+                "SELECT name FROM pragma_table_info('attempts') WHERE name='role'"
+            ).fetchall() == [("role",)]
+            assert conn.execute("SELECT role FROM attempts WHERE id='h1'").fetchall() == [(None,)]
+
+
+def test_k312_role_check_rejects_uppercase_on_fresh_and_migrated_schemas(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    import pytest
+
+    for schema in ("fresh", "migrated"):
+        db = tmp_path / f"{schema}.sqlite"
+        if schema == "migrated":
+            seed_legacy_attempt(db)
+        assert call(db, "start", "k312", "s", "p", "0", "1").returncode == 0
+        with (
+            closing(sqlite3.connect(db)) as conn,
+            pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"),
+        ):
+            conn.execute(
+                "INSERT INTO attempts(run,id,revision,state,reserved,settled,role) "
+                "VALUES('k312','bad',1,'settled',0,0,'REVIEWER')"
+            )
 
 
 def test_k313_metered_admission_and_historical_replays(tmp_path: Path) -> None:

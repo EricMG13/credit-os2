@@ -17,6 +17,11 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, model_validator
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.dev_ledger import admissible_route, writer_route
+
 
 class Evidence(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
@@ -30,7 +35,7 @@ class Route(Evidence):
 class Cohort(Evidence):
     client: str = Field(min_length=1)
     environment: str = Field(min_length=1)
-    role: Literal["builder"]
+    role: Literal["builder", "reviewer"]
     task_family: str = Field(min_length=1)
     risk: str = Field(min_length=1)
     policy_epoch: str = Field(min_length=1)
@@ -223,6 +228,14 @@ def resolve_route(registry: Path, cohort: Cohort) -> dict[str, object]:
         return resolve_route_db(db, cohort)
 
 
+def resolve_for_dispatch(registry: Path, cohort: Cohort) -> dict[str, object]:
+    resolved = resolve_route(registry, cohort)
+    admit_destination(cohort, Route.model_validate(resolved["route"]))
+    if resolved["canary_pending"]:
+        admit_destination(cohort, Route.model_validate(resolved["canary_route"]))
+    return resolved
+
+
 def resolve_route_db(db: sqlite3.Connection, cohort: Cohort) -> dict[str, object]:
     key = cohort_key(cohort)
     row = db.execute(
@@ -320,6 +333,21 @@ def write_route(
         raise
 
 
+class RetiredRouteError(ValueError):
+    """A recorded route cannot be selected under current admission rules."""
+
+
+def admit_destination(cohort: Cohort, route: Route) -> None:
+    destination = route.model_dump()
+    if cohort.role == "builder":
+        if not writer_route(cohort.client, destination):
+            raise RetiredRouteError(
+                f"{route.model}/{route.effort} is not an admissible writer route"
+            )
+    elif not admissible_route(destination):
+        raise RetiredRouteError(f"{route.model}/{route.effort} is not an admissible reviewer route")
+
+
 def record_route(db: sqlite3.Connection, update: RouteUpdate) -> None:
     cohort = update.cohort
     route = update.route
@@ -336,6 +364,7 @@ def record_route(db: sqlite3.Connection, update: RouteUpdate) -> None:
         if tuple(existing_event) == (key, action, payload, reason):
             return
         raise ValueError("decision ID already records different route evidence")
+    admit_destination(cohort, route)
     previous = db.execute("SELECT * FROM active_routes WHERE cohort=?", (key,)).fetchone()
     db.execute(
         """INSERT INTO active_routes(
@@ -358,8 +387,11 @@ def record_route(db: sqlite3.Connection, update: RouteUpdate) -> None:
 
 
 def start_canary(db: sqlite3.Connection, trial: Trial, decision_id: str, trial_digest: str) -> None:
+    if trial.cohort.role != "builder":
+        raise ValueError("route trials require a builder cohort")
     if trial.cohort.risk != "low":
         raise ValueError("automatic canaries are limited to low-risk cohorts")
+    admit_destination(trial.cohort, trial.challenger)
     key = cohort_key(trial.cohort)
     current = db.execute("SELECT * FROM active_routes WHERE cohort=?", (key,)).fetchone()
     if current is not None and (
@@ -437,19 +469,29 @@ def restore_trial(application: TrialApplication) -> None:
     db = application.db
     trial = application.trial
     current = application.current
-    current_route = application.current_route
-    if current is not None and current["canary_model"] == trial.challenger.model:
-        claims = canary_claims(db, cohort_key(trial.cohort), current["canary_decision_id"])
-        if not reviewed_attempts(trial.canary).issubset(claims):
-            raise ValueError("canary reviews must match claimed attempts")
-    pending_canary = (
-        current_route == trial.incumbent
-        and current is not None
-        and current["canary_model"] == trial.challenger.model
-        and current["canary_effort"] == trial.challenger.effort
-    )
-    if not pending_canary and current_route != trial.challenger:
-        raise ValueError("failed route does not match the active canary or promotion")
+    if (
+        current is None
+        or application.current_route != trial.incumbent
+        or current["canary_model"] != trial.challenger.model
+        or current["canary_effort"] != trial.challenger.effort
+    ):
+        raise ValueError("failed route does not match the active canary")
+    key = cohort_key(trial.cohort)
+    decision = current["canary_decision_id"]
+    start = db.execute(
+        "SELECT previous, selected FROM route_events WHERE decision_id=? AND cohort=? "
+        "AND action='canary-start'",
+        (decision, key),
+    ).fetchone()
+    if (
+        start is None
+        or start["previous"] is None
+        or Route.model_validate_json(start["previous"]) != trial.incumbent
+        or Route.model_validate_json(start["selected"]) != trial.challenger
+    ):
+        raise ValueError("failed trial does not match the active canary decision")
+    if not reviewed_attempts(trial.canary).issubset(canary_claims(db, key, decision)):
+        raise ValueError("canary reviews must match claimed attempts")
     record_route(
         db,
         RouteUpdate(
@@ -490,6 +532,8 @@ def apply_trial(
 ) -> str:
     trial_bytes = trial_path.read_bytes()
     trial = Trial.model_validate_json(trial_bytes)
+    if trial.cohort.role != "builder":
+        raise ValueError("route trials require a builder cohort")
     outcome = assess(trial)
     if outcome not in {"start-canary", "eligible-to-promote", "restore-incumbent"}:
         raise ValueError("trial is not eligible to promote")
@@ -765,7 +809,7 @@ def main() -> int:
             result = {"ok": True, "decision_id": args.decision_id, "action": action}
         elif args.command == "resolve":
             cohort = Cohort.model_validate_json(args.cohort.read_bytes())
-            result = resolve_route(args.registry, cohort)
+            result = resolve_for_dispatch(args.registry, cohort)
         elif args.command == "override":
             owner_route(args.registry, args.cohort, args.route, args.decision_id, args.reason)
             result = {"ok": True, "decision_id": args.decision_id, "action": "owner-override"}

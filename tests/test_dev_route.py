@@ -1,12 +1,18 @@
 import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from tests.fixtures.dev_route.snap import assert_control_differs, held_reader, snap
 from tools.dev_route import (
+    AuthorizedRegistry,
+    RetiredRouteError,
     Trial,
     apply_trial,
     assess,
@@ -295,8 +301,11 @@ def test_failed_canary_restores_only_the_active_challenger(tmp_path):
     assert resolved["canary_pending"] is False
     failed["high_escape"] = True
     trial_path, manifest, evidence = evidence_bundle(tmp_path / "failed-again", failed)
-    with pytest.raises(ValueError, match="does not match the active canary or promotion"):
-        apply_trial(trial_path, manifest, evidence, registry, "restore-again")
+    with held_reader(registry):
+        before = snap(registry)
+        with pytest.raises(ValueError, match="does not match the active canary"):
+            apply_trial(trial_path, manifest, evidence, registry, "restore-again")
+        assert snap(registry) == before
 
 
 def test_zero_budget_allows_unmetered_trials_but_rejects_any_spend():
@@ -366,3 +375,249 @@ def test_existing_route_registry_gains_canary_columns(tmp_path):
     with connect_registry(registry) as db:
         names = {row["name"] for row in db.execute("PRAGMA table_info(active_routes)")}
         assert {"canary_model", "canary_effort", "canary_remaining"} <= names
+
+
+ROUTE_FIXTURES = Path(__file__).parent / "fixtures" / "dev_route"
+BUILDER_INPUT = ROUTE_FIXTURES / "inputs" / "cohort_builder.json"
+REVIEWER_INPUT = ROUTE_FIXTURES / "inputs" / "cohort_reviewer.json"
+
+
+def seed_route_sql(db, *seeds):
+    with sqlite3.connect(db) as connection:
+        for seed in seeds:
+            connection.executescript((ROUTE_FIXTURES / "seeds" / f"{seed}.sql").read_text())
+
+
+def keyed_registry(tmp_path, *seeds):
+    registry = tmp_path / "keyed.sqlite"
+    connect_registry(registry).close()
+    seed_route_sql(registry, *seeds)
+    return registry
+
+
+def route_cli(registry, command, *args):
+    script = ROUTE_FIXTURES.parents[2] / "tools" / "dev_route.py"
+    return subprocess.run(
+        [sys.executable, str(script), command, "--registry", str(registry), *map(str, args)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+
+
+def keyed_apply(tmp_path, registry, trial, ident):
+    record = json.loads((ROUTE_FIXTURES / "trials" / f"{trial}.json").read_text())
+    path, manifest, evidence = evidence_bundle(tmp_path, record)
+    return route_cli(
+        registry,
+        "apply",
+        path,
+        "--manifest",
+        manifest,
+        "--evidence-root",
+        evidence,
+        "--decision-id",
+        ident,
+    )
+
+
+def keyed_override(registry, route, ident, cohort=BUILDER_INPUT):
+    return route_cli(
+        registry,
+        "override",
+        "--cohort",
+        cohort,
+        "--route",
+        ROUTE_FIXTURES / "inputs" / f"route_{route}.json",
+        "--decision-id",
+        ident,
+        "--reason",
+        "r",
+    )
+
+
+def assert_keyed_delta(before, after, key):
+    expected = json.loads((ROUTE_FIXTURES / "expected" / f"{key}.json").read_text())
+    assert len(after["active_routes"]) == len(expected["active_routes"])
+    for actual, reference in zip(after["active_routes"], expected["active_routes"], strict=True):
+        assert actual[:5] == tuple(reference[:5])
+        assert type(actual[5]) is int and actual[5] >= 1700000005
+        assert actual[6:] == tuple(reference[6:])
+    for table in ("route_events", "applied_trials", "canary_claims"):
+        assert set(before[table]) <= set(after[table])
+        added = sorted(set(after[table]) - set(before[table]))
+        references = expected[f"{table}_added"]
+        assert len(added) == len(references)
+        for actual, reference in zip(added, references, strict=True):
+            if table == "route_events":
+                assert type(actual[6]) is int and actual[6] >= 1700000005
+                assert actual[:6] == tuple(reference[:6])
+            else:
+                assert actual == tuple(reference)
+
+
+@pytest.mark.parametrize(
+    "operation,seed,trial",
+    [
+        ("rollback", "rollback_retired", None),
+        ("authorized", "rollback_retired", None),
+        ("astra63_high", "rollback_retired", None),
+        ("astra62_high", "rollback_retired", None),
+        ("fable_low", "rollback_retired", None),
+        ("apply", "rollback_retired", "k39_start_astra63"),
+        ("apply", "rollback_retired", "k39_restore_astra62"),
+        ("apply", "rollback_retired_restore", "k39_restore_astra62"),
+    ],
+)
+def test_k39_retired_destinations_are_refused(tmp_path, operation, seed, trial):
+    registry = keyed_registry(tmp_path, seed)
+    with held_reader(registry):
+        before = snap(registry)
+        if operation == "authorized":
+            with pytest.raises(RetiredRouteError, match="not an admissible writer route"):
+                rollback_route(
+                    AuthorizedRegistry(registry, lambda db: None), BUILDER_INPUT, "K39-RB2", "r"
+                )
+        elif operation == "rollback":
+            result = route_cli(
+                registry,
+                "rollback",
+                "--cohort",
+                BUILDER_INPUT,
+                "--decision-id",
+                "K39-RB",
+                "--reason",
+                "r",
+            )
+            assert result.returncode == 2, result
+        else:
+            result = (
+                keyed_apply(tmp_path, registry, trial, "K39-APPLY")
+                if operation == "apply"
+                else keyed_override(registry, operation, "K39-OVERRIDE")
+            )
+            assert result.returncode == 2, result
+        assert snap(registry) == before
+
+
+def test_k39_admissible_predecessor_can_be_restored(tmp_path):
+    registry = keyed_registry(tmp_path, "rollback_positive")
+    before = snap(registry)
+    result = route_cli(
+        registry,
+        "rollback",
+        "--cohort",
+        BUILDER_INPUT,
+        "--decision-id",
+        "K39P-RB",
+        "--reason",
+        "probe rollback",
+    )
+    assert result.returncode == 0, result
+    assert_keyed_delta(before, snap(registry), "k39_rollback_positive")
+    assert_control_differs(registry)
+
+
+@pytest.mark.parametrize(
+    "route,cohort,exit_code",
+    [
+        ("astra63_medium", BUILDER_INPUT, 2),
+        ("astra63_high", BUILDER_INPUT, 2),
+        ("astra63_medium", REVIEWER_INPUT, 0),
+        ("astra63_high", REVIEWER_INPUT, 0),
+        ("astra63_xhigh", REVIEWER_INPUT, 2),
+        ("astra62_medium", REVIEWER_INPUT, 2),
+        ("sol_high", BUILDER_INPUT, 0),
+        ("luna_medium", BUILDER_INPUT, 0),
+        ("terra_medium", BUILDER_INPUT, 0),
+        ("luna62_medium", BUILDER_INPUT, 2),
+    ],
+)
+def test_k310_role_controls_registry_admission(tmp_path, route, cohort, exit_code):
+    from tools.dev_ledger import admissible_route, writer_route
+
+    registry = keyed_registry(tmp_path)
+    expected = json.loads((ROUTE_FIXTURES / "inputs" / f"route_{route}.json").read_text())
+    if route in {"astra63_medium", "astra63_high"}:
+        assert not writer_route("codex", expected)
+        assert admissible_route(expected)
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_override(registry, route, f"K310-{route}", cohort)
+        assert result.returncode == exit_code, result
+        if exit_code:
+            assert snap(registry) == before
+        else:
+            resolved = route_cli(registry, "resolve", "--cohort", cohort)
+            assert resolved.returncode == 0, resolved
+            assert json.loads(resolved.stdout)["route"] == expected
+
+
+def test_k310_reviewer_trial_cannot_start(tmp_path):
+    registry = keyed_registry(tmp_path)
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_apply(tmp_path, registry, "k310_reviewer_start", "K310-C")
+        assert result.returncode == 2, result
+        assert snap(registry) == before
+
+
+@pytest.mark.parametrize(
+    "seed,exit_code,history",
+    [
+        ("retired_incumbent", 2, ("K314-O1", "owner-override", None, "astra62_medium")),
+        ("astra_canary", 2, ("K314-C", "canary-start", "sol_high", "astra63_high")),
+        ("sol", 0, ("K314-S1", "owner-override", None, "sol_high")),
+    ],
+)
+def test_k314_dispatch_resolve_validates_history_stays_readable(tmp_path, seed, exit_code, history):
+    def fixture_route(name):
+        return json.loads((ROUTE_FIXTURES / "inputs" / f"route_{name}.json").read_text())
+
+    ident, action, previous, selected = history
+    registry = keyed_registry(tmp_path, f"k314_{seed}")
+    with held_reader(registry):
+        before = snap(registry)
+        resolved = route_cli(registry, "resolve", "--cohort", BUILDER_INPUT)
+        assert resolved.returncode == exit_code, resolved
+        if not exit_code:
+            state = json.loads(resolved.stdout)
+            assert state["route"] == fixture_route(selected)
+            assert state["decision_id"] == ident
+            assert state["canary_pending"] is False
+        assert snap(registry) == before
+
+    with held_reader(registry):
+        before = snap(registry)
+        explained = route_cli(registry, "explain", "--decision-id", ident)
+        assert explained.returncode == 0, explained
+        event = json.loads(explained.stdout)
+        assert event["action"] == action
+        assert event["previous"] == (fixture_route(previous) if previous else None)
+        assert event["selected"] == fixture_route(selected)
+        if seed == "retired_incumbent":
+            assert event["reason"] == "historical retired route"
+        assert snap(registry) == before
+
+
+@pytest.mark.parametrize(
+    "seed,ident,exit_code",
+    [
+        ("a_promoted", "K320A-R", 2),
+        ("b_owner", "K320B-R", 2),
+        ("c_other_canary", "K320C-R", 2),
+        ("d_own_canary", "K320D-R", 0),
+    ],
+)
+def test_k320_direct_apply_restores_only_its_own_pending_canary(tmp_path, seed, ident, exit_code):
+    registry = keyed_registry(tmp_path, f"k320_{seed}")
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_apply(tmp_path, registry, "k320_restore", ident)
+        assert result.returncode == exit_code, result
+        if exit_code:
+            assert snap(registry) == before
+        else:
+            assert json.loads(result.stdout)["action"] == "canary-rollback"
+            assert_keyed_delta(before, snap(registry), "k320_d_own_canary")

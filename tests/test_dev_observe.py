@@ -2,13 +2,26 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import subprocess
+import sys
 import time
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from test_dev_route import (
+    BUILDER_INPUT,
+    ROUTE_FIXTURES,
+    assert_keyed_delta,
+    keyed_apply,
+    route_cli,
+    seed_route_sql,
+)
 
+from tests.fixtures.dev_route.snap import held_reader, snap
 from tools.dev_ledger import connect as connect_ledger
 from tools.dev_ledger import decision_run, start_run
 from tools.dev_observe import (
@@ -47,6 +60,9 @@ COHORT = Cohort(
 OTHER = COHORT.model_copy(update={"task_family": "docs-fixes"})
 INCUMBENT = {"model": "gpt-6-luna", "effort": "medium"}
 CHALLENGER = {"model": "gpt-6-luna", "effort": "high"}
+NOTICE_IDS = json.loads((ROUTE_FIXTURES / "expected" / "notice_ids.json").read_text())
+TRIAL_PREFIX = NOTICE_IDS["trial_prefix_run1_trial1"]
+PRE_CANARY_STAGES = ("baseline", "incumbent_replay", "challenger_replay")
 
 
 def make_event(root: Path, *, task: str, event_id: str, **changes: object) -> ReviewEvent:
@@ -140,11 +156,17 @@ def approved_policy(db_path: Path, *, cap: int = 0) -> RoutePolicy:
     )
 
 
-def seed_worker_ledger(db_path: Path, event: ReviewEvent, *, merged: bool = False) -> None:
+def seed_worker_ledger(
+    db_path: Path,
+    event: ReviewEvent,
+    *,
+    merged: bool = False,
+    decision_id: str = "D-ROUTE-TEST",
+) -> None:
     with connect_ledger(db_path) as ledger:
         route = json.dumps(
             {
-                "decision_id": "D-ROUTE-TEST",
+                "decision_id": decision_id,
                 "model": event.route_resolved_model,
                 "effort": event.route_resolved_effort,
                 "client": event.cohort.client,
@@ -202,18 +224,24 @@ def add_trial(
     db,
     root: Path,
     db_path: Path,
-    stages: tuple[str, ...] = (
-        "baseline",
-        "incumbent_replay",
-        "challenger_replay",
-        "canary",
-    ),
+    stages: tuple[str, ...] = (*PRE_CANARY_STAGES, "canary"),
+) -> list[ReviewEvent]:
+    events = trial_events(root, stages, "trial-1", CHALLENGER)
+    for item in events:
+        ingest(db, item, evidence_file(root, item))
+        if item.trial_stage == "canary":
+            seed_worker_ledger(db_path, item, decision_id=TRIAL_PREFIX + "-canary")
+    return events
+
+
+def trial_events(
+    root: Path, stages: tuple[str, ...], trial_id: str, challenger: dict[str, str]
 ) -> list[ReviewEvent]:
     stage_counts = {
         "baseline": (10, INCUMBENT, 4),
         "incumbent_replay": (6, INCUMBENT, 4),
-        "challenger_replay": (6, CHALLENGER, 1),
-        "canary": (5, CHALLENGER, 0),
+        "challenger_replay": (6, challenger, 1),
+        "canary": (5, challenger, 0),
     }
     events: list[ReviewEvent] = []
     for stage, (count, route, defects) in stage_counts.items():
@@ -236,7 +264,7 @@ def add_trial(
                 route_requested_effort=route["effort"],
                 route_resolved_model=route["model"],
                 route_resolved_effort=route["effort"],
-                trial_id="trial-1",
+                trial_id=trial_id,
                 trial_stage=stage,
                 fixture=f"fixture-{task}",
                 attempt_id=f"attempt-{stage}-{index}",
@@ -247,9 +275,6 @@ def add_trial(
                 severity="M" if serious else "clear",
                 cost_units=0,
             )
-            ingest(db, item, evidence_file(root, item))
-            if stage == "canary":
-                seed_worker_ledger(db_path, item)
             events.append(item)
     return events
 
@@ -452,23 +477,42 @@ def test_only_verified_high_escape_reverses_promoted_route(tmp_path: Path) -> No
         )
         source = evidence_file(root, event)
         if seed_ledger:
-            seed_worker_ledger(db_path, event, merged=True)
+            seed_worker_ledger(db_path, event, merged=True, decision_id=TRIAL_PREFIX + "-promote")
         ingest(db, event, source)
         return event, source
 
     record_escape("unverified-high", seed_ledger=False)
-    apply_completed_reviews(db, registry, root, policy)
-    assert resolve_route(registry, COHORT)["route"] == CHALLENGER
+    with held_reader(registry):
+        before = snap(registry)
+        apply_completed_reviews(db, registry, root, policy)
+        assert resolve_route(registry, COHORT)["route"] == CHALLENGER
+        assert snap(registry) == before
+        assert not any(
+            ident.startswith(NOTICE_IDS["redlist_unverified_high_absent_prefix"])
+            for ident in notice_ids(registry)
+        )
 
     _, changed_source = record_escape("tampered-high", seed_ledger=True)
     changed_source.write_text("changed after ingestion")
-    apply_completed_reviews(db, registry, root, policy)
-    assert resolve_route(registry, COHORT)["route"] == CHALLENGER
+    with held_reader(registry):
+        before = snap(registry)
+        apply_completed_reviews(db, registry, root, policy)
+        assert resolve_route(registry, COHORT)["route"] == CHALLENGER
+        assert snap(registry) == before
+        assert not any(
+            ident.startswith(NOTICE_IDS["redlist_tampered_high_absent_prefix"])
+            for ident in notice_ids(registry)
+        )
 
     record_escape("confirmed-high", seed_ledger=True)
+    before = snap(registry)
     notices = apply_completed_reviews(db, registry, root, policy)
     assert any("verified High escaped" in message for message in notices)
     assert resolve_route(registry, COHORT)["route"] == INCUMBENT
+    ident = NOTICE_IDS["redlist_confirmed_high"]
+    assert ident in notice_ids(registry)
+    added = added_events(before, snap(registry))
+    assert [(row[0], row[2]) for row in added] == [(ident, "rollback")]
 
 
 def _write_json(path: Path, value: object) -> Path:
@@ -579,19 +623,22 @@ def test_overrun_holds_incumbent_or_stops_active_canary(tmp_path: Path, live: bo
             assert resolve_route(db_path, COHORT)["canary_route"] is None
         else:
             assert "failed trial" in notice[0]
-        assert apply_completed_reviews(db, db_path, root, policy) == []
+        with held_reader(db_path):
+            before = snap(db_path)
+            assert apply_completed_reviews(db, db_path, root, policy) == []
+            assert snap(db_path) == before
 
 
 @pytest.mark.parametrize(
-    "escaped,previous",
+    "escaped,previous,suffix",
     [
-        (CHALLENGER, None),
-        (INCUMBENT, None),
-        (INCUMBENT, {"model": "gpt-6-luna", "effort": "low"}),
+        (CHALLENGER, None, ""),
+        (INCUMBENT, None, "-stale"),
+        (INCUMBENT, {"model": "gpt-6-luna", "effort": "low"}, "-owner"),
     ],
 )
 def test_verified_high_escape_stops_live_canary(
-    tmp_path: Path, escaped: dict[str, str], previous: dict[str, str] | None
+    tmp_path: Path, escaped: dict[str, str], previous: dict[str, str] | None, suffix: str
 ) -> None:
     db_path = tmp_path / "dev.sqlite"
     root = tmp_path / "evidence"
@@ -628,13 +675,37 @@ def test_verified_high_escape_stops_live_canary(
             linked_high_escape=True,
             merged_sha="b" * 40,
         )
-        seed_worker_ledger(db_path, event, merged=True)
+        if not suffix:
+            claim_slots(db_path, 1, attempt="attempt-escaped")
+            decision_id = TRIAL_PREFIX + "-canary"
+        elif previous:
+            decision_id = "D-INCUMBENT"
+        else:
+            decision_id = "baseline:" + NOTICE_IDS["cohort_key_builder"]
+        seed_worker_ledger(db_path, event, merged=True, decision_id=decision_id)
         ingest(db, event, evidence_file(root, event))
-        assert "verified High escaped" in apply_completed_reviews(db, db_path, root, policy)[0]
-        current = resolve_route(db_path, COHORT)
-        assert current["canary_route"] is None
-        assert current["route"] == (previous or INCUMBENT)
-        assert apply_completed_reviews(db, db_path, root, policy) == []
+        earlier_notices = notice_ids(db_path)
+        ident = NOTICE_IDS["redlist_escaped"] + suffix
+        with held_reader(db_path):
+            before = snap(db_path)
+            notices = apply_completed_reviews(db, db_path, root, policy)
+            assert "verified High escaped" in notices[0]
+            current = resolve_route(db_path, COHORT)
+            assert current["route"] == INCUMBENT
+            after = snap(db_path)
+            if suffix:
+                assert current["canary_route"] == CHALLENGER
+                assert current["canary_remaining"] == 5
+                assert after == before
+            else:
+                assert current["canary_route"] is None
+                added = added_events(before, after)
+                assert [(row[0], row[2], json.loads(row[3])) for row in added] == [
+                    (ident, "rollback", INCUMBENT)
+                ]
+            assert notice_ids(db_path) == earlier_notices | {ident}
+            assert apply_completed_reviews(db, db_path, root, policy) == []
+            assert snap(db_path) == after
 
 
 def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: Path) -> None:
@@ -732,3 +803,343 @@ def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: 
             ledger.execute("UPDATE dispatch_policies SET policy=? WHERE run='run-1'", (bad_raw,))
             with pytest.raises(ValueError, match="outside the approved subscription run"):
                 approved_route_policy(ledger, valid_policy)
+
+
+LUNA_SOL = "luna_sol"
+SOL_HIGH = json.loads((ROUTE_FIXTURES / "inputs" / "route_sol_high.json").read_text())
+
+
+def observer_fixture(tmp_path, registry_seed, *ledger_seeds, policy=LUNA_SOL):
+    db = tmp_path / "observer.sqlite"
+    connect_ledger(db).close()
+    open_db(db).close()
+    connect_registry(db).close()
+    seed_route_sql(db, f"ledger_policy_{policy}", registry_seed, *ledger_seeds)
+    shutil.copytree(ROUTE_FIXTURES / "evidence", tmp_path / "evidence")
+    return db
+
+
+def observer_args(db, command, *args, policy=LUNA_SOL):
+    script = ROUTE_FIXTURES.parents[2] / "tools" / "dev_observe.py"
+    result = [
+        str(script),
+        "--db",
+        str(db),
+        command,
+        *map(str, args),
+        "--evidence-root",
+        str(db.parent / "evidence"),
+    ]
+    if policy:
+        result.extend(
+            [
+                "--registry",
+                str(db),
+                "--route-policy",
+                str(ROUTE_FIXTURES / "inputs" / f"route_policy_{policy}.json"),
+            ]
+        )
+    return result
+
+
+def cli(args):
+    return subprocess.run(
+        [sys.executable, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+
+
+def record_keyed(db, events, policy=LUNA_SOL):
+    path = ROUTE_FIXTURES / "events" / f"{events}.jsonl"
+    result = cli(observer_args(db, "record", path, policy=policy))
+    assert result.returncode == 0, result
+    return result
+
+
+def notice_ids(db):
+    with closing(open_db(db)) as reader:
+        rows = reader.execute("SELECT decision_id FROM dev_route_notifications")
+        return {row[0] for row in rows}
+
+
+def added_events(before, after):
+    return set(after["route_events"]) - set(before["route_events"])
+
+
+@pytest.mark.parametrize("operation", ["start", "promote", "rollback"])
+def test_k37_retired_policy_keeps_registry_and_historical_observation(tmp_path, operation):
+    db = observer_fixture(tmp_path, f"k37_{operation}", "k37_ledger", policy="luna_astra62")
+    record_keyed(db, "k37_observation", policy=None)
+    status = ROUTE_FIXTURES.parents[2] / "tools" / "dev_ledger.py"
+    status_args = [str(status), "--db", str(db), "status", "run-1"]
+    prior_status = cli(status_args)
+    assert prior_status.returncode == 0, prior_status
+    observation_sql = "SELECT * FROM dev_observations WHERE event_id='obs-k37'"
+    with closing(open_db(db)) as reader, held_reader(db):
+        observation = reader.execute(observation_sql).fetchone()
+        assert observation is not None
+        before = snap(db)
+        if operation == "rollback":
+            result = route_cli(
+                db,
+                "rollback",
+                "--cohort",
+                BUILDER_INPUT,
+                "--decision-id",
+                "K37-RB",
+                "--reason",
+                "retired policy",
+            )
+        else:
+            result = keyed_apply(tmp_path / "trial", db, f"k37_{operation}", f"K37-{operation}")
+        assert result.returncode == 2, result
+        assert snap(db) == before
+        later_status = cli(status_args)
+        assert later_status.returncode == 0, later_status
+        assert later_status.stdout == prior_status.stdout
+        assert reader.execute(observation_sql).fetchone() == observation
+
+
+@pytest.mark.parametrize("case,policy", [("a", LUNA_SOL), ("c", "astra62_sol")])
+def test_k311_owner_and_retired_rollback_produce_one_notice(tmp_path, case, policy):
+    db = observer_fixture(tmp_path, f"k311_{case}_registry", f"k311_{case}_ledger", policy=policy)
+    expected = {NOTICE_IDS[f"K3.11{case}"]}
+    with held_reader(db):
+        before = snap(db)
+        for _ in range(2):
+            record_keyed(db, f"k311_{case}", policy)
+            assert snap(db) == before
+            assert notice_ids(db) == expected
+
+
+def test_k311_current_promotion_is_rolled_back(tmp_path):
+    db = observer_fixture(tmp_path, "k311_b_registry", "k311_b_ledger")
+    before = snap(db)
+    record_keyed(db, "k311_b")
+    assert_keyed_delta(before, snap(db), "k311_b_rollback")
+    assert notice_ids(db) == {NOTICE_IDS["K3.11b"]}
+    assert resolve_route(db, COHORT)["route"] == INCUMBENT
+
+
+def test_k311_reselection_binds_each_escape_to_its_own_decision(tmp_path):
+    db = observer_fixture(tmp_path, "k311_d_registry", "k311_d1_ledger")
+    owner_notice = NOTICE_IDS["K3.11d_A1"]
+    with held_reader(db):
+        before = snap(db)
+        for _ in range(2):
+            record_keyed(db, "k311_d1")
+            assert snap(db) == before
+            assert notice_ids(db) == {owner_notice}
+            assert resolve_route(db, COHORT)["decision_id"] == "K311D-P1"
+    seed_route_sql(db, "k311_d2_ledger")
+    record_keyed(db, "k311_d2")
+    assert_keyed_delta(before, snap(db), "k311_d2_rollback")
+    assert notice_ids(db) == {owner_notice, NOTICE_IDS["K3.11d_A2"]}
+
+
+def test_k311_unbound_escape_still_requires_complete_merge_evidence(tmp_path):
+    db = observer_fixture(tmp_path, "k311_e_registry", "k311_e_ledger")
+    record_keyed(db, "k311_e", policy=None)
+    (tmp_path / "evidence" / "esc-e-altered.txt").write_text("altered after ingestion")
+    with held_reader(db):
+        before = snap(db)
+        for _ in range(2):
+            record_keyed(db, "empty")
+            assert snap(db) == before
+            ids = notice_ids(db)
+            assert ids == {NOTICE_IDS["K3.11e"]}
+            assert not any(
+                ident.startswith(tuple(NOTICE_IDS["K3.11e_controls_absent_prefixes"]))
+                for ident in ids
+            )
+
+
+def test_k311_unrelated_rollback_error_propagates(tmp_path, monkeypatch, capsys):
+    from tools import dev_observe
+
+    def unexpected_error(*args, **kwargs):
+        raise ValueError("probe")
+
+    db = observer_fixture(tmp_path, "k311_b_registry", "k311_b_ledger")
+    event_path = ROUTE_FIXTURES / "events" / "k311_b.jsonl"
+    monkeypatch.setattr(dev_observe, "rollback_route", unexpected_error)
+    monkeypatch.setattr(sys, "argv", observer_args(db, "record", event_path))
+    with held_reader(db):
+        before = snap(db)
+        assert dev_observe.main() == 2
+        assert "probe" in capsys.readouterr().err
+        assert snap(db) == before
+        assert notice_ids(db) == set()
+
+
+def claim_slots(db, count, *, attempt=None):
+    with closing(connect_registry(db)) as registry:
+        for index in range(count):
+            registry.execute("BEGIN IMMEDIATE")
+            token = attempt or f"attempt-canary-{index}"
+            claim_canary(registry, COHORT, canary_attempt_key("run-1", token))
+            registry.commit()
+
+
+def record_trial(db, stages, trial_id="trial-1", *, canary_count=5, overrun=False):
+    root = db.parent / "evidence"
+    prefix = NOTICE_IDS[f"trial_prefix_run1_{trial_id.replace('-', '')}"]
+    reviews = [
+        item
+        for item in trial_events(root, stages, trial_id, SOL_HIGH)
+        if item.trial_stage != "canary" or int(item.event_id.rsplit("-", 1)[1]) < canary_count
+    ]
+    path = db.parent / "trial.jsonl"
+    with path.open("w") as out:
+        for item in reviews:
+            if item.trial_stage == "canary":
+                seed_worker_ledger(db, item, decision_id=prefix + "-canary")
+            if overrun and item.event_id == "challenger_replay-0":
+                item = item.model_copy(update={"cost_units": 1})
+            out.write(item.model_dump_json() + "\n")
+    result = cli(observer_args(db, "record", path))
+    assert result.returncode == 0, result
+    return path
+
+
+def export_keyed_trial(db):
+    output = db.parent / "export.json"
+    manifest = db.parent / "manifest.json"
+    result = cli(
+        observer_args(
+            db, "export-trial", "run-1", "trial-1", "--output", output, "--manifest", manifest
+        )
+    )
+    assert result.returncode == 0, result
+    return output.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "case,seed,notice",
+    [
+        ("a", "a", "K3.19a"),
+        ("b", "b", "K3.19b"),
+        ("a2_default_first_review", "a", "K3.19a2_first_review_absent"),
+    ],
+)
+def test_k319_promoted_trial_followups_preserve_export(tmp_path, case, seed, notice):
+    db = observer_fixture(tmp_path, "k319_registry")
+    record_trial(db, PRE_CANARY_STAGES)
+    assert resolve_route(db, COHORT)["canary_decision_id"] == TRIAL_PREFIX + "-canary"
+    claim_slots(db, 5)
+    record_trial(db, ("canary",))
+    assert resolve_route(db, COHORT)["decision_id"] == TRIAL_PREFIX + "-promote"
+    original = export_keyed_trial(db)
+    assert len(json.loads(original)["canary"]) == 5
+    assert json.loads(original)["high_escape"] is False
+    seed_route_sql(db, f"k319_{seed}_ledger")
+    existing = notice_ids(db)
+    with held_reader(db):
+        before = snap(db)
+        for _ in range(2):
+            record_keyed(db, f"k319_{case}")
+            assert export_keyed_trial(db) == original
+            assert notice_ids(db) == existing | {NOTICE_IDS[notice]}
+            assert snap(db) == before
+
+
+def test_k319_only_claimed_attempt_escape_cancels_pending_canary(tmp_path):
+    db = observer_fixture(tmp_path, "k319_registry")
+    record_trial(db, PRE_CANARY_STAGES, "trial-2")
+    prefix = NOTICE_IDS["trial_prefix_run1_trial2"]
+    assert resolve_route(db, COHORT)["canary_decision_id"] == prefix + "-canary"
+    seed_route_sql(db, "k319_c1_ledger")
+    existing = notice_ids(db)
+    with held_reader(db):
+        before = snap(db)
+        record_keyed(db, "k319_c1")
+        current = resolve_route(db, COHORT)
+        assert current["canary_remaining"] == 5 and current["canary_pending"]
+        assert snap(db) == before
+        assert notice_ids(db) == existing | {NOTICE_IDS["K3.19c_first"]}
+    claim_slots(db, 1)
+    record_trial(db, ("canary",), "trial-2", canary_count=1)
+    assert resolve_route(db, COHORT)["canary_remaining"] == 4
+    seed_route_sql(db, "k319_c2_ledger")
+    before = snap(db)
+    record_keyed(db, "k319_c2")
+    assert_keyed_delta(before, snap(db), "k319_c2_cancel")
+    assert resolve_route(db, COHORT)["route"] == INCUMBENT
+    existing = notice_ids(db)
+    assert NOTICE_IDS["K3.19c_second"] in existing
+    with held_reader(db):
+        before = snap(db)
+        record_keyed(db, "k319_c2")
+        assert snap(db) == before
+        assert notice_ids(db) == existing
+
+
+@pytest.mark.parametrize("seed", ["a_promoted", "b_owner", "c_other_canary"])
+def test_k320_observer_holds_trial_without_its_pending_canary(tmp_path, seed):
+    db = observer_fixture(tmp_path, f"k320obs_{seed}")
+    with held_reader(db), closing(open_db(db)) as reader:
+        before = snap(db)
+        path = record_trial(db, PRE_CANARY_STAGES, overrun=True)
+        assert snap(db) == before
+        expected = {NOTICE_IDS["K3.20_observer_a_to_c_hold"]}
+        assert notice_ids(db) == expected
+        row = reader.execute(
+            "SELECT status FROM dev_route_assessments WHERE run_id='run-1' AND trial_id='trial-1'"
+        ).fetchone()
+        assert tuple(row) == ("hold-failed-trial",)
+        replay = cli(observer_args(db, "record", path))
+        assert replay.returncode == 0, replay
+        assert snap(db) == before
+        assert notice_ids(db) == expected
+
+
+def test_k320_observer_restores_its_pending_canary(tmp_path):
+    db = observer_fixture(tmp_path, "k320obs_d_own_canary")
+    before = snap(db)
+    record_trial(db, PRE_CANARY_STAGES, overrun=True)
+    after = snap(db)
+    ident = NOTICE_IDS["K3.20_observer_d_rollback"]
+    assert notice_ids(db) == {ident}
+    current = resolve_route(db, COHORT)
+    assert current["route"] == INCUMBENT and current["canary_route"] is None
+    assert len(after["applied_trials"]) == 1
+    cohort, digest, applied_id = after["applied_trials"][0]
+    assert len(digest) == 64
+    assert (cohort, applied_id) == (NOTICE_IDS["cohort_key_builder"], ident)
+    [row] = added_events(before, after)
+    assert row[:3] == (ident, cohort, "canary-rollback")
+    assert json.loads(row[3]) == json.loads(row[4]) == INCUMBENT
+    assert row[5] == f"trial_sha256:{digest}"
+    assert after["canary_claims"] == before["canary_claims"]
+
+
+@pytest.mark.parametrize(
+    "decision_suffix,merged,expected",
+    [
+        ("-canary", True, True),
+        ("-canary", False, False),
+        ("-promote", True, False),
+    ],
+)
+def test_k319_scored_escape_requires_verified_own_canary(
+    tmp_path, decision_suffix, merged, expected
+):
+    db = observer_fixture(tmp_path, "k319_registry")
+    record_trial(db, PRE_CANARY_STAGES)
+    claim_slots(db, 1)
+    path = ROUTE_FIXTURES / "events" / "k319_a.jsonl"
+    event = ReviewEvent.model_validate_json(path.read_bytes()).model_copy(
+        update={"first_review": True}
+    )
+    seed_worker_ledger(db, event, merged=merged, decision_id=TRIAL_PREFIX + decision_suffix)
+    input_path = tmp_path / "first-review.jsonl"
+    input_path.write_text(event.model_dump_json() + "\n")
+    recorded = cli(observer_args(db, "record", input_path, policy=None))
+    assert recorded.returncode == 0, recorded
+    trial = json.loads(export_keyed_trial(db))
+    assert len(trial["canary"]) == 1
+    assert trial["canary"][0]["severity"] == "H"
+    assert trial["high_escape"] is expected

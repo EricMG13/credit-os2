@@ -52,7 +52,8 @@ def connect(path: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS attempts (
             run TEXT NOT NULL REFERENCES runs(id), id TEXT NOT NULL,
             revision INTEGER NOT NULL, state TEXT NOT NULL, reserved INTEGER NOT NULL,
-            settled INTEGER, role TEXT, PRIMARY KEY(run, id)
+            settled INTEGER, role TEXT CHECK (role IS NULL OR role IN ('builder','reviewer')),
+            PRIMARY KEY(run, id)
         );
         CREATE TABLE IF NOT EXISTS revalidated_attempts (
             run TEXT NOT NULL, attempt TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -140,7 +141,10 @@ def migrate_attempt_role(db: sqlite3.Connection) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         if db.execute(has_role).fetchone() is None:
-            db.execute("ALTER TABLE attempts ADD COLUMN role TEXT")
+            db.execute(
+                "ALTER TABLE attempts ADD COLUMN role TEXT "
+                "CHECK (role IS NULL OR role IN ('builder','reviewer'))"
+            )
 
 
 def emit(value: object) -> None:
