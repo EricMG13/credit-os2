@@ -155,7 +155,6 @@ if TYPE_CHECKING:
 Check = Callable[["HandoffTask", bytes], tuple[str, ...]]
 MAX_PAGES_PER_READ = 8
 MAX_HITS = 20
-_SEARCH_WORD = re.compile(r"[^\W_]+(?:(?<=\d)[.,%$](?=\d)[^\W_]+)*")
 MAX_WRITES = 3
 _SIGNAL_ARCHIVE_GAP = "Signal was unavailable for one or more searches."
 REDACTION_FAILED = "redaction failed; the failure detail is withheld"
@@ -771,7 +770,23 @@ _PAGE_TEXT_CHARS = 50_000_000
 
 
 def _search_words(text: str) -> Iterator[str]:
-    return (word.group().casefold() for word in _SEARCH_WORD.finditer(text))
+    text = unicodedata.normalize("NFC", text)
+    start = 0
+    for index, char in enumerate(text):
+        if char.isalpha() or char.isdecimal():
+            continue
+        if (
+            char in ".,%$"
+            and 0 < index < len(text) - 1
+            and text[index - 1].isdecimal()
+            and text[index + 1].isdecimal()
+        ):
+            continue
+        if start < index:
+            yield text[start:index].casefold()
+        start = index + 1
+    if start < len(text):
+        yield text[start:].casefold()
 
 
 def _all_words_search(pages: Sequence[str], query: str) -> str:
@@ -781,10 +796,16 @@ def _all_words_search(pages: Sequence[str], query: str) -> str:
     required = set(words)
     hits = []
     for n, page in enumerate(pages, 1):
-        if required.issubset(_search_words(page)):
-            hits.append(f"page {n} (all words on page, not as a phrase)")
-            if len(hits) >= MAX_HITS:
+        missing = required.copy()
+        for word in _search_words(page):
+            missing.discard(word)
+            if not missing:
                 break
+        if missing:
+            continue
+        hits.append(f"page {n} (all words on page, not as a phrase)")
+        if len(hits) >= MAX_HITS:
+            break
     if not hits:
         return "no hits"
     return "\n".join(["no phrase match; pages with all words:", *hits])

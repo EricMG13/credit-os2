@@ -540,6 +540,14 @@ def _default_price_problem(
     return _price_over_rates(prices, "default-tier", batch, top)
 
 
+def _effective_window(state: _State, model: str | None) -> tuple[int | None, str]:
+    if state.context_window_tokens is not None or state.max_prompt_tokens is not None:
+        return state.context_window_tokens, "the seat's"
+    if model is not None and model in TOKEN_LIMITS:
+        return TOKEN_LIMITS[model], "the model's"
+    return min(TOKEN_LIMITS.values()), "the lowest known"
+
+
 def _guard_context(request: TurnRequest, state: _State, model: str | None = None) -> None:
     state.max_output_tokens = request.max_output_tokens  # read by ``prompt_admits``
     estimate = prompt_tokens_estimate(len(dump_json(dataclasses.asdict(request)).encode()), model)
@@ -548,14 +556,7 @@ def _guard_context(request: TurnRequest, state: _State, model: str | None = None
             "ContextTooLong",
             f"estimated input exceeds the seat's {state.max_prompt_tokens:,}-token limit",
         )
-    window = state.context_window_tokens
-    limit_source = "the seat's"
-    if window is None and state.max_prompt_tokens is None:
-        window = TOKEN_LIMITS.get(model) if model is not None else None
-        limit_source = "the model's"
-        if window is None:
-            window = min(TOKEN_LIMITS.values())
-            limit_source = "the lowest known"
+    window, limit_source = _effective_window(state, model)
     if window is not None and estimate + request.max_output_tokens > window:
         raise _Refuse(
             "ContextTooLong",
@@ -925,14 +926,15 @@ class CopilotAdapter:
 
     def prompt_admits(self, invocation_digest: str) -> int | None:
         """The most input tokens this digest's next call's ``_guard_context`` admits: the smaller
-        of the prompt limit and the window less the output of the last request checked (the window
-        term needs one); None where no limit is set, nothing was checked yet, or the exchange is
-        unknown or released. Read-only and callable from any thread, like ``long_tier_budget``."""
+        of the prompt limit and the effective window less the output of the last request checked
+        (the window term needs one). None when neither term is available or the exchange is unknown
+        or released. Read-only and callable from any thread, like ``long_tier_budget``."""
         state = self._states.get(invocation_digest)
         if state is None or state.releasing is not None:
             return None
         limits = [] if state.max_prompt_tokens is None else [state.max_prompt_tokens]
-        window, output = state.context_window_tokens, state.max_output_tokens
+        window, _ = _effective_window(state, self._model.model)
+        output = state.max_output_tokens
         if window is not None and output is not None:
             limits.append(window - output)
         return min(limits) if limits else None
