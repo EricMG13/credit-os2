@@ -4,6 +4,22 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — Merged #614 follow-up: six /code-review fixes in `tools/dev_route.py` and `tools/dev_observe.py` (owner instruction)
+
+Branch `claude/fg3-614-review-fixes`. The six fixes are in `cf0e5a19a` and fix round 1 is in `637f44706`; main `112e0e4cb` is merged in.
+- An incomplete manifest binding is refused with a hint to re-export it.
+- Restore exports report `restore_applicable` and warn when the fallback digest cannot authorise a restore.
+- Registry lookups are read-only. Only restore exports open the registry, and absent claim or route tables read as unbound.
+- A missing start digest becomes the hold notice `hold-missing-start-digest`.
+- New tests cover an applied row that names another decision, a lone decision id, and the post-authorize manifest.
+
+Reviews:
+- Sol xhigh: FAIL, 614CR-01 and 614CR-02 (Medium), 614CR-03 (Low).
+- `mx-precise` (Opus, high): PASS, one Low that matches 614CR-02.
+- Fix round 1 closed all three, and the scoped Opus re-review found them CLOSED.
+
+Ledger: `task=614-review-fixes agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y`
+
 ## 2026-12-12 — Factory gaps Plan 3, R-D545: restore bound to its canary start digest (finding #3, owner-approved)
 
 Branch `claude/fg3-d545-restore-binding`, off main. Answer keys `a789d11d6` (reviewer-built; only the K3.20(d) seeds amended, on owner approval). Build and fix 1 `ed374333f`. Main `d1cf272ea` merged in `ae0ba75aa`.
@@ -915,16 +931,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Reviews: S9.1 `mx-precise` and `mx-adversary`, two fix rounds, re-reviewed; S9.4 `mx-precise` PASS, `mx-adversary` H1 (resumed runs) fixed in #393. Finish step 2 no High or Medium. Browser MATCH. Pre-merge `mx-architect` on `20ec2b841` PASS. `/code-review` one Medium (real call log over 1000 lines refused), fixed in S9.7 `9eebb1410`, Opus re-review PASS; `/security-review` no High or Medium, two Lows to the end batch.
 - Ledger: S9.1 `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S9.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; S9.3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S9.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S9.7 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
 - Not verified: a very large real call log (parsed in full per Library build; 64 MiB file limit applies); resumed runs (#393); the server-mode report chip (parked Info); Windows; the full Python suite (weekly CI).
-
-## 2026-12-03 — CP-4 refuses a threshold number split by a space, mark or invisible character (#347, `fix/cp4-split-threshold`)
-
-- Scope: V4-Q-04 follow-up after owner D80. `_SPLIT` in `parse_threshold` and `_schedule_issues` refuses five split forms (`4 . 50x`, `4·50 to 1·00`, `5<ZWSP>.0x`, a split numerator or denominator) with reason `split` instead of reading 50 or 0.0; ordinary grid rows, list numbering and sentence ends read as on main. Low batch `bed454097`: ordinary joins read again, quarter and fiscal-year apostrophes read, `4'50x` and similar refused; forms that could be a split decimal (`2. 10 to 1`, `Year 1•5x`) refused by design; `4 .50 to 1.00`, `4-50x`, `4 · 50x` and similar still read, as refusing them would refuse ordinary rows.
-- Candidate re-verified against `main` `5f604d249` (with #344 and #345) through merge `b248fcb07`; `fa282d2b4` calls main's renamed `sentence_context`; one test variant dropped as main now reads it (D105). Answer keys `rv_q04_grid_rows.py` and `p4_v4q04_residual_misread.py` exit 0; three CP-4 test files 294 passed; `-k "cp4 or covenant or legal or threshold or headroom"` 680 passed; quality gate 0.
-- Reviews: tests first (27, then 12 for the Low batch, failed on unmodified code); `mx-precise` PASS after one Medium per task, each fixed in one round; `confidence-review`; `/sweep refactoring discover changed-update` no defect; pre-merge `mx-architect` (Fable 5.2, fallback review) PASS.
-- Ledger: `cp4-split-threshold task 1: agent=mx-feature fix-rounds=2 gates-first-pass=y`; `cp4-split-threshold task 2 (Low batch): agent=mx-feature fix-rounds=1 gates-first-pass=y`.
-- F2 (PR manager and `mx-adversary`, Medium): after the main merge the sentence-wide split check read text with invisible characters removed, so a whole-sentence quote with a tail `threshold_text` was accepted (`5<ZWSP>.0x` text `.0x` read 0.0). `9f72938a6` also checks the raw quote, as before the merge. Third round: `mx-autonomous` plan, fresh `mx-feature`; tests first (5 refused, 5 ordinary rows still read); PR manager probe rows 1-5 refused; six CP-4 files 321 passed, `-k` selection 690 passed, gate 0; scoped `mx-adversary` PASS (0 wrong figures in 155,960 swept rows; 8,500 ordinary variants differ from the pre-merge head on none). New refusals accepted by the coordinator (D111, fail closed): a quote holding `1.<ZWSP>50`, a mark right after a digit, and an invisible character in place of the space between two numbers in a grid cell (`Q4'25<ZWSP>5.00x`). Ledger: `cp4-split-threshold task 1 F2 (third round): agent=mx-autonomous,mx-feature fix-rounds=3 gates-first-pass=n`.
-- Parked: two pre-existing sweep Lows; the still-read split forms above; F1 control characters (any Cc, alone or mixed with a format character, e.g. `4<ZWSP><DEL>.50x` reads 0.50); F3 and F4 (lookalike marks, spaced commas). Owner list (pre-existing): F5 `.50x` cut to `50x` reads 50 on main; unassigned invisible code points (U+2065, U+FFF0–FFF8, U+E0000 block) are not treated as invisible.
-- Not verified: the full suite (weekly CI); real issuer quotes; analyst-visible headroom in a browser; `adversarial-reviewer` personas (not callable from the agent); `/security-review` (not run by the session).
 
 ## 2026-12-03 — Swarm loop sweep: #339–#345 land through one merge of #345 (`claude/sweep-integration`)
 
