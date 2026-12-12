@@ -18,11 +18,13 @@ _DEPENDENCIES = re.compile(
     r"\*\*Dependencies — (CP-[0-9A-Z]+)\.\*\* Requires a validated handoff from (.*?) before"
 )
 _NOT_SUPPLIED = re.compile(
-    r"(?i)\b(?:not (?:found|disclosed|supplied|stated|provided|available|established|located|identified|given|reported)"
+    r"(?i)\b(?:not (?:found|disclosed|supplied|stated|provided|available|"
+    r"established|located|identified|given|reported)"
     r"|no (?:disclosure|evidence|data|figure|information|hits?|such)"
     r"|does not (?:state|disclose|provide|give)|do not (?:state|disclose|provide|give)"
     r"|did not (?:state|disclose|provide)|absent|returned (?:nothing|no)"
-    r"|could not (?:find|locate|be (?:found|located))|unavailable|insufficient information)\b"
+    r"|could not (?:find|locate|be (?:found|located))|unavailable|"
+    r"insufficient information)\b"
 )
 _COMPACTION_EVENTS = {
     "first_prompt_near_limit",
@@ -154,54 +156,61 @@ def _markdown_tables(markdown: str) -> list[tuple[list[str], list[list[str]]]]:
     return tables
 
 
-def _s6_mismatches(delivery: Path) -> dict[str, dict[str, float]]:
+def _forecast_inputs(delivery: Path) -> tuple[dict[str, Any], str] | None:
     exact = _load_json(delivery / "forecast_exact.json")
     handoff_path = delivery / "CP-2G.md"
     if not isinstance(exact, dict) or not handoff_path.is_file():
-        return {}
+        return None
     try:
         markdown = handoff_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return {}
+        return None
     outputs = exact.get("outputs", {})
     downside = outputs.get("DOWNSIDE", {}) if isinstance(outputs, dict) else {}
     years = downside.get("years", []) if isinstance(downside, dict) else []
     if not years or not isinstance(years[0], dict):
-        return {}
-    year = years[0]
-    year_label = f"FY{year.get('year', 0)}"
+        return None
+    return years[0], markdown
+
+
+def _forecast_row_matches(row: list[str], year_label: str) -> bool:
+    has_downside = any(cell == "Downside" or cell.startswith("Downside ") for cell in row)
+    return has_downside and any(cell == year_label or cell.endswith(year_label) for cell in row)
+
+
+def _forecast_kind(label: str) -> str | None:
+    if "cover" in label or ("interest" in label and "/" in label):
+        return "coverage"
+    if "interest" in label:
+        return "interest"
+    is_fcf = label in {"fcf", "free cash flow"} or label.startswith(("free cash flow", "fcf"))
+    return "fcf" if is_fcf and "to debt" not in label else None
+
+
+def _stated_forecast_values(markdown: str, year_label: str) -> dict[str, float]:
     stated: dict[str, float] = {}
     for header, rows in _markdown_tables(markdown):
         lowered = [cell.lower() for cell in header]
         for row in rows:
-            if len(row) != len(header) or not any(
-                cell == "Downside" or cell.startswith("Downside ") for cell in row
-            ):
-                continue
-            if not any(cell == year_label or cell.endswith(year_label) for cell in row):
+            if len(row) != len(header) or not _forecast_row_matches(row, year_label):
                 continue
             for index, label in enumerate(lowered):
-                kind = None
-                if "cover" in label or ("interest" in label and "/" in label):
-                    kind = "coverage"
-                elif "interest" in label:
-                    kind = "interest"
-                elif (
-                    label in {"fcf", "free cash flow"}
-                    or label.startswith(("free cash flow", "fcf"))
-                ) and "to debt" not in label:
-                    kind = "fcf"
+                kind = _forecast_kind(label)
                 value = _number(row[index])
                 if kind and kind not in stated and value is not None:
                     stated[kind] = value
+    return stated
+
+
+def _forecast_mismatches(
+    stated: dict[str, float], year: dict[str, Any]
+) -> dict[str, dict[str, float]]:
     mismatches: dict[str, dict[str, float]] = {}
     for kind in ("interest", "coverage", "fcf"):
         operand = year.get(kind)
-        if (
-            kind not in stated
-            or not isinstance(operand, dict)
-            or operand.get("amount") in (None, "")
-        ):
+        if kind not in stated or not isinstance(operand, dict):
+            continue
+        if operand.get("amount") in (None, ""):
             continue
         try:
             python_value = float(operand["amount"])
@@ -211,6 +220,15 @@ def _s6_mismatches(delivery: Path) -> dict[str, dict[str, float]]:
         if abs(stated[kind] - python_value) > tolerance:
             mismatches[kind] = {"handoff": stated[kind], "python": python_value}
     return mismatches
+
+
+def _s6_mismatches(delivery: Path) -> dict[str, dict[str, float]]:
+    inputs = _forecast_inputs(delivery)
+    if inputs is None:
+        return {}
+    year, markdown = inputs
+    year_label = f"FY{year.get('year', 0)}"
+    return _forecast_mismatches(_stated_forecast_values(markdown, year_label), year)
 
 
 def _tool_no_hit_count(attempt_dir: Path) -> int:
