@@ -23,7 +23,7 @@ def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
     db.row_factory = sqlite3.Row
-    db.execute("PRAGMA journal_mode=WAL")
+    _enable_wal(db)
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(
         """
@@ -132,6 +132,24 @@ def connect(path: Path) -> sqlite3.Connection:
             """
         )
     return db
+
+
+def _enable_wal(db: sqlite3.Connection) -> None:
+    try:
+        db.execute("PRAGMA journal_mode=WAL").fetchone()
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+            raise
+        # ponytail: SQLite skips the busy handler when the WAL pragma upgrades a read lock.
+        # Wait for the lock before retrying that pragma once.
+        with db:
+            db.execute("BEGIN EXCLUSIVE")
+            if db.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                return
+            db.execute("PRAGMA locking_mode=EXCLUSIVE")
+        # NORMAL keeps the lock until the next database access, so the switch stays protected.
+        db.execute("PRAGMA locking_mode=NORMAL")
+        db.execute("PRAGMA journal_mode=WAL").fetchone()
 
 
 def migrate_attempt_role(db: sqlite3.Connection) -> None:
