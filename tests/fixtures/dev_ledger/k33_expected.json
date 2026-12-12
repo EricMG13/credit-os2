@@ -1,0 +1,8 @@
+[
+  {"task": "Intake", "pr": null, "context": "Ledger checks", "ordinal": 1, "agent": "mx-feature", "route": null, "legacy_model": "sonnet", "fix_rounds": 1, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+  {"task": "Intake", "pr": null, "context": "Ledger checks", "ordinal": 2, "agent": "mx-scaffold", "route": null, "legacy_model": "haiku", "fix_rounds": 0, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+  {"task": "Validate", "pr": null, "context": "Ledger checks", "ordinal": 1, "agent": "mx-feature", "route": null, "legacy_model": "sonnet", "fix_rounds": 0, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+  {"task": "Compare", "pr": null, "context": "Ledger checks", "ordinal": 1, "agent": "mx-feature", "route": null, "legacy_model": "sonnet", "fix_rounds": 2, "gates_first_pass": "n", "corrections": 1, "unparsed": 0},
+  {"task": "Publish", "pr": null, "context": "Ledger checks", "ordinal": 1, "agent": "mx-scaffold", "route": null, "legacy_model": "haiku", "fix_rounds": 0, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+  {"task": "Inventory", "pr": null, "context": "Older ledger checks", "ordinal": 1, "agent": "mx-scaffold", "route": null, "legacy_model": "haiku", "fix_rounds": 2, "gates_first_pass": "n", "corrections": 0, "unparsed": 0}
+]
