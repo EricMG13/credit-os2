@@ -437,6 +437,7 @@ def run_codex(
     deadline = started + request.timeout
     buffer = bytearray()
     mismatch = None
+    result = None
     try:
         account = _verify_subscription(process, deadline, buffer)
         thread = _start_thread(process, request, deadline, buffer)
@@ -466,7 +467,7 @@ def run_codex(
         turn, rerouted, reroutes, turn_result = _await_turn(
             process, request, thread_id, deadline, buffer
         )
-        return {
+        result = {
             "thread_id": thread_id,
             "model": thread["model"],
             "model_provider": thread.get("modelProvider"),
@@ -499,11 +500,15 @@ def run_codex(
         try:
             _stop_app_server(process)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            if mismatch is None:
+            if mismatch is not None:
+                mismatch.add_note(f"Worker cleanup failed: {exc}")
+                if tier_evidence is not None:
+                    tier_evidence["cleanup_error"] = str(exc)
+            elif result is not None and result["rerouted"]:
+                result["cleanup_error"] = str(exc)
+            else:
                 raise
-            mismatch.add_note(f"Worker cleanup failed: {exc}")
-            if tier_evidence is not None:
-                tier_evidence["cleanup_error"] = str(exc)
+    return result
 
 
 def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
@@ -521,15 +526,11 @@ def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
     return row["cap"], expires
 
 
-def _worktree_listing(cwd: Path) -> str:
-    return subprocess.check_output(
-        ["git", "-C", str(cwd), "worktree", "list", "--porcelain"], text=True
-    )
-
-
-def _run_git(cwd: Path, *args: str, check: bool) -> subprocess.CompletedProcess[str]:
+def _run_git(
+    cwd: Path, *args: str, check: bool, timeout: int | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True
+        ["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True, timeout=timeout
     )
 
 
@@ -579,7 +580,9 @@ def validate_worktree(cwd: Path, approved_base: str) -> Path:
     ).strip()
     if current_base.lower() != approved_base.lower():
         raise ValueError("origin/main moved after the approved base was recorded")
-    worktrees = _worktree_listing(root)
+    worktrees = subprocess.check_output(
+        ["git", "-C", str(root), "worktree", "list", "--porcelain"], text=True
+    )
     primary = Path(worktrees.splitlines()[0].removeprefix("worktree ")).resolve()
     if root == primary:
         raise ValueError("writers must run in a separate Credit OS2 worktree")
@@ -617,10 +620,10 @@ def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
         raise ValueError("reviewer cohort requires candidate isolation with --candidate")
     if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", candidate) is None:
         raise ValueError("--candidate must be a full Git commit SHA")
-    head = _run_git(cwd, "rev-parse", "--verify", "HEAD", check=True).stdout.strip()
+    head = _run_git(cwd, "rev-parse", "--verify", "HEAD", check=True, timeout=10).stdout.strip()
     if head != candidate:
         raise ValueError("reviewer worktree HEAD must equal --candidate")
-    symbolic_head = _run_git(cwd, "symbolic-ref", "-q", "HEAD", check=False)
+    symbolic_head = _run_git(cwd, "symbolic-ref", "-q", "HEAD", check=False, timeout=10)
     if symbolic_head.returncode != 1:
         raise ValueError("reviewer worktree HEAD must be detached")
 
@@ -740,14 +743,23 @@ def admit_dispatch(
     db: sqlite3.Connection, context: DispatchContext, policy: Mapping[str, object]
 ) -> dict[str, Any]:
     args, route_data, resolved = context.args, context.cohort, context.resolved
+    spec, plan = digest(context.spec_path), digest(context.plan_path)
+    if getattr(args, "service_tier", None) is not None:
+        coordinator = validate_worktree(context.cwd, args.base)
+        verify_worktree_documents(coordinator, context.cwd, context.approved_documents)
+        if (
+            spec != context.approved_documents[context.spec_path]
+            or plan != context.approved_documents[context.plan_path]
+        ):
+            raise ValueError("approved spec or plan changed during the service tier catalogue read")
     selected = dict(resolved)
     launch = argparse.Namespace(
         run=args.run,
         id=args.attempt,
         expected_revision=args.revision,
         reserve=args.reserve,
-        spec=digest(context.spec_path),
-        plan=digest(context.plan_path),
+        spec=spec,
+        plan=plan,
         role=route_data.role,
     )
 
@@ -893,6 +905,7 @@ def finish_dispatch(
             "turn_id": result.get("turn_id"),
             "sandbox": result.get("sandbox"),
             "error": result.get("error"),
+            "reroutes": result.get("reroutes", []),
         },
     )
     db.commit()

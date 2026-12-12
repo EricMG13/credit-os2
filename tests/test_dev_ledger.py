@@ -1237,6 +1237,11 @@ def test_wal_retry_holds_exclusive_lock_until_journal_switch(tmp_path: Path) -> 
             dev_ledger._enable_wal(conn)
             assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
             assert conn.execute("PRAGMA locking_mode").fetchone() == ("normal",)
+            with closing(sqlite3.connect(db, timeout=0, isolation_level=None)) as other:
+                assert other.execute("SELECT count(*) FROM attempts").fetchone() == (1,)
+                other.execute("BEGIN IMMEDIATE")
+                assert other.in_transaction
+                other.rollback()
 
     assert blocked == {"read": sqlite3.SQLITE_BUSY, "write": sqlite3.SQLITE_BUSY}
 

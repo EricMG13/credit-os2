@@ -1258,6 +1258,50 @@ def test_dispatch_unknown_tier_is_argparse_error(dispatch_case, monkeypatch, cap
 
 
 @pytest.mark.parametrize(
+    "fault",
+    ["error-reply", "not-a-list", "invalid-tiers", "repeated-cursor", "non-string-cursor"],
+)
+def test_dispatch_refuses_catalogue_fault(dispatch_case, monkeypatch, capsys, fault):
+    case = dispatch_case("b_luna_sol_canary")
+    receive = DispatchServer.receive
+    requests = []
+
+    def faulty(process, line):
+        message = json.loads(line)
+        if message["method"] != "model/list":
+            return receive(process, line)
+        assert len(requests) < (2 if fault == "repeated-cursor" else 1)
+        requests.append(message["params"]["cursor"])
+        process.captured.append(message)
+        page = case.fixture("model_list_page1")
+        reply = {"id": message["id"], "result": page}
+        if fault == "error-reply":
+            reply = {"id": message["id"], "error": {"code": -32000, "message": "unavailable"}}
+        elif fault == "not-a-list":
+            page["data"] = {"gpt-6.2-sol": ["ultrafast"]}
+        elif fault == "invalid-tiers":
+            page["data"][0]["serviceTiers"] = None
+        elif fault == "non-string-cursor":
+            page["nextCursor"] = 1
+        process.stdout.messages.extend(json.dumps(reply).encode() + b"\n")
+        return len(line)
+
+    monkeypatch.setattr(DispatchServer, "receive", faulty)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+        assert rc == 2, output
+        assert "catalogue" in output["error"]
+        case.compare_refusal(db)
+        assert db.execute("SELECT * FROM events ORDER BY id").fetchall() == events
+        assert db.execute("SELECT count(*) FROM canary_claims").fetchone() == (0,)
+        assert snap(case.db) == before
+        expected_cursors = [None, "fixture-cursor-page-2"] if fault == "repeated-cursor" else [None]
+        assert requests == expected_cursors
+
+
+@pytest.mark.parametrize(
     "scenario",
     [
         pytest.param(("ultrafast", "b_sol", "T2-B-SOL", SOL, "priority", 125), id="K7.10-2"),
@@ -1308,7 +1352,7 @@ def test_dispatch_observes_mid_turn_tier(dispatch_case, monkeypatch, capsys, sce
     with held_reader(case.db) as db:
         returned, output = run_dispatch_cli(case, monkeypatch, capsys, tier=tier)
         assert returned == rc
-        case.compare_attempt(
+        event = case.compare_attempt(
             db,
             output,
             "T2-B-SOL" if sol else "T2-B-LUNA",
@@ -1321,6 +1365,7 @@ def test_dispatch_observes_mid_turn_tier(dispatch_case, monkeypatch, capsys, sce
             assert output["reroutes"][0]["serviceTier"] == seen
         else:
             assert output["reroutes"] == []
+        assert event["reroutes"] == output["reroutes"]
 
 
 @pytest.mark.parametrize(
@@ -1384,6 +1429,169 @@ def test_dispatch_reviewer_runs_at_candidate_and_cannot_be_accepted(
         assert "reviewer" in json.loads(accepted.stderr)["error"]
         assert db.execute("SELECT state FROM attempts").fetchall() == [("settled",)]
         assert db.execute("SELECT id FROM events WHERE id='accept:a1'").fetchall() == []
+
+
+def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
+    dispatch_case, monkeypatch, capsys
+):
+    case = dispatch_case("r_astra63_high", role="reviewer")
+    dispatch_commit(case.worker, "review candidate")
+    candidate = subprocess.check_output(
+        ["git", "-C", str(case.worker), "rev-parse", "HEAD"], text=True
+    ).strip()
+    assert candidate != case.base
+    fixture = case.fixture
+
+    def astra_response(name):
+        body = fixture(name)
+        if name.startswith("thread_start_response_"):
+            body.update(model="gpt-6.3-astra", reasoningEffort="high", serviceTier=None)
+        return body
+
+    monkeypatch.setattr(case, "fixture", astra_response)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, candidate=candidate)
+        assert rc == 0, output
+        assert db.execute("SELECT id,role,state FROM attempts").fetchall() == [
+            ("a1", "reviewer", "settled")
+        ]
+        route = case.event(db, "route:a1", "route-resolved")
+        assert (route["candidate_sha"], route["base_sha"], route["role"]) == (
+            candidate,
+            case.base,
+            "reviewer",
+        )
+        (request,) = case.messages("thread/start")
+        assert request["params"]["model"] == "gpt-6.3-astra"
+        assert "serviceTier" not in request["params"]
+        case.compare_catalogue(False)
+
+
+@pytest.mark.parametrize("role", ["builder", "reviewer"])
+def test_dispatch_refuses_base_refresh_during_catalogue(dispatch_case, monkeypatch, capsys, role):
+    reviewer = role == "reviewer"
+    case = dispatch_case("r_sol_xhigh" if reviewer else "b_luna_sol_canary", role=role)
+    if reviewer:
+        case.response = "sol_xhigh_observed_ultrafast"
+    coordinator = case.worker.with_name("coordinator")
+    dispatch_commit(coordinator, "next main")
+    receive = DispatchServer.receive
+
+    def advance_main(process, line):
+        message = json.loads(line)
+        if message["method"] == "model/list" and message["params"]["cursor"]:
+            subprocess.run(
+                ["git", "-C", str(coordinator), "update-ref", "refs/remotes/origin/main", "HEAD"],
+                check=True,
+            )
+        return receive(process, line)
+
+    monkeypatch.setattr(DispatchServer, "receive", advance_main)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        rc, output = run_dispatch_cli(
+            case, monkeypatch, capsys, tier="ultrafast", candidate=case.base if reviewer else None
+        )
+        assert rc == 2, output
+        assert "origin/main moved" in output["error"]
+        case.compare_catalogue(True)
+        case.compare_refusal(db)
+        assert snap(case.db) == before
+
+
+@pytest.mark.parametrize("role", ["builder", "reviewer"])
+def test_dispatch_refuses_tracked_edit_during_catalogue(dispatch_case, monkeypatch, capsys, role):
+    reviewer = role == "reviewer"
+    case = dispatch_case("r_sol_xhigh" if reviewer else "b_luna_sol_canary", role=role)
+    if reviewer:
+        case.response = "sol_xhigh_observed_ultrafast"
+    subject = case.worker / "subject.txt"
+    subject.write_text("approved candidate\n")
+    subprocess.run(["git", "-C", str(case.worker), "add", subject.name], check=True)
+    dispatch_commit(case.worker, "review subject")
+    candidate = subprocess.check_output(
+        ["git", "-C", str(case.worker), "rev-parse", "HEAD"], text=True
+    ).strip()
+    receive = DispatchServer.receive
+
+    def edit_subject(process, line):
+        message = json.loads(line)
+        if message["method"] == "model/list" and message["params"]["cursor"]:
+            subject.write_text("outside candidate\n")
+        return receive(process, line)
+
+    monkeypatch.setattr(DispatchServer, "receive", edit_subject)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        rc, output = run_dispatch_cli(
+            case, monkeypatch, capsys, tier="ultrafast", candidate=candidate if reviewer else None
+        )
+        assert rc == 2, output
+        assert "clean" in output["error"]
+        case.compare_catalogue(True)
+        case.compare_refusal(db)
+        assert snap(case.db) == before
+
+
+def test_dispatch_refuses_reviewer_edit_at_admission(dispatch_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    case = dispatch_case("r_sol_xhigh", role="reviewer")
+    case.response = "sol_xhigh_observed_ultrafast"
+    original = dev_dispatch.admit_dispatch
+
+    def admit(db, context, policy):
+        (case.worker / "not-in-candidate.txt").write_text("edited after prepare_dispatch\n")
+        return original(db, context, policy)
+
+    monkeypatch.setattr(dev_dispatch, "admit_dispatch", admit)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        rc, output = run_dispatch_cli(
+            case, monkeypatch, capsys, tier="ultrafast", candidate=case.base
+        )
+        assert rc == 2, output
+        assert "clean" in output["error"]
+        case.compare_refusal(db)
+        assert snap(case.db) == before
+
+
+@pytest.mark.parametrize("document", ["worker-copy", "approved-source"])
+def test_dispatch_refuses_document_edit_during_catalogue(
+    dispatch_case, monkeypatch, capsys, document
+):
+    case = dispatch_case("b_luna_sol_canary")
+    spec_option = case.argv.index("--spec") + 1
+    spec = Path(case.argv[spec_option])
+    if document == "worker-copy":
+        approved = case.worker.with_name("coordinator") / spec.name
+        approved.write_bytes(spec.read_bytes())
+        case.argv[spec_option] = str(approved)
+        spec = case.worker / spec.name
+        spec.write_bytes(approved.read_bytes())
+        subprocess.run(["git", "-C", str(case.worker), "add", spec.name], check=True)
+        dispatch_commit(case.worker, "approved spec copy")
+    receive = DispatchServer.receive
+
+    def edit_spec(process, line):
+        message = json.loads(line)
+        if message["method"] == "model/list" and message["params"]["cursor"]:
+            spec.write_text("edited after approval\n")
+            if document == "worker-copy":
+                subprocess.run(["git", "-C", str(case.worker), "add", spec.name], check=True)
+                dispatch_commit(case.worker, "different spec copy")
+        return receive(process, line)
+
+    monkeypatch.setattr(DispatchServer, "receive", edit_spec)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+        assert rc == 2, output
+        assert "spec" in output["error"]
+        case.compare_refusal(db)
+        assert db.execute("SELECT * FROM events ORDER BY id").fetchall() == events
+        assert snap(case.db) == before
 
 
 @pytest.mark.parametrize(
@@ -1501,6 +1709,49 @@ def test_dispatch_rechecks_candidate_before_attempt_insert(
         assert snap(case.db) == before
 
 
+@pytest.mark.parametrize(
+    "git_args",
+    [("rev-parse", "--verify", "HEAD"), ("symbolic-ref", "-q", "HEAD")],
+    ids=["head", "detached"],
+)
+def test_dispatch_rolls_back_when_candidate_check_times_out(
+    dispatch_case, monkeypatch, capsys, git_args
+):
+    from tools import dev_dispatch
+
+    case = dispatch_case("r_sol_xhigh", role="reviewer")
+    case.response = "sol_xhigh_observed_ultrafast"
+    run = dev_dispatch.subprocess.run
+    record_event = dev_dispatch.event
+    admission = []
+
+    def record_route(db, run_id, ident, kind, payload):
+        record_event(db, run_id, ident, kind, payload)
+        if kind == "route-resolved":
+            assert db.in_transaction
+            admission.append(ident)
+
+    def run_git(command, **kwargs):
+        if admission and tuple(command[3:]) == git_args and kwargs.get("timeout") == 10:
+            raise subprocess.TimeoutExpired(command, 10)
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(dev_dispatch, "event", record_route)
+    monkeypatch.setattr(dev_dispatch.subprocess, "run", run_git)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+        rc, output = run_dispatch_cli(
+            case, monkeypatch, capsys, tier="ultrafast", candidate=case.base
+        )
+        assert rc == 2, output
+        assert "timed out after 10 seconds" in output["error"]
+        assert admission == ["route:a1"]
+        case.compare_refusal(db)
+        assert db.execute("SELECT * FROM events ORDER BY id").fetchall() == events
+        assert snap(case.db) == before
+
+
 def test_dispatch_tier_mismatch_survives_shutdown_timeout(dispatch_case, monkeypatch, capsys):
     case = dispatch_case("b_sol")
     case.response = "sol_high_observed_priority"
@@ -1530,16 +1781,49 @@ def test_dispatch_tier_mismatch_survives_shutdown_timeout(dispatch_case, monkeyp
         assert case.messages("turn/start") == []
 
 
+@pytest.mark.parametrize(
+    "failure", [subprocess.TimeoutExpired, OSError], ids=["timeout", "oserror"]
+)
+def test_dispatch_midturn_tier_change_survives_cleanup_failure(
+    dispatch_case, monkeypatch, capsys, failure
+):
+    case = dispatch_case("b_sol")
+    case.notification = "sol_tier_priority"
+    original_wait = DispatchServer.wait
+
+    def wait(process, timeout):
+        if any(message["method"] == "turn/start" for message in process.captured):
+            if failure is subprocess.TimeoutExpired:
+                raise subprocess.TimeoutExpired("fixture worker shutdown", timeout)
+            raise OSError("fixture worker shutdown")
+        return original_wait(process, timeout)
+
+    monkeypatch.setattr(DispatchServer, "wait", wait)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+        assert rc == 125, output
+        observed = case.compare_attempt(
+            db, output, "T2-B-SOL", SOL, (125, "ultrafast", "ultrafast")
+        )
+        for result in (output, observed):
+            assert result["error"] == "Worker interrupted after the approved route changed"
+            assert result["reroutes"][0]["serviceTier"] == "priority"
+            assert "fixture worker shutdown" in result["cleanup_error"]
+        assert observed["timed_out"] is False
+        assert observed["reroutes"] == output["reroutes"]
+
+
 def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkeypatch, capsys):
     from tools import dev_dispatch
 
     case = dispatch_case("b_luna")
     case.response = "luna_medium_observed_null"
     check_output = dev_dispatch.subprocess.check_output
+    listings = []
 
     def legacy_git(command, **kwargs):
-        if command[3:5] == ["worktree", "list"] and "-z" in command:
-            raise subprocess.CalledProcessError(129, command)
+        if command[3:5] == ["worktree", "list"]:
+            listings.append(command[5:])
         return check_output(command, **kwargs)
 
     monkeypatch.setattr(dev_dispatch.subprocess, "check_output", legacy_git)
@@ -1547,6 +1831,11 @@ def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkey
         rc, output = run_dispatch_cli(case, monkeypatch, capsys)
         assert rc == 0, output
         case.compare_attempt(db, output, "T2-B-LUNA", LUNA, (0, None, None))
+        case.argv[case.argv.index("--cwd") + 1] = str(case.worker.with_name("coordinator"))
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys)
+        assert rc == 2, output
+        assert "separate Credit OS2 worktree" in output["error"]
+        assert listings == [["--porcelain"], ["--porcelain"]]
 
 
 def test_dispatch_retains_observed_tier_when_turn_start_fails(dispatch_case, monkeypatch, capsys):
