@@ -28,7 +28,8 @@ def test_every_forwarded_field_counts_toward_the_input_bound(
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
     called: list[object] = []
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:

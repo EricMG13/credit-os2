@@ -27,11 +27,11 @@ def start(db: Path, workers: int = 2, cap: int = 100) -> None:
 def test_run_requires_approved_spec_and_plan_and_stale_decisions_fail(tmp_path: Path) -> None:
     db = tmp_path / "run.sqlite"
     start(db)
-    changed = call(db, "launch", "run-a", "a", "1", "10", "spec-v2", "plan-v1")
+    changed = call(db, "launch", "run-a", "a", "1", "10", "spec-v2", "plan-v1", "--role", "builder")
     assert changed.returncode == 2
     decision = call(db, "decision", "run-a", "D-1", "1", '{"choice":"period"}')
     assert json.loads(decision.stdout)["revision"] == 2
-    stale = call(db, "launch", "run-a", "b", "1", "10", "spec-v1", "plan-v1")
+    stale = call(db, "launch", "run-a", "b", "1", "10", "spec-v1", "plan-v1", "--role", "builder")
     assert stale.returncode == 2
 
 
@@ -40,7 +40,9 @@ def test_concurrent_launches_cannot_overbook_cap_or_workers(tmp_path: Path) -> N
     start(db, workers=2, cap=100)
 
     def launch(name: str) -> subprocess.CompletedProcess[str]:
-        return call(db, "launch", "run-a", name, "1", "60", "spec-v1", "plan-v1")
+        return call(
+            db, "launch", "run-a", name, "1", "60", "spec-v1", "plan-v1", "--role", "builder"
+        )
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         outcomes = list(pool.map(launch, ["a", "b", "c"]))
@@ -50,16 +52,31 @@ def test_concurrent_launches_cannot_overbook_cap_or_workers(tmp_path: Path) -> N
 def test_settlement_is_once_and_releases_unused_reservation(tmp_path: Path) -> None:
     db = tmp_path / "run.sqlite"
     start(db, workers=1, cap=100)
-    assert call(db, "launch", "run-a", "a", "1", "90", "spec-v1", "plan-v1").returncode == 0
+    assert (
+        call(
+            db, "launch", "run-a", "a", "1", "90", "spec-v1", "plan-v1", "--role", "builder"
+        ).returncode
+        == 0
+    )
     assert call(db, "settle", "run-a", "a", "30").returncode == 0
     assert call(db, "settle", "run-a", "a", "30").returncode == 2
-    assert call(db, "launch", "run-a", "b", "1", "70", "spec-v1", "plan-v1").returncode == 0
+    assert (
+        call(
+            db, "launch", "run-a", "b", "1", "70", "spec-v1", "plan-v1", "--role", "builder"
+        ).returncode
+        == 0
+    )
 
 
 def test_late_result_keeps_its_cost_but_cannot_be_accepted(tmp_path: Path) -> None:
     db = tmp_path / "run.sqlite"
     start(db)
-    assert call(db, "launch", "run-a", "old", "1", "60", "spec-v1", "plan-v1").returncode == 0
+    assert (
+        call(
+            db, "launch", "run-a", "old", "1", "60", "spec-v1", "plan-v1", "--role", "builder"
+        ).returncode
+        == 0
+    )
     payload = '{"choice":"period"}'
     first = call(db, "decision", "run-a", "D-1", "1", payload)
     replay = call(db, "decision", "run-a", "D-1", "1", payload)
@@ -69,8 +86,18 @@ def test_late_result_keeps_its_cost_but_cannot_be_accepted(tmp_path: Path) -> No
     assert call(db, "settle", "run-a", "old", "60").returncode == 0
     assert call(db, "accept", "run-a", "old", "1").returncode == 2
     assert call(db, "accept", "run-a", "old", "2").returncode == 2
-    assert call(db, "launch", "run-a", "new", "2", "41", "spec-v1", "plan-v1").returncode == 2
-    assert call(db, "launch", "run-a", "new", "2", "40", "spec-v1", "plan-v1").returncode == 0
+    assert (
+        call(
+            db, "launch", "run-a", "new", "2", "41", "spec-v1", "plan-v1", "--role", "builder"
+        ).returncode
+        == 2
+    )
+    assert (
+        call(
+            db, "launch", "run-a", "new", "2", "40", "spec-v1", "plan-v1", "--role", "builder"
+        ).returncode
+        == 0
+    )
     assert call(db, "settle", "run-a", "new", "40").returncode == 0
     assert call(db, "accept", "run-a", "new", "2").returncode == 0
 
@@ -80,25 +107,40 @@ def test_reservations_share_headroom_across_runs(tmp_path: Path) -> None:
     start(db, workers=2, cap=30)
     assert call(db, "start", "run-b", "spec-b", "plan-b", "30", "2").returncode == 0
     with ThreadPoolExecutor(max_workers=2) as pool:
-        a = pool.submit(call, db, "launch", "run-a", "a", "1", "20", "spec-v1", "plan-v1")
-        b = pool.submit(call, db, "launch", "run-b", "b", "1", "20", "spec-b", "plan-b")
+        a = pool.submit(
+            call, db, "launch", "run-a", "a", "1", "20", "spec-v1", "plan-v1", "--role", "builder"
+        )
+        b = pool.submit(
+            call, db, "launch", "run-b", "b", "1", "20", "spec-b", "plan-b", "--role", "builder"
+        )
         assert sorted((a.result().returncode, b.result().returncode)) == [0, 2]
 
 
 def test_spend_overrun_stops_launches_even_below_project_cap(tmp_path: Path) -> None:
     db = tmp_path / "run.sqlite"
     start(db, cap=100)
-    assert call(db, "launch", "run-a", "a", "1", "5", "spec-v1", "plan-v1").returncode == 0
+    launched = call(db, "launch", "run-a", "a", "1", "5", "spec-v1", "plan-v1", "--role", "builder")
+    assert launched.returncode == 0
     assert call(db, "settle", "run-a", "a", "6").returncode == 0
     status = json.loads(call(db, "status", "run-a").stdout)
     assert status["attempts"][0]["settled"] == 6
-    blocked = call(db, "launch", "run-a", "b", "1", "10", "spec-v1", "plan-v1")
+    blocked = call(db, "launch", "run-a", "b", "1", "10", "spec-v1", "plan-v1", "--role", "builder")
     assert blocked.returncode == 2
     assert "exceeded its reservation" in blocked.stderr
     assert call(db, "reconcile", "run-a", "a", "5", "wrong amount").returncode == 2
     assert call(db, "reconcile", "run-a", "a", "6", "Owner verified invoice").returncode == 0
-    assert call(db, "launch", "run-a", "b", "1", "95", "spec-v1", "plan-v1").returncode == 2
-    assert call(db, "launch", "run-a", "b", "1", "94", "spec-v1", "plan-v1").returncode == 0
+    assert (
+        call(
+            db, "launch", "run-a", "b", "1", "95", "spec-v1", "plan-v1", "--role", "builder"
+        ).returncode
+        == 2
+    )
+    assert (
+        call(
+            db, "launch", "run-a", "b", "1", "94", "spec-v1", "plan-v1", "--role", "builder"
+        ).returncode
+        == 0
+    )
     assert json.loads(call(db, "status", "run-a").stdout)["project_spend"] == {
         "reserved": 94,
         "spent": 6,
@@ -141,9 +183,9 @@ def test_approved_documents_pause_resume_and_read_only_explanation(tmp_path: Pat
     assert call(db, *pause).returncode == call(db, *pause).returncode == 0
     explanation = json.loads(call(db, "explain", "run", "D-1").stdout)
     assert explanation["payload"]["reason"] == "owner request"
-    assert call(db, "launch", "run", "w", "2", "0", *hashes).returncode == 2
+    assert call(db, "launch", "run", "w", "2", "0", *hashes, "--role", "builder").returncode == 2
     assert call(db, "decision", "run", "D-2", "2", '{"action":"resume"}').returncode == 0
-    assert call(db, "launch", "run", "w", "3", "0", *hashes).returncode == 0
+    assert call(db, "launch", "run", "w", "3", "0", *hashes, "--role", "builder").returncode == 0
 
 
 def test_approved_dispatch_policy_cannot_change_on_retry(tmp_path: Path) -> None:
@@ -263,7 +305,8 @@ def test_failed_or_missing_worker_observation_blocks_acceptance(tmp_path: Path) 
 
     db = tmp_path / "run.sqlite"
     start(db)
-    assert call(db, "launch", "run-a", "a", "1", "0", "spec-v1", "plan-v1").returncode == 0
+    launched = call(db, "launch", "run-a", "a", "1", "0", "spec-v1", "plan-v1", "--role", "builder")
+    assert launched.returncode == 0
     with sqlite3.connect(db) as conn:
         conn.execute("INSERT INTO events VALUES('run-a','route:a','route-resolved','{}',0)")
     assert call(db, "settle", "run-a", "a", "0").returncode == 0
@@ -280,10 +323,17 @@ def test_narrower_run_keeps_its_own_limits_inside_shared_project_cap(tmp_path: P
     db = tmp_path / "run.sqlite"
     start(db, workers=2, cap=100)
     assert call(db, "start", "small", "s", "p", "10", "1").returncode == 0
-    assert call(db, "launch", "run-a", "big", "1", "90", "spec-v1", "plan-v1").returncode == 0
-    assert call(db, "launch", "small", "x", "1", "11", "s", "p").returncode == 2
-    assert call(db, "launch", "small", "x", "1", "10", "s", "p").returncode == 0
-    assert call(db, "launch", "small", "y", "1", "0", "s", "p").returncode == 2
+    assert (
+        call(
+            db, "launch", "run-a", "big", "1", "90", "spec-v1", "plan-v1", "--role", "builder"
+        ).returncode
+        == 0
+    )
+    launched = call(db, "launch", "small", "x", "1", "11", "s", "p", "--role", "builder")
+    assert launched.returncode == 2
+    launched = call(db, "launch", "small", "x", "1", "10", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
+    assert call(db, "launch", "small", "y", "1", "0", "s", "p", "--role", "builder").returncode == 2
 
 
 def test_text_status_ranks_owner_decisions_before_applied_choices(tmp_path: Path) -> None:
@@ -303,7 +353,8 @@ def test_text_status_ranks_owner_decisions_before_applied_choices(tmp_path: Path
 def test_milestone_notes_keep_inflight_results_eligible(tmp_path: Path) -> None:
     db = tmp_path / "run.sqlite"
     start(db)
-    assert call(db, "launch", "run-a", "w", "1", "0", "spec-v1", "plan-v1").returncode == 0
+    launched = call(db, "launch", "run-a", "w", "1", "0", "spec-v1", "plan-v1", "--role", "builder")
+    assert launched.returncode == 0
     payload = '{"kind":"verified","summary":"Fixture checked"}'
     assert call(db, "note", "run-a", "D-1", "1", payload).returncode == 0
     assert call(db, "decision", "run-a", "D-1", "1", payload).returncode == 2
@@ -317,7 +368,12 @@ def test_restart_settles_only_proven_terminal_unmetered_attempts(tmp_path: Path)
     db = tmp_path / "run.sqlite"
     start(db)
     for worker in ("finished", "unknown"):
-        assert call(db, "launch", "run-a", worker, "1", "0", "spec-v1", "plan-v1").returncode == 0
+        assert (
+            call(
+                db, "launch", "run-a", worker, "1", "0", "spec-v1", "plan-v1", "--role", "builder"
+            ).returncode
+            == 0
+        )
     with sqlite3.connect(db) as conn:
         conn.execute(
             "INSERT INTO dispatch_policies VALUES('run-a',?)", (json.dumps({"unmetered": True}),)
@@ -352,7 +408,8 @@ def test_merge_receipt_binds_accepted_tree_and_target(tmp_path: Path, monkeypatc
     git("update-ref", target, merged)
     db = tmp_path / "run.sqlite"
     start(db)
-    assert call(db, "launch", "run-a", "w", "1", "0", "spec-v1", "plan-v1").returncode == 0
+    launched = call(db, "launch", "run-a", "w", "1", "0", "spec-v1", "plan-v1", "--role", "builder")
+    assert launched.returncode == 0
     assert call(db, "settle", "run-a", "w", "0").returncode == 0
     assert call(db, "accept", "run-a", "w", "1", "--candidate", candidate).returncode == 0
     args = ("merged", "run-a", "w", candidate, merged, target)
@@ -386,15 +443,19 @@ def test_native_policy_enforces_subscription_and_medium_effort(tmp_path: Path) -
             )
         )
 
-    message = "medium for Astra and high for Fable"
-    assert approve("gpt-6.2-astra", "medium") is not None
-    assert approve("gpt-6.2-astra", "high") is not None
-    for effort in ("low", "xhigh", "max", "ultra"):
+    message = "gpt-6.3-astra.*medium.*high.*Fable.*default"
+    for effort in ("medium", "high", "low", "xhigh", "max", "ultra"):
         with pytest.raises(ValueError, match=message):
             approve("gpt-6.2-astra", effort)
+    assert approve("gpt-6.3-astra", "medium") is not None
+    assert approve("gpt-6.3-astra", "high") is not None
+    for effort in ("low", "xhigh", "max", "ultra"):
+        with pytest.raises(ValueError, match=message):
+            approve("gpt-6.3-astra", effort)
     for model in ("claude-fable-5-2", "Fable"):
         assert approve(model, "high") is not None
-        for effort in ("low", "medium", "xhigh", "max", "ultra"):
+        assert approve(model, "medium") is not None
+        for effort in ("low", "xhigh", "max", "ultra"):
             with pytest.raises(ValueError, match=message):
                 approve(model, effort)
     assert approve("gpt-6-luna", "low") is not None
@@ -411,7 +472,12 @@ def test_redirect_carries_only_reviewed_work_across_each_revision(tmp_path: Path
     db = tmp_path / "run.sqlite"
     start(db)
     for ident in ("source", "model"):
-        assert call(db, "launch", "run-a", ident, "1", "5", "spec-v1", "plan-v1").returncode == 0
+        assert (
+            call(
+                db, "launch", "run-a", ident, "1", "5", "spec-v1", "plan-v1", "--role", "builder"
+            ).returncode
+            == 0
+        )
     reviewed = {"reason": "Source assumptions still hold", "revalidated_attempts": ["source"]}
     assert call(db, "decision", "run-a", "D-1", "1", json.dumps(reviewed)).returncode == 0
     for ident in ("source", "model"):
@@ -430,7 +496,8 @@ def test_redirect_carries_only_reviewed_work_across_each_revision(tmp_path: Path
 def test_revalidation_requires_redirect_evidence_and_cannot_survive_pause(tmp_path: Path) -> None:
     db = tmp_path / "run.sqlite"
     start(db)
-    assert call(db, "launch", "run-a", "w", "1", "0", "spec-v1", "plan-v1").returncode == 0
+    launched = call(db, "launch", "run-a", "w", "1", "0", "spec-v1", "plan-v1", "--role", "builder")
+    assert launched.returncode == 0
     ids = {"revalidated_attempts": ["w"]}
     reviewed = {**ids, "reason": "The same date still applies"}
     assert call(db, "decision", "run-a", "D-1", "1", json.dumps(ids)).returncode == 2
@@ -448,7 +515,12 @@ def test_competing_redirects_revalidate_only_the_winning_scope(tmp_path: Path) -
     db = tmp_path / "run.sqlite"
     start(db)
     for ident in ("a", "b"):
-        assert call(db, "launch", "run-a", ident, "1", "1", "spec-v1", "plan-v1").returncode == 0
+        assert (
+            call(
+                db, "launch", "run-a", ident, "1", "1", "spec-v1", "plan-v1", "--role", "builder"
+            ).returncode
+            == 0
+        )
 
     def redirect(ident: str) -> int:
         payload = json.dumps({"reason": "Checked dependencies", "revalidated_attempts": [ident]})
@@ -522,14 +594,14 @@ def test_service_tier_safety_guardrails(tmp_path: Path) -> None:
     assert (
         approve_routes(
             [
-                {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"},
                 {"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "default"},
-                {"model": "gpt-6.2-sol", "effort": "high", "service_tier": "ultrafast"},
             ]
         )
         is not None
     )
     for bad in (
+        [{"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"}],
+        [{"model": "gpt-6.2-sol", "effort": "high", "service_tier": "ultrafast"}],
         [{"model": "gpt-6.2-astra", "effort": "medium", "service_tier": "fast"}],
         [{"model": "gpt-6.2-astra", "effort": "high", "service_tier": "ultrafast"}],
         [{"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "fast"}],
@@ -585,24 +657,39 @@ def test_multi_client_policy_validation_and_helpers(tmp_path: Path) -> None:
             },
         ],
     }
+
+    check_historical_policy(multi, approve_raw)
+    multi = {
+        **multi,
+        "routes": [
+            {"client": "gemini", "model": "gemini-4-neon", "effort": "high"},
+            {
+                "client": "codex",
+                "model": "gpt-6-luna",
+                "effort": "medium",
+                "service_tier": "default",
+            },
+            {"client": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+        ],
+    }
     assert approve_raw(multi) is not None
     assert policy_clients(multi) == ("gemini", "codex")
     assert policy_allows_client(multi, "gemini")
     assert policy_allows_client(multi, "codex")
     assert not policy_allows_client(multi, "claude")
 
-    assert policy_allows_route(multi, "codex", {"model": "gpt-6.2-astra", "effort": "high"})
+    assert policy_allows_route(multi, "codex", {"model": "gpt-6-luna", "effort": "medium"})
     assert policy_allows_route(
         multi,
         "codex",
-        {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"},
+        {"model": "gpt-6-luna", "effort": "medium", "service_tier": "default"},
     )
     assert not policy_allows_route(
         multi,
         "codex",
-        {"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "default"},
+        {"model": "gpt-6.2-sol", "effort": "high", "service_tier": "ultrafast"},
     )
-    assert policy_allows_route(multi, "codex", {"model": "gpt-6.2-sol", "effort": "medium"})
+    assert policy_allows_route(multi, "codex", {"model": "gpt-6.2-sol", "effort": "high"})
     assert not policy_allows_route(multi, "codex", {"model": "gemini-4-neon", "effort": "high"})
     assert policy_allows_route(multi, "gemini", {"model": "gemini-4-neon", "effort": "high"})
 
@@ -611,14 +698,14 @@ def test_multi_client_policy_validation_and_helpers(tmp_path: Path) -> None:
         "max_attempt_seconds": 60,
         "unmetered": True,
         "routes": [
-            {"model": "gpt-6.2-astra", "effort": "medium"},
-            {"client": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"},
+            {"model": "gpt-6-luna", "effort": "medium"},
+            {"client": "codex", "model": "gpt-6.2-sol", "effort": "high"},
         ],
     }
     assert approve_raw(single) is not None
     assert policy_clients(single) == ("codex",)
-    assert policy_allows_route(single, "codex", {"model": "gpt-6.2-astra", "effort": "medium"})
-    assert not policy_allows_route(single, "gemini", {"model": "gpt-6.2-astra", "effort": "medium"})
+    assert policy_allows_route(single, "codex", {"model": "gpt-6-luna", "effort": "medium"})
+    assert not policy_allows_route(single, "gemini", {"model": "gpt-6-luna", "effort": "medium"})
 
     assert policy_clients({"client": "bad"}) == ()
     assert policy_clients({"client": "gemini", "clients": ["codex"]}) == ()
@@ -668,14 +755,14 @@ def test_multi_client_policy_validation_and_helpers(tmp_path: Path) -> None:
             **multi,
             "routes": [
                 {"model": "gemini-4-neon", "effort": "high"},
-                {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+                {"client": "codex", "model": "gpt-6.2-sol", "effort": "high"},
             ],
         },
         {
             **multi,
             "routes": [
                 {"client": "claude", "model": "claude-fable-5-2", "effort": "high"},
-                {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+                {"client": "codex", "model": "gpt-6.2-sol", "effort": "high"},
             ],
         },
         {
@@ -686,3 +773,367 @@ def test_multi_client_policy_validation_and_helpers(tmp_path: Path) -> None:
     for bad in invalid_policies:
         with pytest.raises(ValueError):
             approve_raw(bad)
+
+
+def check_historical_policy(historical, approve_raw) -> None:
+    import pytest
+
+    from tools.dev_ledger import (
+        parse_policy_json,
+        policy_allows_client,
+        policy_allows_route,
+        policy_clients,
+        valid_route,
+    )
+
+    assert parse_policy_json(json.dumps(historical)) == historical
+    assert policy_clients(historical) == ("gemini", "codex")
+    assert policy_allows_client(historical, "gemini")
+    assert policy_allows_client(historical, "codex")
+    assert not policy_allows_client(historical, "claude")
+    assert all(valid_route(route) for route in historical["routes"])
+    with pytest.raises(ValueError):
+        approve_raw(historical)
+
+    assert not policy_allows_route(
+        historical, "codex", {"model": "gpt-6.2-astra", "effort": "high"}
+    )
+    assert not policy_allows_route(
+        historical,
+        "codex",
+        {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"},
+    )
+    assert not policy_allows_route(
+        historical,
+        "codex",
+        {"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "default"},
+    )
+    assert not policy_allows_route(
+        historical, "codex", {"model": "gpt-6.2-sol", "effort": "medium"}
+    )
+    assert not policy_allows_route(
+        historical, "codex", {"model": "gemini-4-neon", "effort": "high"}
+    )
+    assert policy_allows_route(historical, "gemini", {"model": "gemini-4-neon", "effort": "high"})
+
+
+KEY_FIXTURES = Path(__file__).parent / "fixtures" / "dev_ledger"
+
+
+def test_k35_route_admission_and_historical_decoding() -> None:
+    from tools import dev_ledger
+
+    cases = json.loads((KEY_FIXTURES / "k35_admission_cases.json").read_text())
+    for case in cases["admissible_route"]:
+        assert dev_ledger.admissible_route(case["route"]) is case["expected"], case
+    for route in cases["valid_route_still_true"]:
+        assert dev_ledger.valid_route(route) is True, route
+    for route in cases["valid_route_false"]:
+        assert dev_ledger.valid_route(route) is False, route
+    for case in cases["writer_route"]:
+        assert dev_ledger.writer_route(case["client"], case["route"]) is case["expected"], case
+
+
+def test_k35_new_policy_admission() -> None:
+    import argparse
+    import hashlib
+
+    import pytest
+
+    from tools.dev_ledger import approved_policy
+
+    for suffix, approved in (
+        ("sol_high_ultrafast", False),
+        ("sol_high_fast", False),
+        ("sol_high_default", True),
+        ("sol_high_untiered", True),
+        ("astra63_medium_high", True),
+        ("astra62_medium", False),
+    ):
+        path = KEY_FIXTURES / f"k35_policy_{suffix}.json"
+        args = argparse.Namespace(
+            dispatch_policy=path, shown_policy=hashlib.sha256(path.read_bytes()).hexdigest()
+        )
+        if approved:
+            assert approved_policy(args) is not None, suffix
+        else:
+            with pytest.raises(ValueError, match="gpt-6.3-astra.*medium.*high.*Fable.*default"):
+                approved_policy(args)
+
+
+def k38_run(tmp_path: Path, name: str, *attempts: str) -> Path:
+    db = tmp_path / f"{name}.sqlite"
+    assert call(db, "start", "run", "s", "p", "0", "2").returncode == 0
+    for ident in attempts:
+        role = "reviewer" if ident == "rv" else "builder"
+        result = call(db, "launch", "run", ident, "1", "0", "s", "p", "--role", role)
+        assert result.returncode == 0, result.stderr
+    return db
+
+
+def k38_decision(
+    db: Path, ident: str, revision: int, payload: str
+) -> subprocess.CompletedProcess[str]:
+    raw = (KEY_FIXTURES / f"k38_{payload}.json").read_text()
+    return call(db, "decision", "run", ident, str(revision), raw)
+
+
+def k38_refused(db: Path, ident: str, revision: int, payload: str) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    revalidations = "SELECT * FROM revalidated_attempts ORDER BY run, attempt"
+    with closing(sqlite3.connect(db)) as conn:
+        before = conn.execute(revalidations).fetchall()
+    result = k38_decision(db, ident, revision, payload)
+    assert result.returncode == 2, (payload, result.stdout, result.stderr)
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT revision FROM runs WHERE id='run'").fetchone() == (revision,)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM decisions WHERE run='run' AND id=?", (ident,)
+        ).fetchone() == (0,)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM events WHERE run='run' AND id=?", (f"decision:{ident}",)
+        ).fetchone() == (0,)
+        assert conn.execute(revalidations).fetchall() == before
+
+
+def k38_advanced(db: Path, ident: str, revision: int, payload: str) -> None:
+    result = k38_decision(db, ident, revision, payload)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["revision"] == revision + 1
+
+
+def test_k38_owner_switch_requires_revalidating_all_eligible_work(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    db = k38_run(tmp_path, "named", "w1")
+    k38_refused(db, "SW1", 1, "switch_complete")
+    k38_advanced(db, "SW2", 1, "switch_names_w1")
+    assert call(db, "settle", "run", "w1", "0").returncode == 0
+    assert call(db, "accept", "run", "w1", "2").returncode == 0
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT * FROM revalidated_attempts").fetchall() == [("run", "w1", 2)]
+        assert conn.execute(
+            "SELECT state FROM attempts WHERE run='run' AND id='w1'"
+        ).fetchone() == ("accepted",)
+
+    db = k38_run(tmp_path, "missing_one", "w1", "w2")
+    k38_refused(db, "SW", 1, "switch_names_w2")
+
+    db = k38_run(tmp_path, "paused", "w1")
+    k38_advanced(db, "P", 1, "pause")
+    k38_advanced(db, "R", 2, "resume")
+    k38_refused(db, "SW", 3, "switch_complete")
+    assert call(db, "settle", "run", "w1", "0").returncode == 0
+    k38_refused(db, "SW", 3, "switch_complete")
+    k38_advanced(db, "SW", 3, "switch_names_w1")
+    assert call(db, "accept", "run", "w1", "4").returncode == 0
+
+
+def test_k38_superseded_and_reviewer_attempts_do_not_block_a_switch(tmp_path: Path) -> None:
+    db = k38_run(tmp_path, "superseded", "w1")
+    k38_advanced(db, "X", 1, "redirect")
+    k38_advanced(db, "SW", 2, "switch_complete")
+
+    db = k38_run(tmp_path, "reviewer", "rv")
+    assert call(db, "settle", "run", "rv", "0").returncode == 0
+    k38_advanced(db, "SW", 1, "switch_complete")
+
+
+def test_k38_switch_requires_well_formed_metadata(tmp_path: Path) -> None:
+    db = k38_run(tmp_path, "missing_digest")
+    k38_refused(db, "SW", 1, "switch_missing_policy_sha256")
+    k38_advanced(db, "SW", 1, "switch_complete")
+
+    k38_advanced(k38_run(tmp_path, "integer_epoch"), "SW", 1, "switch_epoch_int_tier")
+    for path in sorted(KEY_FIXTURES.glob("k38_bad_*.json")):
+        k38_refused(k38_run(tmp_path, path.stem), "SW", 1, path.stem.removeprefix("k38_"))
+
+
+def test_k312_role_controls_accept_and_merge(tmp_path: Path, monkeypatch) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+            text=True,
+        ).strip()
+
+    git("init", "-q")
+    git("commit", "--allow-empty", "-qm", "base")
+    git("branch", "side")
+    git("commit", "--allow-empty", "-qm", "candidate")
+    candidate = git("rev-parse", "HEAD")
+    git("switch", "-q", "side")
+    git("commit", "--allow-empty", "-qm", "side")
+    git("merge", "--no-ff", "-qm", "merged", candidate)
+    merged = git("rev-parse", "HEAD")
+    target = "refs/remotes/origin/main"
+    git("update-ref", target, merged)
+
+    db = tmp_path / "roles.sqlite"
+    run = "k312"
+    assert call(db, "start", run, "s", "p", "0", "4").returncode == 0
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute((KEY_FIXTURES / "k312_policy_row.sql").read_text(), {"run": run})
+
+    for ident, role, session in (("rv1", "reviewer", "session-1"), ("b1", "builder", "session-2")):
+        assert call(db, "launch", run, ident, "1", "0", "s", "p", "--role", role).returncode == 0
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute(
+                "SELECT role FROM attempts WHERE run=? AND id=?", (run, ident)
+            ).fetchone() == (role,)
+        binding = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT.with_name("dev_claude_activity.py")),
+                "--db",
+                str(db),
+                "bind",
+                run,
+                ident,
+                session,
+                role,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert binding.returncode == 0, binding.stderr
+        assert call(db, "settle", run, ident, "0").returncode == 0
+
+    assert call(db, "accept", run, "rv1", "1").returncode == 2
+    assert call(db, "accept", run, "rv1", "1", "--candidate", candidate).returncode == 2
+    assert call(db, "accept", run, "b1", "1", "--candidate", candidate).returncode == 0
+    assert call(db, "merged", run, "b1", candidate, merged, target).returncode == 0
+    with closing(sqlite3.connect(db)) as conn, conn:
+        assert conn.execute(
+            "SELECT state FROM attempts WHERE run=? AND id='rv1'", (run,)
+        ).fetchone() == ("settled",)
+        assert conn.execute(
+            "SELECT id FROM events WHERE run=? AND id IN ('accept:rv1', 'merged:b1')", (run,)
+        ).fetchall() == [("merged:b1",)]
+        seed = (KEY_FIXTURES / "k312_seed.sql").read_text()
+        values = {
+            "run": run,
+            "candidate": candidate,
+            "tree": git("rev-parse", f"{candidate}^{{tree}}"),
+        }
+        for statement in seed.split(";"):
+            if statement.strip():
+                conn.execute(statement, values)
+
+    assert call(db, "merged", run, "rv1", candidate, merged, target).returncode == 2
+    assert call(db, "launch", run, "x", "1", "0", "s", "p").returncode == 2
+    assert call(db, "launch", run, "x", "1", "0", "s", "p", "--role", "owner").returncode == 2
+    assert call(db, "accept", run, "h1", "1").returncode == 0
+    assert call(db, "accept", run, "rv2", "1").returncode == 2
+    assert call(db, "accept", run, "b2", "1").returncode == 0
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute(
+            "SELECT id,state FROM attempts WHERE run=? AND id IN ('b2','h1','rv2','x') ORDER BY id",
+            (run,),
+        ).fetchall() == [
+            ("b2", "accepted"),
+            ("h1", "accepted"),
+            ("rv2", "settled"),
+        ]
+        assert (
+            conn.execute(
+                "SELECT id FROM events WHERE run=? AND id IN ('merged:rv1','accept:rv2')", (run,)
+            ).fetchall()
+            == []
+        )
+
+
+def test_k312_role_migration_preserves_existing_attempts(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    db = tmp_path / "legacy.sqlite"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            """CREATE TABLE attempts (
+            run TEXT NOT NULL REFERENCES runs(id), id TEXT NOT NULL, revision INTEGER NOT NULL,
+            state TEXT NOT NULL, reserved INTEGER NOT NULL, settled INTEGER, PRIMARY KEY(run,id)
+            )"""
+        )
+        conn.execute("INSERT INTO attempts VALUES('k312','h1',1,'settled',0,0)")
+    assert call(db, "start", "k312", "s", "p", "0", "1").returncode == 0
+    assert call(db, "accept", "k312", "h1", "1").returncode == 0
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT role,state FROM attempts WHERE id='h1'").fetchone() == (
+            None,
+            "accepted",
+        )
+
+
+def test_k313_metered_admission_and_historical_replays(tmp_path: Path) -> None:
+    import hashlib
+    import sqlite3
+    from contextlib import closing
+
+    from tools.dev_meter import load_metered_policy
+
+    db = tmp_path / "metered.sqlite"
+    run = "k313"
+    assert call(db, "start", run, "s", "p", "100000", "1").returncode == 0
+
+    def approve(path: Path, exit_code: int, *, replayed: bool = False) -> None:
+        result = call(
+            db,
+            "metered-policy",
+            run,
+            str(path),
+            "--shown-policy",
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+        assert result.returncode == exit_code, (path, result.stdout, result.stderr)
+        if replayed:
+            assert json.loads(result.stdout)["replayed"] is True
+
+    def verify(path: Path, *, stored: bool, event: bool) -> None:
+        expected = json.loads(path.read_text())
+        model, effort = expected["model"], expected["effort"]
+        with closing(sqlite3.connect(db)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT * FROM metered_policies WHERE run=? AND model=? AND effort=?",
+                (run, model, effort),
+            ).fetchall()
+            assert len(rows) == int(stored)
+            if stored:
+                assert load_metered_policy(conn, run, model, effort) == {"run": run, **expected}
+            assert conn.execute(
+                "SELECT count(*) FROM events WHERE run=? AND id=?",
+                (run, f"metered-policy:{run}:{model}:{effort}"),
+            ).fetchone()[0] == int(event)
+
+    for suffix in ("astra62_medium", "fable_low", "sol_high", "sol_ultrafast_high"):
+        path = KEY_FIXTURES / f"k313_metered_{suffix}.json"
+        approve(path, 2)
+        verify(path, stored=False, event=False)
+
+    active = KEY_FIXTURES / "k313_metered_astra63_high.json"
+    approve(active, 0)
+    verify(active, stored=True, event=True)
+    approve(active, 0, replayed=True)
+    verify(active, stored=True, event=True)
+
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executescript((KEY_FIXTURES / "k313_seed_historical.sql").read_text())
+    for suffix in ("astra62_medium", "sol_high"):
+        path = KEY_FIXTURES / f"k313_metered_{suffix}.json"
+        verify(path, stored=True, event=False)
+        approve(path, 0, replayed=True)
+        verify(path, stored=True, event=False)
+    sol = KEY_FIXTURES / "k313_metered_sol_high.json"
+    changed = tmp_path / "changed.json"
+    changed.write_text(json.dumps({**json.loads(sol.read_text()), "input_usd_per_million": 2001}))
+    approve(changed, 2)
+    verify(sol, stored=True, event=False)

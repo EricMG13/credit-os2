@@ -31,10 +31,12 @@ from tools.dev_ledger import (
     connect,
     event,
     launch_run,
+    model_name_parts,
     parse_policy_json,
     policy_allows_client,
     policy_allows_route,
     settle_run,
+    writer_route,
 )
 from tools.dev_route import (
     Cohort,
@@ -624,6 +626,7 @@ def admit_dispatch(
         reserve=args.reserve,
         spec=digest(context.spec_path),
         plan=digest(context.plan_path),
+        role=route_data.role,
     )
 
     def admit(connection: sqlite3.Connection) -> None:
@@ -647,6 +650,10 @@ def admit_dispatch(
         allowed = policy_allows_route(policy, args.client, current_route)
         if not allowed or not selected.get("decision_id"):
             raise ValueError("resolved route is outside the approved policy")
+        if not writer_route(args.client, current_route):
+            raise ValueError("resolved route is not an admissible writer route")
+        if "sol" in model_name_parts(current_route["model"]):
+            raise ValueError("Sol requires ultrafast dispatch")
         event(
             connection,
             args.run,

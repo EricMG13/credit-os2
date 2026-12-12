@@ -14,8 +14,8 @@ LEDGER = Path(__file__).resolve().parents[1] / "tools" / "dev_ledger.py"
 BASE = {
     "client": "openchamber",
     "provider": "openai",
-    "model": "gpt-6.2-sol",
-    "effort": "medium",
+    "model": "gpt-6.3-astra",
+    "effort": "high",
     "input_usd_per_million": 0,
     "output_usd_per_million": 0,
     "max_output_tokens": 4000,

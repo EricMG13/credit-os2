@@ -446,7 +446,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         "unmetered": True,
         "routes": [
             {"client": "gemini", "model": "gemini-4-neon", "effort": "high"},
-            {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+            {"client": "codex", "model": "gpt-6-luna", "effort": "medium"},
         ],
     }
 
@@ -463,7 +463,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         cohort_path = tmp_path / f"cohort-{attempt}.json"
         cohort_path.write_text(cohort.model_dump_json())
         route = (
-            {"model": "gpt-6.2-astra", "effort": "high"}
+            {"model": "gpt-6-luna", "effort": "medium"}
             if task_family == "codex-task"
             else {"model": "gemini-4-neon", "effort": "high"}
         )
@@ -515,7 +515,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         authorized_policy, remaining = authorize_dispatch(db, codex_ctx)
         assert remaining == 60
         selected = admit_dispatch(db, codex_ctx, authorized_policy)
-        assert selected["route"] == {"model": "gpt-6.2-astra", "effort": "high"}
+        assert selected["route"] == {"model": "gpt-6-luna", "effort": "medium"}
         with pytest.raises(ValueError, match="outside the approved policy"), db:
             admit_dispatch(db, cross_ctx, authorized_policy)
         assert db.execute("SELECT count(*) FROM attempts").fetchone()[0] == 1
@@ -523,7 +523,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         for bad_raw in (
             (
                 '{"client": "gemini", "client": "codex", "max_attempt_seconds": 120, '
-                '"unmetered": true, "routes": [{"model": "gpt-6.2-astra", "effort": "high"}]}'
+                '"unmetered": true, "routes": [{"model": "gpt-6-luna", "effort": "medium"}]}'
             ),
             "{malformed",
         ):
@@ -572,3 +572,83 @@ def test_unapproved_worker_route_interrupts_before_more_rpc_reads(
     )
     assert turn == {"status": "interrupted"}
     assert rerouted and changes and receipt is not None
+
+
+@pytest.mark.parametrize(
+    "registry,stored",
+    [
+        ("astra63_high", False),
+        ("luna_medium", True),
+        ("sol_high", False),
+        ("luna_with_sol_canary", False),
+    ],
+)
+def test_k317_dispatch_admits_only_launchable_builder_routes(
+    tmp_path: Path, registry: str, stored: bool
+) -> None:
+    import argparse
+    import sqlite3
+    from contextlib import closing
+
+    from tools.dev_dispatch import DispatchContext, admit_dispatch, digest
+    from tools.dev_ledger import connect, start_run
+    from tools.dev_route import Cohort, ensure_registry_schema, resolve_route
+
+    fixtures = Path(__file__).parent / "fixtures" / "dev_ledger"
+    db_path = tmp_path / "run.sqlite"
+    policy_path = fixtures / "k317_policy.json"
+    sha = digest(policy_path)
+    policy = json.loads(policy_path.read_text())
+    cohort = Cohort.model_validate_json((fixtures / "k317_cohort_builder.json").read_bytes())
+    args = argparse.Namespace(
+        run="run",
+        attempt="attempt",
+        revision=1,
+        reserve=0,
+        client="codex",
+        base="0123456789abcdef0123456789abcdef01234567",
+        task="k317",
+    )
+    with closing(connect(db_path)) as db:
+        ensure_registry_schema(db)
+        db.executescript((fixtures / f"k317_registry_{registry}.sql").read_text())
+        start_run(db, argparse.Namespace(run="run", spec=sha, plan=sha, cap=0, workers=1))
+        context = DispatchContext(
+            args,
+            cohort,
+            resolve_route(db_path, cohort),
+            "",
+            tmp_path,
+            tmp_path,
+            {policy_path: sha},
+            policy_path,
+            policy_path,
+        )
+        if stored:
+            admit_dispatch(db, context, policy)
+        else:
+            with pytest.raises(ValueError), db:
+                admit_dispatch(db, context, policy)
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("SELECT id,role FROM attempts").fetchall() == (
+            [("attempt", "builder")] if stored else []
+        )
+        assert conn.execute("SELECT id FROM events WHERE kind='route-resolved'").fetchall() == (
+            [("route:attempt",)] if stored else []
+        )
+        assert conn.execute("SELECT id FROM events WHERE kind='launch'").fetchall() == (
+            [("launch:attempt",)] if stored else []
+        )
+        if registry == "luna_with_sol_canary":
+            assert conn.execute("SELECT canary_remaining FROM active_routes").fetchall() == [(5,)]
+            assert conn.execute("SELECT count(*) FROM canary_claims").fetchone() == (0,)
+
+
+def test_k317_reviewer_cohort_cannot_parse() -> None:
+    from pydantic import ValidationError
+
+    from tools.dev_route import Cohort
+
+    fixture = Path(__file__).parent / "fixtures" / "dev_ledger" / "k317_cohort_reviewer.json"
+    with pytest.raises(ValidationError, match="role"):
+        Cohort.model_validate_json(fixture.read_bytes())

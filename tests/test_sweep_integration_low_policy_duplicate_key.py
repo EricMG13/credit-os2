@@ -15,8 +15,8 @@ import pytest
 LEDGER = Path(__file__).resolve().parents[1] / "tools" / "dev_ledger.py"
 HEAD = (
     b'{"admission": "responses-v1", "approved_data": "synthetic-only", "client": "openchamber", '
-    b'"effort": "medium", "input_usd_per_million": 0, "max_input_tokens": 64000, '
-    b'"max_output_tokens": 4000, "model": "gpt-6.2-sol", "output_usd_per_million": 0, '
+    b'"effort": "high", "input_usd_per_million": 0, "max_input_tokens": 64000, '
+    b'"max_output_tokens": 4000, "model": "gpt-6.3-astra", "output_usd_per_million": 0, '
     b'"provider": "openai", '
 )
 

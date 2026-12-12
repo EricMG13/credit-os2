@@ -103,7 +103,13 @@ def test_recorded_worker_progress_appears_in_timeline_without_adding_a_decision(
         launch_run(
             db,
             argparse.Namespace(
-                run="run-1", id="worker-1", expected_revision=1, reserve=0, spec="s", plan="p"
+                run="run-1",
+                id="worker-1",
+                expected_revision=1,
+                reserve=0,
+                spec="s",
+                plan="p",
+                role="builder",
             ),
         )
         decision_run(
@@ -159,7 +165,7 @@ def test_rejected_launch_is_logged_once_and_resolves_on_same_attempt(tmp_path: P
 
     path = tmp_path / "dev.sqlite"
     args = argparse.Namespace(
-        run="run-1", id="A:1", expected_revision=1, reserve=0, spec="bad", plan="p"
+        run="run-1", id="A:1", expected_revision=1, reserve=0, spec="bad", plan="p", role="builder"
     )
     with connect(path) as db:
         start_run(db, argparse.Namespace(run="run-1", spec="s", plan="p", cap=0, workers=1))

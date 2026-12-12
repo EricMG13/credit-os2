@@ -37,7 +37,15 @@ def launch(path: Path, run: str, attempt: str, reserve: int, plan: str = "p") ->
         path,
         lambda db: launch_run(
             db,
-            ns(run=run, id=attempt, expected_revision=1, reserve=reserve, spec="s", plan=plan),
+            ns(
+                run=run,
+                id=attempt,
+                expected_revision=1,
+                reserve=reserve,
+                spec="s",
+                plan=plan,
+                role="builder",
+            ),
         ),
     )
 

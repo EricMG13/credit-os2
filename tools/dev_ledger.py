@@ -52,7 +52,7 @@ def connect(path: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS attempts (
             run TEXT NOT NULL REFERENCES runs(id), id TEXT NOT NULL,
             revision INTEGER NOT NULL, state TEXT NOT NULL, reserved INTEGER NOT NULL,
-            settled INTEGER, PRIMARY KEY(run, id)
+            settled INTEGER, role TEXT, PRIMARY KEY(run, id)
         );
         CREATE TABLE IF NOT EXISTS revalidated_attempts (
             run TEXT NOT NULL, attempt TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -98,6 +98,7 @@ def connect(path: Path) -> sqlite3.Connection:
     columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)")}
     if "base_sha" not in columns:
         db.execute("ALTER TABLE runs ADD COLUMN base_sha TEXT")
+    migrate_attempt_role(db)
     # A request can use any approved OpenAI model at any approved effort, so a run may hold
     # several rows. Migrate the single-row-per-run shape to one-row-per-(model, effort).
     policy_pk = [
@@ -130,6 +131,16 @@ def connect(path: Path) -> sqlite3.Connection:
             """
         )
     return db
+
+
+def migrate_attempt_role(db: sqlite3.Connection) -> None:
+    has_role = "SELECT 1 FROM pragma_table_info('attempts') WHERE name='role'"
+    if db.execute(has_role).fetchone() is not None:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute(has_role).fetchone() is None:
+            db.execute("ALTER TABLE attempts ADD COLUMN role TEXT")
 
 
 def emit(value: object) -> None:
@@ -265,7 +276,7 @@ def _route_matches_policy_item(
     client: str,
     route: Mapping[str, object],
 ) -> bool:
-    if not isinstance(item, Mapping) or not valid_route(item):
+    if not isinstance(item, Mapping) or not admissible_route(item):
         return False
     if item.get("model") != route.get("model") or item.get("effort") != route.get("effort"):
         return False
@@ -281,7 +292,7 @@ def policy_allows_route(
 ) -> bool:
     """Return True iff `policy` authorizes `route` for `client`."""
     clients = policy_clients(policy)
-    if client not in clients or not valid_route(route):
+    if client not in clients or not admissible_route(route):
         return False
     if "client" in route and route["client"] != client:
         return False
@@ -297,10 +308,11 @@ def _validate_policy_routes(policy: Mapping[str, object]) -> None:
     if (
         not isinstance(routes, list)
         or not routes
-        or not all(valid_route(route) for route in routes)
+        or not all(admissible_route(route) for route in routes)
     ):
         raise ValueError(
-            "allowlist valid model and effort pairs, with medium for Astra and high for Fable"
+            "allowlist valid model and effort pairs: only gpt-6.3-astra at medium or high "
+            "for Astra, medium or high for Fable, and only the default service tier"
         )
     allowed_clients = policy_clients(policy)
     if len(allowed_clients) > 1:
@@ -446,6 +458,9 @@ def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None
             }
         )
         return
+    route = {"model": body["model"], "effort": body["effort"]}
+    if not admissible_route(route) or "sol" in model_name_parts(route["model"]):
+        raise ValueError("metered policy requires an admissible default-tier route without Sol")
     db.execute(
         """INSERT INTO metered_policies VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
         (
@@ -588,21 +603,42 @@ def _valid_route_fields(route: Mapping[object, object]) -> bool:
     return isinstance(tier, str) and tier in SUPPORTED_SERVICE_TIERS
 
 
+def model_name_parts(model: object) -> list[str]:
+    return re.split(r"[^a-z]+", str(model).lower())
+
+
 def valid_route(route: object) -> bool:
     if not isinstance(route, Mapping) or not _valid_route_fields(route):
         return False
-    model_parts = re.split(r"[^a-z]+", str(route["model"]).lower())
+    model_parts = model_name_parts(route["model"])
     effort = str(route["effort"])
     service_tier = route.get("service_tier", "default")
     if service_tier in ("fast", "ultrafast") and (
         "astra" in model_parts or effort.lower() == "xhigh"
     ):
         return False
-    if "astra" in model_parts:
+    if "astra" in model_parts or "fable" in model_parts:
         return effort in ("medium", "high")
-    if "fable" in model_parts:
-        return effort == "high"
     return True
+
+
+def admissible_route(route: object) -> bool:
+    """Apply current admission rules while keeping stored routes decodable."""
+    if not isinstance(route, Mapping) or not valid_route(route):
+        return False
+    if route.get("service_tier", "default") != "default":
+        return False
+    model = route["model"]
+    return "astra" not in model_name_parts(model) or model == "gpt-6.3-astra"
+
+
+def writer_route(client: str, route: object) -> bool:
+    if not isinstance(route, Mapping) or not admissible_route(route):
+        return False
+    model = route["model"]
+    if "astra" in model_name_parts(model):
+        return False
+    return client != "codex" or model in ("gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra")
 
 
 def approve_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
@@ -628,6 +664,21 @@ def explain_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"decision": args.id, "revision": row["revision"], "payload": json.loads(row["payload"])})
 
 
+def eligible_revalidations(db: sqlite3.Connection, args: argparse.Namespace) -> sqlite3.Cursor:
+    return db.execute(
+        """SELECT a.id,a.role FROM attempts a LEFT JOIN revalidated_attempts r
+           ON (r.run,r.attempt)=(a.run,a.id) WHERE a.run=?
+           AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)<=?
+           AND NOT EXISTS (SELECT 1 FROM decisions d JOIN events e
+               ON e.run=d.run AND e.id='decision:'||d.id AND e.kind='decision'
+               WHERE d.run=a.run AND d.revision>COALESCE(r.revision,a.revision)
+               AND d.revision<=? AND NOT (COALESCE(json_extract(d.payload,'$.action'),'')
+               IN ('pause','resume') AND json_extract(d.payload,'$.supersedes') IS NULL
+               AND json_extract(d.payload,'$.choice') IS NULL))""",
+        (args.run, args.expected_revision, args.expected_revision),
+    )
+
+
 def revalidate_attempts(
     db: sqlite3.Connection, args: argparse.Namespace, payload: dict[str, Any]
 ) -> None:
@@ -638,31 +689,50 @@ def revalidate_attempts(
         raise ValueError("record why the listed attempts' assumptions still hold")
     if not isinstance(attempts, list) or not attempts:
         raise ValueError("revalidated_attempts must be a non-empty list of attempt IDs")
+    eligible = {row["id"] for row in eligible_revalidations(db, args)}
     for attempt in attempts:
         if not isinstance(attempt, str) or not attempt.strip():
             raise ValueError("supply an attempt ID for each revalidation")
-        cursor = db.execute(
-            """INSERT INTO revalidated_attempts(run,attempt,revision)
-               SELECT a.run,a.id,? FROM attempts a LEFT JOIN revalidated_attempts r
-               ON (r.run,r.attempt)=(a.run,a.id) WHERE a.run=? AND a.id=?
-               AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)<=?
-               AND NOT EXISTS (SELECT 1 FROM decisions d JOIN events e
-                   ON e.run=d.run AND e.id='decision:'||d.id AND e.kind='decision'
-                   WHERE d.run=a.run AND d.revision>COALESCE(r.revision,a.revision)
-                   AND d.revision<=? AND NOT (COALESCE(json_extract(d.payload,'$.action'),'')
-                   IN ('pause','resume') AND json_extract(d.payload,'$.supersedes') IS NULL
-                   AND json_extract(d.payload,'$.choice') IS NULL))
-               ON CONFLICT(run,attempt) DO UPDATE SET revision=excluded.revision""",
-            (
-                args.expected_revision + 1,
-                args.run,
-                attempt,
-                args.expected_revision,
-                args.expected_revision,
-            ),
-        )
-        if cursor.rowcount != 1:
+        if attempt not in eligible:
             raise ValueError(f"attempt {attempt!r} is ineligible or duplicated")
+        eligible.remove(attempt)
+        db.execute(
+            """INSERT INTO revalidated_attempts(run,attempt,revision) VALUES(?,?,?)
+               ON CONFLICT(run,attempt) DO UPDATE SET revision=excluded.revision""",
+            (args.run, attempt, args.expected_revision + 1),
+        )
+
+
+def validate_switch_fields(payload: Mapping[str, object]) -> None:
+    ruling = payload.get("ruling")
+    if not isinstance(ruling, str) or not ruling.strip():
+        raise ValueError("owner route switch requires a ruling")
+    for field in ("previous", "selected"):
+        route = payload.get(field)
+        if not isinstance(route, str) or not re.fullmatch(r"[^/\s]+(?:/[^/\s]+){2,3}", route):
+            raise ValueError(f"{field} must be route text in client/model/effort[/tier] form")
+    if type(payload.get("epoch")) not in (str, int):
+        raise ValueError("owner route switch epoch must be a string or an integer")
+    digest = payload.get("policy_sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("owner route switch requires a lowercase SHA-256 policy digest")
+
+
+def carry_attempts_across_decision(
+    db: sqlite3.Connection, args: argparse.Namespace, kind: str, payload: dict[str, Any]
+) -> None:
+    action = payload.get("action")
+    if action == "owner-route-switch":
+        validate_switch_fields(payload)
+    if "revalidated_attempts" in payload:
+        if kind == "note" or action in ("pause", "resume"):
+            raise ValueError("only a redirect can revalidate attempts")
+        revalidate_attempts(db, args, payload)
+    # Revalidated attempts have moved to the next revision inside this transaction.
+    if action == "owner-route-switch" and any(
+        row["role"] != "reviewer" for row in eligible_revalidations(db, args)
+    ):
+        raise ValueError("owner route switch must revalidate every eligible builder attempt")
 
 
 def validate_progress(db: sqlite3.Connection, run: str, payload: dict[str, Any]) -> None:
@@ -724,10 +794,7 @@ def decision_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
             "a note cannot supersede a decision, which would leave its work acceptable; "
             "record the redirect with the decision command"
         )
-    if "revalidated_attempts" in payload:
-        if kind == "note" or action in ("pause", "resume"):
-            raise ValueError("only a redirect can revalidate attempts")
-        revalidate_attempts(db, args, payload)
+    carry_attempts_across_decision(db, args, kind, payload)
     if action in ("pause", "resume"):
         current, target = ("approved", "paused") if action == "pause" else ("paused", "approved")
         changed = db.execute(
@@ -799,6 +866,8 @@ def launch_run(
 ) -> None:
     if args.reserve < 0:
         raise ValueError("reservation must be non-negative")
+    if args.role not in ("builder", "reviewer"):
+        raise ValueError("attempt role must be builder or reviewer")
     db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM runs WHERE id=?", (args.run,)).fetchone()
     accounting = db.execute(
@@ -824,8 +893,8 @@ def launch_run(
     if admit is not None:
         admit(db)
     db.execute(
-        "INSERT INTO attempts VALUES(?,?,?,?,?,NULL)",
-        (args.run, args.id, args.expected_revision, "active", args.reserve),
+        "INSERT INTO attempts(run,id,revision,state,reserved,role) VALUES(?,?,?,?,?,?)",
+        (args.run, args.id, args.expected_revision, "active", args.reserve, args.role),
     )
     event(db, args.run, f"launch:{args.id}", "launch", {"reserve": args.reserve})
     db.commit()
@@ -1165,6 +1234,14 @@ def commit_tree(sha: str) -> str:
     ).strip()
 
 
+def require_non_reviewer_attempt(db: sqlite3.Connection, run: str, attempt: str) -> None:
+    reviewer = db.execute(
+        "SELECT 1 FROM attempts WHERE run=? AND id=? AND role='reviewer'", (run, attempt)
+    ).fetchone()
+    if reviewer is not None:
+        raise ValueError("reviewer attempts cannot be accepted or merged")
+
+
 def merged_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if not args.target.startswith("refs/remotes/origin/"):
         raise ValueError("supply the freshly fetched origin target ref")
@@ -1174,6 +1251,7 @@ def merged_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     subprocess.run(["git", "check-ref-format", args.target], check=True)
     subprocess.run(["git", "merge-base", "--is-ancestor", args.merged_sha, args.target], check=True)
     db.execute("BEGIN IMMEDIATE")
+    require_non_reviewer_attempt(db, args.run, args.id)
     accepted = db.execute(
         "SELECT result FROM events WHERE run=? AND id=?", (args.run, f"accept:{args.id}")
     ).fetchone()
@@ -1200,6 +1278,7 @@ def merged_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 
 def accept_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     db.execute("BEGIN IMMEDIATE")
+    require_non_reviewer_attempt(db, args.run, args.id)
     observed = db.execute(
         "SELECT result FROM events WHERE run=? AND id=?", (args.run, f"observed:{args.id}")
     ).fetchone()
@@ -1336,6 +1415,7 @@ def arguments() -> argparse.Namespace:
     attempt.add_argument("reserve", type=int)
     attempt.add_argument("spec")
     attempt.add_argument("plan")
+    attempt.add_argument("--role", choices=("builder", "reviewer"), required=True)
     sub.add_parser("recover").add_argument("run")
     status = sub.add_parser("status")
     status.add_argument("run")

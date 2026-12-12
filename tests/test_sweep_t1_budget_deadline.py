@@ -27,7 +27,7 @@ def setup(db: Path) -> None:
     """Runs A and B share a project cap of 1000; A holds 800 reserved."""
     assert call(db, "start", "A", "s", "p", 1000, 2).returncode == 0
     assert call(db, "start", "B", "s", "p", 1000, 2).returncode == 0
-    assert call(db, "launch", "A", "a1", 1, 800, "s", "p").returncode == 0
+    assert call(db, "launch", "A", "a1", 1, 800, "s", "p", "--role", "builder").returncode == 0
 
 
 def row(db: Path, sql: str) -> tuple[object, ...]:

@@ -177,7 +177,7 @@ def seed_worker_ledger(db_path: Path, event: ReviewEvent, *, merged: bool = Fals
                 (event.run_id, f"{suffix}:{event.attempt_id}", kind, payload, timestamp),
             )
         ledger.execute(
-            "INSERT INTO attempts VALUES(?,?,?,?,?,?)",
+            "INSERT INTO attempts(run,id,revision,state,reserved,settled) VALUES(?,?,?,?,?,?)",
             (event.run_id, event.attempt_id, 1, "accepted", 0, 0),
         )
         if merged:
@@ -639,8 +639,8 @@ def test_verified_high_escape_stops_live_canary(
 
 def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: Path) -> None:
     db_path = tmp_path / "dev.sqlite"
-    astra_med = {"model": "gpt-6.2-astra", "effort": "medium"}
-    astra_high = {"model": "gpt-6.2-astra", "effort": "high"}
+    luna_medium = {"model": "gpt-6-luna", "effort": "medium"}
+    sol_high = {"model": "gpt-6.2-sol", "effort": "high"}
     gemini_route = {"model": "gemini-4-neon", "effort": "high"}
     dispatch_policy = json.dumps(
         {
@@ -648,8 +648,8 @@ def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: 
             "clients": ["gemini", "codex"],
             "routes": [
                 {"client": "gemini", **gemini_route},
-                {"client": "codex", **astra_med},
-                {"client": "codex", **astra_high},
+                {"client": "codex", **luna_medium},
+                {"client": "codex", **sol_high},
             ],
             "max_attempt_seconds": 100,
             "unmetered": True,
@@ -670,9 +670,9 @@ def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: 
         )
         for idx, (cohort_client, inc, chal) in enumerate(
             [
-                ("codex", astra_med, astra_high),
-                ("codex", astra_med, gemini_route),
-                ("claude", astra_med, astra_high),
+                ("codex", luna_medium, sol_high),
+                ("codex", luna_medium, gemini_route),
+                ("claude", luna_medium, sol_high),
             ],
             1,
         ):
@@ -698,15 +698,15 @@ def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: 
             run_id="run-1",
             approval_decision_id="D-APPROVE-1",
             cohort=COHORT,
-            incumbent=Route(**astra_med),
-            challenger=Route(**astra_high),
+            incumbent=Route(**luna_medium),
+            challenger=Route(**sol_high),
         )
-        assert approved_route_policy(ledger, valid_policy).challenger == Route(**astra_high)
+        assert approved_route_policy(ledger, valid_policy).challenger == Route(**sol_high)
         cross_client = RoutePolicy(
             run_id="run-1",
             approval_decision_id="D-APPROVE-2",
             cohort=COHORT,
-            incumbent=Route(**astra_med),
+            incumbent=Route(**luna_medium),
             challenger=Route(**gemini_route),
         )
         with pytest.raises(ValueError, match="outside the approved model and effort allowlist"):
@@ -715,16 +715,16 @@ def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: 
             run_id="run-1",
             approval_decision_id="D-APPROVE-3",
             cohort=COHORT.model_copy(update={"client": "claude"}),
-            incumbent=Route(**astra_med),
-            challenger=Route(**astra_high),
+            incumbent=Route(**luna_medium),
+            challenger=Route(**sol_high),
         )
         with pytest.raises(ValueError, match="outside the approved subscription run"):
             approved_route_policy(ledger, unapproved_client)
 
         for bad_raw in (
             (
-                '{"client": "gemini", "client": "codex", "routes": [{"model": "gpt-6.2-astra", '
-                '"effort": "medium"}, {"model": "gpt-6.2-astra", "effort": "high"}], '
+                '{"client": "gemini", "client": "codex", "routes": [{"model": "gpt-6-luna", '
+                '"effort": "medium"}, {"model": "gpt-6.2-sol", "effort": "high"}], '
                 '"max_attempt_seconds": 100, "unmetered": true}'
             ),
             "{malformed",

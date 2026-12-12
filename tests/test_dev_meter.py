@@ -64,7 +64,7 @@ def add_metered_policy(
 def add_attempt(db: Path, run: str = "run-a", attempt: str = "a", reserved: int = 100) -> None:
     with sqlite3.connect(db) as conn:
         conn.execute(
-            "INSERT INTO attempts VALUES(?,?,?,?,?,NULL)",
+            "INSERT INTO attempts(run,id,revision,state,reserved,settled) VALUES(?,?,?,?,?,NULL)",
             (run, attempt, 1, "active", reserved),
         )
 
@@ -326,7 +326,7 @@ def test_metered_policy_validation_refuses_bad_routes(tmp_path: Path) -> None:
     policy = {
         "client": "openchamber",
         "provider": "openai",
-        "model": "gpt-6.2-sol-ultrafast",
+        "model": "gpt-6.3-astra",
         "effort": "high",
         "input_usd_per_million": 8_000,
         "output_usd_per_million": 12_000,
