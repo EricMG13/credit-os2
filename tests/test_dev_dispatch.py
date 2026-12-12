@@ -487,6 +487,8 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
             db=db_path,
             base=base,
             task=attempt,
+            service_tier=None,
+            candidate=None,
         )
         return DispatchContext(
             args,
@@ -615,6 +617,8 @@ def test_k317_dispatch_admits_only_launchable_builder_routes(
         client="codex",
         base="0123456789abcdef0123456789abcdef01234567",
         task="k317",
+        service_tier=None,
+        candidate=None,
     )
     with closing(connect(db_path)) as db:
         ensure_registry_schema(db)
@@ -715,6 +719,8 @@ def k317_dispatch_args(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed, ro
         plan=doc,
         prompt=doc,
         cohort=ROUTE_FIXTURES / "inputs" / f"cohort_k317_{role}.json",
+        service_tier=None,
+        candidate=None,
     )
     with closing(connect(db_path)) as db, db:
         ensure_registry_schema(db)
@@ -771,3 +777,676 @@ def test_k317_dispatch_refuses_sol_without_ultrafast(k317_dispatch_args):
             assert snap(db_path) == before
         assert db.execute("SELECT * FROM attempts").fetchall() == []
         assert db.execute("SELECT * FROM events ORDER BY run,id").fetchall() == events_before
+
+
+DISPATCH_FIXTURES = Path(__file__).parent / "fixtures" / "dev_dispatch"
+LUNA = "gpt-6-luna", "medium"
+SOL = "gpt-6.2-sol", "high"
+SOL_REVIEW = "gpt-6.2-sol", "xhigh"
+
+
+class DispatchCase:
+    def __init__(self, db, worker, approval, role):
+        self.db = db
+        self.worker = worker.resolve()
+        self.base, self.policy, doc, cohort = approval
+        self.role = role
+        self.processes = []
+        self.response = "sol_high_observed_ultrafast"
+        self.notification = None
+        self.argv = ["dev_dispatch"]
+        options = {
+            "db": db,
+            "registry": db,
+            "cohort": cohort,
+            "run": "run",
+            "attempt": "a1",
+            "revision": 1,
+            "base": self.base,
+            "reserve": 0,
+            "spec": doc,
+            "plan": doc,
+            "prompt": doc,
+            "cwd": worker,
+            "client": "codex",
+            "timeout": 60,
+        }
+        for option, value in options.items():
+            self.argv.extend((f"--{option}", str(value)))
+
+    def fixture(self, name):
+        return json.loads(
+            (DISPATCH_FIXTURES / f"{name}.json")
+            .read_text()
+            .replace('"/fixture/worker"', json.dumps(str(self.worker)))
+        )
+
+    def messages(self, method):
+        return [
+            msg for process in self.processes for msg in process.captured if msg["method"] == method
+        ]
+
+    def compare_catalogue(self, expected):
+        processes = [
+            p for p in self.processes if any(m["method"] == "model/list" for m in p.captured)
+        ]
+        assert len(processes) == int(expected)
+        if expected:
+            assert [msg["method"] for msg in processes[0].captured] == [
+                "initialize",
+                "initialized",
+                "model/list",
+                "model/list",
+            ]
+            requests = self.messages("model/list")
+            assert [msg.get("params", {}).get("cursor") for msg in requests] == [
+                None,
+                "fixture-cursor-page-2",
+            ]
+
+    def compare_approval(self, db):
+        assert db.execute("SELECT policy FROM dispatch_policies").fetchall() == [(self.policy,)]
+
+    def compare_refusal(self, db):
+        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
+        for kind in ("route-resolved", "launch", "worker-result"):
+            assert db.execute("SELECT count(*) FROM events WHERE kind=?", (kind,)).fetchone() == (
+                0,
+            )
+        for method in ("thread/start", "turn/start"):
+            assert self.messages(method) == []
+        self.compare_approval(db)
+
+    def compare_attempt(self, db, output, decision, route, tiers):
+        rc, req, obs = tiers
+        assert db.execute("SELECT run,id,role,state FROM attempts").fetchall() == [
+            ("run", "a1", self.role, "settled")
+        ]
+        assert db.execute("SELECT id FROM events WHERE run='run' AND kind='launch'").fetchall() == [
+            ("launch:a1",)
+        ]
+        resolved = self.event(db, "route:a1", "route-resolved")
+        assert (
+            resolved["decision_id"],
+            resolved["model"],
+            resolved["effort"],
+            resolved["role"],
+        ) == (
+            decision,
+            *route,
+            self.role,
+        )
+        if self.role == "builder":
+            assert "candidate_sha" not in resolved
+        else:
+            assert resolved["candidate_sha"] == self.base
+        observed = self.event(db, "observed:a1", "worker-result")
+        for result in (output, observed):
+            assert (
+                result["returncode"],
+                result["requested_service_tier"],
+                result["observed_service_tier"],
+            ) == (rc, req, obs)
+        return observed
+
+    @staticmethod
+    def event(db, event_id, kind):
+        rows = db.execute(
+            "SELECT result FROM events WHERE run='run' AND id=? AND kind=?", (event_id, kind)
+        ).fetchall()
+        assert len(rows) == 1
+        return json.loads(rows[0][0])
+
+
+class DispatchServer(FakeProcess):
+    def __init__(self, case):
+        super().__init__([])
+        self.case = case
+        self.captured = []
+        self.stdin.write = self.receive
+
+    def poll(self):
+        return 0
+
+    def wait(self, timeout):
+        return 0
+
+    def receive(self, line):
+        message = json.loads(line)
+        self.captured.append(message)
+        if "id" not in message:
+            return len(line)
+        method = message["method"]
+        body = {
+            "initialize": "initialize_response",
+            "account/read": "account_read_response",
+            "thread/start": f"thread_start_response_{self.case.response}",
+            "turn/start": "turn_start_response",
+        }.get(method)
+        if method == "model/list":
+            cursor = message.get("params", {}).get("cursor")
+            body = {None: "model_list_page1", "fixture-cursor-page-2": "model_list_page2"}.get(
+                cursor
+            )
+        reply = {"id": message["id"]}
+        if body is None:
+            reply["error"] = {"code": -32601, "message": "unexpected method or cursor"}
+        else:
+            reply["result"] = self.case.fixture(body)
+        messages = [reply]
+        if method == "turn/start":
+            if self.case.notification is not None:
+                messages.append(
+                    self.case.fixture(f"thread_settings_updated_{self.case.notification}")
+                )
+            messages.append(self.case.fixture("turn_completed"))
+        self.stdout.messages.extend(b"".join(json.dumps(msg).encode() + b"\n" for msg in messages))
+        return len(line)
+
+
+@pytest.fixture
+def dispatch_case(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from contextlib import closing
+
+    from tools import dev_dispatch
+    from tools.dev_ledger import connect, start_run
+    from tools.dev_route import ensure_registry_schema
+
+    coordinator = tmp_path / "coordinator"
+    worker = tmp_path / "worker"
+    subprocess.run(["git", "init", "-q", str(coordinator)], check=True)
+    dispatch_commit(coordinator, "base")
+    base = subprocess.check_output(
+        ["git", "-C", str(coordinator), "rev-parse", "HEAD"], text=True
+    ).strip()
+    for command in (
+        ["remote", "add", "origin", "https://github.com/ericmg13/credit-os2"],
+        ["update-ref", "refs/remotes/origin/main", base],
+        ["worktree", "add", "-q", "--detach", str(worker), base],
+    ):
+        subprocess.run(["git", "-C", str(coordinator), *command], check=True)
+    monkeypatch.setattr(dev_dispatch, "__file__", str(coordinator / "tools" / "dev_dispatch.py"))
+    db_path = tmp_path / "dispatch.sqlite"
+    doc = tmp_path / "approved.md"
+    doc.write_text("approved fixture")
+    sha = dev_dispatch.digest(doc)
+
+    def setup(seed, *, role="builder", k317=False):
+        fixture_root = ROUTE_FIXTURES if k317 else DISPATCH_FIXTURES
+        policy_path = (
+            ROUTE_FIXTURES.parent / "dev_ledger" / "k317_policy.json"
+            if k317
+            else DISPATCH_FIXTURES / "inputs" / "policy.json"
+        )
+        policy = policy_path.read_text()
+        with closing(connect(db_path)) as db, db:
+            ensure_registry_schema(db)
+            start_run(
+                db,
+                Namespace(
+                    run="run",
+                    spec=sha,
+                    plan=sha,
+                    cap=0,
+                    workers=4,
+                    base_sha=base,
+                    policy=policy,
+                ),
+            )
+            db.executescript((fixture_root / "seeds" / f"{seed}.sql").read_text())
+        cohort_file = "cohort_k317_builder.json" if k317 else f"cohort_{role}.json"
+        cohort = fixture_root / "inputs" / cohort_file
+        case = DispatchCase(db_path, worker, (base, policy, doc, cohort), role)
+        install_dispatch_server(case, monkeypatch)
+        return case
+
+    return setup
+
+
+def dispatch_commit(repo, message):
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            message,
+        ],
+        check=True,
+    )
+
+
+def install_dispatch_server(case, monkeypatch):
+    from types import SimpleNamespace
+
+    from tools import dev_dispatch
+
+    def popen(command, **kwargs):
+        if command[0] == "git":
+            return subprocess.Popen(command, **kwargs)
+        assert command == ["codex", "app-server", "--listen", "stdio://"]
+        process = DispatchServer(case)
+        case.processes.append(process)
+        return process
+
+    def select(readers, *_args):
+        return readers, [], []
+
+    def read(_fd, size):
+        buffer = case.processes[-1].stdout.messages
+        chunk = bytes(buffer[:size])
+        del buffer[:size]
+        return chunk
+
+    def killpg(_pid, _sig):
+        return None
+
+    monkeypatch.setattr(
+        dev_dispatch,
+        "subprocess",
+        SimpleNamespace(
+            **{
+                **vars(subprocess),
+                "Popen": popen,
+            }
+        ),
+    )
+    monkeypatch.setattr(dev_dispatch, "select", SimpleNamespace(select=select))
+    monkeypatch.setattr(dev_dispatch, "os", SimpleNamespace(read=read, killpg=killpg))
+
+
+def run_dispatch_cli(case, monkeypatch, capsys, *, tier=None, candidate=None):
+    from tools import dev_dispatch
+
+    flags = []
+    if tier is not None:
+        flags += ["--service-tier", tier]
+    if candidate is not None:
+        flags += ["--candidate", candidate]
+    monkeypatch.setattr("sys.argv", case.argv + flags)
+    capsys.readouterr()
+    returncode = dev_dispatch.main()
+    output = capsys.readouterr()
+    if returncode == 2:
+        refusal = json.loads(output.err.splitlines()[-1])
+        assert refusal["ok"] is False
+        return returncode, refusal
+    return returncode, json.loads(output.out)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(
+            (
+                "b_luna_sol_canary",
+                "T2-B-SC",
+                SOL,
+                "ultrafast",
+                "ultrafast",
+                "thread_start_sol_ultrafast",
+            ),
+            id="K7.8-a_K7.9-3",
+        ),
+        pytest.param(
+            ("b_sol", "T2-B-SOL", SOL, "ultrafast", "ultrafast", "thread_start_sol_ultrafast"),
+            id="K7.8-b_K7.10-1",
+        ),
+        pytest.param(
+            ("b_luna", "T2-B-LUNA", LUNA, None, None, "thread_start_untiered"),
+            id="K7.8-c_K7.9-7_K7.10-4",
+        ),
+        pytest.param(
+            ("b_luna", "T2-B-LUNA", LUNA, "priority", "priority", "thread_start_untiered"),
+            id="K7.9-6",
+        ),
+    ],
+)
+def test_dispatch_tier_requests(dispatch_case, monkeypatch, capsys, scenario):
+    seed, decision, route, tier, obs, golden = scenario
+    case = dispatch_case(seed)
+    if seed == "b_luna":
+        case.response = f"luna_medium_observed_{obs or 'null'}"
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier=tier)
+        assert rc == 0
+        case.compare_attempt(db, output, decision, route, (0, tier, obs))
+        case.compare_catalogue(tier is not None)
+        expected = case.fixture(golden)
+        if tier == "priority":
+            expected["params"]["serviceTier"] = "priority"
+        assert case.messages("thread/start") == [expected]
+        if seed == "b_luna_sol_canary":
+            assert db.execute("SELECT canary_remaining FROM active_routes").fetchall() == [(4,)]
+            claims = db.execute("SELECT cohort,attempt_id,route,decision_id FROM canary_claims")
+            assert [
+                (key, json.loads(attempt), json.loads(route_json), claim)
+                for key, attempt, route_json, claim in claims
+            ] == [
+                (
+                    "cdf0f0de68e4c9c6e9b0398f7a4fd57c940c7b4d5a8c3feff1a454683bef4d0f",
+                    ["run", "a1"],
+                    {"model": "gpt-6.2-sol", "effort": "high"},
+                    "T2-B-SC",
+                )
+            ]
+        elif seed == "b_sol":
+            assert snap(case.db) == before
+            case.compare_approval(db)
+            assert find_dispatch_tier_text(db) == [("events", ("run", "observed:a1"))]
+
+
+def find_dispatch_tier_text(db):
+    found = []
+    for (table,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name"):
+        name = '"' + table.replace('"', '""') + '"'
+        for row in db.execute(f"SELECT * FROM {name}"):
+            if any(isinstance(value, str) and "ultrafast" in value for value in row):
+                found.append((table, row[:2]))
+    return found
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(("b_luna", "builder", "ultrafast", "catalogue"), id="K7.9-1"),
+        pytest.param(("b_sol_luna_canary", "builder", "ultrafast", "catalogue"), id="K7.9-2"),
+        pytest.param(("b_sol", "builder", None, "Sol requires ultrafast dispatch"), id="K7.9-8"),
+        pytest.param(
+            ("b_sol", "builder", "priority", "Sol requires ultrafast dispatch"), id="K7.9-9"
+        ),
+        pytest.param(
+            ("r_sol_xhigh", "reviewer", None, "Sol requires ultrafast dispatch"), id="K7.9-10"
+        ),
+        pytest.param(
+            ("r_sol_xhigh", "reviewer", "priority", "Sol requires ultrafast dispatch"), id="K7.9-11"
+        ),
+        pytest.param(
+            ("b_luna_sol_canary", "builder", None, "Sol requires ultrafast dispatch"), id="K7.9-12"
+        ),
+        pytest.param(("r_astra63_high", "reviewer", "priority", "Astra"), id="K7.10-7"),
+    ],
+)
+def test_dispatch_refuses_ineligible_tier(dispatch_case, monkeypatch, capsys, scenario):
+    seed, role, tier, message = scenario
+    case = dispatch_case(seed, role=role)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        rc, output = run_dispatch_cli(
+            case,
+            monkeypatch,
+            capsys,
+            tier=tier,
+            candidate=case.base if role == "reviewer" else None,
+        )
+        assert rc == 2
+        assert message in output["error"]
+        case.compare_refusal(db)
+        case.compare_catalogue(tier is not None)
+        assert snap(case.db) == before
+        if tier is None:
+            assert not case.processes
+        if seed in ("b_luna_sol_canary", "b_sol_luna_canary"):
+            assert db.execute("SELECT canary_remaining FROM active_routes").fetchall() == [(5,)]
+            assert db.execute("SELECT count(*) FROM canary_claims").fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(
+            ("b_sol", "race_b_luna_canary_start", "ultrafast", "T2-B-RACE-LC"), id="K7.9-4"
+        ),
+        pytest.param(("b_luna", "race_b_terra_canary_start", None, "T2-B-RACE-TC"), id="K7.9-4s"),
+    ],
+)
+def test_dispatch_refuses_canary_changed_before_admission(
+    dispatch_case, monkeypatch, capsys, scenario
+):
+    seed, race, tier, decision = scenario
+    import sqlite3
+    from contextlib import closing
+
+    from tools import dev_dispatch
+
+    case = dispatch_case(seed)
+    original = dev_dispatch.admit_dispatch
+    snapshots = []
+
+    def admit(db, context, policy):
+        with closing(sqlite3.connect(case.db)) as second, second:
+            second.executescript((DISPATCH_FIXTURES / "seeds" / f"{race}.sql").read_text())
+        snapshots.append(snap(case.db))
+        return original(db, context, policy)
+
+    monkeypatch.setattr(dev_dispatch, "admit_dispatch", admit)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier=tier)
+        assert rc == 2
+        assert output["error"] == "route changed while worker admission was pending"
+        case.compare_refusal(db)
+        assert snapshots == [snap(case.db)]
+        assert db.execute(
+            "SELECT canary_remaining,canary_decision_id FROM active_routes"
+        ).fetchall() == [(5, decision)]
+        assert db.execute("SELECT count(*) FROM canary_claims").fetchone() == (0,)
+        if tier is None:
+            case.compare_catalogue(False)
+            assert not case.processes
+
+
+def test_dispatch_unknown_tier_is_argparse_error(dispatch_case, monkeypatch, capsys):
+    case = dispatch_case("b_luna")
+    with held_reader(case.db) as db:
+        with pytest.raises(SystemExit) as error:
+            run_dispatch_cli(case, monkeypatch, capsys, tier="turbo")
+        assert error.value.code == 2
+        assert "invalid choice: 'turbo'" in capsys.readouterr().err
+        assert not case.processes
+        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
+        assert db.execute("SELECT run,id,kind FROM events").fetchall() == [("run", "start", "run")]
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(("ultrafast", "b_sol", "T2-B-SOL", SOL, "priority", 125), id="K7.10-2"),
+        pytest.param((None, "b_luna", "T2-B-LUNA", LUNA, "priority", 125), id="K7.10-3"),
+        pytest.param((None, "b_luna", "T2-B-LUNA", LUNA, "default", 0), id="K7.10-5"),
+        pytest.param(("ultrafast", "b_sol", "T2-B-SOL", SOL, None, 0), id="K7.10-5s"),
+    ],
+)
+def test_dispatch_observes_initial_tier(dispatch_case, monkeypatch, capsys, scenario):
+    tier, seed, decision, route, obs, rc = scenario
+    case = dispatch_case(seed)
+    prefix = "sol_high" if seed == "b_sol" else "luna_medium"
+    case.response = f"{prefix}_observed_{obs or 'null'}"
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        returned, output = run_dispatch_cli(case, monkeypatch, capsys, tier=tier)
+        assert returned == rc
+        event = case.compare_attempt(db, output, decision, route, (rc, tier, obs))
+        assert snap(case.db) == before
+        case.compare_catalogue(tier is not None)
+        assert len(case.messages("thread/start")) == 1
+        if rc == 125:
+            assert output["error"] == event["error"]
+            assert event["error"] is not None
+            assert not case.messages("turn/start")
+        else:
+            assert len(case.messages("turn/start")) == 1
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(("sol_tier_priority", "priority", 125), id="K7.10-6"),
+        pytest.param(("sol_tier_ultrafast", "ultrafast", 0), id="K7.10-6c-equal"),
+        pytest.param(("sol_tier_null", None, 0), id="K7.10-6c-null"),
+        pytest.param(("luna_tier_priority", "priority", 125), id="K7.10-6u-priority"),
+        pytest.param(("luna_tier_default", "default", 0), id="K7.10-6u-default"),
+    ],
+)
+def test_dispatch_observes_mid_turn_tier(dispatch_case, monkeypatch, capsys, scenario):
+    notification, seen, rc = scenario
+    sol = notification.startswith("sol")
+    case = dispatch_case("b_sol" if sol else "b_luna")
+    case.notification = notification
+    tier = "ultrafast" if sol else None
+    if not sol:
+        case.response = "luna_medium_observed_null"
+    with held_reader(case.db) as db:
+        returned, output = run_dispatch_cli(case, monkeypatch, capsys, tier=tier)
+        assert returned == rc
+        case.compare_attempt(
+            db,
+            output,
+            "T2-B-SOL" if sol else "T2-B-LUNA",
+            SOL if sol else LUNA,
+            (rc, tier, tier),
+        )
+        if rc == 125:
+            assert output["error"] == "Worker interrupted after the approved route changed"
+            assert len(output["reroutes"]) == 1
+            assert output["reroutes"][0]["serviceTier"] == seen
+        else:
+            assert output["reroutes"] == []
+
+
+@pytest.mark.parametrize(
+    "seed,decision",
+    [
+        pytest.param("k317_sol_incumbent", "K317-S", id="K7.11-2"),
+        pytest.param("k317_sol_canary_over_luna", "K317-C", id="K7.11-3"),
+    ],
+)
+def test_k317_sol_dispatch_with_ultrafast(dispatch_case, monkeypatch, capsys, seed, decision):
+    case = dispatch_case(seed, k317=True)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+        assert rc == 0
+        case.compare_attempt(db, output, decision, SOL, (0, "ultrafast", "ultrafast"))
+        assert case.messages("thread/start") == [case.fixture("thread_start_sol_ultrafast")]
+        if decision == "K317-C":
+            assert db.execute("SELECT canary_remaining FROM active_routes").fetchall() == [(4,)]
+            assert db.execute("SELECT decision_id FROM canary_claims").fetchall() == [(decision,)]
+
+
+def test_dispatch_reviewer_runs_at_candidate_and_cannot_be_accepted(
+    dispatch_case, monkeypatch, capsys
+):
+    import sys
+
+    case = dispatch_case("r_sol_xhigh", role="reviewer")
+    case.response = "sol_xhigh_observed_ultrafast"
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(
+            case, monkeypatch, capsys, tier="ultrafast", candidate=case.base
+        )
+        assert rc == 0
+        case.compare_attempt(db, output, "T2-R-SOL", SOL_REVIEW, (0, "ultrafast", "ultrafast"))
+        (request,) = case.messages("thread/start")
+        params = request["params"]
+        assert (
+            params["model"],
+            params["config"]["model_reasoning_effort"],
+            params["serviceTier"],
+        ) == (
+            *SOL_REVIEW,
+            "ultrafast",
+        )
+        accepted = subprocess.run(
+            [
+                sys.executable,
+                "tools/dev_ledger.py",
+                "--db",
+                str(case.db),
+                "accept",
+                "run",
+                "a1",
+                "1",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert accepted.returncode == 2
+        assert "reviewer" in json.loads(accepted.stderr)["error"]
+        assert db.execute("SELECT state FROM attempts").fetchall() == [("settled",)]
+        assert db.execute("SELECT id FROM events WHERE id='accept:a1'").fetchall() == []
+
+
+@pytest.mark.parametrize(
+    "condition,message",
+    [
+        pytest.param("absent", "candidate", id="K7.11-5a"),
+        pytest.param("later", "candidate", id="K7.11-5b"),
+        pytest.param("attached", "detached", id="K7.11-5c"),
+        pytest.param("builder", "builder", id="K7.11-5d"),
+        pytest.param("abbreviated", "full", id="K7.11-5s"),
+    ],
+)
+def test_dispatch_refuses_invalid_candidate(dispatch_case, monkeypatch, capsys, condition, message):
+    builder = condition == "builder"
+    case = dispatch_case(
+        "b_luna" if builder else "r_sol_xhigh", role="builder" if builder else "reviewer"
+    )
+    candidate = case.base
+    if condition == "absent":
+        candidate = None
+    if condition == "later":
+        dispatch_commit(case.worker, "next")
+    if condition == "attached":
+        subprocess.run(
+            ["git", "-C", str(case.worker), "switch", "-q", "-c", "k711-branch"], check=True
+        )
+    if condition == "abbreviated":
+        candidate = case.base[:12]
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        rc, output = run_dispatch_cli(
+            case,
+            monkeypatch,
+            capsys,
+            tier=None if builder else "ultrafast",
+            candidate=candidate,
+        )
+        assert rc == 2
+        assert message in output["error"]
+        case.compare_refusal(db)
+        assert snap(case.db) == before
+        if builder:
+            assert not case.processes
+
+
+def test_dispatch_retains_observed_tier_when_turn_start_fails(dispatch_case, monkeypatch, capsys):
+    case = dispatch_case("b_luna")
+    case.response = "luna_medium_observed_default"
+    receive = DispatchServer.receive
+
+    def fail_turn(process, line):
+        message = json.loads(line)
+        if message["method"] != "turn/start":
+            return receive(process, line)
+        process.captured.append(message)
+        reply = {"id": message["id"], "error": {"code": -32603, "message": "turn unavailable"}}
+        process.stdout.messages.extend(json.dumps(reply).encode() + b"\n")
+        return len(line)
+
+    monkeypatch.setattr(DispatchServer, "receive", fail_turn)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys)
+        assert rc == 125
+        assert "turn unavailable" in output["error"]
+        saved = case.compare_attempt(db, output, "T2-B-LUNA", LUNA, (125, None, "default"))
+        assert saved["error"] == output["error"]
