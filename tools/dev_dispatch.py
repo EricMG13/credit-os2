@@ -52,6 +52,145 @@ from tools.dev_route import (
 CODEX_APP_SERVER = ("codex", "app-server", "--listen", "stdio://")
 
 
+# Portions adapted from claudex-loop (https://github.com/chaseai-yt/claudex-loop), MIT License.
+# Copyright (c) 2026 Chase AI
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+# associated documentation files (the "Software"), to deal in the Software without restriction,
+# including without limitation the rights to use, copy, modify, merge, publish, distribute,
+# sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+# NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+# NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+# DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+# OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+_FINDING_FIELDS = ("id", "severity", "path", "evidence", "fix")
+GEMINI_REVIEW_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "verdict": {"type": "string", "enum": ["APPROVED", "REVISE", "BLOCKED"]},
+        "summary": {"type": "string"},
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    key: {"type": "string"}
+                    | ({"enum": ["high", "medium", "low"]} if key == "severity" else {})
+                    for key in _FINDING_FIELDS
+                },
+                "required": list(_FINDING_FIELDS),
+            },
+        },
+        "coverage": {"type": "array", "items": {"type": "string"}},
+        "limitations": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["verdict", "summary", "findings", "coverage", "limitations"],
+}
+GEMINI_USAGE_REFUSAL = "Gemini subscription usage is not verified"
+
+
+def gemini_command(prompt: str, schema_path: Path, timeout: int, model: str) -> list[str]:
+    """Read-only plan-mode argv. The prompt is the -p argument; stdin stays empty.
+
+    Never add --disable-slash-commands: it silently turns --mode plan off.
+    """
+    return [
+        "agy",
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--json-schema",
+        str(schema_path),
+        "--mode",
+        "plan",
+        "--sandbox",
+        "--print-timeout",
+        f"{timeout}s",
+        "--model",
+        model,
+    ]
+
+
+def recorded_argv(argv: list[str], prompt: str) -> list[str]:
+    """Argv for the ledger: the prompt is replaced by its hash, never stored."""
+    marker = f"<prompt sha256:{hashlib.sha256(prompt.encode('utf-8')).hexdigest()}>"
+    return [marker if element == prompt else element for element in argv]
+
+
+def check_gemini_route(route: Mapping[str, Any]) -> None:
+    model, effort = route.get("model"), route.get("effort")
+    if not isinstance(model, str) or not model.startswith("gemini-"):
+        raise ValueError("Gemini route model must start with gemini-")
+    if effort != model.rsplit("-", 1)[-1]:
+        raise ValueError("Gemini route effort must equal the model id suffix")
+
+
+def _gemini_bucket_ids(reply: object) -> list[str]:
+    groups = (
+        reply.get("command", {}).get("data", {}).get("groups") if isinstance(reply, dict) else 0
+    )
+    buckets = [
+        bucket
+        for group in (groups if isinstance(groups, list) else [])
+        if isinstance(group, dict) and isinstance(group.get("buckets"), list)
+        for bucket in group["buckets"]
+        if isinstance(bucket, dict)
+    ]
+    ids = list(dict.fromkeys(b["id"] for b in buckets if isinstance(b.get("id"), str)))
+    proven = any(
+        isinstance(b.get("id"), str)
+        and b["id"].startswith("gemini-")
+        and isinstance(b.get("remaining_fraction"), (int, float))
+        and not isinstance(b.get("remaining_fraction"), bool)
+        for b in buckets
+    )
+    if not proven:
+        raise ValueError(GEMINI_USAGE_REFUSAL)
+    return ids
+
+
+def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
+    """Prove a subscription route from `agy usage --json`; return the bucket ids seen."""
+    try:
+        completed = subprocess.run(
+            ["agy", "usage", "--json"],
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise ValueError(GEMINI_USAGE_REFUSAL)
+        reply = json.loads(completed.stdout)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        raise ValueError(GEMINI_USAGE_REFUSAL) from exc
+    return _gemini_bucket_ids(reply)
+
+
+def _gemini_policy_and_usage(
+    context: DispatchContext, policy: Mapping[str, object], seconds: int
+) -> dict[str, object]:
+    resolved = context.resolved
+    routes = [resolved["route"]]
+    if resolved.get("canary_pending"):
+        routes.append(resolved["canary_route"])
+    if not all(policy_allows_route(policy, "gemini", route) for route in routes):
+        raise ValueError("resolved route is outside the approved policy")
+    ids = verify_gemini_usage(context.cwd, min(seconds, 30))
+    return {"passed": True, "bucket_ids": ids}
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -644,6 +783,8 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     if args.service_tier is not None and args.client != "codex":
         raise ValueError("--service-tier requires --client codex")
     route_data = Cohort.model_validate_json(args.cohort.read_bytes())
+    if args.client == "gemini" and route_data.role == "builder":
+        raise ValueError("Gemini cohorts are review-only: --mode plan cannot write")
     _check_candidate(args.cwd, route_data.role, args.candidate)
     if route_data.client != args.client or route_data.environment != "local":
         raise ValueError("dispatch client or environment differs from the local cohort")
@@ -653,6 +794,10 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     route = cast(dict[str, Any], resolved["route"])
     if not route.get("model") or not route.get("effort") or not resolved.get("decision_id"):
         raise ValueError("route registry returned an incomplete decision")
+    if args.client == "gemini":
+        check_gemini_route(route)
+        if resolved.get("canary_pending"):
+            check_gemini_route(cast(dict[str, Any], resolved["canary_route"]))
 
     prompt = args.prompt.read_text()
     spec_path = args.spec.resolve(strict=True)
@@ -707,7 +852,7 @@ def authorize_dispatch(
         raise ValueError("resolved client or route is outside the approved policy") from exc
     if not policy_allows_client(policy, args.client):
         raise ValueError("resolved client or route is outside the approved policy")
-    if args.client != "codex":
+    if args.client not in ("codex", "gemini"):
         raise ValueError("Claude effort identity is not exposed by its local CLI protocol")
     if policy.get("unmetered") is not True or args.reserve != 0:
         raise ValueError("only an explicitly approved unmetered native route is supported")
@@ -741,6 +886,8 @@ def _check_selected_route(context: DispatchContext, route: dict[str, Any]) -> No
             raise ValueError("resolved route is not an admissible writer route")
     elif not admissible_route(route):
         raise ValueError("resolved route is not an admissible reviewer route")
+    if context.args.client == "gemini":
+        check_gemini_route(route)
     tier = context.args.service_tier
     model = route["model"]
     parts = model_name_parts(model)
@@ -754,7 +901,10 @@ def _check_selected_route(context: DispatchContext, route: dict[str, Any]) -> No
 
 
 def admit_dispatch(
-    db: sqlite3.Connection, context: DispatchContext, policy: Mapping[str, object]
+    db: sqlite3.Connection,
+    context: DispatchContext,
+    policy: Mapping[str, object],
+    subscription: dict[str, object] | None = None,
 ) -> dict[str, Any]:
     args, route_data, resolved = context.args, context.cohort, context.resolved
     spec, plan = digest(context.spec_path), digest(context.plan_path)
@@ -798,6 +948,7 @@ def admit_dispatch(
             raise ValueError("resolved route is outside the approved policy")
         _check_selected_route(context, current_route)
         candidate = {"candidate_sha": args.candidate} if route_data.role == "reviewer" else {}
+        proof = {"subscription_check": subscription} if subscription is not None else {}
         event(
             connection,
             args.run,
@@ -817,6 +968,7 @@ def admit_dispatch(
                 "risk": route_data.risk,
                 "policy_epoch": route_data.policy_epoch,
                 **candidate,
+                **proof,
             },
         )
         _check_candidate(context.cwd, route_data.role, args.candidate)
@@ -957,7 +1109,11 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             catalogue = read_service_tiers(context.cwd, min(remaining_seconds, 30))
             context = replace(context, service_tiers=catalogue)
             policy, remaining_seconds = authorize_dispatch(db, context)
-        selected = admit_dispatch(db, context, policy)
+        if args.client == "gemini":
+            proof = _gemini_policy_and_usage(context, policy, remaining_seconds)
+            selected = admit_dispatch(db, context, policy, subscription=proof)
+        else:
+            selected = admit_dispatch(db, context, policy)
         outcome = execute_dispatch(context, selected, remaining_seconds)
         return finish_dispatch(db, context, selected, outcome)
 
@@ -977,7 +1133,7 @@ def main() -> int:
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--prompt", type=Path, required=True)
     parser.add_argument("--cwd", type=Path, required=True)
-    parser.add_argument("--client", choices=("codex", "claude"), required=True)
+    parser.add_argument("--client", choices=("codex", "claude", "gemini"), required=True)
     parser.add_argument("--service-tier", choices=("priority", "ultrafast"))
     parser.add_argument("--candidate")
     parser.add_argument("--timeout", type=int, required=True)
