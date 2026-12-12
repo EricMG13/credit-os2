@@ -16,9 +16,11 @@ If the approved route cannot be verified, bounded or run within capacity, queue 
    A Codex worker with a speed tier is launched only through `tools/dev_dispatch.py
    --service-tier priority|ultrafast`; native Codex-chat subagents are for untiered routes. A
    reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a disposable
-   worktree. `accept` applies only to builder attempts. Reserve native and separate-session
-   attempts with `tools/dev_ledger.py launch ... --role builder|reviewer` when launching outside
-   `dev_dispatch.py`, which reserves its own attempts. Xloop reviewer and inspector attempts
+   worktree. `accept` applies only to builder attempts. Reserve an attempt launched outside
+   `dev_dispatch.py` (a native Codex-chat or OpenChamber child agent, or an xloop call) with
+   `tools/dev_ledger.py launch ... --role builder|reviewer`. `dev_dispatch.py` reserves its own
+   attempt, including an owner-approved separate worker session's, so never reserve that attempt
+   again. Xloop reviewer and inspector attempts
    use `--role reviewer`. The tier is not stored in the policy file. Use one run per approved base.
    In Codex, use native subagents for untiered routes from the coordinating chat so the owner can
    follow their work on its Sub-agents page. The approval card identifies where the owner can watch workers. Use a
@@ -35,21 +37,22 @@ If the approved route cannot be verified, bounded or run within capacity, queue 
 ### Model routes
 
 The owner approves routes on the card. Use subscription access by default. A route names the
-client, model, effort, role, launch mode and speed tier.
+client, model, effort, role, launch mode and speed tier. A role moves to its fallback route only
+for capacity or a refused dispatch, never for a failed gate.
 
 | Role | Route | Launch and limits |
 |---|---|---|
 | `mx-feature` and every fix-round writer | Codex `gpt-6.2-sol`, high, ultrafast | `dev_dispatch.py --service-tier ultrafast`; Sol always uses ultrafast. |
 | `mx-scaffold` | Codex `gpt-6-luna`, medium, owner tier `fast` | `dev_dispatch.py --service-tier priority`; raw Codex commands use `-c service_tier="priority"`. |
 | Terra writer, where a role needs it | Codex `gpt-6.1-terra`, effort and tier as approved on the card | Use only for the role that needs it. |
-| Fallback writer | Claude Sonnet 5.5, low for scaffold and medium for feature | Use only when Codex is unavailable. |
+| Fallback writer | Claude Sonnet 5.5, low for scaffold and medium for feature | Use only when Codex capacity is out or Codex refuses the dispatch, never because a gate failed. |
 | Task review, every code task | Codex `gpt-6.2-sol`, xhigh, ultrafast; and Claude Opus 5.5 `mx-precise`, high | Both review the same candidate. If Codex is unavailable, its review waits and the owner is asked; Opus does not replace it. |
 | Sensitive diff review | Claude `mx-adversary`, Opus 5.5, xhigh | Run on sensitive diffs only. |
 | Ordering and state-transition review | Claude `mx-invariants`, Opus 5.5, high | When correctness depends on interleaving. If Opus is unavailable, the work waits and the owner is asked. |
 | Root cause after a failed first fix round | `mx-autonomous`, Opus 5.5, high; then a fresh Sol writer | The autonomous reviewer writes the root cause and smallest fix plan. There is no further fix round; open findings go to the owner. If Opus is unavailable, the work waits and the owner is asked. |
-| Plan review with xloop yes | Codex `gpt-6.3-astra`, medium, standard | Gemini is skipped (D501). This route is pending O8 and takes effect with Plan 4. |
+| Plan review with xloop yes | Codex `gpt-6.3-astra`, medium, standard | Gemini is skipped (D501). It runs today through xloop's one-model-per-vendor config; only the per-role config waits for O8 (Plan 4). |
 | Plan review with xloop no | Claude `mx-advisor`, Opus 5.5, high | Read-only plan critique. |
-| xloop code inspection | Claude Opus 5.5, medium; Codex `gpt-6.3-astra`, high, standard | Takes effect with Plan 4. Capacity fallbacks to Astra remain high. |
+| xloop code inspection | Claude Opus 5.5, medium; Codex `gpt-6.3-astra`, high, standard | Takes effect with Plan 4. |
 | Pre-merge review | Claude Fable 5.2 `mx-architect`, high; Codex `gpt-6.3-astra`, high, standard; Gemini `gemini-4-neon-xhigh` | Three read-only reviewers. |
 | Development documents | Claude Fable 5.2 `mx-architect`, medium | If Fable usage is out, use Opus 5.5 xhigh and note the fallback in the report. |
 
@@ -69,7 +72,7 @@ ledger or approval, and nothing here depends on xloop being installed. Without i
 the run proceeds as before.
 
 1. **Plan review.** When Claude hosts, Codex `gpt-6.3-astra` reviews the plan at medium effort and standard tier.
-   Gemini is skipped (D501). This route is pending O8. The coordinator consolidates the findings into one
+   Gemini is skipped (D501). It runs today through xloop's one-model-per-vendor config; only per-role routing waits for O8. The coordinator consolidates the findings into one
    final plan before any writer is dispatched; a final plan that differs from the approved one is a
    new plan revision and needs the owner's approval. This review replaces `/advisor` on that plan.
 2. **Code inspection.** After the build, Claude or Codex, whichever did not build, inspects the
@@ -213,9 +216,11 @@ is the primary checkout. Keep the database and local evidence there across sessi
 4. A Codex worker with a speed tier is launched only through
    `tools/dev_dispatch.py --service-tier priority|ultrafast`; native Codex-chat subagents are for
    untiered routes. A reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a
-   disposable worktree. Reserve native and separate-session attempts in the shared ledger before
-   launch with `tools/dev_ledger.py launch ... --role builder|reviewer` when launching outside
-   `dev_dispatch.py`, which reserves its own attempts. Xloop reviewer and inspector attempts
+   disposable worktree. Reserve an attempt launched outside `dev_dispatch.py` (a native
+   Codex-chat or OpenChamber child agent, or an xloop call) in the shared ledger before launch
+   with `tools/dev_ledger.py launch ... --role builder|reviewer`. `dev_dispatch.py` reserves its
+   own attempt, including the separate worker session below, so never reserve that attempt
+   again. Xloop reviewer and inspector attempts
    use `--role reviewer`. Bind the worker to the approved task, revision, model and effort. Record
    its return and settle its reservation using the available evidence for the approved billing mode.
    The tier is not stored in the policy file. Use one run per approved base. For an owner-approved
