@@ -4,6 +4,48 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — Factory gaps Plan 3, R-D545: restore bound to its canary start digest (finding #3, owner-approved)
+
+Branch `claude/fg3-d545-restore-binding`, off main. Answer keys `a789d11d6` (reviewer-built; only the K3.20(d) seeds amended, on owner approval). Build and fix 1 `ed374333f`. Main `d1cf272ea` merged in `ae0ba75aa`.
+
+**What it adds:**
+- A restore with no canary reviews names its canary with the pair `canary_decision_id` and `canary_trial_sha256`.
+- `restore_trial` checks two things inside `BEGIN IMMEDIATE`: the `canary-start` reason, and the `applied_trials` row.
+- Every exported restore manifest carries the trial's own binding.
+- The observer re-reads the binding under the lock.
+
+**Task reviews:**
+- `mx-precise` (Opus, high): PASS, one Low (L1).
+- Sol xhigh: R-D545-01 Medium. A reviewed restore export carried no decision, so it could clear a foreign canary with the same route.
+- `mx-adversary`: PASS, one Low (ADV-1, a binding read before the lock).
+- Fix 1 closed R-D545-01, ADV-1 and L1. The scoped Opus re-review found all CLOSED.
+
+**Finish steps:**
+- Confidence review: nothing to fix.
+- Tournament: skipped, every changed function is under 15 lines.
+- Sweep discover: one register row, nothing to repair.
+
+**Pre-merge (D539) on `ae0ba75aa`:**
+- Fable 5.2 high `mx-architect` (adversarial-reviewer): PASS, 3 Low.
+- Codex gpt-6.3-astra high: PASS, 1 Low.
+- Gemini gemini-4-neon-xhigh: PASS, 4 Low.
+
+All Lows are test-strength or documentation items, parked for the end batch.
+
+**Gates on `ae0ba75aa`, outside the sandbox, all exit 0:**
+- 402 dev, 159 sweep and 66 done-gate tests passed.
+- Quality and security: 0 findings.
+- Repo rules 33 passed; gitleaks over tracked files and PR history both clean.
+
+**Ledger lines:**
+- R-D545 keys: agent=reviewer route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a
+- R-D545: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+
+**Not verified:**
+- Live-ledger behaviour.
+- Manifests exported before this PR (with a lone `canary_decision_id`) are refused until re-exported.
+- Two observers racing on the same restore.
+
 ## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
 
 Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
@@ -957,18 +999,6 @@ Gates on `cd0656f33`: eslint and prettier on the changed files, tsc, unused 0; d
 
 - R8-fix: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Not verified: the new test's failure on the base source was observed by the fixer, not rerun by the coordinator; no browser run.
-
-## 2026-12-03 — Design grill R6b: O-23, briefs and landing log removed; work-PC pack moved (`eb04d742d`)
-
-`design/base` `515dcb155` → `eb04d742d`, docs only. O-23 (owner, 2026-12-01): `docs/superpowers/design-grill/briefs/` (8 files) and
-`landings.md` removed (2,817 lines; in git history at `515dcb155`); D36 (owner, 2026-12-03): `briefs/WP-work-pc.md` moved to
-`docs/work-pc/design-grill-pack.md`, its stage 0 BICS list now pointing at `src/deploy_workflow/bics_sectors.py`. `DESIGN.md`, `01`,
-`02` and `03` repoint each mention to the new path or add "removed by O-23; in git history at `515dcb155`"; no ruling changed.
-Checks: relative links in the changed files resolve; repo rules 33 passed. Review: `mx-feature` NOT PASS (one Medium, `03-plan.md:105`
-had no history pointer), fixed in `eb04d742d`, scoped re-review PASS.
-
-- R6b: agent=mx-scaffold fix-rounds=1 gates-first-pass=y.
-- Not verified: links inside `docs/sweeps/**` and `docs/audit/**` (historical records, excluded by the brief).
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
