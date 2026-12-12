@@ -92,8 +92,12 @@ and leave `start` empty.
 
 To download a pack, open the latest successful "work-pc pack" run on `main` for
 `.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
-says `download: yes`. Copy `commit`
-from its summary and download
+says `download: yes`. Open the run from
+<https://github.com/EricMG13/credit-os2/actions/workflows/work-pc-pack.yml>.
+On the run page, open the run's own commit and confirm GitHub shows it on branch `main`.
+A tag named `main` can also appear on the run page. Verify the branch on the commit page.
+Open the summary's commit and confirm GitHub shows it on branch `work-pc-packs`.
+Stop if either check fails. Copy `commit` from the summary and download
 `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
 `docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
 Use the extracted repository folder as `<DOWNLOAD>`.
@@ -102,9 +106,12 @@ prints `identical`. Otherwise, stop and ask.
 
 A refused run changes nothing. For `no record`, `invalid record` or `unrecorded tip`, the
 owner dispatches `start: from-main`. It publishes no pack and no download. The next push to
-`main` publishes the next pack when it changes pack scope. The pack's `base` is main's own
-manifest `head`. Use the missing-packs procedure. `refused: anchor`, `refused: anchor changed`,
+`main` publishes the next pack when the range since the published head changes pack scope. The
+pack's `base` is main's own manifest `head`. Use the missing-packs procedure. `refused: anchor`, `refused: anchor changed`,
 `refused: anchor below published packs` and `candidate rejected: archive` are repaired on main by PR.
+
+- **Owner step O4**. Before readers use this download route, create a tag ruleset that restricts
+  creation of tags matching the exact pattern `main`. Leave the bypass list empty.
 
 ## A large patch is split into numbered parts
 

@@ -198,12 +198,13 @@ def parse_record(data: bytes) -> TipRecord | None:
     return TipRecord(base, next_state)
 
 
-def eligible_run(run: Mapping[str, object], repo: str) -> bool:
+def eligible_run(run: Mapping[str, object], repo: str, chain: set[str]) -> bool:
     head_repo = run["head_repository"]
     return (
         run["path"] == WORKFLOW
         and run["event"] in ("push", "workflow_dispatch")
         and run["head_branch"] == "main"
+        and run.get("head_sha") in chain
         and isinstance(head_repo, dict)
         and head_repo.get("full_name") == repo
     )
@@ -213,6 +214,7 @@ def select_artifact(
     pages: Iterable[Mapping[str, object]],
     repo: str,
     run_lookup: Callable[[int], Mapping[str, object]],
+    chain: set[str],
 ) -> int | None:
     """Read the bounded listing before looking up any run."""
     artifacts = []
@@ -220,22 +222,29 @@ def select_artifact(
         if number > PAGE_LIMIT:
             raise RuntimeError(f"record listing exceeds the {PAGE_LIMIT}-page limit")
         for entry in cast("list[dict[str, object]]", page["artifacts"]):
-            if entry["name"] == ARTIFACT and entry["expired"] is False:
-                when = datetime.fromisoformat(cast(str, entry["created_at"]))
-                identifier = cast(int, entry["id"])
-                run_id = cast("dict[str, int]", entry["workflow_run"])["id"]
-                artifacts.append((when, identifier, run_id))
+            if entry["name"] != ARTIFACT or entry["expired"] is not False:
+                continue
+            run = cast("dict[str, object]", entry["workflow_run"])
+            repo_id = run.get("repository_id")
+            if (
+                run.get("head_sha") not in chain
+                or repo_id is None
+                or run.get("head_repository_id") != repo_id
+            ):
+                continue
+            when = datetime.fromisoformat(cast(str, entry["created_at"]))
+            artifacts.append((when, cast(int, entry["id"]), cast(int, run["id"])))
     seen = set()
     for _, identifier, run_id in sorted(artifacts, reverse=True):
         if run_id in seen:
             continue
         seen.add(run_id)
-        if eligible_run(run_lookup(run_id), repo):
+        if eligible_run(run_lookup(run_id), repo, chain):
             return identifier
     return None
 
 
-def github_record(root: Path, repo: str) -> TipRecord | str | None:
+def github_record(root: Path, repo: str, chain: set[str]) -> TipRecord | str | None:
     """List repository records and fetch the selected artifact by exact ID."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise RuntimeError("expected --repo owner/name")
@@ -255,7 +264,9 @@ def github_record(root: Path, repo: str) -> TipRecord | str | None:
                 return
         raise RuntimeError(f"record listing exceeds the {PAGE_LIMIT}-page limit")
 
-    identifier = select_artifact(pages(), repo, lambda run_id: api(f"{prefix}/runs/{run_id}"))
+    identifier = select_artifact(
+        pages(), repo, lambda run_id: api(f"{prefix}/runs/{run_id}"), chain
+    )
     if identifier is None:
         return None
     data = run(root, "gh", "api", f"{prefix}/artifacts/{identifier}/zip")
@@ -270,12 +281,15 @@ def github_record(root: Path, repo: str) -> TipRecord | str | None:
 
 def remote_tip(root: Path, remote: str) -> str | None:
     listing = git(root, "ls-remote", "--refs", "--", remote, REF)
-    if not listing:
-        return None
-    oid, ref = listing.strip().split("\t")
-    if ref != REF or not SHA.fullmatch(oid):
-        raise RuntimeError("git ls-remote returned an invalid pack branch ref")
-    return oid
+    tip = None
+    for line in listing.split("\n"):
+        oid, _, ref = line.partition("\t")
+        if ref != REF:
+            continue
+        if tip is not None or not SHA.fullmatch(oid):
+            raise RuntimeError("git ls-remote returned an invalid pack branch ref")
+        tip = oid
+    return tip
 
 
 def fetch_commit(root: Path, remote: str, commit: str, *, allow_missing: bool = False) -> bool:
@@ -429,7 +443,7 @@ def validate_publication(root: Path, commit: str, parent: str) -> str | None:
     return "V6" if sync is None or sync.get("head") != manifest.head else None
 
 
-def historical_floor(root: Path, tip: str) -> int:
+def historical_floor(root: Path, tip: str) -> int | float:
     paths = git(
         root,
         "log",
@@ -446,7 +460,13 @@ def historical_floor(root: Path, tip: str) -> int:
     prefix = f"{SYNCS}/"
     relative = (path.removeprefix(prefix) for path in paths.split("\0") if path.startswith(prefix))
     folders = (path.split("/", 1)[0] for path in relative if "/" in path)
-    return max(map(folder_number, folders), default=-1)
+    floor = -1
+    for folder in folders:
+        if match := PACK_NAME.fullmatch(folder):
+            if len(match[1]) > 9:
+                return float("inf")
+            floor = max(floor, int(match[1]))
+    return floor
 
 
 def tree_id(root: Path, commit: str) -> str:
@@ -562,7 +582,10 @@ def archive_pack_matches(root: Path, commit: str, folder: Path) -> bool:
 def validate_archive(root: Path, commit: str) -> None:
     with tempfile.TemporaryDirectory(prefix="work-pc-archive-") as temporary:
         target = Path(temporary)
-        extract_archive(root, commit, target)
+        try:
+            extract_archive(root, commit, target)
+        except tarfile.FilterError as error:
+            raise Refusal("candidate rejected: archive") from error
         folder = target / "tree"
         if not archive_pack_matches(root, commit, folder):
             raise Refusal("candidate rejected: archive")
@@ -676,9 +699,9 @@ def owner_start() -> bool:
     return bool(actor and actor == os.environ.get("PUBLISH_OWNER"))
 
 
-def read_record(root: Path, args: argparse.Namespace) -> TipRecord | str | None:
+def read_record(root: Path, args: argparse.Namespace, chain: list[str]) -> TipRecord | str | None:
     if args.repo:
-        return github_record(root, args.repo)
+        return github_record(root, args.repo, set(chain))
     if args.record == "none":
         return None
     return parse_record(Path(args.record).read_bytes()) or INVALID_RECORD
@@ -687,7 +710,7 @@ def read_record(root: Path, args: argparse.Namespace) -> TipRecord | str | None:
 def trusted_state(
     root: Path, args: argparse.Namespace, chain: list[str], tip: str | None
 ) -> State | str:
-    record = read_record(root, args)
+    record = read_record(root, args, chain)
     if record is None:
         return "no record"
     if isinstance(record, str):
@@ -698,6 +721,24 @@ def trusted_state(
     if clause := validate_state(root, trusted, chain):
         return f"invalid record: {clause}"
     return trusted
+
+
+def write_outputs(plan: Plan, record: TipRecord, plan_out: Path, record_out: Path) -> None:
+    with (
+        tempfile.TemporaryDirectory(prefix=".work-pc-", dir=plan_out.parent) as plan_dir,
+        tempfile.TemporaryDirectory(prefix=".work-pc-", dir=record_out.parent) as record_dir,
+    ):
+        staged_plan = Path(plan_dir) / "plan"
+        staged_record = Path(record_dir) / "record"
+        staged_plan.write_text(json.dumps(asdict(plan)) + "\n", encoding="utf-8")
+        staged_record.write_text(json.dumps(asdict(record)) + "\n", encoding="utf-8")
+        # Link only complete files and preserve an existing destination on failure.
+        os.link(staged_plan, plan_out)
+        try:
+            os.link(staged_record, record_out)
+        except OSError:
+            plan_out.unlink()
+            raise
 
 
 def prepare(root: Path, args: argparse.Namespace) -> None:
@@ -722,10 +763,7 @@ def prepare(root: Path, args: argparse.Namespace) -> None:
             raise Refusal("record is valid")
         trusted = observed
         plan = ordinary_plan(root, tip, chain, anchor, trusted)
-    args.plan_out.write_text(json.dumps(asdict(plan)) + "\n", encoding="utf-8")
-    args.record_out.write_text(
-        json.dumps(asdict(TipRecord(trusted, plan.state))) + "\n", encoding="utf-8"
-    )
+    write_outputs(plan, TipRecord(trusted, plan.state), args.plan_out, args.record_out)
 
 
 def append_summary(path: Path, *lines: str) -> None:
@@ -750,6 +788,8 @@ def push(root: Path, args: argparse.Namespace) -> None:
             args.remote,
             f"{state.commit}:{REF}",
         )
+    elif remote_tip(root, args.remote) != state.commit:
+        raise RuntimeError("pack branch moved or disappeared after prepare")
     append_summary(
         args.summary_out,
         f"commit: {state.commit}",
@@ -787,6 +827,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except subprocess.CalledProcessError as error:
         print(error.stderr.decode("utf-8", "replace").strip() or error, file=sys.stderr)
+        return 1
+    except (OSError, RuntimeError) as error:
+        print(error, file=sys.stderr)
         return 1
     return 0
 
