@@ -51,7 +51,7 @@ for capacity or a refused dispatch, never for a failed gate.
 | Ordering and state-transition review | Claude `mx-invariants`, Opus 5.5, high | When correctness depends on interleaving. If Opus is unavailable, the work waits and the owner is asked. |
 | Root cause after a failed first fix round | `mx-autonomous`, Opus 5.5, high; then a fresh Sol writer | The autonomous reviewer writes the root cause and smallest fix plan. There is no further fix round; open findings go to the owner. If Opus is unavailable, the work waits and the owner is asked. |
 | Plan review with xloop yes | Codex `gpt-6.3-astra`, medium, standard | Gemini is skipped (D501). It runs today through xloop's one-model-per-vendor config; only the per-role config waits for O8 (Plan 4). |
-| Plan review with xloop no | Claude `mx-advisor`, Opus 5.5, high | Read-only plan critique. |
+| Plan review with xloop no | Claude `mx-advisor`, Opus 5.5, high; when Codex hosts, `/advisor` runs `.codex/agents/mx-advisor.toml`: Codex `gpt-6.3-astra`, medium, standard (D601) | Read-only plan critique. |
 | xloop code inspection | Claude Opus 5.5, medium; Codex `gpt-6.3-astra`, high, standard | Takes effect with Plan 4. |
 | Pre-merge review | Claude Fable 5.2 `mx-architect`, high; Codex `gpt-6.3-astra`, high, standard; Gemini `gemini-4-neon-xhigh` | Three read-only reviewers. |
 | Development documents | Claude Fable 5.2 `mx-architect`, medium | If Fable usage is out, use Opus 5.5 xhigh and note the fallback in the report. |
