@@ -26,4 +26,21 @@
   .run-step-marker::after {
     transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
   }
+
+  .run-step-marker {
+    transition-property: background-color, color, box-shadow;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  @keyframes feed-entry-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+
+  .feed-entry-new {
+    animation: feed-entry-in 200ms cubic-bezier(0.2, 0, 0, 1);
+  }
 }

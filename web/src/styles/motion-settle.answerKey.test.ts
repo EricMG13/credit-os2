@@ -1,0 +1,55 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+const read = (rel: string) =>
+  readFileSync(path.join(import.meta.dirname, "..", rel), "utf8").replace(/\r\n/g, "\n");
+const pipeline = read("components/pipeline/pipeline.css");
+const activity = read("pages/run/activity/activity.css");
+
+/** The text of every `@media (prefers-reduced-motion: no-preference)` block (brace-balanced). */
+function motionBlocks(css: string): string {
+  const out: string[] = [];
+  const re = /@media \(prefers-reduced-motion: no-preference\) \{/g;
+  for (let m = re.exec(css); m; m = re.exec(css)) {
+    let depth = 1;
+    let i = re.lastIndex;
+    while (depth > 0 && i < css.length) {
+      if (css[i] === "{") depth++;
+      else if (css[i] === "}") depth--;
+      i++;
+    }
+    out.push(css.slice(re.lastIndex, i - 1));
+  }
+  return out.join("\n");
+}
+
+const outside = (css: string) => css.replace(motionBlocks(css), "");
+
+describe("one-off motion lives inside no-preference", () => {
+  it.each([
+    ["@keyframes feed-entry-in", activity],
+    [".feed-entry-new", activity],
+    [".run-step-marker {", activity],
+    [".pipeline-node", pipeline],
+  ])("%s occurs only inside the block", (needle, css) => {
+    expect(motionBlocks(css)).toContain(needle);
+    expect(outside(css)).not.toContain(needle);
+  });
+
+  it("keeps every new duration at or under 200ms and uses the ruled easing", () => {
+    for (const block of [motionBlocks(activity), motionBlocks(pipeline)]) {
+      for (const m of block.matchAll(
+        /(?:animation|transition-duration)[^;]*?(\d+(?:\.\d+)?)(ms|s)\b/g,
+      )) {
+        const ms = m[2] === "s" ? Number(m[1]) * 1000 : Number(m[1]);
+        // the pre-existing 1.2s dash loop is live run state, not a new one-off
+        if (!m[0].includes("pipeline-flow-y")) expect(ms).toBeLessThanOrEqual(200);
+      }
+    }
+    expect(motionBlocks(activity)).toMatch(/\.feed-entry-new[^}]*cubic-bezier\(0\.2, 0, 0, 1\)/);
+    expect(motionBlocks(activity)).toMatch(
+      /\.run-step-marker \{[^}]*cubic-bezier\(0\.2, 0, 0, 1\)/,
+    );
+    expect(motionBlocks(pipeline)).toMatch(/\.pipeline-node \{[^}]*cubic-bezier\(0\.2, 0, 0, 1\)/);
+  });
+});
