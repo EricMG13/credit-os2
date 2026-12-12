@@ -13,19 +13,36 @@ from typing import Any
 
 MODULE_NAMES = importlib.import_module("deploy_workflow.credit_os_chips").MODULE_NAMES
 
-_REQUIRED_UPSTREAM = re.compile(r"Required upstream:\**\s*([^|*\n]+)", re.IGNORECASE)
+_REQUIRED_UPSTREAM = re.compile(r"Required upstream:\**\s*([^|*\n]+)")
 _DEPENDENCIES = re.compile(
     r"\*\*Dependencies — (CP-[0-9A-Z]+)\.\*\* Requires a validated handoff from (.*?) before"
 )
-_NOT_SUPPLIED = re.compile(
-    r"(?i)\b(?:not (?:found|disclosed|supplied|stated|provided|available|"
-    r"established|located|identified|given|reported)"
-    r"|no (?:disclosure|evidence|data|figure|information|hits?|such)"
-    r"|does not (?:state|disclose|provide|give)|do not (?:state|disclose|provide|give)"
-    r"|did not (?:state|disclose|provide)|absent|returned (?:nothing|no)"
-    r"|could not (?:find|locate|be (?:found|located))|unavailable|"
-    r"insufficient information)\b"
+_SUPPLY_NEG = re.compile(
+    r"\b(no|none|not|without|absent|blank|lack|lacks|unavailable|missing)\b.{0,80}"
+    r"\b(supplied|provided|available|given|included|attached|in the (sources|documents|pack|run)"
+    r"|blank)\b|\b(not supplied|not provided|were not|was not|none (was|were) supplied"
+    r"|left blank|leave .{0,40} blank)\b",
+    re.IGNORECASE,
 )
+_SUPPLY_TOPICS = {
+    "ratings": (r"\bratings?\b|\bmoody|\bs&p\b|\bfitch\b", r"rating|moody|fitch|s&p|market quotes"),
+    "prices": (
+        r"\b(bond|loan|market|trading|secondary)?\s*(prices?|quotes?|quotations|spreads?|yields?)\b",
+        r"quote|price|market|bloomberg|rv",
+    ),
+    "peers": (r"\bpeers?\b|\bcomparables?\b|\bcomps\b", r"peer|comps|comparable"),
+    "legal": (
+        (
+            r"\b(indentures?|credit agreements?|legal documents?|loan agreements?"
+            r"|executed (documents|agreements))\b"
+        ),
+        r"indenture|credit[ _-]agreement|legal|loan[ _-]agreement|dex4\d*\.|dex10\d*\.",
+    ),
+}
+_AMOUNT_EXCLUSIONS = re.compile(r"[/%]|\b(to\s+debt|margin|yield)\b")
+_INTEREST_COVERAGE_RATIO = re.compile(r"\b(?:ebitda|ebit|ffo)\b[^/]*/[^/]*\binterest\b")
+_MODULE_ID = re.compile(r"\bCP-[0-9A-Z]+\b")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _COMPACTION_EVENTS = {
     "first_prompt_near_limit",
     "context_compaction_started",
@@ -35,29 +52,66 @@ _COMPACTION_EVENTS = {
 }
 
 
-def _load_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+class _RunReader:
+    def __init__(self, run: Path) -> None:
+        self.run = run
+        self.errors: list[dict[str, str]] = []
+
+    def error(self, path: Path, reason: str | Exception) -> None:
+        self.errors.append({"path": str(path), "reason": str(reason)})
+
+    def text(self, path: Path, *, optional: bool = False) -> str | None:
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError as exc:
+            if not optional:
+                self.error(path, exc.strerror or str(exc))
+        except (OSError, UnicodeError) as exc:
+            self.error(path, str(exc))
         return None
 
+    def load_json[T](self, path: Path, expected: type[T], *, optional: bool = False) -> T | None:
+        raw = self.text(path, optional=optional)
+        if raw is None:
+            return None
+        try:
+            payload: object = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            self.error(path, exc)
+            return None
+        if not isinstance(payload, expected):
+            self.error(path, f"expected JSON {expected.__name__}")
+            return None
+        return payload
 
-def _attempt_files(module_dir: Path) -> list[Path]:
-    return sorted(module_dir.glob("*/*.request.json"))
+    def entries(self, directory: Path) -> list[Path]:
+        try:
+            return sorted(directory.iterdir())
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            self.error(directory, exc)
+            return []
+
+    def mtime(self, path: Path) -> int:
+        try:
+            return path.stat().st_mtime_ns
+        except OSError as exc:
+            self.error(path, exc)
+            return -1
 
 
-def _request_response(request_path: Path) -> tuple[dict[str, Any], str]:
-    request = _load_json(request_path)
-    if not isinstance(request, dict):
-        request = {}
-    response_path = request_path.with_name(
-        request_path.name.replace(".request.json", ".response.md")
-    )
-    try:
-        response = response_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        response = ""
-    return request, response
+def _attempt_paths(reader: _RunReader, module_dir: Path) -> list[Path]:
+    return [
+        path
+        for attempt in reader.entries(module_dir)
+        if attempt.is_dir()
+        for path in reader.entries(attempt)
+    ]
+
+
+def _response_for(request_path: Path) -> Path:
+    return request_path.with_name(request_path.name.removesuffix(".request.json") + ".response.md")
 
 
 def _required_upstreams(instructions: str, module: str) -> set[str]:
@@ -72,45 +126,30 @@ def _required_upstreams(instructions: str, module: str) -> set[str]:
     return required
 
 
-def _s2_counts(request: dict[str, Any], response: str, module: str) -> dict[str, int]:
+def _s2_counts(request: dict[str, Any], response: str, module: str) -> dict[str, int] | None:
     handoffs = request.get("handoffs")
-    if not isinstance(handoffs, dict):
-        return {}
     basis_lines = [
         line.strip() for line in response.splitlines() if line.lstrip().startswith("Basis: ")
     ]
+    if not isinstance(handoffs, dict) or not handoffs or not basis_lines:
+        return None
     required = _required_upstreams(str(request.get("instructions", "")), module)
     names = dict(MODULE_NAMES)
     run_data = request.get("run", {})
     if isinstance(run_data, dict) and run_data.get("pathway") == "credit_screening":
         names["CP-L10"] = "Credit screening"
-    missing: dict[str, int] = {}
-    for upstream in required - {"CP-0"}:
-        upstream_pattern = re.compile(
-            rf"(?<![A-Z0-9-]){re.escape(upstream)}(?![A-Z0-9-])", re.IGNORECASE
+    return {
+        upstream: 0
+        for upstream in sorted(required.intersection(handoffs) - {"CP-0"})
+        if not any(
+            f"({upstream})" in line or names.get(upstream, upstream) in line for line in basis_lines
         )
-        upstream_name = names.get(upstream, upstream)
-        cites = sum(
-            1
-            for line in basis_lines
-            if upstream_pattern.search(line) or upstream_name.casefold() in line.casefold()
-        )
-        if cites == 0:
-            missing[upstream] = 0
-    return missing
+    }
 
 
-def _s3_counts(attempt_dir: Path) -> dict[str, int]:
-    candidates = sorted(attempt_dir.glob("*.method-checks.json"))
-    if not candidates:
-        return {
-            "agreed_by_value": 0,
-            "agreed_presence_only": 0,
-            "not_calculable": 0,
-            "not_checked": 0,
-        }
-    payload = _load_json(candidates[-1])
-    checks = payload.get("checks", []) if isinstance(payload, dict) else []
+def _s3_counts(reader: _RunReader, candidates: list[Path]) -> dict[str, int]:
+    payload = reader.load_json(candidates[-1], dict) if candidates else None
+    checks = (payload or {}).get("checks", [])
     counts: Counter[str] = Counter()
     for check in checks:
         if not isinstance(check, dict):
@@ -156,21 +195,17 @@ def _markdown_tables(markdown: str) -> list[tuple[list[str], list[list[str]]]]:
     return tables
 
 
-def _forecast_inputs(delivery: Path) -> tuple[dict[str, Any], str] | None:
-    exact = _load_json(delivery / "forecast_exact.json")
-    handoff_path = delivery / "CP-2G.md"
-    if not isinstance(exact, dict) or not handoff_path.is_file():
-        return None
-    try:
-        markdown = handoff_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+def _forecast_inputs(reader: _RunReader, delivery: Path) -> tuple[dict[str, Any], str] | None:
+    exact = reader.load_json(delivery / "forecast_exact.json", dict, optional=True)
+    if exact is None:
         return None
     outputs = exact.get("outputs", {})
     downside = outputs.get("DOWNSIDE", {}) if isinstance(outputs, dict) else {}
     years = downside.get("years", []) if isinstance(downside, dict) else []
-    if not years or not isinstance(years[0], dict):
+    if not isinstance(years, list) or not years or not isinstance(years[0], dict):
         return None
-    return years[0], markdown
+    markdown = reader.text(delivery / "CP-2G.md", optional=True)
+    return (years[0], markdown) if markdown is not None else None
 
 
 def _forecast_row_matches(row: list[str], year_label: str) -> bool:
@@ -179,12 +214,13 @@ def _forecast_row_matches(row: list[str], year_label: str) -> bool:
 
 
 def _forecast_kind(label: str) -> str | None:
-    if "cover" in label or ("interest" in label and "/" in label):
+    if "cover" in label or _INTEREST_COVERAGE_RATIO.search(label):
         return "coverage"
+    if _AMOUNT_EXCLUSIONS.search(label):
+        return None
     if "interest" in label:
         return "interest"
-    is_fcf = label in {"fcf", "free cash flow"} or label.startswith(("free cash flow", "fcf"))
-    return "fcf" if is_fcf and "to debt" not in label else None
+    return "fcf" if label.startswith(("free cash flow", "fcf")) else None
 
 
 def _stated_forecast_values(markdown: str, year_label: str) -> dict[str, float]:
@@ -222,8 +258,8 @@ def _forecast_mismatches(
     return mismatches
 
 
-def _s6_mismatches(delivery: Path) -> dict[str, dict[str, float]]:
-    inputs = _forecast_inputs(delivery)
+def _s6_mismatches(reader: _RunReader, delivery: Path) -> dict[str, dict[str, float]]:
+    inputs = _forecast_inputs(reader, delivery)
     if inputs is None:
         return {}
     year, markdown = inputs
@@ -231,32 +267,132 @@ def _s6_mismatches(delivery: Path) -> dict[str, dict[str, float]]:
     return _forecast_mismatches(_stated_forecast_values(markdown, year_label), year)
 
 
-def _tool_no_hit_count(attempt_dir: Path) -> int:
+def _turn_no_hits(calls: list[Any], results: list[Any]) -> int:
+    result_by_call = {
+        result["call_id"]: result.get("text")
+        for result in results
+        if isinstance(result, dict) and isinstance(result.get("call_id"), str)
+    }
+    return sum(
+        str(result_by_call.get(call.get("call_id"), "")).strip() == "no hits"
+        for call in calls
+        if isinstance(call, dict)
+        and call.get("name") == "search_source"
+        and isinstance(call.get("call_id"), str)
+    )
+
+
+def _turn_calls(reader: _RunReader, path: Path) -> list[Any]:
+    response = reader.load_json(path, dict) or {}
+    turn = response.get("turn")
+    if turn is None:
+        # A provider failure or revocation records no turn.
+        return []
+    if not isinstance(turn, dict):
+        reader.error(path, "expected a JSON object for turn")
+        return []
+    calls = turn.get("tool_calls", [])
+    if not isinstance(calls, list):
+        reader.error(path, "expected a JSON array for turn.tool_calls")
+        return []
+    return calls
+
+
+def _tool_no_hit_count(reader: _RunReader, invocation_dir: Path, files: set[str]) -> int:
     count = 0
-    for path in attempt_dir.glob("*.tools.json"):
-        data = _load_json(path)
-        if isinstance(data, list):
-            for item in data:
-                if isinstance(item, dict) and item.get("name") == "search_source":
-                    result = item.get("result", item.get("text", ""))
-                    count += str(result).strip().lower() == "no hits"
+    turn = 0
+    while f"{turn}.response.json" in files:
+        calls = _turn_calls(reader, invocation_dir / f"{turn}.response.json")
+        results = reader.load_json(invocation_dir / f"{turn}.tools.json", list, optional=True) or []
+        count += _turn_no_hits(calls, results)
+        turn += 1
     return count
 
 
-def _not_supplied_count(response: str) -> int:
-    sentences = (
-        sentence
+def _invocation_module(
+    reader: _RunReader, path: Path, instruction_modules: dict[str, set[str]]
+) -> str | None:
+    invocation = reader.load_json(path, dict) or {}
+    messages = invocation.get("messages", [])
+    if not isinstance(messages, list) or (messages and not isinstance(messages[0], dict)):
+        reader.error(path, "expected messages to be a JSON array of objects")
+        return None
+    system = messages[0].get("text", "") if messages else ""
+    if not isinstance(system, str):
+        reader.error(path, "expected system message text to be a string")
+        return None
+    matches = instruction_modules.get(system[:400], set())
+    if matches:
+        return min(matches)
+    # The audit falls back to the first module id for traces with no matching request.
+    match = _MODULE_ID.search(system[:300])
+    return match.group(0) if match else None
+
+
+def _live_search_counts(
+    reader: _RunReader, instruction_modules: dict[str, set[str]]
+) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    for directory in reader.entries(reader.run / "live/modules"):
+        if not directory.is_dir():
+            continue
+        files = {path.name for path in reader.entries(directory)}
+        seed = "invocation.json" if "invocation.json" in files else "0.request.json"
+        module = _invocation_module(reader, directory / seed, instruction_modules)
+        if module is not None:
+            counts[module] += _tool_no_hit_count(reader, directory, files)
+    return counts
+
+
+def _context(reader: _RunReader, digest: Any) -> dict[str, Any]:
+    if isinstance(digest, str) and _SHA256.fullmatch(digest):
+        for folder in (reader.run, *reader.run.parents[:3]):
+            context = reader.load_json(folder / "inputs" / digest, dict, optional=True)
+            if context is not None:
+                return context
+    return {}
+
+
+def _supply_holdings(reader: _RunReader, request: dict[str, Any]) -> set[str]:
+    sources = request.get("sources") or {}
+    context = _context(reader, sources.get("context"))
+    valuation = context.get("valuation") or {}
+    held = {
+        topic
+        for topic, value in (
+            ("ratings", context.get("ratings")),
+            ("prices", context.get("quotes")),
+            ("peers", valuation.get("peers")),
+        )
+        if value
+    }
+    # An attachment flag says nothing about whether the document was supplied.
+    held.update(
+        topic
+        for topic, (_, source_pattern) in _SUPPLY_TOPICS.items()
+        if any(
+            name != "context" and re.search(source_pattern, name, re.IGNORECASE) for name in sources
+        )
+    )
+    return held
+
+
+def _supply_claims(response: str) -> Counter[str]:
+    return Counter(
+        topic
         for line in response.splitlines()
         for sentence in re.split(r"(?<=[.;])\s+", line)
-        if sentence.strip()
+        if _SUPPLY_NEG.search(sentence)
+        for topic, (pattern, _) in _SUPPLY_TOPICS.items()
+        if re.search(pattern, sentence, re.IGNORECASE)
     )
-    return sum(bool(_NOT_SUPPLIED.search(sentence)) for sentence in sentences)
 
 
 def _empty_module_counts() -> dict[str, Any]:
     return {
         "S1_search_no_hits_indicative": 0,
         "S2_required_upstreams_missing_from_basis": {},
+        "S2_testable": False,
         "S3_method_checks": {
             "agreed_by_value": 0,
             "agreed_presence_only": 0,
@@ -265,77 +401,115 @@ def _empty_module_counts() -> dict[str, Any]:
         },
         "S4_compaction_or_near_limit_events": 0,
         "S5_not_supplied_indicative": 0,
+        "S5_not_supplied_with_input_indicative": 0,
         "S6_forecast_mismatches": {},
     }
 
 
-def scan_run(run_folder: str | Path) -> dict[str, dict[str, Any]]:
-    """Summarize the six signatures for a run folder without writing into it."""
-    run = Path(run_folder)
-    requests = run / "requests"
-    if not requests.is_dir():
-        raise ValueError(f"not a run folder (missing requests/): {run}")
-    events: list[dict[str, Any]] = []
-    events_path = run / "events.jsonl"
-    if events_path.exists():
-        for line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(event, dict) and event.get("event") in _COMPACTION_EVENTS:
-                events.append(event)
-    result: dict[str, dict[str, Any]] = {}
-    for module_dir in sorted(path for path in requests.iterdir() if path.is_dir()):
-        module = module_dir.name
-        attempts = _attempt_files(module_dir)
-        if not attempts:
+def _compaction_events(reader: _RunReader) -> Counter[str]:
+    events: Counter[str] = Counter()
+    path = reader.run / "events.jsonl"
+    raw = reader.text(path, optional=True) or ""
+    for number, line in enumerate(raw.splitlines(), 1):
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            reader.error(path, f"line {number}: {exc.msg}")
             continue
-        response_pairs = [
-            (
-                request_path.with_name(request_path.name.replace(".request.json", ".response.md")),
-                request_path,
-            )
-            for request_path in attempts
-        ]
-        existing_pairs = [
-            (response_path, request_path)
-            for response_path, request_path in response_pairs
-            if response_path.is_file()
-        ]
-        request_path = (
-            max(existing_pairs, key=lambda pair: pair[0].stat().st_mtime_ns)[1]
-            if existing_pairs
-            else attempts[-1]
+        if not isinstance(event, dict) or not isinstance(event.get("event"), str):
+            reader.error(path, f"line {number}: expected JSON object with an event name")
+            continue
+        module = event.get("module")
+        if event["event"] in _COMPACTION_EVENTS and isinstance(module, str):
+            events[module] += 1
+    return events
+
+
+def _request_for_response(
+    response_path: Path, attempts: dict[Path, dict[str, Any]]
+) -> dict[str, Any]:
+    expected = response_path.with_name(response_path.name.split(".")[0] + ".request.json")
+    if expected in attempts:
+        return attempts[expected]
+    # Some older responses use a different filename prefix than their request.
+    return next(
+        (request for path, request in attempts.items() if path.parent == expected.parent), {}
+    )
+
+
+def _module_counts(
+    reader: _RunReader,
+    module: str,
+    attempts: dict[Path, dict[str, Any]],
+    response_paths: list[Path],
+    event_count: int,
+) -> dict[str, Any]:
+    counts = _empty_module_counts()
+    counts["S4_compaction_or_near_limit_events"] = event_count
+    response_path = max(response_paths, key=reader.mtime, default=None)
+    if response_path is None:
+        if attempts:
+            missing = _response_for(next(reversed(attempts)))
+            reader.error(missing, "No such file (missing module response)")
+        return counts
+
+    response = reader.text(response_path) or ""
+    request = _request_for_response(response_path, attempts)
+    carry = _s2_counts(request, response, module)
+    counts["S2_required_upstreams_missing_from_basis"] = carry or {}
+    counts["S2_testable"] = carry is not None
+    paths = reader.entries(response_path.parent)
+    counts["S3_method_checks"] = _s3_counts(
+        reader, [path for path in paths if path.name.endswith(".method-checks.json")]
+    )
+    counts["S4_compaction_or_near_limit_events"] += sum(
+        path.name.endswith(".compaction.json") for path in paths
+    )
+    claims = _supply_claims(response)
+    counts["S5_not_supplied_indicative"] = sum(claims.values())
+    if claims:
+        counts["S5_not_supplied_with_input_indicative"] = sum(
+            claims[topic] for topic in _supply_holdings(reader, request)
         )
-        request, response = _request_response(request_path)
-        attempt_dir = request_path.parent
-        compaction_files = list(attempt_dir.glob("*.compaction.json"))
-        module_events = [
-            event
-            for event in events
-            if event.get("module") == module
-            and (
-                event.get("event") in _COMPACTION_EVENTS
-                or (
-                    event.get("event") == "module_accepted"
-                    and event.get("written_after_compaction")
-                )
-            )
-        ]
-        result[module] = {
-            "S1_search_no_hits_indicative": _tool_no_hit_count(attempt_dir),
-            "S2_required_upstreams_missing_from_basis": _s2_counts(request, response, module),
-            "S3_method_checks": _s3_counts(attempt_dir),
-            "S4_compaction_or_near_limit_events": len(module_events) + len(compaction_files),
-            "S5_not_supplied_indicative": _not_supplied_count(response),
-            "S6_forecast_mismatches": {},
+    return counts
+
+
+def scan_run(run_folder: str | Path) -> dict[str, Any]:
+    """Summarize the six signatures for a run folder without writing into it."""
+    reader = _RunReader(Path(run_folder))
+    requests = reader.run / "requests"
+    if not requests.is_dir():
+        raise ValueError(f"not a run folder (missing requests/): {reader.run}")
+    event_counts = _compaction_events(reader)
+    result: dict[str, Any] = {}
+    instruction_modules: dict[str, set[str]] = {}
+    for module_dir in reader.entries(requests):
+        if not module_dir.is_dir():
+            continue
+        module = module_dir.name
+        paths = _attempt_paths(reader, module_dir)
+        attempts = {
+            path: reader.load_json(path, dict) or {}
+            for path in paths
+            if path.name.endswith(".request.json")
         }
-    for delivery in sorted((run / "deliveries").glob("*")) if (run / "deliveries").is_dir() else []:
-        mismatches = _s6_mismatches(delivery)
+        for request in attempts.values():
+            instructions = request.get("instructions")
+            if isinstance(instructions, str) and instructions:
+                instruction_modules.setdefault(instructions[:400], set()).add(module)
+        responses = [path for path in paths if path.name.endswith(".response.md")]
+        result[module] = _module_counts(reader, module, attempts, responses, event_counts[module])
+    for module, count in _live_search_counts(reader, instruction_modules).items():
+        result.setdefault(module, _empty_module_counts())["S1_search_no_hits_indicative"] = count
+    for delivery in reader.entries(reader.run / "deliveries"):
+        if not delivery.is_dir():
+            continue
+        mismatches = _s6_mismatches(reader, delivery)
         if mismatches:
-            result.setdefault("CP-2G", _empty_module_counts())
-            result["CP-2G"]["S6_forecast_mismatches"] = mismatches
+            module_counts = result.setdefault("CP-2G", _empty_module_counts())
+            module_counts["S6_forecast_mismatches"] = mismatches
+    if reader.errors:
+        result["read_errors"] = reader.errors
     return result
 
 
@@ -349,6 +523,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    errors = report.get("read_errors", [])
+    for error in errors:
+        print(f"{error['path']}: {error['reason']}", file=sys.stderr)
     rendered = json.dumps(report, indent=2, sort_keys=True)
     print(rendered)
     if args.json:
@@ -362,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"cannot write JSON report: {exc}", file=sys.stderr)
             return 2
-    return 0
+    return 3 if errors else 0
 
 
 if __name__ == "__main__":

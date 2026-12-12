@@ -1,6 +1,0 @@
-{
-  "module_id": "CP-2",
-  "instructions": "Required upstream: CP-1 | CP-0",
-  "handoffs": {"CP-1": {}, "CP-0": {}},
-  "sources": {}
-}
