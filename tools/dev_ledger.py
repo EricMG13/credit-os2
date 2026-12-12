@@ -1557,6 +1557,9 @@ def source_records(content: str) -> Iterator[SourceRecord]:
             pr = pr_number(task or "") or pr_number(entry, explicit=True) or heading_pr
             offset = item.count("\n", 0, anchor)
             rounds, gate = fields.get("fix-rounds", ""), fields.get("gates-first-pass")
+            fix_rounds = int(rounds) if rounds.isdecimal() else None
+            if fix_rounds is not None and fix_rounds >= 2**63:
+                raise ValueError(f"fix-rounds exceeds SQLite INTEGER range at line {line + offset}")
             yield SourceRecord(
                 task,
                 pr,
@@ -1565,7 +1568,7 @@ def source_records(content: str) -> Iterator[SourceRecord]:
                     fields.get("agent"),
                     fields.get("route"),
                     fields.get("model"),
-                    int(rounds) if rounds.isdecimal() else None,
+                    fix_rounds,
                     gate if gate in ("y", "n") else None,
                 ),
                 line + offset,
@@ -1886,8 +1889,10 @@ def link_escape(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         raise ValueError("confirming an escape requires --confirm and nonblank --evidence")
     if GIT_SHA.fullmatch(args.sha) is None:
         raise ValueError("link-escape requires a Git commit SHA")
+    sha = resolve_commit(args.sha.lower())
+    if sha is None:
+        raise ValueError("unknown escape commit")
     db.execute("BEGIN IMMEDIATE")
-    sha = args.sha.lower()
     existing = db.execute("SELECT * FROM escapes WHERE sha=?", (sha,)).fetchone()
     if not args.confirm:
         if existing is None:
@@ -1896,9 +1901,6 @@ def link_escape(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         emit(dict(existing))
         return
     if existing is None:
-        sha = resolve_commit(sha)
-        if sha is None:
-            raise ValueError("unknown escape commit")
         db.execute(
             "INSERT OR IGNORE INTO escapes (sha, status) VALUES (?, 'confirmed-escape')", (sha,)
         )

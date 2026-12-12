@@ -1845,6 +1845,49 @@ def test_invalid_import_arguments_preserve_records_and_scope(tmp_path: Path) -> 
         assert [t3_rows(db, query) for query in queries] == before
 
 
+def test_import_refuses_out_of_range_fix_rounds_without_changing_ledger(tmp_path: Path) -> None:
+    repo, _, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    queries = (
+        "SELECT * FROM task_records ORDER BY rowid",
+        "SELECT * FROM import_scope ORDER BY revision, sha",
+        "SELECT * FROM escapes ORDER BY sha",
+    )
+    before = [t3_rows(db, query) for query in queries]
+    source = tmp_path / "overflow.md"
+    source.write_text(
+        "- task=T1 agent=mx-feature fix-rounds=99999999999999999999 gates-first-pass=y\n"
+    )
+
+    result = call(db, "import-records", "--files", str(source), cwd=repo)
+
+    assert result.returncode == 2, result.stderr
+    error = json.loads(result.stderr)
+    assert error["ok"] is False
+    assert "fix-rounds" in error["error"]
+    assert "SQLite INTEGER" in error["error"]
+    assert [t3_rows(db, query) for query in queries] == before
+
+
+def test_link_escape_resolves_abbreviated_sha_for_lookup_and_confirmation(tmp_path: Path) -> None:
+    repo, shas, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    sha = shas["side-revert"]
+    query = "SELECT * FROM escapes ORDER BY sha"
+    before = t3_rows(db, query)
+    (expected,) = [row for row in before if row["sha"] == sha]
+
+    assert t3_cli(db, "link-escape", sha, cwd=repo) == expected
+    assert t3_cli(db, "link-escape", sha[:8], cwd=repo) == expected
+    assert t3_rows(db, query) == before
+
+    confirmed = t3_cli(db, "link-escape", sha[:8], "--confirm", "--evidence", "reviewed", cwd=repo)
+    assert confirmed == {**expected, "status": "confirmed-escape", "evidence": "reviewed"}
+    assert t3_rows(db, query) == [confirmed if row["sha"] == sha else row for row in before]
+
+
 def test_link_escape_requires_confirm_and_nonblank_evidence(tmp_path: Path) -> None:
     repo, shas, _, _ = t3_fixture_repo(tmp_path)
     db = tmp_path / "ledger.sqlite"
