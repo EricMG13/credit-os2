@@ -146,11 +146,11 @@ cost against the existing run. Treat unknown or mixed causation as ungraded for 
 Apply only model routes within approved bounds and qualified for that client and environment.
 
 OpenChamber is an approved client for development coordination. An approved development plan
-may use it for builders, reviewers and verifiers. Subscription access remains the default: Astra
-at medium effort on Codex, the `CLAUDE.md` `mx-*` routing on Claude (Fable at high effort
-only for pre-merge review and development documents; owner, 2026-12-01), and the `GEMINI.md` Gemini model
-ladder on Antigravity. The owner may approve API-key access, including through OpenChamber,
-for a specific development run under the specification's
+may use it for builders, reviewers and verifiers. Subscription is default: Sol high ultrafast writers,
+Luna medium `priority` for scaffold, both task reviewers (Sol xhigh ultrafast; Opus `mx-precise`
+high), and Sonnet fallback writers only when Codex is unavailable. xloop routes await O8; its plan
+review uses Astra medium with xloop, otherwise Opus advisor high. D539 pre-merge review uses Fable
+high, Astra high and Gemini `gemini-4-neon-xhigh`. See [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes). The owner may approve API-key access, including through OpenChamber, for a specific development run under the specification's
 [metered API requirements](docs/superpowers/specs/2026-11-27-dev-coordinator.md#metered-api-routes).
 Queue any route that cannot be verified, bounded or run within capacity. Development API
 approval does not authorize paid issuer execution or merge.

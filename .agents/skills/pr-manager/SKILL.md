@@ -95,8 +95,8 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Ledger lines
 
-- Hold the PR until each task's `agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a>` line is
-  in its `VERIFICATION.md`. Apply "Shared records": you write those lines only where no
+- Hold the PR until each task's ledger line is in its `VERIFICATION.md`. A task merged from this
+  format on writes `task=<id> agent=<name> route=<client>/<model>/<effort>/<tier> fix-rounds=<n> gates-first-pass=<y|n|n/a>`; lines without `route=` stay valid for tasks merged before it. Apply "Shared records": you write those lines only where no
   coordinator exists, and never a ledger run, attempt or record.
 
 ## Present, then merge

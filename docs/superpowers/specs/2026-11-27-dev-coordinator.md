@@ -1,19 +1,24 @@
 # Credit OS2 development coordinator
 Revised operating specification · 27 November 2026, amended 1 and 2 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
 
-Use subscription access by default for development workers and reviewers. Use Astra at medium
-effort on Codex, the `CLAUDE.md` `mx-*` routing on Claude (Fable at high effort only for
-pre-merge review and development documents; owner, 2026-12-01), and the `GEMINI.md` Gemini model ladder on
-Antigravity when those clients are selected. The owner may approve metered development routes,
+Use subscription access by default for development workers and reviewers. Use the model routes
+in [Model routes](#model-routes) on Codex, Claude and Antigravity when those clients are selected.
+The owner may approve metered development routes,
 including API-key access through OpenChamber, under [Metered API routes](#metered-api-routes).
 If the approved route cannot be verified, bounded or run within capacity, queue it and report why.
 
 ## The user contract
 
 1. Type `/dev <outcome>` or “start the development loop”. The coordinator identifies repository, checkout, remote base, active spec, relevant rulings, current behavior and intended deliverable. If several projects or decisions fit, it names the ambiguity. Read-only research, design exploration and spec requests may end with their requested output. Ordinary questions do not start writers.
-2. Before building, show one spec revision and its associated plan revision together. State the intended user outcome, scope, acceptance examples, known limitations, decisions already made, delivery slices, development time/spend ceiling, permitted model routes and who authorizes merge. Record explicit approval of that pair. “Explain D-04” is always read-only. Approval of an earlier version cannot authorize changed product meaning or a larger budget.
+2. Before building, show one spec revision and its associated plan revision together. State the intended user outcome, scope, acceptance examples, known limitations, decisions already made, delivery slices, development time/spend ceiling, each permitted route's launch mode and speed tier, and who authorizes merge. Record explicit approval of that pair. “Explain D-04” is always read-only. Approval of an earlier version cannot authorize changed product meaning or a larger budget.
 3. After approval, the coordinator applies its recommended reversible choices, dispatches only independent work, verifies, fixes and seeks owner authorization for merge. It answers side questions without interrupting independent work. A material change of scope, financial meaning, permission or ceiling pauses only dependent work until the owner approves the delta. A pause from the owner stops new dispatch and checkpoints active work.
 4. Use the current project’s task reviewer, fix limits and independent integrated review. Give workers the approved example, relevant context, owned scope and return destination. One writer per slice. The coordinator alone updates shared records. Preserve required reviews, exact amounts and missing-versus-zero behavior. Provider availability is checked per client and environment.
+   A Codex worker with a speed tier is launched only through `tools/dev_dispatch.py
+   --service-tier priority|ultrafast`; native Codex-chat subagents are for untiered routes. A
+   reviewer attempt uses a reviewer cohort, `--candidate` and a disposable worktree, and is never
+   accepted. Reserve launches with `tools/dev_ledger.py launch ... --role builder|reviewer`;
+   xloop reviewer and inspector attempts use `--role reviewer`. The tier is not stored in the
+   policy file. Use one run per approved base.
    In Codex, use native subagents from the coordinating chat so the owner can follow their work on
    its Sub-agents page. The approval card identifies where the owner can watch workers. Use a
    separate worker session only with the owner's approval of ledger and artifact visibility for
@@ -25,6 +30,35 @@ If the approved route cannot be verified, bounded or run within capacity, queue 
 5. The approval card carries one line, `xloop: yes/no`, which the owner answers on the card; there
    is no separate question. An unanswered line means no. With yes, the run follows
    [xloop stage](#xloop-stage).
+
+### Model routes
+
+The owner approves routes on the card. Use subscription access by default. A route names the
+client, model, effort, role, launch mode and speed tier.
+
+| Role | Route | Launch and limits |
+|---|---|---|
+| `mx-feature` and every fix-round writer | Codex `gpt-6.2-sol`, high, ultrafast | `dev_dispatch.py --service-tier ultrafast`; Sol always uses ultrafast. |
+| `mx-scaffold` | Codex `gpt-6-luna`, medium, owner tier `fast` | `dev_dispatch.py --service-tier priority`; raw Codex commands use `-c service_tier="priority"`. |
+| Terra writer, where a role needs it | Codex `gpt-6.1-terra`, effort and tier as approved on the card | Use only for the role that needs it. |
+| Fallback writer | Claude Sonnet 5.5, low for scaffold and medium for feature | Use only when Codex is unavailable. |
+| Task review, every code task | Codex `gpt-6.2-sol`, xhigh, ultrafast; and Claude Opus 5.5 `mx-precise`, high | Both review the same candidate. If Codex is unavailable, its review waits and the owner is asked; Opus does not replace it. |
+| Sensitive diff review | Claude `mx-adversary`, Opus 5.5, xhigh | Run on sensitive diffs only. |
+| Ordering and state-transition review | Claude `mx-invariants`, Opus 5.5, high | When correctness depends on interleaving. Capacity fallback: Codex `gpt-6.3-astra`, high, standard, never the only non-GPT review of GPT-written code. |
+| Root cause after a failed first fix round | `mx-autonomous`, Opus 5.5, high; then a fresh Sol writer | The autonomous reviewer writes the root cause and smallest fix plan. There is no further fix round; open findings go to the owner. Capacity fallback for `mx-autonomous`: Codex `gpt-6.3-astra`, high, standard. |
+| Plan review with xloop yes | Codex `gpt-6.3-astra`, medium, standard | Gemini is skipped (D501). This route is pending O8 and takes effect with Plan 4. |
+| Plan review with xloop no | Claude `mx-advisor`, Opus 5.5, high | Read-only plan critique. |
+| xloop code inspection | Codex `gpt-6.3-astra`, high, standard; Claude Opus 5.5, medium | Takes effect with Plan 4. Capacity fallbacks to Astra remain high. |
+| Pre-merge review | Claude Fable 5.2 `mx-architect`, high; Codex `gpt-6.3-astra`, high, standard; Gemini `gemini-4-neon-xhigh` | Three read-only reviewers. |
+| Development documents | Claude Fable 5.2 `mx-architect`, medium | If Fable usage is out, use Opus 5.5 xhigh and note the fallback in the report. |
+
+A High or Medium finding from any pre-merge reviewer reopens review. A failed Gemini run is
+reported as a gap for the owner; no substitute is used.
+
+Astra never writes. The previous Astra generation is not admissible for anything new. Owner-selected
+routes are never rolled back automatically. xloop per-role routes are pending O8 and are not live
+until the owner runs O8. Records write `standard`, `fast` and `ultrafast` in `route=`; launch flags
+use catalogue ids, where `fast` is `priority`.
 
 ### xloop stage
 
@@ -43,8 +77,8 @@ the run proceeds as before.
 3. **Ledger and ceiling.** Each xloop reviewer or inspector call is reserved and recorded in the
    shared run ledger as a reviewer attempt with its role, client, requested and observed model and
    effort, and attempt ID. It counts against the card's worker ceiling.
-4. **Routes.** xloop calls use only the model routes approved on the card: Astra at medium effort
-   on Codex, the `CLAUDE.md` `mx-*` routing on Claude and the `GEMINI.md` ladder on Antigravity.
+4. **Routes.** xloop calls use the [Model routes](#model-routes) approved on the card; per-role
+   routes take effect with Plan 4 after the owner runs O8.
 5. **Launch mode.** xloop's runner starts separate CLI processes (`claude -p`, `codex exec`,
    `agy -p`). The card names this launch mode and the owner accepts it per run, as for any
    separate worker session.
@@ -156,7 +190,8 @@ is the primary checkout. Keep the database and local evidence there across sessi
    Once the owner approves, call `tools/dev_ledger.py --db DB approve RUN SPEC_FILE PLAN_FILE
    CAP WORKERS DEADLINE_UNIX SHOWN_SPEC_SHA256 SHOWN_PLAN_SHA256 --base BASE_SHA
    --shown-base SHOWN_BASE_SHA --dispatch-policy POLICY_FILE --shown-policy SHOWN_POLICY_SHA256`. The policy records the approved client, allowlisted
-   model and effort pairs, maximum attempt duration and billing mode. A changed file requires
+   model and effort pairs, maximum attempt duration and billing mode. The policy does not contain
+   a service tier. A changed file requires
    a new approval card. Use `start` with symbolic revision names only for disposable tests.
 2. At each milestone read `status RUN --text`. Record a progress update or an open question
    with `note RUN ID REVISION PAYLOAD`; the payload gives its kind (owner, applied or verified)
@@ -174,13 +209,19 @@ is the primary checkout. Keep the database and local evidence there across sessi
    completed reviews and confirmed escapes into the local coordinator at milestone boundaries.
    Show changes to the selected route with their decision IDs. A model trial, a browser journey
    and a merged change each have their own verification scope.
-4. In Codex chats, reserve an attempt in the shared ledger before using the chat's native
-   subagent control. Bind the worker to the approved task, revision, model and effort. Record
+4. A Codex worker with a speed tier is launched only through
+   `tools/dev_dispatch.py --service-tier priority|ultrafast`; native Codex-chat subagents are for
+   untiered routes. A reviewer attempt uses a reviewer cohort, `--candidate` and a disposable
+   worktree, and is never accepted. Reserve every attempt in the shared ledger before launch with
+   `tools/dev_ledger.py launch ... --role builder|reviewer`; xloop reviewer and inspector attempts
+   use `--role reviewer`. Bind the worker to the approved task, revision, model and effort. Record
    its return and settle its reservation using the available evidence for the approved billing mode.
-   For an owner-approved separate worker session, dispatch with
+   The tier is not stored in the policy file. Use one run per approved base. For an owner-approved
+   separate worker session, dispatch with
    `python tools/dev_dispatch.py --db DB --registry DB --cohort COHORT_FILE
    --run RUN --attempt ATTEMPT --revision REV --base SHA --reserve UNITS --spec SPEC_FILE
-   --plan PLAN_FILE --prompt WORK_ORDER --cwd WORKTREE --client CLIENT --timeout SECONDS`.
+   --plan PLAN_FILE --prompt WORK_ORDER --cwd WORKTREE --client CLIENT --timeout SECONDS
+   [--service-tier priority|ultrafast] [--candidate CANDIDATE_SHA]`.
    Verify the returned worker output against the approved examples. Record acceptance with
    `python tools/dev_ledger.py --db DB accept RUN ATTEMPT REV --candidate CANDIDATE_SHA`.
 5. On each independent review or confirmed escape, invoke `python tools/dev_observe.py
