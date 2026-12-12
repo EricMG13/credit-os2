@@ -10,6 +10,7 @@ import json
 import sqlite3
 import sys
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
@@ -120,6 +121,7 @@ class EvidenceFile(Evidence):
 class EvidenceManifest(Evidence):
     trial_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     files: dict[str, EvidenceFile]
+    canary_decision_id: str | None = Field(default=None, min_length=1)
 
 
 @dataclass(frozen=True)
@@ -139,6 +141,7 @@ class TrialApplication:
     current_route: Route
     decision_id: str
     digest: str
+    expected_canary_decision: str | None
 
 
 def cohort_key(cohort: Cohort) -> str:
@@ -146,7 +149,9 @@ def cohort_key(cohort: Cohort) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def verify_manifest(trial_bytes: bytes, trial: Trial, manifest_path: Path, root: Path) -> None:
+def verify_manifest(
+    trial_bytes: bytes, trial: Trial, manifest_path: Path, root: Path
+) -> EvidenceManifest:
     manifest = EvidenceManifest.model_validate_json(manifest_path.read_bytes())
     if hashlib.sha256(trial_bytes).hexdigest() != manifest.trial_sha256:
         raise ValueError("evidence manifest does not bind this trial file")
@@ -162,6 +167,7 @@ def verify_manifest(trial_bytes: bytes, trial: Trial, manifest_path: Path, root:
         digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
         if digest != evidence.sha256:
             raise ValueError(f"evidence digest mismatch: {reference}")
+    return manifest
 
 
 def connect_registry(path: Path) -> sqlite3.Connection:
@@ -337,6 +343,10 @@ class RetiredRouteError(ValueError):
     """A recorded route cannot be selected under current admission rules."""
 
 
+class RouteDecisionChanged(ValueError):
+    """The rollback's bound decision is no longer active."""
+
+
 def admit_destination(cohort: Cohort, route: Route) -> None:
     destination = route.model_dump()
     if cohort.role == "builder":
@@ -490,7 +500,11 @@ def restore_trial(application: TrialApplication) -> None:
         or Route.model_validate_json(start["selected"]) != trial.challenger
     ):
         raise ValueError("failed trial does not match the active canary decision")
-    if not reviewed_attempts(trial.canary).issubset(canary_claims(db, key, decision)):
+    reviews = reviewed_attempts(trial.canary)
+    expected = application.expected_canary_decision
+    if (expected is not None and expected != decision) or (expected is None and not reviews):
+        raise ValueError("failed trial does not match the active canary decision")
+    if not reviews.issubset(canary_claims(db, key, decision)):
         raise ValueError("canary reviews must match claimed attempts")
     record_route(
         db,
@@ -540,7 +554,7 @@ def apply_trial(
     digest = hashlib.sha256(trial_bytes).hexdigest()
     with begin_route_update(registry) as db:
         try:
-            verify_manifest(trial_bytes, trial, manifest_path, evidence_root)
+            manifest = verify_manifest(trial_bytes, trial, manifest_path, evidence_root)
             key = cohort_key(trial.cohort)
             if db.execute(
                 "SELECT 1 FROM applied_trials WHERE cohort=? AND trial_sha256=?",
@@ -553,7 +567,9 @@ def apply_trial(
                 if current is not None
                 else trial.incumbent
             )
-            application = TrialApplication(db, trial, current, current_route, decision_id, digest)
+            application = TrialApplication(
+                db, trial, current, current_route, decision_id, digest, manifest.canary_decision_id
+            )
             if outcome == "start-canary":
                 if current_route != trial.incumbent:
                     raise ValueError("active route changed since the trial incumbent was evaluated")
@@ -598,7 +614,7 @@ def rollback_target(db: sqlite3.Connection, cohort: Cohort, expected: str | None
     else:
         current = resolve_route_db(db, cohort)
         if expected not in (current["decision_id"], current["canary_decision_id"]):
-            raise ValueError("route decision changed before rollback")
+            raise RouteDecisionChanged("route decision changed before rollback")
         row = db.execute(
             "SELECT previous FROM route_events WHERE cohort=? AND decision_id=?", (key, expected)
         ).fetchone()
@@ -611,30 +627,43 @@ def rollback_target(db: sqlite3.Connection, cohort: Cohort, expected: str | None
 
 
 def rollback_route(
-    registry: Path | AuthorizedRegistry,
-    cohort_path: Path,
+    registry: Path | AuthorizedRegistry | sqlite3.Connection,
+    cohort_path: Path | Cohort,
     decision_id: str,
     reason: str,
     expected_decision: str | None = None,
 ) -> None:
-    cohort = Cohort.model_validate_json(cohort_path.read_bytes())
+    cohort = (
+        cohort_path
+        if isinstance(cohort_path, Cohort)
+        else Cohort.model_validate_json(cohort_path.read_bytes())
+    )
+    if isinstance(registry, sqlite3.Connection):
+        if not registry.in_transaction:
+            raise ValueError("rollback on a shared connection requires a write transaction")
+        record_rollback(registry, cohort, decision_id, reason, expected_decision)
+        return
+    with closing(begin_route_update(registry)) as db, db:
+        record_rollback(db, cohort, decision_id, reason, expected_decision)
+
+
+def record_rollback(
+    db: sqlite3.Connection,
+    cohort: Cohort,
+    decision_id: str,
+    reason: str,
+    expected_decision: str | None,
+) -> None:
     key = cohort_key(cohort)
-    with begin_route_update(registry) as db:
-        try:
-            replay = db.execute(
-                "SELECT cohort,action,reason FROM route_events WHERE decision_id=?", (decision_id,)
-            ).fetchone()
-            if replay is not None:
-                if tuple(replay) != (key, "rollback", reason):
-                    raise ValueError("conflicting rollback decision ID")
-                db.rollback()
-                return
-            route = rollback_target(db, cohort, expected_decision)
-            record_route(db, RouteUpdate(cohort, route, decision_id, "rollback", reason))
-            db.commit()
-        except (sqlite3.Error, ValueError):
-            db.rollback()
-            raise
+    replay = db.execute(
+        "SELECT cohort,action,reason FROM route_events WHERE decision_id=?", (decision_id,)
+    ).fetchone()
+    if replay is not None:
+        if tuple(replay) != (key, "rollback", reason):
+            raise ValueError("conflicting rollback decision ID")
+        return
+    route = rollback_target(db, cohort, expected_decision)
+    record_route(db, RouteUpdate(cohort, route, decision_id, "rollback", reason))
 
 
 def explain_route(registry: Path, decision_id: str) -> dict[str, object]:
@@ -748,7 +777,12 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("trial", type=Path)
     apply = sub.add_parser("apply", help="verify and apply an eligible trial")
     apply.add_argument("trial", type=Path)
-    apply.add_argument("--manifest", type=Path, required=True)
+    apply.add_argument(
+        "--manifest",
+        type=Path,
+        required=True,
+        help="evidence manifest, with canary_decision_id for a restore without canary reviews",
+    )
     apply.add_argument("--evidence-root", type=Path, required=True)
     apply.add_argument("--registry", type=Path, required=True)
     apply.add_argument("--decision-id", required=True)

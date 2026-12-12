@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from pathlib import Path
 
@@ -665,30 +666,61 @@ def test_k317_dispatch_admits_only_launchable_builder_routes(
     ],
 )
 def test_k317_prepare_dispatch_refuses_unlaunchable_cohorts(
-    tmp_path: Path, seed: str | None, role: str, message: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: str | None, role: str, message: str
 ) -> None:
     from argparse import Namespace
     from contextlib import closing
 
     from tools import dev_dispatch
     from tools.dev_ledger import connect, start_run
-    from tools.dev_route import Cohort, ensure_registry_schema, resolve_for_dispatch
+    from tools.dev_route import ensure_registry_schema
 
     db_path = tmp_path / "dispatch.sqlite"
     doc = tmp_path / "approved.md"
     doc.write_text("approved fixture")
     sha = dev_dispatch.digest(doc)
+    coordinator = tmp_path / "coordinator"
+    worker = tmp_path / "worker"
+    subprocess.run(["git", "init", "-q", str(coordinator)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(coordinator),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-qm",
+            "base",
+            "--allow-empty",
+        ],
+        check=True,
+    )
+    base = subprocess.check_output(
+        ["git", "-C", str(coordinator), "rev-parse", "HEAD"], text=True
+    ).strip()
+    for command in (
+        ["remote", "add", "origin", "https://github.com/ericmg13/credit-os2"],
+        ["update-ref", "refs/remotes/origin/main", base],
+        ["worktree", "add", "-q", "--detach", str(worker), base],
+    ):
+        subprocess.run(["git", "-C", str(coordinator), *command], check=True)
+    monkeypatch.setattr(dev_dispatch, "__file__", str(coordinator / "tools" / "dev_dispatch.py"))
     args = Namespace(
         run="run",
         attempt="attempt",
         revision=1,
         reserve=0,
         client="codex",
-        base="0123456789abcdef0123456789abcdef01234567",
+        base=base,
         task="k317",
         registry=db_path,
         db=db_path,
-        cwd=tmp_path,
+        cwd=worker,
         spec=doc,
         plan=doc,
         prompt=doc,
@@ -703,24 +735,10 @@ def test_k317_prepare_dispatch_refuses_unlaunchable_cohorts(
         events_before = db.execute("SELECT * FROM events ORDER BY run,id").fetchall()
         with held_reader(db_path):
             before = snap(db_path)
-            if seed and seed.startswith("sol_"):
-                cohort = Cohort.model_validate_json(args.cohort.read_bytes())
-                context = dev_dispatch.DispatchContext(
-                    args,
-                    cohort,
-                    resolve_for_dispatch(db_path, cohort),
-                    "",
-                    tmp_path,
-                    tmp_path,
-                    {doc: sha},
-                    doc,
-                    doc,
-                )
-                with pytest.raises(ValueError, match=message), db:
+            with pytest.raises(ValueError, match=message):
+                context = dev_dispatch.prepare_dispatch(args)
+                with db:
                     dev_dispatch.admit_dispatch(db, context, policy)
-            else:
-                with pytest.raises(ValueError, match=message):
-                    dev_dispatch.prepare_dispatch(args)
             assert snap(db_path) == before
         assert db.execute("SELECT * FROM attempts").fetchall() == []
         assert db.execute("SELECT * FROM events ORDER BY run,id").fetchall() == events_before

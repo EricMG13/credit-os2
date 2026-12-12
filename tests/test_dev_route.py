@@ -143,7 +143,7 @@ def test_trial_requires_comparable_and_distinct_evidence(field):
         decision(record)
 
 
-def evidence_bundle(tmp_path, record):
+def evidence_bundle(tmp_path, record, *, canary_decision=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     trial_path = tmp_path / "trial.json"
     trial_bytes = json.dumps(record).encode()
@@ -166,14 +166,10 @@ def evidence_bundle(tmp_path, record):
             "sha256": hashlib.sha256(content).hexdigest(),
         }
     manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text(
-        json.dumps(
-            {
-                "trial_sha256": hashlib.sha256(trial_bytes).hexdigest(),
-                "files": files,
-            }
-        )
-    )
+    manifest = {"trial_sha256": hashlib.sha256(trial_bytes).hexdigest(), "files": files}
+    if canary_decision is not None:
+        manifest["canary_decision_id"] = canary_decision
+    manifest_path.write_text(json.dumps(manifest))
     return trial_path, manifest_path, evidence_root
 
 
@@ -406,9 +402,11 @@ def route_cli(registry, command, *args):
     )
 
 
-def keyed_apply(tmp_path, registry, trial, ident):
+def keyed_apply(tmp_path, registry, trial, ident, *, canary_decision=None):
     record = json.loads((ROUTE_FIXTURES / "trials" / f"{trial}.json").read_text())
-    path, manifest, evidence = evidence_bundle(tmp_path, record)
+    if trial == "k39_restore_astra62":
+        canary_decision = "K39R-C"  # The canary identified by the retired-restore answer key.
+    path, manifest, evidence = evidence_bundle(tmp_path, record, canary_decision=canary_decision)
     return route_cli(
         registry,
         "apply",
@@ -614,10 +612,41 @@ def test_k320_direct_apply_restores_only_its_own_pending_canary(tmp_path, seed, 
     registry = keyed_registry(tmp_path, f"k320_{seed}")
     with held_reader(registry):
         before = snap(registry)
-        result = keyed_apply(tmp_path, registry, "k320_restore", ident)
+        result = keyed_apply(tmp_path, registry, "k320_restore", ident, canary_decision="K320D-C")
         assert result.returncode == exit_code, result
         if exit_code:
             assert snap(registry) == before
         else:
             assert json.loads(result.stdout)["action"] == "canary-rollback"
             assert_keyed_delta(before, snap(registry), "k320_d_own_canary")
+
+
+def test_restore_rejects_foreign_same_route_canary(tmp_path):
+    registry = keyed_registry(tmp_path)
+    failed = json.loads((ROUTE_FIXTURES / "trials" / "k320_restore.json").read_text())
+    start = {**failed, "high_escape": False}
+    first = evidence_bundle(tmp_path / "start-a", start)
+    assert apply_trial(*first, registry, "A-CANARY") == "canary-start"
+    rollback_route(registry, BUILDER_INPUT, "CANCEL-A", "close first trial")
+    start["baseline"][0]["accepted_seconds"] += 1
+    second = evidence_bundle(tmp_path / "start-b", start)
+    assert apply_trial(*second, registry, "B-CANARY") == "canary-start"
+
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_apply(tmp_path / "failed-a", registry, "k320_restore", "A-RESTORE")
+        assert result.returncode == 2, result
+        assert snap(registry) == before
+        bound_a = keyed_apply(
+            tmp_path / "bound-a", registry, "k320_restore", "A-RESTORE", canary_decision="A-CANARY"
+        )
+        assert bound_a.returncode == 2 and "active canary decision" in bound_a.stderr, bound_a
+        assert snap(registry) == before
+
+        failed_b = {**start, "high_escape": True}
+        bundle = evidence_bundle(tmp_path / "failed-b", failed_b, canary_decision="B-CANARY")
+        assert apply_trial(*bundle, registry, "B-RESTORE") == "canary-rollback"
+        assert (
+            resolve_route(registry, Trial.model_validate(failed_b).cohort)["canary_pending"]
+            is False
+        )

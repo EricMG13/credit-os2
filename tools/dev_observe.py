@@ -25,12 +25,14 @@ from tools.dev_route import (
     Cohort,
     RetiredRouteError,
     Route,
+    RouteDecisionChanged,
     Trial,
     admit_destination,
     apply_trial,
     canary_attempt_key,
     cohort_key,
     connect_registry,
+    ensure_registry_schema,
     resolve_route_db,
     rollback_route,
 )
@@ -423,34 +425,33 @@ def valid_canary_claim(registry: Path, event: ReviewEvent, cohort: Cohort) -> bo
 def ingest(db: sqlite3.Connection, event: ReviewEvent, source: Path) -> str:
     payload = json.dumps(event.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     payload_sha = hashlib.sha256(payload.encode()).hexdigest()
-    previous = db.execute(
-        "SELECT payload_sha256 FROM dev_observations WHERE event_id=?", (event.event_id,)
-    ).fetchone()
-    if previous is not None:
-        if previous["payload_sha256"] == payload_sha:
-            return "duplicate"
-        raise ValueError("event ID was already recorded with different contents")
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute(
-            """INSERT INTO dev_observations
-               (event_id, task_id, cohort_key, payload, payload_sha256,
-                evidence_absolute_path, evidence_sha256, recorded_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                event.event_id,
-                event.task_id,
-                cohort_key(event.cohort),
-                payload,
-                payload_sha,
-                str(source),
-                event.evidence_sha256,
-                datetime.now().astimezone().isoformat(),
-            ),
-        )
-        db.commit()
+        with db:
+            previous = db.execute(
+                "SELECT payload_sha256 FROM dev_observations WHERE event_id=?", (event.event_id,)
+            ).fetchone()
+            if previous is not None:
+                if previous["payload_sha256"] == payload_sha:
+                    return "duplicate"
+                raise ValueError("event ID was already recorded with different contents")
+            db.execute(
+                """INSERT INTO dev_observations
+                   (event_id, task_id, cohort_key, payload, payload_sha256,
+                    evidence_absolute_path, evidence_sha256, recorded_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    event.event_id,
+                    event.task_id,
+                    cohort_key(event.cohort),
+                    payload,
+                    payload_sha,
+                    str(source),
+                    event.evidence_sha256,
+                    datetime.now().astimezone().isoformat(),
+                ),
+            )
     except sqlite3.IntegrityError as error:
-        db.rollback()
         raise ValueError("task already has a first-reviewed observation in this cohort") from error
     return "recorded"
 
@@ -643,7 +644,7 @@ def export_trial(
             for event in events
         ),
     }
-    manifest: dict[str, object] = {"files": files}
+    manifest: dict[str, object] = {"files": files, "canary_decision_id": canary_decision}
     Trial.model_validate(trial)
     return trial, manifest
 
@@ -660,10 +661,11 @@ def apply_completed_reviews(
         raise ValueError("automatic routing requires the shared coordinator ledger and registry")
     effective, _ = recorded_route_policy(db, policy)
     context = ObserverContext(registry, evidence_root, policy, effective)
-    for row in high_escape_rows(db, policy):
-        message = apply_high_escape(db, row, context)
-        if message:
-            store_notice(db, message[0], message[1], {policy.run_id})
+    escapes = high_escape_rows(db, policy)
+    if escapes:
+        ensure_registry_schema(db)
+    for row in escapes:
+        apply_high_escape(db, row, context)
     process_trial_reviews(db, context)
     return take_notifications(db)
 
@@ -692,9 +694,28 @@ def apply_high_escape(
     db: sqlite3.Connection,
     row: sqlite3.Row,
     context: ObserverContext,
-) -> tuple[str, str] | None:
+) -> None:
     event = ReviewEvent.model_validate_json(row["payload"])
     decision_id = "D-rollback-" + hashlib.sha256(event.event_id.encode()).hexdigest()[:12]
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        existing = db.execute(
+            "SELECT 1 FROM dev_route_notifications WHERE decision_id=? OR decision_id GLOB ?",
+            (decision_id, decision_id + "-*"),
+        ).fetchone()
+        if existing is None:
+            notice = reconcile_escape(db, row, context, event, decision_id)
+            if notice:
+                store_notice(db, notice[0], notice[1], {context.policy.run_id})
+
+
+def reconcile_escape(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    context: ObserverContext,
+    event: ReviewEvent,
+    decision_id: str,
+) -> tuple[str, str] | None:
     notice = (
         decision_id,
         (
@@ -703,12 +724,11 @@ def apply_high_escape(
         ),
     )
     cohort = context.policy.cohort
-    with connect_registry(context.registry) as routes:
-        if routes.execute(
-            "SELECT 1 FROM route_events WHERE decision_id=? AND cohort=? AND action='rollback'",
-            (decision_id, cohort_key(cohort)),
-        ).fetchone():
-            return notice
+    if db.execute(
+        "SELECT 1 FROM route_events WHERE decision_id=? AND cohort=? AND action='rollback'",
+        (decision_id, cohort_key(cohort)),
+    ).fetchone():
+        return notice
     if not stored_review_evidence(row, context.evidence_root, event):
         return None
     route_decision = worker_route_decision(db, event)
@@ -721,22 +741,18 @@ def apply_high_escape(
     disposition = escape_disposition(db, cohort, route_decision)
     if disposition is not None:
         return escape_notice(decision_id, event, disposition)
-    with tempfile.TemporaryDirectory() as temporary:
-        cohort_path = Path(temporary) / "cohort.json"
-        cohort_path.write_text(cohort.model_dump_json())
-        try:
-            rollback_route(
-                AuthorizedRegistry(
-                    context.registry,
-                    lambda locked: recorded_route_policy(locked, context.policy),
-                ),
-                cohort_path,
-                decision_id,
-                f"verified High escape {event.event_id} on merged revision {event.merged_sha}",
-                expected_decision=route_decision,
-            )
-        except RetiredRouteError:
-            return escape_notice(decision_id, event, "refused")
+    recorded_route_policy(db, context.policy)
+    try:
+        rollback_route(
+            db,
+            cohort,
+            decision_id,
+            f"verified High escape {event.event_id} on merged revision {event.merged_sha}",
+            expected_decision=route_decision,
+        )
+    except (RetiredRouteError, RouteDecisionChanged) as error:
+        disposition = "refused" if isinstance(error, RetiredRouteError) else "stale"
+        return escape_notice(decision_id, event, disposition)
     return notice
 
 

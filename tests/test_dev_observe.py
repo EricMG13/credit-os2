@@ -3,9 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -957,6 +959,123 @@ def test_k311_unbound_escape_still_requires_complete_merge_evidence(tmp_path):
             )
 
 
+@pytest.mark.parametrize("decision", [None, "ABSENT-DECISION"], ids=["missing-id", "absent-row"])
+def test_k311_unbound_route_event_is_reported_once(tmp_path, decision):
+    db = observer_fixture(tmp_path, "k311_b_registry", "k311_b_ledger")
+    with closing(open_db(db)) as connection:
+        row = connection.execute("SELECT result FROM events WHERE id='route:att-b'").fetchone()
+        payload = json.loads(row["result"])
+        if decision is None:
+            del payload["decision_id"]
+        else:
+            payload["decision_id"] = decision
+        connection.execute(
+            "UPDATE events SET result=? WHERE id='route:att-b'", (json.dumps(payload),)
+        )
+    with held_reader(db):
+        before = snap(db)
+        for _ in range(2):
+            record_keyed(db, "k311_b")
+            assert notice_ids(db) == {NOTICE_IDS["K3.11b"] + "-unbound"}
+            assert snap(db) == before
+
+
+def test_k311_owner_switch_before_escape_lock_is_reported_stale(tmp_path, monkeypatch):
+    from tools import dev_observe
+
+    db = observer_fixture(tmp_path, "k311_b_registry", "k311_b_ledger")
+    event_path = ROUTE_FIXTURES / "events" / "empty.jsonl"
+    record_keyed(db, "k311_b", policy=None)
+    owner_snapshot = None
+
+    def switch_owner():
+        nonlocal owner_snapshot
+        owner_route(
+            db,
+            BUILDER_INPUT,
+            ROUTE_FIXTURES / "inputs" / "route_luna_medium.json",
+            "OWNER-INTERLEAVED",
+            "interleaved owner selection",
+        )
+        owner_snapshot = snap(db)
+
+    original_disposition = dev_observe.escape_disposition
+
+    def interleaved_disposition(connection, cohort, decision_id):
+        disposition = original_disposition(connection, cohort, decision_id)
+        if not connection.in_transaction:
+            switch_owner()
+        return disposition
+
+    monkeypatch.setattr(dev_observe, "escape_disposition", interleaved_disposition)
+    monkeypatch.setattr(sys, "argv", observer_args(db, "record", event_path))
+    with held_reader(db), closing(open_db(db)) as connection:
+        # With the fixed transaction the owner can win just before BEGIN. With the old
+        # separate rollback connection the hook above instead switches after classification.
+        def before_begin(statement):
+            if statement == "BEGIN IMMEDIATE" and owner_snapshot is None:
+                switch_owner()
+
+        connection.set_trace_callback(before_begin)
+        monkeypatch.setattr(dev_observe, "open_db", lambda path: connection)
+        assert dev_observe.main() == 0
+        assert owner_snapshot is not None
+        assert snap(db) == owner_snapshot
+    assert resolve_route(db, COHORT)["decision_id"] == "OWNER-INTERLEAVED"
+    assert notice_ids(db) == {NOTICE_IDS["K3.11b"] + "-stale"}
+
+
+def test_k311_competing_escape_recordings_store_one_rollback_and_notice(tmp_path, monkeypatch):
+    from tools import dev_observe
+
+    db = observer_fixture(tmp_path, "k311_b_registry", "k311_b_ledger")
+    event_path = ROUTE_FIXTURES / "events" / "k311_b.jsonl"
+    record_keyed(db, "k311_b", policy=None)
+    original_disposition = dev_observe.escape_disposition
+    blocked = False
+
+    def interleaved_disposition(connection, cohort, decision_id):
+        nonlocal blocked
+        with closing(sqlite3.connect(db, isolation_level=None, timeout=0)) as contender:
+            try:
+                contender.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as error:
+                assert error.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                blocked = True
+            else:
+                contender.rollback()
+                record_keyed(db, "k311_b")
+        return original_disposition(connection, cohort, decision_id)
+
+    monkeypatch.setattr(dev_observe, "escape_disposition", interleaved_disposition)
+    monkeypatch.setattr(sys, "argv", observer_args(db, "record", event_path))
+    with held_reader(db):
+        before = snap(db)
+        assert dev_observe.main() == 0
+        assert_keyed_delta(before, snap(db), "k311_b_rollback")
+        assert notice_ids(db) == {NOTICE_IDS["K3.11b"]}
+        assert blocked
+        after = snap(db)
+        record_keyed(db, "k311_b")
+        assert snap(db) == after
+        assert notice_ids(db) == {NOTICE_IDS["K3.11b"]}
+
+
+def test_k311_concurrent_first_records_converge(tmp_path):
+    db = observer_fixture(tmp_path, "k311_b_registry", "k311_b_ledger")
+    with held_reader(db), ThreadPoolExecutor(max_workers=2) as executor:
+        before = snap(db)
+        records = [executor.submit(record_keyed, db, "k311_b") for _ in range(2)]
+        reports = [json.loads(record.result(timeout=30).stdout) for record in records]
+        assert sorted((report["recorded"], report["duplicate"]) for report in reports) == [
+            (0, 1),
+            (1, 0),
+        ]
+        assert sum(len(report["decisions"]) for report in reports) == 1
+        assert_keyed_delta(before, snap(db), "k311_b_rollback")
+        assert notice_ids(db) == {NOTICE_IDS["K3.11b"]}
+
+
 def test_k311_unrelated_rollback_error_propagates(tmp_path, monkeypatch, capsys):
     from tools import dev_observe
 
@@ -1061,7 +1180,14 @@ def test_k319_only_claimed_attempt_escape_cancels_pending_canary(tmp_path):
         assert snap(db) == before
         assert notice_ids(db) == existing | {NOTICE_IDS["K3.19c_first"]}
     claim_slots(db, 1)
-    record_trial(db, ("canary",), "trial-2", canary_count=1)
+    with held_reader(db) as connection:
+        after_claim = snap(db)
+        record_trial(db, ("canary",), "trial-2", canary_count=1)
+        row = connection.execute(
+            "SELECT status FROM dev_route_assessments WHERE run_id='run-1' AND trial_id='trial-2'"
+        ).fetchone()
+        assert row == ("continue-canary",)
+        assert snap(db) == after_claim
     assert resolve_route(db, COHORT)["canary_remaining"] == 4
     seed_route_sql(db, "k319_c2_ledger")
     before = snap(db)
