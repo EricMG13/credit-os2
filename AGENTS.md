@@ -147,7 +147,7 @@ Apply only model routes within approved bounds and qualified for that client and
 
 OpenChamber is an approved client for development coordination. An approved development plan
 may use it for builders, reviewers and verifiers. Subscription is default: Sol high ultrafast writers,
-Luna medium `priority` for scaffold, both task reviewers (Sol xhigh ultrafast; Opus `mx-precise`
+Luna medium, owner tier `fast` (`--service-tier priority`), for scaffold, both task reviewers (Sol xhigh ultrafast; Opus `mx-precise`
 high), and Sonnet fallback writers only when Codex is unavailable. xloop routes await O8; its plan
 review uses Astra medium with xloop, otherwise Opus advisor high. D539 pre-merge review uses Fable
 high, Astra high and Gemini `gemini-4-neon-xhigh`. See [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes). The owner may approve API-key access, including through OpenChamber, for a specific development run under the specification's
@@ -157,10 +157,10 @@ approval does not authorize paid issuer execution or merge.
 
 ### Launching workers from a Codex chat
 
-Launch writers, reviewers, and verifiers with the native subagent control in the coordinating
+Launch untiered writers, reviewers, and verifiers with the native subagent control in the coordinating
 Codex chat. Keep that chat as their parent so their messages, tool activity and captured evidence
 appear on its Sub-agents page. State this launch mode in the approval card and record the assigned
-agent and attempt ID in the run ledger.
+agent and attempt ID in the run ledger. Launch workers with a speed tier (Sol, Luna) only through `tools/dev_dispatch.py --service-tier`. See [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
 
 Use the approved model, effort and access mode. Record requested settings separately from observed
 settings. An unverifiable route stays ungraded for model trials. If the native client cannot support
