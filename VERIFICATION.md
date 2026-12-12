@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — Report tabs: one underline slides to the new tab
+
+- **Scope:** issuer report section tabs (`ReportNav`): the current tab's underline is one `.report-nav::after` drawn by CSS anchor positioning, sliding 200 ms `cubic-bezier(.2,0,0,1)` between tabs; the transition is inside `prefers-reduced-motion: no-preference`, the anchor rules inside `@supports (anchor-name: --a)` (other browsers keep today's per-tab border). History shows no bar. Owner "motion permitted" (D598); design-system.md Motion row names the report tabs.
+- **Gates (exit 0):** vitest `src/styles` + `src/pages/connected/ReportLibrary` (26 files, 296 tests, incl. two answer keys written by a separate agent before the build, frozen by hash); `tsc --noEmit`; eslint, prettier on changed files; knip; `quality_gate.py` and `--checks security`; `vite build` with `anchor-name:--report-tab` and `position-anchor` present in emitted CSS.
+- **Fidelity:** Chromium 156, real compiled stylesheet and `ReportNav` markup: at rest the bar matches the current tab to 0.1 px; mid-switch (60 ms) left/right transitions run; no animation on load; current tab border transparent (no double line); focus ring clear of the bar; reduced-motion rule placement read from CSSOM. Impeccable motion reviewer: ship. Task review `mx-precise`: PASS.
+- Report tab slide: agent=mx-scaffold fix-rounds=0 gates-first-pass=y
+- Not verified: the connected app with a published run (harness markup, not the live page); Safari/Firefox transition behaviour; forced-colours; a wrapped two-row nav at 1024 px; a reduced-motion frame in pixels. Low parked: the render answer key checks the class but not one `aria-current` per section tab / none on History.
+
 ## 2026-12-12 — Live-run motion: feed entry and state settle
 
 - **Scope:** Run progress and Activity pages: a feed row that arrives after load rises 8 px and fades in (never inside "Earlier events"); pipeline nodes and run step markers ease fill, border and ring to a new state, 200 ms `cubic-bezier(.2,0,0,1)`, CSS only, off under reduced motion. Owner "motion permitted" (2026-12-11, D598) amends DESIGN.md Motion and design-system.md §Motion.
@@ -973,13 +981,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Reviews: `mx-precise` PASS (two Lows); `mx-adversary` FAIL on M1 (an earlier run not checked as the same run), fixed in one round, 30-mutant audit, re-review PASS. Finish step 2 no High or Medium. Pre-merge `mx-architect` PASS (L-1 fixed in S9.6, L-2 parked). `/code-review` two Mediums closed without code change after tracing; `/security-review` no finding.
 - Ledger: S9.5 `agent=mx-feature fix-rounds=1 gates-first-pass=y`.
 - Not verified: a real provider run and the real `HandoffPlan` delivery path beyond the chain tests; Library build time for long real logs across a chain (no depth cap, parked); browser; Windows; the full Python suite (weekly CI).
-
-## 2026-12-04 — Audit S4: standing portfolios on a fresh root and in a no-cost test (#387, `fix/audit-s4-start-portfolios`)
-
-- Scope: merge `da470bbc8` landed on `fb1d1c2e0`, candidate `6a19449d4` as merged (branch point `2cb67cb4f`). On a fresh root the Documents step shows no stale warning or failed-fetch line and makes no fetch request on open; in a no-cost test the index portfolios read "A no-cost test fetches no holdings." with no Fetch; the comparison note names only the optional columns the file lacks; `proof:connected` checks this page. Errors fixed: E-ST-01, E-ST-09c (E-ST-09b not reproduced; its test stays as a guard). Unused `ensureStandingPortfolios` export removed; the `/ensure` route is retired in the end batch (D196).
-- Reviews: `mx-precise` PASS (S4.1 follow-up; S4.2-S4.3 scoped re-review no findings). Finish step 2 no High or Medium. Impeccable FIX (M1 evidence, M2 no-cost Fetch enabled), both fixed and re-checked. Pre-merge `mx-architect` on `b417e5d8f` PASS. `/code-review` no High or Medium, five Lows to the end batch; `/security-review` not run (no sensitive code).
-- Ledger: S4.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S4.2 `agent=mx-feature fix-rounds=0 gates-first-pass=y`; S4.3 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
-- Not verified: the server-side synthetic refusal path; the no-cost note under the paid-preview path; the cause of one `test:scripts` exit 1 that did not reproduce; Windows; `start/loading.test.tsx` (fails identically at `main`); the full web suite (weekly CI).
 
 ## 2026-12-04 — Audit S9: a synthetic run is never labelled Model provider (#389, `fix/audit-s9-run-kind`)
 

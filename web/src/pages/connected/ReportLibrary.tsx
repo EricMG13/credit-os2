@@ -345,7 +345,10 @@ function ReportNav({ tab }: { tab: Tab }) {
       tabIndex={tab === "forecast" ? -1 : undefined}
       className="max-w-full outline-none"
     >
-      <nav aria-label="Report sections" className="flex flex-wrap border-b border-border-hairline">
+      <nav
+        aria-label="Report sections"
+        className="report-nav flex flex-wrap border-b border-border-hairline"
+      >
         {tabs.map(([key, title]) => (
           <a
             key={key}
