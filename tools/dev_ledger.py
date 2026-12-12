@@ -1877,9 +1877,9 @@ def import_records(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         "INSERT INTO task_records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (row.values() for row in records),
     )
-    db.execute("DELETE FROM import_scope")
-    store_escapes(db, escapes)
     if revision is not None:
+        db.execute("DELETE FROM import_scope")
+        store_escapes(db, escapes)
         known = {
             row["sha"]
             for row in db.execute("SELECT sha FROM escapes WHERE status='confirmed-escape'")
@@ -1909,6 +1909,18 @@ def imported_revision(db: sqlite3.Connection) -> str | None:
     return str(row["revision"]) if row is not None else None
 
 
+def escape_is_reachable(sha: str, revision: str) -> bool:
+    if FULL_GIT_SHA.fullmatch(revision) is None:
+        raise ValueError("stored import revision must be a full Git commit SHA")
+    result = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", "--end-of-options", sha, revision], check=False
+    )
+    if result.returncode == 1:
+        return False
+    result.check_returncode()
+    return True
+
+
 def link_escape(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.confirm != (args.evidence is not None) or (args.confirm and not args.evidence.strip()):
         raise ValueError("confirming an escape requires --confirm and nonblank --evidence")
@@ -1917,30 +1929,32 @@ def link_escape(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     sha = resolve_commit(args.sha.lower())
     if sha is None or not sha.startswith(args.sha.lower()):
         raise ValueError("unknown escape commit")
-    db.execute("BEGIN IMMEDIATE")
-    existing = db.execute("SELECT * FROM escapes WHERE sha=?", (sha,)).fetchone()
     if not args.confirm:
+        existing = db.execute("SELECT * FROM escapes WHERE sha=?", (sha,)).fetchone()
         if existing is None:
             raise ValueError("unknown escape")
-        db.commit()
         emit(dict(existing))
         return
-    if existing is None:
-        db.execute(
-            "INSERT OR IGNORE INTO escapes (sha, status) VALUES (?, 'confirmed-escape')", (sha,)
-        )
-        revision = imported_revision(db)
-        if revision is not None:
-            if FULL_GIT_SHA.fullmatch(revision) is None:
-                raise ValueError("stored import revision must be a full Git commit SHA")
-            if sha in reachable_commits(revision):
-                db.execute("INSERT OR IGNORE INTO import_scope VALUES (?, ?)", (revision, sha))
+
+    revision = imported_revision(db)
+    reachable = revision is not None and escape_is_reachable(sha, revision)
+    db.execute("BEGIN IMMEDIATE")
+    if imported_revision(db) != revision:
+        raise ValueError("imported revision changed during escape confirmation; retry link-escape")
+    db.execute("INSERT OR IGNORE INTO escapes (sha, status) VALUES (?, 'confirmed-escape')", (sha,))
+    if reachable:
+        db.execute("INSERT OR IGNORE INTO import_scope VALUES (?, ?)", (revision, sha))
     db.execute(
         "UPDATE escapes SET status='confirmed-escape', evidence=? WHERE sha=?", (args.evidence, sha)
     )
-    row = db.execute("SELECT * FROM escapes WHERE sha=?", (sha,)).fetchone()
+    result = dict(db.execute("SELECT * FROM escapes WHERE sha=?", (sha,)).fetchone())
     db.commit()
-    emit(dict(row))
+    if revision is None:
+        result["warning"] = (
+            "No revision has been imported, so report will not count this escape "
+            "until import-records --rev runs."
+        )
+    emit(result)
 
 
 def escape_counts(db: sqlite3.Connection) -> dict[str, object]:
@@ -2027,7 +2041,10 @@ def project_database() -> Path:
 def approval_card(args: argparse.Namespace) -> None:
     """Read current document bytes and Git context without starting a run."""
 
-    root = Path(git("rev-parse", "--show-toplevel")).resolve(strict=True)
+    def git_text(*command: str) -> str:
+        return subprocess.check_output(["git", *command], text=True).strip()
+
+    root = Path(git_text("rev-parse", "--show-toplevel")).resolve(strict=True)
     files = {key: Path(getattr(args, key)).resolve(strict=True) for key in ("spec", "plan")}
     if any(not path.is_relative_to(root) for path in files.values()):
         raise ValueError("approval documents must belong to the current project checkout")
@@ -2035,12 +2052,12 @@ def approval_card(args: argparse.Namespace) -> None:
         {
             "checkout": str(root),
             "ledger": str(args.db or project_database()),
-            "candidate": git("rev-parse", "HEAD"),
-            "base_sha": git("rev-parse", "--verify", "origin/main"),
-            "branch": git("branch", "--show-current"),
+            "candidate": git_text("rev-parse", "HEAD"),
+            "base_sha": git_text("rev-parse", "--verify", "origin/main"),
+            "branch": git_text("branch", "--show-current"),
             "target": "origin/main",
-            "cached_target": git("rev-parse", "--verify", "origin/main"),
-            "dirty": bool(git("status", "--porcelain")),
+            "cached_target": git_text("rev-parse", "--verify", "origin/main"),
+            "dirty": bool(git_text("status", "--porcelain")),
             "documents": {
                 key: {
                     "path": str(path.relative_to(root)),

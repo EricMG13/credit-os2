@@ -2117,6 +2117,89 @@ def test_k33_rebuild_preserves_identity_corrections_and_trims_first_commit(tmp_p
     assert (row["first_commit"], row["last_commit"], row["corrections"]) == (first, second, 1)
 
 
+def test_files_import_preserves_escape_report_scope(tmp_path: Path) -> None:
+    repo, _, tips, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    before = t3_scope(db, repo, "newer", tips["newer"])
+
+    t3_import_files(db, "new_format.md")
+
+    after = t3_cli(db, "report", "--json", cwd=repo)
+    assert after["revision"] == before["revision"]
+    assert after["escapes"] == before["escapes"]
+
+
+def test_link_escape_confirms_with_warning_before_first_import(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    sha = t3_git(repo, "rev-parse", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+
+    result = t3_cli(db, "link-escape", sha, "--confirm", "--evidence", "reviewed", cwd=repo)
+
+    assert result["status"] == "confirmed-escape"
+    assert result.get("warning") == (
+        "No revision has been imported, so report will not count this escape "
+        "until import-records --rev runs."
+    )
+    assert t3_cli(db, "report", "--json", cwd=repo)["escapes"]["confirmed-escape"] == 0
+    t3_cli(db, "import-records", "--rev", "HEAD", cwd=repo)
+    assert t3_cli(db, "report", "--json", cwd=repo)["escapes"]["confirmed-escape"] == 1
+
+
+def test_link_escape_lookup_can_read_during_ledger_write(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from argparse import Namespace
+    from contextlib import closing
+
+    from tools.dev_ledger import connect, link_escape
+
+    repo, shas, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    monkeypatch.chdir(repo)
+
+    with closing(connect(db)) as reader, closing(connect(db)) as writer:
+        reader.execute("PRAGMA busy_timeout=0")
+        with writer:
+            writer.execute("BEGIN IMMEDIATE")
+            link_escape(reader, Namespace(sha=shas["side-revert"], confirm=False, evidence=None))
+
+    assert json.loads(capsys.readouterr().out)["status"] == "verified-revert"
+
+
+def test_link_escape_confirm_retries_when_import_changes_during_git(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from argparse import Namespace
+    from contextlib import closing
+
+    import pytest
+
+    from tools.dev_ledger import connect, link_escape
+
+    repo, _, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    sha = t3_git(repo, "rev-parse", "x-target^{commit}")
+    t3_cli(db, "import-records", "--rev", "x", cwd=repo)
+    monkeypatch.chdir(repo)
+    run = subprocess.run
+
+    def reimport_during_git(command, *args, **kwargs):
+        if command[:3] == ["git", "merge-base", "--is-ancestor"]:
+            t3_cli(db, "import-records", "--rev", "y", cwd=repo)
+        return run(command, *args, **kwargs)
+
+    with closing(connect(db)) as connection, connection, monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", reimport_during_git)
+        with pytest.raises(ValueError, match="retry"):
+            link_escape(connection, Namespace(sha=sha, confirm=True, evidence="reviewed"))
+
+    assert t3_rows(db, "SELECT sha FROM escapes WHERE sha=?", (sha,)) == []
+    assert t3_cli(db, "report", "--json", cwd=repo)["revision"] == t3_git(repo, "rev-parse", "y")
+
+
 R1 = "- task=T agent=mx-feature model=sonnet fix-rounds=1 gates-first-pass=y\n"
 R2 = "- task=T agent=mx-feature model=haiku fix-rounds=0 gates-first-pass=y\n"
 R3 = "- task=T agent=mx-feature model=opus fix-rounds=2 gates-first-pass=n\n"
