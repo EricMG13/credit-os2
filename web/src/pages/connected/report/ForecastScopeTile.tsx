@@ -235,7 +235,11 @@ export function ScopeTile({
           </h4>
           <ul className="grid min-w-0 gap-2 wrap-anywhere">
             {limitations.map(({ line, text }) => (
-              <li key={line} className={`${TRACE_HOST} flex items-start justify-between gap-2`}>
+              <li
+                data-trace-item
+                key={line}
+                className={`${TRACE_HOST} flex items-start justify-between gap-2`}
+              >
                 <p className="text-small text-text-secondary">
                   {text ?? "This limitation carries a reference; read it in Evidence."}
                 </p>

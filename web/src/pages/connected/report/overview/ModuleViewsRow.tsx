@@ -80,6 +80,7 @@ export function ModuleViewsRow({ run, view }: RowProps) {
           const body = item.markdown ?? item.text;
           return (
             <li
+              data-trace-item
               key={item.id}
               className="flex min-w-0 flex-col gap-2.5 rounded-ds-sm border border-border-hairline bg-surface-card p-3.5"
             >

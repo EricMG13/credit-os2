@@ -712,6 +712,7 @@ transition of at most 200 ms; numerals never animate. All of it is off under
 | One-off | Drawer, tabs, accordion | Opens, switches or expands; on the report, one tab underline slides to the new tab | Up to 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Expanding section | The content's height eases open and closed | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Shell rail | The overlay's width eases between 56 and 240px; the pinned slot snaps | 200ms, `cubic-bezier(.2,0,0,1)` |
+| One-off | Traced paragraph, row or figure | A quiet tint eases in while its sources drawer is open, and clears when it closes | 200ms, `cubic-bezier(.2,0,0,1)` |
 
 Loading anywhere else is the static skeleton, never a spinner: a list that is still loading
 is not live run state. Spend, elapsed time and every other figure change to the new value with no animation. Hover

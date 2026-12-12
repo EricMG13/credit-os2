@@ -417,7 +417,11 @@ function InstrumentGrid({ data, href }: { data: Instruments; href: EvidenceHref 
               </td>
             );
             return (
-              <tr key={item.line} className="border-b border-border-hairline last:border-b-0">
+              <tr
+                key={item.line}
+                data-trace-item
+                className="border-b border-border-hairline last:border-b-0"
+              >
                 <th scope="row" className={cx(BODY, "text-left font-medium text-text-primary")}>
                   {name}
                 </th>
@@ -454,6 +458,7 @@ function InstrumentCards({ data, href }: { data: Instruments; href: EvidenceHref
         return (
           <li
             key={item.line}
+            data-trace-item
             className="cs-mod-well flex min-w-0 flex-col gap-2.5 rounded-ds-sm border border-border-hairline p-3"
           >
             <span className="flex items-start justify-between gap-2">
@@ -611,6 +616,7 @@ export function InstrumentDecisions({
       figure={
         <DataTable
           label="Instrument decisions"
+          traceItems
           columns={columns}
           rows={rows}
           rowId={(row) => String(row.line)}
@@ -694,7 +700,7 @@ export function SecurityBasis({
     <div className="grid gap-2 text-small text-text-secondary empty:hidden">
       {notes.flatMap(({ line, text }) =>
         text ? (
-          <p key={line} className="flex flex-wrap items-baseline gap-x-2">
+          <p key={line} data-trace-item className="flex flex-wrap items-baseline gap-x-2">
             <span>{text}</span>
             <Trace href={href(line)} name={label} />
           </p>

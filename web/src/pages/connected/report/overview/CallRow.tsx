@@ -225,7 +225,7 @@ function Decisions({ run, decisions }: { run: RowProps["run"]; decisions: Action
   return (
     <dl aria-label="Decisions" className="flex flex-col gap-2 border-t border-border-hairline pt-3">
       {decisions.map(({ module, label, status, reason, owner }) => (
-        <div key={module} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div data-trace-item key={module} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <dt className="text-small font-medium text-text-primary">{label}</dt>
           <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
             {status === "withheld" ? (
@@ -279,6 +279,7 @@ function SpecialistCall({
             : `${title.toLowerCase()}, finding ${String(index + 1)}`;
         return (
           <div
+            data-trace-item
             key={`${finding.owner.id}:${String(finding.line)}`}
             className="flex items-start justify-between gap-3"
           >
@@ -303,7 +304,7 @@ function SpecialistCall({
         );
       })}
       {restriction && (
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <div data-trace-item className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <p className="text-small font-medium text-text-primary">{restriction.label}</p>
           <p className="min-w-0 flex-1 text-small text-text-small-strong">
             {richParts(restriction.screenReason ?? restriction.reason, readerText)}
@@ -364,27 +365,29 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
           </p>
         )}
         <div className="flex flex-col gap-3">
-          {/* One line names the tile and the passage, with the passage's trace at its right. */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h3 className="text-small font-medium text-text-small-strong">The call · {name}</h3>
-              <span className="text-caption text-text-small-strong">{heading}</span>
+          <div data-trace-item className="flex flex-col gap-3">
+            {/* One line names the tile and the passage, with the passage's trace at its right. */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h3 className="text-small font-medium text-text-small-strong">The call · {name}</h3>
+                <span className="text-caption text-text-small-strong">{heading}</span>
+              </div>
+              <Source
+                run={run}
+                entry={lead}
+                line={first.line}
+                name={`the ${heading.toLowerCase()}`}
+              />
             </div>
-            <Source
+            <Sentence
               run={run}
               entry={lead}
-              line={first.line}
-              name={`the ${heading.toLowerCase()}`}
+              passage={first}
+              clamp={false}
+              leadScale
+              of={heading.toLowerCase()}
             />
           </div>
-          <Sentence
-            run={run}
-            entry={lead}
-            passage={first}
-            clamp={false}
-            leadScale
-            of={heading.toLowerCase()}
-          />
           <Continuation run={run} entry={lead} rest={rest} of={heading.toLowerCase()} />
         </div>
         <Decisions run={run} decisions={decisions} />
@@ -408,7 +411,7 @@ function Continuation({
   return (
     <div className="flex flex-col gap-3 rounded-ds-sm border border-border-hairline bg-surface-subtle/60 px-4 py-3">
       {rest.map((passage, at) => (
-        <div key={passage.line} className="flex items-start justify-between gap-3">
+        <div key={passage.line} data-trace-item className="flex items-start justify-between gap-3">
           <Sentence run={run} entry={entry} passage={passage} clamp={3} of={of} />
           <Source
             run={run}
@@ -465,17 +468,24 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
 
   return (
     <Tile span={12} label="Confidence" className="gap-2">
-      <Head
-        trace={
-          <Source run={run} entry={lead} line={confidenceLine(lead)} name="the confidence score" />
-        }
-      >
-        Confidence
-      </Head>
-      <ConfidenceGauge value={score.value} band={score.band} />
-      <p className="text-caption text-text-small-strong">
-        {moduleName(lead.output.module, run.pathway)}
-      </p>
+      <div data-trace-item className="flex flex-col gap-2">
+        <Head
+          trace={
+            <Source
+              run={run}
+              entry={lead}
+              line={confidenceLine(lead)}
+              name="the confidence score"
+            />
+          }
+        >
+          Confidence
+        </Head>
+        <ConfidenceGauge value={score.value} band={score.band} />
+        <p className="text-caption text-text-small-strong">
+          {moduleName(lead.output.module, run.pathway)}
+        </p>
+      </div>
       {selection && (
         <SecondScore name={moduleName(selection.output.module, run.pathway)} score={second} />
       )}

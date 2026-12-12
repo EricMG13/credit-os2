@@ -1164,7 +1164,10 @@ function Legend({
         </li>
       )}
       {lane && (
-        <li className="flex items-center gap-1.5">
+        <li
+          data-trace-item={schedule.trace ? true : undefined}
+          className="flex items-center gap-1.5"
+        >
           <span aria-hidden="true" className="flex flex-none">
             {AMOUNT_STEPS.map((step) => (
               <span key={step} className={cx("h-2.5 w-2", step)} />

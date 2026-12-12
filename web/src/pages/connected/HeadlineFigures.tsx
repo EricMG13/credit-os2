@@ -85,7 +85,7 @@ function GapTile({
   loading?: boolean;
 }) {
   return (
-    <div className={tile}>
+    <div data-trace-item className={tile}>
       <dt className={label(Boolean(source || onRequest))}>{name}</dt>
       <dd className="mt-1">
         <div className="font-display text-h3 whitespace-nowrap">
@@ -194,7 +194,7 @@ export function HeadlineFigures({
               />
             );
           return (
-            <div className={tile} key={name}>
+            <div data-trace-item className={tile} key={name}>
               <dt className={label(Boolean(source || load))}>{name}</dt>
               <dd className="mt-1">
                 <div className="cs-num font-display text-h3 whitespace-nowrap tabular-nums">

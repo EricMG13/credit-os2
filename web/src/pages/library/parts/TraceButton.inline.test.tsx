@@ -10,6 +10,16 @@ describe("TraceButton opens / expanded", () => {
     expect(button.hasAttribute("aria-expanded")).toBe(false);
   });
 
+  it.each([true, false])(
+    "dialog announces a popup and reflects supplied expanded=%s",
+    (expanded) => {
+      render(<TraceButton label="Show sources" open={() => undefined} expanded={expanded} />);
+      const button = screen.getByRole("button", { name: "Show sources" });
+      expect(button).toHaveAttribute("aria-haspopup", "dialog");
+      expect(button).toHaveAttribute("aria-expanded", String(expanded));
+    },
+  );
+
   it.each([true, false])("inline has no popup and reflects expanded=%s", (expanded) => {
     render(
       <TraceButton
@@ -25,9 +35,7 @@ describe("TraceButton opens / expanded", () => {
   });
 });
 
-it("requires expanded with opens inline, and refuses it otherwise (type level)", () => {
+it("requires expanded with opens inline (type level)", () => {
   // @ts-expect-error an inline toggle must state whether it is expanded
   render(<TraceButton label="Show sources" open={() => undefined} opens="inline" />);
-  // @ts-expect-error expanded is only for an inline toggle
-  render(<TraceButton label="Show sources" open={() => undefined} expanded />);
 });

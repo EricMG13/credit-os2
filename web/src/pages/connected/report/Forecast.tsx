@@ -172,22 +172,22 @@ function BasisNote({
         {fiscal ? `${fiscal} base case basis` : "Model basis"}
       </h4>
       {bridge && (
-        <p className="reading-copy text-body">
-          The calculation gives <strong>{withUnit(bridge.value, bridge.unit)}</strong> cash proxy.
-          The {moduleName("CP-2G")} gives <strong>{withUnit(bridge.original, bridge.unit)}</strong>{" "}
-          free cash flow. The displayed difference is{" "}
-          <strong>{withUnit(bridge.difference, bridge.unit)}</strong>.
+        <p data-trace-item className="reading-copy grid gap-2 text-body">
+          <span>
+            The calculation gives <strong>{withUnit(bridge.value, bridge.unit)}</strong> cash proxy.
+            The {moduleName("CP-2G")} gives{" "}
+            <strong>{withUnit(bridge.original, bridge.unit)}</strong> free cash flow. The displayed
+            difference is <strong>{withUnit(bridge.difference, bridge.unit)}</strong>.
+          </span>
+          <span className="flex flex-wrap gap-3">
+            <PublishedSource href={href(bridge.fcfLine)} name="Forward credit model free cash flow">
+              Free cash flow basis
+            </PublishedSource>
+            <PublishedSource href={href(bridge.inflowLine)} name="Recorded difference">
+              Difference basis
+            </PublishedSource>
+          </span>
         </p>
-      )}
-      {bridge && (
-        <div className="flex flex-wrap gap-3">
-          <PublishedSource href={href(bridge.fcfLine)} name="Forward credit model free cash flow">
-            Free cash flow basis
-          </PublishedSource>
-          <PublishedSource href={href(bridge.inflowLine)} name="Recorded difference">
-            Difference basis
-          </PublishedSource>
-        </div>
       )}
       <p className="reading-copy text-body">{cites(words) ? LIMIT_IN_EVIDENCE : words}</p>
     </section>
@@ -910,7 +910,7 @@ export function ForwardForecast({
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <PeriodControl periods={periods} value={kind} onChange={setChosenKind} />
           {replay && (
-            <div className="flex items-center gap-2">
+            <div data-trace-item className="flex items-center gap-2">
               <span className="text-small text-text-secondary">Test preview calculation</span>
               <PublishedSource
                 name="Forecast handoff calculation"

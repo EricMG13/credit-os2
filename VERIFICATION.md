@@ -4,6 +4,38 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — /dev routing v2: S1 (#627, merged `f58d3cc07`) and S2.1 (#628, merged `80259451d`)
+
+- **Scope:**
+  - S1 is docs and config only: one routing table in the dev-coordinator spec, the D623–D637 and D688 ruling, and xloop removed from the live rule files.
+  - S2.1 is the ledger's `valid_route` change for D625 and D499, in 30 lines.
+  - Ledger run `dev-routing-v2-*`. The plan and spec are kept in the coordinator's ignored folder.
+- **Reviews:**
+  - S1: Codex `gpt-6.2-sol` high docs review. It passed on `3e884931`. On the D688 change it failed `2ea6ede7` with one Medium, and the fix passed a scoped re-review on `f57c21d9`.
+  - S2.1: reviewed with the S2 stack; its single assertion change (D649) is named in the PR body.
+  - `/code-review` was not run on either; a session cannot start `/ship`.
+- **Gates:**
+  - S1: `tests/test_repo_rules.py`, 33 passed; quality gate, 0 lines in scope.
+  - S2.1: the S2 targeted suite.
+  - CI: 20 of 20 check runs passed on both merged heads, `f57c21d9` (#627) and `0010838b` (#628).
+- **Ledger:**
+  - task=S1.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
+  - task=S1.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
+  - task=S1.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y (D688, owner answer applied after the S1.1 and S1.2 caps)
+  - task=S2.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
+- **Not verified:**
+  - S1's links were checked with a slug script, not GitHub's renderer.
+  - The S1 cloud build's own route was not recorded beyond the PR body.
+
+## 2026-12-12 — The traced paragraph, row or figure keeps a quiet tint (PR B, `claude/trace-tint`)
+
+- **Scope:** while a sources drawer is open, the control that opened it reports `aria-expanded="true"` and its owner (`data-trace-item`: one paragraph, row or figure) eases to `--color-action-subtle` over 200 ms `cubic-bezier(.2,0,0,1)` (desktop widths, motion allowed), clearing on close. Hosts: findings (`ReportContent`), Modules and MetricGrid through the shared `useFindingsTrace`, and `PublishedTrace`; each records the opener's `useId` and shares it through a small context. LocalTrace, library and model pages out of scope. Owner D617 (held tint plus aria-expanded); design-system.md row *Traced paragraph, row or figure*. Stacked on PR A (#629); kept whole over the 800-line cap (D669).
+- **Gates (exit 0):** affected vitest 10,330 passed after merging PR A's fixes (incl. answer keys `traceTint.answerKey.test.tsx` and `trace-tint.answerKey.test.ts`, written by a separate Sol before the build, frozen by hash); `tsc --noEmit`; eslint, prettier on changed files; knip; `quality_gate.py` and `--checks security`; `vite build`.
+- **Fidelity:** Chromium 151 on a seeded synthetic run, 1440×900 Light, candidate `4014458ca`: tint transparent→`rgb(239,246,255)` in ~195 ms on Overview, a Modules passage and a Debt maturities table row (owner the whole `<tr>`); one owner at a time; clears on Escape, close button and backdrop; reduced motion jumps; 0 console errors. Impeccable motion review: keep the timing; tint-vs-hover weight parked for the owner.
+- T4 trace tint: agent=mx-feature route=codex/gpt-6.2-sol/medium/ultrafast fix-rounds=1 gates-first-pass=n (round 1: Modules/MetricGrid hosts unwired; marker boundaries in MaturityPair and CallRow)
+- Reviews: task review Sol (`gpt-6.2-sol` xhigh ultrafast) 2 Medium, `mx-precise` 1 Medium (same host gap) → fixed, `mx-precise` re-review PASS; pre-merge `mx-architect` (Fable 5.2 high, manual review: no Skill tool) PASS, probes `premerge-b/probes/*.probe.test.tsx` exit 0. Sweep discover: `.superpowers/sdd/run-motion/sweep-b/register.md`, no confirmed defect at Medium or above.
+- Not verified: Changes → Debt maturities → Table in a browser (no prior run); Dim/Dark; forced colours and print; focus return at runtime; render counts (read, not profiled). Lows parked: sticky first cells stay untinted; table rows ease at 150 ms via `transition-colors`; MetricGrid tiles with a LocalTrace control never tint; an opener remounted while open leaves no tint; no `aria-controls` from opener to drawer.
+
 ## 2026-12-12 — Expanding sections and the shell rail ease (PR A, `claude/remaining-motion`)
 
 - **Scope:** native `<details>` bodies ease open and closed over 200 ms `cubic-bezier(.2,0,0,1)` through `::details-content` (`interpolate-size`, `content-visibility` allow-discrete), desktop widths with motion allowed only; `motion-none` opts out sections opened in code before focusing inside them (Chromium refuses that focus mid-transition), sections whose body unmounts on close (Evidence Audit), unbounded lists, and the Columns chooser (overflowing menu). The shell rail overlay's width eases 56→240 px; the pinned slot and pinned content snap (owner D618). Owner D598; design-system.md rows Expanding section and Shell rail. Stacked on #625; the chart draw-in moved to the Motion plan, the trace tint to PR B.

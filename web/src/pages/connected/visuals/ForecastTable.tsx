@@ -13,7 +13,10 @@ type Source = ((label: string) => ReactNode) | undefined;
 
 function Qualification({ text, label, source }: { text: string; label: string; source: Source }) {
   return (
-    <div className="mt-2 max-w-sm whitespace-normal text-left text-small font-normal text-text-secondary">
+    <div
+      data-trace-item={source ? true : undefined}
+      className="mt-2 max-w-sm whitespace-normal text-left text-small font-normal text-text-secondary"
+    >
       <p className="font-semibold">{label}</p>
       <p>
         {containsReference(text)
@@ -181,7 +184,10 @@ function ForecastRows({
               </th>
             </tr>
           )}
-          <tr className={`border-b border-border-hairline ${row.total ? "font-semibold" : ""}`}>
+          <tr
+            data-trace-item={source ? true : undefined}
+            className={`border-b border-border-hairline ${row.total ? "font-semibold" : ""}`}
+          >
             <th
               scope="row"
               className="sticky left-0 w-48 min-w-36 max-w-48 bg-surface-card px-3 py-2 text-left wrap-anywhere whitespace-normal sm:w-64 sm:max-w-64"
@@ -202,7 +208,11 @@ function ForecastRows({
           </tr>
           {/^(?:Interest|Interest coverage(?: \(.*\))?)$/i.test(row.label) &&
             interestBasis.map((text) => (
-              <tr key={text} className="bg-surface-subtle">
+              <tr
+                key={text}
+                data-trace-item={source ? true : undefined}
+                className="bg-surface-subtle"
+              >
                 <th
                   scope="row"
                   className="sticky left-0 bg-surface-subtle px-3 py-2 text-left text-small font-medium"

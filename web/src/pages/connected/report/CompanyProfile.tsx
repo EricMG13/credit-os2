@@ -292,7 +292,10 @@ export function CompanyProfile({
     <div className="flex min-w-0 flex-col gap-1 pt-1">
       {sector && <p className="text-caption text-text-tertiary">{sector.text}</p>}
       {described ? (
-        <p className={`${TRACE_HOST} flex items-start gap-2 text-small text-text-primary`}>
+        <p
+          data-trace-item
+          className={`${TRACE_HOST} flex items-start gap-2 text-small text-text-primary`}
+        >
           <span className={referenced ? "min-w-0 text-text-tertiary" : "min-w-0"}>
             {shown || IN_EVIDENCE}
           </span>
