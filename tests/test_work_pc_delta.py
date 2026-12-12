@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import work_pc_delta
 
@@ -552,3 +554,132 @@ def test_oversized_manifest_is_refused_and_previous_manifest_kept(tmp_path, monk
         raise AssertionError("expected an oversized manifest to be refused")
     assert record.read_bytes() == before_manifest
     assert sorted(entry.name for entry in syncs.iterdir()) == before_syncs
+
+
+def test_generate_accepts_a_number_gap_and_refuses_reuse(tmp_path, monkeypatch, capsys):
+    repo, base, head = _repo(tmp_path)
+    monkeypatch.setattr(work_pc_delta, "__file__", str(repo / "tools" / "work_pc_delta.py"))
+    record = _record(repo, head=base, last_pack=5)
+    syncs = _syncs(repo, "007_2026-11-14_a-b")
+    before = record.read_bytes()
+
+    for number in ("6", "7"):
+        with pytest.raises(SystemExit, match=rf"--number {number} .* 7"):
+            work_pc_delta.main(["generate", "--head", head, "--number", number])
+    assert record.read_bytes() == before
+    assert [entry.name for entry in syncs.iterdir()] == ["007_2026-11-14_a-b"]
+    assert work_pc_delta.generate(repo, None, base, number=1).startswith("nothing to do:")
+
+    assert work_pc_delta.main(["generate", "--head", head, "--number", "1234"]) == 0
+    assert capsys.readouterr().out.startswith("wrote docs/work-pc/syncs/1234_")
+    assert _last_pack(repo) == 1234
+    later = _commit(repo, {"same.txt": "later\n"}, "later")
+    assert work_pc_delta.generate(repo, None, later).startswith("wrote docs/work-pc/syncs/1235_")
+
+
+def test_pack_output_uses_fixed_commit_ids_across_abbrev_settings(tmp_path):
+    repo, base, head = _repo(tmp_path)
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "--local", str(repo), str(clone))
+    _git(repo, "config", "core.abbrev", "4")
+    _git(clone, "config", "core.abbrev", "40")
+    short = work_pc_delta.write_pack(repo, base, head)
+    long = work_pc_delta.write_pack(clone, base, head)
+
+    changes = (short / "CHANGES.md").read_text(encoding="utf-8")
+    assert f"- `{head[:9]}` " in changes
+    assert (short / "CHANGES.md").read_bytes() == (long / "CHANGES.md").read_bytes()
+    assert (short / "changes.patch").read_bytes() == (long / "changes.patch").read_bytes()
+
+
+def test_pure_pack_helpers_keep_the_highest_number_and_the_cutoff(tmp_path):
+    parse = work_pc_delta.parse_pack_name
+    assert parse("1003_2026-11-17_x-y") == (1003, work_pc_delta.date(2026, 11, 17))
+    assert parse("1002_2026-02-29_x-y") is None
+    assert parse("10_2026-11-17_x-y") is None
+    numbers = [
+        (2, work_pc_delta.date(2026, 11, 15), tmp_path / "2"),
+        (3, work_pc_delta.date(2026, 11, 17), tmp_path / "3"),
+        (1003, work_pc_delta.date(2026, 1, 1), tmp_path / "1003"),
+    ]
+    assert work_pc_delta.expired(numbers, 14, PRUNE_TODAY) == [tmp_path / "2"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_check_and_plan_normalise_only_the_attributed_path(tmp_path):
+    repo, _, _ = _repo(tmp_path)
+    nonbreaking = "launch\u00a0copy.cmd"
+    base = _commit(
+        repo,
+        {
+            ".gitattributes": f'"launch proof.cmd" text eol=crlf\n{nonbreaking} text eol=crlf\n',
+            "launch proof.cmd": "echo base\n",
+            nonbreaking: "echo base\n",
+            "sub/.gitattributes": "* text eol=lf\n",
+            "sub/launch proof.cmd": "echo base\n",
+        },
+        "archive base",
+    )
+    record = _record(repo, files=work_pc_delta.manifest(repo, base))
+    head = _commit(repo, {"launch proof.cmd": "echo upstream\n"}, "archive head")
+    downloaded = _extract(repo, head, tmp_path / "download")
+    adapted = _extract(repo, base, tmp_path / "adapted")
+    assert (adapted / "launch proof.cmd").read_bytes() == b"echo base\r\n"
+    assert (adapted / nonbreaking).read_bytes() == b"echo base\r\n"
+    assert work_pc_delta.check(adapted, record) == []
+
+    (adapted / "sub/launch proof.cmd").write_bytes(b"echo base\r\n")
+    assert work_pc_delta.check(adapted, record) == ["differs  sub/launch proof.cmd"]
+    assert work_pc_delta.plan(downloaded, adapted, record) == [
+        "copy   launch proof.cmd",
+        "keep   sub/launch proof.cmd",
+        "plan: 0 merge, 1 copy, 0 delete, 1 keep",
+    ]
+    (adapted / "launch proof.cmd").write_bytes(b"echo upstream\n")
+    assert work_pc_delta.plan(downloaded, adapted, record) == [
+        "keep   sub/launch proof.cmd",
+        "plan: 0 merge, 0 copy, 0 delete, 1 keep",
+    ]
+
+
+def test_comparison_preserves_an_exact_crlf_blob_match(tmp_path):
+    repo, _, _ = _repo(tmp_path)
+    folder = tmp_path / "download"
+    folder.mkdir()
+    script = folder / "run.cmd"
+    script.write_bytes(b"echo base\r\n")
+    rule = folder / ".gitattributes"
+    rule.write_bytes(b"run.cmd text eol=crlf\r\n")
+    record = _record(
+        tmp_path,
+        files={
+            path.name: _git(repo, "hash-object", "--no-filters", str(path))
+            for path in (script, rule)
+        },
+    )
+    assert work_pc_delta.check(folder, record) == []
+    assert work_pc_delta.plan(folder, folder, record) == ["plan: 0 merge, 0 copy, 0 delete, 0 keep"]
+    rule.write_bytes(b"# Comment with *.cmd eol=crlf\nrun.cmd text eol=crlf\n")
+    assert work_pc_delta.check(folder, record) == ["differs  .gitattributes"]
+
+
+@pytest.mark.parametrize("relative", [".gitattributes", "nested/.gitattributes"])
+def test_comparisons_refuse_unsupported_crlf_rules(tmp_path, capsys, relative):
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    invalid = tmp_path / "invalid"
+    rules = invalid / relative
+    rules.parent.mkdir(parents=True)
+    rules.write_text("*.cmd text eol=crlf\n", encoding="utf-8")
+    record = _record(tmp_path)
+
+    with pytest.raises(work_pc_delta.UnsupportedArchiveAttributes, match=r"\*\.cmd"):
+        work_pc_delta.check(invalid, record)
+    with pytest.raises(work_pc_delta.UnsupportedArchiveAttributes, match=r"\*\.cmd"):
+        work_pc_delta.plan(clean, invalid, record)
+    with pytest.raises(SystemExit) as stopped:
+        work_pc_delta.main(["check", str(invalid), "--manifest", str(record)])
+    assert stopped.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert relative in output.err and "*.cmd" in output.err
