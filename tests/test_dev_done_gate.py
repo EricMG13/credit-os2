@@ -1657,3 +1657,152 @@ def test_review_interrupted_arm_retries_unused_key(
     actual = read(fx.file("manifest"))
     assert actual["nonce"] == nonce.read_text()
     assert (actual["run"], actual["attempt"], actual["external"]) == (fx.run, "A", "reviewer")
+
+
+def damage_terminal_tail(fx: Fixture) -> bytes:
+    path = fx.file("result")
+    result = read(path)
+    assert result["status"] == "skipped"
+    damaged = json.dumps(result | {"tail": {"unexpected": "object"}}).encode()
+    path.write_bytes(damaged)
+    return damaged
+
+
+@pytest.mark.parametrize("event", ["Stop", "Start"], ids=["duplicate-stop", "replayed-start"])
+def test_rootcause_hook_preserves_damaged_terminal_result(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    forwarded = activity_calls(monkeypatch)
+    assert fx.arm(skip="review") == 0
+    allowed(fx.call("Start"))
+    if event == "Start":
+        fx.index("agent-A").unlink()
+    allowed(fx.call("Stop"))
+    damage_terminal_tail(fx)
+    before = fx.evidence_bytes()
+    forwarded.clear()
+
+    outcome = fx.call(event)
+
+    assert fx.evidence_bytes() == before
+    assert outcome.out == "" and "malformed result claim or tail" in outcome.err
+    assert forwarded == []
+
+
+def test_rootcause_check_rejects_damaged_terminal_result(fx: Fixture) -> None:
+    assert fx.arm(external="reviewer", skip="review") == 0
+    args = ("check", "--run", fx.run, "--attempt", "A")
+    fx.cli(*args)
+    fx.capsys.readouterr()
+    damage_terminal_tail(fx)
+    before = fx.evidence_bytes()
+
+    code = fx.cli(*args)
+
+    assert fx.evidence_bytes() == before
+    assert code == 2
+    outcome = fx.capsys.readouterr()
+    assert outcome.out == "" and "malformed result claim or tail" in outcome.err
+
+
+@pytest.mark.parametrize("arm_first", [False, True], ids=["arm", "start"])
+def test_rootcause_old_damaged_terminal_allows_new_attempt(
+    fx: Fixture, monkeypatch: pytest.MonkeyPatch, arm_first: bool
+) -> None:
+    assert fx.arm(skip="review") == 0
+    allowed(fx.call("Start"))
+    allowed(fx.call("Stop"))
+    other = fx.worktree("next-attempt")
+    if arm_first:
+        assert fx.arm("B", root=other, skip="review") == 0
+    damaged = damage_terminal_tail(fx)
+
+    if arm_first:
+        glob = gate.Path.glob
+        old = fx.file("manifest")
+
+        def old_first(path: Path, pattern: str, **kwargs: Any) -> Iterator[Path]:
+            entries = glob(path, pattern, **kwargs)
+            if path == fx.evidence and pattern == "*.manifest.json":
+                return iter(sorted(entries, key=lambda entry: entry != old))
+            return entries
+
+        monkeypatch.setattr(gate.Path, "glob", old_first)
+        allowed(fx.call("Start", "agent-B", cwd=str(other)))
+        assert fx.file("bound", "B").is_file()
+        assert read(fx.file("bound", "B")) == {
+            "run": fx.run,
+            "attempt": "B",
+            "session": SESSION,
+            "agent_id": "agent-B",
+        }
+    else:
+        assert fx.arm("B", root=other, skip="review") == 0
+    assert fx.file("result").read_bytes() == damaged
+    assert not (fx.evidence / "diagnostics").exists()
+
+
+def damage_binding(binding: Path, broken_json: bool) -> bytes:
+    damaged = (
+        b"{not json"
+        if broken_json
+        else json.dumps(read(binding) | {"agent_id": "invalid agent id"}).encode()
+    )
+    binding.write_bytes(damaged)
+    return damaged
+
+
+@pytest.mark.parametrize("broken_json", [False, True], ids=["invalid-agent", "undecodable"])
+@pytest.mark.parametrize("event", ["Start", "Stop"], ids=["start", "stop"])
+def test_rootcause_foreign_binding_damage_isolated(
+    fx: Fixture, broken_json: bool, event: str
+) -> None:
+    assert fx.arm(skip="review") == 0
+    allowed(fx.call("Start"))
+    allowed(fx.call("Stop"))
+    other = fx.worktree("independent")
+    session = "independent-session"
+    assert fx.arm("B", root=other, session=session, skip="review") == 0
+    if event == "Stop":
+        allowed(fx.call("Start", "agent-B", session_id=session))
+    binding = fx.file("bound")
+    damaged = damage_binding(binding, broken_json)
+
+    outcome = fx.call(event, "agent-B", session_id=session)
+
+    allowed(outcome)
+    if event == "Start":
+        assert fx.file("bound", "B").is_file(), outcome.err
+        assert read(fx.file("bound", "B")) == {
+            "run": fx.run,
+            "attempt": "B",
+            "session": session,
+            "agent_id": "agent-B",
+        }
+        allowed(fx.call("Stop", "agent-B", session_id=session))
+    assert fx.file("result", "B").is_file(), outcome.err
+    assert_idle(fx.result("skipped", "B", agent="agent-B"))
+    assert binding.read_bytes() == damaged
+    assert not (fx.evidence / "diagnostics").exists()
+    if broken_json:
+        assert binding.name in outcome.err
+
+
+@pytest.mark.parametrize("broken_json", [False, True], ids=["invalid-agent", "undecodable"])
+def test_rootcause_release_recovers_damaged_own_binding(fx: Fixture, broken_json: bool) -> None:
+    assert fx.arm(skip="review") == 0
+    allowed(fx.call("Start"))
+    damage_binding(fx.file("bound"), broken_json)
+    before = fx.evidence_bytes()
+
+    code = fx.cli("release", "--run", fx.run, "--attempt", "A", "--reason", "operator recovery")
+    outcome = fx.capsys.readouterr()
+
+    assert code == 0, outcome.err
+    assert outcome.out == ""
+    cause = "Expecting property name" if broken_json else "invalid bound evidence identity"
+    assert cause in outcome.err
+    result = fx.result("released", agent=None)
+    assert result["reason"] == "operator recovery"
+    assert_idle(result)
+    assert_evidence_addition(fx, before, fx.file("result"))

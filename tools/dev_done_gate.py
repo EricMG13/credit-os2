@@ -137,8 +137,6 @@ class Key:
         data = read_optional(self.path(kind))
         if data is not None:
             self.verify(kind, data)
-            if kind == "bound":
-                validate_binding(data)
         return data
 
     def verify(self, kind: str, data: Json) -> None:
@@ -147,7 +145,15 @@ class Key:
 
     def result(self) -> Json | None:
         data = self.read("result")
-        if data is not None:
+        if data is None:
+            return None
+        if data.get("status") in TERMINAL:
+            # An ancillary schema defect cannot reopen a same-key terminal result.
+            try:
+                validate_result(data)
+            except EvidenceError as exc:
+                log(f"terminal result left unchanged: {exc}")
+        else:
             validate_result(data)
         return data
 
@@ -524,12 +530,16 @@ def binding_from_file(path: Path, data: Json, identity: Identity) -> Binding:
 def selected_binding(evidence: Path, identity: Identity) -> Binding | None:
     selected = None
     for path in evidence.glob("*.bound.json"):
-        data = read_json(path)
-        validate_binding(data)
-        if identity.owns(data):
-            if selected is not None:
-                raise EvidenceError("multiple stored bindings for the same hook identity")
-            selected = binding_from_file(path, data, identity)
+        try:
+            data = read_json(path)
+        except ValueError as exc:
+            log(f"skipping undecodable binding {path.name}: {exc}")
+            continue
+        if not identity.owns(data):
+            continue
+        if selected is not None:
+            raise EvidenceError("multiple stored bindings for the same hook identity")
+        selected = binding_from_file(path, data, identity)
     return selected
 
 
@@ -1002,6 +1012,7 @@ def check(key: Key, deadline: float) -> Json:
             if claim.manifest.get("session") is not None or key.path("bound").exists():
                 raise ValueError("check requires an external manifest")
             if claim.previous is not None and is_terminal(claim.previous):
+                validate_result(claim.previous)
                 return claim.previous
             root = claim.root
             if root is None:
@@ -1018,8 +1029,15 @@ def release(key: Key, reason: str) -> None:
         with locked(
             worktree_lock(key.evidence, manifest_root(manifest)), fcntl.LOCK_EX | fcntl.LOCK_NB
         ):
-            binding = key.read("bound")
-            result = initial_result(key, manifest, 1, binding["agent_id"] if binding else None)
+            agent_id = None
+            try:
+                binding = key.read("bound")
+                if binding is not None:
+                    validate_binding(binding)
+                    agent_id = binding["agent_id"]
+            except ValueError as exc:
+                log(f"releasing without agent identity: {exc}")
+            result = initial_result(key, manifest, 1, agent_id)
             result.update(status="released", reason=reason)
             key.publish(result)
 
