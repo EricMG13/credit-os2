@@ -908,29 +908,6 @@ gitleaks 0; pytest on `rv_book`, `rv_matching`, market desk, `openfigi_check`, `
 - Not verified: the real desk book's layout (spacer rows, text-typed numbers); F1's blocked-module and non-selected alternate variants
   beyond the reviewer's reading; the What's missing change by a render; the full web suite and the weekly Python suite on `fceb29933`.
 
-## 2026-12-03 — Design grill end-of-run R5: Impeccable critique and its fixes (`131a4a7f0`)
-
-`design/base` `26cfb4fd5` → `131a4a7f0`. Candidate served on a copy of the live-desk test data (one synthetic issuer run, the test RV
-book); 26 pages (Library, Coverage, Settings › market file, the report's Overview, Changes, Modules, Forecast, Evidence, Deliverables and
-all 17 module pages) rendered by `check-render.cjs` at 1440 in Light, Dark and Dim: one failure, CP-1C's last axis tick outside its figure.
-Impeccable critique, dual-agent (A design review, B detector; `mx-precise`): 24/40, snapshot
-`.impeccable/critique/2026-12-03T02-02-52Z__web-src-pages-connected-connectedapp-tsx.md` (local; the folder is gitignored). Fixed now (coordinator rulings R5, R5a, R5b):
-Dim amount scale monotonic (`#634c1a` → `#876724`, adjacent steps ≥ 1.10:1, step 1 1.33:1 from the card, text floor 4.5:1 kept) and the
-legend "Amount due: stronger colour is larger"; EBITDA break points draw first and last ticks always and the middle ones only in a ≥ 42rem
-container; peer range end ticks anchored start and end; CP-4 connector words no longer amber; Coverage's default list drops the four
-Δ YoY credit columns (15 → 11, kept in the chooser; key amended in those entries only); C1-014 awaits the report title (CI 47014630348's one
-failure, a passive-effect race; rerun green). Not fixed: the Issuers card height (the frozen `BentoCard` has no class passthrough) and the
-critique's design-direction items: owner list in the final PR.
-Gates on `131a4a7f0`: lint, format, typecheck, unused, duplication (2.98 %), Fallow 0; vitest on report, Coverage, styles and
-`report.auditFollowups` (439 files, 5,242 tests) 0; build 0; render check of Overview, CP-1C, CP-2A, CP-4 and Coverage at 1440 and 1024
-in three themes 0 (on the coordinator's preview server; the fixers' own server starts were refused because they set `HOME`). Full suite:
-`weekly-tests.yml` run 47006579664 on `d8ed474b7` success. Review: `mx-precise` PASS on both branches (Lows: no test pins CP-4's three
-roles; "fifteen defaults" wording left in test comments and `coverage/model.ts:365`).
-
-- R5-fix-a: agent=mx-feature fix-rounds=0 gates-first-pass=y. R5-fix-b: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the middle break-point ticks above 42rem by a render; CP-4's colours by a render; pages at 1280; live interaction (focus,
-  hover, the trace drawer) beyond what the render check measures.
-
 ## 2026-12-03 — Design grill end-of-run R2 to R4: area reviews, sweep discover, three fixes (`b3141ddce`)
 
 `design/base` `d8ed474b7` → `b3141ddce`. R1: whole-branch quality gate `--base 930f56724` 0 findings (110 files, 27,190 lines), security 0,
@@ -981,3 +958,14 @@ mx-feature PASS (Lows fixed in E6c); E9 mx-feature PASS (Info: the per-card test
 
 - #608: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role) fix-rounds=1 gates-first-pass=n/a. #609: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y (round 4 owner-authorised, D548; above the cap of 3, reported to the owner).
 - Not verified: #608 docs not rendered; #609 items listed in its PR body.
+
+## 2026-12-12 — factory-gaps merge-queue slice: combined-tree runner, merge_group, merge authority
+
+- **Gates (branch `claude/cranky-visvesvaraya-9a8408`, base 46448441c then main e3e00ebb4 by merge commit):** `quality_gate.py --base 46448441c` and `--checks security` 0 findings; `tests/test_pr_combined_check.py` 14 passed; `tests/test_repo_rules.py` 33 passed; frozen answer key outside the sandbox 53/53 (K4.1–K4.15 runner, K3.1–K3.3 workflow), `k3_5_grep.sh` exit 0, K3.4 walkthrough i–xii pass.
+- **Live (scope: this Mac, real repository):** `pr_combined_check.py` against main e3e00ebb4 with the uv cache warmed from the base lock: exit 0 in 19 s, gate pass, 47 tests passed, tree equal to an independent `git merge-tree`, scratch removed. Before warming: exit 4 environment setup (led to D554, then D555, then D556).
+- Answer-key corrections (coordinator rulings): D552/C55 children's TMPDIR inside the runner's scratch; K4.8 compares the stored commit date (git 2.50 prints `Z`).
+- T4 runner (`tools/pr_combined_check.py`): agent=gpt-6.2-sol (codex, high) fix-rounds=2 gates-first-pass=n (round 2: pre-merge M2 case-collision refusal, 72b3293df)
+- T3 `checks.yml` merge_group and SKILL "Present, then merge": agent=gpt-6.2-sol (codex, high) fix-rounds=1 gates-first-pass=y
+- TR ruling amendment "Merge authority" (D496, D537; D556 warm-up): agent=coordinator fix-rounds=3 gates-first-pass=n/a (round 3, the D556 warm-up fix for mx-adversary M1, was made directly, not routed through mx-autonomous: process deviation)
+- Plan not Codex-approved (D544); parked Low/Info: D553 commit-graph write, PRC-02 fixed 300 s on setup and gate, PRC-04 untracked selector paths, PRC-05/L1 signals between commands and SIGHUP/SIGQUIT, PRC-06 repository test coverage, I1 keychain credential helper reachable, I2 hard-linked clone objects, I3 `ls-remote` suffix match, I4 rules read unpaginated.
+- Not verified: live `merge_group` or `workflow_dispatch` runs; the REST merge call and queue reads against a repository with a queue; a dependency-changing candidate (expected exit 4, refusal under D556).
