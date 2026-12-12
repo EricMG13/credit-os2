@@ -521,10 +521,15 @@ def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
     return row["cap"], expires
 
 
-def _worktree_listing(cwd: Path, *, nul_terminated: bool = False) -> str:
-    terminator = ["-z"] if nul_terminated else []
+def _worktree_listing(cwd: Path) -> str:
     return subprocess.check_output(
-        ["git", "-C", str(cwd), "worktree", "list", "--porcelain", *terminator], text=True
+        ["git", "-C", str(cwd), "worktree", "list", "--porcelain"], text=True
+    )
+
+
+def _run_git(cwd: Path, *args: str, check: bool) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True
     )
 
 
@@ -578,12 +583,7 @@ def validate_worktree(cwd: Path, approved_base: str) -> Path:
     primary = Path(worktrees.splitlines()[0].removeprefix("worktree ")).resolve()
     if root == primary:
         raise ValueError("writers must run in a separate Credit OS2 worktree")
-    base = subprocess.run(
-        ["git", "-C", str(root), "merge-base", "--is-ancestor", approved_base, "HEAD"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    base = _run_git(root, "merge-base", "--is-ancestor", approved_base, "HEAD", check=False)
     if base.returncode != 0:
         raise ValueError("approved base is not an ancestor of the worker worktree")
     changed = subprocess.check_output(
@@ -617,13 +617,11 @@ def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
         raise ValueError("reviewer cohort requires candidate isolation with --candidate")
     if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", candidate) is None:
         raise ValueError("--candidate must be a full Git commit SHA")
-    root = cwd.resolve(strict=True)
-    entries = _worktree_listing(root, nul_terminated=True).rstrip("\0").split("\0\0")
-    records = (entry.split("\0") for entry in entries)
-    worktree = next((record for record in records if record[0] == f"worktree {root}"), [])
-    if f"HEAD {candidate}" not in worktree:
+    head = _run_git(cwd, "rev-parse", "--verify", "HEAD", check=True).stdout.strip()
+    if head != candidate:
         raise ValueError("reviewer worktree HEAD must equal --candidate")
-    if "detached" not in worktree:
+    symbolic_head = _run_git(cwd, "symbolic-ref", "-q", "HEAD", check=False)
+    if symbolic_head.returncode != 1:
         raise ValueError("reviewer worktree HEAD must be detached")
 
 

@@ -1198,6 +1198,49 @@ def test_k312_first_open_recovers_from_wal_upgrade_contention(
         assert conn.execute("SELECT role FROM attempts WHERE id='h1'").fetchall() == [(None,)]
 
 
+def test_wal_retry_holds_exclusive_lock_until_journal_switch(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from tools import dev_ledger
+
+    db = tmp_path / "legacy.sqlite"
+    seed_legacy_attempt(db)
+    blocked = {}
+    with closing(sqlite3.connect(db, isolation_level=None)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+
+        class ObserveWalRetry(sqlite3.Connection):
+            def execute(self, sql, parameters=(), /):
+                if sql == "PRAGMA journal_mode=WAL" and not writer.in_transaction:
+                    assert not self.in_transaction
+                    for operation, query in (
+                        ("read", "SELECT count(*) FROM attempts"),
+                        ("write", "BEGIN IMMEDIATE"),
+                    ):
+                        with closing(sqlite3.connect(db, timeout=0, isolation_level=None)) as other:
+                            try:
+                                other.execute(query).fetchall()
+                            except sqlite3.OperationalError as exc:
+                                blocked[operation] = exc.sqlite_errorcode
+                try:
+                    return super().execute(sql, parameters)
+                except sqlite3.OperationalError as exc:
+                    if (
+                        sql == "PRAGMA journal_mode=WAL"
+                        and exc.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                    ):
+                        writer.rollback()
+                    raise
+
+        with closing(sqlite3.connect(db, isolation_level=None, factory=ObserveWalRetry)) as conn:
+            dev_ledger._enable_wal(conn)
+            assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            assert conn.execute("PRAGMA locking_mode").fetchone() == ("normal",)
+
+    assert blocked == {"read": sqlite3.SQLITE_BUSY, "write": sqlite3.SQLITE_BUSY}
+
+
 def test_k312_role_check_rejects_uppercase_on_fresh_and_migrated_schemas(tmp_path: Path) -> None:
     import sqlite3
     from contextlib import closing

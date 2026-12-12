@@ -1429,6 +1429,40 @@ def test_dispatch_refuses_invalid_candidate(dispatch_case, monkeypatch, capsys, 
             assert not case.processes
 
 
+def test_dispatch_refuses_candidate_when_gitfile_points_to_another_head(
+    dispatch_case, monkeypatch, capsys
+):
+    case = dispatch_case("r_sol_xhigh", role="reviewer")
+    case.response = "sol_xhigh_observed_ultrafast"
+    other = case.worker.with_name("other")
+    subprocess.run(
+        ["git", "-C", str(case.worker), "worktree", "add", "-q", "--detach", str(other), case.base],
+        check=True,
+    )
+    dispatch_commit(other, "next")
+    admin = subprocess.check_output(
+        ["git", "-C", str(other), "rev-parse", "--absolute-git-dir"], text=True
+    ).strip()
+    (case.worker / ".git").write_text(f"gitdir: {admin}\n")
+    worker_head = subprocess.check_output(
+        ["git", "-C", str(case.worker), "rev-parse", "--verify", "HEAD"], text=True
+    ).strip()
+    assert worker_head != case.base
+
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+        rc, output = run_dispatch_cli(
+            case, monkeypatch, capsys, tier="ultrafast", candidate=case.base
+        )
+        assert rc == 2, output
+        assert output["error"] == "reviewer worktree HEAD must equal --candidate"
+        case.compare_refusal(db)
+        assert db.execute("SELECT * FROM events ORDER BY id").fetchall() == events
+        assert snap(case.db) == before
+        assert not case.processes
+
+
 @pytest.mark.parametrize(
     "change,message", [("new-commit", "candidate"), ("attach-branch", "detached")]
 )
