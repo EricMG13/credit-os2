@@ -1,5 +1,13 @@
 # Methodology across the related projects
 
+**QA root-cause programme (owner, 2026-12-12; ruling `docs/rulings/2026-12-12-qa-root-cause.md`).** No method text is newly selected and no method file changed: the selected revisions and hashes in
+`docs/reuse/selected-methods/manifest.json` stay as they are. Instruction changes are made in the project-written
+transport text where each block is sent, and each new acceptance check runs only on instructions carrying its
+contract marker. The project-written `CPOS_REGISTER_SCOPE.md` restores 14 registers (D656) when slice S5 lands, and
+CP-2G's `rate_increase` is restated over its own forward cash interest (D-C5, amending
+`docs/rulings/2026-12-06-cp2a-downside-designation.md`). Selected source revision: the ruling above. Limit: a record
+of decisions only; no code, run or model has exercised it.
+
 **Cash conversion bridge and period columns (G-29, G-28; owner, 2026-12-01: the cash conversion ladder starts
 from Adjusted EBITDA, and in a year with none from Reported EBITDA, labelled as such ("Start from Reported
 EBITDA"); rulings G-28 and G-29 in `docs/superpowers/design-grill/01-ruling-design-grill.md`).** No method text is
