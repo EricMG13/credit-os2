@@ -1178,7 +1178,7 @@ def claim_slots(db, count, *, attempt=None):
             registry.commit()
 
 
-def record_trial(db, stages, trial_id="trial-1", *, canary_count=5, overrun=False):
+def prepare_trial(db, stages, trial_id, *, canary_count=5, overrun=False):
     root = db.parent / "evidence"
     prefix = NOTICE_IDS[f"trial_prefix_run1_{trial_id.replace('-', '')}"]
     reviews = [
@@ -1194,6 +1194,11 @@ def record_trial(db, stages, trial_id="trial-1", *, canary_count=5, overrun=Fals
             if overrun and item.event_id == "challenger_replay-0":
                 item = item.model_copy(update={"cost_units": 1})
             out.write(item.model_dump_json() + "\n")
+    return path
+
+
+def record_trial(db, stages, trial_id="trial-1", *, canary_count=5, overrun=False):
+    path = prepare_trial(db, stages, trial_id, canary_count=canary_count, overrun=overrun)
     result = cli(observer_args(db, "record", path))
     assert result.returncode == 0, result
     return path
@@ -1379,23 +1384,152 @@ def test_k320_observer_holds_trial_without_its_pending_canary(tmp_path, seed):
         assert notice_ids(db) == expected
 
 
-def test_k320_observer_restores_its_pending_canary(tmp_path):
+def test_exported_reviewed_restore_cannot_clear_foreign_same_route_canary(tmp_path):
+    db = observer_fixture(tmp_path, "k319_registry")
+    record_trial(db, PRE_CANARY_STAGES, "trial-2")
+    foreign = NOTICE_IDS["trial_prefix_run1_trial2"] + "-canary"
+    claim_slots(db, 1)
+    root = tmp_path / "evidence"
+    review = trial_events(root, ("canary",), "trial-1", SOL_HIGH)[0].model_copy(
+        update={
+            "severity": "M",
+            "cause": "implementation",
+            "first_grade": "Bad",
+            "final_grade": "Bad",
+        }
+    )
+    seed_worker_ledger(db, review, decision_id=foreign)
+    with closing(open_db(db)) as ledger:
+        for event in trial_events(root, PRE_CANARY_STAGES, "trial-1", SOL_HIGH):
+            own = event.model_copy(update={"event_id": "trial-1-" + event.event_id})
+            ingest(ledger, own, evidence_file(root, own))
+        ingest(ledger, review, evidence_file(root, review))
+
+    assert resolve_route(db, COHORT)["canary_decision_id"] == foreign
+    trial = tmp_path / "export.json"
+    manifest = tmp_path / "manifest.json"
+    with held_reader(db):
+        before = snap(db)
+        notices = notice_ids(db)
+        exported = cli(
+            observer_args(
+                db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
+            )
+        )
+        assert exported.returncode == 0, exported
+        reviewed = json.loads(trial.read_bytes())["canary"]
+        assert [(row["attempt"], row["severity"]) for row in reviewed] == [
+            ("attempt-canary-0", "M")
+        ]
+        result = route_cli(
+            db,
+            "apply",
+            trial,
+            "--manifest",
+            manifest,
+            "--evidence-root",
+            root,
+            "--decision-id",
+            "TRIAL-A-RESTORE",
+        )
+        current = resolve_route(db, COHORT)["canary_decision_id"]
+        assert (result.returncode, current) == (2, foreign), result
+        assert snap(db) == before
+        assert notice_ids(db) == notices
+
+
+def test_observer_restores_canary_started_between_export_and_apply(tmp_path, monkeypatch, capsys):
+    from tools import dev_observe
+
+    db = observer_fixture(tmp_path, "k319_registry")
+    reviews = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=True)
+    export = dev_observe.export_trial
+    start_digest = "5cdd23466959393ee0736f926aee9e60cac7b551578f427d1caa408d5b2fb864"
+    restore_digest = "7c533d481e2469a502677ac567bb76467242b9ec0f8b6764bd2662591c9c38ff"
+
+    def export_then_start(*args, **kwargs):
+        trial, manifest = export(*args, **kwargs)
+        start = trial | {"challenger_replay": [row.copy() for row in trial["challenger_replay"]]}
+        start["challenger_replay"][0]["cost_units"] = 0
+        start_bytes = (json.dumps(start, indent=2, sort_keys=True) + "\n").encode()
+        assert hashlib.sha256(start_bytes).hexdigest() == start_digest
+        start_path = tmp_path / "start.json"
+        start_manifest = tmp_path / "start-manifest.json"
+        start_path.write_bytes(start_bytes)
+        start_manifest.write_text(
+            json.dumps({"files": manifest["files"], "trial_sha256": start_digest})
+        )
+        started = route_cli(
+            db,
+            "apply",
+            start_path,
+            "--manifest",
+            start_manifest,
+            "--evidence-root",
+            tmp_path / "evidence",
+            "--decision-id",
+            TRIAL_PREFIX + "-canary",
+        )
+        assert started.returncode == 0, started
+        assert resolve_route(db, COHORT)["canary_decision_id"] == TRIAL_PREFIX + "-canary"
+        return trial, manifest
+
+    monkeypatch.setattr(dev_observe, "export_trial", export_then_start)
+    monkeypatch.setattr(sys, "argv", observer_args(db, "record", reviews))
+    exit_code = dev_observe.main()
+    output = capsys.readouterr()
+    assert exit_code == 0, output.err
+    assert resolve_route(db, COHORT)["canary_decision_id"] is None
+    assert (
+        dev_observe.applied_trial_action(db, NOTICE_IDS["cohort_key_builder"], restore_digest)
+        == "canary-rollback"
+    )
+    assert notice_ids(db) == {NOTICE_IDS["K3.20_observer_d_rollback"]}
+
+
+def test_k320_observer_restores_its_pending_canary(tmp_path, monkeypatch, capsys):
+    from tools import dev_observe
+
     db = observer_fixture(tmp_path, "k320obs_d_own_canary")
-    before = snap(db)
-    record_trial(db, PRE_CANARY_STAGES, overrun=True)
-    after = snap(db)
+    path = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=True)
+    manifests = []
+    apply = dev_observe.apply_trial
+
+    def capture_manifest(trial, manifest, *args):
+        manifests.append(json.loads(manifest.read_bytes()))
+        return apply(trial, manifest, *args)
+
+    monkeypatch.setattr(dev_observe, "apply_trial", capture_manifest)
+    monkeypatch.setattr(sys, "argv", observer_args(db, "record", path))
+    with held_reader(db):
+        before = snap(db)
+        assert dev_observe.main() == 0
+        after = snap(db)
+    expected = ROUTE_FIXTURES / "manifests" / "k320obs_d_own_canary.json"
+    assert manifests == [json.loads(expected.read_bytes())]
     ident = NOTICE_IDS["K3.20_observer_d_rollback"]
     assert notice_ids(db) == {ident}
+    assert json.loads(capsys.readouterr().out)["decisions"] == [
+        f"{ident} applied. A failed canary restored the incumbent route for eligible work."
+    ]
     current = resolve_route(db, COHORT)
     assert current["route"] == INCUMBENT and current["canary_route"] is None
-    assert len(after["applied_trials"]) == 1
-    cohort, digest, applied_id = after["applied_trials"][0]
+    assert len(after["active_routes"]) == 1
+    assert after["active_routes"][0][6:] == (None, None, 0, 0, None)
+    latest_seed = max(event[6] for event in before["route_events"])
+    updated = after["active_routes"][0][5]
+    assert type(updated) is int and updated >= latest_seed
+    assert set(before["applied_trials"]) <= set(after["applied_trials"])
+    [(cohort, digest, applied_id)] = set(after["applied_trials"]) - set(before["applied_trials"])
     assert len(digest) == 64
+    assert digest == "7c533d481e2469a502677ac567bb76467242b9ec0f8b6764bd2662591c9c38ff"
     assert (cohort, applied_id) == (NOTICE_IDS["cohort_key_builder"], ident)
+    assert set(before["route_events"]) <= set(after["route_events"])
     [row] = added_events(before, after)
     assert row[:3] == (ident, cohort, "canary-rollback")
     assert json.loads(row[3]) == json.loads(row[4]) == INCUMBENT
     assert row[5] == f"trial_sha256:{digest}"
+    assert type(row[6]) is int and row[6] >= latest_seed
     assert after["canary_claims"] == before["canary_claims"]
 
 

@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sqlite3
 import sys
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -587,6 +589,24 @@ def trial_decision_prefix(run_id: str, trial_id: str) -> str:
     return "D-route-" + hashlib.sha256(identity.encode()).hexdigest()[:12]
 
 
+def canary_restore_binding(
+    db: sqlite3.Connection, cohort: Cohort, decision: str
+) -> dict[str, str] | None:
+    start = db.execute(
+        """SELECT e.reason FROM active_routes a JOIN route_events e
+           ON e.cohort=a.cohort AND e.decision_id=a.canary_decision_id
+           AND e.action='canary-start' WHERE a.cohort=? AND a.canary_decision_id=?""",
+        (cohort_key(cohort), decision),
+    ).fetchone()
+    reason = start["reason"] if start else None
+    if (
+        not isinstance(reason, str)
+        or (digest := re.fullmatch(r"trial_sha256:([0-9a-f]{64})", reason)) is None
+    ):
+        return None
+    return {"canary_decision_id": decision, "canary_trial_sha256": digest[1]}
+
+
 def export_trial(
     db: sqlite3.Connection,
     trial_id: str,
@@ -655,8 +675,19 @@ def export_trial(
             for event in events
         ),
     }
-    manifest: dict[str, object] = {"files": files, "canary_decision_id": canary_decision}
-    Trial.model_validate(trial)
+    manifest: dict[str, object] = {"files": files}
+    trial_model = Trial.model_validate(trial)
+    if assess_trial(trial_model) == "restore-incumbent":
+        with closing(connect_registry(registry)) as route_db:
+            binding = canary_restore_binding(route_db, policy.cohort, canary_decision)
+        # A start with the restore's own digest would already have applied these bytes.
+        manifest.update(
+            binding
+            or {
+                "canary_decision_id": canary_decision,
+                "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
+            }
+        )
     return trial, manifest
 
 
@@ -956,16 +987,23 @@ def apply_trial_artifact(
         trial_path = Path(temporary) / "trial.json"
         manifest_path = Path(temporary) / "manifest.json"
         trial_path.write_bytes(trial_bytes)
-        manifest["trial_sha256"] = hashlib.sha256(trial_bytes).hexdigest()
-        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True))
+        payload = manifest | {"trial_sha256": hashlib.sha256(trial_bytes).hexdigest()}
+        manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+
+        def authorize(locked: sqlite3.Connection) -> None:
+            check_route_authority(locked, context, decision_id)
+            prefix, _, action = decision_id.rpartition("-")
+            if action == "rollback":
+                binding = canary_restore_binding(locked, context.policy.cohort, prefix + "-canary")
+                if binding is None:
+                    raise ValueError("pending canary-start must record a trial_sha256 digest")
+                manifest_path.write_text(json.dumps(payload | binding, indent=2, sort_keys=True))
+
         return apply_trial(
             trial_path,
             manifest_path,
             context.evidence_root,
-            AuthorizedRegistry(
-                context.registry,
-                lambda locked: check_route_authority(locked, context, decision_id),
-            ),
+            AuthorizedRegistry(context.registry, authorize),
             decision_id,
         )
 
