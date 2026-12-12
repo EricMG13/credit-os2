@@ -2,6 +2,7 @@
 
 by: user (D5, D6, D7, D8, D10, D11 and the stated assumptions); the coordinator's rulings, D9 included, are marked as such
 date: 2026-12-02
+amended: 2026-12-12 (owner D600: fix rounds, docs review, ledger line format, Codex session model)
 
 A decision record for how open pull requests are managed. It changes no product behaviour, no
 runtime code and no dependency. The procedure is the `pr-manager` skill
@@ -21,7 +22,7 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
   each PR to the owner for merge.
 - One PR manager per repository at a time (assumption stated to the owner). Nothing enforces it; a
   starting PR manager tells the owner it assumes it is the only one.
-- Session model: Opus 5.5 on Claude, Astra at medium effort on Codex, Gemini 4 Neon (High) on
+- Session model: Opus 5.5 on Claude, Astra 6.3 (`gpt-6.3-astra`) at medium effort on Codex, Gemini 4 Neon (High) on
   Antigravity. No PR manager session runs on Fable.
 - It is not a `/dev` coordinator and adds no orchestration layer. A `/dev` run keeps its one
   coordinator (`AGENTS.md`, "Keep one coordinator").
@@ -34,9 +35,10 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
   agent itself.
 - Mechanical PR work (verification entries, retargets, docs PRs) goes to `mx-scaffold` (was "a
   Sonnet sub-agent", owner, 2026-11-16).
-- Fix rounds the PR manager causes count against the task's limit under the existing counting
-  rule. It reads the task's ledger line first. At the limit it takes the open findings to the
-  owner.
+- Fix rounds the PR manager causes count against the task's limit: two fix rounds, the second the
+  root-cause round (`mx-autonomous` writes the root cause and smallest fix plan, then a fresh
+  `mx-feature` executes it), and no third. It reads the task's ledger line first. At the limit it
+  takes the open findings to the owner.
 
 ## Pushing to a branch (D6, amended by D8)
 
@@ -66,8 +68,10 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
 - The plan's coordinator keeps writing the `VERIFICATION.md` ledger lines and the ledger's
   `merged` record.
 - The PR manager writes only the `VERIFICATION.md` lines, and no ledger record, for PRs with no coordinator (cloud, or a run the owner calls orphaned with the push word; that is the owner's call).
-- It holds merge until each task's `agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a>` line
-  is present in the PR. A line above 3 fix rounds goes to the owner.
+- It holds merge until each task's ledger line is present in the PR. A new task's line is
+  `task=<id> agent=<name> route=<client>/<model>/<effort>/<tier> fix-rounds=<n> gates-first-pass=<y|n|n/a>`,
+  the tier written as the owner's tier name; lines without `route=` stay valid for tasks merged
+  before that format. A line above 3 fix rounds goes to the owner.
 - A value the PR manager cannot establish from the PR's evidence is written as not known and
   shown to the owner. It is never guessed.
 - D9 (coordinator's taken decision, 2026-12-02, not the owner's): a PR with no `/dev` run is recorded in `VERIFICATION.md` only. No
@@ -95,13 +99,13 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
 - Trust boundaries here (coordinator's ruling, 2026-12-02): hooks and hook scripts, settings files
   (`.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`), and the tool lists or
   model or permission fields of agent definitions. Prose rule files (`AGENTS.md`, `CLAUDE.md`,
-  `GEMINI.md`, agent prose) are docs and take one `mx-feature` review (project `CLAUDE.md`).
+  `GEMINI.md`, agent prose) are docs and take one batched review by the vendor that did not write the change (project `CLAUDE.md`).
 - Analyst-visible change, backend changes that affect the display included: browser proof on the
   candidate revision and Impeccable on the rendered state.
 - Anything that is not docs, config or decision records only: the quality gate, targeted tests,
   confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the
   pre-merge review, and `/code-review` on the PR.
-- Docs, config or decision records only: one `mx-feature` review.
+- Docs, config or decision records only: one batched review by the vendor that did not write the change.
 - Every PR: the scoped pre-merge checklist in its description, green CI, and the ledger lines.
 - CI deselects the pytest `browser` marker in both workflows; those tests run locally. CI runs
   `proof:connected` when the diff touches the rendered application's paths
