@@ -2797,3 +2797,87 @@ def test_gemini_prompt_bound_is_zero_on_an_unknown_platform():
 
     assert dev_dispatch.GEMINI_ARGV_BOUNDS.get("plan9", 0) == 0
     assert dev_dispatch.GEMINI_ARGV_BOUNDS == {"linux": 120_000, "darwin": 900_000}
+
+
+@pytest.mark.parametrize(
+    ("target", "exc", "code", "reason"),
+    [
+        ("event", KeyboardInterrupt(), 130, "agy-interrupted"),
+        (
+            "event",
+            sqlite3.OperationalError("database is locked"),
+            125,
+            "dispatch-error:OperationalError",
+        ),
+        ("settle_run", KeyboardInterrupt(), 0, None),
+    ],
+    ids=["record-interrupt", "record-locked", "settle-interrupt"],
+)
+def test_gemini_terminal_record_failure_still_settles(  # noqa: PLR0913 - one fixture each
+    gemini_case, monkeypatch, capsys, target, exc, code, reason
+):
+    from tools import dev_dispatch
+
+    real, fired = getattr(dev_dispatch, target), []
+
+    def once(*args):
+        if not fired and (target == "settle_run" or args[3] == "worker-result"):
+            fired.append(1)
+            raise exc
+        return real(*args)
+
+    monkeypatch.setattr(dev_dispatch, target, once)
+    case = gemini_case()
+    try:
+        rc = agy_run(case, monkeypatch, capsys)[0]
+    except KeyboardInterrupt:
+        rc = None
+    payload, state = worker_payload(case)
+    with closing_db(case.db) as db:
+        rows = db.execute("SELECT count(*) FROM events WHERE kind='worker-result'").fetchone()[0]
+    assert fired and (state, rows) == ("settled", 1)
+    assert rc == (None if isinstance(exc, KeyboardInterrupt) else code)
+    assert (payload["returncode"], payload["error"]) == (code, reason)
+
+
+def test_gemini_deadline_elapsed_during_admission_does_not_launch(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    clock = [1_000_000]
+    with closing_db(case.db) as db, db:
+        db.execute("INSERT INTO deadlines VALUES ('run', ?)", (clock[0] + 8,))
+    check, calls = dev_dispatch._check_candidate, []
+
+    def slow(*args):
+        calls.append(1)
+        check(*args)
+        clock[0] += 9 if len(calls) == 2 else 0
+
+    monkeypatch.setattr(dev_dispatch.time, "time", lambda: clock[0])
+    monkeypatch.setattr(dev_dispatch, "_check_candidate", slow)
+    rc, _ = agy_run(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]
+    assert (rc, payload["error"], payload["timed_out"], state) == (
+        124,
+        "agy-deadline-elapsed",
+        True,
+        "settled",
+    )
+
+
+def test_gemini_review_writing_an_ignored_file_fails(gemini_case, monkeypatch, capsys, tmp_path):
+    case = gemini_case()
+    worker = tmp_path / "worker"
+    (worker / ".gitignore").write_text("__pycache__/\n")
+    subprocess.run(["git", "-C", str(worker), "add", ".gitignore"], check=True)
+    dispatch_commit(worker, "candidate ignores pycache")
+    candidate = subprocess.check_output(["git", "-C", str(worker), "rev-parse", "HEAD"], text=True)
+    (worker / "__pycache__").mkdir()
+    target = worker / "__pycache__" / "planted.pyc"
+    flags = {"candidate": candidate.strip()}
+    rc, _ = agy_run(case, monkeypatch, capsys, flags=flags, run_write=str(target))
+    payload, state = worker_payload(case)
+    assert target.exists() and rc == 125 and payload["error"] == "agy-wrote-worktree"
+    assert state == "settled"

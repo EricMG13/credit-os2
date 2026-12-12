@@ -1184,6 +1184,12 @@ def _gemini_judge(
 
 
 # Adapted from claudex-loop (MIT; notice above).
+def _worktree_listing(cwd: Path) -> str:
+    """Changed, untracked and ignored files, one entry per file (-uall, --ignored=traditional)."""
+    args = ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=traditional")
+    return _run_git(cwd, *args, check=True, timeout=30).stdout
+
+
 def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[str, Any], int]:
     """Run agy in an empty directory outside every checkout (D691), always reaping its group."""
     with _outside_dir(cwd) as scratch, _outside_dir(cwd) as empty:
@@ -1191,6 +1197,7 @@ def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[s
         schema.write_text(json.dumps(GEMINI_REVIEW_SCHEMA))
         argv = gemini_command(prompt, schema, timeout, model)
         timed_out = False
+        listed = _worktree_listing(cwd)
         with (scratch / "out").open("wb") as out, (scratch / "err").open("wb") as err:
             proc = _spawn(argv, empty, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
             try:
@@ -1200,22 +1207,16 @@ def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[s
             finally:
                 _kill_group(proc)
         stdout, stderr = (scratch / "out").read_bytes(), (scratch / "err").read_bytes()
-    if _run_git(
-        cwd, "status", "--porcelain", "--untracked-files=all", check=True, timeout=30
-    ).stdout:
+    if (
+        _worktree_listing(cwd) != listed
+        or _run_git(
+            cwd, "status", "--porcelain", "--untracked-files=all", check=True, timeout=30
+        ).stdout
+    ):
         return _gemini_failure(argv, prompt, 125, "agy-wrote-worktree")
     if timed_out:
         return _gemini_failure(argv, prompt, 124, "agy-timeout")
     return _gemini_judge(argv, prompt, model, (stdout, stderr, proc.returncode))
-
-
-def _run_gemini_guarded(
-    context: DispatchContext, model: str, remaining_seconds: int
-) -> tuple[dict[str, Any], int]:
-    try:
-        return run_gemini(context.cwd, context.prompt, model, remaining_seconds)
-    except Exception as exc:  # noqa: BLE001  # fail closed: the attempt is recorded as failed
-        return _gemini_failure([], context.prompt, 125, f"dispatch-error:{type(exc).__name__}")
 
 
 def _run_codex_guarded(
@@ -1262,8 +1263,8 @@ def execute_dispatch(
         "observed_service_tier": None,
     }
     if context.args.client == "gemini":
-        result, returncode = _run_gemini_guarded(
-            context, selected["route"]["model"], remaining_seconds
+        result, returncode = run_gemini(
+            context.cwd, context.prompt, selected["route"]["model"], remaining_seconds
         )
     else:
         result, returncode = _run_codex_guarded(context, selected, remaining_seconds, tier_evidence)
@@ -1278,6 +1279,21 @@ def execute_dispatch(
             result["final_text"] = ""
     result.update(tier_evidence)
     return DispatchOutcome(result, returncode, round(time.time() - started, 3))
+
+
+def _settle_attempt(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    settle_args = argparse.Namespace(run=args.run, id=args.attempt, actual=0)
+    try:
+        with redirect_stdout(io.StringIO()):
+            settle_run(db, settle_args)
+    except ValueError:
+        # A concurrent recover may have settled the attempt after the observation was
+        # committed; an attempt that is settled is a completed dispatch, anything else is not.
+        state = db.execute(
+            "SELECT state FROM attempts WHERE run=? AND id=?", (args.run, args.attempt)
+        ).fetchone()
+        if state is None or state[0] != "settled":
+            raise
 
 
 def finish_dispatch(
@@ -1340,18 +1356,7 @@ def finish_dispatch(
         },
     )
     db.commit()
-    settle_args = argparse.Namespace(run=args.run, id=args.attempt, actual=0)
-    try:
-        with redirect_stdout(io.StringIO()):
-            settle_run(db, settle_args)
-    except ValueError:
-        # A concurrent recover may have settled the attempt after the observation was
-        # committed; an attempt that is settled is a completed dispatch, anything else is not.
-        state = db.execute(
-            "SELECT state FROM attempts WHERE run=? AND id=?", (args.run, args.attempt)
-        ).fetchone()
-        if state is None or state[0] != "settled":
-            raise
+    _settle_attempt(db, args)
     return {
         "run": args.run,
         "attempt": args.attempt,
@@ -1375,6 +1380,59 @@ def finish_dispatch(
     }
 
 
+def _launch_admitted_gemini(
+    db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
+) -> DispatchOutcome:
+    """Launch budget from the run deadline as it stands after admission (R2)."""
+    args = context.args
+    row = db.execute("SELECT expires FROM deadlines WHERE run=?", (args.run,)).fetchone()
+    seconds = args.timeout if row is None else min(args.timeout, row["expires"] - int(time.time()))
+    if seconds < 1:
+        failure, code = _gemini_failure([], context.prompt, 124, "agy-deadline-elapsed")
+        return DispatchOutcome(failure, code, 0.0)
+    return execute_dispatch(context, selected, seconds)
+
+
+def _record_gemini_abort(
+    db: sqlite3.Connection,
+    context: DispatchContext,
+    selected: dict[str, Any],
+    exc: BaseException,
+) -> dict[str, Any] | None:
+    """Roll back a half-written record; write a failed worker-result and settle. None when a
+    worker-result was already committed (then only settle)."""
+    if db.in_transaction:
+        db.rollback()
+    args = context.args
+    if db.execute(
+        "SELECT 1 FROM events WHERE run=? AND id=? AND kind='worker-result'",
+        (args.run, f"observed:{args.attempt}"),
+    ).fetchone():
+        _settle_attempt(db, args)
+        return None
+    code = 130 if isinstance(exc, KeyboardInterrupt) else 125
+    reason = (
+        f"dispatch-error:{type(exc).__name__}" if isinstance(exc, Exception) else "agy-interrupted"
+    )
+    failure, _ = _gemini_failure([], context.prompt, code, reason)
+    return finish_dispatch(db, context, selected, DispatchOutcome(failure, code, 0.0))
+
+
+def _run_admitted_gemini(
+    db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
+) -> dict[str, Any]:
+    """Reservation to settlement in one envelope (R1): every exit leaves one terminal
+    worker-result and a settled attempt; an interrupt is re-raised after that record."""
+    try:
+        outcome = _launch_admitted_gemini(db, context, selected)
+        return finish_dispatch(db, context, selected, outcome)
+    except BaseException as exc:
+        finished = _record_gemini_abort(db, context, selected, exc)
+        if finished is None or not isinstance(exc, Exception):
+            raise
+        return finished
+
+
 def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     context = prepare_dispatch(args)
     with connect(args.db) as db:
@@ -1389,23 +1447,9 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             proof = _gemini_usage(context, remaining_seconds)
             policy, remaining_seconds = authorize_dispatch(db, context)
             selected = admit_dispatch(db, context, policy, subscription=proof)
-        else:
-            selected = admit_dispatch(db, context, policy)
-        try:
-            outcome = execute_dispatch(context, selected, remaining_seconds)
-        except BaseException as exc:
-            if args.client != "gemini":
-                raise
-            # Fail closed and recorded: an admitted Gemini attempt is always settled with a
-            # failed worker-result; an interrupt is re-raised after that, other errors are not.
-            interrupt = not isinstance(exc, Exception)
-            code = 130 if isinstance(exc, KeyboardInterrupt) else 125
-            reason = "agy-interrupted" if interrupt else f"dispatch-error:{type(exc).__name__}"
-            failure, _ = _gemini_failure([], context.prompt, code, reason)
-            finished = finish_dispatch(db, context, selected, DispatchOutcome(failure, code, 0.0))
-            if interrupt:
-                raise
-            return finished
+            return _run_admitted_gemini(db, context, selected)
+        selected = admit_dispatch(db, context, policy)
+        outcome = execute_dispatch(context, selected, remaining_seconds)
         return finish_dispatch(db, context, selected, outcome)
 
 
