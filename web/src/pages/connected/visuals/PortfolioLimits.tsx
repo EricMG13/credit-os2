@@ -101,7 +101,7 @@ export function portfolioLimits(table: SourceTable, basis: PortfolioBasis, frame
           })),
         }}
       />
-      <details className="group min-w-0">
+      <details className="motion-none group min-w-0">
         <summary className="flex min-h-8 w-fit cursor-pointer items-center gap-1.5 font-semibold max-[480px]:min-h-11">
           Published exposures and proposals
           <ChevronDown

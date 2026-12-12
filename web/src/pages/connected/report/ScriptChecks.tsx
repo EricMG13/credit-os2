@@ -42,7 +42,7 @@ function OutcomeGroup({
   return (
     <section className="min-w-0">
       <details
-        className="cs-mod-well group rounded-ds-md border border-border-hairline"
+        className="motion-none cs-mod-well group rounded-ds-md border border-border-hairline"
         open={open}
       >
         <summary className="flex min-h-8 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 max-[480px]:min-h-11">
