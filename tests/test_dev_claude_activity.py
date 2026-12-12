@@ -164,3 +164,24 @@ def test_bind_supports_multi_client_policies_and_guards_non_array_clients(tmp_pa
         for rejected, _ in invalid_raw_policies:
             with pytest.raises(ValueError, match="reserved Claude attempt"), db:
                 bind(db, argparse.Namespace(run=rejected, attempt="A", session="s2", role="r2"))
+
+
+def test_record_hook_uses_the_supplied_database(tmp_path: Path) -> None:
+    from tools.dev_claude_activity import record_hook
+
+    path = tmp_path / "chosen.sqlite"
+    missing = tmp_path / "missing.sqlite"
+    payload = {
+        "hook_event_name": "SubagentStart",
+        "session_id": "session-1",
+        "agent_type": "reviewer",
+        "agent_id": "agent-recorded",
+    }
+    record_hook(payload, missing)
+    assert not missing.exists()
+    with connect(path) as db:
+        bind(db, reserve(db, "chosen", "claude"))
+    record_hook(payload, path)
+    with connect(path) as db:
+        result = db.execute("SELECT result FROM events WHERE kind='claude-start'").fetchone()
+        assert json.loads(result["result"]) == {"session": "session-1", "agent": "agent-recorded"}
