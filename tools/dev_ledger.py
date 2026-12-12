@@ -909,6 +909,16 @@ def capacity_available(
 
 
 APPROVAL_MISMATCH = "attempt must use the approved spec and plan"
+OVERRUN_REFUSAL = "a worker exceeded its reservation; reconcile before further dispatch"
+
+
+def unreconciled_overrun(db: sqlite3.Connection) -> bool:
+    """True when a settled attempt exceeded its reservation and has no reconciliation."""
+    accounting = db.execute(
+        """SELECT max(settled > reserved AND r.attempt IS NULL) AS overrun
+           FROM attempts a LEFT JOIN reconciliations r ON a.run=r.run AND a.id=r.attempt"""
+    ).fetchone()
+    return bool(accounting["overrun"])
 
 
 def launch_run(
@@ -923,12 +933,8 @@ def launch_run(
         raise ValueError("attempt role must be builder or reviewer")
     db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM runs WHERE id=?", (args.run,)).fetchone()
-    accounting = db.execute(
-        """SELECT max(settled > reserved AND r.attempt IS NULL) AS overrun
-           FROM attempts a LEFT JOIN reconciliations r ON a.run=r.run AND a.id=r.attempt"""
-    ).fetchone()
-    if accounting["overrun"]:
-        raise ValueError("a worker exceeded its reservation; reconcile before further dispatch")
+    if unreconciled_overrun(db):
+        raise ValueError(OVERRUN_REFUSAL)
     if row is None or row["revision"] != args.expected_revision:
         raise ValueError("stale or unknown run revision")
     deadline = db.execute("SELECT expires FROM deadlines WHERE run=?", (args.run,)).fetchone()
