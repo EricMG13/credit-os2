@@ -950,22 +950,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Gates & reviews: `quality_gate --base origin/main` 0, `--checks security` 0, `lint-imports` 5/5, `gitleaks` 0, `82/82` Signal Vitest (`1,405` tests) + `173` targeted R3 Signal UI tests, `fallow@3.51.0` 0, `npm run build` 0. Final scoped milestone re-review (Codex B `gpt-6.2-astra @ high`, standard speed): **PASS** (`0H/0M/0L/0I`).
 - Not verified: Paid live provider calls, real vendor inbox polling, and full weekly CI suite (`--slow`). Shell left-rail pin/hover dismissal after Account menu noted as minor non-blocking UX item.
 
-## 2026-12-04 — Audit S16: Coverage report state reads Unverified as the Library does (#381, `fix/audit-s16-coverage-state`)
-
-- Scope: candidate `885838486` (head `88583848649`), stacked on #378 (S11) at `545aa193a`; open, not merged. Coverage "Report state" reads Unverified for a published run whose publication is not verified (D194, carrying owner D146); `run_state` in `react_frontend/coverage.py` follows the Library's order; the filter offers Delivered, Partial, Unverified, Test preview. The parity pin in `tests/test_screens_parity_round.py` is re-keyed from "Delivered" to "Unverified" for a not-verified record, as D194 requires. Merge order: after #377 (S1) and #378 (S11).
-- What changes for existing users: A screen saved with "Delivered" no longer matches unverified runs until "Unverified" is added to it, and such a screen with membership alerts will report those issuers as having left, once, at its next evaluation. Saved screens need no migration.
-- D211 context: this PR alone carries the Coverage "Unverified, not Delivered" fix; it was removed from #384. The quality-loop D-WCV-015 tests pass at `88583848649`: 4 pytest, 52 vitest (run in a scratch copy).
-- Reviews: `mx-precise` spec PASS, quality PASS, red at base confirmed; finish step 2 no High or Medium; browser filter list MATCH on a real server (listing checks route-intercepted); pre-merge `mx-architect` PASS, Lows parked; `/code-review` no High or Medium, one Low; Impeccable FIX on merge order only.
-- Ledger: S16.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
-- Not verified: a real unverified run end to end (no ordinary path produces one); Library and Coverage side by side in one app; `coverage/membership.test.ts` (fails to load at base, fixture path); the full web suite (weekly CI); gate exit codes (the PR body states none).
-
-## 2026-12-04 — Audit S9.5: resumed runs read their chain's run kind (#393, `fix/audit-s9-run-kind-chain`)
-
-- Scope: merge `3f83621ca` landed on `3f5baf14a`, candidate `4ebecd4c2` as merged (the PR manager's main-merge on the owner's word, CI 16/16; code head before it `b5fddecd9`), stacked on #389. A resumed run reads the run kind its whole resume chain shows; mixed, cyclic, missing, linked or unreadable chains keep the recorded value and log the folder name only. One rule, `library_index.chain_execution`. Error fixed: E-DL-08c (owner D195); closes the S9.4 adversary H1.
-- Reviews: `mx-precise` PASS (two Lows); `mx-adversary` FAIL on M1 (an earlier run not checked as the same run), fixed in one round, 30-mutant audit, re-review PASS. Finish step 2 no High or Medium. Pre-merge `mx-architect` PASS (L-1 fixed in S9.6, L-2 parked). `/code-review` two Mediums closed without code change after tracing; `/security-review` no finding.
-- Ledger: S9.5 `agent=mx-feature fix-rounds=1 gates-first-pass=y`.
-- Not verified: a real provider run and the real `HandoffPlan` delivery path beyond the chain tests; Library build time for long real logs across a chain (no depth cap, parked); browser; Windows; the full Python suite (weekly CI).
-
 ## 2026-12-04 — Audit S4: standing portfolios on a fresh root and in a no-cost test (#387, `fix/audit-s4-start-portfolios`)
 
 - Scope: merge `da470bbc8` landed on `fb1d1c2e0`, candidate `6a19449d4` as merged (branch point `2cb67cb4f`). On a fresh root the Documents step shows no stale warning or failed-fetch line and makes no fetch request on open; in a no-cost test the index portfolios read "A no-cost test fetches no holdings." with no Fetch; the comparison note names only the optional columns the file lacks; `proof:connected` checks this page. Errors fixed: E-ST-01, E-ST-09c (E-ST-09b not reproduced; its test stays as a guard). Unused `ensureStandingPortfolios` export removed; the `/ensure` route is retired in the end batch (D196).
@@ -997,3 +981,12 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - TR ruling amendment "Merge authority" (D496, D537; D556 warm-up): agent=coordinator fix-rounds=3 gates-first-pass=n/a (round 3, the D556 warm-up fix for mx-adversary M1, was made directly, not routed through mx-autonomous: process deviation)
 - Plan not Codex-approved (D544); parked Low/Info: D553 commit-graph write, PRC-02 fixed 300 s on setup and gate, PRC-04 untracked selector paths, PRC-05/L1 signals between commands and SIGHUP/SIGQUIT, PRC-06 repository test coverage, I1 keychain credential helper reachable, I2 hard-linked clone objects, I3 `ls-remote` suffix match, I4 rules read unpaginated.
 - Not verified: live `merge_group` or `workflow_dispatch` runs; the REST merge call and queue reads against a repository with a queue; a dependency-changing candidate (expected exit 4, refusal under D556).
+
+## 2026-12-12 — factory-gaps S5, PR E: Haiku `Explore` search agent
+
+- **Change:** `.claude/agents/Explore.md` (base `cbe62512d`, build `c4a222106`): project agent `Explore`, `model: haiku`, tools `Read, Grep, Glob`, locates files and symbols and returns `path:line` only. It overrides Claude Code's built-in `Explore`. The global copy is owner step O4.
+- **Gates:** answer key A1–A6 exit 0, rerun by all three reviewers; `tests/test_repo_rules.py` 33 passed.
+- **Reviews:** `mx-precise` (Opus 5.5 high) PASS; `mx-adversary` (Opus 5.5) PASS; Sol (`gpt-6.2-sol` xhigh ultrafast, observed) spec PASS. Sol raised a Medium: installed skills (`playwright-pro-coverage`, `-generate`, `-init`, `shepherd`) ask `Explore` for analysis, and the new agent declines it. Ruled not a defect against the spec ("never reviews or judges"). It goes to the owner with O4. Lows/Info parked: the agent loads CLAUDE.md (about 14k tokens a dispatch, no `omitClaudeMd`); an Agent `model` parameter overrides `haiku`.
+- T1 `Explore.md`: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role; no sandbox refusal, so no Sonnet fallback) fix-rounds=0 gates-first-pass=y (A6 could not run in the Codex sandbox; the coordinator ran it on the candidate, first pass)
+- K5 (after owner O4, D604 option a; global copy SHA-256 `621d9b20…458e69`, the same as the repo file): K5.1 drift command exit 0. K5.2 an `Explore` dispatch reports Haiku 5.5 (`claude-haiku-5-5`), and its transcript's assistant turns carry that model. K5.3 its tools are Read, Grep, Glob plus the host's report-only SubagentHandback: no Write, Edit or Bash, and Grep and Glob are present.
+- Not verified: cloud sessions' override of the built-in; Haiku's recall on this repo; the `haiku` alias through the configured gateway.
