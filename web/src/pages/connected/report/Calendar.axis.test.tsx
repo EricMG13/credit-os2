@@ -148,6 +148,7 @@ it("focuses the matching table row when a mark is clicked", () => {
   const table = within(screen.getByRole("table", { name: "Published events" }));
   const target = table.getByRole("rowheader", { name: "Day event" }).closest("tr");
   expect(document.activeElement).toBe(target);
+  expect(target?.closest("details")).toHaveClass("motion-none");
 });
 
 it("hides a lane when its legend entry is turned off", () => {

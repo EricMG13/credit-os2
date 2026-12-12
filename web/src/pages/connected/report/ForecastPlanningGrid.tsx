@@ -173,7 +173,7 @@ export function ForecastPlanningGrid({
           </div>
         </>
       )}
-      <details className="min-w-0">
+      <details className="motion-none min-w-0">
         <summary className="w-fit cursor-pointer rounded-ds-xs px-1 py-2 text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2">
           Recorded drivers, rationale and limitations
         </summary>

@@ -57,7 +57,7 @@ function Branch({ node, cleanSheet }: { node: TreeNode; cleanSheet: boolean }) {
   }
   return (
     <li>
-      <details open className="group/branch">
+      <details open className="motion-none group/branch">
         <summary
           className={`${ROW} cursor-pointer list-none outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand [&::-webkit-details-marker]:hidden`}
         >

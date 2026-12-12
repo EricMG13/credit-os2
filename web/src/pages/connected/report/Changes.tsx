@@ -503,7 +503,7 @@ function Comparison({
       )}
       {unmoved.length > 0 && (
         <Tile span={12} label="Measures that did not move" title="Measures that did not move">
-          <details>
+          <details className="motion-none">
             <summary className="flex min-h-8 cursor-pointer items-center text-small font-medium text-text-link max-[480px]:min-h-11">
               Show the {unmoved.length} {unmoved.length === 1 ? "measure" : "measures"}
             </summary>

@@ -336,6 +336,7 @@ function LedgerTile({
         {rest.length > 0 && (
           <More
             label={`Show ${String(rest.length)} more ${rest.length === 1 ? "point" : "points"}`}
+            className="motion-none"
           >
             <ol
               start={VISIBLE_ROWS + 1}

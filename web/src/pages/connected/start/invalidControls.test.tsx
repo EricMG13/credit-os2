@@ -136,6 +136,7 @@ describe("a control the browser finds invalid", () => {
       expect(cutoff).toHaveFocus();
     });
     expect(cutoff.closest("details")).toHaveAttribute("open");
+    expect(cutoff.closest("details")).toHaveClass("motion-none");
     expect(turns.closest("details")).not.toHaveAttribute("open");
     expect(cutoff).toHaveAccessibleDescription(
       /Research cutoff must be on or before the as-of date \(2026-10-31\)\./,
@@ -172,6 +173,8 @@ describe("a control the browser finds invalid", () => {
       expect(date.dispatchEvent(new Event("invalid", { cancelable: true }))).toBe(true);
       expect(section).toHaveAttribute("open");
       expect(row).toHaveAttribute("open");
+      expect(row).toHaveClass("motion-none");
+      expect(section).toHaveClass("motion-none");
       expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/summary"))).toBe(false);
     },
   );

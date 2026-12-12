@@ -168,7 +168,7 @@ export function TraceClaim({ trace }: { trace: SourcedTrace }) {
     <section aria-label="Findings" className="flex min-w-0 flex-col gap-1.5">
       {recorded.length > 0 && <TraceFields fields={recorded} />}
       {recordedRows.length > 0 && (
-        <details className="rounded-ds-sm border border-border-hairline px-3">
+        <details className="motion-none rounded-ds-sm border border-border-hairline px-3">
           <summary className="min-h-8 cursor-pointer py-1.5 text-small font-medium text-text-primary">
             Written figures · {recordedRows.length} rows
           </summary>

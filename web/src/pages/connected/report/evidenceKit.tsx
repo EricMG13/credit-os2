@@ -31,7 +31,12 @@ export function Disclosure({
   children: ReactNode;
 }) {
   return (
-    <details id={id} tabIndex={-1} open={open} className="min-w-0 outline-none lg:col-span-12">
+    <details
+      id={id}
+      tabIndex={-1}
+      open={open}
+      className="motion-none min-w-0 outline-none lg:col-span-12"
+    >
       <summary className="flex min-h-8 cursor-pointer flex-wrap items-baseline gap-x-3 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11">
         {title}
         <span className="text-small font-normal text-text-secondary">{hint}</span>
