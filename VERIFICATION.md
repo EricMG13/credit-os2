@@ -12,6 +12,15 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Feed entry + state settle: agent=mx-feature fix-rounds=1 gates-first-pass=y
 - Not verified: the connected app with a real live run; Dark and Dim themes; full web suite. Lows parked: marker glyph contrast for ~33 ms mid-transition, labels switch ahead of the fill, instant node reflow undocumented; pre-existing 180 ms `::after` ring curve goes to the owner.
 
+## 2026-12-12 — Factory gaps: PR-manager skill and ruling aligned (D600); S8 recorded
+
+Docs only. `.agents/skills/pr-manager/SKILL.md` and `docs/rulings/2026-12-02-pr-manager.md` now state the current fix-round rule (root cause after a failed first round, no third), the docs-PR review (one batched review by the vendor that did not write the change), and the Codex session model as Astra 6.3 at medium; the ruling also states the `route=` ledger format, which SKILL.md has had since #619. Reviews: Claude `mx-feature` on Luna's files PASS, Astra high on SKILL.md PASS, `/code-review` 4 nits and 1 pre-existing (ledger lines added here; the rest go to the end batch). `tests/test_repo_rules.py` 33 passed.
+
+- task=D600-ruling agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=0 gates-first-pass=y
+- task=D600-skill agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
+
+- 2026-12-12 Factory gaps S8 xloop per-role routing (global repo ~/.agents, a39e6ed, landed by owner O8): 8 tasks, max fix-rounds=1, gate.sh 0, 213 tests; ledger in ~/.agents/VERIFICATION.md; O5 (model-matrix, ~/.codex/agents/mx-precise.toml, memory notes) still with owner (D607).
+
 ## 2026-12-12 — Factory gaps Plan 3, PR D (T4): model routes, record contracts, Codex agent fields (#619)
 
 Branch `claude/fg3-d-routing-prose`, base main `cbe62512d`. Docs and config only. Commits: `83b13b425` build; `e18396718` fix round 1; `1fccd0e41` PR-manager ledger wording and `mx-advisor` at medium (D601); `38f13875c` and `f0ec0771d` root-cause round (Luna); `1e80b8f7f` M13 (Sonnet).
@@ -985,14 +994,3 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 
 - #608: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role) fix-rounds=1 gates-first-pass=n/a. #609: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y (round 4 owner-authorised, D548; above the cap of 3, reported to the owner).
 - Not verified: #608 docs not rendered; #609 items listed in its PR body.
-
-## 2026-12-12 — factory-gaps merge-queue slice: combined-tree runner, merge_group, merge authority
-
-- **Gates (branch `claude/cranky-visvesvaraya-9a8408`, base 46448441c then main e3e00ebb4 by merge commit):** `quality_gate.py --base 46448441c` and `--checks security` 0 findings; `tests/test_pr_combined_check.py` 14 passed; `tests/test_repo_rules.py` 33 passed; frozen answer key outside the sandbox 53/53 (K4.1–K4.15 runner, K3.1–K3.3 workflow), `k3_5_grep.sh` exit 0, K3.4 walkthrough i–xii pass.
-- **Live (scope: this Mac, real repository):** `pr_combined_check.py` against main e3e00ebb4 with the uv cache warmed from the base lock: exit 0 in 19 s, gate pass, 47 tests passed, tree equal to an independent `git merge-tree`, scratch removed. Before warming: exit 4 environment setup (led to D554, then D555, then D556).
-- Answer-key corrections (coordinator rulings): D552/C55 children's TMPDIR inside the runner's scratch; K4.8 compares the stored commit date (git 2.50 prints `Z`).
-- T4 runner (`tools/pr_combined_check.py`): agent=gpt-6.2-sol (codex, high) fix-rounds=2 gates-first-pass=n (round 2: pre-merge M2 case-collision refusal, 72b3293df)
-- T3 `checks.yml` merge_group and SKILL "Present, then merge": agent=gpt-6.2-sol (codex, high) fix-rounds=1 gates-first-pass=y
-- TR ruling amendment "Merge authority" (D496, D537; D556 warm-up): agent=coordinator fix-rounds=3 gates-first-pass=n/a (round 3, the D556 warm-up fix for mx-adversary M1, was made directly, not routed through mx-autonomous: process deviation)
-- Plan not Codex-approved (D544); parked Low/Info: D553 commit-graph write, PRC-02 fixed 300 s on setup and gate, PRC-04 untracked selector paths, PRC-05/L1 signals between commands and SIGHUP/SIGQUIT, PRC-06 repository test coverage, I1 keychain credential helper reachable, I2 hard-linked clone objects, I3 `ls-remote` suffix match, I4 rules read unpaginated.
-- Not verified: live `merge_group` or `workflow_dispatch` runs; the REST merge call and queue reads against a repository with a queue; a dependency-changing candidate (expected exit 4, refusal under D556).
