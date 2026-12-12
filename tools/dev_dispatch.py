@@ -1198,9 +1198,7 @@ def _gemini_judge(
         return fail(125, "agy-review-invalid")
     observed = envelope.get(GEMINI_OBSERVED_MODEL_KEY)
     if observed is not None and (not isinstance(observed, str) or observed != model):
-        return fail(
-            125, "agy-model-mismatch", model=observed if isinstance(observed, str) else None
-        )
+        return fail(125, "agy-model-mismatch", model=_provider_id(observed))
     result, _ = fail(0, "")
     result.update(
         error=None,
@@ -1211,13 +1209,6 @@ def _gemini_judge(
     return result, 0
 
 
-# Adapted from claudex-loop (MIT; notice above).
-def _worktree_listing(cwd: Path) -> str:
-    """Changed, untracked and ignored files, one entry per file (-uall, --ignored=traditional)."""
-    args = ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=traditional")
-    return _run_git(cwd, *args, check=True, timeout=30).stdout
-
-
 def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[str, Any], int]:
     """Run agy in an empty directory outside every checkout (D691), always reaping its group."""
     with _outside_dir(cwd) as scratch, _outside_dir(cwd) as empty:
@@ -1225,22 +1216,16 @@ def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[s
         schema.write_text(json.dumps(GEMINI_REVIEW_SCHEMA))
         argv = gemini_command(prompt, schema, timeout, model)
         timed_out = False
-        listed = _worktree_listing(cwd)
         with (scratch / "out").open("wb") as out, (scratch / "err").open("wb") as err:
-            proc = _spawn(argv, empty, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+            proc = _spawn_agy(argv, empty, out, err)
             try:
-                proc.wait(timeout=timeout)
+                _wait_unreaped(proc, timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
             finally:
                 _kill_group(proc)
         stdout, stderr = (scratch / "out").read_bytes(), (scratch / "err").read_bytes()
-    if (
-        _worktree_listing(cwd) != listed
-        or _run_git(
-            cwd, "status", "--porcelain", "--untracked-files=all", check=True, timeout=30
-        ).stdout
-    ):
+    if _run_git(cwd, "status", "--porcelain", "-uall", check=True, timeout=30).stdout:
         return _gemini_failure(argv, prompt, 125, "agy-wrote-worktree")
     if timed_out:
         return _gemini_failure(argv, prompt, 124, "agy-timeout")
@@ -1297,6 +1282,8 @@ def execute_dispatch(
     else:
         result, returncode = _run_codex_guarded(context, selected, remaining_seconds, tier_evidence)
     try:
+        if context.args.client == "gemini":
+            _check_candidate(context.cwd, context.cohort.role, context.args.candidate)
         verify_worktree_documents(context.coordinator, context.cwd, context.approved_documents)
         if any(digest(path) != expected for path, expected in context.approved_documents.items()):
             raise ValueError("approved spec or plan changed during worker execution")
@@ -1329,6 +1316,8 @@ def finish_dispatch(
     context: DispatchContext,
     selected: dict[str, Any],
     outcome: DispatchOutcome,
+    *,
+    settle: bool = True,
 ) -> dict[str, Any]:
     args, route_data = context.args, context.cohort
     result, returncode = outcome.result, outcome.returncode
@@ -1384,7 +1373,8 @@ def finish_dispatch(
         },
     )
     db.commit()
-    _settle_attempt(db, args)
+    if settle:
+        _settle_attempt(db, args)
     return {
         "run": args.run,
         "attempt": args.attempt,
@@ -1451,11 +1441,16 @@ def _run_admitted_gemini(
 ) -> dict[str, Any]:
     """Reservation to settlement in one envelope (R1): every exit leaves one terminal
     worker-result and a settled attempt; an interrupt is re-raised after that record."""
+    response: dict[str, Any] | None = None
     try:
         outcome = _launch_admitted_gemini(db, context, selected)
-        return finish_dispatch(db, context, selected, outcome)
+        response = finish_dispatch(db, context, selected, outcome, settle=False)
+        _settle_attempt(db, context.args)
+        return response
     except BaseException as exc:
         finished = _record_gemini_abort(db, context, selected, exc)
+        if response is not None and isinstance(exc, Exception):
+            return response  # worker-result committed; the abort path settled it
         if finished is None or not isinstance(exc, Exception):
             raise
         return finished

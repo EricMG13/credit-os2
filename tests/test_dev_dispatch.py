@@ -2340,6 +2340,7 @@ def test_gemini_matching_model_is_route_verified(gemini_case, monkeypatch, capsy
     [
         ({"model": "gemini-3-other"}, {}, "gemini-3-other", "agy-model-mismatch"),
         ({"model": 7}, {}, None, "agy-model-mismatch"),
+        ({"model": "private model diagnostic"}, {}, None, "agy-model-mismatch"),
         ({}, {"run_stderr": "Warning: --mode plan has no effect"}, None, PLAN_NO_EFFECT),
         ({}, {"run_stderr": "plan mode has no effect"}, None, PLAN_NO_EFFECT),
         ({}, {"run_stderr": "--mode=plan HAS NO EFFECT"}, None, PLAN_NO_EFFECT),
@@ -2355,6 +2356,7 @@ def test_gemini_matching_model_is_route_verified(gemini_case, monkeypatch, capsy
     ids=[
         "other-model",
         "model-not-string",
+        "model-not-an-id",
         "plan-no-effect",
         "plan-mode-no-effect",
         "plan-equals-case",
@@ -2376,6 +2378,7 @@ def test_gemini_failed_attempts_are_not_reviews(gemini_case, monkeypatch, capsys
     assert rc not in (0, 2) and payload["returncode"] not in (0, 124)
     assert payload["observed_model"] == observed and payload["route_verified"] is False
     assert payload["error"] == reason and state == "settled"
+    assert "diagnostic" not in json.dumps(payload)
 
 
 def pid_gone(pid):
@@ -2433,22 +2436,15 @@ def hold_review_wait(monkeypatch, effect):
     """Run `effect` in place of the first wait on the review process; return the processes."""
     from tools import dev_dispatch
 
-    spawn, workers = dev_dispatch._spawn, []
+    wait, workers = dev_dispatch._wait_unreaped, []
 
-    def start(argv, *args, **kwargs):
-        proc = spawn(argv, *args, **kwargs)
-        if argv[1] == "-p":
-            wait = proc.wait
-
-            def first(*a, **k):
-                proc.wait = wait
-                effect(wait)
-
-            proc.wait = first
+    def held(proc, timeout):
+        if not workers and proc.args[1] == "-p":
             workers.append(proc)
-        return proc
+            return effect(lambda: wait(proc, timeout))
+        return wait(proc, timeout)
 
-    monkeypatch.setattr(dev_dispatch, "_spawn", start)
+    monkeypatch.setattr(dev_dispatch, "_wait_unreaped", held)
     return workers
 
 
@@ -2865,8 +2861,9 @@ def test_gemini_prompt_bound_is_zero_on_an_unknown_platform():
             "dispatch-error:OperationalError",
         ),
         ("settle_run", KeyboardInterrupt(), 0, None),
+        ("settle_run", sqlite3.OperationalError("database is locked"), 0, None),
     ],
-    ids=["record-interrupt", "record-locked", "settle-interrupt"],
+    ids=["record-interrupt", "record-locked", "settle-interrupt", "settle-locked"],
 )
 def test_gemini_terminal_record_failure_still_settles(  # noqa: PLR0913 - one fixture each
     gemini_case, monkeypatch, capsys, target, exc, code, reason
@@ -2890,6 +2887,8 @@ def test_gemini_terminal_record_failure_still_settles(  # noqa: PLR0913 - one fi
     payload, state = worker_payload(case)
     with closing_db(case.db) as db:
         rows = db.execute("SELECT count(*) FROM events WHERE kind='worker-result'").fetchone()[0]
+    if rc == 0:
+        assert json.loads(case.stdout)["final_text"]
     assert fired and (state, rows) == ("settled", 1)
     assert rc == (None if isinstance(exc, KeyboardInterrupt) else code)
     assert (payload["returncode"], payload["error"]) == (code, reason)
@@ -2922,17 +2921,34 @@ def test_gemini_deadline_elapsed_during_admission_does_not_launch(gemini_case, m
     )
 
 
-def test_gemini_review_writing_an_ignored_file_fails(gemini_case, monkeypatch, capsys, tmp_path):
+def test_gemini_ignored_file_written_by_another_process_is_not_blamed_on_agy(
+    gemini_case, monkeypatch, capsys, tmp_path
+):
     case = gemini_case()
     worker = tmp_path / "worker"
     (worker / ".gitignore").write_text("__pycache__/\n")
     subprocess.run(["git", "-C", str(worker), "add", ".gitignore"], check=True)
     dispatch_commit(worker, "candidate ignores pycache")
     candidate = subprocess.check_output(["git", "-C", str(worker), "rev-parse", "HEAD"], text=True)
-    (worker / "__pycache__").mkdir()
-    target = worker / "__pycache__" / "planted.pyc"
-    flags = {"candidate": candidate.strip()}
-    rc, _ = agy_run(case, monkeypatch, capsys, flags=flags, run_write=str(target))
+
+    def another_reviewers_test_run(wait):  # not agy: a sibling slot's test run in the worktree
+        (worker / "__pycache__").mkdir()
+        (worker / "__pycache__" / "slot_a.cpython-313.pyc").write_bytes(b"cache")
+        wait()
+
+    hold_review_wait(monkeypatch, another_reviewers_test_run)
+    rc, _ = agy_run(case, monkeypatch, capsys, flags={"candidate": candidate.strip()})
     payload, state = worker_payload(case)
-    assert target.exists() and rc == 125 and payload["error"] == "agy-wrote-worktree"
-    assert state == "settled"
+    assert (rc, payload["error"], state) == (0, None, "settled")
+
+
+def test_gemini_review_that_moves_head_fails(gemini_case, monkeypatch, capsys, tmp_path):
+    hold_review_wait(
+        monkeypatch, lambda wait: (dispatch_commit(tmp_path / "worker", "moved"), wait())
+    )
+    case = gemini_case()
+    rc, _ = agy_run(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    final_text = json.loads(case.stdout)["final_text"]
+    assert (rc, state, final_text) == (125, "settled", "")
+    assert payload["error"] == "reviewer worktree HEAD must equal --candidate"
