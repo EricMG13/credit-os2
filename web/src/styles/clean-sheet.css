@@ -262,6 +262,16 @@
 .cs-rail[data-expanded="true"][data-pinned="false"] .cs-rail-content {
   box-shadow: var(--cs-shadow-float);
 }
+@media (min-width: 1024px) {
+  @media (prefers-reduced-motion: no-preference) {
+    .cs-rail-content {
+      transition-property: inline-size, box-shadow;
+      transition-duration: 200ms;
+      transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+      overflow-x: clip;
+    }
+  }
+}
 .cs-rail .cs-rail-list,
 .cs-rail-footer {
   display: grid;

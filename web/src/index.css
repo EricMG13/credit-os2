@@ -25,3 +25,26 @@
     transition: none !important;
   }
 }
+
+@media (min-width: 1024px) {
+  @media (prefers-reduced-motion: no-preference) {
+    details::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0;
+      overflow: clip;
+      overflow-clip-margin: 8px;
+      transition-property: block-size, content-visibility;
+      transition-duration: 200ms;
+      transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+      transition-behavior: allow-discrete;
+    }
+    details[open]::details-content {
+      block-size: auto;
+    }
+    details.motion-none::details-content {
+      transition: none;
+      block-size: auto;
+      overflow: visible;
+    }
+  }
+}

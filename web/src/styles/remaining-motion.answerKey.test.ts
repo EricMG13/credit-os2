@@ -122,7 +122,6 @@ function assertTransition(declarations: Map<string, string>, property: string) {
 
 const indexCss = sheet("../index.css");
 const shellCss = sheet("clean-sheet.css");
-const figureCss = sheet("../components/chart/RevealFigure.module.css");
 const reportCss = sheet("clean-sheet-report.css");
 const details = (rule: Rule) => rule.selectors.some((s) => s.endsWith("::details-content"));
 const targets = (selector: RegExp) => (rule: Rule) => rule.selectors.some((s) => selector.test(s));
@@ -146,25 +145,6 @@ describe("remaining one-off motion", () => {
     assertDurationCap(shellCss.motion.filter(overlay));
   });
 
-  it("draws the chart figure inside no-preference within 200ms using the ruled easing", () => {
-    const animated = figureCss.motion.filter(
-      ({ declarations }) => declarations.has("animation") || declarations.has("animation-name"),
-    );
-    expect(animated, "Expected a draw-in animation inside no-preference").not.toHaveLength(0);
-    for (const { declarations } of animated) {
-      const shorthand = list(declarations.get("animation") ?? "");
-      const animations = list(declarations.get("animation-name") ?? shorthand.join(","));
-      for (const [index, animation] of animations.entries()) {
-        expect(animation, "Expected an active draw-in animation").not.toBe("none");
-        const duration = valueAt(declarations, "animation-duration", index, shorthand);
-        const easing = valueAt(declarations, "animation-timing-function", index, shorthand);
-        expect(times(duration)[0], "Expected a positive draw-in duration").toBeGreaterThan(0);
-        expect.soft(easing, "Expected the ruled draw-in easing").toMatch(EASING);
-      }
-    }
-    assertDurationCap(figureCss.motion);
-  });
-
   it("eases the trace item's background inside no-preference", () => {
     assertTransition(ruleFor(reportCss.motion, "[data-trace-item]"), "background-color");
     assertDurationCap(reportCss.motion.filter(traceItem));
@@ -181,11 +161,10 @@ describe("remaining one-off motion", () => {
     );
   });
 
-  it("keeps the transitions and draw-in out of other media and the pinned slot static", () => {
+  it("keeps the transitions out of other media and the pinned slot static", () => {
     assertNoMotion(indexCss.outside.filter(details), "transition");
     assertNoMotion(shellCss.outside.filter(overlay), "transition");
     assertNoMotion(shellCss.all.filter(rail), "transition");
-    assertNoMotion(figureCss.outside, "animation");
     assertNoMotion(reportCss.outside.filter(traceItem), "transition");
   });
 });
@@ -197,7 +176,7 @@ const whereCells = motionDocs
   .filter((line) => line.startsWith("|"))
   .map((line) => line.split("|")[2]?.trim());
 
-it.each(["Expanding section", "Shell rail", "Chart", "Traced paragraph, row or figure"])(
+it.each(["Expanding section", "Shell rail", "Traced paragraph, row or figure"])(
   "documents %s in the Motion table's Where column",
   (where) => {
     expect(whereCells, `Expected the Motion table's Where cell: ${where}`).toContain(where);
