@@ -1,0 +1,478 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index fcc0c49b8..58c1f89e6 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,22 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-12 — Merged #614 follow-up: six /code-review fixes in `tools/dev_route.py` and `tools/dev_observe.py` (owner instruction)
++
++Branch `claude/fg3-614-review-fixes`. The six fixes are in `cf0e5a19a` and fix round 1 is in `637f44706`; main `112e0e4cb` is merged in.
++- An incomplete manifest binding is refused with a hint to re-export it.
++- Restore exports report `restore_applicable` and warn when the fallback digest cannot authorise a restore.
++- Registry lookups are read-only. Only restore exports open the registry, and absent claim or route tables read as unbound.
++- A missing start digest becomes the hold notice `hold-missing-start-digest`.
++- New tests cover an applied row that names another decision, a lone decision id, and the post-authorize manifest.
++
++Reviews:
++- Sol xhigh: FAIL, 614CR-01 and 614CR-02 (Medium), 614CR-03 (Low).
++- `mx-precise` (Opus, high): PASS, one Low that matches 614CR-02.
++- Fix round 1 closed all three, and the scoped Opus re-review found them CLOSED.
++
++Ledger: `task=614-review-fixes agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y`
++
+ ## 2026-12-12 — Factory gaps Plan 3, R-D545: restore bound to its canary start digest (finding #3, owner-approved)
+ 
+ Branch `claude/fg3-d545-restore-binding`, off main. Answer keys `a789d11d6` (reviewer-built; only the K3.20(d) seeds amended, on owner approval). Build and fix 1 `ed374333f`. Main `d1cf272ea` merged in `ae0ba75aa`.
+@@ -916,16 +932,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
+ - Ledger: S9.1 `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S9.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; S9.3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S9.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S9.7 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
+ - Not verified: a very large real call log (parsed in full per Library build; 64 MiB file limit applies); resumed runs (#393); the server-mode report chip (parked Info); Windows; the full Python suite (weekly CI).
+ 
+-## 2026-12-03 — CP-4 refuses a threshold number split by a space, mark or invisible character (#347, `fix/cp4-split-threshold`)
+-
+-- Scope: V4-Q-04 follow-up after owner D80. `_SPLIT` in `parse_threshold` and `_schedule_issues` refuses five split forms (`4 . 50x`, `4·50 to 1·00`, `5<ZWSP>.0x`, a split numerator or denominator) with reason `split` instead of reading 50 or 0.0; ordinary grid rows, list numbering and sentence ends read as on main. Low batch `bed454097`: ordinary joins read again, quarter and fiscal-year apostrophes read, `4'50x` and similar refused; forms that could be a split decimal (`2. 10 to 1`, `Year 1•5x`) refused by design; `4 .50 to 1.00`, `4-50x`, `4 · 50x` and similar still read, as refusing them would refuse ordinary rows.
+-- Candidate re-verified against `main` `5f604d249` (with #344 and #345) through merge `b248fcb07`; `fa282d2b4` calls main's renamed `sentence_context`; one test variant dropped as main now reads it (D105). Answer keys `rv_q04_grid_rows.py` and `p4_v4q04_residual_misread.py` exit 0; three CP-4 test files 294 passed; `-k "cp4 or covenant or legal or threshold or headroom"` 680 passed; quality gate 0.
+-- Reviews: tests first (27, then 12 for the Low batch, failed on unmodified code); `mx-precise` PASS after one Medium per task, each fixed in one round; `confidence-review`; `/sweep refactoring discover changed-update` no defect; pre-merge `mx-architect` (Fable 5.2, fallback review) PASS.
+-- Ledger: `cp4-split-threshold task 1: agent=mx-feature fix-rounds=2 gates-first-pass=y`; `cp4-split-threshold task 2 (Low batch): agent=mx-feature fix-rounds=1 gates-first-pass=y`.
+-- F2 (PR manager and `mx-adversary`, Medium): after the main merge the sentence-wide split check read text with invisible characters removed, so a whole-sentence quote with a tail `threshold_text` was accepted (`5<ZWSP>.0x` text `.0x` read 0.0). `9f72938a6` also checks the raw quote, as before the merge. Third round: `mx-autonomous` plan, fresh `mx-feature`; tests first (5 refused, 5 ordinary rows still read); PR manager probe rows 1-5 refused; six CP-4 files 321 passed, `-k` selection 690 passed, gate 0; scoped `mx-adversary` PASS (0 wrong figures in 155,960 swept rows; 8,500 ordinary variants differ from the pre-merge head on none). New refusals accepted by the coordinator (D111, fail closed): a quote holding `1.<ZWSP>50`, a mark right after a digit, and an invisible character in place of the space between two numbers in a grid cell (`Q4'25<ZWSP>5.00x`). Ledger: `cp4-split-threshold task 1 F2 (third round): agent=mx-autonomous,mx-feature fix-rounds=3 gates-first-pass=n`.
+-- Parked: two pre-existing sweep Lows; the still-read split forms above; F1 control characters (any Cc, alone or mixed with a format character, e.g. `4<ZWSP><DEL>.50x` reads 0.50); F3 and F4 (lookalike marks, spaced commas). Owner list (pre-existing): F5 `.50x` cut to `50x` reads 50 on main; unassigned invisible code points (U+2065, U+FFF0–FFF8, U+E0000 block) are not treated as invisible.
+-- Not verified: the full suite (weekly CI); real issuer quotes; analyst-visible headroom in a browser; `adversarial-reviewer` personas (not callable from the agent); `/security-review` (not run by the session).
+-
+ ## 2026-12-03 — Swarm loop sweep: #339–#345 land through one merge of #345 (`claude/sweep-integration`)
+ 
+ - Scope: area PRs #339 owners, #340 delivery, #341 research, #342 signal, #343 devtools and #344 engine; #345 merges their fixed heads with 13 integration items and an 11-commit Low batch. Candidate `852c399f2`, base `origin/main` `86ac2e524`. Owner rulings: D93 (#339–#344 land through one merge of #345), D94 (the sweep coordinator writes this entry). The PR manager merges on the owner's word.
+diff --git a/tests/test_dev_observe.py b/tests/test_dev_observe.py
+index 4b19c96fb..37c7cbd59 100644
+--- a/tests/test_dev_observe.py
++++ b/tests/test_dev_observe.py
+@@ -1384,6 +1384,126 @@ def test_k320_observer_holds_trial_without_its_pending_canary(tmp_path, seed):
+         assert notice_ids(db) == expected
+ 
+ 
++@pytest.mark.parametrize(
++    "seed,overrun,applicable,registry_state",
++    [
++        ("k320obs_d_own_canary", True, True, "initialized"),
++        ("k320obs_c_other_canary", True, False, "initialized"),
++        ("k319_registry", False, None, "initialized"),
++        ("k319_registry", False, None, "missing"),
++        ("k320obs_d_own_canary", True, False, "schemaless"),
++    ],
++    ids=["bound-restore", "unbound-restore", "start-canary", "missing-start", "schemaless-restore"],
++)
++def test_export_reports_applicability_only_for_restores(
++    tmp_path, seed, overrun, applicable, registry_state
++):
++    db = observer_fixture(tmp_path, seed)
++    reviews = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=overrun)
++    recorded = cli(observer_args(db, "record", reviews, policy=None))
++    assert recorded.returncode == 0, recorded
++    trial = tmp_path / "export.json"
++    manifest = tmp_path / "manifest.json"
++    args = observer_args(
++        db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
++    )
++    registry = db if registry_state == "initialized" else tmp_path / "registry #?.sqlite"
++    if registry_state == "schemaless":
++        sqlite3.connect(registry).close()
++    args[args.index("--registry") + 1] = str(registry)
++    exported = cli(args)
++    assert exported.returncode == 0, exported
++    result = json.loads(exported.stdout)
++    if applicable is None:
++        assert result == {"ok": True, "trial": str(trial), "manifest": str(manifest)}
++    else:
++        assert result["restore_applicable"] is applicable
++    if applicable is False:
++        assert result["warning"] == (
++            "No pending canary start is recorded for this trial's decision, "
++            "so the manifest cannot authorise a restore."
++        )
++        binding = json.loads(manifest.read_bytes())
++        assert binding["canary_decision_id"] == TRIAL_PREFIX + "-canary"
++        assert binding["canary_trial_sha256"] == hashlib.sha256(trial.read_bytes()).hexdigest()
++    else:
++        assert "warning" not in result
++    if registry_state == "missing":
++        assert not registry.exists()
++    if registry_state == "schemaless":
++        with closing(sqlite3.connect(f"{registry.as_uri()}?mode=ro", uri=True)) as reader:
++            assert reader.execute("SELECT name FROM sqlite_master").fetchall() == []
++
++
++@pytest.mark.parametrize("registry_state", ["missing", "schemaless"])
++def test_export_disqualifies_canary_review_without_claim_registry(tmp_path, registry_state):
++    db = observer_fixture(tmp_path, "k319_registry")
++    reviews = prepare_trial(db, (*PRE_CANARY_STAGES, "canary"), "trial-1", canary_count=1)
++    recorded = cli(observer_args(db, "record", reviews, policy=None))
++    assert recorded.returncode == 0, recorded
++    registry = tmp_path / "claim-registry.sqlite"
++    if registry_state == "schemaless":
++        sqlite3.connect(registry).close()
++    trial = tmp_path / "export.json"
++    manifest = tmp_path / "manifest.json"
++    args = observer_args(
++        db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
++    )
++    args[args.index("--registry") + 1] = str(registry)
++    exported = cli(args)
++    assert exported.returncode == 0, exported
++    [review] = json.loads(trial.read_bytes())["canary"]
++    assert review["route"] is None and review["gates"] is False
++    if registry_state == "missing":
++        assert not registry.exists()
++    else:
++        with closing(sqlite3.connect(f"{registry.as_uri()}?mode=ro", uri=True)) as reader:
++            assert reader.execute("SELECT name FROM sqlite_master").fetchall() == []
++
++
++def test_restore_export_refuses_missing_registry_without_creating_files(tmp_path):
++    db = observer_fixture(tmp_path, "k320obs_d_own_canary")
++    reviews = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=True)
++    recorded = cli(observer_args(db, "record", reviews, policy=None))
++    assert recorded.returncode == 0, recorded
++    registry = tmp_path / "missing #?.sqlite"
++    trial = tmp_path / "export.json"
++    manifest = tmp_path / "manifest.json"
++    args = observer_args(
++        db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
++    )
++    args[args.index("--registry") + 1] = str(registry)
++    exported = cli(args)
++    assert exported.returncode == 2, exported
++    assert "unable to open database file" in json.loads(exported.stderr)["error"]
++    assert not registry.exists()
++    assert not trial.exists()
++    assert not manifest.exists()
++
++
++def test_record_holds_pending_canary_without_start_digest(tmp_path):
++    db = observer_fixture(tmp_path, "k320obs_d_own_canary")
++    with closing(sqlite3.connect(db)) as writer, writer:
++        writer.execute(
++            "UPDATE route_events SET reason='trial_sha256:seeded' WHERE decision_id=?",
++            (TRIAL_PREFIX + "-canary",),
++        )
++    with held_reader(db) as reader:
++        before = snap(db)
++        reviews = record_trial(db, PRE_CANARY_STAGES, overrun=True)
++        notices_sql = "SELECT decision_id, message FROM dev_route_notifications"
++        notice = reader.execute(notices_sql).fetchall()
++        assert len(notice) == 1
++        assert notice[0][0] == TRIAL_PREFIX + "-hold-missing-start-digest"
++        assert "pending canary-start must record a trial_sha256 digest" in notice[0][1]
++        assert snap(db) == before
++        replay = cli(observer_args(db, "record", reviews))
++        assert replay.returncode == 0, replay
++        assert json.loads(replay.stdout)["decisions"] == []
++        assert reader.execute(notices_sql).fetchall() == notice
++        assert snap(db) == before
++
++
+ def test_exported_reviewed_restore_cannot_clear_foreign_same_route_canary(tmp_path):
+     db = observer_fixture(tmp_path, "k319_registry")
+     record_trial(db, PRE_CANARY_STAGES, "trial-2")
+@@ -1448,7 +1568,7 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
+     restore_digest = "7c533d481e2469a502677ac567bb76467242b9ec0f8b6764bd2662591c9c38ff"
+ 
+     def export_then_start(*args, **kwargs):
+-        trial, manifest = export(*args, **kwargs)
++        trial, manifest, restore_applicable = export(*args, **kwargs)
+         start = trial | {"challenger_replay": [row.copy() for row in trial["challenger_replay"]]}
+         start["challenger_replay"][0]["cost_units"] = 0
+         start_bytes = (json.dumps(start, indent=2, sort_keys=True) + "\n").encode()
+@@ -1472,7 +1592,7 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
+         )
+         assert started.returncode == 0, started
+         assert resolve_route(db, COHORT)["canary_decision_id"] == TRIAL_PREFIX + "-canary"
+-        return trial, manifest
++        return trial, manifest, restore_applicable
+ 
+     monkeypatch.setattr(dev_observe, "export_trial", export_then_start)
+     monkeypatch.setattr(sys, "argv", observer_args(db, "record", reviews))
+@@ -1488,18 +1608,25 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
+ 
+ 
+ def test_k320_observer_restores_its_pending_canary(tmp_path, monkeypatch, capsys):
+-    from tools import dev_observe
++    from tools import dev_observe, dev_route
+ 
+     db = observer_fixture(tmp_path, "k320obs_d_own_canary")
+     path = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=True)
+     manifests = []
++    verified_manifests = []
+     apply = dev_observe.apply_trial
++    verify = dev_route.verify_manifest
+ 
+     def capture_manifest(trial, manifest, *args):
+         manifests.append(json.loads(manifest.read_bytes()))
+         return apply(trial, manifest, *args)
+ 
++    def capture_verified_manifest(trial_bytes, trial, manifest, evidence_root):
++        verified_manifests.append(manifest.read_bytes())
++        return verify(trial_bytes, trial, manifest, evidence_root)
++
+     monkeypatch.setattr(dev_observe, "apply_trial", capture_manifest)
++    monkeypatch.setattr(dev_route, "verify_manifest", capture_verified_manifest)
+     monkeypatch.setattr(sys, "argv", observer_args(db, "record", path))
+     with held_reader(db):
+         before = snap(db)
+@@ -1507,6 +1634,15 @@ def test_k320_observer_restores_its_pending_canary(tmp_path, monkeypatch, capsys
+         after = snap(db)
+     expected = ROUTE_FIXTURES / "manifests" / "k320obs_d_own_canary.json"
+     assert manifests == [json.loads(expected.read_bytes())]
++    [verified_bytes] = verified_manifests
++    verified_payload = json.loads(verified_bytes)
++    frozen_payload = json.loads(expected.read_bytes())
++    [start] = [row for row in before["route_events"] if row[2] == "canary-start"]
++    for field, actual in {
++        "canary_decision_id": start[0],
++        "canary_trial_sha256": start[5].removeprefix("trial_sha256:"),
++    }.items():
++        assert verified_payload[field] == actual == frozen_payload[field]
+     ident = NOTICE_IDS["K3.20_observer_d_rollback"]
+     assert notice_ids(db) == {ident}
+     assert json.loads(capsys.readouterr().out)["decisions"] == [
+diff --git a/tests/test_dev_route.py b/tests/test_dev_route.py
+index f75a3ebfa..eef86cfc2 100644
+--- a/tests/test_dev_route.py
++++ b/tests/test_dev_route.py
+@@ -750,7 +750,8 @@ def test_k320_direct_apply_restores_only_its_own_pending_canary(tmp_path, seed,
+             "K320D-G",
+             "d_own_canary",
+             "d_g_missing_decision",
+-            "canary_decision_id and canary_trial_sha256 must be supplied together",
++            "canary_decision_id and canary_trial_sha256 must be supplied together; "
++            "re-export the trial with dev_observe.py export-trial",
+             id="G",
+         ),
+     ],
+@@ -771,6 +772,37 @@ def test_k320_direct_apply_refuses_invalid_start_binding(
+         assert diagnostic in result.stderr, result
+ 
+ 
++def test_k320_direct_apply_refuses_start_digest_applied_to_another_decision(tmp_path):
++    registry = keyed_registry(tmp_path, "k320_d_own_canary")
++    with closing(sqlite3.connect(registry)) as writer, writer:
++        writer.execute(
++            "UPDATE applied_trials SET decision_id='K320D-O0' WHERE decision_id='K320D-C'"
++        )
++    with held_reader(registry):
++        before = snap(registry)
++        result = keyed_apply(
++            tmp_path, registry, "k320_restore", "K320D-H", frozen_manifest="k320_d_own_canary"
++        )
++        assert result.returncode == 2, result
++        assert "does not match the applied canary start trial" in result.stderr, result
++        assert snap(registry) == before
++
++
++def test_k320_direct_apply_refuses_manifest_with_only_canary_decision(tmp_path):
++    registry = keyed_registry(tmp_path, "k320_d_own_canary")
++    with held_reader(registry):
++        before = snap(registry)
++        result = keyed_apply(
++            tmp_path, registry, "k320_restore", "K320D-I", canary_decision="K320D-C"
++        )
++        assert result.returncode == 2, result
++        assert (
++            "canary_decision_id and canary_trial_sha256 must be supplied together; "
++            "re-export the trial with dev_observe.py export-trial"
++        ) in result.stderr, result
++        assert snap(registry) == before
++
++
+ def test_restore_rejects_foreign_same_route_canary(tmp_path):
+     registry = keyed_registry(tmp_path)
+     failed = json.loads((ROUTE_FIXTURES / "trials" / "k320_restore.json").read_text())
+diff --git a/tools/dev_observe.py b/tools/dev_observe.py
+index 1a55130c6..d471fb32a 100644
+--- a/tools/dev_observe.py
++++ b/tools/dev_observe.py
+@@ -396,11 +396,26 @@ def verified_merge(db: sqlite3.Connection, event: ReviewEvent) -> bool:
+     )
+ 
+ 
++def open_registry_reader(registry: Path) -> sqlite3.Connection:
++    db = sqlite3.connect(f"{registry.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
++    db.row_factory = sqlite3.Row
++    return db
++
++
++def registry_has_table(db: sqlite3.Connection, table: str) -> bool:
++    row = db.execute(
++        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
++    ).fetchone()
++    return row is not None
++
++
+ def valid_canary_claim(registry: Path, event: ReviewEvent, cohort: Cohort) -> bool:
+-    if event.route_evidence != "worker-ledger":
++    if event.route_evidence != "worker-ledger" or not registry.exists():
+         return False
+     attempt_key = canary_attempt_key(event.run_id, event.attempt_id)
+-    with connect_registry(registry) as route_db:
++    with closing(open_registry_reader(registry)) as route_db:
++        if not registry_has_table(route_db, "canary_claims"):
++            return False
+         claim = route_db.execute(
+             "SELECT decision_id,route FROM canary_claims WHERE cohort=? AND attempt_id=?",
+             (cohort_key(cohort), attempt_key),
+@@ -613,8 +628,8 @@ def export_trial(
+     evidence_root: Path,
+     registry: Path,
+     policy: EffectivePolicy,
+-) -> tuple[dict[str, object], dict[str, object]]:
+-    """Build the route evaluator input and exact evidence manifest."""
++) -> tuple[dict[str, object], dict[str, object], bool | None]:
++    """Build the evaluator input, evidence manifest, and applicability for restores only."""
+     rows = db.execute(
+         """WITH observations AS (
+             SELECT *, rowid AS ingestion_order,
+@@ -676,19 +691,23 @@ def export_trial(
+         ),
+     }
+     manifest: dict[str, object] = {"files": files}
+-    trial_model = Trial.model_validate(trial)
+-    if assess_trial(trial_model) == "restore-incumbent":
+-        with closing(connect_registry(registry)) as route_db:
+-            binding = canary_restore_binding(route_db, policy.cohort, canary_decision)
+-        # A start with the restore's own digest would already have applied these bytes.
+-        manifest.update(
+-            binding
+-            or {
+-                "canary_decision_id": canary_decision,
+-                "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
+-            }
++    if assess_trial(Trial.model_validate(trial)) != "restore-incumbent":
++        return trial, manifest, None
++    with closing(open_registry_reader(registry)) as route_db:
++        binding = (
++            canary_restore_binding(route_db, policy.cohort, canary_decision)
++            if registry_has_table(route_db, "active_routes")
++            else None
+         )
+-    return trial, manifest
++    # A start with the restore's own digest would already have applied these bytes.
++    manifest.update(
++        binding
++        or {
++            "canary_decision_id": canary_decision,
++            "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
++        }
++    )
++    return trial, manifest, binding is not None
+ 
+ 
+ def apply_completed_reviews(
+@@ -847,6 +866,7 @@ def process_trial_reviews(
+     ).fetchall()
+     if rows:
+         approved_route_policy(db, context.policy)
++        ensure_registry_schema(db)
+     for row in rows:
+         message = process_one_trial(db, context, row["trial_id"])
+         if message:
+@@ -863,7 +883,7 @@ def process_one_trial(
+     context: ObserverContext,
+     trial_id: str,
+ ) -> tuple[str, str] | None:
+-    trial, manifest = export_trial(
++    trial, manifest, _ = export_trial(
+         db, trial_id, context.evidence_root, context.registry, context.effective_policy
+     )
+     trial_model = Trial.model_validate(trial)
+@@ -895,9 +915,9 @@ def process_one_trial(
+     try:
+         action = apply_trial_artifact(trial_bytes, manifest, context, decision_id)
+     except TrialHold as hold:
+-        outcome = str(hold)
++        outcome = hold.status
+         record_assessment(db, context.policy.run_id, trial_id, outcome, prefix)
+-        return _pending_trial_notice(outcome, prefix)
++        return _pending_trial_notice(outcome, prefix, hold.detail)
+     record_assessment(db, context.policy.run_id, trial_id, outcome, prefix)
+     suffix, message = route_notice(prefix, action)
+     return prefix + suffix, message
+@@ -928,14 +948,21 @@ def applied_trial_action(registry: Path, cohort: str, digest: str) -> str | None
+ def _pending_trial_notice(
+     outcome: str,
+     prefix: str,
++    detail: str | None = None,
+ ) -> tuple[str, str] | None:
+     decision_id = prefix + "-" + outcome
+-    return decision_id, f"{decision_id} pending. Route evidence is {outcome.replace('-', ' ')}."
++    reason = detail or f"Route evidence is {outcome.replace('-', ' ')}"
++    return decision_id, f"{decision_id} pending. {reason}."
+ 
+ 
+ class TrialHold(ValueError):
+     """A reconciled trial is pending a prerequisite for its proposed transition."""
+ 
++    def __init__(self, status: str, detail: str | None = None) -> None:
++        super().__init__(detail or status)
++        self.status = status
++        self.detail = detail
++
+ 
+ def check_route_authority(
+     db: sqlite3.Connection, context: ObserverContext, decision_id: str
+@@ -996,7 +1023,10 @@ def apply_trial_artifact(
+             if action == "rollback":
+                 binding = canary_restore_binding(locked, context.policy.cohort, prefix + "-canary")
+                 if binding is None:
+-                    raise ValueError("pending canary-start must record a trial_sha256 digest")
++                    raise TrialHold(
++                        "hold-missing-start-digest",
++                        "pending canary-start must record a trial_sha256 digest",
++                    )
+                 manifest_path.write_text(json.dumps(payload | binding, indent=2, sort_keys=True))
+ 
+         return apply_trial(
+@@ -1202,7 +1232,7 @@ def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
+     effective = approved_route_policy(db, policy)
+     if policy.run_id != args.run_id:
+         raise ValueError("route policy run does not match the requested export")
+-    trial, manifest = export_trial(
++    trial, manifest, restore_applicable = export_trial(
+         db,
+         args.trial_id,
+         args.evidence_root,
+@@ -1212,7 +1242,19 @@ def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
+     args.output.write_bytes(trial_artifact_bytes(trial))
+     manifest["trial_sha256"] = hashlib.sha256(args.output.read_bytes()).hexdigest()
+     args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+-    print(json.dumps({"ok": True, "trial": str(args.output), "manifest": str(args.manifest)}))
++    result: dict[str, object] = {
++        "ok": True,
++        "trial": str(args.output),
++        "manifest": str(args.manifest),
++    }
++    if restore_applicable is not None:
++        result["restore_applicable"] = restore_applicable
++    if restore_applicable is False:
++        result["warning"] = (
++            "No pending canary start is recorded for this trial's decision, "
++            "so the manifest cannot authorise a restore."
++        )
++    print(json.dumps(result))
+ 
+ 
+ def main() -> int:
+diff --git a/tools/dev_route.py b/tools/dev_route.py
+index 9fd001a6e..7973e2c31 100644
+--- a/tools/dev_route.py
++++ b/tools/dev_route.py
+@@ -127,7 +127,10 @@ class EvidenceManifest(Evidence):
+     @model_validator(mode="after")
+     def require_canary_binding_pair(self) -> Self:
+         if (self.canary_decision_id is None) != (self.canary_trial_sha256 is None):
+-            raise ValueError("canary_decision_id and canary_trial_sha256 must be supplied together")
++            raise ValueError(
++                "canary_decision_id and canary_trial_sha256 must be supplied together; "
++                "re-export the trial with dev_observe.py export-trial"
++            )
+         return self
+ 
+ 

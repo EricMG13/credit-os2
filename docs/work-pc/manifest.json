@@ -71,7 +71,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "fcc0c49b8f3491585295fd66639dd089bd1f1339",
+  "VERIFICATION.md": "58c1f89e62fef959be55db35c6acf9dcd2af0cc0",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -3821,8 +3821,8 @@
   "tests/test_dev_ledger.py": "04437184d77ac400d89b59823affc983d42b6726",
   "tests/test_dev_meter.py": "6d21c913a5a34a2b858637afd16a5986cc263c87",
   "tests/test_dev_meter_gateway.py": "ac82b2d6c8cc36342be3da2914539da606dcaa6d",
-  "tests/test_dev_observe.py": "4b19c96fb0b96788e1607bae5c4ea54396915c21",
-  "tests/test_dev_route.py": "f75a3ebfa8d99254b652b7a049cce4ed4946b947",
+  "tests/test_dev_observe.py": "37c7cbd59d9091b5f5c7cd07201d6c7065e55fef",
+  "tests/test_dev_route.py": "eef86cfc24d4268a54a3dffc3c95633f93bd3f90",
   "tests/test_document_key.py": "e9b39caffb6e0c3b3fd4b6bdd58af943d2a0fe34",
   "tests/test_docx_text.py": "c8260afbb475d5908d60df3fc6e432cf21a13138",
   "tests/test_downside_follows_forward_model.py": "9c26b688071ff1f3462156654801341ffc2ce1f5",
@@ -4405,8 +4405,8 @@
   "tools/dev_meter.py": "a96a8f3099d4e7fbd7fdf986402fb9f79d1aba15",
   "tools/dev_meter_gateway.py": "5287b4f307f1915f00abdaca29191be7dad0928a",
   "tools/dev_meter_sol.py": "351b64b71c6fc9d02b110034adbfe862cb55a905",
-  "tools/dev_observe.py": "1a55130c697a6f2256aedc89caf6159d606975d2",
-  "tools/dev_route.py": "9fd001a6e5f505e5c942d91d22ac4d20f97d3a5c",
+  "tools/dev_observe.py": "d471fb32ae2f8278e75dc02dd9f176a41cd7cf3c",
+  "tools/dev_route.py": "7973e2c31f8f00e0065d6d52637df955362fb742",
   "tools/gitleaks_pr_history.sh": "517bf934dd26c256fe4feffccddb5db1f8073059",
   "tools/gitleaks_tracked.sh": "134b7ba28d8767988b00beae0089ba62ea4527ba",
   "tools/instruction_metrics.py": "4a7ee0f1a379e6ae3749aea1ba40596ac8cacfd6",
@@ -6435,7 +6435,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "8375090b5e38bdb5251f78fd26095b6188b6edbb",
- "head_date": "2026-12-12T12:24:54Z",
- "last_pack": 240
+ "head": "983645be9b26f4d8b30432129940e66a6f733a0e",
+ "head_date": "2026-12-12T12:56:25Z",
+ "last_pack": 241
 }
