@@ -35,6 +35,7 @@ export function StatsStrip({ label, stats }: { label: string; stats: readonly St
       {stats.map((stat) => (
         <div
           key={stat.label}
+          data-trace-item={stat.trace ? true : undefined}
           className="-mt-px -ml-px flex min-w-0 flex-col gap-1.5 border-t border-l border-border-hairline p-4 sm:p-5"
         >
           <dt className="flex items-start justify-between gap-2 text-caption text-text-tertiary">

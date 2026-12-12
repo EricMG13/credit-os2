@@ -21,7 +21,15 @@ function metricEvidence(item: string, location: Location) {
  * A working tile keeps the written figure and its trace together. Evidence tiles retain their
  * original in-place detail without another trace control.
  */
-export function LibraryMetricTile({ metric, traced = true }: { metric: Metric; traced?: boolean }) {
+export function LibraryMetricTile({
+  metric,
+  traced = true,
+  traceItem,
+}: {
+  metric: Metric;
+  traced?: boolean;
+  traceItem?: boolean;
+}) {
   const run = useContext(RunContext);
   const withPane = Boolean(useContext(TraceMetadata)) && traced;
   const held = useSourcedTrace(metric.trace == null ? undefined : run?.traces[metric.trace]);
@@ -54,6 +62,7 @@ export function LibraryMetricTile({ metric, traced = true }: { metric: Metric; t
   return (
     <MetricCard
       as="li"
+      traceItem={traceItem && traced && Boolean(metric.trace)}
       label={metric.label}
       value={null}
       alignInGrid

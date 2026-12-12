@@ -28,19 +28,20 @@ export function ChartQualifications({
     return (
       <div className="flex flex-wrap gap-2" aria-label="Chart qualifications">
         {passages.map(({ body, line: at }) => (
-          <PublishedSource
-            key={at}
-            href={evidenceHref(at)}
-            name="Chart qualification"
-            context={{
-              heading: "Chart qualification",
-              statement: "",
-              details: [],
-              notes: { basis: [said(body)] },
-            }}
-          >
-            Qualification source
-          </PublishedSource>
+          <span key={at} data-trace-item>
+            <PublishedSource
+              href={evidenceHref(at)}
+              name="Chart qualification"
+              context={{
+                heading: "Chart qualification",
+                statement: "",
+                details: [],
+                notes: { basis: [said(body)] },
+              }}
+            >
+              Qualification source
+            </PublishedSource>
+          </span>
         ))}
       </div>
     );

@@ -214,6 +214,7 @@ function RecordCards({
         return (
           <li
             key={row.line}
+            data-trace-item
             className={`${TRACE_HOST} flex flex-col gap-2 rounded-ds-md border border-border-hairline p-3`}
           >
             <div className="flex items-start justify-between gap-2">

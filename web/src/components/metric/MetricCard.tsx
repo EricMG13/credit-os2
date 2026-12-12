@@ -21,6 +21,7 @@ interface MetricCardProps {
   alignInGrid?: boolean;
   /** The source control belongs to the figure, without changing its card. */
   actions?: ReactNode;
+  traceItem?: boolean;
   definitionControl?: ReactNode;
   /** A supplied missing/withheld/gap form; ordinary strings use `value`. */
   figure?: ReactNode;
@@ -77,6 +78,7 @@ export function MetricCard({
   as: Component = "article",
   alignInGrid = false,
   actions,
+  traceItem,
   definitionControl,
   figure,
   delta,
@@ -84,6 +86,7 @@ export function MetricCard({
 }: MetricCardProps) {
   return (
     <Component
+      data-trace-item={traceItem || undefined}
       className={`group/trace relative min-w-0 rounded-ds-sm border border-border-subtle bg-surface-card p-6${alignInGrid ? " lg:row-span-3 lg:grid lg:grid-rows-subgrid lg:gap-y-2" : ""}`}
     >
       <div className={`flex flex-col gap-2${alignInGrid ? " lg:contents" : ""}`}>

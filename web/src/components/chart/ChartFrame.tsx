@@ -50,6 +50,7 @@ export function ChartFrame({
   );
   return (
     <figure
+      data-trace-item={actions && !print ? true : undefined}
       aria-labelledby={titleId}
       aria-describedby={hasSubtitle ? subtitleId : undefined}
       className="group/trace relative flex flex-col gap-4"

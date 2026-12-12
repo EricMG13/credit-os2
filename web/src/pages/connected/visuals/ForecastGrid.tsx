@@ -336,7 +336,10 @@ function MeasureRow({
   analysis: boolean;
 }) {
   return (
-    <tr className={cx(TRACE_HOST, "border-b border-border-hairline", row.total && "font-semibold")}>
+    <tr
+      data-trace-item={source ? true : undefined}
+      className={cx(TRACE_HOST, "border-b border-border-hairline", row.total && "font-semibold")}
+    >
       <th
         scope="row"
         className="sticky left-0 z-10 min-w-40 max-w-64 bg-surface-card px-3 py-1.5 text-left text-small font-medium wrap-anywhere"
@@ -645,6 +648,7 @@ export function GridQualifications({
       {items.map(({ label, text, trace }, index) => (
         <li
           key={index}
+          data-trace-item={trace ? true : undefined}
           className={cx(
             TRACE_HOST,
             "flex max-w-prose items-start gap-2 text-small text-text-secondary",

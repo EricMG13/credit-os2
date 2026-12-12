@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { PublishedChanges, PublishedRun } from "../publishedReport";
+import { PublishedTraceProvider } from "./PublishedTrace";
 import { RiskScoreGauges } from "./RiskScoreGauges";
 import { leadProps } from "./leads/fixtures/load";
 import { entry, section, table } from "./overview/rows.fixture";
@@ -124,6 +125,26 @@ it("shows the synthetic comparable direction and links to the exact CP-8 row", (
     "href",
     `/report/acme-full-002#evidence/acme-full-002%2FCP-8.md~${cp8.output.sha256}-57`,
   );
+});
+
+it("tints the credit direction value and basis with its source", () => {
+  const { lead } = syntheticGauge();
+  render(
+    <PublishedTraceProvider
+      snapshot={lead.snapshot}
+      folder={lead.run.folder}
+      entries={lead.view.entries}
+      route="modules"
+    >
+      <RiskScoreGauges lead={lead} />
+    </PublishedTraceProvider>,
+  );
+  const tile = syntheticTile();
+  const source = tile.getByRole("button", { name: "Show sources for Credit Direction" });
+  fireEvent.click(source);
+  const owner = source.closest('[data-trace-item]:has([aria-expanded="true"])');
+  expect(owner).toContainElement(tile.getByText("Deteriorating · vs 30 Sep 2024"));
+  expect(owner).toContainElement(tile.getByText("Forecast refinancing pressure."));
 });
 
 it.each<[string, (fixture: ReturnType<typeof syntheticGauge>) => void]>([

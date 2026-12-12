@@ -374,7 +374,7 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
     : model.line;
   if (populated.length === 0) {
     return (
-      <div className="grid gap-3">
+      <div data-trace-item className="grid gap-3">
         <div className="flex items-center justify-between gap-3">
           {debt && <p className="text-small text-text-secondary">Carrying debt {amount(debt)}</p>}
           <PublishedSource
@@ -391,7 +391,7 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
     );
   }
   return (
-    <div className="grid gap-4">
+    <div data-trace-item className="grid gap-4">
       <div className="flex items-center justify-between gap-3">
         {debt && <p className="text-small text-text-secondary">Carrying debt {amount(debt)}</p>}
         <PublishedSource

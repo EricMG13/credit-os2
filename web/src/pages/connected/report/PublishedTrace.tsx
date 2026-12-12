@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useMemo,
   useState,
@@ -124,8 +125,9 @@ type OpenTrace = (
   href: string,
   subject: string,
   context?: PublishedTraceContext,
-) => { open: () => void; status: ReturnType<typeof traceState> } | null;
+) => { open: (openerId: string) => void; status: ReturnType<typeof traceState> } | null;
 const TraceContext = createContext<OpenTrace | null>(null);
+const PublishedTraceOpener = createContext<string | null>(null);
 
 function addContext(trace: SourcedTrace, context?: PublishedTraceContext): SourcedTrace {
   if (!context) return trace;
@@ -205,13 +207,11 @@ export function PublishedTraceProvider({
   }, [newsPack, snapshot, folder]);
   const [selection, setSelection] = useState<{
     route: string;
-    trace: SourcedTrace | null;
-  }>({
-    route,
-    trace: null,
-  });
-  if (selection.route !== route) setSelection({ route, trace: null });
-  const active = selection.route === route ? selection.trace : null;
+    trace: SourcedTrace;
+    openerId: string;
+  } | null>(null);
+  if (selection && selection.route !== route) setSelection(null);
+  const active = selection?.route === route ? selection.trace : null;
   const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
   // Every report page is drawn inside this provider, so the report's temperature bands start here.
   const bands = useMemo(() => deskBands(snapshot.creditBands), [snapshot.creditBands]);
@@ -254,9 +254,9 @@ export function PublishedTraceProvider({
       if (!preview) return null;
       return {
         status: traceState(prepare(preview)),
-        open: () => {
+        open: (openerId) => {
           const held = traceForLine(snapshot, entry, index, line, pathway);
-          if (held) setSelection({ route, trace: prepare(held) });
+          if (held) setSelection({ route, trace: prepare(held), openerId });
         },
       };
     },
@@ -285,7 +285,9 @@ export function PublishedTraceProvider({
       <TraceCitations.Provider value={citationsFor}>
         <TraceMetadata.Provider value={metadataFor}>
           <span ref={hostRef} className="hidden" aria-hidden="true" />
-          <ReportBands value={bands}>{children}</ReportBands>
+          <PublishedTraceOpener.Provider value={active ? (selection?.openerId ?? null) : null}>
+            <ReportBands value={bands}>{children}</ReportBands>
+          </PublishedTraceOpener.Provider>
           {active && (
             <TraceNewsPack.Provider value={activeNewsPack}>
               <TraceDrawer
@@ -294,7 +296,7 @@ export function PublishedTraceProvider({
                 isOpen
                 cleanSheet={inCleanSheet}
                 onClose={() => {
-                  setSelection({ route, trace: null });
+                  setSelection(null);
                 }}
               />
             </TraceNewsPack.Provider>
@@ -328,12 +330,18 @@ export function PublishedSource({
   context?: PublishedTraceContext;
 }) {
   const resolve = useContext(TraceContext);
-  const selection = resolve?.(href, name, context);
+  const opener = useContext(PublishedTraceOpener);
+  const openerId = useId();
+  const selection = useMemo(() => resolve?.(href, name, context), [resolve, href, name, context]);
   return selection ? (
     <TraceButton
       label={`Show sources for ${name}`}
       labelWithState={Boolean(context?.notes)}
-      {...selection}
+      status={selection.status}
+      expanded={opener === openerId}
+      open={() => {
+        selection.open(openerId);
+      }}
     />
   ) : context?.notes ? (
     <LocalTrace

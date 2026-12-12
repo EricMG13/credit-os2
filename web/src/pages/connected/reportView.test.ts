@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import {
@@ -1482,6 +1482,30 @@ describe("overview tiles in the run's own reporting currency", () => {
       ["principal", "CHF 3,400m"],
       ["maturities", "CHF 640m"],
     ]);
+  });
+
+  it("tints the MetricGrid figure that opened sources until Escape closes them", async () => {
+    const entry = foundation(oneUnit("GBPm"));
+    const records = foundationMetrics(entry, catalogueIn("GBPm"));
+    const snapshot: Snapshot = {
+      catalogue: { real: [] },
+      workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
+      chips: {},
+    };
+    render(createElement(MetricGrid, { records, entry, entryIndex: 0, snapshot, folder: "first" }));
+    const figure = screen.getByText("£1,250m").closest("li");
+    assert(figure);
+    const source = within(figure).getByRole("button", { name: "Show sources for this figure" });
+    fireEvent.click(source);
+    const drawer = await screen.findByRole("dialog");
+    expect(source).toHaveAttribute("aria-expanded", "true");
+    expect(source.closest('[data-trace-item]:has([aria-expanded="true"])')).toBe(figure);
+    await waitFor(() => {
+      expect(drawer.contains(document.activeElement)).toBe(true);
+    });
+    fireEvent.keyDown(document.activeElement ?? drawer, { key: "Escape" });
+    await waitFor(() => expect(source).toHaveAttribute("aria-expanded", "false"));
+    expect(figure.matches(':has([aria-expanded="true"])')).toBe(false);
   });
 
   it("draws a GBP run's tiles and year change on the page", () => {

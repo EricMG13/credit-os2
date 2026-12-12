@@ -324,3 +324,37 @@ html[data-cs-drawer="true"] [role="dialog"] .gap-hatch {
     }
   }
 }
+
+[data-trace-item]:has([aria-expanded="true"]) {
+  background-color: var(--color-action-subtle);
+}
+
+/* A disclosure can live inside a trace item. A nested trace has its own owner. */
+[data-trace-item]:has([aria-expanded="true"]):not(
+    :has([data-trace-state][aria-haspopup="dialog"][aria-expanded="true"])
+  ),
+[data-trace-item]:has(
+  [data-trace-item] [data-trace-state][aria-haspopup="dialog"][aria-expanded="true"]
+) {
+  background-color: revert-layer;
+}
+
+@media (min-width: 1024px) {
+  @media (prefers-reduced-motion: no-preference) {
+    /* Let components with their own motion keep it. */
+    @layer base {
+      [data-trace-item] {
+        transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1);
+      }
+    }
+
+    @layer utilities {
+      .cs-root :is(.cs-report-tile, .cs-report-card, .cs-headline-tile)[data-trace-item] {
+        transition:
+          border-color 150ms ease,
+          box-shadow 150ms ease,
+          background-color 200ms cubic-bezier(0.2, 0, 0, 1);
+      }
+    }
+  }
+}

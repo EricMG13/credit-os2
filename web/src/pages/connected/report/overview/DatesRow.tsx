@@ -297,7 +297,10 @@ function EventItem({ event, index }: { event: Event; index: number }) {
   const status = row?.cells[4] ? readerCell(row.cells[4]) : null;
   const name = `${event.name} on ${shown(event.date)}`;
   return (
-    <li className="flex items-start justify-between gap-2 border-t border-border-hairline pt-3">
+    <li
+      data-trace-item
+      className="flex items-start justify-between gap-2 border-t border-border-hairline pt-3"
+    >
       <div className="grid min-w-0 content-start gap-1">
         <p className="flex items-center gap-2">
           <span

@@ -96,6 +96,7 @@ export function RiskScoreGauges({ lead }: { lead: LeadProps }) {
           {as.rows.map((item) => (
             <div
               key={item.line}
+              data-trace-item
               className="flex min-w-0 flex-col gap-1 rounded-ds-sm border border-border-hairline bg-surface-subtle p-3"
             >
               <div className="flex flex-wrap items-start justify-between gap-1">
@@ -135,6 +136,7 @@ export function RiskScoreGauges({ lead }: { lead: LeadProps }) {
             return (
               <li
                 key={row.line}
+                data-trace-item
                 className="grid grid-cols-1 items-center gap-2 py-2 sm:grid-cols-[minmax(10rem,1.4fr)_8rem_auto_auto]"
               >
                 <div className="min-w-0">

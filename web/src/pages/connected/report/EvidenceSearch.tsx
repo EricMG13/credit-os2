@@ -97,7 +97,7 @@ function Group({ label, hits, words }: { label: string; hits: SearchHit[]; words
       <h3 className="text-h4 font-medium text-text-primary">{`${label} (${String(hits.length)})`}</h3>
       <ul className="divide-y divide-border-hairline rounded-ds-md border border-border-hairline bg-surface-card">
         {hits.slice(0, CAP).map((hit) => (
-          <li key={hit.key} className="flex min-w-0 items-start gap-3 px-4 py-3">
+          <li data-trace-item key={hit.key} className="flex min-w-0 items-start gap-3 px-4 py-3">
             <div className="grid min-w-0 flex-1 gap-0.5">
               {hit.trace ? (
                 <p className="font-medium wrap-anywhere text-text-primary">{hit.title}</p>
