@@ -436,6 +436,7 @@ def run_codex(
     started = time.monotonic()
     deadline = started + request.timeout
     buffer = bytearray()
+    mismatch = None
     try:
         account = _verify_subscription(process, deadline, buffer)
         thread = _start_thread(process, request, deadline, buffer)
@@ -445,7 +446,8 @@ def run_codex(
         thread_id, writable_roots = _validate_thread(thread, request)
         expected_tier = request.service_tier or "default"
         if observed_tier not in (None, expected_tier):
-            raise TierMismatch(expected_tier, observed_tier)
+            mismatch = TierMismatch(expected_tier, observed_tier)
+            raise mismatch
         sandbox = cast(dict[str, Any], thread["sandbox"])
         rpc_send(
             process,
@@ -494,7 +496,14 @@ def run_codex(
             ),
         }
     finally:
-        _stop_app_server(process)
+        try:
+            _stop_app_server(process)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            if mismatch is None:
+                raise
+            mismatch.add_note(f"Worker cleanup failed: {exc}")
+            if tier_evidence is not None:
+                tier_evidence["cleanup_error"] = str(exc)
 
 
 def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
@@ -512,11 +521,11 @@ def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
     return row["cap"], expires
 
 
-def _worktree_list(cwd: Path) -> list[list[str]]:
-    listing = subprocess.check_output(
-        ["git", "-C", str(cwd), "worktree", "list", "--porcelain", "-z"], text=True
+def _worktree_listing(cwd: Path, *, nul_terminated: bool = False) -> str:
+    terminator = ["-z"] if nul_terminated else []
+    return subprocess.check_output(
+        ["git", "-C", str(cwd), "worktree", "list", "--porcelain", *terminator], text=True
     )
-    return [entry.split("\0") for entry in listing.rstrip("\0").split("\0\0")]
 
 
 def validate_worktree(cwd: Path, approved_base: str) -> Path:
@@ -565,7 +574,8 @@ def validate_worktree(cwd: Path, approved_base: str) -> Path:
     ).strip()
     if current_base.lower() != approved_base.lower():
         raise ValueError("origin/main moved after the approved base was recorded")
-    primary = Path(_worktree_list(root)[0][0].removeprefix("worktree ")).resolve()
+    worktrees = _worktree_listing(root)
+    primary = Path(worktrees.splitlines()[0].removeprefix("worktree ")).resolve()
     if root == primary:
         raise ValueError("writers must run in a separate Credit OS2 worktree")
     base = subprocess.run(
@@ -608,7 +618,9 @@ def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
     if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", candidate) is None:
         raise ValueError("--candidate must be a full Git commit SHA")
     root = cwd.resolve(strict=True)
-    worktree = next((entry for entry in _worktree_list(root) if entry[0] == f"worktree {root}"), [])
+    entries = _worktree_listing(root, nul_terminated=True).rstrip("\0").split("\0\0")
+    records = (entry.split("\0") for entry in entries)
+    worktree = next((record for record in records if record[0] == f"worktree {root}"), [])
     if f"HEAD {candidate}" not in worktree:
         raise ValueError("reviewer worktree HEAD must equal --candidate")
     if "detached" not in worktree:
@@ -783,6 +795,7 @@ def admit_dispatch(
                 **candidate,
             },
         )
+        _check_candidate(context.cwd, route_data.role, args.candidate)
 
     with redirect_stdout(io.StringIO()):
         launch_run(db, launch, admit=admit)
@@ -851,6 +864,8 @@ def finish_dispatch(
         "requested_service_tier": result["requested_service_tier"],
         "observed_service_tier": result["observed_service_tier"],
     }
+    if "cleanup_error" in result:
+        tier_evidence["cleanup_error"] = result["cleanup_error"]
     db.execute("BEGIN IMMEDIATE")
     event(
         db,

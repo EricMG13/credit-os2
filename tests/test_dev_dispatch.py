@@ -1429,6 +1429,92 @@ def test_dispatch_refuses_invalid_candidate(dispatch_case, monkeypatch, capsys, 
             assert not case.processes
 
 
+@pytest.mark.parametrize(
+    "change,message", [("new-commit", "candidate"), ("attach-branch", "detached")]
+)
+def test_dispatch_rechecks_candidate_before_attempt_insert(
+    dispatch_case, monkeypatch, capsys, change, message
+):
+    from tools import dev_dispatch
+
+    case = dispatch_case("r_sol_xhigh", role="reviewer")
+    case.response = "sol_xhigh_observed_ultrafast"
+    record_event = dev_dispatch.event
+
+    def move_checkout_after_route_event(db, run, ident, kind, payload):
+        record_event(db, run, ident, kind, payload)
+        if kind == "route-resolved":
+            assert db.in_transaction
+            if change == "new-commit":
+                dispatch_commit(case.worker, "moved during admission")
+            else:
+                subprocess.run(
+                    ["git", "-C", str(case.worker), "switch", "-q", "-c", "reviewer-attached"],
+                    check=True,
+                )
+
+    monkeypatch.setattr(dev_dispatch, "event", move_checkout_after_route_event)
+    with held_reader(case.db) as db:
+        before = snap(case.db)
+        events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+        rc, output = run_dispatch_cli(
+            case, monkeypatch, capsys, tier="ultrafast", candidate=case.base
+        )
+        assert rc == 2, output
+        assert message in output["error"]
+        case.compare_refusal(db)
+        assert db.execute("SELECT * FROM events ORDER BY id").fetchall() == events
+        assert snap(case.db) == before
+
+
+def test_dispatch_tier_mismatch_survives_shutdown_timeout(dispatch_case, monkeypatch, capsys):
+    case = dispatch_case("b_sol")
+    case.response = "sol_high_observed_priority"
+    original_wait = DispatchServer.wait
+
+    def is_worker(process):
+        return any(message["method"] == "thread/start" for message in process.captured)
+
+    def poll(process):
+        return None if is_worker(process) else 0
+
+    def wait(process, timeout):
+        if is_worker(process):
+            raise subprocess.TimeoutExpired("fixture worker shutdown", timeout)
+        return original_wait(process, timeout)
+
+    monkeypatch.setattr(DispatchServer, "pid", 4321, raising=False)
+    monkeypatch.setattr(DispatchServer, "poll", poll)
+    monkeypatch.setattr(DispatchServer, "wait", wait)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+        assert rc == 125, output
+        observed = case.compare_attempt(db, output, "T2-B-SOL", SOL, (125, "ultrafast", "priority"))
+        for result in (output, observed):
+            assert "service tier mismatch" in result["error"]
+            assert "fixture worker shutdown" in result["cleanup_error"]
+        assert case.messages("turn/start") == []
+
+
+def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    case = dispatch_case("b_luna")
+    case.response = "luna_medium_observed_null"
+    check_output = dev_dispatch.subprocess.check_output
+
+    def legacy_git(command, **kwargs):
+        if command[3:5] == ["worktree", "list"] and "-z" in command:
+            raise subprocess.CalledProcessError(129, command)
+        return check_output(command, **kwargs)
+
+    monkeypatch.setattr(dev_dispatch.subprocess, "check_output", legacy_git)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(case, monkeypatch, capsys)
+        assert rc == 0, output
+        case.compare_attempt(db, output, "T2-B-LUNA", LUNA, (0, None, None))
+
+
 def test_dispatch_retains_observed_tier_when_turn_start_fails(dispatch_case, monkeypatch, capsys):
     case = dispatch_case("b_luna")
     case.response = "luna_medium_observed_default"
