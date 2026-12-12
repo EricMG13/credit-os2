@@ -65,7 +65,10 @@ function FrontPassage({
   lead?: boolean;
 }) {
   return (
-    <div className={`${TRACE_HOST} flex min-w-0 items-start gap-2`}>
+    <div
+      data-trace-item={!context.print || undefined}
+      className={`${TRACE_HOST} flex min-w-0 items-start gap-2`}
+    >
       <p
         className={`max-w-prose wrap-anywhere ${lead ? "text-body font-medium sm:text-lg" : "text-body text-text-secondary"}`}
       >
@@ -175,6 +178,7 @@ function FrontFigure({ figure, context }: { figure: Figure; context: TraceContex
   }
   return (
     <div
+      data-trace-item={(!context.print && Boolean(owner && table)) || undefined}
       className={`${TRACE_HOST} grid min-w-0 content-start gap-2 rounded-ds-md border border-border-hairline p-3`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -236,7 +240,11 @@ function Headline({
         </thead>
         <tbody>
           {items.map(({ owner, line, label, value, period, prior }) => (
-            <tr key={line} className={`${TRACE_HOST} border-b border-border-hairline`}>
+            <tr
+              key={line}
+              data-trace-item={!context.print || undefined}
+              className={`${TRACE_HOST} border-b border-border-hairline`}
+            >
               <th scope="row" className="py-1 pr-2 text-left font-medium">
                 {label}
                 <Source context={context} owner={owner} line={line} label={label} />
@@ -341,7 +349,10 @@ function SpecialistDecision({
         />
       ))}
       {restriction && (
-        <div className={`${TRACE_HOST} flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm`}>
+        <div
+          data-trace-item={!context.print || undefined}
+          className={`${TRACE_HOST} flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm`}
+        >
           <p className="font-semibold">{restriction.label}</p>
           <p className="text-text-small-strong">
             {richParts(placedReason(restriction, context), readerText)}
@@ -378,6 +389,7 @@ function ActionRows({
       {actions.map(({ label, status, owner, ...reasons }) => (
         <div
           key={label}
+          data-trace-item={!context.print || undefined}
           className={`${TRACE_HOST} flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm`}
         >
           <dt className="font-semibold">{label}</dt>
@@ -466,7 +478,10 @@ function CashAndRevolver({
         ? "The basis for these amounts is not shown in this report."
         : "The basis for these amounts is available in Evidence.";
   return (
-    <div className={`${TRACE_HOST} grid gap-1 border-t border-border-hairline pt-2 text-sm`}>
+    <div
+      data-trace-item={!context.print || undefined}
+      className={`${TRACE_HOST} grid gap-1 border-t border-border-hairline pt-2 text-sm`}
+    >
       <p>
         <strong>Cash</strong> {liquidity.cash} · <strong>Undrawn committed facilities</strong>{" "}
         {liquidity.undrawn}{" "}

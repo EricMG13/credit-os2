@@ -154,6 +154,7 @@ function Passages({
           {passages.map((passage, index) => (
             <li
               key={passage.line}
+              data-trace-item
               className={cx(
                 "flex min-w-0 flex-col gap-2 rounded-ds-sm border p-3.5",
                 cardClassName ?? "border-border-hairline bg-surface-card",

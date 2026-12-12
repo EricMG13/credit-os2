@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import type { buildReportView } from "../reportView";
@@ -353,6 +353,30 @@ it("drops the code of a named module from a paragraph's trace drawer statement",
   const drawer = await screen.findByRole("dialog");
   expect(drawer.textContent).toContain("as Liquidity sets out");
   expect(drawer.textContent).not.toMatch(CODE);
+});
+
+it("tints the Modules passage that opened sources until Escape closes them", async () => {
+  renderSections([
+    FINDINGS,
+    {
+      heading: "Credit implication",
+      level: 3,
+      line: 3,
+      blocks: [{ type: "text", line: 4, end: 4, text: "Cash covers the year." }],
+    },
+  ]);
+  const source = screen.getByRole("button", { name: "Show sources for this passage" });
+  fireEvent.click(source);
+  const drawer = await screen.findByRole("dialog");
+  expect(source).toHaveAttribute("aria-expanded", "true");
+  const item = source.closest("[data-trace-item]");
+  expect(item?.matches(':has([aria-expanded="true"])')).toBe(true);
+  await waitFor(() => {
+    expect(drawer.contains(document.activeElement)).toBe(true);
+  });
+  fireEvent.keyDown(document.activeElement ?? drawer, { key: "Escape" });
+  await waitFor(() => expect(source).toHaveAttribute("aria-expanded", "false"));
+  expect(item?.matches(':has([aria-expanded="true"])')).toBe(false);
 });
 
 it("drops the code from a calculation node's source in the trace drawer", async () => {

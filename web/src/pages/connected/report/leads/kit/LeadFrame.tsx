@@ -337,7 +337,7 @@ export function FigureTile({
     </TableScroll>
   );
   return (
-    <Tile span={span} label={regionLabel ?? label} className="cs-mod-card">
+    <Tile span={span} label={regionLabel ?? label} className="cs-mod-card" traceItem>
       {/* One head for every lead tile: the subject, its basis under it, then the Figure / Table
           switch and the one trace control, in that order. */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">

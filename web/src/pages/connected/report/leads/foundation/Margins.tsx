@@ -128,7 +128,7 @@ function MarginTable({ lead, data }: { lead: LeadProps; data: Margins }) {
               : changeText(exact, "%", { priorPeriod: periods[0], currentPeriod: periods[1] });
           const sign = exact === null ? null : changeSign(exact);
           return (
-            <tr key={line}>
+            <tr data-trace-item key={line}>
               <th scope="row" className={`${CELL} font-medium`}>
                 {label}
               </th>

@@ -163,7 +163,7 @@ export function ModuleMatrix({
                   </td>
                 ))}
               </tr>
-              <tr id={panel} hidden={!open.has(item.module)}>
+              <tr data-trace-item id={panel} hidden={!open.has(item.module)}>
                 <td colSpan={5} className="pb-3 pl-6">
                   <div className="grid gap-3 rounded-ds-sm bg-surface-subtle p-3">
                     <div>

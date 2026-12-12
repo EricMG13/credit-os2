@@ -215,7 +215,11 @@ export function LegacyVisualsBase({
     const key = [category, title, String(line), ...(written ? [] : [at])].join("-");
     if (gap || absent || line === undefined || !publishedTable) {
       return entry(first, (wide) => (
-        <section key={key} className={`${TRACE_HOST} grid min-w-0 gap-2${box}${wide}`}>
+        <section
+          data-trace-item={actions ? true : undefined}
+          key={key}
+          className={`${TRACE_HOST} grid min-w-0 gap-2${box}${wide}`}
+        >
           <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
           <GapPanel role="note" reason={absent || statedGap(gap, Boolean(link) || print)} />
           {actions}
@@ -254,6 +258,7 @@ export function LegacyVisualsBase({
     const limits = category === "chart" && descriptor.kind === "limits";
     return entry(first, (wide) => (
       <div
+        data-trace-item={!chart && actions ? true : undefined}
         className={`${TRACE_HOST} grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2${box}${wide}`}
         key={key}
       >

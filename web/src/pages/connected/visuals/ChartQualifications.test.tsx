@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
+import type { OutputEntry, Snapshot } from "../publishedReport";
+import { evidencePath } from "../publishedReport";
+import { PublishedTraceProvider } from "../report/PublishedTrace";
 import { LegacyVisuals } from ".";
 
 const qualification =
@@ -80,4 +83,35 @@ it("keeps source references in Evidence while preserving the exact paragraph add
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText("Qualification recorded in Evidence.")).toBeVisible();
   expect(dialog.getByRole("link", { name: /evidence/i })).toHaveAttribute("href", "#evidence/24");
+});
+
+it("tints only the opened chart qualification's record", () => {
+  const owner = section();
+  owner.blocks.push({ type: "text", line: 25, end: 25, text: "Periods are as printed." });
+  const entry: OutputEntry = {
+    output: { id: "cover", module: "CP-1", label: "Cover", href: "", sha256: "a".repeat(64) },
+    selected: true,
+    sections: [{ ...owner, level: 3, line: 19 }] as OutputEntry["sections"],
+  };
+  const snapshot: Snapshot = {
+    catalogue: { real: [] },
+    workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
+    chips: {},
+  };
+  render(
+    <PublishedTraceProvider snapshot={snapshot} folder="run" entries={[entry]} route="modules">
+      <LegacyVisuals
+        output={output}
+        sections={entry.sections}
+        evidenceHref={(line) => evidencePath("run", entry, line)}
+      />
+    </PublishedTraceProvider>,
+  );
+  const controls = within(screen.getByLabelText("Chart qualifications"));
+  const [first, second] = controls.getAllByRole("button", { name: /Sources/ });
+  assert(first && second);
+  fireEvent.click(first);
+  const item = first.closest('[data-trace-item]:has([aria-expanded="true"])');
+  expect(item).toContainElement(first);
+  expect(item).not.toContainElement(second);
 });

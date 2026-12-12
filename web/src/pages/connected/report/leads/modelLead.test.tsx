@@ -3,6 +3,8 @@
 // published-model contract (overview/stressData.ts `forwardPath`); not a real run.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PublishedTraceProvider } from "../PublishedTrace";
+import { proofHandoff } from "./proof.fixture";
 import { entry } from "../overview/rows.fixture";
 import { leadProps } from "./fixtures/load";
 import { measuredAs } from "./lead.fixture";
@@ -74,6 +76,29 @@ const props = (models: unknown[]) => leadProps(module_, models);
 const num = (element: Element | null | undefined, name: string) =>
   Number(element?.getAttribute(name));
 const zeroOf = (container: Element) => num(container.querySelector("svg[data-zero]"), "data-zero");
+
+it("tints the sourced forecast metric tile alone", () => {
+  const handoff = proofHandoff("CP-2G");
+  handoff.output.sha256 = "a".repeat(64);
+  const props = leadProps(handoff);
+  render(
+    <PublishedTraceProvider
+      snapshot={{ ...props.snapshot, chips: {} }}
+      folder={props.run.folder}
+      entries={[handoff]}
+      route="forecast"
+    >
+      <ModelLead {...props} />
+    </PublishedTraceProvider>,
+  );
+  const tile = screen.getByText("Net leverage, highest forecast year").closest("[data-trace-item]");
+  assert(tile instanceof HTMLElement);
+  const source = within(tile).getByRole("button", { name: /^Sources/ });
+  fireEvent.click(source);
+  expect([...document.querySelectorAll('[data-trace-item]:has([aria-expanded="true"])')]).toEqual([
+    tile,
+  ]);
+});
 
 describe("ModelLead", () => {
   it("draws each case from zero in proportion, and joins only neighbouring periods that both have a figure", () => {

@@ -8,6 +8,7 @@ import type {
   Snapshot,
 } from "../publishedReport";
 import { ReportChanges } from "./Changes";
+import { PublishedTraceProvider } from "./PublishedTrace";
 
 const run = { folder: "current" } as PublishedRun;
 const snapshot = { chips: {} } as unknown as Snapshot;
@@ -259,6 +260,53 @@ describe("connected report Changes", () => {
     expect(
       within(within(values).getByRole("row", { name: /FY26/ })).getByText("$0m", { exact: true }),
     ).toBeVisible();
+  });
+
+  it("tints the entire maturity period row when its current-run source opens", () => {
+    const entry: OutputEntry = {
+      ...cp8([], "CP-1"),
+      sections: [
+        {
+          heading: "Chart data: debt maturities",
+          level: 3,
+          line: 10,
+          blocks: [
+            {
+              type: "table",
+              headers: ["Period", "Debt maturing", "Reporting unit"],
+              line: 11,
+              rows: [{ line: 12, cells: ["FY2026", "100", "US$m"] }],
+            },
+          ],
+        },
+      ],
+    };
+    const change = {
+      pack: {
+        maturity_profile: {
+          unit: "US$m",
+          rows: [{ period: "FY2026", prior: "10", current: "100" }],
+        },
+      },
+    };
+    render(
+      <PublishedTraceProvider
+        snapshot={snapshot}
+        folder={run.folder}
+        entries={[entry]}
+        route="changes"
+      >
+        <ReportChanges snapshot={snapshot} run={run} entries={[entry]} change={change} />
+      </PublishedTraceProvider>,
+    );
+    const tile = within(screen.getByRole("region", { name: "Maturities then and now" }));
+    fireEvent.click(tile.getByRole("button", { name: "Table" }));
+    const row = tile.getByRole("row", { name: /FY26/ });
+    const source = within(row).getByRole("button", {
+      name: "Show sources for FY2026, current run",
+    });
+    fireEvent.click(source);
+    expect(source.closest('[data-trace-item]:has([aria-expanded="true"])')).toBe(row);
   });
 
   it("keeps a missing or unreadable comparison distinct from a first run", () => {

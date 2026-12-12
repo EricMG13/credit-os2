@@ -1,8 +1,12 @@
 import { ArrowRight } from "@untitledui/icons";
-import { createElement, useState } from "react";
+import { createElement, useMemo } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
-import { RunContext } from "@/pages/library/parts/RunContext";
+import {
+  FindingsTraceOpener,
+  RunContext,
+  useFindingsTrace,
+} from "@/pages/library/parts/RunContext";
 import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { Trace } from "@/pages/library/slice";
 import { moduleSlug } from "../api";
@@ -371,16 +375,18 @@ function ModulePage({
   records: boolean;
   table?: string;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
   const { figures, Lead, kinds, frame, gaps, fixed, usedSections } = page;
   const index = view.entries.indexOf(entry);
-  const traces = pageTraces(snapshot, entry, index, run.pathway, page.confidenceTrace);
+  const traces = useMemo(
+    () => pageTraces(snapshot, entry, index, run.pathway, page.confidenceTrace),
+    [snapshot, entry, index, run.pathway, page.confidenceTrace],
+  );
+  const { run: traceContext, trace: active, openerId, close } = useFindingsTrace(traces);
   const module = { ...current, state: moduleState(entry) };
   const next = nextModule(view, current.id);
-  const active = open === null ? undefined : traces[open];
   const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
-  return (
-    <RunContext.Provider value={{ traces, open: setOpen }}>
+  const content = (
+    <>
       <span ref={hostRef} className="hidden" aria-hidden="true" />
       <Bento>
         <ModuleHeader
@@ -466,7 +472,10 @@ function ModulePage({
             <ModuleFindings
               keyFindings={frame.keyFindings}
               contrary={frame.contrary}
-              hollow={{ findings: frame.hollow["Key findings"], contrary: frame.hollow[CONTRARY] }}
+              hollow={{
+                findings: frame.hollow["Key findings"],
+                contrary: frame.hollow[CONTRARY],
+              }}
               missing={frame.missing}
               entry={entry}
               folder={run.folder}
@@ -512,14 +521,17 @@ function ModulePage({
         />
         <NextModule next={next} href={moduleHref} wide />
       </Bento>
+    </>
+  );
+  return (
+    <RunContext.Provider value={traceContext}>
+      <FindingsTraceOpener.Provider value={openerId}>{content}</FindingsTraceOpener.Provider>
       {active && (
         <TraceDrawer
           trace={readerTrace(active, run.pathway, { cleanSheet: inCleanSheet })}
           evidenceHref={evidenceHref(run.folder, active.evidenceItem)}
           isOpen
-          onClose={() => {
-            setOpen(null);
-          }}
+          onClose={close}
         />
       )}
     </RunContext.Provider>

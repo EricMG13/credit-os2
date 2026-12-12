@@ -1,9 +1,10 @@
 // Coordinator review, part 1, items A3–A6, B10, B17, C20–C21: the call row draws only the
 // modules' words, groups nothing into good or bad, and states every missing side.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
+import { PublishedTraceProvider } from "../PublishedTrace";
 import { CallRow } from "./CallRow";
 
 afterEach(cleanup);
@@ -54,7 +55,7 @@ const run = {
   modules: {},
   changes: { first_run: true },
 } as unknown as PublishedRun;
-const snapshot = { workspace: { runs: {} } } as unknown as Snapshot;
+const snapshot = { workspace: { runs: {} }, chips: {} } as unknown as Snapshot;
 
 function view(entries: OutputEntry[], lead?: OutputEntry): ReportView {
   return {
@@ -332,6 +333,26 @@ it("sizes the bottom line by its length on the ramp, never below the headline fi
   expect(shown.className).not.toMatch(/text-display/);
 });
 
+it("tints the lead passage independently of its continuation", () => {
+  const lead = entry("CP-2", [text("Bottom line", "Leverage rose.", "Cover held at 2.1x.")]);
+  render(
+    <PublishedTraceProvider
+      snapshot={snapshot}
+      folder={run.folder}
+      entries={[lead]}
+      route="overview"
+    >
+      <CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />
+    </PublishedTraceProvider>,
+  );
+  const call = within(screen.getByRole("region", { name: "The call" }));
+  const source = call.getByRole("button", { name: "Show sources for the bottom line" });
+  fireEvent.click(source);
+  const item = source.closest('[data-trace-item]:has([aria-expanded="true"])');
+  expect(item).toContainElement(call.getByText("Leverage rose."));
+  expect(item).not.toContainElement(call.getByText("Cover held at 2.1x."));
+});
+
 it("shows the bottom line's continuation once in a visible inset band without Read on", () => {
   const lead = entry("CP-2", [text("Bottom line", "Leverage rose.", "Cover held at 2.1x.")]);
   render(<CallRow snapshot={snapshot} run={on(lead)} view={view([lead], lead)} />);
@@ -452,6 +473,35 @@ it("names the second module's score as a caption line, never as a mark on the ri
   expect(region.querySelector("line")).toBeNull();
   expect(region.querySelector("circle[data-second]")).toBeNull();
   expect(within(region).getByText("Security selection 56 · Low")).toBeVisible();
+});
+
+it("tints the main confidence score without including the separate selection score", () => {
+  const lead = entry(
+    "CP-2",
+    [text("Bottom line", "The view."), text("Confidence inputs", "Inputs.")],
+    {
+      confidence: { value: 53, band: "Low" },
+    },
+  );
+  const selection = entry("CP-3", [], { confidence: { value: 56, band: "Low" } });
+  const entries = [lead, selection];
+  render(
+    <PublishedTraceProvider
+      snapshot={snapshot}
+      folder={run.folder}
+      entries={entries}
+      route="overview"
+    >
+      <CallRow snapshot={snapshot} run={on(lead)} view={view(entries, lead)} />
+    </PublishedTraceProvider>,
+  );
+  const tile = within(screen.getByRole("region", { name: "Confidence" }));
+  const source = tile.getByRole("button", { name: "Show sources for the confidence score" });
+  const gauge = tile.getByRole("meter");
+  fireEvent.click(source);
+  const owner = source.closest('[data-trace-item]:has([aria-expanded="true"])');
+  expect(owner).toContainElement(gauge);
+  expect(owner).not.toContainElement(tile.getByText("Security selection 56 · Low"));
 });
 
 it("gives each decision that is not shown one gap line and the way to its module", () => {

@@ -206,7 +206,7 @@ function ChartRow({
   const [open, setOpen] = useState(false);
   if (!title || (!gap && !source)) return null;
   return (
-    <li className="grid min-w-0 gap-2 border-t border-border-hairline py-1">
+    <li data-trace-item className="grid min-w-0 gap-2 border-t border-border-hairline py-1">
       <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-0 max-[480px]:min-h-11">
         <span className="min-w-0 text-small font-medium text-text-primary first-letter:uppercase">
           {title}

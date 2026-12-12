@@ -1,6 +1,6 @@
 // Expected values are worked by hand from proof/handoffs/CP-1.md (Northbridge): total debt / EBITDA 3.75 -> 2.80
 // is -0.95x, net 3.00 -> 2.25 is -0.75x, cover 3.20 -> 4.00 is +0.80x, cash 300 -> 275 is -8.3%.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderModulePage } from "../../answerKey.fixture";
 import type { OutputEntry } from "../../../publishedReport";
@@ -36,6 +36,18 @@ it.each([
   expect(root).toHaveAttribute("data-tone", tone);
   expect(root?.querySelector("[data-arrow]")).toHaveAttribute("data-arrow", arrow);
   expect(tile.contains(root)).toBe(true);
+});
+
+it("tints the sourced foundation gauge alone", () => {
+  const handoff = proofHandoff("CP-1");
+  handoff.output.sha256 = "a".repeat(64);
+  renderModulePage("CP-1", "Financial foundation", handoff);
+  const leverage = tileOf("Total leverage");
+  const source = within(leverage).getByRole("button", { name: /^Sources/ });
+  fireEvent.click(source);
+  expect([...document.querySelectorAll('[data-trace-item]:has([aria-expanded="true"])')]).toEqual([
+    leverage,
+  ]);
 });
 
 it("draws no retired wording and no tint", () => {

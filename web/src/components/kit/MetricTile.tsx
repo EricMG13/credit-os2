@@ -92,5 +92,12 @@ export function MetricTile({
       </div>
     </>
   );
-  return <div className={cx(TILE, href !== undefined && LINK)}>{body}</div>;
+  return (
+    <div
+      data-trace-item={source ? true : undefined}
+      className={cx(TILE, href !== undefined && LINK)}
+    >
+      {body}
+    </div>
+  );
 }

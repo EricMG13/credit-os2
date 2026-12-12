@@ -586,7 +586,7 @@ function rangeSlot(lead: LeadProps) {
     content: (
       <div className="grid gap-6">
         {read.tables.map((table) => (
-          <div key={table.line} className="grid min-w-0 gap-3">
+          <div data-trace-item key={table.line} className="grid min-w-0 gap-3">
             <div className="flex items-start justify-between gap-2">
               <h4 className="text-small font-medium text-text-primary">
                 {table.kind === "percent" ? "Percent metrics" : "Multiples"}
