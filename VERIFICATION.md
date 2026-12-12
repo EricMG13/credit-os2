@@ -12,6 +12,14 @@ Docs only. Project `CLAUDE.md`, `GEMINI.md` and `docs/rulings/2026-12-02-pr-mana
 
 - 2026-12-12 Correction to the S8 line in the D600 entry below (#622): the owner rolled S8 back fully. `~/.agents` main is at ed86549 again and the `last-generated` tag at f7623a9; xloop.json is restored and LATEST points to 20261212T122446Z. The landed state and ledger commit b036f5a are kept on branch `s8-landed` in ~/.agents.
 
+## 2026-12-12 — Live-run motion: feed entry and state settle
+
+- **Scope:** Run progress and Activity pages: a feed row that arrives after load rises 8 px and fades in (never inside "Earlier events"); pipeline nodes and run step markers ease fill, border and ring to a new state, 200 ms `cubic-bezier(.2,0,0,1)`, CSS only, off under reduced motion. Owner "motion permitted" (2026-12-11, D598) amends DESIGN.md Motion and design-system.md §Motion.
+- **Gates (exit 0):** vitest on run activity, pipeline, styles, motion and RunProgress files (24 files, 317 tests); `tsc --noEmit`; eslint and prettier on changed files; knip; `quality_gate.py` and `--checks security`; `tests/test_repo_rules.py`.
+- **Fidelity:** scratch harness rendering the real `Feed`, `ModuleSteps` and `Pipeline` on the candidate tree; Impeccable motion capture of the module handoff and the run finish, normal and reduced (1000×760); Web Animations checks of page load, collapsed disclosure and interruption. Motion reviewer: ship.
+- Feed entry + state settle: agent=mx-feature fix-rounds=1 gates-first-pass=y
+- Not verified: the connected app with a real live run; Dark and Dim themes; full web suite. Lows parked: marker glyph contrast for ~33 ms mid-transition, labels switch ahead of the fill, instant node reflow undocumented; pre-existing 180 ms `::after` ring curve goes to the owner.
+
 ## 2026-12-12 — Factory gaps: PR-manager skill and ruling aligned (D600); S8 recorded
 
 Docs only. `.agents/skills/pr-manager/SKILL.md` and `docs/rulings/2026-12-02-pr-manager.md` now state the current fix-round rule (root cause after a failed first round, no third), the docs-PR review (one batched review by the vendor that did not write the change), and the Codex session model as Astra 6.3 at medium; the ruling also states the `route=` ledger format, which SKILL.md has had since #619. Reviews: Claude `mx-feature` on Luna's files PASS, Astra high on SKILL.md PASS, `/code-review` 4 nits and 1 pre-existing (ledger lines added here; the rest go to the end batch). `tests/test_repo_rules.py` 33 passed.
@@ -965,13 +973,11 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - #608: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role) fix-rounds=1 gates-first-pass=n/a. #609: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y (round 4 owner-authorised, D548; above the cap of 3, reported to the owner).
 - Not verified: #608 docs not rendered; #609 items listed in its PR body.
 
-## 2026-12-12 — factory-gaps merge-queue slice: combined-tree runner, merge_group, merge authority
+## 2026-12-12 — factory-gaps S5, PR E: Haiku `Explore` search agent
 
-- **Gates (branch `claude/cranky-visvesvaraya-9a8408`, base 46448441c then main e3e00ebb4 by merge commit):** `quality_gate.py --base 46448441c` and `--checks security` 0 findings; `tests/test_pr_combined_check.py` 14 passed; `tests/test_repo_rules.py` 33 passed; frozen answer key outside the sandbox 53/53 (K4.1–K4.15 runner, K3.1–K3.3 workflow), `k3_5_grep.sh` exit 0, K3.4 walkthrough i–xii pass.
-- **Live (scope: this Mac, real repository):** `pr_combined_check.py` against main e3e00ebb4 with the uv cache warmed from the base lock: exit 0 in 19 s, gate pass, 47 tests passed, tree equal to an independent `git merge-tree`, scratch removed. Before warming: exit 4 environment setup (led to D554, then D555, then D556).
-- Answer-key corrections (coordinator rulings): D552/C55 children's TMPDIR inside the runner's scratch; K4.8 compares the stored commit date (git 2.50 prints `Z`).
-- T4 runner (`tools/pr_combined_check.py`): agent=gpt-6.2-sol (codex, high) fix-rounds=2 gates-first-pass=n (round 2: pre-merge M2 case-collision refusal, 72b3293df)
-- T3 `checks.yml` merge_group and SKILL "Present, then merge": agent=gpt-6.2-sol (codex, high) fix-rounds=1 gates-first-pass=y
-- TR ruling amendment "Merge authority" (D496, D537; D556 warm-up): agent=coordinator fix-rounds=3 gates-first-pass=n/a (round 3, the D556 warm-up fix for mx-adversary M1, was made directly, not routed through mx-autonomous: process deviation)
-- Plan not Codex-approved (D544); parked Low/Info: D553 commit-graph write, PRC-02 fixed 300 s on setup and gate, PRC-04 untracked selector paths, PRC-05/L1 signals between commands and SIGHUP/SIGQUIT, PRC-06 repository test coverage, I1 keychain credential helper reachable, I2 hard-linked clone objects, I3 `ls-remote` suffix match, I4 rules read unpaginated.
-- Not verified: live `merge_group` or `workflow_dispatch` runs; the REST merge call and queue reads against a repository with a queue; a dependency-changing candidate (expected exit 4, refusal under D556).
+- **Change:** `.claude/agents/Explore.md` (base `cbe62512d`, build `c4a222106`): project agent `Explore`, `model: haiku`, tools `Read, Grep, Glob`, locates files and symbols and returns `path:line` only. It overrides Claude Code's built-in `Explore`. The global copy is owner step O4.
+- **Gates:** answer key A1–A6 exit 0, rerun by all three reviewers; `tests/test_repo_rules.py` 33 passed.
+- **Reviews:** `mx-precise` (Opus 5.5 high) PASS; `mx-adversary` (Opus 5.5) PASS; Sol (`gpt-6.2-sol` xhigh ultrafast, observed) spec PASS. Sol raised a Medium: installed skills (`playwright-pro-coverage`, `-generate`, `-init`, `shepherd`) ask `Explore` for analysis, and the new agent declines it. Ruled not a defect against the spec ("never reviews or judges"). It goes to the owner with O4. Lows/Info parked: the agent loads CLAUDE.md (about 14k tokens a dispatch, no `omitClaudeMd`); an Agent `model` parameter overrides `haiku`.
+- T1 `Explore.md`: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role; no sandbox refusal, so no Sonnet fallback) fix-rounds=0 gates-first-pass=y (A6 could not run in the Codex sandbox; the coordinator ran it on the candidate, first pass)
+- K5 (after owner O4, D604 option a; global copy SHA-256 `621d9b20…458e69`, the same as the repo file): K5.1 drift command exit 0. K5.2 an `Explore` dispatch reports Haiku 5.5 (`claude-haiku-5-5`), and its transcript's assistant turns carry that model. K5.3 its tools are Read, Grep, Glob plus the host's report-only SubagentHandback: no Write, Edit or Bash, and Grep and Glob are present.
+- Not verified: cloud sessions' override of the built-in; Haiku's recall on this repo; the `haiku` alias through the configured gateway.

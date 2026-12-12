@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { STATUS_SETS, type Tone } from "@/components/status/sets";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
 import type { ActivityLine } from "../slice-activity";
+import "./activity.css";
 
 const MARK: Record<Tone, string> = {
   success: "text-success-mark",
@@ -52,25 +54,32 @@ function CompactRow({ line }: { line: ActivityLine }) {
   );
 }
 
-function CompactFeed({ entries }: { entries: Entry[] }) {
+function CompactFeed({ entries, initial }: { entries: Entry[]; initial: ReadonlySet<string> }) {
   const newest = entries.slice(0, NEWEST);
   const earlier = entries.slice(NEWEST);
-  const rows = (shown: Entry[]) =>
+  // Only the visible list rises: a row pushed into the disclosure would replay it on opening.
+  const rows = (shown: Entry[], rises: boolean) =>
     shown.map(({ line, key }) => (
-      <li key={key} className="border-t border-border-hairline first:border-t-0">
+      <li
+        key={key}
+        className={cx(
+          "border-t border-border-hairline first:border-t-0",
+          rises && !initial.has(key) && "feed-entry-new",
+        )}
+      >
         <CompactRow line={line} />
       </li>
     ));
   return (
     <>
-      <ul>{rows(newest)}</ul>
+      <ul>{rows(newest, true)}</ul>
       {earlier.length > 0 && (
         // The summary keeps its native triangle (no display override): it reads as a control that opens.
         <details className="border-t border-border-hairline">
           <summary className="w-fit cursor-pointer rounded-ds-xs py-1.5 text-small font-medium text-text-link outline-focus-ring marker:text-text-tertiary focus-visible:outline-2 focus-visible:outline-offset-2">
             {`Earlier events (${String(earlier.length)})`}
           </summary>
-          <ul>{rows(earlier)}</ul>
+          <ul>{rows(earlier, false)}</ul>
         </details>
       )}
     </>
@@ -97,14 +106,16 @@ export function Feed({
       return { line, key: `${identity}:${String(occurrence)}` };
     })
     .reverse();
-  if (compact) return <CompactFeed entries={entries} />;
+  // The rows present at the first render are not new; a row that arrives later rises in.
+  const [initial] = useState(() => new Set(entries.map((e) => e.key)));
+  if (compact) return <CompactFeed entries={entries} initial={initial} />;
   return (
     <ul>
       {entries.map(({ line, key }, i) => {
         const { shape, tone } = stateOf(line);
         const last = i === lines.length - 1;
         return (
-          <li key={key}>
+          <li key={key} className={initial.has(key) ? undefined : "feed-entry-new"}>
             <article className="flex gap-3">
               <div className="flex flex-none flex-col items-center">
                 <span

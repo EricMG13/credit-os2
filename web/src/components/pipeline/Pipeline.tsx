@@ -188,14 +188,14 @@ function NodeBody({ node, at }: { node: PipelineNode; at: Classes }) {
 }
 
 const BOX =
-  "relative flex min-h-11 min-w-0 flex-col justify-center gap-1 rounded-ds-sm border bg-surface-card px-3 py-2 text-small font-medium text-text-primary";
+  "relative flex min-h-11 min-w-0 flex-col justify-center gap-1 rounded-ds-sm border bg-surface-card px-3 py-2 text-small font-medium text-text-primary pipeline-node";
 
 function boxTone(node: PipelineNode) {
   if (node.stopped) return "border-error-mark bg-error-fill";
   if (node.state === "blocked") return "border-dashed border-warning-mark bg-warning-fill";
   if (node.word === "Delivered with gaps")
     return "border-dashed border-warning-mark bg-warning-fill/40";
-  // A second line of the accent around a running node: it reads as live with no motion at all.
+  // A second line of the accent around a running node: it reads as live with no motion; it eases away when the node delivers.
   if (node.state === "running") return "border-action bg-surface-selected ring-1 ring-action";
   if (node.state === "failed")
     return stateOf(node).tone === "error" ? "border-error-mark" : "border-warning-mark";
@@ -320,7 +320,7 @@ function NodeItem({
           href={node.href}
           className={cx(
             classes,
-            "outline-focus-ring transition-colors duration-100 hover:border-border-control focus-visible:outline-2 focus-visible:outline-offset-2",
+            "outline-focus-ring hover:border-border-control focus-visible:outline-2 focus-visible:outline-offset-2",
           )}
         >
           <NodeBody node={node} at={at} />
