@@ -28,6 +28,7 @@ from tools.dev_ledger import connect as connect_ledger
 from tools.dev_ledger import decision_run, start_run
 from tools.dev_observe import (
     Cohort,
+    ObserverContext,
     ReviewEvent,
     RoutePolicy,
     apply_completed_reviews,
@@ -37,6 +38,7 @@ from tools.dev_observe import (
     evidence_file,
     ingest,
     open_db,
+    process_trial_reviews,
     recorded_route_policy,
     trial_decision_prefix,
     worker_facts,
@@ -1384,6 +1386,34 @@ def test_k320_observer_holds_trial_without_its_pending_canary(tmp_path, seed):
         assert notice_ids(db) == expected
 
 
+def test_process_trial_reviews_refuses_open_transaction_without_committing(tmp_path):
+    db = observer_fixture(tmp_path, "k319_registry")
+    reviews = prepare_trial(db, ("baseline",), "trial-1")
+    recorded = cli(observer_args(db, "record", reviews, policy=None))
+    assert recorded.returncode == 0, recorded
+    root = tmp_path / "evidence"
+    policy = RoutePolicy.model_validate_json(
+        (ROUTE_FIXTURES / "inputs" / f"route_policy_{LUNA_SOL}.json").read_bytes()
+    )
+    with closing(open_db(db)) as writer, held_reader(db) as reader:
+        context = ObserverContext(db, root, policy, approved_route_policy(writer, policy))
+        writer.execute("BEGIN")
+        writer.execute(
+            "INSERT INTO dev_route_notifications (decision_id, message) VALUES (?, ?)",
+            ("pending", "pending write"),
+        )
+        with pytest.raises(
+            ValueError, match="^process_trial_reviews needs an autocommit ledger connection$"
+        ):
+            process_trial_reviews(writer, context)
+        assert writer.in_transaction
+        pending = "SELECT message FROM dev_route_notifications WHERE decision_id='pending'"
+        assert writer.execute(pending).fetchone()[0] == "pending write"
+        assert reader.execute(pending).fetchone() is None
+        writer.rollback()
+        assert reader.execute(pending).fetchone() is None
+
+
 @pytest.mark.parametrize(
     "seed,overrun,applicable,registry_state",
     [
@@ -1420,7 +1450,10 @@ def test_export_reports_applicability_only_for_restores(
         assert result["restore_applicable"] is applicable
     if applicable is False:
         assert result["warning"] == (
-            "No pending canary start is recorded for this trial's decision, "
+            "The registry has no routing tables, so the manifest cannot authorise a restore; "
+            "check --registry."
+            if registry_state == "schemaless"
+            else "No pending canary start is recorded for this trial's decision, "
             "so the manifest cannot authorise a restore."
         )
         binding = json.loads(manifest.read_bytes())
@@ -1452,6 +1485,10 @@ def test_export_disqualifies_canary_review_without_claim_registry(tmp_path, regi
     args[args.index("--registry") + 1] = str(registry)
     exported = cli(args)
     assert exported.returncode == 0, exported
+    assert json.loads(exported.stdout)["registry_warning"] == (
+        "No claim registry was found at --registry, so canary reviews are exported without "
+        "a qualifying claim."
+    )
     [review] = json.loads(trial.read_bytes())["canary"]
     assert review["route"] is None and review["gates"] is False
     if registry_state == "missing":
@@ -1568,7 +1605,7 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
     restore_digest = "7c533d481e2469a502677ac567bb76467242b9ec0f8b6764bd2662591c9c38ff"
 
     def export_then_start(*args, **kwargs):
-        trial, manifest, restore_applicable = export(*args, **kwargs)
+        trial, manifest, restore_status = export(*args, **kwargs)
         start = trial | {"challenger_replay": [row.copy() for row in trial["challenger_replay"]]}
         start["challenger_replay"][0]["cost_units"] = 0
         start_bytes = (json.dumps(start, indent=2, sort_keys=True) + "\n").encode()
@@ -1592,7 +1629,7 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
         )
         assert started.returncode == 0, started
         assert resolve_route(db, COHORT)["canary_decision_id"] == TRIAL_PREFIX + "-canary"
-        return trial, manifest, restore_applicable
+        return trial, manifest, restore_status
 
     monkeypatch.setattr(dev_observe, "export_trial", export_then_start)
     monkeypatch.setattr(sys, "argv", observer_args(db, "record", reviews))

@@ -3821,7 +3821,7 @@
   "tests/test_dev_ledger.py": "04437184d77ac400d89b59823affc983d42b6726",
   "tests/test_dev_meter.py": "6d21c913a5a34a2b858637afd16a5986cc263c87",
   "tests/test_dev_meter_gateway.py": "ac82b2d6c8cc36342be3da2914539da606dcaa6d",
-  "tests/test_dev_observe.py": "37c7cbd59d9091b5f5c7cd07201d6c7065e55fef",
+  "tests/test_dev_observe.py": "e2bc12da8441edbd08b86a827605847e6ae127ab",
   "tests/test_dev_route.py": "eef86cfc24d4268a54a3dffc3c95633f93bd3f90",
   "tests/test_document_key.py": "e9b39caffb6e0c3b3fd4b6bdd58af943d2a0fe34",
   "tests/test_docx_text.py": "c8260afbb475d5908d60df3fc6e432cf21a13138",
@@ -4405,7 +4405,7 @@
   "tools/dev_meter.py": "a96a8f3099d4e7fbd7fdf986402fb9f79d1aba15",
   "tools/dev_meter_gateway.py": "5287b4f307f1915f00abdaca29191be7dad0928a",
   "tools/dev_meter_sol.py": "351b64b71c6fc9d02b110034adbfe862cb55a905",
-  "tools/dev_observe.py": "d471fb32ae2f8278e75dc02dd9f176a41cd7cf3c",
+  "tools/dev_observe.py": "abeb01533a616939c8bb944e00840cdd21f88532",
   "tools/dev_route.py": "7973e2c31f8f00e0065d6d52637df955362fb742",
   "tools/gitleaks_pr_history.sh": "517bf934dd26c256fe4feffccddb5db1f8073059",
   "tools/gitleaks_tracked.sh": "134b7ba28d8767988b00beae0089ba62ea4527ba",
@@ -6435,7 +6435,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "983645be9b26f4d8b30432129940e66a6f733a0e",
- "head_date": "2026-12-12T12:56:25Z",
- "last_pack": 241
+ "head": "70de0504d855a569f19a86203e5ed1272f950fa6",
+ "head_date": "2026-12-12T13:57:47Z",
+ "last_pack": 242
 }

@@ -397,6 +397,8 @@ def verified_merge(db: sqlite3.Connection, event: ReviewEvent) -> bool:
 
 
 def open_registry_reader(registry: Path) -> sqlite3.Connection:
+    # WAL readers in mode=ro need the -shm file or a writable directory.
+    # Read-only directories are unsupported.
     db = sqlite3.connect(f"{registry.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
     db.row_factory = sqlite3.Row
     return db
@@ -628,8 +630,8 @@ def export_trial(
     evidence_root: Path,
     registry: Path,
     policy: EffectivePolicy,
-) -> tuple[dict[str, object], dict[str, object], bool | None]:
-    """Build the evaluator input, evidence manifest, and applicability for restores only."""
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """Build the evaluator input, evidence manifest, and restore status for the CLI."""
     rows = db.execute(
         """WITH observations AS (
             SELECT *, rowid AS ingestion_order,
@@ -692,11 +694,12 @@ def export_trial(
     }
     manifest: dict[str, object] = {"files": files}
     if assess_trial(Trial.model_validate(trial)) != "restore-incumbent":
-        return trial, manifest, None
+        return trial, manifest, {}
     with closing(open_registry_reader(registry)) as route_db:
+        has_routing_tables = registry_has_table(route_db, "active_routes")
         binding = (
             canary_restore_binding(route_db, policy.cohort, canary_decision)
-            if registry_has_table(route_db, "active_routes")
+            if has_routing_tables
             else None
         )
     # A start with the restore's own digest would already have applied these bytes.
@@ -707,7 +710,16 @@ def export_trial(
             "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
         }
     )
-    return trial, manifest, binding is not None
+    restore_status: dict[str, object] = {"restore_applicable": binding is not None}
+    if binding is None:
+        restore_status["warning"] = (
+            "No pending canary start is recorded for this trial's decision, "
+            "so the manifest cannot authorise a restore."
+            if has_routing_tables
+            else "The registry has no routing tables, so the manifest cannot authorise a restore; "
+            "check --registry."
+        )
+    return trial, manifest, restore_status
 
 
 def apply_completed_reviews(
@@ -866,6 +878,9 @@ def process_trial_reviews(
     ).fetchall()
     if rows:
         approved_route_policy(db, context.policy)
+        # The schema setup uses executescript, which would commit an open transaction.
+        if db.in_transaction:
+            raise ValueError("process_trial_reviews needs an autocommit ledger connection")
         ensure_registry_schema(db)
     for row in rows:
         message = process_one_trial(db, context, row["trial_id"])
@@ -1227,33 +1242,39 @@ def run_assess(args: argparse.Namespace, db: sqlite3.Connection) -> None:
     print(json.dumps(assess(db, cohort, args.evidence_root), sort_keys=True))
 
 
+def has_claim_registry(registry: Path) -> bool:
+    if not registry.exists():
+        return False
+    with closing(open_registry_reader(registry)) as route_db:
+        return registry_has_table(route_db, "canary_claims")
+
+
 def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
     policy = RoutePolicy.model_validate_json(args.route_policy.read_bytes())
     effective = approved_route_policy(db, policy)
     if policy.run_id != args.run_id:
         raise ValueError("route policy run does not match the requested export")
-    trial, manifest, restore_applicable = export_trial(
+    trial, manifest, restore_status = export_trial(
         db,
         args.trial_id,
         args.evidence_root,
         args.registry,
         effective,
     )
-    args.output.write_bytes(trial_artifact_bytes(trial))
-    manifest["trial_sha256"] = hashlib.sha256(args.output.read_bytes()).hexdigest()
-    args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     result: dict[str, object] = {
         "ok": True,
         "trial": str(args.output),
         "manifest": str(args.manifest),
+        **restore_status,
     }
-    if restore_applicable is not None:
-        result["restore_applicable"] = restore_applicable
-    if restore_applicable is False:
-        result["warning"] = (
-            "No pending canary start is recorded for this trial's decision, "
-            "so the manifest cannot authorise a restore."
+    if trial["canary"] and not has_claim_registry(args.registry):
+        result["registry_warning"] = (
+            "No claim registry was found at --registry, so canary reviews are exported without "
+            "a qualifying claim."
         )
+    args.output.write_bytes(trial_artifact_bytes(trial))
+    manifest["trial_sha256"] = hashlib.sha256(args.output.read_bytes()).hexdigest()
+    args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     print(json.dumps(result))
 
 
