@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { animationCounts, motionState } from "./motion-probe.mjs";
+import { JSDOM } from "jsdom";
+import {
+  animationCounts,
+  firstPaintIssues,
+  installProbe,
+  motionState,
+  reducedState,
+  sceneChecks,
+} from "./motion-probe.mjs";
 
 function animation(duration, activeDuration = duration) {
   return { effect: { getComputedTiming: () => ({ duration, activeDuration }) } };
 }
 
-test("an instant exit with a redundant style write stays still", () => {
+test("an instant animation is still unless a real style mutation occurred", () => {
   const counts = animationCounts([animation(0)]);
-  assert.equal(motionState({ changed: {}, styleMutations: 1, ...counts }), "still");
+  assert.equal(motionState({ changed: {}, styleMutations: 1, ...counts }), "moved");
   assert.deepEqual(counts, { animationCount: 0, instantAnimations: 1 });
   assert.equal(motionState({ changed: {}, styleMutations: 0, ...counts }), "still");
 });
@@ -26,4 +34,372 @@ test("a sampled change counts as motion without an animation", () => {
     "moved",
   );
   assert.equal(motionState({ changed: {}, styleMutations: 0, ...counts }), "still");
+});
+
+async function probe(t, markup, trigger) {
+  const { window } = new JSDOM("", { runScripts: "outside-only" });
+  t.after(() => window.close());
+  window.requestAnimationFrame = (callback) =>
+    window.setTimeout(() => callback(window.performance.now()), 0);
+  window.document.getAnimations = () => [];
+  window.eval(`(${installProbe})(${animationCounts}, ${motionState});`);
+  window.document.body.innerHTML = `
+    <style>* { opacity: 1; transform: none }</style>
+    <main data-motion-probe-page>
+      <section data-scene="fixture" data-sample="root">
+        <button data-trigger>Run</button>${markup}
+      </section>
+    </main>`;
+  const root = window.document.querySelector("[data-scene]");
+  root.querySelector("button").addEventListener("click", () => trigger(root));
+  await window.__motionProbe.firstPaint;
+  return structuredClone(await window.__motionProbe.run("fixture"));
+}
+
+test("samples the root and unmarked descendants in tree order up to 500 elements", async (t) => {
+  const markup = Array.from(
+    { length: 502 },
+    (_, i) => `<span data-sample="item-${i}"></span>`,
+  ).join("");
+  const result = await probe(t, markup, () => {});
+  assert.equal(result.first.length, 500);
+  assert.equal(result.first[0].name, "root");
+  assert.equal(result.first.at(-1).name, "item-497");
+});
+
+test("samples all required SVG attributes and finds a fixed-bounds path morph", async (t) => {
+  const result = await probe(
+    t,
+    '<svg><path data-motion data-sample="curve" d="M0,0 L10,10"/><rect data-sample="box" x="1" y="2" width="3" height="4"/></svg>',
+    (root) => root.querySelector("path").setAttribute("d", "M0,0 L10,0 L10,10"),
+  );
+  const curve = result.first.find(({ name }) => name === "curve");
+  assert.equal(curve.values.d, "M0,0 L10,0 L10,10");
+  assert.ok(result.changed.curve.includes("d"));
+  const { x, y, width, height } = result.first.find(({ name }) => name === "box").values;
+  assert.deepEqual({ x, y, width, height }, { x: "1", y: "2", width: "3", height: "4" });
+  assert.equal(result.svgMutations, 1);
+});
+
+test("compares the very first post-trigger frame with the pre-trigger frame", async (t) => {
+  const result = await probe(t, '<p data-motion data-sample="card">Card</p>', (root) => {
+    root.querySelector("p").style.opacity = "0.5";
+  });
+  assert.equal(result.state, "moved");
+  assert.deepEqual(result.changed.card, ["opacity"]);
+  assert.deepEqual(result.afterFirst.changed, {});
+});
+
+test("reports rendered arrivals, removal and visibility changes separately", async (t) => {
+  const result = await probe(
+    t,
+    '<p data-motion data-sample="gone"></p><p data-motion data-sample="hidden"></p><p data-motion data-sample="shown" style="display: none"></p>',
+    (root) => {
+      root.querySelector('[data-sample="gone"]').remove();
+      root.querySelector('[data-sample="hidden"]').style.display = "none";
+      root.querySelector('[data-sample="shown"]').style.display = "block";
+      root.insertAdjacentHTML("beforeend", '<p data-motion data-sample="new"></p>');
+    },
+  );
+  assert.deepEqual(
+    Object.fromEntries(result.membership.map(({ name, change }) => [name, change])),
+    { gone: "removed", hidden: "hidden", shown: "shown", new: "added" },
+  );
+  assert.deepEqual(result.changed, {});
+});
+
+test("a real style write counts even when sampled properties do not change", async (t) => {
+  const result = await probe(t, "", (root) => {
+    root.style.setProperty("--unmeasured", "value");
+  });
+  assert.equal(result.styleMutations, 1);
+  assert.equal(result.state, "moved");
+});
+
+test("style mutation count filters no-ops and nodes removed by the next frame", async (t) => {
+  const result = await probe(t, '<p data-motion style="opacity: 1"></p><aside></aside>', (root) => {
+    const card = root.querySelector("p");
+    const style = card.getAttribute("style");
+    card.setAttribute("style", style);
+    card.setAttribute("style", "opacity: .4");
+    card.setAttribute("style", style);
+    card.setAttribute("style", style);
+    const removed = root.querySelector("aside");
+    removed.setAttribute("style", "opacity: .2");
+    removed.remove();
+  });
+  assert.equal(result.styleMutations, 2);
+});
+
+test("rendered checks allow CSS to override hidden and respect visibility and content skipping", async (t) => {
+  const result = await probe(
+    t,
+    `<div data-motion data-sample="override" hidden style="display: block; opacity: .5"></div>
+     <div data-motion data-sample="invisible" style="visibility: hidden"></div>
+     <div data-motion data-sample="box" style="content-visibility: hidden; opacity: .5">
+       <p data-motion data-sample="skipped"></p>
+     </div>
+     <div data-motion data-sample="collapsed" style="content-visibility: hidden"></div>`,
+    (root) => {
+      const box = root.querySelector('[data-sample="box"]');
+      box.getBoundingClientRect = () => new box.ownerDocument.defaultView.DOMRect(0, 0, 10, 10);
+    },
+  );
+  assert.deepEqual(Object.fromEntries(result.first.map(({ name, rendered }) => [name, rendered])), {
+    root: true,
+    button: true,
+    override: true,
+    invisible: false,
+    box: true,
+    skipped: false,
+    collapsed: false,
+  });
+  assert.deepEqual(
+    result.atRest.map(({ name }) => name),
+    ["override", "box"],
+  );
+});
+
+function staggerResult(opacities) {
+  const names = ["step-1", "step-2", "step-3"];
+  return {
+    csp: [],
+    styleElementsAdded: 0,
+    state: "moved",
+    changed: Object.fromEntries(names.map((name) => [name, ["opacity"]])),
+    settled: true,
+    atRest: [],
+    last: names.map((name) => ({ name, rendered: true, values: { opacity: "1" } })),
+    opacityFrames: opacities.map(([time, ...values]) => ({ time, opacities: values })),
+  };
+}
+
+const item = (id, name, opacity = "1", extra = {}) => ({
+  id,
+  name,
+  rendered: true,
+  values: { opacity, rect: "0,0,10,10", ...extra },
+});
+function fixture(overrides) {
+  return {
+    csp: [],
+    styleElementsAdded: 0,
+    state: "moved",
+    settled: true,
+    atRest: [],
+    changed: {},
+    membership: [],
+    styleMutations: 0,
+    svgMutations: 0,
+    animationCount: 0,
+    instantAnimations: 0,
+    afterFirst: { changed: {}, membership: [], styleMutations: 0, svgMutations: 0 },
+    ...overrides,
+  };
+}
+const tileAt = (x) => item(1, "tile", "1", { rect: `${x},0,10,10` });
+const reducedLayout = (overrides) =>
+  fixture({
+    changed: { tile: ["rect"] },
+    styleMutations: 4,
+    before: [tileAt(0)],
+    first: [tileAt(10)],
+    last: [tileAt(10)],
+    ...overrides,
+  });
+const exitFrames = {
+  before: [item(7, "outgoing")],
+  first: [item(7, "outgoing", "0"), item(8, "incoming"), item(9, "mark")],
+  last: [item(8, "incoming"), item(9, "mark")],
+};
+const reducedExit = (overrides) =>
+  fixture({
+    ...exitFrames,
+    changed: { outgoing: ["opacity"] },
+    membership: [
+      { id: 8, name: "incoming", change: "added" },
+      { id: 9, name: "mark", change: "added" },
+    ],
+    styleMutations: 5,
+    instantAnimations: 1,
+    afterFirst: {
+      changed: {},
+      membership: [{ id: 7, name: "outgoing", change: "removed" }],
+      styleMutations: 0,
+      svgMutations: 0,
+    },
+    ...overrides,
+  });
+
+test("stagger rejects simultaneous starts even when all three items fade", () => {
+  const result = staggerResult([
+    [0, 0, 0, 0],
+    [16, 0.4, 0.4, 0.4],
+    [32, 1, 1, 1],
+  ]);
+  assert.ok(sceneChecks("stagger", result, false).some((issue) => /ordered/.test(issue)));
+});
+
+test("stagger allows one frame of sampling tolerance and rejects later completion", () => {
+  const frames = [
+    [0, 0, 0, 0],
+    [16, 0.1, 0, 0],
+    [32, 0.4, 0.1, 0],
+    [48, 0.7, 0.4, 0.1],
+    [64, 1, 0.7, 0.4],
+  ];
+  const inTime = staggerResult([...frames, [208, 1, 1, 1]]);
+  const late = staggerResult([...frames, [224, 1, 1, 1]]);
+  assert.deepEqual(sceneChecks("stagger", inTime, false), []);
+  assert.ok(sceneChecks("stagger", late, false).some((issue) => /envelope/.test(issue)));
+});
+
+test("reduce: the trigger's writes and first-frame jump are the intended instant change (D724)", () => {
+  assert.deepEqual(sceneChecks("layout", reducedLayout({}), true), []);
+});
+
+test("reduce: any change after the first post-trigger frame is movement (D724)", () => {
+  const after = (patch) => ({
+    changed: {},
+    membership: [],
+    styleMutations: 0,
+    svgMutations: 0,
+    ...patch,
+  });
+  for (const overrides of [
+    { afterFirst: after({ changed: { tile: ["transform"] } }) },
+    { afterFirst: after({ styleMutations: 1 }) },
+    { afterFirst: after({ svgMutations: 1 }) },
+    { afterFirst: after({ membership: [{ id: 2, name: "tile", change: "added" }] }) },
+    { animationCount: 1 },
+  ]) {
+    const issues = sceneChecks("layout", reducedLayout(overrides), true);
+    assert.ok(
+      issues.some((issue) => /D724/.test(issue)),
+      JSON.stringify(overrides),
+    );
+  }
+});
+
+test("reduce exit: the outgoing card may stay one frame at opacity 0, then leave (D724)", () => {
+  assert.deepEqual(sceneChecks("exit", reducedExit({}), true), []);
+  const visible = {
+    ...exitFrames,
+    first: [item(7, "outgoing", "1"), ...exitFrames.first.slice(1)],
+  };
+  const issues = sceneChecks("exit", reducedExit(visible), true);
+  assert.ok(issues.some((issue) => /Outgoing card was visible on the first frame/.test(issue)));
+  assert.ok(issues.some((issue) => /D724/.test(issue)));
+  const stays = sceneChecks("exit", reducedExit({ last: exitFrames.first }), true);
+  assert.ok(stays.some((issue) => /required exit state/.test(issue)));
+  const late = {
+    ...exitFrames,
+    first: [item(7, "outgoing", "0"), item(8, "incoming", "0"), item(9, "mark")],
+  };
+  assert.ok(
+    sceneChecks("exit", reducedExit(late), true).some((issue) =>
+      /incoming was not opaque/.test(issue),
+    ),
+  );
+});
+
+test("static stays strict under reduce: any write is movement", () => {
+  const still = fixture({
+    state: "still",
+    before: [item(1, "tile")],
+    first: [item(1, "tile")],
+    last: [item(1, "tile")],
+  });
+  assert.deepEqual(sceneChecks("static", still, true), []);
+  assert.ok(
+    sceneChecks("static", { ...still, styleMutations: 1 }, true).some((issue) =>
+      /Expected still/.test(issue),
+    ),
+  );
+});
+
+test("default: a jump to the end state on the first frame is not movement (D724)", () => {
+  const bar = item(4, "bar", "1", { left: "100px", width: "132px" });
+  const jump = fixture({
+    changed: { bar: ["left", "width", "rect"] },
+    styleMutations: 2,
+    before: [item(4, "bar")],
+    first: [bar],
+    last: [bar],
+  });
+  assert.ok(sceneChecks("bar", jump, false).some((issue) => /intermediate left/.test(issue)));
+  const eased = {
+    ...jump,
+    afterFirst: { ...jump.afterFirst, changed: { bar: ["left", "width", "rect"] } },
+  };
+  assert.deepEqual(sceneChecks("bar", eased, false), []);
+});
+
+test("writes after the first post-trigger frame are counted apart from the instant change (D724)", async (t) => {
+  const result = await probe(t, '<p data-motion data-sample="card"></p>', (root) => {
+    const card = root.querySelector("p");
+    card.style.opacity = "0.5";
+    root.ownerDocument.defaultView.setTimeout(() => {
+      card.style.opacity = "0.8";
+    }, 10);
+  });
+  assert.equal(result.styleMutations, 2);
+  assert.equal(result.afterFirst.styleMutations, 1);
+  assert.deepEqual(result.afterFirst.changed.card, ["opacity"]);
+});
+
+test("reduce first paint: frames equal the committed DOM; first-frame writes are not movement (H9)", () => {
+  const mount = item(3, "mount");
+  const painted = fixture({ styleMutations: 2, before: [mount], first: [mount], last: [mount] });
+  assert.deepEqual(firstPaintIssues(painted, true), []);
+  assert.equal(reducedState(painted), "still");
+});
+
+test("reduce first paint: a mount fade is caught even when the first frame is already opaque (H9)", () => {
+  const mount = item(3, "mount");
+  const fade = fixture({
+    changed: { mount: ["opacity"] },
+    styleMutations: 3,
+    before: [item(3, "mount", "0")],
+    first: [mount],
+    last: [mount],
+  });
+  const issues = firstPaintIssues(fade, true);
+  assert.ok(issues.some((issue) => /moved from first paint/.test(issue)));
+  assert.ok(issues.some((issue) => /did not start at opacity 1/.test(issue)));
+});
+
+test("default first paint: the mount fade must show intermediate opacity and finish opaque", () => {
+  const frames = {
+    before: [item(3, "mount", "0")],
+    first: [item(3, "mount", "0")],
+    last: [item(3, "mount")],
+  };
+  const faded = fixture({
+    ...frames,
+    changed: { mount: ["opacity"] },
+    afterFirst: {
+      changed: { mount: ["opacity"] },
+      membership: [],
+      styleMutations: 1,
+      svgMutations: 0,
+    },
+  });
+  assert.deepEqual(firstPaintIssues(faded, false), []);
+  const jumped = fixture({ ...frames, changed: { mount: ["opacity"] } });
+  assert.ok(firstPaintIssues(jumped, false).some((issue) => /Default mount fade/.test(issue)));
+});
+
+test("stagger completion must hold after the envelope", () => {
+  const result = staggerResult([
+    [0, 0, 0, 0],
+    [16, 0.1, 0, 0],
+    [32, 0.4, 0.1, 0],
+    [48, 0.7, 0.4, 0.1],
+    [64, 1, 0.7, 0.4],
+    [80, 1, 1, 1],
+    [224, 1, 1, 0.9],
+    [240, 1, 1, 1],
+  ]);
+  assert.ok(sceneChecks("stagger", result, false).some((issue) => /envelope/.test(issue)));
 });

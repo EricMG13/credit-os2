@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Button, Disclosure } from "react-aria-components";
+import { mountInitial } from "../mountInitial";
 import { ENVELOPE, SPRING, STAGGER } from "../tokens";
 import "../motion.css";
 import "virtual:motion-probe.css";
@@ -86,7 +87,7 @@ function ExitScene() {
                 data-motion
                 data-sample="incoming"
                 className="tile"
-                initial={reduced ? false : { opacity: 0, x: 40, clipPath: "inset(0% 70% 0% 0%)" }}
+                initial={{ opacity: 0, x: 40, clipPath: "inset(0% 70% 0% 0%)" }}
                 animate={{
                   opacity: 1,
                   x: 0,
@@ -105,7 +106,7 @@ function ExitScene() {
               data-sample="mark"
               className="mark"
               aria-hidden="true"
-              initial={reduced ? false : { opacity: 0.2 }}
+              initial={{ opacity: 0.2 }}
               animate={{ opacity: 1 }}
               transition={ENVELOPE}
             />
@@ -120,6 +121,15 @@ function Matrix() {
   return (
     <main data-motion-probe-page>
       <h1>Motion probe</h1>
+      <motion.div
+        data-motion
+        data-sample="mount"
+        initial={mountInitial({ opacity: 0 })}
+        animate={{ opacity: 1 }}
+        transition={ENVELOPE}
+      >
+        Mount fade
+      </motion.div>
       <ToggleScene name="layout" label="Layout reflow">
         {(active) => (
           <div className="track" style={{ justifyContent: active ? "flex-end" : "flex-start" }}>
@@ -186,7 +196,7 @@ function Matrix() {
                 data-motion
                 data-sample={`step-${String(index + 1)}`}
                 className="tile"
-                initial={!active || reduced ? false : { opacity: 0 }}
+                initial={active ? { opacity: 0 } : false}
                 animate={{ opacity: 1 }}
                 transition={{ ...STAGGER.fade, delay }}
               >
