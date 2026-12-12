@@ -22,6 +22,8 @@ For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](ch
    `.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
    says `download: yes`. Open the run from
    <https://github.com/EricMG13/credit-os2/actions/workflows/work-pc-pack.yml>.
+   A run saying `download: no` is never a source. A failed run is never a source.
+   Never use the `work-pc-packs` branch's ZIP.
    On the run page, open the run's own commit and confirm GitHub shows it on branch `main`.
    A tag named `main` can also appear on the run page. Verify the branch on the commit page.
    Open the summary's commit and confirm GitHub shows it on branch `work-pc-packs`.
@@ -35,10 +37,11 @@ For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](ch
    Before looking for new packs, exclude folders numbered at or below the adapted `last_pack`.
    Gaps are normal. A number is issued once and never reused while the pack branch is neither
    deleted nor rewritten.
-4. If the newest pack's `SYNC.json` `base` is not the adapted manifest's `head`, folders
-   numbered at or below the adapted `last_pack` are history, are not new packs and are never
-   applied. Package and dependency changes come only from comparing the verified old tree,
-   checked against the adapted manifest, with the new download, never from replaying packs.
+4. If the lowest-numbered pack above the adapted `last_pack` has a `SYNC.json` `base` that
+   is not the adapted manifest's `head`, folders numbered at or below the adapted `last_pack`
+   are history, are not new packs and are never applied. Package and dependency changes come
+   only from comparing the verified old tree, checked against the adapted manifest, with the
+   new download, never from replaying packs.
    Use the missing-packs procedure in the [README](README.md#old-packs-are-removed): verify
    the old tree there and use it as the full old upstream text for the uncovered range.
    Otherwise, of the download's remaining pack folders, count as new only those missing

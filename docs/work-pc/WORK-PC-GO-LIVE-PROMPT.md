@@ -82,6 +82,8 @@ not need it.
    `.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
    says `download: yes`. Open the run from
    <https://github.com/EricMG13/credit-os2/actions/workflows/work-pc-pack.yml>.
+   A run saying `download: no` is never a source. A failed run is never a source.
+   Never use the `work-pc-packs` branch's ZIP.
    On the run page, open the run's own commit and confirm GitHub shows it on branch `main`.
    A tag named `main` can also appear on the run page. Verify the branch on the commit page.
    Open the summary's commit and confirm GitHub shows it on branch `work-pc-packs`.

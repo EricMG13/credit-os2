@@ -62,6 +62,7 @@ class Plan:
     head: str
     pack: int
     message: str
+    replaced_tip: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def json_object(data: bytes) -> dict[str, object] | None:
     try:
         value = json.loads(data, object_pairs_hook=unique_keys)
-    except (json.JSONDecodeError, UnicodeError, DuplicateKey):
+    except ValueError:
         return None
     return value if isinstance(value, dict) else None
 
@@ -224,16 +225,21 @@ def select_artifact(
         for entry in cast("list[dict[str, object]]", page["artifacts"]):
             if entry["name"] != ARTIFACT or entry["expired"] is not False:
                 continue
-            run = cast("dict[str, object]", entry["workflow_run"])
+            run = entry.get("workflow_run")
+            identifier = entry.get("id")
+            if not isinstance(run, dict) or type(identifier) is not int:
+                continue
+            run_id = run.get("id")
             repo_id = run.get("repository_id")
             if (
-                run.get("head_sha") not in chain
+                type(run_id) is not int
+                or run.get("head_sha") not in chain
                 or repo_id is None
                 or run.get("head_repository_id") != repo_id
             ):
                 continue
             when = datetime.fromisoformat(cast(str, entry["created_at"]))
-            artifacts.append((when, cast(int, entry["id"]), cast(int, run["id"])))
+            artifacts.append((when, identifier, run_id))
     seen = set()
     for _, identifier, run_id in sorted(artifacts, reverse=True):
         if run_id in seen:
@@ -246,7 +252,9 @@ def select_artifact(
 
 def github_record(root: Path, repo: str, chain: set[str]) -> TipRecord | str | None:
     """List repository records and fetch the selected artifact by exact ID."""
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or {".", ".."}.intersection(
+        repo.split("/")
+    ):
         raise RuntimeError("expected --repo owner/name")
     prefix = f"repos/{repo}/actions"
 
@@ -378,9 +386,14 @@ def validate_pack_paths(root: Path, commit: str) -> str | None:
     syncs = entries.get(SYNCS)
     if manifest is None or manifest.mode != "100644" or syncs is None or syncs.kind != "tree":
         return "invalid manifest or syncs entry"
+    numbers = set()
     for name, folder in tree_entries(root, syncs.oid).items():
-        if not PACK_NAME.fullmatch(name) or folder.kind != "tree":
+        number = folder_number(name)
+        if number < 0 or folder.kind != "tree":
             return f"invalid pack folder {name}"
+        if number in numbers:
+            return f"duplicate pack number {number}"
+        numbers.add(number)
         if problem := folder_problem(root, folder):
             return f"{name}: {problem}"
     return None
@@ -407,15 +420,19 @@ def last_parent(root: Path, commit: str) -> str:
 
 
 def validate_manifest(root: Path, parent: str, manifest: Manifest | None) -> bool:
-    if manifest is None or manifest.head not in first_parents(root, parent):
+    if manifest is None or manifest.head not in (chain := first_parents(root, parent)):
         return False
     anchor = read_manifest(root, parent)
-    return (
-        anchor is not None
-        and not differs(root, manifest.head, parent, delta.SCOPE)
-        and manifest.files == delta.manifest(root, manifest.head)
-        and manifest.last_pack == pack_number(root, asdict(anchor), manifest.head)
-    )
+    if anchor is None or anchor.head not in chain[chain.index(manifest.head) :]:
+        return False
+    if differs(root, manifest.head, parent, delta.SCOPE):
+        return False
+    if manifest.files != delta.manifest(root, manifest.head):
+        return False
+    try:
+        return manifest.last_pack == pack_number(root, asdict(anchor), manifest.head)
+    except subprocess.CalledProcessError:
+        return False
 
 
 def validate_state(root: Path, state: State, chain: list[str]) -> str | None:
@@ -548,6 +565,10 @@ def generate_paths(
         name = message.removeprefix(prefix)
         if not message.startswith(prefix) or not PACK_NAME.fullmatch(name):
             raise RuntimeError(f"unexpected pack generator output: {message}")
+        if any(
+            number <= folder_number(name) for name in carried.keys() | folders_at(root, main).keys()
+        ):
+            raise Refusal("candidate rejected: number")
         new = scratch / SYNCS / name
         files = {file.name: store_file(root, file) for file in new.iterdir()}
         manifest = store_file(root, record)
@@ -642,9 +663,15 @@ def start_plan(root: Path, tip: str | None, main: str, anchor: Manifest) -> Plan
     commit = commit_tree(root, tree, parents, "docs(work-pc): start pack branch from main")
     if tree_id(root, commit) != tree:
         raise Refusal("candidate rejected: V2")
-    if tip is not None:
-        print(f"warning: start replaces the packs of {tip}")
-    return Plan(State(commit, True), True, main, anchor.head, anchor.last_pack, f"started {commit}")
+    return Plan(
+        State(commit, True),
+        True,
+        main,
+        anchor.head,
+        anchor.last_pack,
+        f"started {commit}",
+        replaced_tip=tip,
+    )
 
 
 def ordinary_plan(
@@ -790,8 +817,14 @@ def push(root: Path, args: argparse.Namespace) -> None:
         )
     elif remote_tip(root, args.remote) != state.commit:
         raise RuntimeError("pack branch moved or disappeared after prepare")
+    warning = (
+        (f"warning: start replaces the packs of {plan.replaced_tip}",)
+        if plan.replaced_tip is not None
+        else ()
+    )
     append_summary(
         args.summary_out,
+        *warning,
         f"commit: {state.commit}",
         f"pack: {plan.pack}",
         f"head: {plan.head}",

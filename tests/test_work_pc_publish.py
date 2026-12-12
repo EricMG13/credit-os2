@@ -37,8 +37,9 @@ def state(commit: str, *, start: bool = False) -> dict[str, str | bool]:
         json.dumps({"base": None, "next": state(COMMIT, start=True), "extra": 0}),
         json.dumps({"base": None, "next": state(COMMIT.upper(), start=True)}),
         json.dumps({"base": None, "next": state(COMMIT)}),
+        '{"base": null, "next": ' + "9" * 4500 + "}",
     ],
-    ids=["duplicate", "extra-key", "uppercase-sha", "null-base-without-start"],
+    ids=["duplicate", "extra-key", "uppercase-sha", "null-base-without-start", "oversized-int"],
 )
 def test_tip_record_rejects_invalid_schema(invalid: str) -> None:
     assert publisher.parse_record(invalid.encode()) is None
@@ -115,6 +116,34 @@ def test_selection_rejects_page_101_before_run_lookups() -> None:
     listing = ({"artifacts": [artifact(1, 1)]} for _ in range(101))
     with pytest.raises(RuntimeError, match="100-page limit"):
         publisher.select_artifact(listing, REPO, lookup, {COMMIT})
+
+
+@pytest.mark.parametrize("field", ["workflow_run", "artifact id", "run id"])
+def test_selection_skips_malformed_artifact_coordinates(field: str) -> None:
+    invalid = artifact(2, 20)
+    if field == "workflow_run":
+        invalid["workflow_run"] = None
+    elif field == "artifact id":
+        invalid["id"] = True
+    else:
+        run = invalid["workflow_run"]
+        assert isinstance(run, dict)
+        run["id"] = "20"
+
+    pages = [{"artifacts": [invalid, artifact(1, 10)]}]
+    assert publisher.select_artifact(pages, REPO, {10: workflow_run()}.__getitem__, {COMMIT}) == 1
+
+
+@pytest.mark.parametrize("repo", ["owner/..", "./repo"])
+def test_github_rejects_dot_segments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo: str
+) -> None:
+    def unexpected_request(*args: object) -> bytes:
+        pytest.fail(f"sent a request for invalid repository {repo}")
+
+    monkeypatch.setattr(publisher, "run", unexpected_request)
+    with pytest.raises(RuntimeError, match="expected --repo owner/name"):
+        publisher.github_record(tmp_path, repo, {COMMIT})
 
 
 @pytest.mark.parametrize("archive_member", ["tip.json", "nested/tip.json"])
@@ -464,4 +493,85 @@ def test_bare_origin_publication_lifecycle(
         "none",
         "--start",
         "from-main",
+    )
+
+
+def test_recovery_start_adds_replacement_warning_to_summary(
+    tmp_path: Path,
+    local_checkout: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    origin, anchor = local_checkout
+    monkeypatch.setenv("PUBLISH_ACTOR", "owner")
+    monkeypatch.setenv("PUBLISH_OWNER", "owner")
+    _, previous = prepare_and_publish_first_pack(tmp_path, origin, anchor)
+    recovery = RunFiles(tmp_path / "recovery")
+    assert publisher.main(recovery.prepare("--record", "none", "--start", "from-main")) == 0
+    assert recovery.summary.read_text() == "prior summary\n"
+    assert publisher.main(recovery.push()) == 0
+
+    warning = f"warning: start replaces the packs of {previous}"
+    summary = recovery.summary.read_text().splitlines()
+    assert summary.count(warning) == 1
+    assert summary[-1] == "download: no"
+
+
+def test_duplicate_folder_numbers_in_record_fail_v5(
+    tmp_path: Path,
+    local_checkout: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    origin, anchor = local_checkout
+    root = Path.cwd()
+    monkeypatch.setenv("PUBLISH_ACTOR", "owner")
+    monkeypatch.setenv("PUBLISH_OWNER", "owner")
+    _, previous = prepare_and_publish_first_pack(tmp_path, origin, anchor)
+    main = git(root, "rev-parse", "HEAD")
+    syncs = "docs/work-pc/syncs"
+    folder = git(root, "ls-tree", "--name-only", f"{previous}:{syncs}")
+    number, _, bounds = folder.split("_")
+    duplicate = f"{syncs}/{number}_9999-12-31_{bounds}"
+    git(root, "read-tree", previous)
+    git(root, "read-tree", f"--prefix={duplicate}/", f"{previous}:{syncs}/{folder}")
+    tree = git(root, "write-tree")
+    recorded = git(root, "commit-tree", tree, "-p", previous, "-p", main, "-m", "duplicate folder")
+    git(root, "push", "origin", f"{recorded}:{REF}")
+    record = tmp_path / "duplicate-record.json"
+    record.write_text(json.dumps({"base": state(previous), "next": state(recorded)}))
+
+    assert_local_refusal(
+        tmp_path / "duplicate", origin, "invalid record: V5", "--record", str(record)
+    )
+
+
+def test_publication_number_must_follow_main_folders_after_start(
+    tmp_path: Path,
+    local_checkout: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    origin, anchor = local_checkout
+    root = Path.cwd()
+    anchor_pack = json.loads((root / MANIFEST).read_text())["last_pack"]
+    commits_before_start = int(
+        git(root, "rev-list", "--first-parent", "--count", f"{anchor}..HEAD")
+    )
+    number = anchor_pack + commits_before_start + 2
+    carried = root / f"docs/work-pc/syncs/{number:03}_9999-12-31_{anchor[:7]}-{anchor[:7]}"
+    carried.mkdir(parents=True)
+    (carried / "CHANGES.md").write_text("Earlier pack\n")
+    (carried / "changes.patch").write_text("")
+    (carried / "SYNC.json").write_text(
+        json.dumps({"base": anchor, "head": anchor, "patch": "changes.patch"})
+    )
+    commit(root, "main carries earlier pack")
+    monkeypatch.setenv("PUBLISH_ACTOR", "owner")
+    monkeypatch.setenv("PUBLISH_OWNER", "owner")
+    start = RunFiles(tmp_path / "start")
+    assert publisher.main(start.prepare("--record", "none", "--start", "from-main")) == 0
+    assert publisher.main(start.push()) == 0
+    (root / "data.txt").write_text("new data\n")
+    commit(root, "change covered data")
+
+    assert_local_refusal(
+        tmp_path / "collision", origin, "candidate rejected: number", "--record", str(start.record)
     )

@@ -37,7 +37,8 @@ import tomllib
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from pathlib import Path
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 PACK_DIR = "docs/work-pc"
@@ -511,40 +512,64 @@ def archive_attribute_rules(path: Path) -> list[tuple[str, set[str]]]:
     return rules
 
 
+def archive_rule_may_match(pattern: str, relative: PurePosixPath) -> bool:
+    # Git supports escapes, POSIX character classes, and **/ matching zero directories.
+    # fnmatch cannot rule out a match in those cases.
+    if any(token in pattern for token in ("\\", "[:", "[^", "**/")):
+        return True
+    target = relative.as_posix() if "/" in pattern else relative.name
+    return fnmatchcase(
+        target.encode("utf-8", "surrogateescape"),
+        pattern.removeprefix("/").encode("utf-8", "surrogateescape"),
+    )
+
+
+def archive_attribute_names(attributes: set[str]) -> set[str]:
+    return {attribute.lstrip("-!").partition("=")[0] for attribute in attributes}
+
+
 def archive_crlf_paths(files: dict[str, Path]) -> set[str]:
-    """Find literal CRLF rules and reject other CRLF rules within the compared tree."""
-    crlf_paths = set()
-    for name, path in files.items():
-        if path.name != ".gitattributes":
-            continue
-        root = name == ".gitattributes"
-        rules = archive_attribute_rules(path)
-        occurrences = Counter(pattern for pattern, _ in rules)
-        # A macro can set text or eol indirectly. Refuse expansion on a CRLF rule.
-        macros = {"binary"}
-        macros.update(
-            pattern.removeprefix("[attr]")
-            for pattern in occurrences
-            if pattern.startswith("[attr]")
-        )
+    """Accept literal root CRLF rules only when no applicable rule can alter them."""
+    root = ".gitattributes"
+    rules_by_file = {
+        name: archive_attribute_rules(path) for name, path in files.items() if path.name == root
+    }
+    root_patterns = Counter(pattern for pattern, _ in rules_by_file.get(root, []))
+    sensitive = {"text", "eol", "binary", "crlf"} | {
+        pattern.removeprefix("[attr]") for pattern in root_patterns if pattern.startswith("[attr]")
+    }
+    crlf_paths = {}
+    for name, rules in rules_by_file.items():
         for pattern, attributes in rules:
             if "eol=crlf" not in attributes:
                 continue
-            conflicting = not macros.isdisjoint(attributes) or any(
-                attribute.lstrip("-!").partition("=")[0] in {"text", "eol"}
-                for attribute in attributes - {"text", "eol=crlf"}
-            )
+            conflicting = archive_attribute_names(attributes - {"text", "eol=crlf"}) & sensitive
             if (
-                not root
+                name != root
                 or any(char in pattern for char in "*?[!\\")
-                or occurrences[pattern] != 1
+                or root_patterns[pattern] != 1
                 or conflicting
             ):
                 raise UnsupportedArchiveAttributes(
-                    f"{path}: unsupported eol=crlf pattern {pattern!r}"
+                    f"{files[name]}: unsupported eol=crlf pattern {pattern!r}"
                 )
-            crlf_paths.add(pattern)
-    return crlf_paths
+            crlf_paths[pattern.removeprefix("/")] = pattern
+
+    for name, literal in crlf_paths.items():
+        target = PurePosixPath(name)
+        for directory in target.parents:
+            source = (directory / root).as_posix()
+            relative = target.relative_to(directory)
+            for pattern, attributes in rules_by_file.get(source, []):
+                if source == root and pattern == literal:
+                    continue
+                if archive_attribute_names(attributes) & sensitive and archive_rule_may_match(
+                    pattern, relative
+                ):
+                    raise UnsupportedArchiveAttributes(
+                        f"{files[source]}: rule {pattern!r} overlaps eol=crlf path {name!r}"
+                    )
+    return set(crlf_paths)
 
 
 def comparison_hash(path: Path, expected: str | None, crlf: bool) -> str:

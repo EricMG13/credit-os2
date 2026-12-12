@@ -720,3 +720,24 @@ def test_cr_separator_cannot_hide_an_unsupported_glob(tmp_path):
         work_pc_delta.UnsupportedArchiveAttributes, match=r"unsupported eol=crlf pattern '\*\.cmd'"
     ):
         work_pc_delta.check(copied, record)
+
+
+@pytest.mark.parametrize(
+    ("target", "rules"),
+    [
+        ("run.cmd", {".gitattributes": "*.cmd eol=lf\n"}),
+        ("run.cmd", {".gitattributes": "/run.cmd eol=lf\n"}),
+        ("sub/run.cmd", {"sub/.gitattributes": "/run.cmd -text\n"}),
+        ("sub/run.cmd", {".gitattributes": "sub/**/run.cmd eol=lf\n"}),
+        ("run.cmd", {".gitattributes": "[attr]local eol=lf\n*.cmd local\n"}),
+    ],
+)
+def test_check_refuses_overlapping_archive_rules(tmp_path, target, rules):
+    repo, _, _ = _repo(tmp_path)
+    rules[".gitattributes"] = f"{target} text eol=crlf\n" + rules.get(".gitattributes", "")
+    rev = _commit(repo, {**rules, target: "echo base\n"}, "overlapping attributes")
+    download = _extract(repo, rev, tmp_path / "download")
+    record = _record(tmp_path, files=work_pc_delta.manifest(repo, rev))
+
+    with pytest.raises(work_pc_delta.UnsupportedArchiveAttributes, match="run\\.cmd"):
+        work_pc_delta.check(download, record)

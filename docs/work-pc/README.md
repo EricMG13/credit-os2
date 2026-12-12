@@ -35,10 +35,10 @@ the commit that adds a new pack; the newest pack and the one before it always st
 So the numbers in `syncs/` can start above `001`, and the removed packs exist only in
 git history. Nothing else changes: `check` and `plan` read `manifest.json`, never old packs.
 
-Use missing-packs recovery if the newest pack's `SYNC.json` `base` is not the adapted
-manifest's `head`. Folders numbered at or below the adapted `last_pack` are history,
-are not new packs and are never applied. Package and
-dependency changes come only from comparing the verified old tree, checked against the
+Use missing-packs recovery if the lowest-numbered pack above the adapted `last_pack`
+has a `SYNC.json` `base` that is not the adapted manifest's `head`. Folders numbered at or
+below the adapted `last_pack` are history, are not new packs and are never applied. Package
+and dependency changes come only from comparing the verified old tree, checked against the
 adapted manifest, with the new download, never from replaying packs that reappeared.
 For a missing-packs recovery, use the old upstream version for the uncovered range:
 
@@ -94,6 +94,8 @@ To download a pack, open the latest successful "work-pc pack" run on `main` for
 `.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
 says `download: yes`. Open the run from
 <https://github.com/EricMG13/credit-os2/actions/workflows/work-pc-pack.yml>.
+A run saying `download: no` is never a source. A failed run is never a source.
+Never use the `work-pc-packs` branch's ZIP.
 On the run page, open the run's own commit and confirm GitHub shows it on branch `main`.
 A tag named `main` can also appear on the run page. Verify the branch on the commit page.
 Open the summary's commit and confirm GitHub shows it on branch `work-pc-packs`.
@@ -106,9 +108,11 @@ prints `identical`. Otherwise, stop and ask.
 
 A refused run changes nothing. For `no record`, `invalid record` or `unrecorded tip`, the
 owner dispatches `start: from-main`. It publishes no pack and no download. The next push to
-`main` publishes the next pack when the range since the published head changes pack scope. The
-pack's `base` is main's own manifest `head`. Use the missing-packs procedure. `refused: anchor`, `refused: anchor changed`,
-`refused: anchor below published packs` and `candidate rejected: archive` are repaired on main by PR.
+`main` publishes the next pack if the tree at `main` differs from the published `head`
+within pack scope, including changes from earlier pushes. The pack's `base` is main's own
+manifest `head`. Use the missing-packs procedure. `refused: anchor`, `refused: anchor changed`,
+`refused: anchor below published packs` and every `candidate rejected: …` refusal
+(such as `candidate rejected: archive`) are repaired on main by PR.
 
 - **Owner step O4**. Before readers use this download route, create a tag ruleset that restricts
   creation of tags matching the exact pattern `main`. Leave the bypass list empty.
