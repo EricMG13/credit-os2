@@ -1,0 +1,547 @@
+"""Clean up one merged PR (D628): archive its .superpowers/, then remove what the manifest lists.
+
+Usage: tools/pr_cleanup.py --pr N [--manifest PATH] [--dry-run]
+
+The manifest (default <primary checkout>/.superpowers/pr-cleanup/N.json) names the worktree, the
+local branch and the scratch directories by exact absolute path. Nothing is derived or expanded.
+When any precondition is in doubt the path is skipped and the reason reported; nothing is retried
+and nothing is forced. Exit codes: 0 all listed paths gone (dry run: would go), 1 a path was
+skipped or failed, 2 no manifest, a refused manifest, or not a git checkout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import functools
+import json
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+KEYS = frozenset({"pr", "head", "worktree", "branch", "scratch", "ledger", "attempts"})
+WILDCARDS = "*?["
+DROPPED_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
+DROPPED_ENV.add("GIT_OBJECT_DIRECTORY")
+HEX = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+GONE = frozenset({"removed", "would remove"})
+EARLIER = "skipped: an earlier step did not succeed"
+real = os.path.realpath
+
+
+class Refused(Exception):
+    """The manifest or its paths cannot be trusted; nothing is touched."""
+
+
+class NoManifest(Exception):
+    """The manifest file does not exist."""
+
+
+class Unknown(Exception):
+    """An answer a precondition needs could not be read."""
+
+
+@dataclass(frozen=True)
+class Run:
+    code: int | None  # None: the command could not be run or timed out
+    out: str
+    err: str
+
+    @property
+    def ok(self) -> bool:
+        return self.code == 0
+
+    def failure(self) -> str:
+        return f"exit {self.code}" if self.code is not None else self.err
+
+
+@functools.cache
+def _which(tool: str) -> str | None:
+    return shutil.which(tool)
+
+
+def run(tool: str, args: Sequence[str], cwd: str | None = None) -> Run:
+    exe = _which(tool)
+    if exe is None:
+        return Run(None, "", f"{tool} is not available")
+    env = {k: v for k, v in os.environ.items() if k not in DROPPED_ENV}
+    try:
+        done = subprocess.run(
+            [exe, *args],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=300,
+            check=False,
+            cwd=cwd,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return Run(None, "", f"could not run {tool}: {exc}")
+    return Run(done.returncode, done.stdout, done.stderr)
+
+
+def contains(outer: str, inner: str) -> bool:
+    return inner == outer or inner.startswith(outer.rstrip(os.sep) + os.sep)
+
+
+# --- manifest -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Manifest:
+    pr: int
+    head: str
+    worktree: str
+    branch: str
+    scratch: tuple[str, ...]
+    ledger: str | None
+    attempts: tuple[tuple[str, str], ...]
+
+
+def check_path(label: str, value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise Refused(f"{label} is not a non-empty string")
+    if "\0" in value:
+        raise Refused(f"{label} contains a NUL")
+    if not os.path.isabs(value) or value.startswith("~"):
+        raise Refused(f"{label} is not an absolute path: {value!r}")
+    if any(c in value for c in WILDCARDS):
+        raise Refused(f"{label} contains a wildcard character: {value!r}")
+    if {".", ".."} & set(value.split(os.sep)):
+        raise Refused(f"{label} has a . or .. component: {value!r}")
+    return value
+
+
+def check_branch(value: object) -> str:
+    if not isinstance(value, str) or not value or value.startswith(("-", "@")) or "\0" in value:
+        raise Refused(f"branch is not a usable branch name: {value!r}")
+    verdict = run("git", ["check-ref-format", "--branch", value])
+    if not verdict.ok:
+        raise Refused(f"branch is not a valid branch name ({verdict.failure()}): {value!r}")
+    return value
+
+
+def check_attempts(value: object) -> tuple[tuple[str, str], ...]:
+    if not isinstance(value, list):
+        raise Refused("attempts is not a list")
+    pairs = []
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"run", "id"}:
+            raise Refused("each attempt must be an object with exactly run and id")
+        if not all(isinstance(v, str) for v in item.values()):
+            raise Refused("attempt run and id must be strings")
+        pairs.append((item["run"], item["id"]))
+    return tuple(pairs)
+
+
+def parse_manifest(text: str, pr: int) -> Manifest:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise Refused(f"invalid JSON: {exc}") from exc
+    if not isinstance(data, dict) or set(data) != KEYS:
+        raise Refused("keys must be exactly " + ", ".join(sorted(KEYS)))
+    number = data["pr"]
+    if isinstance(number, bool) or not isinstance(number, int) or number != pr:
+        raise Refused(f"pr must be the integer {pr}")
+    head = data["head"]
+    if not isinstance(head, str) or not HEX.fullmatch(head):
+        raise Refused("head must be 40 or 64 lowercase hex digits")
+    scratch = data["scratch"]
+    if not isinstance(scratch, list):
+        raise Refused("scratch is not a list")
+    paths = tuple(check_path("scratch entry", s) for s in scratch)
+    if len(set(paths)) != len(paths):
+        raise Refused("scratch has duplicate entries")
+    ledger = None if data["ledger"] is None else check_path("ledger", data["ledger"])
+    return Manifest(
+        pr=pr,
+        head=head,
+        worktree=check_path("worktree", data["worktree"]),
+        branch=check_branch(data["branch"]),
+        scratch=paths,
+        ledger=ledger,
+        attempts=check_attempts(data["attempts"]),
+    )
+
+
+def load_manifest(path: str, pr: int) -> Manifest:
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise NoManifest(path) from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Refused(f"cannot read the manifest: {exc}") from exc
+    return parse_manifest(text, pr)
+
+
+# --- repository facts -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Tree:
+    path: str
+    head: str
+    branch: str | None
+    locked: bool
+
+
+def parse_trees(text: str) -> list[Tree]:
+    trees = []
+    for block in text.split("\n\n"):
+        fields: dict[str, str] = {}
+        for line in block.splitlines():
+            key, _, value = line.partition(" ")
+            fields[key] = value
+        if "worktree" in fields:
+            branch = fields["branch"].removeprefix("refs/heads/") if "branch" in fields else None
+            trees.append(
+                Tree(fields["worktree"], fields.get("HEAD", ""), branch, "locked" in fields)
+            )
+    return trees
+
+
+def discover() -> tuple[str, list[Tree]]:
+    top = run("git", ["rev-parse", "--show-toplevel"])
+    listing = run("git", ["worktree", "list", "--porcelain"])
+    if not top.ok or not listing.ok:
+        why = (top if not top.ok else listing).failure()
+        raise Refused(f"not run from a checkout of a git repository ({why})")
+    trees = parse_trees(listing.out)
+    if not trees:
+        raise Refused("git lists no worktree")
+    return real(top.out.strip()), trees
+
+
+def check_relations(m: Manifest, caller: str, trees: list[Tree]) -> None:
+    own = real(m.worktree)
+    registered = [real(t.path) for t in trees]
+    if own not in registered:
+        raise Refused(f"worktree is not registered with this repository: {m.worktree}")
+    guarded = [registered[0], caller, *(p for p in registered if p != own)]
+    paths = [own, *(real(s) for s in m.scratch)]
+    for i, path in enumerate(paths):
+        for other in guarded:
+            if contains(path, other):
+                raise Refused(f"{path} is, or contains, the checkout {other}")
+        for other in paths[i + 1 :]:
+            if contains(path, other) or contains(other, path):
+                raise Refused(f"{path} and {other} are nested or equal")
+
+
+# --- preconditions --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Procs:
+    cwds: tuple[str, ...] = ()
+    skipped: int = 0
+    unknown: str = ""
+
+    def blocked(self, path: str) -> str | None:
+        if self.unknown:
+            return f"process working directories unknown: {self.unknown}"
+        if any(contains(real(path), cwd) for cwd in self.cwds):
+            return f"a process has its working directory inside {path}"
+        return None
+
+
+def _proc_cwd(pid: str) -> str | None:
+    """Return a pid's cwd, None for a vanished pid; raise PermissionError for another user."""
+    try:
+        return real(os.readlink(f"/proc/{pid}/cwd"))
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+def linux_cwds() -> tuple[list[str], int]:
+    cwds, skipped = [], 0
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            cwd = _proc_cwd(pid)
+        except PermissionError:
+            if os.stat(f"/proc/{pid}").st_uid == os.getuid():
+                raise
+            skipped += 1
+            continue
+        if cwd is not None:
+            cwds.append(cwd)
+    return cwds, skipped
+
+
+def macos_cwds() -> list[str]:
+    listing = run("lsof", ["-a", "-d", "cwd", "-F", "pn"])
+    if listing.code is None:
+        raise Unknown(listing.err)
+    lines = listing.out.splitlines()
+    if not listing.ok and not any(line.startswith("p") for line in lines):
+        raise Unknown(f"lsof {listing.failure()}")
+    return [real(line[1:]) for line in lines if line.startswith("n")]
+
+
+def gather_procs() -> Procs:
+    try:
+        if sys.platform == "darwin":
+            return Procs(cwds=tuple(macos_cwds()))
+        if sys.platform.startswith("linux"):
+            cwds, skipped = linux_cwds()
+            return Procs(cwds=tuple(cwds), skipped=skipped)
+        return Procs(unknown=f"unsupported platform {sys.platform}")
+    except (OSError, Unknown) as exc:
+        return Procs(unknown=str(exc))
+
+
+def merged_reasons(m: Manifest, caller: str) -> list[str]:
+    fetch = run("git", ["fetch", "origin", "main"], cwd=caller)
+    if not fetch.ok:
+        return [f"git fetch origin main failed: {fetch.failure()}"]
+    span = f"{m.head}..refs/remotes/origin/main"
+    log = run("git", ["rev-list", "--ancestry-path", "--parents", span], cwd=caller)
+    if not log.ok:
+        return [f"git rev-list failed: {log.failure()}"]
+    if any(m.head in line.split()[1:] for line in log.out.splitlines()):
+        return []
+    return ["unmerged head"]
+
+
+def head_reasons(m: Manifest, caller: str, tree: Tree) -> list[str]:
+    reasons = []
+    if tree.branch is not None and tree.branch != m.branch:
+        reasons.append(f"worktree is on branch {tree.branch}, not {m.branch}")
+    if tree.head != m.head:
+        mb = run("git", ["merge-base", "--is-ancestor", tree.head, m.head], cwd=caller)
+        if mb.code == 1:
+            reasons.append("worktree has commits not in the merged head")
+        elif not mb.ok:
+            reasons.append(f"git merge-base failed: {mb.failure()}")
+    return reasons
+
+
+def attempt_reasons(m: Manifest) -> list[str]:
+    if not m.attempts:
+        return []
+    if m.ledger is None:
+        return ["attempts are listed but no ledger: unsettled or unknown"]
+    reasons = []
+    try:
+        with contextlib.closing(
+            sqlite3.connect(Path(m.ledger).as_uri() + "?mode=ro", uri=True)
+        ) as db:
+            for run_id, attempt in m.attempts:
+                row = db.execute(
+                    "SELECT state FROM attempts WHERE run=? AND id=?", (run_id, attempt)
+                ).fetchone()
+                if row is None or row[0] == "active":
+                    reasons.append(f"attempt {run_id}/{attempt} is unsettled or unknown")
+    except sqlite3.Error as exc:
+        reasons.append(f"ledger cannot be read, attempts unsettled or unknown: {exc}")
+    return reasons
+
+
+def worktree_reasons(m: Manifest, caller: str, tree: Tree, procs: Procs) -> list[str]:
+    reasons = merged_reasons(m, caller)
+    status = run("git", ["status", "--porcelain"], cwd=m.worktree)
+    if not status.ok:
+        reasons.append(f"git status failed: {status.failure()}")
+    elif status.out.strip():
+        reasons.append("worktree has uncommitted or untracked files")
+    if tree.locked:
+        reasons.append("worktree is locked")
+    reasons += head_reasons(m, caller, tree)
+    reasons += attempt_reasons(m)
+    if (busy := procs.blocked(m.worktree)) is not None:
+        reasons.append(busy)
+    return reasons
+
+
+# --- archive --------------------------------------------------------------------------------
+
+
+def listing(root: str) -> dict[str, int | None]:
+    """Relative entry -> size (None for a directory), links not followed."""
+
+    def fail(exc: OSError) -> None:
+        raise exc
+
+    entries: dict[str, int | None] = {}
+    for here, dirs, files in os.walk(root, followlinks=False, onerror=fail):
+        for name in dirs + files:
+            full = os.path.join(here, name)
+            info = os.lstat(full)
+            entries[os.path.relpath(full, root)] = (
+                None if stat.S_ISDIR(info.st_mode) else info.st_size
+            )
+    return entries
+
+
+def archive_stop(src: str, dest: str) -> str | None:
+    """Return why the archive cannot start, or None."""
+    if os.path.islink(src):
+        return ".superpowers is a symbolic link"
+    if not os.path.isdir(src):
+        return ".superpowers is not a directory"
+    if os.path.lexists(dest):
+        return f"archive folder already exists: {dest}"
+    return None
+
+
+def archive(m: Manifest, primary: str, dry: bool) -> tuple[str, str | None]:
+    """Return the report line and, when the archive stops everything, the reason."""
+    src = os.path.join(m.worktree, ".superpowers")
+    dest = os.path.join(primary, ".superpowers", "archive", f"pr-{m.pr}-{m.head[:12]}")
+    if not os.path.lexists(src):
+        return "archive: nothing to archive", None
+    why = archive_stop(src, dest)
+    try:
+        if why is None:
+            before = listing(src)
+            count = sum(1 for size in before.values() if size is not None)
+            if dry:
+                return f"archive: would copy {count} files to {dest}", None
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(src, dest, symlinks=True)
+            if listing(dest) != before:
+                why = "the copy differs from the source in file list or sizes"
+    except OSError as exc:
+        why = f"copy failed: {exc}"
+    if why is not None:
+        return f"archive: refused: {why}", why
+    return f"archive: copied {count} files to {dest}, verified", None
+
+
+# --- removal --------------------------------------------------------------------------------
+
+
+def git_step(args: list[str], caller: str, dry: bool) -> str:
+    if dry:
+        return "would remove"
+    done = run("git", args, cwd=caller)
+    return "removed" if done.ok else f"failed: {done.failure()}"
+
+
+def scratch_step(path: str, procs: Procs, dry: bool) -> str:
+    if os.path.islink(path):
+        return "skipped: symbolic link, left untouched"
+    if not os.path.isdir(path):
+        return "skipped: not a directory"
+    if (busy := procs.blocked(path)) is not None:
+        return f"skipped: {busy}"
+    if dry:
+        return "would remove"
+    try:
+        shutil.rmtree(path)
+    except OSError as exc:
+        return f"failed: {exc}"
+    return "removed"
+
+
+def removals(
+    m: Manifest, caller: str, procs: Procs, dry: bool, blockers: list[str]
+) -> list[tuple[str, str]]:
+    steps: list[tuple[str, Callable[[], str]]] = [
+        (
+            f"worktree {m.worktree}",
+            lambda: git_step(["worktree", "remove", m.worktree], caller, dry),
+        ),
+        (f"branch {m.branch}", lambda: git_step(["branch", "-d", m.branch], caller, dry)),
+    ]
+    steps += [(f"scratch {s}", functools.partial(scratch_step, s, procs, dry)) for s in m.scratch]
+    results = []
+    stopped = bool(blockers)
+    for i, (label, step) in enumerate(steps):
+        if not stopped:
+            outcome = step()
+        else:
+            outcome = f"skipped: {'; '.join(blockers)}" if i == 0 and blockers else EARLIER
+        stopped = stopped or outcome not in GONE
+        results.append((label, outcome))
+    return results
+
+
+# --- report ---------------------------------------------------------------------------------
+
+
+def volume_dir(path: str) -> str:
+    while not os.path.isdir(path):
+        path = os.path.dirname(path)
+    return path
+
+
+def du_size(path: str) -> str:
+    if not os.path.lexists(path):
+        return "absent"
+    done = run("du", ["-sk", path])
+    if not done.ok or not done.out.split():
+        return f"du failed: {done.failure()}"
+    return done.out.split()[0]
+
+
+def snapshot(when: str, m: Manifest) -> None:
+    df = run("df", ["-k", volume_dir(m.worktree)])
+    print(f"df -k {when}:")
+    for line in df.out.splitlines() if df.ok else [f"df failed: {df.failure()}"]:
+        print(f"  {line}")
+    print(f"du -sk {when}:")
+    for path in (m.worktree, *m.scratch):
+        print(f"  {du_size(path)}  {path}")
+
+
+def clean(m: Manifest, caller: str, trees: list[Tree], dry: bool) -> int:
+    own = real(m.worktree)
+    tree = next(t for t in trees if real(t.path) == own)
+    procs = gather_procs()
+    snapshot("before", m)
+    if procs.skipped:
+        print(f"processes not inspected (other users): {procs.skipped}")
+    blockers = worktree_reasons(m, caller, tree, procs)
+    line = "archive: not attempted"
+    if not blockers:
+        line, refusal = archive(m, real(trees[0].path), dry)
+        if refusal is not None:
+            blockers.append(f"archive refused: {refusal}")
+    print(line)
+    results = removals(m, caller, procs, dry, blockers)
+    print("outcomes:")
+    for label, outcome in results:
+        print(f"  {label}: {outcome}")
+    snapshot("after", m)
+    return 0 if all(outcome in GONE for _, outcome in results) else 1
+
+
+def execute(pr: int, manifest: str | None, dry: bool) -> int:
+    caller, trees = discover()
+    path = manifest or os.path.join(real(trees[0].path), ".superpowers", "pr-cleanup", f"{pr}.json")
+    print(f"pr_cleanup: PR {pr}" + (" (dry run: nothing is removed)" if dry else ""))
+    print(f"manifest: {path}")
+    m = load_manifest(path, pr)
+    check_relations(m, caller, trees)
+    return clean(m, caller, trees, dry)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Clean up one merged PR (D628).")
+    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--manifest")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        return execute(args.pr, args.manifest, args.dry_run)
+    except NoManifest as exc:
+        print(f"no manifest: nothing is removed ({exc})")
+    except Refused as exc:
+        print(f"refused: {exc}")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
