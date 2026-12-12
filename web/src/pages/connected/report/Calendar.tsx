@@ -586,6 +586,7 @@ function TableDisclosure({
   }, []);
   return (
     <details
+      className="motion-none"
       ref={detailsRef}
       open={open}
       onToggle={(event) => {

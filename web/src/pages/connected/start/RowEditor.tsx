@@ -199,7 +199,7 @@ function RowItem({
   const [open] = useState(startOpen);
   const groups = [...new Set(fields.map((item) => item.group ?? ""))];
   return (
-    <details open={open || undefined} className="group/row min-w-0">
+    <details open={open || undefined} className="motion-none group/row min-w-0">
       <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 pr-24 text-small max-[480px]:min-h-11 [&::-webkit-details-marker]:hidden">
         <ChevronDown
           aria-hidden="true"

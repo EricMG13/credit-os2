@@ -706,6 +706,7 @@ it("opens the folded rows when an axis mark names one of them", () => {
       .getByText("Event 5")
       .closest("li"),
   ).toHaveFocus();
+  expect(more).toHaveClass("motion-none");
 });
 
 it("lays named values key above value when asked, for long keys", () => {

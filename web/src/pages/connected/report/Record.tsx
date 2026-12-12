@@ -482,7 +482,7 @@ function ModuleRecords({
         <details
           key={id}
           open={module ? true : undefined}
-          className="group/record min-w-0 border-t border-border-hairline py-2"
+          className="motion-none group/record min-w-0 border-t border-border-hairline py-2"
         >
           <summary className={SUMMARY}>
             {id ? moduleName(id, run.pathway) : "Unassigned calls"}
@@ -512,7 +512,7 @@ function ModuleRecords({
 function RecordedHashes({ run }: { run: PublishedRun }) {
   return (
     <section className={`${card} cs-mod-card`}>
-      <details className="group/record">
+      <details className="motion-none group/record">
         <summary className={SUMMARY}>
           Recorded file hashes
           <ChevronDown

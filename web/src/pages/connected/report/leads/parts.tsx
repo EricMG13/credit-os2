@@ -187,7 +187,7 @@ export function Disclosure({
   table: LeadTable;
 }) {
   return (
-    <details className="group min-w-0 rounded-ds-sm border border-border-hairline">
+    <details className="motion-none group min-w-0 rounded-ds-sm border border-border-hairline">
       <summary
         className={cx(
           "flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-ds-sm px-3 text-small font-medium text-text-primary",
@@ -1074,7 +1074,7 @@ export function DatedList({
         </ol>
       )}
       {rest.length > 0 && (
-        <details className="group min-w-0 border-t border-border-hairline">
+        <details className="motion-none group min-w-0 border-t border-border-hairline">
           <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-ds-xs text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2 sm:min-h-8">
             {`Show the other ${String(rest.length)} dated rows`}
           </summary>

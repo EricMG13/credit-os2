@@ -67,7 +67,11 @@ type SectionProps = { title: string; summary: string; open: boolean };
  */
 function Section({ title, summary, open, children }: SectionProps & { children: ReactNode }) {
   return (
-    <details name="context-section" open={open || undefined} className="group/section min-w-0">
+    <details
+      name="context-section"
+      open={open || undefined}
+      className="motion-none group/section min-w-0"
+    >
       <summary className="grid min-h-8 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 rounded-ds-md px-4 py-2 outline-focus-ring focus-visible:outline-2 focus-visible:-outline-offset-2 max-[480px]:min-h-11 sm:grid-cols-[15rem_minmax(0,1fr)_auto] [&::-webkit-details-marker]:hidden">
         <h3 className="text-body font-medium text-text-primary">{title}</h3>
         <span className="col-start-1 text-small text-text-secondary sm:col-start-2 sm:row-start-1">

@@ -44,7 +44,7 @@ export function ScreenerControls(p: {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {p.extraControls}
-        <details className="cs-cov-chooser">
+        <details className="cs-cov-chooser motion-none">
           <summary className={chooser} title="Customize columns">
             Columns ({p.activeIds.length})
           </summary>

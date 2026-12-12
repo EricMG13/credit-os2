@@ -142,7 +142,7 @@ export function RatingRegister({ table, href }: { table: Table; href: Href }) {
             ))}
           </div>
           {other.length > 0 && (
-            <details className="rounded-ds-sm border border-border-hairline p-3">
+            <details className="motion-none rounded-ds-sm border border-border-hairline p-3">
               <summary className="cursor-pointer text-small font-medium text-text-link">
                 Other rating records
               </summary>

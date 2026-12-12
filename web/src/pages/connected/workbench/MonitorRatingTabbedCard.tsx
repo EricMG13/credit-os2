@@ -319,7 +319,7 @@ function TransitionDatedTraces({
   onTrace?: TraceAction;
 }) {
   return (
-    <details>
+    <details className="motion-none">
       <summary className="cursor-pointer">Dated rating values and traces</summary>
       <ul>
         {pts.map((pt) => (
