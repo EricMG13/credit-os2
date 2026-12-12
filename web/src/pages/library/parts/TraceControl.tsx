@@ -1,8 +1,8 @@
 import { AlertTriangle, FileSearch02, InfoCircle } from "@untitledui/icons";
-import { useContext, type ComponentProps, type ReactNode } from "react";
+import { useContext, useId, type ComponentProps, type ReactNode } from "react";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { cx } from "@/utils/cx";
-import { RunContext } from "./RunContext";
+import { FindingsTraceOpener, RunContext } from "./RunContext";
 import { useSourcedTrace } from "./TraceCitations";
 import { traceState, type TraceState } from "./TraceParts";
 
@@ -29,6 +29,8 @@ export function TraceControl({
   label: string;
 }) {
   const run = useContext(RunContext);
+  const opener = useContext(FindingsTraceOpener);
+  const openerId = useId();
   const held = useSourcedTrace(
     run && trace != null && Object.hasOwn(run.traces, trace) ? run.traces[trace] : undefined,
   );
@@ -44,8 +46,10 @@ export function TraceControl({
       label={label}
       status={held ? traceState(held) : undefined}
       labelWithState={false}
+      expanded={opener === undefined ? undefined : opener === openerId}
       open={() => {
-        run.open(trace);
+        if (opener === undefined) run.open(trace);
+        else run.open(trace, openerId);
       }}
     />
   );
@@ -129,7 +133,7 @@ export function TraceButton({
   | {
       /** What pressing does: open the trace dialog (default). */
       opens?: "dialog";
-      expanded?: never;
+      expanded?: boolean;
     }
   | {
       /** Toggle an inline row, which announces no popup; `expanded` says whether it is open. */
@@ -153,7 +157,7 @@ export function TraceButton({
           else button?.removeAttribute("aria-description");
         }}
         aria-haspopup={opens === "dialog" ? "dialog" : undefined}
-        aria-expanded={opens === "inline" ? expanded : undefined}
+        aria-expanded={expanded}
         data-trace-state={state}
         onPress={open}
         className={cx(

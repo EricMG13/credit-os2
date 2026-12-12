@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import type { OutputEntry, PublishedRun } from "../publishedReport";
+import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import type { ReportView } from "../reportView";
+import { PublishedTraceProvider } from "./PublishedTrace";
 import { readMeasure } from "./forecastData";
 import { CaseFigure, ForecastHeader, ForecastStats } from "./ForecastHeader";
 
@@ -74,6 +75,47 @@ it("leads with the forward model's bottom line in its words, with one trace", ()
   );
   expect(tile.getByText("USD millions")).toBeInTheDocument();
   expect(tile.getByText("Forward credit model, delivered")).toBeInTheDocument();
+});
+
+it("tints the forward view's lead without tinting its continuation", () => {
+  const entry = forward("Net leverage falls to 3.05x.");
+  entry.sections[1]?.blocks.push({
+    type: "text",
+    line: 23,
+    end: 23,
+    text: "Cover stays above 3.01x.",
+  });
+  const snapshot: Snapshot = {
+    catalogue: { real: [] },
+    workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
+    chips: {},
+  };
+  render(
+    <PublishedTraceProvider
+      snapshot={snapshot}
+      folder={run.folder}
+      entries={[entry]}
+      route="forecast"
+    >
+      <ForecastHeader
+        run={run}
+        view={view([entry])}
+        preview={false}
+        handoff={entry}
+        cases={[]}
+        current={undefined}
+        onSelect={vi.fn()}
+        basis={[]}
+        hasModel
+      />
+    </PublishedTraceProvider>,
+  );
+  const tile = within(screen.getByRole("region", { name: "Forecast" }));
+  const source = tile.getByRole("button", { name: "Show sources for the forward view" });
+  fireEvent.click(source);
+  const owner = source.closest('[data-trace-item]:has([aria-expanded="true"])');
+  expect(owner).toContainElement(tile.getByText("Net leverage falls to 3.05x."));
+  expect(owner).not.toContainElement(tile.getByText("Cover stays above 3.01x."));
 });
 
 it("switches case from the header and marks a case with no leverage path", () => {

@@ -580,6 +580,7 @@ function HollowPassage({
         block.type === "text" ? (
           <p
             key={block.line}
+            data-trace-item
             className={cx(TRACE_HOST, "flex items-center gap-2 text-small text-text-secondary")}
           >
             Its basis is with the sources.
@@ -922,6 +923,7 @@ function GapWell({
 }) {
   return (
     <li
+      data-trace-item
       className={cx(
         TRACE_HOST,
         "grid grid-cols-[1.75rem_minmax(0,1fr)_1.75rem] items-start gap-3 border-t border-border-hairline py-3.5",

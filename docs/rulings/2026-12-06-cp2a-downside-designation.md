@@ -4,6 +4,7 @@
 EricMG13/credit-os2#465. Recorded here by the coordinator so the citations in code and in
 `METHODOLOGY-REVIEW.md` point at a file in the repository.
 **Date:** 2026-12-06
+**Amended by:** `docs/rulings/2026-12-12-qa-root-cause.md` (D-C5): CP-2G's forecast inputs carry `rate_increase` over CP-2G's own forward cash interest, with `rate_increase_base`.
 
 This record authorises no provider call and changes no cost cap. Stress design revision
 `5c6e61b` (`CP-2A_STRESS_DESIGN_CPOS.md`) stays CP-2A's selected method; nothing under

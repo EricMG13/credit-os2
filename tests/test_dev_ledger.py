@@ -555,7 +555,7 @@ def test_service_tier_safety_guardrails(tmp_path: Path) -> None:
     assert valid_route({"model": "gpt-6.2-sol", "effort": "xhigh"})
     assert valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "default"})
     assert not valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "fast"})
-    assert not valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "ultrafast"})
+    assert valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "ultrafast"})
 
     for route in (
         {"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "ultrafast"},
@@ -2267,3 +2267,20 @@ def test_link_escape_requires_confirm_and_nonblank_evidence_unknown_escape(tmp_p
     t3_cli(db, "import-records", "--rev", "main", cwd=repo)
     result = call(db, "link-escape", t3_git(repo, "rev-parse", "HEAD"), cwd=repo)
     assert result.returncode == 2 and "unknown escape" in result.stderr
+
+
+def test_valid_route_d625_truth_table() -> None:
+    from tools.dev_ledger import valid_route
+
+    sol_ultra = {"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "ultrafast"}
+    assert valid_route(sol_ultra)
+    assert not valid_route({**sol_ultra, "service_tier": "fast"})
+    assert not valid_route({**sol_ultra, "effort": "XHIGH"})
+    assert not valid_route({"model": "gpt-6-luna", "effort": "xhigh", "service_tier": "ultrafast"})
+    assert not valid_route({"model": "gpt-6-luna", "effort": "xhigh", "service_tier": "fast"})
+    assert not valid_route({"model": "gpt-6.3-astra", "effort": "xhigh"})
+    assert not valid_route({"model": "gpt-6.3-astra", "effort": "medium", "service_tier": "fast"})
+    assert valid_route({"model": "claude-fable-5-2", "effort": "medium"})
+    assert not valid_route({"model": "claude-fable-5-2", "effort": "low"})
+    for hybrid in ("gpt-6.3-astra-sol", "gpt-6.2-sol-astra", "claude-fable-sol"):
+        assert not valid_route({"model": hybrid, "effort": "xhigh", "service_tier": "ultrafast"})

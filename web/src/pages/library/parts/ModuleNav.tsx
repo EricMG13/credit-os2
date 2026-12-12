@@ -627,7 +627,7 @@ export function StageNav({
         onToggle={(event) => {
           if (!desktop) setOpen(event.currentTarget.open);
         }}
-        className="group/nav"
+        className="motion-none group/nav"
       >
         <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-ds-sm px-2 text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2 max-[480px]:min-h-11 lg:hidden [&::-webkit-details-marker]:hidden">
           <span>Modules in this run · {count}</span>

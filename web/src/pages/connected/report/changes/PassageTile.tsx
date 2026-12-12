@@ -12,7 +12,7 @@ export const LINK =
 /** One written paragraph with its single trace control; a paragraph that cites a source is a link instead. */
 function ParagraphLine({ text, href, noun }: { text: string | null; href: string; noun: string }) {
   return (
-    <div className="flex items-start justify-between gap-3">
+    <div data-trace-item className="flex items-start justify-between gap-3">
       {text === null ? (
         <a className={LINK} href={href}>
           Read this {noun} in Evidence

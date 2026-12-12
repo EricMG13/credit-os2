@@ -70,7 +70,7 @@ function CommentaryParagraph({
   const finding = readFinding(block.text);
   const lead = "lead" in finding ? finding.lead : null;
   return (
-    <div className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3`}>
+    <div data-trace-item className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3`}>
       <ShapedNarrative
         body={finding.body}
         lead={lead}

@@ -2,9 +2,9 @@ import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
 import { GapPanel } from "@/components/gap/GapPanel";
 import { sourceCitationNote, sourceFileLinks } from "./sourceFiles";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { BottomLine } from "../library/parts/BottomLine";
-import { RunContext } from "../library/parts/RunContext";
+import { FindingsTraceOpener, RunContext, useFindingsTrace } from "../library/parts/RunContext";
 import { TraceControl, TRACE_HOST } from "../library/parts/TraceControl";
 import { TraceDrawer } from "../library/parts/TraceDrawer";
 import type { Trace, TreeNode } from "../library/slice";
@@ -634,7 +634,11 @@ export function PublishedTable({
       </thead>
       <tbody>
         {table.rows.map((row) => (
-          <tr key={row.line} className={`${TRACE_HOST} border-t border-border-hairline align-top`}>
+          <tr
+            key={row.line}
+            data-trace-item={sources ? true : undefined}
+            className={`${TRACE_HOST} border-t border-border-hairline align-top`}
+          >
             {columns.map((column) => (
               <td
                 key={column}
@@ -872,7 +876,7 @@ export function FindingParagraph({
   );
 
   return (
-    <div className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
+    <div data-trace-item className={`${TRACE_HOST} flex items-start justify-start gap-3`}>
       {needsLeadEvidenceLink ? (
         <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
           {narrative}
@@ -977,6 +981,7 @@ const CONFIDENCE_MARK_TRACE = "module-confidence";
 function ConfidenceMark({ value, band, trace }: { value: number; band: string; trace?: string }) {
   return (
     <div
+      data-trace-item
       className="grid w-24 shrink-0 justify-items-center gap-1"
       role="group"
       aria-label="Confidence score"
@@ -1012,6 +1017,7 @@ function FindingsSummary({
   if (!summary || containsReference(summary.bottomLine)) return null;
   return (
     <BottomLine
+      traceItem
       level="h3"
       marker={marker}
       text={{
@@ -1264,6 +1270,7 @@ function BottomLinePassage({
       <div className={beside ? "grid min-w-0 gap-4 lg:grid-cols-12" : "grid min-w-0"}>
         <div className={beside ? "min-w-0 lg:col-span-8" : "min-w-0"}>
           <BottomLine
+            traceItem
             level="h2"
             marker={marker}
             lead={
@@ -1323,7 +1330,7 @@ function BottomLineContinuation({
   }
   if (section.blocks.length < 2) return null;
   return (
-    <details className="rounded-lg border border-border-hairline bg-surface-card px-5 py-3">
+    <details className="motion-none rounded-lg border border-border-hairline bg-surface-card px-5 py-3">
       <summary className="cursor-pointer font-medium">
         {overviewLabel ?? (entry.output.module === "CP-1B" ? "Earnings view" : "Credit view")},
         continued
@@ -1439,23 +1446,28 @@ function findingsEvidence(
   return { traces, summary, summaryTrace };
 }
 
-function FindingsTraceDrawer({
-  trace,
+function FindingsTraceHost({
+  traces,
   folder,
-  onClose,
+  children,
 }: {
-  trace: Trace | null | undefined;
+  traces: Readonly<Record<string, Trace>>;
   folder: string;
-  onClose: () => void;
+  children: ReactNode;
 }) {
-  if (!trace) return null;
+  const { run, trace, openerId, close } = useFindingsTrace(traces);
   return (
-    <TraceDrawer
-      trace={trace}
-      evidenceHref={evidenceHref(folder, trace.evidenceItem)}
-      isOpen
-      onClose={onClose}
-    />
+    <RunContext.Provider value={run}>
+      <FindingsTraceOpener.Provider value={openerId}>{children}</FindingsTraceOpener.Provider>
+      {trace && (
+        <TraceDrawer
+          trace={trace}
+          evidenceHref={evidenceHref(folder, trace.evidenceItem)}
+          isOpen
+          onClose={close}
+        />
+      )}
+    </RunContext.Provider>
   );
 }
 
@@ -1491,7 +1503,6 @@ export function ReportFindings({
   figureTableLines?: readonly number[];
   chartsDrawn?: boolean;
 }) {
-  const [activeTrace, setActiveTrace] = useState<string | null>(null);
   const { sections, groups, figuresAt, drawnBottomLine } = findingsLayout(
     entry,
     figureTableLines,
@@ -1516,7 +1527,6 @@ export function ReportFindings({
     afterBottomLine,
     pathway: run.pathway,
   });
-  const active = activeTrace === null ? null : traces[activeTrace];
   const records = overview ? [] : recordSections(entry.sections, entry);
   if (!sections.length && !summary)
     return (
@@ -1544,7 +1554,7 @@ export function ReportFindings({
   );
   const drawn = renderFindingGroups(groups, drawSection, summary, beforeLimitations, figuresAt);
   return (
-    <RunContext.Provider value={{ traces, open: setActiveTrace }}>
+    <FindingsTraceHost traces={traces} folder={run.folder}>
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
         <FindingsSummary
           summary={summary}
@@ -1557,13 +1567,6 @@ export function ReportFindings({
         {drawn}
         <RecordsCard run={run} entry={entry} records={records} />
       </div>
-      <FindingsTraceDrawer
-        trace={active}
-        folder={run.folder}
-        onClose={() => {
-          setActiveTrace(null);
-        }}
-      />
-    </RunContext.Provider>
+    </FindingsTraceHost>
   );
 }

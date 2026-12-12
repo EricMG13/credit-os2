@@ -772,6 +772,7 @@ function RankedColumn({
           const name = `${title}, ${rank === undefined ? "place" : "rank"} ${String(rank ?? at + 1)}`;
           return (
             <li
+              data-trace-item
               key={item?.line ?? `empty-${String(at)}`}
               className={cx(
                 "grid min-w-0 content-start gap-2 rounded-ds-sm border border-l border-border-subtle p-3",

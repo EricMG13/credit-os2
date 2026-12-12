@@ -75,7 +75,7 @@ function CompactFeed({ entries, initial }: { entries: Entry[]; initial: Readonly
       <ul>{rows(newest, true)}</ul>
       {earlier.length > 0 && (
         // The summary keeps its native triangle (no display override): it reads as a control that opens.
-        <details className="border-t border-border-hairline">
+        <details className="motion-none border-t border-border-hairline">
           <summary className="w-fit cursor-pointer rounded-ds-xs py-1.5 text-small font-medium text-text-link outline-focus-ring marker:text-text-tertiary focus-visible:outline-2 focus-visible:outline-offset-2">
             {`Earlier events (${String(earlier.length)})`}
           </summary>

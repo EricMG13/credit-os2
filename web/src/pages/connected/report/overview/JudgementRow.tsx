@@ -106,7 +106,7 @@ function HeldColumns({
 function Words({ run, entry, passage }: Drawn) {
   if ("table" in passage)
     return (
-      <details className="group min-w-0">
+      <details className="motion-none group min-w-0">
         <summary className="inline-flex min-h-8 items-center gap-1 cursor-pointer list-none [&::-webkit-details-marker]:hidden text-small font-medium text-text-primary">
           Read the module's text
           <ChevronDown
@@ -154,6 +154,7 @@ function Passages({
           {passages.map((passage, index) => (
             <li
               key={passage.line}
+              data-trace-item
               className={cx(
                 "flex min-w-0 flex-col gap-2 rounded-ds-sm border p-3.5",
                 cardClassName ?? "border-border-hairline bg-surface-card",

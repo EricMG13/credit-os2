@@ -315,7 +315,7 @@ function HowToLift({
   const canLeaveOut = leaveOut(group, choice.requested, choice.modules) !== null;
   if (!fixes.length && !canLeaveOut) return null;
   return (
-    <details className="group/opener min-w-0">
+    <details className="motion-none group/opener min-w-0">
       <Opener>How to lift it</Opener>
       <div className="mt-2 grid gap-2">
         {fixes.map((fix) => (
@@ -444,7 +444,7 @@ function LimitsToDecide({
         </div>
         {/* What needs no decision sits beside the heading; opened, it takes the full width. */}
         {passive.length > 0 && (
-          <details className="group/opener text-small text-text-small-strong open:basis-full">
+          <details className="motion-none group/opener text-small text-text-small-strong open:basis-full">
             <Opener>{`No action needed (${String(passive.length)})`}</Opener>
             <ul className="mt-1 mb-2 list-disc space-y-1 pl-5">
               {passive.map((item) => (
@@ -790,7 +790,7 @@ function EverythingSubmitSends({
   const empty = inputBlocks.filter(({ group }) => allNotGiven(group)).length;
   const count = 4 + inputBlocks.length;
   return (
-    <details className="group min-w-0">
+    <details className="motion-none group min-w-0">
       <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 outline-focus-ring hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-6 [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-2 text-body font-medium text-text-primary">
           <ChevronDown

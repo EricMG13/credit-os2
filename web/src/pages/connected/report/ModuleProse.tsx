@@ -189,7 +189,7 @@ export function DrawingGapTile({
           </Button>
         );
         return (
-          <div key={block.line} className={`${TRACE_HOST} flex items-start gap-2`}>
+          <div key={block.line} data-trace-item className={`${TRACE_HOST} flex items-start gap-2`}>
             <div className="min-w-0 flex-1">
               {text && statedGapLabel(text) ? (
                 <GapNote>{words}</GapNote>

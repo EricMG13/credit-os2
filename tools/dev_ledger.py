@@ -652,11 +652,18 @@ def valid_route(route: object) -> bool:
     model_parts = model_name_parts(route["model"])
     effort = str(route["effort"])
     service_tier = route.get("service_tier", "default")
+    capped = "astra" in model_parts or "fable" in model_parts
     if service_tier in ("fast", "ultrafast") and (
         "astra" in model_parts or effort.lower() == "xhigh"
     ):
-        return False
-    if "astra" in model_parts or "fable" in model_parts:
+        # D625: Sol alone may run xhigh, and only on ultrafast; Astra and Fable never do.
+        return (
+            not capped
+            and service_tier == "ultrafast"
+            and "sol" in model_parts
+            and effort == "xhigh"
+        )
+    if capped:
         return effort in ("medium", "high")
     return True
 

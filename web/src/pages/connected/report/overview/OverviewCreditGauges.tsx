@@ -86,6 +86,7 @@ function CovenantTest({
   return (
     <div
       data-covenant
+      data-trace-item
       className="relative flex flex-col gap-2 rounded-ds-lg border border-border-hairline bg-surface-card p-4 shadow-card"
     >
       <div className="flex items-start justify-between gap-2">

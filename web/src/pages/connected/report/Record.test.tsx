@@ -118,6 +118,7 @@ describe("a module's record", () => {
       name: "Financial foundation: Synthetic adapter responses",
     });
     expect(within(calls).getByRole("columnheader", { name: "Adapter status" })).toBeVisible();
+    expect(calls.closest("details")).toHaveClass("motion-none");
   });
 
   it("gives two modules' call tables two names, not two regions called Table", () => {

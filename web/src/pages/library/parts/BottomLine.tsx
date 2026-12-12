@@ -15,16 +15,19 @@ export function BottomLine({
   level,
   lead,
   marker,
+  traceItem,
 }: {
   text: BottomLineText;
   level: Level;
   lead?: ReactNode;
   /** A supplied marker replaces the decorative dot. Null leaves the space empty. */
   marker?: ReactNode;
+  traceItem?: boolean;
 }) {
   const Lead = level;
   return (
     <section
+      data-trace-item={traceItem || undefined}
       aria-label={text.label}
       className={cx(
         TRACE_HOST,

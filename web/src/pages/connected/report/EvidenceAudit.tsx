@@ -37,7 +37,7 @@ export function EvidenceAuditDetails({
       onToggle={(event) => {
         setOpen(event.currentTarget.open);
       }}
-      className="min-w-0 lg:col-span-12"
+      className="motion-none min-w-0 lg:col-span-12"
     >
       <summary className="cursor-pointer rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-focus">
         Audit records

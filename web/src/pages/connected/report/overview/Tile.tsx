@@ -65,6 +65,7 @@ export function Tile({
   title,
   trace,
   tone = "plain",
+  traceItem,
   head = "default",
   as = "h3",
   className,
@@ -79,6 +80,7 @@ export function Tile({
   kicker?: ReactNode;
   title?: ReactNode;
   trace?: ReactNode;
+  traceItem?: boolean;
   tone?: keyof typeof TONES;
   head?: "default" | "small";
   as?: "h2" | "h3";
@@ -92,6 +94,7 @@ export function Tile({
       tabIndex={id === undefined ? undefined : -1}
       aria-label={label || undefined}
       data-tone={tone}
+      data-trace-item={(traceItem ?? Boolean(trace)) || undefined}
       className={cx(
         "cs-report-tile flex min-w-0 flex-col gap-4 rounded-ds-lg border p-5 sm:p-6",
         id !== undefined &&

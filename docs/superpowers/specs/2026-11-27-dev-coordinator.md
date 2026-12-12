@@ -1,5 +1,5 @@
 # Credit OS2 development coordinator
-Revised operating specification · 27 November 2026, amended 1 and 2 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
+Revised operating specification · 27 November 2026, amended 1, 2 and 12 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
 
 Use subscription access by default for development workers and reviewers. Use the model routes
 in [Model routes](#model-routes) on Codex, Claude and Antigravity when those clients are selected.
@@ -11,83 +11,139 @@ If the approved route cannot be verified, bounded or run within capacity, queue 
 
 1. Type `/dev <outcome>` or “start the development loop”. The coordinator identifies repository, checkout, remote base, active spec, relevant rulings, current behavior and intended deliverable. If several projects or decisions fit, it names the ambiguity. Read-only research, design exploration and spec requests may end with their requested output. Ordinary questions do not start writers.
 2. Before building, show one spec revision and its associated plan revision together. State the intended user outcome, scope, acceptance examples, known limitations, decisions already made, delivery slices, development time/spend ceiling, each permitted route's launch mode and speed tier, and who authorizes merge. Record explicit approval of that pair. “Explain D-04” is always read-only. Approval of an earlier version cannot authorize changed product meaning or a larger budget.
-3. After approval, the coordinator applies its recommended reversible choices, dispatches only independent work, verifies, fixes and seeks owner authorization for merge. It answers side questions without interrupting independent work. A material change of scope, financial meaning, permission or ceiling pauses only dependent work until the owner approves the delta. A pause from the owner stops new dispatch and checkpoints active work.
+3. After approval, the coordinator applies its recommended reversible choices, dispatches only independent work, verifies, fixes and seeks owner authorization for merge. Plan review is the "Plan review" route of [Model routes](#model-routes), run once per plan revision, before the first dispatch. It answers side questions without interrupting independent work. A material change of scope, financial meaning, permission or ceiling pauses only dependent work until the owner approves the delta. A pause from the owner stops new dispatch and checkpoints active work.
 4. Use the current project’s task reviewer, fix limits and independent integrated review. Give workers the approved example, relevant context, owned scope and return destination. One writer per slice. The coordinator alone updates shared records. Preserve required reviews, exact amounts and missing-versus-zero behavior. Provider availability is checked per client and environment.
-   A Codex worker with a speed tier is launched only through `tools/dev_dispatch.py
-   --service-tier priority|ultrafast`; native Codex-chat subagents are for untiered routes. A
-   reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a disposable
-   worktree. `accept` applies only to builder attempts. Reserve an attempt launched outside
-   `dev_dispatch.py` (a native Codex-chat or OpenChamber child agent, or an xloop call) with
+   Every Codex worker is launched through `tools/dev_dispatch.py`, with
+   `--service-tier priority|ultrafast` where the route has a tier; native agents are for Claude
+   roles only. A reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a
+   disposable worktree. `accept` applies only to builder attempts. Reserve an attempt launched outside
+   `dev_dispatch.py` (a native Claude or OpenChamber child agent) with
    `tools/dev_ledger.py launch ... --role builder|reviewer`. `dev_dispatch.py` reserves its own
    attempt, including an owner-approved separate worker session's, so never reserve that attempt
-   again. Xloop reviewer and inspector attempts
-   use `--role reviewer`. The tier is not stored in the policy file. Use one run per approved base.
-   In Codex, use native subagents for untiered routes from the coordinating chat so the owner can
-   follow their work on its Sub-agents page. The approval card identifies where the owner can watch workers. Use a
+   again. The tier is not stored in the policy file. Use one run per approved base.
+   In Codex, dispatch every worker through `tools/dev_dispatch.py` from the coordinating chat. The
+   approval card identifies where the owner can watch workers. Use a
    separate worker session only with the owner's approval of ledger and artifact visibility for
    that work.
    In OpenChamber, use native child agents attached to the coordinator chat when that launch
    control can enforce the approved route. Record each child's session ID and attempt ID in the
    shared ledger. A separate OpenChamber worktree session remains an option when explicitly
    approved; the card identifies how the owner will follow it and where the evidence will appear.
-5. The approval card carries one line, `xloop: yes/no`, which the owner answers on the card; there
-   is no separate question. An unanswered line means no. With yes, the run follows
-   [xloop stage](#xloop-stage).
 
 ### Model routes
 
 The owner approves routes on the card. Use subscription access by default. A route names the
-client, model, effort, role, launch mode and speed tier. A role moves to its fallback route only
-for capacity or a refused dispatch, never for a failed gate.
+client, model, effort, role, launch mode and speed tier. This table is the only copy of the routes;
+other files link here. A Gemini id carries its effort. "(c)" means the same model on the second
+Claude account (`~/.claude-c`). Fallbacks are tried left to right.
 
-| Role | Route | Launch and limits |
+| Role | Primary (model, effort, tier) | Fallbacks, in order |
 |---|---|---|
-| `mx-feature` and every fix-round writer | Codex `gpt-6.2-sol`, high, ultrafast | `dev_dispatch.py --service-tier ultrafast`; Sol always uses ultrafast. |
-| `mx-scaffold` | Codex `gpt-6-luna`, medium, owner tier `fast` | `dev_dispatch.py --service-tier priority`; raw Codex commands use `-c service_tier="priority"`. |
-| Terra writer, where a role needs it | Codex `gpt-6.1-terra`, effort and tier as approved on the card | Use only for the role that needs it. |
-| Fallback writer | Claude Sonnet 5.5, low for scaffold and medium for feature | Use only when Codex capacity is out or Codex refuses the dispatch, never because a gate failed. |
-| Task review, every code task | Codex `gpt-6.2-sol`, xhigh, ultrafast; and Claude Opus 5.5 `mx-precise`, high | Both review the same candidate. If Codex is unavailable, its review waits and the owner is asked; Opus does not replace it. |
-| Sensitive diff review | Claude `mx-adversary`, Opus 5.5, xhigh | Run on sensitive diffs only. |
-| Ordering and state-transition review | Claude `mx-invariants`, Opus 5.5, high | When correctness depends on interleaving. If Opus is unavailable, the work waits and the owner is asked. |
-| Root cause after a failed first fix round | `mx-autonomous`, Opus 5.5, high; then a fresh Sol writer | The autonomous reviewer writes the root cause and smallest fix plan. There is no further fix round; open findings go to the owner. If Opus is unavailable, the work waits and the owner is asked. |
-| Plan review with xloop yes | Codex `gpt-6.3-astra`, medium, standard | Gemini is skipped (D501). It runs today through xloop's one-model-per-vendor config; only the per-role config waits for O8 (Plan 4). |
-| Plan review with xloop no | Claude `mx-advisor`, Opus 5.5, high; when Codex hosts, `/advisor` runs `.codex/agents/mx-advisor.toml`: Codex `gpt-6.3-astra`, medium, standard (D601) | Read-only plan critique. |
-| xloop code inspection | Claude Opus 5.5, medium; Codex `gpt-6.3-astra`, high, standard | Takes effect with Plan 4. |
-| Pre-merge review | Claude Fable 5.2 `mx-architect`, high; Codex `gpt-6.3-astra`, high, standard; Gemini `gemini-4-neon-xhigh` | Three read-only reviewers. |
-| Development documents | Claude Fable 5.2 `mx-architect`, medium | If Fable usage is out, use Opus 5.5 xhigh and note the fallback in the report. |
+| Writer, `mx-feature` (fix rounds included) | `gpt-6.2-sol`, high, ultrafast | `gpt-6.1-terra` high, fast → `claude-sonnet-5-5` medium → Sonnet (c) → `gemini-4-carbon-high` |
+| Writer, `mx-scaffold` | `gpt-6-luna`, medium, fast (`priority`) | `gpt-6.1-terra` medium, fast → `claude-sonnet-5-5` low → Sonnet (c) → `gemini-4-hydrogen-low` |
+| Task review A (`mx-precise` role) | `gpt-6.2-sol`, xhigh, ultrafast | `gpt-6.1-sol` xhigh → none (slot B must stand) |
+| Task review B (`mx-precise` role) | `gemini-4-neon-xhigh` | `claude-opus-5-5` high (agent file `mx-precise`) → Opus high (c) → `gpt-6.3-astra` high, default |
+| Invariant review (`mx-invariants`) | `gemini-4-neon-high` | `claude-opus-5-5` high (agent file `mx-invariants`) → Opus high (c) → `gpt-6.3-astra` high, default |
+| Sensitive review (`mx-adversary`) | `claude-opus-5-5`, xhigh | Opus xhigh (c) → `gemini-4-neon-xhigh` → `gpt-6.3-astra` high, default |
+| Root cause (`mx-autonomous`) | `claude-opus-5-5`, high | Opus high (c) → `gemini-4-neon-xhigh` → `gpt-6.3-astra` high, default |
+| Plan review | `gpt-6.3-astra`, medium, default | `gpt-6.2-astra` medium → `gemini-4-neon-xhigh` → `claude-opus-5-5` high (`mx-advisor`) |
+| PR review, combined pass 1 (D626) | `gpt-6.3-astra`, high, default | `gpt-6.2-astra` high → none |
+| PR review, combined pass 2 (D626) | `gemini-4-neon-xhigh` | `gemini-4-neon-high` → none |
+| Pre-merge, Claude seat (D539) | `claude-fable-5-2`, high | Fable high (c) → `claude-opus-5-5` xhigh (owner, 2026-11-26) |
+| Documents (`mx-architect`) | `claude-fable-5-2`, medium | Fable medium (c) → `claude-opus-5-5` xhigh → `gpt-6.3-astra` high, default → `gemini-4-neon-xhigh` |
 
-A High or Medium finding from any pre-merge reviewer reopens review. A failed Gemini run is
-reported as a gap for the owner; no substitute is used.
+Rules that govern the table:
 
-Astra never writes. The previous Astra generation is not admissible for anything new. Owner-selected
-routes are never rolled back automatically. xloop per-role routes are pending O8 and are not live
-until the owner runs O8. Records write `standard`, `fast` and `ultrafast` in `route=`; launch flags
-use catalogue ids, where `fast` is `priority`.
+1. **Vendor skip (D633, D637).** A judging role never falls back to the vendor that wrote the thing
+   under review. Judging roles are every reviewer, root cause (`mx-autonomous`) and `mx-adversary`.
+   At dispatch the coordinator passes over every fallback entry of that vendor. With a Codex writer
+   that means the Astra entries of task review B, invariants, `mx-adversary` and root cause; with a
+   Fable-written plan, the Opus entry of plan review. Task review A (Sol on Sol-written code) is the
+   owner's primary under D625, not a fallback, so the rule does not remove it.
+   **Exception (D637, the owner's words: "if there is no usage from another provider. then same vendor
+   is ok."):** when every other-provider entry in the role's chain is exhausted or refusing under the
+   D632 [usage check](#usage-check-and-switching), the passed-over same-vendor entry may be used. An `unknown` reading is not
+   exhausted. The ledger records the attempt as a same-vendor fallback, and the PR body flags it.
+   The rule and the exception read the same for every judging role.
+2. **Writers (D634).** No writer route is ever an Astra or a Fable model, on any client. Opus agents
+   still write no code.
+3. **Task review pair (D625).** A task review is done when slot A and slot B have both returned, and at
+   least one of them is from a vendor other than the writer's. If slot B has no route left, the task is
+   built, not done; the coordinator queues it and tells the owner. Sol alone never closes a review of
+   Codex-written code. Under the rule 1 exception slot B may be a same-vendor route (Astra high); the
+   review then closes without another vendor, recorded and flagged as rule 1 says.
+4. **Where they launch (D625).** A Claude agent file cannot run a Gemini model. So `~/.claude/agents/mx-precise.md`
+   and `mx-invariants.md` stay as they are, as the Opus fallbacks, and the Neon primaries and every
+   Codex route launch through `tools/dev_dispatch.py`. Claude-native roles (`mx-adversary`,
+   `mx-autonomous`, `mx-architect`, `mx-advisor`, the Opus fallbacks) launch as native agents and are
+   bound to a reserved attempt with `tools/dev_claude_activity.py`, as today.
+5. **PR review set (D626).** Every code PR gets `/code-review`, combined pass 1 and combined pass 2.
+   A sensitive PR (money, ordering/concurrency, security, auth, secrets, trust boundaries) also gets
+   `/security-review`. The combined prompt is one fixed text that asks for correctness and requirement
+   gaps and names security, auth, secrets and trust boundaries by those words.
+6. **Pre-merge (D539) and D626 together (D636, owner).** The Astra-high and Neon-xhigh seats of the
+   D539 pre-merge review are the same runs as combined passes 1 and 2: one Astra pass and one Neon
+   pass per PR, next to the Fable pre-merge review and `/code-review`. They run read-only on the PR
+   diff, with the combined prompt, and again only when the candidate changes. The Claude seat is
+   `mx-architect` running `adversarial-reviewer`. A seat with no route left is a named gap in the PR
+   body; it is never filled by a second run of another seat's vendor.
+7. **Reading the result.** A High or Medium from any reviewer reopens review; nothing else does.
+8. **Fallback use.** A fallback is used only under [Usage check and switching](#usage-check-and-switching) (D632). Every route a run may use,
+   primary or fallback, is on the approval card and in the dispatch policy. A route not in the policy is
+   queued, not dispatched.
 
-### xloop stage
+Plan review is the "Plan review" route of the table, run once per plan revision, before the first
+dispatch. A role moves to a fallback only under [Usage check and switching](#usage-check-and-switching), never because a gate failed. The dispatcher does not admit the previous Astra generation today. The `gpt-6.2-astra`
+fallbacks in the table are queued, not dispatched, until an owner ruling admits them (rule 8).
+Owner-selected routes are never rolled back automatically. Records write `standard`, `fast` and
+`ultrafast` in `route=`; launch flags use catalogue ids, where `fast` is `priority`.
 
-xloop is a cross-vendor review loop installed outside this repository. When the card says
-`xloop: yes`, the coordinator runs it as one of its own stages; xloop adds no second coordinator,
-ledger or approval, and nothing here depends on xloop being installed. Without it, or with no,
-the run proceeds as before.
+### Usage check and switching
 
-1. **Plan review.** When Claude hosts, Codex `gpt-6.3-astra` reviews the plan at medium effort and standard tier. When Codex hosts, Claude Opus 5.5 reviews it; when Antigravity hosts, Claude Opus 5.5 and Codex `gpt-6.3-astra` review it in parallel.
-   Gemini is skipped (D501). It runs today through xloop's one-model-per-vendor config; only per-role routing waits for O8. The coordinator consolidates the findings into one
-   final plan before any writer is dispatched; a final plan that differs from the approved one is a
-   new plan revision and needs the owner's approval. This review replaces `/advisor` on that plan.
-2. **Code inspection.** After the build, Claude or Codex, whichever did not build, inspects the
-   code; Codex inspects code built by Gemini. Gemini never inspects code. The inspection runs
-   before the independent integrated review and does not replace it.
-3. **Ledger and ceiling.** Each xloop reviewer or inspector call is reserved and recorded in the
-   shared run ledger as a reviewer attempt with its role, client, requested and observed model and
-   effort, and attempt ID. It counts against the card's worker ceiling.
-4. **Routes.** xloop calls use the [Model routes](#model-routes) approved on the card; per-role
-   routes take effect with Plan 4 after the owner runs O8.
-5. **Launch mode.** xloop's runner starts separate CLI processes (`claude -p`, `codex exec`,
-   `agy -p`). The card names this launch mode and the owner accepts it per run, as for any
-   separate worker session.
-6. **Experiments.** xloop reviews are excluded from reviewer-route experiments unless the owner
-   approves otherwise.
+- Before each dispatch the coordinator reads remaining usage for the route's provider and account.
+  Accounts covered: Codex, Gemini (`agy`), Claude, and the second Claude account (`~/.claude-c`).
+- Switch conditions, exactly two: the lowest remaining fraction across that account's windows is under
+  0.10; or the provider refuses the launch with a quota or capacity error recognised for that client.
+  Any other failure is a failed attempt, not a switch.
+- `unknown` is never read as "plenty" or as "exhausted". The dispatch goes to the primary, the ledger
+  records `usage: unknown`, and only a refusal can then cause a switch.
+- Switch order: another account of the same model first; then the role's next fallback in the
+  [Model routes](#model-routes) table, after the vendor-skip rule. Each candidate gets the same usage check.
+- Same-vendor fallback (D637): for a judging role, once every other-provider entry in the chain has
+  read under 0.10 or refused, the passed-over same-vendor entry becomes eligible. Its `route_switch`
+  record carries `same_vendor_fallback: true` with the readings or refusals that exhausted the others,
+  and the coordinator puts a line in the PR body naming the role and route.
+- A switch is a new attempt with a new attempt ID, never a model change inside a running worker.
+- No route left: the work is queued and the owner is told. Nothing is dispatched outside the policy.
+- Account credentials are used in place; no token is copied, logged or written to the ledger.
+
+### Coordinator launch and contract
+
+Launch:
+
+- After the owner approves the spec and plan pair, the planning session starts the coordinator in a new
+  session whose start prompt gives the approved files' absolute paths and digests and sets `/goal` to the
+  plan's done line: every slice is a PR that is merge-ready with the PR manager, or a global change handed to the owner as a printed diff, and each slice's answer key passes.
+- If the client cannot run `/goal` from a start prompt, the planning session prints the exact line for
+  the owner to type and says so.
+- The planning session archives itself only after it has seen the coordinator's first ledger record for
+  the run. If it cannot archive itself, it says so and stops working.
+
+Contract:
+
+- (a) The coordinator is the only session that notifies or talks to the owner. Sub-sessions and workers
+  report to it and ask the owner nothing.
+- (b) It resolves sub-session issues and open items itself, within the rulings, and records each ruling
+  with a decision ID. The existing owner-only list is unchanged (product or financial meaning, access,
+  spend, exhausted recovery, merge).
+- (c) Every update lists decisions ranked by impact, then plan progress and task progress in percent.
+  Percent is counted from the ledger: tasks accepted over tasks planned, and slices merge-ready, or
+  handed to the owner as a printed global diff, over slices planned. It is never estimated.
+- (d) It grills the owner only for a decision that is hard to reverse or genuinely unclear.
+- (e) It hands each ready PR to the PR manager with the candidate SHA, base SHA and cleanup manifest.
+  The coordinator writes the cleanup manifest at `<primary checkout>/.superpowers/pr-cleanup/<PR number>.json`
+  when it hands a PR to the PR manager. It never merges.
+- (f) It archives a sub-session once that session's report is read and its ledger lines are recorded.
 
 ## What the analyst sees
 
@@ -115,7 +171,29 @@ Grade a declared scope at a revision as Perfect for explicit H=0/M=0/L=0, Good f
 - Without a fresh capture for the candidate, the review says "browser proof missing" and the task is built, not done.
 - Apply [docs/design/web-interface-checklist.md](../../design/web-interface-checklist.md) to the rendered pages alongside Impeccable and a11y-audit.
 
+- Each task brief names both review slots, A and B ([Model routes](#model-routes) rules 3 and 4). Each slot is its own reserved attempt with its own report file.
+- A Gemini reviewer that cannot run a command reports the named tests as "not run by this reviewer". Slot A or the coordinator supplies the reruns on the candidate with exit codes.
+
 The completion-stage proof and Impeccable in "Acceptance at the product boundary" are unchanged; this adds the per-task check.
+
+### Review fixes
+
+D627, applied without asking the owner:
+
+- Applied: every High and Medium; every Low and nit whose lines are all inside the PR's own diff
+  (`git diff <base>...<head>`).
+- A finding with any line outside that diff is older code: it goes to the end batch
+  (`.superpowers/sdd/pr-inventory/end-batch.md`) with its probe, and is not fixed in the PR.
+- Cap unchanged: fix round 1; then the root-cause round (`mx-autonomous` plan, fresh writer); then open
+  High or Medium findings go to the owner. Lows and nits ride with a round and add none.
+- A fix that would change financial meaning, a permission, a ceiling or the approved scope is still an
+  owner decision, as this specification already says.
+
+PR review (D626, with [Model routes](#model-routes) rules 5 to 7): the combined prompt is the checked-in
+file [`.agents/skills/dev/combined-review-prompt.md`](../../../.agents/skills/dev/combined-review-prompt.md),
+sent unchanged by every client. `/code-review` and `/security-review` run in the coordinator's session.
+Docs/config-only PRs keep one batched review by the vendor that did not write the change, and none of
+the above. Trust-boundary changes are not docs/config-only: hooks and hook scripts, settings files (`.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`), and the tool lists or model or permission fields of agent definitions (`docs/rulings/2026-12-02-pr-manager.md`); agent prose stays docs.
 
 ## Measuring and changing model routes
 
@@ -133,7 +211,7 @@ The approval card names a wall-clock deadline, per-attempt time limit, maximum p
 
 | Situation | Who acts and when |
 |---|---|
-| In-scope defect, stale proof, failed test, or worker timeout | Coordinator acts immediately. Verify the cause, retry or repair within the two substantive fix rounds, the second being the root-cause round, then invoke the project’s bounded escalation. Post an update when the outcome or deadline changes. |
+| In-scope defect, stale proof, failed test, or worker timeout | Coordinator acts immediately. Verify the cause, retry or repair within the two substantive fix rounds, the second being the root-cause round ([Review fixes](#review-fixes)), then invoke the project’s bounded escalation. Post an update when the outcome or deadline changes. |
 | Routine choice with an approved default | Apply now. Include the alternative and reversal cost in the next milestone update. Show only occupied priority sections. |
 | Product meaning, access, spend increase, exhausted recovery, or merge | Notify owner immediately with one recommended decision, the affected work and time remaining. Continue independent approved work. No reply leaves the question open. |
 | Background improvement or duplicate Low | Queue in the existing record. Give it review time only when it changes the accepted outcome or during scheduled assessment. |
@@ -213,15 +291,14 @@ is the primary checkout. Keep the database and local evidence there across sessi
    completed reviews and confirmed escapes into the local coordinator at milestone boundaries.
    Show changes to the selected route with their decision IDs. A model trial, a browser journey
    and a merged change each have their own verification scope.
-4. A Codex worker with a speed tier is launched only through
-   `tools/dev_dispatch.py --service-tier priority|ultrafast`; native Codex-chat subagents are for
-   untiered routes. A reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a
+4. Every Codex worker is launched through `tools/dev_dispatch.py`, with
+   `--service-tier priority|ultrafast` where the route has a tier; native agents are for Claude
+   roles only. A reviewer attempt through dispatch uses a reviewer cohort, `--candidate` and a
    disposable worktree. Reserve an attempt launched outside `dev_dispatch.py` (a native
-   Codex-chat or OpenChamber child agent, or an xloop call) in the shared ledger before launch
+   Claude or OpenChamber child agent) in the shared ledger before launch
    with `tools/dev_ledger.py launch ... --role builder|reviewer`. `dev_dispatch.py` reserves its
    own attempt, including the separate worker session below, so never reserve that attempt
-   again. Xloop reviewer and inspector attempts
-   use `--role reviewer`. Bind the worker to the approved task, revision, model and effort. Record
+   again. Bind the worker to the approved task, revision, model and effort. Record
    its return and settle its reservation using the available evidence for the approved billing mode.
    The tier is not stored in the policy file. Use one run per approved base. For an owner-approved
    separate worker session, dispatch with

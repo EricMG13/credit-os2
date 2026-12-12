@@ -200,34 +200,36 @@ function BottomLine({
   const body = first.lead ? (first.text === null ? cited : first.text) : "";
   return (
     // The sentence is the largest text in the tile and needs no label over it.
-    <div className="flex items-start justify-between gap-3">
-      <div className="grid min-w-0 gap-2">
-        <p className="max-w-prose text-h3 font-medium text-pretty text-text-primary lg:text-h1">
-          {headline}
-        </p>
-        {body && <p className="reading-copy max-w-prose text-body text-text-secondary">{body}</p>}
-        {rest.map((passage) => {
-          const text = passage.text === null ? cited : passage.text;
-          const line = [passage.lead, text].filter(Boolean).join(" ");
-          return (
-            line && (
-              <p
-                key={passage.line}
-                className="reading-copy max-w-prose text-body text-text-secondary"
-              >
-                {line}
-              </p>
-            )
-          );
-        })}
+    <div className="grid min-w-0 gap-2">
+      <div data-trace-item className="flex items-start justify-between gap-3">
+        <div className="grid min-w-0 gap-2">
+          <p className="max-w-prose text-h3 font-medium text-pretty text-text-primary lg:text-h1">
+            {headline}
+          </p>
+          {body && <p className="reading-copy max-w-prose text-body text-text-secondary">{body}</p>}
+        </div>
+        <PublishedSource
+          href={evidencePath(folder, found.entry, first.line)}
+          name="the forward view"
+          linkLabel="Source for the forward view"
+        >
+          View source
+        </PublishedSource>
       </div>
-      <PublishedSource
-        href={evidencePath(folder, found.entry, first.line)}
-        name="the forward view"
-        linkLabel="Source for the forward view"
-      >
-        View source
-      </PublishedSource>
+      {rest.map((passage) => {
+        const text = passage.text === null ? cited : passage.text;
+        const line = [passage.lead, text].filter(Boolean).join(" ");
+        return (
+          line && (
+            <p
+              key={passage.line}
+              className="reading-copy max-w-prose text-body text-text-secondary"
+            >
+              {line}
+            </p>
+          )
+        );
+      })}
     </div>
   );
 }
