@@ -215,7 +215,13 @@ class Fixture:
                 launch_run(
                     ledger,
                     argparse.Namespace(
-                        run=self.run, id=attempt, expected_revision=1, reserve=0, spec="s", plan="p"
+                        run=self.run,
+                        id=attempt,
+                        expected_revision=1,
+                        reserve=0,
+                        spec="s",
+                        plan="p",
+                        role="builder",
                     ),
                 )
 
