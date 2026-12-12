@@ -112,6 +112,7 @@ export function GapSummary({ run, entries, module }: GapProps) {
             return (
               <li
                 key={`${entry.output.id}:${String(line)}`}
+                data-trace-item
                 className="flex min-w-0 items-start gap-3 py-2 text-small"
               >
                 <span className="w-24 shrink-0 font-medium text-text-primary">{severity}</span>
@@ -234,6 +235,7 @@ function GapLedger({
             return (
               <tr
                 key={`${entry.output.id}:${String(line)}`}
+                data-trace-item
                 className="border-t border-border-hairline align-top"
               >
                 <td className="px-4 py-3">{severity}</td>
@@ -296,7 +298,11 @@ function ModuleLimitations({ run, entries, module, view }: GapProps) {
             <h4 className="font-medium text-text-primary">{handoffName(entry, run.pathway)}</h4>
             <ul className="grid gap-2">
               {own.map((row) => (
-                <li key={row.dedupKey} className="flex items-start gap-3 text-small">
+                <li
+                  data-trace-item
+                  key={row.dedupKey}
+                  className="flex items-start gap-3 text-small"
+                >
                   <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
                     {richParts(row.reason)}
                   </span>
@@ -349,7 +355,11 @@ function UndrawnFigures({ run, entries, module }: GapProps) {
                   const figure = held.get(row.dedupKey);
                   const line = figure?.line;
                   return (
-                    <li key={row.dedupKey} className="flex items-start gap-3 text-small">
+                    <li
+                      data-trace-item
+                      key={row.dedupKey}
+                      className="flex items-start gap-3 text-small"
+                    >
                       <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
                         {row.reason}
                       </span>

@@ -1,7 +1,13 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { FORECAST_INPUTS, type OutputEntry, type PublishedRun } from "../publishedReport";
+import {
+  FORECAST_INPUTS,
+  type OutputEntry,
+  type PublishedRun,
+  type Snapshot,
+} from "../publishedReport";
 import type { buildReportView } from "../reportView";
+import { PublishedTraceProvider } from "./PublishedTrace";
 import { Forecast } from "./Forecast";
 
 type View = ReturnType<typeof buildReportView>;
@@ -136,6 +142,31 @@ it("preserves a zero-valued bridge", () => {
     "The calculation gives $0m cash proxy.",
   );
   expect(screen.getByRole("link", { name: "Difference basis" })).toBeInTheDocument();
+});
+
+it("tints the cash proxy comparison without tinting the separate model limitation", () => {
+  const view = basisView();
+  const snapshot: Snapshot = {
+    catalogue: { real: [] },
+    workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
+    chips: {},
+  };
+  render(
+    <PublishedTraceProvider
+      snapshot={snapshot}
+      folder={run.folder}
+      entries={view.entries}
+      route="forecast"
+    >
+      <Forecast view={view} run={run} />
+    </PublishedTraceProvider>,
+  );
+  const source = screen.getByRole("button", { name: "Show sources for Recorded difference" });
+  const comparison = screen.getByText(/The calculation gives/);
+  fireEvent.click(source);
+  const item = source.closest('[data-trace-item]:has([aria-expanded="true"])');
+  expect(item).toContainElement(comparison);
+  expect(item).not.toHaveTextContent(limitation);
 });
 
 it("C4-013 labels Forecast case cards with the report's canonical money unit", () => {

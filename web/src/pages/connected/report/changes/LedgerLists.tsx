@@ -13,7 +13,7 @@ export function LedgerList({ group }: { group: LedgerGroup }) {
       </h4>
       <ul className="grid gap-3">
         {items.map(({ text, missing, note, noteLabel, status, line, href }) => (
-          <li key={line} className="flex items-start justify-between gap-3">
+          <li data-trace-item key={line} className="flex items-start justify-between gap-3">
             <span className="grid min-w-0 gap-0.5">
               {text === null && missing ? (
                 <span className="text-small text-gap-text">Limitation not stated</span>

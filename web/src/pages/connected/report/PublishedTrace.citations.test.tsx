@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { Trace } from "@/pages/library/slice";
@@ -104,6 +104,56 @@ it("names a module in the drawer and never shows its code", () => {
   expect(screen.getByRole("dialog")).not.toHaveTextContent(/\bCP-\d/);
   expect(screen.getByRole("dialog")).toHaveTextContent("Handoff line 6");
   expect(document.documentElement.dataset.csDrawer).toBeUndefined();
+});
+
+it("tracks the latest opener of a published source and clears it on dismissal", async () => {
+  const href = evidenceHref("case", evidenceToken(entry, 4));
+  render(
+    <PublishedTraceProvider snapshot={snapshot} folder="case" entries={[entry]} route="overview">
+      <PublishedSource href={href} name="cover">
+        Cover
+      </PublishedSource>
+      <PublishedSource href={href} name="the repeated cover">
+        Repeated cover
+      </PublishedSource>
+    </PublishedTraceProvider>,
+  );
+  const first = screen.getByRole("button", { name: "Show sources for cover" });
+  const second = screen.getByRole("button", { name: "Show sources for the repeated cover" });
+  expect(first).toHaveAttribute("aria-expanded", "false");
+  act(() => {
+    first.focus();
+  });
+  fireEvent.click(first);
+  expect(first).toHaveAttribute("aria-expanded", "true");
+  expect(second).toHaveAttribute("aria-expanded", "false");
+
+  const pane = screen.getByRole("dialog");
+  await waitFor(() => {
+    expect(pane.contains(document.activeElement)).toBe(true);
+  });
+  fireEvent.keyDown(document.activeElement ?? pane, { key: "Escape" });
+  await waitFor(() => expect(first).toHaveAttribute("aria-expanded", "false"));
+  await waitFor(() => expect(first).toHaveFocus());
+
+  act(() => {
+    second.focus();
+  });
+  fireEvent.click(second);
+  expect(first).toHaveAttribute("aria-expanded", "false");
+  expect(second).toHaveAttribute("aria-expanded", "true");
+  const overlay = screen.getByRole("dialog").closest(".fixed.inset-0");
+  assert(overlay);
+  fireEvent.pointerDown(overlay, { pointerType: "mouse", button: 0 });
+  fireEvent.click(overlay, { button: 0 });
+  await waitFor(() => expect(second).toHaveAttribute("aria-expanded", "false"));
+  await waitFor(() => expect(second).toHaveFocus());
+
+  fireEvent.click(second);
+  const close = within(screen.getByRole("dialog")).getByRole("button", { name: "Close" });
+  fireEvent.click(close);
+  await waitFor(() => expect(second).toHaveAttribute("aria-expanded", "false"));
+  await waitFor(() => expect(second).toHaveFocus());
 });
 
 it("scrubs handoff jargon and sets data-cs-drawer only when hosted inside .cs-root", () => {

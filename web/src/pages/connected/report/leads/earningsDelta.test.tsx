@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
 import { entry, section, table } from "../overview/rows.fixture";
+import { renderModulePage } from "../answerKey.fixture";
 import { EarningsDeltaLead } from "./earningsDelta";
 import {
   bridges,
@@ -609,6 +610,17 @@ describe("the variance bridge", () => {
       ["change", "Disposals", -5],
       ["closing", "Revenue FY2024", 115],
     ]);
+  });
+  it("tints the plotted earnings bridge with its figure source", () => {
+    const earlier = steps(GOOD);
+    const later = section("Chart data: margin bridge", 49, table(50, STEPS, GOOD));
+    const handoff = delta(earlier, later);
+    handoff.output.sha256 = "a".repeat(64);
+    renderModulePage("CP-1B", "Earnings changes", handoff);
+    const source = screen.getByRole("button", { name: "Show sources for Earnings bridge" });
+    fireEvent.click(source);
+    const owner = source.closest('[data-trace-item]:has([aria-expanded="true"])');
+    expect(owner?.querySelector("svg[role=img]")).toBeInTheDocument();
   });
   it("is not drawn as a bridge when the steps do not add up, and says why", () => {
     const [result] = bridges(

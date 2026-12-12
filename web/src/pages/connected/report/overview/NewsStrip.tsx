@@ -55,6 +55,7 @@ export function NewsStrip({ run, view }: { run: PublishedRun; view: ReportView }
           const traceName = `${item.event} on ${item.dateLabel}`;
           return (
             <li
+              data-trace-item
               key={item.line}
               className={`${TRACE_HOST} flex min-w-0 flex-col justify-between gap-2 rounded-ds-sm border border-border-hairline bg-surface-card p-3`}
             >

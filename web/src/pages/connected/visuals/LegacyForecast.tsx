@@ -328,6 +328,7 @@ export function ForecastScope({
     return (
       <div
         key={JSON.stringify([recorded, text])}
+        data-trace-item={source ? true : undefined}
         className={`${TRACE_HOST} flex max-w-prose items-start gap-2`}
       >
         <p className="text-small text-text-secondary">{text}</p>
@@ -635,7 +636,7 @@ function CashProxyNotCompared({
   note?: ReactNode;
 }) {
   return (
-    <div className="grid min-w-0 content-start gap-4">
+    <div data-trace-item={source ? true : undefined} className="grid min-w-0 content-start gap-4">
       <p role="note" className="text-text-secondary">
         {notice}
       </p>
@@ -665,7 +666,10 @@ function CashProxyUnavailable({
         ? "No scenario cash proxy was recorded."
         : `The presence of a scenario cash proxy is unknown. ${detail ?? "The cash flow data is unavailable."}`;
   return (
-    <div className={unified ? "grid min-w-0 content-start gap-4" : "grid min-w-0 gap-4"}>
+    <div
+      data-trace-item={source ? true : undefined}
+      className={unified ? "grid min-w-0 content-start gap-4" : "grid min-w-0 gap-4"}
+    >
       <p role="note" className="text-text-secondary">
         {message}
       </p>
@@ -735,7 +739,10 @@ export function LegacyForecast({
   const downsideNote = downsideNoteOf(cashflow);
   if (model === null || model === undefined) return null;
   return (
-    <section className="grid min-w-0 gap-4 wrap-anywhere">
+    <section
+      data-trace-item={source ? true : undefined}
+      className="grid min-w-0 gap-4 wrap-anywhere"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-display text-h3">Cash flow model</h3>
         {source?.("Cash flow model")}
