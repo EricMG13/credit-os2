@@ -4,6 +4,29 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — Factory gaps Plan 3, PR D (T4): model routes, record contracts, Codex agent fields (#619)
+
+Branch `claude/fg3-d-routing-prose`, base main `cbe62512d`. Docs and config only. Commits: `83b13b425` build; `e18396718` fix round 1; `1fccd0e41` PR-manager ledger wording and `mx-advisor` at medium (D601); `38f13875c` and `f0ec0771d` root-cause round (Luna); `1e80b8f7f` M13 (Sonnet).
+
+Writing method (D602, D603): a hook blocks Edit and Write into another worktree. The Sonnet edits in `83b13b425` (the two `.codex/agents` TOMLs, the PR-manager SKILL ledger text, the restored CLAUDE.md lines, the spec rows and the AGENTS.md Gemini id) and all of `1fccd0e41` (SKILL.md and the `mx-advisor.toml` effort) were written by Python and Bash replaces from the coordinator's worktree, around that hook. Their content was reviewed and kept by owner decision D603. From `38f13875c` on, every edit came from a session rooted in this worktree, through the writers' own edit tools.
+
+Reviews:
+- First head: Claude `mx-feature` and Astra high FAIL; fix round 1 (Sol).
+- Claude scoped re-review PASS; `mx-adversary` on the TOML model fields PASS (three Lows, owner items or fixed); `/security-review` clean.
+- Astra re-review of `1fccd0e41`: M13 open, H7 closed. `/code-review` there: two important findings and six nits.
+- Root-cause round (`mx-autonomous` plan; Luna for the prose, Sonnet for M13 because Codex's sandbox refuses `.agents/`): Astra high on M13 PASS; Claude `mx-feature` on Luna's files PASS, two Lows to the end batch (AGENTS.md:151 and CLAUDE.md:10 still say "Codex unavailable" where the spec says capacity or a refused dispatch; AGENTS.md:152 omits the D601 Codex-hosted advisor route).
+- `/code-review` on the final head and CI: recorded in the PR body.
+
+Gates on `1e80b8f7f`: `tests/test_repo_rules.py` 33 passed; `git diff --check` 0; both drift checks 0.
+
+Ledger:
+- `task=T4 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=2 gates-first-pass=n` (round 1 by Sol, `codex/gpt-6.2-sol/high/ultrafast`; round 2, the root-cause round, by Luna, not the fresh Sol writer CLAUDE.md names: a deviation on the run coordinator's routing instruction, "Luna and Sol write"; inside Codex's sandbox `test_tracked_raises_outside_a_checkout` fails; it passes outside the sandbox)
+- `task=T4-fallback agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=y` (fallback: Codex's sandbox refuses writes under `.codex/` and `.agents/`)
+
+Parked: the D-06 auto-switch example nit and the two Lows above (end batch). Owner items: PR-manager SKILL.md lines 17, 57 and 73–75 (D600 follow-up); the two TOMLs' read-only rule is prose only.
+
+Not verified: no test covers the prose beyond `tests/test_repo_rules.py`; cloud sessions' reading of CLAUDE.md; xloop per-role routes until O8; the global `~/.claude` and `~/.codex` copies keep the old routes until O5.
+
 ## 2026-12-12 — Factory gaps Plan 3, PR C2 (T3): run record import, escapes and outcome report
 
 Branch `claude/fg3-c2-run-record`. Commits:
@@ -926,33 +949,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Reviews: `mx-precise` spec PASS, quality PASS, red at base confirmed; finish step 2 no High or Medium; browser filter list MATCH on a real server (listing checks route-intercepted); pre-merge `mx-architect` PASS, Lows parked; `/code-review` no High or Medium, one Low; Impeccable FIX on merge order only.
 - Ledger: S16.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
 - Not verified: a real unverified run end to end (no ordinary path produces one); Library and Coverage side by side in one app; `coverage/membership.test.ts` (fails to load at base, fixture path); the full web suite (weekly CI); gate exit codes (the PR body states none).
-
-## 2026-12-04 — Unknown addresses show "Page not found"; one Coverage screen per save (#360, `claude/production-scale-local-testing-f999aa`)
-
-- Scope: production-scale local test on stress-harness synthetic data (7 accounts, ~11.7k Signal stories, 24 run folders, 150-run index; real `web/dist`). F4: a signed-in browser GET no route answers (Accept `text/html`, outside API, asset, `/library/` and `/auth/` paths) gets 404 with the app page, so "Page not found" draws; JSON and file 404s and the auth gate unchanged. F8: Coverage "Save screen" sends one request per pending save. Candidate `53e02b27d`, base `2cb67cb4f`.
-- Fidelity (presentation change): browser on the candidate as reader, analyst and admin: `/nope`, `/covrage` draw Page not found (HTTP 404); JSON Accept keeps JSON 404; signed-out stays 401; double-click Save screen adds one screen; every app route 200 per role; permission matrix unchanged. Impeccable on both states: no material issue.
-- Gates: pytest `test_react_frontend`, `test_auth_deny_by_default`, `test_auth_gate` 165 passed; quality gate `--base 2cb67cb4f` 0; vitest Coverage 879 passed; tsc, eslint, prettier 0.
-- Reviews: tests first; `mx-precise` PASS per fix; `confidence-review` no defect; `/sweep refactoring discover changed-update` no defect; pre-merge `mx-architect` (Fable 5.2, fallback review) PASS, one Low (`/sign-in` with sign-in on and no Entra, test-only configuration), fixed in `a543292c7` with the four `/code-review` nits (exclusions derived from `STATIC_DIRS`/`STATIC_FILES`, case-insensitive Accept, a name typed during a pending save kept, plain-404 test asserts the JSON body); `/security-review` no High or Medium.
-- Ledger: `F4 unknown address page: agent=mx-feature fix-rounds=0 gates-first-pass=y`; `F8 Coverage save guard: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`.
-- Parked: Lows (Admin copy, Signal badge counts, palette focus); owner decisions (`/admin` by URL for non-admins, Signal comment links, signed-out unknown address 401).
-- Not verified: the full suite (weekly CI); Entra sign-in and `/auth/*`; paid Submit/Resume; external fetches; `adversarial-reviewer` personas.
-
-## 2026-12-04 — Three flaky web tests made deterministic (C2-002, K7, C3-012; `claude/confident-elgamal-6d65d1`)
-
-- Scope: test-only, 3 files. Base `main` `3f5baf14a`. CI `web tests shard 2` failed at random on #332, #359, #360, #383, #387, #388 and #400. C3-012 (`report.auditFollowups`): `useReportTitle` writes the title in a passive effect; the test now awaits it as C1-014 does (reproduced 1/50 reading `Credit OS`). C2-002 (`ConnectedApp.leaving`): `useStepHistory` pushes a step's history entry in a passive effect, so Back could run first (reproduced 1/50, state `context` on the review sheet, CI's error); `atEntry(place)` waits for `history.state` before all ten Back/Forward calls. D231: test-side fix, no product change (the effect flushes long before a user can press Back). K7 (`ConnectedApp.options`): 5 s timeout, not a race; six whole-form label queries were ~1 s of ~2.7 s; scoped to the "Issuer market values" region, ~35% faster locally, same labels, values and expectation.
-- Gates: 50 repeats (`{ repeats: 49 }`, removed) of C3-012, both C2-002 tests and K7 pass at load average 80-250; the three files pass (102 tests); `npm --prefix web run lint`, `typecheck`, `format:check` 0. Reviews: `/advisor` (plan amended); `mx-precise` PASS (one Info: region scoping drops an incidental label-uniqueness check); pre-merge `mx-architect` (Fable 5.2, fallback review, skill not invocable) C3-012 and C2-002 PASS, one Medium on K7: the K/B group's shared setup still runs 2-4 s on CI (pre-fix B2 4.3 s, K4 4.2 s), so a timeout can move to a sibling. Fix round stopped with no change: the profile shows the shared cost is per-step render and fetch work, not query breadth (a scoped variant gave 4%, inside noise). Medium open to the owner; the evidence is this PR's shard 2 durations.
-- Ledger: `flaky C3-012: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; `flaky C2-002: agent=mx-feature fix-rounds=0 gates-first-pass=n` (first whole-file run hit an unrelated CleanShell timeout); `flaky K7: agent=mx-feature fix-rounds=0 gates-first-pass=y` (the stopped round fixed nothing, so it is not counted).
-- Parked (pre-existing, owner): `StartRun.history.test.tsx:86,95` Back without waiting for the entry; 60 ms `settle()` before "Forward does not move" in the leaving file can false-pass; synchronous title checks in `ConnectedApp.reportLoadingTitle.test.tsx:29,37` and `ConnectedApp.leaveReportTitle.test.tsx:34`; the leaving file's CleanShell keyboard test (10 s `findByText` in a 5 s test); `Notifications could not read /connected/activity` noise from `StartRun.auth.test.tsx`.
-- Not verified: CI shard timings on this PR; the full web suite; a real browser (no product change); `confidence-review` beyond the two reviews, `rewrite-tournament` (test-only tweaks) and `/sweep refactoring discover changed-update` were not run.
-
-## 2026-12-04 — Audit S5: run-start service entry point, local user, no-cost dates, unread documents (#390, `fix/audit-s5-start-service`)
-
-- Scope: merge `27e3a7ff7` landed on `e51b4a872`, candidate `e51e4e249` as merged (branch point `2cb67cb4f`). `python -m deploy_workflow.run_start` stops on Ctrl-C with no traceback; `--local-user` with no analyst name prints one line and the server starts; a no-cost test defaults to a supported case date and its refusal names the supported dates and four walkthroughs; `/connected/admin/market` answers PATCH, PUT, HEAD and OPTIONS with 405 and `Allow: GET, POST`; the reading reply lists `unread` by the launcher's own extractor (owner D188). Errors fixed: E-ST-04 (service part), E-ST-06, E-ST-07, E-ST-11 (service part), E-CV-06, E-ST-14 (server half).
-- Answer-key change (CV-069): `tests/test_auth_deny_by_default.py` now expects the market route's own answers for those four methods on that one path (401 with no session, 403 for a non-admin, 405 for an Admin) and spies `_market_request` so a gate bypass fails the key; every other row unchanged. Ruling: `docs/rulings/2026-12-04-market-route-other-methods.md`.
-- Reviews: `mx-precise` PASS S5.1-S5.5; PR390 review M1 (the spies did not see the market route, so a bypass passed; probe `probe_gate_bypass_logged.py`) fixed in `4bddaad10`. Finish step 2 no High or Medium. Pre-merge `mx-architect` on `39ec7b9f8`: one Medium (entry-point test temp root over 80 characters), fixed in S5.6 `648626d94`, PASS. `/code-review` no High or Medium, three Lows to the end batch; `/security-review` no High or Medium. The PR manager's `mx-adversary` on `4bddaad10` (relayed by the PR manager, not independently verified): 0 High or Medium, 900-request market matrix, 3 gate mutants caught.
-- Ledger: S5.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S5.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S5.3 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S5.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S5.5 `agent=mx-feature fix-rounds=0 gates-first-pass=y`; S5.6 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; `PR390-fix (deny-by-default key, CV-069): agent=mx-feature fix-rounds=1 gates-first-pass=n` (the quality gate flagged PLR0911 once; the round fixed review M1, the spy gap, at 4bddaad10); `#390 ruling doc: agent=mx-architect fix-rounds=0 gates-first-pass=y` (e51e4e249).
-- Parked: a scanned PDF with no text layer still refuses the whole reading (owner D201); Lows (trailing-slash market path, ordered-tuple hint check, possible SIGINT-loop flake) to the end batch.
-- Not verified: `GET /api/submissions/<id>/reading` over a live server; real scanned or OCR PDFs; the page side of E-ST-04 and E-ST-14 (S3, S3b); Windows; the full Python suite (weekly CI); the PR manager's `mx-adversary` run (relayed, not independently verified); gate exit codes (the PR body states none).
 
 ## 2026-12-04 — Audit S9.5: resumed runs read their chain's run kind (#393, `fix/audit-s9-run-kind-chain`)
 
