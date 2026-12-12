@@ -2282,3 +2282,5 @@ def test_valid_route_d625_truth_table() -> None:
     assert not valid_route({"model": "gpt-6.3-astra", "effort": "medium", "service_tier": "fast"})
     assert valid_route({"model": "claude-fable-5-2", "effort": "medium"})
     assert not valid_route({"model": "claude-fable-5-2", "effort": "low"})
+    for hybrid in ("gpt-6.3-astra-sol", "gpt-6.2-sol-astra", "claude-fable-sol"):
+        assert not valid_route({"model": hybrid, "effort": "xhigh", "service_tier": "ultrafast"})
