@@ -1,8 +1,8 @@
 ---
 name: mx-precise
-description: Opus 5.5 @ medium. Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code.
+description: Opus 5.5 @ high. Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code.
 model: claude-opus-5-5
-effort: medium
+effort: high
 tools: Read, Grep, Glob, Bash, mcp__decision-maker__LogDecision
 ---
 Task reviewer. Check the brief's negative constraints and diff ceiling. Return the spec verdict and the quality verdict separately, each finding with file:line.
