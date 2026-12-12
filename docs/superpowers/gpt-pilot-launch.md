@@ -22,7 +22,7 @@ python tools/dev_ledger.py --db "$DB" metered-policy gpt-pilot "$POLICY" \
   --shown-policy "$SHOWN" --client openchamber
 python tools/dev_ledger.py --db "$DB" set-budget gpt-pilot 1000 1000      # $1.00 run + project cap
 python tools/dev_ledger.py --db "$DB" set-deadline gpt-pilot "$(( $(date +%s) + 900 ))"
-python tools/dev_ledger.py --db "$DB" launch gpt-pilot a 1 200 spec plan   # one attempt
+python tools/dev_ledger.py --db "$DB" launch gpt-pilot a 1 200 spec plan --role builder   # one attempt
 
 WORKER_TOKEN="$(uuidgen)"   # disposable; the worker presents this to the gateway
 

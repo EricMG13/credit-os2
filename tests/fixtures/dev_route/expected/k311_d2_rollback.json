@@ -1,0 +1,37 @@
+{
+  "_note": "Hand-derived answer key (T1b). Compare SNAP(after) with SNAP(before): tables not listed are unchanged; 'active_routes' is the full table after; '*_added' are the rows present after and absent before. Columns active_routes.updated (index 5) and route_events.created (index 6) are written by strftime('%s','now') and are compared only as integers >= the seed's largest value.",
+  "operation": "after the d1 steps, dev_observe.py record events/k311_d2.jsonl (same registry/policy)",
+  "exit_code": 0,
+  "active_routes": [
+    [
+      "0d0dab3e20a0ea3e6f4e4e59f9e35c07f5f2451f02838f78a6ccade175446274",
+      "{\"client\":\"codex\",\"environment\":\"local\",\"role\":\"builder\",\"task_family\":\"parser-fixes\",\"risk\":\"low\",\"policy_epoch\":\"1\",\"scoring_protocol\":\"frozen-oracle-1\"}",
+      "gpt-6-luna",
+      "medium",
+      "1",
+      "<updated>",
+      null,
+      null,
+      0,
+      0,
+      null
+    ]
+  ],
+  "route_events_added": [
+    [
+      "D-rollback-d3e598080246",
+      "0d0dab3e20a0ea3e6f4e4e59f9e35c07f5f2451f02838f78a6ccade175446274",
+      "rollback",
+      "{\"effort\": \"high\", \"model\": \"gpt-6.2-sol\"}",
+      "{\"model\":\"gpt-6-luna\",\"effort\":\"medium\"}",
+      "verified High escape esc-d2 on merged revision bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "<created>"
+    ]
+  ],
+  "applied_trials_added": [],
+  "canary_claims_added": [],
+  "dev_route_notifications_decision_ids": [
+    "D-rollback-35c4821c3f0d-owner",
+    "D-rollback-d3e598080246"
+  ]
+}

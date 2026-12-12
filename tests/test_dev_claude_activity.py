@@ -18,7 +18,10 @@ def reserve(db: sqlite3.Connection, run: str, client: str) -> argparse.Namespace
     start_run(db, argparse.Namespace(run=run, spec="s", plan="p", cap=0, workers=2))
     db.execute("INSERT INTO dispatch_policies VALUES(?,?)", (run, json.dumps({"client": client})))
     launch_run(
-        db, argparse.Namespace(run=run, id="A", expected_revision=1, reserve=0, spec="s", plan="p")
+        db,
+        argparse.Namespace(
+            run=run, id="A", expected_revision=1, reserve=0, spec="s", plan="p", role="builder"
+        ),
     )
     return argparse.Namespace(run=run, attempt="A", session="session-1", role="reviewer")
 
@@ -151,7 +154,13 @@ def test_bind_supports_multi_client_policies_and_guards_non_array_clients(tmp_pa
             launch_run(
                 db,
                 argparse.Namespace(
-                    run=run_id, id="A", expected_revision=1, reserve=0, spec="s", plan="p"
+                    run=run_id,
+                    id="A",
+                    expected_revision=1,
+                    reserve=0,
+                    spec="s",
+                    plan="p",
+                    role="builder",
                 ),
             )
 

@@ -31,10 +31,12 @@ from tools.dev_ledger import (
     connect,
     event,
     launch_run,
+    model_name_parts,
     parse_policy_json,
     policy_allows_client,
     policy_allows_route,
     settle_run,
+    writer_route,
 )
 from tools.dev_route import (
     Cohort,
@@ -42,7 +44,7 @@ from tools.dev_route import (
     claim_canary,
     cohort_key,
     ensure_registry_schema,
-    resolve_route,
+    resolve_for_dispatch,
     resolve_route_db,
 )
 
@@ -522,11 +524,13 @@ def verify_worktree_documents(coordinator: Path, cwd: Path, documents: dict[Path
 
 def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     route_data = Cohort.model_validate_json(args.cohort.read_bytes())
+    if route_data.role == "reviewer":
+        raise ValueError("reviewer cohort requires candidate isolation")
     if route_data.client != args.client or route_data.environment != "local":
         raise ValueError("dispatch client or environment differs from the local cohort")
     if args.registry.resolve() != args.db.resolve():
         raise ValueError("route registry and coordinator ledger must share one database")
-    resolved = cast(dict[str, Any], resolve_route(args.registry, route_data))
+    resolved = cast(dict[str, Any], resolve_for_dispatch(args.registry, route_data))
     route = cast(dict[str, Any], resolved["route"])
     if not route.get("model") or not route.get("effort") or not resolved.get("decision_id"):
         raise ValueError("route registry returned an incomplete decision")
@@ -624,6 +628,7 @@ def admit_dispatch(
         reserve=args.reserve,
         spec=digest(context.spec_path),
         plan=digest(context.plan_path),
+        role=route_data.role,
     )
 
     def admit(connection: sqlite3.Connection) -> None:
@@ -647,6 +652,10 @@ def admit_dispatch(
         allowed = policy_allows_route(policy, args.client, current_route)
         if not allowed or not selected.get("decision_id"):
             raise ValueError("resolved route is outside the approved policy")
+        if not writer_route(args.client, current_route):
+            raise ValueError("resolved route is not an admissible writer route")
+        if "sol" in model_name_parts(current_route["model"]):
+            raise ValueError("Sol requires ultrafast dispatch")
         event(
             connection,
             args.run,

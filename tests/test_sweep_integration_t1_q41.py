@@ -27,7 +27,7 @@ def settled_run(tmp_path: Path) -> Path:
     steps = (
         ("start", "r1", "s", "p", "1000", "4"),
         ("decision", "r1", "D-05", "1", '{"kind":"owner","choice":"calendar periods"}'),
-        ("launch", "r1", "a1", "2", "10", "s", "p"),
+        ("launch", "r1", "a1", "2", "10", "s", "p", "--role", "builder"),
     )
     for step in steps:
         assert run_ledger(db, *step).returncode == 0, step

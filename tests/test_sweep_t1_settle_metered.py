@@ -27,7 +27,7 @@ def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
         conn = ledger.connect(path)
         ledger.start_run(conn, argparse.Namespace(run="R", spec="s", plan="p", cap=5000, workers=1))
         launch = argparse.Namespace(
-            run="R", id="a", expected_revision=1, reserve=3000, spec="s", plan="p"
+            run="R", id="a", expected_revision=1, reserve=3000, spec="s", plan="p", role="builder"
         )
         ledger.launch_run(conn, launch)
         reserve(conn, "R", "a", "ok", max_cost=1000)
@@ -81,7 +81,7 @@ def test_unmetered_attempt_settles_at_zero(db: sqlite3.Connection) -> None:
     """Guard contract: attempts without metered rows behave as before."""
     with redirect_stdout(io.StringIO()):
         launch = argparse.Namespace(
-            run="R", id="b", expected_revision=1, reserve=0, spec="s", plan="p"
+            run="R", id="b", expected_revision=1, reserve=0, spec="s", plan="p", role="builder"
         )
         db.execute("UPDATE attempts SET state='settled', settled=900 WHERE id='a'")
         db.commit()
@@ -109,7 +109,9 @@ def test_recover_lists_attempt_with_unaccounted_request_as_awaiting(
     db.execute("INSERT INTO dispatch_policies VALUES('R', '{\"unmetered\": true}')")
     db.execute("UPDATE attempts SET state='settled', settled=900 WHERE id='a'")
     db.execute("INSERT INTO events VALUES('R','observed:b','worker-result','{\"returncode\":0}',0)")
-    args = argparse.Namespace(run="R", id="b", expected_revision=1, reserve=0, spec="s", plan="p")
+    args = argparse.Namespace(
+        run="R", id="b", expected_revision=1, reserve=0, spec="s", plan="p", role="builder"
+    )
     ledger.launch_run(db, args)
     reserve(db, "R", "b", "z", max_cost=0)
     out = io.StringIO()

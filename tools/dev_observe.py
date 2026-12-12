@@ -19,17 +19,20 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.dev_ledger import parse_policy_json, policy_allows_client, policy_allows_route
+from tools.dev_ledger import parse_policy_json, policy_allows_route, policy_clients, valid_route
 from tools.dev_route import (
     AuthorizedRegistry,
     Cohort,
+    RetiredRouteError,
     Route,
+    RouteDecisionChanged,
     Trial,
+    admit_destination,
     apply_trial,
     canary_attempt_key,
     cohort_key,
     connect_registry,
-    resolve_route,
+    ensure_registry_schema,
     resolve_route_db,
     rollback_route,
 )
@@ -175,8 +178,10 @@ class ObserverContext:
     effective_policy: EffectivePolicy
 
 
-def approved_route_policy(db: sqlite3.Connection, policy: RoutePolicy) -> EffectivePolicy:
-    """Resolve limits and route permissions from the approved coordinator run."""
+def recorded_route_policy(
+    db: sqlite3.Connection, policy: RoutePolicy
+) -> tuple[EffectivePolicy, dict[str, object]]:
+    """Verify approval provenance, including historically valid routes."""
     run = db.execute(
         """SELECT runs.cap, runs.state, runs.revision, dispatch_policies.policy
            FROM runs JOIN dispatch_policies ON dispatch_policies.run=runs.id
@@ -210,17 +215,26 @@ def approved_route_policy(db: sqlite3.Connection, policy: RoutePolicy) -> Effect
         recorded = parse_policy_json(run["policy"])
     except (json.JSONDecodeError, ValueError, TypeError) as exc:
         raise ValueError("route policy client is outside the approved subscription run") from exc
-    if (
-        not policy_allows_client(recorded, policy.cohort.client)
-        or recorded.get("unmetered") is not True
-    ):
+    clients = policy_clients(recorded)
+    client = policy.cohort.client
+    if client not in clients or recorded.get("unmetered") is not True:
         raise ValueError("route policy client is outside the approved subscription run")
+    routes = recorded.get("routes")
+    default_client = recorded.get("client") if len(clients) == 1 else None
+    listed = (
+        {
+            (item["model"], item["effort"])
+            for item in routes
+            if valid_route(item) and item.get("client", default_client) == client
+        }
+        if isinstance(routes, list)
+        else set()
+    )
     if any(
-        not policy_allows_route(recorded, policy.cohort.client, route.model_dump())
-        for route in (policy.incumbent, policy.challenger)
+        (route.model, route.effort) not in listed for route in (policy.incumbent, policy.challenger)
     ):
         raise ValueError("route is outside the approved model and effort allowlist")
-    return EffectivePolicy(
+    effective = EffectivePolicy(
         run_id=policy.run_id,
         cohort=policy.cohort,
         incumbent=policy.incumbent,
@@ -228,6 +242,17 @@ def approved_route_policy(db: sqlite3.Connection, policy: RoutePolicy) -> Effect
         max_trial_cost_units=run["cap"],
         attempt_deadline_seconds=recorded["max_attempt_seconds"],
     )
+    return effective, recorded
+
+
+def approved_route_policy(db: sqlite3.Connection, policy: RoutePolicy) -> EffectivePolicy:
+    """Resolve the recorded policy and enforce current admission for trial work."""
+    effective, recorded = recorded_route_policy(db, policy)
+    for route in (effective.incumbent, effective.challenger):
+        admit_destination(effective.cohort, route)
+        if not policy_allows_route(recorded, effective.cohort.client, route.model_dump()):
+            raise ValueError("route is outside the approved model and effort allowlist")
+    return effective
 
 
 def open_db(path: Path) -> sqlite3.Connection:
@@ -286,7 +311,9 @@ def evidence_file(root: Path, event: ReviewEvent) -> Path:
     return resolved
 
 
-def worker_facts(db: sqlite3.Connection, event: ReviewEvent) -> tuple[bool, int | None, int | None]:
+def worker_facts(
+    db: sqlite3.Connection, event: ReviewEvent, *, allow_unbound: bool = False
+) -> tuple[bool, int | None, int | None]:
     """Confirm resolved route and elapsed time from accepted coordinator ledger events."""
     if event.route_evidence != "worker-ledger":
         return event.route_evidence == "retained-trial", event.accepted_seconds, event.cost_units
@@ -301,6 +328,8 @@ def worker_facts(db: sqlite3.Connection, event: ReviewEvent) -> tuple[bool, int 
             "SELECT kind,result,created FROM events WHERE run=? AND id=?",
             (event.run_id, f"{name}:{event.attempt_id}"),
         ).fetchone()
+        if row is None and name == "route" and allow_unbound:
+            continue
         if row is None or row["kind"] != kind:
             return False, None, None
         records[name] = row
@@ -308,7 +337,7 @@ def worker_facts(db: sqlite3.Connection, event: ReviewEvent) -> tuple[bool, int 
         "SELECT state,settled FROM attempts WHERE run=? AND id=?",
         (event.run_id, event.attempt_id),
     ).fetchone()
-    route = json.loads(records["route"]["result"])
+    route = records.get("route")
     observed = json.loads(records["observed"]["result"])
     elapsed = records["accept"]["created"] - records["launch"]["created"]
     identity = {"task": event.task_id, "cohort_key": cohort_key(event.cohort)}
@@ -325,7 +354,7 @@ def worker_facts(db: sqlite3.Connection, event: ReviewEvent) -> tuple[bool, int 
         "requested_effort": event.route_requested_effort,
     }
     route_matches = (
-        expected_route.items() <= route.items()
+        (route is None or expected_route.items() <= json.loads(route["result"]).items())
         and expected_observed.items() <= observed.items()
         and (event.route_requested_model, event.route_requested_effort)
         == (event.route_resolved_model, event.route_resolved_effort)
@@ -339,6 +368,16 @@ def worker_facts(db: sqlite3.Connection, event: ReviewEvent) -> tuple[bool, int 
         and elapsed >= 0
     )
     return valid, elapsed, attempt["settled"] if valid else None
+
+
+def worker_route_decision(db: sqlite3.Connection, event: ReviewEvent) -> str | None:
+    row = db.execute(
+        "SELECT json_extract(result, '$.decision_id') AS decision_id FROM events "
+        "WHERE run=? AND id=? AND kind='route-resolved'",
+        (event.run_id, f"route:{event.attempt_id}"),
+    ).fetchone()
+    decision = row["decision_id"] if row is not None else None
+    return decision if isinstance(decision, str) and decision else None
 
 
 def verified_merge(db: sqlite3.Connection, event: ReviewEvent) -> bool:
@@ -386,34 +425,33 @@ def valid_canary_claim(registry: Path, event: ReviewEvent, cohort: Cohort) -> bo
 def ingest(db: sqlite3.Connection, event: ReviewEvent, source: Path) -> str:
     payload = json.dumps(event.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     payload_sha = hashlib.sha256(payload.encode()).hexdigest()
-    previous = db.execute(
-        "SELECT payload_sha256 FROM dev_observations WHERE event_id=?", (event.event_id,)
-    ).fetchone()
-    if previous is not None:
-        if previous["payload_sha256"] == payload_sha:
-            return "duplicate"
-        raise ValueError("event ID was already recorded with different contents")
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute(
-            """INSERT INTO dev_observations
-               (event_id, task_id, cohort_key, payload, payload_sha256,
-                evidence_absolute_path, evidence_sha256, recorded_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                event.event_id,
-                event.task_id,
-                cohort_key(event.cohort),
-                payload,
-                payload_sha,
-                str(source),
-                event.evidence_sha256,
-                datetime.now().astimezone().isoformat(),
-            ),
-        )
-        db.commit()
+        with db:
+            previous = db.execute(
+                "SELECT payload_sha256 FROM dev_observations WHERE event_id=?", (event.event_id,)
+            ).fetchone()
+            if previous is not None:
+                if previous["payload_sha256"] == payload_sha:
+                    return "duplicate"
+                raise ValueError("event ID was already recorded with different contents")
+            db.execute(
+                """INSERT INTO dev_observations
+                   (event_id, task_id, cohort_key, payload, payload_sha256,
+                    evidence_absolute_path, evidence_sha256, recorded_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    event.event_id,
+                    event.task_id,
+                    cohort_key(event.cohort),
+                    payload,
+                    payload_sha,
+                    str(source),
+                    event.evidence_sha256,
+                    datetime.now().astimezone().isoformat(),
+                ),
+            )
     except sqlite3.IntegrityError as error:
-        db.rollback()
         raise ValueError("task already has a first-reviewed observation in this cohort") from error
     return "recorded"
 
@@ -540,6 +578,15 @@ def export_trial_review(
     return {evidence_ref: file}, event, review
 
 
+def trial_decision_prefix(run_id: str, trial_id: str) -> str:
+    identity = (
+        json.dumps([run_id, trial_id])
+        if ":" in run_id or ":" in trial_id
+        else f"{run_id}:{trial_id}"
+    )
+    return "D-route-" + hashlib.sha256(identity.encode()).hexdigest()[:12]
+
+
 def export_trial(
     db: sqlite3.Connection,
     trial_id: str,
@@ -549,9 +596,26 @@ def export_trial(
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Build the route evaluator input and exact evidence manifest."""
     rows = db.execute(
-        "SELECT payload, evidence_absolute_path, evidence_sha256 FROM dev_observations "
-        "WHERE json_extract(payload, '$.run_id')=? AND cohort_key=? "
-        "AND json_extract(payload, '$.trial_id')=? ORDER BY event_id",
+        """WITH observations AS (
+            SELECT *, rowid AS ingestion_order,
+                   row_number() OVER (
+                       PARTITION BY task_id ORDER BY recorded_at, rowid
+                   ) AS task_order
+            FROM dev_observations
+            WHERE json_extract(payload, '$.run_id')=? AND cohort_key=?
+              AND json_extract(payload, '$.trial_id')=?
+        ), classified AS (
+            SELECT *, json_extract(payload, '$.first_review') IS 0
+                       OR (json_extract(payload, '$.linked_high_escape') IS 1 AND task_order > 1)
+                       AS followup
+            FROM observations
+        )
+        SELECT payload, evidence_absolute_path, evidence_sha256, followup,
+               row_number() OVER (
+                   PARTITION BY json_extract(payload, '$.trial_stage'), task_id
+                   ORDER BY followup, recorded_at, ingestion_order
+               ) AS stage_task_order
+        FROM classified ORDER BY event_id""",
         (policy.run_id, cohort_key(policy.cohort), trial_id),
     ).fetchall()
     if not rows:
@@ -565,6 +629,8 @@ def export_trial(
     files: dict[str, dict[str, str]] = {}
     events: list[ReviewEvent] = []
     for row in rows:
+        if row["followup"] or row["stage_task_order"] != 1:
+            continue
         evidence, event, review = export_trial_review(db, row, evidence_root, registry, policy)
         files.update(evidence)
         events.append(event)
@@ -573,6 +639,7 @@ def export_trial(
         groups[event.trial_stage].append(review)
     if any(event.cohort != policy.cohort or event.trial_id != trial_id for event in events):
         raise ValueError("trial events contain incomparable evidence")
+    canary_decision = trial_decision_prefix(policy.run_id, trial_id) + "-canary"
     trial = {
         "cohort": policy.cohort.model_dump(mode="json"),
         "incumbent": policy.incumbent.model_dump(mode="json"),
@@ -581,11 +648,14 @@ def export_trial(
         "attempt_deadline_seconds": policy.attempt_deadline_seconds,
         **groups,
         "high_escape": any(
-            event.linked_high_escape and worker_facts(db, event)[0] and verified_merge(db, event)
+            event.linked_high_escape
+            and worker_route_decision(db, event) == canary_decision
+            and worker_facts(db, event)[0]
+            and verified_merge(db, event)
             for event in events
         ),
     }
-    manifest: dict[str, object] = {"files": files}
+    manifest: dict[str, object] = {"files": files, "canary_decision_id": canary_decision}
     Trial.model_validate(trial)
     return trial, manifest
 
@@ -600,12 +670,13 @@ def apply_completed_reviews(
     ledger = Path(db.execute("PRAGMA database_list").fetchone()["file"])
     if ledger.resolve() != registry.resolve():
         raise ValueError("automatic routing requires the shared coordinator ledger and registry")
-    effective = approved_route_policy(db, policy)
+    effective, _ = recorded_route_policy(db, policy)
     context = ObserverContext(registry, evidence_root, policy, effective)
-    for row in high_escape_rows(db, policy):
-        message = apply_high_escape(db, row, context)
-        if message:
-            store_notice(db, message[0], message[1], {policy.run_id})
+    escapes = high_escape_rows(db, policy)
+    if escapes:
+        ensure_registry_schema(db)
+    for row in escapes:
+        apply_high_escape(db, row, context)
     process_trial_reviews(db, context)
     return take_notifications(db)
 
@@ -634,9 +705,28 @@ def apply_high_escape(
     db: sqlite3.Connection,
     row: sqlite3.Row,
     context: ObserverContext,
-) -> tuple[str, str] | None:
+) -> None:
     event = ReviewEvent.model_validate_json(row["payload"])
     decision_id = "D-rollback-" + hashlib.sha256(event.event_id.encode()).hexdigest()[:12]
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        existing = db.execute(
+            "SELECT 1 FROM dev_route_notifications WHERE decision_id=? OR decision_id GLOB ?",
+            (decision_id, decision_id + "-*"),
+        ).fetchone()
+        if existing is None:
+            notice = reconcile_escape(db, row, context, event, decision_id)
+            if notice:
+                store_notice(db, notice[0], notice[1], {context.policy.run_id})
+
+
+def reconcile_escape(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    context: ObserverContext,
+    event: ReviewEvent,
+    decision_id: str,
+) -> tuple[str, str] | None:
     notice = (
         decision_id,
         (
@@ -644,48 +734,74 @@ def apply_high_escape(
             "The coordinator applied the rollback and cleared any active canary."
         ),
     )
-    with connect_registry(context.registry) as routes:
-        if routes.execute(
-            "SELECT 1 FROM route_events WHERE decision_id=? AND cohort=? AND action='rollback'",
-            (decision_id, cohort_key(context.policy.cohort)),
-        ).fetchone():
-            return notice
+    cohort = context.policy.cohort
+    if db.execute(
+        "SELECT 1 FROM route_events WHERE decision_id=? AND cohort=? AND action='rollback'",
+        (decision_id, cohort_key(cohort)),
+    ).fetchone():
+        return notice
     if not stored_review_evidence(row, context.evidence_root, event):
         return None
+    route_decision = worker_route_decision(db, event)
     if (
         not event.linked_high_escape
-        or not worker_facts(db, event)[0]
+        or not worker_facts(db, event, allow_unbound=route_decision is None)[0]
         or not verified_merge(db, event)
     ):
         return None
+    disposition = escape_disposition(db, cohort, route_decision)
+    if disposition is not None:
+        return escape_notice(decision_id, event, disposition)
+    recorded_route_policy(db, context.policy)
     try:
-        current = resolve_route(context.registry, context.policy.cohort)
-    except ValueError:
-        return None
-    observed = {"model": event.route_resolved_model, "effort": event.route_resolved_effort}
-    route_decision = (
-        current["canary_decision_id"]
-        if current["canary_route"] == observed
-        else current["decision_id"]
-    )
-    if not isinstance(route_decision, str) or (
-        current["route"] != observed and current["canary_route"] != observed
-    ):
-        return None
-    with tempfile.TemporaryDirectory() as temporary:
-        cohort_path = Path(temporary) / "cohort.json"
-        cohort_path.write_text(context.policy.cohort.model_dump_json())
         rollback_route(
-            AuthorizedRegistry(
-                context.registry,
-                lambda locked: approved_route_policy(locked, context.policy),
-            ),
-            cohort_path,
+            db,
+            cohort,
             decision_id,
             f"verified High escape {event.event_id} on merged revision {event.merged_sha}",
             expected_decision=route_decision,
         )
+    except (RetiredRouteError, RouteDecisionChanged) as error:
+        disposition = "refused" if isinstance(error, RetiredRouteError) else "stale"
+        return escape_notice(decision_id, event, disposition)
     return notice
+
+
+def escape_disposition(
+    db: sqlite3.Connection, cohort: Cohort, decision_id: str | None
+) -> str | None:
+    decision = db.execute(
+        """SELECT e.action, a.canary_decision_id,
+                  (SELECT decision_id FROM route_events WHERE cohort=e.cohort
+                   AND action!='canary-start' ORDER BY rowid DESC LIMIT 1) AS active
+           FROM route_events e LEFT JOIN active_routes a ON a.cohort=e.cohort
+           WHERE e.decision_id=? AND e.cohort=?""",
+        (decision_id, cohort_key(cohort)),
+    ).fetchone()
+    if decision is None:
+        return "unbound"
+    if decision["action"] == "owner-override":
+        return "owner"
+    if (decision["action"], decision_id) in (
+        ("promote", decision["active"]),
+        ("canary-start", decision["canary_decision_id"]),
+    ):
+        return None
+    return "stale"
+
+
+def escape_notice(decision_id: str, event: ReviewEvent, disposition: str) -> tuple[str, str]:
+    reason = {
+        "unbound": "the attempt has no recorded route decision",
+        "owner": "the owner selected the attempt's route",
+        "stale": "the attempt's decision is no longer an active trial decision",
+        "refused": "the rollback destination is retired",
+    }[disposition]
+    ident = f"{decision_id}-{disposition}"
+    return ident, (
+        f"{ident}. A verified High escaped on {event.merged_sha}. "
+        f"Owner review needed because {reason}."
+    )
 
 
 def process_trial_reviews(
@@ -698,6 +814,8 @@ def process_trial_reviews(
         "AND json_extract(payload, '$.trial_id') IS NOT NULL ORDER BY trial_id",
         (context.policy.run_id, cohort_key(context.policy.cohort)),
     ).fetchall()
+    if rows:
+        approved_route_policy(db, context.policy)
     for row in rows:
         message = process_one_trial(db, context, row["trial_id"])
         if message:
@@ -721,9 +839,7 @@ def process_one_trial(
     outcome = assess_trial(trial_model)
     trial_bytes = trial_artifact_bytes(trial)
     digest = hashlib.sha256(trial_bytes).hexdigest()
-    prefix = (
-        "D-route-" + hashlib.sha256(f"{context.policy.run_id}:{trial_id}".encode()).hexdigest()[:12]
-    )
+    prefix = trial_decision_prefix(context.policy.run_id, trial_id)
     cohort = cohort_key(context.policy.cohort)
     # Rows the observer recorded before the trailing newline was canonical used the bare digest.
     legacy = hashlib.sha256(trial_bytes.rstrip(b"\n")).hexdigest()
@@ -800,10 +916,8 @@ def check_route_authority(
             current = resolve_route_db(db, context.policy.cohort)
         except ValueError:
             current = {}
-        if (
-            current.get("canary_decision_id") != prefix + "-canary"
-            and current.get("decision_id") != prefix + "-promote"
-        ):
+        same_promotion = action == "promote" and current.get("decision_id") == prefix + "-promote"
+        if current.get("canary_decision_id") != prefix + "-canary" and not same_promotion:
             raise TrialHold("hold-failed-trial")
     if action != "promote":
         return

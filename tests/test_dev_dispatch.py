@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
+from tests.fixtures.dev_route.snap import held_reader, snap
 from tools.dev_dispatch import CodexRequest, rpc_read, run_codex
+
+ROUTE_FIXTURES = Path(__file__).parent / "fixtures" / "dev_route"
 
 
 class FakeInput:
@@ -380,7 +384,7 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
 
     from tools.dev_dispatch import DispatchContext, admit_dispatch, digest
     from tools.dev_ledger import connect, start_run
-    from tools.dev_route import Cohort, owner_route, resolve_route
+    from tools.dev_route import Cohort, connect_registry, resolve_route
 
     db_path = tmp_path / "dev.sqlite"
     doc = tmp_path / "approved.md"
@@ -398,12 +402,9 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
         policy_epoch="legacy",
         scoring_protocol="test",
     )
-    cohort_path = tmp_path / "cohort.json"
-    cohort_path.write_text(cohort.model_dump_json())
     disallowed = {"model": "gpt-6.2-astra", "effort": "xhigh"}
-    route_path = tmp_path / "route.json"
-    route_path.write_text(json.dumps(disallowed))
-    owner_route(db_path, cohort_path, route_path, "D-OLD", "previous approval")
+    with connect_registry(db_path) as registry:
+        registry.executescript((ROUTE_FIXTURES / "seeds" / "dispatch_high_effort.sql").read_text())
     context = DispatchContext(
         context_args,
         cohort,
@@ -432,7 +433,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
 
     from tools.dev_dispatch import DispatchContext, admit_dispatch, authorize_dispatch, digest
     from tools.dev_ledger import connect, start_run
-    from tools.dev_route import Cohort, owner_route, resolve_route
+    from tools.dev_route import Cohort, connect_registry, owner_route, resolve_route
 
     db_path = tmp_path / "dev.sqlite"
     doc = tmp_path / "approved.md"
@@ -446,7 +447,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         "unmetered": True,
         "routes": [
             {"client": "gemini", "model": "gemini-4-neon", "effort": "high"},
-            {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+            {"client": "codex", "model": "gpt-6-luna", "effort": "medium"},
         ],
     }
 
@@ -463,13 +464,19 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         cohort_path = tmp_path / f"cohort-{attempt}.json"
         cohort_path.write_text(cohort.model_dump_json())
         route = (
-            {"model": "gpt-6.2-astra", "effort": "high"}
+            {"model": "gpt-6-luna", "effort": "medium"}
             if task_family == "codex-task"
             else {"model": "gemini-4-neon", "effort": "high"}
         )
         route_path = tmp_path / f"route-{attempt}.json"
         route_path.write_text(json.dumps(route))
-        owner_route(db_path, cohort_path, route_path, f"D-{attempt}", "route")
+        if attempt == "a-cross":
+            with connect_registry(db_path) as registry:
+                registry.executescript(
+                    (ROUTE_FIXTURES / "seeds" / "dispatch_cross_client.sql").read_text()
+                )
+        else:
+            owner_route(db_path, cohort_path, route_path, f"D-{attempt}", "route")
         args = argparse.Namespace(
             run="run",
             attempt=attempt,
@@ -515,7 +522,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         authorized_policy, remaining = authorize_dispatch(db, codex_ctx)
         assert remaining == 60
         selected = admit_dispatch(db, codex_ctx, authorized_policy)
-        assert selected["route"] == {"model": "gpt-6.2-astra", "effort": "high"}
+        assert selected["route"] == {"model": "gpt-6-luna", "effort": "medium"}
         with pytest.raises(ValueError, match="outside the approved policy"), db:
             admit_dispatch(db, cross_ctx, authorized_policy)
         assert db.execute("SELECT count(*) FROM attempts").fetchone()[0] == 1
@@ -523,7 +530,7 @@ def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
         for bad_raw in (
             (
                 '{"client": "gemini", "client": "codex", "max_attempt_seconds": 120, '
-                '"unmetered": true, "routes": [{"model": "gpt-6.2-astra", "effort": "high"}]}'
+                '"unmetered": true, "routes": [{"model": "gpt-6-luna", "effort": "medium"}]}'
             ),
             "{malformed",
         ):
@@ -572,3 +579,195 @@ def test_unapproved_worker_route_interrupts_before_more_rpc_reads(
     )
     assert turn == {"status": "interrupted"}
     assert rerouted and changes and receipt is not None
+
+
+@pytest.mark.parametrize(
+    "registry,stored",
+    [
+        ("astra63_high", False),
+        ("luna_medium", True),
+        ("sol_high", False),
+        ("luna_with_sol_canary", False),
+    ],
+)
+def test_k317_dispatch_admits_only_launchable_builder_routes(
+    tmp_path: Path, registry: str, stored: bool
+) -> None:
+    import argparse
+    import sqlite3
+    from contextlib import closing
+
+    from tools.dev_dispatch import DispatchContext, admit_dispatch, digest
+    from tools.dev_ledger import connect, start_run
+    from tools.dev_route import Cohort, ensure_registry_schema, resolve_route
+
+    fixtures = Path(__file__).parent / "fixtures" / "dev_ledger"
+    db_path = tmp_path / "run.sqlite"
+    policy_path = fixtures / "k317_policy.json"
+    sha = digest(policy_path)
+    policy = json.loads(policy_path.read_text())
+    cohort = Cohort.model_validate_json((fixtures / "k317_cohort_builder.json").read_bytes())
+    args = argparse.Namespace(
+        run="run",
+        attempt="attempt",
+        revision=1,
+        reserve=0,
+        client="codex",
+        base="0123456789abcdef0123456789abcdef01234567",
+        task="k317",
+    )
+    with closing(connect(db_path)) as db:
+        ensure_registry_schema(db)
+        db.executescript((fixtures / f"k317_registry_{registry}.sql").read_text())
+        start_run(db, argparse.Namespace(run="run", spec=sha, plan=sha, cap=0, workers=1))
+        context = DispatchContext(
+            args,
+            cohort,
+            resolve_route(db_path, cohort),
+            "",
+            tmp_path,
+            tmp_path,
+            {policy_path: sha},
+            policy_path,
+            policy_path,
+        )
+        if stored:
+            admit_dispatch(db, context, policy)
+        else:
+            message = (
+                "not an admissible writer route"
+                if registry == "astra63_high"
+                else "Sol requires ultrafast dispatch"
+            )
+            with pytest.raises(ValueError, match=message), db:
+                admit_dispatch(db, context, policy)
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("SELECT id,role FROM attempts").fetchall() == (
+            [("attempt", "builder")] if stored else []
+        )
+        assert conn.execute("SELECT id FROM events WHERE kind='route-resolved'").fetchall() == (
+            [("route:attempt",)] if stored else []
+        )
+        assert conn.execute("SELECT id FROM events WHERE kind='launch'").fetchall() == (
+            [("launch:attempt",)] if stored else []
+        )
+        if registry == "luna_with_sol_canary":
+            assert conn.execute("SELECT canary_remaining FROM active_routes").fetchall() == [(5,)]
+            assert conn.execute("SELECT count(*) FROM canary_claims").fetchone() == (0,)
+
+
+@pytest.fixture
+def k317_dispatch_args(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed, role):
+    from argparse import Namespace
+    from contextlib import closing
+
+    from tools import dev_dispatch
+    from tools.dev_ledger import connect, start_run
+    from tools.dev_route import ensure_registry_schema
+
+    db_path = tmp_path / "dispatch.sqlite"
+    doc = tmp_path / "approved.md"
+    doc.write_text("approved fixture")
+    sha = dev_dispatch.digest(doc)
+    coordinator = tmp_path / "coordinator"
+    worker = tmp_path / "worker"
+    subprocess.run(["git", "init", "-q", str(coordinator)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(coordinator),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-qm",
+            "base",
+            "--allow-empty",
+        ],
+        check=True,
+    )
+    base = subprocess.check_output(
+        ["git", "-C", str(coordinator), "rev-parse", "HEAD"], text=True
+    ).strip()
+    for command in (
+        ["remote", "add", "origin", "https://github.com/ericmg13/credit-os2"],
+        ["update-ref", "refs/remotes/origin/main", base],
+        ["worktree", "add", "-q", "--detach", str(worker), base],
+    ):
+        subprocess.run(["git", "-C", str(coordinator), *command], check=True)
+    monkeypatch.setattr(dev_dispatch, "__file__", str(coordinator / "tools" / "dev_dispatch.py"))
+    args = Namespace(
+        run="run",
+        attempt="attempt",
+        revision=1,
+        reserve=0,
+        client="codex",
+        base=base,
+        task="k317",
+        registry=db_path,
+        db=db_path,
+        cwd=worker,
+        spec=doc,
+        plan=doc,
+        prompt=doc,
+        cohort=ROUTE_FIXTURES / "inputs" / f"cohort_k317_{role}.json",
+    )
+    with closing(connect(db_path)) as db, db:
+        ensure_registry_schema(db)
+        start_run(db, Namespace(run="run", spec=sha, plan=sha, cap=0, workers=1))
+        if seed:
+            db.executescript((ROUTE_FIXTURES / "seeds" / f"k317_{seed}.sql").read_text())
+    return args
+
+
+@pytest.mark.parametrize(
+    "seed,role,message",
+    [
+        ("astra63_builder", "builder", "not an admissible writer route"),
+        (None, "reviewer", "reviewer cohort requires candidate isolation"),
+    ],
+)
+def test_k317_prepare_dispatch_refuses_astra_and_reviewer(k317_dispatch_args, message):
+    from contextlib import closing
+
+    from tools import dev_dispatch
+    from tools.dev_ledger import connect
+
+    args = k317_dispatch_args
+    with held_reader(args.db), closing(connect(args.db)) as db:
+        events_before = db.execute("SELECT * FROM events ORDER BY run,id").fetchall()
+        before = snap(args.db)
+        with pytest.raises(ValueError, match=message):
+            dev_dispatch.prepare_dispatch(args)
+        assert snap(args.db) == before
+        assert db.execute("SELECT * FROM attempts").fetchall() == []
+        assert db.execute("SELECT * FROM events ORDER BY run,id").fetchall() == events_before
+
+
+@pytest.mark.parametrize(
+    "seed,role", [("sol_incumbent", "builder"), ("sol_canary_over_luna", "builder")]
+)
+def test_k317_dispatch_refuses_sol_without_ultrafast(k317_dispatch_args):
+    from contextlib import closing
+
+    from tools import dev_dispatch
+    from tools.dev_ledger import connect
+
+    args = k317_dispatch_args
+    db_path = args.db
+    policy = json.loads((ROUTE_FIXTURES.parent / "dev_ledger" / "k317_policy.json").read_text())
+    with closing(connect(db_path)) as db:
+        events_before = db.execute("SELECT * FROM events ORDER BY run,id").fetchall()
+        with held_reader(db_path):
+            before = snap(db_path)
+            with pytest.raises(ValueError, match="Sol requires ultrafast dispatch"):
+                context = dev_dispatch.prepare_dispatch(args)
+                with db:
+                    dev_dispatch.admit_dispatch(db, context, policy)
+            assert snap(db_path) == before
+        assert db.execute("SELECT * FROM attempts").fetchall() == []
+        assert db.execute("SELECT * FROM events ORDER BY run,id").fetchall() == events_before

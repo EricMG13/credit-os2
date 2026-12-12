@@ -36,7 +36,8 @@ def test_server_side_context_is_refused_before_any_upstream_byte(tmp_path: Path,
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
     called: list[object] = []
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
@@ -53,7 +54,8 @@ def test_a_plain_message_list_is_still_admitted(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
         return 200, {"id": "resp", "usage": {"input_tokens": 1, "output_tokens": 0}}
@@ -76,7 +78,8 @@ def test_reasoning_item_the_gateway_can_size_is_admitted(
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
         return 200, {"id": "resp", "usage": {"input_tokens": 1, "output_tokens": 0}}

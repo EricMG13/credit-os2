@@ -67,7 +67,7 @@ def held(tmp_path: Path) -> Iterator[tuple[sqlite3.Connection, int, str]]:
     quiet(
         L.launch_run,
         db,
-        ns(run="r", id="a1", expected_revision=1, reserve=1000, spec="s", plan="p"),
+        ns(run="r", id="a1", expected_revision=1, reserve=1000, spec="s", plan="p", role="builder"),
     )
 
     def rate_limited(
@@ -139,7 +139,7 @@ def test_settle_below_accounted_refuses_then_frees_worker_slot(
     quiet(
         L.launch_run,
         db,
-        ns(run="r", id="a2", expected_revision=1, reserve=0, spec="s", plan="p"),
+        ns(run="r", id="a2", expected_revision=1, reserve=0, spec="s", plan="p", role="builder"),
     )
     assert db.execute("SELECT state FROM attempts WHERE id='a2'").fetchone()[0] == "active"
 
@@ -190,7 +190,7 @@ def test_second_unknown_usage_request_is_chargeable_and_settles(
     quiet(
         L.launch_run,
         db,
-        ns(run="r", id="a2", expected_revision=1, reserve=0, spec="s", plan="p"),
+        ns(run="r", id="a2", expected_revision=1, reserve=0, spec="s", plan="p", role="builder"),
     )
     assert db.execute("SELECT state FROM attempts WHERE id='a2'").fetchone()[0] == "active"
 
