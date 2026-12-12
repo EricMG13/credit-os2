@@ -1,0 +1,26 @@
+{
+  "method": "thread/settings/updated",
+  "params": {
+    "threadId": "thread-fixture-1",
+    "threadSettings": {
+      "approvalPolicy": "never",
+      "approvalsReviewer": "user",
+      "collaborationMode": {
+        "mode": "default",
+        "settings": {"model": "gpt-6.2-sol", "reasoning_effort": "high"}
+      },
+      "cwd": "/fixture/worker",
+      "effort": "high",
+      "model": "gpt-6.2-sol",
+      "modelProvider": "openai",
+      "sandboxPolicy": {
+        "type": "workspaceWrite",
+        "writableRoots": ["/fixture/worker"],
+        "excludeSlashTmp": true,
+        "excludeTmpdirEnvVar": true,
+        "networkAccess": false
+      },
+      "serviceTier": "ultrafast"
+    }
+  }
+}

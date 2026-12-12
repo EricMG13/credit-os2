@@ -20,7 +20,7 @@ import sys
 import time
 from collections.abc import Mapping
 from contextlib import redirect_stdout
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,6 +28,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.dev_ledger import (
+    admissible_route,
     connect,
     event,
     launch_run,
@@ -48,6 +49,8 @@ from tools.dev_route import (
     resolve_route_db,
 )
 
+CODEX_APP_SERVER = ("codex", "app-server", "--listen", "stdio://")
+
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -55,7 +58,7 @@ def digest(path: Path) -> str:
 
 def cli_command(client: str, model: str, effort: str, cwd: Path, prompt: str) -> list[str]:
     if client == "codex":
-        return ["codex", "app-server", "--listen", "stdio://"]
+        return list(CODEX_APP_SERVER)
     if client == "claude":
         return [
             "claude",
@@ -130,6 +133,15 @@ class CodexRequest:
     effort: str
     timeout: int
     sandbox_mode: str = "workspace-write"
+    service_tier: str | None = None
+
+
+class TierMismatch(RuntimeError):
+    def __init__(self, expected: str, observed: object) -> None:
+        self.observed = observed
+        super().__init__(
+            f"Codex app-server service tier mismatch: expected {expected!r}, observed {observed!r}"
+        )
 
 
 @dataclass(frozen=True)
@@ -153,6 +165,7 @@ class DispatchContext:
     approved_documents: dict[Path, str]
     spec_path: Path
     plan_path: Path
+    service_tiers: Mapping[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -162,9 +175,7 @@ class DispatchOutcome:
     elapsed_seconds: float
 
 
-def _verify_subscription(
-    process: subprocess.Popen[bytes], deadline: float, buffer: bytearray
-) -> dict[str, Any]:
+def _initialize(process: subprocess.Popen[bytes], deadline: float, buffer: bytearray) -> None:
     rpc_send(
         process,
         {
@@ -181,6 +192,12 @@ def _verify_subscription(
     )
     rpc_response(process, 1, deadline, buffer)
     rpc_send(process, {"method": "initialized", "params": {}})
+
+
+def _verify_subscription(
+    process: subprocess.Popen[bytes], deadline: float, buffer: bytearray
+) -> dict[str, Any]:
+    _initialize(process, deadline, buffer)
     rpc_send(process, {"id": 4, "method": "account/read", "params": {"refreshToken": False}})
     account_response = rpc_response(process, 4, deadline, buffer)
     account = account_response.get("account")
@@ -196,29 +213,25 @@ def _verify_subscription(
 def _start_thread(
     process: subprocess.Popen[bytes], request: CodexRequest, deadline: float, buffer: bytearray
 ) -> dict[str, Any]:
-    rpc_send(
-        process,
-        {
-            "id": 2,
-            "method": "thread/start",
-            "params": {
-                "cwd": str(request.cwd),
-                "model": request.model,
-                "ephemeral": True,
-                "sandbox": request.sandbox_mode,
-                "approvalPolicy": "never",
-                "config": {
-                    "model_reasoning_effort": request.effort,
-                    "sandbox_workspace_write": {
-                        "writable_roots": [str(request.cwd)],
-                        "exclude_slash_tmp": True,
-                        "exclude_tmpdir_env_var": True,
-                        "network_access": False,
-                    },
-                },
+    params: dict[str, Any] = {
+        "cwd": str(request.cwd),
+        "model": request.model,
+        "ephemeral": True,
+        "sandbox": request.sandbox_mode,
+        "approvalPolicy": "never",
+        "config": {
+            "model_reasoning_effort": request.effort,
+            "sandbox_workspace_write": {
+                "writable_roots": [str(request.cwd)],
+                "exclude_slash_tmp": True,
+                "exclude_tmpdir_env_var": True,
+                "network_access": False,
             },
         },
-    )
+    }
+    if request.service_tier is not None:
+        params["serviceTier"] = request.service_tier
+    rpc_send(process, {"id": 2, "method": "thread/start", "params": params})
     return rpc_response(process, 2, deadline, buffer)
 
 
@@ -320,6 +333,7 @@ def _settings_match(settings: object, request: CodexRequest) -> bool:
         isinstance(policy, dict)
         and settings.get("model") == request.model
         and settings.get("effort") == request.effort
+        and settings.get("serviceTier") in (None, request.service_tier or "default")
         and settings.get("approvalPolicy") == "never"
         and _sandbox_matches(policy, request)
         and not policy.get("networkAccess", False)
@@ -342,23 +356,99 @@ def _completed_turn(
     return turn
 
 
-def run_codex(request: CodexRequest) -> dict[str, Any]:
-    process = subprocess.Popen(
-        request.command,
-        cwd=request.cwd,
+def _open_app_server(command: list[str], cwd: Path) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        command,
+        cwd=cwd,
         bufsize=0,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
+
+
+def _stop_app_server(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is None:
+        process_group = getattr(process, "pid", None)
+        if process_group is None:
+            process.kill()
+        else:
+            try:
+                os.killpg(process_group, signal.SIGTERM)
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process_group, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            except ProcessLookupError:
+                pass
+    process.wait(timeout=5)
+
+
+def _catalogue_page(page: dict[str, Any]) -> dict[str, set[str]]:
+    models = page.get("data")
+    if not isinstance(models, list):
+        raise TypeError("model/list response is missing its model list")
+    catalogue: dict[str, set[str]] = {}
+    for entry in models:
+        if not isinstance(entry, dict) or not isinstance(entry.get("model"), str):
+            raise TypeError("model/list response has an invalid model")
+        tiers = entry.get("serviceTiers", [])
+        if not isinstance(tiers, list) or any(
+            not isinstance(tier, dict) or not isinstance(tier.get("id"), str) for tier in tiers
+        ):
+            raise TypeError("model/list response has invalid service tiers")
+        catalogue[entry["model"]] = {tier["id"] for tier in tiers}
+    return catalogue
+
+
+def read_service_tiers(cwd: Path, timeout: int) -> dict[str, set[str]]:
+    process = _open_app_server(list(CODEX_APP_SERVER), cwd)
+    deadline = time.monotonic() + timeout
+    buffer = bytearray()
+    catalogue: dict[str, set[str]] = {}
+    cursors: set[str] = set()
+    cursor = None
+    try:
+        _initialize(process, deadline, buffer)
+        while True:
+            rpc_send(process, {"id": 2, "method": "model/list", "params": {"cursor": cursor}})
+            page = rpc_response(process, 2, deadline, buffer)
+            catalogue.update(_catalogue_page(page))
+            cursor = page.get("nextCursor")
+            if cursor is None:
+                return catalogue
+            if not isinstance(cursor, str) or cursor in cursors:
+                raise ValueError("model/list returned an invalid or repeated cursor")
+            cursors.add(cursor)
+    except (RuntimeError, TypeError, ValueError) as exc:
+        raise ValueError(f"Codex service tier catalogue unavailable: {exc}") from exc
+    finally:
+        _stop_app_server(process)
+
+
+def run_codex(
+    request: CodexRequest, *, tier_evidence: dict[str, object] | None = None
+) -> dict[str, Any]:
+    process = _open_app_server(request.command, request.cwd)
     started = time.monotonic()
     deadline = started + request.timeout
     buffer = bytearray()
+    mismatch = None
+    result = None
     try:
         account = _verify_subscription(process, deadline, buffer)
         thread = _start_thread(process, request, deadline, buffer)
+        observed_tier = thread.get("serviceTier")
+        if tier_evidence is not None:
+            tier_evidence["observed_service_tier"] = observed_tier
         thread_id, writable_roots = _validate_thread(thread, request)
+        expected_tier = request.service_tier or "default"
+        if observed_tier not in (None, expected_tier):
+            mismatch = TierMismatch(expected_tier, observed_tier)
+            raise mismatch
         sandbox = cast(dict[str, Any], thread["sandbox"])
         rpc_send(
             process,
@@ -377,7 +467,7 @@ def run_codex(request: CodexRequest) -> dict[str, Any]:
         turn, rerouted, reroutes, turn_result = _await_turn(
             process, request, thread_id, deadline, buffer
         )
-        return {
+        result = {
             "thread_id": thread_id,
             "model": thread["model"],
             "model_provider": thread.get("modelProvider"),
@@ -407,22 +497,18 @@ def run_codex(request: CodexRequest) -> dict[str, Any]:
             ),
         }
     finally:
-        if process.poll() is None:
-            process_group = getattr(process, "pid", None)
-            if process_group is None:
-                process.kill()
+        try:
+            _stop_app_server(process)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            if mismatch is not None:
+                mismatch.add_note(f"Worker cleanup failed: {exc}")
+                if tier_evidence is not None:
+                    tier_evidence["cleanup_error"] = str(exc)
+            elif result is not None and result["rerouted"]:
+                result["cleanup_error"] = str(exc)
             else:
-                try:
-                    os.killpg(process_group, signal.SIGTERM)
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(process_group, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                except ProcessLookupError:
-                    pass
-        process.wait(timeout=5)
+                raise
+    return result
 
 
 def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
@@ -438,6 +524,14 @@ def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
     if expires <= approval.now:
         raise ValueError("approved run deadline has elapsed")
     return row["cap"], expires
+
+
+def _run_git(
+    cwd: Path, *args: str, check: bool, timeout: int | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True, timeout=timeout
+    )
 
 
 def validate_worktree(cwd: Path, approved_base: str) -> Path:
@@ -492,12 +586,7 @@ def validate_worktree(cwd: Path, approved_base: str) -> Path:
     primary = Path(worktrees.splitlines()[0].removeprefix("worktree ")).resolve()
     if root == primary:
         raise ValueError("writers must run in a separate Credit OS2 worktree")
-    base = subprocess.run(
-        ["git", "-C", str(root), "merge-base", "--is-ancestor", approved_base, "HEAD"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    base = _run_git(root, "merge-base", "--is-ancestor", approved_base, "HEAD", check=False)
     if base.returncode != 0:
         raise ValueError("approved base is not an ancestor of the worker worktree")
     changed = subprocess.check_output(
@@ -522,10 +611,26 @@ def verify_worktree_documents(coordinator: Path, cwd: Path, documents: dict[Path
             raise ValueError("worker worktree does not contain the approved spec and plan")
 
 
+def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
+    if role == "builder":
+        if candidate is not None:
+            raise ValueError("builder cohort cannot use --candidate")
+        return
+    if candidate is None:
+        raise ValueError("reviewer cohort requires candidate isolation with --candidate")
+    if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", candidate) is None:
+        raise ValueError("--candidate must be a full Git commit SHA")
+    head = _run_git(cwd, "rev-parse", "--verify", "HEAD", check=True, timeout=10).stdout.strip()
+    if head != candidate:
+        raise ValueError("reviewer worktree HEAD must equal --candidate")
+    symbolic_head = _run_git(cwd, "symbolic-ref", "-q", "HEAD", check=False, timeout=10)
+    if symbolic_head.returncode != 1:
+        raise ValueError("reviewer worktree HEAD must be detached")
+
+
 def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     route_data = Cohort.model_validate_json(args.cohort.read_bytes())
-    if route_data.role == "reviewer":
-        raise ValueError("reviewer cohort requires candidate isolation")
+    _check_candidate(args.cwd, route_data.role, args.candidate)
     if route_data.client != args.client or route_data.environment != "local":
         raise ValueError("dispatch client or environment differs from the local cohort")
     if args.registry.resolve() != args.db.resolve():
@@ -616,27 +721,52 @@ def authorize_dispatch(
     return policy, remaining_seconds
 
 
+def _check_selected_route(context: DispatchContext, route: dict[str, Any]) -> None:
+    if context.cohort.role == "builder":
+        if not writer_route(context.args.client, route):
+            raise ValueError("resolved route is not an admissible writer route")
+    elif not admissible_route(route):
+        raise ValueError("resolved route is not an admissible reviewer route")
+    tier = context.args.service_tier
+    model = route["model"]
+    parts = model_name_parts(model)
+    if "sol" in parts and tier != "ultrafast":
+        raise ValueError("Sol requires ultrafast dispatch")
+    if tier is not None:
+        if "astra" in parts:
+            raise ValueError("Astra does not support tiered dispatch")
+        if tier not in context.service_tiers.get(model, ()):
+            raise ValueError(f"service tier {tier!r} is not in the catalogue for {model}")
+
+
 def admit_dispatch(
     db: sqlite3.Connection, context: DispatchContext, policy: Mapping[str, object]
 ) -> dict[str, Any]:
     args, route_data, resolved = context.args, context.cohort, context.resolved
+    spec, plan = digest(context.spec_path), digest(context.plan_path)
+    if getattr(args, "service_tier", None) is not None:
+        coordinator = validate_worktree(context.cwd, args.base)
+        verify_worktree_documents(coordinator, context.cwd, context.approved_documents)
+        if (
+            spec != context.approved_documents[context.spec_path]
+            or plan != context.approved_documents[context.plan_path]
+        ):
+            raise ValueError("approved spec or plan changed during the service tier catalogue read")
     selected = dict(resolved)
     launch = argparse.Namespace(
         run=args.run,
         id=args.attempt,
         expected_revision=args.revision,
         reserve=args.reserve,
-        spec=digest(context.spec_path),
-        plan=digest(context.plan_path),
+        spec=spec,
+        plan=plan,
         role=route_data.role,
     )
 
     def admit(connection: sqlite3.Connection) -> None:
         current = cast(dict[str, Any], resolve_route_db(connection, route_data))
-        if (
-            current.get("decision_id") != resolved["decision_id"]
-            or current.get("route") != resolved["route"]
-        ):
+        decision_fields = ("decision_id", "route", "canary_decision_id", "canary_route")
+        if any(current.get(field) != resolved.get(field) for field in decision_fields):
             raise ValueError("route changed while worker admission was pending")
         selected.clear()
         selected.update(current)
@@ -652,10 +782,8 @@ def admit_dispatch(
         allowed = policy_allows_route(policy, args.client, current_route)
         if not allowed or not selected.get("decision_id"):
             raise ValueError("resolved route is outside the approved policy")
-        if not writer_route(args.client, current_route):
-            raise ValueError("resolved route is not an admissible writer route")
-        if "sol" in model_name_parts(current_route["model"]):
-            raise ValueError("Sol requires ultrafast dispatch")
+        _check_selected_route(context, current_route)
+        candidate = {"candidate_sha": args.candidate} if route_data.role == "reviewer" else {}
         event(
             connection,
             args.run,
@@ -674,8 +802,10 @@ def admit_dispatch(
                 "task_family": route_data.task_family,
                 "risk": route_data.risk,
                 "policy_epoch": route_data.policy_epoch,
+                **candidate,
             },
         )
+        _check_candidate(context.cwd, route_data.role, args.candidate)
 
     with redirect_stdout(io.StringIO()):
         launch_run(db, launch, admit=admit)
@@ -688,9 +818,23 @@ def execute_dispatch(
     model, effort = selected["route"]["model"], selected["route"]["effort"]
     command = cli_command(context.args.client, model, effort, context.cwd, context.prompt)
     started = time.time()
+    tier = context.args.service_tier
+    tier_evidence: dict[str, object] = {
+        "requested_service_tier": tier,
+        "observed_service_tier": None,
+    }
     try:
         result = run_codex(
-            CodexRequest(command, context.cwd, context.prompt, model, effort, remaining_seconds)
+            CodexRequest(
+                command,
+                context.cwd,
+                context.prompt,
+                model,
+                effort,
+                remaining_seconds,
+                service_tier=tier,
+            ),
+            tier_evidence=tier_evidence,
         )
         returncode = (
             0
@@ -712,6 +856,7 @@ def execute_dispatch(
     except (OSError, ValueError) as exc:
         result["error"] = str(exc)
         returncode = 125
+    result.update(tier_evidence)
     return DispatchOutcome(result, returncode, round(time.time() - started, 3))
 
 
@@ -725,6 +870,12 @@ def finish_dispatch(
     result, returncode = outcome.result, outcome.returncode
     timed_out = returncode == 124
     model, effort = selected["route"]["model"], selected["route"]["effort"]
+    tier_evidence = {
+        "requested_service_tier": result["requested_service_tier"],
+        "observed_service_tier": result["observed_service_tier"],
+    }
+    if "cleanup_error" in result:
+        tier_evidence["cleanup_error"] = result["cleanup_error"]
     db.execute("BEGIN IMMEDIATE")
     event(
         db,
@@ -740,6 +891,7 @@ def finish_dispatch(
             "observed_model": result.get("model"),
             "requested_effort": effort,
             "observed_effort": result.get("effort"),
+            **tier_evidence,
             "decision_id": selected["decision_id"],
             "cohort_key": cohort_key(route_data),
             "task": args.task,
@@ -753,6 +905,7 @@ def finish_dispatch(
             "turn_id": result.get("turn_id"),
             "sandbox": result.get("sandbox"),
             "error": result.get("error"),
+            "reroutes": result.get("reroutes", []),
         },
     )
     db.commit()
@@ -767,6 +920,7 @@ def finish_dispatch(
         "observed_model": result.get("model"),
         "effort": effort,
         "observed_effort": result.get("effort"),
+        **tier_evidence,
         "status": "timed-out" if timed_out else "completed" if returncode == 0 else "failed",
         "returncode": returncode,
         "elapsed_seconds": outcome.elapsed_seconds,
@@ -785,6 +939,10 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     with connect(args.db) as db:
         ensure_registry_schema(db)
         policy, remaining_seconds = authorize_dispatch(db, context)
+        if args.service_tier is not None:
+            catalogue = read_service_tiers(context.cwd, min(remaining_seconds, 30))
+            context = replace(context, service_tiers=catalogue)
+            policy, remaining_seconds = authorize_dispatch(db, context)
         selected = admit_dispatch(db, context, policy)
         outcome = execute_dispatch(context, selected, remaining_seconds)
         return finish_dispatch(db, context, selected, outcome)
@@ -806,6 +964,8 @@ def main() -> int:
     parser.add_argument("--prompt", type=Path, required=True)
     parser.add_argument("--cwd", type=Path, required=True)
     parser.add_argument("--client", choices=("codex", "claude"), required=True)
+    parser.add_argument("--service-tier", choices=("priority", "ultrafast"))
+    parser.add_argument("--candidate")
     parser.add_argument("--timeout", type=int, required=True)
     args = parser.parse_args()
     if args.task is None:
