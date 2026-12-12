@@ -794,7 +794,7 @@ const deltaSlots: readonly ModuleSlot[] = [
             <div className="grid gap-6">
               {items.map((bridge) =>
                 bridge.kind === "bridge" ? (
-                  <div key={bridge.line} className="grid min-w-0 gap-2">
+                  <div key={bridge.line} data-trace-item className="grid min-w-0 gap-2">
                     <div className="flex items-start justify-between gap-2">
                       <h4 className="text-small font-medium">{bridge.title}</h4>
                       <PublishedSource
@@ -807,7 +807,11 @@ const deltaSlots: readonly ModuleSlot[] = [
                     <BridgeFigure bridge={bridge} />
                   </div>
                 ) : (
-                  <div key={bridge.line} className="flex items-start justify-between gap-2">
+                  <div
+                    data-trace-item
+                    key={bridge.line}
+                    className="flex items-start justify-between gap-2"
+                  >
                     <span>–</span>
                     <PublishedSource
                       href={evidencePath(lead.run.folder, lead.entry, bridge.line)}

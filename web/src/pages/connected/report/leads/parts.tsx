@@ -187,7 +187,7 @@ export function Disclosure({
   table: LeadTable;
 }) {
   return (
-    <details className="group min-w-0 rounded-ds-sm border border-border-hairline">
+    <details className="motion-none group min-w-0 rounded-ds-sm border border-border-hairline">
       <summary
         className={cx(
           "flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-ds-sm px-3 text-small font-medium text-text-primary",
@@ -443,7 +443,12 @@ export function LeadFigure({
       </div>
     ) : null;
   return (
-    <LeadTile span={span} label={label} className={cx("w-full self-start", className)}>
+    <LeadTile
+      span={span}
+      label={label}
+      traceItem={Boolean(trace) || undefined}
+      className={cx("w-full self-start", className)}
+    >
       {/* The tile's own head, wrapping: the subject keeps its width, the controls go under it. */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="flex min-w-48 flex-1 flex-col gap-1">
@@ -950,7 +955,11 @@ export function RowsNotDrawn({
   return (
     <ul aria-label={`${label}: rows not drawn`} className="flex flex-col gap-1.5">
       {gaps.map((gap) => (
-        <li key={gap.line} className="flex items-start justify-between gap-2">
+        <li
+          key={gap.line}
+          data-trace-item={href ? true : undefined}
+          className="flex items-start justify-between gap-2"
+        >
           <span className="text-caption wrap-anywhere text-gap-text">{`Row not drawn: ${gap.reason}`}</span>
           {href && <Trace href={href(gap.line)} name={`${label}, row not drawn`} />}
         </li>
@@ -1033,6 +1042,7 @@ export function DatedList({
     return (
       <li
         key={item.line}
+        data-trace-item={href ? true : undefined}
         id={rowId?.(index)}
         tabIndex={rowId ? -1 : undefined}
         className={cx(
@@ -1074,7 +1084,7 @@ export function DatedList({
         </ol>
       )}
       {rest.length > 0 && (
-        <details className="group min-w-0 border-t border-border-hairline">
+        <details className="motion-none group min-w-0 border-t border-border-hairline">
           <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-ds-xs text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2 sm:min-h-8">
             {`Show the other ${String(rest.length)} dated rows`}
           </summary>
@@ -1092,6 +1102,7 @@ export function DatedList({
             {unplaced.map((item) => (
               <li
                 key={item.line}
+                data-trace-item={href ? true : undefined}
                 className="grid grid-cols-1 gap-1 py-1.5 @[24rem]:grid-cols-[6.5rem_minmax(0,1fr)] @[24rem]:gap-3"
               >
                 <span className="font-mono text-small break-words text-gap-text">{item.date}</span>
@@ -1123,7 +1134,11 @@ export function Prose({
   return (
     <Well className={cx("flex flex-col gap-3", className)}>
       {paragraphs.map((paragraph, at) => (
-        <div key={paragraph.line} className="flex items-start justify-between gap-3">
+        <div
+          key={paragraph.line}
+          data-trace-item={href ? true : undefined}
+          className="flex items-start justify-between gap-3"
+        >
           <p
             className={cx(
               "min-w-0 text-small wrap-anywhere",

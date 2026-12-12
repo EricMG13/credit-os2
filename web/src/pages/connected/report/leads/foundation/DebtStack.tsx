@@ -524,7 +524,7 @@ export function CapitalLadder({ lead }: { lead: LeadProps }) {
   ];
   const line = debtStack(lead.entry)?.tableLine;
   return (
-    <div className="grid min-w-0 gap-3">
+    <div data-trace-item className="grid min-w-0 gap-3">
       <div className="flex items-start justify-between gap-3">
         <p className="text-small text-text-secondary">
           {ladder.period

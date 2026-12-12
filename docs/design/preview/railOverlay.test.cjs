@@ -78,6 +78,16 @@ async function setState(page, expanded, pinned) {
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       ),
   );
+  // The overlay can still be resizing after #main has settled.
+  await page.waitForFunction(
+    () =>
+      !document
+        .querySelector("nav.cs-rail")
+        .getAnimations({ subtree: true })
+        .some((animation) => animation instanceof CSSTransition),
+    undefined,
+    { timeout: 2000 },
+  );
   // Settle: two successive measurements of #main equal, max 2 s.
   const deadline = Date.now() + 2000;
   let previous = JSON.stringify((await boxes(page)).main);

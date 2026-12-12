@@ -146,6 +146,7 @@ export function ChartTable({ caption, head, rows, endHeading }: ChartTableProps)
             {rows.map((row, r) => (
               <tr
                 key={r}
+                data-trace-item={row.end ? true : undefined}
                 aria-current={row.current || undefined}
                 className={`group/trace relative border-b border-border-hairline ${row.current ? "bg-surface-selected" : ""}`}
               >

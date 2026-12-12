@@ -20,7 +20,7 @@ export function CollapsedRows({
   if (present.length === 0) return null;
   if (present.some(Boolean)) return children;
   return (
-    <details className="group/missing min-w-0">
+    <details className="motion-none group/missing min-w-0">
       <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-ds-xs text-small text-text-secondary focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden="true"

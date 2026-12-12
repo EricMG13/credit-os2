@@ -730,7 +730,7 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
         </thead>
         <tbody>
           {rows.map(({ label, basis, cells, line }) => (
-            <tr key={label} className="border-b border-border-hairline">
+            <tr data-trace-item key={label} className="border-b border-border-hairline">
               <th
                 scope="row"
                 className="sticky left-0 z-1 bg-surface-card px-2 py-2.5 text-left align-top font-medium text-text-secondary"
@@ -822,7 +822,7 @@ export function DownsideTile({
     <LeadTile span={span} label={TITLE} title={TITLE} className="w-full self-start wrap-anywhere">
       <ScenarioTable data={data} href={href} />
       {placed.length > 0 ? (
-        <div className="grid gap-3 border-t border-border-subtle pt-3">
+        <div data-trace-item className="grid gap-3 border-t border-border-subtle pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-small font-medium text-text-primary">{RESULTS_NAME}</h4>
             {trace}

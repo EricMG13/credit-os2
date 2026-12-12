@@ -84,6 +84,7 @@ function limitations(
               {items.map((item) => (
                 <li
                   key={item.line}
+                  data-trace-item
                   className={`${TRACE_HOST} cs-mod-card flex flex-wrap items-start gap-2 rounded-lg border border-border-hairline bg-surface-card p-3 text-sm`}
                 >
                   <span className="min-w-0 flex-1 wrap-anywhere">

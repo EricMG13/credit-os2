@@ -502,6 +502,7 @@ function EventsTable({
             <tr
               key={rowIndex}
               id={rowId(rowIndex)}
+              data-trace-item={rows.length === 1 || undefined}
               tabIndex={-1}
               className="group/trace relative border-b border-border-hairline outline-hidden focus:ring-2 focus:ring-focus focus:ring-inset max-[800px]:block max-[800px]:px-3 max-[800px]:py-3"
             >
@@ -586,6 +587,7 @@ function TableDisclosure({
   }, []);
   return (
     <details
+      className="motion-none"
       ref={detailsRef}
       open={open}
       onToggle={(event) => {
@@ -724,7 +726,7 @@ function UnplacedTable({ owner, events }: { owner: string; events: UnplacedEvent
                   : written;
               });
           return (
-            <KitTable.Row id={id}>
+            <KitTable.Row id={id} data-trace-item>
               <KitTable.Cell>{name}</KitTable.Cell>
               {values.map((value, at) => (
                 <KitTable.Cell
@@ -752,7 +754,13 @@ function UnplacedTable({ owner, events }: { owner: string; events: UnplacedEvent
 function GapTile({ gap }: { gap: CalendarGap }) {
   const { owner, href, title, reason, unplaced } = gap;
   return (
-    <Tile span={12} label={title} tone="gap" className={TRACE_HOST}>
+    <Tile
+      span={12}
+      label={title}
+      tone="gap"
+      className={TRACE_HOST}
+      traceItem={!unplaced || undefined}
+    >
       <Well className="grid gap-3 bg-surface-card p-4">
         <h3 className="text-h4 font-medium text-text-primary">{title}</h3>
         <p className="text-small text-text-secondary">{owner}</p>
