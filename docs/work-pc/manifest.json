@@ -71,7 +71,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "25d273a02c69a01c22dfb78d5a91cf0b83041d7c",
+  "VERIFICATION.md": "af785c49fea84c653bca4acc743034d5b4d89101",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -3808,7 +3808,7 @@
   "tests/test_deploy_vii_context.py": "57533559ee4bc11685a98b70d15c144c8b34e2ae",
   "tests/test_dev_claude_activity.py": "e566ef66b43a5a86f20a59b02d4c9cab29ab48c8",
   "tests/test_dev_dashboard.py": "8934020b157dbcc2f96a4be3e248ea9fa677590f",
-  "tests/test_dev_dispatch.py": "23f7a4728ea481c0b4d004693444c26ca5dbefb9",
+  "tests/test_dev_dispatch.py": "ff869acf4fd5dda4edeac7106aabf894e9b915ac",
   "tests/test_dev_done_gate.py": "36b6518c756081e9805bc0ec9f346b4304eb18cc",
   "tests/test_dev_ledger.py": "04437184d77ac400d89b59823affc983d42b6726",
   "tests/test_dev_meter.py": "6d21c913a5a34a2b858637afd16a5986cc263c87",
@@ -4391,7 +4391,7 @@
   "tools/dev_dashboard.py": "1aaecda7580d3a7f49bf77d77a12bafaf3d2d6c9",
   "tools/dev_dashboard/dashboard.css": "aab995847bdc75ba76d21ce1fa5e2ce2a9785196",
   "tools/dev_dashboard/dashboard.js": "112c710f8b079c67b7c0c341396e8ddef6334b13",
-  "tools/dev_dispatch.py": "2d8a002063029af309ecb90d9f8ef802a2112d8a",
+  "tools/dev_dispatch.py": "3d0c0d81e99c5c7133eec5d6abf9edfc87504585",
   "tools/dev_done_gate.py": "3257d603df64472f293c8bda6c8e3d9853d6ad13",
   "tools/dev_ledger.py": "d2a098a0c49827069ee8584dca69c4e77f49c0a1",
   "tools/dev_meter.py": "a96a8f3099d4e7fbd7fdf986402fb9f79d1aba15",
@@ -6427,7 +6427,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "624a7c2fcf26f025d94f69b30b4b77155eceeb5f",
- "head_date": "2026-12-12T11:02:06Z",
- "last_pack": 238
+ "head": "d1cf272eae41ce038f054907d3ca46d71e504f2d",
+ "head_date": "2026-12-12T11:37:19Z",
+ "last_pack": 239
 }
