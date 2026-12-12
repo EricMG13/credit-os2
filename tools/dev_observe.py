@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sqlite3
 import sys
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -394,11 +396,26 @@ def verified_merge(db: sqlite3.Connection, event: ReviewEvent) -> bool:
     )
 
 
+def open_registry_reader(registry: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(f"{registry.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def registry_has_table(db: sqlite3.Connection, table: str) -> bool:
+    row = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    return row is not None
+
+
 def valid_canary_claim(registry: Path, event: ReviewEvent, cohort: Cohort) -> bool:
-    if event.route_evidence != "worker-ledger":
+    if event.route_evidence != "worker-ledger" or not registry.exists():
         return False
     attempt_key = canary_attempt_key(event.run_id, event.attempt_id)
-    with connect_registry(registry) as route_db:
+    with closing(open_registry_reader(registry)) as route_db:
+        if not registry_has_table(route_db, "canary_claims"):
+            return False
         claim = route_db.execute(
             "SELECT decision_id,route FROM canary_claims WHERE cohort=? AND attempt_id=?",
             (cohort_key(cohort), attempt_key),
@@ -587,14 +604,32 @@ def trial_decision_prefix(run_id: str, trial_id: str) -> str:
     return "D-route-" + hashlib.sha256(identity.encode()).hexdigest()[:12]
 
 
+def canary_restore_binding(
+    db: sqlite3.Connection, cohort: Cohort, decision: str
+) -> dict[str, str] | None:
+    start = db.execute(
+        """SELECT e.reason FROM active_routes a JOIN route_events e
+           ON e.cohort=a.cohort AND e.decision_id=a.canary_decision_id
+           AND e.action='canary-start' WHERE a.cohort=? AND a.canary_decision_id=?""",
+        (cohort_key(cohort), decision),
+    ).fetchone()
+    reason = start["reason"] if start else None
+    if (
+        not isinstance(reason, str)
+        or (digest := re.fullmatch(r"trial_sha256:([0-9a-f]{64})", reason)) is None
+    ):
+        return None
+    return {"canary_decision_id": decision, "canary_trial_sha256": digest[1]}
+
+
 def export_trial(
     db: sqlite3.Connection,
     trial_id: str,
     evidence_root: Path,
     registry: Path,
     policy: EffectivePolicy,
-) -> tuple[dict[str, object], dict[str, object]]:
-    """Build the route evaluator input and exact evidence manifest."""
+) -> tuple[dict[str, object], dict[str, object], bool | None]:
+    """Build the evaluator input, evidence manifest, and applicability for restores only."""
     rows = db.execute(
         """WITH observations AS (
             SELECT *, rowid AS ingestion_order,
@@ -655,9 +690,24 @@ def export_trial(
             for event in events
         ),
     }
-    manifest: dict[str, object] = {"files": files, "canary_decision_id": canary_decision}
-    Trial.model_validate(trial)
-    return trial, manifest
+    manifest: dict[str, object] = {"files": files}
+    if assess_trial(Trial.model_validate(trial)) != "restore-incumbent":
+        return trial, manifest, None
+    with closing(open_registry_reader(registry)) as route_db:
+        binding = (
+            canary_restore_binding(route_db, policy.cohort, canary_decision)
+            if registry_has_table(route_db, "active_routes")
+            else None
+        )
+    # A start with the restore's own digest would already have applied these bytes.
+    manifest.update(
+        binding
+        or {
+            "canary_decision_id": canary_decision,
+            "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
+        }
+    )
+    return trial, manifest, binding is not None
 
 
 def apply_completed_reviews(
@@ -816,6 +866,7 @@ def process_trial_reviews(
     ).fetchall()
     if rows:
         approved_route_policy(db, context.policy)
+        ensure_registry_schema(db)
     for row in rows:
         message = process_one_trial(db, context, row["trial_id"])
         if message:
@@ -832,7 +883,7 @@ def process_one_trial(
     context: ObserverContext,
     trial_id: str,
 ) -> tuple[str, str] | None:
-    trial, manifest = export_trial(
+    trial, manifest, _ = export_trial(
         db, trial_id, context.evidence_root, context.registry, context.effective_policy
     )
     trial_model = Trial.model_validate(trial)
@@ -864,9 +915,9 @@ def process_one_trial(
     try:
         action = apply_trial_artifact(trial_bytes, manifest, context, decision_id)
     except TrialHold as hold:
-        outcome = str(hold)
+        outcome = hold.status
         record_assessment(db, context.policy.run_id, trial_id, outcome, prefix)
-        return _pending_trial_notice(outcome, prefix)
+        return _pending_trial_notice(outcome, prefix, hold.detail)
     record_assessment(db, context.policy.run_id, trial_id, outcome, prefix)
     suffix, message = route_notice(prefix, action)
     return prefix + suffix, message
@@ -897,13 +948,20 @@ def applied_trial_action(registry: Path, cohort: str, digest: str) -> str | None
 def _pending_trial_notice(
     outcome: str,
     prefix: str,
+    detail: str | None = None,
 ) -> tuple[str, str] | None:
     decision_id = prefix + "-" + outcome
-    return decision_id, f"{decision_id} pending. Route evidence is {outcome.replace('-', ' ')}."
+    reason = detail or f"Route evidence is {outcome.replace('-', ' ')}"
+    return decision_id, f"{decision_id} pending. {reason}."
 
 
 class TrialHold(ValueError):
     """A reconciled trial is pending a prerequisite for its proposed transition."""
+
+    def __init__(self, status: str, detail: str | None = None) -> None:
+        super().__init__(detail or status)
+        self.status = status
+        self.detail = detail
 
 
 def check_route_authority(
@@ -956,16 +1014,26 @@ def apply_trial_artifact(
         trial_path = Path(temporary) / "trial.json"
         manifest_path = Path(temporary) / "manifest.json"
         trial_path.write_bytes(trial_bytes)
-        manifest["trial_sha256"] = hashlib.sha256(trial_bytes).hexdigest()
-        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True))
+        payload = manifest | {"trial_sha256": hashlib.sha256(trial_bytes).hexdigest()}
+        manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+
+        def authorize(locked: sqlite3.Connection) -> None:
+            check_route_authority(locked, context, decision_id)
+            prefix, _, action = decision_id.rpartition("-")
+            if action == "rollback":
+                binding = canary_restore_binding(locked, context.policy.cohort, prefix + "-canary")
+                if binding is None:
+                    raise TrialHold(
+                        "hold-missing-start-digest",
+                        "pending canary-start must record a trial_sha256 digest",
+                    )
+                manifest_path.write_text(json.dumps(payload | binding, indent=2, sort_keys=True))
+
         return apply_trial(
             trial_path,
             manifest_path,
             context.evidence_root,
-            AuthorizedRegistry(
-                context.registry,
-                lambda locked: check_route_authority(locked, context, decision_id),
-            ),
+            AuthorizedRegistry(context.registry, authorize),
             decision_id,
         )
 
@@ -1164,7 +1232,7 @@ def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
     effective = approved_route_policy(db, policy)
     if policy.run_id != args.run_id:
         raise ValueError("route policy run does not match the requested export")
-    trial, manifest = export_trial(
+    trial, manifest, restore_applicable = export_trial(
         db,
         args.trial_id,
         args.evidence_root,
@@ -1174,7 +1242,19 @@ def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
     args.output.write_bytes(trial_artifact_bytes(trial))
     manifest["trial_sha256"] = hashlib.sha256(args.output.read_bytes()).hexdigest()
     args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    print(json.dumps({"ok": True, "trial": str(args.output), "manifest": str(args.manifest)}))
+    result: dict[str, object] = {
+        "ok": True,
+        "trial": str(args.output),
+        "manifest": str(args.manifest),
+    }
+    if restore_applicable is not None:
+        result["restore_applicable"] = restore_applicable
+    if restore_applicable is False:
+        result["warning"] = (
+            "No pending canary start is recorded for this trial's decision, "
+            "so the manifest cannot authorise a restore."
+        )
+    print(json.dumps(result))
 
 
 def main() -> int:

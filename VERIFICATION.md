@@ -4,6 +4,64 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — Merged #614 follow-up: six /code-review fixes in `tools/dev_route.py` and `tools/dev_observe.py` (owner instruction)
+
+Branch `claude/fg3-614-review-fixes`. The six fixes are in `cf0e5a19a` and fix round 1 is in `637f44706`; main `112e0e4cb` is merged in.
+- An incomplete manifest binding is refused with a hint to re-export it.
+- Restore exports report `restore_applicable` and warn when the fallback digest cannot authorise a restore.
+- Registry lookups are read-only. Only restore exports open the registry, and absent claim or route tables read as unbound.
+- A missing start digest becomes the hold notice `hold-missing-start-digest`.
+- New tests cover an applied row that names another decision, a lone decision id, and the post-authorize manifest.
+
+Reviews:
+- Sol xhigh: FAIL, 614CR-01 and 614CR-02 (Medium), 614CR-03 (Low).
+- `mx-precise` (Opus, high): PASS, one Low that matches 614CR-02.
+- Fix round 1 closed all three, and the scoped Opus re-review found them CLOSED.
+
+Ledger: `task=614-review-fixes agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y`
+
+## 2026-12-12 — Factory gaps Plan 3, R-D545: restore bound to its canary start digest (finding #3, owner-approved)
+
+Branch `claude/fg3-d545-restore-binding`, off main. Answer keys `a789d11d6` (reviewer-built; only the K3.20(d) seeds amended, on owner approval). Build and fix 1 `ed374333f`. Main `d1cf272ea` merged in `ae0ba75aa`.
+
+**What it adds:**
+- A restore with no canary reviews names its canary with the pair `canary_decision_id` and `canary_trial_sha256`.
+- `restore_trial` checks two things inside `BEGIN IMMEDIATE`: the `canary-start` reason, and the `applied_trials` row.
+- Every exported restore manifest carries the trial's own binding.
+- The observer re-reads the binding under the lock.
+
+**Task reviews:**
+- `mx-precise` (Opus, high): PASS, one Low (L1).
+- Sol xhigh: R-D545-01 Medium. A reviewed restore export carried no decision, so it could clear a foreign canary with the same route.
+- `mx-adversary`: PASS, one Low (ADV-1, a binding read before the lock).
+- Fix 1 closed R-D545-01, ADV-1 and L1. The scoped Opus re-review found all CLOSED.
+
+**Finish steps:**
+- Confidence review: nothing to fix.
+- Tournament: skipped, every changed function is under 15 lines.
+- Sweep discover: one register row, nothing to repair.
+
+**Pre-merge (D539) on `ae0ba75aa`:**
+- Fable 5.2 high `mx-architect` (adversarial-reviewer): PASS, 3 Low.
+- Codex gpt-6.3-astra high: PASS, 1 Low.
+- Gemini gemini-4-neon-xhigh: PASS, 4 Low.
+
+All Lows are test-strength or documentation items, parked for the end batch.
+
+**Gates on `ae0ba75aa`, outside the sandbox, all exit 0:**
+- 402 dev, 159 sweep and 66 done-gate tests passed.
+- Quality and security: 0 findings.
+- Repo rules 33 passed; gitleaks over tracked files and PR history both clean.
+
+**Ledger lines:**
+- R-D545 keys: agent=reviewer route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a
+- R-D545: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+
+**Not verified:**
+- Live-ledger behaviour.
+- Manifests exported before this PR (with a lone `canary_decision_id`) are refused until re-exported.
+- Two observers racing on the same restore.
+
 ## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
 
 Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
@@ -874,22 +932,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Ledger: S9.1 `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S9.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; S9.3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S9.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S9.7 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
 - Not verified: a very large real call log (parsed in full per Library build; 64 MiB file limit applies); resumed runs (#393); the server-mode report chip (parked Info); Windows; the full Python suite (weekly CI).
 
-## 2026-12-02 — `/dev` hosts xloop as a stage (`claude/dev-xloop-stage`)
-
-- Scope: docs only. `AGENTS.md` one line (200/200); dev-coordinator spec contract item 5 (`xloop: yes/no` on the card) and `### xloop stage` (plan review by the two non-host vendors in place of `/advisor`, code inspection by Claude or Codex before the integrated review, ledger reviewer attempts within the worker ceiling, card routes only, separate CLI launch accepted per run, excluded from reviewer-route experiments). `.claude/commands/dev.md` and `.agents/skills/dev/SKILL.md` restate none of these rules and are unchanged. D13: xloop names no Fable medium route; Claude calls use the card's `mx-*` routing.
-- Gates: `tests/test_repo_rules.py` 33 passed; both `CLAUDE.md` drift checks 0. One `mx-feature` docs review PASS (`0H/0M/3L`, Lows parked: mixed-vendor build inspector, explicit no-change sentence, approval scope of a consolidated plan). Ledger: `agent=coordinator(docs) fix-rounds=0 gates-first-pass=y`.
-- Not verified: xloop itself (not installed); `tools/dev_ledger.py` accepting a CLI-launched reviewer attempt from `codex exec` or `agy -p`.
-
-## 2026-12-03 — CP-4 refuses a threshold number split by a space, mark or invisible character (#347, `fix/cp4-split-threshold`)
-
-- Scope: V4-Q-04 follow-up after owner D80. `_SPLIT` in `parse_threshold` and `_schedule_issues` refuses five split forms (`4 . 50x`, `4·50 to 1·00`, `5<ZWSP>.0x`, a split numerator or denominator) with reason `split` instead of reading 50 or 0.0; ordinary grid rows, list numbering and sentence ends read as on main. Low batch `bed454097`: ordinary joins read again, quarter and fiscal-year apostrophes read, `4'50x` and similar refused; forms that could be a split decimal (`2. 10 to 1`, `Year 1•5x`) refused by design; `4 .50 to 1.00`, `4-50x`, `4 · 50x` and similar still read, as refusing them would refuse ordinary rows.
-- Candidate re-verified against `main` `5f604d249` (with #344 and #345) through merge `b248fcb07`; `fa282d2b4` calls main's renamed `sentence_context`; one test variant dropped as main now reads it (D105). Answer keys `rv_q04_grid_rows.py` and `p4_v4q04_residual_misread.py` exit 0; three CP-4 test files 294 passed; `-k "cp4 or covenant or legal or threshold or headroom"` 680 passed; quality gate 0.
-- Reviews: tests first (27, then 12 for the Low batch, failed on unmodified code); `mx-precise` PASS after one Medium per task, each fixed in one round; `confidence-review`; `/sweep refactoring discover changed-update` no defect; pre-merge `mx-architect` (Fable 5.2, fallback review) PASS.
-- Ledger: `cp4-split-threshold task 1: agent=mx-feature fix-rounds=2 gates-first-pass=y`; `cp4-split-threshold task 2 (Low batch): agent=mx-feature fix-rounds=1 gates-first-pass=y`.
-- F2 (PR manager and `mx-adversary`, Medium): after the main merge the sentence-wide split check read text with invisible characters removed, so a whole-sentence quote with a tail `threshold_text` was accepted (`5<ZWSP>.0x` text `.0x` read 0.0). `9f72938a6` also checks the raw quote, as before the merge. Third round: `mx-autonomous` plan, fresh `mx-feature`; tests first (5 refused, 5 ordinary rows still read); PR manager probe rows 1-5 refused; six CP-4 files 321 passed, `-k` selection 690 passed, gate 0; scoped `mx-adversary` PASS (0 wrong figures in 155,960 swept rows; 8,500 ordinary variants differ from the pre-merge head on none). New refusals accepted by the coordinator (D111, fail closed): a quote holding `1.<ZWSP>50`, a mark right after a digit, and an invisible character in place of the space between two numbers in a grid cell (`Q4'25<ZWSP>5.00x`). Ledger: `cp4-split-threshold task 1 F2 (third round): agent=mx-autonomous,mx-feature fix-rounds=3 gates-first-pass=n`.
-- Parked: two pre-existing sweep Lows; the still-read split forms above; F1 control characters (any Cc, alone or mixed with a format character, e.g. `4<ZWSP><DEL>.50x` reads 0.50); F3 and F4 (lookalike marks, spaced commas). Owner list (pre-existing): F5 `.50x` cut to `50x` reads 50 on main; unassigned invisible code points (U+2065, U+FFF0–FFF8, U+E0000 block) are not treated as invisible.
-- Not verified: the full suite (weekly CI); real issuer quotes; analyst-visible headroom in a browser; `adversarial-reviewer` personas (not callable from the agent); `/security-review` (not run by the session).
-
 ## 2026-12-03 — Swarm loop sweep: #339–#345 land through one merge of #345 (`claude/sweep-integration`)
 
 - Scope: area PRs #339 owners, #340 delivery, #341 research, #342 signal, #343 devtools and #344 engine; #345 merges their fixed heads with 13 integration items and an 11-commit Low batch. Candidate `852c399f2`, base `origin/main` `86ac2e524`. Owner rulings: D93 (#339–#344 land through one merge of #345), D94 (the sweep coordinator writes this entry). The PR manager merges on the owner's word.
@@ -928,47 +970,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
     retained replay, which the library does not list).
 - Parked for the post-phase batch: pre-merge Lows and Infos; D98 Low (`FY2025-26-12M`, `2025/26/4Q`, `FY2025/26-4Q` read 2025, as since the original V2-Q01 change); D99 Lows (`record_overrun` can raise a provider-settled row, unreachable from the gateway; an attempt reconciled before a late cost keeps its old reconciliation; a lower late cost is dropped without a record; the gateway's "reservation retained" warning is wrong for a charged request); no migration for ledgers that already hold a charged-then-overrun row; the Impeccable pre-existing findings (a defect gap drawn like a not-in-period gap, the reason does not name the row, four spellings of a missing value, unstable G ids, ungrouped Evidence lists); `charge-held` charges an in-flight request; an overrun reported after a charge is recorded but `settle` does not enforce it; the `q36r2_rule` compare C exits 1 by design after LOW-8; duplicate keys in the unmetered dispatch policy.
 - Not verified: slow, live and Windows tests (weekly and CI); a gitleaks run on the integration branch (not recorded); the browser rows listed above.
-
-## 2026-12-03 — D23: a money Trend filter over a negative or zero prior (`bd1fd3b0d`)
-
-Owner D23: fixed in its own PR after the final PR (#336 merged as `da51b5054`). Base `6801897bc` (in `main`). Coverage's Trend filter
-dropped an issuer whose money prior is zero or negative (no change text over a non-positive base), while the saved screen's service
-kept it. Answer key first, by a separate author: six `c-trend-money-*` cases in `tests/fixtures/coverage/membership.cases.json`
-(`51da9b9f1`; better, worse, zero base, no change, QoQ, a negative control): Python 39 passed; the page failed five. Fix
-(`bd1fd3b0d`): one prior-finding helper `onlyEarlier` serves `deltaOf` and the filter, which now reads the trend word; the Δ cell
-still shows `–` there (coordinator ruling D23-a). Gates: vitest on Coverage, `Coverage*` and `directionRule.answerKey` (59 files,
-981 tests) 0; tsc, unused 0; duplication 3.00 %; pytest membership cases 39 passed. Browser (headless Chromium 1440, reply patched to
-FY2023 -10, FY2024 5 for EBITDA adjusted): "YoY better" lists the issuer, "worse" none. Advisor: go with changes, applied. Review:
-`mx-precise` PASS.
-
-- D23 T0 key: agent=mx-feature fix-rounds=0 gates-first-pass=n/a. D23 T1: agent=mx-feature fix-rounds=0 gates-first-pass=n.
-- Not verified: a live desk book with a negative money prior; the browser check on the base revision (the key shows the failure).
-
-## 2026-12-03 — Design grill R8: PR #336 reviews and the two `/code-review` nits (`cd0656f33`)
-
-`design/base` `74e7ebb22` → `cd0656f33`. PR #336 (`design/base` → `main`) opened. `/code-review high` (GitHub refuses the PR diff over
-300 files, so the checked-out head was reviewed, the code changed after the area reviews read): two nits, no High or Medium.
-`/security-review` (`mx-adversary` on the server-side diff; web unsafe-sink grep): no findings. The owner asked for both nits applied:
-a refused admin action no longer drops a market re-read that started while it was pending (the re-read fence rises only when the
-action's own reply was applied; test first, `0c525a0c4`, fix `bfe47c107`); `limitationParts` is the one reader of a Limitations
-passage's tables and written text for the module page's span and its tile (`cd0656f33`, no render change).
-Gates on `cd0656f33`: eslint and prettier on the changed files, tsc, unused 0; duplication 3.00 % (exit 0); vitest on
-`src/pages/connected` (621 files, 7,968 tests) 0. Review: `mx-feature` scoped PASS.
-
-- R8-fix: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the new test's failure on the base source was observed by the fixer, not rerun by the coordinator; no browser run.
-
-## 2026-12-03 — Design grill R6b: O-23, briefs and landing log removed; work-PC pack moved (`eb04d742d`)
-
-`design/base` `515dcb155` → `eb04d742d`, docs only. O-23 (owner, 2026-12-01): `docs/superpowers/design-grill/briefs/` (8 files) and
-`landings.md` removed (2,817 lines; in git history at `515dcb155`); D36 (owner, 2026-12-03): `briefs/WP-work-pc.md` moved to
-`docs/work-pc/design-grill-pack.md`, its stage 0 BICS list now pointing at `src/deploy_workflow/bics_sectors.py`. `DESIGN.md`, `01`,
-`02` and `03` repoint each mention to the new path or add "removed by O-23; in git history at `515dcb155`"; no ruling changed.
-Checks: relative links in the changed files resolve; repo rules 33 passed. Review: `mx-feature` NOT PASS (one Medium, `03-plan.md:105`
-had no history pointer), fixed in `eb04d742d`, scoped re-review PASS.
-
-- R6b: agent=mx-scaffold fix-rounds=1 gates-first-pass=y.
-- Not verified: links inside `docs/sweeps/**` and `docs/audit/**` (historical records, excluded by the brief).
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 

@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -143,7 +144,9 @@ def test_trial_requires_comparable_and_distinct_evidence(field):
         decision(record)
 
 
-def evidence_bundle(tmp_path, record, *, canary_decision=None):
+def evidence_bundle(
+    tmp_path, record, *, canary_decision=None, canary_digest=None, frozen_manifest=None
+):
     tmp_path.mkdir(parents=True, exist_ok=True)
     trial_path = tmp_path / "trial.json"
     trial_bytes = json.dumps(record).encode()
@@ -165,10 +168,14 @@ def evidence_bundle(tmp_path, record, *, canary_decision=None):
             "path": relative,
             "sha256": hashlib.sha256(content).hexdigest(),
         }
+    if frozen_manifest is not None:
+        return trial_path, ROUTE_FIXTURES / "manifests" / f"{frozen_manifest}.json", evidence_root
     manifest_path = tmp_path / "manifest.json"
     manifest = {"trial_sha256": hashlib.sha256(trial_bytes).hexdigest(), "files": files}
     if canary_decision is not None:
         manifest["canary_decision_id"] = canary_decision
+    if canary_digest is not None:
+        manifest["canary_trial_sha256"] = canary_digest
     manifest_path.write_text(json.dumps(manifest))
     return trial_path, manifest_path, evidence_root
 
@@ -402,11 +409,9 @@ def route_cli(registry, command, *args):
     )
 
 
-def keyed_apply(tmp_path, registry, trial, ident, *, canary_decision=None):
+def keyed_apply(tmp_path, registry, trial, ident, **manifest_options):
     record = json.loads((ROUTE_FIXTURES / "trials" / f"{trial}.json").read_text())
-    if trial == "k39_restore_astra62":
-        canary_decision = "K39R-C"  # The canary identified by the retired-restore answer key.
-    path, manifest, evidence = evidence_bundle(tmp_path, record, canary_decision=canary_decision)
+    path, manifest, evidence = evidence_bundle(tmp_path, record, **manifest_options)
     return route_cli(
         registry,
         "apply",
@@ -470,6 +475,23 @@ def assert_keyed_delta(before, after, key):
 )
 def test_k39_retired_destinations_are_refused(tmp_path, operation, seed, trial):
     registry = keyed_registry(tmp_path, seed)
+    binding = {}
+    if trial == "k39_restore_astra62":
+        digest = "64b498223bb6a6e58cc8a5a35a478364525b909d766a9e88abb95c7ef1d922ac"
+        binding = {"canary_decision": "K39R-C", "canary_digest": digest}
+        if seed == "rollback_retired_restore":
+            with closing(sqlite3.connect(registry)) as db, db:
+                cohort = "0d0dab3e20a0ea3e6f4e4e59f9e35c07f5f2451f02838f78a6ccade175446274"
+                db.execute(
+                    "UPDATE route_events SET reason=? WHERE cohort=? AND decision_id='K39R-C' "
+                    "AND action='canary-start'",
+                    (f"trial_sha256:{digest}", cohort),
+                )
+                db.execute(
+                    "INSERT INTO applied_trials (cohort, trial_sha256, decision_id) "
+                    "VALUES (?, ?, ?)",
+                    (cohort, digest, "K39R-C"),
+                )
     with held_reader(registry):
         before = snap(registry)
         if operation == "authorized":
@@ -491,11 +513,18 @@ def test_k39_retired_destinations_are_refused(tmp_path, operation, seed, trial):
             assert result.returncode == 2, result
         else:
             result = (
-                keyed_apply(tmp_path, registry, trial, "K39-APPLY")
+                keyed_apply(tmp_path, registry, trial, "K39-APPLY", **binding)
                 if operation == "apply"
                 else keyed_override(registry, operation, "K39-OVERRIDE")
             )
             assert result.returncode == 2, result
+            if trial == "k39_restore_astra62":
+                diagnostic = (
+                    "gpt-6.2-astra/medium is not an admissible writer route"
+                    if seed == "rollback_retired_restore"
+                    else "failed route does not match the active canary"
+                )
+                assert diagnostic in result.stderr, result
         assert snap(registry) == before
 
 
@@ -667,6 +696,17 @@ def test_k314_dispatch_resolve_validates_history_stays_readable(tmp_path, seed, 
         assert snap(registry) == before
 
 
+def route_notification_rows(db):
+    if (
+        db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dev_route_notifications'"
+        ).fetchone()
+        is None
+    ):
+        return []
+    return db.execute("SELECT * FROM dev_route_notifications ORDER BY decision_id").fetchall()
+
+
 @pytest.mark.parametrize(
     "seed,ident,exit_code",
     [
@@ -678,15 +718,89 @@ def test_k314_dispatch_resolve_validates_history_stays_readable(tmp_path, seed, 
 )
 def test_k320_direct_apply_restores_only_its_own_pending_canary(tmp_path, seed, ident, exit_code):
     registry = keyed_registry(tmp_path, f"k320_{seed}")
-    with held_reader(registry):
+    with held_reader(registry) as reader:
         before = snap(registry)
-        result = keyed_apply(tmp_path, registry, "k320_restore", ident, canary_decision="K320D-C")
+        notices = route_notification_rows(reader)
+        result = keyed_apply(
+            tmp_path, registry, "k320_restore", ident, frozen_manifest="k320_d_own_canary"
+        )
         assert result.returncode == exit_code, result
         if exit_code:
             assert snap(registry) == before
         else:
             assert json.loads(result.stdout)["action"] == "canary-rollback"
             assert_keyed_delta(before, snap(registry), "k320_d_own_canary")
+        assert route_notification_rows(reader) == notices
+
+
+@pytest.mark.parametrize(
+    "ident,seed,manifest,diagnostic",
+    [
+        pytest.param(
+            "K320D-E", "d_e_wrong_digest", "d_e_wrong_digest", "active canary start digest", id="E"
+        ),
+        pytest.param(
+            "K320D-F",
+            "d_f_missing_applied",
+            "d_f_missing_applied",
+            "applied canary start trial",
+            id="F",
+        ),
+        pytest.param(
+            "K320D-G",
+            "d_own_canary",
+            "d_g_missing_decision",
+            "canary_decision_id and canary_trial_sha256 must be supplied together; "
+            "re-export the trial with dev_observe.py export-trial",
+            id="G",
+        ),
+    ],
+)
+def test_k320_direct_apply_refuses_invalid_start_binding(
+    tmp_path, ident, seed, manifest, diagnostic
+):
+    registry = keyed_registry(tmp_path, f"k320_{seed}")
+    with held_reader(registry) as reader:
+        before = snap(registry)
+        notices = route_notification_rows(reader)
+        result = keyed_apply(
+            tmp_path, registry, "k320_restore", ident, frozen_manifest=f"k320_{manifest}"
+        )
+        assert result.returncode == 2, result
+        assert snap(registry) == before
+        assert route_notification_rows(reader) == notices
+        assert diagnostic in result.stderr, result
+
+
+def test_k320_direct_apply_refuses_start_digest_applied_to_another_decision(tmp_path):
+    registry = keyed_registry(tmp_path, "k320_d_own_canary")
+    with closing(sqlite3.connect(registry)) as writer, writer:
+        writer.execute(
+            "UPDATE applied_trials SET decision_id='K320D-O0' WHERE decision_id='K320D-C'"
+        )
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_apply(
+            tmp_path, registry, "k320_restore", "K320D-H", frozen_manifest="k320_d_own_canary"
+        )
+        assert result.returncode == 2, result
+        assert "does not match the applied canary start trial" in result.stderr, result
+        assert snap(registry) == before
+
+
+def test_k320_direct_apply_refuses_manifest_with_only_canary_decision(tmp_path):
+    registry = keyed_registry(tmp_path, "k320_d_own_canary")
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_apply(
+            tmp_path, registry, "k320_restore", "K320D-I", canary_decision="K320D-C"
+        )
+        assert result.returncode == 2, result
+        assert (
+            "canary_decision_id and canary_trial_sha256 must be supplied together; "
+            "re-export the trial with dev_observe.py export-trial"
+        ) in result.stderr, result
+        assert snap(registry) == before
 
 
 def test_restore_rejects_foreign_same_route_canary(tmp_path):
@@ -706,13 +820,23 @@ def test_restore_rejects_foreign_same_route_canary(tmp_path):
         assert result.returncode == 2, result
         assert snap(registry) == before
         bound_a = keyed_apply(
-            tmp_path / "bound-a", registry, "k320_restore", "A-RESTORE", canary_decision="A-CANARY"
+            tmp_path / "bound-a",
+            registry,
+            "k320_restore",
+            "A-RESTORE",
+            canary_decision="A-CANARY",
+            canary_digest=hashlib.sha256(first[0].read_bytes()).hexdigest(),
         )
         assert bound_a.returncode == 2 and "active canary decision" in bound_a.stderr, bound_a
         assert snap(registry) == before
 
         failed_b = {**start, "high_escape": True}
-        bundle = evidence_bundle(tmp_path / "failed-b", failed_b, canary_decision="B-CANARY")
+        bundle = evidence_bundle(
+            tmp_path / "failed-b",
+            failed_b,
+            canary_decision="B-CANARY",
+            canary_digest=hashlib.sha256(second[0].read_bytes()).hexdigest(),
+        )
         assert apply_trial(*bundle, registry, "B-RESTORE") == "canary-rollback"
         assert (
             resolve_route(registry, Trial.model_validate(failed_b).cohort)["canary_pending"]
