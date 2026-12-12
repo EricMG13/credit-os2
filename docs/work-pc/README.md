@@ -1,6 +1,6 @@
 # Work-PC change packs
 
-The work PC gets this repository as a ZIP download (no git) and keeps its own adapted
+The work PC gets this repository as a source ZIP (no git) and keeps its own adapted
 copy. This folder tells it exactly what changed since the version it last adapted, so
 it only re-checks those places.
 
@@ -13,7 +13,7 @@ it only re-checks those places.
 | `syncs/<NNN>_<date>_<base>-<head>/SYNC.json` | `base` and `head` commits of that pack. |
 | `manifest.json` | The git blob hash of every file at the newest pack's `head`, that `head`, and `last_pack`, the highest pack number issued so far. |
 | `baselines/04e7221.json` | The same for `04e7221`, the version the work PC first adapted (first sync only). |
-| `WORK-PC-GO-LIVE-PROMPT.md` | First-time setup: takes the app from a `main` download to live on the work PC, through five owner approval gates, and releases it to the shared folder. |
+| `WORK-PC-GO-LIVE-PROMPT.md` | First-time setup: takes the app from a published download to live on the work PC, through five owner approval gates, and releases it to the shared folder. |
 | `checklists/PLATFORM.md` | Install, adaptations, sign-in and the copy to the share. |
 | `checklists/SIGNAL.md`, `COVERAGE.md`, `REPORT.md`, `LIBRARY.md` | One checklist per surface, each signed by the owner. |
 | `../TODO.md` | The open list. Its first table is the items only the work PC can close. |
@@ -21,24 +21,26 @@ it only re-checks those places.
 | `WORK-PC-PDF-OCR.md` | Approved work-PC PDF, OCR, and `.pptx` runtime stack (`pypdfium2==5.15.2` optional extra, `pdftoppm`/`tesseract` numeric validation, optional `pdfplumber` `x_tolerance=1.5`). |
 | `audit-baseline.json` | Standalone hash baseline for the audit handoff archive. It preserves the existing numbered pack history. |
 
-Packs chain: each starts at the `head` of the one before it. `NNN` numbers them in order;
-a number is issued once and never reused.
+Packs and the current `manifest.json` are published on `work-pc-packs`, which is `main`
+plus the packs. `main`'s own `manifest.json` stops at the last pack the old workflow
+committed. Read `head` and `last_pack` in `docs/work-pc/manifest.json` on `main`.
+Packs chain: each starts at the `head` of the one before it. Gaps are normal. A number is
+issued once and never reused while the pack branch is neither deleted nor rewritten.
 
 ## Old packs are removed
 
 Packs dated more than 14 days before today (the date in the folder name, which is the head
-commit's own date, against today's date in UTC, so up to a day either way) are removed
-from this folder by the same commit that adds a new pack; the newest pack always stays.
+commit's own date, against today's date in UTC, so up to a day either way) are left out of
+the commit that adds a new pack; the newest pack and the one before it always stay.
 So the numbers in `syncs/` can start above `001`, and the removed packs exist only in
-git history (`git log -- docs/work-pc/syncs`). Nothing else changes: `check` and `plan`
-read `manifest.json`, never old packs.
+git history. Nothing else changes: `check` and `plan` read `manifest.json`, never old packs.
 
-A work PC that last synced more than 14 days ago is missing packs. It shows as a break in
-the chain: the lowest-numbered pack that is new to the work PC has a `base` in its
-`SYNC.json` that is not the `head` in the adapted copy's `docs/work-pc/manifest.json`
-(first sync: not `04e7221`). `plan` is still complete and correct, because it compares
-whole files. What the missing packs would have supplied comes from the old upstream
-version instead:
+A work PC that last synced more than 14 days ago is missing packs. If the newest pack's
+`SYNC.json` `base` is not the adapted manifest's `head`, folders numbered at or below the
+adapted `last_pack` are history, are not new packs and are never applied. Package and
+dependency changes come only from comparing the verified old tree, checked against the
+adapted manifest, with the new download, never from replaying packs that reappeared.
+For a missing-packs recovery, use the old upstream version for the uncovered range:
 
 1. Take `head` from `<copy>/docs/work-pc/manifest.json` (first sync: `04e7221`) and
    download that commit's ZIP from the source repository in the adaptations log.
@@ -83,27 +85,20 @@ next `plan` starts from it. `check` and `plan` need only Python 3.11 or later; n
 
 ## Making a pack
 
-Automatic: after every push to `main`, `.github/workflows/work-pc-pack.yml` runs
-`generate`, which starts where the last pack ended, and commits the new pack to `main`
-as `github-actions[bot]`. Download a minute after a merge so its pack is included;
-`check` reports a `differs` line if a download got ahead of its pack.
+After each push to `main`, the workflow updates `work-pc-packs` with any new packs. To download one,
+open the latest successful "work-pc pack" run on `main` for `.github/workflows/work-pc-pack.yml`
+with event `push` or `workflow_dispatch` whose summary says `download: yes`. Copy `commit`
+from its summary and download
+`https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
+`docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
+Run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. It must print
+`identical`; otherwise stop and ask.
 
-By hand (needs git; for example if that workflow cannot push to a protected `main`):
-
-```
-python tools/work_pc_delta.py generate                                          # next pack
-python tools/work_pc_delta.py generate --base <commit or "YYYY-MM-DD HH:MM">   # pick the start
-```
-
-`--head` defaults to `origin/main`. A range with no change outside this folder makes no pack.
-
-```
-python tools/work_pc_delta.py prune --dry-run            # list packs past the window
-python tools/work_pc_delta.py prune --keep-days 14       # remove them (14 is the default)
-```
-
-`prune` never removes the newest pack, and leaves alone and reports anything in `syncs/`
-not named `NNN_YYYY-MM-DD_...`. The window is `KEEP_DAYS` in `tools/work_pc_delta.py`; the workflow uses that default.
+A refused run changes nothing. For `no record`, `invalid record` or `unrecorded tip`, the
+owner dispatches `start: from-main`. It publishes no pack and no download. The next push to
+main publishes the next pack, whose `base` is main's own manifest head; use the missing-packs
+procedure. `refused: anchor`, `refused: anchor changed`, `refused: anchor below published
+packs` and `candidate rejected: archive` are repaired on main by PR.
 
 ## A large patch is split into numbered parts
 

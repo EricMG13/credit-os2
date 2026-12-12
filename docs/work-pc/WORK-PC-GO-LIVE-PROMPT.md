@@ -15,8 +15,8 @@ Never pass a gate on your own judgement, and never treat silence as approval.
 The owner gives you these locations. If one is missing, ask once and continue with work that does
 not need it.
 
-- `<SOURCE>`: the extracted ZIP of the current `main` branch. Read only. No revision is named
-  here on purpose: record the one you were given (step 1).
+- `<SOURCE>`: the extracted archive of a published commit whose summary says `download: yes`.
+  Read only. Record the commit and summary head you were given (step 1).
 - `<ADAPTED>`: your working copy of `<SOURCE>`. Every change you make goes here.
 - `<LEGACY>`: this PC's adapted `RBOT-HTML-main`. Read only; never edit, move or run it in place.
   It is your main guide to versions and adaptations that work on this PC.
@@ -78,10 +78,15 @@ not need it.
    [React workflow](../react-workflow.md), [quality gate](../QUALITY-GATE.md),
    [Copilot setup](../COPILOT.md), [PDF and OCR guide](WORK-PC-PDF-OCR.md), the
    [change-pack guide](README.md), the five [checklists](checklists/) and the rulings they cite.
-2. Identify `<SOURCE>`. Record `head` and `last_pack` from `<SOURCE>/docs/work-pc/manifest.json`,
-   and the ZIP's SHA-256 if you have the ZIP (`Get-FileHash -Algorithm SHA256`). Run
-   `python tools/work_pc_delta.py check "<SOURCE>"` from `<SOURCE>`. It needs only Python 3.11 or
-   later. `identical` is the expected result; explain every other line before going on.
+2. To obtain `<SOURCE>`, open the latest successful "work-pc pack" run on `main` for
+   `.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
+   says `download: yes`. Copy `commit` from its summary and download
+   `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
+   `docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
+   Run `python "<SOURCE>/tools/work_pc_delta.py" check "<SOURCE>"`. It must print `identical`;
+   stop and ask if it does not. Read `head` and `last_pack` in `docs/work-pc/manifest.json` on
+   `main`; record both values and the ZIP's SHA-256 if you have the ZIP
+   (`Get-FileHash -Algorithm SHA256`). The tool needs only Python 3.11 or later.
 3. Inventory this PC into `<RECORD>/ENVIRONMENT.md`: Windows build, launch account (by role),
    Python, uv, Node and npm, Chrome and Edge, Excel and the Bloomberg add-in, `pdftoppm` and
    `tesseract`, the approved Python index and npm registry, proxy and certificate handling,
