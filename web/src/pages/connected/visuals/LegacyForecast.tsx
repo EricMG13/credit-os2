@@ -341,7 +341,7 @@ export function ForecastScope({
       {base.map(qualification)}
       {children?.(base.map(({ text }) => text))}
       <section className="min-w-0 wrap-anywhere" aria-label="Model scope and basis">
-        <details className="border-t border-border-hairline pt-3">
+        <details className="motion-none border-t border-border-hairline pt-3">
           <summary className="cursor-pointer text-small font-medium text-text-primary">
             Model scope and basis
           </summary>

@@ -123,6 +123,9 @@ it("shows existing original model and calculation offers after the run record", 
   expect(
     screen.getByText("Show the run record", { selector: "summary" }).closest("details"),
   ).not.toHaveAttribute("open");
+  expect(
+    screen.getByText("Show the run record", { selector: "summary" }).closest("details"),
+  ).toHaveClass("motion-none");
   expect(screen.getByText(annualInput)).toBeVisible();
 });
 

@@ -317,6 +317,14 @@ it("closes the agreed group when it holds more than twenty checks", () => {
   expect(groupOf("agreed")).toHaveAttribute("open");
 });
 
+it.each(["not checked", "agreed", "disagreed"])(
+  "opts the uncapped %s outcome group out of disclosure motion",
+  (status) => {
+    render(<ScriptChecks records={mixed} />);
+    expect(groupOf(status)).toHaveClass("motion-none");
+  },
+);
+
 it("keeps the same unnamed check in two modules as two cards under their modules", () => {
   render(
     <ScriptChecks

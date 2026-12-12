@@ -337,7 +337,7 @@ export function AssumptionsByCase({
           <p>{readerNote(downsideNote)}</p>
         )}
       </div>
-      <details className="group min-w-0">
+      <details className="motion-none group min-w-0">
         <summary className="flex min-h-8 cursor-pointer items-center gap-1.5 rounded-ds-sm text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11">
           <ChevronRight
             aria-hidden="true"

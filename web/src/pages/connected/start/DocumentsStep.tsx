@@ -333,7 +333,7 @@ function OptionalPortfolios({ view }: { view: IntakeView }) {
   const comparisonProblem =
     comparison.fileProblem || problemOn(view.problem, "reference_portfolio");
   return (
-    <details className="group/portfolios min-w-0 rounded-ds-md border border-border-hairline sm:col-span-2">
+    <details className="motion-none group/portfolios min-w-0 rounded-ds-md border border-border-hairline sm:col-span-2">
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-ds-md px-4 py-2 outline-focus-ring hover:bg-surface-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden">
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="text-body font-medium text-text-primary">Optional portfolios</span>
