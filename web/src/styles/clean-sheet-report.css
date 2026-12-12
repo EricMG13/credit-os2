@@ -301,7 +301,14 @@ html[data-cs-drawer="true"] [role="dialog"] .gap-hatch {
     bottom: anchor(bottom);
     height: 2px;
     background: var(--color-pastel-blue-ink);
+    print-color-adjust: exact;
     pointer-events: none;
+  }
+  @media (forced-colors: active) {
+    .report-nav::after {
+      background: CanvasText;
+      forced-color-adjust: none;
+    }
   }
   /* History tab: no current section */
   .report-nav:not(:has(> a[aria-current="page"]))::after {
