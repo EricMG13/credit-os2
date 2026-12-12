@@ -1,4 +1,6 @@
-"""SNAP oracle (FG5-13), answer key for plan factory-gaps-p3 section 3; the builder does not edit it.
+"""SNAP oracle (FG5-13), answer key for plan factory-gaps-p3 section 3.
+
+The builder does not edit it.
 
 Stdlib only; never imports tools/. A snapshot is every row of the four registry tables, each
 ordered by its primary key, read through a fresh read-only URI connection (not connect_registry).
