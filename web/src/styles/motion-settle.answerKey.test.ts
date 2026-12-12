@@ -40,12 +40,15 @@ describe("one-off motion lives inside no-preference", () => {
 
   it("keeps every new duration at or under 200ms and uses the ruled easing", () => {
     for (const block of [motionBlocks(activity), motionBlocks(pipeline)]) {
-      for (const m of block.matchAll(
-        /(?:animation|transition(?:-duration)?)\s*:[^;]*?(\d+(?:\.\d+)?)(ms|s)\b/g,
-      )) {
-        const ms = m[2] === "s" ? Number(m[1]) * 1000 : Number(m[1]);
+      for (const decl of block.matchAll(/(?:animation|transition)(?:-duration)?\s*:([^;]*)/g)) {
         // the pre-existing 1.2s dash loop is live run state, not a new one-off
-        if (!m[0].includes("pipeline-flow-y")) expect(ms).toBeLessThanOrEqual(200);
+        const value = decl[1] ?? "";
+        if (value.includes("pipeline-flow-y")) continue;
+        for (const d of value.matchAll(/(\d+(?:\.\d+)?)(ms|s)\b/g)) {
+          const n = Number(d[1] ?? "0");
+          const ms = d[2] === "s" ? n * 1000 : n;
+          expect(ms).toBeLessThanOrEqual(200);
+        }
       }
     }
     expect(motionBlocks(activity)).toMatch(/\.feed-entry-new[^}]*cubic-bezier\(0\.2, 0, 0, 1\)/);
