@@ -2,7 +2,7 @@
 
 by: user (D5, D6, D7, D8, D10, D11 and the stated assumptions); the coordinator's rulings, D9 included, are marked as such
 date: 2026-12-02
-amended: 2026-12-12 (owner D600: fix rounds, docs review, ledger line format, Codex session model)
+amended: 2026-12-12 (owner D600: fix rounds, docs review, ledger line format, Codex session model; owner D610: escalate a line above 2 fix rounds)
 
 A decision record for how open pull requests are managed. It changes no product behaviour, no
 runtime code and no dependency. The procedure is the `pr-manager` skill
@@ -71,7 +71,7 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
 - It holds merge until each task's ledger line is present in the PR. A new task's line is
   `task=<id> agent=<name> route=<client>/<model>/<effort>/<tier> fix-rounds=<n> gates-first-pass=<y|n|n/a>`,
   the tier written as the owner's tier name; lines without `route=` stay valid for tasks merged
-  before that format. A line above 3 fix rounds goes to the owner.
+  before that format. A line above 2 fix rounds goes to the owner (D610).
 - A value the PR manager cannot establish from the PR's evidence is written as not known and
   shown to the owner. It is never guessed.
 - D9 (coordinator's taken decision, 2026-12-02, not the owner's): a PR with no `/dev` run is recorded in `VERIFICATION.md` only. No
