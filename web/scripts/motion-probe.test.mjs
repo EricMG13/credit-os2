@@ -1,34 +1,56 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { JSDOM } from "jsdom";
 import {
   animationCounts,
   firstPaintIssues,
   installProbe,
+  measure,
   motionState,
   reducedState,
   sceneChecks,
 } from "./motion-probe.mjs";
 
-function animation(duration, activeDuration = duration) {
-  return { effect: { getComputedTiming: () => ({ duration, activeDuration }) } };
+const animationRoot = JSDOM.fragment("<section></section>").firstElementChild;
+
+function animation(target, duration, activeDuration = duration) {
+  return { effect: { target, getComputedTiming: () => ({ duration, activeDuration }) } };
 }
 
 test("an instant animation is still unless a real style mutation occurred", () => {
-  const counts = animationCounts([animation(0)]);
+  const counts = animationCounts([animation(animationRoot, 0)], animationRoot);
   assert.equal(motionState({ changed: {}, styleMutations: 1, ...counts }), "moved");
   assert.deepEqual(counts, { animationCount: 0, instantAnimations: 1 });
   assert.equal(motionState({ changed: {}, styleMutations: 0, ...counts }), "still");
 });
 
 test("positive duration or active duration counts as motion", () => {
-  const counts = animationCounts([animation(150), animation(0, 80), animation(0)]);
+  const counts = animationCounts(
+    [animation(animationRoot, 150), animation(animationRoot, 0, 80), animation(animationRoot, 0)],
+    animationRoot,
+  );
   assert.deepEqual(counts, { animationCount: 2, instantAnimations: 1 });
   assert.equal(motionState({ changed: {}, styleMutations: 0, ...counts }), "moved");
 });
 
+test("counts only animations targeting the sampled root or its descendants", () => {
+  const { children } = JSDOM.fragment("<section><span></span></section><aside></aside>");
+  const [root, outside] = children;
+  const counts = animationCounts(
+    [
+      animation(root.firstElementChild, 150),
+      animation(root, 0),
+      animation(outside, 150),
+      animation(outside, 0),
+    ],
+    root,
+  );
+  assert.deepEqual(counts, { animationCount: 1, instantAnimations: 1 });
+});
+
 test("a sampled change counts as motion without an animation", () => {
-  const counts = animationCounts([]);
+  const counts = animationCounts([], animationRoot);
   assert.equal(
     motionState({ changed: { card: ["opacity"] }, styleMutations: 1, ...counts }),
     "moved",
@@ -197,6 +219,51 @@ function fixture(overrides) {
     ...overrides,
   };
 }
+
+test("a failed print diagnostics read preserves the screen results and reports both print errors", async () => {
+  const mount = item(1, "mount");
+  const firstPaint = fixture({
+    last: [mount],
+    afterFirst: { changed: { mount: ["opacity"] } },
+  });
+  const frame = [item(1, "static")];
+  const scene = fixture({ state: "still", before: frame, last: frame, opacityFrames: [] });
+  const screen = { csp: [], styleElementsAdded: 0 };
+  let printStarted = false;
+  const inPage = {
+    firstPaint,
+    run: () => scene,
+    printStart() {
+      printStarted = true;
+      throw new Error("print check failed");
+    },
+    get diagnostics() {
+      if (printStarted) throw new Error("diagnostics read failed");
+      return screen;
+    },
+  };
+  const page = {
+    on() {},
+    addInitScript() {},
+    goto() {},
+    locator: () => ({ waitFor() {} }),
+    evaluate: (callback, argument) =>
+      runInNewContext(`(${callback})(argument)`, { window: { __motionProbe: inPage }, argument }),
+    close() {},
+  };
+
+  const result = await measure({ newPage: () => page }, "file:///probe.html", false, true);
+
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.firstPaint, firstPaint);
+  assert.deepEqual(result.scenes.static, { ...scene, issues: [] });
+  assert.deepEqual(result.screen, screen);
+  assert.deepEqual(result.print.issues, [
+    "Error: print check failed",
+    "print diagnostics unavailable: Error: diagnostics read failed",
+  ]);
+});
+
 const tileAt = (x) => item(1, "tile", "1", { rect: `${x},0,10,10` });
 const reducedLayout = (overrides) =>
   fixture({

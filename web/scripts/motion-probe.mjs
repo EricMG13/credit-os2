@@ -20,11 +20,11 @@ const controls = {
   static: [],
 };
 
-export function animationCounts(animations) {
+export function animationCounts(animations, root) {
   let animationCount = 0;
   let instantAnimations = 0;
   for (const { effect } of animations) {
-    if (!effect) continue;
+    if (!effect?.target || !root.contains(effect.target)) continue;
     const { duration, activeDuration } = effect.getComputedTiming();
     if (duration > 0 || activeDuration > 0) animationCount += 1;
     else if (duration === 0 || activeDuration === 0) instantAnimations += 1;
@@ -225,7 +225,10 @@ export function installProbe(animationCounts, motionState) {
         for (const record of observer.takeRecords()) pending.push(record);
         countWrites(pending, counts);
         pending.length = 0;
-        const { animationCount, instantAnimations } = animationCounts(document.getAnimations());
+        const { animationCount, instantAnimations } = animationCounts(
+          document.getAnimations(),
+          root,
+        );
         counts.animationCount = Math.max(counts.animationCount, animationCount);
         counts.instantAnimations = Math.max(counts.instantAnimations, instantAnimations);
         sinceTrigger.compare(current);
@@ -496,7 +499,7 @@ async function printCheck(page) {
   return { before, after, issues };
 }
 
-async function measure(browser, url, reduced, print) {
+export async function measure(browser, url, reduced, print) {
   const page = await browser.newPage({ reducedMotion: reduced ? "reduce" : "no-preference" });
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -528,7 +531,11 @@ async function measure(browser, url, reduced, print) {
       } catch (error) {
         printResult = { issues: [String(error)] };
       }
-      printResult.diagnostics = await page.evaluate(() => window.__motionProbe?.diagnostics);
+      try {
+        printResult.diagnostics = await page.evaluate(() => window.__motionProbe?.diagnostics);
+      } catch (error) {
+        printResult.issues.push(`print diagnostics unavailable: ${error}`);
+      }
     }
     for (const diagnostics of [screen, printResult?.diagnostics].filter(Boolean)) {
       if (diagnostics.csp.length) issues.push("Content Security Policy violation");
