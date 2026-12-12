@@ -255,7 +255,7 @@ class Procs:
 
 
 def _proc_cwd(pid: str) -> str | None:
-    """Return a pid's cwd, None for a vanished pid; raise PermissionError for another user."""
+    """Return a pid's cwd, None for a vanished pid; raise PermissionError when it cannot be read."""
     try:
         return real(os.readlink(f"/proc/{pid}/cwd"))
     except (FileNotFoundError, ProcessLookupError):
@@ -270,8 +270,6 @@ def linux_cwds() -> tuple[list[str], int]:
         try:
             cwd = _proc_cwd(pid)
         except PermissionError:
-            if os.stat(f"/proc/{pid}").st_uid == os.getuid():
-                raise
             skipped += 1
             continue
         if cwd is not None:

@@ -313,18 +313,22 @@ def test_bad_manifest_is_refused(fx: Fx, over: dict[str, object]) -> None:
     assert_intact(fx)
 
 
-def test_symlinked_scratch_is_skipped(fx: Fx) -> None:
-    target = fx.root / "link-target"
-    target.mkdir()
-    (target / "f.txt").write_text("data")
-    link = fx.root / "scratch-link"
-    link.symlink_to(target)
-    manifest(fx, scratch=[str(link)])
+@pytest.mark.parametrize(("kind", "reason"), [("link", "symbolic link"), ("git", "git worktree")])
+def test_symlink_or_git_scratch_is_skipped(fx: Fx, kind: str, reason: str) -> None:
+    target = fx.root / "target"
+    (target / ".git").mkdir(parents=True)
+    (target / ".git" / "config").write_text("data")
+    entry = fx.root / "scratch-link"
+    if kind == "link":
+        entry.symlink_to(target)
+    else:
+        entry = target
+    manifest(fx, scratch=[str(entry)])
     done = go(fx)
     assert done.returncode == 1
-    assert "symbolic link" in done.stdout
-    assert link.is_symlink()
-    assert (target / "f.txt").read_text() == "data"
+    assert reason in done.stdout
+    assert entry.exists()
+    assert (target / ".git" / "config").read_text() == "data"
 
 
 def test_failing_branch_delete_is_reported_and_not_retried(fx: Fx) -> None:
