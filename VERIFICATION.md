@@ -13,6 +13,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Code review (important): current-tab bar vanished in forced-colors mode and ad hoc print (background on `::after`). Fixed with a forced-colors `CanvasText` rule and `print-color-adjust: exact`, test-first (`tab-slide.forcedColors.test.ts` failed, then passed); Playwright forced-colors emulation: bar computes `rgb(0, 0, 0)`. Also: Motion row's Where cell restored to `Drawer, tabs, accordion` after CI (Kit7e reads that cell). agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y
 - Not verified: the connected app with a published run (harness markup, not the live page); Safari/Firefox transition behaviour; forced-colours; a wrapped two-row nav at 1024 px; a reduced-motion frame in pixels. Low parked: the render answer key checks the class but not one `aria-current` per section tab / none on History.
 
+## 2026-12-12 — Fix-round escalation at 2 (D610); S8 rollback recorded
+
+Docs only. Project `CLAUDE.md`, `GEMINI.md` and `docs/rulings/2026-12-02-pr-manager.md` now send a ledger line above 2 fix rounds to the owner, matching the two-round limit (owner D610, D612). `~/.claude/CLAUDE.md` §1 still says above 3; it is owner-managed and outside this PR. Earlier ledger lines at fix-rounds=3 were within the limit of their time. Reviews: Claude `mx-feature` PASS; `/code-review` 2 nits (this ledger line added; the effective date noted here) and 1 pre-existing (the global file). `tests/test_repo_rules.py` 33 passed.
+
+- task=D610 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=0 gates-first-pass=y
+
+- 2026-12-12 Correction to the S8 line in the D600 entry below (#622): the owner rolled S8 back fully. `~/.agents` main is at ed86549 again and the `last-generated` tag at f7623a9; xloop.json is restored and LATEST points to 20261212T122446Z. The landed state and ledger commit b036f5a are kept on branch `s8-landed` in ~/.agents.
+
 ## 2026-12-12 — Live-run motion: feed entry and state settle
 
 - **Scope:** Run progress and Activity pages: a feed row that arrives after load rises 8 px and fades in (never inside "Earlier events"); pipeline nodes and run step markers ease fill, border and ring to a new state, 200 ms `cubic-bezier(.2,0,0,1)`, CSS only, off under reduced motion. Owner "motion permitted" (2026-12-11, D598) amends DESIGN.md Motion and design-system.md §Motion.
@@ -967,13 +975,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Real-browser Chrome & Impeccable proof (`http://127.0.0.1:8742/signal` on candidate `a5b0ee797`, browser subagent `2aff2a1a`): **EX-1 PASS** (CreditSights summary + `Vendor login` + `target="_blank" rel="noopener noreferrer"`; S&P excerpt-OFF headline + `Vendor login` + no summary paragraph), **EX-2 PASS** (7-col `MarketTable` sticky `Series` at `1024px`, `US HY OAS`/`EUR HY OAS`/`US 10Y`/`US 10Y-2Y`, verbatim ICE notices; `GET /signal/api/feed?view=latest&window=1Y&market=CLOs` returns HTTP 200 `total_matching=1` with 9-month CLO story), **EX-3 PASS** (`Weekly Credit Pulse` with CreditSights `Vendor login` + SEC EDGAR + Market Backdrop link + `0` tables; `Private Credit Covenants Focus` `"Nothing material"` + `lanes_status`; `Revoked Vendor Audit Briefing` withheld with `0` withdrawn bytes; Focused Research public-search warning + private scope disabling `"Shared"`). `0` console errors, `0` HTTP `>=400`, `0px` horizontal overflow across `1024x768`, `1280x800`, and `1440x900` in Light, Dim, and Dark themes.
 - Gates & reviews: `quality_gate --base origin/main` 0, `--checks security` 0, `lint-imports` 5/5, `gitleaks` 0, `82/82` Signal Vitest (`1,405` tests) + `173` targeted R3 Signal UI tests, `fallow@3.51.0` 0, `npm run build` 0. Final scoped milestone re-review (Codex B `gpt-6.2-astra @ high`, standard speed): **PASS** (`0H/0M/0L/0I`).
 - Not verified: Paid live provider calls, real vendor inbox polling, and full weekly CI suite (`--slow`). Shell left-rail pin/hover dismissal after Account menu noted as minor non-blocking UX item.
-
-## 2026-12-04 — Audit S9: a synthetic run is never labelled Model provider (#389, `fix/audit-s9-run-kind`)
-
-- Scope: merge `fb1d1c2e0` landed on `fa6fa6bed`, candidate `9eebb1410` as merged (branch point `2cb67cb4f`). A run with no provider call reads "Synthetic test" on the Library index and module rows, the workbook Snapshot "Run kind" cell and Sources row, and the delivered limitation words; real runs read "Model provider" as before. One rule, `library_index.synthetic_run`; a missing or unreadable log is never synthetic and is logged; nothing recorded is rewritten. Errors fixed: E-DL-08, E-DL-08b.
-- Reviews: S9.1 `mx-precise` and `mx-adversary`, two fix rounds, re-reviewed; S9.4 `mx-precise` PASS, `mx-adversary` H1 (resumed runs) fixed in #393. Finish step 2 no High or Medium. Browser MATCH. Pre-merge `mx-architect` on `20ec2b841` PASS. `/code-review` one Medium (real call log over 1000 lines refused), fixed in S9.7 `9eebb1410`, Opus re-review PASS; `/security-review` no High or Medium, two Lows to the end batch.
-- Ledger: S9.1 `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S9.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; S9.3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S9.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S9.7 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
-- Not verified: a very large real call log (parsed in full per Library build; 64 MiB file limit applies); resumed runs (#393); the server-mode report chip (parked Info); Windows; the full Python suite (weekly CI).
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
