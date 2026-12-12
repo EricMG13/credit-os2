@@ -43,6 +43,7 @@ _AMOUNT_EXCLUSIONS = re.compile(r"[/%]|\b(to\s+debt|margin|yield)\b")
 _INTEREST_COVERAGE_RATIO = re.compile(r"\b(?:ebitda|ebit|ffo)\b[^/]*/[^/]*\binterest\b")
 _MODULE_ID = re.compile(r"\bCP-[0-9A-Z]+\b")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_TURN_FILE = re.compile(r"([0-9]+)\.(?:response|tools)\.json")
 _COMPACTION_EVENTS = {
     "first_prompt_near_limit",
     "context_compaction_started",
@@ -83,6 +84,16 @@ class _RunReader:
             self.error(path, f"expected JSON {expected.__name__}")
             return None
         return payload
+
+    def field[T](
+        self, path: Path, mapping: dict[str, Any], key: str, expected: type[T], default: T
+    ) -> T:
+        value: object = mapping.get(key)
+        if isinstance(value, expected):
+            return value
+        if value is not None:
+            self.error(path, f"expected {key} to be JSON {expected.__name__}")
+        return default
 
     def entries(self, directory: Path) -> list[Path]:
         try:
@@ -148,8 +159,11 @@ def _s2_counts(request: dict[str, Any], response: str, module: str) -> dict[str,
 
 
 def _s3_counts(reader: _RunReader, candidates: list[Path]) -> dict[str, int]:
-    payload = reader.load_json(candidates[-1], dict) if candidates else None
-    checks = (payload or {}).get("checks", [])
+    checks: list[Any] = []
+    if candidates:
+        path = candidates[-1]
+        payload = reader.load_json(path, dict) or {}
+        checks = reader.field(path, payload, "checks", list, [])
     counts: Counter[str] = Counter()
     for check in checks:
         if not isinstance(check, dict):
@@ -267,22 +281,22 @@ def _s6_mismatches(reader: _RunReader, delivery: Path) -> dict[str, dict[str, fl
     return _forecast_mismatches(_stated_forecast_values(markdown, year_label), year)
 
 
-def _turn_no_hits(calls: list[Any], results: list[Any]) -> int:
+def _turn_no_hits(reader: _RunReader, path: Path, call_ids: list[str], results: list[Any]) -> int:
     result_by_call = {
         result["call_id"]: result.get("text")
         for result in results
         if isinstance(result, dict) and isinstance(result.get("call_id"), str)
     }
-    return sum(
-        str(result_by_call.get(call.get("call_id"), "")).strip() == "no hits"
-        for call in calls
-        if isinstance(call, dict)
-        and call.get("name") == "search_source"
-        and isinstance(call.get("call_id"), str)
-    )
+    count = 0
+    for call_id in call_ids:
+        if call_id not in result_by_call:
+            reader.error(path, f"missing search_source result for {call_id}")
+        elif str(result_by_call[call_id]).strip() == "no hits":
+            count += 1
+    return count
 
 
-def _turn_calls(reader: _RunReader, path: Path) -> list[Any]:
+def _turn_search_calls(reader: _RunReader, path: Path) -> list[str]:
     response = reader.load_json(path, dict) or {}
     turn = response.get("turn")
     if turn is None:
@@ -295,17 +309,27 @@ def _turn_calls(reader: _RunReader, path: Path) -> list[Any]:
     if not isinstance(calls, list):
         reader.error(path, "expected a JSON array for turn.tool_calls")
         return []
-    return calls
+    return [
+        call["call_id"]
+        for call in calls
+        if isinstance(call, dict)
+        and call.get("name") == "search_source"
+        and isinstance(call.get("call_id"), str)
+    ]
 
 
 def _tool_no_hit_count(reader: _RunReader, invocation_dir: Path, files: set[str]) -> int:
     count = 0
     turn = 0
     while f"{turn}.response.json" in files:
-        calls = _turn_calls(reader, invocation_dir / f"{turn}.response.json")
-        results = reader.load_json(invocation_dir / f"{turn}.tools.json", list, optional=True) or []
-        count += _turn_no_hits(calls, results)
+        call_ids = _turn_search_calls(reader, invocation_dir / f"{turn}.response.json")
+        path = invocation_dir / f"{turn}.tools.json"
+        results = reader.load_json(path, list, optional=not call_ids)
+        if results is not None:
+            count += _turn_no_hits(reader, path, call_ids, results)
         turn += 1
+    if any(int(match[1]) >= turn for name in files if (match := _TURN_FILE.fullmatch(name))):
+        reader.error(invocation_dir / f"{turn}.response.json", "No such file (missing live turn)")
     return count
 
 
@@ -344,19 +368,25 @@ def _live_search_counts(
     return counts
 
 
-def _context(reader: _RunReader, digest: Any) -> dict[str, Any]:
-    if isinstance(digest, str) and _SHA256.fullmatch(digest):
-        for folder in (reader.run, *reader.run.parents[:3]):
-            context = reader.load_json(folder / "inputs" / digest, dict, optional=True)
-            if context is not None:
-                return context
-    return {}
+def _context(reader: _RunReader, digest: Any) -> tuple[Path, dict[str, Any]] | None:
+    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+        return None
+    prior_errors = len(reader.errors)
+    for folder in (reader.run, *reader.run.parents[:3]):
+        path = folder / "inputs" / digest
+        context = reader.load_json(path, dict, optional=True)
+        if context is not None:
+            return path, context
+    if len(reader.errors) == prior_errors:
+        reader.error(reader.run / "inputs" / digest, "No such file (missing context)")
+    return None
 
 
-def _supply_holdings(reader: _RunReader, request: dict[str, Any]) -> set[str]:
-    sources = request.get("sources") or {}
-    context = _context(reader, sources.get("context"))
-    valuation = context.get("valuation") or {}
+def _supply_holdings(reader: _RunReader, path: Path, request: dict[str, Any]) -> set[str]:
+    sources = reader.field(path, request, "sources", dict, {})
+    loaded = _context(reader, sources.get("context"))
+    context_path, context = loaded if loaded is not None else (path, {})
+    valuation = reader.field(context_path, context, "valuation", dict, {})
     held = {
         topic
         for topic, value in (
@@ -426,15 +456,17 @@ def _compaction_events(reader: _RunReader) -> Counter[str]:
 
 
 def _request_for_response(
-    response_path: Path, attempts: dict[Path, dict[str, Any]]
-) -> dict[str, Any]:
+    reader: _RunReader, response_path: Path, attempts: dict[Path, dict[str, Any]]
+) -> tuple[Path, dict[str, Any]]:
     expected = response_path.with_name(response_path.name.split(".")[0] + ".request.json")
     if expected in attempts:
-        return attempts[expected]
+        return expected, attempts[expected]
     # Some older responses use a different filename prefix than their request.
-    return next(
-        (request for path, request in attempts.items() if path.parent == expected.parent), {}
-    )
+    for path, request in attempts.items():
+        if path.parent == expected.parent:
+            return path, request
+    reader.error(expected, "No such file (missing handoff request)")
+    return expected, {}
 
 
 def _module_counts(
@@ -454,7 +486,7 @@ def _module_counts(
         return counts
 
     response = reader.text(response_path) or ""
-    request = _request_for_response(response_path, attempts)
+    request_path, request = _request_for_response(reader, response_path, attempts)
     carry = _s2_counts(request, response, module)
     counts["S2_required_upstreams_missing_from_basis"] = carry or {}
     counts["S2_testable"] = carry is not None
@@ -467,10 +499,8 @@ def _module_counts(
     )
     claims = _supply_claims(response)
     counts["S5_not_supplied_indicative"] = sum(claims.values())
-    if claims:
-        counts["S5_not_supplied_with_input_indicative"] = sum(
-            claims[topic] for topic in _supply_holdings(reader, request)
-        )
+    holdings = _supply_holdings(reader, request_path, request)
+    counts["S5_not_supplied_with_input_indicative"] = sum(claims[topic] for topic in holdings)
     return counts
 
 

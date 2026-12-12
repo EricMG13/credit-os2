@@ -130,6 +130,36 @@ def test_s1_failed_provider_turn_has_no_tool_calls(run_copy: Path) -> None:
     assert report["CP-2"]["S1_search_no_hits_indicative"] == 1
 
 
+def _damage_implied_artifact(run: Path, damage: str) -> Path:
+    patterns = {
+        "missing live turn": "live/modules/*/0.response.json",
+        "missing tool results": "live/modules/*/0.tools.json",
+        "missing search result": "live/modules/*/0.tools.json",
+        "orphaned handoff": "requests/CP-2/*/1.request.json",
+        "malformed sources": "requests/CP-2/*/1.request.json",
+        "malformed checks": "requests/CP-2/*/1.method-checks.json",
+        "missing context": "requests/CP-2/*/1.request.json",
+    }
+    path = next(run.glob(patterns[damage]))
+    if damage in {"missing live turn", "missing tool results", "orphaned handoff"}:
+        path.unlink()
+    elif damage == "missing search result":
+        path.write_text(
+            '[{"call_id":"call-b","name":"search_source","text":"page 2: match"}]',
+            encoding="utf-8",
+        )
+    elif damage == "malformed checks":
+        path.write_text('{"checks": 5}', encoding="utf-8")
+    else:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        digest = "a" * 64
+        payload["sources"] = ["x"] if damage == "malformed sources" else {"context": digest}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        if damage == "missing context":
+            return run / "inputs" / digest
+    return path
+
+
 @pytest.mark.parametrize(
     ("damage", "reason"),
     [
@@ -139,6 +169,13 @@ def test_s1_failed_provider_turn_has_no_tool_calls(run_copy: Path) -> None:
         ("bad event shape", "line 2"),
         ("bad live turn", "turn"),
         ("missing response", "No such file"),
+        ("missing live turn", "No such file"),
+        ("missing tool results", "No such file"),
+        ("missing search result", "call-a"),
+        ("orphaned handoff", "No such file"),
+        ("malformed sources", "sources"),
+        ("malformed checks", "checks"),
+        ("missing context", "No such file"),
     ],
 )
 def test_read_errors_keep_the_report_and_fail_the_command(
@@ -159,8 +196,10 @@ def test_read_errors_keep_the_report_and_fail_the_command(
     elif damage == "bad live turn":
         path = next(run_copy.glob("live/modules/*/0.response.json"))
         path.write_text('{"turn": "invalid"}', encoding="utf-8")
-    else:
+    elif damage == "missing response":
         path.unlink()
+    else:
+        path = _damage_implied_artifact(run_copy, damage)
 
     output = tmp_path / "report.json"
     try:
@@ -180,6 +219,8 @@ def test_read_errors_keep_the_report_and_fail_the_command(
     assert "CP-2G" in report
     if damage == "missing response":
         assert report["CP-2"]["S1_search_no_hits_indicative"] == 1
+    if damage == "missing live turn":
+        assert report["CP-2"]["S1_search_no_hits_indicative"] == 0
 
 
 def test_s6_does_not_compare_fcf_debt_to_a_cash_amount(run_copy: Path) -> None:
