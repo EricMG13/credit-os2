@@ -20,8 +20,7 @@ Reviews:
 Gates on `1e80b8f7f`: `tests/test_repo_rules.py` 33 passed; `git diff --check` 0; both drift checks 0.
 
 Ledger:
-- `task=T4 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=2 gates-first-pass=n` (inside Codex's sandbox `test_tracked_raises_outside_a_checkout` fails; it passes outside the sandbox)
-- `task=T4-fix1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y`
+- `task=T4 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=2 gates-first-pass=n` (round 1 by Sol, `codex/gpt-6.2-sol/high/ultrafast`; round 2, the root-cause round, by Luna, not the fresh Sol writer CLAUDE.md names: a deviation on the run coordinator's routing instruction, "Luna and Sol write"; inside Codex's sandbox `test_tracked_raises_outside_a_checkout` fails; it passes outside the sandbox)
 - `task=T4-fallback agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=y` (fallback: Codex's sandbox refuses writes under `.codex/` and `.agents/`)
 
 Parked: the D-06 auto-switch example nit and the two Lows above (end batch). Owner items: PR-manager SKILL.md lines 17, 57 and 73–75 (D600 follow-up); the two TOMLs' read-only rule is prose only.

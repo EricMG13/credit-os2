@@ -71,7 +71,7 @@ xloop is a cross-vendor review loop installed outside this repository. When the 
 ledger or approval, and nothing here depends on xloop being installed. Without it, or with no,
 the run proceeds as before.
 
-1. **Plan review.** When Claude hosts, Codex `gpt-6.3-astra` reviews the plan at medium effort and standard tier.
+1. **Plan review.** When Claude hosts, Codex `gpt-6.3-astra` reviews the plan at medium effort and standard tier. When Codex hosts, Claude Opus 5.5 reviews it; when Antigravity hosts, Claude Opus 5.5 and Codex `gpt-6.3-astra` review it in parallel.
    Gemini is skipped (D501). It runs today through xloop's one-model-per-vendor config; only per-role routing waits for O8. The coordinator consolidates the findings into one
    final plan before any writer is dispatched; a final plan that differs from the approved one is a
    new plan revision and needs the owner's approval. This review replaces `/advisor` on that plan.
