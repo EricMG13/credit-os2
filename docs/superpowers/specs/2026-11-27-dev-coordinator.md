@@ -69,6 +69,16 @@ For every analyst-visible change, including backend calculation, filtering, form
 
 Grade a declared scope at a revision as Perfect for explicit H=0/M=0/L=0, Good for H=0/M=0/L>0, Bad for any H/M, otherwise Ungraded. Record first and final grades, first detector, reproducibility, fix, verifier and whether the fix reached merge. A branch update invalidates the integrated grade. Record later escapes against the shipped revision.
 
+## Task brief and task review prompt
+
+- Every acceptance criterion names the test or probe that proves it. For an analyst-visible diff, the brief names the affected page and fixture.
+- Rerun the brief's named tests on the candidate SHA and report each command with its exit code. A builder's claim is not evidence.
+- For an analyst-visible diff, including backend changes that alter the display, build and serve the candidate and drive the affected page with the existing tooling: `npm --prefix web run proof:connected`, or for the dashboard `mkdir -p proof-artifacts/dev-dashboard/<candidate SHA>` then `CREDIT_OS2_DASHBOARD_PROOF=proof-artifacts/dev-dashboard/<candidate SHA> node web/scripts/dev-dashboard-proof.mjs`. Report `git rev-parse HEAD` equal to the candidate, each capture path with a modification time after the run started, and browser, viewport, route, fixture, expected and observed.
+- Without a fresh capture for the candidate, the review says "browser proof missing" and the task is built, not done.
+- Apply [docs/design/web-interface-checklist.md](../../design/web-interface-checklist.md) to the rendered pages alongside Impeccable and a11y-audit.
+
+The completion-stage proof and Impeccable in "Acceptance at the product boundary" are unchanged; this adds the per-task check.
+
 ## Measuring and changing model routes
 
 Collect events from the existing dispatch, review, checks and merge records. Each attempt has a run, task and attempt ID, role, task family and risk, spec/brief revision, client, requested/resolved model and effort, skill version, reviewer, candidate/merged SHA, timestamps and outcome. Record queue, active work, review, rework and human wait separately. Capture actual tokens and cost where available; mark unknowns explicitly. Keep raw source, prompts, personal data and credentials outside the metrics. The coordinator records decisions; an independent verifier confirms findings. Duplicate findings share one ID.
