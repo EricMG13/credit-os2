@@ -1997,10 +1997,19 @@ def test_dispatch_retains_observed_tier_when_turn_start_fails(
 
 GEMINI_ROUTE = {"model": "gemini-4-neon-xhigh", "effort": "xhigh"}
 FAKE_AGY = "#!{python}\n" + (
-    "import json, os, sys\n"
+    "import json, os, subprocess, sys, time\n"
     "ctl = json.load(open(os.environ['AGY_CONTROL']))\n"
     "open(os.environ['AGY_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
     "mode = 'usage' if sys.argv[1:2] == ['usage'] else 'run'\n"
+    "if mode == 'run':\n"
+    "    schema = sys.argv[sys.argv.index('--json-schema') + 1]\n"
+    "    seen = {{'stdin': len(sys.stdin.read()), 'schema': schema,\n"
+    "            'schema_existed': os.path.exists(schema)}}\n"
+    "    open(os.environ['AGY_LOG'] + '.run', 'w').write(json.dumps(seen))\n"
+    "    if ctl.get('run_child'):\n"
+    "        child = subprocess.Popen(['sleep', '60'])\n"
+    "        open(ctl['run_child'], 'w').write(str(child.pid))\n"
+    "    time.sleep(ctl.get('run_sleep', 0))\n"
     "sys.stdout.write(ctl.get(mode + '_stdout', ''))\n"
     "sys.stderr.write(ctl.get(mode + '_stderr', ''))\n"
     "sys.exit(ctl.get(mode + '_exit', 0))\n"
@@ -2245,3 +2254,119 @@ def test_claude_client_message_unchanged_for_gemini_neighbours(gemini_case, monk
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     assert rc == 2 and "differs from the local cohort" in err
     assert not case.log.exists()
+
+
+REVIEW = {"verdict": "APPROVED", "summary": "ok", "findings": [], "coverage": [], "limitations": []}
+
+
+def agy_run(case, monkeypatch, capsys, run_stdout=None, *, flags=None, **control):
+    envelope = {"status": "SUCCESS", "structured_output": REVIEW}
+    if run_stdout is not None:
+        envelope.update(run_stdout)
+    case.control.write_text(
+        json.dumps(
+            {
+                "usage_stdout": json.dumps(GEMINI_USAGE),
+                "run_stdout": json.dumps(envelope),
+                **control,
+            }
+        )
+    )
+    return run_gemini(case, monkeypatch, capsys, **(flags or {}))
+
+
+def worker_payload(case):
+    with closing_db(case.db) as db:
+        row = db.execute("SELECT result FROM events WHERE kind='worker-result'").fetchone()
+        state = db.execute("SELECT state FROM attempts").fetchone()
+    return json.loads(row[0]), state[0]
+
+
+def test_gemini_success_without_model_key_is_not_route_verified(
+    gemini_case, monkeypatch, capsys, tmp_path
+):
+    case = gemini_case()
+    rc, err = agy_run(case, monkeypatch, capsys)
+    assert rc == 0, err
+    payload, state = worker_payload(case)
+    argv = payload["argv"]
+    for item in ("-p", "--mode", "plan", "--sandbox", "--model", "gemini-4-neon-xhigh"):
+        assert item in argv
+    assert "--disable-slash-commands" not in argv and "--effort" not in argv
+    assert argv[argv.index("-p") + 1].startswith("<prompt sha256:")
+    with closing_db(case.db) as db:
+        raw = json.dumps(db.execute("SELECT result FROM events").fetchall())
+        route = db.execute("SELECT result FROM events WHERE kind='route-resolved'").fetchone()
+    assert "approved fixture" not in raw
+    assert json.loads(route[0])["subscription_check"] == {
+        "passed": True,
+        "bucket_ids": ["gemini-4-neon"],
+    }
+    assert payload["observed_model"] is None and payload["route_verified"] is False
+    assert payload["requested_model"] == "gemini-4-neon-xhigh"
+    holders = [k for k, v in payload.items() if v == "gemini-4-neon-xhigh" and k != "argv"]
+    assert holders == ["requested_model"]
+    seen = json.loads(Path(f"{case.log}.run").read_text())
+    schema = Path(seen["schema"])
+    assert seen["stdin"] == 0 and seen["schema_existed"] and not schema.exists()
+    assert tmp_path / "worker" not in schema.parents
+    assert state == "settled"
+
+
+def test_gemini_matching_model_is_route_verified(gemini_case, monkeypatch, capsys):
+    case = gemini_case()
+    rc, err = agy_run(case, monkeypatch, capsys, {"model": "gemini-4-neon-xhigh"})
+    payload, _ = worker_payload(case)
+    assert rc == 0, err
+    assert payload["route_verified"] is True
+    assert payload["observed_model"] == "gemini-4-neon-xhigh"
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        ({"model": "gemini-3-other"}, {}, "gemini-3-other"),
+        ({"model": 7}, {}, None),
+        ({}, {"run_stderr": "Warning: --mode plan has no effect"}, None),
+        ({}, {"run_exit": 3}, None),
+        ({"status": "ERROR"}, {}, None),
+        ({"structured_output": "text"}, {}, None),
+    ],
+    ids=["other-model", "model-not-string", "plan-no-effect", "exit", "status", "no-object"],
+)
+def test_gemini_failed_attempts_are_not_reviews(gemini_case, monkeypatch, capsys, scenario):
+    envelope, control, observed = scenario
+    case = gemini_case()
+    rc, _ = agy_run(case, monkeypatch, capsys, envelope, **control)
+    payload, state = worker_payload(case)
+    assert rc not in (0, 2) and payload["returncode"] not in (0, 124)
+    assert payload["observed_model"] == observed and payload["route_verified"] is False
+    assert state == "settled"
+
+
+def test_gemini_timeout_kills_the_process_group(gemini_case, monkeypatch, capsys, tmp_path):
+    case = gemini_case()
+    pid_file = tmp_path / "child.pid"
+    agy_run(
+        case,
+        monkeypatch,
+        capsys,
+        flags={"timeout": "2"},
+        run_sleep=60,
+        run_child=str(pid_file),
+    )
+    payload, _ = worker_payload(case)
+    assert payload["returncode"] == 124 and payload["timed_out"] is True
+    status = Path(f"/proc/{pid_file.read_text()}/status")
+    assert not status.exists() or "\nState:\tZ" in status.read_text()
+
+
+@pytest.mark.parametrize(
+    "reply", [{"command": []}, {"command": {"data": 1}}], ids=["command", "data"]
+)
+def test_gemini_usage_reply_of_wrong_shape_is_refused(gemini_case, monkeypatch, capsys, reply):
+    case = gemini_case()
+    case.control.write_text(json.dumps({"usage_stdout": json.dumps(reply)}))
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert_gemini_refused(case, rc, err, "Gemini subscription usage is not verified")
+    assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]

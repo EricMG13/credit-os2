@@ -17,6 +17,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Mapping
 from contextlib import redirect_stdout
@@ -95,6 +96,9 @@ GEMINI_REVIEW_SCHEMA: dict[str, Any] = {
     "required": ["verdict", "summary", "findings", "coverage", "limitations"],
 }
 GEMINI_USAGE_REFUSAL = "Gemini subscription usage is not verified"
+GEMINI_OBSERVED_MODEL_KEY = "model"
+GEMINI_PLAN_NO_EFFECT = "--mode plan has no effect"
+AGY_USAGE = ("agy", "usage", "--json")
 
 
 def gemini_command(prompt: str, schema_path: Path, timeout: int, model: str) -> list[str]:
@@ -135,9 +139,10 @@ def check_gemini_route(route: Mapping[str, Any]) -> None:
 
 
 def _gemini_bucket_ids(reply: object) -> list[str]:
-    groups = (
-        reply.get("command", {}).get("data", {}).get("groups") if isinstance(reply, dict) else 0
-    )
+    node: object = reply
+    for key in ("command", "data", "groups"):
+        node = node.get(key) if isinstance(node, dict) else None
+    groups = node
     buckets = [
         bucket
         for group in (groups if isinstance(groups, list) else [])
@@ -161,18 +166,22 @@ def _gemini_bucket_ids(reply: object) -> list[str]:
 def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
     """Prove a subscription route from `agy usage --json`; return the bucket ids seen."""
     try:
-        completed = subprocess.run(
-            ["agy", "usage", "--json"],
-            cwd=cwd,
+        proc = _spawn(
+            list(AGY_USAGE),
+            cwd,
             stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
-        if completed.returncode != 0:
+        try:
+            stdout, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise ValueError(GEMINI_USAGE_REFUSAL) from exc
+        if proc.returncode != 0:
             raise ValueError(GEMINI_USAGE_REFUSAL)
-        reply = json.loads(completed.stdout)
+        reply = json.loads(stdout)
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         raise ValueError(GEMINI_USAGE_REFUSAL) from exc
     return _gemini_bucket_ids(reply)
@@ -495,15 +504,23 @@ def _completed_turn(
     return turn
 
 
-def _open_app_server(command: list[str], cwd: Path) -> subprocess.Popen[bytes]:
+def _spawn(
+    command: list[str], cwd: Path, *, stdin: Any, stdout: Any, stderr: Any
+) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
         command,
         cwd=cwd,
         bufsize=0,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stdin=stdin,
+        stdout=stdout,
+        stderr=stderr,
         start_new_session=True,
+    )
+
+
+def _open_app_server(command: list[str], cwd: Path) -> subprocess.Popen[bytes]:
+    return _spawn(
+        command, cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     )
 
 
@@ -978,17 +995,105 @@ def admit_dispatch(
     return selected
 
 
-def execute_dispatch(
-    context: DispatchContext, selected: dict[str, Any], remaining_seconds: int
-) -> DispatchOutcome:
-    model, effort = selected["route"]["model"], selected["route"]["effort"]
-    command = cli_command(context.args.client, model, effort, context.cwd, context.prompt)
-    started = time.time()
-    tier = context.args.service_tier
-    tier_evidence: dict[str, object] = {
-        "requested_service_tier": tier,
+def _gemini_failure(
+    argv: list[str], prompt: str, code: int, error: str, **extra: Any
+) -> tuple[dict[str, Any], int]:
+    result = {
+        "argv": recorded_argv(argv, prompt),
+        "model": None,
+        "route_verified": False,
+        "final_text": "",
+        "error": error,
+        "requested_service_tier": None,
         "observed_service_tier": None,
     }
+    return {**result, **extra}, code
+
+
+def _gemini_envelope(stdout: bytes) -> dict[str, Any]:
+    try:
+        envelope = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError("agy stdout is not a JSON envelope") from exc
+    if not isinstance(envelope, dict) or envelope.get("status") != "SUCCESS":
+        raise ValueError("agy envelope status is not SUCCESS")
+    if not isinstance(envelope.get("structured_output"), dict):
+        raise TypeError("agy envelope has no structured_output object")
+    return envelope
+
+
+# Adapted from claudex-loop (MIT; notice above).
+def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[str, Any], int]:
+    with tempfile.TemporaryDirectory() as scratch_name:
+        scratch = Path(scratch_name).resolve()
+        if scratch.is_relative_to(cwd.resolve()):
+            raise ValueError("the scratch directory must lie outside the worktree")
+        schema = scratch / "schema.json"
+        schema.write_text(json.dumps(GEMINI_REVIEW_SCHEMA))
+        argv = gemini_command(prompt, schema, timeout, model)
+        with (scratch / "out").open("wb") as out, (scratch / "err").open("wb") as err:
+            proc = _spawn(argv, cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                return _gemini_failure(
+                    argv, prompt, 124, "agy timed out; its process group was killed"
+                )
+        stdout = (scratch / "out").read_bytes()
+        stderr = (scratch / "err").read_bytes().decode("utf-8", errors="replace")
+    diagnostics = f": {stderr[-1000:]}" if stderr else ""
+    if GEMINI_PLAN_NO_EFFECT in stderr:
+        return _gemini_failure(
+            argv,
+            prompt,
+            125,
+            f"agy reported that {GEMINI_PLAN_NO_EFFECT[2:]}; the review was not read-only"
+            + diagnostics,
+        )
+    if proc.returncode != 0:
+        return _gemini_failure(argv, prompt, 125, f"agy exited {proc.returncode}{diagnostics}")
+    try:
+        envelope = _gemini_envelope(stdout)
+    except (TypeError, ValueError) as exc:
+        return _gemini_failure(argv, prompt, 125, f"{exc}{diagnostics}")
+    observed = envelope.get(GEMINI_OBSERVED_MODEL_KEY)
+    if observed is not None and (not isinstance(observed, str) or observed != model):
+        return _gemini_failure(
+            argv,
+            prompt,
+            125,
+            "agy reported a model other than the requested route",
+            model=observed if isinstance(observed, str) else None,
+        )
+    result, _ = _gemini_failure(argv, prompt, 0, "")
+    result.update(
+        error=None,
+        model=observed,
+        route_verified=observed is not None,
+        final_text=json.dumps(envelope["structured_output"], sort_keys=True),
+    )
+    return result, 0
+
+
+def _run_gemini_guarded(
+    context: DispatchContext, model: str, remaining_seconds: int
+) -> tuple[dict[str, Any], int]:
+    try:
+        return run_gemini(context.cwd, context.prompt, model, remaining_seconds)
+    except (OSError, ValueError) as exc:
+        return _gemini_failure([], context.prompt, 125, str(exc))
+
+
+def _run_codex_guarded(
+    context: DispatchContext,
+    selected: dict[str, Any],
+    remaining_seconds: int,
+    tier_evidence: dict[str, object],
+) -> tuple[dict[str, Any], int]:
+    model, effort = selected["route"]["model"], selected["route"]["effort"]
+    command = cli_command(context.args.client, model, effort, context.cwd, context.prompt)
     try:
         result = run_codex(
             CodexRequest(
@@ -998,7 +1103,7 @@ def execute_dispatch(
                 model,
                 effort,
                 remaining_seconds,
-                service_tier=tier,
+                service_tier=context.args.service_tier,
             ),
             tier_evidence=tier_evidence,
         )
@@ -1010,11 +1115,26 @@ def execute_dispatch(
             else 125
         )
     except subprocess.TimeoutExpired as exc:
-        result = {"error": str(exc)}
-        returncode = 124
+        return {"error": str(exc)}, 124
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
-        result = {"error": str(exc)}
-        returncode = 125
+        return {"error": str(exc)}, 125
+    return result, returncode
+
+
+def execute_dispatch(
+    context: DispatchContext, selected: dict[str, Any], remaining_seconds: int
+) -> DispatchOutcome:
+    started = time.time()
+    tier_evidence: dict[str, object] = {
+        "requested_service_tier": context.args.service_tier,
+        "observed_service_tier": None,
+    }
+    if context.args.client == "gemini":
+        result, returncode = _run_gemini_guarded(
+            context, selected["route"]["model"], remaining_seconds
+        )
+    else:
+        result, returncode = _run_codex_guarded(context, selected, remaining_seconds, tier_evidence)
     try:
         verify_worktree_documents(context.coordinator, context.cwd, context.approved_documents)
         if any(digest(path) != expected for path, expected in context.approved_documents.items()):
@@ -1042,6 +1162,11 @@ def finish_dispatch(
     }
     if "cleanup_error" in result:
         tier_evidence["cleanup_error"] = result["cleanup_error"]
+    gemini_proof: dict[str, object] = (
+        {"argv": result["argv"], "route_verified": result["route_verified"]}
+        if args.client == "gemini"
+        else {}
+    )
     db.execute("BEGIN IMMEDIATE")
     event(
         db,
@@ -1072,6 +1197,7 @@ def finish_dispatch(
             "sandbox": result.get("sandbox"),
             "error": result.get("error"),
             "reroutes": result.get("reroutes", []),
+            **gemini_proof,
         },
     )
     db.commit()
@@ -1097,6 +1223,7 @@ def finish_dispatch(
         "error": result.get("error"),
         "final_text": result.get("final_text", ""),
         "reroutes": result.get("reroutes", []),
+        **({"route_verified": result["route_verified"]} if gemini_proof else {}),
     }
 
 
