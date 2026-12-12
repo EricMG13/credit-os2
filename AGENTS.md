@@ -128,7 +128,7 @@ Follow the [development coordinator specification](docs/superpowers/specs/2026-1
 Before dispatching writers, present the exact spec and plan for approval together with the delivery
 slices, ceiling, permitted model routes and owner merge authority. Apply these rules to ongoing
 approved work at its next decision or verification boundary. Preserve its existing scope and
-authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits. The card's `xloop: yes/no` line (unanswered = no) runs xloop as a coordinator stage: cross-vendor plan review in place of `/advisor`, then a code inspection before the integrated review ([spec](docs/superpowers/specs/2026-11-27-dev-coordinator.md#xloop-stage)).
+authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits.
 
 Use stable decision IDs in milestone updates. Show owner decisions first, reversible choices
 already applied second and verified progress third. Accept explanations and redirects by ID.
@@ -145,22 +145,22 @@ Record confirmed finding and repair evidence, resolved model/effort, scope, time
 cost against the existing run. Treat unknown or mixed causation as ungraded for route changes.
 Apply only model routes within approved bounds and qualified for that client and environment.
 
-OpenChamber is an approved client for development coordination. An approved development plan
-may use it for builders, reviewers and verifiers. Subscription is default: Sol high ultrafast writers;
-Luna medium, owner tier `fast` (`--service-tier priority`), for scaffold; task review by both Sol xhigh ultrafast and Opus `mx-precise`
-high; and Sonnet fallback writers only for Codex capacity or a refused dispatch, never a failed gate. xloop per-role routes await O8; its plan
-review uses Astra medium with xloop, otherwise Opus advisor high (Astra medium when Codex hosts, D601). D539 pre-merge review uses Fable
-high, Astra high and Gemini `gemini-4-neon-xhigh`. See [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes). The owner may approve API-key access, including through OpenChamber, for a specific development run under the specification's
-[metered API requirements](docs/superpowers/specs/2026-11-27-dev-coordinator.md#metered-api-routes).
-Queue any route that cannot be verified, bounded or run within capacity. Development API
-approval does not authorize paid issuer execution or merge.
+OpenChamber is an approved client for development coordination. An approved development plan may use it for builders, reviewers and verifiers.
+Subscription is default; every role's route and fallbacks are in [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes),
+and a fallback is used only for usage or a refused launch, never a failed gate. The owner may approve API-key access, including through OpenChamber,
+for a specific development run under the specification's [metered API requirements](docs/superpowers/specs/2026-11-27-dev-coordinator.md#metered-api-routes).
+Queue any route that cannot be verified, bounded or run within capacity. Development API approval does not authorize paid issuer execution or merge.
+The coordinator ([contract](docs/superpowers/specs/2026-11-27-dev-coordinator.md#coordinator-launch-and-contract)) alone talks to the owner and rules on
+sub-session issues within the rulings, each with a decision ID. Its updates rank decisions by impact, then give ledger-counted plan and task percent. It grills only
+for a hard-to-reverse or unclear decision, hands each ready PR to the PR manager with candidate SHA, base SHA and cleanup manifest and never merges, and archives a
+sub-session once its report is read and its ledger lines are recorded.
 
 ### Launching workers from a Codex chat
 
 Launch untiered writers, reviewers, and verifiers with the native subagent control in the coordinating
 Codex chat. Keep that chat as their parent so their messages, tool activity and captured evidence
 appear on its Sub-agents page. State this launch mode in the approval card and record the assigned
-agent and attempt ID in the run ledger. Launch workers with a speed tier (Sol, Luna) only through `tools/dev_dispatch.py --service-tier`. See [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
+agent and attempt ID in the run ledger. Launch speed-tiered workers only through `tools/dev_dispatch.py --service-tier`. See [Model routes](docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
 
 Use the approved model, effort and access mode. Record requested settings separately from observed
 settings. An unverifiable route stays ungraded for model trials. If the native client cannot support
