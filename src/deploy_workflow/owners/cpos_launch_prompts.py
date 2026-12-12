@@ -17,6 +17,7 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast, pins
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
+from deploy_workflow.owners.cpos_launch_methods import active_scope_cuts
 from deploy_workflow.owners.cpos_launch_tables import (
     MONEY,
     OwnerTable,
@@ -1011,6 +1012,17 @@ def cp2_scorecard_block() -> str:
         f"stays unwritten. A handoff without valid {scorecard.SCORECARD_ID} and "
         f"{scorecard.ASSESSMENT_ID} is refused unless the module is blocked.\n\n"
     )
+
+
+def scoped_cp2_scorecard_block() -> str:
+    block = cp2_scorecard_block()
+    scope = active_scope_cuts("CP-2")
+    if scope is None:
+        return block
+    cut_ids = {part.strip().partition(" ")[0] for part in scope[1].split(";")}
+    if "T2.7" in cut_ids:
+        return block
+    return block.replace("which stays unwritten.", "which you also write as its own register.", 1)
 
 
 DEEP_DEBATE_BLOCK = (

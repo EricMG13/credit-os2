@@ -190,6 +190,7 @@ from deploy_workflow.owners.cpos_launch_host import (
     _read_regular_bytes,
     expand_modules,
     for_host,
+    host_instruction_pins,
     host_request,
     host_review_lines,
     run_host,
@@ -257,6 +258,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     _selector,
     cp2_scorecard_block,
     cp2a_pinned_block,
+    scoped_cp2_scorecard_block,
     voice_rules,
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
@@ -2198,7 +2200,6 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         )
     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
     held = _held_manifest(directory)
-    host_pins = held.instructions if host and held is not None else None
     test_adaptations = cpos_launch_methods.register_scope_adaptations(
         test_adaptations, held.test_adaptations if host and held is not None else None
     )
@@ -2236,6 +2237,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = (*requested, *(("CP-8",) if prior is not None else ()))
     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
     ordered = tuple(m for m in planned if m != "CP-MODEL")
+    host_pins = host_instruction_pins(directory, held if host else None, ordered)
     requested = requested or ordered
     _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
     if unknown := [m for m in ordered if m not in METHODS]:
@@ -2324,7 +2326,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
         ("CP-3", CP3_DESK_VIEW_BLOCK, True),
         ("CP-2", CP2_PROSE_SCOPE_BLOCK, True),
-        ("CP-2", cp2_scorecard_block() if "CP-2" in texts else "", "CP-2" in texts),
+        ("CP-2", scoped_cp2_scorecard_block() if "CP-2" in texts else "", "CP-2" in texts),
         ("CP-6", CP6A_BLOCK, True),
         ("CP-6", DEEP_DEBATE_BLOCK, options.cp6_deep_debate),
         *(

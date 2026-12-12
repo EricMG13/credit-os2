@@ -24,6 +24,7 @@ from deploy_workflow import platform_io
 from deploy_workflow.changes import PACK_NAME, _candidate, _HistoryQuery, describe
 from deploy_workflow.context import RunContext
 from deploy_workflow.credit_os.source import describe as describe_error
+from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.intel.news_pack import (
     NEWS_PACK_SEALED_NAME,
     NEWS_PACK_VIEW_NAME,
@@ -223,6 +224,30 @@ def _require_printable(label: str, text: str) -> str:
 
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
+
+
+def host_instruction_pins(
+    directory: Path, held: HandoffPlan | None, planned: Sequence[str]
+) -> dict[str, HandoffInput] | None:
+    """Validate a reopened host run's pins before reusing them verbatim."""
+    if held is None:
+        return None
+    instructions = directory / "instructions"
+    linked = instructions.is_symlink() or instructions.is_junction()
+    for module, pin in held.instructions.items():
+        if module not in planned:
+            raise ValueError(f"{module}: instruction pin is for an unplanned module")
+        if pin.path != f"instructions/{module}.md":
+            raise ValueError(f"{module}: expected instruction pin at instructions/{module}.md")
+        if linked:
+            raise ValueError(f"{module}: instructions directory must not be a symlink or junction")
+        try:
+            raw = _read_regular_bytes(directory / pin.path)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{module}: cannot read pinned instructions: {error}") from error
+        if _sha(raw) != pin.sha256:
+            raise ValueError(f"{module}: pinned instruction digest differs")
+    return held.instructions
 
 
 def _answer_of(request: Path) -> Path:
