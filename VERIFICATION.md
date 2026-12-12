@@ -17,6 +17,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - T1b: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
   - PM-C1-01: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
   - /code-review findings (owner instruction): agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y. Commit `2b68dffe9` applies items 1, 2 and 4–8; item 3 (D545) is skipped pending a ruling on the frozen K3.20(d) seed. Scoped Opus `mx-precise` (high) re-review: PASS, with Lows F1 and F2 parked.
+- **Concurrent first open:** commit `6b5060596` fixes "database is locked" when several processes first open a ledger, legacy or fresh, at once. The cause was the rollback-to-WAL switch, where SQLite skips the busy handler; base `46448441c` has the same bug. agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y. mx-invariants: PASS. Real-process runs: 93/400 failures before the fix, 0/800 after.
 - **Gitleaks:** commit `08ba9f9a6` adds a narrow allowlist for 64-hex `cohort_key` digests under `tests/fixtures/dev_route/` (owner ruling D549). The tracked-files and PR-history scans exit 0. Negative controls are still reported.
 - **Gates on `2b68dffe9`, run outside the sandbox, all exit 0:** dev files: 316 passed. Sweep set: 159 passed. Quality and security: 0 findings. Repo rules: 33 passed. Gitleaks and the dashboard proof also pass.
 - **Parked to the end batch:** D545 (the restore manifest's canary id is not hash-bound); missing tests for surviving mutants (INV-T1b-01/02, PM-G-02); xloop R1/R2; T1B-06.
@@ -979,21 +980,3 @@ scoped re-review PASS (Low: same text in a saved and the used output of one modu
 - R4-admin: agent=mx-feature fix-rounds=0 gates-first-pass=y. R4-library: agent=mx-feature fix-rounds=0 gates-first-pass=y.
   R4-report: agent=mx-feature fix-rounds=1 gates-first-pass=y. R4-dup: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
 - Not verified: the pages in a browser (R5 next); the cause of the `ConnectedApp` CI timeouts (SW-17).
-
-## 2026-12-03 — Design grill end batch E6, E8, E9: docs pass, two test-timing fixes (`1c2e511a5`)
-
-`design/base` `c5396e305` → `1c2e511a5`, six commits. E6 (docs, `01`, `02`, `03` and the redo spec; drafted by mx-architect, applied by
-mx-feature because the architect had no Edit tool): C-R13's "proposed" markers outside §1.9 removed and the built values recorded (O-19
-closed), a table of 55 built colour tokens in three themes checked row by row against `theme.css`, S2-Q1's Net leverage tile, C-S3-6's §5 row;
-D-1b, C-R14, C-R15, C-R17, C-R18 confirmed; E6c fixed the review's three text Lows. Owner items left as written: cp4's amber connector role,
-Overview's "Undrawn facilities" tile, §1.7.2's zero-change arrow, the `DESIGN.md` direction rows. E8: `FilterChips.test.tsx` waits for the
-dialog to close after Escape (three tests; was a click before the modal unmounted, and two fixed 50 ms sleeps): 25/30 → 30/30 alone. E9 (D27):
-Coverage K4-12 split into one test per card state, every check kept (structure-only key amendment), after CI 47001645895 timed it out twice
-in web shard 2 (5,418 and 5,683 ms; E4's split put `ConnectedApp.options` and `.leaving` in that shard, test time 417 s → 658 s); not
-reproduced locally (1.07 s under load). Gates on `1c2e511a5`: repo rules 0; quality gate `--base c5396e305` 0; gitleaks 0; `tsc` 0; eslint and
-prettier on the two test files 0; Coverage vitest (58 files, 871 tests) 0 three times; unused, duplication, Fallow 0. Reviews: E6 and E8
-mx-feature PASS (Lows fixed in E6c); E9 mx-feature PASS (Info: the per-card tests no longer check one card while another's Detailed state shows).
-
-- E6: agent=mx-architect then mx-feature fix-rounds=0 gates-first-pass=n/a. E8: agent=mx-feature fix-rounds=0 gates-first-pass=n. E9: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: docs not rendered.
-- CI: run 47004851959 on `6ffd37866`, all 16 jobs success (web shard 2 included).
