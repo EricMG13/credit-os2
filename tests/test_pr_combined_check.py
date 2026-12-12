@@ -3,8 +3,10 @@
 import json
 import os
 import shlex
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -82,7 +84,7 @@ def test_pytest_exit_five_precedes_reading_a_missing_junit_file(tmp_path):
         runner.test_counts(tmp_path / "missing.xml", 5)
 
 
-def test_runner_cleans_child_temp_files_without_touching_caller_files(tmp_path, monkeypatch, capfd):
+def prepare_runner_fixture(tmp_path, monkeypatch, gate_source):
     def run(*args):
         return subprocess.check_output(args, cwd=repo, text=True, timeout=15).strip()
 
@@ -95,10 +97,7 @@ def test_runner_cleans_child_temp_files_without_touching_caller_files(tmp_path, 
         "[dependency-groups]\ndev = []\n"
     )
     (repo / "tools").mkdir()
-    (repo / "tools/quality_gate.py").write_text(
-        "import os\nfrom pathlib import Path\n"
-        '(Path(os.environ["TMPDIR"]) / "gate-temporary-file").touch()\n'
-    )
+    (repo / "tools/quality_gate.py").write_text(gate_source)
     home = tmp_path / "home"
     home.mkdir()
     (home / ".gitconfig").write_text(
@@ -117,10 +116,20 @@ def test_runner_cleans_child_temp_files_without_touching_caller_files(tmp_path, 
     base = run("git", "rev-parse", "HEAD")
     caller_tmp = tmp_path / "caller-temp"
     caller_tmp.mkdir()
-    keep = caller_tmp / "caller-owned-file"
-    keep.write_text("preserve me")
     monkeypatch.setenv("TMPDIR", str(caller_tmp))
     monkeypatch.chdir(repo)
+    return base, caller_tmp
+
+
+def test_runner_cleans_child_temp_files_without_touching_caller_files(tmp_path, monkeypatch, capfd):
+    base, caller_tmp = prepare_runner_fixture(
+        tmp_path,
+        monkeypatch,
+        "import os\nfrom pathlib import Path\n"
+        '(Path(os.environ["TMPDIR"]) / "gate-temporary-file").touch()\n',
+    )
+    keep = caller_tmp / "caller-owned-file"
+    keep.write_text("preserve me")
 
     status = runner.main([base, "--base", base, "--repo", "owner/project"])
 
@@ -131,3 +140,43 @@ def test_runner_cleans_child_temp_files_without_touching_caller_files(tmp_path, 
     assert not (caller_tmp / "gate-temporary-file").exists()
     assert not list(caller_tmp.glob("pr-combined-check-*"))
     assert keep.read_text() == "preserve me"
+
+
+@pytest.mark.parametrize("stop_signal", [signal.SIGINT, signal.SIGTERM])
+def test_interrupted_runner_cleans_up_the_gate_process_group(tmp_path, monkeypatch, stop_signal):
+    started = tmp_path / "grandchild-started"
+    finished = tmp_path / "grandchild-finished"
+    grandchild = (
+        "import time\nfrom pathlib import Path\n"
+        f"Path({str(started)!r}).touch()\n"
+        "time.sleep(2)\n"
+        f"Path({str(finished)!r}).touch()\n"
+    )
+    base, caller_tmp = prepare_runner_fixture(
+        tmp_path,
+        monkeypatch,
+        "import subprocess, sys\n"
+        f"subprocess.run([sys.executable, '-c', {grandchild!r}], check=True, timeout=5)\n",
+    )
+    with subprocess.Popen(
+        [sys.executable, "-I", runner.__file__, base, "--base", base, "--repo", "owner/project"],
+        start_new_session=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            deadline = time.monotonic() + 10
+            while not started.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert started.exists(), "the gate's child never started"
+            process.send_signal(stop_signal)
+            stdout, stderr = process.communicate(timeout=8)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=3)
+
+    assert process.returncode != 0, stderr
+    assert stdout == b""
+    assert not finished.exists(), "the gate's child survived the interruption"
+    assert not list(caller_tmp.glob("pr-combined-check-*")), "the interrupted run left its clone"

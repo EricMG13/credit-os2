@@ -15,6 +15,7 @@ import signal
 import sys
 import tempfile
 from pathlib import Path
+from types import FrameType
 from typing import Literal, NamedTuple, Never, TypedDict
 from xml.parsers import expat
 
@@ -83,6 +84,11 @@ def parse_args(argv: list[str]) -> Options:
     return options
 
 
+def kill_group(pid: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGKILL)
+
+
 def command(
     args: tuple[str, ...],
     *,
@@ -92,20 +98,38 @@ def command(
     capture: bool = True,
 ) -> CommandResult:
     async def execute() -> CommandResult:
-        child = await asyncio.create_subprocess_exec(
-            *args,
-            cwd=cwd,
-            env=env,
-            stdout=asyncio.subprocess.PIPE if capture else sys.stderr,
-            start_new_session=True,
-        )
-        try:
-            stdout, _ = await asyncio.wait_for(child.communicate(), timeout)
-        except TimeoutError as error:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(child.pid, signal.SIGKILL)
-            await asyncio.wait_for(child.wait(), 5)
-            raise RunError(f"{shlex.join(args)} timed out after {timeout:g} seconds") from error
+        child: asyncio.subprocess.Process | None = None
+        interrupted: signal.Signals | None = None
+
+        def interrupt(signum: int, _frame: FrameType | None) -> None:
+            nonlocal interrupted
+            if interrupted is None:
+                interrupted = signal.Signals(signum)
+                if child is not None:
+                    kill_group(child.pid)
+
+        with contextlib.ExitStack() as handlers:
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                previous = signal.signal(signum, interrupt)
+                handlers.callback(signal.signal, signum, previous)
+            child = await asyncio.create_subprocess_exec(
+                *args,
+                cwd=cwd,
+                env=env,
+                stdout=asyncio.subprocess.PIPE if capture else sys.stderr,
+                start_new_session=True,
+            )
+            # Finish launching before acting on a signal received during process creation.
+            if interrupted is not None:
+                kill_group(child.pid)
+            try:
+                stdout, _ = await asyncio.wait_for(child.communicate(), timeout)
+            except TimeoutError as error:
+                kill_group(child.pid)
+                await asyncio.wait_for(child.wait(), 5)
+                raise RunError(f"{shlex.join(args)} timed out after {timeout:g} seconds") from error
+        if interrupted is not None:
+            raise RunError(f"interrupted by {interrupted.name}")
         if child.returncode is None:
             raise RunError(f"{shlex.join(args)} has no exit status")
         return CommandResult(child.returncode, stdout or b"")
