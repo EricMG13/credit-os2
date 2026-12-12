@@ -1,0 +1,979 @@
+"""Gate a Claude subagent stop or an external writer's returned worktree."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import signal
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
+from time import monotonic
+from typing import Any, TextIO
+from xml.etree import ElementTree
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools import dev_claude_activity as activity
+
+REPO = Path(__file__).resolve().parents[1]
+BUILDER_TYPES = ("mx-scaffold", "mx-feature")
+TOKEN = re.compile(r"[A-Za-z0-9._-]{1,80}")
+SHA = re.compile(r"[0-9a-f]{40}")
+SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
+TERMINAL = ("passed", "GATE FAILED", "skipped", "error", "released")
+TAIL_LIMIT = 4000
+GATE_SECONDS = 540
+Json = dict[str, Any]
+
+
+class GateFailure(Exception):
+    """A gate step failed and may be retried once."""
+
+
+class Deadline(Exception):
+    """The gate ran out of time."""
+
+
+class EvidenceError(ValueError):
+    """Persisted gate input does not match the evidence contract."""
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def digest(*parts: str) -> str:
+    return sha256(json.dumps(parts, separators=(",", ":"), ensure_ascii=True).encode())
+
+
+def read_json(path: Path) -> Json:
+    return decode_json(path.read_bytes(), path.name)
+
+
+def decode_json(raw: bytes, name: str) -> Json:
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise EvidenceError(f"expected an evidence object in {name}")
+    return data
+
+
+def read_optional(path: Path) -> Json | None:
+    try:
+        return read_json(path)
+    except FileNotFoundError:
+        return None
+
+
+def write_json(path: Path, data: Json, *, exclusive: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(data, stream, ensure_ascii=True)
+            stream.write("\n")
+            stream.close()
+            if exclusive:
+                os.link(temp, path)
+            else:
+                temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+@contextmanager
+def locked(path: Path, mode: int) -> Iterator[int]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as stream:
+        fcntl.flock(stream, mode)
+        # Closing, without LOCK_UN, lets a child retain the worktree lock.
+        yield stream.fileno()
+
+
+def global_lock(path: Path) -> AbstractContextManager[int]:
+    return locked(path, fcntl.LOCK_EX)
+
+
+@dataclass(frozen=True)
+class Key:
+    evidence: Path
+    run: str
+    attempt: str
+
+    def __post_init__(self) -> None:
+        if not all(TOKEN.fullmatch(value) for value in (self.run, self.attempt)):
+            raise ValueError("run and attempt must each match [A-Za-z0-9._-]{1,80}")
+
+    @property
+    def digest(self) -> str:
+        return digest(self.run, self.attempt)
+
+    @property
+    def identity(self) -> Json:
+        return {"run": self.run, "attempt": self.attempt}
+
+    def path(self, kind: str) -> Path:
+        return self.evidence / f"{self.digest}.{kind}.json"
+
+    def read(self, kind: str) -> Json | None:
+        data = read_optional(self.path(kind))
+        if data is not None:
+            self.verify(kind, data)
+        return data
+
+    def verify(self, kind: str, data: Json) -> None:
+        if (data.get("run"), data.get("attempt")) != (self.run, self.attempt):
+            raise ValueError(f"{kind} evidence identity mismatch")
+
+    def result(self) -> Json | None:
+        data = self.read("result")
+        if data is not None and data.get("status") not in ("blocked", *TERMINAL):
+            raise ValueError("malformed result status")
+        return data
+
+    def publish(self, result: Json, *, repair_corrupt: bool = False) -> None:
+        try:
+            previous = self.result()
+        except ValueError:
+            if not repair_corrupt:
+                raise
+            previous = None
+        if is_terminal(previous):
+            raise ValueError("attempt already has a terminal result")
+        write_json(self.path("result"), result)
+
+    @classmethod
+    def from_file(cls, path: Path, kind: str, data: Json) -> Key:
+        run, attempt = data.get("run"), data.get("attempt")
+        if not isinstance(run, str) or not isinstance(attempt, str):
+            raise EvidenceError(f"invalid {kind} evidence identity")
+        key = cls(path.parent, run, attempt)
+        if key.path(kind) != path:
+            raise ValueError(f"{kind} evidence identity mismatch")
+        return key
+
+
+def is_terminal(result: Json | None) -> bool:
+    return result is not None and result["status"] in TERMINAL
+
+
+def worktree_lock(evidence: Path, root: Path) -> Path:
+    return evidence / "worktrees" / f"{sha256(str(root).encode())}.lock"
+
+
+def manifest_root(manifest: Json) -> Path:
+    raw = manifest.get("worktree")
+    if not isinstance(raw, str) or not Path(raw).is_absolute():
+        raise ValueError("malformed manifest worktree")
+    return Path(raw)
+
+
+def test_entries(ids: object, *, web: bool) -> list[str]:
+    if not isinstance(ids, list):
+        raise EvidenceError("malformed manifest test list")
+    validated: list[str] = []
+    for entry in ids:
+        if not isinstance(entry, str) or not valid_test(entry, web=web):
+            raise EvidenceError("invalid manifest test path or node syntax")
+        validated.append(entry)
+    return validated
+
+
+def valid_test(entry: str, *, web: bool) -> bool:
+    file, separator, node = entry.partition("::")
+    parts = file.split("/")
+    if not all(SEGMENT.fullmatch(part) and part not in (".", "..") for part in parts):
+        return False
+    if web:
+        return (
+            not separator
+            and len(parts) >= 3
+            and parts[:2] == ["web", "src"]
+            and re.fullmatch(r".+\.test\.tsx?", parts[-1]) is not None
+        )
+    return (
+        len(parts) >= 2
+        and parts[0] in ("tests", "proof")
+        and file.endswith(".py")
+        and (not separator or re.fullmatch(r"[!-~]+", node) is not None)
+    )
+
+
+def environment() -> dict[str, str]:
+    return {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR") if name in os.environ}
+
+
+def command_timeout(deadline: float) -> float:
+    remaining = deadline - monotonic() - 20
+    if remaining <= 0:
+        raise Deadline("deadline")
+    return min(300, remaining)
+
+
+def execute(
+    argv: list[str], cwd: Path, env: dict[str, str], descriptors: tuple[int, ...], timeout: float
+) -> tuple[int, str]:
+    with TemporaryFile() as output:
+        child = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=env,
+            pass_fds=descriptors,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            code = child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=10)
+            raise
+        length = output.tell()
+        output.seek(max(0, length - TAIL_LIMIT))
+        return code, output.read().decode("utf-8", errors="replace")
+
+
+def run_command(
+    argv: list[str], cwd: Path, env: dict[str, str], fd: int, timeout: float
+) -> tuple[int, str]:
+    return execute(argv, cwd, env, (fd,), timeout)
+
+
+@dataclass(frozen=True)
+class Git:
+    root: Path
+    deadline: float
+    fd: int | None = None
+
+    def run(self, *args: str, index: Path | None = None) -> tuple[int, str]:
+        env = environment()
+        if index is not None:
+            env["GIT_INDEX_FILE"] = str(index)
+        fds = () if self.fd is None else (self.fd,)
+        try:
+            return execute(["git", *args], self.root, env, fds, command_timeout(self.deadline))
+        except subprocess.TimeoutExpired as exc:
+            raise Deadline("deadline") from exc
+
+    def output(self, *args: str, index: Path | None = None) -> str:
+        code, output = self.run(*args, index=index)
+        if code:
+            raise GateFailure(f"git {' '.join(args)} failed: {output.strip()}")
+        return output.rstrip("\n")
+
+    def path(self, flag: str) -> Path:
+        return Path(self.output("rev-parse", "--path-format=absolute", flag)).resolve()
+
+    def snapshot(self, manifest: Path) -> tuple[str, str, str]:
+        head = self.output("rev-parse", "HEAD")
+        with TemporaryDirectory(dir=manifest.parent, prefix="done-gate-index-") as directory:
+            index = Path(directory) / "index"
+            self.output("read-tree", head, index=index)
+            self.output("add", "-A", "--", ".", index=index)
+            tree = self.output("write-tree", index=index)
+        return head, tree, sha256(manifest.read_bytes())
+
+
+def arm_manifest(args: argparse.Namespace, key: Key, database: Path) -> Json:
+    path = Path(args.worktree)
+    if not path.is_absolute():
+        raise ValueError("worktree must be an absolute path")
+    root = path.resolve()
+    deadline = monotonic() + GATE_SECONDS
+    git = Git(root, deadline)
+    git_dir = git.path("--git-dir")
+    common = git.path("--git-common-dir")
+    if (
+        root != git.path("--show-toplevel")
+        or git_dir == common
+        or common != Git(REPO, deadline).path("--git-common-dir")
+        or any(path.resolve().is_relative_to(root) for path in (database, key.evidence))
+    ):
+        raise ValueError(
+            "worktree must be a separate linked worktree of the coordinator repository"
+        )
+    if not SHA.fullmatch(args.base) or git.output("cat-file", "-t", args.base) != "commit":
+        raise ValueError("base must be a full 40-character commit SHA")
+    if args.session is not None:
+        if not activity.hook_token(args.session) or args.agent_type not in BUILDER_TYPES:
+            raise ValueError("use the exact Claude session ID and builder agent type")
+    elif args.agent_type is not None or not args.external.strip():
+        raise ValueError("use --external with a writer label, or --session with --agent-type")
+    pytest_ids = test_entries(args.pytest, web=False)
+    vitest_files = test_entries(args.vitest, web=True)
+    if args.skip is not None and (pytest_ids or vitest_files or not args.skip.strip()):
+        raise ValueError("--skip requires a reason and cannot accompany named tests")
+    return key.identity | {
+        "worktree": str(root),
+        "git_dir": str(git_dir),
+        "nonce": secrets.token_hex(16),
+        "base": args.base,
+        "pytest": pytest_ids,
+        "vitest": vitest_files,
+        "skip": args.skip,
+        "session": args.session,
+        "agent_type": args.agent_type,
+        "external": args.external,
+    }
+
+
+def available_for_arm(key: Key, manifest: Json) -> None:
+    if any(key.path(kind).exists() for kind in ("manifest", "bound", "result")):
+        raise ValueError("run and attempt key already used")
+    for path in key.evidence.glob("*.manifest.json"):
+        other = read_json(path)
+        same_session = manifest["session"] is not None and (
+            other.get("session"),
+            other.get("agent_type"),
+        ) == (manifest["session"], manifest["agent_type"])
+        same_root = other.get("worktree") == manifest["worktree"]
+        if (same_session or same_root) and not is_terminal(
+            Key.from_file(path, "manifest", other).result()
+        ):
+            raise ValueError("session and agent type or worktree has an unfinished manifest")
+
+
+def arm(args: argparse.Namespace, key: Key, database: Path) -> None:
+    manifest = arm_manifest(args, key, database)
+    with (
+        global_lock(key.evidence / "lock"),
+        locked(worktree_lock(key.evidence, manifest_root(manifest)), fcntl.LOCK_EX | fcntl.LOCK_NB),
+    ):
+        available_for_arm(key, manifest)
+        nonce = Path(manifest["git_dir"]) / f"done-gate-{key.digest}"
+        with nonce.open("x", encoding="utf-8") as stream:
+            stream.write(manifest["nonce"])
+        try:
+            write_json(key.path("manifest"), manifest, exclusive=True)
+        except OSError:
+            nonce.unlink()
+            raise
+
+
+@dataclass(frozen=True)
+class Identity:
+    session: str
+    role: str
+    agent: str
+
+    @property
+    def fields(self) -> Json:
+        return {"session": self.session, "agent_id": self.agent}
+
+    @property
+    def digest(self) -> str:
+        return digest(self.session, self.agent)
+
+    def matches(self, manifest: Json) -> bool:
+        return (manifest.get("session"), manifest.get("agent_type")) == (self.session, self.role)
+
+    def owns(self, binding: Json) -> bool:
+        return (binding.get("session"), binding.get("agent_id")) == (self.session, self.agent)
+
+
+def unfinished(evidence: Path, identity: Identity) -> Iterator[Key]:
+    for path in evidence.glob("*.manifest.json"):
+        manifest = read_json(path)
+        if identity.matches(manifest):
+            key = Key.from_file(path, "manifest", manifest)
+            if not is_terminal(key.result()):
+                yield key
+
+
+def seen(index: Path, identity: Identity) -> bool:
+    entry = read_optional(index)
+    if entry is None:
+        return False
+    if not identity.owns(entry):
+        raise ValueError("agent index evidence identity mismatch")
+    return True
+
+
+def start(evidence: Path, identity: Identity) -> bool:
+    index = evidence / "agents" / f"{identity.digest}.json"
+    with global_lock(evidence / "lock"):
+        if seen(index, identity):
+            return False
+        key = next(unfinished(evidence, identity), None)
+        binding = key.read("bound") if key else None
+        if key is not None and binding is None:
+            write_json(key.path("bound"), key.identity | identity.fields, exclusive=True)
+        agrees = binding is None or identity.owns(binding)
+        write_json(index, identity.fields | {"key": key.digest if key and agrees else None})
+        return agrees
+
+
+def selected_binding(evidence: Path, identity: Identity) -> Key | None:
+    for path in evidence.glob("*.bound.json"):
+        data = read_json(path)
+        if identity.owns(data):
+            return Key.from_file(path, "bound", data)
+    return None
+
+
+def initial_result(key: Key, manifest: Json, claim: int, agent: str | None = None) -> Json:
+    return key.identity | {
+        "status": "error",
+        "agent_id": agent,
+        "writer": manifest.get("external"),
+        "worktree": manifest.get("worktree"),
+        "base": manifest.get("base"),
+        "head": None,
+        "candidate_tree": None,
+        "manifest_sha256": None,
+        "pytest": manifest.get("pytest", []),
+        "vitest": manifest.get("vitest", []),
+        "skip": manifest.get("skip"),
+        "claim": claim,
+        "reports": [],
+        "cases": {},
+        "commands": [],
+        "reason": None,
+        "tail": "",
+    }
+
+
+def validate_manifest(manifest: Json) -> tuple[list[str], list[str]]:
+    git_dir, nonce, base = (manifest.get(name) for name in ("git_dir", "nonce", "base"))
+    if (
+        not isinstance(git_dir, str)
+        or not Path(git_dir).is_absolute()
+        or not isinstance(nonce, str)
+        or re.fullmatch(r"[0-9a-f]{32}", nonce) is None
+        or not isinstance(base, str)
+        or SHA.fullmatch(base) is None
+    ):
+        raise ValueError("malformed manifest Git identity or base")
+    pytest_ids = test_entries(manifest.get("pytest"), web=False)
+    vitest_files = test_entries(manifest.get("vitest"), web=True)
+    skip = manifest.get("skip")
+    if "skip" not in manifest or (
+        skip is not None
+        and (not isinstance(skip, str) or not skip.strip() or pytest_ids or vitest_files)
+    ):
+        raise ValueError("malformed manifest skip")
+    validate_manifest_writer(manifest)
+    return pytest_ids, vitest_files
+
+
+def validate_manifest_writer(manifest: Json) -> None:
+    if not {"session", "agent_type", "external"}.issubset(manifest):
+        raise ValueError("malformed manifest writer")
+    session, role, external = (manifest[name] for name in ("session", "agent_type", "external"))
+    if session is None and role is None and isinstance(external, str) and external.strip():
+        return
+    if activity.hook_token(session) and role in BUILDER_TYPES and external is None:
+        return
+    raise ValueError("malformed manifest writer")
+
+
+def verify_identity(git: Git, key: Key, manifest: Json) -> None:
+    try:
+        git_dir = git.path("--git-dir")
+        nonce = git_dir / f"done-gate-{key.digest}"
+        if (
+            git.root == git.path("--show-toplevel")
+            and str(git_dir) == manifest["git_dir"]
+            and nonce.read_text(encoding="utf-8") == manifest["nonce"]
+        ):
+            return
+    except (FileNotFoundError, GateFailure, UnicodeError) as exc:
+        raise GateFailure("worktree changed since arm") from exc
+    raise GateFailure("worktree changed since arm")
+
+
+def verify_named(root: Path, entries: list[str]) -> None:
+    for entry in entries:
+        name = entry.partition("::")[0]
+        path = (root / name).resolve()
+        if not path.is_relative_to(root):
+            raise GateFailure(f"named test outside worktree: {name}")
+        if not path.is_file():
+            raise GateFailure(f"named test missing: {name}")
+
+
+@dataclass(frozen=True)
+class Step:
+    argv: list[str]
+    cwd: Path
+    report: Path | None = None
+    named: tuple[str, ...] = ()
+
+    def record(self) -> Json:
+        return {"argv": self.argv, "cwd": str(self.cwd), "status": "not run", "exit_code": None}
+
+
+def report_suffix() -> str:
+    return secrets.token_hex(16)
+
+
+def steps_for(
+    key: Key, root: Path, result: Json, pytest_ids: list[str], vitest_files: list[str]
+) -> list[Step]:
+    steps = [
+        Step(
+            [
+                "uv",
+                "run",
+                "python",
+                "tools/quality_gate.py",
+                "--checks",
+                "code",
+                "--base",
+                result["base"],
+            ],
+            root,
+        )
+    ]
+    if not (pytest_ids or vitest_files):
+        return steps
+    base = key.evidence / "reports" / f"{key.digest}-{result['claim']}-{report_suffix()}"
+    base.parent.mkdir(parents=True, exist_ok=True)
+    if pytest_ids:
+        xml = base.with_suffix(".xml")
+        steps.append(
+            Step(
+                [
+                    "uv",
+                    "run",
+                    "pytest",
+                    "-q",
+                    "-m",
+                    "not live and not slow",
+                    "-o",
+                    "junit_family=xunit1",
+                    f"--junitxml={xml}",
+                    *pytest_ids,
+                ],
+                root,
+                xml,
+                tuple(pytest_ids),
+            )
+        )
+    if vitest_files:
+        report = base.with_suffix(".json")
+        steps.append(
+            Step(
+                [
+                    "npx",
+                    "--no-install",
+                    "vitest",
+                    "run",
+                    "--reporter=json",
+                    f"--outputFile={report}",
+                    *(name.removeprefix("web/") for name in vitest_files),
+                ],
+                root / "web",
+                report,
+                tuple(vitest_files),
+            )
+        )
+    return steps
+
+
+def pytest_node_matches(case: ElementTree.Element, item: str) -> bool:
+    name, bracket, parameters = item.partition("[")
+    file, *pieces = name.split("::")
+    if case.get("file") != file:
+        return False
+    if not pieces:
+        return True
+    classname = ".".join([file.removesuffix(".py").replace("/", "."), *pieces[:-1]])
+    expected = pieces[-1]
+    actual = case.get("name", "")
+    if case.get("classname") != classname:
+        return False
+    if bracket:
+        return actual == expected + bracket + parameters
+    return actual == expected or (actual.startswith(expected + "[") and actual.endswith("]"))
+
+
+def junit_status(case: ElementTree.Element) -> str:
+    if any(child.tag in ("failure", "error") for child in case):
+        return "failed"
+    return "skipped" if case.find("skipped") is not None else "passed"
+
+
+def count_statuses(statuses: Iterator[str]) -> dict[str, int]:
+    counts = {"passed": 0, "failed": 0, "skipped": 0}
+    for status in statuses:
+        counts[status if status in ("passed", "failed") else "skipped"] += 1
+    return counts
+
+
+def pytest_cases(path: Path, named: tuple[str, ...]) -> dict[str, dict[str, int]]:
+    cases = ElementTree.parse(path).findall(".//testcase")
+    return {
+        item: count_statuses(
+            junit_status(case) for case in cases if pytest_node_matches(case, item)
+        )
+        for item in named
+    }
+
+
+def vitest_assertions(test: object, cwd: Path) -> tuple[Path, list[str]]:
+    if not isinstance(test, dict) or not isinstance(test.get("name"), str):
+        raise EvidenceError("malformed Vitest test result")
+    assertions = test.get("assertionResults")
+    if not isinstance(assertions, list):
+        raise EvidenceError("malformed Vitest assertions")
+    statuses = []
+    for assertion in assertions:
+        if not isinstance(assertion, dict) or not isinstance(
+            status := assertion.get("status"), str
+        ):
+            raise EvidenceError("malformed Vitest assertion status")
+        statuses.append(status)
+    return (cwd / test["name"]).resolve(), statuses
+
+
+def vitest_cases(path: Path, step: Step) -> dict[str, dict[str, int]]:
+    rows = read_json(path).get("testResults")
+    if not isinstance(rows, list):
+        raise EvidenceError("malformed Vitest test results")
+    by_path: dict[Path, list[str]] = {}
+    for row in rows:
+        filename, statuses = vitest_assertions(row, step.cwd)
+        by_path.setdefault(filename, []).extend(statuses)
+    return {
+        item: count_statuses(iter(by_path.get((step.cwd.parent / item).resolve(), [])))
+        for item in step.named
+    }
+
+
+def require_report(step: Step, report: Path, result: Json) -> None:
+    try:
+        if report.suffix == ".xml":
+            cases = pytest_cases(report, step.named)
+        else:
+            cases = vitest_cases(report, step)
+    except (OSError, ValueError, ElementTree.ParseError) as exc:
+        raise GateFailure(f"named test not run: {step.named[0]}") from exc
+    result["reports"].append(str(report))
+    result["cases"].update(cases)
+    for name, counts in cases.items():
+        must_pass_all = report.suffix == ".xml" and "::" in name
+        if not counts["passed"] or counts["failed"] or (must_pass_all and counts["skipped"]):
+            raise GateFailure(f"named test not run: {name}")
+
+
+def run_step(step: Step, row: Json, result: Json, git: Git) -> None:
+    report = step.report
+    if report is not None and os.path.lexists(report):
+        raise GateFailure(f"named test not run: {step.named[0]}")
+    if git.fd is None:
+        raise ValueError("gate command requires a held worktree lock")
+    timeout = command_timeout(git.deadline)
+    try:
+        code, output = run_command(step.argv, step.cwd, environment(), git.fd, timeout)
+    except subprocess.TimeoutExpired as exc:
+        row["status"] = "timeout"
+        raise Deadline("deadline") from exc
+    row.update(status="ran", exit_code=code)
+    result["tail"] = (result["tail"] + output)[-TAIL_LIMIT:]
+    if code:
+        raise GateFailure(output.strip() or f"{step.argv[0]} exited {code}")
+    if report is not None:
+        require_report(step, report, result)
+
+
+def final_check(git: Git, key: Key, manifest: Json, before: tuple[str, str, str]) -> None:
+    try:
+        verify_identity(git, key, manifest)
+        if git.snapshot(key.path("manifest")) == before:
+            return
+    except (FileNotFoundError, GateFailure) as exc:
+        raise GateFailure("worktree changed during gate") from exc
+    raise GateFailure("worktree changed during gate")
+
+
+def gate_steps(claim: Claim, result: Json, git: Git, named: tuple[list[str], list[str]]) -> None:
+    key, manifest = claim.key, claim.manifest
+    pytest_ids, vitest_files = named
+    verify_identity(git, key, manifest)
+    code, _ = git.run("merge-base", "--is-ancestor", manifest["base"], "HEAD")
+    if code:
+        raise GateFailure("base not an ancestor of HEAD")
+    verify_named(git.root, pytest_ids + vitest_files)
+    before = git.snapshot(key.path("manifest"))
+    result["head"], result["candidate_tree"], result["manifest_sha256"] = before
+    if before[2] != claim.manifest_hash:
+        raise GateFailure("worktree changed during gate")
+    if vitest_files and not (git.root / "web/node_modules").is_dir():
+        raise ValueError("web/node_modules absent for named vitest tests")
+    steps = steps_for(key, git.root, result, pytest_ids, vitest_files)
+    rows = [step.record() for step in steps]
+    result["commands"] = rows
+    try:
+        for step, row in zip(steps, rows, strict=True):
+            run_step(step, row, result, git)
+    except GateFailure:
+        final_check(git, key, manifest, before)
+        raise
+    final_check(git, key, manifest, before)
+
+
+def log(reason: str) -> None:
+    print(f"Done gate: {reason}", file=sys.stderr)
+
+
+def error_result(result: Json, error: Exception) -> None:
+    result.update(status="error", reason=str(error))
+    log(result["reason"])
+
+
+@dataclass(frozen=True)
+class Claim:
+    key: Key
+    manifest: Json
+    manifest_hash: str
+    previous: Json | None
+    root: Path | None
+    fault: ValueError | None
+    corrupt_result: bool
+
+    def result(self, agent: str | None) -> Json:
+        return initial_result(self.key, self.manifest, 1 if self.previous is None else 2, agent)
+
+    def publish(self, result: Json) -> None:
+        self.key.publish(result, repair_corrupt=self.corrupt_result)
+
+
+def read_claim(key: Key) -> Claim:
+    manifest: Json = {}
+    previous = root = fault = None
+    corrupt_result = False
+    manifest_hash = ""
+    try:
+        previous = key.result()
+    except ValueError as exc:
+        fault, corrupt_result = exc, True
+    try:
+        path = key.path("manifest")
+        raw = path.read_bytes()
+        manifest = decode_json(raw, path.name)
+        root = manifest_root(manifest)
+        key.verify("manifest", manifest)
+        manifest_hash = sha256(raw)
+    except (FileNotFoundError, ValueError) as exc:
+        fault = EvidenceError(f"malformed manifest: {exc}")
+    return Claim(key, manifest, manifest_hash, previous, root, fault, corrupt_result)
+
+
+def run_gate(claim: Claim, result: Json, git: Git, active: bool) -> None:
+    try:
+        if claim.fault is not None:
+            raise claim.fault
+        named = validate_manifest(claim.manifest)
+        if claim.manifest["skip"] is not None:
+            result.update(status="skipped", reason=claim.manifest["skip"])
+            return
+        gate_steps(claim, result, git, named)
+    except GateFailure as exc:
+        status = "blocked" if not active and result["claim"] == 1 else "GATE FAILED"
+        result.update(status=status, reason=str(exc))
+    except (OSError, ValueError, Deadline) as exc:
+        error_result(result, exc)
+    else:
+        result["status"] = "passed"
+
+
+def finish_claim(claim: Claim, git: Git, *, agent: str | None = None, active: bool = False) -> Json:
+    result = claim.result(agent)
+    run_gate(claim, result, git, active)
+    with global_lock(claim.key.evidence / "lock"):
+        claim.publish(result)
+    return result
+
+
+def fail_without_worktree(claim: Claim, agent: str | None = None) -> Json:
+    result = claim.result(agent)
+    error_result(result, claim.fault or EvidenceError("malformed manifest worktree"))
+    claim.publish(result)
+    return result
+
+
+def claim_fd(resources: ExitStack, evidence: Path, root: Path) -> int:
+    return resources.enter_context(
+        locked(worktree_lock(evidence, root), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    )
+
+
+def unarmed(evidence: Path, identity: Identity) -> bool:
+    log("builder stop has no done-gate binding")
+    write_json(evidence / "unarmed" / f"{identity.digest}.json", identity.fields)
+    return next(unfinished(evidence, identity), None) is None
+
+
+def stop(evidence: Path, identity: Identity, active: bool, deadline: float) -> bool:
+    with ExitStack() as worktree:
+        with global_lock(evidence / "lock"):
+            key = selected_binding(evidence, identity)
+            if key is None:
+                return unarmed(evidence, identity)
+            claim = read_claim(key)
+            if is_terminal(claim.previous):
+                return False
+            if claim.fault is None and not identity.matches(claim.manifest):
+                return unarmed(evidence, identity)
+            root = claim.root
+            if root is None:
+                fail_without_worktree(claim, identity.agent)
+                return True
+            try:
+                fd = claim_fd(worktree, evidence, root)
+            except BlockingIOError:
+                return False
+        result = finish_claim(claim, Git(root, deadline, fd), agent=identity.agent, active=active)
+    status: str = result["status"]
+    if status == "blocked":
+        print(json.dumps({"decision": "block", "reason": result["reason"]}))
+    return status != "blocked"
+
+
+def check(key: Key, deadline: float) -> Json:
+    with ExitStack() as worktree:
+        with global_lock(key.evidence / "lock"):
+            if not key.path("manifest").exists():
+                raise ValueError("manifest does not exist")
+            claim = read_claim(key)
+            if claim.manifest.get("session") is not None or key.path("bound").exists():
+                raise ValueError("check requires an external manifest")
+            if claim.previous is not None and is_terminal(claim.previous):
+                return claim.previous
+            root = claim.root
+            if root is None:
+                return fail_without_worktree(claim)
+            fd = claim_fd(worktree, key.evidence, root)
+        return finish_claim(claim, Git(root, deadline, fd))
+
+
+def release(key: Key, reason: str) -> None:
+    with global_lock(key.evidence / "lock"):
+        manifest = key.read("manifest")
+        if manifest is None or is_terminal(key.result()):
+            raise ValueError("release requires an unfinished manifest")
+        with locked(
+            worktree_lock(key.evidence, manifest_root(manifest)), fcntl.LOCK_EX | fcntl.LOCK_NB
+        ):
+            binding = key.read("bound")
+            result = initial_result(key, manifest, 1, binding["agent_id"] if binding else None)
+            result.update(status="released", reason=reason)
+            key.publish(result)
+
+
+def diagnostic(evidence: Path, cause: Exception) -> None:
+    log(str(cause))
+    try:
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+        write_json(
+            evidence / "diagnostics" / f"{timestamp}-{os.getpid()}.json", {"reason": str(cause)}
+        )
+    except OSError as exc:
+        log(str(exc))
+
+
+def forward(database: Path, payload: object) -> None:
+    try:
+        activity.record_hook(payload, database)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        log(f"Development activity unavailable: {exc}")
+
+
+def handle_hook(database: Path, stream: TextIO, deadline: float | None = None) -> int:
+    if deadline is None:
+        deadline = monotonic() + GATE_SECONDS
+    evidence = database.parent / "done-gate"
+    try:
+        payload = json.load(stream)
+    except (OSError, ValueError) as exc:
+        diagnostic(evidence, exc)
+        return 0
+    body = payload if isinstance(payload, dict) else {}
+    event = body.get("hook_event_name")
+    identity = Identity(
+        *(activity.hook_token(body.get(name)) for name in ("session_id", "agent_type", "agent_id"))
+    )
+    if not all((identity.session, identity.role, identity.agent)):
+        diagnostic(evidence, ValueError("invalid hook identity"))
+        forward(database, payload)
+    elif identity.role not in BUILDER_TYPES or event not in ("SubagentStart", "SubagentStop"):
+        forward(database, payload)
+    else:
+        try:
+            if event == "SubagentStart":
+                agreed = start(evidence, identity)
+            else:
+                agreed = stop(evidence, identity, body.get("stop_hook_active") is True, deadline)
+        except (OSError, ValueError) as exc:
+            diagnostic(evidence, exc)
+        else:
+            if agreed:
+                forward(database, payload)
+    return 0
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("hook")
+    arm_args = commands.add_parser("arm")
+    check_args = commands.add_parser("check")
+    release_args = commands.add_parser("release")
+    for command in (arm_args, check_args, release_args):
+        command.add_argument("--run", required=True)
+        command.add_argument("--attempt", required=True)
+    arm_args.add_argument("--worktree", required=True)
+    arm_args.add_argument("--base", required=True)
+    arm_args.add_argument("--pytest", nargs="+", default=[])
+    arm_args.add_argument("--vitest", nargs="+", default=[])
+    arm_args.add_argument("--skip")
+    context = arm_args.add_mutually_exclusive_group(required=True)
+    context.add_argument("--session")
+    context.add_argument("--external")
+    arm_args.add_argument("--agent-type", choices=BUILDER_TYPES)
+    release_args.add_argument("--reason", required=True)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    deadline = monotonic() + GATE_SECONDS
+    args = parse_args(argv)
+    try:
+        database = activity.hook_database(args.db).resolve()
+        if args.command == "hook":
+            return handle_hook(database, sys.stdin, deadline)
+        key = Key(database.parent / "done-gate", args.run, args.attempt)
+        if args.command == "arm":
+            arm(args, key, database)
+        elif args.command == "release":
+            release(key, args.reason)
+        else:
+            result = check(key, deadline)
+            if result["reason"]:
+                log(result["reason"])
+            return {"passed": 0, "blocked": 1, "GATE FAILED": 1}.get(result["status"], 2)
+    except (OSError, ValueError, subprocess.CalledProcessError, GateFailure, Deadline) as exc:
+        log(str(exc))
+        return 0 if args.command == "hook" else 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

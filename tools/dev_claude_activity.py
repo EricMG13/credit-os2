@@ -142,6 +142,15 @@ def hook_database(override: Path | None) -> Path:
     return path.resolve()
 
 
+def record_hook(payload: object, database: Path) -> None:
+    if not database.is_file():
+        return
+    uri = f"{database.resolve().as_uri()}?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, timeout=2, isolation_level=None)) as db:
+        db.row_factory = sqlite3.Row
+        capture(db, payload)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path)
@@ -157,12 +166,13 @@ def main() -> int:
             if args.command == "hook":
                 return 0
             raise ValueError("development ledger does not exist")
+        if args.command == "hook":
+            record_hook(json.load(sys.stdin), database)
+            return 0
         uri = f"{database.resolve().as_uri()}?mode=rw"
         with closing(sqlite3.connect(uri, uri=True, timeout=2, isolation_level=None)) as db:
             db.row_factory = sqlite3.Row
-            if args.command == "hook":
-                capture(db, json.load(sys.stdin))
-            elif hook_token(args.session) and hook_token(args.role):
+            if hook_token(args.session) and hook_token(args.role):
                 bind(db, args)
             else:
                 raise ValueError("use the exact Claude session ID and agent type")
