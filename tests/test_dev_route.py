@@ -750,7 +750,8 @@ def test_k320_direct_apply_restores_only_its_own_pending_canary(tmp_path, seed, 
             "K320D-G",
             "d_own_canary",
             "d_g_missing_decision",
-            "canary_decision_id and canary_trial_sha256 must be supplied together",
+            "canary_decision_id and canary_trial_sha256 must be supplied together; "
+            "re-export the trial with dev_observe.py export-trial",
             id="G",
         ),
     ],
@@ -769,6 +770,37 @@ def test_k320_direct_apply_refuses_invalid_start_binding(
         assert snap(registry) == before
         assert route_notification_rows(reader) == notices
         assert diagnostic in result.stderr, result
+
+
+def test_k320_direct_apply_refuses_start_digest_applied_to_another_decision(tmp_path):
+    registry = keyed_registry(tmp_path, "k320_d_own_canary")
+    with closing(sqlite3.connect(registry)) as writer, writer:
+        writer.execute(
+            "UPDATE applied_trials SET decision_id='K320D-O0' WHERE decision_id='K320D-C'"
+        )
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_apply(
+            tmp_path, registry, "k320_restore", "K320D-H", frozen_manifest="k320_d_own_canary"
+        )
+        assert result.returncode == 2, result
+        assert "does not match the applied canary start trial" in result.stderr, result
+        assert snap(registry) == before
+
+
+def test_k320_direct_apply_refuses_manifest_with_only_canary_decision(tmp_path):
+    registry = keyed_registry(tmp_path, "k320_d_own_canary")
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_apply(
+            tmp_path, registry, "k320_restore", "K320D-I", canary_decision="K320D-C"
+        )
+        assert result.returncode == 2, result
+        assert (
+            "canary_decision_id and canary_trial_sha256 must be supplied together; "
+            "re-export the trial with dev_observe.py export-trial"
+        ) in result.stderr, result
+        assert snap(registry) == before
 
 
 def test_restore_rejects_foreign_same_route_canary(tmp_path):
