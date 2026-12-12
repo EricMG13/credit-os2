@@ -11,9 +11,10 @@ from pathlib import Path
 SCRIPT = Path(__file__).parents[1] / "tools" / "dev_ledger.py"
 
 
-def call(db: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def call(db: Path, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--db", str(db), *args],
+        cwd=cwd,
         capture_output=True,
         check=False,
         text=True,
@@ -1653,3 +1654,205 @@ def test_ledger_record_labels_and_missing_agents(tmp_path: Path) -> None:
         ("Inline", 20, "mx-feature", None, 0),
         ("Next (PR #21)", 21, "mx-scaffold", None, 0),
     ]
+
+
+def test_legacy_record_boundaries_preserve_commas_in_labels(tmp_path: Path) -> None:
+    historical = t3_git(SCRIPT.parent.parent, "show", "46448441c:VERIFICATION.md")
+    source = tmp_path / "records.md"
+    source.write_text(
+        historical.splitlines()[167] + "\n"
+        "- Trim, validate: agent=mx-feature fix-rounds=1, Check, publish: "
+        "agent=mx-scaffold fix-rounds=2\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    rows = {row["task"]: (row["agent"], row["fix_rounds"]) for row in t3_task_rows(db)}
+    assert rows["CI timeouts, method hash, knip"] == ("mx-scaffold", 0)
+    assert rows["Trim, validate"] == ("mx-feature", 1)
+    assert rows["Check, publish"] == ("mx-scaffold", 2)
+    assert "knip" not in rows
+
+
+def test_inline_code_route_round_trips_punctuation(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "- `task=punctuated agent=mx-feature route=future/model(r2)/high/preview fix-rounds=1`\n"
+        "- task=fenced agent=mx-feature ``route=future/model`v2;test/high/preview,`` fix-rounds=2\n"
+        "- (task=plain agent=mx-feature route=future/model/high/preview)\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    assert {row["task"]: (row["route"], row["fix_rounds"]) for row in t3_task_rows(db)} == {
+        "fenced": ("future/model`v2;test/high/preview,", 2),
+        "plain": ("future/model/high/preview", None),
+        "punctuated": ("future/model(r2)/high/preview", 1),
+    }
+
+
+def test_bare_record_paragraph_is_a_one_line_item(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "## Heading\n"
+        "task=Bare agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast\n"
+        "Adjacent: agent=mx-scaffold fix-rounds=1\n"
+        "## Heading with agent=mx-precise\n"
+        "- Listed: agent=mx-feature\n"
+        "After list: agent=mx-feature fix-rounds=2\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    assert [(row["task"], row["agent"], row["fix_rounds"]) for row in t3_task_rows(db)] == [
+        ("Adjacent", "mx-scaffold", 1),
+        ("Bare", "mx-feature", None),
+        ("After list", "mx-feature", 2),
+        ("Listed", "mx-feature", None),
+    ]
+
+
+def test_k32_prose_cross_reference_is_excluded(tmp_path: Path) -> None:
+    historical = t3_git(SCRIPT.parent.parent, "show", "46448441c:VERIFICATION.md")
+    source = tmp_path / "records.md"
+    source.write_text(
+        historical.splitlines()[523] + "\n"
+        "- Control: agent=mx-feature, as recorded in their own entries above; fix-rounds=2\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    (control,) = t3_task_rows(db)
+    assert (control["task"], control["fix_rounds"]) == ("Control", 2)
+
+
+def t3_history_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "history"
+    repo.mkdir()
+    t3_git(repo, "init", "-q", "-b", "main")
+    t3_git(repo, "config", "user.name", "Ledger fixture")
+    t3_git(repo, "config", "user.email", "ledger@example.invalid")
+    t3_git(repo, "config", "commit.gpgsign", "false")
+    (repo / "VERIFICATION.md").write_text("- Base: agent=mx-feature\n")
+    t3_git(repo, "add", "VERIFICATION.md")
+    t3_git(repo, "commit", "-qm", "Base")
+    return repo
+
+
+def test_revert_of_direct_first_parent_commit_is_post_merge(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    t3_git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "target.txt").write_text("Direct change\n")
+    t3_git(repo, "add", "target.txt")
+    t3_git(repo, "commit", "-qm", "Direct change")
+    target = t3_git(repo, "rev-parse", "HEAD")
+    t3_git(repo, "commit", "-q", "--allow-empty", "-m", "Later change")
+    t3_git(repo, "revert", "--no-edit", target)
+    revert = t3_git(repo, "rev-parse", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    assert t3_rows(db, "SELECT sha, status, target_sha, post_merge FROM escapes") == [
+        {"sha": revert, "status": "verified-revert", "target_sha": target, "post_merge": 1}
+    ]
+    assert t3_cli(db, "report", "--json", cwd=repo)["escapes"]["verified_by_post_merge"] == {
+        "true": 1,
+        "false": 0,
+        "null": 0,
+    }
+    shallow = tmp_path / "shallow"
+    t3_git(repo, "clone", "-q", "--no-local", "--depth=3", str(repo), str(shallow))
+    shallow_db = tmp_path / "shallow.sqlite"
+    t3_cli(shallow_db, "import-records", "--rev", "main", cwd=shallow)
+    assert t3_rows(shallow_db, "SELECT sha, status, target_sha, post_merge FROM escapes") == [
+        {"sha": revert, "status": "verified-revert", "target_sha": target, "post_merge": None}
+    ]
+
+
+def test_link_escape_refuses_non_full_stored_revision(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    repo = t3_history_repo(tmp_path)
+    sha = t3_git(repo, "rev-parse", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute("UPDATE import_scope SET revision=?", (sha[:12],))
+    result = call(db, "link-escape", sha, "--confirm", "--evidence", "reviewed", cwd=repo)
+    assert result.returncode == 2
+    assert "full Git commit SHA" in result.stderr
+    assert t3_rows(db, "SELECT * FROM escapes") == []
+    assert t3_rows(db, "SELECT * FROM import_scope") == [{"revision": sha[:12], "sha": None}]
+
+
+def test_import_tolerates_non_utf8_commit_message(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    parent = t3_git(repo, "rev-parse", "HEAD")
+    tree = t3_git(repo, "rev-parse", "HEAD^{tree}")
+    identity = "Ledger fixture <ledger@example.invalid> 1700000000 +0000"
+    raw = f"tree {tree}\nparent {parent}\nauthor {identity}\ncommitter {identity}\n\n".encode()
+    sha = (
+        subprocess.check_output(
+            ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+            input=raw + b"Revert caf\xe9 change\n",
+        )
+        .decode()
+        .strip()
+    )
+    t3_git(repo, "update-ref", "refs/heads/main", sha)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    assert t3_rows(db, "SELECT sha, status FROM escapes") == [{"sha": sha, "status": "candidate"}]
+
+
+def test_import_reports_a_gap_for_non_utf8_verification_version(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    source = repo / "VERIFICATION.md"
+    damaged = b"Damaged caf\xe9 verification.\n"
+    source.write_bytes(damaged)
+    t3_git(repo, "commit", "-qam", "Damaged verification")
+    damaged_sha = t3_git(repo, "rev-parse", "HEAD")
+    source.write_text("- Later: agent=mx-feature\n")
+    t3_git(repo, "commit", "-qam", "Readable verification")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    rows = t3_task_rows(db)
+    (gap,) = [row for row in rows if row["unparsed"]]
+    assert (gap["last_commit"], gap["source_line"], gap["raw_line"]) == (
+        damaged_sha,
+        1,
+        damaged.decode("utf-8", errors="replace").strip(),
+    )
+    assert {row["task"] for row in rows if not row["unparsed"]} == {"Base", "Later"}
+    assert t3_cli(db, "report", "--json", cwd=repo)["unparsed"] == 1
+
+
+def test_invalid_import_arguments_preserve_records_and_scope(tmp_path: Path) -> None:
+    repo, _, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    queries = (
+        "SELECT * FROM task_records ORDER BY rowid",
+        "SELECT * FROM import_scope ORDER BY revision, sha",
+        "SELECT * FROM escapes ORDER BY sha",
+    )
+    before = [t3_rows(db, query) for query in queries]
+    for option in ("--output=x", "-x"):
+        t3_git(repo, "update-ref", f"refs/tags/{option}", "older")
+    for args in (
+        ("--rev=--output=x",),
+        ("--rev=-x",),
+        ("--files", str(KEY_FIXTURES / "new_format.md"), str(tmp_path / "missing.md")),
+    ):
+        result = call(db, "import-records", *args, cwd=repo)
+        assert result.returncode == 2, result.stderr
+        assert [t3_rows(db, query) for query in queries] == before
+
+
+def test_link_escape_requires_confirm_and_nonblank_evidence(tmp_path: Path) -> None:
+    repo, shas, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    query = "SELECT * FROM escapes ORDER BY sha"
+    before = t3_rows(db, query)
+    for flags in (("--confirm",), ("--confirm", "--evidence", "  "), ("--evidence", "reviewed")):
+        result = call(db, "link-escape", shas["side-revert"], *flags, cwd=repo)
+        assert result.returncode == 2
+        assert "requires --confirm and nonblank --evidence" in result.stderr
+        assert t3_rows(db, query) == before
