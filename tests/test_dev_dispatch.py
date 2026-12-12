@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -2350,13 +2352,8 @@ def test_gemini_unproven_usage_reply_is_the_refusal(gemini_case, monkeypatch, ca
 def test_gemini_undecodable_usage_reply_is_the_refusal(monkeypatch, tmp_path):
     from tools import dev_dispatch
 
-    class Reply:
-        pid, returncode = 1, 0
-
-        def communicate(self, timeout):
-            return b"\xff", b""
-
-    monkeypatch.setattr(dev_dispatch, "_spawn", lambda *a, **k: Reply())
+    code = "import sys; sys.stdout.buffer.write(b'\\xff')"
+    monkeypatch.setattr(dev_dispatch, "AGY_USAGE", (sys.executable, "-c", code))
     with pytest.raises(ValueError, match="Gemini subscription usage is not verified"):
         dev_dispatch.verify_gemini_usage(tmp_path, 1)
 
@@ -2413,10 +2410,13 @@ def test_gemini_usage_interrupt_reaps_the_group(gemini_case, monkeypatch, capsys
     def start(argv, *args, **kwargs):
         proc = spawn(argv, *args, **kwargs)
         procs.append(proc)
-        proc.communicate = lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt)
         return proc
 
+    def interrupt(proc, timeout):
+        raise KeyboardInterrupt
+
     monkeypatch.setattr(dev_dispatch, "_spawn", start)
+    monkeypatch.setattr(dev_dispatch, "_wait_unreaped", interrupt, raising=False)
     try:
         with pytest.raises(KeyboardInterrupt):
             run_gemini(case, monkeypatch, capsys)
@@ -2426,6 +2426,61 @@ def test_gemini_usage_interrupt_reaps_the_group(gemini_case, monkeypatch, capsys
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
+
+
+def test_gemini_bucket_ids_record_only_identifiers():
+    from tools import dev_dispatch
+
+    private = "non-gemini Authorization: Bearer synthetic-usage-leak " + "x" * 2000
+    buckets = [
+        {"id": "gemini-4-neon", "remaining_fraction": 0.5},
+        {"id": "private bucket diagnostic"},
+        {"id": private},
+    ]
+    reply = {"command": {"data": {"groups": [{"buckets": buckets}]}}}
+    assert dev_dispatch._gemini_bucket_ids(reply) == ["gemini-4-neon"]
+
+
+def test_gemini_agy_inherits_no_git_override_or_stale_pwd(monkeypatch, tmp_path):
+    from tools import dev_dispatch
+
+    coord, seen, agy = tmp_path / "coordinator", tmp_path / "seen.json", tmp_path / "bin" / "agy"
+    subprocess.run(["git", "init", "-q", str(coord)], check=True)
+    agy.parent.mkdir()
+    agy.write_text(
+        f"#!{sys.executable}\nimport json, os, subprocess\n"
+        "top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True)\n"
+        "state = [os.getcwd(), os.environ.get('PWD'), top.returncode]\n"
+        f"json.dump(state, open({str(seen)!r}, 'w'))\n"
+        f"print({json.dumps(json.dumps(GEMINI_USAGE))})\n"
+    )
+    agy.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{agy.parent}:{os.environ['PATH']}")
+    for name, value in (("PWD", coord), ("GIT_DIR", coord / ".git"), ("GIT_WORK_TREE", coord)):
+        monkeypatch.setenv(name, str(value))
+    with dev_dispatch._outside_dir(coord) as empty:
+        assert dev_dispatch.verify_gemini_usage(empty, 10) == ["gemini-4-neon"]
+    cwd, pwd, top = json.loads(seen.read_text())
+    assert (pwd, top != 0) == (cwd, True), (cwd, pwd, top)
+
+
+def test_gemini_agy_group_is_killed_before_its_leader_is_reaped(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    signalled, reaped = [], []
+
+    def killpg(pgid, sig):
+        signalled.append((pgid, sig))
+        try:
+            os.waitid(os.P_PID, pgid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            reaped.append(pgid)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(dev_dispatch.os, "killpg", killpg)
+    case = gemini_case()
+    _, err = run_gemini(case, monkeypatch, capsys)
+    assert signalled and not reaped and "usage is not verified" not in err
 
 
 def commit_candidate(tmp_path, text):

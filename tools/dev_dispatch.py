@@ -73,10 +73,15 @@ def _is_fraction(value: object) -> bool:
 
 
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
-    """Kill the process group (already gone is fine), then reap the child."""
+    """Kill the process group, then reap the child.
+
+    The caller has not reaped the leader: while it is unreaped its group id stays valid, so
+    leftovers are still reachable. The two documented fail-open cases are a group that is
+    already gone (ProcessLookupError) and macOS's EPERM (PermissionError) for a zombie leader
+    alone in its group, where nothing is left to kill."""
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     proc.wait()
 
@@ -100,6 +105,14 @@ def _outside_dir(worktree: Path) -> Iterator[Path]:
         yield path
 
 
+_PROVIDER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def _provider_id(value: object) -> str | None:
+    """`value` if a bounded identifier, else None: no provider text in the ledger (ruling 13)."""
+    return value if isinstance(value, str) and _PROVIDER_ID.fullmatch(value) else None
+
+
 def _gemini_bucket_ids(reply: object) -> list[str]:
     node: object = reply
     for key in ("command", "data", "groups"):
@@ -112,36 +125,38 @@ def _gemini_bucket_ids(reply: object) -> list[str]:
         for bucket in group["buckets"]
         if isinstance(bucket, dict)
     ]
-    ids = list(dict.fromkeys(b["id"] for b in buckets if isinstance(b.get("id"), str)))
+    ids = [i for b in buckets if (i := _provider_id(b.get("id"))) is not None]
     proven = any(
-        isinstance(b.get("id"), str)
+        _provider_id(b.get("id")) is not None
         and b["id"].startswith("gemini-")
         and _is_fraction(b.get("remaining_fraction"))
         for b in buckets
     )
     if not proven:
         raise ValueError(GEMINI_USAGE_REFUSAL)
-    return ids
+    return list(dict.fromkeys(ids))[:32]
+
+
+def _wait_unreaped(proc: subprocess.Popen[bytes], timeout: float) -> None:
+    """`proc.wait(timeout)` that leaves the exited leader unreaped for `_kill_group`."""
+    deadline = time.monotonic() + timeout
+    while os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        time.sleep(0.05)
 
 
 def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
     """Prove a subscription route from `agy usage --json`; return the bucket ids seen."""
     try:
-        proc = _spawn(
-            list(AGY_USAGE),
-            cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        try:
-            stdout, _ = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            _kill_group(proc)
-            raise ValueError(GEMINI_USAGE_REFUSAL) from exc
-        except BaseException:
-            _kill_group(proc)
-            raise
+        with tempfile.TemporaryFile() as out:
+            proc = _spawn_agy(list(AGY_USAGE), cwd, out, subprocess.DEVNULL)
+            try:
+                _wait_unreaped(proc, timeout)
+            finally:
+                _kill_group(proc)
+            out.seek(0)
+            stdout = out.read()
         if proc.returncode != 0:
             raise ValueError(GEMINI_USAGE_REFUSAL)
         reply = json.loads(stdout)
@@ -487,8 +502,14 @@ def _completed_turn(
     return turn
 
 
-def _spawn(
-    command: list[str], cwd: Path, *, stdin: Any, stdout: Any, stderr: Any
+def _spawn(  # noqa: PLR0913 - keyword-only stdio plus the one env override agy needs (D691)
+    command: list[str],
+    cwd: Path,
+    *,
+    stdin: Any,
+    stdout: Any,
+    stderr: Any,
+    env: dict[str, str] | None = None,
 ) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
         command,
@@ -497,8 +518,15 @@ def _spawn(
         stdin=stdin,
         stdout=stdout,
         stderr=stderr,
+        env=env,
         start_new_session=True,
     )
+
+
+def _spawn_agy(argv: list[str], cwd: Path, stdout: Any, stderr: Any) -> subprocess.Popen[bytes]:
+    """agy from `cwd` with no Git repository override and PWD at `cwd` (D691)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"PWD": str(cwd)}
+    return _spawn(argv, cwd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, env=env)
 
 
 def _open_app_server(command: list[str], cwd: Path) -> subprocess.Popen[bytes]:
