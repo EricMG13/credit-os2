@@ -1157,6 +1157,47 @@ def test_k312_concurrent_legacy_first_open(tmp_path: Path) -> None:
             assert conn.execute("SELECT role FROM attempts WHERE id='h1'").fetchall() == [(None,)]
 
 
+def test_k312_first_open_recovers_from_wal_upgrade_contention(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from tools import dev_ledger
+
+    db = tmp_path / "legacy.sqlite"
+    seed_legacy_attempt(db)
+    open_db = sqlite3.connect
+    with closing(open_db(db)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+
+        class ReleaseWriterOnBusy(sqlite3.Connection):
+            def execute(self, sql, parameters=(), /):
+                try:
+                    return super().execute(sql, parameters)
+                except sqlite3.OperationalError as exc:
+                    if (
+                        sql == "PRAGMA journal_mode=WAL"
+                        and exc.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                    ):
+                        writer.rollback()
+                    raise
+
+        def connect_with_competing_writer(*args, **kwargs):
+            return open_db(*args, **kwargs, factory=ReleaseWriterOnBusy)
+
+        monkeypatch.setattr(dev_ledger.sqlite3, "connect", connect_with_competing_writer)
+        monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--db", str(db), "init"])
+        exit_code = dev_ledger.main()
+
+    output = capsys.readouterr()
+    assert exit_code == 0, output.err
+    assert json.loads(output.out) == {"ok": True, "db": str(db)}
+    with closing(open_db(db)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert conn.execute("SELECT role FROM attempts WHERE id='h1'").fetchall() == [(None,)]
+
+
 def test_k312_role_check_rejects_uppercase_on_fresh_and_migrated_schemas(tmp_path: Path) -> None:
     import sqlite3
     from contextlib import closing
