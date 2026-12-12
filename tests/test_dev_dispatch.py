@@ -2059,10 +2059,10 @@ def gemini_case(tmp_path, monkeypatch):
     doc.write_text("approved fixture")
     sha = dev_dispatch.digest(doc)
 
-    def setup(route=GEMINI_ROUTE, *, role="reviewer", policy_routes=None):
+    def setup(route=GEMINI_ROUTE, *, role="reviewer", policy_routes=None, client="gemini"):
         policy = {
             "client": "gemini",
-            "clients": ["gemini", "codex"],
+            "clients": sorted({"gemini", "codex", client}),
             "max_attempt_seconds": 120,
             "unmetered": True,
             "routes": policy_routes or [{"client": "gemini", **route}],
@@ -2085,7 +2085,7 @@ def gemini_case(tmp_path, monkeypatch):
         cohort.write_text(
             json.dumps(
                 {
-                    "client": "gemini",
+                    "client": client,
                     "environment": "local",
                     "role": role,
                     "task_family": "t2-gem",
@@ -2250,9 +2250,10 @@ def test_gemini_usage_proof_failure_refuses_before_launch(
 
 
 def test_claude_client_message_unchanged_for_gemini_neighbours(gemini_case, monkeypatch, capsys):
-    case = gemini_case()
+    route = {"model": "claude-x", "effort": "high"}
+    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
-    assert rc == 2 and "differs from the local cohort" in err
+    assert_gemini_refused(case, rc, err, "Claude effort identity is not exposed by its local CLI")
     assert not case.log.exists()
 
 
