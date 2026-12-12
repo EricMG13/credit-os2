@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — The traced paragraph, row or figure keeps a quiet tint (PR B, `claude/trace-tint`)
+
+- **Scope:** while a sources drawer is open, the control that opened it reports `aria-expanded="true"` and its owner (`data-trace-item`: one paragraph, row or figure) eases to `--color-action-subtle` over 200 ms `cubic-bezier(.2,0,0,1)` (desktop widths, motion allowed), clearing on close. Hosts: findings (`ReportContent`), Modules and MetricGrid through the shared `useFindingsTrace`, and `PublishedTrace`; each records the opener's `useId` and shares it through a small context. LocalTrace, library and model pages out of scope. Owner D617 (held tint plus aria-expanded); design-system.md row *Traced paragraph, row or figure*. Stacked on PR A (#629); kept whole over the 800-line cap (D669).
+- **Gates (exit 0):** affected vitest 10,330 passed after merging PR A's fixes (incl. answer keys `traceTint.answerKey.test.tsx` and `trace-tint.answerKey.test.ts`, written by a separate Sol before the build, frozen by hash); `tsc --noEmit`; eslint, prettier on changed files; knip; `quality_gate.py` and `--checks security`; `vite build`.
+- **Fidelity:** Chromium 151 on a seeded synthetic run, 1440×900 Light, candidate `4014458ca`: tint transparent→`rgb(239,246,255)` in ~195 ms on Overview, a Modules passage and a Debt maturities table row (owner the whole `<tr>`); one owner at a time; clears on Escape, close button and backdrop; reduced motion jumps; 0 console errors. Impeccable motion review: keep the timing; tint-vs-hover weight parked for the owner.
+- T4 trace tint: agent=mx-feature route=codex/gpt-6.2-sol/medium/ultrafast fix-rounds=1 gates-first-pass=n (round 1: Modules/MetricGrid hosts unwired; marker boundaries in MaturityPair and CallRow)
+- Reviews: task review Sol (`gpt-6.2-sol` xhigh ultrafast) 2 Medium, `mx-precise` 1 Medium (same host gap) → fixed, `mx-precise` re-review PASS; pre-merge `mx-architect` (Fable 5.2 high, manual review: no Skill tool) PASS, probes `premerge-b/probes/*.probe.test.tsx` exit 0. Sweep discover: `.superpowers/sdd/run-motion/sweep-b/register.md`, no confirmed defect at Medium or above.
+- Not verified: Changes → Debt maturities → Table in a browser (no prior run); Dim/Dark; forced colours and print; focus return at runtime; render counts (read, not profiled). Lows parked: sticky first cells stay untinted; table rows ease at 150 ms via `transition-colors`; MetricGrid tiles with a LocalTrace control never tint; an opener remounted while open leaves no tint; no `aria-controls` from opener to drawer.
+
 ## 2026-12-12 — Expanding sections and the shell rail ease (PR A, `claude/remaining-motion`)
 
 - **Scope:** native `<details>` bodies ease open and closed over 200 ms `cubic-bezier(.2,0,0,1)` through `::details-content` (`interpolate-size`, `content-visibility` allow-discrete), desktop widths with motion allowed only; `motion-none` opts out sections opened in code before focusing inside them (Chromium refuses that focus mid-transition), sections whose body unmounts on close (Evidence Audit), unbounded lists, and the Columns chooser (overflowing menu). The shell rail overlay's width eases 56→240 px; the pinned slot and pinned content snap (owner D618). Owner D598; design-system.md rows Expanding section and Shell rail. Stacked on #625; the chart draw-in moved to the Motion plan, the trace tint to PR B.
@@ -901,74 +910,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Gates & reviews:** Clean `env -i` `pytest tests/test_repo_rules.py tests/test_gemini_hooks.py -k "not test_hook_ignores_eslint_ignored_web_file"` (54 passed, 1 deselected, exit 0); `quality_gate.py --base origin/main` (0 findings, exit 0); `yaml.safe_load` schema/tool probe (exit 0); `mx-advisor` critique applied; `mx-precise` Spec PASS / Quality PASS (0H/0M/0L); `mx-adversary` trust-boundary audit PASS (0H/0M/0L/3I); `confidence-review` complete (`rewrite-tournament` and `/sweep` N/A for config/prose).
 - **Ledger:** `align-gemini-mx-agents`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
 - **Not verified:** GitHub CI and `mx-architect` whole-branch completion waived on owner's explicit `"no ci just merge"` / `"merge"` instruction; `/code-review` and `/security-review` (absent on Antigravity); `test_hook_ignores_eslint_ignored_web_file` (`web/node_modules` absent in fresh worktree); Antigravity runtime subagent YAML loader.
-
-## 2026-12-05 — PR Manager Queue Resolution: 65 Original PRs + #435 + #437 (M-1–M-24)
-
-- **Scope & prior handoff:** Resumed from exhausted Claude PR-manager session (`claude/launcher-pr-manager-339-345-9cf0d1`;
-  prior `#419` `fix/audit-s12-coverage-controls` merged `187af24bb`). Closed superseded `#338`. Resolved, reviewed
-  (`mx-precise` / `mx-architect` replacing `/code-review`, `mx-adversary` replacing `/security-review`), verified
-  (clean `env -i` gates + 16/16 GitHub CI), and merged all 65 original open PRs (via `--merge --match-head-commit`,
-  parent `head_match=True` verified) plus `#435` (CI timeout flake fix) and `#437` (`feat/cov-w1a1-rv-book-v2`).
-- **Phase 1A (13 PRs, M-1):** `#409` (`39747e34a`), `#348` (`be787ca40`), `#349` (`d3bf9c87c`), `#350` (`8d3d8fd4d`),
-  `#372` (`6c09a0439`), `#356` (`b6a048219`), `#367` (`1c6fa8f8a`), `#369` (`689868d88`), `#398` (`d77558897`),
-  `#420` (`55fde3c7e`), `#421` (`6d6923ef6`), `#357` (`f7d58e70e`), `#359` (`d5c6aa0e3`).
-- **Phase 1B (11 PRs — 10 Feature Audits + `#375`, M-2/M-3):** `#377` (`5b58276cf`), `#373` (`643a01d7f`),
-  `#374` (`2607b90be`), `#380` (`30be1a380`), `#416` (`c71e08459`), `#376` (`359ab8a9b`), `#382` (`66423d3f1`),
-  `#392` (`e595662e1`), `#397` (`77b4d7635`), `#401` (`35806549f`), `#375` (`9200d5290`).
-- **Phase 2 (10 PRs, M-4):** `#388` (`1de2548cd`), `#355` (`07857d628`), `#407` (`2cd232cbf`), `#358` (`8ed4b1d58`),
-  `#425` (`508af036f`), `#379` (`583121557`), `#363` (`8e0f14ccb`), `#368` (`79d75911f`), `#391` (`85e660ed9`),
-  `#399` (`e416383be`).
-- **Wave 3A (4 PRs landing 10 original PRs, M-7):**
-  - `#429` (`71c0696cb`, snapshot units `#422`/`#423`/`#426`, `mx-adversary` PASS)
-  - `#430` (`2871aa76f`, methods/research `#361`/`#371`/`#383`/`#396`/`#406`, `mx-adversary` PASS)
-  - `#400` (`4a436c6ca`, `mx-architect` PASS)
-  - `#427` (`10aa0b659`, `mx-precise` PASS)
-- **Wave 3B (9 PRs landing 14 original PRs + `#435`, M-10/M-13/M-15):**
-  - `#431` (`c51430f3c`, purpose reports `#402`/`#403`, `mx-architect` PASS)
-  - `#395` (`c405ec4bb`, `mx-architect` PASS, bandit B101 ratchet `2->0`)
-  - `#432` (`c7a5e8a0a`, QL tooling `#351`/`#353`/`#354`/`#362`/`#386`, `mx-adversary` PASS after `mx-autonomous` Round-3 + owner-authorized M-9 Round-4)
-  - `#408` (`0208d328d`, `mx-architect` PASS, `jscpd 2.95%`)
-  - `#435` (`ef760cf82`, `Coverage.s11b.audit.test.tsx:28` 5000ms timeout fix, `mx-precise` PASS)
-  - `#394` (`369d1bbd9`, `mx-architect` PASS)
-  - `#428` (`424654580`, `mx-precise` PASS)
-  - `#364` (`036420047`, `mx-architect` PASS)
-  - `#370` (`e53c38ea7`, `mx-architect` PASS)
-- **Wave 3C (5 final QL PRs, M-17/M-19/M-20/M-21):**
-  - `#412` (`573cf9b31`, `mx-architect` PASS)
-  - `#366` (`3ff44078e`, `mx-architect` PASS)
-  - `#405` (`a5a79978d`, `mx-architect` PASS)
-  - `#404` (`b359730ba`, `mx-architect` PASS)
-  - `#365` (`efebe937f`, `mx-architect` PASS after M1/L1 suffix-composition fix, 999 snapshot/D216/QL tests)
-- **Phase 4A (`#437` + `#346`, M-22/M-23):**
-  - `#437` (`feat/cov-w1a1-rv-book-v2`, merged `2d11f893f`, M-22 size waiver): `mx-architect` PASS + `mx-adversary` PASS
-    (`0H/0M/0L`) after closing `M1` (`issuer_tabs()`/`issuer_rows()` excluding `legacy_peer`), `M2` (`_kept_in_cutover`),
-    `L1`/`L2`; pre-existing `rv_book._unread_note` quadratic scan parked per M-22.
-  - `#346` (`feat/host-mode-port`, merged `f96681886`, M-12 size waiver): `mx-architect` PASS + `mx-adversary` PASS (`0H/0M`)
-    after closing `evidence.py::completed_responses` fail-open & P10 depth parity, `_host_delivered`/`finished_review`
-    manifest SHA/symlink/module-path verification, and `--context`/symlink request-block injection (`3,273` + `1,608` tests).
-- **Phase 4B (`#424`, M-24):**
-  - `#424` (`claude/credit-snapshot-fable-design-19b9bd`, merged `070f31ea6`, M-12 size waiver): reconciled over post-QL `main`
-    (`AGENTS.md` 200/200 lines with CS-R6 numbered seventh, `.importlinter` 5 kept); `mx-precise` PASS/PASS (`0H/0M/0L`) +
-    `mx-adversary` PASS (`0H/0M/0L`) after Round-1/2 + `mx-autonomous` Round-3 (`_AsReportedRows`, `_canonical_source_cells`,
-    `_Legacy.by_line`), `defusedxml` CI security gate (`0` findings), `preview.py` hardening, `_ltm`/`_with_pro_forma`
-    cross-currency guards, D216/citation/comment sanitization, `_height_text`, and `test_audit_s9_run_kind.py` logger filter
-    (`1,760` snapshot + `72` S9 tests, 16/16 CI).
-- **Ledger (key fix-round counts):**
-  - `#359` `fix-rounds=2`, `#357` `fix-rounds=3`, `#368` `fix-rounds=3`
-  - `#430` `agent=mx-feature model=pro fix-rounds=2`, `#408` `agent=mx-feature model=pro fix-rounds=2`
-  - `#432` `agent=mx-feature model=pro fix-rounds=4` (M-9 authorized)
-  - `#365` `agent=mx-feature model=pro fix-rounds=3` (2 pre-reconcile + 1 reconcile M1)
-  - `#437` `agent=mx-feature model=pro fix-rounds=1`, `#346` `agent=mx-feature model=pro fix-rounds=1`
-  - `#424` `agent=mx-feature model=pro fix-rounds=3` (`mx-autonomous` Round-3 plan + fresh `mx-feature`, plus 1-line CI `caplog` filter)
-- **Pre-existing / Info parked for owner:**
-  - `rv_book._unread_note` quadratic scan (`#437` review, M-22)
-  - `credit_snapshot.py:3098` unsanitized `file` in `market_sheet` (`#424` review, `probe_07`)
-  - `credit_snapshot_model.py::_Builder._assemble` `LTM FY2025` `Model output` vs `primary.unit` Info note
-- **Not verified:** live/slow pytest suites excluded from PR CI (`-m "not live and not slow"`), local `HOME`
-  logins/environment state outside clean `env -i` runs, macOS-skipped non-UTF-8 APFS test (`test_rv_desk.py:972`),
-  `test_cpos_launch.py:4584` (`CPOS_RETAINED_DIRECT_RUN` unset), Windows-native NTFS junction/`PureWindowsPath` execution,
-  live provider/OpenFIGI calls, browser visual rendering of preview HTML, and desktop Excel/LibreOffice recalculation of
-  generated `.xlsx` files.
 
 ## 2026-12-06 — Credit Intelligence Slice 1 Milestone (`S1.0a`–`S1.6c`, `feat/ci-s1-6c-milestone-polish`, candidate `a5b0ee797`, base `origin/main` `f96681886`)
 
