@@ -35,9 +35,9 @@ the commit that adds a new pack; the newest pack and the one before it always st
 So the numbers in `syncs/` can start above `001`, and the removed packs exist only in
 git history. Nothing else changes: `check` and `plan` read `manifest.json`, never old packs.
 
-A work PC that last synced more than 14 days ago is missing packs. If the newest pack's
-`SYNC.json` `base` is not the adapted manifest's `head`, folders numbered at or below the
-adapted `last_pack` are history, are not new packs and are never applied. Package and
+Use missing-packs recovery if the newest pack's `SYNC.json` `base` is not the adapted
+manifest's `head`. Folders numbered at or below the adapted `last_pack` are history,
+are not new packs and are never applied. Package and
 dependency changes come only from comparing the verified old tree, checked against the
 adapted manifest, with the new download, never from replaying packs that reappeared.
 For a missing-packs recovery, use the old upstream version for the uncovered range:
@@ -51,7 +51,8 @@ For a missing-packs recovery, use the old upstream version for the uncovered ran
 2. Package changes: compare `pyproject.toml` and `uv.lock` in the old and the new download.
 3. Merges: the old upstream text of a file is that file in the old download.
 
-With git, the same range is `git diff <head of the copy's manifest> origin/main`.
+With git, use `git diff <adapted-head> <commit>`. Take `<adapted-head>` from the adapted
+manifest and `<commit>` from the run summary for the download.
 
 ## On the work PC, after downloading
 
@@ -66,11 +67,11 @@ The historical 2026-11-16 audit-handoff prompt is kept at
 [docs/audit/2026-11-16-final/work-pc-init-prompt.md](../audit/2026-11-16-final/work-pc-init-prompt.md). Do not start from it.
 
 Every later update: give the assistant the prompt in [`WORK-PC-PROMPT.md`](WORK-PC-PROMPT.md).
-It backs up the adapted copy, reads the new packs, and then runs:
+It backs up the adapted copy and verifies the download as described in [Making a pack](#making-a-pack).
+It then runs:
 
 ```
-python tools/work_pc_delta.py check <download>                         # packs cover it?
-python tools/work_pc_delta.py plan --new <download> --adapted <copy>   # what to do per file
+python "<DOWNLOAD>/tools/work_pc_delta.py" plan --new "<DOWNLOAD>" --adapted "<copy>"
 ```
 
 `plan` compares both folders with the manifest of the version the copy was adapted
@@ -85,20 +86,25 @@ next `plan` starts from it. `check` and `plan` need only Python 3.11 or later; n
 
 ## Making a pack
 
-After each push to `main`, the workflow updates `work-pc-packs` with any new packs. To download one,
-open the latest successful "work-pc pack" run on `main` for `.github/workflows/work-pc-pack.yml`
-with event `push` or `workflow_dispatch` whose summary says `download: yes`. Copy `commit`
+After each push to `main`, the workflow updates `work-pc-packs` with any new packs.
+To run it by hand, open "work-pc pack" in Actions, choose **Run workflow**, select `main`,
+and leave `start` empty.
+
+To download a pack, open the latest successful "work-pc pack" run on `main` for
+`.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
+says `download: yes`. Copy `commit`
 from its summary and download
 `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
 `docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
-Run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. It must print
-`identical`; otherwise stop and ask.
+Use the extracted repository folder as `<DOWNLOAD>`.
+Run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
+prints `identical`. Otherwise, stop and ask.
 
 A refused run changes nothing. For `no record`, `invalid record` or `unrecorded tip`, the
 owner dispatches `start: from-main`. It publishes no pack and no download. The next push to
-main publishes the next pack, whose `base` is main's own manifest head; use the missing-packs
-procedure. `refused: anchor`, `refused: anchor changed`, `refused: anchor below published
-packs` and `candidate rejected: archive` are repaired on main by PR.
+`main` publishes the next pack when it changes pack scope. The pack's `base` is main's own
+manifest `head`. Use the missing-packs procedure. `refused: anchor`, `refused: anchor changed`,
+`refused: anchor below published packs` and `candidate rejected: archive` are repaired on main by PR.
 
 ## A large patch is split into numbered parts
 

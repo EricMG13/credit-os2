@@ -23,13 +23,11 @@ For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](ch
    says `download: yes`. Copy `commit` from its summary and download
    `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
    `docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
-   `head` comparison is required before running anything from the archive. If the check is not
-   `identical`, stop and ask. Then run
-   `python tools/work_pc_delta.py check <DOWNLOAD> from <DOWNLOAD>`. Its result must be `identical`,
-   or stop and ask.
-3. New packs: compare the numbered folders under `<DOWNLOAD>/docs/work-pc/syncs/` with
-   those under `<ADAPTED>/docs/work-pc/syncs/`. If `<ADAPTED>` has no
-   `docs/work-pc/` folder, every pack is new. Read each new pack's `CHANGES.md`.
+   Then run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
+   prints `identical`. Otherwise, stop and ask.
+3. Read `head` and `last_pack` from `<ADAPTED>/docs/work-pc/manifest.json`. On the first sync,
+   if that file is missing, use the bundled baseline named in step 2. It has no `last_pack` cutoff.
+   Before looking for new packs, exclude folders numbered at or below the adapted `last_pack`.
    Gaps are normal. A number is issued once and never reused while the pack branch is neither
    deleted nor rewritten.
 4. If the newest pack's `SYNC.json` `base` is not the adapted manifest's `head`, folders
@@ -38,6 +36,8 @@ For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](ch
    checked against the adapted manifest, with the new download, never from replaying packs.
    Use the missing-packs procedure in the [README](README.md#old-packs-are-removed): verify
    the old tree there and use it as the full old upstream text for the uncovered range.
+   Otherwise, of the download's remaining pack folders, count as new only those missing
+   from `<ADAPTED>/docs/work-pc/syncs/`. Read `CHANGES.md` for each new pack.
 
 ## 2. Plan
 
@@ -59,11 +59,15 @@ Each line is an action for one file:
 
 ## 3. Packages first
 
-Collect the "Packages and versions" tables from every new pack's `CHANGES.md`. Apply
-each version change (latest pack wins) using this PC's usual package source. If a
-version cannot be installed here, stop and tell me which package and version.
-If packs are missing (step 1, item 4), compare `pyproject.toml` and `uv.lock` in the
-verified old tree with those in `<DOWNLOAD>`: that comparison is the complete list.
+If step 1, item 4 calls for missing-packs recovery, compare `pyproject.toml` and `uv.lock`
+in the verified old tree with those in `<DOWNLOAD>`. Use only that comparison for the
+package and dependency changes.
+
+Otherwise, use the "Packages and versions" tables from the new packs' `CHANGES.md`.
+The latest pack wins.
+
+Apply the version changes using this PC's usual package source. If a version cannot be
+installed here, stop and tell me which package and version.
 
 ## 4. Copy and delete
 
@@ -74,12 +78,12 @@ in the report instead of deleting.
 ## 5. Merge
 
 For each `merge` file:
-1. Find the file in the new packs (`CHANGES.md` gives the `Where` lines;
-   `changes.patch` gives the exact hunks, oldest pack first).
-2. Work out this PC's adaptation: where `<ADAPTED>` differs from the old upstream text.
-   That old text is the `-` and context lines of the hunks. If packs are missing,
-   the old text is the same file in the verified old tree, and the upstream change is
-   the difference between that tree and `<DOWNLOAD>`.
+1. In missing-packs recovery, use the file in the verified old tree as the old upstream
+   text. Compare it with the file in `<DOWNLOAD>` for the upstream change. Otherwise, find
+   the file in the new packs. `CHANGES.md` gives the `Where` lines and `changes.patch`
+   gives the exact hunks, oldest pack first. Use the `-` and context lines as the old
+   upstream text.
+2. Work out this PC's adaptation by comparing `<ADAPTED>` with that old upstream text.
 3. Start from the download's version and re-apply that adaptation, keeping the
    adaptation's intent where the upstream code around it moved or changed.
 4. If the upstream change makes the adaptation unnecessary, or the two cannot be
@@ -88,9 +92,10 @@ For each `merge` file:
 ## 6. Adapt new code the same way
 
 From the `keep` and `merge` files, list the kinds of adaptation this PC makes (for
-example paths, proxy or network settings, package sources, unavailable tools). Check
-the `copy` files, at their `Where` lines and in full for added files, for code that
-needs the same adaptation, and apply it the same way.
+example paths, proxy or network settings, package sources, unavailable tools). In
+missing-packs recovery, find the changed lines in `copy` files by comparing the verified
+old tree with `<DOWNLOAD>`. Otherwise, use the `Where` lines from the new packs. Read
+added files in full. Apply the same adaptations wherever the new code needs them.
 
 ## 7. Record the sync
 
@@ -111,8 +116,8 @@ Only when steps 3–6 are done, replace `<ADAPTED>/docs/work-pc/` with
 ## Report
 
 Reply with:
-- the packs processed (first and last number), whether any were missing and `<OLD>`
-  was used, and the counts of copy, delete, merge and keep;
+- the packs processed (first and last number), whether you used missing-packs recovery,
+  and the counts of copy, delete, merge and keep;
 - the package changes applied, or not applied and why;
 - each merged file: the adaptation re-applied, or why the download's version was kept;
 - the files adapted in step 6 and the adaptation used;

@@ -16,7 +16,7 @@ The owner gives you these locations. If one is missing, ask once and continue wi
 not need it.
 
 - `<SOURCE>`: the extracted archive of a published commit whose summary says `download: yes`.
-  Read only. Record the commit and summary head you were given (step 1).
+  Read only. Verify it and record its source in step 1.
 - `<ADAPTED>`: your working copy of `<SOURCE>`. Every change you make goes here.
 - `<LEGACY>`: this PC's adapted `RBOT-HTML-main`. Read only; never edit, move or run it in place.
   It is your main guide to versions and adaptations that work on this PC.
@@ -83,10 +83,10 @@ not need it.
    says `download: yes`. Copy `commit` from its summary and download
    `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
    `docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
-   Run `python "<SOURCE>/tools/work_pc_delta.py" check "<SOURCE>"`. It must print `identical`;
-   stop and ask if it does not. Read `head` and `last_pack` in `docs/work-pc/manifest.json` on
-   `main`; record both values and the ZIP's SHA-256 if you have the ZIP
-   (`Get-FileHash -Algorithm SHA256`). The tool needs only Python 3.11 or later.
+   Run `python "<SOURCE>/tools/work_pc_delta.py" check "<SOURCE>"`. Continue only if it prints
+   `identical`. Otherwise, stop and ask. Record the summary's `commit` and the verified
+   `head` and `last_pack` from `<SOURCE>/docs/work-pc/manifest.json`. If you have the ZIP,
+   record its SHA-256 (`Get-FileHash -Algorithm SHA256`). The tool needs only Python 3.11 or later.
 3. Inventory this PC into `<RECORD>/ENVIRONMENT.md`: Windows build, launch account (by role),
    Python, uv, Node and npm, Chrome and Edge, Excel and the Bloomberg add-in, `pdftoppm` and
    `tesseract`, the approved Python index and npm registry, proxy and certificate handling,
