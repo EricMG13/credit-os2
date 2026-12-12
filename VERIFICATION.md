@@ -980,3 +980,14 @@ gitleaks 0; pytest on `rv_book`, `rv_matching`, market desk, `openfigi_check`, `
 
 - #608: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role) fix-rounds=1 gates-first-pass=n/a. #609: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y (round 4 owner-authorised, D548; above the cap of 3, reported to the owner).
 - Not verified: #608 docs not rendered; #609 items listed in its PR body.
+
+## 2026-12-12 — factory-gaps merge-queue slice: combined-tree runner, merge_group, merge authority
+
+- **Gates (branch `claude/cranky-visvesvaraya-9a8408`, base 46448441c then main e3e00ebb4 by merge commit):** `quality_gate.py --base 46448441c` and `--checks security` 0 findings; `tests/test_pr_combined_check.py` 14 passed; `tests/test_repo_rules.py` 33 passed; frozen answer key outside the sandbox 53/53 (K4.1–K4.15 runner, K3.1–K3.3 workflow), `k3_5_grep.sh` exit 0, K3.4 walkthrough i–xii pass.
+- **Live (scope: this Mac, real repository):** `pr_combined_check.py` against main e3e00ebb4 with the uv cache warmed from the base lock: exit 0 in 19 s, gate pass, 47 tests passed, tree equal to an independent `git merge-tree`, scratch removed. Before warming: exit 4 environment setup (led to D554, then D555, then D556).
+- Answer-key corrections (coordinator rulings): D552/C55 children's TMPDIR inside the runner's scratch; K4.8 compares the stored commit date (git 2.50 prints `Z`).
+- T4 runner (`tools/pr_combined_check.py`): agent=gpt-6.2-sol (codex, high) fix-rounds=2 gates-first-pass=n (round 2: pre-merge M2 case-collision refusal, 72b3293df)
+- T3 `checks.yml` merge_group and SKILL "Present, then merge": agent=gpt-6.2-sol (codex, high) fix-rounds=1 gates-first-pass=y
+- TR ruling amendment "Merge authority" (D496, D537; D556 warm-up): agent=coordinator fix-rounds=3 gates-first-pass=n/a (round 3, the D556 warm-up fix for mx-adversary M1, was made directly, not routed through mx-autonomous: process deviation)
+- Plan not Codex-approved (D544); parked Low/Info: D553 commit-graph write, PRC-02 fixed 300 s on setup and gate, PRC-04 untracked selector paths, PRC-05/L1 signals between commands and SIGHUP/SIGQUIT, PRC-06 repository test coverage, I1 keychain credential helper reachable, I2 hard-linked clone objects, I3 `ls-remote` suffix match, I4 rules read unpaginated.
+- Not verified: live `merge_group` or `workflow_dispatch` runs; the REST merge call and queue reads against a repository with a queue; a dependency-changing candidate (expected exit 4, refusal under D556).

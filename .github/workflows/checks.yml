@@ -2,6 +2,8 @@ name: checks
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 # A new push to the same ref cancels the run it replaces.
@@ -22,7 +24,16 @@ jobs:
           version: "0.12.5"
       - run: uv sync --locked --group dev --extra work-pc
       - name: changed code (ruff, format, complexity, mypy)
-        run: uv run python tools/quality_gate.py --checks code --base "${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            BASE=$(git merge-base origin/main HEAD)
+            if [[ "$BASE" == "$(git rev-parse HEAD)" ]]; then
+              BASE=HEAD~1
+            fi
+          fi
+          uv run python tools/quality_gate.py --checks code --base "${BASE:?missing base for $GITHUB_EVENT_NAME}"
       - name: import direction (.importlinter, whole tree)
         if: ${{ !cancelled() }}
         run: uv run python tools/quality_gate.py --checks imports
@@ -84,7 +95,7 @@ jobs:
       - name: identify changes that can affect the rendered application
         id: browser
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps proof prompts pyproject.toml uv.lock .github/workflows/checks.yml; then
             echo "connected=true" >> "$GITHUB_OUTPUT"
