@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -2684,3 +2685,115 @@ def test_gemini_prompt_cannot_smuggle_options(gemini_case, monkeypatch, capsys, 
     assert argv[0] == "-p" and argv[1].startswith("{") and "\x00" not in argv[1]
     assert "--disable-slash-commands" not in argv and argv.count("--mode") == 1
     assert argv[argv.index("--mode") + 1] == "plan"
+
+
+def test_gemini_unreconciled_overrun_refuses_before_usage(gemini_case, monkeypatch, capsys):
+    case = gemini_case()
+    with closing_db(case.db) as db, db:
+        db.execute("UPDATE runs SET cap=2 WHERE id='run'")
+        db.execute("UPDATE project_limits SET cap=2 WHERE id=1")
+        db.execute(
+            "INSERT INTO attempts(run,id,revision,state,reserved,settled,role)"
+            " VALUES('run','x1',1,'settled',0,1,'reviewer')"
+        )
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert rc == 2, err
+    assert "reconcile before further dispatch" in err
+    with closing_db(case.db) as db:
+        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (1,)
+    assert not case.log.exists()
+
+
+@pytest.mark.parametrize("inside", ["", "tmp-root"], ids=["checkout-root", "nested"])
+def test_gemini_temp_root_inside_a_checkout_is_left(
+    gemini_case, monkeypatch, capsys, tmp_path, inside
+):
+    case = gemini_case()
+    coordinator = (tmp_path / "coordinator").resolve()
+    (coordinator / inside).mkdir(exist_ok=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(coordinator / inside))
+    run_gemini(case, monkeypatch, capsys)
+    seen = [json.loads(line) for line in Path(f"{case.log}.cwd").read_text().splitlines()]
+    assert seen and seen[0][1] == "usage"
+    assert not any(Path(cwd).resolve().is_relative_to(coordinator) for cwd, _, _ in seen), seen
+
+
+def test_gemini_huge_integer_fraction_is_the_refusal(gemini_case, monkeypatch, capsys):
+    case = gemini_case()
+    usage = json.dumps(GEMINI_USAGE).replace("0.5", "1" + "0" * 400)
+    case.control.write_text(json.dumps({"usage_stdout": usage}))
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert_gemini_refused(case, rc, err, "Gemini subscription usage is not verified")
+
+
+def test_gemini_usage_interrupt_reaps_the_group(gemini_case, monkeypatch, capsys, tmp_path):
+    import os
+    import signal
+
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    (tmp_path / "bin" / "agy").write_text("#!/bin/sh\nsleep 30\n")
+    spawn, procs = dev_dispatch._spawn, []
+
+    def start(argv, *args, **kwargs):
+        proc = spawn(argv, *args, **kwargs)
+        procs.append(proc)
+        proc.communicate = lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt)
+        return proc
+
+    monkeypatch.setattr(dev_dispatch, "_spawn", start)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run_gemini(case, monkeypatch, capsys)
+        assert procs and procs[0].poll() is not None
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+
+
+def commit_candidate(tmp_path, text):
+    worker = tmp_path / "worker"
+    (worker / "change.txt").write_text(text)
+    subprocess.run(["git", "-C", str(worker), "add", "change.txt"], check=True)
+    dispatch_commit(worker, "candidate change")
+    return subprocess.check_output(
+        ["git", "-C", str(worker), "rev-parse", "HEAD"], text=True
+    ).strip()
+
+
+def test_gemini_prompt_over_the_argv_bound_is_refused(gemini_case, monkeypatch, capsys, tmp_path):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    candidate = commit_candidate(tmp_path, "x" * 2000 + "\n")
+    monkeypatch.setattr(dev_dispatch, "GEMINI_PROMPT_MAX_BYTES", 1000, raising=False)
+    rc, err = run_gemini(case, monkeypatch, capsys, candidate=candidate)
+    assert_gemini_refused(case, rc, err, "argv bound")
+    assert not case.log.exists()
+
+
+def test_gemini_prompt_carries_candidate_base_and_diff(gemini_case, monkeypatch, capsys, tmp_path):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    base = case.argv[case.argv.index("--base") + 1]
+    candidate = commit_candidate(tmp_path, "candidate change line\n")
+    precheck, seen = dev_dispatch._gemini_precheck, []
+
+    def capture(db, context, policy):
+        seen.append(json.loads(context.prompt)["requested_outcome"])
+        return precheck(db, context, policy)
+
+    monkeypatch.setattr(dev_dispatch, "_gemini_precheck", capture)
+    run_gemini(case, monkeypatch, capsys, candidate=candidate)
+    assert candidate in seen[0] and base in seen[0] and "+candidate change line" in seen[0]
+
+
+def test_gemini_prompt_bound_is_zero_on_an_unknown_platform():
+    from tools import dev_dispatch
+
+    assert dev_dispatch.GEMINI_ARGV_BOUNDS.get("plan9", 0) == 0
+    assert dev_dispatch.GEMINI_ARGV_BOUNDS == {"linux": 120_000, "darwin": 900_000}

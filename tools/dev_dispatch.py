@@ -10,7 +10,6 @@ import argparse
 import hashlib
 import io
 import json
-import math
 import os
 import re
 import select
@@ -30,6 +29,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.dev_ledger import (
+    OVERRUN_REFUSAL,
     admissible_route,
     capacity_available,
     connect,
@@ -40,6 +40,7 @@ from tools.dev_ledger import (
     policy_allows_client,
     policy_allows_route,
     settle_run,
+    unreconciled_overrun,
     writer_route,
 )
 from tools.dev_route import (
@@ -141,12 +142,7 @@ def check_gemini_route(route: Mapping[str, Any]) -> None:
 
 
 def _is_fraction(value: object) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and 0 <= value <= 1
-    )
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
 
 
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
@@ -158,13 +154,22 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     proc.wait()
 
 
+def _checkout_root(path: Path) -> Path | None:
+    """The outermost of `path` and its ancestors that holds a `.git` entry, if any."""
+    roots = [p for p in (path, *path.parents) if os.path.lexists(p / ".git")]
+    return roots[-1] if roots else None
+
+
 @contextmanager
 def _outside_dir(worktree: Path) -> Iterator[Path]:
-    """A fresh empty directory that is not inside the worktree."""
-    with tempfile.TemporaryDirectory() as name:
+    """A fresh empty directory outside the worktree and every Git checkout (D691); when the
+    temp root lies inside a checkout, the directory is made beside the outermost one."""
+    root = Path(tempfile.gettempdir()).resolve()
+    checkout = _checkout_root(root)
+    with tempfile.TemporaryDirectory(dir=root if checkout is None else checkout.parent) as name:
         path = Path(name).resolve()
-        if path.is_relative_to(worktree.resolve()):
-            raise ValueError("a Gemini working directory must lie outside the worktree")
+        if path.is_relative_to(worktree.resolve()) or _checkout_root(path) is not None:
+            raise ValueError("a Gemini working directory must lie outside every Git checkout")
         yield path
 
 
@@ -207,6 +212,9 @@ def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
         except subprocess.TimeoutExpired as exc:
             _kill_group(proc)
             raise ValueError(GEMINI_USAGE_REFUSAL) from exc
+        except BaseException:
+            _kill_group(proc)
+            raise
         if proc.returncode != 0:
             raise ValueError(GEMINI_USAGE_REFUSAL)
         reply = json.loads(stdout)
@@ -219,6 +227,8 @@ def _gemini_precheck(
     db: sqlite3.Connection, context: DispatchContext, policy: Mapping[str, object]
 ) -> None:
     """Every refusal that needs no process, read-only, before `agy usage` runs."""
+    if unreconciled_overrun(db):
+        raise ValueError(OVERRUN_REFUSAL)
     resolved, args = context.resolved, context.args
     routes = [resolved["route"]]
     if resolved.get("canary_pending"):
@@ -842,6 +852,34 @@ def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
         raise ValueError("reviewer worktree HEAD must be detached")
 
 
+# One agy argv element (D711, D715): Linux caps one argument at 131,072 bytes including the NUL;
+# macOS caps all arguments plus the environment at 1,048,576 bytes (ARG_MAX).
+# On any other platform the bound is 0, so every Gemini prompt is refused.
+GEMINI_ARGV_BOUNDS = {"linux": 120_000, "darwin": 900_000}
+GEMINI_PROMPT_MAX_BYTES = GEMINI_ARGV_BOUNDS.get(sys.platform, 0)
+
+
+def _gemini_review_outcome(args: argparse.Namespace, outcome: str) -> str:
+    """The requested outcome plus the candidate, its base and their diff (D711)."""
+    if re.fullmatch(r"[0-9a-fA-F]{40,64}", args.base) is None:
+        raise ValueError("approved base must be a full Git object ID")
+    candidate, base = args.candidate, args.base
+    diff = _run_git(
+        args.cwd,
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        f"{base}..{candidate}",
+        check=True,
+        timeout=30,
+    ).stdout
+    return (
+        f"{outcome}\n\nCandidate under review (D711)\ncandidate_sha: {candidate}\n"
+        f"base_sha: {base}\ngit diff {base}..{candidate}:\n{diff}"
+    )
+
+
 def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     if args.service_tier is not None and args.client != "codex":
         raise ValueError("--service-tier requires --client codex")
@@ -863,6 +901,8 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
             check_gemini_route(cast(dict[str, Any], resolved["canary_route"]))
 
     prompt = args.prompt.read_text()
+    if args.client == "gemini":
+        prompt = _gemini_review_outcome(args, prompt)
     spec_path = args.spec.resolve(strict=True)
     plan_path = args.plan.resolve(strict=True)
     spec_bytes = spec_path.read_bytes()
@@ -883,6 +923,10 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
         ensure_ascii=False,
         indent=2,
     )
+    if args.client == "gemini" and len(prompt.encode("utf-8")) > GEMINI_PROMPT_MAX_BYTES:
+        raise ValueError(
+            f"Gemini review prompt exceeds the {GEMINI_PROMPT_MAX_BYTES}-byte argv bound"
+        )
     cwd = args.cwd.resolve(strict=True)
     coordinator = validate_worktree(cwd, args.base)
     approved_documents = {spec_path: approved_spec, plan_path: approved_plan}
