@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner 2026-12-12 with the "/dev routing v2" spec and plan. D636 and D637 are the owner's later answers to the coordinator's questions on that plan.
 **Date:** 2026-12-12.
-**By:** owner (D623–D629, D631–D637); drafted in the S1 sub-session for the coordinator.
+**By:** owner (D623–D629, D631–D637, D688); drafted in the S1 sub-session for the coordinator.
 **Spec:** `docs/superpowers/specs/2026-11-27-dev-coordinator.md`, in particular [Model routes](../superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
 
 Why: role-to-model routes were restated in several instruction files; this record puts one routing
@@ -32,3 +32,4 @@ not edited. D630 was not issued to this plan and is not listed.
 | D634/D635 | owner | Global settings symmetry: a script that only prints a diff; the stricter setting wins; agents never change a permission or hook setting. |
 | D636 | owner (later answer) | The Astra-high and Neon-xhigh seats of the D539 pre-merge review are the same runs as combined passes 1 and 2. |
 | D637 | owner (later answer) | Same-vendor fallback, in the owner's words: "if there is no usage from another provider. then same vendor is ok." |
+| D688 | owner (later answer) | Combined pass 2 (the Neon seat of the D539 pre-merge review) has no Opus fallback: Neon xhigh, then Neon high, then none. A failed run is a named gap in the PR body, per rule 6. |

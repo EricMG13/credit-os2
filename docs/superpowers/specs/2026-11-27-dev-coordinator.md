@@ -48,7 +48,7 @@ Claude account (`~/.claude-c`). Fallbacks are tried left to right.
 | Root cause (`mx-autonomous`) | `claude-opus-5-5`, high | Opus high (c) → `gemini-4-neon-xhigh` → `gpt-6.3-astra` high, default |
 | Plan review | `gpt-6.3-astra`, medium, default | `gpt-6.2-astra` medium → `gemini-4-neon-xhigh` → `claude-opus-5-5` high (`mx-advisor`) |
 | PR review, combined pass 1 (D626) | `gpt-6.3-astra`, high, default | `gpt-6.2-astra` high → none |
-| PR review, combined pass 2 (D626) | `gemini-4-neon-xhigh` | `gemini-4-neon-high` → `claude-opus-5-5` high |
+| PR review, combined pass 2 (D626) | `gemini-4-neon-xhigh` | `gemini-4-neon-high` → none |
 | Pre-merge, Claude seat (D539) | `claude-fable-5-2`, high | Fable high (c) → `claude-opus-5-5` xhigh (owner, 2026-11-26) |
 | Documents (`mx-architect`) | `claude-fable-5-2`, medium | Fable medium (c) → `claude-opus-5-5` xhigh → `gpt-6.3-astra` high, default → `gemini-4-neon-xhigh` |
 
