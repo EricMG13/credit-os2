@@ -122,6 +122,13 @@ class EvidenceManifest(Evidence):
     trial_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     files: dict[str, EvidenceFile]
     canary_decision_id: str | None = Field(default=None, min_length=1)
+    canary_trial_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def require_canary_binding_pair(self) -> Self:
+        if (self.canary_decision_id is None) != (self.canary_trial_sha256 is None):
+            raise ValueError("canary_decision_id and canary_trial_sha256 must be supplied together")
+        return self
 
 
 @dataclass(frozen=True)
@@ -142,6 +149,7 @@ class TrialApplication:
     decision_id: str
     digest: str
     expected_canary_decision: str | None
+    canary_trial_sha256: str | None
 
 
 def cohort_key(cohort: Cohort) -> str:
@@ -475,6 +483,19 @@ def promote_trial(application: TrialApplication) -> None:
     )
 
 
+def verify_canary_start_binding(
+    application: TrialApplication, key: str, decision: str, start_reason: str
+) -> None:
+    digest = application.canary_trial_sha256
+    if start_reason != f"trial_sha256:{digest}":
+        raise ValueError("failed trial does not match the active canary start digest")
+    applied = application.db.execute(
+        "SELECT decision_id FROM applied_trials WHERE cohort=? AND trial_sha256=?", (key, digest)
+    ).fetchone()
+    if applied is None or applied["decision_id"] != decision:
+        raise ValueError("failed trial does not match the applied canary start trial")
+
+
 def restore_trial(application: TrialApplication) -> None:
     db = application.db
     trial = application.trial
@@ -489,7 +510,7 @@ def restore_trial(application: TrialApplication) -> None:
     key = cohort_key(trial.cohort)
     decision = current["canary_decision_id"]
     start = db.execute(
-        "SELECT previous, selected FROM route_events WHERE decision_id=? AND cohort=? "
+        "SELECT previous, selected, reason FROM route_events WHERE decision_id=? AND cohort=? "
         "AND action='canary-start'",
         (decision, key),
     ).fetchone()
@@ -504,6 +525,8 @@ def restore_trial(application: TrialApplication) -> None:
     expected = application.expected_canary_decision
     if (expected is not None and expected != decision) or (expected is None and not reviews):
         raise ValueError("failed trial does not match the active canary decision")
+    if expected is not None:
+        verify_canary_start_binding(application, key, expected, start["reason"])
     if not reviews.issubset(canary_claims(db, key, decision)):
         raise ValueError("canary reviews must match claimed attempts")
     record_route(
@@ -568,7 +591,14 @@ def apply_trial(
                 else trial.incumbent
             )
             application = TrialApplication(
-                db, trial, current, current_route, decision_id, digest, manifest.canary_decision_id
+                db,
+                trial,
+                current,
+                current_route,
+                decision_id,
+                digest,
+                manifest.canary_decision_id,
+                manifest.canary_trial_sha256,
             )
             if outcome == "start-canary":
                 if current_route != trial.incumbent:
@@ -780,7 +810,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--manifest",
         type=Path,
         required=True,
-        help="evidence manifest, with canary_decision_id for a restore without canary reviews",
+        help="evidence manifest, with canary_decision_id and canary_trial_sha256 for a restore "
+        "without canary reviews",
     )
     apply.add_argument("--evidence-root", type=Path, required=True)
     apply.add_argument("--registry", type=Path, required=True)
