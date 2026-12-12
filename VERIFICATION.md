@@ -4,6 +4,47 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — Factory gaps Plan 3, PR C1b (#612): Codex service tier dispatch and reviewer candidate isolation
+
+PR 612 is T2. It is stacked on PR 610, branch `claude/fg3-c1b-dispatch-tier`, head `4ca6cf7c1`.
+
+**What it adds:**
+- `--service-tier priority|ultrafast`, checked inside admission against a `model/list` catalogue read across all its pages. The check runs on the route actually selected: Sol requires ultrafast, Astra never runs tiered, and the tier must be in that model's `serviceTiers`.
+- `serviceTier` is sent on `thread/start` and validated before `turn/start`. A mismatch (`TierMismatch`) exits 125. A mid-turn tier change interrupts the run, and its reroutes are recorded in `worker-result`.
+- Reviewer cohorts are pinned to `--candidate`: a full sha, with the worktree's HEAD detached as git resolves it. This is checked in prepare and again inside the admission transaction.
+- A tiered dispatch revalidates the worktree after the catalogue read.
+
+**Answer keys:** reviewer-built in `4acdfa059` (`tests/fixtures/dev_dispatch`), with coordinator rulings R-T2-1..5.
+
+**Task reviews:**
+- Opus 5.5 high `mx-precise`: PASS.
+- Sol xhigh ultrafast: T2-01 High (candidate not rechecked at admission), fixed in `9e1047c2b`.
+- `mx-adversary`: PASS.
+- `mx-invariants`: PASS (17 mutants).
+
+**Finish steps:**
+- Lows and the rewrite tournament's winner: `f636f406c`.
+- xloop inspection (Claude Opus 5.5 medium): APPROVED.
+
+**Pre-merge (D539):**
+- Fable 5.2 high `mx-architect` (adversarial-reviewer): PASS.
+- Gemini gemini-4-neon-xhigh: PASS.
+- Codex gpt-6.3-astra high: C1b-A01 Medium, a catalogue-read window. Fixed in `06faf4d6e`; the scoped Opus re-review CLOSED it.
+
+**Later reviews:**
+- `/code-review` (high): 6 nits and 1 pre-existing, no High or Medium.
+- `/security-review`: no high-confidence vulnerabilities.
+
+**Gates on `ca5e3b258`, run outside the sandbox, all exit 0:**
+- 374 dev tests and 159 sweep tests passed; done-gate 66 passed.
+- Quality and security gates: 0 findings.
+- Repo rules, gitleaks and the dashboard proof pass.
+
+- T2: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y. Lows `f636f406c`: same route, fix-rounds=0 gates-first-pass=y. Pre-merge fix `06faf4d6e`: same route, fix-rounds=1 gates-first-pass=y.
+- Not verified:
+  - Real Codex app-server behaviour (K7.6, owner-gated): `model/list` before `account/read`, hidden models, null vs `default` tier, a local `service_tier` config, xhigh with ultrafast.
+  - 14 loopback tests were checked only outside the sandbox.
+
 ## 2026-12-12 — Factory gaps Plan 3, PR C1: current route admission, attempt roles, decision-bound escapes
 
 - **Scope:** `tools/dev_ledger.py`, `dev_route.py`, `dev_observe.py`, `dev_dispatch.py`, `web/scripts/dev-dashboard-proof.mjs`. Run `fg3-c1` (base `46448441c`). Reviewer-built answer keys in `tests/fixtures/dev_ledger` and `tests/fixtures/dev_route` (`1817c7205`).
@@ -955,32 +996,6 @@ roles; "fifteen defaults" wording left in test comments and `coverage/model.ts:3
 - R5-fix-a: agent=mx-feature fix-rounds=0 gates-first-pass=y. R5-fix-b: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Not verified: the middle break-point ticks above 42rem by a render; CP-4's colours by a render; pages at 1280; live interaction (focus,
   hover, the trace drawer) beyond what the render check measures.
-
-## 2026-12-03 — Design grill end-of-run R2 to R4: area reviews, sweep discover, three fixes (`b3141ddce`)
-
-`design/base` `d8ed474b7` → `b3141ddce`. R1: whole-branch quality gate `--base 930f56724` 0 findings (110 files, 27,190 lines), security 0,
-imports 0. R2: seven read-only area reviews (`mx-precise`, confidence-review and rewrite-tournament judgement) on `d8ed474b7`, each doubt
-probed on an exported tree; one High and two Mediums, the rest Low or Info (owner list in the final PR). R3: `/sweep refactoring discover
-changed-update`, register `docs/sweeps/refactoring/runs/2026-12-03/register.md` (20 rows). R4, each test first and replayed from an
-isolated worktree: SW-01 High, a FIGI flagged on two RV-book rows gave two OpenFIGI rows one key and react-aria's duplicate-key error
-blanked the app (`MarketFileSettings.tsx`: rows keyed by FIGI, tab and line; an action's reply held over a later re-read, SW-04);
-SW-02 Medium, Library Next event sorted the written date text, so "2026-Q3" sorted after "2026-12-01" (sorted by the Calendar's start
-`nextEvent.from`; Sector L1 sort orders the groups, SW-05; structure-only key amendment, three whole-object expectations gain `from`);
-SW-03 Medium, a module page no longer counted the limitations its own handoff writes (a saved output, a blocked module, CP-8):
-`readGaps({ownLimitations})` reads the entry's own passage as `runLimitations` parses it, "On this page" lists Limitations only when
-the tile draws (SW-06), and Evidence draws each limitation under the handoff that wrote it (review F1, fix round 1). Landing fix:
-the market file page's test helpers shared in `MarketFileSettings.support.tsx` (duplication 3.02 % → 2.98 %). A stray CPU-load probe
-from E9 (six `yes` processes, load 314) was stopped; `start/loading.test.tsx` failed under it and passes after.
-Gates on `094e6d09c`: quality gate `--base d8ed474b7` 0 and `--base 930f56724` 0; gitleaks 0; repo rules 0; web gates: lint, format,
-typecheck, vitest (934 files, 13,014 tests), audit, unused 0, duplication 1 (3.02 %, fixed by the landing fix); build, test:scripts,
-test:file:gates 0; Fallow 0; `proof:connected` 2/2. On `b3141ddce`: lint, format, typecheck, duplication (2.98 %, 929 clones), unused, Fallow, the five MarketFileSettings vitest files and gitleaks `d8ed474b7..HEAD` all 0.
-Reviews: R4-admin `mx-precise` PASS (Info: a failed action's in-flight poll is dropped, one poll behind); R4-library `mx-precise` PASS
-(Low: `from` optional with a text fallback that can cycle on mixed rows; no producer omits it); R4-report `mx-precise` F1 Medium, fixed,
-scoped re-review PASS (Low: same text in a saved and the used output of one module shown once in Evidence); R4-dup `mx-feature` PASS (helpers byte-identical, no test body changed).
-
-- R4-admin: agent=mx-feature fix-rounds=0 gates-first-pass=y. R4-library: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-  R4-report: agent=mx-feature fix-rounds=1 gates-first-pass=y. R4-dup: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- Not verified: the pages in a browser (R5 next); the cause of the `ConnectedApp` CI timeouts (SW-17).
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
