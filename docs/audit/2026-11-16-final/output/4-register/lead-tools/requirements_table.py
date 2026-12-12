@@ -219,8 +219,15 @@ add(
 )
 
 npmuse = {
+    "@animate-ui/react": (
+        "Provides the disclosure panel in the unshipped probe page `web/src/motion/probe/main.tsx`."
+    ),
     "@untitledui/icons": (
         f"Icons: imported in {web_files('@untitledui/icons')} files under `web/src/`."
+    ),
+    "motion": (
+        "Animates the unshipped probe page `web/src/motion/probe/main.tsx` and provides the "
+        "reduced-motion setting read by `web/src/motion/mountInitial.ts`."
     ),
     "react": f"The interface: imported in {web_files('react')} files under `web/src/`.",
     "react-aria-components": (
