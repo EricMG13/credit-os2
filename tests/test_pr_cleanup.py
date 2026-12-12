@@ -46,10 +46,10 @@ class Fx:
 
 
 def git(fx_env: dict[str, str], cwd: Path, *args: str) -> str:
-    done = subprocess.run(
-        ["git", *args], cwd=cwd, env=fx_env, capture_output=True, text=True, check=True
-    )
-    return done.stdout
+    cmd = ["git", *args]
+    return subprocess.run(
+        cmd, cwd=cwd, env=fx_env, capture_output=True, text=True, check=True
+    ).stdout
 
 
 def build(root: Path) -> Fx:
@@ -59,15 +59,17 @@ def build(root: Path) -> Fx:
     cfg.write_text("[user]\n\tname = T\n\temail = t@example.com\n[commit]\n\tgpgsign = false\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL=str(cfg), GIT_CONFIG_NOSYSTEM="1")
+    primary, wt = root / "primary", root / "wt-pr"
     git(env, root, "init", "--bare", "-b", "main", "origin.git")
     git(env, root, "clone", "origin.git", "primary")
-    primary = root / "primary"
     (primary / ".gitignore").write_text(".superpowers/\n")
-    git(env, primary, "add", ".")
-    git(env, primary, "commit", "-m", "base")
-    git(env, primary, "push", "-u", "origin", "main")
-    wt = root / "wt-pr"
-    git(env, primary, "worktree", "add", "-b", "pr-branch", str(wt))
+    for cwd, *args in (
+        (primary, "add", "."),
+        (primary, "commit", "-m", "base"),
+        (primary, "push", "-u", "origin", "main"),
+        (primary, "worktree", "add", "-b", "pr-branch", str(wt)),
+    ):
+        git(env, cwd, *args)
     (wt / "feature.txt").write_text("feature\n")
     for name, text in (("a.txt", "alpha"), ("sub/b.txt", "bravo bravo")):
         (wt / ".superpowers" / name).parent.mkdir(parents=True, exist_ok=True)
@@ -122,13 +124,10 @@ def go(
     )
 
 
-def tree(path: Path) -> dict[str, int]:
-    return {str(p.relative_to(path)): p.stat().st_size for p in path.rglob("*") if p.is_file()}
-
-
-def hashes(path: Path) -> dict[str, str]:
+def tree(path: Path) -> dict[str, tuple[int, str]]:
+    """File list with size and sha256 of every file."""
     return {
-        str(p.relative_to(path)): hashlib.sha256(p.read_bytes()).hexdigest()
+        str(p.relative_to(path)): (p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
         for p in sorted(path.rglob("*"))
         if p.is_file()
     }
@@ -143,7 +142,7 @@ def assert_intact(fx: Fx, *, archive: bool = False) -> None:
 
 
 def test_clean_merged_worktree_is_archived_and_removed(fx: Fx) -> None:
-    manifest(fx)
+    manifest(fx, **make_attempt(fx, "done"))
     source = tree(fx.wt / ".superpowers")
     assert source
     done = go(fx)
@@ -153,9 +152,8 @@ def test_clean_merged_worktree_is_archived_and_removed(fx: Fx) -> None:
     assert str(fx.wt) not in git(fx.env, fx.primary, "worktree", "list", "--porcelain")
     assert git(fx.env, fx.primary, "branch", "--list", "pr-branch") == ""
     assert not fx.scratch.exists()
-    for header in ("df -k before:", "df -k after:", "du -sk before:", "du -sk after:"):
+    for header in SECTIONS[:2] + SECTIONS[-2:] + ("Filesystem",):
         assert header in done.stdout
-    assert "Filesystem" in done.stdout
     assert f"{fx.wt}: removed" in done.stdout
     assert "absent" in done.stdout
 
@@ -175,11 +173,11 @@ def make_unmerged(fx: Fx) -> dict[str, object]:
     return {"head": git(fx.env, fx.wt, "rev-parse", "HEAD").strip()}
 
 
-def make_active(fx: Fx) -> dict[str, object]:
+def make_attempt(fx: Fx, state: str = "active") -> dict[str, object]:
     ledger = fx.root / "ledger.db"
     with sqlite3.connect(ledger) as db:
         db.execute("CREATE TABLE attempts (run TEXT, id TEXT, state TEXT)")
-        db.execute("INSERT INTO attempts VALUES ('r1', 'a1', 'active')")
+        db.execute("INSERT INTO attempts VALUES ('r1', 'a1', ?)", (state,))
     return {"ledger": str(ledger), "attempts": [{"run": "r1", "id": "a1"}]}
 
 
@@ -189,7 +187,7 @@ def make_active(fx: Fx) -> dict[str, object]:
         (make_dirty, "uncommitted or untracked"),
         (make_locked, "locked"),
         (make_unmerged, "unmerged head"),
-        (make_active, "unsettled or unknown"),
+        (make_attempt, "unsettled or unknown"),
     ],
 )
 def test_blocker_removes_nothing_and_reports_reason(fx: Fx, setup, reason: str) -> None:  # type: ignore[no-untyped-def]
@@ -221,19 +219,11 @@ def test_no_manifest_removes_nothing(fx: Fx) -> None:
     assert_intact(fx)
 
 
-def test_settled_attempt_does_not_block(fx: Fx) -> None:
-    over = make_active(fx)
-    with sqlite3.connect(over["ledger"]) as db:  # type: ignore[call-overload]
-        db.execute("UPDATE attempts SET state = 'done'")
-    manifest(fx, **over)
-    assert go(fx).returncode == 0
-
-
 def test_bystanders_are_untouched(fx: Fx) -> None:
     manifest(fx)
-    before = (hashes(fx.other), hashes(fx.unlisted))
+    before = (tree(fx.other), tree(fx.unlisted))
     assert go(fx).returncode == 0
-    assert (hashes(fx.other), hashes(fx.unlisted)) == before
+    assert (tree(fx.other), tree(fx.unlisted)) == before
 
 
 def test_primary_checkout_as_worktree_is_refused(fx: Fx) -> None:
@@ -262,7 +252,8 @@ def test_existing_archive_is_refused_and_untouched(fx: Fx) -> None:
     done = go(fx)
     assert done.returncode != 0
     assert "already exists" in done.stdout
-    assert tree(fx.archive) == {"keep.txt": 4}
+    assert list(tree(fx.archive)) == ["keep.txt"]
+    assert (fx.archive / "keep.txt").read_text() == "keep"
     assert_intact(fx, archive=True)
 
 

@@ -7,6 +7,8 @@ local branch and the scratch directories by exact absolute path. Nothing is deri
 When any precondition is in doubt the path is skipped and the reason reported; nothing is retried
 and nothing is forced. Exit codes: 0 all listed paths gone (dry run: would go), 1 a path was
 skipped or failed, 2 no manifest, a refused manifest, or not a git checkout.
+Processes whose working directory cannot be read (permission denied) are counted and reported,
+not inspected.
 """
 
 from __future__ import annotations
@@ -28,8 +30,9 @@ from pathlib import Path
 
 KEYS = frozenset({"pr", "head", "worktree", "branch", "scratch", "ledger", "attempts"})
 WILDCARDS = "*?["
-DROPPED_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
-DROPPED_ENV.add("GIT_OBJECT_DIRECTORY")
+DROPPED_ENV = frozenset(
+    {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"}
+)
 HEX = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 GONE = frozenset({"removed", "would remove"})
 EARLIER = "skipped: an earlier step did not succeed"
@@ -37,7 +40,7 @@ real = os.path.realpath
 
 
 class Refused(Exception):
-    """The manifest or its paths cannot be trusted; nothing is touched."""
+    """The manifest or its paths cannot be trusted."""
 
 
 class NoManifest(Exception):
@@ -50,7 +53,7 @@ class Unknown(Exception):
 
 @dataclass(frozen=True)
 class Run:
-    code: int | None  # None: the command could not be run or timed out
+    code: int | None  # None: could not run
     out: str
     err: str
 
@@ -62,13 +65,8 @@ class Run:
         return f"exit {self.code}" if self.code is not None else self.err
 
 
-@functools.cache
-def _which(tool: str) -> str | None:
-    return shutil.which(tool)
-
-
 def run(tool: str, args: Sequence[str], cwd: str | None = None) -> Run:
-    exe = _which(tool)
+    exe = shutil.which(tool)
     if exe is None:
         return Run(None, "", f"{tool} is not available")
     env = {k: v for k, v in os.environ.items() if k not in DROPPED_ENV}
@@ -92,9 +90,6 @@ def contains(outer: str, inner: str) -> bool:
     return inner == outer or inner.startswith(outer.rstrip(os.sep) + os.sep)
 
 
-# --- manifest -------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class Manifest:
     pr: int
@@ -109,12 +104,10 @@ class Manifest:
 def check_path(label: str, value: object) -> str:
     if not isinstance(value, str) or not value:
         raise Refused(f"{label} is not a non-empty string")
-    if "\0" in value:
-        raise Refused(f"{label} contains a NUL")
     if not os.path.isabs(value) or value.startswith("~"):
         raise Refused(f"{label} is not an absolute path: {value!r}")
-    if any(c in value for c in WILDCARDS):
-        raise Refused(f"{label} contains a wildcard character: {value!r}")
+    if "\0" in value or any(c in value for c in WILDCARDS):
+        raise Refused(f"{label} contains a NUL or wildcard character: {value!r}")
     if {".", ".."} & set(value.split(os.sep)):
         raise Refused(f"{label} has a . or .. component: {value!r}")
     return value
@@ -155,10 +148,9 @@ def parse_manifest(text: str, pr: int) -> Manifest:
     head = data["head"]
     if not isinstance(head, str) or not HEX.fullmatch(head):
         raise Refused("head must be 40 or 64 lowercase hex digits")
-    scratch = data["scratch"]
-    if not isinstance(scratch, list):
+    if not isinstance(data["scratch"], list):
         raise Refused("scratch is not a list")
-    paths = tuple(check_path("scratch entry", s) for s in scratch)
+    paths = tuple(check_path("scratch entry", s) for s in data["scratch"])
     if len(set(paths)) != len(paths):
         raise Refused("scratch has duplicate entries")
     ledger = None if data["ledger"] is None else check_path("ledger", data["ledger"])
@@ -181,9 +173,6 @@ def load_manifest(path: str, pr: int) -> Manifest:
     except (OSError, UnicodeDecodeError) as exc:
         raise Refused(f"cannot read the manifest: {exc}") from exc
     return parse_manifest(text, pr)
-
-
-# --- repository facts -----------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -237,9 +226,6 @@ def check_relations(m: Manifest, caller: str, trees: list[Tree]) -> None:
                 raise Refused(f"{path} and {other} are nested or equal")
 
 
-# --- preconditions --------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class Procs:
     cwds: tuple[str, ...] = ()
@@ -254,26 +240,16 @@ class Procs:
         return None
 
 
-def _proc_cwd(pid: str) -> str | None:
-    """Return a pid's cwd, None for a vanished pid; raise PermissionError when it cannot be read."""
-    try:
-        return real(os.readlink(f"/proc/{pid}/cwd"))
-    except (FileNotFoundError, ProcessLookupError):
-        return None
-
-
 def linux_cwds() -> tuple[list[str], int]:
     cwds, skipped = [], 0
     for pid in os.listdir("/proc"):
-        if not pid.isdigit():
-            continue
         try:
-            cwd = _proc_cwd(pid)
+            if pid.isdigit():
+                cwds.append(real(os.readlink(f"/proc/{pid}/cwd")))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
         except PermissionError:
             skipped += 1
-            continue
-        if cwd is not None:
-            cwds.append(cwd)
     return cwds, skipped
 
 
@@ -362,12 +338,7 @@ def worktree_reasons(m: Manifest, caller: str, tree: Tree, procs: Procs) -> list
     return reasons
 
 
-# --- archive --------------------------------------------------------------------------------
-
-
 def listing(root: str) -> dict[str, int | None]:
-    """Relative entry -> size (None for a directory), links not followed."""
-
     def fail(exc: OSError) -> None:
         raise exc
 
@@ -383,7 +354,6 @@ def listing(root: str) -> dict[str, int | None]:
 
 
 def archive_stop(src: str, dest: str) -> str | None:
-    """Return why the archive cannot start, or None."""
     if os.path.islink(src):
         return ".superpowers is a symbolic link"
     if not os.path.isdir(src):
@@ -394,7 +364,6 @@ def archive_stop(src: str, dest: str) -> str | None:
 
 
 def archive(m: Manifest, primary: str, dry: bool) -> tuple[str, str | None]:
-    """Return the report line and, when the archive stops everything, the reason."""
     src = os.path.join(m.worktree, ".superpowers")
     dest = os.path.join(primary, ".superpowers", "archive", f"pr-{m.pr}-{m.head[:12]}")
     if not os.path.lexists(src):
@@ -417,9 +386,6 @@ def archive(m: Manifest, primary: str, dry: bool) -> tuple[str, str | None]:
     return f"archive: copied {count} files to {dest}, verified", None
 
 
-# --- removal --------------------------------------------------------------------------------
-
-
 def git_step(args: list[str], caller: str, dry: bool) -> str:
     if dry:
         return "would remove"
@@ -427,13 +393,19 @@ def git_step(args: list[str], caller: str, dry: bool) -> str:
     return "removed" if done.ok else f"failed: {done.failure()}"
 
 
-def scratch_step(path: str, procs: Procs, dry: bool) -> str:
+def scratch_skip(path: str) -> str | None:
     if os.path.islink(path):
-        return "skipped: symbolic link, left untouched"
+        return "symbolic link, left untouched"
     if not os.path.isdir(path):
-        return "skipped: not a directory"
-    if (busy := procs.blocked(path)) is not None:
-        return f"skipped: {busy}"
+        return "not a directory"
+    if os.path.lexists(os.path.join(path, ".git")):
+        return "is a git worktree or repository, left untouched"
+    return None
+
+
+def scratch_step(path: str, procs: Procs, dry: bool) -> str:
+    if (why := scratch_skip(path) or procs.blocked(path)) is not None:
+        return f"skipped: {why}"
     if dry:
         return "would remove"
     try:
@@ -454,19 +426,12 @@ def removals(
         (f"branch {m.branch}", lambda: git_step(["branch", "-d", m.branch], caller, dry)),
     ]
     steps += [(f"scratch {s}", functools.partial(scratch_step, s, procs, dry)) for s in m.scratch]
-    results = []
-    stopped = bool(blockers)
-    for i, (label, step) in enumerate(steps):
-        if not stopped:
-            outcome = step()
-        else:
-            outcome = f"skipped: {'; '.join(blockers)}" if i == 0 and blockers else EARLIER
-        stopped = stopped or outcome not in GONE
+    first = f"skipped: {'; '.join(blockers)}" if blockers else ""
+    results: list[tuple[str, str]] = []
+    for label, step in steps:
+        outcome = EARLIER if results and results[-1][1] not in GONE else first or step()
         results.append((label, outcome))
     return results
-
-
-# --- report ---------------------------------------------------------------------------------
 
 
 def volume_dir(path: str) -> str:
@@ -500,7 +465,7 @@ def clean(m: Manifest, caller: str, trees: list[Tree], dry: bool) -> int:
     procs = gather_procs()
     snapshot("before", m)
     if procs.skipped:
-        print(f"processes not inspected (other users): {procs.skipped}")
+        print(f"processes not inspected (permission denied): {procs.skipped}")
     blockers = worktree_reasons(m, caller, tree, procs)
     line = "archive: not attempted"
     if not blockers:
