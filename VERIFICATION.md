@@ -4,6 +4,26 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — Factory gaps Plan 3, PR C1: current route admission, attempt roles, decision-bound escapes
+
+- **Scope:** `tools/dev_ledger.py`, `dev_route.py`, `dev_observe.py`, `dev_dispatch.py`, `web/scripts/dev-dashboard-proof.mjs`. Run `fg3-c1` (base `46448441c`). Reviewer-built answer keys in `tests/fixtures/dev_ledger` and `tests/fixtures/dev_route` (`1817c7205`).
+- **Gates, run outside the builder sandbox on `091cb2142`:** ten dev test files: 299 passed. Sweep and integration set: 159 passed. `tools/quality_gate.py` and `--checks security`: 0 findings. Dashboard proof on `112b83b89` in live Chrome and Edge: exit 0; it exited 1 before the fix.
+- **Reviews:**
+  - **Task reviews:** Opus 5.5 medium `mx-precise` and `gpt-6.2-sol` xhigh ultrafast on each task, plus `mx-adversary` and `mx-invariants`.
+  - **Pre-merge:** Fable 5.2 high `mx-architect` found PM-C1-01 (fixed). `gpt-6.3-astra` high found C1-A01/A02; their root causes predate this PR and go to the owner (D546). `gemini-4-neon-xhigh`: PASS.
+  - **Inspection and finish steps:** xloop inspection by Claude Opus: APPROVED. Confidence review: no new defect. Rewrite tournament: incumbent holds. Sweep discovery: no new defect.
+- **Ledger lines:**
+  - T1a: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
+  - T1b: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+  - PM-C1-01: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
+- **Parked to the end batch:** D545 (the restore manifest's canary id is not hash-bound); missing tests for surviving mutants (INV-T1b-01/02, PM-G-02); xloop R1/R2; T1B-06.
+- **Not verified:**
+  - The speed tier `codex exec` actually used (it reports none).
+  - Mutation testing of the changed functions.
+  - The live ledger, which is still unmigrated and opened only with main's tools.
+  - A real Codex dispatch.
+  - Sol dispatch itself: this PR refuses it until C1b adds the ultrafast launch.
+
 ## 2026-12-08 — Lows batch: G1 report delivery
 
 - **Gates (branch `claude/lows-report`, base origin/main):** `quality_gate.py --base origin/main` and `--checks security` 0 findings; affected pytest (coverage statements, prose checks, CP-0 copy, typed, repo rules) 567 passed; web `tsc --noEmit`, eslint `--max-warnings=0` and prettier `--check` on changed files exit 0; vitest on every changed file plus the report, leads, overview, visuals and workbench folders passed; probe `601-bold-dash-figures` exit 0.
