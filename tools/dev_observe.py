@@ -402,11 +402,20 @@ def open_registry_reader(registry: Path) -> sqlite3.Connection:
     return db
 
 
+def registry_has_table(db: sqlite3.Connection, table: str) -> bool:
+    row = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    return row is not None
+
+
 def valid_canary_claim(registry: Path, event: ReviewEvent, cohort: Cohort) -> bool:
-    if event.route_evidence != "worker-ledger":
+    if event.route_evidence != "worker-ledger" or not registry.exists():
         return False
     attempt_key = canary_attempt_key(event.run_id, event.attempt_id)
     with closing(open_registry_reader(registry)) as route_db:
+        if not registry_has_table(route_db, "canary_claims"):
+            return False
         claim = route_db.execute(
             "SELECT decision_id,route FROM canary_claims WHERE cohort=? AND attempt_id=?",
             (cohort_key(cohort), attempt_key),
@@ -682,21 +691,23 @@ def export_trial(
         ),
     }
     manifest: dict[str, object] = {"files": files}
-    outcome = assess_trial(Trial.model_validate(trial))
-    restore_applicable = None
+    if assess_trial(Trial.model_validate(trial)) != "restore-incumbent":
+        return trial, manifest, None
     with closing(open_registry_reader(registry)) as route_db:
-        if outcome == "restore-incumbent":
-            binding = canary_restore_binding(route_db, policy.cohort, canary_decision)
-            restore_applicable = binding is not None
-            # A start with the restore's own digest would already have applied these bytes.
-            manifest.update(
-                binding
-                or {
-                    "canary_decision_id": canary_decision,
-                    "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
-                }
-            )
-    return trial, manifest, restore_applicable
+        binding = (
+            canary_restore_binding(route_db, policy.cohort, canary_decision)
+            if registry_has_table(route_db, "active_routes")
+            else None
+        )
+    # A start with the restore's own digest would already have applied these bytes.
+    manifest.update(
+        binding
+        or {
+            "canary_decision_id": canary_decision,
+            "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
+        }
+    )
+    return trial, manifest, binding is not None
 
 
 def apply_completed_reviews(

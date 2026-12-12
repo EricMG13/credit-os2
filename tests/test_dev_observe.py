@@ -1385,30 +1385,37 @@ def test_k320_observer_holds_trial_without_its_pending_canary(tmp_path, seed):
 
 
 @pytest.mark.parametrize(
-    "seed,overrun,applicable",
+    "seed,overrun,applicable,registry_state",
     [
-        ("k320obs_d_own_canary", True, True),
-        ("k320obs_c_other_canary", True, False),
-        ("k319_registry", False, None),
+        ("k320obs_d_own_canary", True, True, "initialized"),
+        ("k320obs_c_other_canary", True, False, "initialized"),
+        ("k319_registry", False, None, "initialized"),
+        ("k319_registry", False, None, "missing"),
+        ("k320obs_d_own_canary", True, False, "schemaless"),
     ],
-    ids=["bound-restore", "unbound-restore", "start-canary"],
+    ids=["bound-restore", "unbound-restore", "start-canary", "missing-start", "schemaless-restore"],
 )
-def test_export_reports_applicability_only_for_restores(tmp_path, seed, overrun, applicable):
+def test_export_reports_applicability_only_for_restores(
+    tmp_path, seed, overrun, applicable, registry_state
+):
     db = observer_fixture(tmp_path, seed)
     reviews = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=overrun)
     recorded = cli(observer_args(db, "record", reviews, policy=None))
     assert recorded.returncode == 0, recorded
     trial = tmp_path / "export.json"
     manifest = tmp_path / "manifest.json"
-    exported = cli(
-        observer_args(
-            db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
-        )
+    args = observer_args(
+        db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
     )
+    registry = db if registry_state == "initialized" else tmp_path / "registry #?.sqlite"
+    if registry_state == "schemaless":
+        sqlite3.connect(registry).close()
+    args[args.index("--registry") + 1] = str(registry)
+    exported = cli(args)
     assert exported.returncode == 0, exported
     result = json.loads(exported.stdout)
     if applicable is None:
-        assert "restore_applicable" not in result
+        assert result == {"ok": True, "trial": str(trial), "manifest": str(manifest)}
     else:
         assert result["restore_applicable"] is applicable
     if applicable is False:
@@ -1421,12 +1428,42 @@ def test_export_reports_applicability_only_for_restores(tmp_path, seed, overrun,
         assert binding["canary_trial_sha256"] == hashlib.sha256(trial.read_bytes()).hexdigest()
     else:
         assert "warning" not in result
+    if registry_state == "missing":
+        assert not registry.exists()
+    if registry_state == "schemaless":
+        with closing(sqlite3.connect(f"{registry.as_uri()}?mode=ro", uri=True)) as reader:
+            assert reader.execute("SELECT name FROM sqlite_master").fetchall() == []
 
 
-@pytest.mark.parametrize("overrun", [True, False], ids=["restore", "start-canary"])
-def test_export_refuses_missing_registry_without_creating_files(tmp_path, overrun):
+@pytest.mark.parametrize("registry_state", ["missing", "schemaless"])
+def test_export_disqualifies_canary_review_without_claim_registry(tmp_path, registry_state):
+    db = observer_fixture(tmp_path, "k319_registry")
+    reviews = prepare_trial(db, (*PRE_CANARY_STAGES, "canary"), "trial-1", canary_count=1)
+    recorded = cli(observer_args(db, "record", reviews, policy=None))
+    assert recorded.returncode == 0, recorded
+    registry = tmp_path / "claim-registry.sqlite"
+    if registry_state == "schemaless":
+        sqlite3.connect(registry).close()
+    trial = tmp_path / "export.json"
+    manifest = tmp_path / "manifest.json"
+    args = observer_args(
+        db, "export-trial", "run-1", "trial-1", "--output", trial, "--manifest", manifest
+    )
+    args[args.index("--registry") + 1] = str(registry)
+    exported = cli(args)
+    assert exported.returncode == 0, exported
+    [review] = json.loads(trial.read_bytes())["canary"]
+    assert review["route"] is None and review["gates"] is False
+    if registry_state == "missing":
+        assert not registry.exists()
+    else:
+        with closing(sqlite3.connect(f"{registry.as_uri()}?mode=ro", uri=True)) as reader:
+            assert reader.execute("SELECT name FROM sqlite_master").fetchall() == []
+
+
+def test_restore_export_refuses_missing_registry_without_creating_files(tmp_path):
     db = observer_fixture(tmp_path, "k320obs_d_own_canary")
-    reviews = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=overrun)
+    reviews = prepare_trial(db, PRE_CANARY_STAGES, "trial-1", overrun=True)
     recorded = cli(observer_args(db, "record", reviews, policy=None))
     assert recorded.returncode == 0, recorded
     registry = tmp_path / "missing #?.sqlite"
