@@ -517,6 +517,74 @@ def test_k39_admissible_predecessor_can_be_restored(tmp_path):
     assert_control_differs(registry)
 
 
+def test_rollback_uses_predecessor_of_last_inserted_route(tmp_path):
+    registry = keyed_registry(tmp_path, "k311_b_registry")
+    assert keyed_override(registry, "luna_medium", "OWNER-EARLIER").returncode == 0
+    with sqlite3.connect(registry) as db:
+        db.execute("UPDATE route_events SET created=1700000000 WHERE decision_id='OWNER-EARLIER'")
+    result = route_cli(
+        registry, "rollback", "--cohort", BUILDER_INPUT, "--decision-id", "RB", "--reason", "r"
+    )
+    assert result.returncode == 0, result
+    assert explain_route(registry, "RB")["selected"] == {"model": "gpt-6.2-sol", "effort": "high"}
+
+
+@pytest.mark.parametrize("action", ["owner-override", "rollback"])
+def test_retired_route_decision_replays_without_writing(tmp_path, action):
+    registry = keyed_registry(tmp_path, "rollback_retired")
+    with sqlite3.connect(registry) as db:
+        if action == "owner-override":
+            db.execute("UPDATE route_events SET reason='r' WHERE decision_id='K39-O1'")
+        else:
+            db.execute(
+                """INSERT INTO route_events
+                   SELECT 'K39-R1', sol.cohort, 'rollback', sol.selected, astra.selected, 'r',
+                          sol.created+1
+                   FROM route_events sol, route_events astra
+                   WHERE sol.decision_id='K39-O2' AND astra.decision_id='K39-O1'"""
+            )
+            db.execute("UPDATE active_routes SET model='gpt-6.2-astra', effort='medium'")
+            # A new rollback would select Sol, whereas the stored rollback selected Astra.
+    with held_reader(registry):
+        before = snap(registry)
+        result = (
+            keyed_override(registry, "astra62_medium", "K39-O1")
+            if action == "owner-override"
+            else route_cli(
+                registry,
+                "rollback",
+                "--cohort",
+                BUILDER_INPUT,
+                "--decision-id",
+                "K39-R1",
+                "--reason",
+                "r",
+            )
+        )
+        assert result.returncode == 0, result
+        assert snap(registry) == before
+
+
+def test_writer_route_refuses_unsupported_client():
+    from tools.dev_ledger import writer_route
+
+    assert not writer_route("CODEX", {"model": "gpt-6.2-luna", "effort": "medium"})
+
+
+def test_owner_override_refuses_unsupported_builder_client(tmp_path):
+    registry = keyed_registry(tmp_path)
+    cohort = json.loads(BUILDER_INPUT.read_text())
+    cohort["client"] = "CODEX"
+    cohort_path = tmp_path / "cohort.json"
+    cohort_path.write_text(json.dumps(cohort))
+    with held_reader(registry):
+        before = snap(registry)
+        result = keyed_override(registry, "luna62_medium", "UNSUPPORTED-CLIENT", cohort_path)
+        assert result.returncode == 2, result
+        assert "not an admissible writer route" in result.stderr
+        assert snap(registry) == before
+
+
 @pytest.mark.parametrize(
     "route,cohort,exit_code",
     [

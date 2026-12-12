@@ -579,7 +579,12 @@ def export_trial_review(
 
 
 def trial_decision_prefix(run_id: str, trial_id: str) -> str:
-    return "D-route-" + hashlib.sha256(f"{run_id}:{trial_id}".encode()).hexdigest()[:12]
+    identity = (
+        json.dumps([run_id, trial_id])
+        if ":" in run_id or ":" in trial_id
+        else f"{run_id}:{trial_id}"
+    )
+    return "D-route-" + hashlib.sha256(identity.encode()).hexdigest()[:12]
 
 
 def export_trial(
@@ -593,18 +598,24 @@ def export_trial(
     rows = db.execute(
         """WITH observations AS (
             SELECT *, rowid AS ingestion_order,
-                   coalesce(json_extract(payload, '$.linked_high_escape')=1
-                       AND json_extract(payload, '$.first_review')=0, 0) AS explicit_followup
+                   row_number() OVER (
+                       PARTITION BY task_id ORDER BY recorded_at, rowid
+                   ) AS task_order
             FROM dev_observations
             WHERE json_extract(payload, '$.run_id')=? AND cohort_key=?
               AND json_extract(payload, '$.trial_id')=?
+        ), classified AS (
+            SELECT *, json_extract(payload, '$.first_review') IS 0
+                       OR (json_extract(payload, '$.linked_high_escape') IS 1 AND task_order > 1)
+                       AS followup
+            FROM observations
         )
-        SELECT payload, evidence_absolute_path, evidence_sha256, explicit_followup,
+        SELECT payload, evidence_absolute_path, evidence_sha256, followup,
                row_number() OVER (
                    PARTITION BY json_extract(payload, '$.trial_stage'), task_id
-                   ORDER BY explicit_followup, ingestion_order
+                   ORDER BY followup, recorded_at, ingestion_order
                ) AS stage_task_order
-        FROM observations ORDER BY event_id""",
+        FROM classified ORDER BY event_id""",
         (policy.run_id, cohort_key(policy.cohort), trial_id),
     ).fetchall()
     if not rows:
@@ -618,7 +629,7 @@ def export_trial(
     files: dict[str, dict[str, str]] = {}
     events: list[ReviewEvent] = []
     for row in rows:
-        if row["explicit_followup"] or row["stage_task_order"] != 1:
+        if row["followup"] or row["stage_task_order"] != 1:
             continue
         evidence, event, review = export_trial_review(db, row, evidence_root, registry, policy)
         files.update(evidence)
@@ -762,7 +773,7 @@ def escape_disposition(
     decision = db.execute(
         """SELECT e.action, a.canary_decision_id,
                   (SELECT decision_id FROM route_events WHERE cohort=e.cohort
-                   AND action!='canary-start' ORDER BY created DESC,rowid DESC LIMIT 1) AS active
+                   AND action!='canary-start' ORDER BY rowid DESC LIMIT 1) AS active
            FROM route_events e LEFT JOIN active_routes a ON a.cohort=e.cohort
            WHERE e.decision_id=? AND e.cohort=?""",
         (decision_id, cohort_key(cohort)),

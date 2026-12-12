@@ -637,7 +637,11 @@ def admissible_route(route: object) -> bool:
 
 
 def writer_route(client: str, route: object) -> bool:
-    if not isinstance(route, Mapping) or not admissible_route(route):
+    if (
+        client not in SUPPORTED_CLIENTS
+        or not isinstance(route, Mapping)
+        or not admissible_route(route)
+    ):
         return False
     model = route["model"]
     if "astra" in model_name_parts(model):
@@ -715,8 +719,11 @@ def validate_switch_fields(payload: Mapping[str, object]) -> None:
         route = payload.get(field)
         if not isinstance(route, str) or not re.fullmatch(r"[^/\s]+(?:/[^/\s]+){2,3}", route):
             raise ValueError(f"{field} must be route text in client/model/effort[/tier] form")
-    if type(payload.get("epoch")) not in (str, int):
+    epoch = payload.get("epoch")
+    if type(epoch) not in (str, int):
         raise ValueError("owner route switch epoch must be a string or an integer")
+    if isinstance(epoch, str) and not epoch.strip():
+        raise ValueError("owner route switch epoch must not be blank")
     digest = payload.get("policy_sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("owner route switch requires a lowercase SHA-256 policy digest")

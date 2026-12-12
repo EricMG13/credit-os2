@@ -251,7 +251,7 @@ def resolve_route_db(db: sqlite3.Connection, cohort: Cohort) -> dict[str, object
     ).fetchone()
     event = db.execute(
         "SELECT decision_id FROM route_events WHERE cohort=? AND action != 'canary-start' "
-        "ORDER BY created DESC, rowid DESC LIMIT 1",
+        "ORDER BY rowid DESC LIMIT 1",
         (key,),
     ).fetchone()
     if row is None or event is None:
@@ -607,8 +607,7 @@ def rollback_target(db: sqlite3.Connection, cohort: Cohort, expected: str | None
     key = cohort_key(cohort)
     if expected is None:
         row = db.execute(
-            "SELECT previous FROM route_events WHERE cohort=? "
-            "ORDER BY created DESC,rowid DESC LIMIT 1",
+            "SELECT previous FROM route_events WHERE cohort=? ORDER BY rowid DESC LIMIT 1",
             (key,),
         ).fetchone()
     else:

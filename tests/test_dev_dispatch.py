@@ -656,18 +656,8 @@ def test_k317_dispatch_admits_only_launchable_builder_routes(
             assert conn.execute("SELECT count(*) FROM canary_claims").fetchone() == (0,)
 
 
-@pytest.mark.parametrize(
-    "seed,role,message",
-    [
-        ("astra63_builder", "builder", "not an admissible writer route"),
-        ("sol_incumbent", "builder", "Sol requires ultrafast dispatch"),
-        ("sol_canary_over_luna", "builder", "Sol requires ultrafast dispatch"),
-        (None, "reviewer", "reviewer cohort requires candidate isolation"),
-    ],
-)
-def test_k317_prepare_dispatch_refuses_unlaunchable_cohorts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: str | None, role: str, message: str
-) -> None:
+@pytest.fixture
+def k317_dispatch_args(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed, role):
     from argparse import Namespace
     from contextlib import closing
 
@@ -726,16 +716,55 @@ def test_k317_prepare_dispatch_refuses_unlaunchable_cohorts(
         prompt=doc,
         cohort=ROUTE_FIXTURES / "inputs" / f"cohort_k317_{role}.json",
     )
-    policy = json.loads((ROUTE_FIXTURES.parent / "dev_ledger" / "k317_policy.json").read_text())
-    with closing(connect(db_path)) as db:
+    with closing(connect(db_path)) as db, db:
         ensure_registry_schema(db)
         start_run(db, Namespace(run="run", spec=sha, plan=sha, cap=0, workers=1))
         if seed:
             db.executescript((ROUTE_FIXTURES / "seeds" / f"k317_{seed}.sql").read_text())
+    return args
+
+
+@pytest.mark.parametrize(
+    "seed,role,message",
+    [
+        ("astra63_builder", "builder", "not an admissible writer route"),
+        (None, "reviewer", "reviewer cohort requires candidate isolation"),
+    ],
+)
+def test_k317_prepare_dispatch_refuses_astra_and_reviewer(k317_dispatch_args, message):
+    from contextlib import closing
+
+    from tools import dev_dispatch
+    from tools.dev_ledger import connect
+
+    args = k317_dispatch_args
+    with held_reader(args.db), closing(connect(args.db)) as db:
+        events_before = db.execute("SELECT * FROM events ORDER BY run,id").fetchall()
+        before = snap(args.db)
+        with pytest.raises(ValueError, match=message):
+            dev_dispatch.prepare_dispatch(args)
+        assert snap(args.db) == before
+        assert db.execute("SELECT * FROM attempts").fetchall() == []
+        assert db.execute("SELECT * FROM events ORDER BY run,id").fetchall() == events_before
+
+
+@pytest.mark.parametrize(
+    "seed,role", [("sol_incumbent", "builder"), ("sol_canary_over_luna", "builder")]
+)
+def test_k317_dispatch_refuses_sol_without_ultrafast(k317_dispatch_args):
+    from contextlib import closing
+
+    from tools import dev_dispatch
+    from tools.dev_ledger import connect
+
+    args = k317_dispatch_args
+    db_path = args.db
+    policy = json.loads((ROUTE_FIXTURES.parent / "dev_ledger" / "k317_policy.json").read_text())
+    with closing(connect(db_path)) as db:
         events_before = db.execute("SELECT * FROM events ORDER BY run,id").fetchall()
         with held_reader(db_path):
             before = snap(db_path)
-            with pytest.raises(ValueError, match=message):
+            with pytest.raises(ValueError, match="Sol requires ultrafast dispatch"):
                 context = dev_dispatch.prepare_dispatch(args)
                 with db:
                     dev_dispatch.admit_dispatch(db, context, policy)

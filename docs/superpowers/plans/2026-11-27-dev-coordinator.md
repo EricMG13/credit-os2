@@ -84,7 +84,7 @@ fixture, use:
 
 ```sh
 uv run python tools/dev_ledger.py --db /tmp/dev-pilot.sqlite start pilot spec-v1 plan-v1 300 2
-uv run python tools/dev_ledger.py --db /tmp/dev-pilot.sqlite launch pilot a1 1 200 spec-v1 plan-v1
+uv run python tools/dev_ledger.py --db /tmp/dev-pilot.sqlite launch pilot a1 1 200 spec-v1 plan-v1 --role builder
 uv run python tools/dev_ledger.py --db /tmp/dev-pilot.sqlite settle pilot a1 150
 uv run python tools/dev_ledger.py --db /tmp/dev-pilot.sqlite accept pilot a1 1
 uv run python tools/dev_ledger.py --db /tmp/dev-pilot.sqlite status pilot

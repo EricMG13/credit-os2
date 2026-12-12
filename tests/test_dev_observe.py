@@ -37,6 +37,8 @@ from tools.dev_observe import (
     evidence_file,
     ingest,
     open_db,
+    recorded_route_policy,
+    trial_decision_prefix,
     worker_facts,
 )
 from tools.dev_route import (
@@ -905,6 +907,31 @@ def test_k37_retired_policy_keeps_registry_and_historical_observation(tmp_path, 
         assert reader.execute(observation_sql).fetchone() == observation
 
 
+def test_trial_decision_prefix_preserves_plain_ids_and_disambiguates_colons():
+    assert trial_decision_prefix("run-1", "trial-1") == TRIAL_PREFIX
+    assert trial_decision_prefix("run-1:task", "t") != trial_decision_prefix("run-1", "task:t")
+
+
+def test_approved_route_policy_refuses_astra_builder(tmp_path):
+    db = observer_fixture(tmp_path, "k319_registry")
+    policy_path = ROUTE_FIXTURES / "inputs" / "route_policy_luna_sol.json"
+    policy = RoutePolicy.model_validate_json(policy_path.read_bytes())
+    astra = {"model": "gpt-6.3-astra", "effort": "high"}
+    policy = policy.model_copy(update={"challenger": Route(**astra)})
+    with closing(connect_ledger(db)) as connection, connection:
+        connection.execute(
+            "UPDATE dispatch_policies SET policy=json_set(policy,'$.routes[1]',json(?))",
+            (json.dumps(astra),),
+        )
+        connection.execute(
+            "UPDATE decisions SET payload=json_set(payload,'$.challenger',json(?))",
+            (json.dumps(astra),),
+        )
+        assert recorded_route_policy(connection, policy)[0].challenger == Route(**astra)
+        with pytest.raises(ValueError, match="not an admissible writer route"):
+            approved_route_policy(connection, policy)
+
+
 @pytest.mark.parametrize("case,policy", [("a", LUNA_SOL), ("c", "astra62_sol")])
 def test_k311_owner_and_retired_rollback_produce_one_notice(tmp_path, case, policy):
     db = observer_fixture(tmp_path, f"k311_{case}_registry", f"k311_{case}_ledger", policy=policy)
@@ -923,6 +950,32 @@ def test_k311_current_promotion_is_rolled_back(tmp_path):
     record_keyed(db, "k311_b")
     assert_keyed_delta(before, snap(db), "k311_b_rollback")
     assert notice_ids(db) == {NOTICE_IDS["K3.11b"]}
+    assert resolve_route(db, COHORT)["route"] == INCUMBENT
+
+
+def test_backdated_owner_override_is_current(tmp_path):
+    db = observer_fixture(tmp_path, "k311_b_registry")
+    owner_route(
+        db, BUILDER_INPUT, ROUTE_FIXTURES / "inputs" / "route_luna_medium.json", "OWNER", "r"
+    )
+    with closing(open_db(db)) as connection:
+        connection.execute("UPDATE route_events SET created=1700000000 WHERE decision_id='OWNER'")
+    resolved = resolve_route(db, COHORT)
+    assert resolved["decision_id"] == "OWNER"
+    assert resolved["route"] == INCUMBENT
+
+
+def test_escape_from_promotion_is_stale_after_backdated_override(tmp_path):
+    db = observer_fixture(tmp_path, "k311_b_registry", "k311_b_ledger")
+    owner_route(
+        db, BUILDER_INPUT, ROUTE_FIXTURES / "inputs" / "route_luna_medium.json", "OWNER", "r"
+    )
+    with closing(open_db(db)) as connection:
+        connection.execute("UPDATE route_events SET created=1700000000 WHERE decision_id='OWNER'")
+    before = snap(db)
+    record_keyed(db, "k311_b")
+    assert notice_ids(db) == {NOTICE_IDS["K3.11b"] + "-stale"}
+    assert snap(db) == before
     assert resolve_route(db, COHORT)["route"] == INCUMBENT
 
 
@@ -978,6 +1031,28 @@ def test_k311_unbound_route_event_is_reported_once(tmp_path, decision):
             record_keyed(db, "k311_b")
             assert notice_ids(db) == {NOTICE_IDS["K3.11b"] + "-unbound"}
             assert snap(db) == before
+
+
+def test_unbound_escape_stays_reported_once_after_route_event_gains_decision(tmp_path):
+    db = observer_fixture(tmp_path, "k311_b_registry", "k311_b_ledger")
+    with closing(open_db(db)) as connection:
+        connection.execute(
+            "UPDATE events SET result=json_remove(result,'$.decision_id') WHERE id='route:att-b'"
+        )
+        before = snap(db)
+        first = record_keyed(db, "k311_b")
+        notice = NOTICE_IDS["K3.11b"] + "-unbound"
+        assert len(json.loads(first.stdout)["decisions"]) == 1
+        assert notice_ids(db) == {notice}
+        assert snap(db) == before
+        connection.execute(
+            "UPDATE events SET result=json_set(result,'$.decision_id','K311B-P1') "
+            "WHERE id='route:att-b'"
+        )
+        second = record_keyed(db, "k311_b")
+        assert json.loads(second.stdout)["decisions"] == []
+        assert notice_ids(db) == {notice}
+        assert snap(db) == before
 
 
 def test_k311_owner_switch_before_escape_lock_is_reported_stale(tmp_path, monkeypatch):
@@ -1163,6 +1238,88 @@ def test_k319_promoted_trial_followups_preserve_export(tmp_path, case, seed, not
             assert export_keyed_trial(db) == original
             assert notice_ids(db) == existing | {NOTICE_IDS[notice]}
             assert snap(db) == before
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"event_id": "a-followup"},
+        {"trial_stage": "baseline", "first_review": False},
+        {"trial_stage": "baseline"},
+    ],
+    ids=["event-id-before-first", "explicit-followup-unseen-stage", "missing-flag-wrong-stage"],
+)
+def test_followup_leaves_trial_export_unchanged(tmp_path, changes):
+    db = observer_fixture(tmp_path, "k319_registry")
+    record_trial(db, PRE_CANARY_STAGES)
+    claim_slots(db, 5)
+    record_trial(db, ("canary",))
+    assert resolve_route(db, COHORT)["decision_id"] == TRIAL_PREFIX + "-promote"
+    original = export_keyed_trial(db)
+    seed_route_sql(db, "k319_a_ledger")
+    source = ROUTE_FIXTURES / "events" / "k319_a2_default_first_review.jsonl"
+    path = tmp_path / "followup.jsonl"
+    path.write_text(json.dumps(json.loads(source.read_text()) | changes) + "\n")
+    with held_reader(db):
+        before = snap(db)
+        result = cli(observer_args(db, "record", path))
+        assert result.returncode == 0, result
+        assert export_keyed_trial(db) == original
+        assert snap(db) == before
+
+
+def test_non_escape_followup_does_not_shadow_first_review(tmp_path):
+    db = observer_fixture(tmp_path, "k319_registry")
+    root = tmp_path / "evidence"
+    followup = make_event(
+        root,
+        task="baseline-0",
+        event_id="a-followup",
+        trial_id="trial-1",
+        trial_stage="baseline",
+        fixture="fixture-baseline-0",
+        first_review=False,
+        route_evidence="retained-trial",
+    )
+    with closing(open_db(db)) as connection:
+        ingest(connection, followup, evidence_file(root, followup))
+    record_trial(db, ("baseline",))
+    baseline = json.loads(export_keyed_trial(db))["baseline"]
+    assert len(baseline) == 10
+    assert baseline[0]["evidence"] == "trial-1/baseline-0"
+    assert baseline[0]["severity"] == "M"
+
+
+@pytest.mark.parametrize(
+    "recorded_at,expected",
+    [
+        ("2000-01-01T00:00:00+00:00", "a-review"),
+        ("2000-01-02T00:00:00+00:00", "baseline-0"),
+    ],
+    ids=["earlier-timestamp", "tied-timestamps"],
+)
+def test_trial_export_selects_by_recorded_at_then_rowid(tmp_path, recorded_at, expected):
+    db = observer_fixture(tmp_path, "k319_registry")
+    record_trial(db, ("baseline",))
+    root = tmp_path / "evidence"
+    event = make_event(
+        root,
+        task="baseline-0",
+        event_id="a-review",
+        trial_id="trial-1",
+        trial_stage="baseline",
+        fixture="fixture-baseline-0",
+        route_evidence="retained-trial",
+    )
+    with closing(open_db(db)) as connection:
+        ingest(connection, event, evidence_file(root, event))
+        connection.executemany(
+            "UPDATE dev_observations SET recorded_at=? WHERE event_id=?",
+            [("2000-01-02T00:00:00+00:00", "baseline-0"), (recorded_at, "a-review")],
+        )
+    baseline = json.loads(export_keyed_trial(db))["baseline"]
+    assert len(baseline) == 10
+    assert baseline[0]["evidence"] == f"trial-1/{expected}"
 
 
 def test_k319_only_claimed_attempt_escape_cancels_pending_canary(tmp_path):

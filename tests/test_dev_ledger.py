@@ -987,6 +987,21 @@ def test_k38_switch_requires_well_formed_metadata(tmp_path: Path) -> None:
         k38_refused(k38_run(tmp_path, path.stem), "SW", 1, payload, messages[payload])
 
 
+def test_owner_switch_refuses_blank_epoch(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    db = k38_run(tmp_path, "blank_epoch")
+    payload = json.loads((KEY_FIXTURES / "k38_switch_complete.json").read_text())
+    payload["epoch"] = "  "
+    with closing(sqlite3.connect(db)) as conn:
+        before = list(conn.iterdump())
+        result = call(db, "decision", "run", "SW", "1", json.dumps(payload))
+        assert result.returncode == 2, result
+        assert "epoch" in result.stderr
+        assert list(conn.iterdump()) == before
+
+
 def test_k312_role_controls_accept_and_merge(tmp_path: Path, monkeypatch) -> None:
     import sqlite3
     from contextlib import closing
