@@ -4,6 +4,27 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
+
+Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
+
+**Fixes:**
+- `--service-tier` is refused unless `--client codex`, before any process starts.
+- A catalogue timeout is reported as "catalogue unavailable".
+- A cleanup failure no longer replaces a decided result or an exception that is already propagating; it is recorded as `cleanup_error` instead of exit 124.
+- A model listed on two catalogue pages keeps the union of its tier sets.
+
+**Not applied:** findings 3 (`includeHidden`) and 4 (refusing a null observed tier) wait for K7.6. Finding 7 (the ledger line) was already on main.
+
+**Reviews:**
+- Sol xhigh: FAIL, 612CR-01 Medium. The guard test seeded no Claude route. Fixed in round 1.
+- `mx-precise` (Opus, high): PASS. Every new test fails when its hunk is reverted (probe `revert_hunks.py`), and 24 `finally`-path checks pass on Python 3.13.15.
+
+**Gates:** 380 dev and 159 sweep tests passed. Quality and security: 0 findings. Repo rules: 33 passed.
+
+- agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- Not verified: a real Codex app-server; an `OSError` cleanup failure on the result and exception paths, which only the reroute test covers.
+
 ## 2026-12-12 — Factory gaps Plan 3, PR C1b (#612): Codex service tier dispatch and reviewer candidate isolation
 
 PR 612 is T2. It is stacked on PR 610, branch `claude/fg3-c1b-dispatch-tier`, head `4ca6cf7c1`.
@@ -948,31 +969,6 @@ had no history pointer), fixed in `eb04d742d`, scoped re-review PASS.
 
 - R6b: agent=mx-scaffold fix-rounds=1 gates-first-pass=y.
 - Not verified: links inside `docs/sweeps/**` and `docs/audit/**` (historical records, excluded by the brief).
-
-## 2026-12-03 — Design grill end-of-run R7: pre-merge review and its two fixes (`fceb29933`)
-
-`design/base` `5b172e2d3` → `fceb29933`. R6c gates on `5b172e2d3`: quality gate `--base 930f56724` code, security and imports 0; gitleaks
-0; repo rules 0; web gates 0 (935 files, 13,020 tests); audit, unused, duplication, build, `test:scripts` 0; `test:file:gates` 0 on rerun
-(its first separate run's log stopped mid-run with no failure line; it passed inside the web gates of the same run); Fallow 0;
-`proof:connected` 2/2; `react_performance` 0; `checks.yml` run 47020694260 success.
-R7, `mx-architect` (Fable 5.2) running `adversarial-reviewer` on the PR diff at `5b172e2d3` in two passes, each NOT PASS with one Medium
-and no High (coordinator rulings R7a M1, R7b F1, D55):
-(a) an empty row inside an RV-book issuer table stopped `rv_book._body` with no note, so a desk spacer row unmatched every issuer below it
-while the book read fresh; the stop is kept and the tab notes "rows below empty line N not read" (`fca20100f` test, `738cda537` fix).
-Re-review: fixed (reviewer probes p1, p2, p5 exit 0). L1 (OpenFIGI groups Borrower Names exactly) was not landed: its fix made
-`figi_current` never read a two-case borrower's FIGI current (probe p6), worse than the Low; L1, p6 and the Infos go to the owner list.
-(b) Overview's "N limitations" (the run's rows) and Evidence › What's missing (every handoff's rows, since R4) disagreed whenever CP-8 ran
-(18 against 19); What's missing now lists the run's rows, module page headers keep their own handoff's rows (R4 attribution key amended,
-`3c90123b3`, `35069655f`). Library change badges use the reader's notation (`–0.95x YoY`; Low, rode with it). Re-review: PASS (probes B1 and B3, the blocked-module,
-non-selected alternate and CP-8 variants, exit 1 on base and 0 on the fix); its process Low, the fix commit `f83034e04` raising the
-attribution key's count to 2 without a key-amendment commit, ruled on record (2 is §1.9.9's count and matches Overview).
-Gates on `fceb29933`: lint, format, typecheck, unused, Fallow 0; vitest on report, libraryTable, Library and ReportLibrary (401 files,
-4,445 tests) 0; duplication 3.00 % (gate 3 %, exit 0, no headroom); quality gate `--base 930f56724` code, security and imports 0;
-gitleaks 0; pytest on `rv_book`, `rv_matching`, market desk, `openfigi_check`, `coverage_market` and repo rules (244 tests) 0.
-
-- R7-fix-1: agent=mx-feature fix-rounds=0 gates-first-pass=n. R7-fix-2: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the real desk book's layout (spacer rows, text-typed numbers); F1's blocked-module and non-selected alternate variants
-  beyond the reviewer's reading; the What's missing change by a render; the full web suite and the weekly Python suite on `fceb29933`.
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
