@@ -11,9 +11,10 @@ from pathlib import Path
 SCRIPT = Path(__file__).parents[1] / "tools" / "dev_ledger.py"
 
 
-def call(db: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def call(db: Path, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--db", str(db), *args],
+        cwd=cwd,
         capture_output=True,
         check=False,
         text=True,
@@ -1331,3 +1332,938 @@ def test_k313_metered_admission_and_historical_replays(tmp_path: Path) -> None:
     changed.write_text(json.dumps({**json.loads(sol.read_text()), "input_usd_per_million": 2001}))
     approve(changed, 2)
     verify(sol, stored=True, event=False)
+
+
+def t3_cli(db: Path, *args: str, cwd: Path = SCRIPT.parent.parent):
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--db", str(db), *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def t3_rows(db: Path, query: str, parameters=()):
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
+        connection.row_factory = sqlite3.Row
+        return [dict(row) for row in connection.execute(query, parameters)]
+
+
+def t3_task_rows(db: Path):
+    return t3_rows(db, "SELECT * FROM task_records ORDER BY context, task, ordinal")
+
+
+def t3_expected(db: Path, expected) -> None:
+    actual = [{key: row[key] for key in expected[0]} for row in t3_task_rows(db)]
+    assert actual == sorted(expected, key=lambda row: (row["context"], row["task"], row["ordinal"]))
+
+
+def t3_import_files(db: Path, *names: str):
+    return t3_cli(db, "import-records", "--files", *(str(KEY_FIXTURES / name) for name in names))
+
+
+def t3_git(repo: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+
+def test_k31_sample_records_match_frozen_rows(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    t3_import_files(db, "verification_sample.md")
+    expected = json.loads((KEY_FIXTURES / "expected_records.json").read_text())
+    t3_expected(db, expected)
+    assert t3_rows(db, "SELECT * FROM runs") == []
+    assert t3_rows(db, "SELECT * FROM events") == []
+
+
+def test_k32_historical_blob_conserves_records(tmp_path: Path) -> None:
+    import re
+
+    answer = (KEY_FIXTURES / "k32_count.md").read_text()
+    (count,) = re.findall(r"expected `task_records` count is \*\*(\d+)\*\*", answer)
+    historical = tmp_path / "VERIFICATION.md"
+    subprocess.run(
+        ["git", "show", "46448441c:VERIFICATION.md"],
+        cwd=SCRIPT.parent.parent,
+        stdout=historical.open("wb"),
+        check=True,
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(historical))
+    rows = t3_task_rows(db)
+    assert len(rows) == int(count)
+    assert all(row["route"] is None for row in rows)
+    line = historical.read_text().splitlines()[325]
+    unparsed = [row for row in rows if row["unparsed"]]
+    (line_326,) = [row for row in unparsed if row["source_line"] == 326]
+    assert line_326["task"] is None
+    assert line_326["raw_line"] == line
+    report = t3_cli(db, "report", "--json")
+    (route,) = report["routes"]
+    assert (route["route"], route["tasks"]) == ("unknown", int(count))
+    assert report["unparsed"] == len(unparsed)
+
+
+def test_k33_rebuild_preserves_identity_corrections_and_trims(tmp_path: Path) -> None:
+    db, other = (tmp_path / name for name in ("ledger.sqlite", "rebuilt.sqlite"))
+    versions = ("k33_v1.md", "k33_v2.md", "k33_v3.md")
+    t3_import_files(db, *versions)
+    t3_expected(db, json.loads((KEY_FIXTURES / "k33_expected.json").read_text()))
+    initial = json.dumps(t3_task_rows(db), sort_keys=True)
+    t3_import_files(db, *versions)
+    assert json.dumps(t3_task_rows(db), sort_keys=True) == initial
+    t3_import_files(other, versions[-1])
+    t3_import_files(other, *versions)
+    assert json.dumps(t3_task_rows(other), sort_keys=True) == initial
+
+
+def test_k34_reachable_history_matches_frozen_revert_classes(tmp_path: Path) -> None:
+    import pytest
+
+    answer = json.loads((KEY_FIXTURES / "reverts.json").read_text())
+    targets = [row["target_sha"] for row in answer["escapes"] if row["status"] == "verified-revert"]
+    for sha in (answer["rev"], *targets):
+        result = subprocess.run(
+            ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
+            cwd=SCRIPT.parent.parent,
+            check=False,
+            capture_output=True,
+        )
+        if result.returncode:
+            pytest.skip(f"K3.4 requires commit object {sha}")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", answer["rev"])
+    rows = t3_rows(db, "SELECT sha, status, target_sha, pr, post_merge FROM escapes ORDER BY sha")
+    assert rows == sorted(answer["escapes"], key=lambda row: row["sha"])
+    assert t3_cli(db, "report", "--json")["escapes"] == answer["report_counts"]
+
+
+def test_k38b_owner_switches_link_to_stored_policy_bytes(tmp_path: Path) -> None:
+    import hashlib
+    import re
+    import time
+
+    db = tmp_path / "ledger.sqlite"
+    docs = KEY_FIXTURES / "k38b.md"
+    answer = docs.read_text()
+    policy = KEY_FIXTURES / "k35_policy_sol_high_untiered.json"
+    docs_digest = hashlib.sha256(docs.read_bytes()).hexdigest()
+    file_digest = hashlib.sha256(policy.read_bytes()).hexdigest()
+    base = t3_git(SCRIPT.parent.parent, "rev-parse", "46448441c^{commit}")
+    t3_cli(
+        db,
+        "approve",
+        "k38b",
+        str(docs),
+        str(docs),
+        "0",
+        "1",
+        str(int(time.time()) + 3600),
+        docs_digest,
+        docs_digest,
+        "--base",
+        base,
+        "--shown-base",
+        base,
+        "--dispatch-policy",
+        str(policy),
+        "--shown-policy",
+        file_digest,
+    )
+    query = "SELECT policy FROM dispatch_policies WHERE run = 'k38b'"
+    (before,) = t3_rows(db, query)
+    stored_digest = hashlib.sha256(before["policy"].encode()).hexdigest()
+    assert [stored_digest, file_digest] == re.findall(r'digest" = ([a-f0-9]{64})', answer)
+    assert stored_digest != file_digest
+    decisions = json.loads(answer.split("```json\n")[1].split("```")[0])["owner_route_switches"]
+    for revision, digest in enumerate((stored_digest, file_digest), 1):
+        t3_cli(
+            db,
+            "decision",
+            "k38b",
+            f"D-K38B-{revision}",
+            str(revision),
+            json.dumps(
+                {
+                    "action": "owner-route-switch",
+                    "ruling": "D498",
+                    "previous": "claude/claude-sonnet-5-5/medium",
+                    "selected": "codex/gpt-6.2-sol/high/ultrafast",
+                    "epoch": revision,
+                    "policy_sha256": digest,
+                }
+            ),
+        )
+    status = t3_cli(db, "status", "k38b")
+    assert (status["run"], status["state"], status["revision"]) == ("k38b", "approved", 3)
+    assert [row["id"] for row in status["decisions"]] == [row["id"] for row in decisions]
+    assert status["attempts"] == []
+    assert t3_cli(db, "report", "--json")["owner_route_switches"] == decisions
+    assert t3_rows(db, query) == [before]
+    assert t3_cli(db, "status", "k38b") == status
+
+
+def t3_fixture_repo(tmp_path: Path):
+    import re
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["sh", str(KEY_FIXTURES / "make_fixture_repo.sh"), str(repo)], check=True)
+    answer = (KEY_FIXTURES / "k315_k318_expected.md").read_text()
+    table = [line.split("|")[1:-1] for line in answer.splitlines() if line.startswith("|")]
+    tags = re.findall(r"`([a-z-]+)`", "|".join(table[0]))
+    shas = {tag: t3_git(repo, "rev-parse", f"{tag}^{{commit}}") for tag in tags}
+    tips = {}
+    for tip, *cells, labels in table[2:]:
+        tips[tip.strip().strip("`")] = (
+            {
+                shas[tag]: status.strip()
+                for tag, status in zip(tags, cells, strict=True)
+                if status.strip() != "—"
+            },
+            set(labels.strip().split(", ")),
+        )
+    return repo, shas, tips, answer
+
+
+def t3_scope(db: Path, repo: Path, tip: str, expected, *, confirmed: str | None = None):
+    statuses, labels = expected
+    if confirmed is not None:
+        statuses = {**statuses, confirmed: "confirmed-escape"}
+    report = t3_cli(db, "report", "--json", cwd=repo)
+    assert report["revision"] == t3_git(repo, "rev-parse", f"{tip}^{{commit}}")
+    assert report["escapes"] == {
+        **{
+            status: list(statuses.values()).count(status)
+            for status in ("candidate", "verified-revert", "unresolved-target", "confirmed-escape")
+        },
+        "verified_by_post_merge": {
+            "true": 0,
+            "false": list(statuses.values()).count("verified-revert"),
+            "null": 0,
+        },
+    }
+    rows = t3_rows(db, "SELECT sha, status FROM import_scope JOIN escapes USING (sha)")
+    assert {row["sha"]: row["status"] for row in rows} == statuses
+    assert sorted(row["task"] for row in t3_task_rows(db)) == sorted(labels)
+    return report
+
+
+def test_k315_reachable_reverts_and_confirmation_survive_reimport(tmp_path: Path) -> None:
+    import re
+
+    repo, shas, tips, answer = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    t3_scope(db, repo, "newer", tips["newer"])
+    (side,) = t3_rows(db, "SELECT * FROM escapes WHERE sha = ?", (shas["side-revert"],))
+    assert side["target_sha"] == t3_git(repo, "rev-parse", "side-target^{commit}")
+    assert side["post_merge"] == 0
+    (unresolved,) = t3_rows(db, "SELECT * FROM escapes WHERE sha = ?", (shas["unresolved"],))
+    assert unresolved["target_sha"] is None
+    assert unresolved["evidence"] == re.search(r"`(This reverts commit .+?)`", answer)[1]
+    t3_cli(db, "link-escape", shas["side-revert"], "--confirm", "--evidence", "x", cwd=repo)
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    t3_scope(db, repo, "newer", tips["newer"], confirmed=shas["side-revert"])
+    assert t3_rows(db, "SELECT * FROM escapes WHERE sha = ?", (shas["side-revert"],)) == [
+        {**side, "status": "confirmed-escape", "evidence": "x"}
+    ]
+    assert t3_rows(db, "SELECT * FROM escapes WHERE sha = ?", (shas["unresolved"],)) == [unresolved]
+
+
+def test_k316_record_boundaries_routes_and_outcomes(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    answer = json.loads((KEY_FIXTURES / "k316_expected.json").read_text())
+    for versions, key, luna_fixes in (
+        (("new_format.md",), "v1", 1),
+        (("new_format.md", "new_format_v2.md"), "v1_then_v2", 2),
+    ):
+        t3_import_files(db, *versions)
+        t3_expected(db, answer[key])
+        report = t3_cli(db, "report", "--json")
+        routes = {row["route"]: row for row in report["routes"]}
+        metrics = {
+            route: (
+                row["tasks"],
+                row["first_pass_rate"],
+                row["mean_fix_rounds"],
+                row["above_three"],
+            )
+            for route, row in routes.items()
+        }
+        assert metrics == {
+            "codex/gpt-6.2-sol/high/ultrafast": (2, 0.5, 0.5, 0),
+            "codex/gpt-6-luna/medium/fast": (1, 1, luna_fixes, 0),
+            "unknown": (2, 0.5, 1, 0),
+        }
+
+
+def test_k318_import_scope_follows_older_and_divergent_tips(tmp_path: Path) -> None:
+    repo, shas, tips, _ = t3_fixture_repo(tmp_path)
+    db, fresh, divergent = (tmp_path / f"{name}.sqlite" for name in ("older", "fresh", "divergent"))
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    for database in (db, fresh):
+        t3_cli(database, "import-records", "--rev", "older", cwd=repo)
+    assert t3_scope(db, repo, "older", tips["older"]) == t3_scope(
+        fresh, repo, "older", tips["older"]
+    )
+    assert t3_task_rows(db) == t3_task_rows(fresh)
+    query = "SELECT sha, status, evidence FROM escapes WHERE sha = ?"
+    assert t3_rows(db, query, (shas["unresolved"],))
+    assert not t3_rows(fresh, query, (shas["unresolved"],))
+    t3_cli(divergent, "import-records", "--rev", "x", cwd=repo)
+    t3_scope(divergent, repo, "x", tips["x"])
+    x_revert = shas["x-revert"]
+    evidence = "confirmed under X"
+    t3_cli(divergent, "link-escape", x_revert, "--confirm", "--evidence", evidence, cwd=repo)
+    t3_cli(divergent, "import-records", "--rev", "y", cwd=repo)
+    t3_scope(divergent, repo, "y", tips["y"])
+    confirmed = [{"sha": x_revert, "status": "confirmed-escape", "evidence": evidence}]
+    assert t3_rows(divergent, query, (x_revert,)) == confirmed
+    t3_cli(divergent, "import-records", "--rev", "x", cwd=repo)
+    t3_scope(divergent, repo, "x", tips["x"], confirmed=x_revert)
+    assert t3_rows(divergent, query, (x_revert,)) == confirmed
+    assert t3_rows(divergent, query, (shas["y-revert"],))
+
+
+def test_ledger_record_labels_and_missing_agents(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    source = tmp_path / "records.md"
+    source.write_text(
+        "## Heading (PR #11)\n"
+        "- Ledger parser: agent=mx-feature gates-first-pass=y\n"
+        "- Labeled: agent=mx-feature gates-first-pass=y agent=mx-scaffold fix-rounds=2\n"
+        "- Inline: agent=mx-feature (PR #20); Next (PR #21): agent=mx-scaffold\n"
+        "- task=waiting route=opaque/route; task=next agent=mx-feature\n"
+    )
+    t3_cli(db, "import-records", "--files", str(source))
+    assert [
+        (row["task"], row["pr"], row["agent"], row["route"], row["unparsed"])
+        for row in t3_task_rows(db)
+    ] == [
+        (None, 11, "mx-scaffold", None, 1),
+        ("Labeled", 11, "mx-feature", None, 0),
+        ("Ledger parser", 11, "mx-feature", None, 0),
+        ("next", 11, "mx-feature", None, 0),
+        ("waiting", 11, None, "opaque/route", 1),
+        ("Inline", 20, "mx-feature", None, 0),
+        ("Next (PR #21)", 21, "mx-scaffold", None, 0),
+    ]
+
+
+def test_legacy_record_boundaries_preserve_commas_in_labels(tmp_path: Path) -> None:
+    historical = t3_git(SCRIPT.parent.parent, "show", "46448441c:VERIFICATION.md")
+    source = tmp_path / "records.md"
+    source.write_text(
+        historical.splitlines()[167] + "\n"
+        "- Trim, validate: agent=mx-feature fix-rounds=1, Check, publish: "
+        "agent=mx-scaffold fix-rounds=2\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    rows = {row["task"]: (row["agent"], row["fix_rounds"]) for row in t3_task_rows(db)}
+    assert rows["CI timeouts, method hash, knip"] == ("mx-scaffold", 0)
+    assert rows["Trim, validate"] == ("mx-feature", 1)
+    assert rows["Check, publish"] == ("mx-scaffold", 2)
+    assert "knip" not in rows
+
+
+def test_inline_code_route_round_trips_punctuation(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "- `task=punctuated agent=mx-feature route=future/model(r2)/high/preview fix-rounds=1`\n"
+        "- task=fenced agent=mx-feature ``route=future/model`v2;test/high/preview,`` fix-rounds=2\n"
+        "- (task=plain agent=mx-feature route=future/model/high/preview)\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    assert {row["task"]: (row["route"], row["fix_rounds"]) for row in t3_task_rows(db)} == {
+        "fenced": ("future/model`v2;test/high/preview,", 2),
+        "plain": ("future/model/high/preview", None),
+        "punctuated": ("future/model(r2)/high/preview", 1),
+    }
+
+
+def test_bare_record_paragraph_is_a_one_line_item(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "## Heading\n"
+        "task=Bare agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast\n"
+        "Adjacent: agent=mx-scaffold fix-rounds=1\n"
+        "## Heading with agent=mx-precise\n"
+        "- Listed: agent=mx-feature\n"
+        "After list: agent=mx-feature fix-rounds=2\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    assert [(row["task"], row["agent"], row["fix_rounds"]) for row in t3_task_rows(db)] == [
+        ("Adjacent", "mx-scaffold", 1),
+        ("Bare", "mx-feature", None),
+        ("After list", "mx-feature", 2),
+        ("Listed", "mx-feature", None),
+    ]
+
+
+def test_k32_prose_cross_reference_is_excluded(tmp_path: Path) -> None:
+    historical = t3_git(SCRIPT.parent.parent, "show", "46448441c:VERIFICATION.md")
+    source = tmp_path / "records.md"
+    source.write_text(
+        historical.splitlines()[523] + "\n"
+        "- Control: agent=mx-feature, as recorded in their own entries above; fix-rounds=2\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    (control,) = t3_task_rows(db)
+    assert (control["task"], control["fix_rounds"]) == ("Control", 2)
+
+
+def t3_history_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "history"
+    repo.mkdir()
+    t3_git(repo, "init", "-q", "-b", "main")
+    t3_git(repo, "config", "user.name", "Ledger fixture")
+    t3_git(repo, "config", "user.email", "ledger@example.invalid")
+    t3_git(repo, "config", "commit.gpgsign", "false")
+    (repo / "VERIFICATION.md").write_text("- Base: agent=mx-feature\n")
+    t3_git(repo, "add", "VERIFICATION.md")
+    t3_git(repo, "commit", "-qm", "Base")
+    return repo
+
+
+def test_revert_of_direct_first_parent_commit_is_post_merge(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    t3_git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "target.txt").write_text("Direct change\n")
+    t3_git(repo, "add", "target.txt")
+    t3_git(repo, "commit", "-qm", "Direct change")
+    target = t3_git(repo, "rev-parse", "HEAD")
+    t3_git(repo, "commit", "-q", "--allow-empty", "-m", "Later change")
+    t3_git(repo, "revert", "--no-edit", target)
+    revert = t3_git(repo, "rev-parse", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    assert t3_rows(db, "SELECT sha, status, target_sha, post_merge FROM escapes") == [
+        {"sha": revert, "status": "verified-revert", "target_sha": target, "post_merge": 1}
+    ]
+    assert t3_cli(db, "report", "--json", cwd=repo)["escapes"]["verified_by_post_merge"] == {
+        "true": 1,
+        "false": 0,
+        "null": 0,
+    }
+    shallow = tmp_path / "shallow"
+    t3_git(repo, "clone", "-q", "--no-local", "--depth=3", str(repo), str(shallow))
+    shallow_db = tmp_path / "shallow.sqlite"
+    t3_cli(shallow_db, "import-records", "--rev", "main", cwd=shallow)
+    assert t3_rows(shallow_db, "SELECT sha, status, target_sha, post_merge FROM escapes") == [
+        {"sha": revert, "status": "verified-revert", "target_sha": target, "post_merge": None}
+    ]
+
+
+def test_link_escape_refuses_non_full_stored_revision(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    repo = t3_history_repo(tmp_path)
+    sha = t3_git(repo, "rev-parse", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute("UPDATE import_scope SET revision=?", (sha[:12],))
+    result = call(db, "link-escape", sha, "--confirm", "--evidence", "reviewed", cwd=repo)
+    assert result.returncode == 2
+    assert "full Git commit SHA" in result.stderr
+    assert t3_rows(db, "SELECT * FROM escapes") == []
+    assert t3_rows(db, "SELECT * FROM import_scope") == [{"revision": sha[:12], "sha": None}]
+
+
+def test_import_tolerates_non_utf8_commit_message(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    parent = t3_git(repo, "rev-parse", "HEAD")
+    tree = t3_git(repo, "rev-parse", "HEAD^{tree}")
+    identity = "Ledger fixture <ledger@example.invalid> 1700000000 +0000"
+    raw = f"tree {tree}\nparent {parent}\nauthor {identity}\ncommitter {identity}\n\n".encode()
+    sha = (
+        subprocess.check_output(
+            ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+            input=raw + b"Revert caf\xe9 change\n",
+        )
+        .decode()
+        .strip()
+    )
+    t3_git(repo, "update-ref", "refs/heads/main", sha)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    assert t3_rows(db, "SELECT sha, status FROM escapes") == [{"sha": sha, "status": "candidate"}]
+
+
+def test_import_reports_a_gap_for_non_utf8_verification_version(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    source = repo / "VERIFICATION.md"
+    damaged = b"Damaged caf\xe9 verification.\n"
+    source.write_bytes(damaged)
+    t3_git(repo, "commit", "-qam", "Damaged verification")
+    damaged_sha = t3_git(repo, "rev-parse", "HEAD")
+    source.write_text("- Later: agent=mx-feature\n")
+    t3_git(repo, "commit", "-qam", "Readable verification")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    rows = t3_task_rows(db)
+    (gap,) = [row for row in rows if row["unparsed"]]
+    assert (gap["last_commit"], gap["source_line"], gap["raw_line"]) == (
+        damaged_sha,
+        1,
+        damaged.decode("utf-8", errors="replace").strip(),
+    )
+    assert {row["task"] for row in rows if not row["unparsed"]} == {"Base", "Later"}
+    assert t3_cli(db, "report", "--json", cwd=repo)["unparsed"] == 1
+
+
+def test_invalid_import_arguments_preserve_records_and_scope(tmp_path: Path) -> None:
+    repo, _, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    queries = (
+        "SELECT * FROM task_records ORDER BY rowid",
+        "SELECT * FROM import_scope ORDER BY revision, sha",
+        "SELECT * FROM escapes ORDER BY sha",
+    )
+    before = [t3_rows(db, query) for query in queries]
+    for option in ("--output=x", "-x"):
+        t3_git(repo, "update-ref", f"refs/tags/{option}", "older")
+    for args in (
+        ("--rev=--output=x",),
+        ("--rev=-x",),
+        ("--files", str(KEY_FIXTURES / "new_format.md"), str(tmp_path / "missing.md")),
+    ):
+        result = call(db, "import-records", *args, cwd=repo)
+        assert result.returncode == 2, result.stderr
+        assert [t3_rows(db, query) for query in queries] == before
+
+
+def test_import_refuses_out_of_range_fix_rounds_without_changing_ledger(tmp_path: Path) -> None:
+    repo, _, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    queries = (
+        "SELECT * FROM task_records ORDER BY rowid",
+        "SELECT * FROM import_scope ORDER BY revision, sha",
+        "SELECT * FROM escapes ORDER BY sha",
+    )
+    before = [t3_rows(db, query) for query in queries]
+    source = tmp_path / "overflow.md"
+    source.write_text(
+        "- task=T1 agent=mx-feature fix-rounds=99999999999999999999 gates-first-pass=y\n"
+    )
+
+    result = call(db, "import-records", "--files", str(source), cwd=repo)
+
+    assert result.returncode == 2, result.stderr
+    error = json.loads(result.stderr)
+    assert error["ok"] is False
+    assert "fix-rounds" in error["error"]
+    assert "SQLite INTEGER" in error["error"]
+    assert [t3_rows(db, query) for query in queries] == before
+
+
+def test_link_escape_resolves_abbreviated_sha_for_lookup_and_confirmation(tmp_path: Path) -> None:
+    repo, shas, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    sha = shas["side-revert"]
+    query = "SELECT * FROM escapes ORDER BY sha"
+    before = t3_rows(db, query)
+    (expected,) = [row for row in before if row["sha"] == sha]
+
+    assert t3_cli(db, "link-escape", sha, cwd=repo) == expected
+    assert t3_cli(db, "link-escape", sha[:8], cwd=repo) == expected
+    assert t3_rows(db, query) == before
+
+    confirmed = t3_cli(db, "link-escape", sha[:8], "--confirm", "--evidence", "reviewed", cwd=repo)
+    assert confirmed == {**expected, "status": "confirmed-escape", "evidence": "reviewed"}
+    assert t3_rows(db, query) == [confirmed if row["sha"] == sha else row for row in before]
+
+
+def test_link_escape_requires_confirm_and_nonblank_evidence(tmp_path: Path) -> None:
+    repo, shas, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    query = "SELECT * FROM escapes ORDER BY sha"
+    before = t3_rows(db, query)
+    for flags in (("--confirm",), ("--confirm", "--evidence", "  "), ("--evidence", "reviewed")):
+        result = call(db, "link-escape", shas["side-revert"], *flags, cwd=repo)
+        assert result.returncode == 2
+        assert "requires --confirm and nonblank --evidence" in result.stderr
+        assert t3_rows(db, query) == before
+
+
+def test_k31_sample_records_match_frozen_rows_file_path_load() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("dev_ledger_path_load", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    assert spec.name not in sys.modules
+    spec.loader.exec_module(module)
+    source = next(module.source_records("- task=T agent=mx-feature fix-rounds=1\n"))
+    record = module.TaskRecord(source, 1, None, None)
+    assert record.values()[:9] == ("T", None, None, 1, "mx-feature", None, None, 1, None)
+    escape = module.Escape("a" * 40, "candidate")
+    assert (escape.sha, escape.status, escape.target_sha) == ("a" * 40, "candidate", None)
+
+
+def test_k32_historical_blob_conserves_records_lead_in_pr(tmp_path: Path) -> None:
+    from collections import Counter
+
+    lines = t3_git(SCRIPT.parent.parent, "show", "46448441c:VERIFICATION.md").splitlines()
+    source = tmp_path / "records.md"
+    source.write_text("\n".join([lines[804], "", *lines[810:816]]) + "\n")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    rows = t3_task_rows(db)
+    assert Counter(row["pr"] for row in rows) == {
+        339: 48,
+        340: 38,
+        341: 24,
+        342: 18,
+        343: 13,
+        344: 57,
+    }
+    assert {row["context"] for row in rows} == {f"#{n}" for n in range(339, 345)}
+
+
+def test_ledger_record_labels_and_missing_agents_value_grammar(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "## Heading (PR #900)\n"
+        "- Colon: agent=mx-feature fix-rounds=0 gates-first-pass=n: the coordinator\n"
+        "- Rounds colon: agent=mx-feature fix-rounds=2: two rounds gates-first-pass=y\n"
+        "- Owner: agent=mx-feature fix-rounds=3+owner gates-first-pass=n\n"
+        "- `task=T1 agent=mx-feature fix-rounds=2 gates-first-pass=y.`\n"
+        "- `task=T2 agent=mx-feature gates-first-pass=y fix-rounds=2.`\n"
+        "- Unknown: agent=not known fix-rounds=not known gates-first-pass=not known.\n"
+        "- Docs: agent=mx-feature fix-rounds=0 gates-first-pass=n/a\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    got = {
+        r["task"]: (
+            r["agent"],
+            r["fix_rounds"],
+            r["gates_first_pass"],
+            r["unparsed"],
+            r["raw_line"],
+        )
+        for r in t3_task_rows(db)
+    }
+    assert got == {
+        "Colon": ("mx-feature", 0, "n", 0, None),
+        "Rounds colon": ("mx-feature", 2, "y", 0, None),
+        "Owner": (
+            "mx-feature",
+            None,
+            "n",
+            1,
+            "- Owner: agent=mx-feature fix-rounds=3+owner gates-first-pass=n",
+        ),
+        "T1": ("mx-feature", 2, "y", 0, None),
+        "T2": ("mx-feature", 2, "y", 0, None),
+        "Unknown": ("not known", None, None, 0, None),
+        "Docs": ("mx-feature", 0, None, 0, None),
+    }
+
+
+def test_revert_of_direct_first_parent_commit_is_post_merge_without_main_refs(
+    tmp_path: Path,
+) -> None:
+    repo = t3_history_repo(tmp_path)
+    t3_git(repo, "branch", "-m", "main", "trunk")
+    (repo / "target.txt").write_text("Direct change\n")
+    t3_git(repo, "add", "target.txt")
+    t3_git(repo, "commit", "-qm", "Direct change")
+    target = t3_git(repo, "rev-parse", "HEAD")
+    t3_git(repo, "commit", "-q", "--allow-empty", "-m", "Later change")
+    t3_git(repo, "revert", "--no-edit", target)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "trunk", cwd=repo)
+    assert [r["post_merge"] for r in t3_rows(db, "SELECT post_merge FROM escapes")] == [None]
+    t3_git(repo, "update-ref", "refs/heads/main", "trunk")
+    t3_cli(db, "import-records", "--rev", "trunk", cwd=repo)
+    assert [r["post_merge"] for r in t3_rows(db, "SELECT post_merge FROM escapes")] == [1]
+
+
+def test_import_reports_a_gap_for_non_utf8_verification_version_keeps_valid_records(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "records.md"
+    source.write_bytes(
+        b"Bad prose \xff\n## PR #77\n- task=A agent=mx-feature fix-rounds=0\n"
+        b"- task=B agent=mx-feature fix-rounds=1 \xfe\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source), str(source))
+    rows = t3_task_rows(db)
+    kept = [(r["task"], r["pr"], r["fix_rounds"], r["unparsed"]) for r in rows if not r["unparsed"]]
+    assert kept == [("A", 77, 0, 0)]
+    gaps = sorted((r["source_line"], r["raw_line"]) for r in rows if r["unparsed"])
+    assert gaps == [
+        (1, "Bad prose �"),
+        (4, "- task=B agent=mx-feature fix-rounds=1 �"),
+    ]
+
+
+def test_invalid_import_arguments_preserve_records_and_scope_empty_rev(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    t3_git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+    result = call(db, "import-records", "--rev", "", cwd=repo)
+    assert result.returncode == 2, result.stderr
+    assert t3_rows(db, "SELECT * FROM task_records") == []
+    assert t3_rows(db, "SELECT * FROM import_scope") == []
+
+
+def test_invalid_import_arguments_preserve_records_and_scope_oversized_pr(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    source = tmp_path / "big.md"
+    source.write_text("## Heading\n- Fix (#99999999999999999999): agent=mx-feature fix-rounds=0\n")
+    result = call(db, "import-records", "--files", str(source))
+    assert result.returncode == 2, result.stderr
+
+
+def test_link_escape_resolves_abbreviated_sha_for_lookup_and_confirmation_hex_named_ref(
+    tmp_path: Path,
+) -> None:
+    repo = t3_history_repo(tmp_path)
+    base = t3_git(repo, "rev-parse", "HEAD")
+    assert not base.startswith("cafe")
+    t3_git(repo, "tag", "cafe", base)
+    t3_git(repo, "commit", "-q", "--allow-empty", "-m", "Undo", "-m", "This reverts commit cafe.")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    assert [r["status"] for r in t3_rows(db, "SELECT status FROM escapes")] == ["unresolved-target"]
+    assert call(db, "link-escape", "cafe", cwd=repo).returncode == 2
+    result = call(db, "link-escape", "cafe", "--confirm", "--evidence", "checked", cwd=repo)
+    assert result.returncode == 2, result.stderr
+    assert "unknown escape commit" in result.stderr
+
+
+def test_k316_record_boundaries_routes_and_outcomes_literal_unknown_route(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "- Legacy: agent=mx-feature fix-rounds=0\n"
+        "- task=T1 agent=mx-feature route=unknown fix-rounds=0\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    routes = t3_cli(db, "report", "--json")["routes"]
+    assert [(r["route"], r["tasks"]) for r in routes] == [("unknown", 2)]
+
+
+def test_k316_record_boundaries_routes_and_outcomes_report_boundaries(tmp_path: Path) -> None:
+    source = tmp_path / "records.md"
+    source.write_text(
+        "- task=A agent=a route=r fix-rounds=3 gates-first-pass=y\n"
+        "- task=B agent=a route=r fix-rounds=4 gates-first-pass=n\n"
+        "- task=C agent=a route=r\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    (route,) = t3_cli(db, "report", "--json")["routes"]
+    assert (
+        route["tasks"],
+        route["first_pass_rate"],
+        route["mean_fix_rounds"],
+        route["above_three"],
+    ) == (3, 0.5, 3.5, 1)
+    text = call(db, "report")
+    assert text.returncode == 0 and text.stdout.startswith("Route | Tasks")
+
+
+def test_k318_import_scope_follows_older_and_divergent_tips_non_revert_confirm(
+    tmp_path: Path,
+) -> None:
+    repo, _, _, _ = t3_fixture_repo(tmp_path)
+    target = t3_git(repo, "rev-parse", "x-target^{commit}")
+    db = tmp_path / "ledger.sqlite"
+
+    def count() -> int:
+        return t3_cli(db, "report", "--json", cwd=repo)["escapes"]["confirmed-escape"]
+
+    t3_cli(db, "import-records", "--rev", "x", cwd=repo)
+    t3_cli(db, "link-escape", target, "--confirm", "--evidence", "fixed forward", cwd=repo)
+    assert count() == 1
+    t3_cli(db, "import-records", "--rev", "y", cwd=repo)
+    assert count() == 0
+    t3_cli(db, "import-records", "--rev", "x", cwd=repo)
+    assert count() == 1
+    assert t3_rows(db, "SELECT status, evidence FROM escapes WHERE sha=?", (target,)) == [
+        {"status": "confirmed-escape", "evidence": "fixed forward"}
+    ]
+
+
+def test_k33_rebuild_preserves_identity_corrections_and_trims_first_commit(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    first = t3_git(repo, "rev-parse", "HEAD")
+    (repo / "VERIFICATION.md").write_text("- Base: agent=mx-feature fix-rounds=1\n")
+    t3_git(repo, "commit", "-qam", "Correct")
+    second = t3_git(repo, "rev-parse", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    (row,) = t3_task_rows(db)
+    assert (row["first_commit"], row["last_commit"], row["corrections"]) == (first, second, 1)
+
+
+def test_files_import_preserves_escape_report_scope(tmp_path: Path) -> None:
+    repo, _, tips, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    before = t3_scope(db, repo, "newer", tips["newer"])
+
+    t3_import_files(db, "new_format.md")
+
+    after = t3_cli(db, "report", "--json", cwd=repo)
+    assert after["revision"] == before["revision"]
+    assert after["escapes"] == before["escapes"]
+
+
+def test_link_escape_confirms_with_warning_before_first_import(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    sha = t3_git(repo, "rev-parse", "HEAD")
+    db = tmp_path / "ledger.sqlite"
+
+    result = t3_cli(db, "link-escape", sha, "--confirm", "--evidence", "reviewed", cwd=repo)
+
+    assert result["status"] == "confirmed-escape"
+    assert result.get("warning") == (
+        "No revision has been imported, so report will not count this escape "
+        "until import-records --rev runs."
+    )
+    assert t3_cli(db, "report", "--json", cwd=repo)["escapes"]["confirmed-escape"] == 0
+    t3_cli(db, "import-records", "--rev", "HEAD", cwd=repo)
+    assert t3_cli(db, "report", "--json", cwd=repo)["escapes"]["confirmed-escape"] == 1
+
+
+def test_link_escape_lookup_can_read_during_ledger_write(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from argparse import Namespace
+    from contextlib import closing
+
+    from tools.dev_ledger import connect, link_escape
+
+    repo, shas, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    monkeypatch.chdir(repo)
+
+    with closing(connect(db)) as reader, closing(connect(db)) as writer:
+        reader.execute("PRAGMA busy_timeout=0")
+        with writer:
+            writer.execute("BEGIN IMMEDIATE")
+            link_escape(reader, Namespace(sha=shas["side-revert"], confirm=False, evidence=None))
+
+    assert json.loads(capsys.readouterr().out)["status"] == "verified-revert"
+
+
+def test_link_escape_confirm_retries_when_import_changes_during_git(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from argparse import Namespace
+    from contextlib import closing
+
+    import pytest
+
+    from tools.dev_ledger import connect, link_escape
+
+    repo, _, _, _ = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    sha = t3_git(repo, "rev-parse", "x-target^{commit}")
+    t3_cli(db, "import-records", "--rev", "x", cwd=repo)
+    monkeypatch.chdir(repo)
+    run = subprocess.run
+
+    def reimport_during_git(command, *args, **kwargs):
+        if command[:3] == ["git", "merge-base", "--is-ancestor"]:
+            t3_cli(db, "import-records", "--rev", "y", cwd=repo)
+        return run(command, *args, **kwargs)
+
+    with closing(connect(db)) as connection, connection, monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", reimport_during_git)
+        with pytest.raises(ValueError, match="retry"):
+            link_escape(connection, Namespace(sha=sha, confirm=True, evidence="reviewed"))
+
+    assert t3_rows(db, "SELECT sha FROM escapes WHERE sha=?", (sha,)) == []
+    assert t3_cli(db, "report", "--json", cwd=repo)["revision"] == t3_git(repo, "rev-parse", "y")
+
+
+R1 = "- task=T agent=mx-feature model=sonnet fix-rounds=1 gates-first-pass=y\n"
+R2 = "- task=T agent=mx-feature model=haiku fix-rounds=0 gates-first-pass=y\n"
+R3 = "- task=T agent=mx-feature model=opus fix-rounds=2 gates-first-pass=n\n"
+
+
+def _versions(tmp_path: Path, *texts: str) -> list[str]:
+    out = []
+    for number, text in enumerate(texts, 1):
+        path = tmp_path / f"v{number}.md"
+        path.write_text("## Ledger checks\n\n" + text)
+        out.append(str(path))
+    return out
+
+
+def _project(db: Path) -> list[tuple[object, ...]]:
+    return [
+        (
+            r["ordinal"],
+            r["legacy_model"],
+            r["fix_rounds"],
+            r["gates_first_pass"],
+            r["corrections"],
+            r["ambiguous"],
+        )
+        for r in t3_task_rows(db)
+    ]
+
+
+def test_k33_rebuild_preserves_identity_corrections_and_trims_revived_ambiguous(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(
+        db,
+        "import-records",
+        "--files",
+        *_versions(
+            tmp_path, R1 + R2 + R3, R1 + R3, R2 + R3.replace("fix-rounds=2", "fix-rounds=3")
+        ),
+    )
+    assert _project(db) == [
+        (1, "sonnet", 1, "y", 0, 1),
+        (2, "haiku", 0, "y", 0, 0),
+        (3, "opus", 2, "n", 0, 1),
+        (4, "opus", 3, "n", 0, 1),
+    ]
+    assert t3_cli(db, "report", "--json")["ambiguous"] == 3
+
+
+def test_k33_rebuild_preserves_identity_corrections_and_trims_revived_edit(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(
+        db,
+        "import-records",
+        "--files",
+        *_versions(tmp_path, R1 + R2, R1, R1.replace("fix-rounds=1", "fix-rounds=2") + R2),
+    )
+    assert _project(db) == [(1, "sonnet", 2, "y", 1, 0), (2, "haiku", 0, "y", 0, 0)]
+    assert t3_cli(db, "report", "--json")["ambiguous"] == 0
+
+
+def test_link_escape_requires_confirm_and_nonblank_evidence_unknown_escape(tmp_path: Path) -> None:
+    repo = t3_history_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "main", cwd=repo)
+    result = call(db, "link-escape", t3_git(repo, "rev-parse", "HEAD"), cwd=repo)
+    assert result.returncode == 2 and "unknown escape" in result.stderr

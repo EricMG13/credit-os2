@@ -1,0 +1,16 @@
+{
+  "v1": [
+    {"task": "record-import", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-feature", "route": "codex/gpt-6.2-sol/high/ultrafast", "legacy_model": null, "fix_rounds": 1, "gates_first_pass": "n", "corrections": 0, "unparsed": 0},
+    {"task": "Legacy standalone", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-feature", "route": null, "legacy_model": "sonnet", "fix_rounds": 0, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+    {"task": "A", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-feature", "route": "codex/gpt-6.2-sol/high/ultrafast", "legacy_model": null, "fix_rounds": 0, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+    {"task": "B", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-scaffold", "route": "codex/gpt-6-luna/medium/fast", "legacy_model": null, "fix_rounds": 1, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+    {"task": "Legacy inline", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-feature", "route": null, "legacy_model": "pro", "fix_rounds": 2, "gates_first_pass": "n", "corrections": 0, "unparsed": 0}
+  ],
+  "v1_then_v2": [
+    {"task": "record-import", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-feature", "route": "codex/gpt-6.2-sol/high/ultrafast", "legacy_model": null, "fix_rounds": 1, "gates_first_pass": "n", "corrections": 0, "unparsed": 0},
+    {"task": "Legacy standalone", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-feature", "route": null, "legacy_model": "sonnet", "fix_rounds": 0, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+    {"task": "A", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-feature", "route": "codex/gpt-6.2-sol/high/ultrafast", "legacy_model": null, "fix_rounds": 0, "gates_first_pass": "y", "corrections": 0, "unparsed": 0},
+    {"task": "B", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-scaffold", "route": "codex/gpt-6-luna/medium/fast", "legacy_model": null, "fix_rounds": 2, "gates_first_pass": "y", "corrections": 1, "unparsed": 0},
+    {"task": "Legacy inline", "pr": null, "context": "T3 record formats", "ordinal": 1, "agent": "mx-feature", "route": null, "legacy_model": "pro", "fix_rounds": 2, "gates_first_pass": "n", "corrections": 0, "unparsed": 0}
+  ]
+}
