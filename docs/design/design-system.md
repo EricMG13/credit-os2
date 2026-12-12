@@ -709,7 +709,7 @@ transition of at most 200 ms; numerals never animate. All of it is off under
 | One-off | Run progress bar | The fill eases to each new value | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Activity feed | A new entry rises 8px and fades in | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Pipeline node, run step marker | Fill, border and ring ease to the new state when it changes on an open page; hover and focus take effect at once; leaving them eases | 200ms, `cubic-bezier(.2,0,0,1)` |
-| One-off | Drawer, tabs, accordion | Opens, switches or expands | Up to 200ms, `cubic-bezier(.2,0,0,1)` |
+| One-off | Drawer, tabs, accordion | Opens, switches or expands; on the report, one tab underline slides to the new tab | Up to 200ms, `cubic-bezier(.2,0,0,1)` |
 
 Loading anywhere else is the static skeleton, never a spinner: a list that is still loading
 is not live run state. Spend, elapsed time and every other figure change to the new value with no animation. Hover
