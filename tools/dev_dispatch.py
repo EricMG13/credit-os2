@@ -387,6 +387,23 @@ def _stop_app_server(process: subprocess.Popen[bytes]) -> None:
     process.wait(timeout=5)
 
 
+def _cleanup_app_server(
+    process: subprocess.Popen[bytes],
+    primary_error: BaseException | None,
+    *,
+    evidence: dict[str, Any] | None = None,
+) -> None:
+    try:
+        _stop_app_server(process)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if primary_error is None and evidence is None:
+            raise
+        if primary_error is not None:
+            primary_error.add_note(f"App-server cleanup failed: {exc}")
+        if evidence is not None:
+            evidence["cleanup_error"] = str(exc)
+
+
 def _catalogue_page(page: dict[str, Any]) -> dict[str, set[str]]:
     models = page.get("data")
     if not isinstance(models, list):
@@ -411,22 +428,25 @@ def read_service_tiers(cwd: Path, timeout: int) -> dict[str, set[str]]:
     catalogue: dict[str, set[str]] = {}
     cursors: set[str] = set()
     cursor = None
+    catalogue_ready = False
     try:
         _initialize(process, deadline, buffer)
         while True:
             rpc_send(process, {"id": 2, "method": "model/list", "params": {"cursor": cursor}})
             page = rpc_response(process, 2, deadline, buffer)
-            catalogue.update(_catalogue_page(page))
+            for model, tiers in _catalogue_page(page).items():
+                catalogue.setdefault(model, set()).update(tiers)
             cursor = page.get("nextCursor")
             if cursor is None:
+                catalogue_ready = True
                 return catalogue
             if not isinstance(cursor, str) or cursor in cursors:
                 raise ValueError("model/list returned an invalid or repeated cursor")
             cursors.add(cursor)
-    except (RuntimeError, TypeError, ValueError) as exc:
+    except (RuntimeError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"Codex service tier catalogue unavailable: {exc}") from exc
     finally:
-        _stop_app_server(process)
+        _cleanup_app_server(process, None if catalogue_ready else sys.exception())
 
 
 def run_codex(
@@ -436,7 +456,6 @@ def run_codex(
     started = time.monotonic()
     deadline = started + request.timeout
     buffer = bytearray()
-    mismatch = None
     result = None
     try:
         account = _verify_subscription(process, deadline, buffer)
@@ -447,8 +466,7 @@ def run_codex(
         thread_id, writable_roots = _validate_thread(thread, request)
         expected_tier = request.service_tier or "default"
         if observed_tier not in (None, expected_tier):
-            mismatch = TierMismatch(expected_tier, observed_tier)
-            raise mismatch
+            raise TierMismatch(expected_tier, observed_tier)
         sandbox = cast(dict[str, Any], thread["sandbox"])
         rpc_send(
             process,
@@ -497,17 +515,11 @@ def run_codex(
             ),
         }
     finally:
-        try:
-            _stop_app_server(process)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            if mismatch is not None:
-                mismatch.add_note(f"Worker cleanup failed: {exc}")
-                if tier_evidence is not None:
-                    tier_evidence["cleanup_error"] = str(exc)
-            elif result is not None and result["rerouted"]:
-                result["cleanup_error"] = str(exc)
-            else:
-                raise
+        _cleanup_app_server(
+            process,
+            sys.exception() if result is None else None,
+            evidence=result if result is not None else tier_evidence,
+        )
     return result
 
 
@@ -629,6 +641,8 @@ def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
 
 
 def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
+    if args.service_tier is not None and args.client != "codex":
+        raise ValueError("--service-tier requires --client codex")
     route_data = Cohort.model_validate_json(args.cohort.read_bytes())
     _check_candidate(args.cwd, route_data.role, args.candidate)
     if route_data.client != args.client or route_data.environment != "local":
