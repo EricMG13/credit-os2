@@ -14,16 +14,18 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections import defaultdict, deque
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
     db.row_factory = sqlite3.Row
-    db.execute("PRAGMA journal_mode=WAL")
+    _enable_wal(db)
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(
         """
@@ -52,7 +54,8 @@ def connect(path: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS attempts (
             run TEXT NOT NULL REFERENCES runs(id), id TEXT NOT NULL,
             revision INTEGER NOT NULL, state TEXT NOT NULL, reserved INTEGER NOT NULL,
-            settled INTEGER, PRIMARY KEY(run, id)
+            settled INTEGER, role TEXT CHECK (role IS NULL OR role IN ('builder','reviewer')),
+            PRIMARY KEY(run, id)
         );
         CREATE TABLE IF NOT EXISTS revalidated_attempts (
             run TEXT NOT NULL, attempt TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -93,11 +96,27 @@ def connect(path: Path) -> sqlite3.Connection:
             PRIMARY KEY(run, attempt),
             FOREIGN KEY(run, attempt) REFERENCES attempts(run, id)
         );
+        CREATE TABLE IF NOT EXISTS task_records (
+            task TEXT, pr INTEGER, context TEXT, ordinal INTEGER NOT NULL,
+            agent TEXT, route TEXT, legacy_model TEXT, fix_rounds INTEGER,
+            gates_first_pass TEXT,
+            corrections INTEGER NOT NULL, first_commit TEXT, last_commit TEXT,
+            unparsed INTEGER NOT NULL, ambiguous INTEGER NOT NULL,
+            source_line INTEGER, raw_line TEXT
+        );
+        CREATE TABLE IF NOT EXISTS escapes (
+            sha TEXT PRIMARY KEY, status TEXT NOT NULL, target_sha TEXT,
+            pr INTEGER, post_merge INTEGER, evidence TEXT
+        );
+        CREATE TABLE IF NOT EXISTS import_scope (
+            revision TEXT NOT NULL, sha TEXT UNIQUE REFERENCES escapes(sha)
+        );
         """
     )
     columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)")}
     if "base_sha" not in columns:
         db.execute("ALTER TABLE runs ADD COLUMN base_sha TEXT")
+    migrate_attempt_role(db)
     # A request can use any approved OpenAI model at any approved effort, so a run may hold
     # several rows. Migrate the single-row-per-run shape to one-row-per-(model, effort).
     policy_pk = [
@@ -130,6 +149,37 @@ def connect(path: Path) -> sqlite3.Connection:
             """
         )
     return db
+
+
+def _enable_wal(db: sqlite3.Connection) -> None:
+    try:
+        db.execute("PRAGMA journal_mode=WAL").fetchone()
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+            raise
+        # ponytail: SQLite skips the busy handler when the WAL pragma upgrades a read lock.
+        # Wait for the lock before retrying that pragma once.
+        with db:
+            db.execute("BEGIN EXCLUSIVE")
+            if db.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                return
+            db.execute("PRAGMA locking_mode=EXCLUSIVE")
+        # NORMAL keeps the lock until the next database access, so the switch stays protected.
+        db.execute("PRAGMA locking_mode=NORMAL")
+        db.execute("PRAGMA journal_mode=WAL").fetchone()
+
+
+def migrate_attempt_role(db: sqlite3.Connection) -> None:
+    has_role = "SELECT 1 FROM pragma_table_info('attempts') WHERE name='role'"
+    if db.execute(has_role).fetchone() is not None:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute(has_role).fetchone() is None:
+            db.execute(
+                "ALTER TABLE attempts ADD COLUMN role TEXT "
+                "CHECK (role IS NULL OR role IN ('builder','reviewer'))"
+            )
 
 
 def emit(value: object) -> None:
@@ -265,7 +315,7 @@ def _route_matches_policy_item(
     client: str,
     route: Mapping[str, object],
 ) -> bool:
-    if not isinstance(item, Mapping) or not valid_route(item):
+    if not isinstance(item, Mapping) or not admissible_route(item):
         return False
     if item.get("model") != route.get("model") or item.get("effort") != route.get("effort"):
         return False
@@ -281,7 +331,7 @@ def policy_allows_route(
 ) -> bool:
     """Return True iff `policy` authorizes `route` for `client`."""
     clients = policy_clients(policy)
-    if client not in clients or not valid_route(route):
+    if client not in clients or not admissible_route(route):
         return False
     if "client" in route and route["client"] != client:
         return False
@@ -297,10 +347,11 @@ def _validate_policy_routes(policy: Mapping[str, object]) -> None:
     if (
         not isinstance(routes, list)
         or not routes
-        or not all(valid_route(route) for route in routes)
+        or not all(admissible_route(route) for route in routes)
     ):
         raise ValueError(
-            "allowlist valid model and effort pairs, with medium for Astra and high for Fable"
+            "allowlist valid model and effort pairs: only gpt-6.3-astra at medium or high "
+            "for Astra, medium or high for Fable, and only the default service tier"
         )
     allowed_clients = policy_clients(policy)
     if len(allowed_clients) > 1:
@@ -446,6 +497,9 @@ def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None
             }
         )
         return
+    route = {"model": body["model"], "effort": body["effort"]}
+    if not admissible_route(route) or "sol" in model_name_parts(route["model"]):
+        raise ValueError("metered policy requires an admissible default-tier route without Sol")
     db.execute(
         """INSERT INTO metered_policies VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
         (
@@ -588,21 +642,46 @@ def _valid_route_fields(route: Mapping[object, object]) -> bool:
     return isinstance(tier, str) and tier in SUPPORTED_SERVICE_TIERS
 
 
+def model_name_parts(model: object) -> list[str]:
+    return re.split(r"[^a-z]+", str(model).lower())
+
+
 def valid_route(route: object) -> bool:
     if not isinstance(route, Mapping) or not _valid_route_fields(route):
         return False
-    model_parts = re.split(r"[^a-z]+", str(route["model"]).lower())
+    model_parts = model_name_parts(route["model"])
     effort = str(route["effort"])
     service_tier = route.get("service_tier", "default")
     if service_tier in ("fast", "ultrafast") and (
         "astra" in model_parts or effort.lower() == "xhigh"
     ):
         return False
-    if "astra" in model_parts:
+    if "astra" in model_parts or "fable" in model_parts:
         return effort in ("medium", "high")
-    if "fable" in model_parts:
-        return effort == "high"
     return True
+
+
+def admissible_route(route: object) -> bool:
+    """Apply current admission rules while keeping stored routes decodable."""
+    if not isinstance(route, Mapping) or not valid_route(route):
+        return False
+    if route.get("service_tier", "default") != "default":
+        return False
+    model = route["model"]
+    return "astra" not in model_name_parts(model) or model == "gpt-6.3-astra"
+
+
+def writer_route(client: str, route: object) -> bool:
+    if (
+        client not in SUPPORTED_CLIENTS
+        or not isinstance(route, Mapping)
+        or not admissible_route(route)
+    ):
+        return False
+    model = route["model"]
+    if "astra" in model_name_parts(model):
+        return False
+    return client != "codex" or model in ("gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra")
 
 
 def approve_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
@@ -628,6 +707,21 @@ def explain_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"decision": args.id, "revision": row["revision"], "payload": json.loads(row["payload"])})
 
 
+def eligible_revalidations(db: sqlite3.Connection, args: argparse.Namespace) -> sqlite3.Cursor:
+    return db.execute(
+        """SELECT a.id,a.role FROM attempts a LEFT JOIN revalidated_attempts r
+           ON (r.run,r.attempt)=(a.run,a.id) WHERE a.run=?
+           AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)<=?
+           AND NOT EXISTS (SELECT 1 FROM decisions d JOIN events e
+               ON e.run=d.run AND e.id='decision:'||d.id AND e.kind='decision'
+               WHERE d.run=a.run AND d.revision>COALESCE(r.revision,a.revision)
+               AND d.revision<=? AND NOT (COALESCE(json_extract(d.payload,'$.action'),'')
+               IN ('pause','resume') AND json_extract(d.payload,'$.supersedes') IS NULL
+               AND json_extract(d.payload,'$.choice') IS NULL))""",
+        (args.run, args.expected_revision, args.expected_revision),
+    )
+
+
 def revalidate_attempts(
     db: sqlite3.Connection, args: argparse.Namespace, payload: dict[str, Any]
 ) -> None:
@@ -638,31 +732,53 @@ def revalidate_attempts(
         raise ValueError("record why the listed attempts' assumptions still hold")
     if not isinstance(attempts, list) or not attempts:
         raise ValueError("revalidated_attempts must be a non-empty list of attempt IDs")
+    eligible = {row["id"] for row in eligible_revalidations(db, args)}
     for attempt in attempts:
         if not isinstance(attempt, str) or not attempt.strip():
             raise ValueError("supply an attempt ID for each revalidation")
-        cursor = db.execute(
-            """INSERT INTO revalidated_attempts(run,attempt,revision)
-               SELECT a.run,a.id,? FROM attempts a LEFT JOIN revalidated_attempts r
-               ON (r.run,r.attempt)=(a.run,a.id) WHERE a.run=? AND a.id=?
-               AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)<=?
-               AND NOT EXISTS (SELECT 1 FROM decisions d JOIN events e
-                   ON e.run=d.run AND e.id='decision:'||d.id AND e.kind='decision'
-                   WHERE d.run=a.run AND d.revision>COALESCE(r.revision,a.revision)
-                   AND d.revision<=? AND NOT (COALESCE(json_extract(d.payload,'$.action'),'')
-                   IN ('pause','resume') AND json_extract(d.payload,'$.supersedes') IS NULL
-                   AND json_extract(d.payload,'$.choice') IS NULL))
-               ON CONFLICT(run,attempt) DO UPDATE SET revision=excluded.revision""",
-            (
-                args.expected_revision + 1,
-                args.run,
-                attempt,
-                args.expected_revision,
-                args.expected_revision,
-            ),
-        )
-        if cursor.rowcount != 1:
+        if attempt not in eligible:
             raise ValueError(f"attempt {attempt!r} is ineligible or duplicated")
+        eligible.remove(attempt)
+        db.execute(
+            """INSERT INTO revalidated_attempts(run,attempt,revision) VALUES(?,?,?)
+               ON CONFLICT(run,attempt) DO UPDATE SET revision=excluded.revision""",
+            (args.run, attempt, args.expected_revision + 1),
+        )
+
+
+def validate_switch_fields(payload: Mapping[str, object]) -> None:
+    ruling = payload.get("ruling")
+    if not isinstance(ruling, str) or not ruling.strip():
+        raise ValueError("owner route switch requires a ruling")
+    for field in ("previous", "selected"):
+        route = payload.get(field)
+        if not isinstance(route, str) or not re.fullmatch(r"[^/\s]+(?:/[^/\s]+){2,3}", route):
+            raise ValueError(f"{field} must be route text in client/model/effort[/tier] form")
+    epoch = payload.get("epoch")
+    if type(epoch) not in (str, int):
+        raise ValueError("owner route switch epoch must be a string or an integer")
+    if isinstance(epoch, str) and not epoch.strip():
+        raise ValueError("owner route switch epoch must not be blank")
+    digest = payload.get("policy_sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("owner route switch requires a lowercase SHA-256 policy digest")
+
+
+def carry_attempts_across_decision(
+    db: sqlite3.Connection, args: argparse.Namespace, kind: str, payload: dict[str, Any]
+) -> None:
+    action = payload.get("action")
+    if action == "owner-route-switch":
+        validate_switch_fields(payload)
+    if "revalidated_attempts" in payload:
+        if kind == "note" or action in ("pause", "resume"):
+            raise ValueError("only a redirect can revalidate attempts")
+        revalidate_attempts(db, args, payload)
+    # Revalidated attempts have moved to the next revision inside this transaction.
+    if action == "owner-route-switch" and any(
+        row["role"] != "reviewer" for row in eligible_revalidations(db, args)
+    ):
+        raise ValueError("owner route switch must revalidate every eligible builder attempt")
 
 
 def validate_progress(db: sqlite3.Connection, run: str, payload: dict[str, Any]) -> None:
@@ -724,10 +840,7 @@ def decision_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
             "a note cannot supersede a decision, which would leave its work acceptable; "
             "record the redirect with the decision command"
         )
-    if "revalidated_attempts" in payload:
-        if kind == "note" or action in ("pause", "resume"):
-            raise ValueError("only a redirect can revalidate attempts")
-        revalidate_attempts(db, args, payload)
+    carry_attempts_across_decision(db, args, kind, payload)
     if action in ("pause", "resume"):
         current, target = ("approved", "paused") if action == "pause" else ("paused", "approved")
         changed = db.execute(
@@ -799,6 +912,8 @@ def launch_run(
 ) -> None:
     if args.reserve < 0:
         raise ValueError("reservation must be non-negative")
+    if args.role not in ("builder", "reviewer"):
+        raise ValueError("attempt role must be builder or reviewer")
     db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM runs WHERE id=?", (args.run,)).fetchone()
     accounting = db.execute(
@@ -824,8 +939,8 @@ def launch_run(
     if admit is not None:
         admit(db)
     db.execute(
-        "INSERT INTO attempts VALUES(?,?,?,?,?,NULL)",
-        (args.run, args.id, args.expected_revision, "active", args.reserve),
+        "INSERT INTO attempts(run,id,revision,state,reserved,role) VALUES(?,?,?,?,?,?)",
+        (args.run, args.id, args.expected_revision, "active", args.reserve, args.role),
     )
     event(db, args.run, f"launch:{args.id}", "launch", {"reserve": args.reserve})
     db.commit()
@@ -1165,6 +1280,14 @@ def commit_tree(sha: str) -> str:
     ).strip()
 
 
+def require_non_reviewer_attempt(db: sqlite3.Connection, run: str, attempt: str) -> None:
+    reviewer = db.execute(
+        "SELECT 1 FROM attempts WHERE run=? AND id=? AND role='reviewer'", (run, attempt)
+    ).fetchone()
+    if reviewer is not None:
+        raise ValueError("reviewer attempts cannot be accepted or merged")
+
+
 def merged_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if not args.target.startswith("refs/remotes/origin/"):
         raise ValueError("supply the freshly fetched origin target ref")
@@ -1174,6 +1297,7 @@ def merged_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     subprocess.run(["git", "check-ref-format", args.target], check=True)
     subprocess.run(["git", "merge-base", "--is-ancestor", args.merged_sha, args.target], check=True)
     db.execute("BEGIN IMMEDIATE")
+    require_non_reviewer_attempt(db, args.run, args.id)
     accepted = db.execute(
         "SELECT result FROM events WHERE run=? AND id=?", (args.run, f"accept:{args.id}")
     ).fetchone()
@@ -1200,6 +1324,7 @@ def merged_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 
 def accept_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     db.execute("BEGIN IMMEDIATE")
+    require_non_reviewer_attempt(db, args.run, args.id)
     observed = db.execute(
         "SELECT result FROM events WHERE run=? AND id=?", (args.run, f"observed:{args.id}")
     ).fetchone()
@@ -1227,6 +1352,682 @@ def accept_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "attempt": args.id, "revision": args.expected_revision})
 
 
+RECORD_KEY = r"(?<![\w=-])(?P<key>task|agent|(?P<route>route)|model|fix-rounds|gates-first-pass)="
+UNSTATED_PHRASE = r"not\s+(?:known|recorded)\b"
+UNSTATED = r"n/a|unrecorded|" + UNSTATED_PHRASE
+RECORD_TOKEN = re.compile(RECORD_KEY + rf"(?P<value>{UNSTATED_PHRASE}|[^\s`;)]+)")
+CODE_RECORD_TOKEN = re.compile(
+    RECORD_KEY + rf"(?P<value>(?(route)\S+|(?:{UNSTATED_PHRASE}|[^\s`;)]+)))"
+)
+INLINE_CODE = re.compile(r"(?<!`)(?P<fence>`+)(?!`)(?P<code>.*?)(?<!`)(?P=fence)(?!`)", re.DOTALL)
+LIST_ITEM = re.compile(r"^(\s*)(?:[-+*]|\d+[.)])\s+")
+HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+)")
+LABEL_SEPARATOR = re.compile(
+    r"\([^()]*(?:\([^()]*\)[^()]*)*\)|" + INLINE_CODE.pattern + r"|[;,.]\s+", re.DOTALL
+)
+LEDGER_LABEL = re.compile(r"^(?:\*\*Ledger(?:\s+\([^)]*\))?:?\*\*:?[ \t]*|Ledger:\s*)")
+EXPLICIT_PR = re.compile(r"\bPR\s*#(\d+)", re.IGNORECASE)
+REVERT_TRAILER = re.compile(r"^This reverts commit\b[^\n]*", re.MULTILINE)
+GIT_SHA = re.compile(r"[a-fA-F0-9]{4,64}")
+FULL_GIT_SHA = re.compile(r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})")
+
+
+class RecordToken(NamedTuple):
+    key: str
+    value: str
+    start: int
+    end: int
+
+
+class RecordFields(NamedTuple):
+    agent: str | None
+    route: str | None
+    legacy_model: str | None
+    fix_rounds: int | None
+    gates_first_pass: str | None
+
+
+class SourceRecord(NamedTuple):
+    task: str | None
+    pr: int | None
+    context: str | None
+    fields: RecordFields
+    line: int
+    raw_line: str
+    unreadable: bool = False
+
+
+RecordKey = tuple[str | None, str | None]
+
+
+class TaskRecord:
+    # A plain class: a dataclass needs sys.modules[__module__], which a file-path load lacks.
+    def __init__(
+        self,
+        source: SourceRecord,
+        ordinal: int,
+        first_commit: str | None,
+        last_commit: str | None,
+        *,
+        ambiguous: bool = False,
+    ) -> None:
+        self.source, self.ordinal = source, ordinal
+        self.first_commit, self.last_commit = first_commit, last_commit
+        self.corrections, self.ambiguous = 0, ambiguous
+
+    def update(self, source: SourceRecord, commit: str | None) -> None:
+        self.corrections += self.source.fields != source.fields
+        self.source = source
+        self.last_commit = commit
+
+    def values(self) -> tuple[object, ...]:
+        source = self.source
+        unparsed = source.task is None or source.fields.agent is None or source.unreadable
+        return (
+            source.task,
+            source.pr,
+            source.context,
+            self.ordinal,
+            *source.fields,
+            self.corrections,
+            self.first_commit,
+            self.last_commit,
+            unparsed,
+            self.ambiguous,
+            source.line if unparsed else None,
+            source.raw_line if unparsed else None,
+        )
+
+
+def ledger_items(content: str) -> Iterator[tuple[str | None, int, list[str]]]:
+    heading = None
+    lines: list[str] = []
+    start, indent = 0, 0
+    for number, line in enumerate(content.splitlines(), 1):
+        header, marker = HEADING.match(line), LIST_ITEM.match(line)
+        continuation = line.startswith((" " * (indent + 2), "\t"))
+        if lines and (header or marker or (line.strip() and not continuation)):
+            yield heading, start, lines
+            lines = []
+        if header:
+            heading = header[1].strip()
+        elif marker:
+            lines, start, indent = [line], number, len(marker[1])
+        elif lines:
+            lines.append(line)
+        elif RECORD_TOKEN.search(line):
+            yield heading, number, [line]
+    if lines:
+        yield heading, start, lines
+
+
+def tokens_between(
+    pattern: re.Pattern[str], item: str, start: int, end: int
+) -> Iterator[RecordToken]:
+    for match in pattern.finditer(item, start, end):
+        value = match["value"]
+        if not match["route"]:
+            value = value.rstrip(".,:!?")
+        elif not (pattern is CODE_RECORD_TOKEN or item.startswith("`", match.end())):
+            value = value.rstrip(".,")
+        yield RecordToken(match["key"], value, match.start(), match.start("value") + len(value))
+
+
+def record_tokens(item: str) -> Iterator[RecordToken]:
+    start = 0
+    for code in INLINE_CODE.finditer(item):
+        yield from tokens_between(RECORD_TOKEN, item, start, code.start())
+        yield from tokens_between(CODE_RECORD_TOKEN, item, *code.span("code"))
+        start = code.end()
+    yield from tokens_between(RECORD_TOKEN, item, start, len(item))
+
+
+def record_starts(
+    item: str, tokens: Iterable[RecordToken]
+) -> Iterator[tuple[int, int, str | None]]:
+    awaiting_agent = False
+    previous_end = None
+    for index, token in enumerate(tokens):
+        if token.key == "task":
+            awaiting_agent = True
+            yield token.start, index, token.value
+        elif token.key == "agent":
+            if not awaiting_agent:
+                start, task = legacy_task(item[: token.start], previous_end)
+                yield start, index, task
+            awaiting_agent = False
+        elif previous_end is None:
+            continue
+        previous_end = token.end
+
+
+def legacy_label_start(prefix: str, start: int, previous_end: int | None) -> int:
+    # A first label can follow introductory prose. A comma in it is label text.
+    boundary = start if previous_end is None else len(prefix)
+    comma = None
+    for match in LABEL_SEPARATOR.finditer(prefix, start):
+        if previous_end is not None and match.start() < previous_end:
+            continue
+        separator = match[0][0]
+        if (
+            previous_end is not None
+            and separator in ";,."
+            and not prefix[previous_end : match.start()].strip(" `")
+        ):
+            return match.end()
+        if separator in ";.":
+            if previous_end is not None:
+                return match.end()
+            boundary = match.end()
+        if previous_end is not None and separator == "," and comma is None:
+            comma = match.end()
+    if boundary == len(prefix) and comma is not None:
+        return comma
+    return boundary
+
+
+def legacy_task(prefix: str, previous_end: int | None) -> tuple[int, str | None]:
+    marker = LIST_ITEM.match(prefix)
+    start = marker.end() if marker else 0
+    ledger = LEDGER_LABEL.match(prefix[start:])
+    if ledger:
+        start += ledger.end()
+    start = legacy_label_start(prefix, start, previous_end)
+    label = prefix[start:].strip(" \t\n`*:")
+    if not label or RECORD_TOKEN.search(label):
+        return len(prefix), None
+    return start, label
+
+
+def pr_number(text: str, *, explicit: bool = False) -> int | None:
+    matches = EXPLICIT_PR.findall(text)
+    if not matches and not explicit:
+        matches = re.findall(r"#(\d+)", text)
+    if not matches:
+        return None
+    number = int(matches[-1])
+    if number >= 2**63:
+        raise ValueError(f"PR number exceeds SQLite INTEGER range: #{matches[-1]}")
+    return number
+
+
+def lead_in_pr(lead: str) -> int | None:
+    # A lead-in ends at a colon with label text after it ("Ledger #339 owners (48): `Q-01").
+    head, colon, label = lead.partition(":")
+    if not colon or not label.strip(" \t\n`*") or re.search(r"[.;]\s", head):
+        return None
+    return pr_number(head)
+
+
+def source_records(content: str) -> Iterator[SourceRecord]:
+    for heading, line, raw_lines in ledger_items(content):
+        item = "\n".join(raw_lines)
+        tokens = list(record_tokens(item))
+        starts = list(record_starts(item, tokens))
+        heading_pr = pr_number(heading or "")
+        lead_pr = lead_in_pr(item[: tokens[starts[0][1]].start]) if starts else None
+        for (_, first, task), (end, stop, _) in pairwise([*starts, (len(item), len(tokens), None)]):
+            anchor = tokens[first].start
+            entry = item[anchor:end]
+            fields: dict[str, str] = {}
+            for token in tokens[first:stop]:
+                fields.setdefault(token.key, token.value)
+            # K3.2 excludes the prose cross-reference at line 524.
+            if fields.keys() == {"agent"} and ", as recorded in their own entries above" in entry:
+                continue
+            pr = pr_number(task or "") or pr_number(entry, explicit=True) or lead_pr or heading_pr
+            offset = item.count("\n", 0, anchor)
+            rounds, gate = fields.get("fix-rounds", ""), fields.get("gates-first-pass", "")
+            fix_rounds = int(rounds) if rounds.isdecimal() else None
+            # A stated outcome that is neither readable nor an unstated marker is kept unparsed.
+            unreadable = any(
+                value and not re.fullmatch(readable + "|" + UNSTATED, value)
+                for value, readable in ((rounds, r"\d+"), (gate, "[yn]"))
+            )
+            if fix_rounds is not None and fix_rounds >= 2**63:
+                raise ValueError(f"fix-rounds exceeds SQLite INTEGER range at line {line + offset}")
+            yield SourceRecord(
+                task,
+                pr,
+                f"#{pr}" if pr is not None else heading,
+                RecordFields(
+                    fields.get("agent"),
+                    fields.get("route"),
+                    fields.get("model"),
+                    fix_rounds,
+                    gate if gate in ("y", "n") else None,
+                ),
+                line + offset,
+                raw_lines[offset],
+                unreadable,
+            )
+
+
+def match_record_group(
+    known: list[TaskRecord],
+    active: list[TaskRecord],
+    incoming: list[SourceRecord],
+    commit: str | None,
+) -> list[TaskRecord]:
+    active_ids = {row.ordinal for row in active}
+    exact: dict[RecordFields, deque[TaskRecord]] = defaultdict(deque)
+    for prior in active + [row for row in known if row.ordinal not in active_ids]:
+        exact[prior.source.fields].append(prior)
+    matched = [
+        exact[source.fields].popleft() if exact[source.fields] else None for source in incoming
+    ]
+    used = {row.ordinal for row in matched if row is not None}
+    remaining = deque(row for row in active if row.ordinal not in used)
+    # A simultaneous count and field change leaves the unmatched identities uncertain.
+    ambiguous = bool(remaining) and None in matched and len(remaining) != matched.count(None)
+    if ambiguous:
+        for prior in remaining:
+            prior.ambiguous = True
+    current = []
+    for row, source in zip(matched, incoming, strict=True):
+        if row is None and remaining and not ambiguous:
+            row = remaining.popleft()
+        if row is None:
+            row = TaskRecord(source, len(known) + 1, commit, commit, ambiguous=ambiguous)
+            known.append(row)
+        else:
+            row.update(source, commit)
+        current.append(row)
+    return current
+
+
+def version_sources(content: bytes) -> Iterator[SourceRecord]:
+    # A line with bytes that are not UTF-8 becomes a gap row; it never matches a task identity.
+    escaped = content.decode("utf-8", errors="surrogateescape").splitlines()
+    damaged = {n for n, line in enumerate(escaped, 1) if re.search("[\udc80-\udcff]", line)}
+    text = content.decode("utf-8", errors="replace")
+    yield from (source for source in source_records(text) if source.line not in damaged)
+    lines = text.splitlines()
+    empty = RecordFields(None, None, None, None, None)
+    for line in sorted(damaged):
+        yield SourceRecord(None, None, None, empty, line, lines[line - 1])
+
+
+def rebuild_task_records(versions: Iterable[tuple[str | None, bytes]]) -> list[TaskRecord]:
+    known: dict[RecordKey, list[TaskRecord]] = defaultdict(list)
+    active: dict[RecordKey, list[TaskRecord]] = {}
+    previous = None
+    for commit, content in versions:
+        if content == previous:
+            continue
+        previous = content
+        incoming: dict[RecordKey, list[SourceRecord]] = defaultdict(list)
+        for source in version_sources(content):
+            incoming[source.task, source.context].append(source)
+        active = {
+            key: match_record_group(known[key], active.get(key, []), sources, commit)
+            for key, sources in incoming.items()
+        }
+    return [row for rows in known.values() for row in rows]
+
+
+def git_bytes(*command: str) -> bytes:
+    return subprocess.check_output(["git", *command])
+
+
+def git(*command: str) -> str:
+    return git_bytes(*command).decode("utf-8", errors="replace").strip()
+
+
+def resolve_commit(revision: str) -> str | None:
+    if revision.startswith("-"):
+        return None
+    try:
+        return git("rev-parse", "--verify", "--quiet", "--end-of-options", f"{revision}^{{commit}}")
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
+        return None
+
+
+def verification_history(revision: str) -> Iterator[tuple[str, bytes]]:
+    changes = git(
+        "log",
+        "--first-parent",
+        "--reverse",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--no-notes",
+        "--no-show-signature",
+        "--diff-merges=first-parent",
+        "--format=%H",
+        "--end-of-options",
+        revision,
+        "--",
+        ":(top,literal)VERIFICATION.md",
+    )
+    commit = ""
+    for line in changes.splitlines():
+        if line.startswith(":"):
+            _, mode, _, blob, _ = line.split(maxsplit=4)
+            content = git_bytes("cat-file", "blob", blob) if mode != "000000" else b""
+            yield commit, content
+        elif line:
+            commit = line
+
+
+class HistoryCommit(NamedTuple):
+    parents: list[str]
+    subject: str
+    body: str
+
+
+def reachable_commits(revision: str) -> dict[str, HistoryCommit]:
+    output = git(
+        "log",
+        "-z",
+        "--no-notes",
+        "--no-show-signature",
+        "--format=%H%x00%P%x00%s%x00%b",
+        "--end-of-options",
+        revision,
+        "--",
+    )
+    fields = iter(output.removesuffix("\0").split("\0"))
+    return {
+        sha: HistoryCommit(parents.split(), subject, body)
+        for sha, parents, subject, body in zip(fields, fields, fields, fields, strict=True)
+    }
+
+
+def first_parent_introductions(
+    revision: str, history: Mapping[str, HistoryCommit]
+) -> dict[str, tuple[int, str]]:
+    spine = []
+    cursor = revision
+    while cursor in history:
+        spine.append(cursor)
+        parents = history[cursor].parents
+        if not parents:
+            break
+        cursor = parents[0]
+    introductions: dict[str, tuple[int, str]] = {}
+    # Walking oldest to newest assigns each side-branch commit to its first introduction.
+    for index, commit in enumerate(reversed(spine)):
+        pending = [commit]
+        while pending:
+            sha = pending.pop()
+            if sha in history and sha not in introductions:
+                introductions[sha] = (index, commit)
+                pending.extend(history[sha].parents)
+    return introductions
+
+
+def main_first_parents(revision: str) -> set[str] | None:
+    tips = {
+        tip
+        for ref in ("refs/remotes/origin/main", "refs/heads/main")
+        if (tip := resolve_commit(ref)) is not None
+    }
+    if not tips:
+        return None
+    return set(
+        git("rev-list", "--first-parent", "--end-of-options", *sorted(tips), "--").splitlines()
+    )
+
+
+class Escape(NamedTuple):
+    sha: str
+    status: str
+    target_sha: str | None = None
+    pr: int | None = None
+    post_merge: bool | None = None
+    evidence: str | None = None
+
+
+def post_merge_revert(
+    revert: str,
+    target: str,
+    history: Mapping[str, HistoryCommit],
+    introductions: Mapping[str, tuple[int, str]],
+    *,
+    shallow: bool,
+) -> bool | None:
+    if target not in history:
+        return None if shallow else False
+    introduced_target, introduced_revert = introductions.get(target), introductions.get(revert)
+    if introduced_target is None or introduced_revert is None:
+        return None
+    revert_index, _ = introduced_revert
+    target_index, containing = introduced_target
+    parents = history[containing].parents
+    if shallow and not parents and target_index != revert_index:
+        return None
+    return target_index < revert_index
+
+
+def commit_escape(
+    sha: str,
+    history: Mapping[str, HistoryCommit],
+    introductions: Mapping[str, tuple[int, str]],
+    *,
+    shallow: bool,
+    mainline: set[str] | None,
+) -> Escape | None:
+    item = history[sha]
+    trailer = REVERT_TRAILER.search(item.body)
+    if trailer is None and not item.subject.lower().startswith("revert"):
+        return None
+    pr = pr_number(history[introductions[sha][1]].subject)
+    if trailer is None:
+        return Escape(sha, "candidate", pr=pr)
+    suffix = trailer[0].removeprefix("This reverts commit").split(maxsplit=1)
+    hint = suffix[0].rstrip(".,").lower() if suffix else ""
+    target = hint if hint in history else resolve_commit(hint) if GIT_SHA.fullmatch(hint) else None
+    if target is not None and not target.startswith(hint):
+        target = None
+    if target is None:
+        return Escape(sha, "unresolved-target", pr=pr, evidence=trailer[0])
+    post_merge = post_merge_revert(sha, target, history, introductions, shallow=shallow)
+    # A divergent tip can have a first-parent container that is still unmerged.
+    if post_merge:
+        post_merge = None if mainline is None else introductions[target][1] in mainline
+    return Escape(sha, "verified-revert", target, pr, post_merge)
+
+
+def store_escapes(db: sqlite3.Connection, escapes: Iterable[Escape]) -> None:
+    db.executemany(
+        """INSERT INTO escapes (sha, status, target_sha, pr, post_merge, evidence)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(sha) DO UPDATE SET target_sha=excluded.target_sha, pr=excluded.pr,
+             post_merge=excluded.post_merge,
+             status=CASE WHEN escapes.status='confirmed-escape' THEN escapes.status
+                         ELSE excluded.status END,
+             evidence=CASE WHEN escapes.status='confirmed-escape' THEN escapes.evidence
+                           ELSE excluded.evidence END""",
+        escapes,
+    )
+
+
+def import_records(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    revision = None
+    history: dict[str, HistoryCommit] = {}
+    escapes: list[Escape] = []
+    if args.files:
+        records = rebuild_task_records((None, file.read_bytes()) for file in args.files)
+    else:
+        requested = "origin/main" if args.rev is None else args.rev
+        revision = resolve_commit(requested)
+        if revision is None:
+            raise ValueError(f"unknown import revision: {requested}")
+        records = rebuild_task_records(verification_history(revision))
+        history = reachable_commits(revision)
+        introductions = first_parent_introductions(revision, history)
+        shallow = git("rev-parse", "--is-shallow-repository") == "true"
+        mainline = main_first_parents(revision)
+        escapes = [
+            escape
+            for sha in history
+            if (
+                escape := commit_escape(
+                    sha, history, introductions, shallow=shallow, mainline=mainline
+                )
+            )
+            is not None
+        ]
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("DELETE FROM task_records")
+    db.executemany(
+        "INSERT INTO task_records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (row.values() for row in records),
+    )
+    if revision is not None:
+        db.execute("DELETE FROM import_scope")
+        store_escapes(db, escapes)
+        known = {
+            row["sha"]
+            for row in db.execute("SELECT sha FROM escapes WHERE status='confirmed-escape'")
+        }
+        derived = {escape.sha for escape in escapes}
+        confirmed_only = (known & history.keys()) - derived
+        store_escapes(
+            db,
+            (
+                Escape(
+                    sha, "confirmed-escape", pr=pr_number(history[introductions[sha][1]].subject)
+                )
+                for sha in confirmed_only
+            ),
+        )
+        db.execute("INSERT INTO import_scope VALUES (?, NULL)", (revision,))
+        db.executemany(
+            "INSERT INTO import_scope VALUES (?, ?)",
+            ((revision, sha) for sha in sorted(derived | confirmed_only)),
+        )
+    db.commit()
+    emit({"ok": True, "revision": revision, "tasks": len(records)})
+
+
+def imported_revision(db: sqlite3.Connection) -> str | None:
+    row = db.execute("SELECT revision FROM import_scope WHERE sha IS NULL").fetchone()
+    return str(row["revision"]) if row is not None else None
+
+
+def escape_is_reachable(sha: str, revision: str) -> bool:
+    if FULL_GIT_SHA.fullmatch(revision) is None:
+        raise ValueError("stored import revision must be a full Git commit SHA")
+    try:
+        git_bytes("merge-base", "--is-ancestor", "--end-of-options", sha, revision)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
+        return False
+    return True
+
+
+def link_escape(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    if args.confirm != (args.evidence is not None) or (args.confirm and not args.evidence.strip()):
+        raise ValueError("confirming an escape requires --confirm and nonblank --evidence")
+    if GIT_SHA.fullmatch(args.sha) is None:
+        raise ValueError("link-escape requires a Git commit SHA")
+    sha = resolve_commit(args.sha.lower())
+    if sha is None or not sha.startswith(args.sha.lower()):
+        raise ValueError("unknown escape commit")
+    if not args.confirm:
+        existing = db.execute("SELECT * FROM escapes WHERE sha=?", (sha,)).fetchone()
+        if existing is None:
+            raise ValueError("unknown escape")
+        emit(dict(existing))
+        return
+
+    revision = imported_revision(db)
+    reachable = revision is not None and escape_is_reachable(sha, revision)
+    db.execute("BEGIN IMMEDIATE")
+    if imported_revision(db) != revision:
+        raise ValueError("imported revision changed during escape confirmation; retry link-escape")
+    db.execute("INSERT OR IGNORE INTO escapes (sha, status) VALUES (?, 'confirmed-escape')", (sha,))
+    if reachable:
+        db.execute("INSERT OR IGNORE INTO import_scope VALUES (?, ?)", (revision, sha))
+    db.execute(
+        "UPDATE escapes SET status='confirmed-escape', evidence=? WHERE sha=?", (args.evidence, sha)
+    )
+    result = dict(db.execute("SELECT * FROM escapes WHERE sha=?", (sha,)).fetchone())
+    db.commit()
+    if revision is None:
+        result["warning"] = (
+            "No revision has been imported, so report will not count this escape "
+            "until import-records --rev runs."
+        )
+    emit(result)
+
+
+def escape_counts(db: sqlite3.Connection) -> dict[str, object]:
+    counts = dict.fromkeys(
+        ("candidate", "verified-revert", "unresolved-target", "confirmed-escape"), 0
+    )
+    by_merge = dict.fromkeys(("true", "false", "null"), 0)
+    for row in db.execute(
+        "SELECT status, post_merge, count(*) AS total FROM escapes JOIN import_scope USING (sha) "
+        "GROUP BY status, post_merge"
+    ):
+        counts[row["status"]] += row["total"]
+        if row["status"] == "verified-revert":
+            labels = {1: "true", 0: "false", None: "null"}
+            by_merge[labels[row["post_merge"]]] = row["total"]
+    return {**counts, "verified_by_post_merge": by_merge}
+
+
+def owner_route_switches(db: sqlite3.Connection) -> Iterator[dict[str, str]]:
+    for row in db.execute(
+        """SELECT decisions.run, id, policy, json_extract(payload, '$.policy_sha256') AS digest
+           FROM decisions LEFT JOIN dispatch_policies USING (run)
+           WHERE json_extract(payload, '$.action')='owner-route-switch'
+           ORDER BY decisions.run, revision, id"""
+    ):
+        policy = row["policy"]
+        linked = (
+            policy is not None
+            and hashlib.sha256(policy.encode("utf-8")).hexdigest() == row["digest"]
+        )
+        yield {"run": row["run"], "id": row["id"], "status": "linked" if linked else "unlinked"}
+
+
+def record_report(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    db.execute("BEGIN")
+    routes = [
+        dict(row)
+        for row in db.execute(
+            """SELECT coalesce(route,'unknown') AS route, count(*) AS tasks,
+                  avg(gates_first_pass='y') AS first_pass_rate, avg(fix_rounds) AS mean_fix_rounds,
+                  count(CASE WHEN fix_rounds > 3 THEN 1 END) AS above_three
+           FROM task_records GROUP BY 1 ORDER BY 1"""
+        )
+    ]
+    quality = dict(
+        db.execute(
+            "SELECT coalesce(sum(unparsed),0) AS unparsed, coalesce(sum(ambiguous),0) AS ambiguous "
+            "FROM task_records"
+        ).fetchone()
+    )
+    revision = imported_revision(db)
+    escapes, switches = escape_counts(db), list(owner_route_switches(db))
+    db.commit()
+    if args.json:
+        emit(
+            {
+                "revision": revision,
+                "routes": routes,
+                "escapes": escapes,
+                **quality,
+                "owner_route_switches": switches,
+            }
+        )
+        return
+    print("Route | Tasks | First-pass rate | Mean fix rounds | Above 3 rounds")
+    for row in routes:
+        print(" | ".join("—" if value is None else str(value) for value in row.values()))
+    for name, value in {**escapes, **quality}.items():
+        print(f"{name}: {value}")
+    for switch in switches:
+        print(f"{switch['run']} · {switch['id']} · {switch['status']}")
+
+
 def project_database() -> Path:
     common = subprocess.check_output(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True
@@ -1240,10 +2041,10 @@ def project_database() -> Path:
 def approval_card(args: argparse.Namespace) -> None:
     """Read current document bytes and Git context without starting a run."""
 
-    def git(*command: str) -> str:
-        return subprocess.check_output(["git", *command], text=True).strip()
+    def git_text(*command: str) -> str:
+        return git_bytes(*command).decode().strip()
 
-    root = Path(git("rev-parse", "--show-toplevel")).resolve(strict=True)
+    root = Path(git_text("rev-parse", "--show-toplevel")).resolve(strict=True)
     files = {key: Path(getattr(args, key)).resolve(strict=True) for key in ("spec", "plan")}
     if any(not path.is_relative_to(root) for path in files.values()):
         raise ValueError("approval documents must belong to the current project checkout")
@@ -1251,12 +2052,12 @@ def approval_card(args: argparse.Namespace) -> None:
         {
             "checkout": str(root),
             "ledger": str(args.db or project_database()),
-            "candidate": git("rev-parse", "HEAD"),
-            "base_sha": git("rev-parse", "--verify", "origin/main"),
-            "branch": git("branch", "--show-current"),
+            "candidate": git_text("rev-parse", "HEAD"),
+            "base_sha": git_text("rev-parse", "--verify", "origin/main"),
+            "branch": git_text("branch", "--show-current"),
             "target": "origin/main",
-            "cached_target": git("rev-parse", "--verify", "origin/main"),
-            "dirty": bool(git("status", "--porcelain")),
+            "cached_target": git_text("rev-parse", "--verify", "origin/main"),
+            "dirty": bool(git_text("status", "--porcelain")),
             "documents": {
                 key: {
                     "path": str(path.relative_to(root)),
@@ -1310,6 +2111,17 @@ def add_settlement_commands(sub: argparse._SubParsersAction[argparse.ArgumentPar
         merged.add_argument(field)
 
 
+def add_record_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    sources = sub.add_parser("import-records").add_mutually_exclusive_group()
+    sources.add_argument("--rev")
+    sources.add_argument("--files", nargs="+", type=Path)
+    link = sub.add_parser("link-escape")
+    link.add_argument("sha")
+    link.add_argument("--confirm", action="store_true")
+    link.add_argument("--evidence")
+    sub.add_parser("report").add_argument("--json", action="store_true")
+
+
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", type=Path)
@@ -1336,11 +2148,13 @@ def arguments() -> argparse.Namespace:
     attempt.add_argument("reserve", type=int)
     attempt.add_argument("spec")
     attempt.add_argument("plan")
+    attempt.add_argument("--role", choices=("builder", "reviewer"), required=True)
     sub.add_parser("recover").add_argument("run")
     status = sub.add_parser("status")
     status.add_argument("run")
     status.add_argument("--text", action="store_true")
     add_settlement_commands(sub)
+    add_record_commands(sub)
     metered = sub.add_parser("metered-policy")
     metered.add_argument("run")
     metered.add_argument("policy", type=Path)
@@ -1374,6 +2188,9 @@ def main() -> int:
         "metered-policy": add_metered_policy,
         "set-budget": set_budget,
         "set-deadline": set_deadline,
+        "import-records": import_records,
+        "link-escape": link_escape,
+        "report": record_report,
     }
     try:
         args = arguments()

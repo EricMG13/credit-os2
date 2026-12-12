@@ -14,7 +14,7 @@ REDIRECT = json.dumps({"choice": "x", "reason": "assumptions hold", "revalidated
 
 def settled_across_pause_resume(db: Path) -> None:
     assert call(db, "start", "r1", "s", "p", "1000", "2").returncode == 0
-    assert call(db, "launch", "r1", "a1", "1", "10", "s", "p").returncode == 0
+    assert call(db, "launch", "r1", "a1", "1", "10", "s", "p", "--role", "builder").returncode == 0
     assert call(db, "decision", "r1", "P-1", "1", PAUSE).returncode == 0
     assert call(db, "decision", "r1", "R-1", "2", RESUME).returncode == 0
     assert call(db, "settle", "r1", "a1", "5").returncode == 0
@@ -59,7 +59,8 @@ def test_redirecting_pause_resume_supersedes_but_plain_and_note_do_not(tmp_path:
         assert (
             call(db, "decision", "r1", "D-5", "1", '{"kind":"owner","choice":"c"}').returncode == 0
         )
-        assert call(db, "launch", "r1", "a1", "2", "10", "s", "p").returncode == 0
+        launched = call(db, "launch", "r1", "a1", "2", "10", "s", "p", "--role", "builder")
+        assert launched.returncode == 0
         assert call(db, "decision", "r1", "D-6", "2", mid).returncode == 0
         assert call(db, "note", "r1", "N-1", "3", '{"kind":"note","reason":"n"}').returncode == 0
         assert call(db, "decision", "r1", "R-1", "3", last).returncode == 0

@@ -24,7 +24,10 @@ def _ledger(tmp_path: Path, setup: Callable[[sqlite3.Connection], object] | None
     path = tmp_path / "l.sqlite"
     with connect(path) as db:
         start_run(db, argparse.Namespace(run="r", spec="s", plan="p", cap=100000, workers=2))
-        db.execute("INSERT INTO attempts VALUES('r','a',1,'active',100,NULL)")
+        db.execute(
+            "INSERT INTO attempts(run,id,revision,state,reserved,settled) "
+            "VALUES('r','a',1,'active',100,NULL)"
+        )
         if setup:
             setup(db)
     return path

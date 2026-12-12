@@ -13,9 +13,9 @@ changed between the commit it last adapted (base) and the commit being downloade
     python tools/work_pc_delta.py plan --new <download> --adapted <copy>  # on the work PC
 
 Each pack goes to docs/work-pc/syncs/<NNN>_<date>_<base>-<head>/ (CHANGES.md, changes.patch,
-SYNC.json); packs chain, each starting where the previous one ended. NNN is one more than
-the highest number ever issued (manifest.json keeps it as last_pack), so numbers never
-repeat after `prune` removes packs older than the retention window. manifest.json holds
+SYNC.json); packs chain, each starting where the previous one ended. By default, NNN is
+one more than the highest number ever issued (manifest.json keeps it as last_pack).
+`generate --number N` can select a higher number explicitly. manifest.json holds
 the git blob hash of every file at the latest head, so `check` (no git needed) shows
 whether a downloaded copy matches it, i.e. whether the packs cover everything. `plan`
 sorts every file into copy, delete, merge or keep by comparing the download and the
@@ -34,9 +34,11 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from pathlib import Path
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 PACK_DIR = "docs/work-pc"
@@ -53,6 +55,7 @@ SKIPPED_DIRS = {
 }
 SCOPE = ("--", ".", f":(exclude){PACK_DIR}")
 PACK_NAME = re.compile(r"^(\d{3,})_(\d{4}-\d{2}-\d{2})_")
+ATTRIBUTE_PATTERN = re.compile(r'"((?:[^"\\]|\\.)*)"(?=\s|$)|(\S+)', re.ASCII)
 KEEP_DAYS = 14
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 SPLIT_BYTES = 64 * 1024 * 1024  # split a patch at/above this into parts no larger than this
@@ -207,7 +210,7 @@ def merged_changes(root: Path, base: str, head: str) -> list[str]:
         "--first-parent",
         "--reverse",
         "--date=short",
-        "--format=%h%x1f%ad%x1f%s%x1f%b%x1e",
+        "--format=%H%x1f%ad%x1f%s%x1f%b%x1e",
         f"{base}..{head}",
     )
     lines = ["## Changes merged to main (oldest first)", ""]
@@ -219,7 +222,7 @@ def merged_changes(root: Path, base: str, head: str) -> list[str]:
             if subject.startswith("Merge pull request") and title
             else subject
         )
-        lines.append(f"- `{sha}` {date} {named}")
+        lines.append(f"- `{sha[:9]}` {date} {named}")
     return [*lines, ""] if len(lines) > 2 else [*lines, "None.", ""]
 
 
@@ -282,17 +285,24 @@ def split_patch(data: bytes) -> list[bytes] | None:
     return [data[start : start + SPLIT_BYTES] for start in range(0, len(data), SPLIT_BYTES)]
 
 
+def parse_pack_name(name: str) -> tuple[int, date] | None:
+    """Return the number and calendar date encoded at the start of a pack name."""
+    match = PACK_NAME.match(name)
+    if not match:
+        return None
+    try:
+        return int(match[1]), date.fromisoformat(match[2])
+    except ValueError:
+        return None
+
+
 def packs(syncs: Path) -> tuple[list[tuple[int, date, Path]], list[Path]]:
     """Pack folders as (number, date, folder), and the entries not named like a pack."""
     named, other = [], []
     for entry in sorted(syncs.iterdir()) if syncs.is_dir() else []:
-        match = PACK_NAME.match(entry.name)
-        try:
-            day = date.fromisoformat(match[2]) if match and entry.is_dir() else None
-        except ValueError:
-            day = None
-        if match and day:
-            named.append((int(match[1]), day, entry))
+        parsed = parse_pack_name(entry.name)
+        if parsed is not None and entry.is_dir():
+            named.append((*parsed, entry))
         else:
             other.append(entry)
     return named, other
@@ -306,24 +316,29 @@ def last_pack_number(root: Path) -> int:
     return max([int(recorded.get("last_pack", 0)), *present])
 
 
+def expired(named: list[tuple[int, date, Path]], keep_days: int, today: date) -> list[Path]:
+    """Select expired packs in input order, retaining the highest number."""
+    newest = max((number for number, _, _ in named), default=0)
+    return [
+        folder
+        for number, day, folder in named
+        if number != newest and (today - day).days > keep_days
+    ]
+
+
 def prune(root: Path, keep_days: int, today: date, dry_run: bool) -> list[str]:
     """Remove packs dated more than keep_days before today; never the newest pack."""
     if keep_days < 0:
         raise SystemExit("--keep-days must be 0 or more")
     named, other = packs(root / PACK_DIR / "syncs")
-    newest = max((number for number, _, _ in named), default=0)
-    expired = [
-        folder
-        for number, day, folder in named
-        if number != newest and (today - day).days > keep_days
-    ]
-    report = [f"{'would remove' if dry_run else 'removed'} {folder.name}" for folder in expired]
+    to_remove = expired(named, keep_days, today)
+    report = [f"{'would remove' if dry_run else 'removed'} {folder.name}" for folder in to_remove]
     report += [f"left alone (not NNN_YYYY-MM-DD_...): {entry.name}" for entry in other]
     if not dry_run:
-        for folder in expired:
+        for folder in to_remove:
             shutil.rmtree(folder)
-    summary = f"prune: {len(expired)} {'to remove' if dry_run else 'removed'}"
-    kept = f"{len(named) - len(expired)} kept, {len(other)} left alone"
+    summary = f"prune: {len(to_remove)} {'to remove' if dry_run else 'removed'}"
+    kept = f"{len(named) - len(to_remove)} kept, {len(other)} left alone"
     return [*report, f"{summary}, {kept}; window {keep_days} days before {today.isoformat()}"]
 
 
@@ -340,12 +355,18 @@ def _write_text_atomic(path: Path, text: str) -> None:
         raise
 
 
-def write_pack(root: Path, base: str, head: str) -> Path:
+def write_pack(root: Path, base: str, head: str, number: int | None = None) -> Path:
+    previous = last_pack_number(root)
+    if number is None:
+        number = previous + 1
+    elif number <= previous:
+        raise SystemExit(
+            f"--number {number} must exceed the highest existing pack number {previous}"
+        )
     changes = file_changes(root, base, head)
     commit_date = git(root, "log", "-1", "--format=%cI", head).strip()
     syncs = root / PACK_DIR / "syncs"
     syncs.mkdir(parents=True, exist_ok=True)
-    number = last_pack_number(root) + 1
     out = syncs / f"{number:03d}_{commit_date[:10]}_{base[:7]}-{head[:7]}"
     sync = {
         "base": base,
@@ -370,7 +391,18 @@ def write_pack(root: Path, base: str, head: str) -> Path:
         (stage / "CHANGES.md").write_text("\n".join(body + file_section(changes)), encoding="utf-8")
         # The patch is written as git printed it: text mode turns a CRLF line's CR into a bare LF.
         patch = subprocess.run(
-            ["git", "-c", "core.quotePath=false", "diff", "-M", "--binary", base, head, *SCOPE],
+            [
+                "git",
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "-M",
+                "--binary",
+                "--full-index",
+                base,
+                head,
+                *SCOPE,
+            ],
             check=False,
             cwd=root,
             capture_output=True,
@@ -460,22 +492,117 @@ def local_files(folder: Path) -> dict[str, Path]:
     return found
 
 
+class UnsupportedArchiveAttributes(Exception):
+    """An extracted tree uses a CRLF rule outside the supported literal root paths."""
+
+
+def archive_attribute_rules(path: Path) -> list[tuple[str, set[str]]]:
+    """Split rules on LF and treat CR as whitespace within each line."""
+    rules = []
+    data = path.read_bytes().removeprefix(b"\xef\xbb\xbf")
+    for raw in data.split(b"\n"):
+        line = raw.decode("utf-8", errors="surrogateescape").lstrip(" \t\r")
+        if line.startswith("#"):
+            continue
+        match = ATTRIBUTE_PATTERN.match(line)
+        if match is not None:
+            pattern = match[1] if match[1] is not None else match[2]
+            attributes = set(re.findall(r"\S+", line[match.end() :], flags=re.ASCII))
+            rules.append((pattern, attributes))
+    return rules
+
+
+def archive_rule_may_match(pattern: str, relative: PurePosixPath) -> bool:
+    # Git supports escapes, POSIX character classes, and **/ matching zero directories.
+    # fnmatch cannot rule out a match in those cases.
+    if any(token in pattern for token in ("\\", "[:", "[^", "**/")):
+        return True
+    target = relative.as_posix() if "/" in pattern else relative.name
+    return fnmatchcase(
+        target.encode("utf-8", "surrogateescape"),
+        pattern.removeprefix("/").encode("utf-8", "surrogateescape"),
+    )
+
+
+def archive_attribute_names(attributes: set[str]) -> set[str]:
+    return {attribute.lstrip("-!").partition("=")[0] for attribute in attributes}
+
+
+def archive_crlf_paths(files: dict[str, Path]) -> set[str]:
+    """Accept literal root CRLF rules only when no applicable rule can alter them."""
+    root = ".gitattributes"
+    rules_by_file = {
+        name: archive_attribute_rules(path) for name, path in files.items() if path.name == root
+    }
+    root_patterns = Counter(pattern for pattern, _ in rules_by_file.get(root, []))
+    sensitive = {"text", "eol", "binary", "crlf"} | {
+        pattern.removeprefix("[attr]") for pattern in root_patterns if pattern.startswith("[attr]")
+    }
+    crlf_paths = {}
+    for name, rules in rules_by_file.items():
+        for pattern, attributes in rules:
+            if "eol=crlf" not in attributes:
+                continue
+            conflicting = archive_attribute_names(attributes - {"text", "eol=crlf"}) & sensitive
+            if (
+                name != root
+                or any(char in pattern for char in "*?[!\\")
+                or root_patterns[pattern] != 1
+                or conflicting
+            ):
+                raise UnsupportedArchiveAttributes(
+                    f"{files[name]}: unsupported eol=crlf pattern {pattern!r}"
+                )
+            crlf_paths[pattern.removeprefix("/")] = pattern
+
+    for name, literal in crlf_paths.items():
+        target = PurePosixPath(name)
+        for directory in target.parents:
+            source = (directory / root).as_posix()
+            relative = target.relative_to(directory)
+            for pattern, attributes in rules_by_file.get(source, []):
+                if source == root and pattern == literal:
+                    continue
+                if archive_attribute_names(attributes) & sensitive and archive_rule_may_match(
+                    pattern, relative
+                ):
+                    raise UnsupportedArchiveAttributes(
+                        f"{files[source]}: rule {pattern!r} overlaps eol=crlf path {name!r}"
+                    )
+    return set(crlf_paths)
+
+
+def comparison_hash(path: Path, expected: str | None, crlf: bool) -> str:
+    """Prefer an exact base match, otherwise compare attributed files in LF form."""
+    data = path.read_bytes()
+    actual = blob_hash(data)
+    if crlf and actual != expected and b"\r\n" in data:
+        return blob_hash(data.replace(b"\r\n", b"\n"))
+    return actual
+
+
 def check(folder: Path, record_path: Path) -> list[str]:
     """Files in folder that differ from, are missing from, or are absent in the manifest."""
     expected: dict[str, str] = json.loads(record_path.read_text(encoding="utf-8"))["files"]
     found = local_files(folder)
+    crlf_paths = archive_crlf_paths(found)
     report = [
         f"differs  {name}"
         for name in sorted(expected.keys() & found.keys())
-        if blob_hash(found[name].read_bytes()) != expected[name]
+        if comparison_hash(found[name], expected[name], name in crlf_paths) != expected[name]
     ]
     report += [f"missing  {name}" for name in sorted(expected.keys() - found.keys())]
     report += [f"extra    {name}" for name in sorted(found.keys() - expected.keys())]
     return report
 
 
-def hashes(folder: Path) -> dict[str, str]:
-    return {name: blob_hash(path.read_bytes()) for name, path in local_files(folder).items()}
+def comparison_hashes(
+    files: dict[str, Path], base: dict[str, str], crlf_paths: set[str]
+) -> dict[str, str]:
+    return {
+        name: comparison_hash(path, base.get(name), name in crlf_paths)
+        for name, path in files.items()
+    }
 
 
 def plan_action(base: str | None, new: str | None, adapted: str | None) -> str | None:
@@ -490,7 +617,10 @@ def plan_action(base: str | None, new: str | None, adapted: str | None) -> str |
 def plan(new: Path, adapted: Path, base_record: Path) -> list[str]:
     """Each path the update touches or the work PC adapted, with its action, merges first."""
     base: dict[str, str] = json.loads(base_record.read_text(encoding="utf-8"))["files"]
-    downloaded, local = hashes(new), hashes(adapted)
+    new_files, adapted_files = local_files(new), local_files(adapted)
+    new_rules, adapted_rules = archive_crlf_paths(new_files), archive_crlf_paths(adapted_files)
+    downloaded = comparison_hashes(new_files, base, new_rules)
+    local = comparison_hashes(adapted_files, base, adapted_rules)
     rows: dict[str, list[str]] = {"merge": [], "copy": [], "delete": [], "keep": []}
     for name in sorted(base.keys() | downloaded.keys() | local.keys()):
         action = plan_action(base.get(name), downloaded.get(name), local.get(name))
@@ -500,7 +630,7 @@ def plan(new: Path, adapted: Path, base_record: Path) -> list[str]:
     return [line for found in rows.values() for line in found] + [f"plan: {counts}"]
 
 
-def generate(root: Path, base_ref: str | None, head_ref: str) -> str:
+def generate(root: Path, base_ref: str | None, head_ref: str, number: int | None = None) -> str:
     head = resolve(root, head_ref, head_ref)
     record = root / PACK_DIR / "manifest.json"
     if base_ref is None:
@@ -511,7 +641,7 @@ def generate(root: Path, base_ref: str | None, head_ref: str) -> str:
     # Only pack commits since the last pack (e.g. the pack's own commit): nothing to list.
     if run_git(root, "diff", "--quiet", base, head, *SCOPE).returncode == 0:
         return f"nothing to do: no change outside {PACK_DIR} since {base[:12]}"
-    out = write_pack(root, base, head)
+    out = write_pack(root, base, head, number=number)
     return f"wrote {out.relative_to(root).as_posix()}"
 
 
@@ -521,6 +651,7 @@ def main(argv: list[str] | None = None) -> int:
     make = commands.add_parser("generate", help="write the next pack (needs git)")
     make.add_argument("--base", help="commit or date the work PC last adapted")
     make.add_argument("--head", default="origin/main", help="commit being downloaded")
+    make.add_argument("--number", type=int, help="pack number above the highest existing number")
     verify = commands.add_parser("check", help="compare a folder with manifest.json")
     verify.add_argument("folder", type=Path, help="the downloaded or adapted copy")
     verify.add_argument(
@@ -549,18 +680,23 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(prune(root, args.keep_days, datetime.now(UTC).date(), args.dry_run)))
         return 0
     if args.command == "generate":
-        print(generate(root, args.base, args.head))
+        print(generate(root, args.base, args.head, number=args.number))
         return 0
-    if args.command == "plan":
-        record = args.base_manifest or args.adapted / PACK_DIR / "manifest.json"
+    try:
+        if args.command == "plan":
+            record = args.base_manifest or args.adapted / PACK_DIR / "manifest.json"
+            if not record.is_file():
+                parser.error(
+                    f"{record} not found: pass --base-manifest (see docs/work-pc/README.md)"
+                )
+            print("\n".join(plan(args.new, args.adapted, record)))
+            return 0
+        record = args.manifest or args.folder / PACK_DIR / "manifest.json"
         if not record.is_file():
-            parser.error(f"{record} not found: pass --base-manifest (see docs/work-pc/README.md)")
-        print("\n".join(plan(args.new, args.adapted, record)))
-        return 0
-    record = args.manifest or args.folder / PACK_DIR / "manifest.json"
-    if not record.is_file():
-        parser.error(f"{record} not found: pass --manifest (see docs/work-pc/README.md)")
-    report = check(args.folder, record)
+            parser.error(f"{record} not found: pass --manifest (see docs/work-pc/README.md)")
+        report = check(args.folder, record)
+    except UnsupportedArchiveAttributes as error:
+        parser.error(str(error))
     print("\n".join(report) or "identical to the manifest: the packs cover every change")
     return 1 if report else 0
 

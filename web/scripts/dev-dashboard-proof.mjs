@@ -28,7 +28,7 @@ function seedClaude() {
   const run = "claude-hook-fixture";
   const attempt = "claude-review";
   ledger("start", run, "fixture-spec", "fixture-plan", "0", "2");
-  ledger("launch", run, attempt, "1", "0", "fixture-spec", "fixture-plan");
+  ledger("launch", run, attempt, "1", "0", "fixture-spec", "fixture-plan", "--role", "builder");
   execFileSync(
     python,
     [
@@ -75,7 +75,17 @@ function seed() {
       JSON.stringify({ kind, summary, recommendation: "Match fiscal periods." }),
     );
   }
-  ledger("launch", "coverage-delivery", "worker-1", "1", "0", "fixture-spec", "fixture-plan");
+  ledger(
+    "launch",
+    "coverage-delivery",
+    "worker-1",
+    "1",
+    "0",
+    "fixture-spec",
+    "fixture-plan",
+    "--role",
+    "builder",
+  );
   execFileSync(
     python,
     [
@@ -105,13 +115,15 @@ async function ready(server) {
 async function proveRecovery(page, url, channel) {
   const run = `recovery-${channel}`;
   ledger("start", run, "fixture-spec", "fixture-plan", "0", "1");
-  assert.throws(() => ledger("launch", run, "writer-1", "1", "0", "wrong", "wrong"));
+  assert.throws(() =>
+    ledger("launch", run, "writer-1", "1", "0", "wrong", "wrong", "--role", "builder"),
+  );
   await page.goto(`${url}?run=${run}`);
   await page.getByRole("link", { name: "Run progress · launch rejected" }).waitFor();
   if (out) await page.screenshot({ path: join(out, `${channel}-rejected.png`), fullPage: true });
   await page.getByText("writer-1 · Launch rejected before worker start", { exact: true }).waitFor();
   assert.equal(await page.getByRole("heading", { name: "writer-1", exact: true }).count(), 0);
-  ledger("launch", run, "writer-1", "1", "0", "fixture-spec", "fixture-plan");
+  ledger("launch", run, "writer-1", "1", "0", "fixture-spec", "fixture-plan", "--role", "builder");
   await page.clock.fastForward(10500);
   await page.getByRole("heading", { name: "writer-1", exact: true }).waitFor();
   assert.equal(await page.locator(".launch-notice").count(), 0);

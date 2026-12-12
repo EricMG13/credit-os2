@@ -15,6 +15,7 @@ React 19.3, Tailwind 4.3, a `file://` page, and a content security policy that f
 | flowbite-react.com/docs/components | Alternative base components | npm package | Unread: the page returned 429 |
 | preline.co/blocks | None planned | Global JavaScript plugin | Poor: plugin model, and the pages read returned 404 |
 | ant.design/components/grid | None planned | npm package | Avoid: default runtime CSS-in-JS breaks `style-src 'self'`. Its static `zeroRuntime` mode was not tried |
+| github.com/vercel-labs/web-interface-guidelines | Desktop review checklist | Adapted from commit `434b7f9` (read 2026-12-12) | MIT |
 
 ## Rules for taking a component
 

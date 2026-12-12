@@ -1,10 +1,10 @@
-# Default gitleaks rules plus two path allowlists. These directories hold generated
-# digest maps (43 hex-digest findings, none a credential). The path form is kept for
-# simplicity, at the cost of not scanning anything else placed under them.
+# Default gitleaks rules plus two allowlist entries. The first excludes two
+# directories of generated digest maps. The second suppresses only
+# generic-api-key matches for reviewer fixture cohort digests (D549).
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "generated file-name to sha digest maps"
 paths = [
   # Generated manifests and audit baselines: file name -> sha digest, no credentials.
@@ -12,3 +12,11 @@ paths = [
   # Retained audit evidence: file name -> sha digest maps, no credentials.
   '''^docs/audit/2026-11-16-final/''',
 ]
+
+[[allowlists]]
+description = "reviewer fixtures: sha256 cohort digests under the cohort_key field (D549)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^tests/fixtures/dev_route/''']
+regexes = ['''^cohort_key(?:_builder|_reviewer)?"\s*:\s*"[0-9a-f]{64}"''']

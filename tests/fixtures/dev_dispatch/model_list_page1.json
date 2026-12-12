@@ -1,0 +1,44 @@
+{
+  "data": [
+    {
+      "id": "gpt-6.2-sol",
+      "model": "gpt-6.2-sol",
+      "displayName": "fixture gpt-6.2-sol",
+      "description": "fixture catalogue entry (T2 answer key)",
+      "hidden": false,
+      "isDefault": true,
+      "defaultReasoningEffort": "medium",
+      "supportedReasoningEfforts": [
+        {"reasoningEffort": "low", "description": "fixture"},
+        {"reasoningEffort": "medium", "description": "fixture"},
+        {"reasoningEffort": "high", "description": "fixture"},
+        {"reasoningEffort": "xhigh", "description": "fixture"}
+      ],
+      "additionalSpeedTiers": [],
+      "defaultServiceTier": null,
+      "serviceTiers": [
+        {"id": "priority", "name": "fixture priority", "description": "fixture tier entry"},
+        {"id": "ultrafast", "name": "fixture ultrafast", "description": "fixture tier entry"}
+      ]
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "model": "gpt-6.3-astra",
+      "displayName": "fixture gpt-6.3-astra",
+      "description": "fixture catalogue entry (T2 answer key)",
+      "hidden": false,
+      "isDefault": false,
+      "defaultReasoningEffort": "medium",
+      "supportedReasoningEfforts": [
+        {"reasoningEffort": "medium", "description": "fixture"},
+        {"reasoningEffort": "high", "description": "fixture"}
+      ],
+      "additionalSpeedTiers": [],
+      "defaultServiceTier": null,
+      "serviceTiers": [
+        {"id": "priority", "name": "fixture priority", "description": "fixture tier entry"}
+      ]
+    }
+  ],
+  "nextCursor": "fixture-cursor-page-2"
+}

@@ -1,0 +1,1 @@
+{"client": "codex", "max_attempt_seconds": 600, "routes": [{"effort": "medium", "model": "gpt-6-luna"}, {"effort": "medium", "model": "gpt-6.1-terra"}, {"effort": "high", "model": "gpt-6.2-sol"}, {"effort": "xhigh", "model": "gpt-6.2-sol"}, {"effort": "high", "model": "gpt-6.3-astra"}], "unmetered": true}

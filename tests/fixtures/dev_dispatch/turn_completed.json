@@ -1,0 +1,12 @@
+{
+  "method": "turn/completed",
+  "params": {
+    "threadId": "thread-fixture-1",
+    "turn": {
+      "id": "turn-fixture-1",
+      "status": "completed",
+      "durationMs": 1000,
+      "items": [{"id": "item-fixture-1", "type": "agentMessage", "text": "Ready"}]
+    }
+  }
+}

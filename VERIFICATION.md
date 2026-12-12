@@ -11,6 +11,220 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Fidelity:** scratch harness rendering the real `Feed`, `ModuleSteps` and `Pipeline` on the candidate tree; Impeccable motion capture of the module handoff and the run finish, normal and reduced (1000×760); Web Animations checks of page load, collapsed disclosure and interruption. Motion reviewer: ship.
 - Feed entry + state settle: agent=mx-feature fix-rounds=1 gates-first-pass=y
 - Not verified: the connected app with a real live run; Dark and Dim themes; full web suite. Lows parked: marker glyph contrast for ~33 ms mid-transition, labels switch ahead of the fill, instant node reflow undocumented; pre-existing 180 ms `::after` ring curve goes to the owner.
+## 2026-12-12 — Factory gaps Plan 3, PR C2 (T3): run record import, escapes and outcome report
+
+Branch `claude/fg3-c2-run-record`. Commits:
+- `8b179fdc0`: answer keys, built by the reviewer.
+- `a1d329e17`: the build.
+- `22b5454c4`: fix round 1.
+- `b93b6e785`: fixes for sweep defects D1 and D2.
+- `1a08b16b0`: the pre-merge root-cause fixes.
+
+Main `141e702c7` is merged in (latest merge).
+
+What it does:
+- `dev_ledger.py import-records` rebuilds `task_records` from the `VERIFICATION.md` versions on the revision's first-parent line. It keeps identity across versions and records corrections, trims and ambiguity. Rows it cannot parse, and damaged lines, stay as unparsed rows.
+- It classifies revert escapes across all reachable history. `post_merge` comes from main's first-parent line and is NULL when containment is unknown.
+- It links owner route switches to the stored policy bytes.
+- `link-escape` confirms an escape, and `report` prints the outcome counts.
+
+Answer keys:
+- K3.1–K3.4, K3.8b, K3.15, K3.16 and K3.18 pass unedited.
+- K3.4 ran under ruling R-T3-K34 in this full clone: 1 passed, not skipped, exit 0.
+- Full real-history import into a temporary database: exit 0 in about 8 s.
+
+Reviews:
+- Task review: Sol xhigh, `mx-precise` and `mx-adversary` raised eight findings (Medium and Low). Fix round 1 closed them all.
+- Confidence review: clean.
+- Rewrite tournament: the incumbent holds.
+- Sweep discover: found D1 and D2 (Low). Both fixed.
+- Pre-merge (D539), three reviewers, seven Mediums in total:
+  - Fable 5.2 `mx-architect`: PM-C2-01.
+  - Astra high: C2-01 (192 rows had the wrong PR), C2-02 and C2-03.
+  - Gemini neon-xhigh: G1 and G2.
+  - CI separately caught a path-load regression in `test_sweep_t1_budget_deadline`.
+  - Root-cause round: an `mx-autonomous` plan, then a fresh Sol.
+  - Scoped re-review: Opus PASS. Sol xhigh left three Mediums on inputs no historical ledger contains. The owner parked them as Lows (D595).
+
+Gates on `1a08b16b0`:
+- ledger, dashboard, budget-deadline and repo-rules tests: 125 passed;
+- quality gate: 0;
+- `--checks security`: 0.
+
+Ledger:
+- `task=T3-keys agent=answer-keys route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a`
+- `task=T3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y`
+- `task=T3-sweep-D1-D2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y`
+- `task=615-review-nits agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y` (#618, merged `70de0504d`)
+- `task=617-review-nits agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n` (owner-requested /code-review nits; the security gate failed on two new git call sites and was fixed by routing them through `git_bytes`)
+
+T3's two rounds are fix round 1 and the pre-merge root-cause round (`mx-autonomous` plan, then Sol), which also fixed the CI regression.
+
+Not verified:
+- the full suite (weekly CI);
+- K3.4 in CI if objects are missing there (it skips by ruling);
+- `post_merge` in a shallow clone;
+- the Lows parked under D595.
+## 2026-12-12 — Work-PC pack publisher (#616): packs published on `work-pc-packs` from a recorded tip
+
+Branch `claude/pack-publisher-f03eab`, code tested at `c8e7e88bf`, base `876f6f195` (last bot pack on main: pack 241, `head` 983645be9). Plan: pack-publisher plan rev 4 (16-state table S1–S16, V1–V6, I1–I4). The workflow no longer commits to `main`. `tools/work_pc_publish.py` (`prepare`/`push`) takes the newest eligible `work-pc-pack-tip` record, validates it, archive-checks the candidate and pushes once, unforced. The owner-only `start: from-main` recovers.
+- Gates on `c8e7e88bf`: `quality_gate.py --base origin/main` 0 findings, `--checks security` 0 findings. `tests/test_work_pc_publish.py tests/test_work_pc_delta.py tests/test_repo_rules.py` 99 passed. Frozen answer keys: T1 25 passed, T2 88 passed, K3 `k3_checks.py` exit 0, ADV-2..5 exit 0. Nine pre-merge probes exit 0.
+- Live (scope: scratch branches, deleted after): `GITHUB_TOKEN` push of a new branch, and a fast-forward merge commit that changed a workflow file, both accepted (run 48978730543, D582).
+- Reviews:
+  - Task reviews: Sol xhigh and `mx-precise` per task, plus `mx-adversary` on T2. All closed.
+  - Pre-merge (D539), three reviewers: `mx-architect` Fable high (adversarial-reviewer), Codex gpt-6.3-astra high, Gemini gemini-4-neon-xhigh (second attempt read a written diff; agy headless refuses shell tools). All returned REVISE: ARCH-1, ASTRA-1 and GN-1..3 Medium; ARCH-2, ASTRA-2 and GN-4 Low. All were fixed in `c8e7e88bf` and the scoped `mx-precise` re-review passed.
+  - `/code-review` high: 2 nits, parked. `/security-review`: no finding.
+- Ruling correction: PP-05's recovery trigger ("the newest pack's base") was wrong because packs chain. It now reads the lowest-numbered pack above the adapted `last_pack` (ARCH-1), and the K3.8 key was amended independently.
+- T1 delta tool (`generate --number`, CRLF-aware `check`/`plan`): agent=gpt-6.2-sol(high) fix-rounds=2 gates-first-pass=y
+- T2 publisher and workflow: agent=gpt-6.2-sol(high) fix-rounds=2 gates-first-pass=n (security gate: bandit baseline entry, D576)
+- T3 docs (download route, recovery, O4): agent=gpt-6-luna(medium) fix-rounds=2 gates-first-pass=y
+- Parked Low/Info (end batch): CI tests missing three mutants (>9-digit floor guard, duplicate exact ref, FilterError mapping); sweep notes S1–S3; two optional tournament rewrites; `/code-review` nits (traceback on a malformed artifact listing, V4 drops git stderr); macro on an accepted CRLF literal refused.
+- Not verified: the live workflow and owner steps O0–O4 (first parse of the workflow is the merge's own run); GitHub's ZIP against local `git archive`; the runner's git version; Windows; `working-tree-encoding`/`filter` attributes and attributes outside the tree.
+
+## 2026-12-12 — Merged #614 follow-up: six /code-review fixes in `tools/dev_route.py` and `tools/dev_observe.py` (owner instruction)
+
+Branch `claude/fg3-614-review-fixes`. The six fixes are in `cf0e5a19a` and fix round 1 is in `637f44706`; main `112e0e4cb` is merged in.
+- An incomplete manifest binding is refused with a hint to re-export it.
+- Restore exports report `restore_applicable` and warn when the fallback digest cannot authorise a restore.
+- Registry lookups are read-only. Only restore exports open the registry, and absent claim or route tables read as unbound.
+- A missing start digest becomes the hold notice `hold-missing-start-digest`.
+- New tests cover an applied row that names another decision, a lone decision id, and the post-authorize manifest.
+
+Reviews:
+- Sol xhigh: FAIL, 614CR-01 and 614CR-02 (Medium), 614CR-03 (Low).
+- `mx-precise` (Opus, high): PASS, one Low that matches 614CR-02.
+- Fix round 1 closed all three, and the scoped Opus re-review found them CLOSED.
+
+Ledger: `task=614-review-fixes agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y`
+
+## 2026-12-12 — Factory gaps Plan 3, R-D545: restore bound to its canary start digest (finding #3, owner-approved)
+
+Branch `claude/fg3-d545-restore-binding`, off main. Answer keys `a789d11d6` (reviewer-built; only the K3.20(d) seeds amended, on owner approval). Build and fix 1 `ed374333f`. Main `d1cf272ea` merged in `ae0ba75aa`.
+
+**What it adds:**
+- A restore with no canary reviews names its canary with the pair `canary_decision_id` and `canary_trial_sha256`.
+- `restore_trial` checks two things inside `BEGIN IMMEDIATE`: the `canary-start` reason, and the `applied_trials` row.
+- Every exported restore manifest carries the trial's own binding.
+- The observer re-reads the binding under the lock.
+
+**Task reviews:**
+- `mx-precise` (Opus, high): PASS, one Low (L1).
+- Sol xhigh: R-D545-01 Medium. A reviewed restore export carried no decision, so it could clear a foreign canary with the same route.
+- `mx-adversary`: PASS, one Low (ADV-1, a binding read before the lock).
+- Fix 1 closed R-D545-01, ADV-1 and L1. The scoped Opus re-review found all CLOSED.
+
+**Finish steps:**
+- Confidence review: nothing to fix.
+- Tournament: skipped, every changed function is under 15 lines.
+- Sweep discover: one register row, nothing to repair.
+
+**Pre-merge (D539) on `ae0ba75aa`:**
+- Fable 5.2 high `mx-architect` (adversarial-reviewer): PASS, 3 Low.
+- Codex gpt-6.3-astra high: PASS, 1 Low.
+- Gemini gemini-4-neon-xhigh: PASS, 4 Low.
+
+All Lows are test-strength or documentation items, parked for the end batch.
+
+**Gates on `ae0ba75aa`, outside the sandbox, all exit 0:**
+- 402 dev, 159 sweep and 66 done-gate tests passed.
+- Quality and security: 0 findings.
+- Repo rules 33 passed; gitleaks over tracked files and PR history both clean.
+
+**Ledger lines:**
+- R-D545 keys: agent=reviewer route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a
+- R-D545: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+
+**Not verified:**
+- Live-ledger behaviour.
+- Manifests exported before this PR (with a lone `canary_decision_id`) are refused until re-exported.
+- Two observers racing on the same restore.
+
+## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
+
+Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
+
+**Fixes:**
+- `--service-tier` is refused unless `--client codex`, before any process starts.
+- A catalogue timeout is reported as "catalogue unavailable".
+- A cleanup failure no longer replaces a decided result or an exception that is already propagating; it is recorded as `cleanup_error` instead of exit 124.
+- A model listed on two catalogue pages keeps the union of its tier sets.
+
+**Not applied:** findings 3 (`includeHidden`) and 4 (refusing a null observed tier) wait for K7.6. Finding 7 (the ledger line) was already on main.
+
+**Reviews:**
+- Sol xhigh: FAIL, 612CR-01 Medium. The guard test seeded no Claude route. Fixed in round 1.
+- `mx-precise` (Opus, high): PASS. Every new test fails when its hunk is reverted (probe `revert_hunks.py`), and 24 `finally`-path checks pass on Python 3.13.15.
+
+**Gates:** 380 dev and 159 sweep tests passed. Quality and security: 0 findings. Repo rules: 33 passed.
+
+- agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- Not verified: a real Codex app-server; an `OSError` cleanup failure on the result and exception paths, which only the reroute test covers.
+
+## 2026-12-12 — Factory gaps Plan 3, PR C1b (#612): Codex service tier dispatch and reviewer candidate isolation
+
+PR 612 is T2. It is stacked on PR 610, branch `claude/fg3-c1b-dispatch-tier`, head `4ca6cf7c1`.
+
+**What it adds:**
+- `--service-tier priority|ultrafast`, checked inside admission against a `model/list` catalogue read across all its pages. The check runs on the route actually selected: Sol requires ultrafast, Astra never runs tiered, and the tier must be in that model's `serviceTiers`.
+- `serviceTier` is sent on `thread/start` and validated before `turn/start`. A mismatch (`TierMismatch`) exits 125. A mid-turn tier change interrupts the run, and its reroutes are recorded in `worker-result`.
+- Reviewer cohorts are pinned to `--candidate`: a full sha, with the worktree's HEAD detached as git resolves it. This is checked in prepare and again inside the admission transaction.
+- A tiered dispatch revalidates the worktree after the catalogue read.
+
+**Answer keys:** reviewer-built in `4acdfa059` (`tests/fixtures/dev_dispatch`), with coordinator rulings R-T2-1..5.
+
+**Task reviews:**
+- Opus 5.5 high `mx-precise`: PASS.
+- Sol xhigh ultrafast: T2-01 High (candidate not rechecked at admission), fixed in `9e1047c2b`.
+- `mx-adversary`: PASS.
+- `mx-invariants`: PASS (17 mutants).
+
+**Finish steps:**
+- Lows and the rewrite tournament's winner: `f636f406c`.
+- xloop inspection (Claude Opus 5.5 medium): APPROVED.
+
+**Pre-merge (D539):**
+- Fable 5.2 high `mx-architect` (adversarial-reviewer): PASS.
+- Gemini gemini-4-neon-xhigh: PASS.
+- Codex gpt-6.3-astra high: C1b-A01 Medium, a catalogue-read window. Fixed in `06faf4d6e`; the scoped Opus re-review CLOSED it.
+
+**Later reviews:**
+- `/code-review` (high): 6 nits and 1 pre-existing, no High or Medium.
+- `/security-review`: no high-confidence vulnerabilities.
+
+**Gates on `ca5e3b258`, run outside the sandbox, all exit 0:**
+- 374 dev tests and 159 sweep tests passed; done-gate 66 passed.
+- Quality and security gates: 0 findings.
+- Repo rules, gitleaks and the dashboard proof pass.
+
+- T2: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y. Lows `f636f406c`: same route, fix-rounds=0 gates-first-pass=y. Pre-merge fix `06faf4d6e`: same route, fix-rounds=1 gates-first-pass=y.
+- Not verified:
+  - Real Codex app-server behaviour (K7.6, owner-gated): `model/list` before `account/read`, hidden models, null vs `default` tier, a local `service_tier` config, xhigh with ultrafast.
+  - 14 loopback tests were checked only outside the sandbox.
+
+## 2026-12-12 — Factory gaps Plan 3, PR C1: current route admission, attempt roles, decision-bound escapes
+
+- **Scope:** `tools/dev_ledger.py`, `dev_route.py`, `dev_observe.py`, `dev_dispatch.py`, `web/scripts/dev-dashboard-proof.mjs`. Run `fg3-c1` (base `46448441c`). Reviewer-built answer keys in `tests/fixtures/dev_ledger` and `tests/fixtures/dev_route` (`1817c7205`).
+- **Gates, run outside the builder sandbox on `091cb2142`:** ten dev test files: 299 passed. Sweep and integration set: 159 passed. `tools/quality_gate.py` and `--checks security`: 0 findings. Dashboard proof on `112b83b89` in live Chrome and Edge: exit 0; it exited 1 before the fix.
+- **Reviews:**
+  - **Task reviews:** Opus 5.5 medium `mx-precise` and `gpt-6.2-sol` xhigh ultrafast on each task, plus `mx-adversary` and `mx-invariants`.
+  - **Pre-merge:** Fable 5.2 high `mx-architect` found PM-C1-01 (fixed). `gpt-6.3-astra` high found C1-A01/A02; their root causes predate this PR and go to the owner (D546). `gemini-4-neon-xhigh`: PASS.
+  - **Inspection and finish steps:** xloop inspection by Claude Opus: APPROVED. Confidence review: no new defect. Rewrite tournament: incumbent holds. Sweep discovery: no new defect.
+- **Ledger lines:**
+  - T1a: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
+  - T1b: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+  - PM-C1-01: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
+  - /code-review findings (owner instruction): agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y. Commit `2b68dffe9` applies items 1, 2 and 4–8; item 3 (D545) is skipped pending a ruling on the frozen K3.20(d) seed. Scoped Opus `mx-precise` (high) re-review: PASS, with Lows F1 and F2 parked.
+- **Concurrent first open:** commit `6b5060596` fixes "database is locked" when several processes first open a ledger, legacy or fresh, at once. The cause was the rollback-to-WAL switch, where SQLite skips the busy handler; base `46448441c` has the same bug. agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y. mx-invariants: PASS. Real-process runs: 93/400 failures before the fix, 0/800 after.
+- **Main merged (`8672c0e81`, main `e3e00ebb4`) and #609 conflict fixed (`9fd8831ca`).** #609's done-gate fixture reserved attempts without the role that C1 now requires. The fix is setup-only: `role="builder"`. agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y. Done-gate tests: 66 passed.
+- **Gitleaks:** commit `08ba9f9a6` adds a narrow allowlist for 64-hex `cohort_key` digests under `tests/fixtures/dev_route/` (owner ruling D549). The tracked-files and PR-history scans exit 0. Negative controls are still reported.
+- **Gates on `2b68dffe9`, run outside the sandbox, all exit 0:** dev files: 316 passed. Sweep set: 159 passed. Quality and security: 0 findings. Repo rules: 33 passed. Gitleaks and the dashboard proof also pass.
+- **Parked to the end batch:** D545 (the restore manifest's canary id is not hash-bound); missing tests for surviving mutants (INV-T1b-01/02, PM-G-02); xloop R1/R2; T1B-06.
+- **Not verified:**
+  - The speed tier `codex exec` actually used (it reports none).
+  - Mutation testing of the changed functions.
+  - The live ledger, which is still unmigrated and opened only with main's tools.
+  - A real Codex dispatch.
+  - Sol dispatch itself: this PR refuses it until C1b adds the ultrafast launch.
 
 ## 2026-12-08 — Lows batch: G1 report delivery
 
@@ -711,42 +925,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Gates & reviews: `quality_gate --base origin/main` 0, `--checks security` 0, `lint-imports` 5/5, `gitleaks` 0, `82/82` Signal Vitest (`1,405` tests) + `173` targeted R3 Signal UI tests, `fallow@3.51.0` 0, `npm run build` 0. Final scoped milestone re-review (Codex B `gpt-6.2-astra @ high`, standard speed): **PASS** (`0H/0M/0L/0I`).
 - Not verified: Paid live provider calls, real vendor inbox polling, and full weekly CI suite (`--slow`). Shell left-rail pin/hover dismissal after Account menu noted as minor non-blocking UX item.
 
-## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
-
-- Scope: E-ST-09. The 8-sheet template is read from `Holdings_Detail` (`pct_nav` as weight; as-of from Mandate, else a single Exposure_Summary date). Two portfolio workbooks read together are refused, not mixed (D244). The template sheet is read whole, so blank rows between positions are skipped. Cells right of the last header are not read (`docs/templates/README.md:21-22`). Non-template workbooks are unchanged.
-- Fidelity: a CLO portfolio replaced with the template shows "As of 2026-05-29 · 5 positions" (browser); stored values equal their cells.
-- Gates: four portfolio test files 322 passed; quality gate 0; review probes `beyond_header`, `edges`, `pm2_blank_rows_two_readers`, `width_edges`, `red_check` exit 0.
-- Reviews: `mx-precise` PASS; `mx-adversary` M1 (mixing) fixed, re-review PASS; finish step 2 no High or Medium; pre-merge `mx-architect` F1 (blank rows truncated) fixed; its re-review found R1 (cells right of the header became a position), fixed via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium (PR comment at `04221b435`).
-- Ledger: `S6.1: agent=mx-feature fix-rounds=3 gates-first-pass=y`.
-- Not verified: a workbook saved by Excel; the export path right of its header; par typed as text ("1e7") reads as missing; the fallback as-of ignores the date-order setting; `facility_id` not read as an identifier; header cells holding formulas with no cached value; full suite (weekly CI) and Windows CI.
-
-## 2026-12-04 — Audit S10: Credit Snapshot file name, scope limits and 15-digit numbers (#415, `fix/audit-s10-workbook-delivery`, merged `9a488e427`)
-
-- Scope: E-DL-02 download name `credit-snapshot-<issuer_id>-<as_of>.xlsx` (a late workflow-read failure is logged and falls back); E-DL-06 existing output folder exits 2 with one line; E-DL-03 scope limits under the reader rule; E-DL-04 computed cells written as numbers rounded to 15 significant digits, half-even (D144), Sources keeps exact text. Module-written figures are never rounded.
-- Fidelity: base vs candidate cell dump of the three fixture cases identical; on the stressed model 7 cells text to number, each equal to an independent `Decimal.quantize` oracle (`p2_dump.py`, `p2_compare.py` exit 0).
-- Gates: S10, fidelity and formulas 235 passed; workbook and snapshot 545 passed; `test_react_frontend -k "snapshot or deliverable or workbook"` 31 passed; quality gate 0. Mutation: 20 mutants, 16 killed, 2 equivalent, 2 justified (thousands-comma formats, none in any workbook row).
-- Reviews: `mx-precise` per task PASS; `mx-adversary` S10.3 FAIL, fixed, PASS; finish step 2 PASS; pre-merge `mx-architect` one Medium (a test patched `workflow_run` globally) fixed, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium.
-- Ledger: `S10.1: agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `S10.2: agent=mx-feature fix-rounds=0 gates-first-pass=n`; `S10.3: agent=mx-feature fix-rounds=1 gates-first-pass=n`.
-- Not verified: the workbook opened in Excel (no LibreOffice; cells checked by hand evaluation); a rounded median can draw whole (`675`, stored value unchanged; owner list); main's 500 on an OSError reading `workflow.json` (owner list); a 16-digit whole number in a General cell may draw in scientific notation (stored value right); a live download header; a real retained run.
-
-## 2026-12-04 — Audit S8: compact period labels on Overview, Forecast span and Financial foundation (#413 merged `85f7d1fbf`, #414 merged `287156035`)
-
-- Scope: E-RP-08, display only, under the period exception in `docs/rulings/2026-11-30-redo-review.md`. Draw sites use compact periods (`FY2026` to `FY26`); the Forecast span compacts each end, with an en dash when both are forecast (`FY25E–FY28E`), else an arrow. Keys, comparisons, drawer notes and gap reasons keep the written period. #414 also tightens two test negatives (`/FY(20)?24/`).
-- Fidelity: Impeccable finish review PASS on Overview structure, Forecast span, Foundation tiles, drawer and Evidence at `203d707a9`; split check: both parts together equal that tree merged onto main. `proof:connected` 2/2 (Chrome, Edge) on #414's head `2945c8871`, run by the coordinator after the debt-label key moved to `FY26` (not in the PR bodies).
-- Gates: vitest `report` and `visuals` 422 files, 4780 tests; tsc, eslint, prettier, quality gate 0.
-- Reviews: `mx-precise` PASS on S8.1 and its fix rounds; finish step 2 PASS; pre-merge `mx-architect` PASS; `/code-review` one Medium (the joined span compacted to "LTM FY28E") fixed in round 3 via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/security-review` not run (display only).
-- Ledger: `S8.1: agent=mx-feature fix-rounds=3 gates-first-pass=n`; `S8 Low1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`.
-- Not verified: restated and original columns of one year compact to the same label (owner list); the compacted "Forecast years" basis value has no unit test (browser only); a browser run on the split heads (Impeccable ran on `203d707a9`); full web suite (weekly CI).
-
-## 2026-12-04 — Audit S16: Coverage report state reads Unverified as the Library does (#381, `fix/audit-s16-coverage-state`)
-
-- Scope: candidate `885838486` (head `88583848649`), stacked on #378 (S11) at `545aa193a`; open, not merged. Coverage "Report state" reads Unverified for a published run whose publication is not verified (D194, carrying owner D146); `run_state` in `react_frontend/coverage.py` follows the Library's order; the filter offers Delivered, Partial, Unverified, Test preview. The parity pin in `tests/test_screens_parity_round.py` is re-keyed from "Delivered" to "Unverified" for a not-verified record, as D194 requires. Merge order: after #377 (S1) and #378 (S11).
-- What changes for existing users: A screen saved with "Delivered" no longer matches unverified runs until "Unverified" is added to it, and such a screen with membership alerts will report those issuers as having left, once, at its next evaluation. Saved screens need no migration.
-- D211 context: this PR alone carries the Coverage "Unverified, not Delivered" fix; it was removed from #384. The quality-loop D-WCV-015 tests pass at `88583848649`: 4 pytest, 52 vitest (run in a scratch copy).
-- Reviews: `mx-precise` spec PASS, quality PASS, red at base confirmed; finish step 2 no High or Medium; browser filter list MATCH on a real server (listing checks route-intercepted); pre-merge `mx-architect` PASS, Lows parked; `/code-review` no High or Medium, one Low; Impeccable FIX on merge order only.
-- Ledger: S16.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
-- Not verified: a real unverified run end to end (no ordinary path produces one); Library and Coverage side by side in one app; `coverage/membership.test.ts` (fails to load at base, fixture path); the full web suite (weekly CI); gate exit codes (the PR body states none).
-
 ## 2026-12-04 — Unknown addresses show "Page not found"; one Coverage screen per save (#360, `claude/production-scale-local-testing-f999aa`)
 
 - Scope: production-scale local test on stress-harness synthetic data (7 accounts, ~11.7k Signal stories, 24 run folders, 150-run index; real `web/dist`). F4: a signed-in browser GET no route answers (Accept `text/html`, outside API, asset, `/library/` and `/auth/` paths) gets 404 with the app page, so "Page not found" draws; JSON and file 404s and the auth gate unchanged. F8: Coverage "Save screen" sends one request per pending save. Candidate `53e02b27d`, base `2cb67cb4f`.
@@ -795,190 +973,20 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Ledger: S9.1 `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S9.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; S9.3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S9.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S9.7 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
 - Not verified: a very large real call log (parsed in full per Library build; 64 MiB file limit applies); resumed runs (#393); the server-mode report chip (parked Info); Windows; the full Python suite (weekly CI).
 
-## 2026-12-02 — `/dev` hosts xloop as a stage (`claude/dev-xloop-stage`)
+## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
-- Scope: docs only. `AGENTS.md` one line (200/200); dev-coordinator spec contract item 5 (`xloop: yes/no` on the card) and `### xloop stage` (plan review by the two non-host vendors in place of `/advisor`, code inspection by Claude or Codex before the integrated review, ledger reviewer attempts within the worker ceiling, card routes only, separate CLI launch accepted per run, excluded from reviewer-route experiments). `.claude/commands/dev.md` and `.agents/skills/dev/SKILL.md` restate none of these rules and are unchanged. D13: xloop names no Fable medium route; Claude calls use the card's `mx-*` routing.
-- Gates: `tests/test_repo_rules.py` 33 passed; both `CLAUDE.md` drift checks 0. One `mx-feature` docs review PASS (`0H/0M/3L`, Lows parked: mixed-vendor build inspector, explicit no-change sentence, approval scope of a consolidated plan). Ledger: `agent=coordinator(docs) fix-rounds=0 gates-first-pass=y`.
-- Not verified: xloop itself (not installed); `tools/dev_ledger.py` accepting a CLI-launched reviewer attempt from `codex exec` or `agy -p`.
+#608 (`ea33728a5`): per-task review proof section in the dev-coordinator spec, desktop web interface checklist (vercel-labs/web-interface-guidelines `434b7f9`, MIT), component-sources row, `mx-precise` at high effort (owner, 2026-12-12; drift check 0). Review: mx-feature (Sonnet) NOT PASS, then PASS after fix round 1. Gates: `tests/test_repo_rules.py` 33 passed. #609 (`f618823dd`): SubagentStop done-gate for builders (D497), its gates, probes, cross-vendor inspection and three-reviewer pre-merge (D539) green per its PR body; D547 (DGR-01) open as a known limit.
 
-## 2026-12-03 — CP-4 refuses a threshold number split by a space, mark or invisible character (#347, `fix/cp4-split-threshold`)
+- #608: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role) fix-rounds=1 gates-first-pass=n/a. #609: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y (round 4 owner-authorised, D548; above the cap of 3, reported to the owner).
+- Not verified: #608 docs not rendered; #609 items listed in its PR body.
 
-- Scope: V4-Q-04 follow-up after owner D80. `_SPLIT` in `parse_threshold` and `_schedule_issues` refuses five split forms (`4 . 50x`, `4·50 to 1·00`, `5<ZWSP>.0x`, a split numerator or denominator) with reason `split` instead of reading 50 or 0.0; ordinary grid rows, list numbering and sentence ends read as on main. Low batch `bed454097`: ordinary joins read again, quarter and fiscal-year apostrophes read, `4'50x` and similar refused; forms that could be a split decimal (`2. 10 to 1`, `Year 1•5x`) refused by design; `4 .50 to 1.00`, `4-50x`, `4 · 50x` and similar still read, as refusing them would refuse ordinary rows.
-- Candidate re-verified against `main` `5f604d249` (with #344 and #345) through merge `b248fcb07`; `fa282d2b4` calls main's renamed `sentence_context`; one test variant dropped as main now reads it (D105). Answer keys `rv_q04_grid_rows.py` and `p4_v4q04_residual_misread.py` exit 0; three CP-4 test files 294 passed; `-k "cp4 or covenant or legal or threshold or headroom"` 680 passed; quality gate 0.
-- Reviews: tests first (27, then 12 for the Low batch, failed on unmodified code); `mx-precise` PASS after one Medium per task, each fixed in one round; `confidence-review`; `/sweep refactoring discover changed-update` no defect; pre-merge `mx-architect` (Fable 5.2, fallback review) PASS.
-- Ledger: `cp4-split-threshold task 1: agent=mx-feature fix-rounds=2 gates-first-pass=y`; `cp4-split-threshold task 2 (Low batch): agent=mx-feature fix-rounds=1 gates-first-pass=y`.
-- F2 (PR manager and `mx-adversary`, Medium): after the main merge the sentence-wide split check read text with invisible characters removed, so a whole-sentence quote with a tail `threshold_text` was accepted (`5<ZWSP>.0x` text `.0x` read 0.0). `9f72938a6` also checks the raw quote, as before the merge. Third round: `mx-autonomous` plan, fresh `mx-feature`; tests first (5 refused, 5 ordinary rows still read); PR manager probe rows 1-5 refused; six CP-4 files 321 passed, `-k` selection 690 passed, gate 0; scoped `mx-adversary` PASS (0 wrong figures in 155,960 swept rows; 8,500 ordinary variants differ from the pre-merge head on none). New refusals accepted by the coordinator (D111, fail closed): a quote holding `1.<ZWSP>50`, a mark right after a digit, and an invisible character in place of the space between two numbers in a grid cell (`Q4'25<ZWSP>5.00x`). Ledger: `cp4-split-threshold task 1 F2 (third round): agent=mx-autonomous,mx-feature fix-rounds=3 gates-first-pass=n`.
-- Parked: two pre-existing sweep Lows; the still-read split forms above; F1 control characters (any Cc, alone or mixed with a format character, e.g. `4<ZWSP><DEL>.50x` reads 0.50); F3 and F4 (lookalike marks, spaced commas). Owner list (pre-existing): F5 `.50x` cut to `50x` reads 50 on main; unassigned invisible code points (U+2065, U+FFF0–FFF8, U+E0000 block) are not treated as invisible.
-- Not verified: the full suite (weekly CI); real issuer quotes; analyst-visible headroom in a browser; `adversarial-reviewer` personas (not callable from the agent); `/security-review` (not run by the session).
+## 2026-12-12 — factory-gaps merge-queue slice: combined-tree runner, merge_group, merge authority
 
-## 2026-12-03 — Swarm loop sweep: #339–#345 land through one merge of #345 (`claude/sweep-integration`)
-
-- Scope: area PRs #339 owners, #340 delivery, #341 research, #342 signal, #343 devtools and #344 engine; #345 merges their fixed heads with 13 integration items and an 11-commit Low batch. Candidate `852c399f2`, base `origin/main` `86ac2e524`. Owner rulings: D93 (#339–#344 land through one merge of #345), D94 (the sweep coordinator writes this entry). The PR manager merges on the owner's word.
-- Pre-merge `mx-architect` `adversarial-reviewer` (Opus 5.5 xhigh, Fable limit): #339–#343 PASS, Lows and Infos parked. #344 FAIL (H1, M2): V4-Q-04 removal cherry-picked as `da62425b2` (D77), V4-Q-01 `73da104f5`, V4-R-22 CP-4 screen reverted to main's `defd0d581` (owner D78); `mx-precise` PASS twice. #343 T1-Q01 `dev_ledger charge-held` exit (owner D79, `ce9bc0c0f`, `314d6556b`): `mx-adversary` round 1 one Medium, fixed; round 2 PASS. #345 one Medium (V4-Q-04): owner D80 keeps the removal; main's split-threshold misread is a separate follow-up (#347, recheck after this merge). `/code-review` on all seven PRs: no important finding. `/security-review`: none.
-- Gates on `852c399f2`: quality gate code and imports exit 0; the 6 reviewer probes exit 0; 2,032 sweep, dev and CP-4 tests pass. PR manager: CI run 47117473252 green; browser tests 15 pass, 2 fail (GBP/CHF, the same on main, D86).
-- Ledger #339 owners (48): `Q-01 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q-12 agent=mx-feature fix-rounds=3 gates-first-pass=y`; `Q-16a agent=mx-feature fix-rounds=2 gates-first-pass=y`; `R-03 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `R-01 agent=mx-scaffold fix-rounds=2 gates-first-pass=y`; `R-05 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `R-10 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `O-01 agent=mx-feature fix-rounds=2 gates-first-pass=n`; `P03-R-001 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P03-R-006 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P03-R-009 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P03-R-018 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P03-R-003 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P03-R-004 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P03-R-005 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P03-R-012 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P03-R-011 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P03-R-017 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P03-R-016 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P03-R-019 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q25 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `Q17 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `Q18 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `Q19 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `Q21 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `Q33 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q20 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q02 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q28 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `Q22 agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; `Q23 agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; `Q24 agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; `Q02-residue agent=mx-feature fix-rounds=0 gates-first-pass=n`; `F34 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `F35 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `F37 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `G39 agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; `G40 agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; `P05-Q19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P05-Q20 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P05-Q21 agent=mx-feature fix-rounds=2 gates-first-pass=n`; `P05-Q24 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P05-Q12 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P05-Q28 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `P05-R01 agent=mx-scaffold fix-rounds=2 gates-first-pass=y`; `P05-R02 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `P05-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P05-R04 agent=mx-feature fix-rounds=1 gates-first-pass=n`.
-- Ledger #340 delivery (38): `P09-Q03 agent=mx-scaffold,mx-feature fix-rounds=2 gates-first-pass=y`; `P09-Q14 agent=mx-scaffold,mx-feature fix-rounds=2 gates-first-pass=y`; `P09-Q13 agent=mx-feature,mx-scaffold fix-rounds=2 gates-first-pass=n`; `P09-Q15 agent=mx-scaffold fix-rounds=1 gates-first-pass=n`; `P09-Q18 agent=mx-scaffold fix-rounds=1 gates-first-pass=n`; `P09-R01 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P09-R03 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R04 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R05 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R07 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R08 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R09 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R11 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P09-R12 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P09-R16 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P09-R19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R21 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R22 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R06 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R17 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-R14 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P09-R15 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P09-O01 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P09-O02 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P09-O03 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `P09-O04 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q-01 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q-05 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q-06 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q-07 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q-08 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q-10 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q-22 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q-24 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q-25 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q-30 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `R-05 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `O-02 agent=mx-feature fix-rounds=1 gates-first-pass=y`.
-- Ledger #341 research (24): `P13-Q02 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q05 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q06 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q07 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q08 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q10 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q11 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q12 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q14 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q23 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q24 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `P13-Q25 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-Q26 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-R01 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-R03 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-R09 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-R04 agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; `P13-R05 agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; `P13-R06 agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; `P13-R07 agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; `P13-R18 agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; `P13-R19 agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; `P13-R17 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `P13-R11 agent=mx-feature fix-rounds=1 gates-first-pass=n`.
-- Ledger #342 signal (18): `Q-002 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q-029 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `R-001 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `R-006 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `R-008 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `R-004 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `R-009 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `R-010 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `R-011 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q22 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q11 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q30 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `Q31 agent=mx-feature fix-rounds=2 gates-first-pass=n`; `Q33 agent=mx-scaffold fix-rounds=2 gates-first-pass=n`; `Q35 agent=mx-feature fix-rounds=2 gates-first-pass=n`; `Q36 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `Q37 agent=mx-feature fix-rounds=2 gates-first-pass=n`; `Q39 agent=mx-feature fix-rounds=1 gates-first-pass=y`.
-- Ledger #343 devtools (13): `T1-Q01 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `T1-Q02 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `T1-Q03 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `T1-Q04 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `T1-Q26 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `T1-Q27 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `T1-Q28 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `T1-Q29 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `T1-Q30 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `T1-Q35 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `T1-Q36 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `T1-Q37 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `T1-Q01 pre-merge agent=mx-feature fix-rounds=2 gates-first-pass=n`.
-- Ledger #344 engine (57): `V2-Q01 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `V2-Q20 agent=mx-scaffold fix-rounds=1 gates-first-pass=n`; `V2-Q09 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `V2-R27 agent=mx-scaffold fix-rounds=1 gates-first-pass=n`; `V2-O01 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `V2-O02 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `V2-O03 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `V2-O08 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `V2-O09 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V2-O10 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `V2-O11 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `V4-Q-01 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `V4-Q-02 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V4-Q-04 agent=mx-feature,mx-autonomous fix-rounds=3 gates-first-pass=y`; `V4-Q-05 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V4-Q-12 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `V4-Q-15 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V4-Q-17 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `V4-Q-18 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `V4-Q-19 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `V4-Q-22 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `V4-R-05 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V4-R-07 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `V4-R-21 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `V4-R-26 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `V4-R-22 agent=mx-feature,mx-autonomous fix-rounds=3 gates-first-pass=y`; `V4-R-25 agent=mx-feature,mx-autonomous fix-rounds=3 gates-first-pass=y`; `V4-R-27 agent=mx-feature,mx-autonomous fix-rounds=3 gates-first-pass=y`; `V4-O-01 agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `V5-Q09 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q10 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q11 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q12 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q13 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q14 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q17 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q18 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q19 agent=mx-feature,mx-scaffold fix-rounds=2 gates-first-pass=y`; `V5-Q20 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q21 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q22 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `V5-R09 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-R01 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `V5-R02 agent=mx-feature fix-rounds=2 gates-first-pass=n`; `V5-R03 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-R04 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-Q01 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-R05 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-R07 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-R08 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-O01 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-O03 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V5-O04 agent=mx-feature fix-rounds=2 gates-first-pass=y`; `V5-O05 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `V4-Q-04 pre-merge agent=cherry-pick fix-rounds=0 gates-first-pass=y`; `V4-Q-01 pre-merge agent=mx-feature fix-rounds=1 gates-first-pass=n`; `V4-R-22 pre-merge revert (D78) agent=mx-feature fix-rounds=0 gates-first-pass=y`.
-- Ledger #345 integration (13): `V4-Q-04-out agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P04-Q04-Q05 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P09-Q04 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P10-R-11 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `P16-Q29 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `T1-Q38 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `T1-Q41 agent=mx-feature fix-rounds=1 gates-first-pass=y`; `T1-Q42 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `V2-Q36 agent=mx-feature fix-rounds=2 gates-first-pass=n`; `V2-R22 agent=mx-feature fix-rounds=1 gates-first-pass=n`; `V5-Q04 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `P04-Q29 agent=mx-feature fix-rounds=2 gates-first-pass=n`; `P04-Q27 agent=mx-feature fix-rounds=3 gates-first-pass=n`.
-- Ledger Low batch (`35629eecc`..`ab9640816`): `LOW-1 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `LOW-3 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `LOW-4 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `LOW-5 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `LOW-6 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `LOW-7 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `LOW-8 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `LOW-9 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `LOW-10 agent=mx-feature fix-rounds=0 gates-first-pass=n`; `LOW-11 agent=mx-feature fix-rounds=0 gates-first-pass=y`; `LOW-12 agent=mx-feature fix-rounds=0 gates-first-pass=y`. LOW-2 skipped: folding cp8 `_invisible` and `_without_cf` into `screen_texts` would edit a P04 answer-key test.
-- Pre-merge fixes after the PR manager's review (owner D98, D99, D100, D102), on `claude/sweep-integration`:
-  - D98 V2-Q01 `dc3893809`: `FY2025/26 - 12M`, `FY2025/26 - 12 months`, `2025-26 / 52 weeks` and `FY2025/26 / 4Q` read 2026 again, as on main; `_TWO_YEARS` now refuses only a directly attached continuation. Test red then green; PR manager probe `fy_probe.py` 1 -> 0; `mx-precise` PASS (one Low parked). Ledger: `V2-Q01 pre-merge (D98) agent=mx-feature fix-rounds=1 gates-first-pass=y`.
-  - D99 T1-Q01 `996897f57`: a provider cost reported after `charge-held` raises the booked cost and, for a settled or accepted attempt, its settled total (D100); a settlement at or below an owner charge is treated as settled and the gateway returns the response. Round 3 from an `mx-autonomous` root-cause plan; `mx-adversary` FAIL (M1: accepted attempts not raised); round 4 allowed by the owner (D102); scoped `mx-adversary` re-review PASS (two-thread race, all orderings converge, 5 mutants caught). PR manager probe `p1_charge_held_inflight_overrun.py` 1 -> 0; 283 tests in 22 T1/dev files pass; gate 0. Ledger: `T1-Q01 pre-merge (D99) agent=mx-autonomous,mx-feature fix-rounds=4 gates-first-pass=n`.
-- Fix rounds: T1-Q01 reached 4 rounds in all (pre-merge D79 two, D99 two), a process breach the owner allowed (D102). No other line is above 3.
-- Display fidelity on the candidate:
-  - Candidate: `claude/sweep-integration` at `852c399f2` (holds #339–#344 heads 314d6556b, defd0d581 and the area PRs); base `origin/main` 86ac2e524.
-  - Browser proof: `npm --prefix web run proof:connected` exit 0, Google Chrome and Microsoft Edge both pass
-    (Northbridge synthetic run, all five views, Forecast run charts against their owning module and Evidence link;
-    screenshots in `proof-artifacts/`). A first run lost Chrome to the 15 s service-start timeout; the re-run passed.
-  - P10 R-05 and R-11 (carrying values): scratch copy of the retained TDG run (`final-workflow/runs/cpos-tdg-model-001`,
-    read only; owner D87), CP-1 register cell `carrying 8,642` changed to `carrying 8,64,2`, forecast binding updated in the
-    copy, `derived.debt_register` set to T4.18, delivery re-run at no cost (`python -m deploy_workflow.handoff_delivery`).
-    Base copy: Model FY2024 senior secured debt 20,020 and leverage 4.80x; library `secured_debt` 20,020 (they agree).
-    Broken copy: both Model cells a GAP, inspector "Missing — A required secured row has no carrying value"; library
-    `secured_debt` None (no multiple drawn). Model page browsed at 1280 px in the in-app browser.
-  - Impeccable critique (dual agent) of the Model gap state and the proof's Forecast and Evidence screenshots: 21/40.
-    Detector: gap and base pages identical at 1280x800 and 1440x900 (36 and 45 findings, all pre-existing); report
-    source scan clean. No regression attributable to the change. Pre-existing design findings (gap spelling, unstable
-    G ids, reason does not name the row) are parked by the owner (2026-12-03).
-  - Not verified in a browser: P09 Q13 and Q15, P10 Q-25 and Q-30 row triggers (the proof covers those pages only on
-    ordinary inputs), P16 Q11 (Signal digest rail mark), V4-Q-15 (duplicate facility names), V2-Q09 (pro forma
-    stand-in gap), V5 R04 ("-0" text); fast tests and probes are their evidence. The TDG library page itself (the run is a
-    retained replay, which the library does not list).
-- Parked for the post-phase batch: pre-merge Lows and Infos; D98 Low (`FY2025-26-12M`, `2025/26/4Q`, `FY2025/26-4Q` read 2025, as since the original V2-Q01 change); D99 Lows (`record_overrun` can raise a provider-settled row, unreachable from the gateway; an attempt reconciled before a late cost keeps its old reconciliation; a lower late cost is dropped without a record; the gateway's "reservation retained" warning is wrong for a charged request); no migration for ledgers that already hold a charged-then-overrun row; the Impeccable pre-existing findings (a defect gap drawn like a not-in-period gap, the reason does not name the row, four spellings of a missing value, unstable G ids, ungrouped Evidence lists); `charge-held` charges an in-flight request; an overrun reported after a charge is recorded but `settle` does not enforce it; the `q36r2_rule` compare C exits 1 by design after LOW-8; duplicate keys in the unmetered dispatch policy.
-- Not verified: slow, live and Windows tests (weekly and CI); a gitleaks run on the integration branch (not recorded); the browser rows listed above.
-
-## 2026-12-03 — D23: a money Trend filter over a negative or zero prior (`bd1fd3b0d`)
-
-Owner D23: fixed in its own PR after the final PR (#336 merged as `da51b5054`). Base `6801897bc` (in `main`). Coverage's Trend filter
-dropped an issuer whose money prior is zero or negative (no change text over a non-positive base), while the saved screen's service
-kept it. Answer key first, by a separate author: six `c-trend-money-*` cases in `tests/fixtures/coverage/membership.cases.json`
-(`51da9b9f1`; better, worse, zero base, no change, QoQ, a negative control): Python 39 passed; the page failed five. Fix
-(`bd1fd3b0d`): one prior-finding helper `onlyEarlier` serves `deltaOf` and the filter, which now reads the trend word; the Δ cell
-still shows `–` there (coordinator ruling D23-a). Gates: vitest on Coverage, `Coverage*` and `directionRule.answerKey` (59 files,
-981 tests) 0; tsc, unused 0; duplication 3.00 %; pytest membership cases 39 passed. Browser (headless Chromium 1440, reply patched to
-FY2023 -10, FY2024 5 for EBITDA adjusted): "YoY better" lists the issuer, "worse" none. Advisor: go with changes, applied. Review:
-`mx-precise` PASS.
-
-- D23 T0 key: agent=mx-feature fix-rounds=0 gates-first-pass=n/a. D23 T1: agent=mx-feature fix-rounds=0 gates-first-pass=n.
-- Not verified: a live desk book with a negative money prior; the browser check on the base revision (the key shows the failure).
-
-## 2026-12-03 — Design grill R8: PR #336 reviews and the two `/code-review` nits (`cd0656f33`)
-
-`design/base` `74e7ebb22` → `cd0656f33`. PR #336 (`design/base` → `main`) opened. `/code-review high` (GitHub refuses the PR diff over
-300 files, so the checked-out head was reviewed, the code changed after the area reviews read): two nits, no High or Medium.
-`/security-review` (`mx-adversary` on the server-side diff; web unsafe-sink grep): no findings. The owner asked for both nits applied:
-a refused admin action no longer drops a market re-read that started while it was pending (the re-read fence rises only when the
-action's own reply was applied; test first, `0c525a0c4`, fix `bfe47c107`); `limitationParts` is the one reader of a Limitations
-passage's tables and written text for the module page's span and its tile (`cd0656f33`, no render change).
-Gates on `cd0656f33`: eslint and prettier on the changed files, tsc, unused 0; duplication 3.00 % (exit 0); vitest on
-`src/pages/connected` (621 files, 7,968 tests) 0. Review: `mx-feature` scoped PASS.
-
-- R8-fix: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the new test's failure on the base source was observed by the fixer, not rerun by the coordinator; no browser run.
-
-## 2026-12-03 — Design grill R6b: O-23, briefs and landing log removed; work-PC pack moved (`eb04d742d`)
-
-`design/base` `515dcb155` → `eb04d742d`, docs only. O-23 (owner, 2026-12-01): `docs/superpowers/design-grill/briefs/` (8 files) and
-`landings.md` removed (2,817 lines; in git history at `515dcb155`); D36 (owner, 2026-12-03): `briefs/WP-work-pc.md` moved to
-`docs/work-pc/design-grill-pack.md`, its stage 0 BICS list now pointing at `src/deploy_workflow/bics_sectors.py`. `DESIGN.md`, `01`,
-`02` and `03` repoint each mention to the new path or add "removed by O-23; in git history at `515dcb155`"; no ruling changed.
-Checks: relative links in the changed files resolve; repo rules 33 passed. Review: `mx-feature` NOT PASS (one Medium, `03-plan.md:105`
-had no history pointer), fixed in `eb04d742d`, scoped re-review PASS.
-
-- R6b: agent=mx-scaffold fix-rounds=1 gates-first-pass=y.
-- Not verified: links inside `docs/sweeps/**` and `docs/audit/**` (historical records, excluded by the brief).
-
-## 2026-12-03 — Design grill end-of-run R7: pre-merge review and its two fixes (`fceb29933`)
-
-`design/base` `5b172e2d3` → `fceb29933`. R6c gates on `5b172e2d3`: quality gate `--base 930f56724` code, security and imports 0; gitleaks
-0; repo rules 0; web gates 0 (935 files, 13,020 tests); audit, unused, duplication, build, `test:scripts` 0; `test:file:gates` 0 on rerun
-(its first separate run's log stopped mid-run with no failure line; it passed inside the web gates of the same run); Fallow 0;
-`proof:connected` 2/2; `react_performance` 0; `checks.yml` run 47020694260 success.
-R7, `mx-architect` (Fable 5.2) running `adversarial-reviewer` on the PR diff at `5b172e2d3` in two passes, each NOT PASS with one Medium
-and no High (coordinator rulings R7a M1, R7b F1, D55):
-(a) an empty row inside an RV-book issuer table stopped `rv_book._body` with no note, so a desk spacer row unmatched every issuer below it
-while the book read fresh; the stop is kept and the tab notes "rows below empty line N not read" (`fca20100f` test, `738cda537` fix).
-Re-review: fixed (reviewer probes p1, p2, p5 exit 0). L1 (OpenFIGI groups Borrower Names exactly) was not landed: its fix made
-`figi_current` never read a two-case borrower's FIGI current (probe p6), worse than the Low; L1, p6 and the Infos go to the owner list.
-(b) Overview's "N limitations" (the run's rows) and Evidence › What's missing (every handoff's rows, since R4) disagreed whenever CP-8 ran
-(18 against 19); What's missing now lists the run's rows, module page headers keep their own handoff's rows (R4 attribution key amended,
-`3c90123b3`, `35069655f`). Library change badges use the reader's notation (`–0.95x YoY`; Low, rode with it). Re-review: PASS (probes B1 and B3, the blocked-module,
-non-selected alternate and CP-8 variants, exit 1 on base and 0 on the fix); its process Low, the fix commit `f83034e04` raising the
-attribution key's count to 2 without a key-amendment commit, ruled on record (2 is §1.9.9's count and matches Overview).
-Gates on `fceb29933`: lint, format, typecheck, unused, Fallow 0; vitest on report, libraryTable, Library and ReportLibrary (401 files,
-4,445 tests) 0; duplication 3.00 % (gate 3 %, exit 0, no headroom); quality gate `--base 930f56724` code, security and imports 0;
-gitleaks 0; pytest on `rv_book`, `rv_matching`, market desk, `openfigi_check`, `coverage_market` and repo rules (244 tests) 0.
-
-- R7-fix-1: agent=mx-feature fix-rounds=0 gates-first-pass=n. R7-fix-2: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the real desk book's layout (spacer rows, text-typed numbers); F1's blocked-module and non-selected alternate variants
-  beyond the reviewer's reading; the What's missing change by a render; the full web suite and the weekly Python suite on `fceb29933`.
-
-## 2026-12-03 — Design grill end-of-run R5: Impeccable critique and its fixes (`131a4a7f0`)
-
-`design/base` `26cfb4fd5` → `131a4a7f0`. Candidate served on a copy of the live-desk test data (one synthetic issuer run, the test RV
-book); 26 pages (Library, Coverage, Settings › market file, the report's Overview, Changes, Modules, Forecast, Evidence, Deliverables and
-all 17 module pages) rendered by `check-render.cjs` at 1440 in Light, Dark and Dim: one failure, CP-1C's last axis tick outside its figure.
-Impeccable critique, dual-agent (A design review, B detector; `mx-precise`): 24/40, snapshot
-`.impeccable/critique/2026-12-03T02-02-52Z__web-src-pages-connected-connectedapp-tsx.md` (local; the folder is gitignored). Fixed now (coordinator rulings R5, R5a, R5b):
-Dim amount scale monotonic (`#634c1a` → `#876724`, adjacent steps ≥ 1.10:1, step 1 1.33:1 from the card, text floor 4.5:1 kept) and the
-legend "Amount due: stronger colour is larger"; EBITDA break points draw first and last ticks always and the middle ones only in a ≥ 42rem
-container; peer range end ticks anchored start and end; CP-4 connector words no longer amber; Coverage's default list drops the four
-Δ YoY credit columns (15 → 11, kept in the chooser; key amended in those entries only); C1-014 awaits the report title (CI 47014630348's one
-failure, a passive-effect race; rerun green). Not fixed: the Issuers card height (the frozen `BentoCard` has no class passthrough) and the
-critique's design-direction items: owner list in the final PR.
-Gates on `131a4a7f0`: lint, format, typecheck, unused, duplication (2.98 %), Fallow 0; vitest on report, Coverage, styles and
-`report.auditFollowups` (439 files, 5,242 tests) 0; build 0; render check of Overview, CP-1C, CP-2A, CP-4 and Coverage at 1440 and 1024
-in three themes 0 (on the coordinator's preview server; the fixers' own server starts were refused because they set `HOME`). Full suite:
-`weekly-tests.yml` run 47006579664 on `d8ed474b7` success. Review: `mx-precise` PASS on both branches (Lows: no test pins CP-4's three
-roles; "fifteen defaults" wording left in test comments and `coverage/model.ts:365`).
-
-- R5-fix-a: agent=mx-feature fix-rounds=0 gates-first-pass=y. R5-fix-b: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the middle break-point ticks above 42rem by a render; CP-4's colours by a render; pages at 1280; live interaction (focus,
-  hover, the trace drawer) beyond what the render check measures.
-
-## 2026-12-03 — Design grill end-of-run R2 to R4: area reviews, sweep discover, three fixes (`b3141ddce`)
-
-`design/base` `d8ed474b7` → `b3141ddce`. R1: whole-branch quality gate `--base 930f56724` 0 findings (110 files, 27,190 lines), security 0,
-imports 0. R2: seven read-only area reviews (`mx-precise`, confidence-review and rewrite-tournament judgement) on `d8ed474b7`, each doubt
-probed on an exported tree; one High and two Mediums, the rest Low or Info (owner list in the final PR). R3: `/sweep refactoring discover
-changed-update`, register `docs/sweeps/refactoring/runs/2026-12-03/register.md` (20 rows). R4, each test first and replayed from an
-isolated worktree: SW-01 High, a FIGI flagged on two RV-book rows gave two OpenFIGI rows one key and react-aria's duplicate-key error
-blanked the app (`MarketFileSettings.tsx`: rows keyed by FIGI, tab and line; an action's reply held over a later re-read, SW-04);
-SW-02 Medium, Library Next event sorted the written date text, so "2026-Q3" sorted after "2026-12-01" (sorted by the Calendar's start
-`nextEvent.from`; Sector L1 sort orders the groups, SW-05; structure-only key amendment, three whole-object expectations gain `from`);
-SW-03 Medium, a module page no longer counted the limitations its own handoff writes (a saved output, a blocked module, CP-8):
-`readGaps({ownLimitations})` reads the entry's own passage as `runLimitations` parses it, "On this page" lists Limitations only when
-the tile draws (SW-06), and Evidence draws each limitation under the handoff that wrote it (review F1, fix round 1). Landing fix:
-the market file page's test helpers shared in `MarketFileSettings.support.tsx` (duplication 3.02 % → 2.98 %). A stray CPU-load probe
-from E9 (six `yes` processes, load 314) was stopped; `start/loading.test.tsx` failed under it and passes after.
-Gates on `094e6d09c`: quality gate `--base d8ed474b7` 0 and `--base 930f56724` 0; gitleaks 0; repo rules 0; web gates: lint, format,
-typecheck, vitest (934 files, 13,014 tests), audit, unused 0, duplication 1 (3.02 %, fixed by the landing fix); build, test:scripts,
-test:file:gates 0; Fallow 0; `proof:connected` 2/2. On `b3141ddce`: lint, format, typecheck, duplication (2.98 %, 929 clones), unused, Fallow, the five MarketFileSettings vitest files and gitleaks `d8ed474b7..HEAD` all 0.
-Reviews: R4-admin `mx-precise` PASS (Info: a failed action's in-flight poll is dropped, one poll behind); R4-library `mx-precise` PASS
-(Low: `from` optional with a text fallback that can cycle on mixed rows; no producer omits it); R4-report `mx-precise` F1 Medium, fixed,
-scoped re-review PASS (Low: same text in a saved and the used output of one module shown once in Evidence); R4-dup `mx-feature` PASS (helpers byte-identical, no test body changed).
-
-- R4-admin: agent=mx-feature fix-rounds=0 gates-first-pass=y. R4-library: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-  R4-report: agent=mx-feature fix-rounds=1 gates-first-pass=y. R4-dup: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- Not verified: the pages in a browser (R5 next); the cause of the `ConnectedApp` CI timeouts (SW-17).
-
-## 2026-12-03 — Design grill end batch E6, E8, E9: docs pass, two test-timing fixes (`1c2e511a5`)
-
-`design/base` `c5396e305` → `1c2e511a5`, six commits. E6 (docs, `01`, `02`, `03` and the redo spec; drafted by mx-architect, applied by
-mx-feature because the architect had no Edit tool): C-R13's "proposed" markers outside §1.9 removed and the built values recorded (O-19
-closed), a table of 55 built colour tokens in three themes checked row by row against `theme.css`, S2-Q1's Net leverage tile, C-S3-6's §5 row;
-D-1b, C-R14, C-R15, C-R17, C-R18 confirmed; E6c fixed the review's three text Lows. Owner items left as written: cp4's amber connector role,
-Overview's "Undrawn facilities" tile, §1.7.2's zero-change arrow, the `DESIGN.md` direction rows. E8: `FilterChips.test.tsx` waits for the
-dialog to close after Escape (three tests; was a click before the modal unmounted, and two fixed 50 ms sleeps): 25/30 → 30/30 alone. E9 (D27):
-Coverage K4-12 split into one test per card state, every check kept (structure-only key amendment), after CI 47001645895 timed it out twice
-in web shard 2 (5,418 and 5,683 ms; E4's split put `ConnectedApp.options` and `.leaving` in that shard, test time 417 s → 658 s); not
-reproduced locally (1.07 s under load). Gates on `1c2e511a5`: repo rules 0; quality gate `--base c5396e305` 0; gitleaks 0; `tsc` 0; eslint and
-prettier on the two test files 0; Coverage vitest (58 files, 871 tests) 0 three times; unused, duplication, Fallow 0. Reviews: E6 and E8
-mx-feature PASS (Lows fixed in E6c); E9 mx-feature PASS (Info: the per-card tests no longer check one card while another's Detailed state shows).
-
-- E6: agent=mx-architect then mx-feature fix-rounds=0 gates-first-pass=n/a. E8: agent=mx-feature fix-rounds=0 gates-first-pass=n. E9: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: docs not rendered.
-- CI: run 47004851959 on `6ffd37866`, all 16 jobs success (web shard 2 included).
+- **Gates (branch `claude/cranky-visvesvaraya-9a8408`, base 46448441c then main e3e00ebb4 by merge commit):** `quality_gate.py --base 46448441c` and `--checks security` 0 findings; `tests/test_pr_combined_check.py` 14 passed; `tests/test_repo_rules.py` 33 passed; frozen answer key outside the sandbox 53/53 (K4.1–K4.15 runner, K3.1–K3.3 workflow), `k3_5_grep.sh` exit 0, K3.4 walkthrough i–xii pass.
+- **Live (scope: this Mac, real repository):** `pr_combined_check.py` against main e3e00ebb4 with the uv cache warmed from the base lock: exit 0 in 19 s, gate pass, 47 tests passed, tree equal to an independent `git merge-tree`, scratch removed. Before warming: exit 4 environment setup (led to D554, then D555, then D556).
+- Answer-key corrections (coordinator rulings): D552/C55 children's TMPDIR inside the runner's scratch; K4.8 compares the stored commit date (git 2.50 prints `Z`).
+- T4 runner (`tools/pr_combined_check.py`): agent=gpt-6.2-sol (codex, high) fix-rounds=2 gates-first-pass=n (round 2: pre-merge M2 case-collision refusal, 72b3293df)
+- T3 `checks.yml` merge_group and SKILL "Present, then merge": agent=gpt-6.2-sol (codex, high) fix-rounds=1 gates-first-pass=y
+- TR ruling amendment "Merge authority" (D496, D537; D556 warm-up): agent=coordinator fix-rounds=3 gates-first-pass=n/a (round 3, the D556 warm-up fix for mx-adversary M1, was made directly, not routed through mx-autonomous: process deviation)
+- Plan not Codex-approved (D544); parked Low/Info: D553 commit-graph write, PRC-02 fixed 300 s on setup and gate, PRC-04 untracked selector paths, PRC-05/L1 signals between commands and SIGHUP/SIGQUIT, PRC-06 repository test coverage, I1 keychain credential helper reachable, I2 hard-linked clone objects, I3 `ls-remote` suffix match, I4 rules read unpaginated.
+- Not verified: live `merge_group` or `workflow_dispatch` runs; the REST merge call and queue reads against a repository with a queue; a dependency-changing candidate (expected exit 4, refusal under D556).

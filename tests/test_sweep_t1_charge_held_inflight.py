@@ -66,7 +66,7 @@ def setup(tmp: Path) -> tuple[sqlite3.Connection, Path, GatewayConfig]:
     quiet(
         L.launch_run,
         db,
-        ns(run="r", id="a1", expected_revision=1, reserve=1000, spec="s", plan="p"),
+        ns(run="r", id="a1", expected_revision=1, reserve=1000, spec="s", plan="p", role="builder"),
     )
     cfg = GatewayConfig(db=path, run="r", attempt="a1", upstream="https://u.invalid", api_key="k")
     return db, path, cfg

@@ -6,10 +6,10 @@ and `<ADAPTED>` with the work PC's working copy.
 
 ---
 
-Update my adapted copy of this repository from a new download. Do not invent changes:
+Update my adapted copy of this repository from a published change-pack download. Do not invent changes:
 every edit must come from the download or from an adaptation already in my copy.
 
-- `<DOWNLOAD>`: the new, unchanged download. Read only; never edit it.
+- `<DOWNLOAD>`: the new, unchanged archive of a published commit. Read only; never edit it.
 - `<ADAPTED>`: my working copy, already adapted to this PC. This is what you update.
 
 `<DOWNLOAD>/docs/work-pc/README.md` explains the change packs and the tool used below.
@@ -18,28 +18,34 @@ For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](ch
 ## 1. Back up and gather
 
 1. Copy `<ADAPTED>` to `<ADAPTED>-backup-<today's date>` before changing anything.
-2. New packs: the folders in `<DOWNLOAD>/docs/work-pc/syncs/` that are not in
-   `<ADAPTED>/docs/work-pc/syncs/`, in number order. If `<ADAPTED>` has no
-   `docs/work-pc/` folder, every pack is new. Read each new pack's `CHANGES.md`.
-   Numbers are never reused, and packs older than 14 days are removed from the
-   download, so the numbers may start above `001`.
-3. Confirm no pack is missing: `base` in the lowest-numbered new pack's `SYNC.json`
-   must equal `head` in `<ADAPTED>/docs/work-pc/manifest.json` (if `<ADAPTED>` has no
-   `docs/work-pc/` folder: must start with `04e7221`). If it does not, packs between
-   my last sync and this download were removed. Then stop and ask me for `<OLD>`: the
-   extracted source archive of that `head` commit. Use the repository recorded
-   in the adaptations log. The Credit OS audit baseline is in
-   `https://github.com/EricMG13/credit-os2/archive/<head>.zip`; the historical
-   RBOT-HTML baseline is in `https://github.com/EricMG13/RBOT-HTML/archive/<head>.zip`.
-   Confirm the archive with
-   `python <DOWNLOAD>/tools/work_pc_delta.py check <OLD> --manifest <ADAPTED>/docs/work-pc/manifest.json`
-   (no `docs/work-pc/` folder: `--manifest <DOWNLOAD>/docs/work-pc/baselines/04e7221.json`),
-   which must print `identical`. Wherever a later step uses the new packs, use `<OLD>`
-   as well: it is the full old upstream text for the range the packs do not cover.
-4. Confirm the packs cover the download:
-   `python <DOWNLOAD>/tools/work_pc_delta.py check <DOWNLOAD>`
-   If it prints `differs`/`missing`/`extra` lines, the download is newer than the last
-   pack: those files have no pack entry, so read them in full in step 4.
+2. To obtain `<DOWNLOAD>`, open the latest successful "work-pc pack" run on `main` for
+   `.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
+   says `download: yes`. Open the run from
+   <https://github.com/EricMG13/credit-os2/actions/workflows/work-pc-pack.yml>.
+   A run saying `download: no` is never a source. A failed run is never a source.
+   Never use the `work-pc-packs` branch's ZIP.
+   On the run page, open the run's own commit and confirm GitHub shows it on branch `main`.
+   A tag named `main` can also appear on the run page. Verify the branch on the commit page.
+   Open the summary's commit and confirm GitHub shows it on branch `work-pc-packs`.
+   Stop if either check fails. Copy `commit` from the summary and download
+   `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
+   `docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
+   Then run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
+   prints `identical`. Otherwise, stop and ask.
+3. Read `head` and `last_pack` from `<ADAPTED>/docs/work-pc/manifest.json`. On the first sync,
+   if that file is missing, use the bundled baseline named in step 2. It has no `last_pack` cutoff.
+   Before looking for new packs, exclude folders numbered at or below the adapted `last_pack`.
+   Gaps are normal. A number is issued once and never reused while the pack branch is neither
+   deleted nor rewritten.
+4. If the lowest-numbered pack above the adapted `last_pack` has a `SYNC.json` `base` that
+   is not the adapted manifest's `head`, folders numbered at or below the adapted `last_pack`
+   are history, are not new packs and are never applied. Package and dependency changes come
+   only from comparing the verified old tree, checked against the adapted manifest, with the
+   new download, never from replaying packs.
+   Use the missing-packs procedure in the [README](README.md#old-packs-are-removed): verify
+   the old tree there and use it as the full old upstream text for the uncovered range.
+   Otherwise, of the download's remaining pack folders, count as new only those missing
+   from `<ADAPTED>/docs/work-pc/syncs/`. Read `CHANGES.md` for each new pack.
 
 ## 2. Plan
 
@@ -61,11 +67,15 @@ Each line is an action for one file:
 
 ## 3. Packages first
 
-Collect the "Packages and versions" tables from every new pack's `CHANGES.md`. Apply
-each version change (latest pack wins) using this PC's usual package source. If a
-version cannot be installed here, stop and tell me which package and version.
-If packs are missing (step 1, item 3), also compare `pyproject.toml` and `uv.lock`
-in `<OLD>` with those in `<DOWNLOAD>`: that comparison is the complete list.
+If step 1, item 4 calls for missing-packs recovery, compare `pyproject.toml` and `uv.lock`
+in the verified old tree with those in `<DOWNLOAD>`. Use only that comparison for the
+package and dependency changes.
+
+Otherwise, use the "Packages and versions" tables from the new packs' `CHANGES.md`.
+The latest pack wins.
+
+Apply the version changes using this PC's usual package source. If a version cannot be
+installed here, stop and tell me which package and version.
 
 ## 4. Copy and delete
 
@@ -76,12 +86,12 @@ in the report instead of deleting.
 ## 5. Merge
 
 For each `merge` file:
-1. Find the file in the new packs (`CHANGES.md` gives the `Where` lines;
-   `changes.patch` gives the exact hunks, oldest pack first).
-2. Work out this PC's adaptation: where `<ADAPTED>` differs from the old upstream text.
-   That old text is the `-` and context lines of the hunks. If packs are missing,
-   the old text is the same file in `<OLD>`, and the upstream change is the difference
-   between `<OLD>` and `<DOWNLOAD>`.
+1. In missing-packs recovery, use the file in the verified old tree as the old upstream
+   text. Compare it with the file in `<DOWNLOAD>` for the upstream change. Otherwise, find
+   the file in the new packs. `CHANGES.md` gives the `Where` lines and `changes.patch`
+   gives the exact hunks, oldest pack first. Use the `-` and context lines as the old
+   upstream text.
+2. Work out this PC's adaptation by comparing `<ADAPTED>` with that old upstream text.
 3. Start from the download's version and re-apply that adaptation, keeping the
    adaptation's intent where the upstream code around it moved or changed.
 4. If the upstream change makes the adaptation unnecessary, or the two cannot be
@@ -90,9 +100,10 @@ For each `merge` file:
 ## 6. Adapt new code the same way
 
 From the `keep` and `merge` files, list the kinds of adaptation this PC makes (for
-example paths, proxy or network settings, package sources, unavailable tools). Check
-the `copy` files, at their `Where` lines and in full for added files, for code that
-needs the same adaptation, and apply it the same way.
+example paths, proxy or network settings, package sources, unavailable tools). In
+missing-packs recovery, find the changed lines in `copy` files by comparing the verified
+old tree with `<DOWNLOAD>`. Otherwise, use the `Where` lines from the new packs. Read
+added files in full. Apply the same adaptations wherever the new code needs them.
 
 ## 7. Record the sync
 
@@ -113,8 +124,8 @@ Only when steps 3–6 are done, replace `<ADAPTED>/docs/work-pc/` with
 ## Report
 
 Reply with:
-- the packs processed (first and last number), whether any were missing and `<OLD>`
-  was used, and the counts of copy, delete, merge and keep;
+- the packs processed (first and last number), whether you used missing-packs recovery,
+  and the counts of copy, delete, merge and keep;
 - the package changes applied, or not applied and why;
 - each merged file: the adaptation re-applied, or why the download's version was kept;
 - the files adapted in step 6 and the adaptation used;

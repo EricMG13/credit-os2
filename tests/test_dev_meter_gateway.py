@@ -75,7 +75,8 @@ def test_forwarded_request_reserves_and_settles_exactly_once(tmp_path: Path) -> 
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     seen: dict[str, object] = {}
 
@@ -107,7 +108,8 @@ def test_unapproved_model_is_refused_before_upstream(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -125,7 +127,8 @@ def test_budget_enforced_before_upstream(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "1000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "1000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "1000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -143,7 +146,8 @@ def test_upstream_failure_keeps_the_full_hold(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
         raise OSError("injected upstream failure")
@@ -193,7 +197,8 @@ def test_budget_recommends_both_run_and_project_caps(tmp_path: Path) -> None:
     result = call(db, "set-budget", "metered-run", "25000", "25000")
     assert result.returncode == 0, result.stderr
     # A launch now succeeds because both the run and project caps are above the reserve.
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
     status = json.loads(call(db, "status", "metered-run").stdout)
     assert status["cap"] == 25000
     assert status["project_spend"]["reserved"] == 5000
@@ -212,7 +217,8 @@ def test_effort_is_read_from_reasoning_or_top_level(tmp_path: Path, effort_body:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
         return 200, {"id": "resp", "usage": {"input_tokens": 10_000, "output_tokens": 0}}
@@ -227,7 +233,8 @@ def test_default_upstream_url_does_not_repeat_v1(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     seen: dict[str, str] = {}
 
@@ -243,7 +250,8 @@ def test_missing_usage_keeps_the_full_hold_instead_of_zero_cost(tmp_path: Path) 
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
         return 200, {"id": "resp"}  # completed but no usage block
@@ -261,7 +269,8 @@ def test_output_bound_is_enforced_on_the_outgoing_request(tmp_path: Path) -> Non
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))  # max_output_tokens = 1
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -281,7 +290,8 @@ def test_missing_output_is_filled_from_the_approved_ceiling(tmp_path: Path) -> N
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     seen: dict[str, object] = {}
 
@@ -298,7 +308,8 @@ def test_input_above_the_approved_byte_bound_is_refused(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))  # max_input_tokens = 100_000
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -318,7 +329,8 @@ def test_overrun_beyond_the_reserved_maximum_is_never_clamped_or_released(tmp_pa
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
         # The (misbehaving) upstream reports usage beyond the reserved maximum.
@@ -345,7 +357,8 @@ def test_unpriced_feature_is_refused_before_upstream(tmp_path: Path, extra: obje
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -380,7 +393,8 @@ def test_instructions_are_billed_against_the_input_bound(tmp_path: Path) -> None
     }
     small.write_text(json.dumps(body, sort_keys=True))
     add_policy(db, small)
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -400,7 +414,8 @@ def test_local_tools_are_forwarded_and_settled(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     seen: dict[str, object] = {}
 
@@ -429,7 +444,8 @@ def test_large_tool_definitions_count_toward_the_input_bound(tmp_path: Path) -> 
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))  # max_input_tokens = 100_000
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -458,7 +474,8 @@ def test_streaming_is_settled_from_the_completed_event(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     sse = (
         b'data: {"type":"response.created","response":{"id":"r1"}}\n\n'
@@ -485,7 +502,8 @@ def test_stream_without_a_completed_event_keeps_the_hold(tmp_path: Path) -> None
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     sse = b'data: {"type":"response.created","response":{"id":"r1"}}\n\n'  # truncated, no completed
 
@@ -506,7 +524,8 @@ def test_reasoning_history_item_is_forwarded_and_settled(tmp_path: Path) -> None
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     seen: dict[str, object] = {}
 
@@ -536,7 +555,8 @@ def test_local_function_call_history_is_forwarded_and_settled(tmp_path: Path) ->
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     seen: dict[str, object] = {}
 
@@ -563,7 +583,8 @@ def test_unknown_input_type_is_still_refused(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
     called: list[object] = []
 
     def forward(url: str, headers: dict[str, str], body: dict[str, object]) -> tuple[int, object]:
@@ -581,7 +602,8 @@ def test_reasoning_encrypted_content_is_allowed(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     seen: dict[str, object] = {}
 
@@ -621,7 +643,8 @@ def test_hosted_tools_and_remote_media_are_refused(tmp_path: Path, extra: object
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -668,7 +691,8 @@ def test_invalid_worker_credential_is_refused_before_spend(tmp_path: Path) -> No
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     gated = GatewayConfig(
         db=db,
@@ -702,7 +726,8 @@ def test_conflicting_service_tier_is_refused_before_upstream(tmp_path: Path) -> 
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     called: list[object] = []
 
@@ -721,7 +746,8 @@ def test_service_tier_is_forced_to_standard(tmp_path: Path) -> None:
     db = tmp_path / "metered.sqlite"
     assert call(db, "start", "metered-run", "s", "p", "5000", "1").returncode == 0
     add_policy(db, policy_file(tmp_path))
-    assert call(db, "launch", "metered-run", "a", "1", "5000", "s", "p").returncode == 0
+    launched = call(db, "launch", "metered-run", "a", "1", "5000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
 
     seen: dict[str, object] = {}
 
@@ -741,10 +767,20 @@ def sol_standard_db(tmp_path: Path) -> Path:
     path = policy_file(tmp_path, model="gpt-6.2-sol", input_price=2000)
     policy = json.loads(path.read_text())
     policy.update(output_usd_per_million=10_000, max_input_tokens=64_000, max_output_tokens=4000)
-    path.write_text(json.dumps(policy))
-    add_policy(db, path)
-    assert call(db, "launch", "metered-run", "a", "1", "1000", "s", "p").returncode == 0
-    assert call(db, "launch", "metered-run", "short", "1", "199", "s", "p").returncode == 0
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """INSERT INTO metered_policies
+               (run,model,effort,client,provider,input_usd_per_million,output_usd_per_million,
+                max_output_tokens,max_input_tokens,approved_data,admission)
+               VALUES('metered-run',:model,:effort,:client,:provider,:input_usd_per_million,
+                      :output_usd_per_million,:max_output_tokens,:max_input_tokens,
+                      :approved_data,:admission)""",
+            policy,
+        )
+    launched = call(db, "launch", "metered-run", "a", "1", "1000", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
+    launched = call(db, "launch", "metered-run", "short", "1", "199", "s", "p", "--role", "builder")
+    assert launched.returncode == 0
     return db
 
 
