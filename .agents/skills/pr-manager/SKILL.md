@@ -14,7 +14,7 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 - Tell the owner: the client, the session model, and that you assume you are the only PR manager
   in this repository.
 - Not a `/dev` coordinator: add no orchestration layer; a `/dev` run keeps its one coordinator.
-- Session model: Opus 5.5 on Claude, Astra medium on Codex, Gemini 4 Neon (High) on Antigravity.
+- Session model: Opus 5.5 on Claude, Astra 6.3 (`gpt-6.3-astra`) at medium on Codex, Gemini 4 Neon (High) on Antigravity.
   On Fable, stop and tell the owner.
 - Run `git fetch origin`. List open PRs: `gh pr list --state open --limit 200 --json
   number,title,headRefName,headRefOid,baseRefName,isDraft,author`. If `gh` is absent, stop and
@@ -54,7 +54,7 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   tools/quality_gate.py --base origin/main`, in the clean environment below), targeted tests only, confidence-review,
   rewrite-tournament, `/sweep refactoring discover changed-update`, the pre-merge review,
   `/code-review` on the PR.
-- Docs, config or decision records only: one `mx-feature` review.
+- Docs, config or decision records only: one batched review by the vendor that did not write the change.
 - Every PR: the scoped pre-merge checklist in its description, green CI, the ledger lines.
 - CI deselects the pytest `browser` marker; run those tests locally, in the clean environment
   (`npm --prefix web run build` first in a fresh tree). CI runs `proof:connected` when the diff touches the rendered paths.
@@ -71,8 +71,8 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   head moved: start that PR again.
 - Where the client has the local `resolving-merge-conflicts` skill, use it in merge mode only.
 - A code fix starts with a test that fails for the reported cause. Read the task's ledger line
-  first; rounds you cause count against its limit: two `mx-feature` rounds, a third through `mx-autonomous` then a fresh `mx-feature`, no
-  fourth: take the open findings to the owner.
+  first; rounds you cause count against its limit: two fix rounds, the second the root-cause round (`mx-autonomous` writes the root cause and smallest fix plan, then a fresh `mx-feature` executes it), no
+  third: take the open findings to the owner.
 
 ## Clean environment for a PR branch's code
 
