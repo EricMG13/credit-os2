@@ -110,7 +110,6 @@ from deploy_workflow.method_specs import (
     METHOD_MARK,
     _method_file,
     method_heading,
-    method_sections,
     without_notes,
 )
 from deploy_workflow.method_specs import (
@@ -188,11 +187,13 @@ from deploy_workflow.owners.cpos_launch_host import (
     HOST_USING,
     LIVE_READING,
     MODULE_SETS,
+    _read_regular_bytes,
     expand_modules,
     for_host,
     host_request,
     host_review_lines,
     run_host,
+    sibling_prior,
 )
 from deploy_workflow.owners.cpos_launch_methods import (
     _APPENDIX,
@@ -1109,6 +1110,13 @@ def _layout(
     return layout, tuple(omitted)
 
 
+def method_sections(module: str, pathway: str | None = None) -> list[tuple[str, str]]:
+    return [
+        (name, cpos_launch_methods.read_method_section(name, _method_file))
+        for name in methods_for(module, pathway)
+    ]
+
+
 def method_text(module: str, pathway: str | None = None, phases: tuple[str, ...] = ()) -> str:
     """The method block exactly as a module's instructions carry it: each selected section under
     a heading that names it and the sha256 of its whole text, and, for a module in
@@ -1126,7 +1134,7 @@ def register_scope(module: str, pathway: str | None = None, phases: tuple[str, .
     """The registers a module's scope section says not to write, as the section names them
     (`<id> <title>; <id> <title>`); empty when the section cuts none."""
     section = dict(_scoped_sections(module, pathway, phases))[f"{REGISTER_SCOPE} § {module}"]
-    return section.partition("do not write ")[2].partition(". Any figure")[0]
+    return cpos_launch_methods.scope_cuts(section)
 
 
 # The routing registers each module's scope section names (ROUTING_RULES tells it not to write
@@ -1169,14 +1177,25 @@ def _listed_ids(lines: list[str]) -> list[str]:
     return [i for i in ids if _REGISTER_ID.fullmatch(i) and i != "none"]
 
 
-@functools.cache
 def required_registers(
-    module: str, pathway: str | None = None, phases: tuple[str, ...] = ()
+    module: str,
+    pathway: str | None = None,
+    phases: tuple[str, ...] = (),
+    *,
+    scope: tuple[str, str] | None = None,
 ) -> tuple[str, ...]:
     """The registers a module's handoff must carry: the method's `required_register_ids` (CP-0:
     less what CP0_BLOCK says the launcher did), less the module's scope section and the routing
     registers. Derived from the method text the module is sent in ``pathway``; empty outside the
     fifteen scoped modules and the modules with a pathway-specific method (`PATHWAY_METHODS`)."""
+    pinned = scope if scope is not None else cpos_launch_methods.active_scope_cuts(module)
+    return _required_registers(module, pathway, phases, pinned)
+
+
+@functools.cache
+def _required_registers(
+    module: str, pathway: str | None, phases: tuple[str, ...], scope: tuple[str, str] | None
+) -> tuple[str, ...]:
     scoped = has_scope(module, pathway)
     if not (scoped or phases):
         return ()
@@ -1184,7 +1203,9 @@ def required_registers(
     for name, text in _scoped_sections(module, pathway, phases):
         if not name.startswith(REGISTER_SCOPE):
             listed += _listed_ids(text.split("\n"))
-    cuts = register_scope(module, pathway, phases) if scoped else ""
+    cuts = (
+        scope[1] if scope is not None else register_scope(module, pathway, phases) if scoped else ""
+    )
     out = {part.strip().split(" ")[0] for part in cuts.split(";")}
     if module == "CP-0":
         launcher = re.search(r"Do not write the registers ([^.]*)\.", CP0_BLOCK)
@@ -1248,16 +1269,18 @@ def _register_text(text: str, module: str) -> str:
 
 
 def register_issues(
-    module: str, text: str, pathway: str | None = None, phases: tuple[str, ...] = ()
+    module: str,
+    text: str,
+    pathway: str | None = None,
+    phases: tuple[str, ...] = (),
+    *,
+    instructions: bytes = b"",
 ) -> tuple[str, ...]:
     """One issue naming every in-scope required register the handoff lacks; none for a module
     outside the fifteen scoped modules (and a pathway's own scoped method) or one blocked at its
     gate. A register's body is not judged. A scoped output cannot add an omitted phase register."""
-    required = (
-        required_registers(module, pathway, phases)
-        if phases
-        else required_registers(module, pathway)
-    )
+    scope = cpos_launch_methods.pinned_scope_cuts(module, instructions)
+    required = required_registers(module, pathway, phases, scope=scope)
     if not (required or phases):
         return ()
     try:
@@ -1507,6 +1530,7 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
     approved: cpos_history.EarlierInputs | None = None,
     planned: Sequence[str] | None = None,
     phase_selection: Mapping[str, tuple[str, ...]] | None = None,
+    host_context: RunContext | None = None,
 ) -> cpos_history.EarlierInputs:
     """The earlier run CP-8 compares with, the line recorded about it, and the pinned copies of its
     handoffs to write (source name -> bytes).
@@ -1533,8 +1557,12 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
     if (directory / "workflow.json").is_file():
         return cpos_history.EarlierInputs()
     if workspace is None:
-        return cpos_history.EarlierInputs(
-            note="changes: not compared: the run folder is not inside a runs folder"
+        return (
+            sibling_prior(directory, choice, host_context)
+            if host_context is not None and choice is not None
+            else cpos_history.EarlierInputs(
+                note="changes: not compared: the run folder is not inside a runs folder"
+            )
         )
     skipped: list[str] = []
     found, overflow = find_viable_priors(
@@ -1774,21 +1802,6 @@ def _refuse_provider_settings(given: Mapping[str, bool]) -> None:
         raise LaunchRefused(f"--config host calls no provider and does not take {', '.join(named)}")
 
 
-def _host_modules(
-    modules: Sequence[str] | None, prior: str | None, given: Mapping[str, bool]
-) -> tuple[str, ...]:
-    """The host run's modules, after the refusals of `prepare` for ``config="host"``."""
-    _refuse_provider_settings(given)
-    expanded = expand_modules(modules)
-    if not expanded or not set(expanded) <= set(HOST_MODULES):
-        raise LaunchRefused(
-            "--config host covers CP-0, CP-1, CP-1A, CP-1B, CP-1C, CP-1D and CP-2 only"
-        )
-    if prior != NO_PRIOR:
-        raise LaunchRefused("--config host needs --prior none")
-    return expanded
-
-
 def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
     config: str,
     run: Run,
@@ -1864,6 +1877,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     rv_refresher: srv.SectorRvRefresher | None = None,
     web_lookup: str = "default",
     signal_root: Path | None = None,
+    register_scope_path: Path | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1893,12 +1907,11 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
     modules outside a run are meant to be dropped.
 
-    ``config="host"`` plans a run a host session answers: `_host_modules` refuses every provider
-    setting, expands a module set and refuses anything outside `HOST_MODULES` or a comparison."""
+    ``config="host"`` plans a run a host session answers. It accepts named module sets and
+    refuses provider settings."""
+    cpos_launch_methods.require_host_register_scope(register_scope_path, host=config == HOST)
     if config == HOST:
-        modules = _host_modules(
-            modules,
-            prior,
+        _refuse_provider_settings(
             {
                 "cap": cap is not None,
                 "web_search": web_search,
@@ -1909,8 +1922,9 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
                 "named_high": bool(named_high),
                 "refresh_rv": refresh_rv,
                 "web_lookup": web_lookup != "default",
-            },
+            }
         )
+        modules = expand_modules(modules)
     if unknown := [t for t in test_adaptations if t not in TEST_ADAPTATIONS]:
         raise LaunchRefused(f"test adaptation {', '.join(unknown)}: not one of {TEST_ADAPTATIONS}")
     if approved_preset_modules is not None and modules is not None:
@@ -1952,6 +1966,11 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         )
 
     with contextlib.ExitStack() as stack:
+        stack.enter_context(
+            cpos_launch_methods.register_scope_override(
+                register_scope_path, directory, read_bytes=_read_regular_bytes
+            )
+        )
         write_stack: contextlib.ExitStack | None = stack
         if directory.is_dir():
             stack.enter_context(_single_writer(directory))
@@ -2087,6 +2106,8 @@ def _verified_historical_signal(
     history: cpos_history.EarlierInputs,
     held: HandoffPlan | None,
     signal_root: Path | None,
+    *,
+    sibling_of: Path | None = None,
 ) -> dict[str, Any] | None:
     if history.prior is None:
         return None if held is None else held.historical_signal_authority
@@ -2096,6 +2117,10 @@ def _verified_historical_signal(
     if workspace is not None:
         hist_sig = hist_sig.union(
             cpos_history.historical_signal_authority(workspace, history.prior, history.runs)
+        )
+    elif sibling_of is not None and held is None:
+        hist_sig = cpos_history.run_signal_authority(
+            sibling_of.with_name(history.prior.folder), history.prior.manifest_sha256
         )
     elif signal_root is not None:
         raise SignalAuthorityRevoked("signal_authority_prior_unverifiable")
@@ -2173,6 +2198,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         )
     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
     held = _held_manifest(directory)
+    host_pins = held.instructions if host and held is not None else None
+    test_adaptations = cpos_launch_methods.register_scope_adaptations(
+        test_adaptations, held.test_adaptations if host and held is not None else None
+    )
     history = _earlier_run(
         directory,
         workspace,
@@ -2186,6 +2215,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         approved=approved,
         planned=requested,
         phase_selection=phase_selection,
+        host_context=settings if host else None,
     )
     if left_out is not None:
         history = cpos_history.EarlierInputs(note=left_out)
@@ -2254,7 +2284,11 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     layout, omitted = _layout(run, ordered, config, forecast=forecast, context=settings)
     assumed = TEST_DISTRESS_GRANT in test_adaptations
     layout = _with_test_scope(layout, ordered, assumed=assumed)
-    texts = {m: _instructions(run, m, layout.routes, context=settings) for m in ordered}
+    texts = (
+        {m: _instructions(run, m, layout.routes, context=settings) for m in ordered}
+        if host_pins is None
+        else {}
+    )
     options = settings.module_options
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
@@ -2319,8 +2353,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             texts[module] = head + block.encode() + mark + method
     guesses, documents = _documents(covers)
     _add_reading_notes(texts, reading_notes, pinned, documents)
-    if host:
-        texts = {m: for_host(text) for m, text in texts.items()}
+    if host and host_pins is None:
+        texts = {m: for_host(text, module=m) for m, text in texts.items()}
     own_sources = {
         **pinned,
         CONTEXT_SOURCE_ID: HandoffInput(
@@ -2331,7 +2365,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     hold = _first_call_hold(config, run, texts, own_sources, high=high, web_search=web_search)
     frozen = held is not None or approved is not None
     direction_comparison = prior is not None
-    if prior is not None and history.runs:
+    if not host and prior is not None and history.runs:
         # The pack is part of CP-8's first request. Its hold joins the largest one here, before a
         # custom run's cap is computed from it, so the ceiling it is compared with is the pathway's.
         cp8_hold = _cp8_hold(
@@ -2369,7 +2403,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
                 for name, path in (prior_sources(prior) if prior is not None else {}).items()
             },
         },
-        instructions={
+        instructions=host_pins
+        if host_pins is not None
+        else {
             m: HandoffInput(path=f"instructions/{m}.md", sha256=_sha(text))
             for m, text in texts.items()
         },
@@ -2381,7 +2417,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         overflow_count=history.overflow_count,
         changes_note=note,
         historical_signal_authority=_verified_historical_signal(
-            workspace, history, held, signal_root
+            workspace, history, held, signal_root, sibling_of=directory if host else None
         ),
         selection=selection,
         direction_comparison=direction_comparison,
@@ -2400,7 +2436,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     if request.provider_cap_usd < hold:
         raise LaunchRefused(f"--cap {cap}: one {config} call holds up to USD {hold:.2f}")
     estimate_hold = hold
-    if prior is not None and not history.runs:  # a pair: held to the cap the run records
+    if not host and prior is not None and not history.runs:  # a pair: held to the run's cap
         hold = max(
             hold,
             _cp8_hold(
@@ -2700,7 +2736,11 @@ def checker(layout: MarkdownLayout) -> Check:
 def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     instructions = task.instructions.partition(METHOD_MARK.encode())[0]
     phases = task.run.phase_selection.get(task.module_id, ())
-    issues = list(register_issues(task.module_id, text, task.run.pathway, phases))
+    issues = list(
+        register_issues(
+            task.module_id, text, task.run.pathway, phases, instructions=task.instructions
+        )
+    )
     if phases:
         label = cpos_launch_methods.scope_label(phases)
         if not _has_scope_line(text, label):
@@ -2741,15 +2781,16 @@ def _has_scope_line(text: str, label: str) -> bool:
 
 
 def _shared_method_issues(task: HandoffTask, text: str, phases: tuple[str, ...]) -> tuple[str, ...]:
-    if not phases:
-        return method_scripts.shared_issues(task.module_id, text, task.run.pathway)
-    return tuple(
-        method_scripts.issue(outcome)
-        for outcome in method_scripts_completeness.scoped_outcomes(
-            task.module_id, text, task.run.pathway, phases
+    with cpos_launch_methods.judging_scope(task.instructions):
+        if not phases:
+            return method_scripts.shared_issues(task.module_id, text, task.run.pathway)
+        return tuple(
+            method_scripts.issue(outcome)
+            for outcome in method_scripts_completeness.scoped_outcomes(
+                task.module_id, text, task.run.pathway, phases
+            )
+            if outcome.status in method_scripts.SENT_BACK
         )
-        if outcome.status in method_scripts.SENT_BACK
-    )
 
 
 def _key_figure_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
@@ -3687,6 +3728,7 @@ def _parser() -> argparse.ArgumentParser:
         help=f"model turns per module (default {DEFAULT_MAX_TURNS})",
     )
     parser.add_argument("--out", type=Path, help="run folder; default runs/<run id>")
+    parser.add_argument("--register-scope", type=Path, help="run-local register scope for host")
     parser.add_argument("--live", action="store_true", help="make paid provider calls")
     parser.add_argument(
         "--reading-notes",
@@ -3921,6 +3963,7 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
             modules=args.modules,
             approved_preset_modules=args.approved_preset_modules,
             prior=args.prior,
+            register_scope_path=args.register_scope,
         )
     except (SignalAuthorityRevoked, ValueError, OSError, LivePauseInForce) as error:
         print(error, file=sys.stderr)
@@ -3986,6 +4029,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         return _main_host(args, allow_live=allow_live)
     context: RunContext | None = None
     try:
+        cpos_launch_methods.require_host_register_scope(args.register_scope, host=False)
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         max_turns = DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns

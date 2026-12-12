@@ -29,7 +29,8 @@ Decisions D679, D680, D689 and the S0b outcome were taken after the specificatio
 approved (D673). Where they differ, this record governs and amends the specification and plan at
 these points: D665/S0b (met by the base; S0b and AK-42 to AK-45 are not built), the driver's
 no-retry row (D679 adds one retry for truncated reads only), the driver's bundle rule (D680
-permission profile) and the ARCC case file list (D689).
+permission profile) and the ARCC case file list (D689). D702, D712, D718, D730 and D748, taken in S1,
+amend the driver's Codex call and D-C6's second check as their rows below state.
 
 ## Owner decisions
 
@@ -50,6 +51,11 @@ words. None is reopened.
 | D669 | "also test using luna vs sol for per model cp-5" and "also compare luna at high effort". The per-module audit stage of the S9 re-test runs in three arms; the route choice for that stage goes to the owner with the numbers. |
 | D670 | "TDG deep_credit_assessment; Caesars earnings_update (10-K, Q2 10-Q, release); ARCC covenant_refinancing (10-K + legal captures; the 10-K is supplied as text, D689)". Three test issuers: baselines on all three before any fix, finals on all three. D668's data rule extends to these three issuers' inputs. It replaces "ARCC or Ford Otosan". ARCC's inputs: see D689. |
 | D673 | The owner approved the specification and plan at revision 3, with the plan's slices, routes, launch mode, ceiling (D-C16) and merge authority. Merges stay on the owner's word naming the PR, candidate and base. |
+| D702 | Accept S1c's signature scan. Two scan gaps (a hand-deleted retry request paired with the first request; a deleted search-result text or turn 0 zeroing S1) and malformed forecast outputs are parked for the end batch and named in the S1 PR's Not verified line. |
+| D712 | Live test on Codex 0.177.3: with `-s read-only` the D680 profile is ignored and a file under `/Users` was read. The driver's call carries no `-s`; the profile alone confines it and also blocks writes and network. The profile also denies `/private/var/folders` and `/var/folders`. The call starts with `--ignore-user-config`, `approval_policy="never"`, `web_search="disabled"` and apps, plugins, hooks, browser, computer use, multi-agent and the other listed features off. Amends D680. |
+| D718 | The call adds `--ignore-rules` (the user's execpolicy allow rules can run commands outside the sandbox), and any `error` item in the call's events fails the call (Codex reports configuration warnings that way in `--json` mode). |
+| D730 | The owner authorised one fix round beyond the two-round cap for the driver's event check. The profile also denies `/Volumes`. |
+| D748 | D-C6's second check (L1) is a best-effort audit of the shell text in the call's events; the D712 profile is the enforcement of D668. Four evasions of L1 found in review (zsh `**/../`, a shell script after `sh -e -c` behind `nice` or `find -exec`, `..` through the `/etc` symlink, an output path that shares the bundle's name up to a space) reach only system files the profile leaves readable; they are parked for the end batch and named in the S1 PR's Not verified line. Amends D-C6. |
 
 D656's 14 registers (D-C4): CP-2A T2DS.5; CP-3 T3.1, T3.4, T3B.2, T3B.5; CP-2G T2H.1, T2H.2,
 T2H.9; CP-5 T5.2, T5.4, T5.5, T5.6, T5.7, T5.8. The all-41 comparison is one Codex host run

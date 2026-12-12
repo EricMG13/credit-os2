@@ -2,10 +2,13 @@
 module (moved from ``cpos_launch``; the launcher re-exports every name).
 """
 
+import hashlib
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from deploy_workflow.prose_checks import DATA_MODULES
 
@@ -33,6 +36,109 @@ REGISTER_SCOPE_MODULES = (
     ),
     *("CP-2H", "CP-3C", "CP-3D", "CP-4", "CP-4C"),
 )
+
+
+@dataclass(frozen=True)
+class _RegisterScope:
+    text: str
+    pin: str
+
+    def section(self, name: str) -> str:
+        _, _, module = name.partition(" § ")
+        pattern = rf"^## {re.escape(module)}\n.*?(?=^#{{1,2}} |\Z)"
+        sections = list(re.finditer(pattern, self.text, re.MULTILINE | re.DOTALL))
+        if len(sections) != 1:
+            raise ValueError(f"--register-scope: expected one section for {module}")
+        return sections[0].group(0)
+
+
+_REGISTER_SCOPE_OVERRIDE: ContextVar[_RegisterScope | None] = ContextVar(
+    "register_scope_override", default=None
+)
+_JUDGED_INSTRUCTIONS: ContextVar[bytes | None] = ContextVar("judged_instructions", default=None)
+_REGISTER_SCOPE_PIN = "register-scope-sha256:"
+
+
+@contextmanager
+def judging_scope(instructions: bytes) -> Iterator[None]:
+    """Use the scope sent with the task when judging or recording method checks."""
+    token = _JUDGED_INSTRUCTIONS.set(instructions)
+    try:
+        yield
+    finally:
+        _JUDGED_INSTRUCTIONS.reset(token)
+
+
+def require_host_register_scope(path: Path | None, *, host: bool) -> None:
+    if path is not None and not host:
+        raise ValueError("--register-scope requires --config host")
+
+
+@contextmanager
+def register_scope_override(
+    path: Path | None, directory: Path, *, read_bytes: Callable[[Path], bytes]
+) -> Iterator[None]:
+    scope = None
+    if path is not None:
+        resolved = path.expanduser().resolve()
+        if resolved == directory or not resolved.is_relative_to(directory):
+            raise ValueError("--register-scope must resolve to a file inside --out")
+        raw = read_bytes(resolved)
+        text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        scope = _RegisterScope(text, _REGISTER_SCOPE_PIN + hashlib.sha256(raw).hexdigest())
+    token = _REGISTER_SCOPE_OVERRIDE.set(scope)
+    try:
+        yield
+    finally:
+        _REGISTER_SCOPE_OVERRIDE.reset(token)
+
+
+def register_scope_adaptations(
+    adaptations: tuple[str, ...], held: tuple[str, ...] | None
+) -> tuple[str, ...]:
+    """Record the scope's input digest as a test adaptation, apart from issuer sources."""
+    scope = _REGISTER_SCOPE_OVERRIDE.get()
+    if held is None:
+        return adaptations if scope is None else (*adaptations, scope.pin)
+    prior = tuple(pin for pin in held if pin.startswith(_REGISTER_SCOPE_PIN))
+    if scope is not None and prior != (scope.pin,):
+        raise ValueError("--register-scope differs from the scope pinned in --out")
+    return (*adaptations, *prior)
+
+
+def read_method_section(name: str, read_default: Callable[[str], str]) -> str:
+    scope = _REGISTER_SCOPE_OVERRIDE.get()
+    if scope is not None and name.startswith(f"{REGISTER_SCOPE} § "):
+        return scope.section(name)
+    return read_default(name)
+
+
+def scope_cuts(section: str) -> str:
+    cuts = section.partition("Register scope in this transport: do not write ")[2]
+    return cuts.partition(". Any figure")[0]
+
+
+def active_scope_cuts(module: str) -> tuple[str, str] | None:
+    instructions = _JUDGED_INSTRUCTIONS.get()
+    if instructions is not None:
+        return pinned_scope_cuts(module, instructions)
+    scope = _REGISTER_SCOPE_OVERRIDE.get()
+    if scope is None or module not in REGISTER_SCOPE_MODULES:
+        return None
+    return scope.pin, scope_cuts(scope.section(f"{REGISTER_SCOPE} § {module}"))
+
+
+def pinned_scope_cuts(module: str, instructions: bytes) -> tuple[str, str] | None:
+    """Read the scope actually sent, including when reopening a manifest without its override."""
+    name = re.escape(f"{REGISTER_SCOPE} § {module}".encode())
+    pattern = rb"^=== " + name + rb" sha256 ([a-f0-9]{64}) ===\n"
+    match = re.search(pattern, instructions, re.MULTILINE)
+    if match is None:
+        return None
+    section = instructions[match.end() :].partition(b"\n=== ")[0]
+    return match[1].decode(), scope_cuts(section.decode())
+
+
 # The method each module runs, per METHODOLOGY-REVIEW.md and what the 2026-11-05 live campaigns
 # consumed. prompts/CP-0.md and CP-1-intake.md are TDG case instructions, so they are left out.
 # Owner, 2026-11-10 ("Fix all"): each skill is sent every companion its SKILL.md calls mandatory
