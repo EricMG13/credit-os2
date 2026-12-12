@@ -256,3 +256,142 @@ def test_s6_accepts_interest_as_coverage_denominator(run_copy: Path) -> None:
         "handoff": 2.16,
         "python": 2.1,
     }
+
+
+def test_downside_notes_with_a_comma_do_not_crash(run_copy: Path) -> None:
+    path = run_copy / "deliveries/d1/CP-2G.md"
+    path.write_text(
+        "| Scenario | Year | Interest | Interest coverage | FCF | Notes |\n"
+        "| --- | --- | ---: | ---: | ---: | --- |\n"
+        "| Downside | FY2025 | 1,554.0 | 2.16x | 614.4 | N/A, see note |\n",
+        encoding="utf-8",
+    )
+    assert SCAN.scan_run(run_copy)["CP-2G"]["S6_forecast_mismatches"] == {
+        "interest": {"handoff": 1554.0, "python": 1540.0},
+        "coverage": {"handoff": 2.16, "python": 2.1},
+        "fcf": {"handoff": 614.4, "python": 610.0},
+    }
+
+
+@pytest.mark.parametrize(("amount", "mismatch"), [(614.9, True), (614.45, False), (614.5, False)])
+def test_forecast_tolerance_follows_stated_precision(
+    run_copy: Path, amount: float, mismatch: bool
+) -> None:
+    path = run_copy / "deliveries/d1/forecast_exact.json"
+    exact = json.loads(path.read_text(encoding="utf-8"))
+    exact["outputs"]["DOWNSIDE"]["years"][0]["fcf"]["amount"] = amount
+    path.write_text(json.dumps(exact), encoding="utf-8")
+
+    mismatches = SCAN.scan_run(run_copy)["CP-2G"]["S6_forecast_mismatches"]
+    assert mismatches.get("fcf") == ({"handoff": 614.4, "python": amount} if mismatch else None)
+
+
+@pytest.mark.parametrize("scenario", ["unmatched", "fixture", "newest clean", "newest folder"])
+def test_forecast_reports_comparisons_of_latest_delivery(run_copy: Path, scenario: str) -> None:
+    import os
+
+    first = run_copy / "deliveries/d1"
+    if scenario == "unmatched":
+        path = first / "CP-2G.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("Downside", "Stress case"))
+    elif scenario.startswith("newest"):
+        newest = shutil.copytree(first, first.with_name("d0"))
+        (newest / "forecast_exact.json").write_text(
+            '{"outputs":{"DOWNSIDE":{"years":[{"year":2025,"interest":{"amount":1554},'
+            '"coverage":{"amount":2.16},"fcf":{"amount":614.4}}]}}}',
+            encoding="utf-8",
+        )
+        os.utime(first, (10, 10))
+        os.utime(newest, (20, 20))
+        if scenario == "newest clean":
+            for folder, timestamp in ((first, 30), (newest, 40)):
+                manifest = folder / "delivery.json"
+                manifest.write_text("{}", encoding="utf-8")
+                os.utime(manifest, (timestamp, timestamp))
+            os.utime(first, (50, 50))
+
+    report = SCAN.scan_run(run_copy)
+    if scenario != "fixture":
+        assert report.get("CP-2G", {}).get("S6_forecast_mismatches", {}) == {}
+    assert report["CP-2G"]["S6_rows_compared"] == (0 if scenario == "unmatched" else 3)
+    assert report["CP-2G"]["S6_testable"] is (scenario != "unmatched")
+
+
+@pytest.mark.parametrize(
+    ("module", "upstream", "expected"),
+    [
+        ("CP-3C", "CP-2D", {"CP-2D": 0}),
+        ("CP-2", "CP-1A", {"CP-1A": 0}),
+        ("CP-6", "CP-5", {"CP-5": 0}),
+        ("CP-2", "CP-0", None),
+    ],
+)
+def test_required_upstreams_include_registry_edges(
+    module: str, upstream: str, expected: dict[str, int] | None
+) -> None:
+    handoffs = {upstream: {}} if upstream == "CP-0" else {"CP-1": {}, upstream: {}}
+    request = {"handoffs": handoffs, "instructions": "Required upstream: CP-1"}
+    assert SCAN._s2_counts(request, "Basis: CP-1 reports leverage.", module) == expected
+
+
+@pytest.mark.parametrize(
+    ("upstream", "citation", "expected"),
+    [("CP-1", "CP-1", {}), ("CP-9", "CP-90", {"CP-9": 0})],
+)
+def test_basis_cites_only_whole_upstream_ids(
+    upstream: str, citation: str, expected: dict[str, int]
+) -> None:
+    request = {"handoffs": {upstream: {}}, "instructions": f"Required upstream: {upstream}"}
+    assert SCAN._s2_counts(request, f"Basis: {citation} reports leverage.", "CP-2") == expected
+
+
+def test_not_calculable_label_takes_precedence_over_agreement(run_copy: Path) -> None:
+    path = next(run_copy.glob("requests/CP-2/*/*.method-checks.json"))
+    path.write_text(
+        '{"checks":[{"status":"agreed","recomputed":null,'
+        '"recomputed_label":"Not Calculable","stated":"n/a"}]}',
+        encoding="utf-8",
+    )
+    counts = SCAN.scan_run(run_copy)["CP-2"]["S3_method_checks"]
+    assert (counts["not_calculable"], counts["agreed_by_value"]) == (1, 0)
+
+
+def test_relative_run_path_finds_shared_inputs(run_copy: Path, monkeypatch) -> None:
+    inputs = run_copy / "inputs"
+    request = next(run_copy.glob("requests/CP-2/*/*.request.json"))
+    payload = json.loads(request.read_text(encoding="utf-8"))
+    payload["sources"] = {"context": next(inputs.iterdir()).name}
+    request.write_text(json.dumps(payload), encoding="utf-8")
+    inputs.rename(run_copy.parent / "inputs")
+    monkeypatch.chdir(run_copy)
+
+    assert not SCAN.scan_run(".").get("read_errors")
+
+
+def test_compaction_is_counted_without_a_module_request(run_copy: Path) -> None:
+    with (run_copy / "events.jsonl").open("a", encoding="utf-8") as events:
+        events.write('{"event":"context_compacted","module":"CP-3"}\n')
+
+    assert SCAN.scan_run(run_copy)["CP-3"]["S4_compaction_or_near_limit_events"] == 1
+
+
+def test_invalid_request_folder_is_reported_as_a_read_error(run_copy: Path, capsys) -> None:
+    invalid = run_copy / "requests/read_errors"
+    invalid.mkdir()
+
+    assert SCAN.main([str(run_copy)]) == 3
+    report = json.loads(capsys.readouterr().out)
+    assert report["read_errors"] == [{"path": str(invalid), "reason": "not a module folder"}]
+
+
+def test_highest_response_attempt_wins_even_with_older_mtime(run_copy: Path) -> None:
+    import os
+
+    first = next(run_copy.glob("requests/CP-2/*/1.response.md"))
+    second = first.with_name("2.response.md")
+    second.write_text("Ratings and market prices were not supplied.\n", encoding="utf-8")
+    shutil.copyfile(first.with_name("1.request.json"), second.with_name("2.request.json"))
+    os.utime(first, (20, 20))
+    os.utime(second, (10, 10))
+
+    assert SCAN.scan_run(run_copy)["CP-2"]["S5_not_supplied_indicative"] == 2

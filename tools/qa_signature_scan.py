@@ -8,10 +8,14 @@ import json
 import re
 import sys
 from collections import Counter
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
+from deploy_vii.registry import modules
+
 MODULE_NAMES = importlib.import_module("deploy_workflow.credit_os_chips").MODULE_NAMES
+_REGISTRY_REQUIRED = {module.module_id: module.required for module in modules()}
 
 _REQUIRED_UPSTREAM = re.compile(r"Required upstream:\**\s*([^|*\n]+)")
 _DEPENDENCIES = re.compile(
@@ -42,6 +46,7 @@ _SUPPLY_TOPICS = {
 _AMOUNT_EXCLUSIONS = re.compile(r"[/%]|\b(to\s+debt|margin|yield)\b")
 _INTEREST_COVERAGE_RATIO = re.compile(r"\b(?:ebitda|ebit|ffo)\b[^/]*/[^/]*\binterest\b")
 _MODULE_ID = re.compile(r"\bCP-[0-9A-Z]+\b")
+_RESPONSE_FILE = re.compile(r"([0-9]+)\.response\.md")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _TURN_FILE = re.compile(r"([0-9]+)\.(?:response|tools)\.json")
 _COMPACTION_EVENTS = {
@@ -104,10 +109,12 @@ class _RunReader:
             self.error(directory, exc)
             return []
 
-    def mtime(self, path: Path) -> int:
+    def mtime(self, path: Path, *, fallback: Path | None = None) -> int:
         try:
             return path.stat().st_mtime_ns
         except OSError as exc:
+            if isinstance(exc, FileNotFoundError) and fallback is not None:
+                return self.mtime(fallback)
             self.error(path, exc)
             return -1
 
@@ -125,6 +132,12 @@ def _response_for(request_path: Path) -> Path:
     return request_path.with_name(request_path.name.removesuffix(".request.json") + ".response.md")
 
 
+def _response_order(reader: _RunReader, path: Path) -> tuple[int, int]:
+    match = _RESPONSE_FILE.fullmatch(path.name)
+    # ponytail: separate attempt folders record no order, so break ties by mtime.
+    return (int(match[1]) if match else -1, reader.mtime(path))
+
+
 def _required_upstreams(instructions: str, module: str) -> set[str]:
     required: set[str] = set()
     for match in _DEPENDENCIES.finditer(instructions):
@@ -134,7 +147,12 @@ def _required_upstreams(instructions: str, module: str) -> set[str]:
         fallback_match = _REQUIRED_UPSTREAM.search(instructions)
         if fallback_match:
             required.update(re.findall(r"CP-[0-9A-Z]+", fallback_match.group(1)))
-    return required
+    return required.union(_REGISTRY_REQUIRED.get(module, ()))
+
+
+def _cites_upstream(lines: list[str], upstream: str, name: str | None) -> bool:
+    token = re.compile(rf"(?<![0-9A-Za-z-]){re.escape(upstream)}(?![0-9A-Za-z-])")
+    return any(token.search(line) or (name is not None and name in line) for line in lines)
 
 
 def _s2_counts(request: dict[str, Any], response: str, module: str) -> dict[str, int] | None:
@@ -145,16 +163,17 @@ def _s2_counts(request: dict[str, Any], response: str, module: str) -> dict[str,
     if not isinstance(handoffs, dict) or not handoffs or not basis_lines:
         return None
     required = _required_upstreams(str(request.get("instructions", "")), module)
+    compared = required.intersection(handoffs) - {"CP-0"}
+    if not compared:
+        return None
     names = dict(MODULE_NAMES)
     run_data = request.get("run", {})
     if isinstance(run_data, dict) and run_data.get("pathway") == "credit_screening":
         names["CP-L10"] = "Credit screening"
     return {
         upstream: 0
-        for upstream in sorted(required.intersection(handoffs) - {"CP-0"})
-        if not any(
-            f"({upstream})" in line or names.get(upstream, upstream) in line for line in basis_lines
-        )
+        for upstream in sorted(compared)
+        if not _cites_upstream(basis_lines, upstream, names.get(upstream))
     }
 
 
@@ -171,12 +190,16 @@ def _s3_counts(reader: _RunReader, candidates: list[Path]) -> dict[str, int]:
         status = check.get("status")
         reason = str(check.get("reason") or "")
         if status == "agreed":
+            recomputed, label = check.get("recomputed"), check.get("recomputed_label")
             if reason.startswith("every declared column is present"):
                 counts["agreed_presence_only"] += 1
-            elif check.get("recomputed") is not None or check.get("recomputed_label") is not None:
-                counts["agreed_by_value"] += 1
-            elif str(check.get("stated", "")).startswith(("Not calculable", "Not supplied")):
+            elif str(label).lower().startswith("not calculable") or (
+                recomputed is None
+                and str(check.get("stated", "")).startswith(("Not calculable", "Not supplied"))
+            ):
                 counts["not_calculable"] += 1
+            elif recomputed is not None or label is not None:
+                counts["agreed_by_value"] += 1
         elif status == "not checked":
             counts["not_checked"] += 1
     return {
@@ -185,9 +208,12 @@ def _s3_counts(reader: _RunReader, candidates: list[Path]) -> dict[str, int]:
     }
 
 
-def _number(value: str) -> float | None:
-    match = re.search(r"-?[\d,]+(?:\.\d+)?", value or "")
-    return float(match.group(0).replace(",", "")) if match else None
+def _number(value: str) -> tuple[float, int] | None:
+    match = re.search(r"-?\d+(?:,\d{3})*(?:\.\d+)?", value)
+    if match is None:
+        return None
+    written = match[0]
+    return float(written.replace(",", "")), len(written.partition(".")[2])
 
 
 def _markdown_tables(markdown: str) -> list[tuple[list[str], list[list[str]]]]:
@@ -237,45 +263,55 @@ def _forecast_kind(label: str) -> str | None:
     return "fcf" if label.startswith(("free cash flow", "fcf")) else None
 
 
-def _stated_forecast_values(markdown: str, year_label: str) -> dict[str, float]:
-    stated: dict[str, float] = {}
+def _stated_forecast_values(markdown: str, year_label: str) -> dict[str, tuple[float, int]]:
+    stated: dict[str, tuple[float, int]] = {}
     for header, rows in _markdown_tables(markdown):
         lowered = [cell.lower() for cell in header]
         for row in rows:
             if len(row) != len(header) or not _forecast_row_matches(row, year_label):
                 continue
-            for index, label in enumerate(lowered):
+            for label, cell in zip(lowered, row, strict=True):
                 kind = _forecast_kind(label)
-                value = _number(row[index])
-                if kind and kind not in stated and value is not None:
-                    stated[kind] = value
+                if kind and kind not in stated:
+                    value = _number(cell)
+                    if value is not None:
+                        stated[kind] = value
     return stated
 
 
 def _forecast_mismatches(
-    stated: dict[str, float], year: dict[str, Any]
-) -> dict[str, dict[str, float]]:
+    stated: dict[str, tuple[float, int]], year: dict[str, Any]
+) -> tuple[int, dict[str, dict[str, float]]]:
     mismatches: dict[str, dict[str, float]] = {}
-    for kind in ("interest", "coverage", "fcf"):
+    compared = 0
+    for kind, (handoff_value, decimals) in stated.items():
         operand = year.get(kind)
-        if kind not in stated or not isinstance(operand, dict):
-            continue
-        if operand.get("amount") in (None, ""):
+        amount = operand.get("amount") if isinstance(operand, dict) else None
+        if isinstance(amount, bool) or not isinstance(amount, (int, float, str)):
             continue
         try:
-            python_value = float(operand["amount"])
-        except (TypeError, ValueError):
+            python_value = float(amount)
+        except (ValueError, OverflowError):
             continue
-        tolerance = 0.006 if abs(stated[kind]) < 20 else 0.6
-        if abs(stated[kind] - python_value) > tolerance:
-            mismatches[kind] = {"handoff": stated[kind], "python": python_value}
-    return mismatches
+        if not (isfinite(python_value) and isfinite(handoff_value)):
+            continue
+        compared += 1
+        unit = 10.0**-decimals
+        if abs(handoff_value - python_value) > unit + 1e-9:
+            mismatches[kind] = {"handoff": handoff_value, "python": python_value}
+    return compared, mismatches
 
 
-def _s6_mismatches(reader: _RunReader, delivery: Path) -> dict[str, dict[str, float]]:
-    inputs = _forecast_inputs(reader, delivery)
+def _s6_mismatches(reader: _RunReader) -> tuple[int, dict[str, dict[str, float]]]:
+    # ponytail: retained runs record no delivery order, so mtime is the ceiling.
+    delivery = max(
+        (path for path in reader.entries(reader.run / "deliveries") if path.is_dir()),
+        key=lambda path: reader.mtime(path / "delivery.json", fallback=path),
+        default=None,
+    )
+    inputs = _forecast_inputs(reader, delivery) if delivery is not None else None
     if inputs is None:
-        return {}
+        return 0, {}
     year, markdown = inputs
     year_label = f"FY{year.get('year', 0)}"
     return _forecast_mismatches(_stated_forecast_values(markdown, year_label), year)
@@ -372,7 +408,7 @@ def _context(reader: _RunReader, digest: Any) -> tuple[Path, dict[str, Any]] | N
     if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
         return None
     prior_errors = len(reader.errors)
-    for folder in (reader.run, *reader.run.parents[:3]):
+    for folder in (reader.run, *reader.run.resolve().parents[:3]):
         path = folder / "inputs" / digest
         context = reader.load_json(path, dict, optional=True)
         if context is not None:
@@ -478,7 +514,9 @@ def _module_counts(
 ) -> dict[str, Any]:
     counts = _empty_module_counts()
     counts["S4_compaction_or_near_limit_events"] = event_count
-    response_path = max(response_paths, key=reader.mtime, default=None)
+    response_path = max(
+        response_paths, key=lambda path: _response_order(reader, path), default=None
+    )
     if response_path is None:
         if attempts:
             missing = _response_for(next(reversed(attempts)))
@@ -514,9 +552,12 @@ def scan_run(run_folder: str | Path) -> dict[str, Any]:
     result: dict[str, Any] = {}
     instruction_modules: dict[str, set[str]] = {}
     for module_dir in reader.entries(requests):
+        module = module_dir.name
+        if not _MODULE_ID.fullmatch(module):
+            reader.error(module_dir, "not a module folder")
+            continue
         if not module_dir.is_dir():
             continue
-        module = module_dir.name
         paths = _attempt_paths(reader, module_dir)
         attempts = {
             path: reader.load_json(path, dict) or {}
@@ -529,15 +570,17 @@ def scan_run(run_folder: str | Path) -> dict[str, Any]:
                 instruction_modules.setdefault(instructions[:400], set()).add(module)
         responses = [path for path in paths if path.name.endswith(".response.md")]
         result[module] = _module_counts(reader, module, attempts, responses, event_counts[module])
+    for module, count in event_counts.items():
+        if module not in result and _MODULE_ID.fullmatch(module):
+            counts = result.setdefault(module, _empty_module_counts())
+            counts["S4_compaction_or_near_limit_events"] += count
     for module, count in _live_search_counts(reader, instruction_modules).items():
         result.setdefault(module, _empty_module_counts())["S1_search_no_hits_indicative"] = count
-    for delivery in reader.entries(reader.run / "deliveries"):
-        if not delivery.is_dir():
-            continue
-        mismatches = _s6_mismatches(reader, delivery)
-        if mismatches:
-            module_counts = result.setdefault("CP-2G", _empty_module_counts())
-            module_counts["S6_forecast_mismatches"] = mismatches
+    compared, mismatches = _s6_mismatches(reader)
+    forecast = result.setdefault("CP-2G", _empty_module_counts())
+    forecast["S6_rows_compared"] = compared
+    forecast["S6_testable"] = compared > 0
+    forecast["S6_forecast_mismatches"] = mismatches
     if reader.errors:
         result["read_errors"] = reader.errors
     return result
