@@ -2,7 +2,7 @@
 
 by: user (D5, D6, D7, D8, D10, D11 and the stated assumptions); the coordinator's rulings, D9 included, are marked as such
 date: 2026-12-02
-amended: 2026-12-12 (owner D600: fix rounds, docs review, ledger line format, Codex session model; owner D610: escalate a line above 2 fix rounds)
+amended: 2026-12-12 (owner D600: fix rounds, docs review, ledger line format, Codex session model; owner D610: escalate a line above 2 fix rounds; owner D626: the PR review set in required checks; owner D628: PR cleanup after merge)
 
 A decision record for how open pull requests are managed. It changes no product behaviour, no
 runtime code and no dependency. The procedure is the `pr-manager` skill
@@ -104,7 +104,15 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
   candidate revision and Impeccable on the rendered state.
 - Anything that is not docs, config or decision records only: the quality gate, targeted tests,
   confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the
-  pre-merge review, and `/code-review` on the PR.
+  pre-merge review, and the PR review set.
+- D626 (owner, 2026-12-12): the PR review set is `/code-review` on the PR plus combined pass 1 and
+  combined pass 2, each read-only on the PR diff with the fixed prompt
+  [`combined-review-prompt.md`](../../.agents/skills/dev/combined-review-prompt.md), next to the
+  pre-merge review's Claude seat. The two combined passes are that review's two non-Claude seats;
+  they run once per candidate, and again only when the candidate changes. A seat with no route left
+  is a named gap in the PR body, never filled by a second run of another seat's vendor. A sensitive
+  PR also gets `/security-review`. Routes:
+  [Model routes](../superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
 - Docs, config or decision records only: one batched review by the vendor that did not write the change.
 - Every PR: the scoped pre-merge checklist in its description, green CI, and the ledger lines.
 - CI deselects the pytest `browser` marker in both workflows; those tests run locally. CI runs
@@ -163,7 +171,21 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
   PR, the candidate and the base. If either SHA moves, the PR is presented again.
 - A session's own report that the owner said to merge is not the owner's word.
 - Messages between clients go through the owner.
-- Clean-up of branches and sessions after a merge is on the owner's word.
+- D628 (owner, 2026-12-12): after each merge the PR manager cleans up that PR's worktree, local
+  branch and listed scratch directories with `tools/pr_cleanup.py`, from the manifest the
+  coordinator writes at handoff (`<primary checkout>/.superpowers/pr-cleanup/<PR number>.json`;
+  paths absolute, used as written, never derived or guessed). Preconditions: the PR's merge commit
+  is on `origin/main` with the manifest's head as a parent; the worktree is clean apart from
+  ignored files, not locked, not the primary checkout and not the PR manager's own checkout; no
+  process has its working directory inside it; no ledger attempt the manifest lists is unsettled.
+  A failed precondition skips that path and is reported.
+- The script archives the worktree's `.superpowers/` to
+  `<primary checkout>/.superpowers/archive/pr-<number>-<head, 12 hex>/` and verifies the copy
+  before removing anything. It never overwrites an archive, never forces a removal and never
+  retries a failed one. The PR manager runs `--dry-run` first and shows the owner the report (df
+  and du before and after, each path's outcome), then the real run. A PR with no manifest gets no
+  cleanup and is reported. Session clean-up, the remote branch and messages between clients still
+  go through the owner.
 
 ## What this replaces
 
