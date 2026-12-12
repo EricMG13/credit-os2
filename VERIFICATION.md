@@ -6,23 +6,57 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 ## 2026-12-12 — Factory gaps Plan 3, PR C2 (T3): run record import, escapes and outcome report
 
-Branch `claude/fg3-c2-run-record`. Reviewer-built keys `8b179fdc0`, build `a1d329e17`, fix round 1 `22b5454c4`, sweep defects D1/D2 `b93b6e785`; main `876f6f195` merged in `a95cc7a17`.
-- `dev_ledger.py import-records` rebuilds `task_records` from every reachable `VERIFICATION.md` version (identity, corrections, trims, ambiguity, unparsed rows kept), classifies revert escapes (`post_merge` from main's first-parent line, NULL when containment is unknown), and links owner route switches to stored policy bytes; `link-escape` confirms an escape; `report` prints the outcome counts.
-- Answer keys K3.1–K3.4, K3.8b, K3.15, K3.16 and K3.18 pass unedited. K3.4 under ruling R-T3-K34: run in this full clone, 1 passed (not skipped), exit 0.
-- Full real-history import (temp database): exit 0 in 7.8 s, 748 rows, 0 ambiguous, 9 unparsed (ledger lines with no task id, kept as S3a requires).
+Branch `claude/fg3-c2-run-record`. Commits:
+- `8b179fdc0`: answer keys, built by the reviewer.
+- `a1d329e17`: the build.
+- `22b5454c4`: fix round 1.
+- `b93b6e785`: fixes for sweep defects D1 and D2.
+- `1a08b16b0`: the pre-merge root-cause fixes.
+
+Main `6fb45e976` is merged in `f3e400f56`.
+
+What it does:
+- `dev_ledger.py import-records` rebuilds `task_records` from the `VERIFICATION.md` versions on the revision's first-parent line. It keeps identity across versions and records corrections, trims and ambiguity. Rows it cannot parse, and damaged lines, stay as unparsed rows.
+- It classifies revert escapes across all reachable history. `post_merge` comes from main's first-parent line and is NULL when containment is unknown.
+- It links owner route switches to the stored policy bytes.
+- `link-escape` confirms an escape, and `report` prints the outcome counts.
+
+Answer keys:
+- K3.1–K3.4, K3.8b, K3.15, K3.16 and K3.18 pass unedited.
+- K3.4 ran under ruling R-T3-K34 in this full clone: 1 passed, not skipped, exit 0.
+- Full real-history import into a temporary database: exit 0 in about 8 s.
 
 Reviews:
-- Task: Sol xhigh FAIL (T3-01, T3-02 Medium; T3-03 size, ruled by D542); `mx-precise` (Opus, high) F1 Medium, F2 and F3 Low; `mx-adversary` L-1 to L-3 Low. Fix round 1 closed all eight; scoped Opus re-review CLOSED.
-- Confidence review: no defect. Rewrite tournament on `match_record_group` and `rebuild_task_records`: incumbent holds. Sweep discover: two Low defects (D1 oversized integer exits 1, D2 abbreviated SHA refused without `--confirm`), fixed with tests in `b93b6e785`; structural costs and evidence gaps parked.
+- Task review: Sol xhigh, `mx-precise` and `mx-adversary` raised eight findings (Medium and Low). Fix round 1 closed them all.
+- Confidence review: clean.
+- Rewrite tournament: the incumbent holds.
+- Sweep discover: found D1 and D2 (Low). Both fixed.
+- Pre-merge (D539), three reviewers, seven Mediums in total:
+  - Fable 5.2 `mx-architect`: PM-C2-01.
+  - Astra high: C2-01 (192 rows had the wrong PR), C2-02 and C2-03.
+  - Gemini neon-xhigh: G1 and G2.
+  - CI separately caught a path-load regression in `test_sweep_t1_budget_deadline`.
+  - Root-cause round: an `mx-autonomous` plan, then a fresh Sol.
+  - Scoped re-review: Opus PASS. Sol xhigh left three Mediums on inputs no historical ledger contains. The owner parked them as Lows (D595).
 
-Gates on `b93b6e785`: `tests/test_dev_ledger.py` and `tests/test_dev_dashboard.py` 66 passed; quality gate 0; `--checks security` 0.
+Gates on `1a08b16b0`:
+- ledger, dashboard, budget-deadline and repo-rules tests: 125 passed;
+- quality gate: 0;
+- `--checks security`: 0.
 
 Ledger:
-- `task=T3-keys agent=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a`
-- `task=T3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y`
+- `task=T3-keys agent=answer-keys route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a`
+- `task=T3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y`
 - `task=T3-sweep-D1-D2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y`
+- `task=615-review-nits agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y` (#618, merged `70de0504d`)
 
-Not verified: the full suite (weekly CI); K3.4 in CI if objects are missing there (skips by ruling); shallow-clone `post_merge`; main-line check under a diverged `origin/main` (Low, parked).
+T3's two rounds are fix round 1 and the pre-merge root-cause round (`mx-autonomous` plan, then Sol), which also fixed the CI regression.
+
+Not verified:
+- the full suite (weekly CI);
+- K3.4 in CI if objects are missing there (it skips by ruling);
+- `post_merge` in a shallow clone;
+- the Lows parked under D595.
 
 ## 2026-12-12 — Merged #614 follow-up: six /code-review fixes in `tools/dev_route.py` and `tools/dev_observe.py` (owner instruction)
 
@@ -867,15 +901,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Real-browser Chrome & Impeccable proof (`http://127.0.0.1:8742/signal` on candidate `a5b0ee797`, browser subagent `2aff2a1a`): **EX-1 PASS** (CreditSights summary + `Vendor login` + `target="_blank" rel="noopener noreferrer"`; S&P excerpt-OFF headline + `Vendor login` + no summary paragraph), **EX-2 PASS** (7-col `MarketTable` sticky `Series` at `1024px`, `US HY OAS`/`EUR HY OAS`/`US 10Y`/`US 10Y-2Y`, verbatim ICE notices; `GET /signal/api/feed?view=latest&window=1Y&market=CLOs` returns HTTP 200 `total_matching=1` with 9-month CLO story), **EX-3 PASS** (`Weekly Credit Pulse` with CreditSights `Vendor login` + SEC EDGAR + Market Backdrop link + `0` tables; `Private Credit Covenants Focus` `"Nothing material"` + `lanes_status`; `Revoked Vendor Audit Briefing` withheld with `0` withdrawn bytes; Focused Research public-search warning + private scope disabling `"Shared"`). `0` console errors, `0` HTTP `>=400`, `0px` horizontal overflow across `1024x768`, `1280x800`, and `1440x900` in Light, Dim, and Dark themes.
 - Gates & reviews: `quality_gate --base origin/main` 0, `--checks security` 0, `lint-imports` 5/5, `gitleaks` 0, `82/82` Signal Vitest (`1,405` tests) + `173` targeted R3 Signal UI tests, `fallow@3.51.0` 0, `npm run build` 0. Final scoped milestone re-review (Codex B `gpt-6.2-astra @ high`, standard speed): **PASS** (`0H/0M/0L/0I`).
 - Not verified: Paid live provider calls, real vendor inbox polling, and full weekly CI suite (`--slow`). Shell left-rail pin/hover dismissal after Account menu noted as minor non-blocking UX item.
-
-## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
-
-- Scope: E-ST-09. The 8-sheet template is read from `Holdings_Detail` (`pct_nav` as weight; as-of from Mandate, else a single Exposure_Summary date). Two portfolio workbooks read together are refused, not mixed (D244). The template sheet is read whole, so blank rows between positions are skipped. Cells right of the last header are not read (`docs/templates/README.md:21-22`). Non-template workbooks are unchanged.
-- Fidelity: a CLO portfolio replaced with the template shows "As of 2026-05-29 · 5 positions" (browser); stored values equal their cells.
-- Gates: four portfolio test files 322 passed; quality gate 0; review probes `beyond_header`, `edges`, `pm2_blank_rows_two_readers`, `width_edges`, `red_check` exit 0.
-- Reviews: `mx-precise` PASS; `mx-adversary` M1 (mixing) fixed, re-review PASS; finish step 2 no High or Medium; pre-merge `mx-architect` F1 (blank rows truncated) fixed; its re-review found R1 (cells right of the header became a position), fixed via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium (PR comment at `04221b435`).
-- Ledger: `S6.1: agent=mx-feature fix-rounds=3 gates-first-pass=y`.
-- Not verified: a workbook saved by Excel; the export path right of its header; par typed as text ("1e7") reads as missing; the fallback as-of ignores the date-order setting; `facility_id` not read as an identifier; header cells holding formulas with no cached value; full suite (weekly CI) and Windows CI.
 
 ## 2026-12-04 — Audit S10: Credit Snapshot file name, scope limits and 15-digit numbers (#415, `fix/audit-s10-workbook-delivery`, merged `9a488e427`)
 
