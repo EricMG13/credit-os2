@@ -4,6 +4,29 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-12 — /dev routing v2: S1 (#627, merged `f58d3cc07`) and S2.1 (#628, merged `80259451d`)
+
+- **Scope:**
+  - S1 is docs and config only: one routing table in the dev-coordinator spec, the D623–D637 and D688 ruling, and xloop removed from the live rule files.
+  - S2.1 is the ledger's `valid_route` change for D625 and D499, in 30 lines.
+  - Ledger run `dev-routing-v2-*`. The plan and spec are kept in the coordinator's ignored folder.
+- **Reviews:**
+  - S1: Codex `gpt-6.2-sol` high docs review. It passed on `3e884931`. On the D688 change it failed `2ea6ede7` with one Medium, and the fix passed a scoped re-review on `f57c21d9`.
+  - S2.1: reviewed with the S2 stack; its single assertion change (D649) is named in the PR body.
+  - `/code-review` was not run on either; a session cannot start `/ship`.
+- **Gates:**
+  - S1: `tests/test_repo_rules.py`, 33 passed; quality gate, 0 lines in scope.
+  - S2.1: the S2 targeted suite.
+- **Ledger:**
+  - task=S1.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
+  - task=S1.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
+  - task=S1.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y (D688, owner answer applied after the S1.1 and S1.2 caps)
+  - task=S2.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
+- **Not verified:**
+  - CI results were not read before either merge; the PR manager ran the merges.
+  - S1's links were checked with a slug script, not GitHub's renderer.
+  - The S1 cloud build's own route was not recorded beyond the PR body.
+
 ## 2026-12-12 — Expanding sections and the shell rail ease (PR A, `claude/remaining-motion`)
 
 - **Scope:** native `<details>` bodies ease open and closed over 200 ms `cubic-bezier(.2,0,0,1)` through `::details-content` (`interpolate-size`, `content-visibility` allow-discrete), desktop widths with motion allowed only; `motion-none` opts out sections opened in code before focusing inside them (Chromium refuses that focus mid-transition), sections whose body unmounts on close (Evidence Audit), unbounded lists, and the Columns chooser (overflowing menu). The shell rail overlay's width eases 56→240 px; the pinned slot and pinned content snap (owner D618). Owner D598; design-system.md rows Expanding section and Shell rail. Stacked on #625; the chart draw-in moved to the Motion plan, the trace tint to PR B.
