@@ -1331,3 +1331,325 @@ def test_k313_metered_admission_and_historical_replays(tmp_path: Path) -> None:
     changed.write_text(json.dumps({**json.loads(sol.read_text()), "input_usd_per_million": 2001}))
     approve(changed, 2)
     verify(sol, stored=True, event=False)
+
+
+def t3_cli(db: Path, *args: str, cwd: Path = SCRIPT.parent.parent):
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--db", str(db), *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def t3_rows(db: Path, query: str, parameters=()):
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
+        connection.row_factory = sqlite3.Row
+        return [dict(row) for row in connection.execute(query, parameters)]
+
+
+def t3_task_rows(db: Path):
+    return t3_rows(db, "SELECT * FROM task_records ORDER BY context, task, ordinal")
+
+
+def t3_expected(db: Path, expected) -> None:
+    actual = [{key: row[key] for key in expected[0]} for row in t3_task_rows(db)]
+    assert actual == sorted(expected, key=lambda row: (row["context"], row["task"], row["ordinal"]))
+
+
+def t3_import_files(db: Path, *names: str):
+    return t3_cli(db, "import-records", "--files", *(str(KEY_FIXTURES / name) for name in names))
+
+
+def t3_git(repo: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+
+def test_k31_sample_records_match_frozen_rows(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    t3_import_files(db, "verification_sample.md")
+    expected = json.loads((KEY_FIXTURES / "expected_records.json").read_text())
+    t3_expected(db, expected)
+    assert t3_rows(db, "SELECT * FROM runs") == []
+    assert t3_rows(db, "SELECT * FROM events") == []
+
+
+def test_k32_historical_blob_conserves_records(tmp_path: Path) -> None:
+    import re
+
+    answer = (KEY_FIXTURES / "k32_count.md").read_text()
+    (count,) = re.findall(r"expected `task_records` count is \*\*(\d+)\*\*", answer)
+    historical = tmp_path / "VERIFICATION.md"
+    subprocess.run(
+        ["git", "show", "46448441c:VERIFICATION.md"],
+        cwd=SCRIPT.parent.parent,
+        stdout=historical.open("wb"),
+        check=True,
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(historical))
+    rows = t3_task_rows(db)
+    assert len(rows) == int(count)
+    assert all(row["route"] is None for row in rows)
+    line = historical.read_text().splitlines()[325]
+    unparsed = [row for row in rows if row["unparsed"]]
+    (line_326,) = [row for row in unparsed if row["source_line"] == 326]
+    assert line_326["task"] is None
+    assert line_326["raw_line"] == line
+    report = t3_cli(db, "report", "--json")
+    (route,) = report["routes"]
+    assert (route["route"], route["tasks"]) == ("unknown", int(count))
+    assert report["unparsed"] == len(unparsed)
+
+
+def test_k33_rebuild_preserves_identity_corrections_and_trims(tmp_path: Path) -> None:
+    db, other = (tmp_path / name for name in ("ledger.sqlite", "rebuilt.sqlite"))
+    versions = ("k33_v1.md", "k33_v2.md", "k33_v3.md")
+    t3_import_files(db, *versions)
+    t3_expected(db, json.loads((KEY_FIXTURES / "k33_expected.json").read_text()))
+    initial = json.dumps(t3_task_rows(db), sort_keys=True)
+    t3_import_files(db, *versions)
+    assert json.dumps(t3_task_rows(db), sort_keys=True) == initial
+    t3_import_files(other, versions[-1])
+    t3_import_files(other, *versions)
+    assert json.dumps(t3_task_rows(other), sort_keys=True) == initial
+
+
+def test_k34_reachable_history_matches_frozen_revert_classes(tmp_path: Path) -> None:
+    import pytest
+
+    answer = json.loads((KEY_FIXTURES / "reverts.json").read_text())
+    targets = [row["target_sha"] for row in answer["escapes"] if row["status"] == "verified-revert"]
+    for sha in (answer["rev"], *targets):
+        result = subprocess.run(
+            ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
+            cwd=SCRIPT.parent.parent,
+            check=False,
+            capture_output=True,
+        )
+        if result.returncode:
+            pytest.skip(f"K3.4 requires commit object {sha}")
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", answer["rev"])
+    rows = t3_rows(db, "SELECT sha, status, target_sha, pr, post_merge FROM escapes ORDER BY sha")
+    assert rows == sorted(answer["escapes"], key=lambda row: row["sha"])
+    assert t3_cli(db, "report", "--json")["escapes"] == answer["report_counts"]
+
+
+def test_k38b_owner_switches_link_to_stored_policy_bytes(tmp_path: Path) -> None:
+    import hashlib
+    import re
+    import time
+
+    db = tmp_path / "ledger.sqlite"
+    docs = KEY_FIXTURES / "k38b.md"
+    answer = docs.read_text()
+    policy = KEY_FIXTURES / "k35_policy_sol_high_untiered.json"
+    docs_digest = hashlib.sha256(docs.read_bytes()).hexdigest()
+    file_digest = hashlib.sha256(policy.read_bytes()).hexdigest()
+    base = t3_git(SCRIPT.parent.parent, "rev-parse", "46448441c^{commit}")
+    t3_cli(
+        db,
+        "approve",
+        "k38b",
+        str(docs),
+        str(docs),
+        "0",
+        "1",
+        str(int(time.time()) + 3600),
+        docs_digest,
+        docs_digest,
+        "--base",
+        base,
+        "--shown-base",
+        base,
+        "--dispatch-policy",
+        str(policy),
+        "--shown-policy",
+        file_digest,
+    )
+    query = "SELECT policy FROM dispatch_policies WHERE run = 'k38b'"
+    (before,) = t3_rows(db, query)
+    stored_digest = hashlib.sha256(before["policy"].encode()).hexdigest()
+    assert [stored_digest, file_digest] == re.findall(r'digest" = ([a-f0-9]{64})', answer)
+    assert stored_digest != file_digest
+    decisions = json.loads(answer.split("```json\n")[1].split("```")[0])["owner_route_switches"]
+    for revision, digest in enumerate((stored_digest, file_digest), 1):
+        t3_cli(
+            db,
+            "decision",
+            "k38b",
+            f"D-K38B-{revision}",
+            str(revision),
+            json.dumps(
+                {
+                    "action": "owner-route-switch",
+                    "ruling": "D498",
+                    "previous": "claude/claude-sonnet-5-5/medium",
+                    "selected": "codex/gpt-6.2-sol/high/ultrafast",
+                    "epoch": revision,
+                    "policy_sha256": digest,
+                }
+            ),
+        )
+    status = t3_cli(db, "status", "k38b")
+    assert (status["run"], status["state"], status["revision"]) == ("k38b", "approved", 3)
+    assert [row["id"] for row in status["decisions"]] == [row["id"] for row in decisions]
+    assert status["attempts"] == []
+    assert t3_cli(db, "report", "--json")["owner_route_switches"] == decisions
+    assert t3_rows(db, query) == [before]
+    assert t3_cli(db, "status", "k38b") == status
+
+
+def t3_fixture_repo(tmp_path: Path):
+    import re
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["sh", str(KEY_FIXTURES / "make_fixture_repo.sh"), str(repo)], check=True)
+    answer = (KEY_FIXTURES / "k315_k318_expected.md").read_text()
+    table = [line.split("|")[1:-1] for line in answer.splitlines() if line.startswith("|")]
+    tags = re.findall(r"`([a-z-]+)`", "|".join(table[0]))
+    shas = {tag: t3_git(repo, "rev-parse", f"{tag}^{{commit}}") for tag in tags}
+    tips = {}
+    for tip, *cells, labels in table[2:]:
+        tips[tip.strip().strip("`")] = (
+            {
+                shas[tag]: status.strip()
+                for tag, status in zip(tags, cells, strict=True)
+                if status.strip() != "—"
+            },
+            set(labels.strip().split(", ")),
+        )
+    return repo, shas, tips, answer
+
+
+def t3_scope(db: Path, repo: Path, tip: str, expected, *, confirmed: str | None = None):
+    statuses, labels = expected
+    if confirmed is not None:
+        statuses = {**statuses, confirmed: "confirmed-escape"}
+    report = t3_cli(db, "report", "--json", cwd=repo)
+    assert report["revision"] == t3_git(repo, "rev-parse", f"{tip}^{{commit}}")
+    assert report["escapes"] == {
+        **{
+            status: list(statuses.values()).count(status)
+            for status in ("candidate", "verified-revert", "unresolved-target", "confirmed-escape")
+        },
+        "verified_by_post_merge": {
+            "true": 0,
+            "false": list(statuses.values()).count("verified-revert"),
+            "null": 0,
+        },
+    }
+    rows = t3_rows(db, "SELECT sha, status FROM import_scope JOIN escapes USING (sha)")
+    assert {row["sha"]: row["status"] for row in rows} == statuses
+    assert sorted(row["task"] for row in t3_task_rows(db)) == sorted(labels)
+    return report
+
+
+def test_k315_reachable_reverts_and_confirmation_survive_reimport(tmp_path: Path) -> None:
+    import re
+
+    repo, shas, tips, answer = t3_fixture_repo(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    t3_scope(db, repo, "newer", tips["newer"])
+    (side,) = t3_rows(db, "SELECT * FROM escapes WHERE sha = ?", (shas["side-revert"],))
+    assert side["target_sha"] == t3_git(repo, "rev-parse", "side-target^{commit}")
+    assert side["post_merge"] == 0
+    (unresolved,) = t3_rows(db, "SELECT * FROM escapes WHERE sha = ?", (shas["unresolved"],))
+    assert unresolved["target_sha"] is None
+    assert unresolved["evidence"] == re.search(r"`(This reverts commit .+?)`", answer)[1]
+    t3_cli(db, "link-escape", shas["side-revert"], "--confirm", "--evidence", "x", cwd=repo)
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    t3_scope(db, repo, "newer", tips["newer"], confirmed=shas["side-revert"])
+    assert t3_rows(db, "SELECT * FROM escapes WHERE sha = ?", (shas["side-revert"],)) == [
+        {**side, "status": "confirmed-escape", "evidence": "x"}
+    ]
+    assert t3_rows(db, "SELECT * FROM escapes WHERE sha = ?", (shas["unresolved"],)) == [unresolved]
+
+
+def test_k316_record_boundaries_routes_and_outcomes(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    answer = json.loads((KEY_FIXTURES / "k316_expected.json").read_text())
+    for versions, key, luna_fixes in (
+        (("new_format.md",), "v1", 1),
+        (("new_format.md", "new_format_v2.md"), "v1_then_v2", 2),
+    ):
+        t3_import_files(db, *versions)
+        t3_expected(db, answer[key])
+        report = t3_cli(db, "report", "--json")
+        routes = {row["route"]: row for row in report["routes"]}
+        metrics = {
+            route: (
+                row["tasks"],
+                row["first_pass_rate"],
+                row["mean_fix_rounds"],
+                row["above_three"],
+            )
+            for route, row in routes.items()
+        }
+        assert metrics == {
+            "codex/gpt-6.2-sol/high/ultrafast": (2, 0.5, 0.5, 0),
+            "codex/gpt-6-luna/medium/fast": (1, 1, luna_fixes, 0),
+            "unknown": (2, 0.5, 1, 0),
+        }
+
+
+def test_k318_import_scope_follows_older_and_divergent_tips(tmp_path: Path) -> None:
+    repo, shas, tips, _ = t3_fixture_repo(tmp_path)
+    db, fresh, divergent = (tmp_path / f"{name}.sqlite" for name in ("older", "fresh", "divergent"))
+    t3_cli(db, "import-records", "--rev", "newer", cwd=repo)
+    for database in (db, fresh):
+        t3_cli(database, "import-records", "--rev", "older", cwd=repo)
+    assert t3_scope(db, repo, "older", tips["older"]) == t3_scope(
+        fresh, repo, "older", tips["older"]
+    )
+    assert t3_task_rows(db) == t3_task_rows(fresh)
+    query = "SELECT sha, status, evidence FROM escapes WHERE sha = ?"
+    assert t3_rows(db, query, (shas["unresolved"],))
+    assert not t3_rows(fresh, query, (shas["unresolved"],))
+    t3_cli(divergent, "import-records", "--rev", "x", cwd=repo)
+    t3_scope(divergent, repo, "x", tips["x"])
+    x_revert = shas["x-revert"]
+    evidence = "confirmed under X"
+    t3_cli(divergent, "link-escape", x_revert, "--confirm", "--evidence", evidence, cwd=repo)
+    t3_cli(divergent, "import-records", "--rev", "y", cwd=repo)
+    t3_scope(divergent, repo, "y", tips["y"])
+    confirmed = [{"sha": x_revert, "status": "confirmed-escape", "evidence": evidence}]
+    assert t3_rows(divergent, query, (x_revert,)) == confirmed
+    t3_cli(divergent, "import-records", "--rev", "x", cwd=repo)
+    t3_scope(divergent, repo, "x", tips["x"], confirmed=x_revert)
+    assert t3_rows(divergent, query, (x_revert,)) == confirmed
+    assert t3_rows(divergent, query, (shas["y-revert"],))
+
+
+def test_ledger_record_labels_and_missing_agents(tmp_path: Path) -> None:
+    db = tmp_path / "ledger.sqlite"
+    source = tmp_path / "records.md"
+    source.write_text(
+        "## Heading (PR #11)\n"
+        "- Ledger parser: agent=mx-feature gates-first-pass=y\n"
+        "- Labeled: agent=mx-feature gates-first-pass=y agent=mx-scaffold fix-rounds=2\n"
+        "- Inline: agent=mx-feature (PR #20); Next (PR #21): agent=mx-scaffold\n"
+        "- task=waiting route=opaque/route; task=next agent=mx-feature\n"
+    )
+    t3_cli(db, "import-records", "--files", str(source))
+    assert [
+        (row["task"], row["pr"], row["agent"], row["route"], row["unparsed"])
+        for row in t3_task_rows(db)
+    ] == [
+        (None, 11, "mx-scaffold", None, 1),
+        ("Labeled", 11, "mx-feature", None, 0),
+        ("Ledger parser", 11, "mx-feature", None, 0),
+        ("next", 11, "mx-feature", None, 0),
+        ("waiting", 11, None, "opaque/route", 1),
+        ("Inline", 20, "mx-feature", None, 0),
+        ("Next (PR #21)", 21, "mx-scaffold", None, 0),
+    ]
