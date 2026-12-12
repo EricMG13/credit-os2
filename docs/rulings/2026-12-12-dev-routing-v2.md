@@ -32,4 +32,4 @@ not edited. D630 was not issued to this plan and is not listed.
 | D634/D635 | owner | Global settings symmetry: a script that only prints a diff; the stricter setting wins; agents never change a permission or hook setting. |
 | D636 | owner (later answer) | The Astra-high and Neon-xhigh seats of the D539 pre-merge review are the same runs as combined passes 1 and 2. |
 | D637 | owner (later answer) | Same-vendor fallback, in the owner's words: "if there is no usage from another provider. then same vendor is ok." |
-| D688 | owner (later answer) | Combined pass 2 (the Neon seat of the D539 pre-merge review) has no Opus fallback: Neon xhigh, then Neon high, then none. A failed run is a named gap in the PR body, per rule 6. |
+| D688 | owner (later answer) | Combined pass 2 (the Neon seat of the D539 pre-merge review) has no Opus fallback: Neon xhigh, then Neon high, then none. When Neon high also fails, the seat has no route left and is a named gap in the PR body, per rule 6. |
