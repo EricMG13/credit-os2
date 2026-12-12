@@ -17,13 +17,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Gates:**
   - S1: `tests/test_repo_rules.py`, 33 passed; quality gate, 0 lines in scope.
   - S2.1: the S2 targeted suite.
+  - CI: 20 of 20 check runs passed on both merged heads, `f57c21d9` (#627) and `0010838b` (#628).
 - **Ledger:**
   - task=S1.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
   - task=S1.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
   - task=S1.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y (D688, owner answer applied after the S1.1 and S1.2 caps)
   - task=S2.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
 - **Not verified:**
-  - CI results were not read before either merge; the PR manager ran the merges.
   - S1's links were checked with a slug script, not GitHub's renderer.
   - The S1 cloud build's own route was not recorded beyond the PR body.
 
