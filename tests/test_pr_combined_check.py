@@ -121,6 +121,70 @@ def prepare_runner_fixture(tmp_path, monkeypatch, gate_source):
     return base, caller_tmp
 
 
+@pytest.mark.parametrize("same_contents", [False, True])
+def test_runner_refuses_case_colliding_checkout(tmp_path, monkeypatch, capfd, same_contents):
+    case_check = tmp_path / "case_check"
+    case_check.touch()
+    if not case_check.with_name("CASE_CHECK").exists():
+        pytest.skip("checkout filesystem is case-sensitive")
+
+    base, _ = prepare_runner_fixture(tmp_path, monkeypatch, "")
+
+    def git(*args, input=None):
+        return subprocess.check_output(["git", *args], input=input, text=True, timeout=15).strip()
+
+    lower_path = "tests/test_x.py"
+    upper_path = "tests/test_X.py"
+    passing = "def test_x():\n    assert True\n"
+    failing = "def test_x():\n    assert False\n"
+    Path("tests").mkdir()
+    Path(lower_path).write_text(passing)
+    git("add", lower_path)
+    blob = git("hash-object", "-w", "--stdin", input=passing if same_contents else failing)
+    git(
+        "-c",
+        "core.ignorecase=false",
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"100644,{blob},{upper_path}",
+    )
+    git("checkout", "-b", "candidate")
+    git("commit", "-m", "Candidate with two case-distinct paths")
+    candidate = git("rev-parse", "HEAD")
+
+    status = runner.main([candidate, "--base", base, "--repo", "owner/project"])
+
+    captured = capfd.readouterr()
+    assert status == 4, captured
+    assert captured.out == ""
+    assert "checkout does not match HEAD" in captured.err
+    assert lower_path in captured.err or upper_path in captured.err
+    assert "uv sync" not in captured.err
+
+
+def test_runner_refuses_tracked_file_removed_during_checkout(tmp_path, monkeypatch, capfd):
+    base, _ = prepare_runner_fixture(tmp_path, monkeypatch, "")
+    original_output = runner.output
+
+    def remove_after_checkout(*args, cwd=None, env=None):
+        result = original_output(*args, cwd=cwd, env=env)
+        if args[:3] == ("git", "checkout", "--detach"):
+            (cwd / "pyproject.toml").unlink()
+        return result
+
+    monkeypatch.setattr(runner, "output", remove_after_checkout)
+
+    status = runner.main([base, "--base", base, "--repo", "owner/project"])
+
+    captured = capfd.readouterr()
+    assert status == 4, captured
+    assert captured.out == ""
+    assert "checkout does not match HEAD" in captured.err
+    assert "pyproject.toml" in captured.err
+    assert "uv sync" not in captured.err
+
+
 def test_runner_cleans_child_temp_files_without_touching_caller_files(tmp_path, monkeypatch, capfd):
     base, caller_tmp = prepare_runner_fixture(
         tmp_path,

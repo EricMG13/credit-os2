@@ -200,6 +200,25 @@ def checkout_head(base: str, candidate: str, tree: str, repo: Path, env: dict[st
             env={**env, **identity},
         )
     output("git", "checkout", "--detach", head, cwd=repo, env=env)
+    verify_checkout(repo, env)
+
+
+def verify_checkout(repo: Path, env: dict[str, str]) -> None:
+    changes = output("git", "status", "--porcelain", "--untracked-files=no", cwd=repo, env=env)
+    if changes:
+        raise RunError(f"checkout does not match HEAD:\n{changes}")
+
+    # Git can see a clean status when two case-colliding paths have identical contents.
+    paths = command(("git", "ls-tree", "-rt", "--name-only", "-z", "HEAD"), cwd=repo, env=env)
+    if paths.returncode:
+        raise RunError(f"git ls-tree exited {paths.returncode}")
+    entries: dict[Path, set[str]] = {}
+    for name in os.fsdecode(paths.stdout).split("\0")[:-1]:
+        path = Path(name)
+        if path.parent not in entries:
+            entries[path.parent] = set(os.listdir(repo / path.parent))
+        if path.name not in entries[path.parent]:
+            raise RunError(f"checkout does not match HEAD: missing path {name!r}")
 
 
 def validate_selectors(selectors: list[str], repo: Path) -> None:
