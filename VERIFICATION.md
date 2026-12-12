@@ -974,29 +974,6 @@ gitleaks 0; pytest on `rv_book`, `rv_matching`, market desk, `openfigi_check`, `
 - Not verified: the real desk book's layout (spacer rows, text-typed numbers); F1's blocked-module and non-selected alternate variants
   beyond the reviewer's reading; the What's missing change by a render; the full web suite and the weekly Python suite on `fceb29933`.
 
-## 2026-12-03 — Design grill end-of-run R5: Impeccable critique and its fixes (`131a4a7f0`)
-
-`design/base` `26cfb4fd5` → `131a4a7f0`. Candidate served on a copy of the live-desk test data (one synthetic issuer run, the test RV
-book); 26 pages (Library, Coverage, Settings › market file, the report's Overview, Changes, Modules, Forecast, Evidence, Deliverables and
-all 17 module pages) rendered by `check-render.cjs` at 1440 in Light, Dark and Dim: one failure, CP-1C's last axis tick outside its figure.
-Impeccable critique, dual-agent (A design review, B detector; `mx-precise`): 24/40, snapshot
-`.impeccable/critique/2026-12-03T02-02-52Z__web-src-pages-connected-connectedapp-tsx.md` (local; the folder is gitignored). Fixed now (coordinator rulings R5, R5a, R5b):
-Dim amount scale monotonic (`#634c1a` → `#876724`, adjacent steps ≥ 1.10:1, step 1 1.33:1 from the card, text floor 4.5:1 kept) and the
-legend "Amount due: stronger colour is larger"; EBITDA break points draw first and last ticks always and the middle ones only in a ≥ 42rem
-container; peer range end ticks anchored start and end; CP-4 connector words no longer amber; Coverage's default list drops the four
-Δ YoY credit columns (15 → 11, kept in the chooser; key amended in those entries only); C1-014 awaits the report title (CI 47014630348's one
-failure, a passive-effect race; rerun green). Not fixed: the Issuers card height (the frozen `BentoCard` has no class passthrough) and the
-critique's design-direction items: owner list in the final PR.
-Gates on `131a4a7f0`: lint, format, typecheck, unused, duplication (2.98 %), Fallow 0; vitest on report, Coverage, styles and
-`report.auditFollowups` (439 files, 5,242 tests) 0; build 0; render check of Overview, CP-1C, CP-2A, CP-4 and Coverage at 1440 and 1024
-in three themes 0 (on the coordinator's preview server; the fixers' own server starts were refused because they set `HOME`). Full suite:
-`weekly-tests.yml` run 47006579664 on `d8ed474b7` success. Review: `mx-precise` PASS on both branches (Lows: no test pins CP-4's three
-roles; "fifteen defaults" wording left in test comments and `coverage/model.ts:365`).
-
-- R5-fix-a: agent=mx-feature fix-rounds=0 gates-first-pass=y. R5-fix-b: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the middle break-point ticks above 42rem by a render; CP-4's colours by a render; pages at 1280; live interaction (focus,
-  hover, the trace drawer) beyond what the render check measures.
-
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
 #608 (`ea33728a5`): per-task review proof section in the dev-coordinator spec, desktop web interface checklist (vercel-labs/web-interface-guidelines `434b7f9`, MIT), component-sources row, `mx-precise` at high effort (owner, 2026-12-12; drift check 0). Review: mx-feature (Sonnet) NOT PASS, then PASS after fix round 1. Gates: `tests/test_repo_rules.py` 33 passed. #609 (`f618823dd`): SubagentStop done-gate for builders (D497), its gates, probes, cross-vendor inspection and three-reviewer pre-merge (D539) green per its PR body; D547 (DGR-01) open as a known limit.
