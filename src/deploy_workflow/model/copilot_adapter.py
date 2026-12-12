@@ -549,10 +549,17 @@ def _guard_context(request: TurnRequest, state: _State, model: str | None = None
             f"estimated input exceeds the seat's {state.max_prompt_tokens:,}-token limit",
         )
     window = state.context_window_tokens
+    limit_source = "the seat's"
+    if window is None and state.max_prompt_tokens is None:
+        window = TOKEN_LIMITS.get(model) if model is not None else None
+        limit_source = "the model's"
+        if window is None:
+            window = min(TOKEN_LIMITS.values())
+            limit_source = "the lowest known"
     if window is not None and estimate + request.max_output_tokens > window:
         raise _Refuse(
             "ContextTooLong",
-            f"estimated input and output exceed the seat's {window:,}-token window",
+            f"estimated input and output exceed {limit_source} {window:,}-token window",
         )
 
 

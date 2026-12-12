@@ -155,6 +155,7 @@ if TYPE_CHECKING:
 Check = Callable[["HandoffTask", bytes], tuple[str, ...]]
 MAX_PAGES_PER_READ = 8
 MAX_HITS = 20
+_SEARCH_WORD = re.compile(r"[^\W_]+(?:(?<=\d)[.,%$](?=\d)[^\W_]+)*")
 MAX_WRITES = 3
 _SIGNAL_ARCHIVE_GAP = "Signal was unavailable for one or more searches."
 REDACTION_FAILED = "redaction failed; the failure detail is withheld"
@@ -457,7 +458,10 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     _tool(
         "search_source",
-        "Find up to twenty matching source excerpts with page locators.",
+        "Match the query as one literal phrase, case-insensitive, and return up to twenty "
+        "excerpts in page order. If no phrase matches and the query has two or more words, "
+        "list up to twenty pages that contain all words (not as a phrase), or return 'no hits' "
+        "if no page qualifies or the query has fewer than two words.",
         source_id={"type": "string"},
         query={"type": "string"},
     ),
@@ -764,6 +768,26 @@ def _workbook_pages(raw: bytes) -> list[str]:
 _PAGE_TEXT: OrderedDict[tuple[str, bool, bool], tuple[str, ...]] = OrderedDict()
 _PAGE_TEXT_LOCK = threading.Lock()
 _PAGE_TEXT_CHARS = 50_000_000
+
+
+def _search_words(text: str) -> Iterator[str]:
+    return (word.group().casefold() for word in _SEARCH_WORD.finditer(text))
+
+
+def _all_words_search(pages: Sequence[str], query: str) -> str:
+    words = list(_search_words(query))
+    if len(words) < 2:
+        return "no hits"
+    required = set(words)
+    hits = []
+    for n, page in enumerate(pages, 1):
+        if required.issubset(_search_words(page)):
+            hits.append(f"page {n} (all words on page, not as a phrase)")
+            if len(hits) >= MAX_HITS:
+                break
+    if not hits:
+        return "no hits"
+    return "\n".join(["no phrase match; pages with all words:", *hits])
 
 
 def _pages(name: str, raw: bytes) -> list[str]:
@@ -1844,7 +1868,7 @@ class ModuleTools:
                 break
         if self.depth_tracker is not None and source_id in self.web:
             self.depth_tracker.record_read(source_id)
-        return "\n".join(hits) or "no hits"
+        return "\n".join(hits) if hits else _all_words_search(src["pages"], needle)
 
     def edit_handoff(self, edits: list[dict[str, str]]) -> str:
         if self.draft is None:
