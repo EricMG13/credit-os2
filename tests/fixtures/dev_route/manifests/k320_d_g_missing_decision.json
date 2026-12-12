@@ -1,0 +1,94 @@
+{
+  "canary_trial_sha256": "02c8f8f55f2454c095dacc48809e343583f8584458538c14e6f213a70c2f150a",
+  "files": {
+    "artifact/baseline-0/gpt-6-luna-medium": {
+      "path": "review-0.json",
+      "sha256": "1f9e6f2bda949b4aa248a1f4f5e329033dd6cbcd07e31df4063d8d5ed637750a"
+    },
+    "artifact/baseline-1/gpt-6-luna-medium": {
+      "path": "review-1.json",
+      "sha256": "88c9b50ff24b4760f9a6fdc9aebfca2e105494809bdd273ddb2c0ea8eca7d0ee"
+    },
+    "artifact/baseline-2/gpt-6-luna-medium": {
+      "path": "review-2.json",
+      "sha256": "b4415e219dea53d7530cd4688f385cd41d4e58cb9e9aabedac526b76391fedef"
+    },
+    "artifact/baseline-3/gpt-6-luna-medium": {
+      "path": "review-3.json",
+      "sha256": "018c6639807c75e06baacea00f5175c95a1ba2854d8e7b80b6d58572fe4f73c9"
+    },
+    "artifact/baseline-4/gpt-6-luna-medium": {
+      "path": "review-4.json",
+      "sha256": "06834f538b9cfb1019716cf32cc59bebf65bc21d0de79a84bfac6d39be6ebe23"
+    },
+    "artifact/baseline-5/gpt-6-luna-medium": {
+      "path": "review-5.json",
+      "sha256": "110afc6b38a4af9d5189cf3c83b9fea10e243b51a72e3c4de746bba6f3e6d0f4"
+    },
+    "artifact/baseline-6/gpt-6-luna-medium": {
+      "path": "review-6.json",
+      "sha256": "6fd5f526d6b802d38bed8441f1e1835922986df91e5651cb842c7a1de5fea3d6"
+    },
+    "artifact/baseline-7/gpt-6-luna-medium": {
+      "path": "review-7.json",
+      "sha256": "339aff3a28f1ad845ff36766643b93e9950d4fd61bcb9b1ec2244e219846f079"
+    },
+    "artifact/baseline-8/gpt-6-luna-medium": {
+      "path": "review-8.json",
+      "sha256": "d1d27fe5613cf2747152d8aaacbe4c8d11e27a02c83745ebe0494bc5d4a867ff"
+    },
+    "artifact/baseline-9/gpt-6-luna-medium": {
+      "path": "review-9.json",
+      "sha256": "e3c8c57b6aea95b3294cbca2c8d8b6f0afb00c6b532fe4c4eb1f07d7e363a664"
+    },
+    "artifact/replay-0/gpt-6-luna-medium": {
+      "path": "review-10.json",
+      "sha256": "e6626f0774630bccafa781768515c763355d93d4f714fdf207a512ccf95bbdf4"
+    },
+    "artifact/replay-0/gpt-6.2-sol-high": {
+      "path": "review-16.json",
+      "sha256": "dd907115f1b1199cfa749ed6d71e4d33e74d3c2a7cedbf5b449bd6b204f94ffe"
+    },
+    "artifact/replay-1/gpt-6-luna-medium": {
+      "path": "review-11.json",
+      "sha256": "6a01b3a763566a052bf270c6f79be6f27b1b245351482a312a697de81efb9c59"
+    },
+    "artifact/replay-1/gpt-6.2-sol-high": {
+      "path": "review-17.json",
+      "sha256": "576ee50743e77cd2c1b0ccc87c28f63bbebc3117d6b37cd97a5ec1f6e8e736b2"
+    },
+    "artifact/replay-2/gpt-6-luna-medium": {
+      "path": "review-12.json",
+      "sha256": "c8d8440347840d2683478bfe8ce224e94e745425032f4f619ee56257d541672a"
+    },
+    "artifact/replay-2/gpt-6.2-sol-high": {
+      "path": "review-18.json",
+      "sha256": "1e2e6aa0020b867b7722893ab7a8903699db0f7ed90353a8c4abf76dac4ed37c"
+    },
+    "artifact/replay-3/gpt-6-luna-medium": {
+      "path": "review-13.json",
+      "sha256": "026427cc59c5bc371cac9d6e3f020a3cd69d32a368f5a8937043d6492dd68656"
+    },
+    "artifact/replay-3/gpt-6.2-sol-high": {
+      "path": "review-19.json",
+      "sha256": "ea95eb8778f8d84d5c60a53d13d25922309731e323ea2c11c474aee1960e0e90"
+    },
+    "artifact/replay-4/gpt-6-luna-medium": {
+      "path": "review-14.json",
+      "sha256": "9dc3c061612c30aa39c8041debb4ba59d7b00a6ca1be01d98542bb4b3bf08c20"
+    },
+    "artifact/replay-4/gpt-6.2-sol-high": {
+      "path": "review-20.json",
+      "sha256": "3b8b50eb805f64ae46fdf1be7f4b0d2da4991bdf373fe62d09b0196e2bbb3271"
+    },
+    "artifact/replay-5/gpt-6-luna-medium": {
+      "path": "review-15.json",
+      "sha256": "e5f67f0b4e47365ba03a11e6b16a69ae58d6892e7b4d70397dc0e27da46be4f5"
+    },
+    "artifact/replay-5/gpt-6.2-sol-high": {
+      "path": "review-21.json",
+      "sha256": "66b46b98d2333ee433f2c843a1361774986155fdc179cfd77171f6471265d358"
+    }
+  },
+  "trial_sha256": "7951fb82251ed267c87a198d5736cf49b7b95652ad34e90ef9484961b33028d0"
+}
