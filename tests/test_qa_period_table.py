@@ -52,9 +52,21 @@ def test_preferred_heading_wins_over_another_table():
         f"### Other\n\n```markdown\n{OTHER_TABLE}```\n\n",
         f"~~~markdown\n## Findings\n\n{OTHER_TABLE}~~~\n\n",
         f"<!--\n{OTHER_TABLE}-->\n\n",
+        f"```markdown\n## Note\n```\n\n<!--\n{OTHER_TABLE}-->\n\n",
+        f"````\n```markdown\n{OTHER_TABLE}```\n````\n\n",
+        OTHER_TABLE.replace("2024-10-01", "unknown"),
         OTHER_TABLE.replace("| --- | --- | --- |\n", ""),
     ],
-    ids=["missing", "fenced", "tilde fence", "commented", "no separator"],
+    ids=[
+        "missing",
+        "fenced",
+        "tilde fence",
+        "commented",
+        "comment after fenced heading",
+        "nested fence",
+        "undated start",
+        "no separator",
+    ],
 )
 def test_missing_period_table_quotes_the_instruction(replacement):
     text = _handoff()
@@ -70,10 +82,12 @@ def test_period_table_outside_findings_does_not_count():
     assert issues(text[:start] + text[end:] + "\n" + OTHER_TABLE) == (MISSING,)
 
 
-def test_commented_findings_heading_does_not_expose_a_period_table():
-    text = _handoff().replace(HEADING, AFTER_PARAGRAPH)
-    hidden = f"<!--\n## Findings\n\n{OTHER_TABLE}-->\n\n"
-    assert issues(text.replace("## Findings\n", hidden + "## Findings\n", 1)) == ()
+def test_unclosed_comment_after_gaps_preserves_coverage_issues():
+    text = _handoff("FY2023") + "\n<!-- scratch\n"
+    assert issues(text) == (
+        PREFIX + "write the capital-structure rows under the Period with the Period table's latest "
+        "End date `2024-09-30`, not `FY2023`.",
+    )
 
 
 def test_header_found_period_must_match_coverage_end_date():
@@ -96,6 +110,9 @@ def test_undated_row_does_not_supply_the_latest_period():
 
 def test_old_contract_keeps_its_issues_for_the_same_answer():
     text = _handoff().replace(HEADING, "### Periods\n\n")
+    text = text.replace(
+        "| FY2024 | 2023-10-01 | 2024-09-30 |", "| FY2024 | 2023-10-01 | 2024-09-29 |"
+    )
     expected = (
         "row 35 (`enterprise value`, `FY2024`): unknown field `enterprise value`.",
         "row 36 (`enterprise value basis`, `FY2024`): unknown field `enterprise value basis`.",
