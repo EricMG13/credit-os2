@@ -11,8 +11,8 @@ import { ENVELOPE } from "../src/motion/tokens.ts";
 
 const web = path.resolve(import.meta.dirname, "..");
 const controls = {
-  layout: ["transform"],
-  "layout-id": ["transform"],
+  layout: ["rect"],
+  "layout-id": ["rect"],
   exit: ["opacity"],
   heat: ["heat", "fill"],
   bar: ["left", "width"],
@@ -301,6 +301,7 @@ export function installProbe(animationCounts, motionState, options = {}) {
       const sinceTrigger = frameDiff(before);
       const opacityFrames = [];
       const observed = new Map();
+      const layoutScene = root.dataset.scene === "layout" || root.dataset.scene === "layout-id";
       const unmarkedAnimations = new Set();
       const started = performance.now();
       const capture = () => {
@@ -334,15 +335,16 @@ export function installProbe(animationCounts, motionState, options = {}) {
             .filter(({ name, rendered }) => rendered && /^step-[1-4]$/.test(name))
             .map(({ values }) => Number(values.opacity));
           opacityFrames.push({ time, opacities });
-        } else if (trigger && root.dataset.scene !== "static") {
+        } else if (root.dataset.scene !== "static") {
           for (const { name, motion, rendered, values } of current) {
-            if (!rendered || motion === null) continue;
+            if (!rendered || motion === null || (!trigger && name !== "mount")) continue;
             if (!observed.has(name)) observed.set(name, new Map());
             const properties = observed.get(name);
             for (const [key, value] of Object.entries(values)) {
               if (!properties.has(key)) properties.set(key, new Set());
-              // At most two values can be endpoints; three distinct values prove interpolation.
-              if (properties.get(key).size < 3) properties.get(key).add(value);
+              // Keep the layout path even if a spring samples beyond an endpoint.
+              const samples = properties.get(key);
+              if ((layoutScene && key === "rect") || samples.size < 3) samples.add(value);
             }
           }
         }
@@ -518,6 +520,16 @@ const targets = {
   disclosure: "panel",
 };
 
+function isIntermediateRect(rect, start, end) {
+  const position = (value) => value?.split(",", 2).map(Number) ?? [];
+  const current = position(rect);
+  const target = position(end);
+  return position(start).some((from, axis) => {
+    const to = target[axis];
+    return current[axis] > Math.min(from, to) && current[axis] < Math.max(from, to);
+  });
+}
+
 function intermediateIssues(name, expected, { before, last, observed }) {
   const target = targets[name];
   const start = sampled(before, target)?.values;
@@ -526,9 +538,10 @@ function intermediateIssues(name, expected, { before, last, observed }) {
     const from = name === "disclosure" ? "0" : start?.[property];
     const to = name === "exit" ? "0" : end?.[property];
     const values = observed?.[target]?.[property] ?? [];
-    return values.some((value) => value !== from && value !== to)
-      ? []
-      : [`No intermediate ${property} value on ${target}`];
+    const moved = values.some((value) =>
+      property === "rect" ? isIntermediateRect(value, from, to) : value !== from && value !== to,
+    );
+    return moved ? [] : [`No intermediate ${property} value on ${target}`];
   });
 }
 
@@ -674,6 +687,7 @@ export function firstPaintIssues(firstPaint, reduced) {
   } else if (
     firstPaint.state !== "moved" ||
     !firstPaint.afterFirst.changed.mount?.includes("opacity") ||
+    !firstPaint.observed?.mount?.opacity?.some((value) => Number(value) > 0 && Number(value) < 1) ||
     !opaque(sampled(firstPaint.last, "mount"))
   ) {
     issues.push("Default mount fade did not move and finish at opacity 1");

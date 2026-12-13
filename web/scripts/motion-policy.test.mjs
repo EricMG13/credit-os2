@@ -9,6 +9,7 @@ const sources = path.join(web, "src");
 const probe = "motion/probe/";
 const allowedAnimateUI = /^(provider|primitives\/(react-aria\/.+|effects\/.+|scroll-progress))$/u;
 const timing = new Set(["duration", "delay", "ease", "delayChildren", "repeatDelay"]);
+const motionFactories = new Set(["motion", "m"]);
 
 function checkImport(value, file) {
   if (
@@ -37,12 +38,15 @@ function motionNames(source) {
   const aliases = new Map();
   const namespaces = new Set();
   for (const node of source.statements) {
-    if (!ts.isImportDeclaration(node) || node.moduleSpecifier.text !== "motion/react") continue;
+    if (!ts.isImportDeclaration(node)) continue;
+    const fromMotion = node.moduleSpecifier.text === "motion/react";
     const bindings = node.importClause?.namedBindings;
-    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+    if (fromMotion && bindings && ts.isNamespaceImport(bindings))
+      namespaces.add(bindings.name.text);
     if (!bindings || !ts.isNamedImports(bindings)) continue;
     for (const { name, propertyName } of bindings.elements) {
-      aliases.set(name.text, propertyName?.text ?? name.text);
+      const canonical = propertyName?.text ?? name.text;
+      if (fromMotion || canonical === "mountInitial") aliases.set(name.text, canonical);
     }
   }
   // `ns.X` from `import * as ns from "motion/react"` is X. Re-bound names are not followed.
@@ -70,7 +74,7 @@ function checkJsx(node, motionName) {
   }
   if (
     !ts.isPropertyAccessExpression(node.tagName) ||
-    motionName(node.tagName.expression.getText()) !== "motion"
+    !motionFactories.has(motionName(node.tagName.expression.getText()))
   )
     return;
   if (node.attributes.properties.some(ts.isJsxSpreadAttribute))
@@ -85,7 +89,7 @@ function checkJsx(node, motionName) {
     !(
       expression &&
       ts.isCallExpression(expression) &&
-      expression.expression.getText() === "mountInitial"
+      motionName(expression.expression.getText()) === "mountInitial"
     )
   ) {
     return "D723: initial must be false or use mountInitial(...)";
@@ -123,7 +127,7 @@ function isTimingLiteral(value) {
   );
 }
 
-function checkNode(node, file, motionName) {
+function checkNode(node, file, motionName, shorthandInitializer) {
   if (ts.isIdentifier(node) && node.text === "AnimateView") return "AnimateView is forbidden";
   if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
     const name = motionName(node.getText());
@@ -137,6 +141,14 @@ function checkNode(node, file, motionName) {
     const [specifier] = node.arguments;
     if (specifier && ts.isStringLiteralLike(specifier)) return checkImport(specifier.text, file);
   }
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+    const { name, expression } = node.expression;
+    if (name.text === "create" && !file.startsWith(probe)) {
+      const factory = motionName(expression.getText());
+      if (motionFactories.has(factory))
+        return `${factory}.create is forbidden in product code; use a marked Motion JSX element`;
+    }
+  }
   if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))
     return checkJsx(node, motionName);
   if (
@@ -149,14 +161,16 @@ function checkNode(node, file, motionName) {
   ) {
     return "MotionGlobalConfig.skipAnimations can only be assigned true";
   }
+  // Resolve direct timing properties and local shorthand bindings. Spreads are not resolved.
   if (
     file !== "motion/tokens.ts" &&
-    ts.isPropertyAssignment(node) &&
+    (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
     (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) &&
-    timing.has(node.name.text) &&
-    isTimingLiteral(node.initializer)
+    timing.has(node.name.text)
   ) {
-    return `Put the ${node.name.text} literal in motion/tokens.ts`;
+    const value = ts.isPropertyAssignment(node) ? node.initializer : shorthandInitializer(node);
+    if (value && isTimingLiteral(value))
+      return `Put the ${node.name.text} literal in motion/tokens.ts`;
   }
 }
 
@@ -178,8 +192,20 @@ test("application motion follows the CSP, print, reduced-motion and timing rules
       true,
     );
     const motionName = motionNames(source);
+    let checker;
+    function shorthandInitializer(node) {
+      const options = { allowJs: true, noResolve: true, noLib: true, types: [] };
+      checker ??= ts
+        .createProgram([file], options, {
+          ...ts.createCompilerHost(options),
+          getSourceFile: () => source,
+        })
+        .getTypeChecker();
+      const declaration = checker.getShorthandAssignmentValueSymbol(node)?.valueDeclaration;
+      if (declaration && ts.isVariableDeclaration(declaration)) return declaration.initializer;
+    }
     function visit(node) {
-      const issue = checkNode(node, file, motionName);
+      const issue = checkNode(node, file, motionName, shorthandInitializer);
       if (issue) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
         issues.push(`${file}:${line + 1}: ${issue}`);

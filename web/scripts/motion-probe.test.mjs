@@ -706,7 +706,7 @@ test("default first paint: the mount fade must show intermediate opacity and fin
     first: [item(3, "mount", "0")],
     last: [item(3, "mount")],
   };
-  const faded = fixture({
+  const moved = {
     ...frames,
     changed: { mount: ["opacity"] },
     afterFirst: {
@@ -715,9 +715,10 @@ test("default first paint: the mount fade must show intermediate opacity and fin
       styleMutations: 1,
       svgMutations: 0,
     },
-  });
+  };
+  const faded = fixture({ ...moved, observed: { mount: { opacity: ["0", "0.5", "1"] } } });
   assert.deepEqual(firstPaintIssues(faded, false), []);
-  const jumped = fixture({ ...frames, changed: { mount: ["opacity"] } });
+  const jumped = fixture({ ...moved, observed: { mount: { opacity: ["0", "1"] } } });
   assert.ok(firstPaintIssues(jumped, false).some((issue) => /Default mount fade/.test(issue)));
 });
 

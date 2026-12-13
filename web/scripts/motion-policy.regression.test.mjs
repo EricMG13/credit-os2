@@ -41,6 +41,25 @@ test("rejects the review's Motion and Animate UI policy violations", async (t) =
       /D723.*spread/,
     ],
     UnmarkedAlias: [`import { motion as animated } ${react}; <animated.div />;`, /data-motion/],
+    UnmarkedMinimal: [`import { m } ${react}; <m.div initial={{ opacity: 0 }} />;`, /data-motion/],
+    MinimalInitial: [
+      `import * as animation ${react}; <animation.m.div data-motion initial={{ opacity: 0 }} />;`,
+      /D723/,
+    ],
+    MotionCreate: [`import { motion } ${react}; motion.create(Component);`, /motion\.create/],
+    MinimalCreate: [`import { m as animated } ${react}; animated.create(Component);`, /m\.create/],
+    NamespaceCreate: [
+      `import * as animation ${react}; animation.motion.create(Component);`,
+      /motion\.create/,
+    ],
+    ShorthandTiming: [
+      `import { motion } ${react}; const duration = 0.35; <motion.div data-motion transition={{ duration }} />;`,
+      /duration literal/,
+    ],
+    UnrelatedInitial: [
+      `import { motion } ${react}; import { mountInitial as guard } from "./motion/mountInitial"; <motion.div data-motion initial={other({ opacity: 0 })} />;`,
+      /D723/,
+    ],
     SkipAlias: [
       `import { MotionGlobalConfig as G } ${react}; G.skipAnimations = false;`,
       /skipAnimations/,
@@ -78,6 +97,14 @@ test("rejects the review's Motion and Animate UI policy violations", async (t) =
     path.join(root, "src", "GuardedMotion.tsx"),
     `import { motion } ${react}; <motion.div data-motion initial={mountInitial({ opacity: 0 })} animate={{ opacity: 1 }} />;`,
   );
+  await writeFile(
+    path.join(root, "src", "AliasedGuard.tsx"),
+    `import { motion } ${react}; import { mountInitial as guard } from "./motion/mountInitial"; <motion.div data-motion initial={guard({ opacity: 0 })} />;`,
+  );
+  await writeFile(
+    path.join(root, "src", "ShorthandToken.tsx"),
+    `import { motion } ${react}; const duration = motionTokens.x; <motion.div data-motion transition={{ duration }} />;`,
+  );
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, ["--test", scanner], {
@@ -95,5 +122,9 @@ test("rejects the review's Motion and Animate UI policy violations", async (t) =
       assert.match(lines.join("\n"), new RegExp(`${name}\\.tsx:1: [^\\n]*${diagnostic.source}`));
     });
   }
-  assert.doesNotMatch(output, /GuardedMotion\.tsx:\d+:/u);
+  for (const name of ["GuardedMotion", "AliasedGuard", "ShorthandToken"]) {
+    await t.test(`accepts ${name}`, () => {
+      assert.doesNotMatch(output, new RegExp(`${name}\\.tsx:\\d+:`, "u"));
+    });
+  }
 });
