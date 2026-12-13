@@ -247,7 +247,7 @@ async function checkScene(page, reportUrl, name, reduced, artifacts) {
     name: "Hedged and unhedged floating-rate debt: figure or table",
   });
   const figure = rate.getByRole("button", { name: "Figure", exact: true });
-  const table = rate.getByRole("button", { name: /^Table view:/u });
+  const table = rate.getByRole("button", { name: "Table", exact: true });
   await page.getByRole("list", { name: /^Added annual interest by rate shock/u }).waitFor();
   await page.getByRole("img", { name: /^Floating-rate debt:/u }).waitFor();
   const chart = await checkTravel(rate, figure, table, "aria-pressed", reduced, debt);
