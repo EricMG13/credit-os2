@@ -3,6 +3,7 @@
 // connected app mounts it; the design-reference app has no service and never asks for one.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { CrossFade } from "@/motion/CrossFade";
 import { useRegisterQuickItems } from "../../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../../clean-sheet/CommandPalette";
 import { useHashRoute } from "../../../route";
@@ -146,7 +147,11 @@ function NotFound() {
 function Loading() {
   return (
     <div className={PADDED}>
-      <PageHeader title="Signal" />
+      <div className="border-b border-secondary pb-4">
+        <h1 className="font-display text-h1 text-balance wrap-anywhere text-text-primary">
+          Signal
+        </h1>
+      </div>
       <FeedSkeleton />
     </div>
   );
@@ -255,22 +260,30 @@ export function SignalLive({
   }, [source]);
   useRegisterQuickItems(quickItems);
   if (place.matched === null) return <NotFound />;
-  if (source === null) {
-    return failure === null ? <Loading /> : <Unread failure={failure} onRetry={actions.refresh} />;
+  if (source === null && failure !== null) {
+    return <Unread failure={failure} onRetry={actions.refresh} />;
   }
   return (
-    <SignalActionsContext value={actions}>
-      <SignalAsOfContext value={asOf}>
-        <SignalLogosContext value={logos}>
-          <SignalLibraryProvider route={route}>
-            <CompanionsProvider readOnly={readOnly} profileRevision={profileRevision}>
-              <SourceContext value={source}>
-                {place.matched.route.render(place.matched.params)}
-              </SourceContext>
-            </CompanionsProvider>
-          </SignalLibraryProvider>
-        </SignalLogosContext>
-      </SignalAsOfContext>
-    </SignalActionsContext>
+    <>
+      {/* The page skeleton has no sidebar, so remove it as the Signal frame enters. */}
+      {source === null && <Loading />}
+      <CrossFade stateKey="snapshot" className="h-full">
+        {source === null ? null : (
+          <SignalActionsContext value={actions}>
+            <SignalAsOfContext value={asOf}>
+              <SignalLogosContext value={logos}>
+                <SignalLibraryProvider route={route}>
+                  <CompanionsProvider readOnly={readOnly} profileRevision={profileRevision}>
+                    <SourceContext value={source}>
+                      {place.matched.route.render(place.matched.params)}
+                    </SourceContext>
+                  </CompanionsProvider>
+                </SignalLibraryProvider>
+              </SignalLogosContext>
+            </SignalAsOfContext>
+          </SignalActionsContext>
+        )}
+      </CrossFade>
+    </>
   );
 }
