@@ -183,6 +183,9 @@ class DeliveryRequest(Contract):
         dict[str, Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]]
         | None
     ) = Field(default=None, exclude_if=lambda v: v is None)
+    module_compaction: dict[str, int | None] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
     signal_authority_schema: str | None = Field(default=None, exclude_if=lambda v: v is None)
     signal_authority: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
     legacy_signal_origins: dict[str, LegacySignalOrigin] = Field(

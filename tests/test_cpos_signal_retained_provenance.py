@@ -33,11 +33,14 @@ def test_retained_common_origin_legacy_and_epoch_non_resurrection(tmp_path: Path
         (fp1 / n).read_bytes()
         for n in ("1.response.md", "1.review.json", "1.signal_authority.json")
     )
+    req_b = (fp1 / "1.request.json").read_bytes()
+    origin = HandoffInput(path="req.json", sha256=_sha(req_b))
     empty_auth = hc.AdmittedSignalSet().to_bytes()
     ver, base = cpos.make_signal_authority_verifier(sig_root), tmp_path / "r2"
     base.mkdir()
     for n, b in (
         ("r.md", resp_b),
+        (origin.path, req_b),
         ("rev.json", rev_b),
         ("sa.json", auth_b),
         ("e.json", empty_auth),
@@ -85,7 +88,7 @@ def test_retained_common_origin_legacy_and_epoch_non_resurrection(tmp_path: Path
 
     def _run_ret(name: str, pin: cpos.RetainedHandoff) -> None:
         m = _manifest(tmp_path / f"m_{name}", ("CP-DR", "CP-2"), {"CP-DR": pin})
-        for f in ("r.md", "rev.json", "sa.json", "e.json"):
+        for f in ("r.md", origin.path, "rev.json", "sa.json", "e.json"):
             (m.parent / f).write_bytes((base / f).read_bytes())
         if pin.legacy_origin_delivery is not None:
             (ld := m.parent / "leg").mkdir(exist_ok=True)
@@ -105,6 +108,7 @@ def test_retained_common_origin_legacy_and_epoch_non_resurrection(tmp_path: Path
         sha256=r_sha,
         source_hashes=src_h,
         upstream=up_dr,
+        origin_request=origin,
         review=HandoffInput(path="rev.json", sha256=_sha(rev_b)),
         signal_authority=HandoffInput(path="sa.json", sha256=_sha(auth_b)),
     )
@@ -122,7 +126,9 @@ def test_retained_common_origin_legacy_and_epoch_non_resurrection(tmp_path: Path
                 update={"signal_authority": HandoffInput(path="e.json", sha256=_sha(empty_auth))}
             ),
         )
-    bare = cpos.RetainedHandoff(path="r.md", sha256=r_sha, source_hashes=src_h, upstream=up_dr)
+    bare = cpos.RetainedHandoff(
+        path="r.md", sha256=r_sha, source_hashes=src_h, upstream=up_dr, origin_request=origin
+    )
     with pytest.raises(hc.SignalAuthorityRevoked, match="provenance_missing"):
         _run_ret("bare", bare)
     with pytest.raises(hc.SignalAuthorityRevoked, match="provenance_missing"):
@@ -137,6 +143,7 @@ def test_retained_common_origin_legacy_and_epoch_non_resurrection(tmp_path: Path
             sha256=r_sha,
             source_hashes=src_h,
             upstream=up_dr,
+            origin_request=origin,
             legacy_origin_delivery=HandoffInput(path="leg/delivery.json", sha256=_sha(leg_deliv)),
         ),
     )

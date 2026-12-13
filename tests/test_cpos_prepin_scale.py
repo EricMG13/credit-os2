@@ -111,7 +111,17 @@ def test_a_block_never_accepted_is_not_excused_by_its_retained_response(tmp_path
 def test_a_handoff_supplied_as_retained_without_an_earlier_acceptance_is_new(tmp_path):
     task, raw, check = _resumed(tmp_path, _cp1("USD thousands"), named_forecast_block())
     with pytest.raises(ValueError, match="cpos_retained_rejected: CP-2G: .*state `scale`"):
-        _accept(tmp_path, task, raw, check, retained=raw)
+        _accept(
+            tmp_path,
+            task,
+            raw,
+            check,
+            retained=raw,
+            retained_origin={
+                name: hashlib.sha256(source_bytes).hexdigest()
+                for name, source_bytes in task.sources.items()
+            },
+        )
 
 
 def _prepared_before_the_pins(prepared):
