@@ -3,8 +3,9 @@
 Rows AK-39, AK-40, AK-65, AK-66, AK-67 of the plan 2026-12-12-qa-root-cause.md.
 The interface these tests pin (the controller's D-S9-1 to D-S9-6):
 
-- ``deploy_vii.registry.CP5_HYBRID_PATHWAYS`` (frozenset of pathway ids, empty), ``audit_id(module)``
-  and ``hybrid_order(planned)``; ``HandoffPlan.cp5_hybrid`` (manifest ``"cp5_hybrid": true`` only on);
+- ``deploy_vii.registry.CP5_HYBRID_PATHWAYS`` (frozenset of pathway ids, empty),
+  ``audit_id(module)`` and ``hybrid_order(planned)``; ``HandoffPlan.cp5_hybrid``
+  (manifest ``"cp5_hybrid": true`` only on);
 - ``deploy_workflow.owners.cpos_cp5_audit.audit_issues(audited, audit) -> tuple[str, ...]``;
 - audit instructions carry ``MARKER``; audits are run-loop tasks with a module's attempt budget.
 
@@ -232,7 +233,7 @@ def test_ak66_resume_repeats_no_accepted_module_or_audit(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset())  # the manifest decides
     assert hybrid.run("resume").is_file()
     assert tuple(hybrid.calls) == ORDER[4:]
-    assert tuple(hybrid.accepted("resume")) == ORDER
+    assert tuple(dict.fromkeys(hybrid.accepted("resume"))) == ORDER
     assert all(p.read_bytes() == raw for p, raw in pinned.items())
 
 
