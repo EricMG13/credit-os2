@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from deploy_vii.registry import dependencies, modules
+from deploy_vii.registry import modules
 from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.handoff_contract import HandoffTask
 from deploy_workflow.method_scripts import blocked
@@ -20,7 +20,7 @@ CARRY_RULE = (
 )
 _BASIS_LINE = re.compile(r"(?im)^[^\w\n]*(?:\d+\.[^\w\n]+)?Basis\*{0,2}:.*$")
 _AMP_ENTITY = re.compile(r"&amp;", re.IGNORECASE)
-_EARLIER_RUN = re.compile(r"\bearlier run\b", re.IGNORECASE)
+_PAST_RUN = re.compile(r"\b(?:earlier|prior|previous) run\b", re.IGNORECASE)
 
 
 def has_carry_marker(task: HandoffTask) -> bool:
@@ -28,52 +28,33 @@ def has_carry_marker(task: HandoffTask) -> bool:
     return f"\n\n{CARRY_PIN}." in f"\n\n{head}"
 
 
-def _citation_text(text: str) -> str:
-    return " ".join(re.sub(r"[*_]", "", text.replace("&", " and ")).split())
+def _match_text(text: str) -> str:
+    text = _AMP_ENTITY.sub("&", text).replace("&", " and ")
+    return " ".join(re.sub(r"[*_`]", "", text).split())
 
 
 def _cites(basis: list[str], name: str, code: str) -> bool:
+    name_pattern = re.escape(_match_text(name))
     citation = re.compile(
-        rf"(?i:(?<!\w){re.escape(_citation_text(name))}(?!\w))[^()]*\(\s*{re.escape(code)}\s*\)"
+        rf"(?i:(?<!\w){name_pattern}(?: handoff| module)?) *\( *{re.escape(code)} *\)"
     )
-    return any(citation.search(_citation_text(item)) for item in basis)
+    return any(citation.search(item) for item in basis)
 
 
-def _blocked_items(task: HandoffTask, text: str, count: int, names: dict[str, str]) -> list[str]:
-    """With multiple notices, accept explicit status statements or Blocked lists only.
-
-    Other wording is refused by design and costs one retry with the exact words to use.
-    """
-    items = limitation_texts(text)
-    if count < 2:
-        return [item for item in map(str.casefold, items) if "blocked" in item]
-    codes = dependencies(task.run.requested_modules).keys() | task.handoffs.keys()
-    forms = {
-        code.lower().replace("-", "_"): rf"{re.escape(_citation_text(names[code]).casefold())}"
-        rf"(?: handoff| module)?(?: ?\( ?{re.escape(code.lower())} ?\))?|{re.escape(code.lower())}"
-        for code in sorted(codes & names.keys())
-    }
-    ref = rf"(?:the |both ){{0,2}}(?:{'|'.join(forms.values())})(?![\w-])"
-    listing = rf"{ref}(?:(?: ?, ?(?:and )?| and | (?=the |both )){ref})*+"
-    link = r"(?:is|are|was|were|remains?|(?:has|have)(?: since)? been)"
-    status = rf" {link}(?: still| also| both| now| currently| marked)? blocked(?![\w-])"
-    nouns = r"(?: upstream| required| modules?| handoffs?| inputs?| producers?){1,3}"
-    delimiter = r"(?: ?: ?| ?(?P<paren>\()(?:e\.g\.,)? ?| )"
-    # Consume a list without a status once, so the search skips its unchecked suffixes.
-    statement = re.compile(
-        rf"\b(?:(?<!\bneither )(?<!\bnor )(?P<subject>{listing})(?P<status>{status})?"
-        rf"|(?:the )?blocked{nouns}(?: are| include)?{delimiter}"
-        rf"(?P<listed>{listing})(?(paren) ?\)|(?=$|[.!?;])))"
+def _acknowledges_blocked(items: tuple[str, ...], name: str, code: str, notice_count: int) -> bool:
+    """With multiple notices, other wording is refused by design. The refusal gives the words."""
+    if notice_count < 2:
+        code_pattern = rf"(?<![\w-]){re.escape(code.casefold())}(?![\w-])"
+        return any(
+            "blocked" in item and (name.casefold() in item or re.search(code_pattern, item))
+            for item in map(str.casefold, items)
+        )
+    name_pattern = re.escape(_match_text(name))
+    status = re.compile(
+        rf"(?<![\w-]){name_pattern}(?: *\( *{re.escape(code)} *\))? is Blocked(?![\w-])",
+        re.IGNORECASE,
     )
-    aliases = re.compile("|".join(rf"(?P<{key}>{form})(?![\w-])" for key, form in forms.items()))
-    return [
-        name.lastgroup.replace("_", "-")
-        for item in items
-        for match in statement.finditer(_citation_text(item.replace("`", "")).casefold())
-        if match["status"] or match["listed"]
-        for name in aliases.finditer(match["subject"] or match["listed"])
-        if name.lastgroup is not None
-    ]
+    return any(status.search(_match_text(item)) for item in items)
 
 
 def carry_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
@@ -83,12 +64,12 @@ def carry_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     required = next((m.required for m in modules() if m.module_id == task.module_id), ())
     names = module_names(task.run.pathway)
     notices = request_notices(task)
-    items = _blocked_items(task, text, len(notices), names)
+    items = limitation_texts(text)
     basis = [
         item
         for line in _BASIS_LINE.finditer(text)
-        for item in _AMP_ENTITY.sub("&", line[0]).split(";")
-        if not _EARLIER_RUN.search(_citation_text(item))
+        for item in _match_text(line[0]).split(";")
+        if not _PAST_RUN.search(item)
     ]
     issues: list[str] = []
     for code in required:
@@ -97,8 +78,7 @@ def carry_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
         name = names.get(code, code)
         label = f"{name} ({code})"
         if notices and blocked(task.handoffs[code].decode("utf-8")):
-            code_pattern = rf"(?<![\w-]){re.escape(code.casefold())}(?![\w-])"
-            if any(name.casefold() in item or re.search(code_pattern, item) for item in items):
+            if _acknowledges_blocked(items, name, code, len(notices)):
                 continue
             issues.append(
                 f"{label} is Blocked: declare `module_status: Blocked`, or write "

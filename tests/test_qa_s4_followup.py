@@ -28,122 +28,45 @@ def two_blocked_task(committee_task):
 
 
 @pytest.mark.parametrize(
-    ("limitation", "expected"),
+    ("limitation", "refused"),
     [
-        pytest.param(
-            "Financial foundation is Blocked, so we rely on Fundamental credit.",
-            ("Fundamental credit (CP-2)",),
-            id="reliance-is-not-an-acknowledgement",
-        ),
-        pytest.param(
-            "Financial foundation is Blocked. We rely on Fundamental credit.",
-            ("Fundamental credit (CP-2)",),
-            id="reliance-in-next-sentence",
-        ),
-        pytest.param(
-            "Financial foundation is Blocked, since we rely on Fundamental credit.",
-            ("Fundamental credit (CP-2)",),
-            id="causal-since",
-        ),
-        pytest.param(
-            "Financial foundation is Blocked pending the 10-K. We rely on Fundamental credit.",
-            ("Fundamental credit (CP-2)",),
-            id="sentence-after-10-k",
-        ),
-        pytest.param(
-            "Financial foundation is Blocked (missing FY25 filings). "
-            "We rely on Fundamental credit.",
-            ("Fundamental credit (CP-2)",),
-            id="sentence-after-parenthesis",
-        ),
-        pytest.param(
-            "Financial foundation is Blocked and Fundamental credit supplies the leverage.",
-            ("Fundamental credit (CP-2)",),
-            id="and-starts-unrelated-predicate",
-        ),
-        pytest.param(
-            "We rely on Fundamental credit because Financial foundation is Blocked.",
-            ("Fundamental credit (CP-2)",),
-            id="because-introduces-acknowledgement",
-        ),
-        pytest.param(
-            "Financial foundation is Blocked. Fundamental credit is not Blocked.",
-            ("Fundamental credit (CP-2)",),
-            id="negated-status",
-        ),
-        pytest.param(
-            "Financial foundation is Blocked. Fundamental credit is Blocked-adjacent.",
-            ("Fundamental credit (CP-2)",),
-            id="hyphenated-status",
-        ),
-        pytest.param(
-            "Blocked inputs include Financial foundation and Fundamental credit is not Blocked.",
-            ("Financial foundation (CP-1)", "Fundamental credit (CP-2)"),
-            id="list-runs-into-negated-predicate",
-        ),
-        pytest.param(
-            "Financial foundation and Fundamental credit have since been marked Blocked.",
-            (),
-            id="temporal-since",
-        ),
-        pytest.param(
-            "Blocked upstream inputs (e.g., Financial foundation and Fundamental credit) "
-            "are omitted.",
-            (),
-            id="abbreviation-with-comma",
-        ),
-        pytest.param(
-            "Financial foundation and Fundamental credit for Acme Inc. are Blocked.",
-            ("Financial foundation (CP-1)", "Fundamental credit (CP-2)"),
-            id="company-abbreviation",
-        ),
-        pytest.param(
-            "The U.S. filing review left Financial foundation Blocked. "
-            "Fundamental credit is Blocked.",
-            ("Financial foundation (CP-1)",),
-            id="initialism-and-sentence-end",
-        ),
-        pytest.param(
-            "Neither Financial foundation nor Fundamental credit is Blocked.",
-            ("Financial foundation (CP-1)", "Fundamental credit (CP-2)"),
-            id="neither-nor",
-        ),
-        ("**Financial foundation** is Blocked. **Fundamental credit** is Blocked.", ()),
-        ("Financial foundation (CP-1) and Fundamental credit (CP-2) are Blocked.", ()),
-        ("Both `CP-1` & the **FUNDAMENTAL   CREDIT** handoff (CP-2) are now Blocked.", ()),
-        ("Blocked required upstream handoffs include: CP-1, CP-2.", ()),
-        ("Blocked inputs CP-1 and CP-2", ()),
-        ("Because CP-1 and CP-2 are Blocked, the leverage work is restricted.", ()),
-        ("Financial foundation and Fundamental credit are Blocked.", ()),
-        ("The Blocked upstream modules are Financial foundation, Fundamental credit.", ()),
-        ("Financial foundation is Blocked.\n- Fundamental credit is Blocked.", ()),
-        ("Financial foundation is Blocked; Fundamental credit is Blocked.", ()),
+        ("{F} is Blocked, so we rely on {G}.", "G"),
+        ("{F} is Blocked, since we rely on {G}.", "G"),
+        ("We rely on {G}, and {F} is Blocked.", "G"),
+        ("Although we rely on {G}, {F} is Blocked.", "G"),
+        ("We rely on {G} because {F} is Blocked.", "G"),
+        ("{F} is Blocked pending the 10-K. We rely on {G}.", "G"),
+        ("{F} is Blocked (missing FY25 filings). We rely on {G}.", "G"),
+        ("{F} is Blocked and {G} supplies the leverage.", "G"),
+        ("{F} is Blocked. {G} is not Blocked.", "G"),
+        ("{F} is Blocked. {G} is Blocked-adjacent.", "G"),
+        ("Unlike {F}, {G} is Blocked.", "F"),
+        ("The U.S. filing review left {F} Blocked. {G} is Blocked.", "F"),
+        ("{F} is Blocked. Re{G} is Blocked.", "G"),
+        ("{F} is Blocked. CP-2 is Blocked.", "G"),
+        ("{F} and {G} for Acme Inc. are Blocked.", "FG"),
+        ("Blocked upstream inputs ({F} and {G}) are omitted.", "FG"),
+        ("{F} is Blocked; {G} is Blocked.", ""),
+        ("**{F} (CP-1)** is Blocked. {G} (CP-2) is Blocked.", ""),
+        ("As {F} is Blocked, leverage is restricted. {G} is Blocked.", ""),
+        ("Since {F} is Blocked, leverage is restricted. {G} is Blocked.", ""),
+        ("The sources are missing, so {F} is Blocked. {G} is Blocked.", ""),
+        ("{F} is Blocked.\n- {G} is Blocked.", ""),
+        # A joint "are Blocked" statement contains neither exact phrase.
+        ("{F} and {G} are Blocked.", "FG"),
+        # The exact phrase for G appears even inside a neither/nor statement.
+        ("Neither the {F} nor the {G} is Blocked.", "F"),
     ],
 )
-def test_two_blocked_producers(two_blocked_task, limitation, expected):
-    issues = carry_issues(two_blocked_task, answer(limitation=limitation))
-    assert tuple(issue.split(" is Blocked:")[0] for issue in issues) == expected
-    for issue, label in zip(issues, expected, strict=True):
-        assert f'"{label.split(" (")[0]} is Blocked"' in issue
-
-
-@pytest.mark.parametrize(
-    "limitation",
-    [
-        "As Financial foundation is Blocked, leverage is restricted.",
-        "Since Financial foundation is Blocked, leverage is restricted.",
-        "Leverage is restricted, as Financial foundation is Blocked.",
-        "Upstream status: Financial foundation is Blocked.",
-        "The sources are missing, so Financial foundation is Blocked.",
-        "Leverage cannot be assessed while Financial foundation is Blocked.",
-        "The U.S. filing review is incomplete and Financial foundation is Blocked.",
-        "We omitted the Blocked upstream inputs (Financial foundation).",
-    ],
-    ids=["as", "since", "comma-as", "colon", "so", "while", "initialism", "blocked-list"],
-)
-def test_blocked_acknowledgement_within_item(two_blocked_task, limitation):
-    text = answer(limitation=f"{limitation} Fundamental credit is Blocked.")
-    assert carry_issues(two_blocked_task, text) == ()
+def test_two_blocked_producers(two_blocked_task, limitation, refused):
+    names = {"F": "Financial foundation", "G": "Fundamental credit"}
+    labels = {"F": "Financial foundation (CP-1)", "G": "Fundamental credit (CP-2)"}
+    issues = carry_issues(two_blocked_task, answer(limitation=limitation.format(**names)))
+    assert tuple(issue.split(" is Blocked:")[0] for issue in issues) == tuple(
+        labels[producer] for producer in refused
+    )
+    for issue, producer in zip(issues, refused, strict=True):
+        assert f'"{names[producer]} is Blocked"' in issue
 
 
 def test_long_limitation_finishes_in_under_one_second(two_blocked_task):
@@ -175,10 +98,15 @@ def test_single_blocked_producer_keeps_item_matching(committee_task, limitation)
     [
         pytest.param("Fundamental credit (CP-2), earlier run.", False, id="earlier-run"),
         pytest.param("Liquidity (CP-2).", False, id="wrong-name"),
+        pytest.param("Fundamental credit, Liquidity (CP-2).", False, id="intervening-text"),
+        pytest.param("Fundamental credit (CP-2), previous run.", False, id="previous-run"),
+        pytest.param("Prior run: Fundamental credit (CP-2).", False, id="prior-run"),
         pytest.param("Fundamental credit; Liquidity (CP-2).", False, id="name-in-other-item"),
         ("Fundamental credit (CP-2).", True),
         ("**Fundamental credit** (CP-2); Liquidity (CP-2D).", True),
         ("Fundamental credit handoff (CP-2).", True),
+        ("Fundamental credit module (CP-2).", True),
+        ("Fundamental credit (CP-2), previous run; Fundamental credit (CP-2).", True),
         ("Fundamental credit (CP-2), earlier run; Fundamental credit (CP-2).", True),
         ("__FUNDAMENTAL   CREDIT__ ( CP-2 ).", True),
     ],
@@ -217,6 +145,22 @@ def test_comma_separated_basis_pairs(committee_task, citation, expected):
 def test_business_and_governance_reader_name(committee_task, conjunction):
     built = replace(committee_task, module_id="CP-2", handoffs={"CP-1A": b"CP-1A handoff."})
     assert carry_issues(built, f"Basis: Business {conjunction} governance (CP-1A).\n") == ()
+
+
+@pytest.mark.parametrize("conjunction", ["&", "&amp;"])
+def test_blocked_business_and_governance_reader_name(committee_task, conjunction):
+    built = replace(
+        committee_task,
+        module_id="CP-2",
+        handoffs={
+            "CP-1": BLOCKED_FRONT.encode(),
+            "CP-1A": BLOCKED_FRONT.replace("CP-1", "CP-1A").encode(),
+        },
+    )
+    limitation = (
+        f"Financial foundation is Blocked. `__BUSINESS  {conjunction}  GOVERNANCE__` is Blocked."
+    )
+    assert carry_issues(built, answer(limitation=limitation)) == ()
 
 
 @pytest.mark.parametrize("marked", [True, False], ids=["current-instructions", "old-instructions"])
