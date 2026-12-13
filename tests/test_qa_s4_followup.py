@@ -23,6 +23,38 @@ def committee_task(tmp_path_factory):
             ("Fundamental credit (CP-2)",),
             id="reliance-is-not-an-acknowledgement",
         ),
+        pytest.param(
+            "Financial foundation is Blocked. We rely on Fundamental credit.",
+            ("Fundamental credit (CP-2)",),
+            id="reliance-in-next-sentence",
+        ),
+        pytest.param(
+            "Financial foundation is Blocked, since we rely on Fundamental credit.",
+            ("Fundamental credit (CP-2)",),
+            id="comma-since-separates-clauses",
+        ),
+        pytest.param(
+            "Financial foundation and Fundamental credit have since been marked Blocked.",
+            (),
+            id="temporal-since",
+        ),
+        pytest.param(
+            "Blocked upstream inputs (e.g., Financial foundation and Fundamental credit) "
+            "are omitted.",
+            (),
+            id="abbreviation-with-comma",
+        ),
+        pytest.param(
+            "Financial foundation and Fundamental credit for Acme Inc. are Blocked.",
+            (),
+            id="company-abbreviation",
+        ),
+        pytest.param(
+            "The U.S. filing review left Financial foundation Blocked. "
+            "Fundamental credit is Blocked.",
+            (),
+            id="initialism-and-sentence-end",
+        ),
         ("Financial foundation and Fundamental credit are Blocked.", ()),
         ("The Blocked upstream modules are Financial foundation, Fundamental credit.", ()),
         ("Financial foundation is Blocked.\n- Fundamental credit is Blocked.", ()),
@@ -61,7 +93,6 @@ def test_single_blocked_producer_keeps_item_matching(committee_task, limitation)
         ("Fundamental credit (CP-2).", True),
         ("**Fundamental credit** (CP-2); Liquidity (CP-2D).", True),
         ("Fundamental credit handoff (CP-2).", True),
-        ("Financial foundation (CP-1), Fundamental credit (CP-2).", True),
         ("Fundamental credit (CP-2), earlier run; Fundamental credit (CP-2).", True),
         ("__FUNDAMENTAL   CREDIT__ ( CP-2 ).", True),
     ],
@@ -71,6 +102,28 @@ def test_current_basis_item_names_the_producer(committee_task, citation, cited):
     text = answer().replace(basis(*CITED), f"{basis('CP-3', 'CP-5')}\nBasis: {citation}", 1)
     issues = carry_issues(built, text)
     expected = () if cited else ("Cite Fundamental credit (CP-2)",)
+    assert tuple(issue.split(" in at least one")[0] for issue in issues) == expected
+
+
+@pytest.mark.parametrize(
+    ("citation", "expected"),
+    [
+        pytest.param(
+            "Financial foundation (CP-1), Fundamental credit (CP-2).", (), id="matching-codes"
+        ),
+        pytest.param(
+            "Financial foundation (CP-2), Fundamental credit (CP-1).",
+            ("Cite Financial foundation (CP-1)", "Cite Fundamental credit (CP-2)"),
+            id="swapped-codes",
+        ),
+    ],
+)
+def test_comma_separated_basis_pairs(committee_task, citation, expected):
+    built = replace(committee_task, handoffs={**committee_task.handoffs, "CP-1": b"CP-1 handoff."})
+    other_basis = basis("CP-3", "CP-5")
+    text = answer().replace(basis(*CITED), other_basis)
+    text = text.replace(other_basis, f"Basis: {citation}", 1)
+    issues = carry_issues(built, text)
     assert tuple(issue.split(" in at least one")[0] for issue in issues) == expected
 
 

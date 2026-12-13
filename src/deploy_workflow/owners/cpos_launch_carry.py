@@ -20,7 +20,8 @@ CARRY_RULE = (
 )
 _BASIS_LINE = re.compile(r"(?im)^[^\w\n]*(?:\d+\.[^\w\n]+)?Basis\*{0,2}:.*$")
 _CLAUSE_END = re.compile(
-    r"[.!?](?=\W|$)|;|\b(?:so|because|since|while|whereas|but|therefore|hence)\b"
+    r"(?<=[a-z]{3})[.!?](?= +[A-Z])|;"
+    r"|(?i:, since\b|\b(?:so|because|while|whereas|but|therefore|hence)\b)"
 )
 _AMP_ENTITY = re.compile(r"&amp;", re.IGNORECASE)
 _EARLIER_RUN = re.compile(r"\bearlier run\b", re.IGNORECASE)
@@ -36,23 +37,21 @@ def _citation_text(text: str) -> str:
 
 
 def _cites(basis: list[str], name: str, code: str) -> bool:
-    name_pattern = rf"(?<!\w){re.escape(_citation_text(name).casefold())}(?!\w)"
-    code_pattern = rf"\(\s*{re.escape(code)}\s*\)"
-    return any(
-        re.search(code_pattern, item) and re.search(name_pattern, _citation_text(item).casefold())
-        for item in basis
+    citation = re.compile(
+        rf"(?i:(?<!\w){re.escape(_citation_text(name))}(?!\w))[^()]*\(\s*{re.escape(code)}\s*\)"
     )
+    return any(citation.search(_citation_text(item)) for item in basis)
 
 
 def _blocked_items(text: str, notice_count: int) -> list[str]:
-    items = [item.casefold() for item in limitation_texts(text)]
+    items = limitation_texts(text)
     if notice_count < 2:
-        return [item for item in items if "blocked" in item]
+        return [item for item in map(str.casefold, items) if "blocked" in item]
     return [
-        clause
+        clause.casefold()
         for item in items
         for clause in _CLAUSE_END.split(item)
-        if re.search(r"\bblocked\b", clause)
+        if re.search(r"\bblocked\b", clause, re.IGNORECASE)
     ]
 
 
