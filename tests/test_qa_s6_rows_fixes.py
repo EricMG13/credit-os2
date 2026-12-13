@@ -313,7 +313,7 @@ def test_forecast_header_units(tmp_path, header, unit):
             assert "the block uses USD millions" in issue
 
 
-@pytest.mark.parametrize("header", ["USDm", "USD '000"])
+@pytest.mark.parametrize("header", ["USDm", "USD '000", "$000", "USD 000", "USD000", "000"])
 def test_interest_unit_on_thousands_block(header):
     text, _ = _ak29()
     cases = cpos_forecast.calculated_cases(text)
@@ -339,6 +339,7 @@ def test_cell_unit_allows_the_cells_own_figure(tmp_path, cell):
     ("header", "label", "cell", "expected"),
     [
         ("s02 (USD '000)", "Stressed cash interest", "1,554,000", (1, "1554.0")),
+        ("s02 ($000)", "Stressed cash interest", "1,554,000", (1, "1554.0")),
         ("s02 (Severe)", "Stressed cash interest", "1,554.0", (1, "1554.0")),
         ("s02 (Severe, USD m)", "Stressed cash interest", "1,554.0", (1, "1554.0")),
         ("s02", "Stressed cash interest (USDm)", "1,554.0", (1000, "1554000")),
@@ -379,6 +380,7 @@ def test_unread_t2ds3_unit_requires_d918_disclosure(tmp_path, caplog, header):
     [
         ("FCF (USD m)", ["FCF margin (%)", "FCF (% of EBITDA)"]),
         ("Interest (USD m)", ["Interest rate (%)"]),
+        ("Interest (USD m)", ["Interest (% of revenue)"]),
         ("Coverage (x)", ["Coverage headroom (%)"]),
         ("Interest, USD m", ["Interest rate (%)"]),
         ("Interest [Cash basis] (USD m)", ["Interest rate (%)"]),
@@ -406,6 +408,15 @@ def test_unit_and_percentage_neighbours_do_not_hide_the_column(tmp_path, header,
     assert _check(tmp_path, "\n".join(lines), cp1) == ()
 
 
+def test_d939_coupon_note_preserves_money_column(tmp_path):
+    text, cp1 = _ak29()
+    text = text.replace("Interest (USD m)", "Interest (USD m, includes 6.875% notes)")
+    assert _check(tmp_path, text, cp1) == ()
+    files = cpos_forecast.model_files(cp1.encode(), text.encode())
+    year = json.loads(files["forecast_exact.json"])["outputs"]["REFERENCE"]["years"][0]
+    assert year["interest"]["amount"] == "1545.1465"
+
+
 def test_two_columns_named_interest_are_unread(tmp_path):
     text, cp1 = _ak29()
     text = text.replace("| Accessible liquidity (USD m) |", "| Interest (EUR m) |")
@@ -413,9 +424,10 @@ def test_two_columns_named_interest_are_unread(tmp_path):
     assert "T2H.5 has 2 `interest` columns" in issue
 
 
-def test_fallback_cannot_select_a_percentage_column(tmp_path):
+@pytest.mark.parametrize("heading", ["Interest (% of EBITDA) sensitivity", "Interest (%)"])
+def test_fallback_cannot_select_a_percentage_column(tmp_path, heading):
     text, cp1 = _ak29()
-    text = text.replace("Interest (USD m)", "Interest (% of EBITDA) sensitivity")
+    text = text.replace("Interest (USD m)", heading)
     (issue,) = _check(tmp_path, text, cp1)
     assert "T2H.5 has no `interest` column" in issue
 
@@ -490,6 +502,97 @@ def test_pair_slashes_inside_missing_figure_reasons(tmp_path, before, cell, expe
     assert expected in issue
     assert "not a figure" not in issue and "does not hold 2 figures" not in issue
     assert "closing cash 30 against" not in issue
+
+
+@pytest.mark.parametrize(
+    ("debt_cash", "cash", "leverage", "net_leverage", "expected"),
+    [
+        ("Not calculable (no debt)/2,693.3", "2693.3", "n/a / n/a", None, []),
+        ("Not calculable [no debt]/2,693.3", "2693.3", "n/a / n/a", None, []),
+        ("Not calculable (no debt) / 2,693.3", "2693.3", "n/a / n/a", None, []),
+        (
+            "Not calculable [no debt]/n/a",
+            "2693.3",
+            "n/a / n/a",
+            None,
+            ["FY2025 Base closing cash n/a against 2,693.3"],
+        ),
+        (
+            "Not calculable: no debt/cash split given",
+            None,
+            "Not meaningful (Debt/EBITDA)",
+            None,
+            [],
+        ),
+        (
+            "Not calculable: no debt/cash split given",
+            None,
+            "Not meaningful (Debt/EBITDA)/5.35x",
+            None,
+            ["FY2025 Base net leverage 5.35x against Not calculable"],
+        ),
+        (
+            "Not calculable: no debt/cash split given",
+            None,
+            "Not meaningful (debt missing)/5.00x",
+            None,
+            ["FY2025 Base net leverage 5.00x against Not calculable"],
+        ),
+        ("Not calculable: no debt/cash split given", None, "n/m/1.2x", "1.2", []),
+    ],
+)
+def test_d939_compact_slash_after_bracketed_reason(
+    debt_cash, cash, leverage, net_leverage, expected
+):
+    text = f"""### T2H.4
+| Period | Case | FCF |
+| --- | --- | --- |
+| FY2025 | Base | 100 |
+
+### T2H.5
+| Period | Case | Interest | Closing debt / cash (USD m) |
+| --- | --- | --- | --- |
+| FY2025 | Base | 200 | {debt_cash} |
+
+### T2H.6
+| Period | Case | Gross / net leverage (x) | Coverage |
+| --- | --- | --- | --- |
+| FY2025 | Base | {leverage} | 3x |
+"""
+    amounts = {
+        "fcf": "100",
+        "interest": "200",
+        "closing_debt": None,
+        "closing_cash": cash,
+        "total_leverage": None,
+        "net_leverage": net_leverage,
+        "coverage": "3",
+    }
+    cases = {"REFERENCE": [{metric: {"amount": amount} for metric, amount in amounts.items()}]}
+    assert row_findings(text, (2025,), cases, Unit("USD", 1)) == (expected, [])
+
+
+@pytest.mark.parametrize("note", ["$000", "USD 000", "USD000", "000"])
+def test_d939_thousands_heading_refuses_millions_at_acceptance_and_delivery(tmp_path, note):
+    text, cp1 = _ak29()
+    text = text.replace("Interest (USD m)", f"Interest ({note})")
+    reason = "`1545.146500` uses USD thousands; the block uses USD millions"
+    (issue,) = _check(tmp_path, text, cp1)
+    assert reason in issue
+    with pytest.raises(ValueError) as error:
+        cpos_forecast.model_files(cp1.encode(), text.encode())
+    assert reason in str(error.value)
+
+
+@pytest.mark.parametrize("note", ["1,000", "5,000.0", "2025"])
+def test_d939_number_in_note_is_not_a_scale(tmp_path, note):
+    text, cp1 = _ak29()
+    text = text.replace("Interest (USD m)", f"Interest ({note})")
+    assert _check(tmp_path, text, cp1) == ()
+
+
+def test_d939_parenthesised_zero_cell_is_a_figure():
+    assert figure("(000)") == (Decimal(0), 0)
 
 
 def test_forecast_prompt_explains_when_the_shock_must_be_null():

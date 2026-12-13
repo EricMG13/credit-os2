@@ -57,11 +57,37 @@ _ANNUAL = re.compile(r"(?:fy\s*)?(\d{4})e?", re.IGNORECASE)
 # Keep these local: the other method scripts read their own units.
 _GLUED_UNIT = re.compile(r"(?<![A-Za-z])(?:[A-Z]{3}|US\$|[€£$])(?=(?i:mn|mm|bn|m|k)\b|['’]000s?\b)")
 _US_DOLLAR = re.compile(r"us\$", re.IGNORECASE)
-_THOUSANDS = re.compile(r"(?<![\w.,])(?:['’]000s?|000s)\b", re.IGNORECASE)
+
+
+class _THOUSANDS:
+    """Replace thousands notation while retaining any attached currency code."""
+
+    _pattern = re.compile(
+        r"(?<![\w.,])(?:['’]000s?|000s)\b"
+        rf"|(?:(?<=[$€£])|(?<![A-Za-z])(?P<code>{'|'.join(sorted(ISO_4217))}))"
+        r"\s*000\b(?![.,]\d)"
+        # Bare 000 needs a heading before the note. A cell of (000) is zero.
+        r"|(?<=.\()\s*000(?=\s*\))|(?<=.\[)\s*000(?=\s*\])",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def sub(cls, scale: str, text: str) -> str:
+        return cls._pattern.sub(
+            lambda mark: f"{mark['code'].upper()} {scale}" if mark["code"] else scale, text
+        )
+
+
 _UNIT_WORD = re.compile(r"\w+")
 _UNIT_PREFIX = re.compile(r"^([(+\-−–]?\s*)([a-z]+)\s+(?=[(+\-−–\d])", re.IGNORECASE)
 _COLUMN_NOTE = re.compile(r"\s*(?:\([^()]*\)|\[[^\[\]]*\])$")
-_PERCENT_NOTE = re.compile(r"\([^()]*%[^()]*\)|\[[^\[\]]*%[^\[\]]*\]")
+_PERCENT_NOTE = re.compile(
+    r"(?:(?P<paren>\()|\[)"
+    r"(?!(?(paren)[^()]*|[^\[\]]*)"
+    rf"(?:[$€£]|(?<![A-Za-z])(?:{'|'.join(sorted(ISO_4217))})"
+    r"(?:(?![A-Za-z])|(?=(?i:mn|mm|bn|m|k)\b))))"
+    r"(?(paren)[^()]*%[^()]*\)|[^\[\]]*%[^\[\]]*\])"
+)
 # The slash in n/a and n/m belongs to the null word, even when used in a pair.
 _PAIR_MARK = re.compile(r"[()\[\]]|(?<!\bn)/|(?<=\bn)/(?![am]\b)", re.IGNORECASE)
 _NULL_WORDS = (*method_scripts.NOT_MEANINGFUL, "n/a")
@@ -215,10 +241,11 @@ def _published_at(cases: Cases, case: str, index: int, key: str) -> Decimal | No
 def _reason_slash(cell: str, at: int, before: str) -> bool:
     if not _said_none(before) or plain(before).casefold() in _NULL_WORDS:
         return False
-    # Inside an explanation, only a spaced slash followed by another reading separates the pair.
+    # A closed bracket or spaces can end the reason before another reading.
     after = cell[at + 1 :].strip()
     spaced = cell[at - 1 : at].isspace() and cell[at + 1 : at + 2].isspace()
-    return not (spaced and (_said_none(after) or _figure_written(after)))
+    separates = spaced or before.endswith((")", "]"))
+    return not (separates and (_said_none(after) or _figure_written(after)))
 
 
 def _pair_parts(cell: str) -> list[str]:
