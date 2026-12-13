@@ -261,6 +261,52 @@ For reviewer experiments, score blinded detection of labeled H/M, clean-control 
 
 ## Running the coordinator locally
 
+### Cloud sub-sessions (GitHub Codespace)
+
+Keep planning, the ledger, dashboard, evidence and merge authority on the local
+coordinator. A digest-approved dispatch policy may add this optional `cloud`
+object; without it, only `local` dispatch is authorized:
+
+```json
+{"cloud":{"environments":["gh-codespace"],"codespaces":["approved-host"],"remote_root":"/workspaces/credit-os2","publish":"bundle_only","branch_prefix":"dev/"}}
+```
+
+The host list is non-empty, `remote_root` is a normalized POSIX path, and
+`publish` is `bundle_only` or `push_branch`. The approval card names the
+Codespace, machine size, idle auto-stop (at most 30 minutes), core-hours
+allowance and billing note, publication mode, and branch/artifact visibility.
+Remote flags are valid only for a `gh-codespace` cohort: `--codespace NAME`,
+`--remote-root POSIX_PATH` (default `/workspaces/credit-os2`),
+`--publish-mode bundle_only|push_branch` (default `bundle_only`), repeatable
+`--pull-artifacts SUBPATH` (staged under
+`<primary checkout>/.superpowers/staging/<run>/<attempt>/`), and
+`--keep-worktree`.
+
+Workers use isolated `<remote_root>/.worktrees/<run>-<attempt>` worktrees,
+initialized by `.devcontainer/bootstrap-worktree.sh`. `gh codespace ssh` sends
+requests as JSON on stdin to a constant, zero-interpolation remote helper;
+worker processes receive `XLOOP_CHILD=1`. Remote service tiers require positive
+attestation. Reviewer worktrees are read-only. Imported candidates are kept at
+`refs/dev-candidates/<run>/<attempt>` locally so `dev_ledger.py accept` can
+verify and accept them. If a remote attempt may still be running, `settle`,
+`recover` (which reports `awaiting_terminal_evidence`), and
+`dev_meter.settle_attempt` retain its reservation. After confirming exit, record
+it with `tools/dev_ledger.py confirm-remote-exit RUN ATTEMPT --reason TEXT
+[--remote-exec-id ID]`, then settle or recover.
+
+Run remote browser proofs in the candidate worktree. Execute
+`npm --prefix web run proof:connected`. For the dashboard, run
+`mkdir -p proof-artifacts/dev-dashboard/<candidate SHA>` followed by
+`CREDIT_OS2_DASHBOARD_PROOF=proof-artifacts/dev-dashboard/<candidate SHA> node web/scripts/dev-dashboard-proof.mjs`.
+Assert the expected `.json` and `.png` captures exist before retrieving them
+with `--pull-artifacts`; review staged captures with Impeccable.
+
+`codex exec --cloud` remains an **unsupported experimental capability** until
+it meets coordinator admission, route and subscription-attestation requirements.
+`claude --cloud` and `agy --remote-agent` do not create headless `--print`
+sessions, so automated multi-vendor dispatch runs standard headless clients in
+the Codespace over `gh codespace ssh`.
+
 Use the coordinator tools from the current approved checkout. All participating worktrees
 share one absolute ledger path under the primary checkout's ignored `.superpowers/` directory.
 For a standard Git worktree, the parent of `git rev-parse --path-format=absolute --git-common-dir`
