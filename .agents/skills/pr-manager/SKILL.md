@@ -11,8 +11,7 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Start
 
-- Tell the owner: the client, the session model, and that you assume you are the only PR manager
-  in this repository.
+- Tell the owner your client, model, and that you assume you are the only PR manager in this repo.
 - Not a `/dev` coordinator: add no orchestration layer; a `/dev` run keeps its one coordinator.
 - Session model: Opus 5.5 on Claude, Astra 6.3 (`gpt-6.3-astra`) at medium on Codex, Gemini 4 Neon (High) on Antigravity.
   On Fable, stop and tell the owner.
@@ -62,11 +61,9 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Fixing
 
-- You decide the intent. `mx-feature` writes it, on every client. `mx-scaffold` does mechanical
-  work. You write no code.
+- You decide the intent and write no code: `mx-feature` writes it (every client), `mx-scaffold` mechanical work.
 - Push to a branch this session did not create only on the owner's word naming the branch and the
-  head SHA. If the head has moved from that SHA, ask again. Without that word, give the fix to the
-  owning session through the owner.
+  head SHA (ask again if the head moved); otherwise give the fix to the owning session via the owner.
 - Update a branch by merge commit only. Never rebase. Never force-push. A rejected push means the
   head moved: start that PR again.
 - Where the client has the local `resolving-merge-conflicts` skill, use it in merge mode only.
@@ -76,18 +73,16 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Clean environment for a PR branch's code
 
-- Every local run of a PR branch's code (quality gate, tests, browser proof), by you or any
-  dispatched agent, uses `env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" <command>`.
-  Targeted pytest runs use `-m "not live and not slow"`; required browser tests use `-m browser`.
-  State this in every brief. No paid provider is called.
+- Every run of a PR branch's code (quality gate, tests, browser proof), by you or any dispatched
+  agent, uses `env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" <command>`. Targeted pytest
+  runs use `-m "not live and not slow"`; required browser tests use `-m browser`. State this in
+  every brief. No paid provider is called.
 - A check that does not run under `env -i` is a named gap, never re-run with the full environment.
-- Logins held in files under `HOME` stay readable to the run. Do not check for them. Name this gap
-  when presenting the PR.
+- Logins in `HOME` files stay readable to the run; do not check for them. Name this gap when presenting the PR.
 
 ## After any push, and when the base moves
 
-- Record the old and new base and head SHAs. Re-run the gates on the new SHA, and the browser
-  proof where the change is analyst-visible.
+- Record old and new base and head SHAs; re-run gates (and browser proof if analyst-visible) on the new SHA.
 - Read the resolution with `git range-diff --remerge-diff <old base>..<old head> <new base>..<new
   head>` or `git show --remerge-diff <merge>`. Fallback: `git diff <old head> <new head>`. Give it
   a scoped re-review by a reviewer that did not write it.
