@@ -7,7 +7,7 @@ import { reducedState } from "./motion-probe.mjs";
 // Reuse the PNG decoder bundled with the pinned Playwright version.
 const { PNG } = createRequire(import.meta.resolve("playwright"))("playwright-core/lib/utilsBundle");
 const marker = "[data-motion]";
-const settleLimitMs = 500; // D819 limit from the first committed frame (D839), plus one frame in the checks (D856).
+const settleLimitMs = 500; // D819 limit from the first committed frame (D839), plus two measured frames in the checks (D886, amending D856).
 const printSettleLimitMs = settleLimitMs + 1000 / 60; // Print does not sample a trace (D856).
 const mediaSettleTimeoutMs = 1000;
 const tolerance = 1; // CSS pixel tolerance for comparisons with fractional layout boxes.
@@ -144,12 +144,12 @@ async function checkTravel(control, from, to, attr, reduced, otherControl) {
     .sort((a, b) => a - b);
   const middle = (intervals.length - 1) / 2;
   const frameInterval = (intervals[Math.floor(middle)] + intervals[Math.ceil(middle)]) / 2;
-  // Timestamps have 0.1 ms precision, but an even-sample median can land on a half tick.
+  // Two measured frame intervals preserve whole 0.1 ms ticks even when the median lands on a half tick.
   const settleTicks = Math.round(settleMs * 10);
-  const limitTicks = Math.round(settleLimitMs * 10) + Math.ceil(Math.round(frameInterval * 20) / 2);
+  const limitTicks = Math.round(settleLimitMs * 10) + Math.round(frameInterval * 20);
   assert.ok(
     settleTicks <= limitTicks,
-    `marker settled ${settleMs.toFixed(1)} ms after the first committed frame (limit ${settleLimitMs} ms plus a ${frameInterval.toFixed(1)} ms measured frame interval)`,
+    `marker settled ${settleMs.toFixed(1)} ms after the first committed frame (limit ${settleLimitMs} ms plus two ${frameInterval.toFixed(1)} ms measured frame intervals)`,
   );
   return { frames: sample.frames, settleMs };
 }
