@@ -3340,14 +3340,11 @@ def _stated_downside(text: str) -> dict[int, str]:
 def _downside_issues(
     task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs
 ) -> tuple[str, ...]:
-    """The facility treatment issue (D659), then the rows contract's (D-A4) where the instructions
-    carry its marker, else the downside net leverage's."""
-    later = (
-        rows_issues(task, text, inputs)
-        if rows_marked(task)
-        else _downside_net_issues(task, text, inputs)
-    )
-    return (*treatment_issues(task, inputs), *later)
+    """The facility treatment issue alone (D659); once every treatment is stated, the rows
+    contract's issues (D-A4) where the instructions carry its marker, else the downside net
+    leverage's."""
+    check = rows_issues if rows_marked(task) else _downside_net_issues
+    return treatment_issues(task, inputs) or check(task, text, inputs)
 
 
 def _downside_net_issues(

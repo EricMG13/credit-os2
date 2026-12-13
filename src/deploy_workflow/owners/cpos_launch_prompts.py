@@ -482,10 +482,14 @@ FORECAST_ROWS_RULE = (
     "that differs is sent back."
 )
 FACILITY_TREATMENT_RULE = (
-    f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. For every facility in `facilities` state "
-    "`treatment` (`repaid`, `refinanced` or `expires`) with its date in `maturity`, as the "
-    "forward credit model states it, and `undrawn` where CP-1 prints the facility's undrawn "
-    "commitment. No facility is left without a treatment; none is assumed."
+    f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. Every row of `facilities` states `treatment`, "
+    "what happens at its `maturity` date: `repaid` (the balance is repaid in the year the "
+    "date falls in, with that year's interest charged in full), `refinanced` (the balance "
+    "is carried) or `expires` (an undrawn facility ends: `balance` is 0 and `undrawn` is "
+    "above 0). `undrawn` is the facility's undrawn commitment as CP-1 prints it, in the "
+    "block's unit, else null; a `repaid` or `expires` facility's leaves liquidity from "
+    "that year's end. Neither may fall before the first forecast year. Leave out a "
+    "facility whose maturity date CP-1 does not print: its debt stays in base debt."
 )
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
@@ -583,8 +587,8 @@ FORECAST_BLOCK = (
     "`facilities` is optional: state it when CP-1 prints the debt facilities' balances and rate "
     "terms, otherwise null. Each row is "
     '`{"name", "balance", "fixed_rate_pct", "spread_pct", "floor_pct", "reference_rate", '
-    '"annual_amortisation", "maturity", "treatment", "undrawn"}`. `balance` is in the '
-    "block's unit and `fixed_rate_pct`, "
+    '"annual_amortisation", "maturity", "treatment", "undrawn"}`. `balance` is in the block\'s '
+    "unit and `fixed_rate_pct`, "
     "`spread_pct` and `floor_pct` are percents, each copied exactly as CP-1 prints it; CP-1 must "
     'print each rate with its % sign (a 9.500% coupon is "9.500"). A fixed-rate facility states '
     "`fixed_rate_pct` and null for the other rate fields; a floating-rate facility states "
@@ -594,13 +598,7 @@ FORECAST_BLOCK = (
     "must be between 0% and 30% in every year. The facilities' "
     "scheduled repayments over the three years must not exceed base debt. "
     "`annual_amortisation` is in the block's unit, a year, or null when CP-1 states none; "
-    "`maturity` is YYYY-MM-DD or null. `treatment` is what happens at `maturity`: `repaid` "
-    "(the balance is repaid in the year it falls in), `refinanced` (the balance is carried) or "
-    "`expires` (an undrawn facility whose `balance` is 0 ends; it states `undrawn`); a "
-    "`treatment` needs a `maturity`. `undrawn` is the facility's undrawn commitment where CP-1 "
-    "prints it, in the block's unit, else null; an `expires` or `repaid` facility's `undrawn` "
-    "leaves accessible liquidity from the year its `maturity` falls in. A row's `balance` is "
-    "its drawn principal. Leave out a "
+    "`maturity` is YYYY-MM-DD or null. A row's `balance` is its drawn principal. Leave out a "
     "facility whose balance CP-1 prints only in the other unit. Copy each `name` exactly as "
     "T4.18's `Instrument` prints it. Leave out a facility whose T4.18 `Currency` is not the "
     "block's `currency`: its debt stays in base debt at your `interest_rate` driver. At most "

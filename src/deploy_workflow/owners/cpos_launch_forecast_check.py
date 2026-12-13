@@ -34,7 +34,8 @@ def treatment_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) ->
     issue = (
         "Forecast inputs: facilities without a `treatment`: "
         f"{', '.join(names)}. State `repaid`, `refinanced` or `expires` for each, with its "
-        "date in `maturity`."
+        "date in `maturity`. Leave out a facility whose maturity date CP-1 does not print: "
+        "its debt stays in base debt."
     )
     return (issue,)
 
