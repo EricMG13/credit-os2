@@ -243,17 +243,23 @@ def test_an_undrawn_not_printed_in_cp1_is_refused_naming_it() -> None:
 
 
 @pytest.mark.parametrize(
-    ("scale", "divided"), [(1, ""), (1000, ", in USD millions after dividing by scale 1000")]
+    ("scale", "expires", "other", "total", "divided"),
+    [
+        (1, 50, 10, 60, ""),
+        (1000, 50, 10, 60, ", in USD millions after dividing by scale 1000"),
+        (1, 1, 50, 51, ""),
+    ],
 )
 def test_total_facility_undrawn_above_the_base_names_its_amounts_at_each_scale(
-    scale: int, divided: str
+    scale: int, expires: int, other: int, total: int, divided: str
 ) -> None:
     facilities = _facilities(scale)
-    facilities[1]["undrawn"] = "10000" if scale == 1000 else "10"
+    facilities[1]["undrawn"] = str(other * scale)
+    facilities[2]["undrawn"] = str(expires * scale)
     with pytest.raises(ValueError) as error:
-        _exact(facilities, k=scale, cp1=_cp1(scale, extra=(10,)))
+        _exact(facilities, k=scale, cp1=_cp1(scale, extra=(expires, other)))
     assert str(error.value) == (
-        "CP-2G: stated facility undrawn amounts total 60, more than base undrawn 50"
+        f"CP-2G: stated facility undrawn amounts total {total}, more than base undrawn 50"
         f"{divided}. State each facility's own amount, or null for one that base undrawn "
         "does not count."
     )

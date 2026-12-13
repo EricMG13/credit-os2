@@ -156,10 +156,10 @@ def test_requirements_table_preserves_all_rows_and_their_bytes(tmp_path: Path) -
     result = _run("requirements_table.py", tmp_path, str(tmp_path), str(output))
     assert result.returncode == 0, result.stderr
     assert result.stdout == (
-        "rows: 57 {'tool': 5, 'pdirect': 5, 'pdev': 5, 'pbuild': 2, 'npmd': 12, "
+        "rows: 58 {'tool': 5, 'pdirect': 5, 'pdev': 6, 'pbuild': 2, 'npmd': 12, "
         "'npmdev': 21, 'browsers': 3, 'optional': 4}\n"
     )
-    assert _sha256(output) == "43f120d37baf31cfc3e28ee0e62a9d35a450f761da2d501d9d2868be796dc4ba"
+    assert _sha256(output) == "c586b113de87c9eb337280a7c2171be57bb9b4de2fb84a7cfdf1201944b124b2"
 
 
 @pytest.mark.parametrize("manifest", ["uv.lock", "web/package-lock.json"])
