@@ -482,6 +482,58 @@ def test_d792_positive_outside_path_evidence_still_fails(tmp_path, command, stdo
         driver._check_command(command, stdout, tmp_path, tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("command", "path"),
+    [
+        ("f=(input-1/*.md); cat /Users/x/secret", "/Users/x/secret"),
+        ('for i in 1; do f=(input-$i/*.md); head "$f[1]"; done; cat /Users/x/s', "/Users/x/s"),
+        ("f=(input-1/*.md); cat ~/report.txt", "~/report.txt"),
+        ("/bin/zsh -lc 'f=(input-1/*.md); cat ~/report.txt'", "~/report.txt"),
+    ],
+)
+def test_d792_outside_operand_after_array_still_fails(tmp_path, command, path):
+    with pytest.raises(driver.OutsideBundle, match=f"outside the bundle: {path}"):
+        driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=[])
+
+
+@pytest.mark.parametrize("operand", ['"~/example.md"', "'~/example.md'", r"\~/example.md"])
+def test_d792_literal_tilde_after_array_stays_unaudited(tmp_path, operand):
+    command = f"f=(input-1/*.md); printf %s {operand}"
+    unaudited = []
+    assert (
+        driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=unaudited) == []
+    )
+    assert unaudited == [command]
+
+
+PYTHON_TEMP_WARNING = (
+    "python3: warning: confstr() failed with code 5: "
+    "couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead"
+)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "exit_code"),
+    [
+        (PYTHON_TEMP_WARNING, 0),
+        (PYTHON_TEMP_WARNING.replace("python3:", "python:"), 0),
+        (PYTHON_TEMP_WARNING.replace("python3:", "python3.13:").replace("code 5", "code 123"), 0),
+        (PYTHON_TEMP_WARNING + " /Users/x", 2),
+        ("Opened /tmp instead", 2),
+    ],
+)
+def test_d792_saved_python_temp_warning_is_ignored_only_as_a_full_line(tmp_path, stdout, exit_code):
+    events = tmp_path / "events.jsonl"
+    event = command_output("python", "python3 --version", stdout + "\nPython 3.13.15\n")
+    events.write_text(json.dumps(event) + "\n", encoding="utf-8")
+
+    result = driver_cli("--check-events", str(events), "--bundle-root", str(tmp_path))
+
+    assert result.returncode == exit_code, output(result)
+    if exit_code:
+        assert "Codex output names a path outside the bundle: /tmp" in output(result)
+
+
 def write_html(case):
     source = case.folder / "drop" / "synthetic filing.HTML"
     source.write_text(

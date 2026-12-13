@@ -46,6 +46,9 @@ SHELL_LEXEME = re.compile(
     r"""(?P<word>(?:[^\s'"\\();<>|&]+|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S])+)"""
 )
 SHELL_QUOTED_OR_ESCAPED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]""")
+UNQUOTED_TILDE = re.compile(
+    rf"""{SHELL_QUOTED_OR_ESCAPED.pattern}|(?:^|[\s;|&(])(?P<path>~[^\s'";&|()<>]*)"""
+)
 SHELL_DOUBLE_ESCAPE = re.compile(r"\\[\s\S]")
 SHELLS = {"bash", "sh", "zsh"}
 SHELL_SCRIPT_FLAG = re.compile(r"-[A-Za-z]*c[A-Za-z]*")
@@ -128,6 +131,10 @@ DENIAL_LINE = re.compile(
     r"(?:^|:\s+)(?:operation not permitted|permission denied)"
     r"(?:\s+\(os error \d+\))?(?:$|:\s+)",
     re.IGNORECASE,
+)
+PYTHON_TEMP_WARNING = re.compile(
+    r"python(?:3(?:\.[0-9]+)?)?: warning: confstr\(\) failed with code [0-9]+: "
+    r"couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead"
 )
 SYSTEM_FILES = {Path("/dev") / name for name in ("null", "stdin", "stdout", "stderr")}
 SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library")))
@@ -612,14 +619,19 @@ def _checked_word(raw: str, audit: CommandAudit) -> str:
 
 def _audit_script(script: str, audit: CommandAudit) -> None:
     seen_command = False
-    for words, redirects in _segments(_join_shell_lines(script)):
-        if not words and not redirects:
-            continue
-        audit.compound |= seen_command
-        seen_command = True
-        for raw in redirects:
-            _audit_operand(_checked_word(raw, audit), raw, audit)
-        _audit_segment(words, audit)
+    try:
+        for words, redirects in _segments(_join_shell_lines(script)):
+            if not words and not redirects:
+                continue
+            audit.compound |= seen_command
+            seen_command = True
+            for raw in redirects:
+                _audit_operand(_checked_word(raw, audit), raw, audit)
+            _audit_segment(words, audit)
+    except UnverifiableCommand:
+        # A shell -c script reaches this check before its surrounding command does.
+        _check_raw_command_paths(script, audit.bundle)
+        raise
 
 
 def _command_start(raw_words: list[str], audit: CommandAudit) -> list[str]:
@@ -802,6 +814,15 @@ def _output_path_pattern(bundle: Path) -> re.Pattern[str]:
     return re.compile(rf"{PATH_BOUNDARY}({exact_prefix}|{UNSPACED_PATH})")
 
 
+def _check_raw_command_paths(command: str, bundle: Path) -> None:
+    for token in _output_path_pattern(bundle).finditer(command):
+        if _outside_output_path(token[1], bundle):
+            raise OutsideBundle(f"Codex event names a path outside the bundle: {token[1]}")
+    for match in UNQUOTED_TILDE.finditer(command):
+        if path := match["path"]:
+            raise _outside_operand(path)
+
+
 def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: bool) -> set[str]:
     denied: set[str] = set()
     pattern = _output_path_pattern(bundle)
@@ -815,6 +836,8 @@ def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: b
                 denied.add(path)
                 start, end = match.span(1)
                 line = f"{line[:start]} {line[end:]}"
+        if PYTHON_TEMP_WARNING.fullmatch(line):
+            continue
         for token in pattern.finditer(line):
             if _outside_output_path(token[1], bundle):
                 raise OutsideBundle(f"Codex output names a path outside the bundle: {token[1]}")
