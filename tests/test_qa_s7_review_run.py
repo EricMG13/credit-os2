@@ -39,6 +39,16 @@ def _wall(want, near="1,000.0", row=TERM, swap=("", ""), **options):
     return want, row, swap, {"near": near, "late": "0", **options}
 
 
+def _total_wall(cells):
+    rows = ["## T3D.2", "|Instrument|Amount|Currency|Scale|Maturity Date|", "|---|---|---|---|---|"]
+    for name, entry in zip(("Term Loan A", "Term Loan B", "Term Loan B-2", "C"), cells.split(";")):
+        cell, _, tag = entry.partition(" ")
+        name = "Term debt, both tranches" if cell in ("3000.0", "4000.0", "3000000") else name
+        when = OUT if tag == "out" else EARLY
+        rows.append(f"| {name} | {cell} | GBP | {'k' if tag == 'k' else 'm'} | {when} |")
+    return "\n".join(rows)
+
+
 @pytest.mark.parametrize(
     ("want", "row", "swap", "options"),
     [
@@ -49,10 +59,12 @@ def _wall(want, near="1,000.0", row=TERM, swap=("", ""), **options):
         _wall("", row="550.1 | GBP | m |", late="2,000.0"),
         _wall(None, row=f"600.0 | GBP | m | {END} to {OUT}", late="2,000.0"),
         _wall("4,000.001 GBP m", "2,000.0", f"2,000,001 | GBP | k | {EARLY}"),
-        _wall(FOUR, row=f"3,000.0 | GBP | m | {AS_OF}–{END}"),
         _wall(None, row=f"3,000.0 | GBP | m | 2026-04-30 / {END}"),
         _wall(None, "4,000", swap=("| GBP | m | 2027", "| USD | m | 2027")),
         _wall("4,000.0 USD m", "4,000.0", swap=("GBP | m", "USD | million"), unit="US$m"),
+        _wall("4,000.0 USD m", "$4,000.0 USD", swap=("GBP | m", "USD | m"), unit="USD m"),
+        _wall(None, "$4,000"),
+        _wall(None, "$4,000 EUR", swap=("GBP | m", "USD | m"), unit="USD m"),
         _wall(FOUR, "4,000.0", unit="GBP m (CP-1)"),
         _wall(FOUR, "4,000.0", unit="GBP units", liq="3,550,100,000"),
         _wall("", "3,000.0", unit="GBP bn", liq="3.0"),
@@ -61,30 +73,49 @@ def _wall(want, near="1,000.0", row=TERM, swap=("", ""), **options):
         _wall(None, swap=("T3D.2", "T3D.9")),
         _wall(None, swap=("\n| Term Loan A", "\n\n| Term Loan A")),
     ]
+    + [_wall(FOUR, row=f"3,000.0 | GBP | m | {AS_OF}{sep}{END}") for sep in ("–", "-")]
     + [
-        _wall(None, row=f"{cell} | GBP | m | {EARLY}")
-        for cell in ("4 bn", "4,000k", "£4,000.0 EST", "4,000 USD")
+        _wall(None, "4,000.0", f"{cell} | GBP | m | {EARLY}")
+        for cell in ("4 bn", "4,000k", "£4,000.0 EST", "4,000 USD", "10 replaced in FY2027")
     ]
     + [_wall(None, "3,600.0", f"−60 | GBP | m | {when}") for when in (EARLY, "")]
     + [
-        _wall(want, near, f"Not supplied: {reason} | GBP | m | {EARLY}")
-        for reason in ("aggregate only", "FY2025 note not read")
+        _wall(want, near, f"{gap} | GBP | m | {EARLY}")
+        for gap in (
+            "Not supplied: aggregate only",
+            "Not supplied: FY2025 note not read",
+            "N/A: FY2027 facility replaced",
+            "Not calculable: FY2027 allocation unavailable",
+        )
         for want, near in ((FOUR, "4,000.0"), (None, "1,000.0"))
     ]
     + [
-        _wall(None, "3,000.0", f"1,000.0 | GBP | m | {EARLY}", ("Term Loan B", name))
-        for name in ("Term loans aggregate", "RCF Commitments", "Subtotals", "Unutilised RCF")
+        _wall(None, "3,000.0", f"1000.0 | GBP | m | {EARLY}", ("Term Loan B", f"Term Loans {name}"))
+        for name in ("Aggregate", "Commitments", "Subtotals", "Unutilised", "A and B (combined)")
     ]
     + [
         _wall("", row=f"9,000.0 | GBP | m | 2029-08-24{sep}2032-01-19", late="2,000.0")
         for sep in (" to ", " – ", " - ")
+    ]
+    + [
+        _wall(want, wall=_total_wall(amounts))
+        for amounts, want in (
+            *((s, None) for s in ("1500.0;1500.0;3000.0", "3000.0;1500.0;1500.0")),
+            ("2000.0;2000.0;4000.0", FOUR),
+            ("1000.0;1000.0;2000.0;1000.0", None),
+            ("1500.0;1500.0;3000000 k", None),
+            *((s, FOUR) for s in ("2000.0;2000.0", "2000.0;0.0;2000.0")),
+            ("1500.0;1500.0;1500.0", "4,500.0 GBP m"),
+            ("1500.0;1500.0 out;3000.0", None),
+            ("1500.0;~60 out;1500.0;3000.0", "6,000.0 GBP m"),
+        )
     ],
 )
 def test_maturity(want, row, swap, options, caplog):
     unit = options.get("unit", "GBP m")
     h = _handoffs(maturity=1, **options)
     h["CP-2D"] = h["CP-2D"].replace("GBP m", unit)
-    h["CP-3C"] = h["CP-3C"].replace(TERM, row).replace(*swap)
+    h["CP-3C"] = options.get("wall") or h["CP-3C"].replace(TERM, row).replace(*swap)
     result = rr.review(h, AS_OF)
     stated = {"US$m": "USD m", "GBP m (CP-1)": "GBP m"}.get(unit, unit)
     liquidity = f"{options.get('liq', '3,550.1')} {stated}"

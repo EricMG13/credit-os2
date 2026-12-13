@@ -22,7 +22,7 @@ _NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _DATE = r"\d{4}-\d{2}-\d{2}"
 _MEMO = re.compile(
     r"(?i)\b(?:memos?|memorandums?|memorandas?|(?:sub)?totals?|aggregates?"
-    r"|undrawn|unused|unutili[sz]ed|commitments?)\b"
+    r"|combined|undrawn|unused|unutili[sz]ed|commitments?)\b"
 )
 _POWERS = {"units": 0, "k": 3, "m": 6, "bn": 9}
 
@@ -73,7 +73,10 @@ def _item(text: str, ident: str, name: str, *columns: str) -> tuple[str, ...]:
 
 
 def _amount(cell: str, currency: str | None, scale: str | None) -> Decimal | None:
-    different_currency = any(ms.currency_of(code) != currency for code in ms._CODE.findall(cell))
+    codes = ms._CODE.findall(cell)
+    if "$" in codes and currency not in codes:
+        return None
+    different_currency = any(ms.currency_of(code) != currency for code in codes if code != "$")
     if different_currency or ms.scale_of(cell) not in (None, scale):
         return None
     text = ms.bare(cell).replace("−", "-")
@@ -83,7 +86,7 @@ def _amount(cell: str, currency: str | None, scale: str | None) -> Decimal | Non
 
 def _placement(text: str, name: str, start: date, end: date) -> bool | None:
     """True within the window, False uncertain, None outside."""
-    if not re.fullmatch(rf"(?i){_DATE}(?:(?:\s+(?:to|-)\s+|\s*[–—]\s*){_DATE})?", text):
+    if not re.fullmatch(rf"(?i){_DATE}(?:(?:\s+(?:to|-)\s+|-|\s*[–—]\s*){_DATE})?", text):
         return False
     try:
         first, last = date.fromisoformat(text[:10]), date.fromisoformat(text[-10:])
@@ -94,32 +97,61 @@ def _placement(text: str, name: str, start: date, end: date) -> bool | None:
     return start <= first <= last <= end and not _MEMO.search(name)
 
 
+def _row_debt(row: tuple[str, ...], currency: str) -> tuple[str | None, str | None, Decimal | None]:
+    _, cell, row_currency, row_scale, _ = row
+    code, unit = ms.currency_of(row_currency), ms.scale_of(row_scale)
+    if code == currency and unit and (amount := _amount(cell, currency, unit)) is not None:
+        return code, unit, amount.scaleb(_POWERS[unit])
+    return code, unit, None
+
+
+def _possible_totals(amounts: list[Decimal | None]) -> set[int]:
+    totals: set[int] = set()
+    indexed = list(enumerate(amounts))
+    for ordered in (indexed, reversed(indexed)):
+        prefixes: set[Decimal] = set()
+        prior = cumulative = Decimal(0)
+        for index, amount in ordered:
+            if amount is None:
+                prefixes.clear()
+                prior = cumulative = Decimal(0)
+            elif amount > 0:
+                # A difference of prefixes is an adjacent sum. An equal neighbor is one row.
+                if amount != prior and cumulative - amount in prefixes:
+                    totals.add(index)
+                prefixes.add(cumulative)
+                prior, cumulative = amount, cumulative + amount
+    return totals
+
+
 def _maturities(
     handoff: str, as_of: date, currency: str, scale: str, liquidity: Decimal
 ) -> str | None:
     rows = _rows(handoff, "T3D.2", "Instrument", "Amount", "Currency", "Scale", "Maturity Date")
     if not rows:
         raise _Unread("T3D.2 has no maturity rows")
+    parsed = [_row_debt(row, currency) for row in rows]
+    totals = _possible_totals([amount for _, _, amount in parsed])
     end = add_months(as_of, 24)
     due = Decimal("0E9")  # retain the written precision when summing scaled amounts
     negative = positive = Decimal(0)
     scales: set[str] = set()
     uncertain = gap = ""
-    for name, cell, row_currency, row_scale, when in rows:
+    for index, (name, cell, _, _, when) in enumerate(rows):
         placement = _placement(when, name, as_of, end)
         if placement is None:
             continue
-        if not re.search(r"\d", cell) or ms._plain(cell).casefold().startswith(ms.GAP_WORDS):
+        text = ms._plain(cell).casefold()
+        blank = text.startswith(ms.GAP_WORDS) or ms._NULL_EXPLAINED.match(text)
+        if blank or ms.said_none(cell) or not re.search(r"\d", cell):
             gap = f"{name}: amount is not supplied"
             continue
-        code, unit = ms.currency_of(row_currency), ms.scale_of(row_scale)
+        code, unit, amount = parsed[index]
         if code and code != currency:
             raise _Unread(f"{name}: maturity and liquidity currencies differ")
-        amount = _amount(cell, currency, unit) if code else None
         if unit is None or amount is None:
             raise _Unread(f"{name or 'Unnamed instrument'}: amount or unit is unreadable")
-        amount = amount.scaleb(_POWERS[unit])
-        if placement and amount > 0:
+        if placement and amount > 0 and index not in totals:
             due += amount
             scales.add(unit)
         elif amount:
@@ -174,8 +206,7 @@ def _result(found: tuple[Contradiction, ...], skipped: tuple[str, ...], reason: 
 
 
 def review(handoffs: Mapping[str, str], as_of: date) -> Review:
-    absent = [m for m in MODULES if m not in handoffs]
-    if absent:
+    if absent := [m for m in MODULES if m not in handoffs]:
         return _result((), FACTORS, f"the {', '.join(absent)} handoff is absent")
     try:
         card = parse_scorecard(handoffs["CP-2"])
@@ -186,8 +217,7 @@ def review(handoffs: Mapping[str, str], as_of: date) -> Review:
     levels = {f.factor: f.level for f in card.factors}
     found, skipped = [], {}
     for factor, check in zip(FACTORS, (_runway, _maturity), strict=True):
-        level = levels[factor]
-        if level is not None and level <= 2:
+        if (level := levels[factor]) is not None and level <= 2:
             try:
                 if hit := check(level, handoffs, as_of):
                     found.append(hit)
