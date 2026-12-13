@@ -1,0 +1,17 @@
+[
+  {
+    "call_id": "call-a",
+    "name": "search_source",
+    "text": "no hits"
+  },
+  {
+    "call_id": "call-b",
+    "name": "search_source",
+    "text": "page 2: match"
+  },
+  {
+    "call_id": "call-c",
+    "name": "calculate",
+    "text": "no hits"
+  }
+]

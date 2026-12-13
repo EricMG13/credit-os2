@@ -457,7 +457,10 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     _tool(
         "search_source",
-        "Find up to twenty matching source excerpts with page locators.",
+        "Match the query as one literal phrase, case-insensitive, and return up to twenty "
+        "excerpts in page order. If no phrase matches and the query has two or more words, "
+        "list up to twenty pages that contain all words (not as a phrase), or return 'no hits' "
+        "if no page qualifies or the query has fewer than two words.",
         source_id={"type": "string"},
         query={"type": "string"},
     ),
@@ -764,6 +767,52 @@ def _workbook_pages(raw: bytes) -> list[str]:
 _PAGE_TEXT: OrderedDict[tuple[str, bool, bool], tuple[str, ...]] = OrderedDict()
 _PAGE_TEXT_LOCK = threading.Lock()
 _PAGE_TEXT_CHARS = 50_000_000
+
+
+def _search_words(text: str) -> Iterator[str]:
+    # ponytail: Pure-Python scan, about 3.7 s per missed multi-word search at the 50M-character
+    # page-text cap. Upgrade to one compiled regex plus a digit-separator post-filter.
+    text = unicodedata.normalize("NFC", text)
+    start = 0
+    for index, char in enumerate(text):
+        if char.isalpha() or char.isdecimal():
+            continue
+        if not char.isascii() and start < index and unicodedata.category(char)[0] == "M":
+            continue
+        if (
+            char in ".,%$"
+            and 0 < index < len(text) - 1
+            and text[index - 1].isdecimal()
+            and text[index + 1].isdecimal()
+        ):
+            continue
+        if start < index:
+            yield text[start:index].casefold()
+        start = index + 1
+    if start < len(text):
+        yield text[start:].casefold()
+
+
+def _all_words_search(pages: Sequence[str], query: str) -> str:
+    words = list(_search_words(query))
+    if len(words) < 2:
+        return "no hits"
+    required = set(words)
+    hits = []
+    for n, page in enumerate(pages, 1):
+        missing = required.copy()
+        for word in _search_words(page):
+            missing.discard(word)
+            if not missing:
+                break
+        if missing:
+            continue
+        hits.append(f"page {n} (all words on page, not as a phrase)")
+        if len(hits) >= MAX_HITS:
+            break
+    if not hits:
+        return "no hits"
+    return "\n".join(["no phrase match; pages with all words:", *hits])
 
 
 def _pages(name: str, raw: bytes) -> list[str]:
@@ -1844,7 +1893,7 @@ class ModuleTools:
                 break
         if self.depth_tracker is not None and source_id in self.web:
             self.depth_tracker.record_read(source_id)
-        return "\n".join(hits) or "no hits"
+        return "\n".join(hits) if hits else _all_words_search(src["pages"], needle)
 
     def edit_handoff(self, edits: list[dict[str, str]]) -> str:
         if self.draft is None:
