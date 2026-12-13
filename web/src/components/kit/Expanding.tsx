@@ -1,0 +1,103 @@
+import { DisclosurePanel as AnimatedPanel } from "@animate-ui/react/primitives/react-aria/disclosure";
+import { ChevronRight } from "@untitledui/icons";
+import { AnimatePresence, MotionConfigContext, MotionGlobalConfig } from "motion/react";
+import { useContext, useState, type PropsWithChildren, type ReactNode } from "react";
+import { Button, Disclosure, DisclosurePanel, DisclosureStateContext } from "react-aria-components";
+import { ENVELOPE } from "@/motion/tokens";
+import { cx } from "@/utils/cx";
+
+type PanelContent = PropsWithChildren<{ id?: string }>;
+
+const browser: { matchMedia?: typeof globalThis.matchMedia } = globalThis;
+
+function Panel({ id, children }: PanelContent) {
+  const state = useContext(DisclosureStateContext);
+  const { reducedMotion } = useContext(MotionConfigContext);
+  const instant = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
+  // Keep the same panel tree for its lifetime. MotionRoot disables animations
+  // when the preference changes, so the mounted controls keep focus and state.
+  const [animated] = useState(() => !!browser.matchMedia && !instant);
+  const open = state?.isExpanded;
+  const motionState = open ? "" : "leaving";
+
+  if (!animated) {
+    return (
+      <DisclosurePanel id={id} data-motion={motionState}>
+        {children}
+      </DisclosurePanel>
+    );
+  }
+  // Motion skips new animations. Show the target immediately if one is already running.
+  const instantStyle = open ? "h-auto! opacity-100! filter-none! mask-none!" : "h-0! opacity-0!";
+  return (
+    <AnimatePresence initial={false}>
+      <AnimatedPanel
+        id={id}
+        className={cx("[@media_screen]:overflow-clip! filter-none!", instant && instantStyle)}
+        data-motion={motionState}
+        data-expanding-panel
+        transition={ENVELOPE}
+      >
+        {/* Leave space for the report's 2px outline and 2px offset inside the panel mask. */}
+        <div style={{ padding: 4 }}>{children}</div>
+      </AnimatedPanel>
+    </AnimatePresence>
+  );
+}
+
+type ExpandingProps = PropsWithChildren<{
+  summary: ReactNode;
+  className?: string;
+  triggerClassName?: string;
+  defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}>;
+
+export function Expanding({
+  summary,
+  className,
+  triggerClassName,
+  defaultOpen,
+  open,
+  onOpenChange,
+  children,
+}: ExpandingProps) {
+  return (
+    <Disclosure
+      className={className}
+      defaultExpanded={defaultOpen}
+      isExpanded={open}
+      onExpandedChange={onOpenChange}
+    >
+      <Button
+        slot="trigger"
+        className={cx(
+          "group/disclosure flex w-fit cursor-pointer items-center gap-1 rounded-ds-xs px-1 text-left text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2",
+          triggerClassName,
+        )}
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className="size-3 shrink-0 group-aria-expanded/disclosure:rotate-90"
+        />
+        {summary}
+      </Button>
+      <Panel>{children}</Panel>
+    </Disclosure>
+  );
+}
+
+type ExpandingPanelProps = PropsWithChildren<{
+  id: string;
+  open: boolean;
+  onOpenChange?: (open: boolean) => void;
+}>;
+
+export function ExpandingPanel({ id, open, onOpenChange, children }: ExpandingPanelProps) {
+  return (
+    <Disclosure isExpanded={open} onExpandedChange={onOpenChange}>
+      <Panel id={id}>{children}</Panel>
+    </Disclosure>
+  );
+}

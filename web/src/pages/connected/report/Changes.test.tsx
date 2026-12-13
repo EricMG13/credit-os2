@@ -494,7 +494,10 @@ describe("connected report Changes", () => {
       verdicts: { measures: { flat: { kind: "comparable", label: "L" } } },
     });
     expect(screen.getByRole("heading", { name: "Measures that did not move" })).toBeVisible();
-    expect(screen.getByText("Show the 1 measure").closest("details")).not.toHaveAttribute("open");
+    // D646: the counted disclosure starts collapsed and its measure stays hidden.
+    const trigger = screen.getByRole("button", { name: "Show the 1 measure" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Measure flat")).not.toBeVisible();
     expect(screen.getByText("No comparable measure moved between the two runs.")).toBeVisible();
   });
 

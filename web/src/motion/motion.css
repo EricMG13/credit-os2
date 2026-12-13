@@ -10,4 +10,11 @@
   [data-motion="leaving"] {
     display: none !important;
   }
+
+  [data-expanding-panel] {
+    height: auto !important;
+    overflow: visible !important;
+    filter: none !important;
+    mask-image: none !important;
+  }
 }
