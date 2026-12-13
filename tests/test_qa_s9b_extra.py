@@ -244,7 +244,7 @@ def test_record_keeps_boundary_telemetry(world, monkeypatch):
     out = tmp_path / "out"
     tool = load_tool()
 
-    def blocked(route, bundle, events, telemetry, allow_truncated=False):
+    def blocked(route, bundle, events, telemetry, options=None):
         telemetry.blocked_read = ["denied.txt"]
         telemetry.outside_path_suspects = ["outside.txt"]
         telemetry.unaudited_commands = ["unverifiable command"]

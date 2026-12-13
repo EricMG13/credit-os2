@@ -26,7 +26,7 @@ for _path in (ROOT, ROOT / "src"):
         sys.path.insert(0, str(_path))
 
 from deploy_workflow.owners.cpos_launch_prompts import CP5_AUDIT_TEXT, CP5_HYBRID_BLOCK
-from tools.host_codex_driver import CodexRoute, Telemetry, TruncatedRead, call_codex
+from tools.host_codex_driver import CallOptions, CodexRoute, Telemetry, TruncatedRead, call_codex
 
 HANDOFF = re.compile(r"(CP-[A-Z0-9]+)\.md")
 EFFORTS = ("medium", "high")
@@ -149,7 +149,11 @@ def run_call(
     started = time.monotonic()
     try:
         return call_codex(
-            route, bundle, out / "events" / f"{name}.events.jsonl", telemetry, allow_truncated=retry
+            route,
+            bundle,
+            out / "events" / f"{name}.events.jsonl",
+            telemetry,
+            CallOptions(allow_truncated=retry),
         )
     except BaseException as caught:
         error = f"{type(caught).__name__}: {caught}"
