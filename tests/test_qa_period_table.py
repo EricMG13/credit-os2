@@ -13,6 +13,8 @@ AFTER_PARAGRAPH = "These figures are from the cash flow statement.\n\n"
 PREFIX = "CP-1 `### Coverage data`: "
 MISSING = f"{PREFIX}write one Period table in `## Findings` headed exactly `{HEADER}`."
 
+UNDATED = f"{PREFIX}write the End dates in the Period table as `YYYY-MM-DD`."
+
 
 def _handoff(period: str = "FY2024") -> str:
     rows = values(shares={})
@@ -131,6 +133,14 @@ def test_undated_row_does_not_supply_the_latest_period():
         "| FY2024 | 2023-10-01 | 2024-09-30 |", "| FY2024 | 2023-10-01 | 20240930 |"
     )
     assert issues(text) == ()
+
+
+@pytest.mark.parametrize("heading", [HEADING, "### Periods\n\n"], ids=["named", "header search"])
+def test_table_without_iso_end_dates_names_the_date_format(heading):
+    text = _handoff().replace(HEADING, heading)
+    for year in ("2023", "2024"):
+        text = text.replace(f"-10-01 | {year}-09-30 |", f"-10-01 | 30 Sep {year} |")
+    assert issues(text) == (UNDATED,)
 
 
 def test_old_contract_keeps_its_issues_for_the_same_answer():

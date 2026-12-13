@@ -106,6 +106,7 @@ PERIOD_TABLE_HEADER = f"| {' | '.join(cp1_check.PERIOD_HEADER)} |"
 PERIOD_TABLE_REQUIRED = (
     f"write one Period table in `## Findings` headed exactly `{PERIOD_TABLE_HEADER}`"
 )
+PERIOD_TABLE_DATES = "write the End dates in the Period table as `YYYY-MM-DD`"
 CAPITAL_BASES = ("book value", "market value")
 DEBT_STACK_HEADING = _schemas.DEBT_STACK_HEADING
 SHARE_OF_EV_PREFIX = "share of EV"
@@ -2125,7 +2126,7 @@ def _coverage_periods(findings: str, header_search: str | None) -> dict[str, str
     table = heading_table(findings, "Period table", raw_cells=True)
     if not isinstance(table, str) and table[0] == cp1_check.PERIOD_HEADER:
         periods = {period: end for period, _, end in table[1] if _iso_date(end)}
-        return (periods or PERIOD_TABLE_REQUIRED) if header_search is not None else periods
+        return (periods or PERIOD_TABLE_DATES) if header_search is not None else periods
     return _periods_by_header(header_search) if header_search is not None else {}
 
 
@@ -2161,8 +2162,9 @@ def _periods_by_header(text: str) -> dict[str, str] | str:
             f"found multiple Period tables in `## Findings` headed `{PERIOD_TABLE_HEADER}`. "
             "Keep only one Period table"
         )
-    rows = candidates[0] if candidates else []
-    return {period: end for period, _, end in rows if _iso_date(end)} or PERIOD_TABLE_REQUIRED
+    if not candidates:
+        return PERIOD_TABLE_REQUIRED
+    return {period: end for period, _, end in candidates[0] if _iso_date(end)} or PERIOD_TABLE_DATES
 
 
 def _coverage_period_issues(
