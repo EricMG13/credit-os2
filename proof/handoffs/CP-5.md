@@ -64,17 +64,53 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | --- | --- |
 | Observed | Not supplied: nothing to report |
 
+### T5.1 - Register
+
+| Item | Value |
+| --- | --- |
+| Observed | Not supplied: nothing to report |
+
+### T5.2 - Citation Audit Table
+
+| Item | Result |
+| --- | --- |
+| Citation review | Not supplied: the synthetic review contains no claim-by-claim citation audit. |
+
 ### T5.3 - Register
 
 | Item | Value |
 | --- | --- |
 | Observed | Not supplied: nothing to report |
 
-### T5.1 - Register
+### T5.4 - Legal Audit Table
 
-| Item | Value |
+| Severity | Module | Legal / Structural Claim | Required Legal Source | Evidence Gap | Required Fix | Legal Review Dependency |
+| --- | --- | --- | --- | --- | --- | --- |
+| Material | Legal & covenants | Acquisition debt capacity | Acquisition financing agreement | Acquisition financing terms are absent | Obtain the financing agreement | Debt capacity cannot be confirmed |
+
+### T5.5 - Market Audit Table
+
+| Item | Result |
 | --- | --- |
-| Observed | Not supplied: nothing to report |
+| Market quote verification | Not supplied: the synthetic quotes have no independent market source for verification. |
+
+### T5.6 - Consistency Audit Table
+
+| Item | Result |
+| --- | --- |
+| Cross-module comparison | Not supplied: the synthetic review does not record a comparison of figures or versions across handoffs. |
+
+### T5.7 - Committee-Readiness Audit Table
+
+| Severity | Module | Issue Type | Description | Required Fix | Committee Impact |
+| --- | --- | --- | --- | --- | --- |
+| Material | Legal & covenants | Evidence gap | Acquisition financing terms are absent | Obtain the financing agreement | Clearance remains restricted for acquisition debt capacity |
+
+### T5.8 - Handoff Audit Table
+
+| Item | Result |
+| --- | --- |
+| Handoff trace audit | Not supplied: the synthetic review does not record an audit of handoff envelopes or evidence traces. |
 
 ### T5.9 - Register
 
