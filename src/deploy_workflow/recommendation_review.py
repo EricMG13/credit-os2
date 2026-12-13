@@ -65,7 +65,6 @@ def _table(handoff: str, ident: str, module: str) -> tuple[list[str], list[list[
 
 
 def _amount(cell: str) -> tuple[Decimal, int]:
-    """The exact amount a cell writes and its decimal places; a gap or a non-number raises."""
     text = bare(cell).replace(",", "")
     if not _NUMBER.fullmatch(text):
         raise _Unread(f"`{cell}` is not a plain amount")
@@ -83,7 +82,6 @@ def _levels(handoff: str) -> dict[str, int | None]:
 
 
 def _row(handoff: str, ident: str, name: str) -> tuple[list[str], list[str]]:
-    """CP-2D's register ``ident``: its header and the one row whose first cell is ``name``."""
     head, rows = _table(handoff, ident, "CP-2D")
     hits = [r for r in rows if r and bare(r[0]).casefold() == name.casefold()]
     if len(hits) != 1:
@@ -104,7 +102,6 @@ def _plus_months(start: date, months: int) -> date:
 
 
 def _unit(text: str) -> str | None:
-    """`GBP m` for a text that states one currency and one scale, else None."""
     currency, scale = currency_of(text), scale_of(text)
     return f"{currency} {scale}" if currency and scale else None
 
