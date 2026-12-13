@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
+from deploy_vii.registry import is_audit_id
 from deploy_workflow import public_origin
 from deploy_workflow.credit_os.source import (
     HANDOFF_NAME,
@@ -174,6 +175,8 @@ def run_hashes(run_dir: Path, workflow: dict[str, Any], issues: list[str]) -> li
     for part in ("sources", "instructions"):
         entries = workflow.get(part)
         for name, entry in (entries if isinstance(entries, dict) else {}).items():
+            if part == "instructions" and is_audit_id(name):
+                continue
             entry = entry if isinstance(entry, dict) else {}
             label = name if part == "sources" else str(entry.get("path") or name)
             rows.append({"name": label, "sha256": stored_text(entry.get("sha256"))})
@@ -198,6 +201,8 @@ def instruction_rows(
     entries = workflow.get("instructions")
     rows: list[dict[str, Any]] = []
     for module, entry in (entries if isinstance(entries, dict) else {}).items():
+        if is_audit_id(module):
+            continue
         entry = entry if isinstance(entry, dict) else {}
         path, digest = entry.get("path"), stored_text(entry.get("sha256"))
         parts = PurePosixPath(path).parts if isinstance(path, str) else ()

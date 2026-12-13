@@ -116,6 +116,11 @@ def audit_id(module_id: str) -> str:
     return "CP-5Q" + module_id.removeprefix("CP-").replace("-", "")
 
 
+def is_audit_id(task_id: object) -> bool:
+    """Whether a recorded task id belongs to a CP-5 per-module audit."""
+    return isinstance(task_id, str) and task_id.startswith("CP-5Q")
+
+
 def audited(planned: Sequence[str]) -> tuple[str, ...]:
     """The modules CP-5 audits one by one: its fan-in, in plan order; none without CP-5."""
     if "CP-5" not in planned:
