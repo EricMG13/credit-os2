@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Offline Codex stand-in. The test supplies a sequence of replies and a call log."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+argv = sys.argv[1:]
+bundle = Path(argv[argv.index("-C") + 1])
+answer = Path(argv[argv.index("-o") + 1])
+fixture = Path(__file__).resolve().parent.parent
+options = json.loads((fixture / "replies.json").read_text(encoding="utf-8"))
+calls = fixture / "calls.jsonl"
+index = len(calls.read_text(encoding="utf-8").splitlines()) if calls.exists() else 0
+replies = options["replies"]
+reply = replies[index] if index < len(replies) else {}
+run = Path(options["run"])
+record = {
+    "argv": argv,
+    "env_keys": sorted(os.environ),
+    "xloop_child": os.environ.get("XLOOP_CHILD"),
+    "stdin": sys.stdin.read(),
+    "run_files": sorted(str(path.relative_to(run)) for path in run.rglob("*") if path.is_file()),
+}
+if options["split_source"]:
+    name = Path(options["split_source"])
+    record["request"] = (bundle / "REQUEST.md").read_text(encoding="utf-8")
+    record["whole_source"] = any(bundle.rglob(name.name))
+    record["pages"] = {
+        page.name: page.read_bytes().hex() for page in bundle.rglob(f"{name.stem}.p*{name.suffix}")
+    }
+with calls.open("a", encoding="utf-8") as log:
+    log.write(json.dumps(record) + "\n")
+
+if reply.get("answer", True):
+    if "answer" in reply:
+        response = reply["answer"]
+    else:
+        waiting = []
+        for request in run.glob("requests/*/*/*.request.json"):
+            response_name = request.name.removesuffix(".request.json") + ".response.md"
+            if not request.with_name(response_name).exists():
+                waiting.append(request)
+        (request,) = waiting
+        inputs = json.loads(request.read_text(encoding="utf-8"))
+        from proof.launcher import canned_handoff
+
+        inputs["handoffs"] = {name: {"sha256": sha} for name, sha in inputs["handoffs"].items()}
+        response = canned_handoff(inputs, "Example Synthetic Group as of 2025-04-30.")
+    answer.write_text(response, encoding="utf-8")
+
+events = reply.get("events")
+if events is None:
+    print(Path(options["events"]).read_text(encoding="utf-8"), end="")
+else:
+    for event in events:
+        print(json.dumps(event))
+raise SystemExit(reply.get("exit", 0))

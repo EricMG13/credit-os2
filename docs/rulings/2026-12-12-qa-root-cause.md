@@ -57,6 +57,9 @@ words. None is reopened.
 | D718 | The call adds `--ignore-rules` (the user's execpolicy allow rules can run commands outside the sandbox), and any `error` item in the call's events fails the call (Codex reports configuration warnings that way in `--json` mode). |
 | D730 | The owner authorised one fix round beyond the two-round cap for the driver's event check. The profile also denies `/Volumes`. |
 | D748 | D-C6's second check (L1) is a best-effort audit of the shell text in the call's events; the D712 profile is the enforcement of D668. Four evasions of L1 found in review (zsh `**/../`, a shell script after `sh -e -c` behind `nice` or `find -exec`, `..` through the `/etc` symlink, an output path that shares the bundle's name up to a space) reach only system files the profile leaves readable; they are parked for the end batch and named in the S1 PR's Not verified line. Amends D-C6. |
+| D792 | (owner): an unverifiable shell construct in a Codex command is logged as unaudited and the call continues; positive evidence still fails the call; the permission profile is the enforcement (D748). |
+| D812 | (owner): when the truncated-read retry (D679) is truncated again, the driver accepts the answer, logs `truncated_unresolved: true` on that call's record and in driver-log, and the module is excluded from scoring in that run like a compacted call (D-C9); the scorer reads the log field. |
+| D822 | (owner): a path found only in a Codex command's text no longer fails the call; it is recorded as `outside_path_suspects` in the call record and driver-log, and the call continues. A call fails only on output evidence (a denied read or operation-not-permitted line under the D792 rules, or output naming a path outside the bundle) and on the existing non-text failures. |
 
 D656's 14 registers (D-C4): CP-2A T2DS.5; CP-3 T3.1, T3.4, T3B.2, T3B.5; CP-2G T2H.1, T2H.2,
 T2H.9; CP-5 T5.2, T5.4, T5.5, T5.6, T5.7, T5.8. The all-41 comparison is one Codex host run
