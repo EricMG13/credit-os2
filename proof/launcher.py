@@ -154,6 +154,12 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
     }
     fixture = "CP-4-structural" if structural else module
     findings = BLOCKED_CP4 if blocked else (HANDOFFS / f"{fixture}.md").read_text(encoding="utf-8")
+    overlay = os.environ.get("CREDIT_OS_PROOF_HANDOFF_OVERLAY")
+    edits = json.loads(Path(overlay).read_text()).get(module, {}) if overlay else {}
+    for old, new in edits.items():
+        if findings.count(old) != 1:
+            raise ValueError(f"the overlay text for {module} must match once: {old!r}")
+        findings = findings.replace(old, new)
     # These Period cells name the simulated assessment. The March walkthrough uses the
     # March portfolio snapshot, while the standalone proof uses April. Keep observation dates.
     if (

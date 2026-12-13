@@ -11,6 +11,7 @@ import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkS7Review } from "./proof-s7-review.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -102,10 +103,10 @@ if (runAsScript)
     }
   });
 
-async function startService(workspace) {
+async function startService(workspace, extraEnv = {}) {
   const child = spawn(python, ["-m", "proof.serve", "--root", workspace, "--port", "0"], {
     cwd: project,
-    env: { ...process.env, PYTHONPATH: path.join(project, "src") },
+    env: { ...process.env, ...extraEnv, PYTHONPATH: path.join(project, "src") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const lines = createInterface({ input: child.stdout });
@@ -2530,6 +2531,37 @@ for (const [channel, brand, envName] of browserCases) {
         path.join(artifacts, `${channel}-s3a.json`),
         JSON.stringify({ run, s3a }, null, 2) + "\n",
       );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} S7 to-review proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(path.join("/tmp", "coc-"));
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const overlay = path.join(project, "proof", "handoffs-s7-review.json");
+      const service = await startService(workspace, { CREDIT_OS_PROOF_HANDOFF_OVERLAY: overlay });
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      await page.goto(service.endpoint);
+      const run = await submit(page, `${channel}-s7`);
+      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s7`, run);
+      const rec = await checkS7Review({
+        context,
+        endpoint: service.endpoint,
+        run,
+        artifacts,
+        channel,
+      });
+      guard.assertOffline();
+      await writeFile(path.join(artifacts, `${channel}-s7.json`), JSON.stringify({ run, rec }));
     } finally {
       await resources.disposeAsync();
     }
