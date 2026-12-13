@@ -9,6 +9,7 @@ LABEL_PARAGRAPH = (
     "D4 geography, D5 customers, D6 contracts."
 )
 CONTEXT_LEAD = "Peer evidence gives sector context only."
+SPREAD_PARAGRAPH = "The spread widened by _125 basis points_."
 MISSING_FIGURE = "include a stated figure from the paragraph in the lead."
 MISMATCHED_FIGURE = "each figure in the lead must match the paragraph's sign, unit and scale."
 
@@ -26,33 +27,52 @@ def test_labels_alone_do_not_require_a_held_figure() -> None:
 
 
 @pytest.mark.parametrize(
-    ("phrase", "head_numbers", "expected_numbers"),
+    ("phrase", "expected_numbers"),
     [
-        # Passage text       HEAD figures   Fixed figures
-        ("5 customers", ("5",), ("5",)),
-        ("USD5 million", ("5",), ("5",)),
-        ("USD1,250", ("1250",), ("1250",)),
-        ("US$5 customers", ("5",), ("5",)),
-        ("A5%", ("5",), ("5",)),
-        ("A5 bps", ("5",), ("5",)),
-        ("A5pct", ("5",), ("5",)),
-        ("A5.5 customers", ("5.5",), ("5.5",)),
-        ("10.5x", ("10.5",), ("10.5",)),
-        ("987mm", ("987",), ("987",)),
-        ("B-1 customers", ("1",), ("1",)),
-        ("2nd customer", (), ()),
-        ("D4 geography", (), ()),
-        ("D6 contracts", (), ()),
-        ("D5 customers", ("5",), ()),
-        ("T4 facilities", ("4",), ()),
-        ("S2 stages", (), ()),
+        ("5 customers", ("5",)),
+        ("USD5 million", ("5",)),
+        ("USD1,250", ("1250",)),
+        ("US$5 customers", ("5",)),
+        ("A5%", ("5",)),
+        ("A5 bps", ("5",)),
+        ("A5pct", ("5",)),
+        ("A5.5 customers", ("5.5",)),
+        ("10.5x", ("10.5",)),
+        ("987mm", ("987",)),
+        ("B-1 customers", ("1",)),
+        ("2nd customer", ()),
+        ("D4 geography", ()),
+        ("D6 contracts", ()),
+        ("D5 customers", ()),
+        ("T4 facilities", ()),
+        ("S2 stages", ()),
+        (SPREAD_PARAGRAPH, ("125",)),
+        ("Net debt rose by EUR _1,250 million_.", ("1250",)),
+        ("The issuer serves _1,250 customers_.", ("1250",)),
+        ("CO₂5 tonnes", ("5",)),
+        ("The TRY1,250 facility expires in June.", ("1250",)),
+        ("RUB5,000 facility", ("5000",)),
+        ("TRY 5 times", ("5",)),
     ],
 )
-def test_passage_figures(
-    phrase: str, head_numbers: tuple[str, ...], expected_numbers: tuple[str, ...]
-) -> None:
+def test_passage_figures(phrase: str, expected_numbers: tuple[str, ...]) -> None:
     numbers = tuple(figure.number for figure in _figures(phrase, passage=True))
-    assert numbers == expected_numbers, f"HEAD figures for {phrase!r}: {head_numbers}"
+    assert numbers == expected_numbers
+
+
+def test_spread_figure_requires_a_figure_in_the_lead() -> None:
+    assert lead_issues("CP-0", _findings(CONTEXT_LEAD, SPREAD_PARAGRAPH)) == (
+        f"CP-0 Lead, line 5 in `Bottom line`: {MISSING_FIGURE}",
+    )
+
+
+def test_spread_figure_requires_a_held_figure() -> None:
+    expected = (
+        'Fidelity check, line 6: "125" does not appear elsewhere in the handoff '
+        "(tables, calculations or other findings), with the same sign, unit and scale: "
+        "add it there or remove it from the passage."
+    )
+    assert figure_issues(_findings(CONTEXT_LEAD, SPREAD_PARAGRAPH)) == (expected,)
 
 
 @pytest.mark.parametrize(
