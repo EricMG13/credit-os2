@@ -1134,21 +1134,22 @@ _ORDINAL_SUFFIX = re.compile(r"(?i:st|nd|rd|th)(?![A-Za-z])")
 
 def _is_label_number(found: re.Match[str], base: str) -> bool:
     """A number check 8 does not read as a figure: an integer with no unit that is an ordinal
-    (`2nd`), has a letter glued before it (`A2`, `2Q24`) or hyphen-joined to a letter either side
-    (`B-1`, `10-K`, `12-month`). A decimal, a unit (`10.5x`, `987mm`, `5%`) or a currency code or
-    symbol right before it keeps it a figure (`USD1,250`)."""
+    (`2nd`), has a letter glued before it even before a counted noun (`D5 customers`), or is
+    hyphen-joined to a letter either side (`B-1`, `10-K`, `12-month`). A decimal, a unit (`10.5x`,
+    `987mm`, `5%`) or a currency code or symbol right before it keeps it a figure (`USD1,250`)."""
     start, end = found.start("n"), found.end("n")
     tail = base[end:]
+    glued = _GLUED_BEFORE.match(base, start) is None
     if (
         "." in found["n"]
-        or AFTER.match(tail)
+        or (AFTER.match(tail) and (not glued or found["u1"] or found["u2"]))
         or _UNIT_SUFFIX.match(tail)
         or _ends_at(_CURRENCY_BEFORE, base, found.start("minus") if found["minus"] else start)
     ):
         return False
     return bool(
         _ORDINAL_SUFFIX.match(tail)
-        or _GLUED_BEFORE.match(base, start) is None
+        or glued
         or re.search(r"[A-Za-z]-\Z", base[max(start - 2, 0) : start])
         or tail.startswith("-")
         and tail[1:2].isalpha()
