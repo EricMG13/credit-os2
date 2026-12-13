@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter
@@ -92,8 +92,9 @@ def verify_origins(
     origins = {}
     for module_id, answer in retained.items():
         origin = _origin_sources(base, module_id, answer, read_pin)
+        current = module_sources(non_prior, module_id)
         _compare_sources(
-            module_id, _static_origin(module_id, origin), module_sources(non_prior, module_id)
+            module_id, _static_origin(module_id, origin), _static_origin(module_id, current)
         )
         origins[module_id] = origin
     return origins
@@ -119,8 +120,8 @@ def retained_compaction(
     if pin is None:
         origin = answer.origin_request
         suffix = ".request.json"
-        if origin is not None and origin.path.endswith(suffix):
-            sibling = base / (origin.path.removesuffix(suffix) + ".compaction.json")
+        if origin is not None and (path := PurePath(origin.path)).name.lower().endswith(suffix):
+            sibling = base / path.parent / (path.name[: -len(suffix)] + ".compaction.json")
             if os.path.lexists(sibling):
                 raise ValueError(f"{error}: origin note not pinned")
         return None

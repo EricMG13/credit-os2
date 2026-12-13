@@ -428,7 +428,9 @@ def _is_confined_child(parent: Path, child: Path) -> bool:
 def _read_verified_pin(
     base: Path, spec: HandoffInput, label: str, *, no_symlink_walk: bool = False
 ) -> bytes:
-    path = _check_no_symlink_walk(base, spec.path) if no_symlink_walk else base / spec.path
+    path = (
+        _check_no_symlink_walk(base.absolute(), spec.path) if no_symlink_walk else base / spec.path
+    )
     if not _is_plain_file(path):
         raise ValueError(f"cpos_input_changed: {label}")
     raw = path.read_bytes()
@@ -444,12 +446,11 @@ def _retained_origins(
         directory.exists() and _recorded_delivery(directory) is not None
     ):
         return {}
-    return verify_origins(
-        base,
-        request.sources,
-        request.retained_handoffs,
-        partial(_read_verified_pin, no_symlink_walk=True),
-    )
+    read_pin = partial(_read_verified_pin, no_symlink_walk=True)
+    origins = verify_origins(base, request.sources, request.retained_handoffs, read_pin)
+    for module_id, answer in request.retained_handoffs.items():
+        retained_compaction(base, module_id, answer, read_pin)
+    return origins
 
 
 def _has_key_recursive(obj: object, key: str) -> bool:
@@ -666,6 +667,7 @@ def _prepare_attempt_response(
     response_path = folder / f"{attempt}.response.md"
     review_path = folder / f"{attempt}.review.json"
     authority_path = folder / f"{attempt}{SIGNAL_AUTHORITY_NOTE}"
+    compaction_path = folder / f"{attempt}{COMPACTION_NOTE}"
     response = ctx.retained
     replayed = None
     if response is not None:
@@ -690,6 +692,8 @@ def _prepare_attempt_response(
             directory, current.module_id, response_path.relative_to(directory).as_posix(), origin
         )
     if response_path.exists():
+        if response is not None:
+            _verify_replayed_compaction(compaction_path, replayed, current.module_id)
         admitted, existing_auth = _existing_attempt_authority(authority_path, review_path, ctx)
         return response_path.read_bytes(), admitted, existing_auth
     if response is None:
@@ -705,7 +709,7 @@ def _prepare_attempt_response(
         verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
         auth_bytes = module_admitted.to_bytes()
     # first: the retained response is what a resume trusts, so the note is already there
-    _retain_compaction(execute, ctx.retained, folder / f"{attempt}{COMPACTION_NOTE}", replayed)
+    _retain_compaction(execute, ctx.retained, compaction_path, replayed)
     if ctx.retained is None and ctx.fresh:
         _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
     _put(authority_path, auth_bytes)
@@ -817,6 +821,13 @@ def _with_web_checks(
 
 
 COMPACTION_NOTE = ".compaction.json"  # beside ``<attempt>.response.md``: the context was summarised
+
+
+def _verify_replayed_compaction(note: Path, replayed: bytes | None, module_id: str) -> None:
+    if replayed is None and not os.path.lexists(note):
+        return
+    if not _is_plain_file(note) or note.read_bytes() != replayed:
+        raise ValueError(f"cpos_input_changed: {module_id} compaction")
 
 
 def _retain_compaction(
