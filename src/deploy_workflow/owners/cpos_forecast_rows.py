@@ -83,6 +83,12 @@ NO_FORWARD_INTEREST = (
     "the first forecast year's cash interest is not calculable: set `downside_shock` to null "
     "and state the downside in `downside_drivers`"
 )
+NULL_SHOCK_ADVICE = (
+    "If you set `downside_shock` to null, also remove its `DOWNSIDE` entries from "
+    "`forecast_lines`; if you state `downside_drivers`, give `forecast_lines` one "
+    "`DOWNSIDE_DRIVERS` entry per forecast year and restate the Downside rows of T2H.4, T2H.5 "
+    "and T2H.6 to follow those drivers without the shock; if you do not, remove those rows."
+)
 
 
 class Unread(Exception):

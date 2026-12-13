@@ -57,6 +57,12 @@ DISCLOSE_STRESS = (
     "Forecast inputs: write \"The downside's interest was not checked against the "
     'stress case." as the first line of `scope_limits`.'
 )
+NULL_ADVICE = (
+    " If you set `downside_shock` to null, also remove its `DOWNSIDE` entries from "
+    "`forecast_lines`; if you state `downside_drivers`, give `forecast_lines` one "
+    "`DOWNSIDE_DRIVERS` entry per forecast year and restate the Downside rows of T2H.4, T2H.5 "
+    "and T2H.6 to follow those drivers without the shock; if you do not, remove those rows."
+)
 
 
 def edit_block(text: str, edit: Callable[[dict[str, Any]], None]) -> str:
@@ -360,7 +366,7 @@ def test_delivery_lists_both_differences_and_honours_the_blocked_gate() -> None:
                 (
                     "Forecast inputs: `ebitda_decline` 0.3 is not a CP-2A scenario. CP-2A's table "
                     "T2DS.1 states these declines: 0.01; 0.02; 0.03; 0.04; 0.05; 0.06; 0.07; 0.08. "
-                    "Copy one or set `downside_shock` to null."
+                    "Copy one or set `downside_shock` to null." + NULL_ADVICE
                 ),
             ),
         ),
@@ -371,7 +377,7 @@ def test_delivery_lists_both_differences_and_honours_the_blocked_gate() -> None:
                 (
                     "Forecast inputs: `ebitda_decline` 0.3 is not a CP-2A scenario. CP-2A's table "
                     "T2DS.1 states these declines: 0.01; 0.02; 0.03; 0.04; 0.05; 0.06; 0.07; 0.08; "
-                    "and 1 more. Copy one or set `downside_shock` to null."
+                    "and 1 more. Copy one or set `downside_shock` to null." + NULL_ADVICE
                 ),
             ),
         ),
@@ -408,7 +414,7 @@ def _stress_refusal(product: str, stated: str) -> tuple[str, ...]:
         f"interest gives {product}, but CP-2A's stressed cash interest is {stated}. "
         "Restate `rate_increase` over your own `rate_increase_base` so that the product "
         "is CP-2A's figure. If that needs an increase below 0 or above 1, set "
-        "`downside_shock` to null and state the downside in `downside_drivers`."
+        "`downside_shock` to null and state the downside in `downside_drivers`." + NULL_ADVICE
     )
     return (issue,)
 

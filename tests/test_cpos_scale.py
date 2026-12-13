@@ -268,8 +268,8 @@ def test_the_unnamed_scale_1000_refusal_gets_its_own_repair_line():
     (issue,) = cpos_launch._forecast_issues(task, block_k(base=base))
     assert issue == (
         f"Forecast inputs: {UNNAMED}. Name the row and the period or column of each base operand; "
-        "if you cannot, set every driver's values to [null, null, null] and say why in "
-        "scope_limits."
+        "if you cannot, set every driver's values to [null, null, null], omit `forecast_lines` "
+        "and say why in scope_limits."
     )
 
 
@@ -1139,7 +1139,7 @@ def test_the_acceptance_hint_ends_one_sentence_with_one_full_stop():  # L5
     assert issue == (
         "Forecast inputs: CP-1 nowhere names `USD`: state `currency` as the three-letter code of "
         "the currency CP-1 reports its figures in. Correct the block; if you cannot, set every "
-        "driver's values to [null, null, null] and say why in scope_limits."
+        "driver's values to [null, null, null], omit `forecast_lines` and say why in scope_limits."
     )
 
 

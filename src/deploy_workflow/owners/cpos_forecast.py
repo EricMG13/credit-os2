@@ -712,6 +712,14 @@ def _to_millions(document: dict[str, Any], source: str) -> dict[str, str]:
     return stated
 
 
+class BaseOperandError(ValueError):
+    """Ordered (operand, message) pairs for acceptance, with the first message for delivery."""
+
+    def __init__(self, problems: tuple[tuple[str, str], ...]) -> None:
+        super().__init__(problems[0][1])
+        self.problems = problems
+
+
 def _check_base(
     inputs: ForecastInputs,
     cp1_text: str,
@@ -737,16 +745,20 @@ def _check_base(
     if tables is None and named:
         tables = _tables(cp1_text)  # parsed once, read by every operand's checks
     tables = tables or []
+    problems = []
     for key, operand in inputs.base.items():
         amount = stated.get(f"base {key}", operand.amount)
+        problem = None
         if named:
             problem = _layer1_problem(tables, key, operand, amount)
             if problem is None and amount is not None and inputs.scale is not None:
                 problem = _unit_problem_in(tables, key, operand, inputs.scale, inputs.currency)
-            if problem is not None:
-                raise ValueError(f"{source}: {problem}")
         elif amount is not None and not _printed(cp1_text, amount):
-            raise ValueError(f"{source}: base {key} {amount} is not printed in CP-1")
+            problem = f"base {key} {amount} is not printed in CP-1"
+        if problem is not None:
+            problems.append((key, f"{source}: {problem}"))
+    if problems:
+        raise BaseOperandError(tuple(problems))
 
 
 UNNAMED_FLOW = "must name the row and period of every base flow operand that has an amount"

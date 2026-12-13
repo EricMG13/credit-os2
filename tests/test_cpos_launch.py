@@ -5822,7 +5822,7 @@ def test_a_refusal_that_is_not_about_a_base_operand_keeps_the_null_every_driver_
     assert issue.startswith("Forecast inputs: CP-2G: ") and "base " not in issue.split(". ")[0]
     assert issue.endswith(
         ". Correct the block; if you cannot, set every driver's values to "
-        "[null, null, null] and say why in scope_limits."
+        "[null, null, null], omit `forecast_lines` and say why in scope_limits."
     )
 
 
@@ -6044,7 +6044,7 @@ def test_an_invalid_or_missing_inputs_block_is_sent_back_for_repair_naming_why(
     ending = (
         "as missing: amount null, no row, period or column, and the reason."
         if "base " in reason
-        else ("[null, null, null] and say why in scope_limits.")
+        else ("[null, null, null], omit `forecast_lines` and say why in scope_limits.")
     )
     assert all(i.endswith(ending) for i in issues if i.startswith("Forecast inputs")), issues
 
@@ -6483,7 +6483,7 @@ def test_a_schema_refusal_naming_a_facility_key_is_told_to_null_the_drivers():
     assert issue.startswith("Forecast inputs: CP-2G: forecast inputs: facility_note")
     assert issue.endswith(
         "Correct the block; if you cannot, set every driver's values to "
-        "[null, null, null] and say why in scope_limits."
+        "[null, null, null], omit `forecast_lines` and say why in scope_limits."
     )
 
 
@@ -8212,7 +8212,7 @@ def test_a_row_or_period_that_is_blank_once_plain_is_refused_as_unnamed(name, wh
 # --- the whole-branch review's fixes: the repair line, bounded cell lists, the surviving mutants --
 OPERAND_END = "as missing: amount null, no row, period or column, and the reason."
 FACILITY_END = "write `facilities` as null and keep the drivers."
-BLOCK_END = "[null, null, null] and say why in scope_limits."
+BLOCK_END = "[null, null, null], omit `forecast_lines` and say why in scope_limits."
 
 
 def _repair_issues(block: str, cp1: str) -> tuple[str, ...]:

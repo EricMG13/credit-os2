@@ -178,6 +178,7 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
+from deploy_workflow.owners.cpos_forecast_rows import NULL_SHOCK_ADVICE
 from deploy_workflow.owners.cpos_launch_forecast_check import (
     decline_issues,
     rows_issues,
@@ -2837,7 +2838,7 @@ _UNNAMED_AT_SCALE = re.compile(r"^[\w-]+: a block at scale 1000 must name the ro
 
 _NAME_THE_CELLS = (
     "Name the row and the period or column of each base operand; if you cannot, set every "
-    "driver's values to [null, null, null] and say why in scope_limits."
+    "driver's values to [null, null, null], omit `forecast_lines` and say why in scope_limits."
 )
 
 
@@ -2872,6 +2873,14 @@ def _reported_year_issues(
     return (f"Forecast inputs: CP-1 reports {reported[-1]}; {advice}",)
 
 
+def _base_operand_issue(message: str, name: str) -> str:
+    return (
+        f"Forecast inputs: {message.removesuffix('.')}. Correct the row, period, column or "
+        f"amount of {name}; if you cannot, state {name} as missing: amount null, no row, "
+        "period or column, and the reason."
+    )
+
+
 def _forecast_issues(
     task: HandoffTask,
     text: str,
@@ -2888,16 +2897,14 @@ def _forecast_issues(
         inputs = cpos_forecast.parse(
             text, task.handoffs["CP-1"].decode("utf-8"), require_lines=require_lines
         )
+    except cpos_forecast.BaseOperandError as error:
+        return tuple(_base_operand_issue(message, key) for key, message in error.problems)
     except ValueError as error:
         message = str(error)
         stem = message.removesuffix(".")  # the sentences below add their own full stop
         operand = re.search(r"^[\w-]+: base (\w+)\b", message)
         if operand:  # a wrong row label should not cost the forecast
-            name = operand.group(1)
-            fix = f"Correct the row, period, column or amount of {name}; "
-            fix += f"if you cannot, state {name} "
-            missing = "as missing: amount null, no row, period or column, and the reason."
-            return (f"Forecast inputs: {stem}. {fix}{missing}",)
+            return (_base_operand_issue(message, operand.group(1)),)
         if re.match(r"^[\w-]+: the handoff gives no forecast drivers", message):
             return ()  # declining stays the method's call
         both = _BOTH_KEYS.match(message)
@@ -2905,15 +2912,14 @@ def _forecast_issues(
             names = list(dict.fromkeys(_BOTH_KEY_OPERAND.findall(message)))
             who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
             advice = f"State either `period` or `column` for {who}, not both."
-            return (f"Forecast inputs: {stem}. {advice}",)
-        if _UNNAMED_AT_SCALE.match(message):
+        elif _UNNAMED_AT_SCALE.match(message):
             advice = _NAME_THE_CELLS
         elif _FACILITY_REFUSAL.match(message):
             fallback = "write `facilities` as null and keep the drivers."
             advice = f"Correct the facilities; if you cannot, {fallback}"
         else:
             fix = "Correct the block; if you cannot, set every driver's values to "
-            advice = f"{fix}[null, null, null] and say why in scope_limits."
+            advice = f"{fix}[null, null, null], omit `forecast_lines` and say why in scope_limits."
         return (f"Forecast inputs: {stem}. {advice}",)
     return (
         _unnamed_flow_issues(inputs)
@@ -3274,7 +3280,7 @@ def _copied_shock_issues(
             f"{stated.rate_increase}) is not CP-2A's Downside row. Copy the row of CP-2A's table "
             f"T2DS.1 whose `Designation` is `Downside` unchanged (EBITDA decline / cash-interest "
             f"increase: {downside[0]} / {downside[1]}), or set "
-            "`downside_shock` to null."
+            f"`downside_shock` to null. {NULL_SHOCK_ADVICE}"
         )
         return (issue,)
     scenarios = _cp2a_scenarios(cp2a)
@@ -3289,7 +3295,7 @@ def _copied_shock_issues(
         "is not a CP-2A scenario. It must copy one CP-2A scenario unchanged: `rate_increase` is "
         "that scenario's proportional increase in cash interest (0 to 1), never a yield change. "
         f"CP-2A's table T2DS.1 states (EBITDA decline / cash-interest increase): {listed}. "
-        "If you cannot copy one of them, set `downside_shock` to null."
+        f"If you cannot copy one of them, set `downside_shock` to null. {NULL_SHOCK_ADVICE}"
     )
     return (issue,)
 
@@ -3398,7 +3404,7 @@ def _downside_net_issues(
         "and state the whole downside case in `downside_drivers` (its `ebitda_margin` and "
         "`interest_rate`); then restate the downside rows of T2H.4, T2H.5 and T2H.6 so that "
         "they follow the block. If you cannot, set `downside_shock` and `downside_drivers` to "
-        "null and remove the downside rows."
+        f"null and remove the downside rows. {NULL_SHOCK_ADVICE}"
     )
     return (issue,)
 
