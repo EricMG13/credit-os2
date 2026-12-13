@@ -132,11 +132,6 @@ GIT_ENV["LC_ALL"], BOOTSTRAP = "C", ".devcontainer/bootstrap-worktree.sh"
 deadline: float | None = None
 SIGNALS = {signal.SIGHUP, signal.SIGTERM}
 class HelperInterrupted(BaseException): pass
-@contextmanager
-def mask_signals() -> Iterator[set[int]]:
-    prev = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
-    try: yield prev
-    finally: signal.pthread_sigmask(signal.SIG_SETMASK, prev)
 def exited(pid: int) -> bool:
     return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def kill_group(pid: int) -> None:
@@ -154,31 +149,36 @@ def run(argv: list[str], env: dict[str, str], timeout: int = 60,
           tempfile.TemporaryFile() as err):
         source.write(input_bytes or b""); source.seek(0)
         child: subprocess.Popen[bytes] | None = None
+        active = {s for s in SIGNALS if signal.getsignal(s) != signal.SIG_IGN}
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
         try:
-            with mask_signals() as prev:
-                child = subprocess.Popen(
-                    argv, env=env, stdin=source, stdout=out, stderr=err, shell=False,
-                    start_new_session=True,
-                    preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, prev))
+            active -= mask
+            child = subprocess.Popen(argv, env=env, stdin=source, stdout=out, stderr=err,
+                shell=False, start_new_session=True,
+                preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, mask))
             while not exited(child.pid):
+                if signal.sigpending() & active: break
                 if time.monotonic() >= stop: raise subprocess.TimeoutExpired(argv, timeout)
                 time.sleep(0.02)
         except ChildProcessError as error:
             child = None  # The PID may already have been reused.
             raise RuntimeError("lost remote process group leader") from error
         finally:
-            with mask_signals():
+            try:
                 if child is not None:
                     kill_group(child.pid)
                     try: child.wait(timeout=5)
                     except subprocess.TimeoutExpired as error:
                         raise RuntimeError("remote child exceeded cleanup timeout") from error
+            finally:
+                sigs = [signal.sigwait(p) for _ in SIGNALS if (p := signal.sigpending() & active)]
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+                if sigs: signal.raise_signal(sigs[-1])
         out.seek(0); err.seek(0)
         return subprocess.CompletedProcess(argv, child.returncode, out.read(), err.read())
 def git_bytes(*args: str, check: bool = True) -> bytes:
     result = run(["git", "--no-replace-objects", *args], GIT_ENV)
-    if check:
-        result.check_returncode()
+    if check: result.check_returncode()
     return result.stdout
 def git(*args: str, check: bool = True) -> str:
     return os.fsdecode(git_bytes(*args, check=check)).removesuffix("\n")
@@ -213,8 +213,7 @@ def pre_admission(payload: dict[str, Any]) -> dict[str, Any]:
 def regular_file(parent: int, name: str) -> Iterator[io.BufferedReader]:
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     with open(fd, "rb") as source:
-        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-            raise ValueError("expected a regular file")
+        if not stat.S_ISREG(os.fstat(fd).st_mode): raise ValueError("expected a regular file")
         yield source
 def verify_doc(root_fd: int, name: str, expected: str, target: str) -> None:
     rel = PurePosixPath(name)
@@ -267,8 +266,7 @@ def origin_urls() -> tuple[list[str], list[str]]:
         raise ValueError("origin fetch and push URLs must point to EricMG13/credit-os2")
     return fetch_urls, push_urls
 def inspect_repository(payload: dict[str, Any], root: Path, root_fd: int) -> dict[str, Any]:
-    base = full_sha(payload["approved_base"])
-    verify_repository(root, root_fd)
+    base = full_sha(payload["approved_base"]); verify_repository(root, root_fd)
     fetch_urls, push_urls = origin_urls()
     git("fetch", "--no-tags", "--refmap=", "origin", "+refs/heads/main:refs/remotes/origin/main")
     if (origin_main := git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")) != base:
@@ -350,9 +348,10 @@ def repository(payload: dict[str, Any]) -> Iterator[tuple[Path, int]]:
     with directory(root.parts[1:]) as root_fd:
         os.fchdir(root_fd); verify_repository(root, root_fd); yield tree, root_fd
 def worktree_gitdir(tree: Path, root_fd: int, fd: int | None = None,
-                    dir_id: bool | tuple[int, int] = False) -> Path:
+                    dir_id: bool | tuple[int, int] = False) -> tuple[Path, tuple[int, int]]:
     with directory((".worktrees", tree.name), root_fd) if fd is None else nullcontext(fd) as wt:
-        if isinstance(dir_id, tuple) and ((st := os.fstat(wt)).st_dev, st.st_ino) != dir_id:
+        wt_id = ((st := os.fstat(wt)).st_dev, st.st_ino)
+        if isinstance(dir_id, tuple) and wt_id != dir_id:
             raise ValueError("remote worktree was replaced")
         pointer = read_pointer(wt)
     target = Path(os.fsdecode(pointer.removeprefix(b"gitdir: ").removesuffix(b"\n")))
@@ -362,12 +361,11 @@ def worktree_gitdir(tree: Path, root_fd: int, fd: int | None = None,
     with directory((".git", "worktrees", target.name), root_fd) as metadata:
         if read_pointer(metadata, "gitdir") != os.fsencode(f"{tree / '.git'}\n"):
             raise ValueError("remote worktree Git directory has a different owner")
-    return target
+    return target, wt_id
 @contextmanager
 def checked_worktree(req: dict[str, Any]) -> Iterator[int]:
     with repository(req) as (tree, root_fd), directory((".worktrees", tree.name), root_fd) as fd:
-        target = worktree_gitdir(tree, root_fd, fd)
-        os.fchdir(fd)
+        target, _ = worktree_gitdir(tree, root_fd, fd); os.fchdir(fd)
         paths = git("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir",
                     "--git-common-dir").split("\n")
         if paths != [str(tree), str(target), str(tree.parents[1] / ".git")]:
@@ -400,7 +398,7 @@ def worktrees() -> list[dict[str, str]]:
 def find_worktree(tree: Path) -> dict[str, str] | None:
     return next((entry for entry in worktrees() if entry.get("worktree") == str(tree)), None)
 def ref_exists(ref: str) -> bool:
-    for args in (("show-ref", "--verify", "--quiet", ref), ("symbolic-ref", "-q", ref)):
+    for args in (("show-ref", "--verify", "-q", ref), ("symbolic-ref", "--no-recurse", "-q", ref)):
         result = run(["git", "--no-replace-objects", *args], GIT_ENV)
         if result.returncode == 0: return True
         if result.returncode != 1: result.check_returncode()
@@ -435,8 +433,7 @@ def drop_metadata(root_fd: int, tree: Path) -> None:
                 matched = read_pointer(meta, "gitdir") == expected
             if matched: shutil.rmtree(name, dir_fd=wts)
 def rollback_entry(tree: Path, ref: str | None, created: bool) -> dict[str, str] | None:
-    entries, wt = worktrees(), str(tree)
-    matched = [f for f in entries if f.get("worktree") == wt]
+    entries, wt = worktrees(), str(tree); matched = [f for f in entries if f.get("worktree") == wt]
     if ref and any(f.get("worktree") != wt and f.get("branch") == ref for f in entries):
         raise RuntimeError("remote bootstrap rollback found moved branch")
     if len(matched) > 1: raise RuntimeError("remote bootstrap rollback found duplicate worktree")
@@ -452,12 +449,11 @@ def rollback_worktree(tree: Path, root_fd: int, ref: str | None, expected: str,
     try:
         os.fchdir(root_fd); deadline = time.monotonic() + 10
         with lock_dir(root_fd) if created else nullcontext():
-            entry = rollback_entry(tree, ref, bool(created))
-            exists = worktree_exists(root_fd, tree.name)
-            if created or (exists and entry is not None and "locked" not in entry):
-                worktree_gitdir(tree, root_fd, None, created)
-            if not created and entry is not None and "locked" in entry:
-                git("worktree", "unlock", str(tree))
+            entry = rollback_entry(tree, ref, bool(created)); owner: tuple[int, int] | None = None
+            if (exists := worktree_exists(root_fd, tree.name)) or created:
+                if entry is None: raise ValueError("remote worktree is not registered")
+                _, owner = worktree_gitdir(tree, root_fd, None, created)
+            if not created and entry and "locked" in entry: git("worktree", "unlock", str(tree))
             if ref is not None and ref_exists(ref):
                 head = entry.get("HEAD", "") if entry and entry.get("branch") == ref else expected
                 git("update-ref", "--no-deref", "-d", ref, head if head.strip("0") else expected)
@@ -465,8 +461,7 @@ def rollback_worktree(tree: Path, root_fd: int, ref: str | None, expected: str,
                 git("worktree", "remove", "--force", str(tree), check=False)
                 if worktree_exists(root_fd, tree.name):
                     with directory((".worktrees",), root_fd) as parent:
-                        st = os.lstat(tree.name, dir_fd=parent)
-                        if isinstance(created, tuple) and (st.st_dev, st.st_ino) != created:
+                        if ((st := os.lstat(tree.name, dir_fd=parent)).st_dev, st.st_ino) != owner:
                             raise ValueError("remote worktree was replaced")
                         shutil.rmtree(tree.name, dir_fd=parent)
             drop_metadata(root_fd, tree)
@@ -478,8 +473,7 @@ def rollback_worktree(tree: Path, root_fd: int, ref: str | None, expected: str,
 def bootstrap_worktree(payload: dict[str, Any]) -> dict[str, Any]:
     with repository(payload) as (tree, root_fd):
         target, ref = checkout_target(payload, base := full_sha(payload["approved_base"]))
-        script = bootstrap_blob(base, ref is not None)
-        created: tuple[int, int] | None = None
+        script = bootstrap_blob(base, ref is not None); created: tuple[int, int] | None = None
         try:
             with lock_dir(root_fd):
                 with suppress(FileExistsError): os.mkdir(".worktrees", 0o700, dir_fd=root_fd)
@@ -507,12 +501,11 @@ def bootstrap_worktree(payload: dict[str, Any]) -> dict[str, Any]:
 def require_clean_head(expected: str, ref: str | None) -> None:
     if any(r and not r.startswith("H ") for r in git("ls-files", "-v", "-z").split("\0")):
         raise ValueError("worktree index has assume-unchanged or skip-worktree entries")
-    if git("status", "--porcelain", "--untracked-files=all"):
-        raise ValueError("remote working tree is not clean")
-    symbolic = run(["git", "symbolic-ref", "-q", "HEAD"], GIT_ENV)
+    if git("status", "--porcelain", "-uall"): raise ValueError("remote working tree is not clean")
+    symbolic = run(["git", "symbolic-ref", "--no-recurse", "-q", "HEAD"], GIT_ENV)
     matches = (symbolic.returncode == 1 if ref is None else
                symbolic.returncode == 0 and symbolic.stdout == os.fsencode(f"{ref}\n")
-               and run(["git", "symbolic-ref", "-q", ref], GIT_ENV).returncode == 1)
+               and run(["git", "symbolic-ref", "--no-recurse", "-q", ref], GIT_ENV).returncode == 1)
     if git("rev-parse", "--verify", "HEAD") != expected or not matches:
         raise ValueError("remote HEAD differs from the expected worktree checkout")
 def verify_checkout(payload: dict[str, Any]) -> dict[str, Any]:
@@ -543,13 +536,13 @@ def registered_worktree(tree: Path, ref: str | None) -> tuple[bool, str | None]:
 def prune_worktree(payload: dict[str, Any]) -> dict[str, Any]:
     ref = branch_ref(branch) if (branch := payload["branch"]) is not None else None
     with repository(payload) as (tree, root_fd), lock_dir(root_fd):
-        found, head = registered_worktree(tree, ref)
-        exists = worktree_exists(root_fd, tree.name)
+        (found, head), exists = registered_worktree(tree, ref), worktree_exists(root_fd, tree.name)
         if not found:
             if exists or (ref is not None and ref_exists(ref)):
                 raise ValueError("remote worktree is not registered for the requested branch")
             return {}
         if exists: worktree_gitdir(tree, root_fd)
+        if ref and head is None and ref_exists(ref): raise ValueError("remote branch is a symref")
         if ref and head: git("update-ref", "--no-deref", "-d", ref, head)
         if exists: git("worktree", "remove", "--force", str(tree))
         drop_metadata(root_fd, tree)
@@ -561,13 +554,11 @@ def worker_env(cwd: Path) -> dict[str, str]:
                 XLOOP_CHILD="1", PWD=str(cwd))
 def interrupt(signum: int, frame: Any) -> None:
     raise HelperInterrupted(f"Codespace helper interrupted by signal {signum}")
-
 handlers: dict[str, Any] = {"echo": lambda p: dict(echo=p), "pre_admission": pre_admission,
     "bootstrap_worktree": bootstrap_worktree, "freshness_check": verify_checkout,
     "verify_reviewer": verify_checkout, "prune_worktree": prune_worktree}
 action = None
-signal.signal(signal.SIGHUP, interrupt)
-signal.signal(signal.SIGTERM, interrupt)
+for signum in SIGNALS: signal.signal(signum, interrupt)
 try:
     if not isinstance(payload := json.load(sys.stdin), dict):
         raise ValueError("expected a JSON request object")
@@ -578,8 +569,7 @@ try:
     if action == "stream_artifacts":
         stream_artifacts(payload)
         sys.exit(0)
-    if action not in handlers:
-        raise ValueError("unknown Codespace helper action")
+    if action not in handlers: raise ValueError("unknown Codespace helper action")
     response = handlers[action](payload)
 except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError,
         ValueError, KeyError, TypeError, tarfile.TarError) as error:
