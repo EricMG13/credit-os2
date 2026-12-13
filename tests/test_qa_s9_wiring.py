@@ -58,8 +58,7 @@ def test_scoped_audits_receive_cp5_note_once(tmp_path, monkeypatch):
         m: (hybrid.manifest.parent / pin["path"]).read_text()
         for m, pin in hybrid.plan["instructions"].items()
     }
-    cp5 = texts["CP-5"]
-    note = start + cp5.split(start)[1].split(end)[0] + end
+    note = start + texts["CP-5"].split(start)[1].split(end)[0] + end
     assert all(texts[m].count(note) == 1 for m in (*ORDER[1::2], "CP-5"))
 
 
@@ -89,6 +88,7 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
         (f"- {LIMIT}", "rests on group figures only.", True),
         (f"- {LIMIT}", f"{LIMIT} More.", True),
         (LIMIT, LIMIT, True),
+        ("1. No facility maturity disclosed", "“1. No facility maturity disclosed”.", True),
         (LIMIT, "Basis: document", False),
         ("- None.", "None of the revolver is drawn.", False),
         ("No material limitations.", "No material limitations apply to the covenant.", False),
