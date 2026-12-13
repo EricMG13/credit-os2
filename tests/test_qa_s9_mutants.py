@@ -244,6 +244,7 @@ def test_flat_quotes_match_across_case_markup_and_edge_quotes():
         "**Group figures only.**",
         "Group — figures only",
         "Group – figures only",
+        "group–figures only",
     ],
 )
 def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
@@ -264,7 +265,12 @@ def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
         ("The $10m provision is unaudited.", "The €10m provision is unaudited."),
         ("The +10% growth figure is unaudited.", "The -10% growth figure is unaudited."),
         ("The 4.5x leverage ratio is unaudited.", "The 4.5 leverage ratio is unaudited."),
+        ("The 4.5x leverage ratio is unaudited.", "5x leverage ratio is unaudited"),
         ("Debt of 1,250 is unverified.", "250 is unverified"),
+        ("Maturities of 2027–2029 are unaudited.", "2029 are unaudited"),
+        ("The table ends at FY2025.", "The table ends at FY2025A."),
+        ("We exclude pools below 5%.", "We exclude pools below 5 bps."),
+        ("We exclude pools below 5 bps.", "We exclude pools below 5%."),
     ],
 )
 def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
@@ -281,6 +287,7 @@ def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
         # D923 accepts clips after only one or two letters, or after a digit.
         ("The schedule excludes overseas assets.", "The schedule excludes overseas a", False),
         ("The schedule excludes overseas assets.", "The schedule excludes overseas as", False),
+        ("The schedule excludes overseas assets.", "as", False),
         ("The table ends at FY2025A.", "The table ends at FY2025", False),
         ("Term Loan ABC2 has no maturity date.", "Term Loan ABC", False),
         ("Term Loan B2 has no maturity date.", "Term Loan B", False),
