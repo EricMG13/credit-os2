@@ -86,16 +86,15 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "limitation, quote, refused",
     [
-        *((f"- {LIMIT}", f"- {LIMIT}", True), (f"- {LIMIT}", "rests on group figures only.", True)),
-        *((f"- {LIMIT}", f"{LIMIT} More.", True), ("- None.", "None of the loan is drawn.", False)),
-        *((LIMIT, LIMIT, True), ("pre-**IFRS 16**", "pre-IFRS 16", True), ("BBB-", "BBB+", False)),
-        *((LIMIT, "Basis: document", False), ("-$10m", "$10m", False), ("5 bps.", "5 bps", True)),
-        *(("We set it at 5%", "We set it at 5 bps", False), ("Term Loan BB", "Term Loan B", False)),
-        ("1. No facility maturity disclosed", "“1. No facility maturity disclosed”.", True),
-        ("`Debt | Leases` omits finance leases.", r"`Debt \| Leases` omits finance leases.", True),
-        ("Debt totals through fiscal 2025.", "Debt totals through fiscal 2025Q3 only.", False),
-        ("We cover maturities through fiscal 2025Q3.", "fiscal 2025", False),
-        ("No material limitations.", "No material limitations apply to the covenant.", False),
+        *((f"- {LIMIT}", q, True) for q in (f"- {LIMIT}", "group figures only.", f"{LIMIT} More.")),
+        *((f"B{m}it", q, True) for m in ("--", *"—;…()/,:.!?[") for q in ("B", f"B {m} it")),
+        *(("No material limitations.", "No material limitations yet.", False), ("1/3", "3", False)),
+        *(("Net debt to fiscal 2025.", "Net debt to fiscal 2025Q3.", False), ("0.5x", "5x", False)),
+        *(("`A | B` is out.", r"`A \| B` is out.", True), ("pre-**IFRS 16**", "pre-IFRS 16", True)),
+        *(("1. Tap", "“1. Tap”.", True), ("- None.", "None is drawn.", False), ("B2", "B", False)),
+        *((LIMIT, "Basis: document", False), ("5 bps.", "5 bps", True), ("2025Q3", "2025", False)),
+        *(("-$10m", "$10m", False), ("$1,000m", "$1", False), ("BBB-", "BBB+", False)),
+        *(("5%", "5 bps", False), ("Q1–Q2", "Q1", False), (LIMIT, LIMIT, True), ("BB", "B", False)),
     ],
 )
 def test_audit_matches_only_declared_limitations(limitation, quote, refused):
