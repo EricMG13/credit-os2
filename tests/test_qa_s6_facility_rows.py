@@ -444,27 +444,17 @@ def test_zero_or_unstated_floor_may_be_null(floor_bps):
     assert _row_limits(_exact(_floating("3.25", None), cp1)) == []
 
 
-MISSING_UNDRAWN = (
-    "North Revolver: its undrawn amount is not stated, although Financial foundation's debt "
-    "table shows commitment above drawn; at its maturity no undrawn amount is removed from "
-    "accessible liquidity."
-)
-
-
 @pytest.mark.parametrize("treatment", ["repaid", "refinanced"])
 def test_null_undrawn_keeps_liquidity_and_discloses_only_repayment(treatment):
     exact = _exact(_answer(undrawn=None, treatment=treatment), _cp1() + _register(LATEST))
     assert _reference(exact, "undrawn") == [50, 50, 50]
     limits = [line for line in exact["scope_limits"] if NAME in line and "undrawn" in line]
-    assert limits == ([MISSING_UNDRAWN] if treatment == "repaid" else [])
-
-
-def test_existing_written_undrawn_disclosure_is_drawn_once():
-    answer = _answer(undrawn=None).replace("Synthetic; not analytical review.", MISSING_UNDRAWN)
-    exact = _exact(answer, _cp1() + _register(LATEST))
-    assert [line for line in exact["scope_limits"] if NAME in line and "undrawn" in line] == [
-        MISSING_UNDRAWN
-    ]
+    expected = (
+        "North Revolver is repaid at maturity 2027-09-30 (FY2027), as the forward credit model "
+        "states; that year bears a full year's interest. No undrawn commitment is stated for it, "
+        "so none is removed from accessible liquidity."
+    )
+    assert limits == ([expected] if treatment == "repaid" else [])
 
 
 def test_amounts_compared_before_scaling():

@@ -1169,25 +1169,9 @@ def _check_facility_terms(
                 missing.append(label)
         if facility.treatment is not None and missing:
             limits.append(_facility_gap(facility.name, missing, len(matches), bool(expected)))
-        undrawn = expected.get("undrawn")
-        if (
-            facility.treatment == "repaid"
-            and facility.undrawn is None
-            and undrawn is not None
-            and undrawn > 0
-        ):
-            limits.append(_unreported_undrawn_limit(facility.name))
     if refusals:
         raise ValueError(f"CP-2G: {'; '.join(refusals)}")
     return limits
-
-
-def _unreported_undrawn_limit(name: str) -> str:
-    return (
-        f"{name}: its undrawn amount is not stated, although Financial foundation's debt table "
-        "shows commitment above drawn; at its maturity no undrawn amount is removed from "
-        "accessible liquidity."
-    )
 
 
 def _maturity_date(cell: str) -> date | None:
@@ -1450,10 +1434,7 @@ def _plain_amount(amount: Decimal) -> str:
 
 
 def _facility_detail(
-    inputs: ForecastInputs,
-    facilities: tuple[Facility, ...],
-    plan: Schedule,
-    evidence_limits: list[str],
+    inputs: ForecastInputs, facilities: tuple[Facility, ...], plan: Schedule
 ) -> tuple[dict[str, object], list[str]]:
     """The published facility keys and the three appended scope limits."""
     per_facility = [
@@ -1486,7 +1467,7 @@ def _facility_detail(
             f"Stated facility balances exceed base debt by {_plain_amount(-unallocated)}; "
             "interest is computed on the stated balances."
         )
-    limits.extend(_maturity_limits(inputs, facilities, evidence_limits))
+    limits.extend(_maturity_limits(inputs, facilities))
     return {
         "facilities": [f.model_dump(mode="json", exclude=_unstated(f)) for f in facilities],
         "facility_schedule": per_facility,
@@ -1502,14 +1483,7 @@ def _unstated(facility: Facility) -> set[str]:
     return {key for key in ("treatment", "undrawn") if getattr(facility, key) is None}
 
 
-_UNSTATED_UNDRAWN_SUFFIX = (
-    " No undrawn commitment is stated for it, so none is removed from accessible liquidity."
-)
-
-
-def _maturity_limits(
-    inputs: ForecastInputs, facilities: tuple[Facility, ...], evidence_limits: list[str]
-) -> list[str]:
+def _maturity_limits(inputs: ForecastInputs, facilities: tuple[Facility, ...]) -> list[str]:
     spans = _spans(inputs)
     has_base_undrawn = inputs.base["undrawn"].amount is not None
     limits: list[str] = []
@@ -1520,10 +1494,9 @@ def _maturity_limits(
         index = year_index(due, spans)
         if index is not None:
             before = due < spans[0][0]
-            limit = _maturity_limit(facility, inputs.years[index].year, before, has_base_undrawn)
-            if _unreported_undrawn_limit(facility.name) in evidence_limits:
-                limit = limit.removesuffix(_UNSTATED_UNDRAWN_SUFFIX)
-            limits.append(limit)
+            limits.append(
+                _maturity_limit(facility, inputs.years[index].year, before, has_base_undrawn)
+            )
     return limits
 
 
@@ -1564,7 +1537,10 @@ def _maturity_liquidity_limit(
     stem: str, facility: Facility, year: int, has_base_undrawn: bool
 ) -> str:
     if facility.undrawn is None:
-        return f"{stem}.{_UNSTATED_UNDRAWN_SUFFIX}"
+        return (
+            f"{stem}. No undrawn commitment is stated for it, "
+            "so none is removed from accessible liquidity."
+        )
     undrawn = Decimal(facility.undrawn)
     if undrawn == 0:
         return f"{stem}."
@@ -1712,7 +1688,7 @@ def model_files(
     detail, limits = (
         ({}, [])
         if facilities is None or plan is None
-        else _facility_detail(inputs, facilities, plan, evidence_limits)
+        else _facility_detail(inputs, facilities, plan)
     )
     exact = _json(
         {
@@ -1759,7 +1735,7 @@ def model_files(
                 ),
                 *inputs.scope_limits,
                 *limits,
-                *(limit for limit in evidence_limits if limit not in inputs.scope_limits),
+                *evidence_limits,
             ],
         }
     )
