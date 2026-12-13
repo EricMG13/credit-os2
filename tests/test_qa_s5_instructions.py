@@ -195,12 +195,11 @@ def test_ak27_prepare_refuses_an_inexact_replacement_before_writing(tmp_path, mo
     out = tmp_path / "out"
     with pytest.raises(ValueError, match=r"^cpos_replacement: CP-0:"):
         prepare(
-            context_file(tmp_path),
+            context_file(tmp_path, DEEP),
             issuer_folder(tmp_path),
             out,
             config="sol-medium",
             cap="15",
-            modules=("CP-0",),
             prior="none",
         )
     assert not (out / "instructions").exists()
