@@ -113,11 +113,44 @@ def manifest(fx: Fx, **over: object) -> Path:
     return path
 
 
+# Non-root Linux cannot read root's /proc/<pid>/cwd, so the script's scan would (rightly) refuse
+# every cleanup. Run it with /proc listings limited to this uid's processes: the children the
+# tests spawn are still scanned; other users' processes are not. Not applied to the refusal test,
+# which calls the script in-process.
+OWN_PROC_SHIM = """
+import os, runpy, sys
+_listdir, _uid = os.listdir, os.getuid()
+def _own(path="."):
+    names = _listdir(path)
+    if os.fspath(path) != "/proc":
+        return names
+    own = []
+    for name in names:
+        if name.isdigit():
+            try:
+                if os.stat("/proc/" + name).st_uid != _uid:
+                    continue
+            except FileNotFoundError:
+                continue
+        own.append(name)
+    return own
+os.listdir = _own
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def script_command() -> list[str]:
+    if sys.platform.startswith("linux"):
+        return [sys.executable, "-c", OWN_PROC_SHIM, str(SCRIPT)]
+    return [sys.executable, str(SCRIPT)]
+
+
 def go(
     fx: Fx, *extra: str, cwd: Path | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--pr", str(PR), *extra],
+        [*script_command(), "--pr", str(PR), *extra],
         cwd=cwd or fx.primary,
         env={**fx.env, **(env or {})},
         capture_output=True,
