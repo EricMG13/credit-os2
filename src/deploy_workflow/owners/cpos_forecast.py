@@ -29,10 +29,13 @@ from deploy_workflow.owners import cp2g
 from deploy_workflow.owners.cpos_cp1_statements import _cells as _row_cells
 from deploy_workflow.owners.cpos_cp1_statements import money_unit, statement_units
 from deploy_workflow.owners.cpos_facilities import Facility, Schedule, schedule
+from deploy_workflow.owners.cpos_forecast_rows import Block, withhold_problems
 from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_passages
 
 HEADING = FORECAST_HEADING
 SCHEMA_VERSION = "cpos-forecast-inputs/1"
+SCHEMA_VERSION_V2 = "cpos-forecast-inputs/2"  # adds `downside_shock.rate_increase_base` (D-A4)
+_SHOCK_BASE_SLOT = "downside_shock rate_increase_base"
 FORECAST_LINES_PIN = "Forecast lines contract R07 v1"
 # The modules are named as the issuer library names them (`credit_os_chips.MODULE_NAMES`; a test
 # compares), because this text is drawn to the reader: no module code, tool or pipeline step.
@@ -105,9 +108,16 @@ class Operand(Contract):
         return self.period or self.column or ""
 
 
+RateIncrease = Annotated[str, Field(pattern=r"^(0|1|0\.\d{1,6}|1\.0{1,6})$")]
+
+
 class Shock(Contract):
+    """CP-2A's EBITDA decline and the module's restated proportional increase in cash interest
+    over `rate_increase_base`, its own first forecast year's interest before the shock."""
+
     ebitda_decline: cp2g.Share
-    rate_increase: cp2g.Share
+    rate_increase: RateIncrease
+    rate_increase_base: cp2g.Amount | None = None
 
 
 class CaseDrivers(Contract):
@@ -209,7 +219,7 @@ class WrittenForecast(Contract):
 
 
 class ForecastInputs(Contract):
-    schema_version: str = Field(pattern=re.escape(SCHEMA_VERSION))
+    schema_version: str = Field(pattern=r"^cpos-forecast-inputs/[12]$")
     base: dict[str, Operand]
     base_drivers: cp2g.BaseDrivers
     downside_shock: Shock | None
@@ -649,6 +659,9 @@ def _slots(document: dict[str, Any]) -> Iterator[tuple[str, Any, Any]]:
             values = driver.get("values") if isinstance(driver, dict) else None
             for i in range(len(values) if isinstance(values, list) else 0):
                 yield f"{case} {name} year {i + 1}", values, i
+    shock = document.get("downside_shock")
+    if isinstance(shock, dict) and "rate_increase_base" in shock:
+        yield _SHOCK_BASE_SLOT, shock, "rate_increase_base"
     facilities = document.get("facilities")
     for number, facility in enumerate(facilities if isinstance(facilities, list) else (), 1):
         fields = ("balance", "annual_amortisation", "undrawn")
@@ -1378,6 +1391,16 @@ def calculated_cases(text: str) -> dict[str, list[dict[str, dict[str, str | None
     return {case: [_published(y) for y in result.years] for case, result in results.items()}
 
 
+def stated_rate_base(text: str) -> str | None:
+    """The block's `rate_increase_base` as the module wrote it, in the block's own unit; None
+    when the block states no shock or no base. ValueError as for any unreadable block."""
+    inputs, stated = _stated_block(text, "CP-2G", False)
+    shock = inputs.downside_shock
+    if shock is None or shock.rate_increase_base is None:
+        return None
+    return stated.get(_SHOCK_BASE_SLOT, shock.rate_increase_base)
+
+
 def require_layer1_scale(cp1: bytes) -> None:
     """A run deciding whether to publish CP-1's layer-1 block refuses one that states no
     `scale`: no acceptance check reads that block and no unit is inferred, so published, its
@@ -1392,10 +1415,19 @@ def require_layer1_scale(cp1: bytes) -> None:
 
 
 def model_files(
-    cp1: bytes, handoff: bytes, source: str = "CP-2G", *, history: bool = False
+    cp1: bytes,
+    handoff: bytes,
+    source: str = "CP-2G",
+    *,
+    history: bool = False,
+    check_rows: bool = True,
 ) -> dict[str, bytes]:
     """The five files `credit_os/cashflow.py` reads for a model, from the CP-1 handoff and the
-    forecast source's (CP-2G's, or CP-1's own for a layer-1 forecast: then `handoff` is `cp1`)."""
+    forecast source's (CP-2G's, or CP-1's own for a layer-1 forecast: then `handoff` is `cp1`).
+    A `cpos-forecast-inputs/2` CP-2G block is published only if its base and the handoff's own
+    Base and Downside rows agree with what it computes (D-A4, D659): ValueError otherwise, naming
+    the cause. `check_rows=False` skips that, for acceptance, which sends the module back instead.
+    A /1 block is not checked."""
     cp1_text = cp1.decode("utf-8")
     # Parsed once when the history will read it too (`parse` and `history` share the one parse).
     tables = _tables(cp1_text) if history else None
@@ -1403,6 +1435,8 @@ def model_files(
     currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
     operands, results, plan = _computed(inputs)
     facilities = inputs.facilities
+    if check_rows and source == "CP-2G" and inputs.schema_version == SCHEMA_VERSION_V2:
+        _withhold_unless_agreed(handoff.decode("utf-8"), inputs, results)
     outputs = {
         case: {
             "years": [
@@ -1433,7 +1467,7 @@ def model_files(
             "reference_drivers": inputs.base_drivers.model_dump(mode="json"),
             "downside_shock": None
             if inputs.downside_shock is None
-            else inputs.downside_shock.model_dump(mode="json"),
+            else inputs.downside_shock.model_dump(mode="json", exclude_none=True),
             # Written only when stated, so a delivery made before cases existed re-derives
             # byte for byte.
             **_stated("upside_drivers", inputs.upside_drivers),
@@ -1505,6 +1539,23 @@ def model_files(
         "calculation.json": calculation,
         "quarter.md": b"No quarter handoff in this run.\n",
     }
+
+
+def _withhold_unless_agreed(
+    handoff: str, inputs: ForecastInputs, results: dict[str, cp2g.CaseForecast]
+) -> None:
+    problems = withhold_problems(
+        handoff,
+        Block(
+            tuple(span.year for span in inputs.years),
+            inputs.scale or 1,
+            inputs.downside_shock is not None,
+            stated_rate_base(handoff),
+        ),
+        {c: [_published(y) for y in r.years] for c, r in results.items()},
+    )
+    if problems:
+        raise ValueError(f"the forecast is withheld: {'; '.join(problems)}")
 
 
 def _publication_limit(source: str, inputs: ForecastInputs) -> str:

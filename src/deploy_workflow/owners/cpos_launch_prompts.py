@@ -17,7 +17,10 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast, pins
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
-from deploy_workflow.owners.cpos_launch_forecast_check import CP2G_FACILITY_TREATMENT_CONTRACT
+from deploy_workflow.owners.cpos_launch_forecast_check import (
+    CP2G_FACILITY_TREATMENT_CONTRACT,
+    CP2G_FORECAST_ROWS_CONTRACT,
+)
 from deploy_workflow.owners.cpos_launch_methods import active_scope_cuts
 from deploy_workflow.owners.cpos_launch_tables import (
     MONEY,
@@ -466,11 +469,17 @@ ZERO_YEAR_RULE = (
 # Source: docs/rulings/2026-12-06-cp2a-downside-designation.md D3 (owner, 2026-12-06).
 CP2G_DOWNSIDE_COPY_CONTRACT = "CP-2G downside copy contract v1"
 DOWNSIDE_COPY_RULE = (
-    f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy both `downside_shock` values from the row of "
+    f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy `ebitda_decline` from the row of "
     "CP-2A's table T2DS.1 whose `Designation` is `Downside`. Where T2DS.1 has no "
     "`Designation` column (an older handoff), has not exactly one `Downside`, or its `Downside` "
     "row has shocks that do not read or are not stressed, copy any scenario row, as above. "
     "`downside_shock` stays null when no shock was supplied or no row can be copied."
+)
+FORECAST_ROWS_RULE = (
+    f"\n\n{CP2G_FORECAST_ROWS_CONTRACT}. Every Base and Downside row of T2H.4, T2H.5 and T2H.6 "
+    "(FCF, interest, closing debt and cash, gross and net leverage, coverage) is compared "
+    "with the forecast your block defines, to one unit in the last place you state; a row "
+    "that differs is sent back."
 )
 FACILITY_TREATMENT_RULE = (
     f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. For every facility in `facilities` state "
@@ -550,12 +559,15 @@ FORECAST_BLOCK = (
     f"{', '.join(f'`{c}`' for c in get_args(Category))}. When the method gives no forecast "
     "(for example a blocked dependency), still write the block, with every driver's `values` as "
     "`[null, null, null]`. `downside_shock` is "
-    '`{"ebitda_decline": "<0 to 1>", "rate_increase": "<0 to 1>"}`: both values are copied '
-    "unchanged from one CP-2A scenario row; `rate_increase` is that row's proportional "
-    "cash-interest increase, never a yield change; null when no shock was supplied; Python "
-    "applies it to your downside drivers, or to the base drivers when you set none. "
-    "The reader is shown Python's computation from this block, not your tables: every downside "
-    "figure you write in a table or in prose must be the one Python computes from "
+    '`{"ebitda_decline": "<0 to 1>", "rate_increase": "<0 to 1, up to six decimals>", '
+    '"rate_increase_base": "<amount>"}`: `ebitda_decline` is copied unchanged from CP-2A\'s '
+    "Downside row; `rate_increase` is restated over your own forward cash interest so that "
+    "(1 + `rate_increase`) x `rate_increase_base` equals CP-2A's stressed cash interest, never "
+    "a yield change; `rate_increase_base` is your first forecast year's cash interest before "
+    "the shock, in the block's unit; null when no shock was supplied; the shock is applied "
+    "to your downside drivers, or to the base drivers when you set none. "
+    "The reader is shown the forecast this block defines, not your tables: every downside "
+    "figure you write in a table or in prose must follow from "
     "`downside_shock` over those drivers, and a driver you hold flat or at another level in the "
     "downside (cash interest held flat, for example) you state in `downside_drivers`, whose keys "
     "are `revenue_growth`, `ebitda_margin`, `capex_pct_revenue`, `tax_wc_pct_revenue`, "
@@ -564,7 +576,7 @@ FORECAST_BLOCK = (
     "at its level before the shock, or you set `downside_shock` to null and state the whole "
     "downside case in `downside_drivers`; your downside rows in the cash-flow, debt and "
     "credit-metrics tables must all be that path, and a downside net leverage that differs from "
-    "Python's is sent back. "
+    "it is sent back. "
     "`upside_drivers` and `downside_drivers` are your own upside and downside cases: each holds "
     "only the drivers that differ from base, in the same driver form (every other driver is "
     "inherited from base), or null when you set no such case. "
@@ -602,7 +614,7 @@ FORECAST_BLOCK = (
     "`years` is three consecutive fiscal years, each "
     '`{"year": <int>, "start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`. '
     "`scope_limits` is a list of text limits. Set `schema_version` to "
-    f"`{cpos_forecast.SCHEMA_VERSION}`. Write each key once per JSON object.\n\n"
+    f"`{cpos_forecast.SCHEMA_VERSION_V2}`. Write each key once per JSON object.\n\n"
     # Live run tdg-forecast-001 (2026-11-10): with no command qualifier the method's entry protocol
     # found no forecast horizon and blocked, and it named the helper scripts as a second gate.
     "Entry values: this run's command is `Run CP-2G [forecast horizon: the three fiscal years "
@@ -625,6 +637,7 @@ FORECAST_BLOCK = (
     + FORECAST_LINES_RULE
     + DOWNSIDE_COPY_RULE
     + FACILITY_TREATMENT_RULE
+    + FORECAST_ROWS_RULE
 )
 # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period
 # table lets Python date-check the last twelve months. CP-1 states no new figure in it.

@@ -178,7 +178,12 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
-from deploy_workflow.owners.cpos_launch_forecast_check import treatment_issues
+from deploy_workflow.owners.cpos_launch_forecast_check import (
+    decline_issues,
+    rows_issues,
+    rows_marked,
+    treatment_issues,
+)
 from deploy_workflow.owners.cpos_launch_host import (
     ANSWER_NEEDED,
     HOST,
@@ -3244,6 +3249,15 @@ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tu
         log.warning("CP-2A scenarios not checked against downside_shock: CP-2A is not sent")
         return ()
     cp2a = task.handoffs["CP-2A"].decode("utf-8")
+    if rows_marked(task):  # `rate_increase` is checked against its base, not copied
+        return decline_issues(stated, _designated_downside(cp2a))
+    return _copied_shock_issues(task, stated, cp2a)
+
+
+def _copied_shock_issues(
+    task: HandoffTask, stated: cpos_forecast.Shock, cp2a: str
+) -> tuple[str, ...]:
+    """`_shock_issues` where `downside_shock` is copied whole from a CP-2A scenario."""
     pair = (Decimal(stated.ebitda_decline), Decimal(stated.rate_increase))
     downside = _designated_downside(cp2a)
     if downside is not None:  # only now are the instructions asked for their marker
@@ -3286,7 +3300,7 @@ def _computed_downside(task: HandoffTask, text: str) -> dict[int, Decimal]:
     """Python's downside net leverage by fiscal year, from the block it computes the forecast
     from (`cpos_forecast.model_files`), as delivery will publish it. The shock case when the
     block states a shock, else the downside-drivers case; empty when it states neither."""
-    files = cpos_forecast.model_files(task.handoffs["CP-1"], text.encode("utf-8"))
+    files = cpos_forecast.model_files(task.handoffs["CP-1"], text.encode("utf-8"), check_rows=False)
     outputs = json.loads(files["forecast_exact.json"])["outputs"]
     case = next((name for name in ("DOWNSIDE", "DOWNSIDE_DRIVERS") if name in outputs), None)
     if case is None:
@@ -3326,8 +3340,14 @@ def _stated_downside(text: str) -> dict[int, str]:
 def _downside_issues(
     task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs
 ) -> tuple[str, ...]:
-    """The facility treatment issue (D659), then the downside net leverage's."""
-    return (*treatment_issues(task, inputs), *_downside_net_issues(task, text, inputs))
+    """The facility treatment issue (D659), then the rows contract's (D-A4) where the instructions
+    carry its marker, else the downside net leverage's."""
+    later = (
+        rows_issues(task, text, inputs)
+        if rows_marked(task)
+        else _downside_net_issues(task, text, inputs)
+    )
+    return (*treatment_issues(task, inputs), *later)
 
 
 def _downside_net_issues(
@@ -3377,8 +3397,8 @@ def _downside_net_issues(
         "`downside_drivers.interest_rate` before the shock (each year's flat interest divided by "
         "that year's opening debt and by 1 + `rate_increase`), or set `downside_shock` to null "
         "and state the whole downside case in `downside_drivers` (its `ebitda_margin` and "
-        "`interest_rate`); then restate the downside rows of T2H.4, T2H.5 and T2H.6 from "
-        "Python's computation. If you cannot, set `downside_shock` and `downside_drivers` to "
+        "`interest_rate`); then restate the downside rows of T2H.4, T2H.5 and T2H.6 so that "
+        "they follow the block. If you cannot, set `downside_shock` and `downside_drivers` to "
         "null and remove the downside rows."
     )
     return (issue,)
