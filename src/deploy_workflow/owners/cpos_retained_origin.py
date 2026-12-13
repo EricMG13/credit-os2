@@ -24,10 +24,11 @@ _SOURCE_HASHES = TypeAdapter(dict[str, Hash])
 def _origin_sources(
     base: Path,
     module_id: str,
-    pin: HandoffInput | None,
+    answer: "RetainedHandoff",
     read_pin: Callable[[Path, HandoffInput, str], bytes],
 ) -> dict[str, str]:
     error = f"cpos_retained_origin: {module_id}"
+    pin = answer.origin_request
     if pin is None:
         raise ValueError(error)
     try:
@@ -36,6 +37,8 @@ def _origin_sources(
         raise ValueError(f"{error}: invalid request pin or JSON") from exc
     if not isinstance(record, dict) or record.get("module_id") != module_id:
         raise ValueError(f"{error}: request module does not match")
+    if record.get("handoffs") != answer.upstream:
+        raise ValueError(f"{error}: request handoffs differ")
     try:
         return _SOURCE_HASHES.validate_python(record.get("sources"), strict=True)
     except ValueError as exc:
@@ -50,6 +53,29 @@ def _compare_sources(module_id: str, origin: Mapping[str, str], current: Mapping
         raise ValueError(f"cpos_retained_sources: {module_id}: {', '.join(names)}")
 
 
+def refuse_self_sources(
+    source_pins: Mapping[str, HandoffInput], answers: Mapping[str, HandoffInput]
+) -> None:
+    source_hashes = {
+        pin.sha256 for name, pin in source_pins.items() if not name.startswith(PRIOR_PREFIX)
+    }
+    for module_id, answer in answers.items():
+        if answer.sha256 in source_hashes:
+            raise ValueError(f"cpos_retained_self_source: {module_id}")
+
+
+def _static_origin(module_id: str, origin: dict[str, str]) -> dict[str, str]:
+    if module_id == "CP-8":
+        return {
+            name: digest
+            for name, digest in origin.items()
+            if not name.startswith(PRIOR_PREFIX) and name != PACK_NAME
+        }
+    if module_id == "CP-NEWS":
+        return {name: digest for name, digest in origin.items() if name != NEWS_PACK_VIEW_NAME}
+    return origin
+
+
 def verify_origins(
     base: Path,
     source_pins: Mapping[str, HandoffInput],
@@ -57,31 +83,24 @@ def verify_origins(
     read_pin: Callable[[Path, HandoffInput, str], bytes],
 ) -> dict[str, dict[str, str]]:
     """Check the pinned sources before dispatch and keep each complete origin for dispatch."""
+    refuse_self_sources(source_pins, retained)
     non_prior = {
         name: pin.sha256 for name, pin in source_pins.items() if not name.startswith(PRIOR_PREFIX)
     }
-    source_hashes = set(non_prior.values())
-    for module_id, answer in retained.items():
-        if answer.sha256 in source_hashes:
-            raise ValueError(f"cpos_retained_self_source: {module_id}")
 
     origins = {}
     for module_id, answer in retained.items():
-        origin = _origin_sources(base, module_id, answer.origin_request, read_pin)
-        static_origin = {
-            name: digest
-            for name, digest in origin.items()
-            if not name.startswith(PRIOR_PREFIX) and name not in {PACK_NAME, NEWS_PACK_VIEW_NAME}
-        }
-        _compare_sources(module_id, static_origin, module_sources(non_prior, module_id))
+        origin = _origin_sources(base, module_id, answer, read_pin)
+        _compare_sources(
+            module_id, _static_origin(module_id, origin), module_sources(non_prior, module_id)
+        )
         origins[module_id] = origin
     return origins
 
 
 def verify_dispatch_sources(
-    module_id: str, origin: Mapping[str, str] | None, sources: Mapping[str, bytes]
+    module_id: str, origin: Mapping[str, str], sources: Mapping[str, bytes]
 ) -> None:
     """Compare replay sources, including any generated comparison pack or News Pack view."""
-    if origin is not None:
-        current = {name: hashlib.sha256(raw).hexdigest() for name, raw in sources.items()}
-        _compare_sources(module_id, origin, current)
+    current = {name: hashlib.sha256(raw).hexdigest() for name, raw in sources.items()}
+    _compare_sources(module_id, origin, current)

@@ -109,7 +109,11 @@ from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.owners import cpos_forecast, cpos_history, cpos_launch_methods
 from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
-from deploy_workflow.owners.cpos_retained_origin import verify_dispatch_sources, verify_origins
+from deploy_workflow.owners.cpos_retained_origin import (
+    refuse_self_sources,
+    verify_dispatch_sources,
+    verify_origins,
+)
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
@@ -667,6 +671,8 @@ def _prepare_attempt_response(
         )
     response = ctx.retained
     if response is not None:
+        if ctx.retained_origin is None:
+            raise ValueError(f"cpos_retained_origin: {current.module_id}")
         # A revoked signal can change the rebuilt News Pack view.
         module_admitted, auth_bytes = _resolve_retained_authority(ctx, _sha(response))
         verify_dispatch_sources(current.module_id, ctx.retained_origin, current.sources)
@@ -689,7 +695,7 @@ def _prepare_attempt_response(
         verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
         auth_bytes = module_admitted.to_bytes()
     # first: the retained response is what a resume trusts, so the note is already there
-    _retain_compaction(execute, ctx.retained, folder / f"{attempt}{COMPACTION_NOTE}")
+    _retain_compaction(execute, ctx, folder / f"{attempt}{COMPACTION_NOTE}")
     if ctx.retained is None and ctx.fresh:
         _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
     _put(authority_path, auth_bytes)
@@ -803,15 +809,38 @@ def _with_web_checks(
 COMPACTION_NOTE = ".compaction.json"  # beside ``<attempt>.response.md``: the context was summarised
 
 
+def _copy_origin_compaction(ctx: _AttemptCtx, note: Path) -> None:
+    """Copy the note of the attempt named by the verified origin request pin."""
+    if ctx.manifest_dir is None or ctx.retained_spec is None:
+        return
+    origin = ctx.retained_spec.origin_request
+    if origin is None:
+        return
+    attempt = re.fullmatch(r"([1-9][0-9]*)\.request\.json", Path(origin.path).name)
+    if attempt is None:
+        return
+    request = _check_no_symlink_walk(ctx.manifest_dir, origin.path)
+    sibling = request.with_name(attempt[1] + COMPACTION_NOTE)
+    if not _is_plain_file(sibling):
+        return
+    flags = os.O_RDONLY | platform_io.flags("O_NOFOLLOW", "O_NONBLOCK")
+    with os.fdopen(platform_io.regular_open(sibling, flags), "rb") as stream:
+        _put(note, stream.read())
+
+
 def _retain_compaction(
-    execute: Callable[[HandoffTask], bytes], retained: bytes | None, note: Path
+    execute: Callable[[HandoffTask], bytes], ctx: _AttemptCtx, note: Path
 ) -> None:
-    """Keep, beside a response just produced, that the GitHub Copilot runtime summarised the
-    session's context before the module wrote it (``HandoffExecutor.written_after_compaction``).
-    A resume reads the note, not the executor, so the flag survives and nothing is called twice."""
+    """Keep the compaction note beside the response, including when it is replayed.
+
+    A resume reads the persisted note so the flag survives across launches.
+    """
     from deploy_workflow.model.handoff import HandoffExecutor
 
-    if retained is not None or not isinstance(execute, HandoffExecutor):
+    if ctx.retained is not None:
+        _copy_origin_compaction(ctx, note)
+        return
+    if not isinstance(execute, HandoffExecutor):
         return
     found = execute.written_after_compaction
     if found is None:
@@ -2898,6 +2927,7 @@ def replay_handoffs(
         entries = TypeAdapter(dict[str, HandoffInput]).validate_json(
             responses_manifest.read_bytes()
         )
+        refuse_self_sources(request.sources, entries)
         base = responses_manifest.parent
     if set(entries) != set(request.instructions):
         raise ValueError("cpos_replay_inputs: responses must match selected analytical modules")
