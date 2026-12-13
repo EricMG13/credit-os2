@@ -176,8 +176,10 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
     front: tuple[str, ...] = BLOCKED_FRONT if blocked else ()
     if not blocked and findings.startswith("---\n"):
         # A proof variant's own front matter goes to the top of the handoff, above `# CP-n`.
-        head, _, findings = findings[4:].partition("\n---\n")
-        front = ("---", *head.splitlines(), "---")
+        head, closing, body = findings[4:].partition("\n---\n")
+        if closing:
+            findings = body
+            front = ("---", *head.splitlines(), "---")
     sources = [f"- {name} {digest}" for name, digest in context["sources"].items()]
     sources.extend(f"- {name} {entry['sha256']}" for name, entry in context["handoffs"].items())
     return "\n".join(

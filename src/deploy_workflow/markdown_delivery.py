@@ -419,12 +419,9 @@ def _names_section(meta: tuple[str, str] | None, heading: str) -> bool:
 
 
 BLOCKED_REASON = (
-    "The call is withheld because the CP-6 handoff reports its module status as Blocked."
+    "The call is withheld because the Committee decision reports its module status as Blocked."
 )
-_POSTURE_SECTIONS = {
-    True: ("Final Sizing Posture", "Portfolio posture"),
-    False: ("Action Bias Determination",),
-}
+_POSTURE_SECTIONS = ("Final Sizing Posture", "Portfolio posture")
 
 
 @dataclass(frozen=True)
@@ -443,50 +440,70 @@ def _portfolio_call(
     *,
     portfolio: bool = True,
 ) -> _PostureOutcome | None:
-    """Copy CP-6's explicit terminal posture; never infer a decision or confidence. The posture
-    paragraph starts `Final Sizing Posture:` (or `Final Action Bias:`), after the `Lead:` line the
-    launcher asks for when there is one, under `Portfolio posture` or the method's own heading.
-    A handoff with no such line or an unlisted value withholds the call with its reason; two
-    posture lines, or one with no citation, fail closed."""
+    """Copy the pathway's preferred written formulation, or state why the call is withheld."""
     if module is None or module.module_id != "CP-6" or module.status == "blocked":
         return None
-    prefix = "Final Sizing Posture:" if portfolio else "Final Action Bias:"
-    choices = SIZING_POSTURES if portfolio else METHOD_ACTION_BIASES
-    start = re.compile(r"(?:Lead:\s.*?\s)?" + re.escape(prefix) + r"\s*", re.DOTALL)
-    records = [
-        (fact, found)
-        for fact in module.facts
-        if any(_names_section(metadata.get(fact.table_id), h) for h in _POSTURE_SECTIONS[portfolio])
-        and (found := start.match(fact.text or ""))
-    ]
-    if not records:
+    for sizing in (portfolio, not portfolio):
+        label = "Portfolio posture" if sizing else "Action bias"
+        prefix = "Final Sizing Posture:" if sizing else "Final Action Bias:"
+        start = re.compile(rf"^(?:Lead:[^\n]*\n)?{prefix}[ \t]*", re.MULTILINE)
+        records: list[tuple[Fact, str]] = []
+        for fact in module.facts:
+            meta = metadata.get(fact.table_id)
+            if meta is None or meta[1] != "prose":
+                continue
+            if sizing and not any(_names_section(meta, heading) for heading in _POSTURE_SECTIONS):
+                continue
+            # Keep line breaks so adjacent formulations count as repeats within one paragraph.
+            passage = "\n".join(plain(visible(c.quote)) for c in fact.citations)
+            before, *formulations = start.split(passage)
+            if not before:
+                for text in formulations:
+                    value = re.split(r"\.(?=\s|$)|[,;—–(]|\nBasis:", text, maxsplit=1)[0]
+                    records.append((fact, " ".join(value.split())))
+        if records:
+            break
+    else:
+        prefix = "Final Sizing Posture:" if portfolio else "Final Action Bias:"
         return _PostureOutcome(
             withheld="no_posture",
-            reason=f'The call is withheld because the CP-6 handoff has no "{prefix}" line.',
+            reason=f'The call is withheld because the Committee decision has no "{prefix}" line.',
         )
-    fact, found = records[0]
-    written = re.match(r"(.*?)(?:\.(?:\s|$)|$)", (fact.text or "")[found.end() :], re.DOTALL)
-    value = written[1].strip() if written else ""
+    fact, value = records[0]
+    values = tuple(dict.fromkeys(value for _, value in records))
+    if len(values) > 1 and not (portfolio and sizing):
+        return _PostureOutcome(
+            withheld="unknown_posture",
+            reason=(
+                f"The call is withheld because the Committee decision gives conflicting values "
+                f'after "{prefix}": {", ".join(map(repr, values))}.'
+            ),
+        )
     source_ref = next(
-        (ref for ref in refs.get((module.module_id, fact.fact_id), ()) if ref.startswith("C")),
+        (
+            ref
+            for ref in refs.get((module.module_id, fact.fact_id), ())
+            if ref.startswith(("C", "S"))
+        ),
         None,
     )
-    if len(records) != 1 or source_ref is None:
+    if (portfolio and sizing and len(records) != 1) or source_ref is None:
         raise ValueError(
             "markdown_posture: one explicit terminal CP-6 posture with a citation required"
         )
+    choices = SIZING_POSTURES if sizing else METHOD_ACTION_BIASES
     if value not in choices:
         return _PostureOutcome(
             withheld="unknown_posture",
             reason=(
-                f'The call is withheld because the CP-6 handoff writes "{value[:80]}" after '
+                f'The call is withheld because the Committee decision writes "{value[:80]}" after '
                 f'"{prefix}", which is not one of the method\'s values: {", ".join(choices)}.'
             ),
         )
     return _PostureOutcome(
         item=CallItem(
             kind="fact",
-            label="Portfolio posture" if portfolio else "Action bias",
+            label=label,
             value_text=value,
             ref_id=source_ref,
         )
@@ -1423,7 +1440,7 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
     reason: str | None = None
     if posture is not None and posture.item is not None:
         call, withheld = (posture.item,), None
-    elif posture is not None and withheld is None:
+    elif posture is not None:
         withheld, reason = posture.withheld, posture.reason
     elif cp6 is not None and cp6.status == "blocked":
         withheld, reason = "blocked", BLOCKED_REASON
