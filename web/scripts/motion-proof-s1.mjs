@@ -3,6 +3,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { reducedState } from "./motion-probe.mjs";
 
+// Reuse the PNG decoder bundled with the pinned Playwright version.
+const { PNG } = createRequire(import.meta.resolve("playwright"))("playwright-core/lib/utilsBundle");
 const marker = "[data-motion]";
 const settleLimitMs = 500; // D819 limit from the first committed frame (D839), plus one frame in the checks (D856).
 const printSettleLimitMs = settleLimitMs + 1000 / 60; // Print does not sample a trace (D856).
@@ -173,29 +175,46 @@ async function startPrint(page, target) {
   return firstFrame;
 }
 
-async function captureMedia(page, item, name, artifacts, next) {
+function pixelLuminance(image, column) {
+  const offset = 4 * ((image.height - 1) * image.width + column);
+  const linear = (byte) => {
+    const channel = byte / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  return (
+    0.2126 * linear(image.data[offset]) +
+    0.7152 * linear(image.data[offset + 1]) +
+    0.0722 * linear(image.data[offset + 2])
+  );
+}
+
+function selectionContrast(selected, unselected) {
+  // All three markers paint a bottom stroke. Compare its middle half across item widths
+  // so text, rounded corners and isolated antialiased pixels cannot stand in for the stroke.
+  const samples = Math.floor(Math.min(selected.width, unselected.width) / 2);
+  let minimum = Infinity;
+  for (let index = 0; index < samples; index++) {
+    const fraction = 0.25 + (index + 0.5) / (2 * samples);
+    const on = pixelLuminance(selected, Math.floor(fraction * selected.width));
+    const off = pixelLuminance(unselected, Math.floor(fraction * unselected.width));
+    minimum = Math.min(minimum, (Math.max(on, off) + 0.05) / (Math.min(on, off) + 0.05));
+  }
+  assert.ok(samples > 0, "selection contrast requires two nonempty item crops");
+  return minimum;
+}
+
+async function captureMedia(page, item, neighbour, name, artifacts, printPair) {
   for (const media of ["forced-colours", "print"]) {
     const printing = media === "print";
-    const firstFrame = printing && next ? await startPrint(page, next) : null;
-    const selection = firstFrame === null ? item : next;
+    const [selection, unselected] = printing && printPair ? printPair : [item, neighbour];
+    const firstFrame = printing && printPair ? await startPrint(page, selection) : null;
     await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
     try {
       const state = await selection.locator(marker).evaluate(
         (node, { firstFrame, printing, printSettleLimitMs }) => {
           const style = getComputedStyle(node);
-          const transparent = "rgba(0, 0, 0, 0)";
-          let surface = node.parentElement;
-          while (surface.parentElement && getComputedStyle(surface).backgroundColor === transparent)
-            surface = surface.parentElement;
-          const background = getComputedStyle(surface).backgroundColor;
-          const distinct = (color) => color !== background && color !== transparent;
-          const fill =
-            distinct(style.backgroundColor) && (!printing || style.printColorAdjust === "exact");
-          const stroke = ["borderTop", "borderRight", "borderBottom", "borderLeft", "outline"].some(
-            (edge) => parseFloat(style[edge + "Width"]) > 0 && distinct(style[edge + "Color"]),
-          );
           return {
-            visible: node.checkVisibility({ visibilityProperty: true }) && (fill || stroke),
+            visible: node.checkVisibility({ visibilityProperty: true }),
             still:
               style.opacity === "1" &&
               (style.transform === "none" || new DOMMatrixReadOnly(style.transform).isIdentity),
@@ -211,6 +230,13 @@ async function captureMedia(page, item, name, artifacts, next) {
       );
       assert.deepEqual(state, { visible: true, still: true, issues: [], inFlight: true }, media);
       await page.screenshot({ path: path.join(artifacts, name + "-" + media + ".png") });
+      const selectedPixels = PNG.sync.read(await selection.screenshot({ scale: "css" }));
+      const unselectedPixels = PNG.sync.read(await unselected.screenshot({ scale: "css" }));
+      const contrast = selectionContrast(selectedPixels, unselectedPixels);
+      assert.ok(
+        contrast >= 3,
+        `${name} ${media}: selection stroke contrast ${contrast.toFixed(2)}:1 < 3:1`,
+      );
     } finally {
       await page.emulateMedia({ media: "screen", forcedColors: "none" });
     }
@@ -239,7 +265,11 @@ async function checkScene(page, reportUrl, name, reduced, artifacts) {
     await checkTravel(nav, overview, forecast, "aria-current", reduced),
     await checkTravel(nav, forecast, evidence, "aria-current", reduced),
   ];
-  if (!reduced) await captureMedia(page, evidence, name + "-report", artifacts, overview);
+  if (!reduced)
+    await captureMedia(page, evidence, forecast, name + "-report", artifacts, [
+      overview,
+      section("Changes"),
+    ]);
   const reportRest = await atRest(page);
 
   await page.goto(new URL("#modules/CP-2E", reportUrl).href);
@@ -252,7 +282,7 @@ async function checkScene(page, reportUrl, name, reduced, artifacts) {
   await page.getByRole("list", { name: /^Added annual interest by rate shock/u }).waitFor();
   await page.getByRole("img", { name: /^Floating-rate debt:/u }).waitFor();
   const chart = await checkTravel(rate, figure, table, "aria-pressed", reduced, debt);
-  if (!reduced) await captureMedia(page, table, name + "-chart", artifacts);
+  if (!reduced) await captureMedia(page, table, figure, name + "-chart", artifacts);
   const chartRest = await atRest(page);
 
   await page.goto(new URL("/coverage", reportUrl).href);
@@ -262,7 +292,7 @@ async function checkScene(page, reportUrl, name, reduced, artifacts) {
   const financials = tabs.getByRole("tab", { name: "Financials" });
   await scope.waitFor();
   const underline = await checkTravel(tabs, scope, financials, "aria-selected", reduced);
-  if (!reduced) await captureMedia(page, financials, name + "-tabs", artifacts);
+  if (!reduced) await captureMedia(page, financials, scope, name + "-tabs", artifacts);
   return { report, chart, underline, atRest: [reportRest, chartRest, await atRest(page)] };
 }
 

@@ -4,7 +4,7 @@ import { SPRING } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 
 const ITEM =
-  "relative flex min-h-8 items-center rounded-ds-sm border border-transparent px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11";
+  "relative flex min-h-8 items-center rounded-ds-sm border border-transparent px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 forced-colors:border-[Canvas] max-[480px]:min-h-11";
 const OFF = "text-text-secondary hover:bg-surface-card hover:text-text-primary";
 
 interface Segment {
@@ -50,7 +50,7 @@ export function Segmented({
             layoutDependency={current}
             initial={false}
             transition={SPRING}
-            className="pointer-events-none absolute -inset-px -z-10 rounded-ds-sm border border-border-hairline bg-surface-card print:border-text-primary forced-colors:border-[Highlight] forced-colors:[forced-color-adjust:none]"
+            className="pointer-events-none absolute -inset-px -z-10 rounded-ds-sm border border-border-hairline bg-surface-card print:border-text-primary forced-colors:z-0 forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none]"
           />
         )}
         {segment.label}

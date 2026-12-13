@@ -36,7 +36,7 @@ const getTabStyles = ({ isFocusVisible, isSelected, isHovered }: AriaTabRenderPr
   );
   return {
     underline: cx(
-      "relative rounded-none border-b-2 border-b-transparent outline-focus-ring",
+      "relative rounded-none border-b-2 border-b-transparent outline-focus-ring forced-colors:border-b-[Canvas]",
       state,
     ),
     line: cx(

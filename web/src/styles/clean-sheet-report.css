@@ -293,6 +293,10 @@ html[data-cs-drawer="true"] [role="dialog"] .gap-hatch {
   pointer-events: none;
 }
 @media (forced-colors: active) {
+  .report-nav > a {
+    border-bottom-color: Canvas;
+  }
+
   .report-nav-marker {
     border-color: Highlight;
     forced-color-adjust: none;
