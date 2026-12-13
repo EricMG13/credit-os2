@@ -2050,19 +2050,35 @@ def lead_issues(module: str, text: str) -> tuple[str, ...]:
     )
 
 
-def _gap_row_issues(header: list[str], rows: list[list[str]]) -> Iterator[str]:
-    if header.count("Severity") != 1 or header.count("Gap") != 1:
-        yield "write exactly one Severity column and one Gap title column"
+def _gap_row_issues(header: list[str], rows: list[list[str]], *, name_rows: bool) -> Iterator[str]:
+    # The repair audit treats ASCII quotes as permission to replace the quoted value.
+    table = f"table “{' | '.join(header)}”"
+    severity_count, gap_count = header.count("Severity"), header.count("Gap")
+    if severity_count == gap_count == 0:
+        yield (
+            f"{table}: this section holds gap tables only. Move this table unchanged under "
+            "a `###` heading in the analytical appendix of `## Findings`, leaving the gap "
+            "table as it is"
+        )
+        return
+    if severity_count != 1 or gap_count != 1:
+        defects = " and ".join(
+            f"`{column}` is {'missing' if count == 0 else 'repeated'}"
+            for column, count in (("Severity", severity_count), ("Gap", gap_count))
+            if count != 1
+        )
+        yield f"{table}: write exactly one column headed `Severity` and one headed `Gap`. {defects}"
         return
     severity_at, title_at = header.index("Severity"), header.index("Gap")
+    row_prefix = f"{table}, " if name_rows else ""
     for at, row in enumerate(rows, 1):
         if len(row) != len(header):
-            yield f"row {at}: use {len(header)} cells"
+            yield f"{row_prefix}row {at}: use {len(header)} cells"
             continue
         if row[severity_at] not in GAP_SEVERITIES:
-            yield f"row {at}: Severity must be one of {', '.join(GAP_SEVERITIES)}"
+            yield f"{row_prefix}row {at}: Severity must be one of {', '.join(GAP_SEVERITIES)}"
         if not row[title_at] or row[title_at] in {"–", "—", "-"}:
-            yield f"row {at}: write a non-empty gap title"
+            yield f"{row_prefix}row {at}: write a non-empty gap title in the `Gap` cell"
 
 
 def _is_gap_register(title: str) -> bool:
@@ -2092,6 +2108,10 @@ def gap_severity_issues(module: str, text: str) -> tuple[str, ...]:
         tables = _tables(data)
         if prose and (prose != ["None."] or tables):
             issues.append(f"{where}: write each gap as a table row; use `None.` if there are none.")
-        for header, _, *rows in (table for table in tables if len(table) >= 2):
-            issues.extend(f"{where}: {issue}." for issue in _gap_row_issues(header, rows))
+        checked_tables = [table for table in tables if len(table) >= 2]
+        for header, _, *rows in checked_tables:
+            issues.extend(
+                f"{where}: {issue}."
+                for issue in _gap_row_issues(header, rows, name_rows=len(checked_tables) > 1)
+            )
     return tuple(issues)
