@@ -7,14 +7,14 @@ import { CreditSnapshotReview } from "./recommendationReview";
 type Review = {
   label: string;
   ran: boolean;
-  contradictions: { factor: string; score: string; figures: [string, string] }[];
+  contradictions: { factor: string; level: number; figures: [string, string] }[];
 };
 const LABEL = "proposed · to review";
-const FIGURES: [string, string] = ["CP-2 Liquidity Good", "CP-2D runway 11 months"];
+const FIGURES: [string, string] = ["CP-2 Liquidity level 2", "CP-2D Months to Empty 11"];
 const tripped: Review = {
   label: LABEL,
   ran: true,
-  contradictions: [{ factor: "Liquidity", score: "Good", figures: FIGURES }],
+  contradictions: [{ factor: "Liquidity", level: 2, figures: FIGURES }],
 };
 const clean: Review = { label: "proposed", ran: true, contradictions: [] };
 const notRun: Review = { label: "proposed", ran: false, contradictions: [] };
