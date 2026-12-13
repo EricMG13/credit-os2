@@ -2009,7 +2009,11 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,108,520 to 1,113,058 (+4,538).
 # short_snapshot: 166,592 to 167,977 (+1,385).
 # Deep and custom retain their ceilings.
-# 2026-12-13 (QA root cause S6a, D659/D-S6-3): the CP-2G facility treatment contract (FACILITY_TREATMENT_RULE and the treatment/undrawn sentences of FORECAST_BLOCK) adds +817 chars to every pathway that runs CP-2G; covenant_refinancing rises to 1,175,317, credit_snapshot to 1,678,604 and distressed_restructuring to 1,210,397; the other ceilings hold unchanged.
+# 2026-12-13 (QA root cause S6a, D659/D-S6-3): the CP-2G facility treatment contract
+# (FACILITY_TREATMENT_RULE and the treatment/undrawn sentences of FORECAST_BLOCK) adds +817
+# chars to every pathway that runs CP-2G; covenant_refinancing rises to 1,175,317,
+# credit_snapshot to 1,678,604 and distressed_restructuring to 1,210,397; the other ceilings
+# hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 364_395,
     "deep_credit_assessment": 1_903_059,
