@@ -1,0 +1,18 @@
+{
+  "turn": {
+    "tool_calls": [
+      {
+        "name": "search_source",
+        "call_id": "call-a"
+      },
+      {
+        "name": "search_source",
+        "call_id": "call-b"
+      },
+      {
+        "name": "calculate",
+        "call_id": "call-c"
+      }
+    ]
+  }
+}
