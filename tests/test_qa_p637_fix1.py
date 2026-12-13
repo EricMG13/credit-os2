@@ -500,17 +500,20 @@ def test_d792_driven_array_commands_allow_the_answer(case):
     assert record["unaudited_count"] == 3
 
 
-@pytest.mark.parametrize(
-    ("command", "stdout", "diagnostic"),
-    [
-        ("cat /Users/someone/x", "", "event names a path outside the bundle"),
-        (ARRAY_COMMANDS[1], "Read /Users/someone/x\n", "output names a path outside the bundle"),
-        ("cat /Users/someone/x; " + ARRAY_COMMANDS[1], "", "event names a path outside the bundle"),
-    ],
-)
-def test_d792_positive_outside_path_evidence_still_fails(tmp_path, command, stdout, diagnostic):
-    with pytest.raises(driver.OutsideBundle, match=diagnostic + ": /Users/someone/x"):
-        driver._check_command(command, stdout, tmp_path, tmp_path)
+def test_d792_positive_outside_path_evidence_still_fails(tmp_path):
+    with pytest.raises(
+        driver.OutsideBundle, match="output names a path outside the bundle: /Users/someone/x"
+    ):
+        driver._check_command(ARRAY_COMMANDS[1], "Read /Users/someone/x\n", tmp_path, tmp_path)
+
+
+def _assert_suspect(bundle, command, path):
+    item = command_output("suspect", "", "")["item"]
+    item["command"] = command
+    record = driver.Telemetry()
+    driver._audit_item(item, bundle, record, completed=True)
+    assert path in record.outside_path_suspects
+    assert not record.blocked_read
 
 
 @pytest.mark.parametrize(
@@ -520,11 +523,12 @@ def test_d792_positive_outside_path_evidence_still_fails(tmp_path, command, stdo
         ('for i in 1; do f=(input-$i/*.md); head "$f[1]"; done; cat /Users/x/s', "/Users/x/s"),
         ("f=(input-1/*.md); cat ~/report.txt", "~/report.txt"),
         ("/bin/zsh -lc 'f=(input-1/*.md); cat ~/report.txt'", "~/report.txt"),
+        ("cat /Users/someone/x", "/Users/someone/x"),
+        ("cat /Users/someone/x; " + ARRAY_COMMANDS[1], "/Users/someone/x"),
     ],
 )
-def test_d792_outside_operand_after_array_still_fails(tmp_path, command, path):
-    with pytest.raises(driver.OutsideBundle, match=f"outside the bundle: {path}"):
-        driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=[])
+def test_d822_reports_outside_operands_with_or_without_array(tmp_path, command, path):
+    _assert_suspect(tmp_path, command, path)
 
 
 @pytest.mark.parametrize("operand", ['"~/example.md"', "'~/example.md'", r"\~/example.md"])
@@ -643,6 +647,7 @@ def _d803_saved_event(tmp_path, command, stdout):
 def test_d803_saved_tool_execution_is_allowed(tmp_path, command):
     result = _d803_saved_event(tmp_path, command, "Synthetic PDF\n")
     assert result.returncode == 0, output(result)
+    assert not json.loads(result.stdout or "{}").get("outside_path_suspects")
 
 
 def test_d803_command_v_can_report_a_tool_path(tmp_path):
@@ -700,10 +705,10 @@ def test_d803_saved_tool_path_in_output_is_allowed(tmp_path):
         ("f=(input-7/*.pdf); cat /usr/local/lib/x", "", "/usr/local/lib/x"),
     ],
 )
-def test_d803_saved_tool_data_paths_are_refused(tmp_path, command, stdout, path):
+def test_d803_saved_tool_data_paths_are_suspects(tmp_path, command, stdout, path):
     result = _d803_saved_event(tmp_path, command, stdout)
-    assert result.returncode == 2, output(result)
-    assert f"names a path outside the bundle: {path}" in output(result)
+    assert result.returncode == 0, output(result)
+    assert path in json.loads(result.stdout)["outside_path_suspects"]
 
 
 def write_html(case):
@@ -821,26 +826,25 @@ def test_rerev4_extract_requires_known_sources_folder(case, capsys):
 
 
 @pytest.mark.parametrize(
-    ("command", "diagnostic"),
+    ("command", "path"),
     [
-        ("f=(input-1/*.md); cat ../../s", r"\.\./\.\./s"),
+        ("f=(input-1/*.md); cat ../../s", "../../s"),
         ("f=(input-1/*.md); cd; cat x", "cd"),
-        ("cd -- ..; cat x", "cd|outside the bundle"),
+        ("cd -- ..; cat x", "cd"),
         ("f=(input-1/*.md); cat <~/x", "~/x"),
         ("f=(input-1/*.md); /bin/zsh -lc 'cat ~/x'", "~/x"),
         ("f=(input-1/*.md); grep -f/Users/x/p a", "/Users/x/p"),
         ('cat /Library/Preferences/x.plist "$X"', "/Library/Preferences/x.plist"),
-        ('cat /V*/example.txt "$X"', "unverifiable"),
-        ('cat / "$X"', "outside the bundle: /"),
-        ('cat ../example.txt "$X"', r"\.\."),
-        ("echo $Y; cd /; cat Library/x", "cd"),
+        ('cat /V*/example.txt "$X"', "/V*/example.txt"),
+        ('cat / "$X"', "/"),
+        ('cat ../example.txt "$X"', ".."),
+        ("echo $Y; cd /; cat Library/x", "/"),
         (r"f=(a/*); cat \/Users/x", "/Users/x"),
         ("X=~/x; f=(a/*)", "~/x"),
     ],
 )
-def test_rerev4_unaudited_commands_still_refuse_outside_evidence(tmp_path, command, diagnostic):
-    with pytest.raises(driver.OutsideBundle, match=diagnostic):
-        driver._check_command(command, "", tmp_path, tmp_path)
+def test_rerev4_commands_record_outside_text_suspects(tmp_path, command, path):
+    _assert_suspect(tmp_path, command, path)
 
 
 def test_rerev4_audits_executable_segment_after_array(tmp_path):
@@ -879,20 +883,14 @@ def test_rerev4_unaudited_python_denial_fails(tmp_path, line):
     ],
 )
 def test_rerev4_only_masks_unmodified_subprocess_list_arguments(tmp_path, statement):
-    with pytest.raises(
-        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
-    ):
-        driver._check_command(
-            _d803_python("import subprocess\n" + statement), "", tmp_path, tmp_path
-        )
+    _assert_suspect(
+        tmp_path, _d803_python("import subprocess\n" + statement), "/opt/homebrew/bin/pdftotext"
+    )
 
 
 def test_rerev4_subprocess_executable_requires_import(tmp_path):
     command = _d803_python('subprocess.run(["/opt/homebrew/bin/pdftotext"])')
-    with pytest.raises(
-        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
-    ):
-        driver._check_command(command, "", tmp_path, tmp_path)
+    _assert_suspect(tmp_path, command, "/opt/homebrew/bin/pdftotext")
 
 
 @pytest.mark.parametrize(
@@ -917,8 +915,7 @@ def test_rr5_unaudited_tool_path_only_as_first_word(tmp_path, command, outside):
         )
         assert unaudited == [command]
     else:
-        with pytest.raises(driver.OutsideBundle, match=f"outside the bundle: {outside}"):
-            driver._check_command(command, "", tmp_path, tmp_path)
+        _assert_suspect(tmp_path, command, outside)
 
 
 @pytest.mark.parametrize(
@@ -952,10 +949,7 @@ def test_rr5_unaudited_tool_path_only_as_first_word(tmp_path, command, outside):
     ],
 )
 def test_rr5_masking_requires_one_list_and_allowed_keywords(tmp_path, script):
-    with pytest.raises(
-        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
-    ):
-        driver._check_command(_d803_python(script), "", tmp_path, tmp_path)
+    _assert_suspect(tmp_path, _d803_python(script), "/opt/homebrew/bin/pdftotext")
 
 
 def test_rr5_unaudited_eperm_denial_fails(tmp_path):
@@ -976,34 +970,94 @@ LIVE_AWK_COMMAND = (
 LIVE_BRACE_COMMAND = "/bin/zsh -lc 'wc -c input-{2,3,4}/*.txt | sort -nr | head -10'"
 
 
-def _check_saved_command(tmp_path, command):
-    event = command_output("live2", "", "")
+def _check_saved_command(tmp_path, command, stdout=""):
+    event = command_output("live2", "", stdout)
     event["item"]["command"] = command
     events = tmp_path / "events.jsonl"
     events.write_text(json.dumps(event) + "\n", encoding="utf-8")
     return driver_cli("--check-events", str(events), "--bundle-root", str(tmp_path))
 
 
-def test_live2_saved_awk_separator_is_not_a_path(tmp_path):
-    result = _check_saved_command(tmp_path, LIVE_AWK_COMMAND)
+@pytest.mark.parametrize(
+    ("command", "stdout", "suspect"),
+    [
+        (
+            '''/bin/zsh -lc "awk '"'/^=== PDF PAGE/ {n++} END {print n}'"' input-1/x.txt"''',
+            "1\n",
+            "/",
+        ),
+        (LIVE_AWK_COMMAND, "1 input-1\n", "/"),
+        (LIVE_BRACE_COMMAND, "10 input-2/a.txt\n", "/*.txt"),
+        ("diff =(sort input-1/a.txt) =(sort input-1/b.txt)", "", None),
+        ("cat /etc/hosts", "", "/etc/hosts"),
+        ("cat ~/outside; cat /etc/hosts; cat /Users/x/y", "", "/Users/x/y"),
+    ],
+    ids=[
+        "arcc-awk",
+        "awk-pipeline",
+        "brace-list",
+        "process-substitution",
+        "literal",
+        "next-segment",
+    ],
+)
+def test_d822_saved_command_text_is_advisory(tmp_path, command, stdout, suspect):
+    result = _check_saved_command(tmp_path, command, stdout)
     assert result.returncode == 0, output(result)
+    record = json.loads(result.stdout or "{}")
+    assert not record.get("blocked_read")
+    if suspect is not None:
+        assert suspect in record.get("outside_path_suspects", [])
+
+
+def test_d822_saved_literal_denial_is_still_a_blocked_read(tmp_path):
+    path = "/Users/x/y"
+    result = _check_saved_command(tmp_path, f"cat {path}", f"cat: {path}: Operation not permitted")
+    assert result.returncode == 0, output(result)
+    record = json.loads(result.stdout)
+    assert record["blocked_read"] == [path]
+    assert not record.get("outside_path_suspects")
+
+
+def test_d822_saved_function_declaration_remains_unaudited(tmp_path):
+    command = "summarize () { cat REQUEST.md; }; summarize"
+    result = _check_saved_command(tmp_path, command)
+    assert result.returncode == 0, output(result)
+    assert json.loads(result.stdout)["unaudited_commands"] == [command]
+
+    result = _check_saved_command(tmp_path, command, "cat: REQUEST.md: Operation not permitted")
+    assert result.returncode == 2, output(result)
+    assert "unaudited command reports a denied read" in output(result)
 
 
 @pytest.mark.parametrize(
-    "command",
+    ("command", "stdout", "diagnostic"),
     [
-        "awk -F / '{print $1}' REQUEST.md",
-        "cut -d/ -f1 REQUEST.md",
-        "cut -d / -f1 REQUEST.md",
-        "sort -t/ -k2 REQUEST.md",
-        "sort -t / -k2 REQUEST.md",
-        "tool --sep=/ REQUEST.md",
-        "tool --field-separator=/ REQUEST.md",
-        "tool --delimiter=/ REQUEST.md",
+        (
+            "cat ${DOCUMENT}/report.txt",
+            "cat: /Users/x/report.txt: Operation not permitted",
+            "unaudited command reports a denied read",
+        ),
+        ("cat REQUEST.md", "Read /Users/other/file", "output names a path outside the bundle"),
     ],
+    ids=["unaudited-denial", "outside-output"],
 )
-def test_live2_slash_separator_operands_are_allowed(tmp_path, command):
-    driver._check_command(command, "", tmp_path, tmp_path)
+def test_d822_saved_output_evidence_still_fails(tmp_path, command, stdout, diagnostic):
+    result = _check_saved_command(tmp_path, command, stdout)
+    assert result.returncode == 2, output(result)
+    assert diagnostic in output(result)
+
+
+def test_d822_driven_call_records_command_text_suspects(case):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events[-2:-2] = [command_output("offline", "cat /etc/hosts", "")]
+    result = case.drive(replies=[{"events": events}])
+    assert result.returncode == 0, output(result)
+    suspect, *clean = case.records
+    assert suspect["outside_path_suspects"] == ["/etc/hosts"]
+    assert suspect["blocked_read"] == []
+    assert clean
+    assert all(record["outside_path_suspects"] == [] for record in clean)
 
 
 @pytest.mark.parametrize(
@@ -1018,10 +1072,8 @@ def test_live2_slash_separator_operands_are_allowed(tmp_path, command):
         ("cat {x,/Library/y}", "/Library/y"),
     ],
 )
-def test_live2_absolute_operands_are_refused(tmp_path, command, path):
-    with pytest.raises(driver.OutsideBundle) as error:
-        driver._check_command(command, "", tmp_path, tmp_path)
-    assert str(error.value).endswith(f"outside the bundle: {path}")
+def test_live2_absolute_operands_are_suspects(tmp_path, command, path):
+    _assert_suspect(tmp_path, command, path)
 
 
 def test_live2_saved_relative_brace_list_is_unaudited(tmp_path):
@@ -1050,8 +1102,7 @@ def test_live2_saved_relative_brace_list_is_unaudited(tmp_path):
     ],
 )
 def test_rr6_raw_tool_exemption_requires_the_complete_first_word(tmp_path, command):
-    with pytest.raises(driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/jq"):
-        driver._check_command(command, "", tmp_path, tmp_path)
+    _assert_suspect(tmp_path, command, "/opt/homebrew/bin/jq")
 
 
 @pytest.mark.parametrize(
@@ -1087,10 +1138,7 @@ def test_rr6_literal_tool_as_first_word_remains_allowed(tmp_path, command):
     ids=["alias", "from-import", "from-submodule", "attribute"],
 )
 def test_rr6_subprocess_aliasing_disables_masking(tmp_path, script):
-    with pytest.raises(
-        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
-    ):
-        driver._check_command(_d803_python(script), "", tmp_path, tmp_path)
+    _assert_suspect(tmp_path, _d803_python(script), "/opt/homebrew/bin/pdftotext")
 
 
 @pytest.mark.parametrize(
@@ -1109,25 +1157,7 @@ def test_rr6_subprocess_aliasing_disables_masking(tmp_path, script):
     ],
 )
 def test_rr7_root_is_audited_after_non_separator_flags(tmp_path, command):
-    with pytest.raises(driver.OutsideBundle, match=r"outside the bundle: /$"):
-        driver._check_command(command, "", tmp_path, tmp_path)
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "/usr/bin/awk -F / REQUEST.md",
-        "gawk -F / REQUEST.md",
-        "mawk -F / REQUEST.md",
-        "cut --delimiter / -f1 REQUEST.md",
-        "paste -d / REQUEST.md",
-        "paste --delimiters / REQUEST.md",
-        "sort --field-separator / REQUEST.md",
-        "join -t / REQUEST.md",
-    ],
-)
-def test_rr7_separated_slash_is_allowed_for_the_matching_executable(tmp_path, command):
-    driver._check_command(command, "", tmp_path, tmp_path)
+    _assert_suspect(tmp_path, command, "/")
 
 
 @pytest.mark.parametrize(
@@ -1140,24 +1170,15 @@ def test_rr7_separated_slash_is_allowed_for_the_matching_executable(tmp_path, co
     ],
 )
 def test_rr7_expansion_does_not_hide_an_absolute_path(tmp_path, operand):
-    with pytest.raises(driver.OutsideBundle, match=r"outside the bundle: /etc/audit-fixture"):
-        driver._check_command(f"cat {operand}", "", tmp_path, tmp_path)
-
-
-def test_rr7_attached_separator_passes_raw_scan_with_relative_brace_list(tmp_path):
-    command = "awk -F/ '{print $1}' input-{2,3,4}/*.txt"
-    unaudited = []
-    driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=unaudited)
-    assert unaudited == [command]
+    _assert_suspect(tmp_path, f"cat {operand}", "/etc/audit-fixture")
 
 
 @pytest.mark.parametrize("loop", ["for", "foreach"])
 def test_rr7_multivariable_loop_list_audits_tool_as_data(tmp_path, loop):
     suffix = "; end" if loop == "foreach" else ""
-    with pytest.raises(driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/jq"):
-        driver._check_command(
-            f"{loop} a b (/opt/homebrew/bin/jq) cat $a{suffix}", "", tmp_path, tmp_path
-        )
+    _assert_suspect(
+        tmp_path, f"{loop} a b (/opt/homebrew/bin/jq) cat $a{suffix}", "/opt/homebrew/bin/jq"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1182,8 +1203,7 @@ def test_rr7_short_loop_body_has_its_own_executable(tmp_path, command):
     ],
 )
 def test_rr7_short_loop_keeps_auditing_list_and_body_operands(tmp_path, command, path):
-    with pytest.raises(driver.OutsideBundle, match=f"outside the bundle: {path}"):
-        driver._check_command(command, "", tmp_path, tmp_path)
+    _assert_suspect(tmp_path, command, path)
 
 
 def test_rr7_subprocess_class_pattern_disables_masking(tmp_path):
@@ -1193,57 +1213,7 @@ def test_rr7_subprocess_class_pattern_disables_masking(tmp_path):
         "    case Wrapper(subprocess=captured): pass\n"
         'subprocess.run(["/opt/homebrew/bin/pdftotext"])'
     )
-    with pytest.raises(
-        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
-    ):
-        driver._check_command(_d803_python(script), "", tmp_path, tmp_path)
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "cat .{.,x}/secret",
-        "cat ..{a,}/secret.txt",
-        "cat .{a,.}/secret.txt",
-        "cat .{a,}.{b,}/secret.txt",
-        "grep -f{x,..}/etc/passwd REQUEST.md",
-        "awk -{F1,f}/etc/passwd",
-        "grep -{e1,f}/etc/passwd REQUEST.md",
-        "cat if{a,=}/etc/passwd",
-        "cat {x,}/etc/passwd",
-        "cat ${u}/etc/passwd",
-        "cat $a[1]/etc/passwd",
-        "cat ..{x,}/etc/passwd",
-        "cat " + "/".join(["..{x,}"] * 10) + "/etc/passwd",
-        "cat " + "/".join([".{x,.}"] * 10) + "/etc/passwd",
-        "head -c 200 "
-        + "/".join(["..{x,}"] * 10)
-        + "/Library/Preferences/SystemConfiguration/preferences.plist",
-        "cat ?{.,x}/s",
-        "cat *{.,x}/s",
-    ],
-)
-def test_rr8_raw_brace_scan_refuses_outside_operands(tmp_path, command):
-    with pytest.raises(driver.OutsideBundle):
-        driver._check_command(command, "", tmp_path, tmp_path)
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        'sort() { ls -d "$@" }; sort -t /',
-        'cut() { ls -d "$@"; }; cut -d /',
-        'awk() { find "$2" -name "*.pem"; }; awk -F / x',
-        'sort() { ls -d "$@" }; sort -t /\n',
-        "hash sort=/bin/ls; sort -t /",
-        r'eval "sort(){ ls -d \"\$@\"; }"; sort -t /',
-        'function sort { ls -d "$@" }; sort -t /',
-        'awk() { ls -d "${1#-F}"; }; awk -F/ input-{2,3}',
-    ],
-)
-def test_rr8_rebinding_disables_separator_exemptions(tmp_path, command):
-    with pytest.raises(driver.OutsideBundle):
-        driver._check_command(command, "", tmp_path, tmp_path)
+    _assert_suspect(tmp_path, _d803_python(script), "/opt/homebrew/bin/pdftotext")
 
 
 @pytest.mark.parametrize(
@@ -1257,8 +1227,8 @@ def test_rr8_rebinding_disables_separator_exemptions(tmp_path, command):
     ],
 )
 def test_rr8_loop_operands_keep_their_position(tmp_path, command):
-    with pytest.raises(driver.OutsideBundle):
-        driver._check_command(command, "", tmp_path, tmp_path)
+    path = "/usr/local/bin/npm" if "npm" in command else "/opt/homebrew/bin/jq"
+    _assert_suspect(tmp_path, command, path)
 
 
 @pytest.mark.parametrize(

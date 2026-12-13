@@ -228,8 +228,8 @@ def test_ak48_check_events_guards_the_bundle_boundary(case, outside):
     events = FIXTURES / ("outside-read.jsonl" if outside else "bundle-read.jsonl")
     result = driver_cli("--check-events", str(events), "--bundle-root", str(bundle))
     if outside:
-        assert result.returncode != 0, output(result)
-        assert "/Users/x/other.txt" in output(result)
+        assert result.returncode == 0, output(result)  # D822
+        assert json.loads(result.stdout)["outside_path_suspects"] == ["/Users/x/other.txt"]  # D822
     else:
         assert result.returncode == 0, output(result)
 

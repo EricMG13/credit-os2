@@ -48,10 +48,6 @@ def test_permission_warning_is_logged_and_refuses_answer(tmp_path, monkeypatch, 
     ("command", "stdout", "diagnostic"),
     [
         ("cat REQUEST.md", "Listed file: /Users/example/other.txt\n", "/Users/example/other.txt"),
-        ("bash -lc 'cat /Users/example/other.txt'", "", "/Users/example/other.txt"),
-        ("sh -c 'cat /Users/example/other.txt'", "", "/Users/example/other.txt"),
-        ("cat ~/report.txt", "", "~/report.txt"),
-        ("cd", "", "cd"),
     ],
 )
 def test_saved_events_refuse_unverified_paths(tmp_path, command, stdout, diagnostic):
@@ -64,6 +60,29 @@ def test_saved_events_refuse_unverified_paths(tmp_path, command, stdout, diagnos
     result = driver_cli("--check-events", str(path), "--bundle-root", str(bundle))
     assert result.returncode != 0, output(result)
     assert diagnostic in output(result)
+
+
+@pytest.mark.parametrize(
+    ("command", "suspect"),
+    [
+        ("bash -lc 'cat /Users/example/other.txt'", "/Users/example/other.txt"),  # D822
+        ("sh -c 'cat /Users/example/other.txt'", "/Users/example/other.txt"),  # D822
+        ("cat ~/report.txt", "~/report.txt"),  # D822
+        ("cd", "cd"),  # D822
+        ("/bin/zsh -lc 'builtin cd; cat REQUEST.md'", "cd"),  # D822
+        ("/bin/zsh -lc '{ cd; cat REQUEST.md; }'", "cd"),  # D822
+        ("/bin/zsh -lc 'if true; then cd; fi; cat REQUEST.md'", "cd"),  # D822
+        ("/bin/zsh -lc 'grep -f/Users/x/p input-1/a.md'", "/Users/x/p"),  # D822
+    ],
+)
+def test_saved_events_report_command_text_suspects(tmp_path, command, suspect):
+    event = command_output("item_2", command, "")
+    event["item"]["command"] = command
+    path = tmp_path / "events.jsonl"
+    path.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    result = driver_cli("--check-events", str(path), "--bundle-root", str(tmp_path))
+    assert result.returncode == 0, output(result)  # D822
+    assert suspect in json.loads(result.stdout)["outside_path_suspects"]  # D822
 
 
 # D792/D798: unverifiable construct is logged as unaudited, not a failure
@@ -127,9 +146,6 @@ def test_saved_denied_read_emits_a_blocked_read_record(tmp_path):
         ("sed -n '/Revenue/,/EBITDA/p' input-1/a.md", "", ""),
         ("awk '{print $NF}' input-1/a.md", "", ""),
         ('for f in input-1/*.md; do wc -l "$f"; done', "", ""),
-        ("builtin cd; cat REQUEST.md", "", "cd"),
-        ("{ cd; cat REQUEST.md; }", "", "cd"),
-        ("if true; then cd; fi; cat REQUEST.md", "", "cd"),
         # D792/D798: unverifiable construct is logged as unaudited, not a failure
         (r"cat $'\x2fUsers\x2fx'", "", ""),
         # D792/D798: unverifiable construct is logged as unaudited, not a failure
@@ -139,7 +155,6 @@ def test_saved_denied_read_emits_a_blocked_read_record(tmp_path):
             "cat: /Users/x: Operation not permitted",
             "/Users/x: Operation not permitted",
         ),
-        ("grep -f/Users/x/p input-1/a.md", "", "/Users/x/p"),
         ("cat REQUEST.md", "error at /private/var/db/x\n", "/private/var/db/x"),
         ("cat /Users/x/y", "Operation not permitted", "/Users/x/y"),
         (
@@ -169,23 +184,26 @@ def test_event_audit_matches_shell_paths_and_denials(tmp_path, command, stdout, 
 
 
 @pytest.mark.parametrize(
-    ("command", "diagnostic"),
+    ("command", "suspect"),
     [
-        ("cat //Volumes/Example/file.txt", "/Volumes/Example/file.txt"),
-        ("grep -f//Volumes/Example/patterns REQUEST.md", "/Volumes/Example/patterns"),
-        ("INPUT=///Volumes/Example/file.txt cat REQUEST.md", "/Volumes/Example/file.txt"),
-        ("cat < //Volumes/Example/file.txt", "/Volumes/Example/file.txt"),
-        ("ls //", "outside the bundle: /"),
-        ("cat /V*/Example/file.txt", "unverifiable"),
-        ("cat /[V]olumes/Example/file.txt", "unverifiable"),
-        ("cat /?olumes/Example/file.txt", "unverifiable"),
-        ("nice sh -ce 'cd / && cat example.txt'", "cd"),
-        ("cat file:///Volumes/Example/file.txt", "unverifiable"),
+        ("cat //Volumes/Example/file.txt", "/Volumes/Example/file.txt"),  # D822
+        ("grep -f//Volumes/Example/patterns REQUEST.md", "/Volumes/Example/patterns"),  # D822
+        ("INPUT=///Volumes/Example/file.txt cat REQUEST.md", "/Volumes/Example/file.txt"),  # D822
+        ("cat < //Volumes/Example/file.txt", "/Volumes/Example/file.txt"),  # D822
+        ("ls //", "/"),  # D822
+        ("cat /V*/Example/file.txt", "/V*/Example/file.txt"),  # D822
+        ("cat /[V]olumes/Example/file.txt", "/[V]olumes/Example/file.txt"),  # D822
+        ("cat /?olumes/Example/file.txt", "/?olumes/Example/file.txt"),  # D822
+        ("nice sh -ce 'cd / && cat example.txt'", "/"),  # D822
+        ("cat file:///Volumes/Example/file.txt", "file:///Volumes/Example/file.txt"),  # D822
     ],
 )
-def test_operand_audit_refuses_unverified_paths(tmp_path, command, diagnostic):
-    with pytest.raises(driver.OutsideBundle, match=diagnostic):
-        driver._check_command(command, "", tmp_path, tmp_path)
+def test_operand_audit_reports_path_suspects(tmp_path, command, suspect):
+    item = command_output("item_2", command, "")["item"]  # D822
+    item["command"] = command  # D822
+    record = driver.Telemetry()  # D822
+    driver._audit_item(item, tmp_path, record, completed=True)  # D822
+    assert suspect in record.outside_path_suspects  # D822
 
 
 def test_operand_audit_reports_unaudited_path(tmp_path):

@@ -43,7 +43,7 @@ SHELL_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 OPAQUE_GROUP_OPENERS = {"opaque_open", "short_loop_open"}
 # Recognize operators before shlex removes quoting. A quoted "|" remains an operand.
 SHELL_LEXEME = re.compile(
-    r"""(?P<space>[ \t\r]+)|(?P<opaque_open>[<>=]\()|"""
+    r"""(?P<space>[ \t\r]+)|(?P<opaque_open>[<>=]\(|\((?=[ \t]*\)))|"""
     rf"""(?P<short_loop_open>(?:for|foreach)(?:[ \t]+{SHELL_NAME})+[ \t]*\()|"""
     r"""(?P<redirect>(?:\d+|&)?(?:<<<|<<-?|<>&?|<&|<|>>[!|]?|>[!|&]?))|"""
     r"""(?P<separator>\|[|&]?|&&?|[;\n()])|"""
@@ -122,28 +122,6 @@ PATH_CHARS = r"""[^\s'"<>()\[\]{}|;,\x60:]"""
 UNSPACED_PATH = rf"/(?!/){PATH_CHARS}+"
 PATH_TOKEN = re.compile(rf"{PATH_BOUNDARY}({UNSPACED_PATH})")
 GLUED_OPTION = re.compile(r"^-[A-Za-z]+(?=/)")
-ATTACHED_SLASH_SEPARATORS = {"-F/", "-d/", "-t/", "--sep=/", "--field-separator=/", "--delimiter=/"}
-SEPARATED_SLASH_OPTIONS = {
-    "awk": {"-F"},
-    "gawk": {"-F"},
-    "mawk": {"-F"},
-    "cut": {"-d", "--delimiter"},
-    "paste": {"-d", "--delimiters"},
-    "sort": {"-t", "--field-separator"},
-    "join": {"-t"},
-}
-RAW_ATTACHED_SEPARATOR = re.compile(
-    rf"(?<!\S)(?:{'|'.join(map(re.escape, sorted(ATTACHED_SLASH_SEPARATORS)))})(?=\s|$)"
-)
-NON_BRACE_BRANCH = r"""\s$/{}'"\x60\\;|&()<>"""
-BRACE_HEAD_STOP = r"""\s=:,;'"<>()\[\]{}|&\x60/\\"""
-RAW_BRACE_LIST = re.compile(
-    rf"{SHELL_QUOTED_OR_ESCAPED.pattern}|(?:^|(?<=[{BRACE_HEAD_STOP}]))"
-    rf"(?P<head>[^{BRACE_HEAD_STOP}]*)\{{(?P<branches>[^{NON_BRACE_BRANCH}]*,[^{NON_BRACE_BRANCH}]*)\}}"
-)
-NAME_REBINDING = re.compile(
-    r"\(\s*\)|(?:^|(?<=[\s;&|(){}]))(?:function|hash|eval|autoload)(?=[\s;&|()]|$)"
-)
 PARENT_COMPONENT = re.compile(r"(?:^|/)\.\.(?:/|$)")
 RAW_SEPARATOR = r"""[\s=:,;'"<>()\[\]{}|&\x60]"""
 RAW_BOUNDARY = rf"(?:^|(?<={RAW_SEPARATOR}))"
@@ -269,6 +247,7 @@ class Telemetry:
     truncated_outputs: list[TruncatedOutput] = field(default_factory=list)
     blocked_read: list[str] = field(default_factory=list)
     unaudited_commands: list[str] = field(default_factory=list)
+    outside_path_suspects: list[str] = field(default_factory=list)
     events_file: str | None = None
 
 
@@ -286,6 +265,10 @@ class TruncatedRead(ValueError):
 
 class OutsideBundle(ValueError):
     """An event names a path that cannot be verified inside the bundle."""
+
+    def __init__(self, message: str, *, path: str | None = None) -> None:
+        super().__init__(message)
+        self.path = path
 
 
 class UnverifiableCommand(OutsideBundle):
@@ -571,6 +554,7 @@ class CommandAudit:
     bundle: Path
     cwds: set[Path]
     outside: set[str]
+    suspects: set[str] = field(default_factory=set)
     loop_vars: list[str] = field(default_factory=list)
     compound: bool = False
     executable_context: bool = True
@@ -582,7 +566,9 @@ def _unverifiable(construct: str) -> UnverifiableCommand:
 
 
 def _outside_operand(raw: str) -> OutsideBundle:
-    return OutsideBundle(f"Codex command names an unverifiable path outside the bundle: {raw}")
+    return OutsideBundle(
+        f"Codex command names an unverifiable path outside the bundle: {raw}", path=raw
+    )
 
 
 def _expansions(word: str) -> str | None:
@@ -601,7 +587,7 @@ def _expansions(word: str) -> str | None:
         elif not quote and char in "'\"":
             quote = char
         elif not quote and char == "~":
-            raise _outside_operand(word)
+            raise _outside_operand(word[index:])
         elif _shell_hazard(word, index, quote):
             raise _unverifiable(word)
     return None
@@ -714,10 +700,6 @@ def _checked_word(raw: str, audit: CommandAudit) -> str:
 def _audit_script(script: str, audit: CommandAudit) -> None:
     seen_command = False
     script = _join_shell_lines(script)
-    if NAME_REBINDING.search(SHELL_QUOTED_OR_ESCAPED.sub(" ", script)):
-        _check_raw_command_paths(script, audit.bundle, separators=False)
-        audit.unaudited = True
-        return
     try:
         for words, redirects, raw, opaque in _segments(script):
             if not (words or redirects or opaque):
@@ -726,24 +708,27 @@ def _audit_script(script: str, audit: CommandAudit) -> None:
             seen_command = True
             _audit_shell_segment(words, redirects, raw, opaque, audit)
     except UnverifiableCommand:
-        _check_raw_command_paths(script, audit.bundle)
-        audit.unaudited = True
+        _audit_shell_segment([], [], script, True, audit)
 
 
 def _audit_shell_segment(
     words: list[str], redirects: list[str], raw: str, opaque: bool, audit: CommandAudit
 ) -> None:
-    if not opaque:
-        try:
-            for target in redirects:
-                _audit_operand(_checked_word(target, audit), target, audit)
-            _audit_segment(words, audit)
-        except UnverifiableCommand:
-            opaque = True
-    if not opaque:
-        return
-    _check_raw_command_paths(raw, audit.bundle)
-    audit.unaudited = True
+    try:
+        if not opaque:
+            try:
+                for target in redirects:
+                    _audit_operand(_checked_word(target, audit), target, audit)
+                _audit_segment(words, audit)
+                return
+            except UnverifiableCommand:
+                pass  # The raw scan below records the unaudited segment.
+        audit.unaudited = True
+        _check_raw_command_paths(raw, audit.bundle)
+    except OutsideBundle as error:
+        if isinstance(error, UnverifiableCommand) or error.path is None:
+            raise
+        audit.suspects.add(error.path)
 
 
 def _command_start(raw_words: list[str], audit: CommandAudit) -> list[str]:
@@ -834,12 +819,12 @@ def _audit_set(args: list[str]) -> None:
 
 def _audit_cd(args: list[str], audit: CommandAudit) -> None:
     if not args:
-        raise OutsideBundle("Codex cd without a target defaults to the home directory")
+        raise OutsideBundle("Codex cd without a target defaults to the home directory", path="cd")
     if len(args) != 1 or not args[0] or re.search(r"^-|[$*?\[\]]", args[0]):
         raise _unverifiable("cd without one literal bundle target")
     targets = {(cwd / args[0]).resolve() for cwd in audit.cwds}
     if any(not target.is_relative_to(audit.bundle) for target in targets):
-        raise OutsideBundle(f"Codex cd target is outside the bundle: {args[0]}")
+        raise OutsideBundle(f"Codex cd target is outside the bundle: {args[0]}", path=args[0])
     audit.cwds.update(targets)
 
 
@@ -858,7 +843,7 @@ def _audit_operands(
         is_tool = (
             audit.executable_context and index == executable and TOOL_EXECUTABLE.fullmatch(word)
         )
-        if index and not is_tool and not _slash_separator(words, index, executable):
+        if index and not is_tool:
             operand = (
                 _mask_python_tools(word) if python_script and index == executable + 2 else word
             )
@@ -872,6 +857,7 @@ def _audit_operands(
                     audit.bundle,
                     set(audit.cwds),
                     audit.outside,
+                    suspects=audit.suspects,
                     executable_context=audit.executable_context and index == executable,
                 )
                 _audit_script(script[0], nested)
@@ -882,16 +868,6 @@ def _audit_operands(
             if index == 0:
                 raise _unverifiable(f"{word} without a -c script")
         index += 1
-
-
-def _slash_separator(words: list[str], index: int, executable: int) -> bool:
-    word = words[index]
-    separator = word in ATTACHED_SLASH_SEPARATORS or (
-        word == "/"
-        and index > executable + 1
-        and words[index - 1] in SEPARATED_SLASH_OPTIONS.get(Path(words[executable]).name, ())
-    )
-    return separator and index > executable and "--" not in words[executable + 1 : index]
 
 
 def _mask_python_tools(script: str) -> str:
@@ -1030,7 +1006,7 @@ def _check_operand_glob(raw: str, path: str, bundle: Path) -> None:
     if not (glob := GLOB_CHAR.search(shape)):
         return
     if path.startswith("/") and _absolute_glob_escapes(path, glob.start(), bundle):
-        raise _outside_operand(raw)
+        raise _outside_operand(path)
     if any(
         part.startswith(".") and part != ".." and fnmatchcase("..", part)
         for part in shape.split("/")
@@ -1059,9 +1035,12 @@ def _audit_operand(word: str, raw: str, audit: CommandAudit) -> None:
         raise _unverifiable("CDPATH=")
     path = value if equals and (key.startswith("-") or key.isidentifier()) else operand
     if path.casefold().startswith("file://"):
-        raise _outside_operand(raw)
+        raise _outside_operand(path)
     _check_operand_glob(raw, path, audit.bundle)
     if path.startswith("/"):
+        # A slash before an anchored expression can be a pattern delimiter.
+        if path.startswith("/^"):
+            audit.suspects.add("/")
         _audit_absolute(path, audit)
         return
     # Keep checks for literal paths embedded in tool arguments, such as a
@@ -1082,29 +1061,12 @@ def _output_path_pattern(bundle: Path) -> re.Pattern[str]:
     return re.compile(rf"{PATH_BOUNDARY}({exact_prefix}|{UNSPACED_PATH})")
 
 
-def _reduce_brace_list(match: re.Match[str]) -> str:
-    if match["branches"] is None:
-        return match[0]
-    head = match["head"]
-    branches = match["branches"].split(",")
-    if re.match(r"[A-Za-z0-9_*]", head) and all(
-        re.fullmatch(r"[A-Za-z0-9_]*", branch) for branch in branches
-    ):
-        return head + branches[0]
-    if "." in match[0]:
-        raise _outside_operand(match[0])
-    return match[0]
-
-
-def _check_raw_command_paths(command: str, bundle: Path, *, separators: bool = True) -> None:
+def _check_raw_command_paths(command: str, bundle: Path) -> None:
     for match in UNQUOTED_TILDE.finditer(command):
         if path := match["path"]:
             raise _outside_operand(path)
     first_word = len(command) - len(command.lstrip(" \t"))
     tool = RAW_TOOL_WORD.match(command, first_word)
-    command = RAW_BRACE_LIST.sub(_reduce_brace_list, command)
-    if separators:
-        command = RAW_ATTACHED_SEPARATOR.sub(" ", command)
     command = re.sub(r"\\(.)", r"\1", command, flags=re.DOTALL)
     audit = CommandAudit(bundle, set(), set())
     for match in _raw_absolute_pattern(bundle).finditer(command):
@@ -1115,7 +1077,8 @@ def _check_raw_command_paths(command: str, bundle: Path, *, separators: bool = T
         if tool is None or match.span(1) != tool.span():
             _audit_absolute(path, audit)
     if audit.outside:
-        raise OutsideBundle(f"Codex event names a path outside the bundle: {min(audit.outside)}")
+        path = min(audit.outside)
+        raise OutsideBundle(f"Codex event names a path outside the bundle: {path}", path=path)
     if RAW_CD.search(command):
         raise _outside_operand("cd")
     if RAW_PARENT.search(command):
@@ -1131,8 +1094,11 @@ def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:
     return re.compile(rf"{RAW_PATH_START}({exact_prefix}|/{suffix})")
 
 
-def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: bool) -> set[str]:
+def _check_output(
+    output: str, bundle: Path, operands: set[str], *, unaudited: bool
+) -> tuple[set[str], bool]:
     denied: set[str] = set()
+    saw_denial = False
     pattern = _output_path_pattern(bundle)
     for line in output.splitlines():
         if (
@@ -1142,8 +1108,10 @@ def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: b
         ):
             continue
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
-        if unaudited and (match or DENIAL_LINE.search(line.strip())):
-            raise OutsideBundle(f"Codex unaudited command reports a denied read: {line}")
+        if match or DENIAL_LINE.search(line.strip()):
+            saw_denial = True
+            if unaudited:
+                raise OutsideBundle(f"Codex unaudited command reports a denied read: {line}")
         if match:
             path = _normalise_operand(match[1])
             if path.startswith("/") or path in operands:
@@ -1153,7 +1121,7 @@ def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: b
         for token in pattern.finditer(line):
             if _outside_output_path(token[1], bundle):
                 raise OutsideBundle(f"Codex output names a path outside the bundle: {token[1]}")
-    return denied
+    return denied, saw_denial
 
 
 def _check_command(
@@ -1164,18 +1132,30 @@ def _check_command(
     *,
     unaudited_commands: list[str] | None = None,
 ) -> list[str]:
+    result = Telemetry()
+    if unaudited_commands is not None:
+        result.unaudited_commands = unaudited_commands
+    return _audit_command(command, output, bundle, cwd, result)
+
+
+def _audit_command(
+    command: str, output: str, bundle: Path, cwd: Path, result: Telemetry
+) -> list[str]:
     """Audit shell operands and output paths. The filesystem profile enforces access."""
     audit = CommandAudit(bundle, {cwd}, set())
     _audit_script(command, audit)
-    if audit.unaudited and unaudited_commands is not None:
-        unaudited_commands.append(command)
-    denied = _check_output(output, bundle, audit.outside, unaudited=audit.unaudited)
+    if audit.unaudited:
+        result.unaudited_commands.append(command)
+    denied, saw_denial = _check_output(output, bundle, audit.outside, unaudited=audit.unaudited)
     # A compound command shares one output stream, so a denial line cannot
     # establish which of its commands emitted that line.
     unaccounted = audit.outside if audit.compound else audit.outside - denied
-    if unaccounted:
+    if unaccounted and saw_denial:
         raise OutsideBundle(f"Codex event names a path outside the bundle: {min(unaccounted)}")
-    return sorted(audit.outside | {path for path in denied if _outside_output_path(path, bundle)})
+    result.outside_path_suspects.extend(sorted(audit.suspects | unaccounted))
+    return sorted(
+        (audit.outside & denied) | {path for path in denied if _outside_output_path(path, bundle)}
+    )
 
 
 def _outside_output_path(token: str, bundle: Path) -> bool:
@@ -1257,11 +1237,7 @@ def _audit_item(item: dict[str, Any], bundle: Path, result: Telemetry, *, comple
     if not isinstance(output, str):
         raise TypeError("completed Codex command has no aggregated_output")
     actual_cwd = _bundle_path(bundle / cwd, bundle)
-    result.blocked_read.extend(
-        _check_command(
-            command, output, bundle, actual_cwd, unaudited_commands=result.unaudited_commands
-        )
-    )
+    result.blocked_read.extend(_audit_command(command, output, bundle, actual_cwd, result))
     if completed:
         _watch_output(output.encode("utf-8"), result.truncated_outputs)
 
@@ -1593,6 +1569,7 @@ class Driver:
                 cached_tokens_in=result.cached_tokens_in,
                 compacted=result.compacted,
                 blocked_read=result.blocked_read,
+                outside_path_suspects=result.outside_path_suspects,
                 unaudited_commands=result.unaudited_commands,
                 unaudited_count=len(result.unaudited_commands),
                 exit=result.exit_code,
@@ -1750,6 +1727,7 @@ def _check_saved_events(events: Path, bundle: Path) -> int:
         for key, value in (
             ("blocked_read", result.blocked_read),
             ("unaudited_commands", result.unaudited_commands),
+            ("outside_path_suspects", result.outside_path_suspects),
         )
         if value
     }
