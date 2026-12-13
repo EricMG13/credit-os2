@@ -116,7 +116,11 @@ async function checkToggle(trigger, panel, id, open, reduced) {
         height > Math.min(before, after) + 0.5 && height < Math.max(before, after) - 0.5,
     );
     assert.ok(intermediate.length >= 2, "Height must ease through intermediate values");
-    const frameInterval = frames[1].time - frames[0].time;
+    const gaps = frames
+      .slice(1)
+      .map(({ time }, index) => time - frames[index].time)
+      .sort((a, b) => a - b);
+    const frameInterval = gaps[Math.floor(gaps.length / 2)];
     const finish = frames[frames.indexOf(intermediate.at(-1)) + 1];
     assert.ok(
       finish && Math.abs(finish.time - envelopeMs) <= 3 * frameInterval,
@@ -184,7 +188,12 @@ async function checkPrint(page, trigger, panel, text, capture) {
       } else {
         assert.equal(renderedHeight, 0, "Print drew the closing panel");
       }
-      if (startedAt !== undefined) await page.screenshot({ path: capture(open), fullPage: true });
+      if (startedAt !== undefined) {
+        // A full-page capture resizes the viewport (at times to 1x1), crossing the report's
+        // width breakpoints mid-check; capture the viewport with the panel centred instead.
+        await panel.evaluate((node) => node.scrollIntoView({ block: "center" }));
+        await page.screenshot({ path: capture(open) });
+      }
       return renderedHeight;
     } finally {
       await page.emulateMedia({ media: "screen" });
@@ -249,6 +258,9 @@ async function checkFind(page, trigger, panel, phrase) {
     document.body.prepend(link);
   }, phrase);
   const link = page.getByRole("link", { name: "Find the recorded forecast text", exact: true });
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
   await link.click();
   await page.waitForFunction(
     (id) => document.getElementById(id)?.dataset.s3aFound === "true",
