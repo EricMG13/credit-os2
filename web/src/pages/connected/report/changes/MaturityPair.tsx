@@ -324,7 +324,11 @@ export function MaturityPair({ profile, traces }: { profile: MaturityProfile; tr
                 const prior = traces?.prior?.row(row.period, row.prior, profile.unit);
                 const current = traces?.current.row(row.period, row.current, profile.unit);
                 return (
-                  <tr key={row.period} className="border-t border-border-hairline">
+                  <tr
+                    key={row.period}
+                    data-trace-item={Boolean(prior || current) || undefined}
+                    className="border-t border-border-hairline"
+                  >
                     <th scope="row" className="py-2 pr-3 text-left font-normal">
                       {periodLabel(row.period)}
                     </th>

@@ -43,6 +43,8 @@ export interface DataTableProps<Row> {
   rows: readonly Row[];
   /** A stable id per row. */
   rowId: (row: Row) => string;
+  /** Each data row owns a report trace control. */
+  traceItems?: boolean;
   /** The sorted column and its direction; `null` or omitted when no column is sorted. */
   sort?: DataTableSort | null;
   /** Called when a sortable heading is pressed. The caller reorders `rows`. */
@@ -186,6 +188,7 @@ export function DataTable<Row>({
   columns,
   rows,
   rowId,
+  traceItems,
   sort,
   onSortChange,
   rowHeight = 40,
@@ -272,6 +275,7 @@ export function DataTable<Row>({
             <Table.Row
               key={id}
               id={id}
+              data-trace-item={traceItems || undefined}
               className={cx("group", ROW_HEIGHT[rowHeight])}
               render={rowRender(rowIndex?.(row))}
             >

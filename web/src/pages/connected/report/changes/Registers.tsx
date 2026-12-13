@@ -42,7 +42,7 @@ export function FactsTile({ result }: { result: ReturnType<typeof issuerFacts> }
   const { facts, noChange } = result;
   if (facts.length === 0 && noChange.length === 0) return null;
   const statement = noChange.map(({ reason, href }) => (
-    <div key={href} className="flex items-start justify-between gap-3">
+    <div data-trace-item key={href} className="flex items-start justify-between gap-3">
       <p className="reading-copy text-body text-text-primary">
         No material change at the issuer. <CellText cell={reason} href={href} />
       </p>
@@ -63,6 +63,7 @@ export function FactsTile({ result }: { result: ReturnType<typeof issuerFacts> }
       <ul className="grid">
         {facts.map(({ line, href, label, before, after, cause, effect }) => (
           <li
+            data-trace-item
             key={line}
             className="grid gap-1 border-t border-border-hairline py-3 first:border-t-0 first:pt-0 last:pb-0"
           >
@@ -117,6 +118,7 @@ export function AnalysisTile({
       <ul className="grid">
         {rows.map(({ line, href, module, status, cause, why }) => (
           <li
+            data-trace-item
             key={line}
             className="grid gap-1 border-t border-border-hairline py-3 first:border-t-0 first:pt-0 last:pb-0"
           >

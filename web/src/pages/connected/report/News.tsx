@@ -70,7 +70,7 @@ function PassageItem({
     ) : null;
 
   return (
-    <div className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3`}>
+    <div data-trace-item className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3`}>
       <div className="grid min-w-0 flex-1 gap-1.5">
         {lead && (
           <p
@@ -114,6 +114,7 @@ function CoverageList({
         <ul className="min-w-0 divide-y divide-border-hairline" aria-label="News source coverage">
           {lanes.map((item) => (
             <li
+              data-trace-item
               key={`${item.lane}-${String(item.line)}`}
               className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0`}
             >
@@ -153,6 +154,7 @@ function CoverageList({
             {gaps.map((gap) => (
               <li
                 key={gap.line}
+                data-trace-item
                 className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-2 text-small`}
               >
                 <div className="grid min-w-0 flex-1 gap-0.5">
@@ -194,6 +196,7 @@ function StatedGaps({
   return gaps.map(({ text, line }) => (
     <GapNote key={`${String(line)}-${text}`}>
       <span
+        data-trace-item
         className={`${TRACE_HOST} flex min-w-0 max-w-full flex-wrap items-start justify-between gap-2`}
       >
         <span className="min-w-0 flex-1 wrap-anywhere">{text}</span>
@@ -226,7 +229,7 @@ function TimelineTable({
       </KitTable.Header>
       <KitTable.Body items={items.map((item) => ({ ...item, id: String(item.line) }))}>
         {(item) => (
-          <KitTable.Row id={String(item.line)}>
+          <KitTable.Row id={String(item.line)} data-trace-item>
             <KitTable.Cell className="cs-num font-mono whitespace-nowrap text-text-primary tabular-nums">
               {item.dateLabel}
             </KitTable.Cell>
@@ -273,6 +276,7 @@ function CatalystsList({
       {items.map((item) => (
         <li
           key={item.line}
+          data-trace-item
           className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3 py-2.5 first:pt-0`}
         >
           <div className="grid min-w-0 flex-1 gap-1">

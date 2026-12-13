@@ -82,7 +82,11 @@ function Part({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="grid min-w-0 gap-2 border-t border-border-hairline pt-3">
+    <section
+      aria-label={title}
+      data-trace-item={trace ? true : undefined}
+      className="grid min-w-0 gap-2 border-t border-border-hairline pt-3"
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="grid min-w-0 gap-0.5">
           <h4 className="text-small font-medium text-text-primary">{title}</h4>
@@ -122,7 +126,7 @@ function FundingGapPart({ view, folder }: { view: ReportView; folder: string }) 
     <Part title="Funding gap">
       <ul className="grid gap-3">
         {gaps.map((gap) => (
-          <li key={gap.module} className="grid gap-1">
+          <li data-trace-item key={gap.module} className="grid gap-1">
             <div className="flex items-start justify-between gap-2">
               <span className="text-caption text-text-small-strong">{gapLine(gap)}</span>
               {rowTrace(folder, gap.entry, gap.line, `${gap.name}'s ${gap.label}`)}
@@ -351,6 +355,7 @@ function ColumnFigure({
         {all.map((item) => (
           <li
             key={item.key}
+            data-trace-item={item.trace ? true : undefined}
             className="grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_auto] items-center gap-2"
           >
             <span className="font-mono text-caption text-text-small-strong">{item.label}</span>
@@ -509,6 +514,7 @@ function ColumnFigure({
           {traced.map((item) => (
             <li
               key={item.key}
+              data-trace-item
               className="flex items-center gap-1 text-caption text-text-small-strong"
             >
               <span className="font-mono">{`${item.label}:`}</span>
@@ -589,7 +595,10 @@ function LiquidityPart({
           const shown = displayNumber(stated.accessible, stated.unit, "table");
           const periodText = stated.period ? periodLabel(stated.period) : "Latest reported";
           return (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-caption text-text-small-strong">
+            <div
+              data-trace-item
+              className="flex flex-wrap items-center justify-between gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-caption text-text-small-strong"
+            >
               <span>
                 {`Latest stated historical accessible liquidity (${moduleName("CP-1")} · ${periodText}): `}
                 <span className="font-mono font-medium text-text-primary">{shown}</span>
@@ -720,7 +729,7 @@ function CovenantPart({ view, folder }: { view: ReportView; folder: string }) {
     <Part title="Covenant tests" detail={`As ${name} writes them`}>
       <ul className="grid gap-3">
         {tests.map((test, at) => (
-          <li key={`${test.label}-${String(at)}`} className="grid gap-0.5">
+          <li data-trace-item key={`${test.label}-${String(at)}`} className="grid gap-0.5">
             <span className="flex items-start justify-between gap-2">
               <span className="text-small font-medium text-text-primary">{test.label}</span>
               {rowTrace(
@@ -1118,7 +1127,11 @@ function StressPart({ view, folder }: { view: ReportView; folder: string }) {
         {pictured.length > 0 && (
           <div aria-label="Downside reference levels" className="grid gap-1">
             {pictured.map(({ level, measure }) => (
-              <div key={level.line} className="flex min-w-0 items-center gap-2 text-caption">
+              <div
+                key={level.line}
+                data-trace-item
+                className="flex min-w-0 items-center gap-2 text-caption"
+              >
                 <span
                   aria-hidden="true"
                   className="w-4 flex-none border-t border-dashed border-text-secondary"

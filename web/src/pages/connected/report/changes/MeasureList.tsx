@@ -100,6 +100,7 @@ function MeasureRow({
   const mark = ranked && beforeValue !== null && afterValue !== null;
   return (
     <li
+      data-trace-item
       data-tone={tone ?? "none"}
       className="grid gap-2 rounded-ds-sm border-t border-border-hairline px-3 py-4 first:border-t-0"
       style={tone === "better" || tone === "worse" ? { background: TINT[tone] } : undefined}

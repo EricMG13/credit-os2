@@ -405,7 +405,7 @@ function CapitalRows({
   // Keep the basis with each observation when the table is read by row. Show it once per tranche.
   return (
     <>
-      <tr className={cash ? "bg-surface-subtle" : undefined}>
+      <tr data-trace-item className={cash ? "bg-surface-subtle" : undefined}>
         <th
           scope="row"
           className={`${ROW_HEADING} ${PINNED_TRANCHE} ${cash ? "bg-surface-subtle" : "bg-surface-card"}`}
@@ -436,7 +436,7 @@ function CapitalRows({
         <td className="py-1.5 pl-2 text-right">{source(line, sourceHeading)}</td>
       </tr>
       {leverage?.map(({ column, label, value }, index) => (
-        <tr key={column}>
+        <tr key={column} data-trace-item>
           <th scope="row" className={`${ROW_HEADING} ${PINNED_TRANCHE} bg-surface-card`}>
             {label} · {groupContext}
             {heading}
@@ -529,7 +529,7 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
                 </th>
               </tr>
               {reconciliation.map((item) => (
-                <tr key={item.name}>
+                <tr key={item.name} data-trace-item>
                   <th scope="row" className={`${ROW_HEADING} ${PINNED_TRANCHE} bg-surface-card`}>
                     {item.name}
                   </th>
