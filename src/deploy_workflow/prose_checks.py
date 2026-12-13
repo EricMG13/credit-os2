@@ -1714,6 +1714,8 @@ _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
 def _repair_figures(text: str, *, amounts_only: bool = False) -> Iterator[tuple[_Figure, bool]]:
     base = CODE.sub(" ", text)
     for fig, _, end in _figures_with_spans(text, amounts_only=amounts_only):
+        if not fig.raw_places and re.fullmatch(r"0\d+", fig.number):
+            continue
         if fig.currency or fig.duration or fig.unit not in (None, *_SCALE_EXP):
             yield fig, False
         elif after := _TRAILING_CURRENCY.match(base, end):
@@ -1802,7 +1804,6 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     place (247 to 240) is a dropped old value: the old one is absent. An amount is its number,
     sign, unit and currency, and counts as present in `new` however it is written there (a
     bracket, a date, a label number), so only a value that has gone is listed.
-    Eligible table figures can take an unambiguous currency or standalone scale from their cell.
 
     Left out: a value an issue in `named` quotes inside "..." or backticks, only on the lines the
     issue names, or on any line holding it when the issue names none; a number in an issue that

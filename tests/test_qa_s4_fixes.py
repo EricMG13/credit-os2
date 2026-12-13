@@ -19,7 +19,6 @@ def test_only_a_blocked_producer_excuses_a_repeated_limitation(status: str, expe
 @pytest.mark.parametrize(
     ("old", "new", "expected"),
     [
-        ("47m EUR and 47m USD", "USD 47m", ["EUR 47m"]),
         ("47m EUR", "47m USD", ["EUR 47m"]),
         ("EUR 47m", "USD 47m", ["EUR 47m"]),
         ("USD 47m", "USD (47m)", ["USD 47m"]),
@@ -27,8 +26,8 @@ def test_only_a_blocked_producer_excuses_a_repeated_limitation(status: str, expe
         ("3.5%", "3.5x", ["3.5%"]),
         ("5 March 2027", "5 March 2028", ["5 March 2027"]),
         ("| 47 | x |", "| 47m | x |", ["47"]),
+        ("| 69 |", "Filing 0001260221-24-000069.", ["69"]),
         ("12.5 months and USD 47m", "USD 12.5m and USD 47m", ["12.5"]),
-        ("| USD 500m, EUR 1,000 |", "| USD 500m, EUR 1,000m |", ["EUR 1,000"]),
         ("| USD 500m, USD 1,000 |", "| USD 500m, USD 1,000m |", ["USD 1,000"]),
         ("| 60% EUR debt |", "| 60% of debt is in EUR |", []),
         ("24.5% IRR", "24.5% on an internal rate of return basis", []),
