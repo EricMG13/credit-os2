@@ -496,8 +496,8 @@ def test_changes_during_archive_comparison_block_removal(fx, run_clean, monkeypa
     late = src / ("a.txt" if target == "rewrite" else target)
     if target == "link":
         late.symlink_to("a.txt")
-    children = []
-    listing, reads, paired = cleanup.listing, 0, False
+    children, reads, paired = [], 0, False
+    listing, linux_cwds = cleanup.listing, cleanup.linux_cwds
 
     def interleave(root, *args, **kwargs):
         nonlocal reads, paired
@@ -524,12 +524,12 @@ def test_changes_during_archive_comparison_block_removal(fx, run_clean, monkeypa
     with monkeypatch.context() as patch:
         method, inject = ("listing", interleave) if during_comparison else ("gather_procs", scan)
         patch.setattr(cleanup, method, inject)
+        patch.setattr(cleanup, "linux_cwds", lambda: (linux_cwds()[0], 0))  # CI hides other users'
         try:
             done = run_clean(scan=True)
         finally:
             for child in children:
-                child.terminate()
-                child.wait()
+                child.kill()
     process = target in {"wt", "scratch"}
     reason = "working directory inside" if process else "differs from the source"
     assert done.returncode == 1 and reason in done.stdout, done.stdout
