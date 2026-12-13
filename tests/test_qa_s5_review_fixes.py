@@ -11,11 +11,12 @@ from test_cpos_launch import all_instructions, answer, context_file, issuer_fold
 from test_method_scripts import cp4
 
 from deploy_vii.registry import dependencies
-from deploy_workflow import method_scripts
+from deploy_workflow import method_scripts, method_specs
 from deploy_workflow.handoff_contract import HandoffTask
+from deploy_workflow.library_index import pathway_method
 from deploy_workflow.method_scripts_cp4 import CP4_STATUS_RULE
 from deploy_workflow.owners import cpos, cpos_launch, cpos_launch_notice
-from deploy_workflow.owners.cpos_launch_methods import judging_scope
+from deploy_workflow.owners.cpos_launch_methods import judging_scope, trim_method
 from deploy_workflow.run_start import submissions
 
 
@@ -377,3 +378,68 @@ def test_cp4_blank_status_repair_names_the_non_maintenance_option():
     with judging_scope(CP4_STATUS_RULE.encode()):
         (issue,) = method_scripts.issues("CP-4", text)
     assert "Not tested: <reason>" in issue
+
+
+def _without_archived_opening(module, pathway=None):
+    return method_specs.method_sections(module, pathway)[1:]
+
+
+def test_method_text_refuses_a_missing_archived_opening_by_default():
+    with pytest.raises(ValueError, match=r"CP-4.*covenant_refinancing"):
+        method_specs.method_text(
+            "CP-4", "covenant_refinancing", _sections_fn=_without_archived_opening
+        )
+
+
+def test_method_text_allows_an_explicitly_reduced_section_list():
+    sections = _without_archived_opening("CP-4", "covenant_refinancing")
+    assert sections
+    expected = trim_method(
+        "\n\n".join(f"{method_specs.method_heading(name, text)}\n{text}" for name, text in sections)
+    )
+    assert (
+        method_specs.method_text(
+            "CP-4",
+            "covenant_refinancing",
+            reduced=True,
+            _sections_fn=_without_archived_opening,
+        )
+        == expected
+    )
+
+
+def test_library_can_compare_a_reduced_pathway_method(monkeypatch):
+    sections = _without_archived_opening("CP-L10", "credit_screening")
+    monkeypatch.setattr(method_specs, "method_sections", lambda *args: sections)
+    block, headings = pathway_method("CP-L10", "credit_screening")
+    assert [name for name, _ in headings] == [name for name, _ in sections]
+    assert block.startswith(headings[0][1] + "\n")
+
+
+@pytest.mark.parametrize(
+    ("reason", "send_back"),
+    (
+        ("covenant was not waived", True),
+        ("springing covenant was triggered", True),
+        ("covenant was never formally waived", True),
+        ("covenant wasn't waived", True),
+        ("springing covenant is applicable", True),
+        ("RCF undrawn", False),
+        ("springing covenant not triggered", False),
+        ("waived by lenders for Q3", False),
+        ("covenant holiday through Q4", False),
+        ("springing covenant is non-applicable", False),
+    ),
+)
+def test_cp4_requires_status_when_the_not_tested_reason_says_the_test_applies(reason, send_back):
+    text = cp4(
+        {"Maintenance leverage": ("max-ratio", "5.00x", "5.60x", "-0.60x", f"Not tested: {reason}")}
+    )
+    with judging_scope(CP4_STATUS_RULE.encode()):
+        issues = method_scripts.issues("CP-4", text)
+    if send_back:
+        (issue,) = issues
+        assert "Status: Maintenance leverage" in issue
+        assert "must state Compliant, At threshold or Breached" in issue
+    else:
+        assert issues == ()

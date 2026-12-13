@@ -80,6 +80,10 @@ _STATE = re.compile(
     r"sensitivity|waived|covenant\s+holiday)\b",
     re.IGNORECASE,
 )
+_STATE_NEGATION = re.compile(r"(?:\b(?:not|no|never)|n['’]t)\b(?:\W+\w+){0,2}\W*$")
+_TEST_APPLIES = re.compile(
+    r"(?<!\bnot )(?<!\bnot-)(?<!\bun-)(?<!\bnon-)\b(?:triggered|drawn|tested|applies|applicable)\b"
+)
 
 
 def _where(figure_name: str, test: str) -> _Where:
@@ -163,14 +167,29 @@ def _headroom(row: list[str], cols: dict[str, int], loaded: Loaded) -> dict[str,
     return {**loaded.script.headroom(test), "unit": units.pop(), "slack": slack}
 
 
-def _status_required(stated: str, timing: str) -> bool:
+def _uncontradicted_state(reason: str) -> bool:
+    reason = " ".join(reason.casefold().split())
+    if _TEST_APPLIES.search(reason):
+        return False
+    # Keep prefixes such as non- intact for the applicability check above.
+    reason = reason.replace("-", " ")
+    return any(
+        not _STATE_NEGATION.search(reason[: state.start()]) for state in _STATE.finditer(reason)
+    )
+
+
+def _status_required(cell: str, timing: str) -> bool:
     pinned = judged_instruction_contains(CP4_STATUS_RULE.encode())
+    stated = _label(cell)
     status, _, reason = stated.partition(":")
     status = status.rstrip()
     if pinned is False or (
         status == "not tested"
         and reason.strip()
-        and (_STRUCTURAL.search(f"{timing} | {reason}") or _STATE.search(reason))
+        and (
+            _STRUCTURAL.search(f"{timing} | {reason}")
+            or _uncontradicted_state(_plain(cell).partition(":")[2])
+        )
     ):
         return False
     if pinned:
@@ -189,7 +208,7 @@ def _status(where: _Where, cell: str, result: dict[str, Any], timing: str) -> Ou
     stated = _label(cell)
     word = next((s for s in STATUSES if stated == s or stated.startswith(s + " ")), None)
     if word is None:
-        if _status_required(stated, timing):
+        if _status_required(cell, timing):
             return where(
                 "missing",
                 stated=cell,
