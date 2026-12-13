@@ -1096,10 +1096,17 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         sources.append(source)
         metadata[module_id] = meta
         files[module_id + ".md"] = raw
+    audit_lines = physical_lines(files.get(f"{AUDIT_MODULE}.md", b"").decode())
+    tagged = hide_comments(audit_lines, AUDIT_MODULE, strip_inline=False)
+    visible = hide_comments(audit_lines, AUDIT_MODULE)
+    audit_lines = [
+        tag if tag.startswith("<!-- table-id: ") else line
+        for tag, line in zip(tagged, visible, strict=True)
+    ]
     markers = audit_markers(
         module_views,
         module_names(request.run.pathway),
-        hide_fenced(physical_lines(files.get(f"{AUDIT_MODULE}.md", b"").decode())),
+        hide_fenced(audit_lines),
     )
     module_views = [
         m.model_copy(update={"audit_marker": markers[m.module_id]}) if m.module_id in markers else m

@@ -1231,13 +1231,8 @@ def _has_register(text: str, ident: str) -> bool:
     whose last part is the id. Each id in the list is id-shaped (a dotted id, a bare `T1`/`P3`, a
     snake_case slug): a prose word before it makes the heading another register's (`Table T2.1:`
     stays refused). An id in a table cell or mid-heading is a citation, not the register."""
-    wrap = r"(?:\*\*|`)?"
-    identifier = r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"
-    lead = rf"{wrap}{identifier}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
-    heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
-    tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
     body = "\n".join(method_scripts._unfenced(text))
-    return any(re.search(p, body, re.MULTILINE) for p in (tag, heading))
+    return method_scripts.launcher_register_start(ident).search(body) is not None
 
 
 def _register_text(text: str, module: str) -> str:
