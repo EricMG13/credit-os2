@@ -37,6 +37,7 @@ from deploy_vii.report_view import (
     Block,
     BlockTab,
     CallItem,
+    CallWithheld,
     FactCoord,
     Figure,
     ReportView,
@@ -431,7 +432,7 @@ class _PostureOutcome:
     """What CP-6's handoff says about the call: the item shown, or why the call is withheld."""
 
     item: CallItem | None = None
-    withheld: str | None = None
+    withheld: CallWithheld | None = None
     reason: str | None = None
 
 

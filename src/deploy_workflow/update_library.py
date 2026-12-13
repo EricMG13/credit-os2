@@ -195,7 +195,7 @@ _COMMITTEE_HOLD = {
     "outside_pathway": "The committee decision is outside the published pathway.",
     "not_requested": "The committee decision was outside the requested assessment scope.",
     "no_posture": "The committee decision was withheld because the handoff states no posture.",
-    "unknown_posture": "The committee decision was withheld because the handoff's posture is not a listed value.",
+    "unknown_posture": "The committee decision was withheld: the handoff's posture is not listed.",
 }
 # The states whose reason the delivery wrote itself, naming the line or the value; shown as written.
 _WRITTEN_HOLD = frozenset({"no_posture", "unknown_posture"})
