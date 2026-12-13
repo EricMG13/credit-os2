@@ -45,19 +45,33 @@ def test_malformed_marker_is_dropped_and_logged(caplog) -> None:
     assert "CP-4 audit_marker" in caplog.text
 
 
-def test_store_puts_notes_on_the_runs_own_modules_only() -> None:
-    notes = {"CP-4": {"compactionLine": LINE}, "CP-9": {"compactionLine": LINE}}
+def test_store_takes_notes_from_the_delivery_of_the_shown_output() -> None:
+    first, second = "runs/run-a/deliveries/aaa", "runs/run-a/deliveries/zzz"
+    other = "Written after the model's context was summarised; check its figures."
     runs = {
-        "a": {"folder": "run-a", "modules": {"CP-4": {"outputs": []}, "CP-1": {"outputs": []}}},
-        "b": {"folder": "run-b", "modules": {"CP-4": {"outputs": []}}},
+        "a": {
+            "folder": "run-a",
+            "modules": {
+                # Shown output is the first-sorting delivery's: its notes, not the later one's.
+                "CP-4": {"default": "run-a/deliveries/aaa/CP-4.md"},
+                "CP-1": {"default": "run-a/deliveries/aaa/CP-1.md"},
+                # A root handoff belongs to no delivery; an unreadable delivery states nothing.
+                "CP-2": {"default": "run-a/CP-2.md"},
+                "CP-3": {"default": "run-a/deliveries/bad/CP-3.md"},
+                "CP-6": {"default": None},
+            },
+        },
+        "b": {"folder": "run-b", "modules": {"CP-4": {"default": "run-b/deliveries/q/CP-4.md"}}},
     }
+    notes = {"CP-4": {"compactionLine": LINE}, "CP-2": {"compactionLine": LINE}}
     manifests = {
-        "runs/run-a/deliveries/x": ({}, {"moduleNotes": notes}),
-        "runs/run-b/deliveries/y": ({}, {"mode": "candidate"}),
-        "runs/run-a/deliveries/z": "unreadable",
+        first: ({}, {"moduleNotes": notes}),
+        second: ({}, {"moduleNotes": {"CP-4": {"compactionLine": other}}}),
+        "runs/run-a/deliveries/bad": "unreadable",
+        "runs/run-b/deliveries/q": ({}, {"mode": "candidate"}),
     }
     attach_module_notes(runs, manifests)
-    assert runs["a"]["modules"]["CP-4"]["compactionLine"] == LINE
-    assert "compactionLine" not in runs["a"]["modules"]["CP-1"]
-    assert runs["b"]["modules"]["CP-4"] == {"outputs": []}
-    assert "CP-9" not in runs["a"]["modules"]
+    modules = runs["a"]["modules"]
+    assert modules["CP-4"]["compactionLine"] == LINE
+    assert all("compactionLine" not in modules[m] for m in ("CP-1", "CP-2", "CP-3", "CP-6"))
+    assert runs["b"]["modules"]["CP-4"] == {"default": "run-b/deliveries/q/CP-4.md"}

@@ -1816,22 +1816,19 @@ def designate_published_outputs(
 
 
 def attach_module_notes(runs: dict[str, Any], manifests: Manifests) -> None:
-    """Put each delivered module's `auditMarker` and `compactionLine` (library_index.module_notes)
-    on its `runs[key].modules[id]`. A run's delivery is its last readable
-    `runs/<run>/deliveries/<id>` folder that states any; a module or run with none gains no key."""
+    """Put a delivered module's `auditMarker` and `compactionLine` (library_index.module_notes) on
+    its `runs[key].modules[id]`, read from the view.json of the delivery that produced the output
+    the run shows for that module (its `default`, `<run>/deliveries/<id>/<file>`). A module whose
+    shown output is not in a delivery, or whose delivery view cannot be read, states nothing, and
+    gains no key."""
     for run in runs.values():
-        notes: dict[str, Any] = {}
-        for folder in sorted(manifests):
-            manifest = manifests[folder]
-            if (
-                isinstance(manifest, tuple)
-                and isinstance(manifest[1], dict)
-                and run_folder_of(folder) == run["folder"]
-            ):
-                notes = manifest[1].get("moduleNotes") or notes
-        for module_id, found in notes.items():
-            if module_id in run["modules"]:
-                run["modules"][module_id] |= found
+        for module_id, module in run["modules"].items():
+            parts = PurePosixPath(module["default"] or "").parts
+            if len(parts) < 4 or parts[0] != run["folder"] or parts[1] != "deliveries":
+                continue
+            manifest = manifests.get(f"runs/{run['folder']}/deliveries/{parts[2]}")
+            if isinstance(manifest, tuple) and isinstance(manifest[1], dict):
+                module |= (manifest[1].get("moduleNotes") or {}).get(module_id) or {}
 
 
 def workspace_store(
