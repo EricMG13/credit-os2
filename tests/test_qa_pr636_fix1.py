@@ -106,6 +106,54 @@ def test_host_reopen_preserves_valid_instruction_pins(tmp_path, capsys):
     assert snapshot(out) == before
 
 
+@pytest.mark.parametrize("drop_conversion", [False, True], ids=["pin-only", "pin-and-conversion"])
+def test_host_reopen_refuses_missing_planned_pin(tmp_path, capsys, drop_conversion):
+    argv = host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+    (tmp_path / "drop" / "notice.html").write_text(
+        "<html><body><p>Example Synthetic Group notice of results for the period.</p>"
+        "</body></html>",
+        encoding="utf-8",
+    )
+    first = launch(argv, capsys)
+    assert first.code == 3, first.err
+    out = tmp_path / "out"
+    manifest = out / "workflow.json"
+    data = json.loads(manifest.read_bytes())
+    del data["instructions"]["CP-1"]
+    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    if drop_conversion:
+        staged = sorted((out / "source-text").iterdir())
+        assert staged, "fixture stages no HTML conversion"
+        staged[0].unlink()
+    before = snapshot(out)
+    reopened = launch(argv, capsys)
+    assert reopened.code == 2, (reopened.code, reopened.err[-400:])
+    assert "CP-1" in reopened.err
+    assert snapshot(out) == before
+
+
+def test_host_reopen_keeps_altered_valid_pin(tmp_path, capsys):
+    argv = host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+    assert launch(argv, capsys).code == 3
+    out = tmp_path / "out"
+    manifest = out / "workflow.json"
+    data = json.loads(manifest.read_bytes())
+    pinned = out / "instructions/CP-1.md"
+    altered = pinned.read_bytes() + b"\nLegacy pinned line kept verbatim.\n"
+    pinned.write_bytes(altered)
+    data["instructions"]["CP-1"]["sha256"] = hashlib.sha256(altered).hexdigest()
+    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    before = snapshot(out)
+    reopened = launch(argv, capsys)
+    assert reopened.code == 3, reopened.err
+    assert "Answer needed: CP-0, attempt 1/3" in reopened.out
+    digest = hashlib.sha256(altered).hexdigest()
+    after = snapshot(out)
+    assert {k: after[k] for k in before} == before  # nothing held was rewritten
+    assert set(after) - set(before) == {f"inputs/{digest}"}  # cpos's retained copy of the pin
+    assert (out / "inputs" / digest).read_bytes() == altered
+
+
 def test_pinned_scope_uses_the_method_section():
     fake_sha, actual_sha = "a" * 64, "b" * 64
     header = f"=== {REGISTER_SCOPE} § CP-2 sha256"

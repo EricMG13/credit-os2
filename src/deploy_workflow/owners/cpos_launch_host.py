@@ -232,6 +232,8 @@ def host_instruction_pins(
     """Validate a reopened host run's pins before reusing them verbatim."""
     if held is None:
         return None
+    if missing := [m for m in planned if m not in held.instructions]:
+        raise ValueError(f"{', '.join(missing)}: no instruction pin for a planned module")
     instructions = directory / "instructions"
     linked = instructions.is_symlink() or instructions.is_junction()
     for module, pin in held.instructions.items():
