@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
+import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -2315,6 +2316,7 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   return {
     ...browserProofRecord({ channel, brand, browserVersion: context.browser().version(), run }),
     coverage,
+    s1: await checkMotionS1(context, { endpoint: service.endpoint, run, artifacts, channel }),
     motion: { start: startMotion, report: reportMotion, coverage: coverageMotion },
   };
 }
