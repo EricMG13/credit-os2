@@ -11,6 +11,7 @@ import types
 import typing
 from collections import Counter
 from contextlib import closing
+from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -5254,9 +5255,30 @@ def forecast_answer(
     return text
 
 
-def fixed_forecast_debt(inputs: dict) -> tuple[Fraction, Fraction]:
-    """The reporting-currency fixture has one fixed tranche carried through all three years."""
-    fixed = [f for f in inputs.get("facilities") or () if f.get("fixed_rate_pct")]
+def fixed_forecast_debt(
+    inputs: dict, *, require_constant: bool = False
+) -> tuple[Fraction, Fraction] | None:
+    """Read opening principal and coupon. The raw block builder also feeds refusal tests."""
+    facilities = inputs.get("facilities")
+    if facilities is None:
+        return None
+    if require_constant:
+        assert len(facilities) == 1, "forecast tables require exactly one stated facility"
+        (facility,) = facilities
+        assert facility.get("fixed_rate_pct") is not None and all(
+            facility.get(term) is None for term in ("reference_rate", "spread_pct", "floor_pct")
+        ), "forecast tables require a fixed-rate facility"
+        assert Fraction(facility.get("annual_amortisation") or 0) == 0, (
+            "forecast tables require a facility with no amortisation"
+        )
+        maturity = facility.get("maturity")
+        if maturity is not None:
+            assert date.fromisoformat(maturity) > max(
+                date.fromisoformat(year["end"]) for year in inputs["years"]
+            ), "forecast tables require a facility carried through the forecast"
+        else:
+            assert facility.get("treatment") is None, "facility treatment requires a maturity"
+    fixed = [f for f in facilities if f.get("fixed_rate_pct") is not None]
     return (
         sum((Fraction(f["balance"]) for f in fixed), Fraction(0)),
         sum(
@@ -5266,9 +5288,13 @@ def fixed_forecast_debt(inputs: dict) -> tuple[Fraction, Fraction]:
     )
 
 
-def forward_interest(debt: Fraction, rate: Fraction, fixed: tuple[Fraction, Fraction]) -> Fraction:
+def forward_interest(
+    debt: Fraction, rate: Fraction, fixed: tuple[Fraction, Fraction] | None
+) -> Fraction:
+    if fixed is None:
+        return debt * rate
     principal, interest = fixed
-    return (debt - principal) * rate + interest
+    return max(debt - principal, Fraction(0)) * rate + interest
 
 
 def key_case(
@@ -5276,7 +5302,7 @@ def key_case(
     paths: dict = PATHS,
     *,
     base: dict = BASE,
-    fixed: tuple[Fraction, Fraction] = (Fraction(0), Fraction(0)),
+    fixed: tuple[Fraction, Fraction] | None = None,
 ) -> list[dict[str, Fraction]]:
     """The three forecast years from the stated inputs, in exact fractions."""
     p = {name: [Fraction(v) for v in values] for name, values in paths.items()}
@@ -5295,8 +5321,9 @@ def key_case(
         capex = revenue * p["capex_pct_revenue"][t]
         cfo = ebitda - interest - tax_wc
         fcf = cfo - capex
-        closing_debt = debt - p["debt_repayment"][t]
-        closing_cash = cash + fcf - p["dividends"][t] - p["debt_repayment"][t]
+        repayment = p["debt_repayment"][t] if fixed is None else Fraction(0)
+        closing_debt = debt - repayment
+        closing_cash = cash + fcf - p["dividends"][t] - repayment
         net_debt = closing_debt - closing_cash
         years.append(
             {
@@ -5308,7 +5335,7 @@ def key_case(
                 "cfo": cfo,
                 "fcf": fcf,
                 "opening_debt": debt,
-                "repayment": p["debt_repayment"][t],
+                "repayment": repayment,
                 "closing_debt": closing_debt,
                 "opening_cash": cash,
                 "dividends": p["dividends"][t],
@@ -5393,11 +5420,11 @@ def with_forecast(text: str, block: str, *, cp2a: bool) -> str:
     payload, _, supplied_tables = fenced.partition("\n```")
     inputs = json.loads(payload) if payload else {}
     if inputs.get("schema_version") == "cpos-forecast-inputs/2" and not supplied_tables.strip():
-        if cp2a and inputs["downside_shock"]:
-            # The canned CP-2A supplies no stressed cash interest in T2DS.3.
-            inputs["scope_limits"].insert(
-                0, "The downside's interest was not checked against the stress case."
-            )
+        fixed_forecast_debt(inputs, require_constant=True)
+        scope = "The downside's interest was not checked against the stress case."
+        # cp2a assumes the canned CP-2A has no readable stressed cash interest in T2DS.3.
+        if cp2a and inputs["downside_shock"] and inputs["scope_limits"][:1] != [scope]:
+            inputs["scope_limits"].insert(0, scope)
             block = block.replace(payload, json.dumps(inputs), 1)
         for ident, table in forecast_tables(inputs).items():
             text = _without_placeholders(text, (ident,))
