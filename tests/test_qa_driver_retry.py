@@ -5,7 +5,7 @@ import json
 import sys
 
 import pytest
-from test_cpos_launch_host import asked_of, launch
+from test_cpos_launch_host import asked_of, canned, launch
 from test_qa_host_codex_driver import FIXTURES, command_output, driver_cli, jsonl, output
 from test_qa_host_codex_driver import case as driver_case
 
@@ -58,13 +58,15 @@ def assert_retry_bundle(bundle, ask):
     expected = PREVIOUS[ask.attempt - 2].encode()
     digest = hashlib.sha256(expected).hexdigest()
     assert f"Previous answer: {ask.attempt - 1}.response.md sha256 {digest} at" in request
-    paths = [json.loads(line.strip()) for line in request.splitlines() if line.startswith('  "')]
+    paths = listed_paths(request)
+    assert set(bundle) == {"REQUEST.md", *paths}
     pages = [bytes.fromhex(bundle[path]) for path in paths if ".response" in path]
     assert len(pages) == (2 if ask.attempt == 2 else 1)
     assert all(len(page) <= 8192 for page in pages)
     assert b"".join(pages) == expected
     instructions = request.lower()
     assert "this is your previous answer" in instructions
+    assert "read every page of it, one page at a time" in instructions
     assert "correct every fault listed under feedback" in instructions
     assert "keep everything else exactly as it is" in instructions
     assert "return the complete corrected answer" in instructions
@@ -73,6 +75,12 @@ def assert_retry_bundle(bundle, ask):
         line for line in ask.out.splitlines() if line.startswith("Feedback:")
     ]
     return digest
+
+
+def listed_paths(request):
+    decoder = json.JSONDecoder()
+    lines = (line for line in request.splitlines() if line.startswith('  "'))
+    return [decoder.raw_decode(line.strip())[0] for line in lines]
 
 
 @pytest.mark.parametrize("attempt", [2, 3])
@@ -84,6 +92,74 @@ def test_retry_gets_the_immediately_previous_answer(captured, capsys, attempt):
     digest = assert_retry_bundle(bundle, ask)
     (record,) = captured.records
     assert record["previous_answer_sha256"] == digest
+
+
+def test_retry_uses_feedback_from_a_tightened_check_on_resume(captured, capsys):
+    first = prepare_retry(captured, capsys, 1)
+    previous = canned(first).encode()
+    first.answer.write_bytes(previous)
+    accepted = launch(captured.argv, capsys)
+    assert accepted.code == 3, accepted.err
+    downstream = asked_of(accepted, captured.run)
+    assert downstream.module == "CP-1"
+    downstream.answer.write_text(canned(downstream), encoding="utf-8")
+    review = first.answer.with_name("1.review.json")
+    original = review.read_bytes()
+    assert json.loads(original)["issues"] == []
+
+    feedback = "Add the Synthetic issuer summary heading."
+    launcher = captured.folder / "tightened_launcher.py"
+    launcher.write_text(
+        "from deploy_workflow.owners import cpos_launch\n"
+        "from unittest.mock import patch\n\n"
+        "original_checker = cpos_launch.checker\n\n"
+        "def tightened(layout):\n"
+        "    original = original_checker(layout)\n"
+        "    def check(task, raw):\n"
+        "        issues = original(task, raw)\n"
+        "        if task.module_id == 'CP-0' and b'## Synthetic issuer summary' not in raw:\n"
+        f"            return (*issues, {feedback!r})\n"
+        "        return issues\n"
+        "    return check\n\n"
+        "with patch.object(cpos_launch, 'checker', tightened):\n"
+        "    raise SystemExit(cpos_launch.main())\n",
+        encoding="utf-8",
+    )
+    pins = captured.folder / "pins.txt"
+    pins.write_text("".join(f"{path}\n" for _, _, path in first.sources), encoding="utf-8")
+    (captured.folder / "replies.json").write_text(
+        json.dumps(
+            {
+                "events": str(FIXTURES / "bundle-read.jsonl"),
+                "replies": [STOP_REPLY],
+                "run": str(captured.run),
+                "split_source": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = driver_cli(
+        "--pinned",
+        str(pins),
+        "--log-dir",
+        str(captured.logs),
+        "--",
+        sys.executable,
+        str(launcher),
+        *captured.argv,
+    )
+
+    assert review.read_bytes() == original
+    (recheck,) = review.parent.glob("1.review-*.json")
+    assert json.loads(recheck.read_bytes())["issues"] == [feedback]
+    assert "Codex exit 1" in output(result), output(result)
+    (bundle,) = jsonl(captured.folder / "bundles.jsonl")
+    request = bytes.fromhex(bundle["REQUEST.md"]).decode()
+    assert set(bundle) == {"REQUEST.md", *listed_paths(request)}
+    assert request.startswith("Answer needed: CP-0, attempt 2\n")
+    assert f"Feedback: {feedback}\n" in request
+    (prior_path,) = (path for path in bundle if path.endswith("/1.response.md"))
+    assert bytes.fromhex(bundle[prior_path]) == previous
 
 
 def test_first_attempt_bundle_is_unchanged(captured, capsys):
@@ -107,44 +183,49 @@ def test_first_attempt_bundle_is_unchanged(captured, capsys):
 @pytest.mark.parametrize(
     ("defect", "reason"),
     [
-        ("altered", "digest changed"),
-        ("missing answer", "1.response.md"),
-        ("missing review", "1.review.json"),
-        ("no issues", "issues"),
-        ("symlink", "symlink"),
-        ("symlink review", "symlink"),
-        ("other module", "1.response.md"),
-        ("other fingerprint", "1.response.md"),
+        ("missing answer", "Previous answer is missing:"),
+        ("missing review", "Previous answer review is missing:"),
+        ("missing feedback", "launcher Feedback:"),
+        ("symlink answer", "Previous answer path must be resolved"),
+        ("symlink review", "Previous answer review path must be resolved"),
+        ("other module", "Previous answer digest changed:"),
+        ("symlink request folder", "invalid launcher Answer: path"),
     ],
 )
 def test_unverified_previous_answer_stops_before_codex(captured, capsys, defect, reason):
     ask = prepare_retry(captured, capsys, 2)
     prior = ask.answer.with_name("1.response.md")
     review = ask.answer.with_name("1.review.json")
-    if defect == "altered":
-        prior.write_text("Altered synthetic answer.", encoding="utf-8")
-    elif defect == "missing answer":
+    request_block = ask.out
+    if defect == "missing answer":
         prior.unlink()
     elif defect == "missing review":
         review.unlink()
-    elif defect == "no issues":
-        record = json.loads(review.read_bytes())
-        review.write_text(json.dumps({**record, "issues": []}), encoding="utf-8")
-    elif defect in {"symlink", "symlink review"}:
+    elif defect == "missing feedback":
+        request_block = "\n".join(
+            line for line in ask.out.splitlines() if not line.startswith("Feedback:")
+        )
+    elif defect in {"symlink answer", "symlink review"}:
         path = review if defect == "symlink review" else prior
         target = path.rename(path.with_name("elsewhere"))
         path.symlink_to(target)
-    else:
-        folder = captured.run / "requests/CP-1" / prior.parent.name
-        if defect == "other fingerprint":
-            folder = prior.parent.with_name("0" * 64)
+    elif defect == "other module":
+        folder = captured.run / "requests" / "CP-1" / prior.parent.name
         folder.mkdir(parents=True)
-        prior.rename(folder / prior.name)
-        (folder / review.name).write_bytes(review.read_bytes())
+        other = folder / prior.name
+        other.write_text("# CP-1\n\nSynthetic answer for another module.\n", encoding="utf-8")
+        prior.write_bytes(other.read_bytes())
+    else:
+        folder = captured.folder / "other-run" / prior.parent.relative_to(captured.run)
+        folder.parent.mkdir(parents=True)
+        prior.parent.rename(folder)
+        prior.parent.symlink_to(folder, target_is_directory=True)
     # Replay the real request block so the driver's own boundary is exercised even
     # where the launcher would reject a changed record before printing a request.
     launcher = captured.folder / "request.py"
-    launcher.write_text(f"print({ask.out!r}, end='')\nraise SystemExit(3)\n", encoding="utf-8")
+    launcher.write_text(
+        f"print({request_block!r}, end='')\nraise SystemExit(3)\n", encoding="utf-8"
+    )
     pins = captured.folder / "pins.txt"
     pins.write_text("".join(f"{path}\n" for _, _, path in ask.sources), encoding="utf-8")
     result = driver_cli(
@@ -162,7 +243,6 @@ def test_unverified_previous_answer_stops_before_codex(captured, capsys, defect,
         f"driver started Codex with an unverified previous answer ({defect})"
     )
     assert result.returncode == 2, output(result)
-    assert "previous answer" in output(result).lower()
     assert reason in output(result)
     assert not ask.answer.exists()
 

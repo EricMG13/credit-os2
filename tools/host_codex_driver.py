@@ -350,9 +350,6 @@ def _previous_answer(answer: Path, attempt: int) -> BundleInput | None:
     digest = review.get("response_sha256")
     if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         raise ValueError(f"Previous answer review has no valid response_sha256: {review_path}")
-    issues = review.get("issues")
-    if not isinstance(issues, list) or not issues:
-        raise ValueError(f"Previous answer review must list issues: {review_path}")
     return BundleInput("Previous answer", prior, prior.name, digest)
 
 
@@ -384,6 +381,8 @@ def _request(output: str, directory: Path) -> Request:
     _one(block, "Method:")
     inputs = [item for line in block if (item := _request_input(line)) is not None]
     feedback = [line for line in block if line.startswith("Feedback:")]
+    if number > 1 and not feedback:
+        raise ValueError(f"Retry requires a launcher Feedback: line: {request}")
     return Request(
         module, number, answer, inputs, feedback, record, _previous_answer(answer, number)
     )
@@ -575,7 +574,8 @@ def _build_bundle(
             lines.append(f"  {json.dumps(name, ensure_ascii=False)}{note}")
     if previous is not None:
         lines.append(
-            "This is your previous answer. Correct every fault listed under Feedback. "
+            "This is your previous answer. Read every page of it, one page at a time. "
+            "Correct every fault listed under Feedback. "
             "Keep everything else exactly as it is. Return the complete corrected answer, "
             "not a list of changes."
         )
