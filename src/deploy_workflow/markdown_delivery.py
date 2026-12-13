@@ -52,7 +52,8 @@ from deploy_vii.report_view import (
     build_index,
     pathways,
 )
-from deploy_workflow.audit_marker import audit_markers, compaction_line
+from deploy_workflow.audit_marker import AUDIT_MODULE, audit_markers, compaction_line
+from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.drawn_names import Names, table_texts
 from deploy_workflow.handoff_delivery import (
     CODE_OR_COMMENT,
@@ -1095,7 +1096,11 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         sources.append(source)
         metadata[module_id] = meta
         files[module_id + ".md"] = raw
-    markers = audit_markers(module_views)
+    markers = audit_markers(
+        module_views,
+        module_names(request.run.pathway),
+        hide_fenced(physical_lines(files.get(f"{AUDIT_MODULE}.md", b"").decode())),
+    )
     module_views = [
         m.model_copy(update={"audit_marker": markers[m.module_id]}) if m.module_id in markers else m
         for m in module_views

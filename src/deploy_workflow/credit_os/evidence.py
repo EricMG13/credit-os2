@@ -97,7 +97,11 @@ def has_sources_section(sections: list[dict[str, Any]]) -> bool:
     return any(s["level"] == 2 and s["heading"].strip() == "Sources" for s in sections)
 
 
-DATE_GAPS = frozenset({"", "not stated", "n/a", "—", "–", "-"})
+DATE_GAP = re.compile(
+    r"(?:n/a|n\.a|[—–-]|\[insufficient information\]|unknown|undated|"
+    r"not (?:stated|supplied|available|established))?",
+    re.IGNORECASE,
+)
 
 
 def document_dates(sections: list[dict[str, Any]]) -> dict[str, str]:
@@ -118,7 +122,7 @@ def document_dates(sections: list[dict[str, Any]]) -> dict[str, str]:
             name_at, date_at = heads.index("Source"), heads.index("Document date")
             for row in block["rows"]:
                 date = row["cells"][date_at].strip()
-                if date.rstrip(".").strip().casefold() not in DATE_GAPS:
+                if not DATE_GAP.fullmatch(date.strip(" `*.")):
                     found.setdefault(row["cells"][name_at].strip().strip("`").strip(), date)
     return found
 

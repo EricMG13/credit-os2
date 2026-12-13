@@ -42,7 +42,7 @@ from typing import Any
 from urllib.parse import quote
 
 from deploy_vii.contracts import Run
-from deploy_workflow.audit_marker import COMPACTION_START
+from deploy_workflow.audit_marker import AUDIT_HREF, COMPACTION_START, SEVERITY_ORDER
 from deploy_workflow.credit_os_chips import PATHWAY_MODULE_NAMES
 from deploy_workflow.derived import derived
 from deploy_workflow.model.record import CallRecord
@@ -205,9 +205,13 @@ def _marker_of(module_id: str, marker: object) -> dict[str, Any] | None:
     href = marker.get("href") if isinstance(marker, dict) else None
     if (
         isinstance(counts, list)
-        and isinstance(href, str)
+        and href == AUDIT_HREF
         and all(
-            isinstance(c, list) and len(c) == 2 and isinstance(c[0], str) and isinstance(c[1], int)
+            isinstance(c, list)
+            and len(c) == 2
+            and c[0] in SEVERITY_ORDER
+            and type(c[1]) is int
+            and c[1] > 0
             for c in counts
         )
     ):

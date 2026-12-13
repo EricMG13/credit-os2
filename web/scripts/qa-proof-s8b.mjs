@@ -14,8 +14,10 @@ const REGISTER =
   "### T5.9 - Register\n\n" +
   "| Issue ID | Severity | Module | Issue Type | Description | Required Fix | Clearance Impact | Status |\n" +
   "| --- | --- | --- | --- | --- | --- | --- | --- |\n" +
-  "| CP5-001 | Critical | CP-4 | Calculation | Zebra covenant headroom is overstated by a quarter turn | " +
-  "Restate the quebec headroom | Blocks Committee Use | Open |";
+  "| CP5-001 | CRITICAL | Legal & covenants | Calculation | Zebra covenant headroom is overstated by a quarter turn | " +
+  "Restate the quebec headroom | Blocks Committee Use | Open |\n" +
+  "| CP5-002 | MATERIAL | Covenant capacity; Liquidity | Consistency | Liquidity bridge uses a different basis | " +
+  "Reconcile the basis | Restricts Committee Use | Open |";
 const STATED = "12 November 2024";
 const SOURCES =
   "| Source | Document | Document date | Use |\n| --- | --- | --- | --- |\n" +
@@ -23,12 +25,19 @@ const SOURCES =
   "| `northbridge-credit-agreement.txt` | Credit agreement | Not stated. | Covenants |\n";
 const COMPACTION_LINE =
   "Written after the model's context was summarised (259,070 tokens before); check its figures against the earlier modules.";
-const FORBIDDEN = ["Zebra covenant headroom", "Restate the quebec headroom", "CP5-001"];
+const FORBIDDEN = [
+  "Zebra covenant headroom",
+  "Restate the quebec headroom",
+  "CP5-001",
+  "Liquidity bridge uses a different basis",
+  "Reconcile the basis",
+  "CP5-002",
+];
 const AUDITED = "CP-4";
 const CLEAN = "CP-1";
 const COMPACTED = "CP-2";
 
-/** A copy of proof/handoffs with one Critical T5.9 row in CP-5 and a Sources table written under CP-0's ## Sources. */
+/** A copy of proof/handoffs with two T5.9 findings and a Sources table under CP-0's ## Sources. */
 export async function writeVariant(project, directory) {
   await cp(path.join(project, "proof", "handoffs"), directory, { recursive: true });
   const cp5 = path.join(directory, "CP-5.md");
@@ -76,7 +85,10 @@ export async function checkQaS8b({ context, browser, endpoint, run, artifacts, c
     const notes = page.getByLabel("Delivery notes");
     await notes.waitFor();
     const marker = (await notes.innerText()).replace(/\s+/gu, " ").trim();
-    assert.match(marker, /^Audit findings: 1 Critical/u);
+    assert.equal(
+      await notes.getByText("Audit findings: 1 Critical, 1 Material", { exact: true }).count(),
+      1,
+    );
     assert.ok(!marker.includes(COMPACTION_LINE.slice(0, 20)), "no compaction line on this page");
     const main = await bodyText(page);
     for (const sentence of FORBIDDEN) assert.ok(!main.includes(sentence), `${sentence} is CP-5's`);
@@ -138,11 +150,12 @@ export async function checkQaS8b({ context, browser, endpoint, run, artifacts, c
     route: `/report/${run}#modules/${AUDITED} | #modules/${CLEAN} | #modules/${COMPACTED} | #evidence/sources`,
     fixture:
       "Northbridge synthetic run through the real launcher and delivery on a handoff variant " +
-      "(CP-5 T5.9 one Critical row on CP-4; CP-0 Sources table (CP-0.sources.md): dated filing, 'Not stated.' agreement). " +
+      "(CP-5 T5.9 Critical on Legal & covenants, Material on Covenant capacity and Liquidity; " +
+      "CP-0 Sources table (CP-0.sources.md): dated filing, 'Not stated.' agreement). " +
       "Compaction: display proof on a patched snapshot.",
     expected: {
       marker:
-        "Audit findings: 1 Critical + one link 'Evidence validation' to #modules/CP-5, none of CP-5's sentences",
+        "Audit findings: 1 Critical, 1 Material + one link 'Evidence validation' to #modules/CP-5, none of CP-5's sentences",
       compaction: COMPACTION_LINE,
       documentDate: {
         "northbridge-filing.txt": STATED,

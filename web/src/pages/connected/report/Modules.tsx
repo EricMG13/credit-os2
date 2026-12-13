@@ -414,7 +414,11 @@ function ModulePage({
           }
         />
         <ModuleDeliveryNotes
-          notes={(run.modules as PublishedRun["modules"] | undefined)?.[current.id]}
+          notes={
+            entry.selected
+              ? (run.modules as PublishedRun["modules"] | undefined)?.[current.id]
+              : undefined
+          }
           pathway={run.pathway}
         />
         {fixed ? (
