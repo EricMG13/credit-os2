@@ -4208,7 +4208,7 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # S5 (QA root cause): instruction replacements, H2 rule, basis rule, scope restore
 METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-0": "f42bfe42a916631ddbb3d09768a2c58c43dfaefe616cd60ec38fe8e467bdbca4",
-    "CP-1": "93a44ce7f14b48d2d4382f5b6ba91dda004bf69484126789e96607e887e56240",
+    "CP-1": "9f5aea9f9459063d9628f814fecbbde50ca7e8755a5c224c5609f42047c1b4ef",
     "CP-1A": "537c7e79ff542d9b6e09cdfacc17e9bbddfa5e878ffa0f1999b3df39b989b787",
     "CP-1B": "617524c5df02db2f9fdeb0f7a94ed0cc346f39e03e9a0c616fd21431b9b2cc30",
     "CP-1C": "ad432d992984ae7d3e26022de3bc1483ab1b9b8944efea1cdf6696b50d7b3fa4",

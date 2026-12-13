@@ -316,11 +316,11 @@ REPLACEMENTS = (
         (
             "- In registers such as T4.9, a missing value is `Not supplied: <reason>` when the "
             "source does not state it or `Not calculable: <reason>` when an input is missing. In"
-            " the `### Chart data`, `### Net debt data`, `### Debt principal to carrying value`,"
-            " `### Post-balance-sheet adjustments` and `### Pro forma interest and cover` "
-            "tables, each value cell takes a plain number or `Not supplied: <reason>`. Never "
-            "write `null`, an empty cell or a dash, and never write zero unless the source "
-            "states zero. Each missing value in a value-bearing cell also has a gap line."
+            " the chart-data, net-debt, principal-to-carrying-value, post-balance-sheet and "
+            "pro forma tables described above, each value cell takes a plain number or "
+            "`Not supplied: <reason>`. Never write `null`, an empty cell or a dash, and never "
+            "write zero unless the source states zero. Each missing value in a value-bearing "
+            "cell also has a gap line."
         ),
     ),
     # Leave engineering notes out and keep acquisition within the available tools.
