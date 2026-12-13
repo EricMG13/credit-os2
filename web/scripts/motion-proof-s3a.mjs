@@ -29,6 +29,7 @@ async function addPriorFixture(page, endpoint, run) {
       snapshot.workspace.runs[prior.folder] = prior;
       current.changes = {
         pack: {
+          current: { run: current.folder, as_of: current.asOf, pathway: current.pathway },
           prior: { run: prior.folder, as_of: prior.asOf, pathway: prior.pathway },
           measures: [
             {

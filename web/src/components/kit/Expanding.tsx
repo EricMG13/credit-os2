@@ -1,7 +1,7 @@
 import { DisclosurePanel as AnimatedPanel } from "@animate-ui/react/primitives/react-aria/disclosure";
 import { ChevronRight } from "@untitledui/icons";
 import { AnimatePresence, MotionConfigContext, MotionGlobalConfig } from "motion/react";
-import { useContext, type PropsWithChildren, type ReactNode } from "react";
+import { useContext, useState, type PropsWithChildren, type ReactNode } from "react";
 import { Button, Disclosure, DisclosurePanel, DisclosureStateContext } from "react-aria-components";
 import { ENVELOPE } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
@@ -13,21 +13,33 @@ const browser: { matchMedia?: typeof globalThis.matchMedia } = globalThis;
 function Panel({ id, children }: PanelContent) {
   const state = useContext(DisclosureStateContext);
   const { reducedMotion } = useContext(MotionConfigContext);
-  const motionState = state?.isExpanded ? "" : "leaving";
+  const instant = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
+  // Keep the same panel tree for its lifetime. MotionRoot disables animations
+  // when the preference changes, so the mounted controls keep focus and state.
+  const [animated] = useState(() => !!browser.matchMedia && !instant);
+  const open = state?.isExpanded;
+  const motionState = open ? "" : "leaving";
 
-  // The wrapper reads matchMedia even when Motion skips animations. React Aria
-  // provides the same disclosure behavior when the panel opens instantly.
-  if (MotionGlobalConfig.skipAnimations || reducedMotion === "always" || !browser.matchMedia) {
+  if (!animated) {
     return (
       <DisclosurePanel id={id} data-motion={motionState}>
         {children}
       </DisclosurePanel>
     );
   }
+  // Motion skips new animations. Show the target immediately if one is already running.
+  const instantStyle = open ? "h-auto! opacity-100! filter-none! mask-none!" : "h-0! opacity-0!";
   return (
     <AnimatePresence initial={false}>
-      <AnimatedPanel id={id} data-motion={motionState} data-expanding-panel transition={ENVELOPE}>
-        {children}
+      <AnimatedPanel
+        id={id}
+        className={instant ? instantStyle : undefined}
+        data-motion={motionState}
+        data-expanding-panel
+        transition={ENVELOPE}
+      >
+        {/* Leave space for the report's 2px outline and 2px offset inside the panel mask. */}
+        <div style={{ padding: 4 }}>{children}</div>
       </AnimatedPanel>
     </AnimatePresence>
   );
