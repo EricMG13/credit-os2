@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 import { SearchLg, XClose } from "@untitledui/icons";
-import { motion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { ENVELOPE } from "@/motion/tokens";
 
 type PaletteGroup =
@@ -105,6 +105,7 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
   const headingId = useId();
   const listId = useId();
   const highlightId = useId();
+  const reduceMotion = useReducedMotionConfig();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const prevFocus = useRef<HTMLElement | null>(null);
@@ -320,7 +321,7 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
                         aria-hidden="true"
                         data-motion
                         className="cs-palette-highlight"
-                        layoutId={highlightId}
+                        layoutId={reduceMotion ? undefined : highlightId}
                         layoutDependency={activeId}
                         initial={false}
                         transition={ENVELOPE}

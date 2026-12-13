@@ -10,7 +10,7 @@ import {
   Signal01,
   UserCircle,
 } from "@untitledui/icons";
-import { motion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import {
   Button,
   Dialog,
@@ -190,6 +190,7 @@ export function NavigationRail({
 }) {
   const railId = useId();
   const highlightId = useId();
+  const reduceMotion = useReducedMotionConfig();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [hoveredKey, setHoveredKey] = useState<string>();
@@ -203,7 +204,7 @@ export function NavigationRail({
         aria-hidden="true"
         data-motion
         className="cs-rail-highlight"
-        layoutId={highlightId}
+        layoutId={reduceMotion ? undefined : highlightId}
         layoutDependency={highlightedKey}
         initial={false}
         transition={ENVELOPE}
