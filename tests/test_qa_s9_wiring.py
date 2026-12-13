@@ -86,16 +86,15 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "limitation, quote, refused",
     [
-        (f"- {LIMIT}", f"- {LIMIT}", True),
-        (f"- {LIMIT}", "rests on group figures only.", True),
-        (f"- {LIMIT}", f"{LIMIT} More.", True),
-        (LIMIT, LIMIT, True),
+        *((f"- {LIMIT}", f"- {LIMIT}", True), (f"- {LIMIT}", "rests on group figures only.", True)),
+        *((f"- {LIMIT}", f"{LIMIT} More.", True), ("- None.", "None of the loan is drawn.", False)),
+        *((LIMIT, LIMIT, True), ("pre-**IFRS 16**", "pre-IFRS 16", True), ("BBB-", "BBB+", False)),
+        *((LIMIT, "Basis: document", False), ("-$10m", "$10m", False), ("5 bps.", "5 bps", True)),
+        *(("We set it at 5%", "We set it at 5 bps", False), ("Term Loan BB", "Term Loan B", False)),
         ("1. No facility maturity disclosed", "“1. No facility maturity disclosed”.", True),
         ("`Debt | Leases` omits finance leases.", r"`Debt \| Leases` omits finance leases.", True),
         ("Debt totals through fiscal 2025.", "Debt totals through fiscal 2025Q3 only.", False),
         ("We cover maturities through fiscal 2025Q3.", "fiscal 2025", False),
-        (LIMIT, "Basis: document", False),
-        ("- None.", "None of the revolver is drawn.", False),
         ("No material limitations.", "No material limitations apply to the covenant.", False),
     ],
 )

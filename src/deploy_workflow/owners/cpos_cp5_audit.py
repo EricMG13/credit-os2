@@ -11,8 +11,7 @@ FAULTS = frozenset({"critical", "major"})
 GRADES = FAULTS | {"minor"}
 _SECTION = re.compile(r"^###\s+(.+?)\s*$")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
-_NO_LIMITATION = re.compile(r"none|no (?:material )?limitations|none identified|not applicable|n a")
-_WORD = re.compile(r"[$€£+-]?[^\W_]+(?:[.,'’_-][^\W_]+)*")
+_NO_LIMITATION = re.compile(r"none|no (?:material )?limitations|none identified|not applicable|n/a")
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
@@ -35,8 +34,10 @@ def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
 
 
 def _flat(text: str) -> str:
-    text = re.sub(r"^(?:[\s\"'“”‘’_`~…]|\.\.\.|\*(?=\S))*", "", text)
-    return " ".join(_WORD.findall(_ITEM.sub(r"\1", text).replace("’", "'").casefold()))
+    text = _ITEM.sub(r"\1", re.sub(r"^(?:[\s\"'“”‘’_`~…]|\.\.\.|\*(?=\S))*", "", text))
+    words = re.sub(r"[*`\\]", "", text).replace("’", "'").casefold().split()
+    edges = "\"'“”‘’_()[]{}.,;:!?…"
+    return " ".join(word for raw in words if (word := raw.strip(edges)) not in {"", "-", "–", "—"})
 
 
 def limitations(handoff: str) -> list[str]:
@@ -85,8 +86,8 @@ def _fault_issues(number: str, grade: str, quote: str, limits: list[tuple[str, s
     quoted = _flat(quote)
     if not quoted:
         return [f"Finding {number} is graded {grade} and must quote the text it faults."]
-    # A clipped quote can end inside a word only after a letter.
-    suffix = r"\S*" if quoted[-1].isalpha() else ""
+    # A clipped last word with only one or two of its letters present cannot match.
+    suffix = r"[^\W\d_]*" if f" {quoted}"[-3:].isalpha() else ""
     in_limit = re.compile(rf"(?<!\S){re.escape(quoted)}{suffix}(?!\S)").search
     return [
         f"Finding {number} is graded {grade} but quotes a limitation the audited module declared "
