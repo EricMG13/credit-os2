@@ -986,18 +986,18 @@ _FACILITY_TERMS = {
     "spread_pct": "spread",
     "floor_pct": "floor",
 }
-_PERCENT_NUMBER = r"(?<![\w.,])[+\-−]?[0-9]+(?:\.[0-9]+)?(?=\s*%)"
-_PERCENT_TOKEN = re.compile(_PERCENT_NUMBER)
+_UNSIGNED_PERCENT = r"[0-9]+(?:\.[0-9]+)?\s*%"
+_RATE_NAME = r"[a-z0-9](?:[a-z0-9 -]*[a-z0-9])?"
+_FIXED_COUPON = re.compile(rf"(?P<rate>{_UNSIGNED_PERCENT})(?:\s+fixed)?", re.IGNORECASE)
+_SPREAD_COUPON = re.compile(
+    rf"(?:{_RATE_NAME}\s*)?(?:\+|\bplus\b)\s*(?P<rate>{_UNSIGNED_PERCENT})(?P<tail>.*)",
+    re.IGNORECASE,
+)
 _FLOOR_PHRASE = re.compile(
-    rf"({_PERCENT_NUMBER})\s*%\s+floor\b|\bfloor(?:\s+of)?\s*[:=]?\s*({_PERCENT_NUMBER})\s*%",
+    rf"(?P<before>{_UNSIGNED_PERCENT})\s+(?:{_RATE_NAME}\s+)?floor"
+    rf"|floor\s+of\s+(?P<after>{_UNSIGNED_PERCENT})",
     re.IGNORECASE,
 )
-_FLOATING_COUPON = re.compile(
-    r"\+|\b(?:plus|margin|floating|variable|SOFR|EURIBOR|SONIA|SARON|LIBOR|STIBOR|NIBOR|CIBOR"
-    r"|BBSW|prime|base rate)\b",
-    re.IGNORECASE,
-)
-_ALL_IN = re.compile(r"\b(?:all-in|effective)\b", re.IGNORECASE)
 _BPS_UNIT = re.compile(r"\s*(?:bps?|basis points)\s*$", re.IGNORECASE)
 
 
@@ -1023,23 +1023,32 @@ def _facility_term_rows(cp1_text: str) -> dict[str, list[dict[str, str]]]:
     return by_name
 
 
-def _single_percent(values: list[str]) -> Decimal | None:
-    figures = {Decimal(value.replace("−", "-")) for value in values}
-    return next(iter(figures)) if len(figures) == 1 else None
+def _coupon_floor(tail: str) -> Decimal | None:
+    if tail.startswith((",", ";")):
+        phrase = tail[1:]
+    elif (tail.startswith("(") and tail.endswith(")")) or (
+        tail.startswith("[") and tail.endswith("]")
+    ):
+        phrase = tail[1:-1]
+    else:
+        return None
+    match = _FLOOR_PHRASE.fullmatch(phrase.strip())
+    return None if match is None else Decimal((match["before"] or match["after"])[:-1])
 
 
 def _coupon_terms(cell: str) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
-    """(fixed rate, spread, floor) a coupon cell states: its one percent after the floor is
-    read is a spread where it names a reference rate or adds to one, else a fixed rate."""
+    """Read a whole fixed coupon or spread with at most one floor phrase."""
     coupon = _plain(cell)
-    if coupon.casefold().startswith(("not supplied", "not applicable", "not calculable")):
+    if (fixed := _FIXED_COUPON.fullmatch(coupon)) is not None:
+        return Decimal(fixed["rate"][:-1]), None, None
+    spread = _SPREAD_COUPON.fullmatch(coupon)
+    if spread is None:
         return None, None, None
-    floors = [before or after for before, after in _FLOOR_PHRASE.findall(coupon)]
-    rate = _single_percent(_PERCENT_TOKEN.findall(_FLOOR_PHRASE.sub(" ", coupon)))
-    if _ALL_IN.search(coupon):
-        return None, None, _single_percent(floors)  # an all-in percent is neither kind
-    floating = _FLOATING_COUPON.search(coupon) is not None
-    return (None if floating else rate), (rate if floating else None), _single_percent(floors)
+    tail = spread["tail"].strip()
+    floor = _coupon_floor(tail)
+    if tail and floor is None:
+        return None, None, None
+    return None, Decimal(spread["rate"][:-1]), floor
 
 
 def _bps_or_coupon(cell: str, fallback: Decimal | None) -> Decimal | None:
@@ -1051,30 +1060,66 @@ def _row_facility_terms(row: dict[str, str]) -> dict[str, Decimal | None]:
     drawn = _signed(row.get("Drawn", ""))
     commitment = _signed(row.get("Commitment", ""))
     fixed, spread, floor = _coupon_terms(row.get("Coupon or Margin", ""))
+    rate_type = _plain(row.get("Rate Type", "")).casefold()
     with localcontext(cp2g._EXACT):
+        undrawn = (
+            commitment - drawn
+            if drawn is not None and commitment is not None and 0 <= drawn <= commitment
+            else None
+        )
         return {
             "balance": _signed(row.get("Principal", "")) if drawn is None else drawn,
-            "undrawn": commitment - drawn if commitment is not None and drawn is not None else None,
-            "fixed_rate_pct": fixed,
-            "spread_pct": _bps_or_coupon(row.get("Spread (bps)", ""), spread),
-            "floor_pct": _bps_or_coupon(row.get("Floor (bps)", ""), floor),
+            "undrawn": undrawn,
+            "fixed_rate_pct": None if rate_type == "floating" else fixed,
+            "spread_pct": None
+            if rate_type == "fixed"
+            else _bps_or_coupon(row.get("Spread (bps)", ""), spread),
+            "floor_pct": None
+            if rate_type == "fixed"
+            else _bps_or_coupon(row.get("Floor (bps)", ""), floor),
         }
 
 
-def _facility_term_issue(
-    field: str, written: str, expected: Decimal | None, cp1_text: str
+def _facility_correction(
+    facility: Facility, field: str, expected: Decimal | None, scale: int | None
 ) -> str | None:
+    """A debt-row value is usable only if it can be written in this facility's input slot."""
+    if expected is None or expected < 0:
+        return None
+    text = format(expected.copy_abs(), "f")
+    thousands = scale == 1000 and not field.endswith("_pct")
+    places = 1 if thousands else 4
+    if len(text.partition(".")[2]) > places:
+        text = text.rstrip("0").rstrip(".")
+    if thousands and _THOUSANDS.fullmatch(text) is None:
+        return None
+    with localcontext(cp2g._EXACT):
+        candidate = format(cp2g._exact(Decimal(text).scaleb(-3)), "f") if thousands else text
+    try:
+        Facility.model_validate(facility.model_dump() | {field: candidate})
+    except ValidationError:
+        return None  # The row cannot settle a correction that the facility schema rejects.
+    return text
+
+
+def _facility_term_issue(
+    field: str, written: str | None, correction: str | None, cp1_text: str
+) -> str | None:
+    if written is None:
+        if correction is None or Decimal(correction) == 0:
+            return None
+        return (
+            f"states no floor_pct; its CP-1 debt row states one: write floor_pct as {correction}%"
+        )
     percent = field.endswith("_pct")
     suffix = "%" if percent else ""
     stated = f"{field} {written}{suffix}"
-    if expected is None:
+    if correction is None:
         printed = _printed_percent if percent else _printed
         return None if printed(cp1_text, written) else f"{stated} is not printed in CP-1"
-    if Decimal(written) == expected:
-        return None
     basis = " (commitment less drawn, before letters of credit)" if field == "undrawn" else ""
     return (
-        f"{stated} disagrees with its CP-1 debt row: write {field} as {expected:f}{suffix}{basis}"
+        f"{stated} disagrees with its CP-1 debt row: write {field} as {correction}{suffix}{basis}"
     )
 
 
@@ -1098,6 +1143,7 @@ def _check_facility_terms(
     cp1_text: str,
     stated: dict[str, str],
     rows: dict[str, list[dict[str, str]]],
+    scale: int | None,
 ) -> list[str]:
     limits: list[str] = []
     refusals: list[str] = []
@@ -1109,20 +1155,39 @@ def _check_facility_terms(
         missing: list[str] = []
         for field, label in _FACILITY_TERMS.items():
             written = stated.get(f"facility {number} {field}", getattr(facility, field))
-            if written is None:
+            if written is None and (field != "floor_pct" or facility.spread_pct is None):
                 continue
             value = expected.get(field)
-            if issue := _facility_term_issue(field, written, value, cp1_text):
+            if value is not None and written is not None and Decimal(written) == value:
+                continue  # The handoff already supplied this value and passed schema validation.
+            correction = _facility_correction(facility, field, value, scale)
+            if issue := _facility_term_issue(field, written, correction, cp1_text):
                 refusals.append(f"facility {facility.name} {issue}")
                 if facility.treatment is None:
                     break  # legacy validation reports the first unprinted term
-            if value is None:
+            if written is not None and correction is None:
                 missing.append(label)
         if facility.treatment is not None and missing:
             limits.append(_facility_gap(facility.name, missing, len(matches), bool(expected)))
+        undrawn = expected.get("undrawn")
+        if (
+            facility.treatment == "repaid"
+            and facility.undrawn is None
+            and undrawn is not None
+            and undrawn > 0
+        ):
+            limits.append(_unreported_undrawn_limit(facility.name))
     if refusals:
         raise ValueError(f"CP-2G: {'; '.join(refusals)}")
     return limits
+
+
+def _unreported_undrawn_limit(name: str) -> str:
+    return (
+        f"{name}: its undrawn amount is not stated, although Financial foundation's debt table "
+        "shows commitment above drawn; at its maturity no undrawn amount is removed from "
+        "accessible liquidity."
+    )
 
 
 def _maturity_date(cell: str) -> date | None:
@@ -1159,8 +1224,8 @@ def _omitted_maturity_limits(
                     when = "before the forecast" if due < start else "inside the forecast"
                     limits.append(
                         f"{name} matures on {due}, {when}, and is not a stated facility: "
-                        "its debt is not repaid here, and any undrawn amount stays in "
-                        "accessible liquidity."
+                        "its debt is not repaid here, and no undrawn amount of it is removed "
+                        "from accessible liquidity."
                     )
                 continue
             year = re.match(r"([0-9]{4})\b", maturity)
@@ -1183,7 +1248,7 @@ def _check_facilities(
     code = _facility_currency(inputs, cp1_text)
     _check_facility_currencies(facilities, cp1_text, code)
     rows = _facility_term_rows(cp1_text) if any(f.treatment for f in facilities) else {}
-    limits = _check_facility_terms(facilities, cp1_text, stated, rows)
+    limits = _check_facility_terms(facilities, cp1_text, stated, rows, inputs.scale)
     debt = inputs.base["debt"].amount
     divided = f", in {code} millions after dividing by scale 1000" if inputs.scale == 1000 else ""
     spans = _spans(inputs)
@@ -1385,7 +1450,10 @@ def _plain_amount(amount: Decimal) -> str:
 
 
 def _facility_detail(
-    inputs: ForecastInputs, facilities: tuple[Facility, ...], plan: Schedule
+    inputs: ForecastInputs,
+    facilities: tuple[Facility, ...],
+    plan: Schedule,
+    evidence_limits: list[str],
 ) -> tuple[dict[str, object], list[str]]:
     """The published facility keys and the three appended scope limits."""
     per_facility = [
@@ -1418,7 +1486,7 @@ def _facility_detail(
             f"Stated facility balances exceed base debt by {_plain_amount(-unallocated)}; "
             "interest is computed on the stated balances."
         )
-    limits.extend(_maturity_limits(inputs, facilities))
+    limits.extend(_maturity_limits(inputs, facilities, evidence_limits))
     return {
         "facilities": [f.model_dump(mode="json", exclude=_unstated(f)) for f in facilities],
         "facility_schedule": per_facility,
@@ -1434,7 +1502,14 @@ def _unstated(facility: Facility) -> set[str]:
     return {key for key in ("treatment", "undrawn") if getattr(facility, key) is None}
 
 
-def _maturity_limits(inputs: ForecastInputs, facilities: tuple[Facility, ...]) -> list[str]:
+_UNSTATED_UNDRAWN_SUFFIX = (
+    " No undrawn commitment is stated for it, so none is removed from accessible liquidity."
+)
+
+
+def _maturity_limits(
+    inputs: ForecastInputs, facilities: tuple[Facility, ...], evidence_limits: list[str]
+) -> list[str]:
     spans = _spans(inputs)
     has_base_undrawn = inputs.base["undrawn"].amount is not None
     limits: list[str] = []
@@ -1445,9 +1520,10 @@ def _maturity_limits(inputs: ForecastInputs, facilities: tuple[Facility, ...]) -
         index = year_index(due, spans)
         if index is not None:
             before = due < spans[0][0]
-            limits.append(
-                _maturity_limit(facility, inputs.years[index].year, before, has_base_undrawn)
-            )
+            limit = _maturity_limit(facility, inputs.years[index].year, before, has_base_undrawn)
+            if _unreported_undrawn_limit(facility.name) in evidence_limits:
+                limit = limit.removesuffix(_UNSTATED_UNDRAWN_SUFFIX)
+            limits.append(limit)
     return limits
 
 
@@ -1488,10 +1564,7 @@ def _maturity_liquidity_limit(
     stem: str, facility: Facility, year: int, has_base_undrawn: bool
 ) -> str:
     if facility.undrawn is None:
-        return (
-            f"{stem}. No undrawn commitment is stated for it, "
-            "so none is removed from accessible liquidity."
-        )
+        return f"{stem}.{_UNSTATED_UNDRAWN_SUFFIX}"
     undrawn = Decimal(facility.undrawn)
     if undrawn == 0:
         return f"{stem}."
@@ -1639,7 +1712,7 @@ def model_files(
     detail, limits = (
         ({}, [])
         if facilities is None or plan is None
-        else _facility_detail(inputs, facilities, plan)
+        else _facility_detail(inputs, facilities, plan, evidence_limits)
     )
     exact = _json(
         {
@@ -1686,7 +1759,7 @@ def model_files(
                 ),
                 *inputs.scope_limits,
                 *limits,
-                *evidence_limits,
+                *(limit for limit in evidence_limits if limit not in inputs.scope_limits),
             ],
         }
     )

@@ -12,7 +12,15 @@ from hypothesis import strategies as st
 
 from deploy_workflow.owners import cpos_forecast
 from deploy_workflow.owners.cpos_launch import _forecast_issues
-from tests.test_qa_s6_facilities import BEFORE_FORECAST, MATURITY, _block, _cp1, _facility, _task
+from tests.test_qa_s6_facilities import (
+    BEFORE_FORECAST,
+    MATURITY,
+    _block,
+    _cp1,
+    _facility,
+    _reference,
+    _task,
+)
 
 NAME = "North Revolver"
 DEBT_HEADER = (
@@ -91,7 +99,11 @@ def test_prior_year_and_other_instrument_terms_are_refused(tmp_path: Path, text,
     for message in (str(refused.value), issue):
         assert NAME in message
         for field, written, expected in terms:
-            assert field in message and written in message and expected in message
+            suffix = "%" if field.endswith("_pct") else ""
+            assert (
+                f"{field} {written}{suffix} disagrees with its CP-1 debt row: "
+                f"write {field} as {expected}{suffix}"
+            ) in message
         if len(terms) == 2:
             assert "commitment less drawn" in message and "before letters of credit" in message
 
@@ -197,8 +209,12 @@ def test_spread_and_floor_are_independent(coupon, cells):
     assert Decimal(exact["facility_schedule"][0]["years"][0]["rate"]) == Decimal("0.0725")
     with pytest.raises(ValueError) as refused:
         _exact(_floating("0.50", "3.25"), cp1)
-    assert "spread_pct 0.50" in str(refused.value) and "3.25" in str(refused.value)
-    assert "floor_pct 3.25" in str(refused.value) and "0.50" in str(refused.value)
+    assert "spread_pct 0.50% disagrees with its CP-1 debt row: write spread_pct as 3.25%" in str(
+        refused.value
+    )
+    assert "floor_pct 3.25% disagrees with its CP-1 debt row: write floor_pct as 0.50%" in str(
+        refused.value
+    )
 
 
 def test_bps_wins_over_conflicting_coupon_text():
@@ -206,14 +222,47 @@ def test_bps_wins_over_conflicting_coupon_text():
         f"| {NAME} | USD | 90 | 20 | 50 | SOFR + 4.25%, 1.50% floor | 325 | 50 |"
     )
     assert _row_limits(_exact(_floating(), cp1)) == []
-    with pytest.raises(ValueError, match=r"spread_pct 4.25.*3.25.*floor_pct 1.50.*0.50"):
+    with pytest.raises(ValueError) as refused:
         _files(_floating("4.25", "1.50"), cp1)
+    assert "spread_pct 4.25% disagrees with its CP-1 debt row: write spread_pct as 3.25%" in str(
+        refused.value
+    )
+    assert "floor_pct 1.50% disagrees with its CP-1 debt row: write floor_pct as 0.50%" in str(
+        refused.value
+    )
 
 
 @pytest.mark.parametrize(
     ("coupon", "written", "gap"),
     [
         ("SOFR + 2.25%; unused fee 0.5%", {"fixed_rate_pct": None, "spread_pct": "2.25"}, "spread"),
+        (
+            "SOFR + 250 bps; 0.50% unused fee",
+            {"fixed_rate_pct": None, "spread_pct": "0.50"},
+            "spread",
+        ),
+        ("Prime - 0.25%", {"fixed_rate_pct": None, "spread_pct": "0.25"}, "spread"),
+        ("Euribor margin 3.50%", {"fixed_rate_pct": None, "spread_pct": "3.50"}, "spread"),
+        ("Floating 3.25%", {"fixed_rate_pct": None, "spread_pct": "3.25"}, "spread"),
+        ("Prime 3.25%", {"fixed_rate_pct": None, "spread_pct": "3.25"}, "spread"),
+        (
+            "SOFR + 3.00%; 0.50% unused fee",
+            {"fixed_rate_pct": None, "spread_pct": "3.00"},
+            "spread",
+        ),
+        (
+            "Term SOFR + 2% or base + 1%, with step-downs",
+            {"fixed_rate_pct": None, "spread_pct": "2"},
+            "spread",
+        ),
+        (
+            "4% contractual, 5% effective stated, swap pays 3%",
+            {"fixed_rate_pct": "4"},
+            "fixed rate",
+        ),
+        ("5% weighted-average discount rate", {"fixed_rate_pct": "5"}, "fixed rate"),
+        ("Not supplied: indicative 5%", {"fixed_rate_pct": "5"}, "fixed rate"),
+        ("SOFR + 3.25% (0.50% floor]", {"fixed_rate_pct": None, "spread_pct": "3.25"}, "spread"),
         ("5.875% cash / 6.625% PIK", {"fixed_rate_pct": "5.875"}, "fixed rate"),
         # A floating row never settles a fixed rate, nor a plain coupon a spread.
         ("SOFR + 3.25%", {"fixed_rate_pct": "3.25"}, "fixed rate"),
@@ -239,10 +288,10 @@ def _coupon_cp1(coupon):
     ("coupon", "figure"),
     [
         ("SONIA plus 3.25%", "3.25"),
-        ("Euribor margin 3.50%", "3.50"),
+        ("Term SOFR + 3.25%", "3.25"),
         ("Term SOFR plus 2.50%", "2.50"),
-        ("Floating 3.25%", "3.25"),
-        ("Prime 3.25%", "3.25"),
+        ("+ 3.25%", "3.25"),
+        ("plus 3.25%", "3.25"),
     ],
 )
 def test_floating_wording_settles_the_spread_and_never_a_fixed_rate(coupon, figure):
@@ -250,8 +299,12 @@ def test_floating_wording_settles_the_spread_and_never_a_fixed_rate(coupon, figu
     floating = _answer(fixed_rate_pct=None, spread_pct=figure, reference_rate=["0.04"] * 3)
     assert _row_limits(_exact(floating, cp1)) == []
     wrong = _answer(fixed_rate_pct=None, spread_pct="9.99", reference_rate=["0.04"] * 3)
-    with pytest.raises(ValueError, match=rf"spread_pct 9.99.*write spread_pct as {figure}"):
+    with pytest.raises(ValueError) as refused:
         _files(wrong, cp1 + "\n9.99%\n")
+    assert (
+        f"spread_pct 9.99% disagrees with its CP-1 debt row: write spread_pct as {figure}%"
+        in str(refused.value)
+    )
     (line,) = _row_limits(_exact(_answer(rate=figure), cp1))
     assert "gives no figure for its fixed rate" in line
 
@@ -260,8 +313,12 @@ def test_floating_wording_settles_the_spread_and_never_a_fixed_rate(coupon, figu
 def test_plain_coupon_settles_the_fixed_rate_and_never_a_spread(coupon, figure):
     cp1 = _coupon_cp1(coupon)
     assert _row_limits(_exact(_answer(rate=figure), cp1)) == []
-    with pytest.raises(ValueError, match=rf"fixed_rate_pct 9.99.*write fixed_rate_pct as {figure}"):
+    with pytest.raises(ValueError) as refused:
         _files(_answer(rate="9.99"), cp1 + "\n9.99%\n")
+    assert (
+        f"fixed_rate_pct 9.99% disagrees with its CP-1 debt row: write fixed_rate_pct as {figure}%"
+        in str(refused.value)
+    )
     floating = _answer(fixed_rate_pct=None, spread_pct=figure, reference_rate=["0.04"] * 3)
     (line,) = _row_limits(_exact(floating, cp1))
     assert "gives no figure for its spread" in line
@@ -275,6 +332,139 @@ def test_all_in_or_effective_percent_is_a_gap_for_both_kinds(coupon):
     floating = _answer(fixed_rate_pct=None, spread_pct="8.1", reference_rate=["0.04"] * 3)
     (spread,) = _row_limits(_exact(floating, cp1))
     assert "gives no figure for its spread" in spread
+
+
+@pytest.mark.parametrize(
+    "coupon",
+    [
+        "Term SOFR + 3.25%; 0.50% SOFR floor",
+        "Term SOFR + 3.25% (floor of 0.50%)",
+        "Term SOFR + 3.25% [0.50% floor]",
+    ],
+)
+def test_whole_spread_coupon_allows_one_floor_phrase(coupon):
+    assert _row_limits(_exact(_floating(), _coupon_cp1(coupon))) == []
+
+
+def _typed_register(row, rate_type):
+    return _register(row).replace(
+        f"{DEBT_HEADER}\n{DEBT_SEPARATOR}\n{row}",
+        f"{DEBT_HEADER} Rate Type |\n{DEBT_SEPARATOR} --- |\n{row} {rate_type} |",
+    )
+
+
+def test_floating_rate_type_leaves_fixed_rate_unchecked_but_settles_bps():
+    row = f"| {NAME} | USD | 20 | 20 | 50 | 5.50% | 150 | Not applicable |"
+    cp1 = _cp1() + _typed_register(row, "Floating") + "\n5.00%\n"
+    (line,) = _row_limits(_exact(_answer(rate="5.00"), cp1))
+    assert "gives no figure for its fixed rate" in line
+    floating = _floating("1.50", None)
+    assert _row_limits(_exact(floating, cp1)) == []
+    with pytest.raises(ValueError, match=r"write spread_pct as 1\.50%"):
+        _files(_floating("5.50", None), cp1)
+
+
+def test_fixed_rate_type_leaves_spread_and_floor_unchecked():
+    row = f"| {NAME} | USD | 20 | 20 | 50 | 4% fixed | 150 | 50 |"
+    cp1 = _cp1() + _typed_register(row, "Fixed") + "\n3.25% and 1.50%\n"
+    assert _row_limits(_exact(_answer(), cp1)) == []
+    (line,) = _row_limits(_exact(_floating("3.25", "1.50"), cp1))
+    assert "gives no figure for its spread and floor" in line
+
+
+@pytest.mark.parametrize("rate_type", ["not stated", "Not applicable"])
+def test_unspecified_rate_type_uses_whole_coupon(rate_type):
+    row = f"| {NAME} | USD | 20 | 20 | 50 | SOFR plus 3.25% | - | - |"
+    cp1 = _cp1() + _typed_register(row, rate_type)
+    assert _row_limits(_exact(_floating("3.25", None), cp1)) == []
+
+
+@pytest.mark.parametrize(
+    ("terms", "text", "gap"),
+    [
+        ("-20 | 50 | 4% | - | -", _answer(), "balance and undrawn amount"),
+        ("20 | 10 | 4% | - | -", _answer(), "undrawn amount"),
+        ("20 | 50 | -5.00% | - | -", _answer(), "fixed rate"),
+        ("20 | 50 | Prime - 0.25% | -25 | 50", _floating(), "spread"),
+        ("20 | 50 | SOFR + 3.25% | -25 | 50", _floating(), "spread"),
+        ("20 | 50 | SOFR + 3.25%, 0.50% floor | 325 | -25", _floating(), "floor"),
+        ("20 | 50 | 31% | - | -", _answer(), "fixed rate"),
+        ("20 | 50 | 5.12345% | - | -", _answer(), "fixed rate"),
+        ("20 | 50 | - | 2100 | 50", _floating(), "spread"),
+        ("20 | 50 | - | 325 | 1100", _floating(), "floor"),
+    ],
+    ids=[
+        "negative-drawn",
+        "overdrawn",
+        "negative-fixed",
+        "negative-spread",
+        "negative-bps-beats-coupon",
+        "negative-floor",
+        "fixed-above-ceiling",
+        "overprecise-fixed",
+        "spread-above-ceiling",
+        "floor-above-ceiling",
+    ],
+)
+def test_unusable_debt_row_figures_are_gaps(terms, text, gap):
+    cp1 = (
+        _cp1(extra=(20, 30))
+        + _register(f"| {NAME} | USD | 90 | {terms} |")
+        + "\n4.00%, 3.25%, 0.50%\n"
+    )
+    (line,) = _row_limits(_exact(text, cp1))
+    assert f"gives no figure for its {gap}," in line
+
+
+@pytest.mark.parametrize("floor_cell", ["150", "Not stated"])
+def test_null_floor_requires_the_stated_positive_floor(tmp_path, floor_cell):
+    cp1 = _cp1() + _register(
+        f"| {NAME} | USD | 20 | 20 | 50 | SOFR + 3.25%, 1.50% floor | 325 | {floor_cell} |"
+    )
+    terms = {"fixed_rate_pct": None, "spread_pct": "3.25", "reference_rate": ["0.005"] * 3}
+    accepted = _answer(floor_pct="1.50", **terms)
+    assert _reference(_exact(accepted, cp1), "interest")[0] == Decimal("35.75")
+    missing = _answer(floor_pct=None, **terms)
+    correction = (
+        "facility North Revolver states no floor_pct; its CP-1 debt row states one: "
+        "write floor_pct as 1.50%"
+    )
+    with pytest.raises(ValueError) as refused:
+        _files(missing, cp1)
+    assert correction in str(refused.value)
+    task = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1.encode()})
+    (issue,) = _forecast_issues(task, missing)
+    assert correction in issue
+    assert "write `facilities` as null and keep the drivers" in issue
+
+
+@pytest.mark.parametrize("floor_bps", ["0", "Not stated"])
+def test_zero_or_unstated_floor_may_be_null(floor_bps):
+    cp1 = _cp1() + _register(f"| {NAME} | USD | 20 | 20 | 50 | SOFR + 3.25% | 325 | {floor_bps} |")
+    assert _row_limits(_exact(_floating("3.25", None), cp1)) == []
+
+
+MISSING_UNDRAWN = (
+    "North Revolver: its undrawn amount is not stated, although Financial foundation's debt "
+    "table shows commitment above drawn; at its maturity no undrawn amount is removed from "
+    "accessible liquidity."
+)
+
+
+@pytest.mark.parametrize("treatment", ["repaid", "refinanced"])
+def test_null_undrawn_keeps_liquidity_and_discloses_only_repayment(treatment):
+    exact = _exact(_answer(undrawn=None, treatment=treatment), _cp1() + _register(LATEST))
+    assert _reference(exact, "undrawn") == [50, 50, 50]
+    limits = [line for line in exact["scope_limits"] if NAME in line and "undrawn" in line]
+    assert limits == ([MISSING_UNDRAWN] if treatment == "repaid" else [])
+
+
+def test_existing_written_undrawn_disclosure_is_drawn_once():
+    answer = _answer(undrawn=None).replace("Synthetic; not analytical review.", MISSING_UNDRAWN)
+    exact = _exact(answer, _cp1() + _register(LATEST))
+    assert [line for line in exact["scope_limits"] if NAME in line and "undrawn" in line] == [
+        MISSING_UNDRAWN
+    ]
 
 
 def test_amounts_compared_before_scaling():
@@ -348,7 +538,8 @@ def test_omitted_revolver_is_disclosed_without_removing_undrawn_liquidity():
     assert [line for line in exact["scope_limits"] if "Revolver B" in line] == [
         (
             "Revolver B matures on 2027-09-30, inside the forecast, and is not a stated facility: "
-            "its debt is not repaid here, and any undrawn amount stays in accessible liquidity."
+            "its debt is not repaid here, and no undrawn amount of it is removed from "
+            "accessible liquidity."
         )
     ]
 
@@ -374,7 +565,7 @@ def test_omitted_term_loan_uses_actual_forecast_dates(maturity, lead):
         else [
             (
                 f"{lead}, and is not a stated facility: its debt is not repaid here, "
-                "and any undrawn amount stays in accessible liquidity."
+                "and no undrawn amount of it is removed from accessible liquidity."
             )
         ]
     )
@@ -390,6 +581,7 @@ def test_omitted_term_loan_uses_actual_forecast_dates(maturity, lead):
         ("2029", True),
         ("2028-02-30", True),
         ("Not supplied: multiple leases", True),
+        ("September 30, 2027", True),
         ("Repayment depends on revenue", True),
         ("2035", False),
         ("2035, day not stated", False),
