@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from io import BytesIO
+from zipfile import ZipFile
 
 import credit_snapshot_case as cs
 import pytest
@@ -29,7 +31,8 @@ ORIGINAL_FORMULAS = (
     ),
     '=IF(Snapshot!$AO$27="","",IF(Snapshot!$AU$27<>"","confirmed","proposed"))',
 )
-STATUS = ("AG6", "AG7", "AG8", "AS27", "AS28", "AS29", "AS30", "AS31")
+STATUS = ("AG6", "AG7", "AG8", "AS27", "AS29", "AS31", "AS33", "AS35")
+SNAPSHOT_REFERENCE = re.compile(r'"(?:[^"]|"")*"|Snapshot!(\$[A-Z]+\$\d+)(?::(\$[A-Z]+\$\d+))?')
 
 
 @pytest.fixture(scope="module")
@@ -89,7 +92,86 @@ def test_d911_disputed_status_fits_two_lines(disputed):
         assert widths == [4.5, 4.5]
         assert (cell.font.name, cell.font.sz, cell.font.bold) == ("Arial", 9, False)
         assert cell.alignment.wrap_text is True
+        assert region.max_row - region.min_row + 1 == (1 if address.startswith("AG") else 2)
         assert height >= 27, (address, height)
+
+
+def _normalise_formula(formula, addresses):
+    def reference(match):
+        if match[1] is None:  # Leave Excel string literals alone.
+            return match[0]
+        cells = [addresses[match[i].replace("$", "")] for i in (1, 2) if match[i]]
+        return "Snapshot!" + ":".join(re.sub(r"([A-Z]+)(\d+)", r"$\1$\2", c) for c in cells)
+
+    return SNAPSHOT_REFERENCE.sub(reference, formula)
+
+
+def _unlisted_cells(book, listed):
+    return {
+        sheet.title: [
+            (cell.column, cell.value, cell.number_format)
+            for row in sheet.iter_rows()
+            for cell in row
+            if cell.value is not None and cell.coordinate not in listed[sheet.title]
+        ]
+        for sheet in book
+        if sheet.title != "Sources"
+    }
+
+
+def test_d911_only_eight_status_cells_and_their_source_copies_change(run, disputed):
+    original = _workbook(replace(snap.gather(run), proposal_label="proposed"))
+    assert original.sheetnames == disputed.sheetnames
+    before = original["Sources"].iter_rows(min_row=2, values_only=True)
+    after = disputed["Sources"].iter_rows(min_row=2, values_only=True)
+    rows = list(zip(before, after, strict=True))
+    listed_before = {sheet: set() for sheet in original.sheetnames}
+    listed_after = {sheet: set() for sheet in disputed.sheetnames}
+    addresses = {new[1]: old[1] for old, new in rows if new[0] == "Snapshot"}
+    changed_cells, changed_copies = set(), set()
+    assert [c.value for c in original["Sources"][1]] == [c.value for c in disputed["Sources"][1]]
+    for row_number, (old, new) in enumerate(rows, start=2):
+        sheet, address, kind, block, _, column = new[:6]
+        assert (old[0], *old[2:9], *old[10:]) == (sheet, *new[2:9], *new[10:])
+        old_cell, new_cell = original[sheet][old[1]], disputed[sheet][address]
+        assert old_cell.number_format == new_cell.number_format
+        listed_before[sheet].add(old[1])
+        listed_after[sheet].add(address)
+        if kind != "formula":
+            assert (old[9], old_cell.value) == (new[9], new_cell.value)
+            continue
+        assert old[9] == old_cell.value
+        assert new[9] == new_cell.value
+        formula = _normalise_formula(new_cell.value, addresses)
+        if formula != old_cell.value:
+            assert (sheet, column) == ("Snapshot", "Status")
+            assert block in ("Recommendation", "Capital structure")
+            assert formula == old_cell.value.replace('"proposed"', '"proposed · to review"')
+            changed_cells.add(address)
+            changed_copies.add(row_number)
+    assert changed_cells == set(STATUS)
+    assert len(changed_cells) == len(changed_copies) == 8
+    assert _unlisted_cells(original, listed_before) == _unlisted_cells(disputed, listed_after)
+
+
+def _xlsx_payload(data):
+    # ZIP member timestamps and the two OOXML save times depend on the clock.
+    with ZipFile(BytesIO(data)) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    parts["docProps/core.xml"] = re.sub(
+        rb"(<dcterms:(?:created|modified)[^>]*>)[^<]+", rb"\1", parts["docProps/core.xml"]
+    )
+    return parts
+
+
+def test_d911_no_contradiction_matches_the_default_snapshot_bytes(run):
+    snapshot = snap.gather(_twelve_months(run))
+    fields = {name: value for name, value in vars(snapshot).items() if name != "proposal_label"}
+    control = snap.Snapshot(**fields)
+    assert control.proposal_label == "proposed"
+    assert _xlsx_payload(writer.workbook_bytes(snapshot)) == _xlsx_payload(
+        writer.workbook_bytes(control)
+    )
 
 
 def _twelve_months(run):

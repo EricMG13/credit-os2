@@ -826,8 +826,17 @@ class _Page:
         return str(first.coordinate)
 
     def _height_text(self, spec: _Put) -> str:
-        """The text a cell shows for row height: a formula has none unless it mirrors a computed
-        `Recommendation` weight warning whose full text sits on `Matrix`."""
+        """The text a cell shows for row height, including a proposal review tag or a mirrored
+        `Recommendation` weight warning."""
+        if (
+            spec.kind == FORMULA
+            and spec.column == "Status"
+            and spec.block in (fx.RECOMMENDATION, CAPITAL)
+        ):
+            formula = self.book.plan.formulas[int(spec.text.removeprefix(fx.HANDLE))]
+            label = "proposed · to review"
+            if f'"{label}"' in formula.template:
+                return label
         if (
             spec.kind == FORMULA
             and (spec.block, spec.column) == (fx.RECOMMENDATION, "Weight (%)")
