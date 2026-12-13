@@ -11,7 +11,9 @@ FAULTS = frozenset({"critical", "major"})
 GRADES = FAULTS | {"minor"}
 _SECTION = re.compile(r"^###\s+(.+?)\s*$")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
-_NO_LIMITATION = re.compile(r"none|no (?:material )?limitations|none identified|not applicable|n/a")
+_NO_LIMITATION = re.compile(r"none|no (?:material )?limitations|none identified|not applicable|n a")
+# Marks that can join two words. A mark inside a number (1,000, 0.5, 1/3) or a range dash stays.
+_JOINT = re.compile(r'--+|[—…;!?"“”()[\]{}|]|(?<=[a-z])–(?=[a-z])|(?<!\d)[,:/]|[.,:/](?!\d)')
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
@@ -35,9 +37,8 @@ def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
 
 def _flat(text: str) -> str:
     text = _ITEM.sub(r"\1", re.sub(r"^(?:[\s\"'“”‘’_`~…]|\.\.\.|\*(?=\S))*", "", text))
-    words = re.sub(r"[*`\\]", "", text).replace("’", "'").casefold().split()
-    edges = "\"'“”‘’_()[]{}.,;:!?…"
-    return " ".join(word for raw in words if (word := raw.strip(edges)) not in {"", "-", "–", "—"})
+    text = _JOINT.sub(" ", re.sub(r"[*`\\]", "", text)).replace("’", "'").casefold()
+    return " ".join(w for raw in text.split() if (w := raw.strip("'‘_")) not in {"", "-", "–"})
 
 
 def limitations(handoff: str) -> list[str]:
