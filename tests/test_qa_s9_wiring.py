@@ -64,7 +64,7 @@ def test_scoped_audits_receive_cp5_note_once(tmp_path, monkeypatch):
 
 def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
     Hybrid(tmp_path, monkeypatch)
-    prepared = cpos_launch.prepare(
+    estimate = cpos_launch.prepare(
         tmp_path / "context.json",
         tmp_path / "drop",
         tmp_path / "estimate",
@@ -72,11 +72,13 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
         cap=None,
         prior="none",
         modules=CHOSEN,
-    )
-    estimate = prepared.estimate
+    ).estimate
     assert estimate is not None
     assert tuple(row.module for row in estimate.rows) == ORDER[::2]
-    assert estimate.rows[-1].figure == Decimal("7.46") and not estimate.rows[-1].measured
+    review = estimate.rows[-1]
+    note = "Includes an estimated cost for auditing each of the 3 modules it reviews."
+    assert review.figure == Decimal("7.46") and review.measured
+    assert review.added == note and "CP-" not in review.added
     assert (estimate.total, estimate.hold, estimate.cap) == (Decimal("8.72"), Decimal("7.17"), 16)
     assert sum(row.figure for row in estimate.rows) == estimate.total
 
@@ -89,6 +91,9 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
         (f"- {LIMIT}", f"{LIMIT} More.", True),
         (LIMIT, LIMIT, True),
         ("1. No facility maturity disclosed", "“1. No facility maturity disclosed”.", True),
+        ("`Debt | Leases` omits finance leases.", r"`Debt \| Leases` omits finance leases.", True),
+        ("Debt totals through fiscal 2025.", "Debt totals through fiscal 2025Q3 only.", False),
+        ("We cover maturities through fiscal 2025Q3.", "fiscal 2025", False),
         (LIMIT, "Basis: document", False),
         ("- None.", "None of the revolver is drawn.", False),
         ("No material limitations.", "No material limitations apply to the covenant.", False),
@@ -97,7 +102,7 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
 def test_audit_matches_only_declared_limitations(limitation, quote, refused):
     audited = f"### Key findings\n\n{quote}\n\n### Limitations\n\n{limitation}\nBasis: document"
     issues = audit_issues(audited, _audit(_row("Critical", quote)))
-    assert "limitation" in issues[0] if refused else not issues
+    assert (issues and "limitation" in issues[0]) if refused else not issues
 
 
 @pytest.mark.parametrize(
@@ -115,12 +120,8 @@ def test_audit_requires_one_table(audit):
 
 def test_audit_cannot_have_a_legacy_signal_origin(tmp_path, monkeypatch):
     hybrid = Hybrid(tmp_path, monkeypatch)
-    origin = LegacySignalOrigin(
-        run_id="earlier",
-        **dict.fromkeys(
-            ("fingerprint", "request_sha256", "response_sha256", "review_sha256"), "a" * 64
-        ),
-    )
+    fields = ("fingerprint", "request_sha256", "response_sha256", "review_sha256")
+    origin = LegacySignalOrigin(run_id="earlier", **dict.fromkeys(fields, "a" * 64))
     _, run = _run(hybrid, "legacy", legacy_signal_origins={"CP-5Q0": origin})
     with pytest.raises(SignalAuthorityRevoked, match="signal_authority_legacy_origin_invalid"):
         run()

@@ -19,7 +19,6 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 )
 
 __all__ = ["audited_estimate", "planned", "with_audits"]
-CENT = Decimal("0.01")
 
 
 def planned(pathway: str, held: HandoffPlan | None, ordered: Sequence[str]) -> bool:
@@ -43,8 +42,7 @@ def with_audits(
         ).encode()
         for m in registry.audited(ordered)
     }
-    cp5 = f"{head}{CP5_HYBRID_BLOCK}{mark}{method}".encode()
-    return {**texts, "CP-5": cp5, **audits}
+    return {**texts, "CP-5": f"{head}{CP5_HYBRID_BLOCK}{mark}{method}".encode(), **audits}
 
 
 def audited_estimate(
@@ -54,10 +52,7 @@ def audited_estimate(
     sent: tuple[Collection[str], Decimal],
     refuse: Callable[[str], Exception],
 ) -> cpos_custom.Estimate | None:
-    """Price one CP-5 proxy per audit and refuse plans above the pathway cap.
-
-    Return the updated custom estimate. Presets are priced for the cap check and return None.
-    """
+    """Check the cap with one CP-5 estimate per audit and return updated custom pricing."""
     high, hold = sent
     base = estimate
     if base is None:
@@ -69,7 +64,9 @@ def audited_estimate(
         except KeyError as error:
             raise refuse(f"CP-5 hybrid: {error.args[0]} has no cost estimate") from error
     audits = registry.audited(ordered)
-    extra = sum((_figure(m in high) for m in audits), Decimal(0))
+    rates = MODULE_ESTIMATE_USD["CP-5"]
+    figures = (rates.high if module in high else rates.medium for module in audits)
+    extra = sum((cost.quantize(cpos_custom.CENT, ROUND_HALF_UP) for cost in figures), Decimal(0))
     total = base.total + extra
     cap = Decimal(PATHWAY_CAP_USD[run.pathway])
     if total + base.hold > cap:
@@ -82,13 +79,12 @@ def audited_estimate(
         return None
     whole = int((total + base.hold).to_integral_value(ROUND_CEILING))
     cap_whole = min(int(PATHWAY_CAP_USD["custom"]), whole)
+    targets = "the one module" if len(audits) == 1 else f"each of the {len(audits)} modules"
+    note = f"Includes an estimated cost for auditing {targets} it reviews."
     rows = tuple(
-        replace(row, figure=row.figure + extra, measured=False) if row.module == "CP-5" else row
+        replace(row, figure=row.figure + extra, added=" ".join(filter(None, (row.added, note))))
+        if row.module == "CP-5"
+        else row
         for row in estimate.rows
     )
     return replace(estimate, rows=rows, total=total, cap=cap_whole)
-
-
-def _figure(high: bool) -> Decimal:
-    row = MODULE_ESTIMATE_USD["CP-5"]
-    return (row.high if high else row.medium).quantize(CENT, rounding=ROUND_HALF_UP)
