@@ -43,19 +43,19 @@ def _wall(want, near="1,000.0", row=TERM, swap=("", ""), **options):
     ("want", "row", "swap", "options"),
     [
         _wall("3,600.0 GBP m", row=f"2,600.0 m | GBP | m | {EARLY}"),
-        _wall(FOUR, "4,000.0", "−60 | GBP | m |"),
+        _wall(FOUR, "4,000.0", "(60) | GBP | m |"),
         _wall(None, "4,000.0", f"-60 | N/A | N/A | {EARLY}"),
         _wall(None, "4,000.0", f"~60 | GBP | m | {EARLY}"),
         _wall("", row="550.1 | GBP | m |", late="2,000.0"),
         _wall(None, row=f"600.0 | GBP | m | {END} to {OUT}", late="2,000.0"),
         _wall("4,000.001 GBP m", "2,000.0", f"2,000,001 | GBP | k | {EARLY}"),
-        _wall(FOUR, row=f"3,000.0 | GBP | m | 2026-04-30–{END}"),
+        _wall(FOUR, row=f"3,000.0 | GBP | m | {AS_OF}–{END}"),
         _wall(None, row=f"3,000.0 | GBP | m | 2026-04-30 / {END}"),
         _wall(None, "4,000", swap=("| GBP | m | 2027", "| USD | m | 2027")),
         _wall("4,000.0 USD m", "4,000.0", swap=("GBP | m", "USD | million"), unit="US$m"),
         _wall(FOUR, "4,000.0", unit="GBP m (CP-1)"),
         _wall(FOUR, "4,000.0", unit="GBP units", liq="3,550,100,000"),
-        _wall("", "3,000.0", unit="GBP units", liq="3,550,100,000"),
+        _wall("", "3,000.0", unit="GBP bn", liq="3.0"),
         _wall(None, liq="3.5501 bn"),
         _wall(None, unit="GBP"),
         _wall(None, swap=("T3D.2", "T3D.9")),
@@ -63,7 +63,7 @@ def _wall(want, near="1,000.0", row=TERM, swap=("", ""), **options):
     ]
     + [
         _wall(None, row=f"{cell} | GBP | m | {EARLY}")
-        for cell in ("4 bn", "4,000k", "£4,000.0 EST")
+        for cell in ("4 bn", "4,000k", "£4,000.0 EST", "4,000 USD")
     ]
     + [_wall(None, "3,600.0", f"−60 | GBP | m | {when}") for when in (EARLY, "")]
     + [
