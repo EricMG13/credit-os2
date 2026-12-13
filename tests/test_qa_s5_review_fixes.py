@@ -351,6 +351,95 @@ def test_cp4_checks_status_for_tested_maintenance_rows(scope, row, expected):
     assert len(issues) == (1 if expected == "missing" else 0)
 
 
+@pytest.mark.parametrize(
+    ("test", "test_type", "reason"),
+    (
+        ("Maintenance leverage", "max-ratio", "waived until March, tested in June"),
+        ("Maintenance leverage", "max-ratio", "waived through Q2, tested in Q3"),
+        ("Maintenance leverage", "max-ratio", "undrawn at Q1, drawn at Q2"),
+        ("Maintenance leverage", "max-ratio", "waived for Q1, isn't waived in Q2"),
+        ("Maintenance leverage", "max-ratio", "waived for Q1. Breached in Q2."),
+        ("Maintenance leverage", "max-ratio", "maintenance covenant, not incurrence"),
+        (
+            "Maintenance leverage",
+            "max-ratio",
+            "incurrence waiver expired and maintenance test applied",
+        ),
+        (
+            "Maintenance leverage (not incurrence)",
+            "max-ratio",
+            "springing covenant has been activated",
+        ),
+        ("Incurrence leverage", "max-ratio", "springing covenant has been activated"),
+        ("Incurrence leverage", "max-ratio", "no maintenance level stated"),
+        ("Maintenance leverage", "max-ratio (incurrence)", "maintenance test applied"),
+    ),
+)
+def test_cp4_sends_back_reasons_outside_the_closed_list(test, test_type, reason):
+    text = cp4({test: (test_type, "5.00x", "5.60x", "-0.60x", f"Not tested: {reason}")})
+    with judging_scope(CP4_STATUS_RULE.encode()):
+        (issue,) = method_scripts.issues("CP-4", text)
+    assert f"Status: {test}" in issue
+
+
+@pytest.mark.parametrize("qualifier", ("not incurrence", "no incurrence"))
+def test_cp4_negated_incurrence_does_not_get_the_standalone_exception(qualifier):
+    test = f"Maintenance leverage ({qualifier})"
+    cells = ("max-ratio", "5.00x", "5.60x", "-0.60x", "Not tested: no maintenance level stated")
+    (issue,) = method_scripts.issues("CP-4", cp4({test: cells}))
+    assert f"Status: {test}" in issue
+
+
+@pytest.mark.parametrize(
+    ("test", "test_type", "reason"),
+    (
+        ("Maintenance leverage", "max-ratio", "waived by lenders for Q3"),
+        ("Maintenance leverage", "max-ratio", "waived by lenders through Q3 2025"),
+        ("Maintenance leverage", "max-ratio", "covenant holiday through Q4"),
+        ("Maintenance leverage", "max-ratio", "RCF undrawn at FY2025"),
+        ("Maintenance leverage", "max-ratio", "waived until March 2026"),
+        ("Maintenance leverage", "max-ratio", "incurrence covenant"),
+        ("Maintenance leverage", "max-ratio", "incurrence only"),
+        ("Maintenance leverage", "max-ratio", "not a maintenance covenant"),
+        ("Maintenance leverage", "max-ratio", "suspended by the required lenders until 2026-03-15"),
+        ("Maintenance leverage", "max-ratio", "waived by the agent"),
+        ("Maintenance leverage", "max-ratio", "waived for Q3 FY25"),
+        ("Maintenance leverage", "max-ratio", "waived for Q3 FY2025"),
+        ("Maintenance leverage", "max-ratio", "waived for FY25"),
+        ("Maintenance leverage", "max-ratio", "waived for 2026"),
+        ("Maintenance leverage", "max-ratio", "waived until March"),
+        ("Incurrence leverage", "max-ratio", "hypothetical stress"),
+        ("Maintenance leverage", "max-ratio (incurrence)", "this is a non-maintenance test"),
+    ),
+)
+def test_cp4_accepts_listed_reasons_and_allowed_endings(test, test_type, reason):
+    text = cp4({test: (test_type, "5.00x", "5.60x", "-0.60x", f"Not tested: {reason}")})
+    with judging_scope(CP4_STATUS_RULE.encode()):
+        assert method_scripts.issues("CP-4", text) == ()
+
+
+def test_cp4_accepts_every_phrase_in_status_repair_guidance():
+    text = cp4({"Maintenance leverage": ("max-ratio", "5.00x", "5.60x", "-0.60x", "")})
+    with judging_scope(CP4_STATUS_RULE.encode()):
+        (issue,) = method_scripts.issues("CP-4", text)
+        examples = issue.split("Use `Not tested: <reason>` for ", 1)[1].split(".", 1)[0]
+        reasons = re.split(r",\s*|\s+or\s+", examples)
+        for reason in reasons:
+            text = cp4(
+                {
+                    "Maintenance leverage": (
+                        "max-ratio",
+                        "5.00x",
+                        "5.60x",
+                        "-0.60x",
+                        f"Not tested: {reason}",
+                    )
+                }
+            )
+            assert method_scripts.issues("CP-4", text) == (), reason
+        assert "covenant has not been triggered" in reasons
+
+
 def test_cp4_preserves_pre_s5_pinned_blank_maintenance_status():
     text = cp4({"Maintenance leverage": ("max-ratio", "5.00x", "4.20x", "0.80x", "")})
     with judging_scope(b"pre-S5"):

@@ -62,9 +62,13 @@ CP4_STATUS_RULE = (
 )
 _NOT_TESTED_GUIDANCE = (
     "Use `Not tested: <reason>` for incurrence or non-maintenance, undrawn or not drawn, "
-    "untriggered, not triggered, never triggered, has not been triggered, wasn't triggered, "
-    "waived, suspended, covenant holiday, hypothetical, illustrative, stress, stressed, "
-    "sensitivity, hypothetical stress, non-applicable or not applicable."
+    "untriggered, not triggered, never triggered, covenant has not been triggered, "
+    "wasn't triggered, waived, suspended, covenant holiday, hypothetical, illustrative, "
+    "stress, stressed, sensitivity, hypothetical stress, non-applicable or not applicable. "
+    "For reasons other than "
+    "incurrence or non-maintenance, you may add `by` with lenders, agent, majority lenders or "
+    "required lenders, or `for`, `through`, `until` or `at` with a quarter, year, fiscal year, "
+    "month or ISO date. If using both endings, put `by` first."
 )
 CP4_NOTE = (
     "Python checks T4C.4 after you answer, with the method's own `covenant_headroom.py` (you "
@@ -77,8 +81,17 @@ CP4_NOTE = (
 )
 _UNIT_SUFFIX = re.compile(r"(?i)\s*(?:x|%)(?=\)?$)")
 _COMPARATOR = re.compile(r"^(?:[≤≥<>=]|&[lg]t;)+\s*")
-_STRUCTURAL = re.compile(
-    r"\b(?:incurrence|non[\s-]+maintenance|not\s+a\s+maintenance)\b", re.IGNORECASE
+_INCURRENCE_MENTION = re.compile(r"\b(?:(?:no|not)[^\w|]+)?incurrence\b")
+_STRUCTURAL_REASON = re.compile(
+    r"(?:(?:this is )?an? )?(?:incurrence(?: covenant| test)?(?: only)?|"
+    r"non maintenance(?: covenant| test)?|not a maintenance (?:covenant|test))"
+)
+_YEAR = r"[0-9]{4}"
+_FISCAL_YEAR = r"fy[0-9]{2}(?:[0-9]{2})?"
+_MONTH = r"january|february|march|april|may|june|july|august|september|october|november|december"
+_PERIOD = (
+    rf"q[1-4](?: (?:{_YEAR}|{_FISCAL_YEAR}))?|{_FISCAL_YEAR}|{_YEAR}|"
+    rf"(?:{_MONTH})(?: {_YEAR})?|{_YEAR} (?:0[1-9]|1[0-2]) (?:0[1-9]|[12][0-9]|3[01])"
 )
 _NOT_TESTED_REASON = re.compile(
     r"(?:(?:the )?(?:rcf|revolver|revolving facility|facility|(?:springing )?(?:covenant|test)) "
@@ -86,9 +99,8 @@ _NOT_TESTED_REASON = re.compile(
     r"(?:undrawn|not drawn|untriggered|not triggered|never triggered|(?<=has )not been triggered|"
     r"wasn't triggered|waived|suspended|covenant holiday|hypothetical|illustrative|stress|stressed|"
     r"sensitivity|hypothetical stress|non applicable|not applicable)"
-    # A tail contains the preposition and one to seven more words.
-    r"(?: (?:by|for|through|until|at)(?!.*\b(?:not|no|never|but|however|although|now|then)\b)"
-    r"(?: [^\s;]+){1,7})?"
+    r"(?: by (?:the )?(?:lenders|agent|majority lenders|required lenders))?"
+    rf"(?: (?:for|through|until|at) (?:{_PERIOD}))?"
 )
 
 
@@ -174,33 +186,38 @@ def _headroom(row: list[str], cols: dict[str, int], loaded: Loaded) -> dict[str,
 
 
 def _matches_not_tested_reason(reason: str) -> bool:
-    reason = " ".join(reason.casefold().replace("-", " ").split())
-    return _NOT_TESTED_REASON.fullmatch(reason.removesuffix(".").rstrip()) is not None
+    normalized = " ".join(reason.casefold().replace("-", " ").split()).removesuffix(".").rstrip()
+    return bool(
+        _STRUCTURAL_REASON.fullmatch(normalized) or _NOT_TESTED_REASON.fullmatch(normalized)
+    )
 
 
 def _status_required(cell: str, timing: str) -> bool:
     pinned = judged_instruction_contains(CP4_STATUS_RULE.encode())
+    if pinned is False:
+        return False
     stated = _label(cell)
-    status, _, reason = stated.partition(":")
-    status = status.rstrip()
-    if pinned is False or (
-        status == "not tested"
-        and reason.strip()
-        and (
-            _STRUCTURAL.search(f"{timing} | {reason}")
-            or _matches_not_tested_reason(_plain(cell).partition(":")[2])
-        )
-    ):
+    not_tested = stated.partition(":")[0].rstrip() == "not tested"
+    reason = _plain(cell).partition(":")[2]
+    if not_tested and _matches_not_tested_reason(reason):
         return False
     if pinned:
         return True
+    timing_label = _label(timing)
+    # Preserve the standalone incurrence disclosure supported before S5.
+    if (
+        not_tested
+        and _label(reason) == "no maintenance level stated"
+        and any(match[0] == "incurrence" for match in _INCURRENCE_MENTION.finditer(timing_label))
+    ):
+        return False
     # Standalone script calls also catch omissions, but do not interpret free-form
     # legacy status words such as "Pass" for a row whose test timing is unstated.
     return (
         not stated
-        or status == "not tested"
+        or not_tested
         or stated.startswith("not tested ")
-        or "maintenance" in _label(timing).split()
+        or "maintenance" in timing_label.split()
     )
 
 
