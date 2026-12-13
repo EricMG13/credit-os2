@@ -31,7 +31,7 @@ module-root = "src"
 module-name = ["deploy_workflow", "deploy_vii"]
 
 [dependency-groups]
-dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16", "bandit==1.9.4", "pip-audit==2.10.1"]
+dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16", "bandit==1.9.4", "pip-audit==2.10.1", "mutmut==3.10.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -42,6 +42,32 @@ markers = [
     "browser: real browser proof",
     "one_width: a fake-provider launcher test that makes no launch at two modules at once",
     "slow: multi-minute end-to-end workbook and financial-workflow suites (run in weekly-tests)",
+]
+
+[tool.mutmut]
+source_paths = ["src/deploy_workflow", "src/deploy_vii"]
+only_mutate = [
+    "src/deploy_workflow/owners/cpos_facilities.py",
+    "src/deploy_workflow/owners/cpos_launch_forecast_check.py",
+    "src/deploy_workflow/owners/cpos_forecast.py",
+    "src/deploy_workflow/owners/cp2g.py",
+]
+also_copy = ["cases", "prompts", "conftest.py", "proof", "docs/reuse", "docs/methodology", "docs/rulings", "docs/templates", "docs/signal", "docs/superpowers", "docs/design", "docs/reviews", "docs/visualisations"]
+pytest_add_cli_args_test_selection = [
+    "tests/test_qa_s6_facilities.py",
+    "tests/test_qa_s6_properties.py",
+    "tests/test_qa_s6_mutants.py",
+    "tests/test_cpos_facilities.py",
+    "tests/test_cp2g_downside_copy.py",
+    "tests/test_cpos_forecast_debt_repayment_limit.py",
+    "tests/test_cpos_forecast_review.py",
+    "tests/test_cpos_forecast_withholding_on_acceptance.py",
+    "tests/test_sweep_p04_cp2g_break_boundaries.py",
+    "tests/test_sweep_p04_cp2g_negative_cash.py",
+    "tests/test_sweep_p04_cp2g_outflows.py",
+    "tests/test_sweep_p04_cp2g_repayment_boundary.py",
+    "tests/test_sweep_p04_cp2g_stale_new_input.py",
+    "tests/test_sweep_p04_cp2g_trajectory_cells.py",
 ]
 
 [tool.ruff]
