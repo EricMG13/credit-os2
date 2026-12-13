@@ -55,20 +55,22 @@ def _blocked_items(task: HandoffTask, text: str, count: int, names: dict[str, st
     }
     ref = rf"(?:the |both ){{0,2}}(?:{'|'.join(forms.values())})(?![\w-])"
     listing = rf"{ref}(?:(?: ?, ?(?:and )?| and | (?=the |both )){ref})*+"
-    start = r"(?:^|(?<=[.!?;]) |(?<=\bbecause ))"
     link = r"(?:is|are|was|were|remains?|(?:has|have)(?: since)? been)"
     status = rf" {link}(?: still| also| both| now| currently| marked)? blocked(?![\w-])"
     nouns = r"(?: upstream| required| modules?| handoffs?| inputs?| producers?){1,3}"
     delimiter = r"(?: ?: ?| ?(?P<paren>\()(?:e\.g\.,)? ?| )"
+    # Consume a list without a status once, so the search skips its unchecked suffixes.
     statement = re.compile(
-        rf"{start}(?:(?P<subject>{listing}){status}|(?:the )?blocked{nouns}(?: are| include)?"
-        rf"{delimiter}(?P<listed>{listing})(?(paren) ?\)|(?=$|[.!?;])))"
+        rf"\b(?:(?<!\bneither )(?<!\bnor )(?P<subject>{listing})(?P<status>{status})?"
+        rf"|(?:the )?blocked{nouns}(?: are| include)?{delimiter}"
+        rf"(?P<listed>{listing})(?(paren) ?\)|(?=$|[.!?;])))"
     )
     aliases = re.compile("|".join(rf"(?P<{key}>{form})(?![\w-])" for key, form in forms.items()))
     return [
         name.lastgroup.replace("_", "-")
         for item in items
         for match in statement.finditer(_citation_text(item.replace("`", "")).casefold())
+        if match["status"] or match["listed"]
         for name in aliases.finditer(match["subject"] or match["listed"])
         if name.lastgroup is not None
     ]

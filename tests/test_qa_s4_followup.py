@@ -103,6 +103,11 @@ def two_blocked_task(committee_task):
             ("Financial foundation (CP-1)",),
             id="initialism-and-sentence-end",
         ),
+        pytest.param(
+            "Neither Financial foundation nor Fundamental credit is Blocked.",
+            ("Financial foundation (CP-1)", "Fundamental credit (CP-2)"),
+            id="neither-nor",
+        ),
         ("**Financial foundation** is Blocked. **Fundamental credit** is Blocked.", ()),
         ("Financial foundation (CP-1) and Fundamental credit (CP-2) are Blocked.", ()),
         ("Both `CP-1` & the **FUNDAMENTAL   CREDIT** handoff (CP-2) are now Blocked.", ()),
@@ -120,6 +125,25 @@ def test_two_blocked_producers(two_blocked_task, limitation, expected):
     assert tuple(issue.split(" is Blocked:")[0] for issue in issues) == expected
     for issue, label in zip(issues, expected, strict=True):
         assert f'"{label.split(" (")[0]} is Blocked"' in issue
+
+
+@pytest.mark.parametrize(
+    "limitation",
+    [
+        "As Financial foundation is Blocked, leverage is restricted.",
+        "Since Financial foundation is Blocked, leverage is restricted.",
+        "Leverage is restricted, as Financial foundation is Blocked.",
+        "Upstream status: Financial foundation is Blocked.",
+        "The sources are missing, so Financial foundation is Blocked.",
+        "Leverage cannot be assessed while Financial foundation is Blocked.",
+        "The U.S. filing review is incomplete and Financial foundation is Blocked.",
+        "We omitted the Blocked upstream inputs (Financial foundation).",
+    ],
+    ids=["as", "since", "comma-as", "colon", "so", "while", "initialism", "blocked-list"],
+)
+def test_blocked_acknowledgement_within_item(two_blocked_task, limitation):
+    text = answer(limitation=f"{limitation} Fundamental credit is Blocked.")
+    assert carry_issues(two_blocked_task, text) == ()
 
 
 def test_long_limitation_finishes_in_under_one_second(two_blocked_task):
