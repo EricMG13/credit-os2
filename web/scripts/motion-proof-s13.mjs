@@ -92,7 +92,7 @@ function settleLimit(frames) {
   return envelopeMs + 2 * intervals[Math.floor(intervals.length / 2)];
 }
 
-async function measured(page, selector, scene, reduced, action) {
+async function measured(page, selector, scene, reduced, action, { multiStep = false } = {}) {
   await arm(page, selector, scene);
   await action();
   const result = await page.evaluate(() => window.__s13Frames);
@@ -102,11 +102,22 @@ async function measured(page, selector, scene, reduced, action) {
     [],
     `${scene} must finish at opacity 1, transform identity`,
   );
-  if (reduced) assert.equal(reducedState(result.sample), "still", `${scene} under reduced motion`);
-  return result;
+  if (reduced && multiStep) {
+    // Later inputs can move the highlight instantly while the sequence is being sampled.
+    assert.equal(result.sample.animationCount, 0, `${scene} must not animate during rapid input`);
+    const after = await page
+      .locator(selector)
+      .evaluate((root) => window.__motionProbe.sample(root, undefined, { markedOnly: true }));
+    assert.ok(after.settled && !after.overflow, `${scene} post-input probe must settle`);
+    assert.deepEqual(after.before, result.sample.last, `${scene} moved between probes`);
+    assert.equal(after.state, "still", `${scene} moved after rapid input`);
+  } else if (reduced) {
+    assert.equal(reducedState(result.sample), "still", `${scene} under reduced motion`);
+  }
+  return { ...result, multiStep };
 }
 
-function checkHighlight({ baseline, frames, sample }, label, reduced, moves, expected) {
+function checkHighlight({ baseline, frames, sample, multiStep }, label, reduced, moves, expected) {
   for (const frame of frames) {
     assert.equal(frame.paint.length, 1, `${label} should show one highlight in every frame`);
     assert.ok(frame.paint[0]?.owner, `${label} is missing its highlight host`);
@@ -143,6 +154,14 @@ function checkHighlight({ baseline, frames, sample }, label, reduced, moves, exp
     );
   }
   if (reduced) assert.ok(frames.every(seated), `${label} was offset under reduced motion`);
+  if (reduced && multiStep) {
+    assert.ok(
+      frames
+        .slice(committed)
+        .every(({ paint }) => paint[0].y === target.y && paint[0].owner === final.state),
+      `${label} drifted after the final selection under reduced motion`,
+    );
+  }
   return sample.frames;
 }
 
@@ -150,7 +169,8 @@ async function paletteProof(page, reduced) {
   const dialog = page.getByRole("dialog", { name: "Command palette" });
   const box = dialog.getByRole("combobox");
   const options = dialog.getByRole("option");
-  const run = (action) => measured(page, paletteRoot, "palette", reduced, action);
+  const run = (action, measurement) =>
+    measured(page, paletteRoot, "palette", reduced, action, measurement);
   const opened = await run(() =>
     page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k"),
   );
@@ -161,13 +181,20 @@ async function paletteProof(page, reduced) {
     const moved = await run(() => box.press("ArrowDown"));
     counts.push(checkHighlight(moved, `palette ArrowDown to ${index}`, reduced, true, ids[index]));
   }
-  const rapid = await run(async () => {
-    for (const index of [3, 4 % ids.length, 5 % ids.length]) {
-      await page.keyboard.press("ArrowDown");
-      assert.equal(await box.getAttribute("aria-activedescendant"), ids[index], "rapid ArrowDown");
-      assert.equal(await options.nth(index).locator(":scope > [data-motion]").count(), 1);
-    }
-  });
+  const rapid = await run(
+    async () => {
+      for (const index of [3, 4 % ids.length, 5 % ids.length]) {
+        await page.keyboard.press("ArrowDown");
+        assert.equal(
+          await box.getAttribute("aria-activedescendant"),
+          ids[index],
+          "rapid ArrowDown",
+        );
+        assert.equal(await options.nth(index).locator(":scope > [data-motion]").count(), 1);
+      }
+    },
+    { multiStep: true },
+  );
   counts.push(checkHighlight(rapid, "palette rapid arrows", reduced, false, ids[5 % ids.length]));
   const hoverIndex = 5 % ids.length === 0 ? 1 : 0;
   const hovered = await run(() => options.nth(hoverIndex).hover());
