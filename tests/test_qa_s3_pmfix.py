@@ -189,3 +189,65 @@ def test_pinned_negative_compaction_tokens_are_refused(tmp_path, six_source_run)
     with pytest.raises(ValueError, match=r"^cpos_retained_compaction: CP-4: invalid note$"):
         _replay(six_source_run, out, compaction=pin)
     assert not list(out.glob("requests/CP-4/*/*.request.json"))
+
+
+@pytest.mark.parametrize(
+    "spelling", ["bundle/missing/../1.request.json", "bundle/1.request.json/x/.."]
+)
+def test_m1_dotdot_cannot_hide_unpinned_note(tmp_path, six_source_run, spelling):
+    root, _, _, origins = six_source_run
+    origin = _rewrite_origin(root, origins["CP-4"], "bundle/1.request.json")
+    origins["CP-4"] = origin.model_copy(update={"path": spelling})
+    _write_pin(root, "bundle/1.compaction.json", '{"tokens_before": 7}')
+    out = tmp_path / "replayed"
+
+    with pytest.raises(
+        ValueError, match=r"^cpos_retained_compaction: CP-4: origin note not pinned$"
+    ):
+        _replay(six_source_run, out)
+    assert not list(out.glob("requests/*/*/*.request.json"))
+
+
+def test_m2_parent_manifest_base_accepts_origin(tmp_path, six_source_run, monkeypatch):
+    root, plan, pins, origins = six_source_run
+    origin = origins["CP-4"]
+    origins["CP-4"] = origin.model_copy(update={"path": f"../{root.name}/{origin.path}"})
+    manifest = _manifest(root, _offline_replay(plan), _retained(pins, origins))
+    monkeypatch.chdir(root / "requests")
+
+    assert cpos.run_handoffs(
+        Path("..") / manifest.name,
+        tmp_path / "replayed",
+        execute=_unexpected_execution,
+        check=checker(plan.layout),
+    ).is_file()
+
+
+def test_l3_note_mismatch_refused_before_request_recreated(tmp_path, six_source_run):
+    root, plan, pins, origins = six_source_run
+    out = tmp_path / "replayed"
+
+    def stop_after_cp4(task, _raw):
+        if task.module_id == "CP-4":
+            raise ReplayStopped
+
+    def launch(body, name, *, on_handoff=None):
+        retained = _retained(pins, origins)
+        pin = _write_pin(root, f"bundle/{name}.compaction.json", body)
+        retained["CP-4"]["compaction"] = pin.model_dump(mode="json")
+        manifest = _manifest(root, _offline_replay(plan), retained)
+        return cpos.run_handoffs(
+            manifest,
+            out,
+            execute=_unexpected_execution,
+            check=checker(plan.layout),
+            on_handoff=on_handoff,
+        )
+
+    with pytest.raises(ReplayStopped):
+        launch('{"tokens_before": 7}', "first", on_handoff=stop_after_cp4)
+    [request] = list(out.glob("requests/CP-4/*/1.request.json"))
+    request.unlink()
+    with pytest.raises(ValueError, match=r"^cpos_input_changed: CP-4 compaction$"):
+        launch('{"tokens_before": 9}', "revised")
+    assert not request.exists()

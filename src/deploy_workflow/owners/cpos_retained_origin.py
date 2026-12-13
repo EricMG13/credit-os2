@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter
@@ -20,6 +20,11 @@ if TYPE_CHECKING:
 
 
 _SOURCE_HASHES = TypeAdapter(dict[str, Hash])
+
+
+def pin_location(base: Path, rel: str) -> Path:
+    """Return the absolute pin path with parent components collapsed lexically."""
+    return Path(os.path.normpath(os.path.join(os.path.abspath(base), rel)))
 
 
 def _origin_sources(
@@ -120,8 +125,10 @@ def retained_compaction(
     if pin is None:
         origin = answer.origin_request
         suffix = ".request.json"
-        if origin is not None and (path := PurePath(origin.path)).name.lower().endswith(suffix):
-            sibling = base / path.parent / (path.name[: -len(suffix)] + ".compaction.json")
+        if origin is not None and (path := pin_location(base, origin.path)).name.lower().endswith(
+            suffix
+        ):
+            sibling = path.with_name(path.name[: -len(suffix)] + ".compaction.json")
             if os.path.lexists(sibling):
                 raise ValueError(f"{error}: origin note not pinned")
         return None

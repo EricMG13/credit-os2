@@ -110,6 +110,7 @@ from deploy_workflow.owners import cpos_forecast, cpos_history, cpos_launch_meth
 from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
 from deploy_workflow.owners.cpos_retained_origin import (
+    pin_location,
     refuse_self_sources,
     retained_compaction,
     verify_dispatch_sources,
@@ -428,9 +429,10 @@ def _is_confined_child(parent: Path, child: Path) -> bool:
 def _read_verified_pin(
     base: Path, spec: HandoffInput, label: str, *, no_symlink_walk: bool = False
 ) -> bytes:
-    path = (
-        _check_no_symlink_walk(base.absolute(), spec.path) if no_symlink_walk else base / spec.path
-    )
+    path = base / spec.path
+    if no_symlink_walk:
+        _check_no_symlink_walk(Path(os.path.abspath(base)), spec.path)
+        path = pin_location(base, spec.path)
     if not _is_plain_file(path):
         raise ValueError(f"cpos_input_changed: {label}")
     raw = path.read_bytes()
@@ -683,6 +685,8 @@ def _prepare_attempt_response(
                 ctx.retained_spec,
                 partial(_read_verified_pin, no_symlink_walk=True),
             )
+    if response is not None and response_path.exists():
+        _verify_replayed_compaction(compaction_path, replayed, current.module_id)
     already_started = _retain_request(request_path, raw_request, ctx.module_id)
     if already_started and not response_path.exists():
         raise ValueError(f"cpos_interrupted: response not retained for {ctx.module_id}")
@@ -692,8 +696,6 @@ def _prepare_attempt_response(
             directory, current.module_id, response_path.relative_to(directory).as_posix(), origin
         )
     if response_path.exists():
-        if response is not None:
-            _verify_replayed_compaction(compaction_path, replayed, current.module_id)
         admitted, existing_auth = _existing_attempt_authority(authority_path, review_path, ctx)
         return response_path.read_bytes(), admitted, existing_auth
     if response is None:
