@@ -153,6 +153,15 @@ PYTHON_CACHE_ERROR = re.compile(
 ZSH_HEREDOC_TEMP_ERROR = re.compile(
     r"zsh:[0-9]+: can't create temp file for here document: operation not permitted"
 )
+ZSH_NICE_ERROR = re.compile(r"zsh:[0-9]+: nice\(5\) failed: operation not permitted")
+FD_ACCESS_ERROR = re.compile(r"[A-Za-z0-9._+-]+: /dev/fd/[0-9]+: Operation not permitted")
+NON_READ_DIAGNOSTICS = (
+    PYTHON_TEMP_WARNING,
+    PYTHON_CACHE_ERROR,
+    ZSH_HEREDOC_TEMP_ERROR,
+    ZSH_NICE_ERROR,
+    FD_ACCESS_ERROR,
+)
 SYSTEM_FILES = {Path("/dev") / name for name in ("null", "stdin", "stdout", "stderr")}
 SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library")))
 TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
@@ -1096,11 +1105,7 @@ def _check_output(
     saw_denial = False
     pattern = _output_path_pattern(bundle)
     for line in output.splitlines():
-        if (
-            PYTHON_TEMP_WARNING.fullmatch(line)
-            or PYTHON_CACHE_ERROR.fullmatch(line)
-            or ZSH_HEREDOC_TEMP_ERROR.fullmatch(line)
-        ):
+        if any(diagnostic.fullmatch(line) for diagnostic in NON_READ_DIAGNOSTICS):
             continue
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
         if match or DENIAL_LINE.search(line.strip()):
