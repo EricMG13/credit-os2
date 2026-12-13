@@ -286,14 +286,17 @@
   border-block-start: 1px solid var(--cs-border);
 }
 .cs-rail-item {
-  @apply flex w-full cursor-pointer items-center rounded-ds-sm text-left text-small font-medium whitespace-nowrap text-text-secondary no-underline hover:bg-surface-subtle hover:text-text-primary;
+  @apply relative isolate flex w-full cursor-pointer items-center rounded-ds-sm text-left text-small font-medium whitespace-nowrap text-text-secondary no-underline hover:text-text-primary;
   min-block-size: var(--cs-row-h);
   gap: var(--cs-gap-label);
   padding-inline: var(--cs-gap);
 }
 .cs-rail-item[aria-current="page"],
 .cs-rail-item[aria-pressed="true"] {
-  @apply bg-surface-selected text-text-link;
+  @apply bg-surface-selected text-text-link forced-colors:border-s-2 forced-colors:border-[CanvasText] print:border-s-2 print:border-[var(--cs-ink)] print:bg-transparent;
+}
+.cs-rail-highlight {
+  @apply pointer-events-none absolute inset-0 -z-10 rounded-ds-sm bg-surface-subtle forced-colors:border forced-colors:border-[CanvasText] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none] print:border print:border-[var(--cs-ink)] print:bg-transparent;
 }
 .cs-rail[data-expanded="false"] .cs-rail-item {
   justify-content: center;
@@ -382,11 +385,13 @@
   @apply m-0 flex list-none flex-col gap-0.5 overflow-y-auto p-2;
 }
 .cs-palette-option {
-  @apply flex min-h-[38px] w-full items-center justify-between gap-3 rounded-[var(--cs-radius-control)] border border-transparent px-3 py-2 text-[13.5px] font-medium text-[var(--cs-ink)] no-underline transition-[background-color,border-color,color] duration-150;
+  @apply relative isolate flex min-h-[38px] w-full items-center justify-between gap-3 rounded-[var(--cs-radius-control)] border border-transparent px-3 py-2 text-[13.5px] font-medium text-[var(--cs-ink)] no-underline;
 }
-.cs-palette-option.is-active,
-.cs-palette-option:hover {
-  @apply bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
+.cs-palette-option.is-active {
+  @apply text-[var(--cs-accent)];
+}
+.cs-palette-highlight {
+  @apply pointer-events-none absolute -inset-px -z-10 rounded-[inherit] bg-[var(--cs-accent-soft)] forced-colors:border forced-colors:border-[CanvasText] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none] print:border print:border-[var(--cs-ink)] print:bg-transparent;
 }
 /* --- S01 Library Bento Roster (PR-B1) --- */
 .cs-filter-bar {

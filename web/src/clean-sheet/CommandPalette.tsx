@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 import { SearchLg, XClose } from "@untitledui/icons";
+import { motion } from "motion/react";
+import { ENVELOPE } from "@/motion/tokens";
 
 type PaletteGroup =
   | "Destinations"
@@ -102,6 +104,7 @@ type Props = {
 export function CommandPalette({ open, onClose, items, notice, onSelect, triggerRef }: Props) {
   const headingId = useId();
   const listId = useId();
+  const highlightId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const prevFocus = useRef<HTMLElement | null>(null);
@@ -312,6 +315,17 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
                     }}
                     className={`cs-palette-option${index === clampedIndex ? " is-active" : ""}`}
                   >
+                    {index === clampedIndex && (
+                      <motion.span
+                        aria-hidden="true"
+                        data-motion
+                        className="cs-palette-highlight"
+                        layoutId={highlightId}
+                        layoutDependency={activeId}
+                        initial={false}
+                        transition={ENVELOPE}
+                      />
+                    )}
                     <span className="flex min-w-0 flex-col">
                       <span>{item.label}</span>
                       {item.detail && <span className="cs-palette-detail">{item.detail}</span>}
