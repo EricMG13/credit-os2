@@ -247,6 +247,7 @@ def test_record_keeps_boundary_telemetry(world, monkeypatch):
     def blocked(route, bundle, events, telemetry, allow_truncated=False):
         telemetry.blocked_read = ["denied.txt"]
         telemetry.outside_path_suspects = ["outside.txt"]
+        telemetry.unaudited_commands = ["unverifiable command"]
         telemetry.events_file = events.name
         raise ValueError("blocked read")
 
@@ -255,4 +256,51 @@ def test_record_keeps_boundary_telemetry(world, monkeypatch):
     (row,) = _records(out)
     assert row["blocked_read"] == ["denied.txt"]
     assert row["outside_path_suspects"] == ["outside.txt"]
+    assert row["unaudited_commands"] == ["unverifiable command"]
+    assert row["unaudited_count"] == 1
     assert row["events_file"] == "stage1-CP-1.events.jsonl"
+
+
+def test_unaudited_command_in_codex_events_is_recorded(world):
+    tmp_path, frozen, bin_dir = world
+    command = "wc -c CP-{1,2}.md | sort -nr | head -10"
+    extra = f"""
+if number == 1:
+    item = dict(id="read", type="command_execution", command={command!r},
+                aggregated_output="25 CP-1.md")
+    print(json.dumps(dict(type="item.completed", item=item)))
+"""
+    (bin_dir / "codex").write_text(FAKE_CODEX + extra)
+
+    code, out = run(tmp_path, frozen)
+
+    assert code == 0
+    first, *rest = _records(out)
+    assert first["unaudited_commands"] == [command]
+    assert first["unaudited_count"] == 1
+    assert all(row["unaudited_commands"] == [] and row["unaudited_count"] == 0 for row in rest)
+
+
+@pytest.mark.parametrize("change", ["source_contents", "extra_directory"])
+def test_frozen_change_stops_before_next_call(world, capsys, change):
+    tmp_path, frozen, bin_dir = world
+    sources = frozen / "sources"
+    extra = f"""
+if number == 1:
+    sources = Path({str(sources)!r})
+    if {change!r} == "source_contents":
+        (sources / "a.txt").write_text("changed source\\n")
+    else:
+        (sources / "unexpected").mkdir()
+"""
+    (bin_dir / "codex").write_text(FAKE_CODEX + extra)
+
+    code, out = run(tmp_path, frozen)
+
+    assert len(calls(bin_dir)) == 1
+    assert code == 1
+    assert "frozen folder changed during the run" in capsys.readouterr().err
+    assert sorted(path.name for path in (out / "stage1").iterdir()) == ["CP-1.md"]
+    assert not list((out / "stage2").iterdir())
+    (row,) = _records(out)
+    assert row["module"] == "CP-1"

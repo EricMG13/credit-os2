@@ -87,6 +87,16 @@ def bundle_digest(bundle: Path) -> str:
     return digest.hexdigest()
 
 
+def _check_frozen_digest(frozen: Path, expected: str) -> None:
+    try:
+        check_frozen(frozen)
+        actual = bundle_digest(frozen)
+    except (Refused, OSError) as error:
+        raise ValueError(f"frozen folder changed during the run: {error}") from error
+    if actual != expected:
+        raise ValueError("frozen folder changed during the run: digest mismatch")
+
+
 def _method(frozen: Path) -> str:
     path = frozen / "method.md"
     return path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -156,6 +166,8 @@ def run_call(
             truncated_unresolved=error is None and bool(telemetry.truncated_outputs),
             blocked_read=telemetry.blocked_read,
             outside_path_suspects=telemetry.outside_path_suspects,
+            unaudited_commands=telemetry.unaudited_commands,
+            unaudited_count=len(telemetry.unaudited_commands),
             events_file=telemetry.events_file,
             wall_seconds=round(time.monotonic() - started, 3),
             exit=telemetry.exit_code if telemetry.exit_code is not None else -1,
@@ -181,6 +193,7 @@ def _one_call(request: AuditRequest, args: argparse.Namespace, frozen_sha256: st
     }
 
     def attempt(*, retry: bool) -> bytes:
+        _check_frozen_digest(args.frozen, frozen_sha256)
         with _make_bundle(args.frozen, request, args.out) as bundle:
             digest = bundle_digest(bundle)
             if row.setdefault("bundle_sha256", digest) != digest:
