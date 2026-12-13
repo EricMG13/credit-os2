@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type {
   PublishedRun,
@@ -55,17 +55,20 @@ function cardOf(name: string) {
   return card;
 }
 
-/** Opens every outcome group, as a reader would by choosing each summary. */
+/** D646: Opens every closed outcome group via its heading's disclosure button. */
 function openAll() {
-  for (const details of document.querySelectorAll("details")) details.open = true;
+  for (const trigger of document.querySelectorAll(
+    'h4 button[aria-controls][aria-expanded="false"]',
+  ))
+    fireEvent.click(trigger);
 }
 
-/** The outcome group headed by `status`, as its <details>. */
 function groupOf(status: string) {
   const heading = screen.getByRole("heading", { level: 4, name: new RegExp(`^${status} · `) });
-  const details = heading.closest("details");
-  if (!details) throw new Error(`no group ${status}`);
-  return details;
+  const trigger = within(heading).getByRole("button");
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (!panel) throw new Error(`no group ${status}`);
+  return { trigger, panel };
 }
 
 /** The count in the outcomes-by-module table at a module's row and a status word's column. */
@@ -298,30 +301,31 @@ it("orders outcome groups by the attention they need, with not checked last", ()
 it("opens the groups needing attention and closes not checked, stating its count", () => {
   render(<ScriptChecks records={mixed} />);
   for (const status of ["disagreed", "contradicted", "missing", "aardvark", "zany", "agreed"])
-    expect(groupOf(status)).toHaveAttribute("open");
-  const closed = groupOf("not checked");
-  expect(closed).not.toHaveAttribute("open");
-  const summary = closed.querySelector("summary");
-  expect(summary).toHaveTextContent("not checked · 1");
-  expect(summary).toHaveTextContent(/reason/);
-  expect(summary).toHaveClass("min-h-8", "max-[480px]:min-h-11");
-  expect(within(closed).getByRole("heading", { level: 6, name: "N1" })).not.toBeVisible();
+    expect(groupOf(status).trigger).toHaveAttribute("aria-expanded", "true");
+  const { trigger, panel } = groupOf("not checked");
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).toHaveTextContent("not checked · 1");
+  const group = trigger.closest("section");
+  if (!group) throw new Error("Missing outcome group section");
+  expect(within(group).getByText(/the reason for each is inside/u)).toBeVisible();
+  expect(trigger).toHaveClass("min-h-8", "max-[480px]:min-h-11");
+  expect(within(panel).getByText("N1", { selector: "h6" })).not.toBeVisible();
 });
 
 it("closes the agreed group when it holds more than twenty checks", () => {
   const many = Array.from({ length: 21 }, (_, index) => bare("agreed", `R${String(index)}`));
   const shown = render(<ScriptChecks records={[{ ...record, outcomes: many }]} />);
-  expect(groupOf("agreed")).not.toHaveAttribute("open");
+  expect(groupOf("agreed").trigger).toHaveAttribute("aria-expanded", "false");
   shown.unmount();
   render(<ScriptChecks records={[{ ...record, outcomes: many.slice(0, 20) }]} />);
-  expect(groupOf("agreed")).toHaveAttribute("open");
+  expect(groupOf("agreed").trigger).toHaveAttribute("aria-expanded", "true");
 });
 
 it.each(["not checked", "agreed", "disagreed"])(
-  "opts the uncapped %s outcome group out of disclosure motion",
+  "uses the shared disclosure panel for the uncapped %s outcome group (D646)",
   (status) => {
     render(<ScriptChecks records={mixed} />);
-    expect(groupOf(status)).toHaveClass("motion-none");
+    expect(groupOf(status).panel).toHaveAttribute("data-motion");
   },
 );
 
@@ -334,7 +338,7 @@ it("keeps the same unnamed check in two modules as two cards under their modules
       ]}
     />,
   );
-  const group = groupOf("agreed");
+  const { panel: group } = groupOf("agreed");
   expect(within(group).getAllByRole("heading", { level: 6, name: "Check" })).toHaveLength(2);
   const modules = within(group)
     .getAllByRole("heading", { level: 5 })
