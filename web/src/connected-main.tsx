@@ -2,6 +2,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { ConnectedLoadBoundary } from "./ConnectedLoadBoundary";
 import "./index.css";
+import { MotionRoot } from "./motion/MotionRoot";
 
 // How long React keeps a loading state it has shown before it draws what replaces it. A page file
 // that takes longer than this is no longer waited for, so the application is drawn, with its own
@@ -24,7 +25,9 @@ const root = createRoot(container);
 function draw(page: ReactNode) {
   root.render(
     <StrictMode>
-      <ConnectedLoadBoundary>{page}</ConnectedLoadBoundary>
+      <MotionRoot>
+        <ConnectedLoadBoundary>{page}</ConnectedLoadBoundary>
+      </MotionRoot>
     </StrictMode>,
   );
 }

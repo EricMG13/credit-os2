@@ -1,6 +1,13 @@
 import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/react";
+import { MotionGlobalConfig } from "motion/react";
+import { beforeEach } from "vitest";
 import { fixedResizeObserver } from "./pages/connected/report/overview/resize.fixture";
+
+MotionGlobalConfig.skipAnimations = true;
+beforeEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
+});
 
 // Report section links may focus and scroll to a landmark. jsdom has no scrolling layout.
 if (!Object.hasOwn(Element.prototype, "scrollIntoView")) {
