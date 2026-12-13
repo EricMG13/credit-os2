@@ -2149,6 +2149,13 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             append_event(events, "delivery_started")
         aggregate_admitted = modules.aggregate_admitted(ordered)
         delivered_modules = ordered if layout is not None else ("CP-1", "CP-1A", "CP-2")
+        delivered_execution = {
+            m: how
+            for m, how in _delivered_execution(
+                directory, request, _module_execution(ordered, retained, request)
+            ).items()
+            if m in delivered_modules
+        }
         delivery_request = DeliveryRequest(
             run=request.run,
             handoffs={
@@ -2156,17 +2163,13 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 for m in delivered_modules
             },
             module_compaction=_delivery_compaction(directory, selected, delivered_modules),
-            module_writer=module_writers(request.writer, delivered_modules, retained),
+            module_writer=module_writers(request.writer, delivered_execution),
             layout=layout,
             forecast=forecast,
             history=forecast,  # a new run publishes the history record with its forecast
             changes=changes,
             changes_note=changes_note if not_produced is not None else None,
-            module_execution=_delivered_execution(
-                directory, request, _module_execution(ordered, retained, request)
-            )
-            if request.layout is not None
-            else None,
+            module_execution=delivered_execution if request.layout is not None else None,
             signal_authority_schema="signal_authority/1",
             signal_authority=aggregate_admitted.to_dict(),
             legacy_signal_origins={

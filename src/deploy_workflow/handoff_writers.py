@@ -12,6 +12,7 @@ from deploy_workflow.model.configs import CONFIGS
 
 HOST_CONFIG = "host"
 NOT_RECORDED = "writer not recorded (replayed)"
+SYNTHETIC = "synthetic test content (no model call)"
 _DECLARED = "declared by the host session"
 
 
@@ -37,16 +38,16 @@ def require_host_for_writer(host_writer: str | None) -> None:
         raise ValueError("--host-writer requires --config host")
 
 
-def module_writers(
-    run_writer: str | None, delivered: Iterable[str], replayed: Iterable[str]
-) -> dict[str, str]:
-    """The `module_writer` map of a delivery: the run's recorded writer for each module it wrote,
-    the not-recorded text for each replayed one. Empty when the run recorded no writer (a run
-    prepared before this record existed), so its delivery re-derives as it was."""
+def module_writers(run_writer: str | None, execution: Mapping[str, str]) -> dict[str, str]:
+    """The `module_writer` map of a delivery, by the execution it records for each module (the one
+    rule E-DL-08b): a replay says its writer was not recorded, a synthetic module says it made no
+    model call, and a live or host module has the run's recorded writer. Empty when the run
+    recorded no writer (a run prepared before this record existed), so its delivery re-derives as
+    it was."""
     if run_writer is None:
         return {}
-    retained = set(replayed)
-    return {m: NOT_RECORDED if m in retained else run_writer for m in delivered}
+    by_execution = {"retained-response-replay": NOT_RECORDED, "synthetic": SYNTHETIC}
+    return {m: by_execution.get(how, run_writer) for m, how in execution.items()}
 
 
 def writers_sentence(module_writer: Mapping[str, str], order: Iterable[str]) -> str:
