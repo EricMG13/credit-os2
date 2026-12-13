@@ -4,6 +4,30 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-13 — /dev routing v2: S2 Gemini reviewer stack (#632 `e1244231e`, #633 `fd42ae798`, #639 `60ba1a784`)
+
+- **Scope:** `tools/dev_dispatch.py`, `tools/dev_ledger.py` and their tests. Covers Gemini (`agy`) reviewer admission and the usage proof, the launch running outside every checkout, process-group cleanup, and the ledger's overrun refusal. The stack was split three ways because of the 800-line cap (D755).
+- **Reviews:**
+  - Pre-merge triad on round 3: Fable PASS and Neon PASS. Astra FAIL, with one Medium: killpg after an auto-reap when SIGCHLD is ignored.
+  - `/code-review` (high) found 2 Medium and 5 nits, all fixed in #639. Astra's re-check of that change passed.
+  - `/security-review` (`mx-adversary`) found nothing High or Medium at confidence 8 or above.
+  - Rulings: D747 (finding F withdrawn), R-2 and D753 (no worktree listing or post-run status check; `_check_candidate` is the post-run check).
+- **Gates:**
+  - #633 (`3c933a18`) and #639 (`51220534`) were updated from `main` by merge commits, and their gates re-ran there: pytest (dispatch, ledger and route) passed 291 and 297, and `quality_gate.py` with and without `--checks security` found 0.
+  - #632 merged at its reviewed head `bcbe9285` without that update. Its base was `4c94c372`, and `main` had gained only #630 (web) and #634 (VERIFICATION.md). Its gates ran on `bcbe9285`, not on the merge result.
+  - Every Fable and Astra probe exits 0.
+  - CI on #639 had one flaky web shard, which passed on re-run.
+- **Ledger:** these coordinator lines replace the cloud session's lines in the #632 and #633 bodies (S2.2 and S2.3, written before rounds 2–4). Fix rounds are above 2. Round 3 was owner-directed (D732) and round 4 owner-authorised (D753).
+  - task=S2.632 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
+  - task=S2.633 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
+  - task=S2.s2d agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
+- **Not verified:**
+  - The real agy CLI: the envelope shape, whether `model` is ever emitted, and what `--mode plan --sandbox` enforces.
+  - killpg and EPERM behaviour on Linux.
+  - A real SIGCHLD=SIG_IGN review run.
+  - The slow and live suites.
+  - Lows parked for the end batch.
+
 ## 2026-12-12 — /dev routing v2: S1 (#627, merged `f58d3cc07`) and S2.1 (#628, merged `80259451d`)
 
 - **Scope:**
