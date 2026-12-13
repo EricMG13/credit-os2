@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import ctypes
 import hashlib
 import io
 import json
@@ -21,7 +22,7 @@ import time
 import typing
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, nullcontext, suppress
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -611,6 +612,12 @@ def fetch_pushed_candidate(coordinator: Path, **request: typing.Unpack[_Candidat
 _WAIT = os.WEXITED | os.WNOHANG | os.WNOWAIT
 
 
+def _append_ssh_stdout(out: bytearray, chunk: bytes, limit: int | None) -> None:
+    if limit is not None and len(out) + len(chunk) > limit:
+        raise ValueError("Codespace artifact reply exceeds wire limit")
+    out.extend(chunk)
+
+
 def _drain_pipes(
     out_pipe: typing.IO[bytes], err_pipe: typing.IO[bytes], limit: int | None, stop: float
 ) -> tuple[bytes, bytes]:
@@ -631,15 +638,55 @@ def _drain_pipes(
                             sel.unregister(pipe)
                             pipe.close()
                         elif is_out:
-                            out.extend(chunk)
-                            if limit is not None and len(out) > limit:
-                                raise ValueError("Codespace artifact reply exceeds wire limit")
+                            _append_ssh_stdout(out, chunk, limit)
                         elif len(err) < 4096:
                             err.extend(chunk[: 4096 - len(err)])
     finally:
         out_pipe.close()
         err_pipe.close()
     return bytes(out), bytes(err)
+
+
+def _darwin_sole_exited_leader(pid: int) -> bool:
+    if sys.platform != "darwin":
+        return False
+    deadline = time.monotonic() + 0.2
+    try:
+        # A leader in P_LEXIT may still be transitioning to SZOMB.
+        while os.waitid(os.P_PID, pid, _WAIT) is None:
+            if (remaining := deadline - time.monotonic()) <= 0:
+                return False
+            time.sleep(min(0.02, remaining))
+        list_pids = ctypes.CDLL("/usr/lib/libSystem.B.dylib").proc_listpids
+        list_pids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
+        list_pids.restype = ctypes.c_int
+        pids = (ctypes.c_int * 64)()
+        size = list_pids(2, pid, pids, ctypes.sizeof(pids))  # PROC_PGRP_ONLY
+    except (OSError, AttributeError, ctypes.ArgumentError):
+        return False
+    count, trailing = divmod(size, ctypes.sizeof(ctypes.c_int))
+    if trailing or not 0 < size < ctypes.sizeof(pids):
+        return False
+    return [p for p in pids[:count] if p > 0] == [pid]
+
+
+def _reap_ssh_child(child: subprocess.Popen[bytes]) -> int:
+    # Keep the leader unreaped so its PID cannot be reused before killpg.
+    try:
+        os.waitid(os.P_PID, child.pid, _WAIT)
+    except ChildProcessError as error:
+        raise RuntimeError("lost Codespace SSH process group leader") from error
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        if not _darwin_sole_exited_leader(child.pid):
+            raise
+    try:
+        return child.wait(timeout=5)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("Codespace child did not exit within cleanup timeout") from error
 
 
 def _bounded_ssh_reply(
@@ -649,11 +696,14 @@ def _bounded_ssh_reply(
     timeout: int,
     env: Mapping[str, str] | None = None,
 ) -> tuple[bytes, int, bytes]:
+    if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
+        raise RuntimeError("cannot track Codespace child process with SIGCHLD ignored")
     pipe, stop = subprocess.PIPE, time.monotonic() + timeout
-    owned = True
-    with tempfile.TemporaryFile() as source:
-        source.write(body.encode("utf-8"))
-        source.seek(0)
+    owned = primary_failed = True
+    with tempfile.TemporaryFile() if body else nullcontext(subprocess.DEVNULL) as source:
+        if not isinstance(source, int):
+            source.write(body.encode("utf-8"))
+            source.seek(0)
         child = subprocess.Popen(
             argv, env=env, stdin=source, stdout=pipe, stderr=pipe, start_new_session=True
         )
@@ -665,22 +715,21 @@ def _bounded_ssh_reply(
                 if time.monotonic() >= stop:
                     raise TimeoutError
                 time.sleep(0.02)
+            primary_failed = False
         except TimeoutError as error:
             raise subprocess.TimeoutExpired(argv, timeout) from error
         except ChildProcessError as error:
             owned = False
             raise RuntimeError("lost Codespace SSH process group leader") from error
         finally:
-            if owned:
-                # Keep the leader unreaped so its PID cannot be reused before killpg.
-                with suppress(ProcessLookupError):
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except PermissionError:
-                        # macOS can deny the signal when only the exited leader remains.
-                        if sys.platform != "darwin" or not os.waitid(os.P_PID, child.pid, _WAIT):
-                            raise
-                code = child.wait()
+            primary = sys.exception() if primary_failed else None
+            try:
+                if owned:
+                    code = _reap_ssh_child(child)
+            except (OSError, RuntimeError) as cleanup:
+                if primary is None:
+                    raise
+                primary.add_note(f"Codespace cleanup {type(cleanup).__name__}: {cleanup}")
     return out, code, err
 
 

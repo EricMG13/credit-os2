@@ -1,11 +1,14 @@
 import os
 import runpy
+import signal
 import subprocess
+import sys
 import time
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from tarfile import REGTYPE
+from unittest.mock import Mock
 
 import pytest
 import test_dev_codespace_staging as frozen
@@ -201,3 +204,92 @@ def test_bounded_ssh_reply_kills_group_before_reaping_nonzero_exit(
                 return
         time.sleep(0.02)
     pytest.fail("SSH descendant survived cleanup")
+
+
+def test_ssh_refuses_ignored_sigchld_before_spawn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(signal, "getsignal", lambda _: signal.SIG_IGN)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: pytest.fail("spawned child"))
+    with pytest.raises(RuntimeError, match="SIGCHLD ignored"):
+        cloud._bounded_ssh_reply(["true"], "", 1, 1)
+
+
+def test_ssh_does_not_signal_a_lost_leader_after_overflow(monkeypatch: pytest.MonkeyPatch) -> None:
+    def lose_child(_idtype: int, pid: int, _options: int) -> None:
+        os.waitpid(pid, 0)
+        raise ChildProcessError
+
+    monkeypatch.setattr(os, "waitid", lose_child)
+    killpg = Mock()
+    monkeypatch.setattr(os, "killpg", killpg)
+    with pytest.raises(ValueError, match="wire limit") as raised:
+        cloud._bounded_ssh_reply(["/bin/sh", "-c", "printf ab"], "", 1, 1)
+    killpg.assert_not_called()
+    assert any("lost Codespace SSH process group leader" in note for note in raised.value.__notes__)
+
+
+@pytest.mark.parametrize("timed_out", [False, True])
+@pytest.mark.parametrize("reap_timeout", [False, True])
+def test_ssh_reap_deadline(
+    monkeypatch: pytest.MonkeyPatch, timed_out: bool, reap_timeout: bool
+) -> None:
+    waits: list[float | None] = []
+    real_wait = subprocess.Popen.wait
+
+    def wait(child: subprocess.Popen[bytes], timeout: float | None = None) -> int:
+        waits.append(timeout)
+        code = real_wait(child, timeout=timeout)
+        if reap_timeout:
+            raise subprocess.TimeoutExpired(child.args, 5)
+        return code
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    argv = ["/bin/sh", "-c", "exec sleep 5" if timed_out else "exit 0"]
+    reply = partial(cloud._bounded_ssh_reply, argv, "", 1, 0 if timed_out else 1)
+    if timed_out:
+        with pytest.raises(subprocess.TimeoutExpired, match="after 0 seconds") as raised:
+            reply()
+        assert ("cleanup timeout" in str(getattr(raised.value, "__notes__", []))) == reap_timeout
+    elif reap_timeout:
+        with pytest.raises(RuntimeError, match="cleanup timeout"):
+            reply()
+    else:
+        assert reply() == (b"", 0, b"")
+    assert waits == [5]
+
+
+@pytest.mark.parametrize("deny_signal", [True, False])
+def test_ssh_group_after_pipe_eof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, deny_signal: bool
+) -> None:
+    pid_file = tmp_path / "descendant.pid"
+    script = 'sleep 5 >/dev/null 2>&1 & echo $! > "$1"'
+    if not deny_signal:
+        script += "; exec 1>&- 2>&-; exec sleep 5"
+    elif sys.platform == "darwin":
+        monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError))
+    else:
+        pytest.skip("Darwin can deny killpg for an exited leader")
+    try:
+        with pytest.raises(PermissionError if deny_signal else subprocess.TimeoutExpired):
+            cloud._bounded_ssh_reply(["/bin/sh", "-c", script, "ssh", str(pid_file)], "", 1, 1)
+        if not deny_signal:
+            pid = int(pid_file.read_text())
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                    if sys.platform == "linux" and ") Z " in Path(f"/proc/{pid}/stat").read_text():
+                        return
+                except (ProcessLookupError, FileNotFoundError):
+                    return
+                time.sleep(0.02)
+            pytest.fail("SSH descendant survived the post-EOF timeout")
+    finally:
+        if deny_signal:
+            with suppress(ProcessLookupError, FileNotFoundError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+def test_ssh_drains_large_stdin_and_stderr() -> None:
+    body = "x" * 100_000
+    argv = ["/bin/sh", "-c", "head -c 100000 /dev/zero >&2 & cat; wait"]
+    assert cloud._bounded_ssh_reply(argv, body, len(body), 3) == (body.encode(), 0, bytes(4096))
