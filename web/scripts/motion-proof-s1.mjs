@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { reducedState } from "./motion-probe.mjs";
@@ -8,6 +9,7 @@ const { PNG } = createRequire(import.meta.resolve("playwright"))("playwright-cor
 const marker = "[data-motion]";
 const settleLimitMs = 500; // D819 limit from the first committed frame (D839), plus one frame in the checks (D856).
 const printSettleLimitMs = settleLimitMs + 1000 / 60; // Print does not sample a trace (D856).
+const mediaSettleTimeoutMs = 1000;
 const tolerance = 1; // CSS pixel tolerance for comparisons with fractional layout boxes.
 
 function near(a, b) {
@@ -142,8 +144,10 @@ async function checkTravel(control, from, to, attr, reduced, otherControl) {
     .sort((a, b) => a - b);
   const middle = (intervals.length - 1) / 2;
   const frameInterval = (intervals[Math.floor(middle)] + intervals[Math.ceil(middle)]) / 2;
+  // Chrome and Edge quantize requestAnimationFrame timestamps to 0.1 ms.
+  const round = (ms) => Math.round(ms * 10) / 10;
   assert.ok(
-    settleMs <= settleLimitMs + frameInterval,
+    round(settleMs) <= round(settleLimitMs + frameInterval),
     `marker settled ${settleMs.toFixed(1)} ms after the first committed frame (limit ${settleLimitMs} ms plus a ${frameInterval.toFixed(1)} ms measured frame interval)`,
   );
   return { frames: sample.frames, settleMs };
@@ -175,32 +179,81 @@ async function startPrint(page, target) {
   return firstFrame;
 }
 
-function pixelLuminance(image, column) {
-  const offset = 4 * ((image.height - 1) * image.width + column);
+function bottomRow(image, box) {
+  // Match the enclosing rectangle used by Playwright's CSS-scale element screenshots.
+  const left = Math.floor(box.x + 1e-3);
+  const right = Math.ceil(box.x + box.width - 1e-3);
+  const top = Math.floor(box.y + 1e-3);
+  const bottom = Math.ceil(box.y + box.height - 1e-3);
+  assert.ok(
+    left >= 0 &&
+      top >= 0 &&
+      right <= image.width &&
+      bottom <= image.height &&
+      right > left &&
+      bottom > top,
+    "the entire item must be in the retained screenshot",
+  );
+  const start = (bottom - 1) * image.width;
+  return image.data.subarray(4 * (start + left), 4 * (start + right));
+}
+
+function pixelLuminance(pixels, offset) {
   const linear = (byte) => {
     const channel = byte / 255;
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
   };
   return (
-    0.2126 * linear(image.data[offset]) +
-    0.7152 * linear(image.data[offset + 1]) +
-    0.0722 * linear(image.data[offset + 2])
+    0.2126 * linear(pixels[offset]) +
+    0.7152 * linear(pixels[offset + 1]) +
+    0.0722 * linear(pixels[offset + 2])
   );
 }
 
-function selectionContrast(selected, unselected) {
+function selectionContrast(selected, unselected, printStroke) {
   // All three markers paint a bottom stroke. Compare its middle half across item widths
   // so text, rounded corners and isolated antialiased pixels cannot stand in for the stroke.
-  const samples = Math.floor(Math.min(selected.width, unselected.width) / 2);
+  const selectedWidth = selected.length / 4;
+  const unselectedWidth = unselected.length / 4;
+  const samples = Math.floor(Math.min(selectedWidth, unselectedWidth) / 2);
   let minimum = Infinity;
+  let strokePainted = printStroke !== null;
   for (let index = 0; index < samples; index++) {
     const fraction = 0.25 + (index + 0.5) / (2 * samples);
-    const on = pixelLuminance(selected, Math.floor(fraction * selected.width));
-    const off = pixelLuminance(unselected, Math.floor(fraction * unselected.width));
+    const offset = 4 * Math.floor(fraction * selectedWidth);
+    const on = pixelLuminance(selected, offset);
+    const off = pixelLuminance(unselected, 4 * Math.floor(fraction * unselectedWidth));
     minimum = Math.min(minimum, (Math.max(on, off) + 0.05) / (Math.min(on, off) + 0.05));
+    strokePainted &&= printStroke.every((byte, channel) => selected[offset + channel] === byte);
   }
   assert.ok(samples > 0, "selection contrast requires two nonempty item crops");
-  return minimum;
+  return { contrast: minimum, strokePainted };
+}
+
+async function waitForMediaSettle(page, selection, unselected) {
+  const settled = await page.waitForFunction(
+    ({ selected, other, marker }) => {
+      const measured = new Set(selected.querySelectorAll(marker));
+      for (const item of [selected, other]) {
+        for (let host = item; host; host = host.parentElement) measured.add(host);
+      }
+      return !document
+        .getAnimations()
+        .some(
+          (animation) =>
+            (animation instanceof CSSTransition || animation instanceof CSSAnimation) &&
+            (animation.pending || animation.playState === "running") &&
+            measured.has(animation.effect?.target),
+        );
+    },
+    {
+      selected: await selection.elementHandle(),
+      other: await unselected.elementHandle(),
+      marker,
+    },
+    { timeout: mediaSettleTimeoutMs },
+  );
+  await settled.dispose();
 }
 
 async function captureMedia(page, item, neighbour, name, artifacts, printPair) {
@@ -229,14 +282,47 @@ async function captureMedia(page, item, neighbour, name, artifacts, printPair) {
         { firstFrame, printing, printSettleLimitMs },
       );
       assert.deepEqual(state, { visible: true, still: true, issues: [], inFlight: true }, media);
-      await page.screenshot({ path: path.join(artifacts, name + "-" + media + ".png") });
-      const selectedPixels = PNG.sync.read(await selection.screenshot({ scale: "css" }));
-      const unselectedPixels = PNG.sync.read(await unselected.screenshot({ scale: "css" }));
-      const contrast = selectionContrast(selectedPixels, unselectedPixels);
+      await selection.scrollIntoViewIfNeeded();
+      await unselected.scrollIntoViewIfNeeded();
+      await waitForMediaSettle(page, selection, unselected);
+      const print = printing
+        ? await selection.locator(marker).evaluate((node) => {
+            const style = getComputedStyle(node);
+            if (style.printColorAdjust === "exact") return { exact: true, stroke: null };
+            if (parseFloat(style.borderBottomWidth) === 0) return { exact: false, stroke: null };
+            const pixel = new OffscreenCanvas(1, 1).getContext("2d");
+            pixel.fillStyle = style.borderBottomColor;
+            pixel.fillRect(0, 0, 1, 1);
+            const rgba = Array.from(pixel.getImageData(0, 0, 1, 1).data);
+            return { exact: false, stroke: rgba[3] === 255 ? rgba : null };
+          })
+        : null;
+      const [selectedBox, unselectedBox] = await Promise.all([
+        selection.boundingBox(),
+        unselected.boundingBox(),
+      ]);
+      assert.ok(selectedBox && unselectedBox, `${name} ${media}: expected both item boxes`);
+      const image = PNG.sync.read(
+        await page.screenshot({
+          path: path.join(artifacts, name + "-" + media + ".png"),
+          scale: "css",
+        }),
+      );
+      const { contrast, strokePainted } = selectionContrast(
+        bottomRow(image, selectedBox),
+        bottomRow(image, unselectedBox),
+        print?.stroke ?? null,
+      );
       assert.ok(
         contrast >= 3,
         `${name} ${media}: selection stroke contrast ${contrast.toFixed(2)}:1 < 3:1`,
       );
+      if (print) {
+        assert.ok(
+          print.exact || strokePainted,
+          `${name} print: a selection without a contrasting stroke needs print-color-adjust: exact`,
+        );
+      }
     } finally {
       await page.emulateMedia({ media: "screen", forcedColors: "none" });
     }
@@ -308,12 +394,14 @@ async function buildShiftFixture() {
         import { createRoot } from "react-dom/client";
         import { Segmented } from "@/components/kit/Segmented";
         import { Tabs, TabList, Tab, TabPanel } from "@/components/application/tabs/tabs";
+        import { ReportNav } from "@/pages/connected/ReportLibrary";
 
         const segments = [{ key: "figure", label: "Figure" }, { key: "table", label: "Table" }];
         function App() {
           const [shifted, setShifted] = useState(false);
           const [view, setView] = useState("figure");
           const [tab, setTab] = useState("one");
+          const [reportTab, setReportTab] = useState("changes");
           return (
             <>
               <button id="shift" onClick={() => setShifted(true)}>Insert banner</button>
@@ -328,6 +416,14 @@ async function buildShiftFixture() {
                   <TabPanel id="two">Second panel</TabPanel>
                 </Tabs>
               </div>
+              <div id="report-nav" onClick={(event) => {
+                const link = event.target.closest("a");
+                if (!link) return;
+                event.preventDefault();
+                setReportTab(link.hash.slice(1));
+              }}>
+                <ReportNav tab={reportTab} />
+              </div>
             </>
           );
         }
@@ -335,13 +431,27 @@ async function buildShiftFixture() {
       `,
     },
     alias: { "@": path.resolve(import.meta.dirname, "../src") },
+    plugins: [
+      {
+        name: "report-nav-fixture",
+        setup(build) {
+          // Expose the private component only in this test bundle.
+          build.onLoad({ filter: /\/ReportLibrary\.tsx$/ }, async ({ path: filename }) => ({
+            contents: (await readFile(filename, "utf8")) + "\nexport { ReportNav };\n",
+            loader: "tsx",
+            resolveDir: path.dirname(filename),
+          }));
+        },
+      },
+    ],
     bundle: true,
     format: "iife",
     jsx: "automatic",
     define: { "process.env.NODE_ENV": '"production"' },
+    outdir: path.resolve(import.meta.dirname, "../dist"),
     write: false,
   });
-  return outputFiles[0].text;
+  return outputFiles.find(({ path }) => path.endsWith(".js")).text;
 }
 
 export async function checkUnrelatedLayoutShift(context) {
@@ -358,14 +468,20 @@ export async function checkUnrelatedLayoutShift(context) {
       #tabs [role=tablist] { display: flex; gap: 12px; }
       #tabs [role=tab] { position: relative; padding: 6px 2px; border-bottom: 2px solid transparent; }
       #tabs [data-motion] { position: absolute; inset: auto 0 -2px; height: 2px; background: blue; }
+      #report-nav nav { display: flex; gap: 12px; }
+      #report-nav a { position: relative; padding: 6px 2px; border-bottom: 2px solid transparent; }
+      #report-nav [data-motion] { position: absolute; inset: auto 0 -2px; height: 2px; background: blue; }
     </style><div id="root"></div>`;
     await page.goto(`data:text/html,${encodeURIComponent(html)}`);
     await page.addScriptTag({ content: bundle });
 
     const group = page.getByRole("group", { name: "View" });
     const tabs = page.getByRole("tablist");
+    const nav = page.getByRole("navigation", { name: "Report sections" });
+    const changes = nav.getByRole("link", { name: "Changes", exact: true });
     await group.getByRole("button", { name: "Figure" }).locator(marker).waitFor();
     await tabs.getByRole("tab", { name: "One" }).locator(marker).waitFor();
+    await changes.locator(marker).waitFor();
     const positiveControls = {
       segmented: await checkTravel(
         group,
@@ -379,6 +495,13 @@ export async function checkUnrelatedLayoutShift(context) {
         tabs.getByRole("tab", { name: "One" }),
         tabs.getByRole("tab", { name: "Two" }),
         "aria-selected",
+        false,
+      ),
+      reportNav: await checkTravel(
+        nav,
+        changes,
+        nav.getByRole("link", { name: "Overview", exact: true }),
+        "aria-current",
         false,
       ),
     };
@@ -398,6 +521,7 @@ export async function checkUnrelatedLayoutShift(context) {
       const controls = [
         measure("#segmented", 'button[aria-pressed="true"]'),
         measure("#tabs", '[role="tab"][aria-selected="true"]'),
+        measure("#report-nav", 'a[aria-current="page"]'),
       ];
       const before = controls.map((read) => read());
       document.querySelector("#shift").click();
@@ -416,11 +540,11 @@ export async function checkUnrelatedLayoutShift(context) {
         frames: frames.length,
       }));
     }, marker);
-    const [segmented, underline] = shift;
-    const measurements = { segmented, tabs: underline };
+    const [segmented, underline, reportNav] = shift;
+    const measurements = { segmented, tabs: underline, reportNav };
     assert.ok(
       shift.every(({ itemMovedPx }) => Math.abs(itemMovedPx - 80) <= tolerance),
-      `both selected items must move 80 px: ${JSON.stringify(measurements)}`,
+      `all selected items must move 80 px: ${JSON.stringify(measurements)}`,
     );
     assert.ok(
       shift.every(({ maxMarkerDetachPx }) => maxMarkerDetachPx <= tolerance),
