@@ -81,6 +81,7 @@ def register_scope_override(
     scope = None
     if path is not None:
         resolved = path.expanduser().resolve()
+        directory = directory.expanduser().resolve()
         if resolved == directory or not resolved.is_relative_to(directory):
             raise ValueError("--register-scope must resolve to a file inside --out")
         raw = read_bytes(resolved)
@@ -130,6 +131,12 @@ def active_scope_cuts(module: str) -> tuple[str, str] | None:
 
 def pinned_scope_cuts(module: str, instructions: bytes) -> tuple[str, str] | None:
     """Read the scope actually sent, including when reopening a manifest without its override."""
+    # method_specs imports this module to assemble methods.
+    from deploy_workflow.method_specs import METHOD_MARK
+
+    _, mark, method = instructions.partition(METHOD_MARK.encode())
+    if mark:
+        instructions = method
     name = re.escape(f"{REGISTER_SCOPE} § {module}".encode())
     pattern = rb"^=== " + name + rb" sha256 ([a-f0-9]{64}) ===\n"
     match = re.search(pattern, instructions, re.MULTILINE)
