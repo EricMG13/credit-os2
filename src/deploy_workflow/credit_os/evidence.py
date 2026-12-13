@@ -97,12 +97,16 @@ def has_sources_section(sections: list[dict[str, Any]]) -> bool:
     return any(s["level"] == 2 and s["heading"].strip() == "Sources" for s in sections)
 
 
+DATE_GAPS = frozenset({"", "not stated", "n/a", "—", "–", "-"})
+
+
 def document_dates(sections: list[dict[str, Any]]) -> dict[str, str]:
     """The Document date a handoff's table records for a file: in a table with `Source` and
-    `Document date` columns, the date cell of the row whose Source cell is exactly the file name,
-    copied as written. A blank cell, or one reading "not stated" (any case, surrounding space
-    ignored), records nothing, so a later module that saw the date supplies it; no date is parsed
-    or read from a file name."""
+    `Document date` columns, the date cell of the row whose Source cell is exactly the file name
+    (backticks around it ignored), copied as written. A blank cell, or one reading a gap word
+    ("not stated", "n/a", a dash; any case, a closing full stop and surrounding space ignored),
+    records nothing, so a later module that saw the date supplies it; no date is parsed or read
+    from a file name or a file's time."""
     found: dict[str, str] = {}
     for section in sections:
         for block in section["blocks"]:
@@ -114,8 +118,8 @@ def document_dates(sections: list[dict[str, Any]]) -> dict[str, str]:
             name_at, date_at = heads.index("Source"), heads.index("Document date")
             for row in block["rows"]:
                 date = row["cells"][date_at].strip()
-                if date and date.casefold() != "not stated":
-                    found.setdefault(row["cells"][name_at].strip(), date)
+                if date.rstrip(".").strip().casefold() not in DATE_GAPS:
+                    found.setdefault(row["cells"][name_at].strip().strip("`").strip(), date)
     return found
 
 
