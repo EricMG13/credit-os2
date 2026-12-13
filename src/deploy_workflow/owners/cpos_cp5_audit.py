@@ -11,8 +11,8 @@ FAULTS = frozenset({"critical", "major"})
 GRADES = FAULTS | {"minor"}
 _SECTION = re.compile(r"^###\s+(.+?)\s*$")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
-_NO_LIMITATION = re.compile(r"none|no (?:material )?limitations|none identified|not applicable|n/a")
-_WORD = re.compile(r"(?<!\S)\S*\w\S*")
+_NO_LIMITATION = re.compile(r"none|no (?:material )?limitations|none identified|not applicable|n a")
+_WORD = re.compile(r"[$€£+-]?[^\W_]+(?:[.,'’_-][^\W_]+)*")
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
@@ -25,19 +25,18 @@ def is_audit(task: HandoffTask) -> bool:
 def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
     lines, found = [], False
     for line in text.splitlines():
-        if found and not to_end and (line.startswith("## ") or _SECTION.match(line)):
-            break
         if found:
+            if not to_end and (line.startswith("## ") or _SECTION.match(line)):
+                break
             lines.append(line)
-        else:
-            match = _SECTION.match(line)
-            found = match is not None and match.group(1).casefold() == heading.casefold()
+        elif match := _SECTION.match(line):
+            found = match[1].casefold() == heading.casefold()
     return lines
 
 
 def _flat(text: str) -> str:
-    text = _ITEM.sub(r"\1", text.strip("\"'“”‘’ .!?…")).replace("`", "").replace("*", "")
-    return " ".join(text.split()).strip("\"'“”‘’ .!?…").casefold()
+    text = re.sub(r"^(?:[\s\"'“”‘’_`~…]|\.\.\.|\*(?=\S))*", "", text)
+    return " ".join(_WORD.findall(_ITEM.sub(r"\1", text).replace("’", "'").casefold()))
 
 
 def limitations(handoff: str) -> list[str]:
@@ -58,7 +57,9 @@ def limitations(handoff: str) -> list[str]:
 
 def _cells(row: str) -> list[str]:
     cells = _CELL.split(row)
-    return [] if cells[0] or cells[-1] else [cell.strip() for cell in cells[1:-1]]
+    if cells[0] or cells[-1]:
+        return []
+    return [cell.strip().replace(r"\|", "|") for cell in cells[1:-1]]
 
 
 def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
@@ -69,8 +70,7 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
     declared = [(item, _flat(item)) for item in limitations(audited)]
     issues: list[str] = []
     for row in rows[2:]:  # the header and its rule
-        cells = _cells(row)
-        if len(cells) != 4:
+        if len(cells := _cells(row)) != 4:
             issues.append(f"Audit finding row `{row.strip()[:60]}` needs four cells.")
             continue
         number, grade, _, quote = cells
@@ -85,11 +85,14 @@ def _fault_issues(number: str, grade: str, quote: str, limits: list[tuple[str, s
     quoted = _flat(quote)
     if not quoted:
         return [f"Finding {number} is graded {grade} and must quote the text it faults."]
+    # A clipped quote can end inside a word only after a letter.
+    suffix = r"\S*" if quoted[-1].isalpha() else ""
+    in_limit = re.compile(rf"(?<!\S){re.escape(quoted)}{suffix}(?!\S)").search
     return [
         f"Finding {number} is graded {grade} but quotes a limitation the audited module declared "
         f"({item[:120]}): a declared limitation is never a fault; grade it Minor or drop it."
         for item, flat in limits
-        if quoted in flat or (flat in quoted and len(_WORD.findall(flat)) >= 5)
+        if in_limit(flat) or (flat.count(" ") >= 4 and f" {flat} " in f" {quoted} ")
     ]
 
 
