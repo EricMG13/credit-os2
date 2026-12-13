@@ -395,3 +395,63 @@ def test_highest_response_attempt_wins_even_with_older_mtime(run_copy: Path) -> 
     os.utime(second, (10, 10))
 
     assert SCAN.scan_run(run_copy)["CP-2"]["S5_not_supplied_indicative"] == 2
+
+
+@pytest.mark.parametrize(
+    ("column", "year", "cell"),
+    [
+        ("Interest coverage", "FY2025", "N/A, see note 2"),
+        ("Interest coverage", "FY2025", "7.39x / 6.66x"),
+        ("Interest coverage", "FY2025", "Base 2.1; 2.3"),
+        ("Interest coverage", "FY2025", "2.10x (note 3)"),
+        ("Interest", "FY2025", "1,554.0x"),
+        ("Interest coverage", "FY2024–FY2025", "9.99x"),
+    ],
+)
+def test_forecast_requires_a_stated_value_for_the_exact_year(
+    run_copy: Path, column: str, year: str, cell: str
+) -> None:
+    (run_copy / "deliveries/d1/CP-2G.md").write_text(
+        f"| Scenario | Year | {column} |\n| --- | --- | ---: |\n| Downside | {year} | {cell} |\n",
+        encoding="utf-8",
+    )
+
+    forecast = SCAN.scan_run(run_copy)["CP-2G"]
+    assert (
+        forecast["S6_rows_compared"],
+        forecast["S6_testable"],
+        forecast["S6_forecast_mismatches"],
+    ) == (0, False, {})
+
+
+def test_stray_file_under_requests_is_ignored(run_copy: Path) -> None:
+    (run_copy / "requests/.DS_Store").touch()
+
+    assert "read_errors" not in SCAN.scan_run(run_copy)
+
+
+def test_newer_request_folder_wins_over_higher_attempt_in_stale_folder(run_copy: Path) -> None:
+    import os
+
+    old = next(run_copy.glob("requests/CP-2/*"))
+    new = old.with_name("f" * 64)
+    shutil.copytree(old, new)
+    for attempt in (2, 3):
+        shutil.copyfile(old / "1.request.json", old / f"{attempt}.request.json")
+        (old / f"{attempt}.response.md").write_text(
+            "Clean answer.\n" if attempt == 2 else "Ratings were not supplied.\n",
+            encoding="utf-8",
+        )
+    (old / "1.response.md").write_text("Clean answer.\n", encoding="utf-8")
+    (new / "1.response.md").write_text("Clean answer.\n", encoding="utf-8")
+    for attempt in (1, 2, 3):
+        os.utime(old / f"{attempt}.response.md", (10, 10))
+    os.utime(new / "1.response.md", (20, 20))
+
+    assert SCAN.scan_run(run_copy)["CP-2"]["S5_not_supplied_indicative"] == 0
+
+
+def test_run_without_forecast_requests_or_deliveries_omits_cp2g(run_copy: Path) -> None:
+    shutil.rmtree(run_copy / "deliveries")
+
+    assert "CP-2G" not in SCAN.scan_run(run_copy)

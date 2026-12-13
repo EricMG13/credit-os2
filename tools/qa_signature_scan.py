@@ -45,6 +45,7 @@ _SUPPLY_TOPICS = {
 }
 _AMOUNT_EXCLUSIONS = re.compile(r"[/%]|\b(to\s+debt|margin|yield)\b")
 _INTEREST_COVERAGE_RATIO = re.compile(r"\b(?:ebitda|ebit|ffo)\b[^/]*/[^/]*\binterest\b")
+_STATED_VALUE = re.compile(r"(?P<number>-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?P<suffix>x?)")
 _MODULE_ID = re.compile(r"\bCP-[0-9A-Z]+\b")
 _RESPONSE_FILE = re.compile(r"([0-9]+)\.response\.md")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -132,10 +133,10 @@ def _response_for(request_path: Path) -> Path:
     return request_path.with_name(request_path.name.removesuffix(".request.json") + ".response.md")
 
 
-def _response_order(reader: _RunReader, path: Path) -> tuple[int, int]:
+def _response_order(folder_mtimes: dict[Path, int], path: Path) -> tuple[int, Path, int]:
     match = _RESPONSE_FILE.fullmatch(path.name)
-    # ponytail: separate attempt folders record no order, so break ties by mtime.
-    return (int(match[1]) if match else -1, reader.mtime(path))
+    # ponytail: request folders record no creation order, so response mtime is the ceiling.
+    return folder_mtimes[path.parent], path.parent, int(match[1]) if match else -1
 
 
 def _required_upstreams(instructions: str, module: str) -> set[str]:
@@ -208,11 +209,11 @@ def _s3_counts(reader: _RunReader, candidates: list[Path]) -> dict[str, int]:
     }
 
 
-def _number(value: str) -> tuple[float, int] | None:
-    match = re.search(r"-?\d+(?:,\d{3})*(?:\.\d+)?", value)
-    if match is None:
+def _number(cell: str, kind: str) -> tuple[float, int] | None:
+    match = _STATED_VALUE.fullmatch(cell.strip())
+    if match is None or (match["suffix"] and kind != "coverage"):
         return None
-    written = match[0]
+    written = match["number"]
     return float(written.replace(",", "")), len(written.partition(".")[2])
 
 
@@ -249,8 +250,7 @@ def _forecast_inputs(reader: _RunReader, delivery: Path) -> tuple[dict[str, Any]
 
 
 def _forecast_row_matches(row: list[str], year_label: str) -> bool:
-    has_downside = any(cell == "Downside" or cell.startswith("Downside ") for cell in row)
-    return has_downside and any(cell == year_label or cell.endswith(year_label) for cell in row)
+    return ("Downside" in row and year_label in row) or f"Downside {year_label}" in row
 
 
 def _forecast_kind(label: str) -> str | None:
@@ -273,7 +273,7 @@ def _stated_forecast_values(markdown: str, year_label: str) -> dict[str, tuple[f
             for label, cell in zip(lowered, row, strict=True):
                 kind = _forecast_kind(label)
                 if kind and kind not in stated:
-                    value = _number(cell)
+                    value = _number(cell, kind)
                     if value is not None:
                         stated[kind] = value
     return stated
@@ -302,14 +302,16 @@ def _forecast_mismatches(
     return compared, mismatches
 
 
-def _s6_mismatches(reader: _RunReader) -> tuple[int, dict[str, dict[str, float]]]:
+def _s6_mismatches(reader: _RunReader) -> tuple[int, dict[str, dict[str, float]]] | None:
     # ponytail: retained runs record no delivery order, so mtime is the ceiling.
     delivery = max(
         (path for path in reader.entries(reader.run / "deliveries") if path.is_dir()),
         key=lambda path: reader.mtime(path / "delivery.json", fallback=path),
         default=None,
     )
-    inputs = _forecast_inputs(reader, delivery) if delivery is not None else None
+    if delivery is None:
+        return None
+    inputs = _forecast_inputs(reader, delivery)
     if inputs is None:
         return 0, {}
     year, markdown = inputs
@@ -514,8 +516,13 @@ def _module_counts(
 ) -> dict[str, Any]:
     counts = _empty_module_counts()
     counts["S4_compaction_or_near_limit_events"] = event_count
+    folder_mtimes: dict[Path, int] = {}
+    for path in response_paths:
+        folder = path.parent
+        mtime = reader.mtime(path)
+        folder_mtimes[folder] = max(folder_mtimes.get(folder, mtime), mtime)
     response_path = max(
-        response_paths, key=lambda path: _response_order(reader, path), default=None
+        response_paths, key=lambda path: _response_order(folder_mtimes, path), default=None
     )
     if response_path is None:
         if attempts:
@@ -552,11 +559,11 @@ def scan_run(run_folder: str | Path) -> dict[str, Any]:
     result: dict[str, Any] = {}
     instruction_modules: dict[str, set[str]] = {}
     for module_dir in reader.entries(requests):
+        if not module_dir.is_dir():
+            continue
         module = module_dir.name
         if not _MODULE_ID.fullmatch(module):
             reader.error(module_dir, "not a module folder")
-            continue
-        if not module_dir.is_dir():
             continue
         paths = _attempt_paths(reader, module_dir)
         attempts = {
@@ -576,11 +583,13 @@ def scan_run(run_folder: str | Path) -> dict[str, Any]:
             counts["S4_compaction_or_near_limit_events"] += count
     for module, count in _live_search_counts(reader, instruction_modules).items():
         result.setdefault(module, _empty_module_counts())["S1_search_no_hits_indicative"] = count
-    compared, mismatches = _s6_mismatches(reader)
-    forecast = result.setdefault("CP-2G", _empty_module_counts())
-    forecast["S6_rows_compared"] = compared
-    forecast["S6_testable"] = compared > 0
-    forecast["S6_forecast_mismatches"] = mismatches
+    comparison = _s6_mismatches(reader)
+    if "CP-2G" in result or comparison is not None:
+        compared, mismatches = comparison if comparison is not None else (0, {})
+        forecast = result.setdefault("CP-2G", _empty_module_counts())
+        forecast["S6_rows_compared"] = compared
+        forecast["S6_testable"] = compared > 0
+        forecast["S6_forecast_mismatches"] = mismatches
     if reader.errors:
         result["read_errors"] = reader.errors
     return result
