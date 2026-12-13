@@ -7,6 +7,12 @@ import path from "node:path";
 
 const SENTENCE = /Handoffs written by: .*\.$/u;
 const MODULE_ID = /CP-[0-9A-Z]+/gu;
+const EXPECTED_WRITER = "synthetic test content (no model call)";
+// The Northbridge proof submits Full credit assessment into an empty workspace.
+const EXPECTED_MODULES =
+  "CP-0 CP-1 CP-1A CP-1B CP-1C CP-1D CP-2 CP-2A CP-2D CP-2E CP-2G CP-3 CP-3C CP-4 CP-5 CP-6 CP-DR CP-NEWS".split(
+    " ",
+  );
 
 async function deliveryFiles(root) {
   const found = [];
@@ -41,9 +47,11 @@ export async function checkQaS8c({ context, endpoint, workspace, run, artifacts,
   assert.equal(expected.length, 1, "one delivered scope for the run");
   const [scope] = expected;
   const sentence = SENTENCE.exec(scope)[0];
-  const listed = sentence.match(MODULE_ID);
-  assert.ok(listed.length > 0);
-  assert.equal(new Set(listed).size, listed.length, "every delivered module is named once");
+  assert.equal(
+    sentence.slice(0, sentence.lastIndexOf(" (")),
+    `Handoffs written by: ${EXPECTED_WRITER}`,
+  );
+  assert.deepEqual(sentence.match(MODULE_ID)?.sort(), EXPECTED_MODULES);
 
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
@@ -68,7 +76,6 @@ export async function checkQaS8c({ context, endpoint, workspace, run, artifacts,
     assert.equal(drawn, scope, "the drawn scope is exactly what delivery.json holds");
     const body = await page.locator("body").innerText();
     assert.equal(body.split("Handoffs written by:").length - 1, 1, "the sentence appears once");
-    assert.deepEqual(SENTENCE.exec(drawn)[0].match(MODULE_ID), listed);
     await line.scrollIntoViewIfNeeded();
     const capture = path.join(artifacts, `${channel}-qa-s8c-evidence-scope.png`);
     await summary.screenshot({ path: capture, scale: "device" });
@@ -82,7 +89,7 @@ export async function checkQaS8c({ context, endpoint, workspace, run, artifacts,
       route,
       fixture: "synthetic Northbridge run through the real launcher and delivery",
       delivery_json: written.map(({ file }) => path.relative(workspace, file)),
-      expected: { scope, modules: listed },
+      expected: { scope, writer: EXPECTED_WRITER, modules: EXPECTED_MODULES },
       observed: { scope: drawn, count: await line.count(), sentence_count: 1 },
       captures: [{ path: capture, mtime: (await stat(capture)).mtime.toISOString() }],
     };

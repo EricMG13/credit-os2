@@ -89,7 +89,7 @@ from deploy_workflow.handoff_delivery import (
     section,
     table_faults,
 )
-from deploy_workflow.handoff_writers import require_host_for_writer, writer_text
+from deploy_workflow.handoff_writers import held_writer, validate_host_writer
 from deploy_workflow.html_text import convert_html
 from deploy_workflow.intel.leak_guard import contains_portal_host
 from deploy_workflow.intel.news_pack import (
@@ -1914,6 +1914,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     ``config="host"`` plans a run a host session answers. It accepts named module sets and
     refuses provider settings."""
     cpos_launch_methods.require_host_register_scope(register_scope_path, host=config == HOST)
+    validate_host_writer(host_writer, host=config == HOST)
     if config == HOST:
         _refuse_provider_settings(
             {
@@ -2204,6 +2205,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         )
     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
     held = _held_manifest(directory)
+    host_writer = host_writer if held is None else held_writer(held.writer, host_writer)
     test_adaptations = cpos_launch_methods.register_scope_adaptations(
         test_adaptations, held.test_adaptations if host and held is not None else None
     )
@@ -2435,7 +2437,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         )
         if held is None
         else held.preset_requested_modules,
-        writer=writer_text(config, replayed=False, host_writer=host_writer),
+        writer=host_writer,
         execution="host-session" if host else "live-provider",
         max_attempts=HOST_ATTEMPTS if host else 1,
         provider_cap_usd=provider_cap,
@@ -4041,7 +4043,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     context: RunContext | None = None
     try:
         cpos_launch_methods.require_host_register_scope(args.register_scope, host=False)
-        require_host_for_writer(args.host_writer)
+        validate_host_writer(args.host_writer, host=False)
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         max_turns = DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns

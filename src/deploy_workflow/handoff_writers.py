@@ -1,7 +1,6 @@
 """Who wrote each delivered handoff, as the delivery scope names it (AK-38; D-A8 e, D-A14).
 
-The writer is only ever what the run recorded: the run config's model and effort, the host
-session's own declaration, or an origin's record. Nothing here guesses a model.
+The launcher resolves each writer from the run's records before delivery formats the scope.
 """
 
 from __future__ import annotations
@@ -14,6 +13,7 @@ HOST_CONFIG = "host"
 NOT_RECORDED = "writer not recorded (replayed)"
 SYNTHETIC = "synthetic test content (no model call)"
 _DECLARED = "declared by the host session"
+DECLARATION_SUFFIX = f" ({_DECLARED})"
 
 
 def writer_text(
@@ -31,23 +31,29 @@ def writer_text(
     return f"{config.model} · {config.effort}"
 
 
-def require_host_for_writer(host_writer: str | None) -> None:
-    """Refuse `--host-writer` on a run that is not `--config host` (the caller is the non-host
-    path); the refusal is the launcher's normal exit 2, before any run folder exists."""
-    if host_writer is not None:
+def validate_host_writer(host_writer: str | None, *, host: bool) -> None:
+    if host_writer is None:
+        return
+    if not host:
         raise ValueError("--host-writer requires --config host")
+    if (
+        not host_writer.strip()
+        or len(host_writer) > 120
+        or not host_writer.isprintable()
+        or any(char in host_writer for char in ";()")
+    ):
+        raise ValueError(
+            "--host-writer requires 1 to 120 printable characters without ';' or parentheses"
+        )
 
 
-def module_writers(run_writer: str | None, execution: Mapping[str, str]) -> dict[str, str]:
-    """The `module_writer` map of a delivery, by the execution it records for each module (the one
-    rule E-DL-08b): a replay says its writer was not recorded, a synthetic module says it made no
-    model call, and a live or host module has the run's recorded writer. Empty when the run
-    recorded no writer (a run prepared before this record existed), so its delivery re-derives as
-    it was."""
-    if run_writer is None:
-        return {}
-    by_execution = {"retained-response-replay": NOT_RECORDED, "synthetic": SYNTHETIC}
-    return {m: by_execution.get(how, run_writer) for m, how in execution.items()}
+def held_writer(held: str | None, supplied: str | None) -> str | None:
+    declared = None if held is None else held.removesuffix(DECLARATION_SUFFIX)
+    if supplied is not None and supplied != declared:
+        raise ValueError(
+            "--host-writer differs from the run's recorded declaration; choose a new --out"
+        )
+    return held
 
 
 def writers_sentence(module_writer: Mapping[str, str], order: Iterable[str]) -> str:

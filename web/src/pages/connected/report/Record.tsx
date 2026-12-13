@@ -325,14 +325,11 @@ export function ReportRecord({
   entries,
   module,
   mode,
-  scopes = [],
 }: {
   run: PublishedRun;
   entries: OutputEntry[];
   module?: string;
   mode: Mode;
-  /** The delivered scope lines, as delivery wrote them (they end with who wrote each handoff). */
-  scopes?: string[];
 }) {
   const load = useCallback((signal: AbortSignal) => getRun(run.folder, signal), [run.folder]);
   const { value, error } = useResource(load);
@@ -346,7 +343,7 @@ export function ReportRecord({
   const approvedLimits = recorded?.approved_summary_limits;
   return (
     <div className="grid min-w-0 gap-5">
-      <RunRecordSummary run={run} value={value} error={error} mode={mode} scopes={scopes} />
+      <RunRecordSummary run={run} value={value} error={error} mode={mode} />
       <ApprovedSummaryLimits
         value={value}
         error={error}
@@ -364,13 +361,11 @@ function RunRecordSummary({
   value,
   error,
   mode,
-  scopes,
 }: {
   run: PublishedRun;
   value?: Run;
   error?: string;
   mode: Mode;
-  scopes: string[];
 }) {
   const admission =
     value?.library_admission === "listed"
@@ -382,12 +377,12 @@ function RunRecordSummary({
     <section className={`${card} cs-mod-card`}>
       <h3 className={heading}>Run record</h3>
       <p className="font-mono text-sm wrap-anywhere">{run.folder}</p>
-      {scopes.map((scope) => (
-        <p key={scope} className="text-sm wrap-anywhere">
+      {run.scope && (
+        <p className="text-sm wrap-anywhere">
           <span className="text-text-tertiary">Scope: </span>
-          {scope}
+          {run.scope}
         </p>
-      ))}
+      )}
       {run.changes?.note && (
         <p className="text-sm wrap-anywhere">
           <span className="text-text-tertiary">Comparison note: </span>

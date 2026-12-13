@@ -21,7 +21,7 @@ const scope = `Literal handoff delivery. ${SENTENCE}`;
 
 const base = { id: "m", sources: [], cashflow: null, href: "m", download: "m" };
 
-function show(models: Partial<ForecastModel>[]) {
+function show(deliveredScope: string | undefined, models: Partial<ForecastModel>[]) {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   const snapshot = {
     workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
@@ -30,7 +30,7 @@ function show(models: Partial<ForecastModel>[]) {
   render(
     <ReportEvidence
       snapshot={snapshot}
-      run={{ folder: "case", evidence } as unknown as PublishedRun}
+      run={{ folder: "case", evidence, scope: deliveredScope } as unknown as PublishedRun}
       entries={[]}
       target="record"
       mode="synthetic"
@@ -46,16 +46,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("draws the delivered scope line once in the run record, with the writers sentence", () => {
-  show([{ scope }, { scope }]);
-  expect(screen.getAllByText(/Handoffs written by:/)).toHaveLength(1);
-  expect(screen.getByText("Scope:")).toBeVisible();
-  expect(
-    screen.getByText((_, node) => node?.tagName === "P" && node.textContent === `Scope: ${scope}`),
-  ).toBeVisible();
-});
+it.each([{ models: [] }, { models: [{ scope: "Different file scope" }] }])(
+  "draws the delivery scope once with forecast models $models",
+  ({ models }) => {
+    show(scope, models);
+    expect(screen.getAllByText(/Handoffs written by:/)).toHaveLength(1);
+    expect(screen.getByText("Scope:")).toBeVisible();
+    expect(
+      screen.getByText(
+        (_, node) => node?.tagName === "P" && node.textContent === `Scope: ${scope}`,
+      ),
+    ).toBeVisible();
+  },
+);
 
 it("draws nothing for a run whose delivery recorded no scope", () => {
-  show([{ scope: null }, {}]);
+  show(undefined, [{ scope }]);
   expect(screen.queryByText("Scope:")).toBeNull();
 });

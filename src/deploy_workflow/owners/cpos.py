@@ -81,7 +81,6 @@ from deploy_workflow.handoff_delivery import (
     verify_files,
     with_receipt,
 )
-from deploy_workflow.handoff_writers import module_writers
 from deploy_workflow.intel.leak_guard import contains_portal_host
 from deploy_workflow.intel.news_pack import (
     NEWS_PACK_SEALED_NAME,
@@ -117,6 +116,7 @@ from deploy_workflow.owners.cpos_retained_origin import (
     verify_dispatch_sources,
     verify_origins,
 )
+from deploy_workflow.owners.cpos_writers import module_writers
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
@@ -220,8 +220,7 @@ class HandoffPlan(Contract):
     # Test-only changes to the instructions (`cpos_launch --test-assume-distress`); recorded so a
     # run that carries one is never mistaken for a delivery. Omitted when empty.
     test_adaptations: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
-    # Who writes this run's modules (`handoff_writers.writer_text`), recorded at launch so
-    # delivery and resume name it; absent in a manifest made before this record existed.
+    # The host session's declaration. Live writers come from the call log.
     writer: str | None = Field(default=None, exclude_if=lambda v: v is None)
     execution: Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]
     max_attempts: int = Field(default=2, ge=1, le=3)
@@ -2149,13 +2148,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             append_event(events, "delivery_started")
         aggregate_admitted = modules.aggregate_admitted(ordered)
         delivered_modules = ordered if layout is not None else ("CP-1", "CP-1A", "CP-2")
-        delivered_execution = {
-            m: how
-            for m, how in _delivered_execution(
-                directory, request, _module_execution(ordered, retained, request)
-            ).items()
-            if m in delivered_modules
-        }
+        delivered_execution = _delivered_execution(
+            directory, request, _module_execution(delivered_modules, retained, request)
+        )
         delivery_request = DeliveryRequest(
             run=request.run,
             handoffs={
@@ -2163,7 +2158,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 for m in delivered_modules
             },
             module_compaction=_delivery_compaction(directory, selected, delivered_modules),
-            module_writer=module_writers(request.writer, delivered_execution),
+            module_writer=module_writers(manifest.parent, directory, request, delivered_execution),
             layout=layout,
             forecast=forecast,
             history=forecast,  # a new run publishes the history record with its forecast
