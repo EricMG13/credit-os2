@@ -40,9 +40,11 @@ NEWS_PACK_SEALED_NAME = "news_pack_sealed.json"
 NEWS_PACK_VIEW_NAME = "news_pack_view.json"
 CONVERTED_SUFFIXES = {".htm", ".html", ".docx", ".pptx"}
 SHELL_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+OPAQUE_GROUP_OPENERS = {"opaque_open", "short_loop_open"}
 # Recognize operators before shlex removes quoting. A quoted "|" remains an operand.
 SHELL_LEXEME = re.compile(
-    rf"""(?P<space>[ \t\r]+)|(?P<opaque_open>[<>=]\(|(?:for|foreach)[ \t]+{SHELL_NAME}[ \t]*\()|"""
+    r"""(?P<space>[ \t\r]+)|(?P<opaque_open>[<>=]\()|"""
+    rf"""(?P<short_loop_open>(?:for|foreach)(?:[ \t]+{SHELL_NAME})+[ \t]*\()|"""
     r"""(?P<redirect>(?:\d+|&)?(?:<<<|<<-?|<>&?|<&|<|>>[!|]?|>[!|&]?))|"""
     r"""(?P<separator>\|[|&]?|&&?|[;\n()])|"""
     r"""(?P<word>(?:[^\s'"\\();<>|&]+|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S])+)"""
@@ -120,18 +122,29 @@ PATH_CHARS = r"""[^\s'"<>()\[\]{}|;,\x60:]"""
 UNSPACED_PATH = rf"/(?!/){PATH_CHARS}+"
 PATH_TOKEN = re.compile(rf"{PATH_BOUNDARY}({UNSPACED_PATH})")
 GLUED_OPTION = re.compile(r"^-[A-Za-z]+(?=/)")
-SEPARATOR_OPTIONS = {"-F", "-d", "-t", "--field-separator", "--delimiter", "--sep"}
-ATTACHED_SLASH_SEPARATORS = {
-    f"{option}{'=' if option.startswith('--') else ''}/" for option in SEPARATOR_OPTIONS
+ATTACHED_SLASH_SEPARATORS = {"-F/", "-d/", "-t/", "--sep=/", "--field-separator=/", "--delimiter=/"}
+SEPARATED_SLASH_OPTIONS = {
+    "awk": {"-F"},
+    "gawk": {"-F"},
+    "mawk": {"-F"},
+    "cut": {"-d", "--delimiter"},
+    "paste": {"-d", "--delimiters"},
+    "sort": {"-t", "--field-separator"},
+    "join": {"-t"},
 }
+RAW_ATTACHED_SEPARATOR = re.compile(
+    rf"(?<!\S)(?:{'|'.join(map(re.escape, sorted(ATTACHED_SLASH_SEPARATORS)))})(?=\s|$)"
+)
+NON_BRACE_BRANCH = r"""\s$/{}'"\x60\\;|&()<>"""
+RAW_RELATIVE_BRACE = re.compile(
+    rf"(?<=[A-Za-z0-9_.-])\{{([^{NON_BRACE_BRANCH},]*),[^{NON_BRACE_BRANCH}]*\}}"
+)
 PARENT_COMPONENT = re.compile(r"(?:^|/)\.\.(?:/|$)")
 RAW_SEPARATOR = r"""[\s=:,;'"<>()\[\]{}|&\x60]"""
 RAW_BOUNDARY = rf"(?:^|(?<={RAW_SEPARATOR}))"
 RAW_PATH_CHAR = r"""[^\s=:,;'"<>(){}|&\x60]"""
 RAW_PATH_START = rf"{RAW_BOUNDARY}(?:-[A-Za-z]+)?"
-# A slash following a brace list continues the word that the list expands into.
-RAW_ABSOLUTE_START = r"""(?:^|(?<=[\s=:,;'"<>(){|&\x60]))(?:-[A-Za-z]+)?"""
-RAW_ABSOLUTE = re.compile(rf"{RAW_ABSOLUTE_START}(/(?:{RAW_PATH_CHAR})*)")
+RAW_ABSOLUTE = re.compile(rf"{RAW_PATH_START}(/(?:{RAW_PATH_CHAR})*)")
 RAW_PARENT = re.compile(rf"(?:{RAW_PATH_START}|(?<=/))\.\.(?=/|$|{RAW_SEPARATOR})")
 RAW_CD = re.compile(rf"{RAW_BOUNDARY}cd(?=$|{RAW_SEPARATOR})")
 GLOB_CHAR = re.compile(r"[*?\[]")
@@ -600,7 +613,7 @@ def _opaque_group_end(command: str, position: int) -> int:
     """Find a balanced group boundary without interpreting the group as commands."""
     depth = 1
     while match := SHELL_LEXEME.match(command, position):
-        if match.lastgroup == "opaque_open" or match[0] == "(":
+        if match.lastgroup in OPAQUE_GROUP_OPENERS or match[0] == "(":
             depth += 1
         elif match[0] == ")":
             depth -= 1
@@ -617,11 +630,12 @@ def _command_words(command: str) -> Iterator[tuple[str, str, int]]:
         if match is None:
             raise _unverifiable(command[position : position + 64])
         kind, raw = match.lastgroup, match[0]
-        if kind == "opaque_open" or (
+        if kind in OPAQUE_GROUP_OPENERS or (
             raw == "(" and position and command[position - 1] not in " \t\r\n;|&("
         ):
             end = _opaque_group_end(command, match.end())
-            yield "opaque", command[position:end], position
+            group = "short_loop" if kind == "short_loop_open" else "opaque"
+            yield group, command[position:end], position
             position = end
             continue
         if kind and kind != "space":
@@ -650,6 +664,13 @@ def _segments(command: str) -> Iterator[tuple[list[str], list[str], str, bool]]:
     opaque = False
     start = 0
     for kind, raw, offset in _command_words(command):
+        if kind == "short_loop":
+            if not opaque and not target and all(word in RESERVED_WORDS for word in words):
+                # End the opaque header here so the body starts a new command.
+                kind, raw, offset = "separator", "", offset + len(raw)
+                opaque = True
+            else:
+                kind = "opaque"
         if kind == "opaque":
             opaque = True
             target = False
@@ -853,7 +874,9 @@ def _audit_operands(
 def _slash_separator(words: list[str], index: int, executable: int) -> bool:
     word = words[index]
     separator = word in ATTACHED_SLASH_SEPARATORS or (
-        word == "/" and index > executable + 1 and words[index - 1] in SEPARATOR_OPTIONS
+        word == "/"
+        and index > executable + 1
+        and words[index - 1] in SEPARATED_SLASH_OPTIONS.get(Path(words[executable]).name, ())
     )
     return separator and index > executable and "--" not in words[executable + 1 : index]
 
@@ -923,6 +946,8 @@ def _subprocess_rebound(node: ast.AST) -> bool:
             return (module or "").partition(".")[0] == "subprocess" or any(
                 alias.asname is None and alias.name in {"subprocess", "*"} for alias in names
             )
+        case ast.MatchClass(kwd_attrs=attributes):
+            return "subprocess" in attributes
         case _:
             return False
 
@@ -1050,6 +1075,8 @@ def _check_raw_command_paths(command: str, bundle: Path) -> None:
             raise _outside_operand(path)
     first_word = len(command) - len(command.lstrip(" \t"))
     tool = RAW_TOOL_WORD.match(command, first_word)
+    command = RAW_RELATIVE_BRACE.sub(r"\1", command)
+    command = RAW_ATTACHED_SEPARATOR.sub(" ", command)
     command = re.sub(r"\\(.)", r"\1", command, flags=re.DOTALL)
     audit = CommandAudit(bundle, set(), set())
     for match in _raw_absolute_pattern(bundle).finditer(command):
@@ -1073,7 +1100,7 @@ def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:
         return RAW_ABSOLUTE
     suffix = rf"(?:{RAW_PATH_CHAR})*"
     exact_prefix = rf"{re.escape(root)}(?:/{suffix})?(?!{RAW_PATH_CHAR})"
-    return re.compile(rf"{RAW_ABSOLUTE_START}({exact_prefix}|/{suffix})")
+    return re.compile(rf"{RAW_PATH_START}({exact_prefix}|/{suffix})")
 
 
 def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: bool) -> set[str]:

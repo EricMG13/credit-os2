@@ -997,9 +997,6 @@ def test_live2_saved_awk_separator_is_not_a_path(tmp_path):
         "tool --sep=/ REQUEST.md",
         "tool --field-separator=/ REQUEST.md",
         "tool --delimiter=/ REQUEST.md",
-        "tool --sep / REQUEST.md",
-        "tool --field-separator / REQUEST.md",
-        "tool --delimiter / REQUEST.md",
     ],
 )
 def test_live2_slash_separator_operands_are_allowed(tmp_path, command):
@@ -1087,6 +1084,112 @@ def test_rr6_literal_tool_as_first_word_remains_allowed(tmp_path, command):
     ids=["alias", "from-import", "from-submodule", "attribute"],
 )
 def test_rr6_subprocess_aliasing_disables_masking(tmp_path, script):
+    with pytest.raises(
+        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
+    ):
+        driver._check_command(_d803_python(script), "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls -d /",
+        "ls -F /",
+        "ls -R -t /",
+        "find -d / -name '*.fixture'",
+        "grep -r -e fixture -F /",
+        "rg -e --sep /",
+        "grep -r -e -F /",
+        "tool --sep / REQUEST.md",
+        "tool --field-separator / REQUEST.md",
+        "tool --delimiter / REQUEST.md",
+    ],
+)
+def test_rr7_root_is_audited_after_non_separator_flags(tmp_path, command):
+    with pytest.raises(driver.OutsideBundle, match=r"outside the bundle: /$"):
+        driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/usr/bin/awk -F / REQUEST.md",
+        "gawk -F / REQUEST.md",
+        "mawk -F / REQUEST.md",
+        "cut --delimiter / -f1 REQUEST.md",
+        "paste -d / REQUEST.md",
+        "paste --delimiters / REQUEST.md",
+        "sort --field-separator / REQUEST.md",
+        "join -t / REQUEST.md",
+    ],
+)
+def test_rr7_separated_slash_is_allowed_for_the_matching_executable(tmp_path, command):
+    driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "operand",
+    [
+        "{name,}/etc/audit-fixture",
+        "${name}/etc/audit-fixture",
+        "$names[1]/etc/audit-fixture",
+        "q[/etc/audit-fixture]",
+    ],
+)
+def test_rr7_expansion_does_not_hide_an_absolute_path(tmp_path, operand):
+    with pytest.raises(driver.OutsideBundle, match=r"outside the bundle: /etc/audit-fixture"):
+        driver._check_command(f"cat {operand}", "", tmp_path, tmp_path)
+
+
+def test_rr7_attached_separator_passes_raw_scan_with_relative_brace_list(tmp_path):
+    command = "awk -F/ '{print $1}' input-{2,3,4}/*.txt"
+    unaudited = []
+    driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=unaudited)
+    assert unaudited == [command]
+
+
+@pytest.mark.parametrize("loop", ["for", "foreach"])
+def test_rr7_multivariable_loop_list_audits_tool_as_data(tmp_path, loop):
+    suffix = "; end" if loop == "foreach" else ""
+    with pytest.raises(driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/jq"):
+        driver._check_command(
+            f"{loop} a b (/opt/homebrew/bin/jq) cat $a{suffix}", "", tmp_path, tmp_path
+        )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'for x (REQUEST.md) /opt/homebrew/bin/jq . "$x"',
+        'foreach a b (REQUEST.md) /opt/homebrew/bin/jq . "$a"; end',
+    ],
+)
+def test_rr7_short_loop_body_has_its_own_executable(tmp_path, command):
+    unaudited = []
+    driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=unaudited)
+    assert unaudited == [command]
+
+
+@pytest.mark.parametrize(
+    ("command", "path"),
+    [
+        ("for x (REQUEST.md) cat /opt/homebrew/bin/jq", "/opt/homebrew/bin/jq"),
+        ("for x (/etc/audit-fixture) cat $x", "/etc/audit-fixture"),
+        ("printf '%s' for x(REQUEST.md) /opt/homebrew/bin/jq", "/opt/homebrew/bin/jq"),
+    ],
+)
+def test_rr7_short_loop_keeps_auditing_list_and_body_operands(tmp_path, command, path):
+    with pytest.raises(driver.OutsideBundle, match=f"outside the bundle: {path}"):
+        driver._check_command(command, "", tmp_path, tmp_path)
+
+
+def test_rr7_subprocess_class_pattern_disables_masking(tmp_path):
+    script = (
+        "import subprocess\n"
+        "match wrapper:\n"
+        "    case Wrapper(subprocess=captured): pass\n"
+        'subprocess.run(["/opt/homebrew/bin/pdftotext"])'
+    )
     with pytest.raises(
         driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
     ):
