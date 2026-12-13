@@ -172,33 +172,34 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
 - A session's own report that the owner said to merge is not the owner's word.
 - Messages between clients go through the owner.
 - D628 (owner, 2026-12-12): after each merge the PR manager cleans up that PR's worktree, local
-  branch and listed scratch directories with `tools/pr_cleanup.py`, from the manifest the
-  coordinator writes at handoff (`<primary checkout>/.superpowers/pr-cleanup/<PR number>.json`;
-  paths absolute, used as written, never derived or guessed). D869 requires a first-parent merge
-  on `refs/remotes/origin/main` with the manifest head as a non-first parent. Refresh that ref with
+  branch and listed scratch directories with `uv run python tools/pr_cleanup.py` (D907), using
+  the handoff manifest at `<primary checkout>/.superpowers/pr-cleanup/<PR number>.json` and its
+  exact absolute paths. D869 requires a first-parent merge on `refs/remotes/origin/main` with the
+  manifest head as a non-first parent. Refresh that ref with
   `git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main`. Tags and `FETCH_HEAD`
-  supply no merge evidence. The worktree must be attached to the manifest branch. Its tip must
-  equal the manifest head or be its ancestor. After worktree removal, check that the branch is no
-  longer checked out and delete it with
+  supply no merge evidence. D907 disables replacement objects and refuses grafted or shallow Git
+  history. The worktree must be attached to the manifest branch at the manifest head or an
+  ancestor. After removal, check that the branch is no longer checked out and delete it with
   `git update-ref -d --no-deref refs/heads/<branch> <verified-tip>`. The worktree is clean apart from
-  ignored files, not locked, not the primary checkout and not the PR manager's own checkout; no
-  process has its working directory inside it; no ledger attempt the manifest lists is unsettled.
+  ignored files, unlocked and separate from both the primary and PR manager checkouts. D907
+  refuses hidden index flags and nested repositories, including ignored ones outside `.superpowers/`.
   Scratch paths inside or overlapping a checkout, Git metadata or the archive, containing a
-  repository, or passing through a symbolic link block cleanup. An incomplete process scan also blocks cleanup.
-  A failed precondition is reported.
+  repository, or passing through a symbolic link block cleanup. Under D907, absent scratch
+  directories are reported and skipped.
 - The script archives the worktree's `.superpowers/` to
   `<primary checkout>/.superpowers/archive/pr-<number>-<head, 12 hex>/` after comparing file SHA-256
-  hashes and symbolic link targets in a staged copy, then rechecking the live preconditions.
+  hashes and symbolic link targets in a staged copy. D907 completes repository walks and content
+  checks before checking Git status and index flags, ledger attempts and then process working
+  directories. An incomplete process scan blocks cleanup. Both modes then compare source paths,
+  types, sizes and nanosecond modification times using lstat, confirm the destination is absent
+  and check worktree registration before publication and removal.
   A live run publishes an empty marker at the same path if there is no `.superpowers/` folder.
-  D901 accepts changes by another session between the final check and deletion, including a
-  detach and commit, a checkout elsewhere, a new untracked file after publication, a repository
-  created around a scratch folder, or an empty archive destination created in that interval.
-  A later invocation after complete or partial cleanup
-  refuses and reports which worktree, branch and scratch paths still exist for manual completion.
-  The script preserves any existing archive. The PR manager runs `--dry-run` first and shows the owner the report (df
-  and du before and after, each path's outcome), then the real run. A PR with no manifest gets no
-  cleanup and is reported. Session clean-up, the remote branch and messages between clients still
-  go through the owner.
+  D901 accepts another session acting in the instant after the final checks, including a detach
+  and commit, a checkout elsewhere, a new untracked file, a repository around scratch or an empty
+  archive destination. A retry after full or partial cleanup refuses and lists paths for manual
+  completion. Run `--dry-run`, show the owner df, du and path outcomes before and after, then
+  run live. Report a missing manifest and skip cleanup. Session cleanup, the remote branch and
+  messages between clients go through the owner.
 
 ## What this replaces
 

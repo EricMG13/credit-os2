@@ -66,13 +66,10 @@ def build(root: Path) -> Fx:
     git(env, root, "init", "--bare", "-b", "main", "origin.git")
     git(env, root, "clone", "origin.git", "primary")
     (primary / ".gitignore").write_text(".superpowers/\n")
-    for cwd, *args in (
-        (primary, "add", "."),
-        (primary, "commit", "-m", "base"),
-        (primary, "push", "-u", "origin", "main"),
-        (primary, "worktree", "add", "-b", "pr-branch", str(wt)),
-    ):
-        git(env, cwd, *args)
+    git(env, primary, "add", ".")
+    git(env, primary, "commit", "-m", "base")
+    git(env, primary, "push", "-u", "origin", "main")
+    git(env, primary, "worktree", "add", "-b", "pr-branch", str(wt))
     (wt / "feature.txt").write_text("feature\n")
     for name, text in (("a.txt", "alpha"), ("sub/b.txt", "bravo bravo")):
         (wt / ".superpowers" / name).parent.mkdir(parents=True, exist_ok=True)
@@ -168,10 +165,6 @@ def run_clean(fx: Fx, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFix
     return run
 
 
-def make_dirty(fx: Fx) -> None:
-    (fx.wt / "untracked.txt").write_text("x")
-
-
 def make_attempt(fx: Fx, state: str | None) -> dict[str, object]:
     ledger = fx.root / "ledger.db"
     with sqlite3.connect(ledger) as db:
@@ -180,8 +173,14 @@ def make_attempt(fx: Fx, state: str | None) -> dict[str, object]:
     return {"ledger": str(ledger), "attempts": [{"run": "r1", "id": "a1"}]}
 
 
-def test_clean_merged_worktree_is_archived_and_removed(fx, run_clean):
-    manifest(fx, **make_attempt(fx, "settled"))
+@pytest.mark.parametrize("case", ["ordinary", "lagging", "absent"])
+def test_absent_scratch_does_not_block_cleanup(fx, run_clean, case):
+    absent = fx.root / "already-gone"
+    scratch = [str(absent), str(fx.scratch)] if case == "absent" else [str(fx.scratch)]
+    if case == "lagging":
+        git(fx.env, fx.primary, "switch", "--detach", "main^1")
+        git(fx.env, fx.wt, "reset", "--hard", "HEAD^")
+    manifest(fx, scratch=scratch, **make_attempt(fx, "settled"))
     source = tree(fx.wt / ".superpowers")
     bystanders = tree(fx.other), tree(fx.unlisted)
     dry = run_clean("--dry-run")
@@ -195,6 +194,8 @@ def test_clean_merged_worktree_is_archived_and_removed(fx, run_clean):
     assert str(fx.wt) not in git(fx.env, fx.primary, "worktree", "list", "--porcelain")
     assert not git(fx.env, fx.primary, "branch", "--list", "pr-branch")
     for report in (dry.stdout, done.stdout):
+        if case == "absent":
+            assert f"scratch {absent}: absent" in report
         lines = report.splitlines()
         positions = [
             next(i for i, line in enumerate(lines) if line.lstrip().startswith(key))
@@ -203,6 +204,7 @@ def test_clean_merged_worktree_is_archived_and_removed(fx, run_clean):
         assert positions == sorted(set(positions))
         assert "Filesystem" in report
     assert f"{fx.wt}: removed" in done.stdout and "absent" in done.stdout
+    assert f"scratch {fx.scratch}: removed" in done.stdout
 
 
 @pytest.mark.parametrize(
@@ -224,7 +226,7 @@ def test_blocker_removes_nothing_and_reports_reason(fx, run_clean, case, reason)
     options = {}
     if case == "dirty":
         git(fx.env, fx.wt, "config", "status.showUntrackedFiles", "no")
-        make_dirty(fx)
+        (fx.wt / "untracked.txt").write_text("x")
     elif case == "locked":
         git(fx.env, fx.primary, "worktree", "lock", str(fx.wt))
     elif case in {"unmerged", "detached-advanced"}:
@@ -245,7 +247,6 @@ def test_blocker_removes_nothing_and_reports_reason(fx, run_clean, case, reason)
     for flags in (("--dry-run",), ()) if case == "elsewhere" else ((),):
         done = run_clean(*flags)
         assert done.returncode != 0 and reason in done.stdout, done.stdout
-        assert "archive: not attempted" in done.stdout
         assert_intact(fx)
 
 
@@ -329,6 +330,58 @@ def test_existing_archive_is_refused_and_untouched(fx, run_clean):
     assert_intact(fx, archive=True)
 
 
+@pytest.mark.parametrize("flag", ["assume-unchanged", "skip-worktree"])
+def test_hidden_index_edit_is_refused(fx, run_clean, flag):
+    manifest(fx)
+    edited = fx.wt / "feature.txt"
+    edited.write_text("local edit")
+    git(fx.env, fx.wt, "update-index", f"--{flag}", edited.name)
+    done = run_clean()
+    assert done.returncode == 1 and "index flag" in done.stdout, done.stdout
+    assert edited.name in done.stdout
+    assert edited.read_text() == "local edit"
+    assert_intact(fx)
+
+
+@pytest.mark.parametrize("kind", ["regular", "bare", "checkout"])
+def test_ignored_nested_repository_is_refused(fx, run_clean, kind):
+    manifest(fx)
+    (fx.primary / ".git/info/exclude").write_text("/private/\n")
+    nested = fx.wt / "private"
+    if kind == "checkout":
+        git(fx.env, fx.root / "origin.git", "worktree", "add", "--detach", str(nested), fx.head)
+    else:
+        git(fx.env, fx.root, "init", *(["--bare"] if kind == "bare" else []), str(nested))
+    done = run_clean()
+    assert done.returncode == 1 and "contains a git worktree or repository" in done.stdout
+    assert nested.is_dir(), done.stdout
+    assert_intact(fx)
+
+
+@pytest.mark.parametrize("override", ["replace", "grafts", "shallow"])
+def test_local_git_history_overrides_cannot_authorize_cleanup(fx, run_clean, override):
+    git_dir = fx.primary / ".git"
+    head, reason = fx.head, override
+    if override == "replace":
+        git(fx.env, fx.wt, "commit", "--allow-empty", "-m", "unmerged")
+        head = git(fx.env, fx.wt, "rev-parse", "HEAD").strip()
+        git(fx.env, fx.primary, "replace", "--graft", "main", "main^1", head)
+        reason = "unmerged head"
+    else:
+        path = "info/grafts" if override == "grafts" else "shallow"
+        (git_dir / path).write_text(git(fx.env, fx.primary, "rev-parse", "main^1"))
+    manifest(fx, head=head)
+    done = run_clean()
+    assert done.returncode == 1 and reason in done.stdout, done.stdout
+    assert_intact(fx)
+
+
+def test_pr_manager_uses_uv_for_cleanup():
+    text = (REPO / ".agents/skills/pr-manager/SKILL.md").read_text()
+    assert "`uv run python tools/pr_cleanup.py --pr <n> --dry-run`" in text
+    assert len(text.splitlines()) < 121
+
+
 @pytest.mark.parametrize("history", ["linear", "stale-tracking", "side-merge", "tag", "fetch-head"])
 def test_only_fetched_first_parent_merges_authorize_cleanup(fx, run_clean, monkeypatch, history):
     head = fx.head
@@ -373,53 +426,36 @@ def test_only_fetched_first_parent_merges_authorize_cleanup(fx, run_clean, monke
     assert_intact(fx)
 
 
-def test_stale_caller_and_lagging_local_tip_can_remove_branch(fx, run_clean):
-    git(fx.env, fx.primary, "switch", "--detach", "main^1")
-    git(fx.env, fx.wt, "reset", "--hard", "HEAD^")
-    manifest(fx)
-    done = run_clean()
-    assert done.returncode == 0, done.stdout
-    assert not any(path.exists() for path in (fx.wt, fx.scratch))
-    assert not git(fx.env, fx.primary, "branch", "--list", "pr-branch")
-
-
 @pytest.mark.parametrize(
-    "platform",
+    "scan",
     [
-        "darwin-exit",
-        "darwin-warning",
-        "darwin-truncated",
-        "darwin-relative",
-        "darwin-empty",
-        "linux-denied",
-        "linux-missing",
+        cleanup.Run(1, "p1\nn/\n", ""),
+        cleanup.Run(0, "p1\nn/\n", "lsof: WARNING: partial listing"),
+        cleanup.Run(0, "p1\nn/\np2\n", ""),
+        cleanup.Run(0, "p1\nnrelative\n", ""),
+        cleanup.Run(0, "", ""),
+        PermissionError("cwd denied"),
+        FileNotFoundError("cwd unavailable"),
     ],
+    ids=["exit", "warning", "truncated", "relative", "empty", "denied", "missing"],
 )
-def test_incomplete_process_scan_refuses_cleanup(fx, run_clean, monkeypatch, platform):
+def test_incomplete_process_scan_refuses_cleanup(fx, run_clean, monkeypatch, scan):
     manifest(fx)
-    monkeypatch.setattr(cleanup.sys, "platform", platform.split("-")[0])
-    if platform.startswith("darwin"):
+    if isinstance(scan, cleanup.Run):
+        monkeypatch.setattr(cleanup.sys, "platform", "darwin")
         run = cleanup.run
-        scan = {
-            "darwin-exit": cleanup.Run(1, "p1\nn/\n", ""),
-            "darwin-warning": cleanup.Run(0, "p1\nn/\n", "lsof: WARNING: partial listing"),
-            "darwin-truncated": cleanup.Run(0, "p1\nn/\np2\n", ""),
-            "darwin-relative": cleanup.Run(0, "p1\nnrelative\n", ""),
-            "darwin-empty": cleanup.Run(0, "", ""),
-        }[platform]
-
-        def partial(tool, args, cwd=None):
-            return scan if tool == "lsof" else run(tool, args, cwd)
-
-        monkeypatch.setattr(cleanup, "run", partial)
+        monkeypatch.setattr(
+            cleanup,
+            "run",
+            lambda tool, args, cwd=None: scan if tool == "lsof" else run(tool, args, cwd),
+        )
     else:
+        monkeypatch.setattr(cleanup.sys, "platform", "linux")
         listdir, readlink = os.listdir, os.readlink
 
         def unreadable(path):
             if path == "/proc/1/cwd":
-                if platform == "linux-missing":
-                    raise FileNotFoundError("cwd unavailable")
-                raise PermissionError("cwd denied")
+                raise scan
             return readlink(path)
 
         monkeypatch.setattr(os, "listdir", lambda path: ["1"] if path == "/proc" else listdir(path))
@@ -452,49 +488,60 @@ def test_process_inside_worktree_blocks(fx, run_clean, monkeypatch):
         assert not git(fx.env, fx.primary, "branch", "--list", "pr-branch")
 
 
-@pytest.mark.parametrize("target", ["wt", "scratch"])
-def test_process_entering_during_archive_blocks_removal(fx, run_clean, monkeypatch, target):
+@pytest.mark.parametrize("target", ["rewrite", "wt", "scratch", "late.txt", "a.txt", "link"])
+def test_changes_during_archive_comparison_block_removal(fx, run_clean, monkeypatch, target):
     manifest(fx)
-    scans = iter([cleanup.Procs(), cleanup.Procs(cwds=(str(getattr(fx, target)),))])
-    with monkeypatch.context() as patch:
-        patch.setattr(cleanup, "gather_procs", lambda: next(scans))
-        done = run_clean(scan=True)
-    assert done.returncode != 0 and "working directory inside" in done.stdout, done.stdout
-    assert_intact(fx)
-    assert not list(fx.archive.parent.iterdir())
-    assert run_clean().returncode == 0
-
-
-@pytest.mark.parametrize("name", ["late.txt", "a.txt", "link"])
-def test_archive_source_changing_during_final_checks_blocks_removal(
-    fx, run_clean, monkeypatch, name
-):
-    manifest(fx)
-    late = fx.wt / ".superpowers" / name
-    if name == "link":
+    src = fx.wt / ".superpowers"
+    during_comparison = target in {"rewrite", "wt", "scratch"}
+    late = src / ("a.txt" if target == "rewrite" else target)
+    if target == "link":
         late.symlink_to("a.txt")
-    wrote = False
+    children = []
+    listing, reads, paired = cleanup.listing, 0, False
+
+    def interleave(root, *args, **kwargs):
+        nonlocal reads, paired
+        result = listing(root, *args, **kwargs)
+        if root == str(src):
+            reads += 1
+            paired = bool(args)
+        # The comparison ends with the staged listing when the source captures metadata.
+        if (paired and root != str(src)) or (not paired and reads == 2):
+            if target == "rewrite":
+                late.write_text("omega")
+            else:
+                children.append(subprocess.Popen(["sleep", "30"], cwd=getattr(fx, target)))
+        return result
 
     def scan():
-        nonlocal wrote
-        if not wrote and fx.archive.parent.exists():
-            if name == "link":
-                late.unlink()
-                late.symlink_to("b.txt")
-            else:
-                late.write_text("omega")
-            wrote = True
+        if target == "link":
+            late.unlink()
+            late.symlink_to("b.txt")
+        else:
+            late.write_text("omega")
         return cleanup.Procs()
 
-    monkeypatch.setattr(cleanup, "gather_procs", scan)
-    done = run_clean(scan=True)
-    assert done.returncode != 0 and "differs from the source" in done.stdout, (
-        f"source changed after copy but cleanup did not refuse\n{done.stdout}"
-    )
+    with monkeypatch.context() as patch:
+        method, inject = ("listing", interleave) if during_comparison else ("gather_procs", scan)
+        patch.setattr(cleanup, method, inject)
+        try:
+            done = run_clean(scan=True)
+        finally:
+            for child in children:
+                child.terminate()
+                child.wait()
+    process = target in {"wt", "scratch"}
+    reason = "working directory inside" if process else "differs from the source"
+    assert done.returncode == 1 and reason in done.stdout, done.stdout
     assert_intact(fx)
-    assert (os.readlink(late) if name == "link" else late.read_text()) == (
-        "b.txt" if name == "link" else "omega"
-    )
+    if target == "link":
+        assert late.readlink() == Path("b.txt")
+    else:
+        assert ((src / "a.txt") if process else late).read_text() == (
+            "alpha" if process else "omega"
+        )
+    if during_comparison:
+        assert not list(fx.archive.parent.iterdir()) and run_clean().returncode == 0
 
 
 @pytest.mark.parametrize("checkout_elsewhere", [False, True], ids=["detach", "checkout"])
@@ -504,72 +551,59 @@ def test_worktree_changes_during_final_status_refuse_cleanup(
 ):
     manifest(fx)
     run = cleanup.run
-    status_calls = 0
-    head = fx.head
 
     def interleave(tool, args, cwd=None):
-        nonlocal status_calls, head
         result = run(tool, args, cwd)
         if tool == "git" and args[0] == "status":
-            status_calls += 1
-            if status_calls == 2:
-                git(fx.env, fx.wt, "switch", "--detach")
-                git(fx.env, fx.wt, "commit", "--allow-empty", "-m", "detached work")
-                head = git(fx.env, fx.wt, "rev-parse", "HEAD").strip()
-                if checkout_elsewhere:
-                    git(fx.env, fx.other, "switch", "pr-branch")
+            git(fx.env, fx.wt, "switch", "--detach")
+            git(fx.env, fx.wt, "commit", "--allow-empty", "-m", "detached work")
+            if checkout_elsewhere:
+                git(fx.env, fx.other, "switch", "pr-branch")
         return result
 
     monkeypatch.setattr(cleanup, "run", interleave)
     done = run_clean(*flags)
     reason = "checked out at" if checkout_elsewhere else "must be attached"
-    assert done.returncode != 0 and reason in done.stdout and "would remove" not in done.stdout, (
-        f"cleanup did not refuse before removal after the worktree changed\n{done.stdout}"
-    )
+    assert done.returncode != 0 and reason in done.stdout, done.stdout
+    assert "would remove" not in done.stdout
     assert_intact(fx)
-    assert git(fx.env, fx.wt, "rev-parse", "HEAD").strip() == head != fx.head
+    assert git(fx.env, fx.wt, "log", "-1", "--format=%s").strip() == "detached work"
     assert git(fx.env, fx.primary, "rev-parse", "pr-branch").strip() == fx.head
 
 
-@pytest.mark.parametrize("state", ["full", "partial", "partial-no-archive"])
+@pytest.mark.parametrize("state", ["full", "partial", "partial-no-archive", "recreated"])
 def test_rerun_after_cleanup_refuses_and_preserves_reused_scratch(fx, run_clean, state):
     manifest(fx)
-    if state == "full":
-        assert run_clean().returncode == 0
+    if state == "recreated":
+        shutil.rmtree(fx.wt / ".superpowers")
+        dry = run_clean("--dry-run")
+        assert dry.returncode == 0 and "would create empty marker" in dry.stdout, dry.stdout
+        assert_intact(fx)
+    if state in {"full", "recreated"}:
+        first = run_clean()
+        assert first.returncode == 0, first.stdout
         fx.scratch.mkdir()
     else:
         if state == "partial":
             shutil.copytree(fx.wt / ".superpowers", fx.archive)
         git(fx.env, fx.primary, "worktree", "remove", str(fx.wt))
+    if state == "recreated":
+        assert "created empty marker" in first.stdout
+        git(fx.env, fx.primary, "worktree", "add", "-b", "pr-branch", str(fx.wt), fx.head)
     keep = fx.scratch / "new-session"
     keep.write_text("keep")
     done = run_clean()
-    assert done.returncode == 2 and keep.read_text() == "keep", done.stdout
+    assert keep.read_text() == "keep"
+    if state == "recreated":
+        assert done.returncode != 0 and "archive folder already exists" in done.stdout, done.stdout
+        assert_intact(fx, archive=True)
+        assert not list(fx.archive.iterdir())
+        return
+    assert done.returncode == 2, done.stdout
     assert f"worktree {fx.wt}: absent" in done.stdout
     branch = "absent" if state == "full" else "exists"
     assert f"branch pr-branch: {branch}" in done.stdout
     assert f"scratch {fx.scratch}: exists" in done.stdout
-
-
-def test_rerun_without_source_archive_preserves_reused_scratch(fx, run_clean):
-    manifest(fx)
-    shutil.rmtree(fx.wt / ".superpowers")
-    dry = run_clean("--dry-run")
-    assert dry.returncode == 0, dry.stdout
-    assert_intact(fx)
-    first = run_clean()
-    assert first.returncode == 0, first.stdout
-    git(fx.env, fx.primary, "worktree", "add", "-b", "pr-branch", str(fx.wt), fx.head)
-    fx.scratch.mkdir()
-    keep = fx.scratch / "new-session"
-    keep.write_text("keep")
-    done = run_clean()
-    assert done.returncode != 0 and "archive folder already exists" in done.stdout, (
-        f"reused manifest was accepted\n{done.stdout}"
-    )
-    assert_intact(fx, archive=True)
-    assert not list(fx.archive.iterdir()) and keep.read_text() == "keep"
-    assert "would create empty marker" in dry.stdout and "created empty marker" in first.stdout
 
 
 def test_archive_error_preserves_all_removal_targets(fx, run_clean):
