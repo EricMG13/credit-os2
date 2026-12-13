@@ -33,7 +33,7 @@ function Panel({ id, children }: PanelContent) {
     <AnimatePresence initial={false}>
       <AnimatedPanel
         id={id}
-        className={cx("[@media_screen]:overflow-clip!", instant && instantStyle)}
+        className={cx("[@media_screen]:overflow-clip! filter-none!", instant && instantStyle)}
         data-motion={motionState}
         data-expanding-panel
         transition={ENVELOPE}
