@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, DecimalException, Inexact, localcontext
 from functools import partial
+from itertools import groupby
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypedDict, Unpack
@@ -108,7 +109,7 @@ from deploy_workflow.model.turn import (
     turn_to_json,
 )
 from deploy_workflow.platform_io import fsync_directory
-from deploy_workflow.prose_checks import lost_values
+from deploy_workflow.prose_checks import _cells, _sections, _visible, lost_values
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.plan import (
     DepthTracker,
@@ -1285,6 +1286,67 @@ def _classify_cpnews_token(
     return True, saw_declared, core
 
 
+def _signal_gap_tables(body: list[tuple[int, str]]) -> Iterator[tuple[int, list[str], bool]]:
+    visible = (line for line in _visible(body) if not line.skipped)
+    for is_table, group in groupby(visible, key=lambda line: line.text.lstrip().startswith("|")):
+        if not is_table:
+            continue
+        rows = list(group)
+        header = _cells(rows[0].text)
+        if len(rows) < 2 or header.count("Gap") != 1 or header.count("Severity") != 1:
+            continue
+        cells = ["–"] * len(header)
+        gap, severity = header.index("Gap"), header.index("Severity")
+        cells[gap], cells[severity] = _SIGNAL_ARCHIVE_GAP, "Scope limit"
+        existing = next(
+            (
+                line.number
+                for line in rows[2:]
+                if len(row := _cells(line.text)) == len(header) and row[gap] == _SIGNAL_ARCHIVE_GAP
+            ),
+            None,
+        )
+        yield existing or rows[-1].number, cells, existing is not None
+
+
+def _signal_gap_row(markdown: str) -> str:
+    sections, _ = _sections(markdown, ("Gaps",), lead_in=True)
+    if not sections:
+        return markdown
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", markdown)
+    start = sections[0].line
+    ending = re.search(r"(?:\r\n|\r|\n)\Z", lines[start - 1])
+    newline = ending[0] if ending else "\n"
+    for section in sections:
+        for line in _visible(section.body):
+            if not line.skipped and line.raw.strip() in {"None.", _SIGNAL_ARCHIVE_GAP}:
+                lines[line.number - 1] = ""
+    tables = [table for section in sections for table in _signal_gap_tables(section.body)]
+    if tables:
+        insert_at, columns, existing = next((table for table in tables if table[2]), tables[0])
+        if not lines[insert_at - 1].endswith(("\n", "\r")):
+            lines[insert_at - 1] += newline
+        row = f"| {' | '.join(columns)} |{newline}"
+        if existing:
+            lines[insert_at - 1] = row
+        else:
+            lines.insert(insert_at, row)
+    else:
+        if not lines[start - 1].endswith(("\n", "\r")):
+            lines[start - 1] += newline
+        if start < len(lines) and lines[start] and not lines[start].strip():
+            start += 1
+        else:
+            lines.insert(start, newline)
+            start += 1
+        table = newline.join(
+            ("| Gap | Severity |", "| --- | --- |", f"| {_SIGNAL_ARCHIVE_GAP} | Scope limit |", "")
+        )
+        following = next((line for line in lines[start:] if line), "")
+        lines.insert(start, table + (newline if following.strip() else ""))
+    return "".join(lines)
+
+
 class ModuleTools:
     def __init__(  # noqa: PLR0913 -- keyword-only options: markers, and the run's one lookup
         self,
@@ -2003,15 +2065,7 @@ class ModuleTools:
     def _include_signal_archive_gap(self, markdown: str) -> str:
         if self.task.module_id != "CP-DR" or not self._signal_archive_unavailable:
             return markdown
-        heading = re.search(r"(?:\A|(?<=[\r\n]))## Gaps(\r\n|\n|\r)", markdown)
-        if heading is None:
-            return markdown
-        newline = heading[1]
-        gap = f"{newline}{_SIGNAL_ARCHIVE_GAP}{newline}{newline}"
-        start = heading.end()
-        if markdown.startswith(gap, start):
-            return markdown
-        return markdown[:start] + gap + markdown[start:]
+        return _signal_gap_row(markdown)
 
     def write_handoff(self, markdown: str) -> str:
         from deploy_workflow.handoff_contract import _checked_handoff

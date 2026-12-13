@@ -156,7 +156,7 @@ def test_legal_coverage_keeps_stated_zero_room_and_typed_blockers(legal_handoff:
         (
             "| General debt basket | Grower",
             "| Unnamed basket | Grower",
-            "use basket names from T4C.5",
+            "`Basket` is absent from T4C.5",
         ),
     ),
 )

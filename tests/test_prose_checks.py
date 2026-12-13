@@ -599,13 +599,13 @@ def test_a_figure_held_only_in_a_note_is_told_so() -> None:
     cell = "| ID | Result |\n| --- | --- |\n| C-1 | 0.3150 (about 0.39x on another basis) |"
     expected = (
         'Fidelity check, line 11: "0.39x" appears only in a note beside a different table value, '
-        "and a note states no value: write the value the table states, or state this figure as a "
-        "table value with the calculation that gives it."
+        "and a note states no value: state the sourced figure for this metric as a table value "
+        "with its sign, unit and scale, or correct the passage against that metric's evidence."
     )
     assert fidelity("Leverage rose 0.39x.", cell) == (expected,)
     # A number the handoff also states as a value is not "only in a note": its sign is named.
     (issue,) = fidelity("Leverage rose 0.39x.", cell + "\n| C-2 | (0.39x) |")
-    assert "does not match the handoff, which writes it as (0.39x)" in issue
+    assert "does not match the handoff. Other figures using those digits include (0.39x)." in issue
 
 
 FORECAST_BLOCK_DOC = (

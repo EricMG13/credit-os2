@@ -2546,9 +2546,10 @@ def _status_issues(doc: _Handoff, row: str, gaps: str) -> list[str]:
             issues.append(f'Sources row for {sid} has no stated date: write "Undated" in its row.')
         if status == STATUS_UNDATED and sid not in gaps:
             issues.append(
-                f"## Gaps does not name {sid}, a source with no stated date: add a ## Gaps item "
-                "saying in words that the page states no date, ending with the line "
-                f'"Basis: {sid}".'
+                f"## Gaps needs a row for undated source {sid}. Remove any standalone `None.`. "
+                f"Use `| Gap | Severity | Basis |` with "
+                f"`| The page states no date. | Minor | {sid} |`. If the gap table already has "
+                "these columns, add the row in its column order."
             )
     return issues
 

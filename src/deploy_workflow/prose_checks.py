@@ -1651,8 +1651,10 @@ def _fidelity_problem(
         )
     written = ", ".join(dict.fromkeys(h.shown for h in same[:3]))
     return (
-        f'"{figure.shown}" does not match the handoff, which writes it as {written}: keep the '
-        "sign and unit as written."
+        f'"{figure.shown}" does not match the handoff. Other figures using those digits '
+        f"include {written}. Add the sourced figure for "
+        "this metric with its sign, unit and scale, or correct the passage against that "
+        "metric's evidence."
     )
 
 
@@ -1959,8 +1961,8 @@ def _stated(line: str) -> str:
 
 _NOTE_ONLY = (
     '"{}" appears only in a note beside a different table value, and a note states no value: '
-    "write the value the table states, or state this figure as a table value with the "
-    "calculation that gives it."
+    "state the sourced figure for this metric as a table value with its sign, unit and scale, "
+    "or correct the passage against that metric's evidence."
 )
 
 

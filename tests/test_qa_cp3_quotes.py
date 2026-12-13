@@ -19,8 +19,10 @@ COPY = (
 )
 UNKNOWN_REPAIR = (
     "For each compared listed instrument, put one Issuer row first, using its exact name as "
-    "Comparator and Reference. Add the row if missing or replace the Issuer row under the "
-    "unknown name. Follow it with its Peer and Benchmark rows, each with that same Reference. "
+    "Comparator and Reference. If that row already exists, keep it and remove the Issuer row "
+    "under the unknown name. Otherwise add the listed Issuer row or replace the Issuer row "
+    "under the unknown name. Follow it with its Peer and Benchmark rows, each with that same "
+    "Reference. "
     f"{COPY} Keep a Δ vs reference only when both rows have 3Y DM and the source wrote that "
     "difference against this instrument's confirmed 3Y DM. Otherwise write a reasoned gap. "
     "Never compute a difference or reuse one measured against an unconfirmed or other quote. "

@@ -246,20 +246,31 @@ def inputs(text: str) -> dict[str, str]:
     return found
 
 
+def _check_counts(found: dict[str, str]) -> None:
+    malformed, oversized = [], []
+    first = None
+    for name in COUNT_ROWS:
+        if not re.fullmatch(r"\d+", found[name]):
+            first = first or SHOWN_NOT_WHOLE
+            malformed.append(f"`{name}` (“{found[name]}”)")
+        elif len(found[name]) > (MAX_FIELD_DIGITS if name in FIELD_ROWS else MAX_DIGITS):
+            first = first or SHOWN_RANGE
+            oversized.append(f"`{name}`")
+    if first is None:
+        return
+    issues = []
+    if malformed:
+        issues.append(f"use digits only in the Value cells for {', '.join(malformed)}")
+    if oversized:
+        issues.append(f"these Value cells have too many digits: {', '.join(oversized)}")
+    raise Unreadable(f"{HEADING}: {'. '.join(issues)}. State the actual counts", first)
+
+
 def from_handoff(text: str) -> Score | Refused:
     """The score of a handoff's inputs table, or the reason there is none."""
     try:
         found = inputs(text)
-        for name in COUNT_ROWS:
-            if not re.fullmatch(r"\d+", found[name]):
-                raise Unreadable(
-                    f"`{name}` is `{found[name]}`, not a whole number of 0 or more", SHOWN_NOT_WHOLE
-                )
-            if len(found[name]) > (MAX_FIELD_DIGITS if name in FIELD_ROWS else MAX_DIGITS):
-                raise Unreadable(
-                    f"`{name}` has too many digits; state the real count",
-                    SHOWN_RANGE,
-                )
+        _check_counts(found)
         n = {name: int(found[name]) for name in COUNT_ROWS}
         return score(
             {name: n[name] for name in LINEAGE_ROWS},
