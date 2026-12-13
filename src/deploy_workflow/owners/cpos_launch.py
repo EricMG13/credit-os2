@@ -89,6 +89,7 @@ from deploy_workflow.handoff_delivery import (
     section,
     table_faults,
 )
+from deploy_workflow.handoff_writers import require_host_for_writer, writer_text
 from deploy_workflow.html_text import convert_html
 from deploy_workflow.intel.leak_guard import contains_portal_host
 from deploy_workflow.intel.news_pack import (
@@ -1880,6 +1881,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     web_lookup: str = "default",
     signal_root: Path | None = None,
     register_scope_path: Path | None = None,
+    host_writer: str | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1964,6 +1966,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             _rv_cache=rv_cache,
             web_lookup=web_lookup,
             signal_root=signal_root,
+            host_writer=host_writer,
             _write_stack=write_stack,
         )
 
@@ -2165,6 +2168,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     _rv_cache: list[srv.SectorRvCheck] | None = None,
     web_lookup: str = "default",
     signal_root: Path | None = None,
+    host_writer: str | None = None,
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2431,6 +2435,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         )
         if held is None
         else held.preset_requested_modules,
+        writer=writer_text(config, replayed=False, host_writer=host_writer),
         execution="host-session" if host else "live-provider",
         max_attempts=HOST_ATTEMPTS if host else 1,
         provider_cap_usd=provider_cap,
@@ -3731,6 +3736,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--out", type=Path, help="run folder; default runs/<run id>")
     parser.add_argument("--register-scope", type=Path, help="run-local register scope for host")
+    parser.add_argument(
+        "--host-writer", help="with --config host: the model and effort of the host session"
+    )
     parser.add_argument("--live", action="store_true", help="make paid provider calls")
     parser.add_argument(
         "--reading-notes",
@@ -3966,6 +3974,7 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
             approved_preset_modules=args.approved_preset_modules,
             prior=args.prior,
             register_scope_path=args.register_scope,
+            host_writer=args.host_writer,
         )
     except (SignalAuthorityRevoked, ValueError, OSError, LivePauseInForce) as error:
         print(error, file=sys.stderr)
@@ -4032,6 +4041,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     context: RunContext | None = None
     try:
         cpos_launch_methods.require_host_register_scope(args.register_scope, host=False)
+        require_host_for_writer(args.host_writer)
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         max_turns = DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns

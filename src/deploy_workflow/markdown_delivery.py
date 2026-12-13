@@ -72,6 +72,7 @@ from deploy_workflow.handoff_delivery import (
     table_row,
     with_receipt,
 )
+from deploy_workflow.handoff_writers import writers_sentence
 from deploy_workflow.model_handoff_delivery import (
     TABLE_SEPARATOR,
     build_model,
@@ -1418,7 +1419,9 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
     )
     record: dict[str, object] = {
         "kind": "literal_handoff_delivery",
-        "scope": layout.scope,
+        "scope": " ".join(
+            filter(None, (layout.scope, writers_sentence(request.module_writer, request.handoffs)))
+        ),
         "analytical_runtime_executed": False,
         "cp_model_published": request.model is not None,
         **({"cp_forecast_published": True} if request.forecast else {}),

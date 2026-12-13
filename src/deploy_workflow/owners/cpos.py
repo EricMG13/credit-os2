@@ -81,6 +81,7 @@ from deploy_workflow.handoff_delivery import (
     verify_files,
     with_receipt,
 )
+from deploy_workflow.handoff_writers import module_writers
 from deploy_workflow.intel.leak_guard import contains_portal_host
 from deploy_workflow.intel.news_pack import (
     NEWS_PACK_SEALED_NAME,
@@ -219,6 +220,9 @@ class HandoffPlan(Contract):
     # Test-only changes to the instructions (`cpos_launch --test-assume-distress`); recorded so a
     # run that carries one is never mistaken for a delivery. Omitted when empty.
     test_adaptations: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
+    # Who writes this run's modules (`handoff_writers.writer_text`), recorded at launch so
+    # delivery and resume name it; absent in a manifest made before this record existed.
+    writer: str | None = Field(default=None, exclude_if=lambda v: v is None)
     execution: Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]
     max_attempts: int = Field(default=2, ge=1, le=3)
     provider_cap_usd: Decimal = Field(default=Decimal(0), ge=0, allow_inf_nan=False)
@@ -2152,6 +2156,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 for m in delivered_modules
             },
             module_compaction=_delivery_compaction(directory, selected, delivered_modules),
+            module_writer=module_writers(request.writer, delivered_modules, retained),
             layout=layout,
             forecast=forecast,
             history=forecast,  # a new run publishes the history record with its forecast
