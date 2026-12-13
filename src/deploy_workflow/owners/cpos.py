@@ -554,6 +554,7 @@ class _AttemptCtx:
     retained_spec: RetainedHandoff | None = None
     legacy_signal_origin: LegacySignalOrigin | None = None
     seeded_admitted: AdmittedSignalSet = field(default_factory=AdmittedSignalSet)
+    retained_origin: Mapping[str, str] | None = None
 
 
 def _resolve_retained_authority(
@@ -652,8 +653,10 @@ def _prepare_attempt_response(
     folder: Path,
     execute: Callable[[HandoffTask], bytes],
     ctx: _AttemptCtx,
+    raw_request: bytes,
 ) -> tuple[bytes, AdmittedSignalSet, bytes | None]:
     attempt = current.attempt
+    request_path = folder / f"{attempt}.request.json"
     response_path = folder / f"{attempt}.response.md"
     review_path = folder / f"{attempt}.review.json"
     authority_path = folder / f"{attempt}{SIGNAL_AUTHORITY_NOTE}"
@@ -662,13 +665,18 @@ def _prepare_attempt_response(
         cpos_history.verify_legacy_attempt(
             directory, current.module_id, response_path.relative_to(directory).as_posix(), origin
         )
+    response = ctx.retained
+    if response is not None:
+        # A revoked signal can change the rebuilt News Pack view.
+        module_admitted, auth_bytes = _resolve_retained_authority(ctx, _sha(response))
+        verify_dispatch_sources(current.module_id, ctx.retained_origin, current.sources)
+    already_started = _retain_request(request_path, raw_request, ctx.module_id)
     if response_path.exists():
-        module_admitted, auth_bytes = _existing_attempt_authority(authority_path, review_path, ctx)
-        return response_path.read_bytes(), module_admitted, auth_bytes
-    if ctx.retained is not None:
-        module_admitted, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
-        response = ctx.retained
-    else:
+        admitted, existing_auth = _existing_attempt_authority(authority_path, review_path, ctx)
+        return response_path.read_bytes(), admitted, existing_auth
+    if already_started:
+        raise ValueError(f"cpos_interrupted: response not retained for {ctx.module_id}")
+    if response is None:
         verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
         if ctx.execution == "host-session" and ctx.module_id == "CP-NEWS":
             # The host supplies the response after this process exits. Seal the authority now
@@ -699,6 +707,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
     retained: bytes | None = None,
     fresh: bool = True,
     retained_spec: RetainedHandoff | None = None,
+    retained_origin: Mapping[str, str] | None = None,
     manifest_dir: Path | None = None,
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     upstream_admitted: AdmittedSignalSet | None = None,
@@ -727,14 +736,10 @@ def _handoff(  # noqa: PLR0913 - existing signature
     feedback: tuple[str, ...] = ()
     for attempt in range(1, max_attempts + 1):
         current = replace(task, attempt=attempt, feedback=feedback)
-        request_path = folder / f"{attempt}.request.json"
         response_path = folder / f"{attempt}.response.md"
         review_path = folder / f"{attempt}.review.json"
         request = {**inputs, "attempt": attempt, "feedback": feedback}
         raw_request = json.dumps(request, sort_keys=True, indent=2).encode()
-        already_started = _retain_request(request_path, raw_request, task.module_id)
-        if already_started and not response_path.exists():
-            raise ValueError(f"cpos_interrupted: response not retained for {task.module_id}")
         response, module_admitted, auth_bytes = _prepare_attempt_response(
             current,
             folder,
@@ -750,7 +755,9 @@ def _handoff(  # noqa: PLR0913 - existing signature
                 retained_spec,
                 legacy_signal_origin,
                 seeded,
+                retained_origin=retained_origin,
             ),
+            raw_request,
         )
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
@@ -1324,7 +1331,6 @@ class _ModuleLoop:
             _put(self.directory / "inputs" / _sha(pack), pack)
             self.changes = HandoffInput(path="inputs/" + _sha(pack), sha256=_sha(pack))
             task_sources = {**module_sources(self.sources, module_id), PACK_NAME: pack}
-        verify_dispatch_sources(module_id, self.retained_origins, task_sources)
         admitted = upstream_sig.union(view_res.admitted_signal) if view_res else upstream_sig
         task_proceed = proceed
         if admitted.items:
@@ -1375,6 +1381,7 @@ class _ModuleLoop:
             retained=self.retained.get(task.module_id),
             fresh=self.request.execution != "retained-response-replay",
             retained_spec=self.request.retained_handoffs.get(task.module_id),
+            retained_origin=self.retained_origins.get(task.module_id),
             manifest_dir=self.manifest_dir,
             signal_authority_verifier=self.signal_authority_verifier,
             upstream_admitted=upstream_sig,

@@ -79,9 +79,9 @@ def verify_origins(
 
 
 def verify_dispatch_sources(
-    module_id: str, origins: Mapping[str, Mapping[str, str]], sources: Mapping[str, bytes]
+    module_id: str, origin: Mapping[str, str] | None, sources: Mapping[str, bytes]
 ) -> None:
-    """Include any comparison pack or News Pack view generated for this dispatch."""
-    if module_id in origins:
+    """Compare replay sources, including any generated comparison pack or News Pack view."""
+    if origin is not None:
         current = {name: hashlib.sha256(raw).hexdigest() for name, raw in sources.items()}
-        _compare_sources(module_id, origins[module_id], current)
+        _compare_sources(module_id, origin, current)
