@@ -12,12 +12,13 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 for _path in (ROOT, ROOT / "src"):
@@ -25,7 +26,7 @@ for _path in (ROOT, ROOT / "src"):
         sys.path.insert(0, str(_path))
 
 from deploy_workflow.owners.cpos_launch_prompts import CP5_AUDIT_TEXT, CP5_HYBRID_BLOCK
-from tools.host_codex_driver import CodexRoute, Telemetry, call_codex
+from tools.host_codex_driver import CodexRoute, Telemetry, TruncatedRead, call_codex
 
 HANDOFF = re.compile(r"(CP-[A-Z0-9]+)\.md")
 EFFORTS = ("medium", "high")
@@ -35,6 +36,14 @@ RECORD = "retest-record.jsonl"
 
 class Refused(ValueError):
     """The frozen folder or the output folder is not acceptable; no call was made."""
+
+
+class AuditRequest(NamedTuple):
+    stage: int
+    module: str
+    prompt: str
+    handoffs: Sequence[Path]
+    template: str | None = None
 
 
 def _regular(path: Path) -> bool:
@@ -51,8 +60,11 @@ def check_frozen(frozen: Path) -> dict[str, Path]:
         )
         if not allowed:
             raise Refused(f"entry not allowed in the frozen folder: {entry.name}")
+    handoffs = frozen / "handoffs"
+    if not handoffs.is_dir():
+        raise Refused("the frozen folder holds no handoffs")
     modules: dict[str, Path] = {}
-    for entry in sorted((frozen / "handoffs").iterdir()):
+    for entry in sorted(handoffs.iterdir()):
         match = HANDOFF.fullmatch(entry.name)
         if match is None or not _regular(entry):
             raise Refused(f"not a CP module handoff file: handoffs/{entry.name}")
@@ -85,99 +97,130 @@ def _request(lead: str, method: str, body: str) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def _make_bundle(frozen: Path, handoffs: Sequence[Path], request: str, out: Path) -> Path:
-    bundle = Path(tempfile.mkdtemp(prefix="qa-cp5-")).resolve()
-    if out.resolve() in (bundle, *bundle.parents) or frozen.resolve() in (bundle, *bundle.parents):
-        shutil.rmtree(bundle)
-        raise Refused("temp bundle would sit inside the output or frozen folder")
-    (bundle / "REQUEST.md").write_text(request, encoding="utf-8")
-    for path in handoffs:
-        shutil.copyfile(path, bundle / path.name)
-    if (frozen / "method.md").is_file():
-        shutil.copyfile(frozen / "method.md", bundle / "method.md")
-    if (frozen / "sources").is_dir():
-        shutil.copytree(frozen / "sources", bundle / "sources")
-    return bundle
+def _inside_folder(path: Path, folder: Path) -> bool:
+    # Compare filesystem identity so different casing on a Mac does not bypass the check.
+    return any(parent.exists() and parent.samefile(folder) for parent in path.parents)
 
 
-def _row(
-    stage: int, module: str, route: dict[str, str], request: str, bundle: Path
-) -> dict[str, object]:
-    return {
-        "stage": stage,
-        "module": module,
-        "requested": route,
-        "prompt_sha256": hashlib.sha256(request.encode()).hexdigest(),
-        "bundle_sha256": bundle_digest(bundle),
-    }
+def _output_path(out: Path, frozen: Path) -> Path:
+    if out.is_symlink() or out.exists():
+        raise Refused(f"--out already exists: {out}")
+    resolved = out.resolve()
+    if resolved.exists() or _inside_folder(resolved, frozen):
+        raise Refused(f"--out must be new and outside the frozen folder: {out}")
+    return resolved
+
+
+@contextmanager
+def _make_bundle(frozen: Path, request: AuditRequest, out: Path) -> Iterator[Path]:
+    with tempfile.TemporaryDirectory(prefix="qa-cp5-") as temp:
+        bundle = Path(temp).resolve()
+        if _inside_folder(bundle, out) or _inside_folder(bundle, frozen):
+            raise Refused("temp bundle would sit inside the output or frozen folder")
+        (bundle / "REQUEST.md").write_text(request.prompt, encoding="utf-8")
+        for path in request.handoffs:
+            shutil.copyfile(path, bundle / path.name)
+        if (frozen / "method.md").is_file():
+            shutil.copyfile(frozen / "method.md", bundle / "method.md")
+        if (frozen / "sources").is_dir():
+            shutil.copytree(frozen / "sources", bundle / "sources")
+        yield bundle
 
 
 def run_call(
-    row: dict[str, object], route: CodexRoute, bundle: Path, out: Path, name: str
-) -> bytes | None:
-    """One Codex call; append its record line; return the answer, or None on failure."""
+    row: dict[str, object], route: CodexRoute, bundle: Path, out: Path, *, retry: bool
+) -> bytes:
+    """Append a record for this Codex call even if it raises."""
+    name = f"stage{row['stage']}-{row['module']}"
+    if retry:
+        name += ".retry"
     telemetry = Telemetry()
-    answer: bytes | None = None
     error: str | None = None
     started = time.monotonic()
     try:
-        answer = call_codex(route, bundle, out / "events" / f"{name}.events.jsonl", telemetry)
-    except (ValueError, OSError, subprocess.TimeoutExpired) as caught:
+        return call_codex(
+            route, bundle, out / "events" / f"{name}.events.jsonl", telemetry, allow_truncated=retry
+        )
+    except BaseException as caught:
         error = f"{type(caught).__name__}: {caught}"
-    seen = telemetry.observed
-    row.update(
-        observed={key: seen.get(key) for key in ("model", "effort", "tier")},
-        tokens_in=telemetry.tokens_in,
-        tokens_out=telemetry.tokens_out,
-        compacted=telemetry.compacted,
-        truncated_outputs=len(telemetry.truncated_outputs),
-        wall_seconds=round(time.monotonic() - started, 3),
-        exit=telemetry.exit_code if telemetry.exit_code is not None else -1,
-        error=error,
-    )
-    with (out / RECORD).open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(row) + "\n")
-    return answer
-
-
-def _one_call(
-    stage: int, module: str, request: str, args: argparse.Namespace, handoffs: Sequence[Path]
-) -> bytes | None:
-    prefix = f"stage{stage}"
-    model, effort, tier = (getattr(args, f"{prefix}_{key}") for key in ("model", "effort", "tier"))
-    route = {"model": model, "effort": effort, "tier": tier}
-    bundle = _make_bundle(args.frozen, handoffs, request, args.out)
-    try:
-        row = _row(stage, module, route, request, bundle)
-        codex = CodexRoute(model, effort, tier, args.call_timeout)
-        answer = run_call(row, codex, bundle, args.out, f"{prefix}-{module}")
+        raise
     finally:
-        shutil.rmtree(bundle)
-    if answer is not None:
-        target = args.out / prefix / f"{module}.md"
-        with target.open("xb") as stream:
-            stream.write(answer)
+        seen = telemetry.observed
+        row.update(
+            observed={key: seen.get(key) for key in ("model", "effort", "tier")},
+            tokens_in=telemetry.tokens_in,
+            tokens_out=telemetry.tokens_out,
+            compacted=telemetry.compacted,
+            truncated_outputs=len(telemetry.truncated_outputs),
+            retry=retry,
+            truncated_unresolved=error is None and bool(telemetry.truncated_outputs),
+            blocked_read=telemetry.blocked_read,
+            outside_path_suspects=telemetry.outside_path_suspects,
+            events_file=telemetry.events_file,
+            wall_seconds=round(time.monotonic() - started, 3),
+            exit=telemetry.exit_code if telemetry.exit_code is not None else -1,
+            error=error,
+        )
+        with (out / RECORD).open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(row) + "\n")
+
+
+def _one_call(request: AuditRequest, args: argparse.Namespace, frozen_sha256: str) -> bytes:
+    prefix = f"stage{request.stage}"
+    model, effort, tier = (getattr(args, f"{prefix}_{key}") for key in ("model", "effort", "tier"))
+    route = CodexRoute(model, effort, tier, args.call_timeout)
+    row: dict[str, object] = {
+        "stage": request.stage,
+        "module": request.module,
+        "requested": {"model": model, "effort": effort, "tier": tier},
+        "frozen_sha256": frozen_sha256,
+        "prompt_sha256": hashlib.sha256(request.prompt.encode()).hexdigest(),
+        "template_sha256": hashlib.sha256(
+            (request.template or request.prompt).encode()
+        ).hexdigest(),
+    }
+
+    def attempt(*, retry: bool) -> bytes:
+        with _make_bundle(args.frozen, request, args.out) as bundle:
+            digest = bundle_digest(bundle)
+            if row.setdefault("bundle_sha256", digest) != digest:
+                raise ValueError("bundle contents changed before the truncated-read retry")
+            return run_call(row.copy(), route, bundle, args.out, retry=retry)
+
+    try:
+        answer = attempt(retry=False)
+    except TruncatedRead:
+        answer = attempt(retry=True)
+    target = args.out / prefix / f"{request.module}.md"
+    with target.open("xb") as stream:
+        stream.write(answer)
     return answer
 
 
 def retest(args: argparse.Namespace) -> int:
     modules = check_frozen(args.frozen)
-    if args.out.exists():
-        raise Refused(f"--out already exists: {args.out}")
+    args.out = _output_path(args.out, args.frozen)
+    frozen_sha256 = bundle_digest(args.frozen)
+    args.out.mkdir(parents=True)
     for sub in ("stage1", "stage2", "events"):
-        (args.out / sub).mkdir(parents=True)
+        (args.out / sub).mkdir()
     method = _method(args.frozen)
     answers: dict[str, str] = {}
     for module, path in modules.items():
-        body = f"Handoff to audit: {path.name}"
-        answer = _one_call(1, module, _request(CP5_AUDIT_TEXT, method, body), args, [path])
-        if answer is None:
-            return 1
+        prompt = _request(CP5_AUDIT_TEXT, method, f"Handoff to audit: {path.name}")
+        answer = _one_call(AuditRequest(1, module, prompt, [path]), args, frozen_sha256)
         answers[module] = answer.decode("utf-8")
-    sections = [f"Handoff files: {', '.join(p.name for p in modules.values())}"]
-    sections += [f"Stage-1 answer for {name}:\n{text}" for name, text in answers.items()]
-    request = _request(CP5_HYBRID_BLOCK, method, "\n\n".join(sections))
-    return 0 if _one_call(2, "CP-5", request, args, list(modules.values())) is not None else 1
+    handoffs = list(modules.values())
+    template = _request(
+        CP5_HYBRID_BLOCK, method, f"Handoff files: {', '.join(p.name for p in handoffs)}"
+    )
+    sections = [
+        template,
+        *(f"Stage-1 answer for {name}:\n{text}" for name, text in answers.items()),
+    ]
+    request = AuditRequest(2, "CP-5", "\n\n".join(sections), handoffs, template)
+    _one_call(request, args, frozen_sha256)
+    return 0
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -199,6 +242,9 @@ def main(argv: Sequence[str]) -> int:
     except Refused as refusal:
         print(f"refused: {refusal}", file=sys.stderr)
         return 2
+    except (ValueError, TypeError, OSError) as error:
+        print(f"{type(error).__name__}: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
