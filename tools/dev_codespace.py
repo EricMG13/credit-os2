@@ -25,20 +25,19 @@ _REF_COMPONENT = r"(?!.*\.\.)(?!.*(?:\.|\.lock)$)[A-Za-z0-9_][A-Za-z0-9._-]*"
 _REPO_PATTERN = r"(?:https://github\.com/|git@github\.com:)(?i:ericmg13/credit-os2)(?:\.git)?"
 _GIT_ENV_KEYS = (
     "GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES "
-    "GIT_GRAFT_FILE GIT_REPLACE_REF_BASE GIT_COMMON_DIR GIT_SHALLOW_FILE GIT_NAMESPACE "
-    "GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM"
+    "GIT_GRAFT_FILE GIT_REPLACE_REF_BASE GIT_COMMON_DIR GIT_SHALLOW_FILE GIT_NAMESPACE GIT_CONFIG "
+    "GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM"
 )
 
 
 def validate_codespace_name(name: str) -> str:
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+    if not re.fullmatch(r"(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
         raise ValueError("invalid Codespace name")
     return name
 
 
 def validate_remote_root(path: RemotePath) -> PurePosixPath:
-    raw = str(path)
-    root = PurePosixPath(raw)
+    raw, root = str(path), PurePosixPath(path)
     if not re.fullmatch(_ROOT_PATTERN, raw) or raw != str(root) or ".." in root.parts:
         raise ValueError("invalid Codespace repository root")
     return root
@@ -84,11 +83,12 @@ REMOTE_HELPER_SOURCE: str = (
     f"WORKTREE_LEAF = {_WORKTREE_LEAF!r}\nGIT_ENV_KEYS = {_GIT_ENV_KEYS!r}\n"
     + r"""import hashlib, json, os, re, stat, subprocess, sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import Any
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 GIT_ENV = {k: v for k, v in os.environ.items() if k not in GIT_ENV_KEYS.split()}
+GIT_ENV["GIT_CONFIG_NOSYSTEM"] = "0"
 def git_bytes(*args: str, check: bool = True) -> bytes:
     return subprocess.run(["git", "--no-replace-objects", *args], env=GIT_ENV,
                           capture_output=True, check=check, shell=False, timeout=60).stdout
@@ -106,18 +106,12 @@ def directory(parts: tuple[str, ...], root_fd: int | None = None) -> Iterator[in
     finally:
         os.close(parent)
 def remote_paths(root: Path, root_fd: int, raw: str) -> None:
-    tree = Path(raw)
-    if (str(tree) != raw or tree.parent != root / ".worktrees"
+    if (str(tree := Path(raw)) != raw or tree.parent != root / ".worktrees"
             or not re.fullmatch(WORKTREE_LEAF, tree.name)):
         raise ValueError("worktree must be a direct child of the remote .worktrees directory")
-    try:
-        if not stat.S_ISDIR(os.lstat(".worktrees", dir_fd=root_fd).st_mode):
-            raise ValueError("worktree parent must be a real directory")
-        with directory((".worktrees",), root_fd) as parent:
-            os.lstat(tree.name, dir_fd=parent)
-    except FileNotFoundError:
-        return
-    raise ValueError("remote worktree already exists")
+    with suppress(FileNotFoundError), directory((".worktrees",), root_fd) as parent:
+        os.lstat(tree.name, dir_fd=parent)
+        raise ValueError("remote worktree already exists")
 def verify_doc(root_fd: int, name: str, expected: str, target: str) -> None:
     rel = PurePosixPath(name)
     if rel.is_absolute() or not rel.parts or str(rel) != name or ".." in rel.parts:
@@ -145,17 +139,15 @@ def verify_candidate(base: str, role: str, candidate: object) -> str | None:
     if len(candidate) != len(base) or not re.fullmatch(SHA_PATTERN, candidate):
         raise ValueError("candidate must be a full Git object ID")
     sha = candidate.lower()
-    if not (kind := git("cat-file", "-t", sha, check=False)):
+    if not git("cat-file", "-t", sha, check=False):
         git("fetch", "--no-tags", "--refmap=", "origin", sha)
-        kind = git("cat-file", "-t", sha)
-    if kind != "commit" or git("rev-parse", "--verify", f"{sha}^{{commit}}") != sha:
+    if git("rev-parse", "--verify", f"{sha}^{{commit}}", check=False) != sha:
         raise ValueError("review candidate must be a Git commit")
     git("merge-base", "--is-ancestor", base, sha)
     return sha
 def pre_admission(payload: dict[str, Any]) -> dict[str, Any]:
     raw = payload["remote_root"]
-    root = Path(raw)
-    if not re.fullmatch(ROOT_PATTERN, raw) or str(root) != raw or ".." in root.parts:
+    if str(root := Path(raw)) != raw or ".." in root.parts or not re.fullmatch(ROOT_PATTERN, raw):
         raise ValueError("invalid remote repository directory")
     with directory(root.parts[1:]) as root_fd:
         remote_paths(root, root_fd, payload["worktree"])
@@ -187,8 +179,7 @@ def inspect_repository(payload: dict[str, Any], root: Path, root_fd: int) -> dic
     if origin_main != base.lower():
         raise ValueError("origin/main differs from the approved base")
     candidate = verify_candidate(origin_main, payload["role"], payload["candidate"])
-    tracked_docs = payload["tracked_docs"]
-    if not isinstance(tracked_docs, dict):
+    if not isinstance(tracked_docs := payload["tracked_docs"], dict):
         raise ValueError("tracked documents must be a JSON object")
     for name, expected in tracked_docs.items():
         if not isinstance(expected, str) or not re.fullmatch(DIGEST_PATTERN, expected):
@@ -198,8 +189,7 @@ def inspect_repository(payload: dict[str, Any], root: Path, root_fd: int) -> dic
     return dict(ok=True, fetch_url=fetch_urls[0], fetch_urls=fetch_urls, push_urls=push_urls,
                 origin_main=origin_main, candidate=candidate, tracked_docs=tracked_docs)
 try:
-    payload = json.loads(sys.stdin.read())
-    if not isinstance(payload, dict):
+    if not isinstance(payload := json.load(sys.stdin), dict):
         raise ValueError("expected a JSON request object")
     if payload.get("action") == "echo":
         response = {"ok": True, "echo": payload}
@@ -242,17 +232,13 @@ def _tracked_document(path: Path, root: Path, worktrees: set[Path]) -> str | Non
     # Keep each checkout's outermost alias so an internal symlink stays in the checked path.
     matches = {wt: parent for parent in path.parents for wt in worktrees if _same_path(parent, wt)}
     if not matches:
-        resolved = path.resolve()
-        if path.is_symlink() or any(
-            _same_path(part, wt) for part in (resolved, *resolved.parents) for wt in worktrees
-        ):
-            raise ValueError("external approved document aliases a checkout or is a symlink")
+        if path.is_symlink():
+            raise ValueError("external approved document is a symlink")
         return None
     checkout = max(matches, key=lambda wt: len(matches[wt].parts))
     if checkout != root:
         raise ValueError("approved document belongs to another worktree")
-    ancestor = matches[checkout]
-    if ancestor.is_symlink():
+    if (ancestor := matches[checkout]).is_symlink():
         raise ValueError("approved document uses a symlink to the checkout")
     rel = path.relative_to(ancestor)
     if any(not (root / part).is_dir(follow_symlinks=False) for part in reversed(rel.parents)):
@@ -273,14 +259,14 @@ def classify_approved_documents(
 ) -> tuple[dict[str, str], dict[Path, str]]:
     if not re.fullmatch(_SHA_PATTERN, approved_base):
         raise ValueError("approved base must be a full Git object ID")
-    executable = shutil.which("git")
-    if executable is None:
+    if (executable := shutil.which("git")) is None:
         raise ValueError("git is required to classify approved documents")
     root = coordinator.resolve()
-    env = {key: value for key, value in os.environ.items() if key not in _GIT_ENV_KEYS.split()}
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_KEYS.split()}
+    env["GIT_CONFIG_NOSYSTEM"] = "0"
 
-    def git(*args: str) -> str:
-        argv = [executable, "--no-replace-objects", "--literal-pathspecs", "-C", str(root)]
+    def git(*args: str, cwd: Path = root) -> str:
+        argv = [executable, "--no-replace-objects", "--literal-pathspecs", "-C", str(cwd)]
         raw = subprocess.check_output([*argv, *args], env=env, stderr=subprocess.PIPE, timeout=10)
         return os.fsdecode(raw)
 
@@ -291,20 +277,24 @@ def classify_approved_documents(
     if not _same_path(top, root):
         raise ValueError("coordinator must be the checkout root")
     root = top.resolve()
-    listed = {
-        Path(line.removeprefix("worktree ")).resolve()
+    worktrees = {root} | {
+        wt
         for line in git("worktree", "list", "--porcelain", "-z").split("\0")
         if line.startswith("worktree ")
+        and not _same_path(wt := Path(line.removeprefix("worktree ")).resolve(), root)
     }
-    worktrees = {root} | {wt for wt in listed if not _same_path(wt, root)}
     tracked: dict[str, str] = {}
     external: dict[Path, str] = {}
     for path, digest in documents.items():
         digest = _normalize_digest(digest)
-        rel = _tracked_document(path, root, worktrees)
-        if rel is None:
-            external[path] = digest
-            continue
+        if (rel := _tracked_document(path, root, worktrees)) is None:
+            probe_dir = next(parent for parent in path.resolve().parents if parent.is_dir())
+            try:
+                git("rev-parse", "--git-dir", cwd=probe_dir)
+            except subprocess.CalledProcessError:
+                external[path] = digest
+                continue
+            raise ValueError("external approved document belongs to another Git checkout")
         entry, _, name = git("ls-tree", "-rz", approved_base.lower(), "--", rel).partition("\t")
         if name != f"{rel}\0" or not entry.startswith(("100644 blob ", "100755 blob ")):
             raise ValueError(f"approved document is not a regular Git blob at the base: {rel}")
@@ -326,8 +316,7 @@ def _verified_response(result: SshResult, request: Mapping[str, Any]) -> dict[st
     expected["origin_main"] = request["approved_base"]
     if any(key not in data or data[key] != value for key, value in expected.items()):
         raise ValueError("Codespace evidence differs from the approved request")
-    fetch_urls = _verify_urls(data.get("fetch_urls"), "fetch")
-    if data.get("fetch_url") != fetch_urls[0]:
+    if (fetch_urls := _verify_urls(data.get("fetch_urls"), "fetch"))[0] != data.get("fetch_url"):
         raise ValueError("Codespace fetch URL differs from its URL list")
     push_urls = _verify_urls(data.get("push_urls"), "push")
     return {"fetch_url": fetch_urls[0], "fetch_urls": fetch_urls, "push_urls": push_urls}
@@ -342,6 +331,8 @@ def collect_pre_admission_evidence(  # noqa: PLR0913 - preserve the approved dis
     role: str,
     candidate: str | None,
     tracked_docs: Mapping[str, str],
+    run: str | None = None,
+    attempt: str | None = None,
     runner: Callable[..., SshResult] = subprocess.run,
     timeout: int = 120,
 ) -> dict[str, Any]:
@@ -349,10 +340,12 @@ def collect_pre_admission_evidence(  # noqa: PLR0913 - preserve the approved dis
     argv = build_ssh_helper_argv(codespace)
     root = validate_remote_root(remote_root)
     tree = PurePosixPath(worktree)
-    if str(tree) != str(worktree) or tree.parent != root / ".worktrees":
+    if (
+        str(tree) != str(worktree)
+        or tree.parent != root / ".worktrees"
+        or not re.fullmatch(_WORKTREE_LEAF, tree.name)
+    ):
         raise ValueError("worktree must be a direct child of the remote .worktrees directory")
-    if not re.fullmatch(_WORKTREE_LEAF, tree.name):
-        raise ValueError("invalid remote worktree name")
     if not re.fullmatch(_SHA_PATTERN, approved_base):
         raise ValueError("approved base must be a full Git object ID")
     if role not in {"builder", "reviewer"} or (candidate is not None) != (role == "reviewer"):
@@ -367,15 +360,15 @@ def collect_pre_admission_evidence(  # noqa: PLR0913 - preserve the approved dis
         "candidate": candidate.lower() if candidate is not None else None,
         "tracked_docs": {name: _normalize_digest(value) for name, value in tracked_docs.items()},
     }
-    result = runner(
-        argv,
-        input=json.dumps({"action": "pre_admission", **request}),
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=timeout,
-    )
     evidence: dict[str, Any] = dict(environment="gh-codespace", codespace=codespace, **request)
+    if run is not None or attempt is not None:
+        if run is None or attempt is None:
+            raise ValueError("run and attempt must be supplied together")
+        if tree != derive_remote_worktree(root, run, attempt):
+            raise ValueError("worktree differs from the path derived from run and attempt")
+        evidence.update(run=run, attempt=attempt)
+    body = json.dumps({"action": "pre_admission", **request})
+    result = runner(argv, input=body, text=True, capture_output=True, check=False, timeout=timeout)
     evidence.update(_verified_response(result, request))
     digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode())
     return {**evidence, "pre_admission_digest": digest.hexdigest()}
