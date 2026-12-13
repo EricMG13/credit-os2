@@ -136,6 +136,15 @@ def year_index(due: date, spans: Sequence[Span]) -> int | None:
     return next((t for t, (_, end) in enumerate(spans) if due <= end), None)
 
 
+def _pre_forecast_operands(facility: Facility) -> str:
+    affected = []
+    if facility.treatment == "repaid" and Decimal(facility.balance) > 0:
+        affected.append("`base.debt`")
+    if facility.undrawn is not None and Decimal(facility.undrawn) > 0:
+        affected.append("`base.undrawn`")
+    return " or ".join(affected) or "`base.debt`"
+
+
 def _maturity_year(facility: Facility, spans: Sequence[Span] | None) -> int | None:
     """Place a repayment or expiry inside the forecast, if it falls within the horizon."""
     if facility.treatment not in ("repaid", "expires") or facility.maturity is None:
@@ -146,9 +155,11 @@ def _maturity_year(facility: Facility, spans: Sequence[Span] | None) -> int | No
         )
     due = date.fromisoformat(facility.maturity)
     if due < spans[0][0]:
+        affected = _pre_forecast_operands(facility)
         raise ValueError(
             f"facility {facility.name} states `{facility.treatment}` at maturity "
-            f"{facility.maturity}, before the first forecast year. Leave it out of `facilities`."
+            f"{facility.maturity}, before the first forecast year. Leave it out of `facilities`; "
+            f"if {affected} still counts it, state that operand as missing, with that reason."
         )
     return year_index(due, spans)
 
