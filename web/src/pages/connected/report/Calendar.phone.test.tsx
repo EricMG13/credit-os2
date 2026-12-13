@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import { EVENT_HEADERS } from "../visuals/EventLane";
@@ -120,36 +120,33 @@ it("F5c: on a phone the horizontal X-axis stays inside a focusable scroll region
   expect(buttons[1]).toHaveClass("h-11", "max-[480px]:w-11");
 });
 
-it("F5d: on a phone the table is behind a closed disclosure; a desktop has it open", () => {
-  mockViewport(390);
+it.each([
+  [390, "false"],
+  [1440, "true"],
+  [641, "true"],
+  [640, "false"],
+])("F5d: at %ipx the table disclosure starts with aria-expanded=%s", (width, expanded) => {
+  mockViewport(width);
   draw(december);
-  const summary = screen.getByText("Table of events");
-  expect(summary.closest("details")).not.toHaveAttribute("open");
-  expect(summary).toHaveClass("max-[480px]:min-h-11");
-  cleanup();
-  mockViewport(1440);
-  draw(december);
-  expect(screen.getByText("Table of events").closest("details")).toHaveAttribute("open");
-  cleanup();
-  mockViewport(641);
-  draw(december);
-  expect(screen.getByText("Table of events").closest("details")).toHaveAttribute("open");
-  cleanup();
-  mockViewport(640);
-  draw(december);
-  expect(screen.getByText("Table of events").closest("details")).not.toHaveAttribute("open");
+  // D646: the named trigger exposes the same initial state at each width.
+  const trigger = screen.getByRole("button", { name: "Table of events" });
+  expect(trigger).toHaveAttribute("aria-expanded", expanded);
+  if (width === 390) expect(trigger).toHaveClass("max-[480px]:min-h-11");
 });
 
-it("F5d: choosing an event on a phone opens the table and focuses its row", () => {
+it("F5d: choosing an event on a phone opens the table and focuses its row", async () => {
   mockViewport(390);
   const axis = draw(december);
   fireEvent.click(axis.getByRole("button", { name: /^January event/ }));
-  const details = screen.getByText("Table of events").closest("details");
-  expect(details).toHaveAttribute("open");
-  const target = within(screen.getByRole("table", { name: "Published events" }))
+  // D646: an axis press expands the table's named trigger before the row receives focus.
+  const trigger = screen.getByRole("button", { name: "Table of events" });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const target = within(await screen.findByRole("table", { name: "Published events" }))
     .getByRole("rowheader", { name: "January event" })
     .closest("tr");
-  expect(document.activeElement).toBe(target);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(target);
+  });
 });
 
 it("F5e: the axis stays horizontal across 720px and 721px inside its scroll region", () => {

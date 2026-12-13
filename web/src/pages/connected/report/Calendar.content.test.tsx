@@ -165,7 +165,12 @@ it("C12: the labels whose text overflows are cut, and the open table carries eac
   });
   draw(dense);
   const table = screen.getByRole("table", { name: "Published events" });
-  expect(table.closest("details")).toHaveAttribute("open");
+  // D646: the desktop table is visible in the expanded disclosure's panel.
+  const trigger = screen.getByRole("button", { name: "Table of events" });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  expect(panel).toContainElement(table);
+  expect(table).toBeVisible();
   const labels = Array.from(
     screen
       .getByRole("group", { name: /^Events on a time axis/ })
@@ -188,10 +193,15 @@ it("C12: the labels whose text overflows are cut, and the open table carries eac
 it("C12: on the phone the horizontal axis stays scrollable and the table holds every full name", () => {
   mockViewport(390);
   draw(dense);
-  const table = screen.getByRole("table", { name: "Published events" });
-  expect(table.closest("details")).not.toHaveAttribute("open");
+  // D646: the phone table stays mounted with its full names inside the closed panel.
+  const trigger = screen.getByRole("button", { name: "Table of events" });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  const table = screen.getByRole("table", { name: "Published events", hidden: true });
+  expect(panel).toContainElement(table);
+  expect(table).not.toBeVisible();
   expect(screen.getByTestId("event-axis")).toHaveClass("overflow-x-auto");
   for (const name of [...LONG, "Rating action", "AGM", "Year end"]) {
-    expect(within(table).getByRole("rowheader", { name })).toHaveTextContent(name);
+    expect(within(table).getByRole("rowheader", { name, hidden: true })).toHaveTextContent(name);
   }
 });
