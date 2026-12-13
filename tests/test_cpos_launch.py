@@ -11468,15 +11468,25 @@ def test_the_forecast_instruction_says_the_reader_is_shown_pythons_downside():
     block = cpos_launch.FORECAST_BLOCK
     wanted = [
         "The reader is shown the forecast this block defines, not your tables",
-        "every downside figure in a table or in prose must follow from `downside_shock`",
+        "every downside figure in a table or in prose must follow from it",
         "you state in `downside_drivers`",
         (
-            "`revenue_growth`, `ebitda_margin`, `capex_pct_revenue`, `tax_wc_pct_revenue`, "
-            "`interest_rate`, `dividends` or `debt_repayment`"
+            "each holds only the drivers that differ from base, in the same driver form "
+            "(every other driver is inherited from base)"
         ),
     ]
     for words in wanted:
         assert words in block, words
+    for driver in (
+        "revenue_growth",
+        "ebitda_margin",
+        "capex_pct_revenue",
+        "tax_wc_pct_revenue",
+        "interest_rate",
+        "dividends",
+        "debt_repayment",
+    ):
+        assert driver in block, driver
 
 
 _DOWNSIDE_NAMES = ("T2H.4", "T2H.5", "T2H.6")
