@@ -443,3 +443,37 @@ def test_cp4_requires_status_when_the_not_tested_reason_says_the_test_applies(re
         assert "must state Compliant, At threshold or Breached" in issue
     else:
         assert issues == ()
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    (
+        ("springing covenant has been activated", "missing"),
+        ("springing covenant was triggered", "missing"),
+        ("covenant was not waived", "missing"),
+        ("waived by lenders but reinstated in Q2", "missing"),
+        ("undrawn until March, now drawn", "missing"),
+        ("springing covenant was not waived", "missing"),
+        ("covenant holiday was not granted", "missing"),
+        ("no maintenance level stated", "missing"),
+        ("RCF undrawn", "not checked"),
+        ("springing covenant not triggered", "not checked"),
+        ("springing covenant never triggered", "not checked"),
+        ("springing covenant was never triggered", "not checked"),
+        ("springing covenant wasn't triggered", "not checked"),
+        ("springing covenant has not been triggered", "not checked"),
+        ("waived by lenders for Q3", "not checked"),
+        ("covenant holiday through Q4", "not checked"),
+        ("hypothetical stress", "not checked"),
+    ),
+)
+def test_cp4_matches_the_whole_not_tested_reason(reason, expected):
+    text = cp4(
+        {"Maintenance leverage": ("max-ratio", "5.00x", "5.60x", "-0.60x", f"Not tested: {reason}")}
+    )
+    with judging_scope(CP4_STATUS_RULE.encode()):
+        outcomes = method_scripts.run("CP-4", text)
+        issues = method_scripts.issues("CP-4", text)
+    (status_check,) = (o for o in outcomes if o.figure == "Status: Maintenance leverage")
+    assert status_check.status == expected
+    assert len(issues) == (1 if expected == "missing" else 0)

@@ -60,6 +60,12 @@ CP4_STATUS_RULE = (
     "`Not tested: <reason>` in Status; a tested maintenance row still owes "
     "Compliant, At threshold or Breached."
 )
+_NOT_TESTED_GUIDANCE = (
+    "Use `Not tested: <reason>` for incurrence or non-maintenance, undrawn or not drawn, "
+    "untriggered, not triggered, never triggered, has not been triggered, wasn't triggered, "
+    "waived, suspended, covenant holiday, hypothetical, illustrative, stress, stressed, "
+    "sensitivity, hypothetical stress, non-applicable or not applicable."
+)
 CP4_NOTE = (
     "Python checks T4C.4 after you answer, with the method's own `covenant_headroom.py` (you "
     "cannot run it): each test's Headroom (max-ratio: Threshold - Current Basis; min-ratio: "
@@ -74,15 +80,15 @@ _COMPARATOR = re.compile(r"^(?:[≤≥<>=]|&[lg]t;)+\s*")
 _STRUCTURAL = re.compile(
     r"\b(?:incurrence|non[\s-]+maintenance|not\s+a\s+maintenance)\b", re.IGNORECASE
 )
-_STATE = re.compile(
-    r"\b(?:springing|undrawn|not\s+drawn|not\s+triggered|untriggered|"
-    r"hypothetical|illustrative|stress(?:ed)?|"
-    r"sensitivity|waived|covenant\s+holiday)\b",
-    re.IGNORECASE,
-)
-_STATE_NEGATION = re.compile(r"(?:\b(?:not|no|never)|n['’]t)\b(?:\W+\w+){0,2}\W*$")
-_TEST_APPLIES = re.compile(
-    r"(?<!\bnot )(?<!\bnot-)(?<!\bun-)(?<!\bnon-)\b(?:triggered|drawn|tested|applies|applicable)\b"
+_NOT_TESTED_REASON = re.compile(
+    r"(?:(?:the )?(?:rcf|revolver|revolving facility|facility|(?:springing )?(?:covenant|test)) "
+    r"(?:(?:is|was|has|has been) )?)?"
+    r"(?:undrawn|not drawn|untriggered|not triggered|never triggered|(?<=has )not been triggered|"
+    r"wasn't triggered|waived|suspended|covenant holiday|hypothetical|illustrative|stress|stressed|"
+    r"sensitivity|hypothetical stress|non applicable|not applicable)"
+    # A tail contains the preposition and one to seven more words.
+    r"(?: (?:by|for|through|until|at)(?!.*\b(?:not|no|never|but|however|although|now|then)\b)"
+    r"(?: [^\s;]+){1,7})?"
 )
 
 
@@ -167,15 +173,9 @@ def _headroom(row: list[str], cols: dict[str, int], loaded: Loaded) -> dict[str,
     return {**loaded.script.headroom(test), "unit": units.pop(), "slack": slack}
 
 
-def _uncontradicted_state(reason: str) -> bool:
-    reason = " ".join(reason.casefold().split())
-    if _TEST_APPLIES.search(reason):
-        return False
-    # Keep prefixes such as non- intact for the applicability check above.
-    reason = reason.replace("-", " ")
-    return any(
-        not _STATE_NEGATION.search(reason[: state.start()]) for state in _STATE.finditer(reason)
-    )
+def _matches_not_tested_reason(reason: str) -> bool:
+    reason = " ".join(reason.casefold().replace("-", " ").split())
+    return _NOT_TESTED_REASON.fullmatch(reason.removesuffix(".").rstrip()) is not None
 
 
 def _status_required(cell: str, timing: str) -> bool:
@@ -188,7 +188,7 @@ def _status_required(cell: str, timing: str) -> bool:
         and reason.strip()
         and (
             _STRUCTURAL.search(f"{timing} | {reason}")
-            or _uncontradicted_state(_plain(cell).partition(":")[2])
+            or _matches_not_tested_reason(_plain(cell).partition(":")[2])
         )
     ):
         return False
@@ -214,7 +214,7 @@ def _status(where: _Where, cell: str, result: dict[str, Any], timing: str) -> Ou
                 stated=cell,
                 reason=(
                     f"T4C.4 row `{where.figure}` must state Compliant, At threshold or Breached. "
-                    "Use `Not tested: <reason>` if this was not a tested maintenance covenant."
+                    + _NOT_TESTED_GUIDANCE
                 ),
             )
         why = f"Status `{cell}` is none of Compliant, At threshold, Breached"
