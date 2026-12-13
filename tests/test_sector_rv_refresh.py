@@ -1003,7 +1003,8 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     )
     # The shared ceiling is in characters. On this fixture its 1,677,996 characters
     # occupy 1,683,938 UTF-8 bytes after CP-NEWS joined the pathway.
-    assert total <= 1_683_938
+    # S4 (QA root cause): carry contract paragraph (D-S4-10): 1,683,938 to 1,686,785 bytes.
+    assert total <= 1_686_785
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

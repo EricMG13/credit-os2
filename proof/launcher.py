@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from deploy_workflow.credit_os_chips import module_names
 from proof import DUMMY_KEY
 from proof.admission import (
     AGREEMENT,
@@ -140,6 +141,24 @@ def _custom_selectors(module: str, findings: str) -> str:
     return findings.replace("## Calculations", sections + "## Calculations", 1)
 
 
+def _carry_basis(findings: str, context: dict[str, Any]) -> str:
+    """The Bottom line paragraph ends in one Basis line citing every handoff sent but CP-0's (the
+    carry contract); items are appended to a Basis line the paragraph already ends with."""
+    names = module_names(context.get("run", {}).get("pathway"))
+    items = "; ".join(f"{names[code]} ({code})" for code in context["handoffs"] if code != "CP-0")
+    found = re.search(r"(### Bottom line\n+)(.+?)(?=\n\n|\Z)", findings, re.DOTALL)
+    if not items or found is None:
+        return findings
+    paragraph = found[2]
+    last = paragraph.rpartition("\n")[2]
+    joined = (
+        f"{paragraph.removesuffix('.')}; {items}"
+        if last.startswith("Basis: ")
+        else f"{paragraph}\nBasis: {items}"
+    )
+    return findings[: found.start(2)] + joined + findings[found.end(2) :]
+
+
 def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -> str:
     """The synthetic reply for one module: its canned handoff. In a run that declares no legal
     documents (``gated``), CP-4 gets the blocked handoff its source gate requires and CP-3, which
@@ -172,6 +191,7 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
         findings = findings.replace(
             "\n## Calculations", f"\n{capital_structure()}\n## Calculations", 1
         )
+    findings = _carry_basis(findings, context)
     sources = [f"- {name} {digest}" for name, digest in context["sources"].items()]
     sources.extend(f"- {name} {entry['sha256']}" for name, entry in context["handoffs"].items())
     return "\n".join(
