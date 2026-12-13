@@ -82,6 +82,17 @@ def test_a_new_block_without_scale_over_millions_is_accepted(tmp_path, units):
     assert _accept(tmp_path, task, raw, check) == raw
 
 
+def test_a_v1_forecast_on_pre_contract_instructions_is_accepted_and_published(tmp_path):
+    cp1 = _cp1("USD millions")
+    block = named_forecast_block(schema_version="cpos-forecast-inputs/1")
+    task, raw, check = _resumed(tmp_path, cp1, block)
+    accepted = _accept(tmp_path, task, raw, check)
+    files = cpos_forecast.model_files(cp1.encode(), accepted)
+    first = cpos_forecast.parse(accepted.decode(), cp1)
+    assert first.schema_version == "cpos-forecast-inputs/1" and first.downside_shock is not None
+    assert files["forecast.md"] == raw and "forecast_exact.json" in files
+
+
 def test_the_repair_the_issue_asks_for_is_accepted_and_divided(tmp_path):
     cp1 = _cp1("USD thousands", "US$ thousands")
     block = named_forecast_block(scale=1000, currency="USD")

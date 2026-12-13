@@ -8,7 +8,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 import pytest
-from test_cpos_launch import forecast_block
+from test_cpos_launch import legacy_forecast_block as forecast_block
 
 from deploy_workflow.owners import cp2g, cpos_forecast, cpos_periods
 from deploy_workflow.owners.cpos_forecast import model_files

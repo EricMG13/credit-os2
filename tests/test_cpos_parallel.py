@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from test_cpos_launch import forecast_block, with_forecast
 
 from deploy_vii.registry import dependencies
 from deploy_workflow.model.adapter import AdapterReply
@@ -39,7 +40,8 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.run_events import EVENTS, append_event, progress, read_events, stop_reason
 from proof import DUMMY_KEY, launcher
-from proof.launcher import FILING, canned_handoff
+from proof.launcher import FILING
+from proof.launcher import canned_handoff as _proof_handoff
 
 PROJECT = Path(__file__).resolve().parents[1]
 RULING = PROJECT / "docs/rulings/2026-11-11-run-start-submit.md"
@@ -108,6 +110,19 @@ def _bounded(launch, limit: float = RUN):
 
 
 # ---------------------------------------------------------------- the synthetic case
+
+
+def canned_handoff(context, case, *, gated=False):
+    """Keep the proof's written lines and drivers while supplying the new forecast tables."""
+    text = _proof_handoff(context, case, gated=gated)
+    if context["module_id"] != "CP-2G":
+        return text
+    before, heading, after = text.partition("### Forecast inputs (machine-readable)\n\n```json\n")
+    payload, fence, remainder = after.partition("\n```\n")
+    assert heading and fence
+    inputs = json.loads(payload)
+    inputs["schema_version"] = "cpos-forecast-inputs/2"
+    return with_forecast(before + remainder, forecast_block(**inputs), cp2a=True)
 
 
 def workspace(root: Path) -> tuple[Path, Path]:
@@ -2677,7 +2692,7 @@ def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_pa
     monkeypatch.setattr(
         cpos, "datetime", SimpleNamespace(now=lambda tz: datetime(2026, 1, 29, tzinfo=tz))
     )
-    reply = launcher.canned_handoff
+    reply = canned_handoff
     order = Case(tmp_path / "plan").ordered
 
     def slow_first(context, case, *, gated=False):
