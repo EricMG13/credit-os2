@@ -2299,7 +2299,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         if host_pins is None
         else {}
     )
-    texts = cpos_cp5_plan.with_audits(run, texts, ordered) if hybrid and texts else texts
+    scope_note = upstream_scope_note(ordered, phase_selection)
+    texts = (
+        cpos_cp5_plan.with_audits(run, texts, ordered, scope_note) if hybrid and texts else texts
+    )
     options = settings.module_options
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
@@ -2312,7 +2315,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-1", LAYER1_FORECAST_BLOCK, forecast and "CP-2G" not in ordered),
         ("CP-0", CP0_BLOCK, True),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
-        ("CP-5", upstream_scope_note(ordered, phase_selection), True),
+        ("CP-5", scope_note, True),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
