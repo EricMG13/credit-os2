@@ -21,7 +21,7 @@ branch: `claude/motion-s0` (S0a, PR #635); S0b follows
      distribute "as part of an application, website, or product" is allowed, including commercially;
      selling or redistributing the components themselves in their original form is not. Credit OS2
      ships them compiled inside its own application bundle and does not sell or publish components.
-     The licence text ships with the build's third-party notices (pending, S0b: no third-party notices file exists today; S0b names where the text ships).
+     The licence text ships in `dist/THIRD-PARTY-NOTICES.md`, copied from `web/public/THIRD-PARTY-NOTICES.md`.
    - First published 2026-10-18. Peers used: `motion`, `react`, `react-dom`,
      `react-aria-components ^1.21` (repo: 1.22.1). Every other peer (`radix-ui`, `@base-ui/react`,
      `shiki`, `input-otp`, `@shadcn/react`, `embla-carousel`, `embla-carousel-react`,
@@ -94,13 +94,13 @@ the owner chose one library and one set of components over per-control CSS.
   read before any line is copied.
 - An empty search does not prove nothing exists.
 
-## Bundle impact (TO MEASURE in S0b, when `MotionRoot` first imports the packages; S0a ships nothing to the product)
+## Bundle impact (S0b, with both packages imported by `MotionRoot`)
 
 | File | Before raw / gzip-9 | After raw / gzip-9 |
 | :--- | :--- | :--- |
-| `dist/assets/index-*.js` (offline `file://` IIFE) | TO MEASURE | TO MEASURE |
-| `dist/connected-assets/` entry chunk | TO MEASURE | TO MEASURE |
-| `dist/connected-assets/ReportLibrary-*.js` (budget in `web/scripts/bundle-split.test.mjs`: at most 1,413,228 B raw, 428,890 B gzip-9) | TO MEASURE | TO MEASURE |
+| `dist/assets/index-*.js` (offline `file://` IIFE) | 1,486,464 B / 437,001 B | 1,491,222 B / 438,569 B |
+| `dist/connected-assets/` entry chunk | 227,797 B / 71,040 B | 232,536 B / 72,772 B |
+| `dist/connected-assets/ReportLibrary-*.js` (budget in `web/scripts/bundle-split.test.mjs`: at most 1,413,228 B raw, 428,890 B gzip-9) | 245,814 B / 82,128 B | 245,814 B / 82,138 B |
 
 Animate UI imports the full `motion` component, so `LazyMotion` does not reduce the cost. No budget
 is loosened to admit the packages; a breach goes to the owner.

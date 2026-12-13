@@ -1,9 +1,9 @@
-import os from "node:os";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-const repo = path.resolve(import.meta.dirname, "../..");
+const repo = realpathSync(path.resolve(import.meta.dirname, "../.."));
 const stylesheet = "virtual:motion-probe.css";
 
 // This stylesheet belongs only to the matrix. The shared motion.css can ship on its own.
@@ -59,9 +59,9 @@ function classicScriptTags() {
 
 export default defineConfig(({ mode }) => {
   const offline = mode === "offline";
-  const output = path.resolve(
-    process.env.MOTION_PROBE_OUT || path.join(os.tmpdir(), "credit-os-motion-probe"),
-  );
+  const requested = process.env.MOTION_PROBE_OUT;
+  if (!requested) throw new Error("MOTION_PROBE_OUT is required");
+  const output = realpathSync(requested);
   const relative = path.relative(repo, output);
   if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
     throw new Error("MOTION_PROBE_OUT must be outside the repository");

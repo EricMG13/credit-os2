@@ -35,8 +35,8 @@ yet. In short:
   figure (G-3), never a tint; red on the source icon for a gap.
 - **Type and spacing:** figures in the text face with tabular numerals, not Geist Mono; the
   spacing standard of the specification's §1.4.
-- **Motion:** one draw-in when a figure first appears, none under reduced motion, beside the
-  live-run motion below.
+- **Motion:** one draw-in when a figure or tile first appears and a cross-fade when one view gives
+  way to another, none under reduced motion, beside the live-run motion below.
 - **Layout:** each module page has fixed slots whatever its handoff holds.
 
 The design grill (owner, 2026-12-01) amends that ruling and that specification:
@@ -446,10 +446,13 @@ existing call sites follow. Tooltip supporting text is `#D4D4D8`.
   one primary action, in the top bar on every screen except Run start and a read-only preview
   (owner, 2026-11-25). The panel is one landmark, each item reachable by Tab, its open state
   announced; the skip link still reaches the content.
-- **Motion** (owner, 2026-11-25; amended 2026-12-11, "motion permitted"): loops are for live run
+- **Motion** (owner, 2026-11-25; amended 2026-12-11, "motion permitted", and 2026-12-12, D639 and D643): loops are for live run
   state only: a slow dash along the path into a running module (and along delivered edges on a
-  finished report), and a pulse on the Running mark. One-off transitions of at most 200 ms may
-  explain other state changes (design-system.md §Motion). Under reduced motion nothing moves: the
+  finished report), and a pulse on the Running mark. Script motion is allowed through Motion and
+  Animate UI: layout and exit animations may use Motion's default spring, settled within 500 ms;
+  every other state change is a one-off transition of at most 200 ms (design-system.md §Motion).
+  Numerals never animate; a container holding them may move or fade as a whole. Under reduced
+  motion nothing moves or fades: the
   path is a solid accent line, the running node keeps a doubled accent outline, and the page states
   when the service last answered.
 - **Trace control:** one icon button, the same everywhere, per paragraph, row or figure: 32 px.

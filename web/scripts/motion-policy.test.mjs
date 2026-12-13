@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import ts from "typescript";
+
+const web = path.resolve(import.meta.dirname, "..");
+const sources = path.join(web, "src");
+const probe = "motion/probe/";
+const allowedAnimateUI = /^(provider|primitives\/(react-aria\/.+|effects\/.+|scroll-progress))$/u;
+const timing = new Set(["duration", "delay", "ease"]);
+
+function checkImport(value, file) {
+  if (/radix-ui|base-ui|primitives\/cursor|animate-view/u.test(value))
+    return `Forbidden motion import: ${value}`;
+  if (
+    (value.startsWith("@animate-ui/react") &&
+      !allowedAnimateUI.test(value.slice("@animate-ui/react/".length))) ||
+    (/^(?:motion|motion-dom|motion-utils|framer-motion)(?:\/|$)/u.test(value) &&
+      value !== "motion/react")
+  ) {
+    return `Unsupported motion import: ${value}`;
+  }
+  const target = value.startsWith(".")
+    ? path.posix.normalize(path.posix.join(path.posix.dirname(file), value))
+    : value.replace(/^(?:@\/|(?:web\/)?src\/)/u, "");
+  if (!file.startsWith(probe) && (target === "motion/probe" || target.startsWith(probe)))
+    return `Product code cannot import motion/probe: ${value}`;
+}
+
+function checkJsx(node) {
+  const tag = node.tagName.getText();
+  const attr = (name) =>
+    node.attributes.properties.find(
+      (prop) => ts.isJsxAttribute(prop) && prop.name.getText() === name,
+    );
+  if (tag === "AnimatePresence") {
+    const mode = attr("mode")?.initializer;
+    const value = mode && (ts.isJsxExpression(mode) ? mode.expression : mode);
+    if (attr("mode") && !(value && ts.isStringLiteralLike(value) && value.text === "sync"))
+      return `AnimatePresence mode ${value?.getText() ?? "(empty)"} is forbidden; use sync`;
+  }
+  if (!tag.startsWith("motion.")) return;
+  if (!attr("data-motion")) return `${tag} requires data-motion`;
+  const initial = attr("initial");
+  if (!initial) return;
+  const value = initial.initializer;
+  const expression = value && ts.isJsxExpression(value) ? value.expression : undefined;
+  if (
+    expression?.kind !== ts.SyntaxKind.FalseKeyword &&
+    !(
+      expression &&
+      ts.isCallExpression(expression) &&
+      expression.expression.getText() === "mountInitial"
+    )
+  ) {
+    return "D723: initial must be false or use mountInitial(...)";
+  }
+}
+
+function isSkipFlag(node) {
+  if (ts.isPropertyAccessExpression(node))
+    return (
+      node.name.text === "skipAnimations" && node.expression.getText() === "MotionGlobalConfig"
+    );
+  return (
+    ts.isElementAccessExpression(node) &&
+    ts.isStringLiteralLike(node.argumentExpression) &&
+    node.argumentExpression.text === "skipAnimations" &&
+    node.expression.getText() === "MotionGlobalConfig"
+  );
+}
+
+function checkNode(node, file) {
+  if (ts.isIdentifier(node) && node.text === "AnimateView") return "AnimateView is forbidden";
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    const specifier = node.moduleSpecifier;
+    if (specifier && ts.isStringLiteralLike(specifier)) return checkImport(specifier.text, file);
+  }
+  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    const [specifier] = node.arguments;
+    if (specifier && ts.isStringLiteralLike(specifier)) return checkImport(specifier.text, file);
+  }
+  if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) return checkJsx(node);
+  if (
+    ts.isBinaryExpression(node) &&
+    isSkipFlag(node.left) &&
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+    (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      node.right.kind !== ts.SyntaxKind.TrueKeyword)
+  ) {
+    return "MotionGlobalConfig.skipAnimations can only be assigned true";
+  }
+  if (
+    file !== "motion/tokens.ts" &&
+    ts.isPropertyAssignment(node) &&
+    (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) &&
+    timing.has(node.name.text) &&
+    (ts.isLiteralExpression(node.initializer) ||
+      ts.isArrayLiteralExpression(node.initializer) ||
+      ts.isTemplateExpression(node.initializer) ||
+      ts.isPrefixUnaryExpression(node.initializer))
+  ) {
+    return `Put the ${node.name.text} literal in motion/tokens.ts`;
+  }
+}
+
+test("application motion follows the CSP, print, reduced-motion and timing rules", () => {
+  const issues = [];
+  for (const entry of readdirSync(sources, { recursive: true, withFileTypes: true })) {
+    if (
+      !entry.isFile() ||
+      !/\.[cm]?[jt]sx?$/u.test(entry.name) ||
+      /\.(?:test|spec)\./u.test(entry.name)
+    )
+      continue;
+    const absolute = path.join(entry.parentPath, entry.name);
+    const file = path.relative(sources, absolute).split(path.sep).join("/");
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(absolute, "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    function visit(node) {
+      const issue = checkNode(node, file);
+      if (issue) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        issues.push(`${file}:${line + 1}: ${issue}`);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  assert.equal(issues.length, 0, issues.join("\n"));
+});
+
+test("the unshipped probe uses the connected CSP byte for byte", () => {
+  const csp = (file) =>
+    readFileSync(path.join(web, file), "utf8").match(
+      /<meta\s+http-equiv="Content-Security-Policy"[^>]*>/gu,
+    );
+  const connected = csp("connected.html");
+  assert.equal(connected?.length, 1);
+  assert.deepEqual(csp(`src/${probe}index.html`), connected);
+});

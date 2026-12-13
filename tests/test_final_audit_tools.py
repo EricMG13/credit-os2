@@ -159,7 +159,7 @@ def test_requirements_table_preserves_all_rows_and_their_bytes(tmp_path: Path) -
         "rows: 57 {'tool': 5, 'pdirect': 5, 'pdev': 5, 'pbuild': 2, 'npmd': 12, "
         "'npmdev': 21, 'browsers': 3, 'optional': 4}\n"
     )
-    assert _sha256(output) == "bed43285ad35702a4b79e84e91047b62d81eb5b14d778d89a1462727061bcad3"
+    assert _sha256(output) == "43f120d37baf31cfc3e28ee0e62a9d35a450f761da2d501d9d2868be796dc4ba"
 
 
 @pytest.mark.parametrize("manifest", ["uv.lock", "web/package-lock.json"])

@@ -15,7 +15,10 @@ import {
 const animationRoot = JSDOM.fragment("<section></section>").firstElementChild;
 
 function animation(target, duration, activeDuration = duration) {
-  return { effect: { target, getComputedTiming: () => ({ duration, activeDuration }) } };
+  return {
+    playState: "running",
+    effect: { target, getComputedTiming: () => ({ duration, activeDuration }) },
+  };
 }
 
 test("an instant animation is still unless a real style mutation occurred", () => {
@@ -64,16 +67,19 @@ async function probe(t, markup, trigger) {
   window.requestAnimationFrame = (callback) =>
     window.setTimeout(() => callback(window.performance.now()), 0);
   window.document.getAnimations = () => [];
-  window.eval(`(${installProbe})(${animationCounts}, ${motionState});`);
+  window.eval(`(${installProbe})(${animationCounts}, ${motionState}, { firstPaint: true });`);
   window.document.body.innerHTML = `
     <style>* { opacity: 1; transform: none }</style>
     <main data-motion-probe-page>
-      <section data-scene="fixture" data-sample="root">
+      <section data-scene="fixture" data-sample="root" data-scene-state="idle">
         <button data-trigger>Run</button>${markup}
       </section>
     </main>`;
   const root = window.document.querySelector("[data-scene]");
-  root.querySelector("button").addEventListener("click", () => trigger(root));
+  root.querySelector("button").addEventListener("click", () => {
+    trigger(root);
+    root.dataset.sceneState = "committed";
+  });
   await window.__motionProbe.firstPaint;
   return structuredClone(await window.__motionProbe.run("fixture"));
 }
@@ -98,8 +104,11 @@ test("samples all required SVG attributes and finds a fixed-bounds path morph", 
   const curve = result.first.find(({ name }) => name === "curve");
   assert.equal(curve.values.d, "M0,0 L10,0 L10,10");
   assert.ok(result.changed.curve.includes("d"));
-  const { x, y, width, height } = result.first.find(({ name }) => name === "box").values;
-  assert.deepEqual({ x, y, width, height }, { x: "1", y: "2", width: "3", height: "4" });
+  const { x, y, attrWidth, attrHeight } = result.first.find(({ name }) => name === "box").values;
+  assert.deepEqual(
+    { x, y, attrWidth, attrHeight },
+    { x: "1", y: "2", attrWidth: "3", attrHeight: "4" },
+  );
   assert.equal(result.svgMutations, 1);
 });
 
@@ -183,7 +192,7 @@ test("rendered checks allow CSS to override hidden and respect visibility and co
 });
 
 function staggerResult(opacities) {
-  const names = ["step-1", "step-2", "step-3"];
+  const names = ["step-1", "step-2", "step-3", "step-4"];
   return {
     csp: [],
     styleElementsAdded: 0,
@@ -192,7 +201,10 @@ function staggerResult(opacities) {
     settled: true,
     atRest: [],
     last: names.map((name) => ({ name, rendered: true, values: { opacity: "1" } })),
-    opacityFrames: opacities.map(([time, ...values]) => ({ time, opacities: values })),
+    opacityFrames: opacities.map(([time, ...values]) => ({
+      time,
+      opacities: [...values, values[2]],
+    })),
   };
 }
 
@@ -397,7 +409,8 @@ test("default: a jump to the end state on the first frame is not movement (D724)
   assert.ok(sceneChecks("bar", jump, false).some((issue) => /intermediate left/.test(issue)));
   const eased = {
     ...jump,
-    afterFirst: { ...jump.afterFirst, changed: { bar: ["left", "width", "rect"] } },
+    before: [item(4, "bar", "1", { left: "16px", width: "52px" })],
+    observed: { bar: { left: ["58px", "100px"], width: ["92px", "132px"] } },
   };
   assert.deepEqual(sceneChecks("bar", eased, false), []);
 });
@@ -413,6 +426,32 @@ test("writes after the first post-trigger frame are counted apart from the insta
   assert.equal(result.styleMutations, 2);
   assert.equal(result.afterFirst.styleMutations, 1);
   assert.deepEqual(result.afterFirst.changed.card, ["opacity"]);
+});
+
+test("layout from a marked child is not an unmarked element's own animation", async (t) => {
+  const result = await probe(
+    t,
+    '<div data-motion data-sample="panel"></div><div data-sample="own"></div>',
+    (root) => {
+      const win = root.ownerDocument.defaultView;
+      const getComputedStyle = win.getComputedStyle.bind(win);
+      let layoutHeight = "0px";
+      win.getComputedStyle = (element) => {
+        const style = getComputedStyle(element);
+        if (element === root) style.height = layoutHeight;
+        return style;
+      };
+      win.setTimeout(() => {
+        root.querySelector("[data-sample=panel]").style.height = "80px";
+        layoutHeight = "80px";
+        root.querySelector("[data-sample=own]").style.width = "100px";
+      }, 10);
+    },
+  );
+  const { afterFirst } = result;
+  assert.ok(afterFirst.changed.root.includes("height"));
+  assert.ok(afterFirst.changed.own.includes("width"));
+  assert.deepEqual(afterFirst.unmarked, ["own"]);
 });
 
 test("reduce first paint: frames equal the committed DOM; first-frame writes are not movement (H9)", () => {

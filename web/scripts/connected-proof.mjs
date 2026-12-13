@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -2244,16 +2245,44 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
   };
 }
 
+async function checkMotionProof(page) {
+  const screen = await page.evaluate(() => {
+    const probe = window.__motionProbe;
+    return { ...probe.diagnostics, atRest: probe.rest(document.body) };
+  });
+  assert.deepEqual(screen, { csp: [], styleElementsAdded: 0, atRest: [] });
+  await page.emulateMedia({ media: "print" });
+  try {
+    const print = await page.evaluate(() => {
+      const resetRule = Array.from(document.styleSheets).some((sheet) =>
+        Array.from(sheet.cssRules).some(
+          (rule) =>
+            rule instanceof CSSMediaRule &&
+            rule.conditionText === "print" &&
+            Array.from(rule.cssRules).some((style) => style.selectorText === "[data-motion]"),
+        ),
+      );
+      return { resetRule, issues: window.__motionProbe.printIssues(document.body) };
+    });
+    assert.deepEqual(print, { resetRule: true, issues: [] });
+    return { screen, print };
+  } finally {
+    await page.emulateMedia({ media: "screen" });
+  }
+}
+
 async function checkBrowserRun(context, service, workspace, channel, brand) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const { errors, publicationRequests, scriptRequests, standingResponses } =
     recordBrowserRequests(page);
   await checkStartRoute(page, service.endpoint, scriptRequests, brand);
+  const startMotion = await checkMotionProof(page);
   await checkPaidConfirmation(context, service.endpoint, channel, standingResponses);
   const run = await submit(page, channel);
   const open = await waitForFinishedRun(page, service.endpoint, workspace, channel, run);
   const report = await checkFinishedReport(page, open, scriptRequests, channel, run);
+  const reportMotion = await checkMotionProof(page);
   await checkPublishedRun({
     context,
     page,
@@ -2267,6 +2296,7 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
     fullPage: true,
   });
   const coverage = await checkCoveragePage(page, service.endpoint, channel);
+  const coverageMotion = await checkMotionProof(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(
     standingResponses.filter((status) => status >= 500),
@@ -2276,6 +2306,7 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   return {
     ...browserProofRecord({ channel, brand, browserVersion: context.browser().version(), run }),
     coverage,
+    motion: { start: startMotion, report: reportMotion, coverage: coverageMotion },
   };
 }
 
@@ -2374,6 +2405,7 @@ for (const [channel, brand, envName] of browserCases) {
         proxy = await createOfflineProxy();
         browser = await launchBrowser(channel, envName, proxy.settings);
         context = await browser.newContext({ serviceWorkers: "block" });
+        await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
         guard = await installOfflineGuard(context);
         const connectedAssets = observeConnectedAssets(
           context,

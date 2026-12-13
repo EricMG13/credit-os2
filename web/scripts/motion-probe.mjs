@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,8 +24,9 @@ const controls = {
 export function animationCounts(animations, root) {
   let animationCount = 0;
   let instantAnimations = 0;
-  for (const { effect } of animations) {
+  for (const { effect, playState, pending } of animations) {
     if (!effect?.target || !root.contains(effect.target)) continue;
+    if (!pending && playState !== "running") continue;
     const { duration, activeDuration } = effect.getComputedTiming();
     if (duration > 0 || activeDuration > 0) animationCount += 1;
     else if (duration === 0 || activeDuration === 0) instantAnimations += 1;
@@ -53,9 +55,12 @@ export function motionState({
 // change, and no timed animation may run in any sampled frame. Removing an element drawn at opacity 0
 // on the first frame (an exit Motion completed at 0 ms) is not a visible change.
 export function reducedState({ first, afterFirst, animationCount }) {
+  const transparent = new Set();
+  for (const { id, parent, values } of first) {
+    if (values.opacity === "0" || transparent.has(parent)) transparent.add(id);
+  }
   const visible = afterFirst.membership.filter(
-    ({ id, change }) =>
-      change !== "removed" || first.find((sample) => sample.id === id)?.values.opacity !== "0",
+    ({ id, change }) => change !== "removed" || !transparent.has(id),
   );
   return Object.keys(afterFirst.changed).length ||
     visible.length ||
@@ -67,9 +72,12 @@ export function reducedState({ first, afterFirst, animationCount }) {
 }
 
 // Installed before navigation, so the observer also sees stylesheet additions during startup.
-export function installProbe(animationCounts, motionState) {
+export function installProbe(animationCounts, motionState, options = {}) {
   const svgAttributes = ["d", "x", "y", "width", "height"];
   const svgNamespace = "http://www.w3.org/2000/svg";
+  const layoutValues = new Set(["rect", "width", "height"]);
+  const limit = 500;
+  const timeCap = 2500;
   const diagnostics = { csp: [], styleElementsAdded: 0 };
   const ids = new WeakMap();
   let lastId = 0;
@@ -104,40 +112,51 @@ export function installProbe(animationCounts, motionState) {
     return null;
   }
 
+  function readElement(element) {
+    if (!ids.has(element)) ids.set(element, ++lastId);
+    const style = getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    const notRendered = notRenderedBecause(element, style, rect);
+    const values = {
+      transform: style.transform,
+      opacity: style.opacity,
+      left: style.left,
+      width: style.width,
+      height: style.height,
+      clipPath: style.clipPath,
+      heat: style.getPropertyValue("--heat").trim(),
+      fill: style.backgroundColor,
+      rect: notRendered ? null : `${rect.x},${rect.y},${rect.width},${rect.height}`,
+    };
+    if (element.namespaceURI === svgNamespace) {
+      for (const attr of svgAttributes) {
+        const key = { width: "attrWidth", height: "attrHeight" }[attr] ?? attr;
+        values[key] = element.getAttribute(attr);
+      }
+    }
+    return {
+      id: ids.get(element),
+      parent: ids.get(element.parentElement),
+      name: element.dataset.sample ?? (element.getAttribute("class") || element.localName),
+      motion: element.getAttribute("data-motion"),
+      hidden: element.getAttribute("hidden"),
+      rendered: !notRendered,
+      notRenderedBecause: notRendered,
+      display: style.display,
+      inlineStyle: element.getAttribute("style"),
+      values,
+    };
+  }
+
   function frame(root) {
     const samples = [];
     const tree = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-    for (let element = root; element && samples.length < 500; element = tree.nextNode()) {
-      if (!ids.has(element)) ids.set(element, ++lastId);
-      const style = getComputedStyle(element);
-      const rect = element.getBoundingClientRect();
-      const notRendered = notRenderedBecause(element, style, rect);
-      const values = {
-        transform: style.transform,
-        opacity: style.opacity,
-        left: style.left,
-        width: style.width,
-        height: style.height,
-        clipPath: style.clipPath,
-        heat: style.getPropertyValue("--heat").trim(),
-        fill: style.backgroundColor,
-        rect: notRendered ? null : `${rect.x},${rect.y},${rect.width},${rect.height}`,
-      };
-      if (element.namespaceURI === svgNamespace) {
-        for (const attr of svgAttributes) values[attr] = element.getAttribute(attr);
-      }
-      samples.push({
-        id: ids.get(element),
-        name: element.dataset.sample ?? (element.getAttribute("class") || element.localName),
-        motion: element.getAttribute("data-motion"),
-        hidden: element.getAttribute("hidden"),
-        rendered: !notRendered,
-        notRenderedBecause: notRendered,
-        display: style.display,
-        values,
-      });
+    let element = root;
+    while (element && samples.length < limit) {
+      samples.push(readElement(element));
+      element = tree.nextNode();
     }
-    return samples;
+    return { samples, overflow: element !== null };
   }
 
   function atRest(samples) {
@@ -149,10 +168,21 @@ export function installProbe(animationCounts, motionState) {
     });
   }
 
+  function markedSamples(root) {
+    const marked = root.querySelectorAll("[data-motion]");
+    const includeRoot = root.matches("[data-motion]");
+    if (marked.length + Number(includeRoot) > limit)
+      throw new Error("Motion sample exceeded the 500-element limit");
+    const samples = Array.from(marked, readElement);
+    if (includeRoot) samples.unshift(readElement(root));
+    return samples;
+  }
+
   function frameDiff(baseline) {
     const byId = new Map(baseline.map((sample) => [sample.id, sample]));
     const values = new Map();
     const members = new Map();
+    const unmarked = new Set();
     function record({ id, name }, change) {
       members.set(`${id}:${change}`, { id, name, change });
     }
@@ -166,10 +196,14 @@ export function installProbe(animationCounts, motionState) {
           if (rendered && !before?.rendered) record(sample, before ? "shown" : "added");
           if (!rendered && before?.rendered) record(sample, "hidden");
           if (!rendered || !before?.rendered) continue;
+          if (sample.motion === null && sample.inlineStyle !== before.inlineStyle)
+            unmarked.add(name);
           for (const [key, value] of Object.entries(sample.values)) {
             if (before.values[key] === value) continue;
             if (!values.has(name)) values.set(name, new Set());
             values.get(name).add(key);
+            // Reflow changes surrounding boxes without animating those elements.
+            if (sample.motion === null && !layoutValues.has(key)) unmarked.add(name);
           }
         }
         for (const sample of baseline) {
@@ -180,6 +214,7 @@ export function installProbe(animationCounts, motionState) {
         return {
           changed: Object.fromEntries([...values].map(([name, keys]) => [name, [...keys]])),
           membership: [...members.values()],
+          unmarked: [...unmarked],
         };
       },
     };
@@ -215,34 +250,69 @@ export function installProbe(animationCounts, motionState) {
         attributeFilter: ["style", ...svgAttributes],
       });
 
-      const before = frame(root);
+      const snapshot = frame(root);
+      const before = snapshot.samples;
+      let overflow = snapshot.overflow;
       const sinceTrigger = frameDiff(before);
       const opacityFrames = [];
+      const observed = new Map();
+      const unmarkedAnimations = new Set();
       const started = performance.now();
       const capture = () => {
         const time = performance.now() - started;
-        const current = frame(root);
+        const { samples: current, overflow: exceeded } = frame(root);
+        overflow ||= exceeded;
         for (const record of observer.takeRecords()) pending.push(record);
         countWrites(pending, counts);
         pending.length = 0;
-        const { animationCount, instantAnimations } = animationCounts(
-          document.getAnimations(),
-          root,
-        );
+        const animations = document.getAnimations();
+        const { animationCount, instantAnimations } = animationCounts(animations, root);
+        if (root.dataset.scene === "disclosure") {
+          for (const animation of animations) {
+            const target = animation.effect?.target;
+            if (
+              target instanceof Element &&
+              !target.hasAttribute("data-motion") &&
+              animationCounts([animation], root).animationCount
+            ) {
+              unmarkedAnimations.add(target.dataset.sample ?? target.localName);
+            }
+          }
+        }
         counts.animationCount = Math.max(counts.animationCount, animationCount);
         counts.instantAnimations = Math.max(counts.instantAnimations, instantAnimations);
         sinceTrigger.compare(current);
         if (root.dataset.scene === "stagger") {
-          const opacities = ["step-1", "step-2", "step-3"].map((name) => {
-            const step = current.find((item) => item.name === name && item.rendered);
-            return step ? Number(step.values.opacity) : null;
-          });
+          const opacities = current
+            .filter(({ name, rendered }) => rendered && /^step-[1-4]$/.test(name))
+            .map(({ values }) => Number(values.opacity));
           opacityFrames.push({ time, opacities });
+        } else if (trigger && root.dataset.scene !== "static") {
+          for (const { name, motion, rendered, values } of current) {
+            if (!rendered || motion === null) continue;
+            if (!observed.has(name)) observed.set(name, new Map());
+            const properties = observed.get(name);
+            for (const [key, value] of Object.entries(values)) {
+              if (!properties.has(key)) properties.set(key, new Set());
+              // At most two values can be endpoints; three distinct values prove interpolation.
+              if (properties.get(key).size < 3) properties.get(key).add(value);
+            }
+          }
         }
         return { current, animationCount };
       };
+      const previousState = root.dataset.sceneState;
       trigger?.click();
-      await nextFrame();
+      do {
+        await nextFrame();
+        if (
+          trigger &&
+          root.dataset.sceneState === previousState &&
+          performance.now() - started >= timeCap
+        ) {
+          throw new Error(`Motion scene ${root.dataset.scene} did not commit a new state`);
+        }
+      } while (trigger && root.dataset.sceneState === previousState);
       const { current: first } = capture();
       // Writes taken by the first capture produced the first frame: the instant change (D724).
       const instant = { ...counts };
@@ -250,8 +320,9 @@ export function installProbe(animationCounts, motionState) {
       let last = first;
       let stableFrames = 0;
       let frames = 1;
+      const firstTime = performance.now();
       // Keep sampling beyond the control window if a spring is still settling.
-      while (frames < 120 && (frames < 30 || stableFrames < 5)) {
+      while (performance.now() - firstTime < timeCap && (frames < 30 || stableFrames < 5)) {
         await nextFrame();
         const { current, animationCount } = capture();
         stableFrames =
@@ -263,21 +334,30 @@ export function installProbe(animationCounts, motionState) {
         frames += 1;
       }
       const changes = sinceTrigger.result();
+      const afterFirst = sinceFirst.result();
       return {
         state: motionState({ ...changes, ...counts }),
         frames,
         settled: stableFrames >= 5,
+        overflow,
         ...changes,
         ...counts,
         before,
         first,
         last,
         afterFirst: {
-          ...sinceFirst.result(),
+          ...afterFirst,
+          unmarked: [...new Set([...afterFirst.unmarked, ...unmarkedAnimations])],
           styleMutations: counts.styleMutations - instant.styleMutations,
           svgMutations: counts.svgMutations - instant.svgMutations,
         },
         opacityFrames,
+        observed: Object.fromEntries(
+          [...observed].map(([name, properties]) => [
+            name,
+            Object.fromEntries([...properties].map(([key, values]) => [key, [...values]])),
+          ]),
+        ),
         atRest: atRest(last),
       };
     } finally {
@@ -289,23 +369,37 @@ export function installProbe(animationCounts, motionState) {
     const root = document.querySelector(`[data-scene="${name}"]`);
     const trigger = root?.querySelector("[data-trigger]");
     if (!trigger) throw new Error(`Missing trigger for ${name}`);
+    if (root.dataset.sceneState === undefined)
+      throw new Error(`Missing committed-state marker for ${name}`);
     return { root, trigger };
   }
 
   // Watch the first full frame with the mounted matrix, including when navigation is still in flight.
-  const firstPaint = new Promise((resolve, reject) => {
-    const mounted = new MutationObserver(() => {
-      const root = document.querySelector("[data-motion-probe-page]");
-      if (!root) return;
-      mounted.disconnect();
-      sample(root).then(resolve, reject);
-    });
-    mounted.observe(document, { subtree: true, childList: true });
-  });
+  const firstPaint = options.firstPaint
+    ? new Promise((resolve, reject) => {
+        const mounted = new MutationObserver(() => {
+          const root = document.querySelector("[data-motion-probe-page]");
+          if (!root) return;
+          mounted.disconnect();
+          sample(root).then(resolve, reject);
+        });
+        mounted.observe(document, { subtree: true, childList: true });
+      })
+    : undefined;
 
   window.__motionProbe = {
     diagnostics,
     firstPaint,
+    sample,
+    rest: (root) => atRest(markedSamples(root)),
+    printIssues(root) {
+      return markedSamples(root).filter(({ motion, display, rendered, values }) =>
+        motion === "mark" || motion === "leaving"
+          ? display !== "none"
+          : rendered &&
+            (values.opacity !== "1" || values.transform !== "none" || values.clipPath !== "none"),
+      );
+    },
     async run(name) {
       const { root, trigger } = scene(name);
       const { styleElementsAdded, csp } = diagnostics;
@@ -322,7 +416,7 @@ export function installProbe(animationCounts, motionState) {
       trigger.click();
       for (let count = 0; count < 12; count += 1) {
         await nextFrame();
-        const samples = frame(root);
+        const { samples } = frame(root);
         const incoming = samples.find(({ name }) => name === "incoming");
         if (
           incoming &&
@@ -342,13 +436,46 @@ export function installProbe(animationCounts, motionState) {
         "Print scene did not show a fade, transform, clip, mark and leaving element in flight",
       );
     },
-    printFrame: () => frame(scene("exit").root),
+    printFrame: () => frame(scene("exit").root).samples,
   };
 }
 
-const steps = ["step-1", "step-2", "step-3"];
+const steps = ["step-1", "step-2", "step-3", "step-4"];
 const sampled = (frame, name) => frame.find((item) => item.name === name);
 const opaque = (sample) => sample?.rendered && sample.values.opacity === "1";
+const targets = {
+  layout: "tile",
+  "layout-id": "underline",
+  exit: "outgoing",
+  heat: "heat tile",
+  bar: "bar",
+  disclosure: "panel",
+};
+
+function intermediateIssues(name, expected, { before, last, observed }) {
+  const target = targets[name];
+  const start = sampled(before, target)?.values;
+  const end = sampled(last, target)?.values;
+  return expected.flatMap((property) => {
+    const from = name === "disclosure" ? "0" : start?.[property];
+    const to = name === "exit" ? "0" : end?.[property];
+    const values = observed?.[target]?.[property] ?? [];
+    return values.some((value) => value !== from && value !== to)
+      ? []
+      : [`No intermediate ${property} value on ${target}`];
+  });
+}
+
+function matchesHeatReference(fill) {
+  // Independent sRGB interpolation of #739cea (84%) over #eff5ff (16%).
+  const reference = [0.528784, 0.667608, 0.930824];
+  const tuple = fill?.match(/^(color\(srgb |rgb\()([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)\)$/u);
+  if (!tuple) return false;
+  const scale = tuple[1] === "rgb(" ? 255 : 1;
+  return reference.every(
+    (expected, i) => Math.abs(Number(tuple[i + 2]) / scale - expected) <= 0.002,
+  );
+}
 
 function staggerIssues(frames) {
   const starts = steps.map(
@@ -364,8 +491,8 @@ function staggerIssues(frames) {
     .sort((a, b) => a - b);
   const tolerance = intervals[Math.floor(intervals.length / 2)] ?? 0;
   const issues = [];
-  if (!(starts[0] < starts[1] && starts[1] < starts[2]))
-    issues.push("Expected three ordered stagger starts");
+  if (!(starts[0] < starts[1] && starts[1] < starts[2] && starts[2] === starts[3]))
+    issues.push("Expected three ordered stagger starts, with item four starting with item three");
   if (!complete || complete.time > ENVELOPE.duration * 1000 + tolerance)
     issues.push("Stagger did not complete within the envelope plus one frame");
   return issues;
@@ -375,7 +502,7 @@ export function sceneChecks(name, result, reduced) {
   const issues = [];
   if (result.csp.length) issues.push("Content Security Policy violation");
   if (result.styleElementsAdded) issues.push("Runtime style elements added");
-  const expected = controls[name];
+  const expected = controls[name === "disclosure-close" ? "disclosure" : name];
   const { before, first, last } = result;
   if (!expected.length) {
     if (motionState(result) !== "still")
@@ -383,24 +510,19 @@ export function sceneChecks(name, result, reduced) {
   } else if (reduced) {
     if (reducedState(result) !== "still")
       issues.push("Expected no change after the first post-trigger frame (D724)");
-  } else {
+  } else if (name !== "disclosure-close") {
     if (result.state !== "moved") issues.push("Expected movement");
-    if (name !== "stagger") {
-      // Intermediate values: the property kept changing after the first post-trigger frame (D724).
-      const properties = Object.values(result.afterFirst.changed).flat();
-      for (const property of expected) {
-        if (!properties.includes(property)) issues.push(`No intermediate ${property} change`);
-      }
-    }
+    if (name !== "stagger") issues.push(...intermediateIssues(name, expected, result));
   }
-  if (!result.settled) issues.push("Did not settle within 120 frames");
+  if (!result.settled) issues.push("Did not settle within 2.5 seconds");
+  if (result.overflow) issues.push("Motion sample exceeded the 500-element limit");
   if (!result.last.length) issues.push("No elements were sampled at rest");
   if (result.atRest.length)
     issues.push("Rendered motion element at rest lacks opacity 1 or identity transform");
 
   const endpoint = reduced ? first : last;
   if (["layout", "layout-id"].includes(name)) {
-    const target = name === "layout" ? "tile" : "underline";
+    const target = targets[name];
     const start = sampled(before, target);
     const end = sampled(endpoint, target);
     if (!start?.rendered || !end?.rendered || end.values.rect === start.values.rect)
@@ -413,13 +535,13 @@ export function sceneChecks(name, result, reduced) {
   }
   if (name === "heat") {
     const values = sampled(endpoint, "heat tile")?.values;
-    if (values?.heat !== "84" || values.fill === sampled(before, "heat tile")?.values.fill)
-      issues.push("Fill did not reach the changed endpoint with --heat: 84");
+    if (values?.heat !== "84" || !matchesHeatReference(values.fill))
+      issues.push("Fill did not reach the 84% sRGB reference");
   }
   if (name === "stagger") {
     if (!reduced) issues.push(...staggerIssues(result.opacityFrames));
     if (steps.some((step) => !opaque(sampled(endpoint, step))))
-      issues.push("Expected three fully opaque stagger items at the endpoint");
+      issues.push("Expected four fully opaque stagger items at the endpoint");
   }
   if (name === "exit") {
     if (reduced) {
@@ -431,7 +553,10 @@ export function sceneChecks(name, result, reduced) {
         if (!opaque(sampled(first, item))) issues.push(`${item} was not opaque on the first frame`);
       }
     }
-    if (sampled(last, "outgoing") || (!reduced && !result.changed.outgoing?.includes("opacity")))
+    if (
+      sampled(last, "outgoing") ||
+      (!reduced && !result.afterFirst.changed.outgoing?.includes("opacity"))
+    )
       issues.push("Outgoing card did not reach its required exit state");
   }
   if (name === "disclosure") {
@@ -450,6 +575,19 @@ export function sceneChecks(name, result, reduced) {
       );
     }
   }
+  if (name === "disclosure-close") {
+    const closed = sampled(last, "panel");
+    if (
+      !opaque(sampled(before, "panel")) ||
+      closed?.hidden !== "until-found" ||
+      closed.rendered ||
+      closed.id !== sampled(before, "panel").id
+    ) {
+      issues.push("Closing Disclosure did not restore its mounted hidden=until-found panel");
+    }
+  }
+  if (name.startsWith("disclosure") && result.afterFirst.unmarked?.length)
+    issues.push(`Unmarked Disclosure elements changed: ${result.afterFirst.unmarked.join(", ")}`);
   return issues;
 }
 
@@ -473,7 +611,7 @@ export function firstPaintIssues(firstPaint, reduced) {
   ) {
     issues.push("Default mount fade did not move and finish at opacity 1");
   }
-  if (!firstPaint.settled || firstPaint.atRest.length)
+  if (!firstPaint.settled || firstPaint.atRest.length || firstPaint.overflow)
     issues.push("Initial matrix did not settle at rest");
   return issues;
 }
@@ -494,9 +632,14 @@ async function printCheck(page) {
   }
   for (const role of ["mark", "leaving"]) {
     const item = after.find(({ motion }) => motion === role);
-    if (item?.display !== "none") issues.push(`Print did not hide the mounted ${role} element`);
+    if (item && item.display !== "none")
+      issues.push(`Print did not hide the mounted ${role} element`);
   }
   return { before, after, issues };
+}
+
+function classifyReduced(result) {
+  return { ...result, rawState: result.state, state: reducedState(result) };
 }
 
 export async function measure(browser, url, reduced, print) {
@@ -510,14 +653,18 @@ export async function measure(browser, url, reduced, print) {
   };
   try {
     // Playwright serializes the initializer, so pass its helpers into the page with it.
-    await page.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+    await page.addInitScript(
+      `(${installProbe})(${animationCounts}, ${motionState}, { firstPaint: true });`,
+    );
     const firstPaint = await load();
     const issues = firstPaintIssues(firstPaint, reduced);
     const scenes = {};
-    for (const name of Object.keys(controls)) {
+    for (const name of [...Object.keys(controls), "disclosure-close"]) {
       try {
-        const result = await page.evaluate((scene) => window.__motionProbe.run(scene), name);
-        scenes[name] = { ...result, issues: sceneChecks(name, result, reduced) };
+        const scene = name === "disclosure-close" ? "disclosure" : name;
+        const result = await page.evaluate((scene) => window.__motionProbe.run(scene), scene);
+        const issues = sceneChecks(name, result, reduced);
+        scenes[name] = { ...(reduced ? classifyReduced(result) : result), issues };
       } catch (error) {
         scenes[name] = { issues: [String(error)] };
       }
@@ -546,7 +693,16 @@ export async function measure(browser, url, reduced, print) {
       !issues.length &&
       Object.values(scenes).every((scene) => !scene.issues.length) &&
       !printResult?.issues.length;
-    return { url, passed, firstPaint, scenes, screen, print: printResult, issues, pageErrors };
+    return {
+      url,
+      passed,
+      firstPaint: reduced ? classifyReduced(firstPaint) : firstPaint,
+      scenes,
+      screen,
+      print: printResult,
+      issues,
+      pageErrors,
+    };
   } finally {
     await page.close();
   }
@@ -602,7 +758,11 @@ async function run({ reduce, print }) {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   try {
     const { values } = parseArgs({
       options: {
