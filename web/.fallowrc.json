@@ -5,8 +5,12 @@
     "src/connected-main.tsx",
     "vite.config.ts",
     "vite.connected.config.ts",
+    "scripts/*.test.mjs",
     "scripts/dev-dashboard-proof.mjs",
-    "scripts/reporting-currency-pages.mjs"
+    "scripts/motion-probe.mjs",
+    "scripts/motion-probe.vite.config.mjs",
+    "scripts/reporting-currency-pages.mjs",
+    "src/motion/probe/main.tsx"
   ],
   "ignorePatterns": ["!src/pages/connected/coverage/**"],
   "ignoreExportsUsedInFile": { "type": true, "interface": true },

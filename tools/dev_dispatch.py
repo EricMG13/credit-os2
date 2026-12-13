@@ -17,9 +17,10 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Mapping
-from contextlib import redirect_stdout
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
@@ -28,7 +29,9 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.dev_ledger import (
+    OVERRUN_REFUSAL,
     admissible_route,
+    capacity_available,
     connect,
     event,
     launch_run,
@@ -37,6 +40,7 @@ from tools.dev_ledger import (
     policy_allows_client,
     policy_allows_route,
     settle_run,
+    unreconciled_overrun,
     writer_route,
 )
 from tools.dev_route import (
@@ -50,6 +54,233 @@ from tools.dev_route import (
 )
 
 CODEX_APP_SERVER = ("codex", "app-server", "--listen", "stdio://")
+
+
+# Portions adapted from claudex-loop (https://github.com/chaseai-yt/claudex-loop), MIT License.
+# Copyright (c) 2026 Chase AI
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+# associated documentation files (the "Software"), to deal in the Software without restriction,
+# including without limitation the rights to use, copy, modify, merge, publish, distribute,
+# sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+# NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+# NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+# DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+# OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+_FINDING_FIELDS = ("id", "severity", "path", "evidence", "fix")
+GEMINI_REVIEW_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "verdict": {"type": "string", "enum": ["APPROVED", "REVISE", "BLOCKED"]},
+        "summary": {"type": "string"},
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    key: {"type": "string"}
+                    | ({"enum": ["high", "medium", "low"]} if key == "severity" else {})
+                    for key in _FINDING_FIELDS
+                },
+                "required": list(_FINDING_FIELDS),
+            },
+        },
+        "coverage": {"type": "array", "items": {"type": "string"}},
+        "limitations": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["verdict", "summary", "findings", "coverage", "limitations"],
+}
+GEMINI_USAGE_REFUSAL = "Gemini subscription usage is not verified"
+GEMINI_OBSERVED_MODEL_KEY = "model"
+GEMINI_PLAN_NO_EFFECT = "has no effect"
+AGY_USAGE = ("agy", "usage", "--json")
+
+
+def gemini_command(prompt: str, schema_path: Path, timeout: int, model: str) -> list[str]:
+    """Read-only plan-mode argv. The prompt is the -p argument; stdin stays empty.
+
+    Never add --disable-slash-commands: it silently turns --mode plan off.
+    """
+    return [
+        "agy",
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--json-schema",
+        str(schema_path),
+        "--mode",
+        "plan",
+        "--sandbox",
+        "--print-timeout",
+        f"{timeout}s",
+        "--model",
+        model,
+    ]
+
+
+def recorded_argv(argv: list[str], prompt: str) -> list[str]:
+    """Argv for the ledger: the prompt is replaced by its hash, never stored."""
+    marker = f"<prompt sha256:{hashlib.sha256(prompt.encode('utf-8')).hexdigest()}>"
+    return [marker if element == prompt else element for element in argv]
+
+
+def check_gemini_route(route: Mapping[str, Any]) -> None:
+    model, effort = route.get("model"), route.get("effort")
+    if not isinstance(model, str) or not model.startswith("gemini-"):
+        raise ValueError("Gemini route model must start with gemini-")
+    if effort != model.rsplit("-", 1)[-1]:
+        raise ValueError("Gemini route effort must equal the model id suffix")
+
+
+def _is_fraction(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
+
+
+def _kill_group(proc: subprocess.Popen[bytes]) -> None:
+    """Kill the process group, then reap the child.
+
+    The caller has not reaped the leader: while it is unreaped its group id stays valid, so
+    leftovers are still reachable. The two documented fail-open cases are a group that is
+    already gone (ProcessLookupError) and macOS's EPERM (PermissionError) for a zombie leader
+    alone in its group, where nothing is left to kill."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        print(f"agy cleanup: pid {proc.pid} group already gone, no kill", file=sys.stderr)
+    except PermissionError:
+        if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+            raise  # a live leader we may not signal: waiting on it would be unbounded
+        print(f"agy cleanup: pid {proc.pid} exited leader (EPERM), no kill", file=sys.stderr)
+    proc.wait()
+
+
+def _checkout_root(path: Path) -> Path | None:
+    """The outermost of `path` and its ancestors that holds a `.git` entry, if any."""
+    roots = [p for p in (path, *path.parents) if os.path.lexists(p / ".git")]
+    return roots[-1] if roots else None
+
+
+@contextmanager
+def _outside_dir(worktree: Path) -> Iterator[Path]:
+    """A fresh empty directory outside the worktree and every Git checkout (D691); when the
+    temp root lies inside a checkout, the directory is made beside the outermost one."""
+    root = Path(tempfile.gettempdir()).resolve()
+    checkout = _checkout_root(root)
+    with tempfile.TemporaryDirectory(dir=root if checkout is None else checkout.parent) as name:
+        path = Path(name).resolve()
+        if path.is_relative_to(worktree.resolve()) or _checkout_root(path) is not None:
+            raise ValueError("a Gemini working directory must lie outside every Git checkout")
+        yield path
+
+
+_PROVIDER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def _provider_id(value: object) -> str | None:
+    """`value` if a bounded identifier, else None: no provider text in the ledger (ruling 13)."""
+    return value if isinstance(value, str) and _PROVIDER_ID.fullmatch(value) else None
+
+
+def _gemini_bucket_ids(reply: object) -> list[str]:
+    node: object = reply
+    for key in ("command", "data", "groups"):
+        node = node.get(key) if isinstance(node, dict) else None
+    groups = node
+    buckets = [
+        bucket
+        for group in (groups if isinstance(groups, list) else [])
+        if isinstance(group, dict) and isinstance(group.get("buckets"), list)
+        for bucket in group["buckets"]
+        if isinstance(bucket, dict)
+    ]
+    ids = [i for b in buckets if (i := _provider_id(b.get("id"))) is not None]
+    proven = any(
+        _provider_id(b.get("id")) is not None
+        and b["id"].startswith("gemini-")
+        and _is_fraction(b.get("remaining_fraction"))
+        for b in buckets
+    )
+    if not proven:
+        raise ValueError(GEMINI_USAGE_REFUSAL)
+    return sorted(dict.fromkeys(ids), key=lambda i: not i.startswith("gemini-"))[:32]
+
+
+def _wait_unreaped(proc: subprocess.Popen[bytes], timeout: float) -> None:
+    """`proc.wait(timeout)` that leaves the exited leader unreaped for `_kill_group`."""
+    deadline = time.monotonic() + timeout
+    while os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        time.sleep(0.05)
+
+
+def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
+    """Prove a subscription route from `agy usage --json`; return the bucket ids seen."""
+    try:
+        with tempfile.TemporaryFile() as out:
+            proc = _spawn_agy(list(AGY_USAGE), cwd, out, subprocess.DEVNULL)
+            owned = True
+            try:
+                _wait_unreaped(proc, timeout)
+            except ChildProcessError:
+                owned = False  # auto-reaped (SIGCHLD ignored): the pid may be reused
+                raise
+            finally:
+                if owned:
+                    _kill_group(proc)
+            out.seek(0)
+            stdout = out.read()
+        if proc.returncode != 0:
+            raise ValueError(GEMINI_USAGE_REFUSAL)
+        reply = json.loads(stdout)
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
+        raise ValueError(GEMINI_USAGE_REFUSAL) from exc
+    return _gemini_bucket_ids(reply)
+
+
+def _gemini_precheck(
+    db: sqlite3.Connection, context: DispatchContext, policy: Mapping[str, object]
+) -> None:
+    """Every refusal that needs no process, read-only, before `agy usage` runs."""
+    if unreconciled_overrun(db):
+        raise ValueError(OVERRUN_REFUSAL)
+    resolved, args = context.resolved, context.args
+    routes = [resolved["route"]]
+    if resolved.get("canary_pending"):
+        routes.append(resolved["canary_route"])
+    for route in routes:
+        if not policy_allows_route(policy, "gemini", route):
+            raise ValueError("resolved route is outside the approved policy")
+        _check_selected_route(context, route)
+    if db.execute(
+        "SELECT 1 FROM attempts WHERE run=? AND id=?", (args.run, args.attempt)
+    ).fetchone():
+        raise ValueError("attempt id already exists for this run")
+    run = db.execute("SELECT cap, workers FROM runs WHERE id=?", (args.run,)).fetchone()
+    limits = db.execute("SELECT cap, workers FROM project_limits WHERE id=1").fetchone()
+    for scope, row, name in ((args.run, run, "run"), (None, limits, "project")):
+        if row is not None and not capacity_available(
+            db, row["cap"], row["workers"], args.reserve, scope
+        ):
+            raise ValueError(f"{name} worker or budget limit reached")
+
+
+def _gemini_usage(context: DispatchContext, seconds: int) -> dict[str, object]:
+    try:
+        with _outside_dir(context.cwd) as empty:
+            ids = verify_gemini_usage(empty, min(seconds, 30))
+    except OSError as exc:  # no writable directory outside the checkout: the refusal
+        raise ValueError(GEMINI_USAGE_REFUSAL) from exc
+    return {"passed": True, "bucket_ids": ids}
 
 
 def digest(path: Path) -> str:
@@ -356,15 +587,36 @@ def _completed_turn(
     return turn
 
 
-def _open_app_server(command: list[str], cwd: Path) -> subprocess.Popen[bytes]:
+def _spawn(  # noqa: PLR0913 - keyword-only stdio plus the one env override agy needs (D691)
+    command: list[str],
+    cwd: Path,
+    *,
+    stdin: Any,
+    stdout: Any,
+    stderr: Any,
+    env: dict[str, str] | None = None,
+) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
         command,
         cwd=cwd,
         bufsize=0,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stdin=stdin,
+        stdout=stdout,
+        stderr=stderr,
+        env=env,
         start_new_session=True,
+    )
+
+
+def _spawn_agy(argv: list[str], cwd: Path, stdout: Any, stderr: Any) -> subprocess.Popen[bytes]:
+    """agy from `cwd` with no Git repository override and PWD at `cwd` (D691)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"PWD": str(cwd)}
+    return _spawn(argv, cwd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, env=env)
+
+
+def _open_app_server(command: list[str], cwd: Path) -> subprocess.Popen[bytes]:
+    return _spawn(
+        command, cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     )
 
 
@@ -640,10 +892,40 @@ def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
         raise ValueError("reviewer worktree HEAD must be detached")
 
 
+# One agy argv element (D711, D715): Linux caps one argument at 131,072 bytes including the NUL;
+# macOS caps all arguments plus the environment at 1,048,576 bytes (ARG_MAX).
+# On any other platform the bound is 0, so every Gemini prompt is refused.
+GEMINI_ARGV_BOUNDS = {"linux": 120_000, "darwin": 900_000}
+GEMINI_PROMPT_MAX_BYTES = GEMINI_ARGV_BOUNDS.get(sys.platform, 0)
+
+
+def _gemini_review_outcome(args: argparse.Namespace, outcome: str) -> str:
+    """The requested outcome plus the candidate, its base and their diff (D711)."""
+    if re.fullmatch(r"[0-9a-fA-F]{40,64}", args.base) is None:
+        raise ValueError("approved base must be a full Git object ID")
+    candidate, base = args.candidate, args.base
+    diff = _run_git(
+        args.cwd,
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        f"{base}..{candidate}",
+        check=True,
+        timeout=30,
+    ).stdout
+    return (
+        f"{outcome}\n\nCandidate under review (D711)\ncandidate_sha: {candidate}\n"
+        f"base_sha: {base}\ngit diff {base}..{candidate}:\n{diff}"
+    )
+
+
 def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     if args.service_tier is not None and args.client != "codex":
         raise ValueError("--service-tier requires --client codex")
     route_data = Cohort.model_validate_json(args.cohort.read_bytes())
+    if args.client == "gemini" and route_data.role == "builder":
+        raise ValueError("Gemini cohorts are review-only: --mode plan cannot write")
     _check_candidate(args.cwd, route_data.role, args.candidate)
     if route_data.client != args.client or route_data.environment != "local":
         raise ValueError("dispatch client or environment differs from the local cohort")
@@ -653,8 +935,14 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     route = cast(dict[str, Any], resolved["route"])
     if not route.get("model") or not route.get("effort") or not resolved.get("decision_id"):
         raise ValueError("route registry returned an incomplete decision")
+    if args.client == "gemini":
+        check_gemini_route(route)
+        if resolved.get("canary_pending"):
+            check_gemini_route(cast(dict[str, Any], resolved["canary_route"]))
 
     prompt = args.prompt.read_text()
+    if args.client == "gemini":
+        prompt = _gemini_review_outcome(args, prompt)
     spec_path = args.spec.resolve(strict=True)
     plan_path = args.plan.resolve(strict=True)
     spec_bytes = spec_path.read_bytes()
@@ -675,6 +963,10 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
         ensure_ascii=False,
         indent=2,
     )
+    if args.client == "gemini" and len(prompt.encode("utf-8")) > GEMINI_PROMPT_MAX_BYTES:
+        raise ValueError(
+            f"Gemini review prompt exceeds the {GEMINI_PROMPT_MAX_BYTES}-byte argv bound"
+        )
     cwd = args.cwd.resolve(strict=True)
     coordinator = validate_worktree(cwd, args.base)
     approved_documents = {spec_path: approved_spec, plan_path: approved_plan}
@@ -707,7 +999,7 @@ def authorize_dispatch(
         raise ValueError("resolved client or route is outside the approved policy") from exc
     if not policy_allows_client(policy, args.client):
         raise ValueError("resolved client or route is outside the approved policy")
-    if args.client != "codex":
+    if args.client not in ("codex", "gemini"):
         raise ValueError("Claude effort identity is not exposed by its local CLI protocol")
     if policy.get("unmetered") is not True or args.reserve != 0:
         raise ValueError("only an explicitly approved unmetered native route is supported")
@@ -741,6 +1033,8 @@ def _check_selected_route(context: DispatchContext, route: dict[str, Any]) -> No
             raise ValueError("resolved route is not an admissible writer route")
     elif not admissible_route(route):
         raise ValueError("resolved route is not an admissible reviewer route")
+    if context.args.client == "gemini":
+        check_gemini_route(route)
     tier = context.args.service_tier
     model = route["model"]
     parts = model_name_parts(model)
@@ -754,18 +1048,21 @@ def _check_selected_route(context: DispatchContext, route: dict[str, Any]) -> No
 
 
 def admit_dispatch(
-    db: sqlite3.Connection, context: DispatchContext, policy: Mapping[str, object]
+    db: sqlite3.Connection,
+    context: DispatchContext,
+    policy: Mapping[str, object],
+    subscription: dict[str, object] | None = None,
 ) -> dict[str, Any]:
     args, route_data, resolved = context.args, context.cohort, context.resolved
     spec, plan = digest(context.spec_path), digest(context.plan_path)
-    if getattr(args, "service_tier", None) is not None:
+    if getattr(args, "service_tier", None) is not None or args.client == "gemini":
         coordinator = validate_worktree(context.cwd, args.base)
         verify_worktree_documents(coordinator, context.cwd, context.approved_documents)
         if (
             spec != context.approved_documents[context.spec_path]
             or plan != context.approved_documents[context.plan_path]
         ):
-            raise ValueError("approved spec or plan changed during the service tier catalogue read")
+            raise ValueError("approved spec or plan changed before worker admission")
     selected = dict(resolved)
     launch = argparse.Namespace(
         run=args.run,
@@ -798,6 +1095,7 @@ def admit_dispatch(
             raise ValueError("resolved route is outside the approved policy")
         _check_selected_route(context, current_route)
         candidate = {"candidate_sha": args.candidate} if route_data.role == "reviewer" else {}
+        proof = {"subscription_check": subscription} if subscription is not None else {}
         event(
             connection,
             args.run,
@@ -817,6 +1115,7 @@ def admit_dispatch(
                 "risk": route_data.risk,
                 "policy_epoch": route_data.policy_epoch,
                 **candidate,
+                **proof,
             },
         )
         _check_candidate(context.cwd, route_data.role, args.candidate)
@@ -826,17 +1125,136 @@ def admit_dispatch(
     return selected
 
 
-def execute_dispatch(
-    context: DispatchContext, selected: dict[str, Any], remaining_seconds: int
-) -> DispatchOutcome:
-    model, effort = selected["route"]["model"], selected["route"]["effort"]
-    command = cli_command(context.args.client, model, effort, context.cwd, context.prompt)
-    started = time.time()
-    tier = context.args.service_tier
-    tier_evidence: dict[str, object] = {
-        "requested_service_tier": tier,
+def _gemini_failure(
+    argv: list[str], prompt: str, code: int, error: str, **extra: Any
+) -> tuple[dict[str, Any], int]:
+    """A failed attempt. `error` is a fixed reason code: provider text is never recorded."""
+    result = {
+        "argv": recorded_argv(argv, prompt),
+        "model": None,
+        "route_verified": False,
+        "final_text": "",
+        "error": error,
+        "requested_service_tier": None,
         "observed_service_tier": None,
     }
+    return {**result, **extra}, code
+
+
+def _gemini_envelope(stdout: bytes) -> dict[str, Any]:
+    try:
+        envelope = json.loads(stdout)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("agy-envelope-invalid") from exc
+    if (
+        not isinstance(envelope, dict)
+        or envelope.get("status") != "SUCCESS"
+        or not isinstance(envelope.get("structured_output"), dict)
+    ):
+        raise ValueError("agy-envelope-invalid")
+    return envelope
+
+
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _finding_valid(finding: object) -> bool:
+    return (
+        isinstance(finding, dict)
+        and set(finding) == set(_FINDING_FIELDS)
+        and all(isinstance(value, str) for value in finding.values())
+        and finding["severity"] in ("high", "medium", "low")
+    )
+
+
+def _review_valid(review: dict[str, Any]) -> bool:
+    """Hand check against GEMINI_REVIEW_SCHEMA, plus: APPROVED cannot carry a high finding."""
+    if set(review) != set(GEMINI_REVIEW_SCHEMA["required"]):
+        return False
+    findings = review["findings"]
+    if not (
+        review["verdict"] in GEMINI_REVIEW_SCHEMA["properties"]["verdict"]["enum"]
+        and isinstance(review["summary"], str)
+        and isinstance(findings, list)
+        and all(_finding_valid(finding) for finding in findings)
+        and _strings(review["coverage"])
+        and _strings(review["limitations"])
+    ):
+        return False
+    return not (review["verdict"] == "APPROVED" and any(f["severity"] == "high" for f in findings))
+
+
+def _gemini_judge(
+    argv: list[str], prompt: str, model: str, finished: tuple[bytes, bytes, int]
+) -> tuple[dict[str, Any], int]:
+    stdout, stderr, returncode = finished
+    proof: dict[str, Any] = {
+        "stderr_bytes": len(stderr),
+        "stderr_sha256": hashlib.sha256(stderr).hexdigest(),
+    }
+
+    def fail(code: int, reason: str, **extra: Any) -> tuple[dict[str, Any], int]:
+        return _gemini_failure(argv, prompt, code, reason, **proof, **extra)
+
+    text = stderr.decode("utf-8", errors="replace").lower()
+    if (start := text.find("plan")) >= 0 and GEMINI_PLAN_NO_EFFECT in text[start:]:
+        return fail(125, "agy-plan-mode-ineffective")
+    if returncode != 0:
+        return fail(125, "agy-exit-nonzero")
+    try:
+        envelope = _gemini_envelope(stdout)
+    except ValueError as exc:
+        return fail(125, str(exc))
+    if not _review_valid(envelope["structured_output"]):
+        return fail(125, "agy-review-invalid")
+    observed = envelope.get(GEMINI_OBSERVED_MODEL_KEY)
+    if observed is not None and (not isinstance(observed, str) or observed != model):
+        return fail(125, "agy-model-mismatch", model=_provider_id(observed))
+    result, _ = fail(0, "")
+    result.update(
+        error=None,
+        model=observed,
+        route_verified=observed is not None,
+        final_text=json.dumps(envelope["structured_output"], sort_keys=True),
+    )
+    return result, 0
+
+
+def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[str, Any], int]:
+    """Run agy in an empty directory outside every checkout (D691), always reaping its group."""
+    with _outside_dir(cwd) as scratch, _outside_dir(cwd) as empty:
+        schema = scratch / "schema.json"
+        schema.write_text(json.dumps(GEMINI_REVIEW_SCHEMA))
+        argv = gemini_command(prompt, schema, timeout, model)
+        timed_out = False
+        with (scratch / "out").open("wb") as out, (scratch / "err").open("wb") as err:
+            proc = _spawn_agy(argv, empty, out, err)
+            owned = True
+            try:
+                _wait_unreaped(proc, timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+            except ChildProcessError:
+                owned = False  # auto-reaped (SIGCHLD ignored): the pid may be reused
+                raise
+            finally:
+                if owned:
+                    _kill_group(proc)
+        stdout, stderr = (scratch / "out").read_bytes(), (scratch / "err").read_bytes()
+    if timed_out:
+        return _gemini_failure(argv, prompt, 124, "agy-timeout")
+    return _gemini_judge(argv, prompt, model, (stdout, stderr, proc.returncode))
+
+
+def _run_codex_guarded(
+    context: DispatchContext,
+    selected: dict[str, Any],
+    remaining_seconds: int,
+    tier_evidence: dict[str, object],
+) -> tuple[dict[str, Any], int]:
+    model, effort = selected["route"]["model"], selected["route"]["effort"]
+    command = cli_command(context.args.client, model, effort, context.cwd, context.prompt)
     try:
         result = run_codex(
             CodexRequest(
@@ -846,7 +1264,7 @@ def execute_dispatch(
                 model,
                 effort,
                 remaining_seconds,
-                service_tier=tier,
+                service_tier=context.args.service_tier,
             ),
             tier_evidence=tier_evidence,
         )
@@ -858,20 +1276,54 @@ def execute_dispatch(
             else 125
         )
     except subprocess.TimeoutExpired as exc:
-        result = {"error": str(exc)}
-        returncode = 124
+        return {"error": str(exc)}, 124
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
-        result = {"error": str(exc)}
-        returncode = 125
+        return {"error": str(exc)}, 125
+    return result, returncode
+
+
+def execute_dispatch(
+    context: DispatchContext, selected: dict[str, Any], remaining_seconds: int
+) -> DispatchOutcome:
+    started = time.time()
+    tier_evidence: dict[str, object] = {
+        "requested_service_tier": context.args.service_tier,
+        "observed_service_tier": None,
+    }
+    if context.args.client == "gemini":
+        result, returncode = run_gemini(
+            context.cwd, context.prompt, selected["route"]["model"], remaining_seconds
+        )
+    else:
+        result, returncode = _run_codex_guarded(context, selected, remaining_seconds, tier_evidence)
     try:
+        if context.args.client == "gemini":
+            _check_candidate(context.cwd, context.cohort.role, context.args.candidate)
         verify_worktree_documents(context.coordinator, context.cwd, context.approved_documents)
         if any(digest(path) != expected for path, expected in context.approved_documents.items()):
             raise ValueError("approved spec or plan changed during worker execution")
     except (OSError, ValueError) as exc:
         result["error"] = str(exc)
         returncode = 125
+        if context.args.client == "gemini":
+            result.update(final_text="", route_verified=False, model=None)
     result.update(tier_evidence)
     return DispatchOutcome(result, returncode, round(time.time() - started, 3))
+
+
+def _settle_attempt(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    settle_args = argparse.Namespace(run=args.run, id=args.attempt, actual=0)
+    try:
+        with redirect_stdout(io.StringIO()):
+            settle_run(db, settle_args)
+    except ValueError:
+        # A concurrent recover may have settled the attempt after the observation was
+        # committed; an attempt that is settled is a completed dispatch, anything else is not.
+        state = db.execute(
+            "SELECT state FROM attempts WHERE run=? AND id=?", (args.run, args.attempt)
+        ).fetchone()
+        if state is None or state[0] != "settled":
+            raise
 
 
 def finish_dispatch(
@@ -879,6 +1331,8 @@ def finish_dispatch(
     context: DispatchContext,
     selected: dict[str, Any],
     outcome: DispatchOutcome,
+    *,
+    settle: bool = True,
 ) -> dict[str, Any]:
     args, route_data = context.args, context.cohort
     result, returncode = outcome.result, outcome.returncode
@@ -890,6 +1344,16 @@ def finish_dispatch(
     }
     if "cleanup_error" in result:
         tier_evidence["cleanup_error"] = result["cleanup_error"]
+    gemini_proof: dict[str, object] = (
+        {
+            "argv": result["argv"],
+            "route_verified": result["route_verified"],
+            "stderr_bytes": result.get("stderr_bytes"),
+            "stderr_sha256": result.get("stderr_sha256"),
+        }
+        if args.client == "gemini"
+        else {}
+    )
     db.execute("BEGIN IMMEDIATE")
     event(
         db,
@@ -920,12 +1384,12 @@ def finish_dispatch(
             "sandbox": result.get("sandbox"),
             "error": result.get("error"),
             "reroutes": result.get("reroutes", []),
+            **gemini_proof,
         },
     )
     db.commit()
-    settle_args = argparse.Namespace(run=args.run, id=args.attempt, actual=0)
-    with redirect_stdout(io.StringIO()):
-        settle_run(db, settle_args)
+    if settle:
+        _settle_attempt(db, args)
     return {
         "run": args.run,
         "attempt": args.attempt,
@@ -945,7 +1409,66 @@ def finish_dispatch(
         "error": result.get("error"),
         "final_text": result.get("final_text", ""),
         "reroutes": result.get("reroutes", []),
+        **({"route_verified": result["route_verified"]} if gemini_proof else {}),
     }
+
+
+def _launch_admitted_gemini(
+    db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
+) -> DispatchOutcome:
+    """Launch budget from the run deadline as it stands after admission (R2)."""
+    args = context.args
+    row = db.execute("SELECT expires FROM deadlines WHERE run=?", (args.run,)).fetchone()
+    seconds = args.timeout if row is None else min(args.timeout, row["expires"] - int(time.time()))
+    if seconds < 1:
+        failure, code = _gemini_failure([], context.prompt, 124, "agy-deadline-elapsed")
+        return DispatchOutcome(failure, code, 0.0)
+    return execute_dispatch(context, selected, seconds)
+
+
+def _record_gemini_abort(
+    db: sqlite3.Connection,
+    context: DispatchContext,
+    selected: dict[str, Any],
+    exc: BaseException,
+) -> dict[str, Any] | None:
+    """Roll back a half-written record; write a failed worker-result and settle. None when a
+    worker-result was already committed (then only settle)."""
+    if db.in_transaction:
+        db.rollback()
+    args = context.args
+    if db.execute(
+        "SELECT 1 FROM events WHERE run=? AND id=? AND kind='worker-result'",
+        (args.run, f"observed:{args.attempt}"),
+    ).fetchone():
+        _settle_attempt(db, args)
+        return None
+    code = 130 if isinstance(exc, KeyboardInterrupt) else 125
+    reason = (
+        f"dispatch-error:{type(exc).__name__}" if isinstance(exc, Exception) else "agy-interrupted"
+    )
+    failure, _ = _gemini_failure([], context.prompt, code, reason)
+    return finish_dispatch(db, context, selected, DispatchOutcome(failure, code, 0.0))
+
+
+def _run_admitted_gemini(
+    db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
+) -> dict[str, Any]:
+    """Reservation to settlement in one envelope (R1): every exit leaves one terminal
+    worker-result and a settled attempt; an interrupt is re-raised after that record."""
+    response: dict[str, Any] | None = None
+    try:
+        outcome = _launch_admitted_gemini(db, context, selected)
+        response = finish_dispatch(db, context, selected, outcome, settle=False)
+        _settle_attempt(db, context.args)
+        return response
+    except BaseException as exc:
+        finished = _record_gemini_abort(db, context, selected, exc)
+        if response is not None and isinstance(exc, Exception):
+            return response  # worker-result committed; the abort path settled it
+        if finished is None or not isinstance(exc, Exception):
+            raise
+        return finished
 
 
 def dispatch(args: argparse.Namespace) -> dict[str, Any]:
@@ -957,6 +1480,12 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             catalogue = read_service_tiers(context.cwd, min(remaining_seconds, 30))
             context = replace(context, service_tiers=catalogue)
             policy, remaining_seconds = authorize_dispatch(db, context)
+        if args.client == "gemini":
+            _gemini_precheck(db, context, policy)
+            proof = _gemini_usage(context, remaining_seconds)
+            policy, remaining_seconds = authorize_dispatch(db, context)
+            selected = admit_dispatch(db, context, policy, subscription=proof)
+            return _run_admitted_gemini(db, context, selected)
         selected = admit_dispatch(db, context, policy)
         outcome = execute_dispatch(context, selected, remaining_seconds)
         return finish_dispatch(db, context, selected, outcome)
@@ -977,7 +1506,7 @@ def main() -> int:
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--prompt", type=Path, required=True)
     parser.add_argument("--cwd", type=Path, required=True)
-    parser.add_argument("--client", choices=("codex", "claude"), required=True)
+    parser.add_argument("--client", choices=("codex", "claude", "gemini"), required=True)
     parser.add_argument("--service-tier", choices=("priority", "ultrafast"))
     parser.add_argument("--candidate")
     parser.add_argument("--timeout", type=int, required=True)

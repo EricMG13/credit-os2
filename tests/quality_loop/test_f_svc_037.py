@@ -1,6 +1,7 @@
 """F-SVC-037: one run's activity. A run the checker stopped says why, in the reader's words
 (T-SVC-037-E80, D-SVC-301, ruling R15 / OQ-15). A fake provider proves wiring only."""
 
+import hashlib
 import json
 import re
 import shutil
@@ -104,7 +105,20 @@ def test_a_refused_response_cp_os_holds_records_the_same_reason(tmp_path, legal,
     check = checker(prepared.layout)
     for held, prefix in ((None, "cpos_module_failed"), (raw, "cpos_retained_rejected")):
         with pytest.raises(ValueError, match=f"{prefix}: CP-4") as refused:
-            _handoff(task, tmp_path / prefix, lambda _: raw, check, 1, retained=held)
+            _handoff(
+                task,
+                tmp_path / prefix,
+                lambda _: raw,
+                check,
+                1,
+                retained=held,
+                retained_origin=None
+                if held is None
+                else {
+                    name: hashlib.sha256(source_bytes).hexdigest()
+                    for name, source_bytes in task.sources.items()
+                },
+            )
         assert stop_fields(refused.value) == {"reason": "checker", **recorded}
 
 

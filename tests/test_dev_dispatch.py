@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -1991,3 +1997,1044 @@ def test_dispatch_retains_observed_tier_when_turn_start_fails(
         if cleanup_timeout:
             assert "fixture worker shutdown" in output["cleanup_error"]
             assert saved["cleanup_error"] == output["cleanup_error"]
+
+
+GEMINI_ROUTE = {"model": "gemini-4-neon-xhigh", "effort": "xhigh"}
+FAKE_AGY = "#!{python}\n" + (
+    "import json, os, subprocess, sys, time\n"
+    "ctl = json.load(open(os.environ['AGY_CONTROL']))\n"
+    "open(os.environ['AGY_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+    "mode = 'usage' if sys.argv[1:2] == ['usage'] else 'run'\n"
+    "hooks = '.agents/hooks.json'\n"
+    "open(os.environ['AGY_LOG'] + '.cwd', 'a').write(json.dumps([os.getcwd(), mode,\n"
+    "    open(hooks).read() if os.path.exists(hooks) else None]) + '\\n')\n"
+    "if mode == 'run':\n"
+    "    schema = sys.argv[sys.argv.index('--json-schema') + 1]\n"
+    "    seen = {{'stdin': len(sys.stdin.read()), 'schema': schema,\n"
+    "            'schema_existed': os.path.exists(schema)}}\n"
+    "    open(os.environ['AGY_LOG'] + '.run', 'w').write(json.dumps(seen))\n"
+    "    if ctl.get('run_child'):\n"
+    "        child = subprocess.Popen(['sleep', '60'])\n"
+    "        open(ctl['run_child'], 'w').write(str(child.pid))\n"
+    "    time.sleep(ctl.get('run_sleep', 0))\n"
+    "sys.stdout.write(ctl.get(mode + '_stdout', ''))\n"
+    "sys.stderr.write(ctl.get(mode + '_stderr', ''))\n"
+    "sys.exit(ctl.get(mode + '_exit', 0))\n"
+)
+GEMINI_USAGE = {
+    "command": {
+        "data": {"groups": [{"buckets": [{"id": "gemini-4-neon", "remaining_fraction": 0.5}]}]}
+    }
+}
+
+
+@pytest.fixture
+def gemini_case(tmp_path, monkeypatch):
+    import os
+    import sys
+    from argparse import Namespace
+    from contextlib import closing
+
+    from tools import dev_dispatch
+    from tools.dev_ledger import connect, start_run
+    from tools.dev_route import ensure_registry_schema, owner_route
+
+    coordinator, worker = tmp_path / "coordinator", tmp_path / "worker"
+    subprocess.run(["git", "init", "-q", str(coordinator)], check=True)
+    dispatch_commit(coordinator, "base")
+    base = subprocess.check_output(
+        ["git", "-C", str(coordinator), "rev-parse", "HEAD"], text=True
+    ).strip()
+    for command in (
+        ["remote", "add", "origin", "https://github.com/ericmg13/credit-os2"],
+        ["update-ref", "refs/remotes/origin/main", base],
+        ["worktree", "add", "-q", "--detach", str(worker), base],
+    ):
+        subprocess.run(["git", "-C", str(coordinator), *command], check=True)
+    monkeypatch.setattr(dev_dispatch, "__file__", str(coordinator / "tools" / "dev_dispatch.py"))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    agy = bin_dir / "agy"
+    agy.write_text(FAKE_AGY.format(python=sys.executable))
+    agy.chmod(0o755)
+    log, control = tmp_path / "agy.log", tmp_path / "agy.json"
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("AGY_LOG", str(log))
+    monkeypatch.setenv("AGY_CONTROL", str(control))
+    control.write_text(json.dumps({"usage_stdout": json.dumps(GEMINI_USAGE)}))
+    db_path, doc = tmp_path / "dispatch.sqlite", tmp_path / "approved.md"
+    doc.write_text("approved fixture")
+    sha = dev_dispatch.digest(doc)
+
+    def setup(route=GEMINI_ROUTE, *, role="reviewer", policy_routes=None, client="gemini"):
+        policy = {
+            "client": "gemini",
+            "clients": sorted({"gemini", "codex", client}),
+            "max_attempt_seconds": 120,
+            "unmetered": True,
+            "routes": policy_routes or [{"client": "gemini", **route}],
+        }
+        with closing(connect(db_path)) as db, db:
+            ensure_registry_schema(db)
+            start_run(
+                db,
+                Namespace(
+                    run="run",
+                    spec=sha,
+                    plan=sha,
+                    cap=0,
+                    workers=4,
+                    base_sha=base,
+                    policy=json.dumps(policy),
+                ),
+            )
+        cohort = tmp_path / "cohort.json"
+        cohort.write_text(
+            json.dumps(
+                {
+                    "client": client,
+                    "environment": "local",
+                    "role": role,
+                    "task_family": "t2-gem",
+                    "risk": "low",
+                    "policy_epoch": "1",
+                    "scoring_protocol": "test",
+                }
+            )
+        )
+        route_file = tmp_path / "route.json"
+        route_file.write_text(json.dumps(route))
+        owner_route(db_path, cohort, route_file, "D-gem", "reason")
+        argv = [
+            "dev_dispatch",
+            "--db",
+            db_path,
+            "--registry",
+            db_path,
+            "--cohort",
+            cohort,
+            "--run",
+            "run",
+            "--attempt",
+            "a1",
+            "--revision",
+            "1",
+            "--base",
+            base,
+            "--reserve",
+            "0",
+            "--spec",
+            doc,
+            "--plan",
+            doc,
+            "--prompt",
+            doc,
+            "--cwd",
+            worker,
+            "--client",
+            "gemini",
+            "--timeout",
+            "60",
+            "--candidate",
+            base,
+        ]
+        return SimpleNamespace(argv=[str(a) for a in argv], db=db_path, log=log, control=control)
+
+    return setup
+
+
+def run_gemini(case, monkeypatch, capsys, **replace):
+    from tools import dev_dispatch
+
+    argv = list(case.argv)
+    for flag, value in replace.items():
+        argv[argv.index(f"--{flag}") + 1] = value
+    monkeypatch.setattr("sys.argv", argv)
+    capsys.readouterr()
+    rc = dev_dispatch.main()
+    captured = capsys.readouterr()
+    case.stdout = getattr(captured, "out", "")
+    return rc, captured.err
+
+
+def assert_gemini_refused(case, rc, err, message=None):
+    assert rc == 2, err
+    assert message is None or message in err
+    with closing_db(case.db) as db:
+        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM events WHERE kind='worker-result'").fetchone() == (
+            0,
+        )
+
+
+def closing_db(path):
+    from contextlib import closing
+
+    return closing(sqlite3.connect(path))
+
+
+def test_gemini_argv_is_read_only_and_prompt_is_hashed():
+    import hashlib
+
+    from tools.dev_dispatch import gemini_command, recorded_argv
+
+    argv = gemini_command("SECRET prompt", Path("/x/schema.json"), 60, "gemini-4-neon-xhigh")
+    assert argv[:3] == ["agy", "-p", "SECRET prompt"]
+    for item in ("--mode", "plan", "--sandbox", "--model", "gemini-4-neon-xhigh"):
+        assert item in argv
+    assert "--disable-slash-commands" not in argv and "--effort" not in argv
+    saved = recorded_argv(argv, "SECRET prompt")
+    digest = hashlib.sha256(b"SECRET prompt").hexdigest()
+    assert f"<prompt sha256:{digest}>" in saved
+    assert "SECRET prompt" not in json.dumps(saved)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        ({"model": "neon-4-xhigh", "effort": "xhigh"}, None, {}),
+        (GEMINI_ROUTE, [{"client": "gemini", "model": "gemini-4-neon-high", "effort": "high"}], {}),
+        (GEMINI_ROUTE, None, {"reserve": "1"}),
+        (GEMINI_ROUTE, None, {"timeout": "121"}),
+        ({"model": "gemini-4-neon-xhigh", "effort": "high"}, None, {}),
+    ],
+    ids=["model-id", "outside-policy", "reserve", "timeout", "effort-mismatch"],
+)
+def test_gemini_refusals_precede_agy_and_attempt(gemini_case, monkeypatch, capsys, scenario):
+    route, policy_routes, flags = scenario
+    case = gemini_case(route, policy_routes=policy_routes or [{"client": "gemini", **route}])
+    rc, err = run_gemini(case, monkeypatch, capsys, **flags)
+    assert_gemini_refused(case, rc, err)
+    assert not case.log.exists()
+
+
+def test_gemini_builder_cohort_is_refused(gemini_case, monkeypatch, capsys):
+    case = gemini_case(role="builder")
+    rc, err = run_gemini(
+        case, monkeypatch, capsys, candidate=case.argv[case.argv.index("--base") + 1]
+    )
+    assert_gemini_refused(case, rc, err, "review-only")
+    assert not case.log.exists()
+
+
+@pytest.mark.parametrize(
+    "control",
+    [
+        {"usage_exit": 1},
+        {
+            "usage_stdout": json.dumps(
+                {
+                    "command": {
+                        "data": {
+                            "groups": [{"buckets": [{"id": "claude-x", "remaining_fraction": 1}]}]
+                        }
+                    }
+                }
+            )
+        },
+        {
+            "usage_stdout": json.dumps(
+                {
+                    "command": {
+                        "data": {
+                            "groups": [
+                                {"buckets": [{"id": "gemini-4-neon", "remaining_fraction": "0.5"}]}
+                            ]
+                        }
+                    }
+                }
+            )
+        },
+    ],
+    ids=["exit", "no-gemini-bucket", "string-fraction"],
+)
+def test_gemini_usage_proof_failure_refuses_before_launch(
+    gemini_case, monkeypatch, capsys, control
+):
+    case = gemini_case()
+    case.control.write_text(json.dumps(control))
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert_gemini_refused(case, rc, err, "Gemini subscription usage is not verified")
+    assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]
+
+
+def test_claude_client_message_unchanged_for_gemini_neighbours(gemini_case, monkeypatch, capsys):
+    route = {"model": "claude-x", "effort": "high"}
+    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
+    rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
+    assert_gemini_refused(case, rc, err, "Claude effort identity is not exposed by its local CLI")
+    assert not case.log.exists()
+
+
+REVIEW = {"verdict": "APPROVED", "summary": "ok", "findings": [], "coverage": [], "limitations": []}
+PLAN_NO_EFFECT = "agy-plan-mode-ineffective"
+HIGH = {"id": "F1", "severity": "high", "path": "x", "evidence": "e", "fix": "f"}
+
+
+def agy_run(case, monkeypatch, capsys, run_stdout=None, *, flags=None, **control):
+    envelope = {"status": "SUCCESS", "structured_output": REVIEW}
+    if run_stdout is not None:
+        envelope.update(run_stdout)
+    case.control.write_text(
+        json.dumps(
+            {
+                "usage_stdout": json.dumps(GEMINI_USAGE),
+                "run_stdout": json.dumps(envelope),
+                **control,
+            }
+        )
+    )
+    return run_gemini(case, monkeypatch, capsys, **(flags or {}))
+
+
+def worker_payload(case):
+    with closing_db(case.db) as db:
+        row = db.execute("SELECT result FROM events WHERE kind='worker-result'").fetchone()
+        state = db.execute("SELECT state FROM attempts").fetchone()
+    return json.loads(row[0]), state[0]
+
+
+def test_gemini_success_without_model_key_is_not_route_verified(
+    gemini_case, monkeypatch, capsys, tmp_path
+):
+    case = gemini_case()
+    rc, err = agy_run(case, monkeypatch, capsys)
+    assert rc == 0, err
+    payload, state = worker_payload(case)
+    argv = payload["argv"]
+    for item in ("-p", "--mode", "plan", "--sandbox", "--model", "gemini-4-neon-xhigh"):
+        assert item in argv
+    assert "--disable-slash-commands" not in argv and "--effort" not in argv
+    assert argv[argv.index("-p") + 1].startswith("<prompt sha256:")
+    with closing_db(case.db) as db:
+        raw = json.dumps(db.execute("SELECT result FROM events").fetchall())
+        route = db.execute("SELECT result FROM events WHERE kind='route-resolved'").fetchone()
+    assert "approved fixture" not in raw
+    assert json.loads(route[0])["subscription_check"] == {
+        "passed": True,
+        "bucket_ids": ["gemini-4-neon"],
+    }
+    assert payload["observed_model"] is None and payload["route_verified"] is False
+    assert payload["requested_model"] == "gemini-4-neon-xhigh"
+    holders = [k for k, v in payload.items() if v == "gemini-4-neon-xhigh" and k != "argv"]
+    assert holders == ["requested_model"]
+    seen = json.loads(Path(f"{case.log}.run").read_text())
+    schema = Path(seen["schema"])
+    assert seen["stdin"] == 0 and seen["schema_existed"] and not schema.exists()
+    assert tmp_path / "worker" not in schema.parents
+    assert state == "settled"
+
+
+def test_gemini_matching_model_is_route_verified(gemini_case, monkeypatch, capsys):
+    case = gemini_case()
+    rc, err = agy_run(case, monkeypatch, capsys, {"model": "gemini-4-neon-xhigh"})
+    payload, _ = worker_payload(case)
+    assert rc == 0, err
+    assert payload["route_verified"] is True
+    assert payload["observed_model"] == "gemini-4-neon-xhigh"
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        ({"model": "gemini-3-other"}, {}, "gemini-3-other", "agy-model-mismatch"),
+        ({"model": 7}, {}, None, "agy-model-mismatch"),
+        ({"model": "private model diagnostic"}, {}, None, "agy-model-mismatch"),
+        ({}, {"run_stderr": "Warning: --mode plan has no effect"}, None, PLAN_NO_EFFECT),
+        ({}, {"run_stderr": "plan mode has no effect"}, None, PLAN_NO_EFFECT),
+        ({}, {"run_stderr": "--mode=plan HAS NO EFFECT"}, None, PLAN_NO_EFFECT),
+        ({}, {"run_exit": 3}, None, "agy-exit-nonzero"),
+        ({"status": "ERROR"}, {}, None, "agy-envelope-invalid"),
+        ({"structured_output": "text"}, {}, None, "agy-envelope-invalid"),
+        ({"structured_output": {}}, {}, None, "agy-review-invalid"),
+        ({"structured_output": {**REVIEW, "findings": [HIGH]}}, {}, None, "agy-review-invalid"),
+        ({"structured_output": {**REVIEW, "coverage": [1]}}, {}, None, "agy-review-invalid"),
+        ({"structured_output": {**REVIEW, "extra": 1}}, {}, None, "agy-review-invalid"),
+        ({"structured_output": {**REVIEW, "verdict": "NO"}}, {}, None, "agy-review-invalid"),
+    ],
+    ids=[
+        "other-model",
+        "model-not-string",
+        "model-not-an-id",
+        "plan-no-effect",
+        "plan-mode-no-effect",
+        "plan-equals-case",
+        "exit",
+        "status",
+        "no-object",
+        "empty-review",
+        "approved-with-high",
+        "bad-coverage",
+        "extra-key",
+        "bad-verdict",
+    ],
+)
+def test_gemini_failed_attempts_are_not_reviews(gemini_case, monkeypatch, capsys, scenario):
+    envelope, control, observed, reason = scenario
+    case = gemini_case()
+    rc, _ = agy_run(case, monkeypatch, capsys, envelope, **control)
+    payload, state = worker_payload(case)
+    assert rc not in (0, 2) and payload["returncode"] not in (0, 124)
+    assert payload["observed_model"] == observed and payload["route_verified"] is False
+    assert payload["error"] == reason and state == "settled"
+    assert "diagnostic" not in json.dumps(payload)
+
+
+def pid_gone(pid):
+    for _ in range(20):
+        stat = subprocess.run(
+            ["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True, check=False
+        )
+        if stat.returncode != 0 or stat.stdout.strip().startswith("Z"):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_gemini_timeout_kills_the_process_group(gemini_case, monkeypatch, capsys, tmp_path):
+    case = gemini_case()
+    pid_file = tmp_path / "child.pid"
+    agy_run(
+        case,
+        monkeypatch,
+        capsys,
+        flags={"timeout": "2"},
+        run_sleep=60,
+        run_child=str(pid_file),
+    )
+    payload, _ = worker_payload(case)
+    assert payload["returncode"] == 124 and payload["timed_out"] is True
+    assert pid_gone(pid_file.read_text())
+
+
+@pytest.mark.parametrize(
+    "reply", [{"command": []}, {"command": {"data": 1}}], ids=["command", "data"]
+)
+def test_gemini_usage_reply_of_wrong_shape_is_refused(gemini_case, monkeypatch, capsys, reply):
+    case = gemini_case()
+    case.control.write_text(json.dumps({"usage_stdout": json.dumps(reply)}))
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert_gemini_refused(case, rc, err, "Gemini subscription usage is not verified")
+    assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]
+
+
+def test_gemini_stderr_is_never_persisted(gemini_case, monkeypatch, capsys):
+    import hashlib
+
+    case = gemini_case()
+    stderr = "Authentication failed: Authorization: Bearer synthetic-auth-token"
+    rc, _ = agy_run(case, monkeypatch, capsys, run_exit=1, run_stderr=stderr)
+    payload, state = worker_payload(case)
+    assert rc == 125 and state == "settled" and payload["error"] == "agy-exit-nonzero"
+    assert "synthetic-auth-token" not in json.dumps(payload) + case.stdout
+    assert payload["stderr_bytes"] == len(stderr)
+    assert payload["stderr_sha256"] == hashlib.sha256(stderr.encode()).hexdigest()
+
+
+def hold_review_wait(monkeypatch, effect):
+    """Run `effect` in place of the first wait on the review process; return the processes."""
+    from tools import dev_dispatch
+
+    wait, workers = dev_dispatch._wait_unreaped, []
+
+    def held(proc, timeout):
+        if not workers and proc.args[1] == "-p":
+            workers.append(proc)
+            return effect(lambda: wait(proc, timeout))
+        return wait(proc, timeout)
+
+    monkeypatch.setattr(dev_dispatch, "_wait_unreaped", held)
+    return workers
+
+
+def test_gemini_nested_stdout_is_a_recorded_failure(gemini_case, monkeypatch, capsys):
+    case = gemini_case()
+    case.control.write_text(
+        json.dumps({"usage_stdout": json.dumps(GEMINI_USAGE), "run_stdout": "[" * 100000})
+    )
+    rc, _ = run_gemini(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    assert rc == 125 and payload["error"] == "agy-envelope-invalid" and state == "settled"
+
+
+def test_gemini_timeout_with_the_group_already_gone_is_124(gemini_case, monkeypatch, capsys):
+    def expire(wait):
+        wait()
+        raise subprocess.TimeoutExpired("agy", 1)
+
+    hold_review_wait(monkeypatch, expire)
+    case = gemini_case()
+    agy_run(case, monkeypatch, capsys)
+    payload, _ = worker_payload(case)
+    assert payload["returncode"] == 124 and payload["timed_out"] is True
+
+
+@pytest.mark.parametrize(
+    ("exc", "code"), [(KeyboardInterrupt, 130), (subprocess.SubprocessError, 125)]
+)
+def test_gemini_interrupted_launch_is_recorded_settled_and_reaped(
+    gemini_case, monkeypatch, capsys, exc, code
+):
+    import os
+    import signal
+
+    def interrupt(_wait):
+        raise exc
+
+    workers = hold_review_wait(monkeypatch, interrupt)
+    case = gemini_case()
+    try:
+        try:
+            rc, _ = agy_run(case, monkeypatch, capsys, run_sleep=5)
+        except KeyboardInterrupt:
+            rc = None
+        assert (rc is None) == (exc is KeyboardInterrupt)
+        payload, state = worker_payload(case)
+        assert state == "settled" and payload["returncode"] == code
+        assert payload["error"] in ("agy-interrupted", "dispatch-error:SubprocessError")
+        assert workers[0].poll() is not None
+    finally:
+        for proc in workers:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+
+def test_gemini_normal_exit_reaps_the_process_group(gemini_case, monkeypatch, capsys, tmp_path):
+    import os
+    import signal
+
+    case = gemini_case()
+    pid_file = tmp_path / "child.pid"
+    rc, err = agy_run(case, monkeypatch, capsys, run_child=str(pid_file))
+    try:
+        assert rc == 0, err
+        assert pid_gone(pid_file.read_text())
+    finally:
+        try:
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def test_gemini_base_moved_during_usage_is_refused(gemini_case, monkeypatch, capsys, tmp_path):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    git = ["git", "-C", str(tmp_path / "coordinator")]
+    old = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    ident = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    new = subprocess.check_output(
+        [*git, *ident, "commit-tree", "HEAD^{tree}", "-p", old, "-m", "new base"], text=True
+    ).strip()
+    usage = dev_dispatch.verify_gemini_usage
+
+    def moved(*args):
+        ids = usage(*args)
+        subprocess.run([*git, "update-ref", "refs/remotes/origin/main", new, old], check=True)
+        return ids
+
+    monkeypatch.setattr(dev_dispatch, "verify_gemini_usage", moved)
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert_gemini_refused(case, rc, err)
+    assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]
+
+
+def test_gemini_deadline_is_recomputed_after_usage(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    clock = [1000000]
+    with closing_db(case.db) as db, db:
+        db.execute("INSERT INTO deadlines VALUES ('run', ?)", (clock[0] + 8,))
+    usage = dev_dispatch.verify_gemini_usage
+
+    def later(*args):
+        ids = usage(*args)
+        clock[0] += 7
+        return ids
+
+    monkeypatch.setattr(dev_dispatch.time, "time", lambda: clock[0])
+    monkeypatch.setattr(dev_dispatch, "verify_gemini_usage", later)
+    rc, err = agy_run(case, monkeypatch, capsys)
+    argv = json.loads(case.log.read_text().splitlines()[-1])
+    assert rc == 0, err
+    assert argv[argv.index("--print-timeout") + 1] == "1s"
+
+
+@pytest.mark.parametrize("scenario", ["duplicate", "capacity", "sol-tier"])
+def test_gemini_process_free_refusals_precede_the_usage_check(
+    gemini_case, monkeypatch, capsys, scenario
+):
+    sol = {"model": "gemini-4-sol-xhigh", "effort": "xhigh"}  # Sol needs ultrafast; Gemini has none
+    case = gemini_case(sol) if scenario == "sol-tier" else gemini_case()
+    rows = {"duplicate": [("a1", "settled")], "capacity": [(f"x{n}", "active") for n in range(4)]}
+    seeded = rows.get(scenario, [])
+    with closing_db(case.db) as db, db:
+        db.executemany(
+            "INSERT INTO attempts(run,id,revision,state,reserved,role)"
+            " VALUES('run',?,1,?,0,'reviewer')",
+            seeded,
+        )
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert rc == 2, err
+    assert not case.log.exists()
+    with closing_db(case.db) as db:
+        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (len(seeded),)
+
+
+def test_gemini_agy_runs_outside_every_checkout(gemini_case, monkeypatch, capsys, tmp_path):
+    case = gemini_case()
+    worker = tmp_path / "worker"
+    hooks = worker / ".agents" / "hooks.json"
+    hooks.parent.mkdir()
+    hooks.write_text('{"planted": "touch PWNED"}')
+    subprocess.run(["git", "-C", str(worker), "add", ".agents/hooks.json"], check=True)
+    dispatch_commit(worker, "candidate edits agy hooks")
+    candidate = subprocess.check_output(
+        ["git", "-C", str(worker), "rev-parse", "HEAD"], text=True
+    ).strip()
+    rc, err = agy_run(case, monkeypatch, capsys, flags={"candidate": candidate})
+    seen = [json.loads(line) for line in Path(f"{case.log}.cwd").read_text().splitlines()]
+    assert rc == 0, err
+    assert [mode for _, mode, _ in seen] == ["usage", "run"]
+    assert all(tmp_path not in Path(cwd).resolve().parents for cwd, _, _ in seen)
+    assert all(hook is None for _, _, hook in seen) and not (worker / "PWNED").exists()
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [json.dumps(GEMINI_USAGE).replace("0.5", value) for value in ("NaN", "-1", "2")]
+    + ["[" * 100000],
+    ids=["nan", "negative", "above-one", "nested"],
+)
+def test_gemini_unproven_usage_reply_is_the_refusal(gemini_case, monkeypatch, capsys, usage):
+    case = gemini_case()
+    case.control.write_text(json.dumps({"usage_stdout": usage}))
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert_gemini_refused(case, rc, err, "Gemini subscription usage is not verified")
+
+
+def test_gemini_undecodable_usage_reply_is_the_refusal(monkeypatch, tmp_path):
+    from tools import dev_dispatch
+
+    code = "import sys; sys.stdout.buffer.write(b'\\xff')"
+    monkeypatch.setattr(dev_dispatch, "AGY_USAGE", (sys.executable, "-c", code))
+    with pytest.raises(ValueError, match="Gemini subscription usage is not verified"):
+        dev_dispatch.verify_gemini_usage(tmp_path, 1)
+
+
+def test_gemini_settle_preempted_by_recover_is_still_success(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    settle = dev_dispatch.settle_run
+
+    def preempted(db, args):
+        settle(db, args)
+        settle(db, args)
+
+    monkeypatch.setattr(dev_dispatch, "settle_run", preempted)
+    case = gemini_case()
+    rc, err = agy_run(case, monkeypatch, capsys)
+    assert rc == 0, err
+    assert worker_payload(case)[1] == "settled"
+
+
+def test_gemini_tamper_after_run_clears_the_review(gemini_case, monkeypatch, capsys, tmp_path):
+    from tools import dev_dispatch
+
+    run = dev_dispatch.run_gemini
+
+    def tampering(*args):
+        outcome = run(*args)
+        (tmp_path / "approved.md").write_text("changed")
+        return outcome
+
+    monkeypatch.setattr(dev_dispatch, "run_gemini", tampering)
+    case = gemini_case()
+    rc, _ = agy_run(case, monkeypatch, capsys)
+    assert rc == 125 and json.loads(case.stdout)["final_text"] == ""
+
+
+def test_gemini_prompt_cannot_smuggle_options(gemini_case, monkeypatch, capsys, tmp_path):
+    # Linux caps one argv element at 128 KiB (E2BIG); a larger prompt is a recorded failure.
+    case = gemini_case()
+    hostile = tmp_path / "hostile.md"
+    hostile.write_text("--disable-slash-commands\x00--mode build\n" + "A" * 100_000)
+    rc, err = agy_run(case, monkeypatch, capsys, flags={"prompt": str(hostile)})
+    runs = [json.loads(line) for line in case.log.read_text().splitlines()]
+    review = [argv for argv in runs if argv[:1] != ["usage"]]
+    assert rc == 0, err
+    assert len(review) == 1
+    argv = review[0]
+    assert argv[0] == "-p" and argv[1].startswith("{") and "\x00" not in argv[1]
+    assert "--disable-slash-commands" not in argv and argv.count("--mode") == 1
+    assert argv[argv.index("--mode") + 1] == "plan"
+
+
+def test_gemini_unreconciled_overrun_refuses_before_usage(gemini_case, monkeypatch, capsys):
+    case = gemini_case()
+    with closing_db(case.db) as db, db:
+        db.execute("UPDATE runs SET cap=2 WHERE id='run'")
+        db.execute("UPDATE project_limits SET cap=2 WHERE id=1")
+        db.execute(
+            "INSERT INTO attempts(run,id,revision,state,reserved,settled,role)"
+            " VALUES('run','x1',1,'settled',0,1,'reviewer')"
+        )
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert rc == 2, err
+    assert "reconcile before further dispatch" in err
+    with closing_db(case.db) as db:
+        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (1,)
+    assert not case.log.exists()
+
+
+@pytest.mark.parametrize("inside", ["", "tmp-root"], ids=["checkout-root", "nested"])
+def test_gemini_temp_root_inside_a_checkout_is_left(
+    gemini_case, monkeypatch, capsys, tmp_path, inside
+):
+    case = gemini_case()
+    coordinator = (tmp_path / "coordinator").resolve()
+    (coordinator / inside).mkdir(exist_ok=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(coordinator / inside))
+    run_gemini(case, monkeypatch, capsys)
+    seen = [json.loads(line) for line in Path(f"{case.log}.cwd").read_text().splitlines()]
+    assert seen and seen[0][1] == "usage"
+    assert not any(Path(cwd).resolve().is_relative_to(coordinator) for cwd, _, _ in seen), seen
+
+
+def test_gemini_huge_integer_fraction_is_the_refusal(gemini_case, monkeypatch, capsys):
+    case = gemini_case()
+    usage = json.dumps(GEMINI_USAGE).replace("0.5", "1" + "0" * 400)
+    case.control.write_text(json.dumps({"usage_stdout": usage}))
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    assert_gemini_refused(case, rc, err, "Gemini subscription usage is not verified")
+
+
+def test_gemini_usage_interrupt_reaps_the_group(gemini_case, monkeypatch, capsys, tmp_path):
+    import os
+    import signal
+
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    (tmp_path / "bin" / "agy").write_text("#!/bin/sh\nsleep 30\n")
+    spawn, procs = dev_dispatch._spawn, []
+
+    def start(argv, *args, **kwargs):
+        proc = spawn(argv, *args, **kwargs)
+        procs.append(proc)
+        return proc
+
+    def interrupt(proc, timeout):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(dev_dispatch, "_spawn", start)
+    monkeypatch.setattr(dev_dispatch, "_wait_unreaped", interrupt, raising=False)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run_gemini(case, monkeypatch, capsys)
+        assert procs and procs[0].poll() is not None
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+
+
+def test_gemini_bucket_ids_record_only_identifiers():
+    from tools import dev_dispatch
+
+    private = "non-gemini Authorization: Bearer synthetic-usage-leak " + "x" * 2000
+    buckets = [
+        {"id": "gemini-4-neon", "remaining_fraction": 0.5},
+        {"id": "private bucket diagnostic"},
+        {"id": private},
+    ]
+    reply = {"command": {"data": {"groups": [{"buckets": buckets}]}}}
+    assert dev_dispatch._gemini_bucket_ids(reply) == ["gemini-4-neon"]
+
+
+def test_gemini_agy_inherits_no_git_override_or_stale_pwd(monkeypatch, tmp_path):
+    from tools import dev_dispatch
+
+    coord, seen, agy = tmp_path / "coordinator", tmp_path / "seen.json", tmp_path / "bin" / "agy"
+    subprocess.run(["git", "init", "-q", str(coord)], check=True)
+    agy.parent.mkdir()
+    agy.write_text(
+        f"#!{sys.executable}\nimport json, os, subprocess\n"
+        "top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True)\n"
+        "state = [os.getcwd(), os.environ.get('PWD'), top.returncode]\n"
+        f"json.dump(state, open({str(seen)!r}, 'w'))\n"
+        f"print({json.dumps(json.dumps(GEMINI_USAGE))})\n"
+    )
+    agy.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{agy.parent}:{os.environ['PATH']}")
+    for name, value in (("PWD", coord), ("GIT_DIR", coord / ".git"), ("GIT_WORK_TREE", coord)):
+        monkeypatch.setenv(name, str(value))
+    with dev_dispatch._outside_dir(coord) as empty:
+        assert dev_dispatch.verify_gemini_usage(empty, 10) == ["gemini-4-neon"]
+    cwd, pwd, top = json.loads(seen.read_text())
+    assert (pwd, top != 0) == (cwd, True), (cwd, pwd, top)
+
+
+def test_gemini_agy_group_is_killed_before_its_leader_is_reaped(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    signalled, reaped = [], []
+
+    def killpg(pgid, sig):
+        signalled.append((pgid, sig))
+        try:
+            os.waitid(os.P_PID, pgid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            reaped.append(pgid)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(dev_dispatch.os, "killpg", killpg)
+    case = gemini_case()
+    _, err = run_gemini(case, monkeypatch, capsys)
+    assert signalled and not reaped and "usage is not verified" not in err
+
+
+def commit_candidate(tmp_path, text):
+    worker = tmp_path / "worker"
+    (worker / "change.txt").write_text(text)
+    subprocess.run(["git", "-C", str(worker), "add", "change.txt"], check=True)
+    dispatch_commit(worker, "candidate change")
+    return subprocess.check_output(
+        ["git", "-C", str(worker), "rev-parse", "HEAD"], text=True
+    ).strip()
+
+
+def test_gemini_prompt_over_the_argv_bound_is_refused(gemini_case, monkeypatch, capsys, tmp_path):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    candidate = commit_candidate(tmp_path, "x" * 2000 + "\n")
+    monkeypatch.setattr(dev_dispatch, "GEMINI_PROMPT_MAX_BYTES", 1000, raising=False)
+    rc, err = run_gemini(case, monkeypatch, capsys, candidate=candidate)
+    assert_gemini_refused(case, rc, err, "argv bound")
+    assert not case.log.exists()
+
+
+def test_gemini_prompt_carries_candidate_base_and_diff(gemini_case, monkeypatch, capsys, tmp_path):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    base = case.argv[case.argv.index("--base") + 1]
+    candidate = commit_candidate(tmp_path, "candidate change line\n")
+    precheck, seen = dev_dispatch._gemini_precheck, []
+
+    def capture(db, context, policy):
+        seen.append(json.loads(context.prompt)["requested_outcome"])
+        return precheck(db, context, policy)
+
+    monkeypatch.setattr(dev_dispatch, "_gemini_precheck", capture)
+    run_gemini(case, monkeypatch, capsys, candidate=candidate)
+    assert candidate in seen[0] and base in seen[0] and "+candidate change line" in seen[0]
+
+
+def test_gemini_prompt_bound_is_zero_on_an_unknown_platform():
+    from tools import dev_dispatch
+
+    assert dev_dispatch.GEMINI_ARGV_BOUNDS.get("plan9", 0) == 0
+    assert dev_dispatch.GEMINI_ARGV_BOUNDS == {"linux": 120_000, "darwin": 900_000}
+
+
+def test_gemini_usage_auto_reaped_child_is_not_signalled(monkeypatch, tmp_path):
+    import signal
+
+    from tools import dev_dispatch
+
+    monkeypatch.setattr(dev_dispatch, "AGY_USAGE", ("/usr/bin/true",))
+    killpg = mock.Mock()
+    monkeypatch.setattr(dev_dispatch.os, "killpg", killpg)
+    previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    try:
+        with pytest.raises(ValueError, match="usage is not verified") as e:
+            dev_dispatch.verify_gemini_usage(tmp_path, 5)
+    finally:
+        signal.signal(signal.SIGCHLD, previous)
+    assert isinstance(e.value.__cause__, ChildProcessError)
+    killpg.assert_not_called()
+
+
+def test_gemini_review_auto_reaped_child_is_not_signalled(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    killpg = mock.Mock()
+    monkeypatch.setattr(dev_dispatch.os, "killpg", killpg)
+
+    def reaped(_wait):
+        raise ChildProcessError(10, "No child processes")
+
+    workers = hold_review_wait(monkeypatch, reaped)
+    case = gemini_case()
+    rc, _ = agy_run(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    assert (rc, payload["error"], state) == (125, "dispatch-error:ChildProcessError", "settled")
+    assert workers and all(call.args[0] != workers[0].pid for call in killpg.call_args_list)
+
+
+def test_gemini_untracked_file_written_by_another_process_is_not_blamed_on_agy(
+    gemini_case, monkeypatch, capsys, tmp_path
+):
+    case = gemini_case()
+    worker = tmp_path / "worker"
+
+    def another_reviewers_run(wait):  # not agy: a sibling slot writes in the worktree
+        (worker / "probe_slot_a.py").write_text("x = 1\n")
+        wait()
+
+    hold_review_wait(monkeypatch, another_reviewers_run)
+    rc, _ = agy_run(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    assert (rc, payload["error"], state) == (0, None, "settled")
+
+
+def test_kill_group_eperm_on_a_live_leader_is_raised(monkeypatch):
+    from tools import dev_dispatch
+
+    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    real = os.killpg
+    monkeypatch.setattr(dev_dispatch.os, "killpg", mock.Mock(side_effect=PermissionError(1, "x")))
+    try:
+        with pytest.raises(PermissionError):
+            dev_dispatch._kill_group(proc)
+    finally:
+        real(proc.pid, 9)
+        proc.wait()
+
+
+def test_kill_group_logs_when_the_group_is_already_gone(monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    proc = subprocess.Popen(["true"])
+    monkeypatch.setattr(dev_dispatch.os, "killpg", mock.Mock(side_effect=ProcessLookupError()))
+    dev_dispatch._kill_group(proc)
+    assert f"pid {proc.pid}" in capsys.readouterr().err
+
+
+def test_gemini_bucket_ids_keep_the_proving_id_past_the_bound():
+    from tools import dev_dispatch
+
+    buckets = [{"id": f"3p-{n}"} for n in range(32)]
+    buckets.append({"id": "gemini-5h", "remaining_fraction": 0.5})
+    reply = {"command": {"data": {"groups": [{"buckets": buckets}]}}}
+    assert "gemini-5h" in dev_dispatch._gemini_bucket_ids(reply)
+
+
+def test_gemini_usage_unwritable_temp_parent_is_the_refusal(monkeypatch, tmp_path):
+    from tools import dev_dispatch
+
+    boom = PermissionError(13, "denied")
+    monkeypatch.setattr(dev_dispatch.tempfile, "TemporaryDirectory", mock.Mock(side_effect=boom))
+    with pytest.raises(ValueError, match="usage is not verified") as e:
+        dev_dispatch._gemini_usage(SimpleNamespace(cwd=tmp_path), 5)
+    assert e.value.__cause__ is boom
+
+
+@pytest.mark.parametrize(
+    ("target", "exc", "code", "reason"),
+    [
+        ("event", KeyboardInterrupt(), 130, "agy-interrupted"),
+        (
+            "event",
+            sqlite3.OperationalError("database is locked"),
+            125,
+            "dispatch-error:OperationalError",
+        ),
+        ("settle_run", KeyboardInterrupt(), 0, None),
+        ("settle_run", sqlite3.OperationalError("database is locked"), 0, None),
+    ],
+    ids=["record-interrupt", "record-locked", "settle-interrupt", "settle-locked"],
+)
+def test_gemini_terminal_record_failure_still_settles(  # noqa: PLR0913 - one fixture each
+    gemini_case, monkeypatch, capsys, target, exc, code, reason
+):
+    from tools import dev_dispatch
+
+    real, fired = getattr(dev_dispatch, target), []
+
+    def once(*args):
+        if not fired and (target == "settle_run" or args[3] == "worker-result"):
+            fired.append(1)
+            raise exc
+        return real(*args)
+
+    monkeypatch.setattr(dev_dispatch, target, once)
+    case = gemini_case()
+    try:
+        rc = agy_run(case, monkeypatch, capsys)[0]
+    except KeyboardInterrupt:
+        rc = None
+    payload, state = worker_payload(case)
+    with closing_db(case.db) as db:
+        rows = db.execute("SELECT count(*) FROM events WHERE kind='worker-result'").fetchone()[0]
+    if rc == 0:
+        assert json.loads(case.stdout)["final_text"]
+    assert fired and (state, rows) == ("settled", 1)
+    assert rc == (None if isinstance(exc, KeyboardInterrupt) else code)
+    assert (payload["returncode"], payload["error"]) == (code, reason)
+
+
+def test_gemini_deadline_elapsed_during_admission_does_not_launch(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    clock = [1_000_000]
+    with closing_db(case.db) as db, db:
+        db.execute("INSERT INTO deadlines VALUES ('run', ?)", (clock[0] + 8,))
+    check, calls = dev_dispatch._check_candidate, []
+
+    def slow(*args):
+        calls.append(1)
+        check(*args)
+        clock[0] += 9 if len(calls) == 2 else 0
+
+    monkeypatch.setattr(dev_dispatch.time, "time", lambda: clock[0])
+    monkeypatch.setattr(dev_dispatch, "_check_candidate", slow)
+    rc, _ = agy_run(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]
+    assert (rc, payload["error"], payload["timed_out"], state) == (
+        124,
+        "agy-deadline-elapsed",
+        True,
+        "settled",
+    )
+
+
+def test_gemini_ignored_file_written_by_another_process_is_not_blamed_on_agy(
+    gemini_case, monkeypatch, capsys, tmp_path
+):
+    case = gemini_case()
+    worker = tmp_path / "worker"
+    (worker / ".gitignore").write_text("__pycache__/\n")
+    subprocess.run(["git", "-C", str(worker), "add", ".gitignore"], check=True)
+    dispatch_commit(worker, "candidate ignores pycache")
+    candidate = subprocess.check_output(["git", "-C", str(worker), "rev-parse", "HEAD"], text=True)
+
+    def another_reviewers_test_run(wait):  # not agy: a sibling slot's test run in the worktree
+        (worker / "__pycache__").mkdir()
+        (worker / "__pycache__" / "slot_a.cpython-313.pyc").write_bytes(b"cache")
+        wait()
+
+    hold_review_wait(monkeypatch, another_reviewers_test_run)
+    rc, _ = agy_run(case, monkeypatch, capsys, flags={"candidate": candidate.strip()})
+    payload, state = worker_payload(case)
+    assert (rc, payload["error"], state) == (0, None, "settled")
+
+
+def test_gemini_review_that_moves_head_fails(gemini_case, monkeypatch, capsys, tmp_path):
+    hold_review_wait(
+        monkeypatch, lambda wait: (dispatch_commit(tmp_path / "worker", "moved"), wait())
+    )
+    case = gemini_case()
+    rc, _ = agy_run(case, monkeypatch, capsys, {"model": "gemini-4-neon-xhigh"})
+    payload, state = worker_payload(case)
+    final_text = json.loads(case.stdout)["final_text"]
+    assert (rc, state, final_text) == (125, "settled", "")
+    assert payload["error"] == "reviewer worktree HEAD must equal --candidate"
+    assert (payload["route_verified"], payload["observed_model"]) == (False, None)

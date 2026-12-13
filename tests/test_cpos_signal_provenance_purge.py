@@ -195,6 +195,7 @@ def test_t_accept_and_t_publish_6_tree_purge(tmp_path: Path, monkeypatch: Any) -
     in2.mkdir()
     for src, dst in (
         ("1.response.md", "r.md"),
+        ("1.request.json", "req.json"),
         ("1.review.json", "rev.json"),
         ("1.signal_authority.json", "sa.json"),
     ):
@@ -208,6 +209,9 @@ def test_t_accept_and_t_publish_6_tree_purge(tmp_path: Path, monkeypatch: Any) -
         sha256=hashlib.sha256((in2 / "r.md").read_bytes()).hexdigest(),
         source_hashes={"s.txt": hashlib.sha256(b"Src.").hexdigest()},
         upstream=up_dr,
+        origin_request=HandoffInput(
+            path="req.json", sha256=hashlib.sha256((in2 / "req.json").read_bytes()).hexdigest()
+        ),
         review=HandoffInput(
             path="rev.json", sha256=hashlib.sha256((in2 / "rev.json").read_bytes()).hexdigest()
         ),

@@ -219,8 +219,16 @@ add(
 )
 
 npmuse = {
+    "@animate-ui/react": (
+        "Provides the Animate UI context mounted by both app entries through "
+        "`web/src/motion/MotionRoot.tsx`."
+    ),
     "@untitledui/icons": (
         f"Icons: imported in {web_files('@untitledui/icons')} files under `web/src/`."
+    ),
+    "motion": (
+        "Provides the Motion configuration and reduced-motion setting for both app entries "
+        "through `web/src/motion/MotionRoot.tsx`."
     ),
     "react": f"The interface: imported in {web_files('react')} files under `web/src/`.",
     "react-aria-components": (

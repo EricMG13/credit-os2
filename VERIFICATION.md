@@ -4,6 +4,53 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-13 — /dev routing v2: S2 Gemini reviewer stack (#632 `e1244231e`, #633 `fd42ae798`, #639 `60ba1a784`)
+
+- **Scope:** `tools/dev_dispatch.py`, `tools/dev_ledger.py` and their tests. Covers Gemini (`agy`) reviewer admission and the usage proof, the launch running outside every checkout, process-group cleanup, and the ledger's overrun refusal. The stack was split three ways because of the 800-line cap (D755).
+- **Reviews:**
+  - Pre-merge triad on round 3: Fable PASS and Neon PASS. Astra FAIL, with one Medium: killpg after an auto-reap when SIGCHLD is ignored.
+  - `/code-review` (high) found 2 Medium and 5 nits, all fixed in #639. Astra's re-check of that change passed.
+  - `/security-review` (`mx-adversary`) found nothing High or Medium at confidence 8 or above.
+  - Rulings: D747 (finding F withdrawn), R-2 and D753 (no worktree listing or post-run status check; `_check_candidate` is the post-run check).
+- **Gates:**
+  - #633 (`3c933a18`) and #639 (`51220534`) were updated from `main` by merge commits, and their gates re-ran there: pytest (dispatch, ledger and route) passed 291 and 297, and `quality_gate.py` with and without `--checks security` found 0.
+  - #632 merged at its reviewed head `bcbe9285` without that update. Its base was `4c94c372`, and `main` had gained only #630 (web) and #634 (VERIFICATION.md). Its gates ran on `bcbe9285`, not on the merge result.
+  - Every Fable and Astra probe exits 0.
+  - CI on #639 had one flaky web shard, which passed on re-run.
+- **Ledger:** these coordinator lines replace the cloud session's lines in the #632 and #633 bodies (S2.2 and S2.3, written before rounds 2–4). Fix rounds are above 2. Round 3 was owner-directed (D732) and round 4 owner-authorised (D753).
+  - task=S2.632 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
+  - task=S2.633 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
+  - task=S2.s2d agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
+- **Not verified:**
+  - The real agy CLI: the envelope shape, whether `model` is ever emitted, and what `--mode plan --sandbox` enforces.
+  - killpg and EPERM behaviour on Linux.
+  - A real SIGCHLD=SIG_IGN review run.
+  - The slow and live suites.
+  - Lows parked for the end batch.
+
+## 2026-12-12 — /dev routing v2: S1 (#627, merged `f58d3cc07`) and S2.1 (#628, merged `80259451d`)
+
+- **Scope:**
+  - S1 is docs and config only: one routing table in the dev-coordinator spec, the D623–D637 and D688 ruling, and xloop removed from the live rule files.
+  - S2.1 is the ledger's `valid_route` change for D625 and D499, in 30 lines.
+  - Ledger run `dev-routing-v2-*`. The plan and spec are kept in the coordinator's ignored folder.
+- **Reviews:**
+  - S1: Codex `gpt-6.2-sol` high docs review. It passed on `3e884931`. On the D688 change it failed `2ea6ede7` with one Medium, and the fix passed a scoped re-review on `f57c21d9`.
+  - S2.1: reviewed with the S2 stack; its single assertion change (D649) is named in the PR body.
+  - `/code-review` was not run on either; a session cannot start `/ship`.
+- **Gates:**
+  - S1: `tests/test_repo_rules.py`, 33 passed; quality gate, 0 lines in scope.
+  - S2.1: the S2 targeted suite.
+  - CI: 20 of 20 check runs passed on both merged heads, `f57c21d9` (#627) and `0010838b` (#628).
+- **Ledger:**
+  - task=S1.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
+  - task=S1.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
+  - task=S1.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y (D688, owner answer applied after the S1.1 and S1.2 caps)
+  - task=S2.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
+- **Not verified:**
+  - S1's links were checked with a slug script, not GitHub's renderer.
+  - The S1 cloud build's own route was not recorded beyond the PR body.
+
 ## 2026-12-12 — The traced paragraph, row or figure keeps a quiet tint (PR B, `claude/trace-tint`)
 
 - **Scope:** while a sources drawer is open, the control that opened it reports `aria-expanded="true"` and its owner (`data-trace-item`: one paragraph, row or figure) eases to `--color-action-subtle` over 200 ms `cubic-bezier(.2,0,0,1)` (desktop widths, motion allowed), clearing on close. Hosts: findings (`ReportContent`), Modules and MetricGrid through the shared `useFindingsTrace`, and `PublishedTrace`; each records the opener's `useId` and shares it through a small context. LocalTrace, library and model pages out of scope. Owner D617 (held tint plus aria-expanded); design-system.md row *Traced paragraph, row or figure*. Stacked on PR A (#629); kept whole over the 800-line cap (D669).
@@ -478,13 +525,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Perf harness (D375):** the miss benchmark held its 22 decoded replies, so a 25–28 ms generation-1 GC pause fell inside timed requests (about 60 ms on CI). It now checks and drops each reply (`877a5cd8d`); the requests, checks and 50 ms budget are unchanged. Local rebuilt p95 18.8 ms, budget test 3/3. The web overlaid-trends test has a 15 s timeout (`0d06c9570`).
 - **Ledger:** W5 integration agent=mx-feature fix-rounds=6 gates-first-pass=n. Fix 3 followed an `mx-autonomous` plan. Fixes 4–5 were under owner ruling D348 and the coordinator's reading D350, and fix 6 under D351 and D357. The perf and `/code-review` fixes are not counted as rounds.
 
-## 2026-12-06 — Coverage Workbench Redesign Wave 6 companions, global shell `⌘K` search & live browser/Impeccable proof (`feat/cov-w6d-global-shell-search`, base `#559` `e656cbc92`)
-
-- Scope: Persistent `⌘K` header trigger, expanded `CommandPalette` (Issuers on `/` and `/?tab=evidence`, Coverage presets/metrics, Watchlists, Saved Views, Signal headlines via `/signal/api/snapshot?format=2`, Evidence Hub `/?tab=evidence`), degraded-results status banner + `/signal/api/snapshot` `401` session watch, and `.cs-filter-bar > div` `11rem` min-width Impeccable fix (`782` LOC).
-- Reviews: `mx-architect` PASS (`0H/0M`); `mx-precise` Round-1 scoped re-review PASS (`0H/0M/0L/0I`).
-- Live browser & Impeccable: `docs/design/preview/check-render.cjs` 36/36 PASS on `/report/r1`, `/coverage`, `/signal` (`1440`/`1280`/`1024` × `light`/`dim`/`dark` + `--stress light`); live `browser` subagent (`Model: "flash"`, host-verified `http://127.0.0.1:8765`, `final_step_100.png` + `final_step_111.png`) PASS across `/` (6 issuers, 5-chip `R/F/C/M/S`, `11rem` filters, `⌘K`), `/?tab=evidence` (6 PDFs, `176px` `Issuer` dropdown, `⌘K` Issuers), `/report/r1` (Overview 3-col cockpit + `ScopedSignalStrip`, `CapitalStructureView`, `CP-2` Scorecard), `/signal` (`Split pane` + `RunChangesRail`), `/coverage` (`0` `GET /connected/coverage`, `0` `GET /connected/snapshot` on `/`, `/?tab=evidence`, `/coverage`, `0` console/HTTP errors); `npm --prefix web run proof:connected` 2/2 PASS (Chrome + Edge) on final committed HEAD.
-- Gates: targeted Vitest 41/41 (`538/538`), `theme.test.ts` 74/74, `EvidenceHub` + `LibraryIndex` 7/7; `eslint`, `prettier`, `typecheck`, `audit` (`0`), `knip` (`0`), `duplication` (`2.83%`), `build`, `test:scripts` (`120/120`), `test:file:gates`, `classes.test.mjs` + `connected-proof-coverage.test.mjs` `25/25`, `fallow@3.51.0` `0`, `quality_gate` `0`, `test_repo_rules.py` `33/33`. Not verified: populated Signal stories & CP-1 debt-stack/maturities sub-tables in live demo (covered by unit tests); full 4-shard Vitest `--coverage` runs in CI.
-
 ## 2026-12-07 — Signal S2 integration (#549–#556)
 
 - **Scope:** one integration PR (D276) merging #556's head (the stack #549–#555) over main `4bff29625`, after #567, #568 and #569. It carries owner decisions D-PR-29 and D-PR-37 to D-PR-43 from the previous PR manager's reconciled candidates.
@@ -535,13 +575,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Checks:** Baseline 109 Python and 14 web cases. Follow-up 103 Python cases, scoped quality and clean build. Fable 5.2 Medium re-reviewed the follow-up with zero High or Medium findings.
 - **Browser fidelity:** Signed-in offline Chrome 158 at 1280×900 returned one Northbridge fixture for each separately applied filter, Negative and Watch positive. The authored 2.25x remained visible. Zero scoped Impeccable findings. Follow-up receipt SHA-256 `88f73e27c96b2cbe58e7343a294432bd0cec03911a52f615b9884de5132a7ede`.
 - **Not verified:** other browser profiles, hosted CI, and merge.
-
-## 2026-12-06 — Coverage Workbench Redesign Wave 4 live browser & Impeccable proof (`feat/cov-w4d-browser-proof`, base `#491` `7592b6d10`)
-
-- Scope: Wave 4 Monitor & Screener live acceptance (`PR 4A-1`..`PR 4C-2`, `#473`–`#491`) on `/coverage?workbench=1`, plus 5 Impeccable visual/UX polish fixes (`WorkbenchBentoCard` single-visible-child full 12-col span hiding no-op `Expand`, opaque `bg-surface-card` `IssuerInspector`/`TraceDrawer`, `whitespace-nowrap` tranche maturity + stacked `Peers` heading, `ScopeBar` `items-end` baseline alignment, grouped `MonitorSummary` header actions).
-- Live browser & Impeccable: `npm --prefix web run proof:connected` 2/2 PASS on candidate code commit `ba10d2dd4` (`proof-artifacts/run-zL7fTn`, Google Chrome 158.0.8127.108 + Microsoft Edge 158.0.4370.61; exercises connected upload/submit/report + `/coverage`); `docs/design/preview/check-render.cjs` 9/9 PASS on `/coverage?workbench=1` (`1440`/`1280`/`1024` × `light`/`dim`/`dark`, plus 3/3 `--stress light`); live `browser` subagent (`Model: "flash"`) PASS on `/coverage?workbench=1` across 6 seeded issuers (`Industrials` & `Telecoms` + RV book), KPI Ribbon, Summary Table (no Expand), Filter Drawer (4 tabs + chip + Clear all), Issuer Inspector (opaque surface in Light/Dark, single-line dates, stacked Peers) + Trace Drawer (layered `Escape`), Expand/`Escape`, Screener (`Issuers`/`Instruments`, 5 Column Packs, sort, checkboxes, Export CSV), `1440`/`1280`/`1024` pinned auto-stacking, Light/Dim/Dark, `0` console/network errors, `0` raw `CP-*` leaks outside Trace.
-- Gates: workbench + `linkStyle` Vitest 45/45; `typecheck`, `eslint`, `prettier`, `knip`, `duplication`, `build`, `classes.test.mjs` 23/23, `fallow@3.51.0` 0, `quality_gate --checks all` & `--checks security` 0, `tests/test_repo_rules.py` 33/33 PASS.
-- Not verified: `prefers-reduced-motion: reduce` media emulation (`page.emulateMedia` unavailable in browser sandbox); populated `Credit Score × Valuation` cell click (seeded demo had no reference-linked coordinates); `browser` / `check-render.cjs` were run on the pre-R1 polish build (`4e268f7e0`, whose lone-card `Expand` suppression in `ba10d2dd4` is verified by `MonitorBentoRow3.test.tsx`); full weekly CI suite.
 
 ## 2026-12-07 — Signal S1.1c–S1.3 integration (#514–#532)
 
@@ -608,15 +641,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Ledger:** #461 three earlier rounds (`mx-autonomous` then `mx-feature`; first gate result unknown). #505 agent=mx-feature fix-rounds=2 gates-first-pass=y. D-W2-06 agent=mx-feature fix-rounds=1 gates-first-pass=y. D287 agent=mx-feature fix-rounds=1 gates-first-pass=y.
 - **Not verified:** browser proof of the Coverage journey (no UI in this PR); full suite (weekly CI).
 
-## 2026-12-06 — #477 coverage vocabulary registry (T1)
-
-- **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
-- **Review:** `mx-precise` found one Medium (`legacy:` metric resolution), fixed and re-reviewed in round 1. The round-2 pre-merge review found two Mediums, fixed and re-reviewed, plus Low findings fixed in the same round. Basis-point units for `bench.*` follow ruling 1.5. The PR review also records first-round tests were not fully red-before-code.
-- **Historical evidence:** the earlier integrated tree `a29303b8947c085ef10666404726140e8e7f7777` against `40e845998c445eaea57a686cb2ac1647cfbbe3d9` had 247 targeted tests, five import contracts kept, and zero quality-gate findings. Its checks are not attributed to this candidate. CI had 16 successful checks on earlier candidate `862fdb55a`.
-- **Current integrated candidate:** base `f427fb37d4e02e3dc382188a48a04f631fc95d25`. Clean-environment targeted tests: 247 passed. `lint-imports`: 5 kept, 0 broken. Scoped quality gate: 0 findings in 24 changed files, 4,649 lines in scope.
-- **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
-- **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
-
 ## 2026-12-07 — S1.0a: Credit Intelligence ruling installation and #510 handoff
 
 - **Historical completion:** commit `99c485f2730a6e4c41212e0b72b998f9c00744a6` on `feat/ci-s1-0a-rulings` installed the approved Credit Intelligence rulings/draft and added the seventh delivery exception (one modified `AGENTS.md` line). Primary `.superpowers/dev.sqlite`, run `credit-intelligence-2026-12-05-f9668188`, event `decision:s1-0a-done` linked to `s1-0a-review`: `mx-scaffold` build, `mx-feature` review, zero fix rounds, gates first-pass, 493 changed lines and 82 post-commit tests passed; both attempts settled at zero.
@@ -637,34 +661,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Historical provenance:** source PR head `807c88378082a6abca4295e7684ba10e3119542a` is based on `44375070494960fd5faef04670fcda55a9aa76e9`. The S1.1 ledger event `decision:s1-1-done` records the whole three-branch S1.1 slice (18/18 probes, all gates green); that umbrella history is not attributed as #512-specific candidate evidence. The reviewed staged payload includes the approved Unicode repair and D-PR-28/29 behavior and oracle additions.
 - **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
 - **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
-
-## 2026-12-06 — PR #475 Lows fixed: unclosed-comment faults, gap words, launcher readers, linear regexes (PR #492)
-
-- **Scope:** all three round-2 Lows of #475 and the four still-live pre-merge Lows (H5 vs launcher readers, gap words, two quadratic parser paths, parity BOM and split), test-first; base main `98841085`, merged with main `7a04db8b` (no overlap), candidate `d8783254`. Owner decisions left open: governance (`fallow` pin 3.8.1 in the audit bundle and ruling vs 3.51.0 in CI; no D-02/D-03 record behind `docs/TODO.md` #17) and H4a scope (`prior_metric` ±7-day fallback applies to every ISO-dated period).
-- **Fidelity check (presentation):** real Chromium on a dev build of the candidate, snapshot patched with `parse_source`/`forecast_register` output for two fixture handoffs (not read from disk): Evidence draws the unclosed-comment diagnostic once, straight after its paragraph, one anchor id, no duplicate-key warning; the Forecast scope tile and the Evidence register draw "may be incomplete" (tile in reader words, no line number). Bullet threshold, bridge and Coverage wordings checked by vitest/pytest only.
-- **Reviews:** `/advisor` on the plan and on Task C (all accepted: shared-file tasks sequential, `_t2ds_rows` fail-open kept, both regex copies, every gap site). `mx-precise`: C3 and B clean; A+C1/C4 2 Medium (register "is incomplete", source line on Forecast) and C2 1 High + 1 Medium (edge map must stay strict, bridge rewrote the gap word), all fixed and re-reviewed clean. `mx-architect` pre-merge (Fable): 0 High, 2 Medium (bullet threshold rewrote "Not applicable", the paid-verdict test missed the verdict), fixed in `d8783254` and re-reviewed clean. `/code-review` (high): two of six nits were fixed in `3ba76a14`; the remaining four are queued below. No `/security-review` (not sensitive code).
-- **Checks:** quality gate 0 findings; pytest targeted 505 passed, `test_cpos_launch*` + register scope 1499 passed 1 skipped; vitest targeted 316 files / 3514 tests passed; web lint, format, typecheck, knip exit 0.
-- **Ledger:**
-  - Fix A (raw start, register warning): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - Fix B (unique keys, one anchor): agent=mx-feature fix-rounds=0 gates-first-pass=y.
-  - Fix C1+C4 (launcher `\|` rows, parity BOM/split): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - Fix C2 (stated-gap words): agent=mx-feature fix-rounds=2 gates-first-pass=y.
-  - Fix C3 (linear regexes): agent=mx-feature fix-rounds=0 gates-first-pass=y.
-  - Fix code-review nits (cited threshold reason screened; `registerFault` for a register lost before its heading), `3ba76a14`: agent=mx-feature fix-rounds=0 gates-first-pass=y; `mx-precise` re-review clean.
-  - Fix pre-merge Medium (bullet row sub-label drew the raw threshold cell, leaking a citation and a unit onto a gap; now direction only for a stated gap, value unchanged) plus a `read_model` `registerFault` pass-through test, test-first (sub-label test failed on `f00ebf2ee`): agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - Rounds 2–3: Fable 5.2 High found Table-view loss of gap category; `mx-autonomous` scoped the fix. Round 2 `9534b3d7`, round 3 `61af46c88`: agent=mx-feature fix-rounds=3 gates-first-pass=n. Final targeted Vitest: 14 passed; TypeScript, lint, Prettier, Fallow audit and pinned dead-code check exit 0. Browser: isolated Chromium `LegacyVisuals` with a source link showed the working Table with exact `5.0` and the readable authored gap text, with the citation screened. The standalone Table had no Evidence link and retained the full authored cell including the citation. A synthetic on-disk handoff in the connected CP-4 view showed its source drawer with the raw citation. Impeccable isolated renderer at 1280×720: 0 findings.
-- **Lows queued:** pre-merge L1 blank Period accepted after an edge-pipe row (`chart_issues` has no blank-Period check, older); L2 edge map draws a bare `Not supplied:` as a node (matches Python); L4 launcher passes BOM text to other checks; L5 `gapReason` alias now test-only; L6 Coverage counts `Not calculable:` as a gap but its fact keeps `gap: False`; L7/code-review wall-clock regex tests may flake; code-review: a second truncated register section gets no warning; Evidence's fault-only register block has no visible heading; display-only narrow gap words in `RunCharts.tsx`, `figureData.ts`, `coverage_periods.py`; naive `|` splitters in `credit_snapshot.py`, `credit_snapshot_workbook.py`, `confidence.py`; `<!--` shows as a font ligature in the Evidence raw block.
-- **Earlier fidelity check:** confidence-review, rewrite-tournament, `/sweep`, Impeccable and `adversarial-reviewer` skills were absent in the original cloud run; GitHub reuse search was skipped (bug fixes); the original browser check fed a patched snapshot, not handoffs read from disk.
-- **Integrated checks:** on the tree integrated with main at `40e845998c445eaea57a686cb2ac1647cfbbe3d9`, 470 targeted Python tests and 110 focused Vitest tests passed; the quality gate reported zero findings. `npm run build` and `npm run proof:connected` passed in Chrome 158.0.8127.108 and Edge 158.0.4370.61 (one connected workflow proof case passed in each browser). Proof output: `proof-artifacts/run-lu7viC`.
-- **Not verified:** integrated CI and the full or slow test suites.
-
-## 2026-12-06 — #465, #560 and #561: CP-2A designates the downside and CP-2G copies it
-
-- **Scope and ruling** [D1–D3](docs/rulings/2026-12-06-cp2a-downside-designation.md) require Control, exactly one stressed Downside and Sensitivity in marked T2DS.1; CP-2G copies the designated shocks under its marker, and the Downside page reads by header. #560 adds one warning when unreadable shocks prevent the check and keeps readable all-zero shocks silent. #476 delivered designation-first Coverage extraction.
-- **Owner-approved answer keys** `proof/handoffs/CP-2A.md` T2DS.1 designations, `proof/handoffs/CP-2G.md` shocks `0.20 / 0.05`, FY2026E `1.80x / 6.67x` and FY2027E `1.44x / 7.82x` by hand, and `tests/test_cpos_launch_tables.py` FY2027E `7.82x`. The owner-approved Coverage expectations in `tests/test_coverage_risk_answer_key.py` and `tests/test_coverage_risk_extractors.py` were hand-read from T2DS.4, s00 → s02 FCF `10.00 → -5.1250`, cover `3.10 → 1.40` and leverage `1.25 → gap`. The two 2024-09-30 TransDigm tables are outdated alternative-issuer evidence for table scope only.
-- **Historical and integrated verification** #465 `5208a414` passed 271 targeted Python cases, 33 Downside web cases and 16 hosted checks. The combined probe and targeted tests passed 111 at `faf2f704` against `f427fb37`. Offline Chrome and Edge at `6f77d86f` retained three synthetic Downside cases, written FCF `10.00`, `0.00` and `-5.1250`, and missing leverage versus zero (2/2, `proof-artifacts/run-XFr1rh/proof.json`). The Impeccable review passed with zero detector findings. `df4156fb` passed 199 Python, 26 web, the scoped quality gate and offline Chrome/Edge using synthetic handoffs. Its browser receipt SHA-256 is `2677034ed44b2a58ac661e2b7b194b89801a8a23eebd56b0589e54b2042205c5`. Earlier published integration `11ea467a` passed 16 hosted checks on its earlier base. [Exact scope in #561](https://github.com/EricMG13/credit-os2/pull/561).
-- **Run ledger** #465 `agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription`. #560 `agent=pr492_round3_writer fix-rounds=0 gates-first-pass=y` (TDD red intentional), Fable 5.2 High requested. `cp2a-budget: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; only the Lite instruction ceiling changed, to `697,746`. D-PR-10 authorized the follow-up and D-PR-12 the combined draft and 1,135-line size exception.
-- **Not verified:** live or paid CP-2A/CP-2G, the purpose report's T2DS.1 exhibit, the skipped retained historical case, the full suite, hosted CI for the #560 draft and the current integrated revision, or `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer` and `/security-review` for original #465. Original #465 recorded five open Lows (owner aware) covering unchecked all-`20%` shocks, a gap-labelled row with `—` shocks counted as a scenario, `Downside` accepted on `0 | —`, `0/0` Sensitivity passing, and case-insensitive designations. [Original #465](https://github.com/EricMG13/credit-os2/pull/465) and [#560 follow-up](https://github.com/EricMG13/credit-os2/pull/560).
 
 ## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
 
@@ -912,13 +908,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Ledger:** `renderer-handoffs-H1`: agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y.
 - **Not verified:** Full weekly pytest suite; live LLM generation runs (offline retained fixtures only).
 
-## 2026-12-06 — Align Gemini / Antigravity `mx-*` agents and `GEMINI.md` (`chore/align-gemini-mx-agents`)
-
-- **Scope & base:** Base `origin/main` `b023b4623`. Aligned `GEMINI.md` (24 lines) and `.agents/agents/mx-*.md` with official Gemini 4 model names & target efforts in descriptions/rules, valid Antigravity YAML `model:` tiers (`mx-scaffold: flash`, `mx-feature`/`mx-precise: pro`, `mx-invariants`/`mx-autonomous`/`mx-adversary`/`mx-advisor`/`mx-architect: inherit`; no `effort:` key), unchanged `tools:` allowlists, `mx-advisor` `cross-task risks`, narrowed `mx-adversary` trust-boundary scope, `mx-architect` dev-leading-docs scope, and 2026-12-01 ledger/`21st.dev` rules. Overlap check across all 18 open PRs (`#438`–`#456`): 0 files overlapping `GEMINI.md`, `.agents/**`, or `VERIFICATION.md`.
-- **Gates & reviews:** Clean `env -i` `pytest tests/test_repo_rules.py tests/test_gemini_hooks.py -k "not test_hook_ignores_eslint_ignored_web_file"` (54 passed, 1 deselected, exit 0); `quality_gate.py --base origin/main` (0 findings, exit 0); `yaml.safe_load` schema/tool probe (exit 0); `mx-advisor` critique applied; `mx-precise` Spec PASS / Quality PASS (0H/0M/0L); `mx-adversary` trust-boundary audit PASS (0H/0M/0L/3I); `confidence-review` complete (`rewrite-tournament` and `/sweep` N/A for config/prose).
-- **Ledger:** `align-gemini-mx-agents`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
-- **Not verified:** GitHub CI and `mx-architect` whole-branch completion waived on owner's explicit `"no ci just merge"` / `"merge"` instruction; `/code-review` and `/security-review` (absent on Antigravity); `test_hook_ignores_eslint_ignored_web_file` (`web/node_modules` absent in fresh worktree); Antigravity runtime subagent YAML loader.
-
 ## 2026-12-06 — Credit Intelligence Slice 1 Milestone (`S1.0a`–`S1.6c`, `feat/ci-s1-6c-milestone-polish`, candidate `a5b0ee797`, base `origin/main` `f96681886`)
 
 - Scope: Offline synthetic verification (USD 0 live provider spend; `BAMLC0A0CM` OFF by default). Covers Signal v12 schema, vendor-email entitlement/revocation (`Vendor login`), 7-column `MarketTable`, server-backed feed window/market filters, watchlists/Coverage authz, Briefings (`Pulse`, `Focused Research`, withheld revocation), CP-OS provenance purge, and live `policyEpoch`/AI-on pagination reconciliation.
@@ -941,3 +930,66 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - T1 `Explore.md`: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role; no sandbox refusal, so no Sonnet fallback) fix-rounds=0 gates-first-pass=y (A6 could not run in the Codex sandbox; the coordinator ran it on the candidate, first pass)
 - K5 (after owner O4, D604 option a; global copy SHA-256 `621d9b20…458e69`, the same as the repo file): K5.1 drift command exit 0. K5.2 an `Explore` dispatch reports Haiku 5.5 (`claude-haiku-5-5`), and its transcript's assistant turns carry that model. K5.3 its tools are Read, Grep, Glob plus the host's report-only SubagentHandback: no Write, Edit or Bash, and Grep and Glob are present.
 - Not verified: cloud sessions' override of the built-in; Haiku's recall on this repo; the `haiku` alias through the configured gateway.
+
+## 2026-12-12 — Motion S0a: go/no-go spike and frame-sampling probe (`claude/motion-s0`, base `origin/main` `164cad75b`)
+- **Scope:** `motion` 14.14.0 and `@animate-ui/react` 2.5.1 pinned; `web/src/motion/` (tokens, print rule, `mountInitial`, probe page); `web/scripts/motion-probe*.mjs`. Nothing in the product imports Motion yet (S0b). about 1703 changed lines without the lock at the final head (1,419 before the review fixes and the ruling file): a recorded cap exception (D727).
+- **Spike:** GO (D729). CSP: zero violations and no `<style>` added for layout, `layoutId`, exit, custom property and Disclosure in served and `file://` forms. The closed Disclosure stays mounted and is exempt from the at-rest check (D719). Print and at-rest pass. Reduce: first paint still with `mountInitial` (D723); D724 semantics.
+- **Gates:** probe tests 22 passed; `mountInitial` vitest 2 passed; tsc, eslint, prettier, knip, build, `file-check.mjs`, `bundle-split`/`policy` tests (6 passed), quality gate and `--checks security` 0 findings. `--print` exit 0 both forms; `--reduce` exit 0 except a first-frame sampling race in 2 of 6 runs (D729, fixed in S0b).
+- **Reviews:** Sol xhigh and `mx-precise` on the spike; after both fix rounds all 11 findings fixed (both reviewers). Sol re-review raised a new Medium (default exit check accepts another element's fade, D749): owner moved it to S0b with D729 and a symlink entry-guard Low.
+- S0a: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (round 2 the root-cause round: `mx-autonomous` plan, fresh Sol writer). Gap (D770): S0a's Codex writers and reviewers were launched with `codex exec` directly, not through `tools/dev_dispatch.py`, so no ledger attempt records their resolved routes; requested routes only.
+- **Pre-merge (D539):** Fable 2 High (Fallow entries; audit requirements table lacked the new packages), fixed in an owner-authorised extra round (D758, `07973196b`; audit pin rows 57, npmd 12). Astra 2 Medium (moved to S0b by the owner, D758) and Gemini 1 Medium (D759), all in the detector. `/code-review`: the dependency record now lands in this PR (`docs/rulings/2026-12-12-motion-dependencies.md`; bundle rows measured in S0b).
+- Not verified: product-entry CSP with `MotionRoot` mounted and bundle budgets with Motion imported (S0b); the tarball-reading row was done in the spike, not re-read at pre-merge.
+
+## 2026-12-13 — QA root-cause S1a/S1d: launcher host mode and register scope (#636, merged `ddf67dc45`, head `9280c8857`, D791)
+- **Scope:** host mode for every module of the three pathways, `HOST_READING` for absent tools, run-local `--register-scope`, judged-instruction scope (`owners/cpos_launch*.py`, `cpos.py`). Ruling `docs/rulings/2026-12-12-qa-root-cause.md` (D696 row added).
+- **Reviews:** task review Sol xhigh + slot B; pre-merge (D539) Fable pass, Neon pass, Astra 2 Medium fixed under D756 (fix round, root-cause round), re-reviews Sol xhigh and Neon pass; `/code-review` 2 nits withdrawn (already refused in `prepare()`). Size overrun accepted (D752, D772).
+- **Gates:** named tests 371 passed; `tests/test_cpos_launch.py` 1,432 passed, 1 skipped; quality gate and `--checks security` 0 findings; CI 20 of 20 on `9280c8857`.
+- task=S1a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=S1d agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n
+- task=PR636-premerge agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- Not verified: no live host run on this head (B0 runs use the driver, #637); browser proof not owed (no analyst-visible change).
+
+## 2026-12-13 — QA root-cause S1c: signature scan (#638, merged `10f26b657`, head `0c0176a6e`, D793)
+- **Scope:** `tools/qa_signature_scan.py`, an offline scan of retained runs for the six fault signatures used by the baselines and pass rule D-C3.
+- **Reviews:** task review (two gaps parked, D702); pre-merge Neon 1 High + Mediums, Astra 3 Medium, Fable 1 Medium, fixed and re-reviewed clean; owner's extra (third) round D771 for three `/code-review` scan-logic findings, slots A and B pass. Parked: S4 compaction count (answer-key change), base-scenario rows (D776). Size accepted (D771).
+- **Gates:** 58 tests passed; quality gate and `--checks security` 0 findings; 70-run corpus parity with the base except the intended S2 change; CI 20 of 20.
+- task=S1c agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n
+- task=S1c-pm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y
+- Not verified: runs with several deliveries or several request folders per module (none retained).
+
+## 2026-12-13 — QA root-cause S2: search fallback, tool text, unlisted-model context guard (#641, merged `a6a7c1754`, head `18fb30d7a`, D794)
+- **Scope:** `model/handoff.py` all-words search fallback and tool text, `model/copilot.py` limits, `copilot_adapter.py` context guard (D760). Astra's prompt-only-limit Medium ruled no change (D769).
+- **Reviews:** task review one fix round, then pass; pre-merge Fable and Neon pass.
+- **Gates:** named suite 417 passed; `-k search` 308 passed; quality gate and `--checks security` 0 findings; reviewer probes exit 0; CI 20 of 20 after re-running two web-test timeouts unrelated to the diff.
+- task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
+- task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- Not verified: the search and compaction contracts are proven offline only (spec Limits).
+
+## 2026-12-13 — Motion S0b: MotionRoot, policy scan, probe fixes, S0 docs (#644, head `683bde3e9`, base `1e3e63113`)
+- **Scope:** `web/src/motion/` (`MotionRoot`, tokens, setup), `web/scripts/motion-policy*.mjs` and `motion-probe*.mjs`, `connected-proof.mjs`, DESIGN.md and design-system.md S0 rows, the bundle table in `docs/rulings/2026-12-12-motion-dependencies.md`. No product screen animates yet. 2,298 changed lines without locks (799 frozen answer key `f4335882d`, 1,499 the rest): one PR under D799.
+- **Reviews:** task review Sol xhigh and `mx-precise`; fix round 1, then the root-cause round (`mx-autonomous`). D811 parked M3/M4; D539 pre-merge Fable FAIL (1 High), Astra FAIL (4 Mediums), Gemini PASS; D815 final pass for F1/W1/W2/W4; owner-directed pass for `/code-review` 4–7 (`683bde3e9`), `mx-precise` PASS. Impeccable: detector clean, reduce lands every scene at frame 1. Parked Lows in the Motion end batch.
+- **Gates:** CI 20 of 20 on `683bde3e9`; test:scripts, vitest, typecheck, lint, Fallow, duplication, prettier, quality gate and `--checks security` exit 0; answer key unchanged; `--reduce` probe 10/10 (D729) and 5/5 on the final head; default probe 14/15 (stagger one-frame tolerance, D823).
+- task=S0b agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (plus final pass D815 and an owner-directed pass; launched through `tools/dev_dispatch.py`, D770)
+- Not verified: D740/D741 theme and recording checks (nothing in the product animates yet); measured spring settle time (D819 open); stagger tolerance (D823 open).
+
+## 2026-12-13 — QA root-cause S3: replay refusal and origin sources (#645, merged `650aea79f`, head `0e8b6cc6a`, D827)
+- **Scope:** `owners/cpos.py` retained-replay refusals (`cpos_retained_self_source`, `cpos_retained_sources`, `cpos_retained_origin`), new `owners/cpos_retained_origin.py`, compaction only from a pinned note (D802), `module_compaction` passed to delivery (read from S8). 1,316 changed lines (src 295, tests 1,017), accepted by the owner (D804).
+- **Reviews:** task review A (Sol xhigh) and B (Neon): fix round 1, then the root-cause round; `mx-adversary` pass; pre-merge Fable pass, Astra and Neon pass after the D808 round; D816 pass closed the `symlink/..` manifest-base regression; `/code-review` and `/security-review` nothing at Medium or above. Parked to the end batch: an origin requirement on the responses-manifest route and sealing `request_sha256` in `review.json` (follow-ons to the D786 and D787 fixes), and the D806 Mediums.
+- **Gates:** quality gate, `--checks security` and `lint-imports` exit 0; frozen answer key unchanged; 1,416 affected tests passed; four CI-only failures fixed fixture-only under D785; CI 20 of 20 on `0e8b6cc6a`; mutation 320 killed, 31 survived (message-text or equivalent).
+- task=s3-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
+- task=s3-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=5 gates-first-pass=n
+- s3-t1 rounds 3-5 were owner-authorised (D808, D816).
+- Not verified: Windows `normpath`; a directory swapped for a symlink during the pinned read; a live provider executor; delivery drawing `module_compaction` (S8); 46 mutants unchecked.
+
+## 2026-12-13 — QA root-cause S1b: host Codex driver pre-merge and live rounds (#637, merged `ba1068c7c`, head `83a3f2646`, D845)
+- **Scope:** `tools/host_codex_driver.py` and its tests and fixtures; `tools/bandit-baseline.json` adds `tools/host_codex_driver.py` (`B108` 1, `B404` 1, `B603` 2: the driver's subprocess calls and its per-call temp folder); ruling rows in `docs/rulings/2026-12-12-qa-root-cause.md`. Owner rulings applied: D730, D756, D780, D792, D803, D812, D814, D818, D820, D822 (best-effort event audit, the live-verified profile enforces; command-text paths logged as suspects).
+- **Reviews:** task review Sol xhigh and Neon pass after rounds; `mx-adversary` no High or Medium; pre-merge Fable pass, Astra and Neon through the D756 cycle and D780; `/code-review` nits applied; `/security-review` no High or Medium; re-reviews 4 to 13, the last two pass. Answer-key edits only as D780, D798, D814, D821 and D822 authorised.
+- **Gates:** 415 tests passed; quality gate and `--checks security` 0 findings; frozen probes pass; 18 live events files pass `--check-events`; CI green. Live retest on the candidate: B0-ARCC CP-0 attempts 1 to 3 with no driver failure (one D812 call accepted as unresolved); B0-TDG and B0-CZR passed the driver on `8d732eae7`.
+- task=S1b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=n
+- task=S1b-pm-fix agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S1b-d792 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S1b-live2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S1b-d820 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- task=S1b-d822 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- S1b round 3 was owner-authorised (D730).
+- Not verified: shell-audit evasion classes parked under D748, D750, D810 and D818; CP-8 offline only (refused, D780); no scorer reads `truncated_unresolved` or `outside_path_suspects` yet; Neon reviews launched by hand through agy.
