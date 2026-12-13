@@ -137,7 +137,7 @@ DENIAL_SUFFIX = re.compile(
 DENIAL_PREFIX = re.compile(r"(?:zsh(?::\d+)?: )?operation not permitted: (.+)", re.IGNORECASE)
 DENIAL_LINE = re.compile(
     r"(?:^|[:\]]\s+)(?:operation not permitted|permission denied)"
-    r"(?:\s+\(os error \d+\))?(?:$|:\s+)",
+    r"(?:\s+\(os error \d+\))?(?:$|[:,]\s+)",
     re.IGNORECASE,
 )
 PYTHON_TEMP_WARNING = re.compile(
@@ -155,6 +155,7 @@ TOOL_PATH = rf"(?:{'|'.join(TOOL_DIRS)})/[A-Za-z0-9][A-Za-z0-9._+-]*"
 TOOL_EXECUTABLE = re.compile(TOOL_PATH)
 PYTHON_INTERPRETER = re.compile(r"(?:/usr/bin/)?python(?:3(?:\.[0-9]+)?)?")
 SUBPROCESS_CALLS = {"run", "call", "check_call", "check_output", "Popen"}
+SUBPROCESS_KEYWORDS = {"capture_output", "input", "text", "check"}
 CONFIG_WARNING = re.compile(
     r"ignored|falling back|cannot both be set|failed to load", re.IGNORECASE
 )
@@ -851,8 +852,14 @@ def _mask_python_tools(script: str) -> str:
     except SyntaxError:
         return script
     nodes = list(ast.walk(tree))
-    if not any(_subprocess_import(node) for node in nodes) or any(
+    if not any(_subprocess_import(node) for node in tree.body) or any(
         _subprocess_rebound(node) for node in nodes
+    ):
+        return script
+    accepted_names = {_accepted_subprocess_call(node) for node in nodes}
+    if any(
+        isinstance(node, ast.Name) and node.id == "subprocess" and node not in accepted_names
+        for node in nodes
     ):
         return script
     source = script.encode()
@@ -903,19 +910,27 @@ def _subprocess_rebound(node: ast.AST) -> bool:
             return False
 
 
+def _accepted_subprocess_call(node: ast.AST) -> ast.Name | None:
+    match node:
+        case ast.Call(
+            func=ast.Attribute(
+                value=ast.Name(id="subprocess", ctx=ast.Load()) as name, attr=method
+            ),
+            args=[ast.List()],
+            keywords=keywords,
+        ) if method in SUBPROCESS_CALLS and all(
+            keyword.arg in SUBPROCESS_KEYWORDS for keyword in keywords
+        ):
+            return name
+    return None
+
+
 def _subprocess_tool_literal(node: ast.AST) -> tuple[ast.Constant, str] | None:
     match node:
         case ast.Call(
-            func=ast.Attribute(value=ast.Name(id="subprocess"), attr=method),
-            args=[ast.List(elts=[ast.Constant(value=str() as path) as literal, *_]), *_],
-            keywords=keywords,
-        ):
-            if (
-                method in SUBPROCESS_CALLS
-                and TOOL_EXECUTABLE.fullmatch(path)
-                and all(keyword.arg not in {None, "executable"} for keyword in keywords)
-            ):
-                return literal, path
+            args=[ast.List(elts=[ast.Constant(value=str() as path) as literal, *_])],
+        ) if TOOL_EXECUTABLE.fullmatch(path) and _accepted_subprocess_call(node) is not None:
+            return literal, path
     return None
 
 
@@ -1017,13 +1032,14 @@ def _check_raw_command_paths(command: str, bundle: Path) -> None:
         if path := match["path"]:
             raise _outside_operand(path)
     command = re.sub(r"\\(.)", r"\1", command, flags=re.DOTALL)
+    first_word = len(command) - len(command.lstrip())
     audit = CommandAudit(bundle, set(), set())
     for match in _raw_absolute_pattern(bundle).finditer(command):
         path = match[1]
         glob = GLOB_CHAR.search(path)
         if glob and _absolute_glob_escapes(path, glob.start(), bundle):
             raise _outside_operand(path)
-        if not TOOL_EXECUTABLE.fullmatch(path):
+        if not (match.start(1) == first_word and TOOL_EXECUTABLE.fullmatch(path)):
             _audit_absolute(path, audit)
     if audit.outside:
         raise OutsideBundle(f"Codex event names a path outside the bundle: {min(audit.outside)}")

@@ -863,3 +863,76 @@ def test_rerev4_subprocess_executable_requires_import(tmp_path):
         driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
     ):
         driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("command", "outside"),
+    [
+        ("cat /opt/homebrew/bin/jq $X", "/opt/homebrew/bin/jq"),
+        ("cat /usr/local/bin/foo `true`", "/usr/local/bin/foo"),
+        (
+            _d803_python('subprocess.run(["/opt/homebrew/bin/pdftotext"])') + ' "$X"',
+            "/opt/homebrew/bin/pdftotext",
+        ),
+        ('  /opt/homebrew/bin/jq . "$X"', None),
+    ],
+    ids=["cat-variable", "cat-backticks", "python-variable", "first-word"],
+)
+def test_rr5_unaudited_tool_path_only_as_first_word(tmp_path, command, outside):
+    if outside is None:
+        unaudited = []
+        assert (
+            driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=unaudited)
+            == []
+        )
+        assert unaudited == [command]
+    else:
+        with pytest.raises(driver.OutsideBundle, match=f"outside the bundle: {outside}"):
+            driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        'import subprocess\nsubprocess.Popen(["/opt/homebrew/bin/pdftotext"], -1, "cat")',
+        'import subprocess\nsubprocess.call(["/opt/homebrew/bin/pdftotext"], *o)',
+        'import subprocess\nsubprocess.run(["/opt/homebrew/bin/pdftotext"], preexec_fn=f)',
+        'if False: import subprocess\nsubprocess.run(["/opt/homebrew/bin/pdftotext"])',
+        (
+            "import subprocess\ns = subprocess; s.run = f\n"
+            'subprocess.run(["/opt/homebrew/bin/pdftotext"])'
+        ),
+        (
+            'import subprocess\nsetattr(subprocess, "run", f)\n'
+            'subprocess.run(["/opt/homebrew/bin/pdftotext"])'
+        ),
+        (
+            'import subprocess\nsubprocess.__dict__["run"] = f\n'
+            'subprocess.run(["/opt/homebrew/bin/pdftotext"])'
+        ),
+    ],
+    ids=[
+        "popen-positional",
+        "starred",
+        "preexec-fn",
+        "conditional-import",
+        "alias",
+        "setattr",
+        "dict",
+    ],
+)
+def test_rr5_masking_requires_one_list_and_allowed_keywords(tmp_path, script):
+    with pytest.raises(
+        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
+    ):
+        driver._check_command(_d803_python(script), "", tmp_path, tmp_path)
+
+
+def test_rr5_unaudited_eperm_denial_fails(tmp_path):
+    with pytest.raises(driver.OutsideBundle, match="unaudited command reports a denied read"):
+        driver._check_command(
+            "f=(input-1/*.md)",
+            "Error: EPERM: operation not permitted, open 'x'",
+            tmp_path,
+            tmp_path,
+        )
