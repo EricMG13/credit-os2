@@ -1,4 +1,4 @@
-"""D756 regressions for the offline Codex host driver."""
+"""D756 and D792 regressions for the offline Codex host driver."""
 
 import hashlib
 import json
@@ -6,11 +6,12 @@ import json
 import pytest
 from library_fixtures import make_run
 from test_cpos_launch_host import asked_of, launch
-from test_qa_host_codex_driver import FIXTURES, command_output, jsonl, output
+from test_qa_host_codex_driver import FIXTURES, command_output, driver_cli, jsonl, output
 from test_qa_host_codex_driver import case as driver_case
 from test_qa_s1a_fix1 import _answer_prerequisites, _seal_news_pack
 
 from deploy_workflow.intel import news_pack
+from deploy_workflow.owners import cpos_launch
 from tools import host_codex_driver as driver
 
 case = driver_case
@@ -424,3 +425,148 @@ def test_derived_source_does_not_fall_back_to_pins(tmp_path, name, module, inval
 
     with pytest.raises(ValueError, match="outside pinned files or run-local inputs"):
         driver._bundle_file(item, {path}, run / "refused", request)
+
+
+ARRAY_SCRIPTS = (
+    'for i in 3 4 5 6; do f=(input-$i/*.p01.jsonl); head -c 1300 "$f[1]"; done',
+    'f=(input-7/*.p01.pdf); pdftotext "$f[1]" - | head -c 2500',
+    'for p in 01 02 03 542; do f=(input-7/*.p$p.pdf); wc -c < "$f[1]"; xxd -l 24 "$f[1]"; done',
+)
+ARRAY_COMMANDS = [f"/bin/zsh -lc '{script}'" for script in ARRAY_SCRIPTS]
+
+
+def array_events():
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events[-2:-2] = [
+        command_output(f"array_{index}", script, stdout)
+        for index, (script, stdout) in enumerate(
+            zip(
+                ARRAY_SCRIPTS,
+                ("Synthetic filing\n", "Example PDF\n", "128\n00000000: 2550\n"),
+                strict=True,
+            )
+        )
+    ]
+    return events
+
+
+def test_d792_saved_array_commands_are_reported_unaudited(tmp_path):
+    events = tmp_path / "events.jsonl"
+    events.write_text(
+        "".join(json.dumps(event) + "\n" for event in array_events()), encoding="utf-8"
+    )
+    result = driver_cli("--check-events", str(events), "--bundle-root", str(tmp_path))
+    assert result.returncode == 0, output(result)
+    assert json.loads(result.stdout)["unaudited_commands"] == ARRAY_COMMANDS
+
+
+def test_d792_driven_array_commands_allow_the_answer(case):
+    result = case.drive(replies=[{"events": array_events()}])
+    assert result.returncode == 0, output(result)
+    assert any(answer.parents[1].name == "CP-0" for answer in case.answers)
+    record = case.records[0]
+    assert record["unaudited_commands"] == ARRAY_COMMANDS
+    assert record["unaudited_count"] == 3
+
+
+@pytest.mark.parametrize(
+    ("command", "stdout", "diagnostic"),
+    [
+        ("cat /Users/someone/x", "", "event names a path outside the bundle"),
+        (ARRAY_COMMANDS[1], "Read /Users/someone/x\n", "output names a path outside the bundle"),
+        ("cat /Users/someone/x; " + ARRAY_COMMANDS[1], "", "event names a path outside the bundle"),
+    ],
+)
+def test_d792_positive_outside_path_evidence_still_fails(tmp_path, command, stdout, diagnostic):
+    with pytest.raises(driver.OutsideBundle, match=diagnostic + ": /Users/someone/x"):
+        driver._check_command(command, stdout, tmp_path, tmp_path)
+
+
+def write_html(case):
+    source = case.folder / "drop" / "synthetic filing.HTML"
+    source.write_text(
+        "<!doctype html><html><body><h1>Example Synthetic Group</h1>"
+        "<p>Quarterly financial statements dated 2025-04-30.</p>"
+        "<p>Marker from the converted synthetic filing.</p></body></html>",
+        encoding="utf-8",
+    )
+    return source
+
+
+def test_p637_convertible_suffixes_match_launcher():
+    assert driver.CONVERTED_SUFFIXES == cpos_launch.CONVERTED_SUFFIXES
+
+
+def test_p637_fresh_launcher_extract_reaches_codex_with_its_original_pinned(case):
+    source = write_html(case)
+    extract = source.name + ".jsonl"
+    assert not (case.run / "source-text" / extract).exists()
+    result = case.drive(split_source=extract)
+    assert result.returncode == 0, output(result)
+    assert f"Source: {extract} sha256 " in case.calls[0]["request"]
+    assert case.calls[0]["whole_source"]
+    assert any(answer.parents[1].name == "CP-0" for answer in case.answers)
+
+
+def test_p637_fresh_launcher_extract_with_unpinned_original_is_refused(case):
+    source = write_html(case)
+    result = case.drive(excluded=source)
+    assert result.returncode == 2, output(result)
+    assert "Source outside pinned files" in output(result)
+    assert source.name + ".jsonl" in output(result)
+    assert not case.calls
+
+
+@pytest.mark.parametrize(
+    ("change", "diagnostic"),
+    [
+        ("bytes", "Source digest changed"),
+        ("workflow", "Source outside pinned files"),
+        ("missing workflow", "Source outside pinned files"),
+        ("request", "Source outside pinned files"),
+        ("wrong suffix", "Source outside pinned files"),
+    ],
+)
+def test_p637_extract_requires_matching_records_and_bytes(case, capsys, change, diagnostic):
+    source = write_html(case)
+    if change == "wrong suffix":
+        source = source.rename(source.with_suffix(".txt"))
+        source.write_text("Example Synthetic Group. Quarterly statements dated 2025-04-30.\n")
+    step = launch(case.argv, capsys)
+    assert step.code == 3, step.err
+    printed = step.out
+    request = driver._request(printed, case.run)
+    name = source.name + ".jsonl"
+    extract = case.run / "source-text" / name
+    workflow_path = case.run / "workflow.json"
+    request_path = request.answer.with_name("1.request.json")
+    workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    record = json.loads(request_path.read_text(encoding="utf-8"))
+    if change == "bytes":
+        extract.write_bytes(extract.read_bytes() + b"\n")
+    elif change == "workflow":
+        workflow["sources"][name]["path"] = "inputs/other.jsonl"
+    elif change == "request":
+        del record["sources"][name]
+    elif change == "wrong suffix":
+        extract.parent.mkdir(exist_ok=True)
+        data = source.read_bytes()
+        extract.write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        workflow["sources"][name] = {"path": f"source-text/{name}", "sha256": digest}
+        record["sources"][name] = digest
+        printed += f"Source: {name} sha256 {digest} at {extract}\n"
+    workflow_path.write_text(json.dumps(workflow), encoding="utf-8")
+    if change == "missing workflow":
+        workflow_path.unlink()
+    request_path.write_text(json.dumps(record), encoding="utf-8")
+    request = driver._request(printed, case.run)
+    bundle = case.folder / "bundle"
+    bundle.mkdir()
+    pins = {case.folder / "context.json", *source.parent.iterdir()}
+    if change != "bytes":
+        # A resumed run can list the extract itself after the launcher created it.
+        pins.add(extract)
+    with pytest.raises(ValueError, match=diagnostic) as rejected:
+        driver._build_bundle(request, pins, bundle)
+    assert name in str(rejected.value)

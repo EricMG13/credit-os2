@@ -50,7 +50,6 @@ def test_permission_warning_is_logged_and_refuses_answer(tmp_path, monkeypatch, 
         ("cat REQUEST.md", "Listed file: /Users/example/other.txt\n", "/Users/example/other.txt"),
         ("bash -lc 'cat /Users/example/other.txt'", "", "/Users/example/other.txt"),
         ("sh -c 'cat /Users/example/other.txt'", "", "/Users/example/other.txt"),
-        ("cat ${DOCUMENT}/report.txt", "", "DOCUMENT"),
         ("cat ~/report.txt", "", "~/report.txt"),
         ("cd", "", "cd"),
     ],
@@ -65,6 +64,18 @@ def test_saved_events_refuse_unverified_paths(tmp_path, command, stdout, diagnos
     result = driver_cli("--check-events", str(path), "--bundle-root", str(bundle))
     assert result.returncode != 0, output(result)
     assert diagnostic in output(result)
+
+
+# D792/D798: unverifiable construct is logged as unaudited, not a failure
+@pytest.mark.parametrize("command", ["cat ${DOCUMENT}/report.txt"])
+def test_saved_events_report_unaudited_paths(tmp_path, command):
+    event = command_output("item_2", command, "")
+    event["item"]["command"] = command
+    path = tmp_path / "events.jsonl"
+    path.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    result = driver_cli("--check-events", str(path), "--bundle-root", str(tmp_path))
+    assert result.returncode == 0, output(result)
+    assert json.loads(result.stdout)["unaudited_commands"] == [command]
 
 
 def test_denied_read_is_distinct_from_successful_outside_read(case):
@@ -119,8 +130,15 @@ def test_saved_denied_read_emits_a_blocked_read_record(tmp_path):
         ("builtin cd; cat REQUEST.md", "", "cd"),
         ("{ cd; cat REQUEST.md; }", "", "cd"),
         ("if true; then cd; fi; cat REQUEST.md", "", "cd"),
-        (r"cat $'\x2fUsers\x2fx'", "", "$'"),
-        (r"cat $(printf '\057Users\057x')", "", "$("),
+        # D792/D798: unverifiable construct is logged as unaudited, not a failure
+        (r"cat $'\x2fUsers\x2fx'", "", ""),
+        # D792/D798: unverifiable construct is logged as unaudited, not a failure
+        (r"cat $(printf '\057Users\057x')", "", ""),
+        (
+            r"cat $(printf '\057Users\057x')",
+            "cat: /Users/x: Operation not permitted",
+            "/Users/x: Operation not permitted",
+        ),
         ("grep -f/Users/x/p input-1/a.md", "", "/Users/x/p"),
         ("cat REQUEST.md", "error at /private/var/db/x\n", "/private/var/db/x"),
         ("cat /Users/x/y", "Operation not permitted", "/Users/x/y"),
@@ -146,6 +164,8 @@ def test_event_audit_matches_shell_paths_and_denials(tmp_path, command, stdout, 
         assert diagnostic in output(result)
     else:
         assert result.returncode == 0, output(result)
+        if command in (r"cat $'\x2fUsers\x2fx'", r"cat $(printf '\057Users\057x')"):
+            assert json.loads(result.stdout)["unaudited_commands"] == [event["item"]["command"]]
 
 
 @pytest.mark.parametrize(
@@ -159,7 +179,6 @@ def test_event_audit_matches_shell_paths_and_denials(tmp_path, command, stdout, 
         ("cat /V*/Example/file.txt", "unverifiable"),
         ("cat /[V]olumes/Example/file.txt", "unverifiable"),
         ("cat /?olumes/Example/file.txt", "unverifiable"),
-        ("sh -c 'cat .?/.?/example.txt'", "unverifiable"),
         ("nice sh -ce 'cd / && cat example.txt'", "cd"),
         ("cat file:///Volumes/Example/file.txt", "unverifiable"),
     ],
@@ -167,6 +186,15 @@ def test_event_audit_matches_shell_paths_and_denials(tmp_path, command, stdout, 
 def test_operand_audit_refuses_unverified_paths(tmp_path, command, diagnostic):
     with pytest.raises(driver.OutsideBundle, match=diagnostic):
         driver._check_command(command, "", tmp_path, tmp_path)
+
+
+def test_operand_audit_reports_unaudited_path(tmp_path):
+    # D792/D798: unverifiable construct is logged as unaudited, not a failure
+    command = "sh -c 'cat .?/.?/example.txt'"
+    unaudited = []
+    blocked = driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=unaudited)
+    assert blocked == []
+    assert unaudited == [command]
 
 
 def test_compound_command_cannot_credit_a_denial_in_merged_output(tmp_path):

@@ -37,6 +37,7 @@ CP8_REFUSAL = "the host Codex driver does not run CP-8 (D780); start a new run w
 NEWS_PACK_FILENAME = "_news_pack.json"
 NEWS_PACK_SEALED_NAME = "news_pack_sealed.json"
 NEWS_PACK_VIEW_NAME = "news_pack_view.json"
+CONVERTED_SUFFIXES = {".htm", ".html", ".docx", ".pptx"}
 # Recognize operators before shlex removes quoting. A quoted "|" remains an operand.
 SHELL_LEXEME = re.compile(
     r"""(?P<space>[ \t\r]+)|(?P<substitution>[<>=]\()|"""
@@ -123,6 +124,11 @@ DENIAL_SUFFIX = re.compile(
     re.IGNORECASE,
 )
 DENIAL_PREFIX = re.compile(r"(?:zsh(?::\d+)?: )?operation not permitted: (.+)", re.IGNORECASE)
+DENIAL_LINE = re.compile(
+    r"(?:^|:\s+)(?:operation not permitted|permission denied)"
+    r"(?:\s+\(os error \d+\))?(?:$|:\s+)",
+    re.IGNORECASE,
+)
 SYSTEM_FILES = {Path("/dev") / name for name in ("null", "stdin", "stdout", "stderr")}
 SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library")))
 CONFIG_WARNING = re.compile(
@@ -209,6 +215,7 @@ class Telemetry:
     exit_code: int | None = None
     truncated_outputs: list[TruncatedOutput] = field(default_factory=list)
     blocked_read: list[str] = field(default_factory=list)
+    unaudited_commands: list[str] = field(default_factory=list)
     events_file: str | None = None
 
 
@@ -226,6 +233,10 @@ class TruncatedRead(ValueError):
 
 class OutsideBundle(ValueError):
     """An event names a path that cannot be verified inside the bundle."""
+
+
+class UnverifiableCommand(OutsideBundle):
+    """The shell audit could not interpret a command construct."""
 
 
 def _absolute(value: str) -> Path:
@@ -429,6 +440,30 @@ def _pinned_news_pack(workflow: dict[str, object], pinned: set[Path]) -> bool:
     )
 
 
+def _pinned_extract(item: BundleInput, pinned: set[Path], run: Path, request: Request) -> bool:
+    if not item.name.endswith(".jsonl"):
+        return False
+    name = item.name.removesuffix(".jsonl")
+    original = Path(name)
+    relative = f"source-text/{item.name}"
+    if (
+        original.suffix.lower() not in CONVERTED_SUFFIXES
+        or original.is_absolute()
+        or original.as_posix() != name
+        or ".." in original.parts
+        or item.path != run / relative
+        or not _listed_input(request, "sources", item)
+    ):
+        return False
+    if not any(path.parts[-len(original.parts) :] == original.parts for path in pinned):
+        return False
+    sources = _optional_record(run / "workflow.json").get("sources")
+    return isinstance(sources, dict) and sources.get(item.name) == {
+        "path": relative,
+        "sha256": item.digest,
+    }
+
+
 def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Request) -> bool:
     if item.label == "Handoff":
         return _listed_input(request, "handoffs", item) and _accepted_handoff(item, run)
@@ -439,6 +474,8 @@ def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Re
             return False
         workflow = _optional_record(run / "workflow.json")
         return _pinned_news_pack(workflow, pinned)
+    if item.label == "Source" and item.path.is_relative_to(run / "source-text"):
+        return _pinned_extract(item, pinned, run, request)
     return item.path in pinned or (
         item.label == "Method" and item.path == run / "instructions" / f"{request.module}.md"
     )
@@ -467,8 +504,12 @@ class CommandAudit:
     compound: bool = False
 
 
-def _unverifiable(construct: str) -> OutsideBundle:
-    return OutsideBundle(f"Codex command uses an unverifiable shell construct: {construct}")
+def _unverifiable(construct: str) -> UnverifiableCommand:
+    return UnverifiableCommand(f"Codex command uses an unverifiable shell construct: {construct}")
+
+
+def _outside_operand(raw: str) -> OutsideBundle:
+    return OutsideBundle(f"Codex command names an unverifiable path outside the bundle: {raw}")
 
 
 def _expansions(word: str) -> str | None:
@@ -486,6 +527,8 @@ def _expansions(word: str) -> str | None:
             next(chars, None)
         elif not quote and char in "'\"":
             quote = char
+        elif not quote and char == "~":
+            raise _outside_operand(word)
         elif _shell_hazard(word, index, quote):
             raise _unverifiable(word)
     return None
@@ -498,7 +541,7 @@ def _shell_hazard(word: str, index: int, quote: str) -> bool:
     if char == "$":
         following = word[index + 1 : index + 2]
         return bool(following and following != quote)
-    return not quote and (char == "~" or (char == "{" and word != "{"))
+    return not quote and char == "{" and word != "{"
 
 
 def _command_words(command: str) -> Iterator[tuple[str, str]]:
@@ -638,6 +681,8 @@ def _audit_set(args: list[str]) -> None:
 
 
 def _audit_cd(args: list[str], audit: CommandAudit) -> None:
+    if not args:
+        raise OutsideBundle("Codex cd without a target defaults to the home directory")
     if len(args) != 1 or not args[0] or re.search(r"^-|[$*?\[\]]", args[0]):
         raise _unverifiable("cd without one literal bundle target")
     targets = {(cwd / args[0]).resolve() for cwd in audit.cwds}
@@ -705,7 +750,7 @@ def _check_operand_glob(raw: str, path: str, bundle: Path) -> None:
         # prefix by itself could also select a sibling of the bundle.
         directory = path[: glob.start()].rpartition("/")[0] or "/"
         if not Path(directory).resolve().is_relative_to(bundle):
-            raise _unverifiable(raw)
+            raise _outside_operand(raw)
     if any(
         part.startswith(".") and part != ".." and fnmatchcase("..", part)
         for part in shape.split("/")
@@ -734,7 +779,7 @@ def _audit_operand(word: str, raw: str, audit: CommandAudit) -> None:
         raise _unverifiable("CDPATH=")
     path = value if equals and (key.startswith("-") or key.isidentifier()) else operand
     if path.casefold().startswith("file://"):
-        raise _unverifiable(raw)
+        raise _outside_operand(raw)
     _check_operand_glob(raw, path, audit.bundle)
     if path.startswith("/"):
         _audit_absolute(path, audit)
@@ -757,11 +802,13 @@ def _output_path_pattern(bundle: Path) -> re.Pattern[str]:
     return re.compile(rf"{PATH_BOUNDARY}({exact_prefix}|{UNSPACED_PATH})")
 
 
-def _check_output(output: str, bundle: Path, operands: set[str]) -> set[str]:
+def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: bool) -> set[str]:
     denied: set[str] = set()
     pattern = _output_path_pattern(bundle)
     for line in output.splitlines():
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
+        if unaudited and (match or DENIAL_LINE.search(line.strip())):
+            raise OutsideBundle(f"Codex unaudited command reports a denied read: {line}")
         if match:
             path = _normalise_operand(match[1])
             if path.startswith("/") or path in operands:
@@ -774,11 +821,24 @@ def _check_output(output: str, bundle: Path, operands: set[str]) -> set[str]:
     return denied
 
 
-def _check_command(command: str, output: str, bundle: Path, cwd: Path) -> list[str]:
+def _check_command(
+    command: str,
+    output: str,
+    bundle: Path,
+    cwd: Path,
+    *,
+    unaudited_commands: list[str] | None = None,
+) -> list[str]:
     """Audit shell operands and output paths. The filesystem profile enforces access."""
     audit = CommandAudit(bundle, {cwd}, set())
-    _audit_script(command, audit)
-    denied = _check_output(output, bundle, audit.outside)
+    unaudited = False
+    try:
+        _audit_script(command, audit)
+    except UnverifiableCommand:
+        unaudited = True
+        if unaudited_commands is not None:
+            unaudited_commands.append(command)
+    denied = _check_output(output, bundle, audit.outside, unaudited=unaudited)
     # A compound command shares one output stream, so a denial line cannot
     # establish which of its commands emitted that line.
     unaccounted = audit.outside if audit.compound else audit.outside - denied
@@ -866,7 +926,11 @@ def _audit_item(item: dict[str, Any], bundle: Path, result: Telemetry, *, comple
     if not isinstance(output, str):
         raise TypeError("completed Codex command has no aggregated_output")
     actual_cwd = _bundle_path(bundle / cwd, bundle)
-    result.blocked_read.extend(_check_command(command, output, bundle, actual_cwd))
+    result.blocked_read.extend(
+        _check_command(
+            command, output, bundle, actual_cwd, unaudited_commands=result.unaudited_commands
+        )
+    )
     if completed:
         _watch_output(output.encode("utf-8"), result.truncated_outputs)
 
@@ -1177,6 +1241,8 @@ class Driver:
                 cached_tokens_in=result.cached_tokens_in,
                 compacted=result.compacted,
                 blocked_read=result.blocked_read,
+                unaudited_commands=result.unaudited_commands,
+                unaudited_count=len(result.unaudited_commands),
                 exit=result.exit_code,
                 wall_seconds=time.monotonic() - start,
                 events_file=result.events_file,
@@ -1323,8 +1389,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _check_saved_events(events: Path, bundle: Path) -> int:
     result = Telemetry()
     _scan_events(events, bundle, result)
-    if result.blocked_read:
-        print(json.dumps({"blocked_read": result.blocked_read}))
+    report = {
+        key: value
+        for key, value in (
+            ("blocked_read", result.blocked_read),
+            ("unaudited_commands", result.unaudited_commands),
+        )
+        if value
+    }
+    if report:
+        print(json.dumps(report))
     return 0
 
 
