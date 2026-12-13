@@ -17,6 +17,7 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast, pins
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
+from deploy_workflow.owners.cpos_launch_forecast_check import CP2G_FACILITY_TREATMENT_CONTRACT
 from deploy_workflow.owners.cpos_launch_methods import active_scope_cuts
 from deploy_workflow.owners.cpos_launch_tables import (
     MONEY,
@@ -471,6 +472,12 @@ DOWNSIDE_COPY_RULE = (
     "row has shocks that do not read or are not stressed, copy any scenario row, as above. "
     "`downside_shock` stays null when no shock was supplied or no row can be copied."
 )
+FACILITY_TREATMENT_RULE = (
+    f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. For every facility in `facilities` state "
+    "`treatment` (`repaid`, `refinanced` or `expires`) with its date in `maturity`, as the "
+    "forward credit model states it, and `undrawn` where CP-1 prints the facility's undrawn "
+    "commitment. No facility is left without a treatment; none is assumed."
+)
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
     "This is a list with exactly one entry per fiscal year of each case used: `REFERENCE` "
@@ -564,7 +571,8 @@ FORECAST_BLOCK = (
     "`facilities` is optional: state it when CP-1 prints the debt facilities' balances and rate "
     "terms, otherwise null. Each row is "
     '`{"name", "balance", "fixed_rate_pct", "spread_pct", "floor_pct", "reference_rate", '
-    '"annual_amortisation", "maturity"}`. `balance` is in the block\'s unit and `fixed_rate_pct`, '
+    '"annual_amortisation", "maturity", "treatment", "undrawn"}`. `balance` is in the '
+    "block's unit and `fixed_rate_pct`, "
     "`spread_pct` and `floor_pct` are percents, each copied exactly as CP-1 prints it; CP-1 must "
     'print each rate with its % sign (a 9.500% coupon is "9.500"). A fixed-rate facility states '
     "`fixed_rate_pct` and null for the other rate fields; a floating-rate facility states "
@@ -574,7 +582,13 @@ FORECAST_BLOCK = (
     "must be between 0% and 30% in every year. The facilities' "
     "scheduled repayments over the three years must not exceed base debt. "
     "`annual_amortisation` is in the block's unit, a year, or null when CP-1 states none; "
-    "`maturity` is YYYY-MM-DD or null. A row's `balance` is its drawn principal. Leave out a "
+    "`maturity` is YYYY-MM-DD or null. `treatment` is what happens at `maturity`: `repaid` "
+    "(the balance is repaid in the year it falls in), `refinanced` (the balance is carried) or "
+    "`expires` (an undrawn facility whose `balance` is 0 ends; it states `undrawn`); a "
+    "`treatment` needs a `maturity`. `undrawn` is the facility's undrawn commitment where CP-1 "
+    "prints it, in the block's unit, else null; an `expires` or `repaid` facility's `undrawn` "
+    "leaves accessible liquidity from the year its `maturity` falls in. A row's `balance` is "
+    "its drawn principal. Leave out a "
     "facility whose balance CP-1 prints only in the other unit. Copy each `name` exactly as "
     "T4.18's `Instrument` prints it. Leave out a facility whose T4.18 `Currency` is not the "
     "block's `currency`: its debt stays in base debt at your `interest_rate` driver. At most "
@@ -610,6 +624,7 @@ FORECAST_BLOCK = (
     + DRIVER_NULL_RULE
     + FORECAST_LINES_RULE
     + DOWNSIDE_COPY_RULE
+    + FACILITY_TREATMENT_RULE
 )
 # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period
 # table lets Python date-check the last twelve months. CP-1 states no new figure in it.

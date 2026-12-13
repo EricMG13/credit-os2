@@ -178,6 +178,7 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
+from deploy_workflow.owners.cpos_launch_forecast_check import treatment_issues
 from deploy_workflow.owners.cpos_launch_host import (
     ANSWER_NEEDED,
     HOST,
@@ -3323,6 +3324,13 @@ def _stated_downside(text: str) -> dict[int, str]:
 
 
 def _downside_issues(
+    task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs
+) -> tuple[str, ...]:
+    """The facility treatment issue (D659), then the downside net leverage's."""
+    return (*treatment_issues(task, inputs), *_downside_net_issues(task, text, inputs))
+
+
+def _downside_net_issues(
     task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs
 ) -> tuple[str, ...]:
     """The reader is shown Python's downside, so the module's downside net leverage in T2H.6 must
