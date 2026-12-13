@@ -437,23 +437,23 @@ def _portfolio_call(
     if module is None or module.module_id != "CP-6" or module.status == "blocked":
         return None
     fact_by_line = {
-        int(citation.locator.split()[-1]): fact.fact_id
+        int(citation.locator.split()[-1]): (fact, citation_index)
         for fact in module.facts
         if (meta := metadata.get(fact.table_id)) and meta[1] == "prose"
-        for citation in fact.citations
+        for citation_index, citation in enumerate(fact.citations)
     }
     lines = findings_sentence_lines(text)
     for sizing in (portfolio, not portfolio):
         label = "Portfolio posture" if sizing else "Action bias"
         prefix = "Final Sizing Posture:" if sizing else "Final Action Bias:"
-        records: list[tuple[str, str]] = []
+        records: list[tuple[Fact, int, str]] = []
         for title, number, line in lines:
             if sizing and title not in _POSTURE_SECTIONS:
                 continue
             clean = re.sub(r"[*_`]", "", line).lstrip()
-            if clean.startswith(prefix) and (fact_id := fact_by_line.get(number)):
+            if clean.startswith(prefix) and (location := fact_by_line.get(number)):
                 value = _POSTURE_END.split(clean[len(prefix) :], maxsplit=1)[0]
-                records.append((fact_id, " ".join(value.split())))
+                records.append((*location, " ".join(value.split())))
         if records:
             break
     else:
@@ -462,9 +462,12 @@ def _portfolio_call(
             withheld="no_posture",
             reason=f'The call is withheld because the Committee decision has no "{prefix}" line.',
         )
-    fact_id, value = records[0]
-    duplicate_paragraphs = portfolio and sizing and any(other != fact_id for other, _ in records)
-    values = tuple(dict.fromkeys(value for _, value in records))
+    fact, citation_index, value = records[0]
+    fact_id = fact.fact_id
+    duplicate_paragraphs = (
+        portfolio and sizing and any(other.fact_id != fact_id for other, _, _ in records)
+    )
+    values = tuple(dict.fromkeys(value for _, _, value in records))
     if len(values) > 1 and not duplicate_paragraphs:
         return _PostureOutcome(
             withheld="unknown_posture",
@@ -473,11 +476,11 @@ def _portfolio_call(
                 f'after "{prefix}": {", ".join(map(repr, values))}.'
             ),
         )
-    source_ref = next(
-        (ref for ref in refs.get((module.module_id, fact_id), ()) if ref.startswith(("C", "S"))),
-        None,
+    # build_index adds C/S references in the order of the fact's citations.
+    source_refs = tuple(
+        ref for ref in refs.get((module.module_id, fact_id), ()) if ref.startswith(("C", "S"))
     )
-    if duplicate_paragraphs or source_ref is None:
+    if duplicate_paragraphs or len(source_refs) != len(fact.citations):
         raise ValueError(
             "markdown_posture: one explicit terminal CP-6 posture with a citation required"
         )
@@ -495,7 +498,7 @@ def _portfolio_call(
             kind="fact",
             label=label,
             value_text=value,
-            ref_id=source_ref,
+            ref_id=source_refs[citation_index],
         )
     )
 

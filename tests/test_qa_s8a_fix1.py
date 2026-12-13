@@ -10,6 +10,25 @@ from deploy_workflow.owners.cpos_launch import posture_issues
 from proof import launcher
 
 
+def _assert_posture_passport(report, files, ref_prefix):
+    ref = report.call[0].ref_id
+    assert ref and ref.startswith(ref_prefix)
+    passport = next(passport for passport in report.passports if passport.ref_id == ref)
+    fields = {field.name: field.value for field in passport.fields}
+    number, line = next(
+        (number, line)
+        for number, line in enumerate(files["CP-6.md"].decode().splitlines(), 1)
+        if line.startswith(key.SIZING_LINE)
+    )
+    assert (fields["Locator"], fields["Quote"]) == (f"line {number}", line)
+
+
+@pytest.mark.parametrize("pathway", [key.PORTFOLIO, key.OTHER])
+def test_call_cites_the_posture_line(tmp_path, pathway):
+    files = key._delivery(tmp_path, pathway)
+    _assert_posture_passport(key._report(files), files, "C")
+
+
 @pytest.mark.parametrize(
     ("pathway", "sizing", "bias", "expected"),
     [
@@ -162,8 +181,7 @@ def test_delivered_committee_decides_the_band(tmp_path, monkeypatch, case):
     files = key._delivery(tmp_path, key.PORTFOLIO, edit, front)
     report = key._report(files)
     if case == "synthetic":
-        ref = report.call[0].ref_id
-        assert ref and ref.startswith("S")
+        _assert_posture_passport(report, files, "S")
         return
     assert report.call_withheld == ("no_posture" if case == "blocked producer" else "blocked")
     assert report.call[0].value_text == "Call withheld"
