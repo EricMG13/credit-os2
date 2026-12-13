@@ -24,11 +24,11 @@ from deploy_vii.contracts import Contract
 from deploy_vii.live.schema import exact_json, json_object
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_vii.readiness import shape_issues
-from deploy_workflow.method_scripts import currency_of
+from deploy_workflow.method_scripts import currency_of, register_table
 from deploy_workflow.owners import cp2g
 from deploy_workflow.owners.cpos_cp1_statements import _cells as _row_cells
 from deploy_workflow.owners.cpos_cp1_statements import money_unit, statement_units
-from deploy_workflow.owners.cpos_facilities import Facility, Schedule, schedule
+from deploy_workflow.owners.cpos_facilities import Facility, Schedule, schedule, year_index
 from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_passages
 
 HEADING = FORECAST_HEADING
@@ -888,7 +888,8 @@ def parse(
     """The validated inputs block; ValueError names the first thing wrong with it. `source` is
     the module that wrote the block: CP-2G, or CP-1 for a layer-1 forecast (base operands and
     run-rate drivers only: no shock and no cases)."""
-    return _parse(source_text, cp1_text, source, require_lines, None)
+    inputs, _ = _parse(source_text, cp1_text, source, require_lines, None)
+    return inputs
 
 
 def _parse(
@@ -897,8 +898,8 @@ def _parse(
     source: str,
     require_lines: bool,
     tables: list[list[list[str]]] | None,
-) -> ForecastInputs:
-    """`parse`, with `tables` = `_tables(cp1_text)` when `model_files` has parsed it already."""
+) -> tuple[ForecastInputs, list[str]]:
+    """Validated inputs and facility evidence gaps, reusing CP-1's tables for history."""
     if source not in SOURCES:
         raise ValueError(f"{source}: is not a forecast source")
     inputs, stated = _stated_block(source_text, source, require_lines)
@@ -916,8 +917,9 @@ def _parse(
         )
     _check_base(inputs, cp1_text, source, stated, tables)
     _check_flow_period(inputs, cp1_text, source)
-    if inputs.facilities:
-        _check_facilities(inputs, inputs.facilities, cp1_text, stated)
+    limits = (
+        _check_facilities(inputs, inputs.facilities, cp1_text, stated) if inputs.facilities else []
+    )
     # A layer-1 handoff holds its own block: its `currency` key must not name itself.
     named_in = cp1_text.replace("\r\n", "\n")
     if source == "CP-1":
@@ -931,7 +933,7 @@ def _parse(
         # CP-2G's own block is refused at acceptance (`_unstated_currency`); a layer-1 block is
         # never checked there, so it is withheld here rather than labelled USD.
         raise ValueError("the forecast inputs state `scale` but not `currency`")
-    return inputs
+    return inputs, limits
 
 
 def _stated_block(
@@ -977,30 +979,157 @@ def _unique_forecast_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return keys
 
 
+_FACILITY_TERMS = {
+    "balance": "balance",
+    "undrawn": "undrawn amount",
+    "fixed_rate_pct": "fixed rate",
+    "spread_pct": "spread",
+    "floor_pct": "floor",
+}
+_PERCENT_NUMBER = r"(?<![\w.,])[+\-−]?[0-9]+(?:\.[0-9]+)?(?=\s*%)"
+_PERCENT_TOKEN = re.compile(_PERCENT_NUMBER)
+_FLOOR_PHRASE = re.compile(
+    rf"({_PERCENT_NUMBER})\s*%\s+floor\b|\bfloor(?:\s+of)?\s*[:=]?\s*({_PERCENT_NUMBER})\s*%",
+    re.IGNORECASE,
+)
+_FLOATING_COUPON = re.compile(
+    r"\+|\b(?:plus|margin|floating|variable|SOFR|EURIBOR|SONIA|SARON|LIBOR|STIBOR|NIBOR|CIBOR"
+    r"|BBSW|prime|base rate)\b",
+    re.IGNORECASE,
+)
+_ALL_IN = re.compile(r"\b(?:all-in|effective)\b", re.IGNORECASE)
+_BPS_UNIT = re.compile(r"\s*(?:bps?|basis points)\s*$", re.IGNORECASE)
+
+
+def _facility_key(name: str) -> str:
+    return _plain(name).casefold()
+
+
+def _facility_term_rows(cp1_text: str) -> dict[str, list[dict[str, str]]]:
+    """Only T4.18 identifies the latest balance-sheet row. Keep repeated names ambiguous."""
+    table = register_table(cp1_text, "T4.18", raw_cells=True)
+    if isinstance(table, str):
+        return {}
+    header, rows = table
+    labels = [_plain(cell) for cell in header]
+    by_name: dict[str, list[dict[str, str]]] = {}
+    if "Instrument" not in labels or len(set(labels)) != len(labels):
+        return by_name
+    for row in rows:
+        cells = dict(zip(labels, row, strict=True))
+        key = _facility_key(cells["Instrument"])
+        if key != _FINANCING_ADJUSTMENT:
+            by_name.setdefault(key, []).append(cells)
+    return by_name
+
+
+def _single_percent(values: list[str]) -> Decimal | None:
+    figures = {Decimal(value.replace("−", "-")) for value in values}
+    return next(iter(figures)) if len(figures) == 1 else None
+
+
+def _coupon_terms(cell: str) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    """(fixed rate, spread, floor) a coupon cell states: its one percent after the floor is
+    read is a spread where it names a reference rate or adds to one, else a fixed rate."""
+    coupon = _plain(cell)
+    if coupon.casefold().startswith(("not supplied", "not applicable", "not calculable")):
+        return None, None, None
+    floors = [before or after for before, after in _FLOOR_PHRASE.findall(coupon)]
+    rate = _single_percent(_PERCENT_TOKEN.findall(_FLOOR_PHRASE.sub(" ", coupon)))
+    if _ALL_IN.search(coupon):
+        return None, None, _single_percent(floors)  # an all-in percent is neither kind
+    floating = _FLOATING_COUPON.search(coupon) is not None
+    return (None if floating else rate), (rate if floating else None), _single_percent(floors)
+
+
+def _bps_or_coupon(cell: str, fallback: Decimal | None) -> Decimal | None:
+    bps = _signed(_BPS_UNIT.sub("", _plain(cell)))
+    return fallback if bps is None else bps.scaleb(-2)
+
+
+def _row_facility_terms(row: dict[str, str]) -> dict[str, Decimal | None]:
+    drawn = _signed(row.get("Drawn", ""))
+    commitment = _signed(row.get("Commitment", ""))
+    fixed, spread, floor = _coupon_terms(row.get("Coupon or Margin", ""))
+    with localcontext(cp2g._EXACT):
+        return {
+            "balance": _signed(row.get("Principal", "")) if drawn is None else drawn,
+            "undrawn": commitment - drawn if commitment is not None and drawn is not None else None,
+            "fixed_rate_pct": fixed,
+            "spread_pct": _bps_or_coupon(row.get("Spread (bps)", ""), spread),
+            "floor_pct": _bps_or_coupon(row.get("Floor (bps)", ""), floor),
+        }
+
+
+def _facility_term_issue(
+    field: str, written: str, expected: Decimal | None, cp1_text: str
+) -> str | None:
+    percent = field.endswith("_pct")
+    suffix = "%" if percent else ""
+    stated = f"{field} {written}{suffix}"
+    if expected is None:
+        printed = _printed_percent if percent else _printed
+        return None if printed(cp1_text, written) else f"{stated} is not printed in CP-1"
+    if Decimal(written) == expected:
+        return None
+    basis = " (commitment less drawn, before letters of credit)" if field == "undrawn" else ""
+    return (
+        f"{stated} disagrees with its CP-1 debt row: write {field} as {expected:f}{suffix}{basis}"
+    )
+
+
+def _facility_gap(name: str, terms: list[str], rows: int, has_row: bool) -> str:
+    """The scope limit for terms not compared with a row, in plain words, no table id."""
+    many = len(terms) > 1
+    listed = ", ".join(terms[:-1]) + f" and {terms[-1]}" if many else terms[0]
+    table = "Financial foundation's debt table"
+    verb = "were" if many else "was"
+    if has_row:
+        return (
+            f"{name}: {table} gives no figure for its {listed}, "
+            f"so {'they' if many else 'it'} {verb} not checked."
+        )
+    row = "more than one row" if rows else "no row"
+    return f"{name}: {table} has {row} of that name, so its {listed} {verb} not checked."
+
+
+def _check_facility_terms(
+    facilities: tuple[Facility, ...], cp1_text: str, stated: dict[str, str]
+) -> list[str]:
+    rows = _facility_term_rows(cp1_text) if any(f.treatment for f in facilities) else {}
+    limits: list[str] = []
+    refusals: list[str] = []
+    for number, facility in enumerate(facilities, 1):
+        matches = (
+            rows.get(_facility_key(facility.name), []) if facility.treatment is not None else []
+        )
+        expected = _row_facility_terms(matches[0]) if len(matches) == 1 else {}
+        missing: list[str] = []
+        for field, label in _FACILITY_TERMS.items():
+            written = stated.get(f"facility {number} {field}", getattr(facility, field))
+            if written is None:
+                continue
+            value = expected.get(field)
+            if issue := _facility_term_issue(field, written, value, cp1_text):
+                refusals.append(f"facility {facility.name} {issue}")
+                if facility.treatment is None:
+                    break  # legacy validation reports the first unprinted term
+            if value is None:
+                missing.append(label)
+        if facility.treatment is not None and missing:
+            limits.append(_facility_gap(facility.name, missing, len(matches), bool(expected)))
+    if refusals:
+        raise ValueError(f"CP-2G: {'; '.join(refusals)}")
+    return limits
+
+
 def _check_facilities(
     inputs: ForecastInputs, facilities: tuple[Facility, ...], cp1_text: str, stated: dict[str, str]
-) -> None:
-    """Each facility is in the block's currency, each stated term is printed in CP-1, the
-    balances fit the base debt, and no case names a driver the schedule replaces."""
+) -> list[str]:
+    """Validate facility currency, terms and schedule, returning any gaps in row evidence."""
     code = _facility_currency(inputs, cp1_text)
     _check_facility_currencies(facilities, cp1_text, code)
-    for number, facility in enumerate(facilities, 1):
-        balance = stated.get(f"facility {number} balance", facility.balance)
-        if not _printed(cp1_text, balance):
-            raise ValueError(
-                f"CP-2G: facility {facility.name} balance {balance} is not printed in CP-1"
-            )
-        undrawn = stated.get(f"facility {number} undrawn", facility.undrawn)
-        if undrawn is not None and not _printed(cp1_text, undrawn):
-            raise ValueError(
-                f"CP-2G: facility {facility.name} undrawn {undrawn} is not printed in CP-1"
-            )
-        for field in ("fixed_rate_pct", "spread_pct", "floor_pct"):
-            value = getattr(facility, field)
-            if value is not None and not _printed_percent(cp1_text, value):
-                raise ValueError(
-                    f"CP-2G: facility {facility.name} {field} {value}% is not printed in CP-1"
-                )
+    limits = _check_facility_terms(facilities, cp1_text, stated)
     debt = inputs.base["debt"].amount
     divided = f", in {code} millions after dividing by scale 1000" if inputs.scale == 1000 else ""
     plan = schedule(facilities, _spans(inputs))
@@ -1027,6 +1156,7 @@ def _check_facilities(
             raise ValueError(
                 f"CP-2G: {name} states debt_repayment, which is not used when facilities are stated"
             )
+    return limits
 
 
 def _spans(inputs: ForecastInputs) -> list[tuple[date, date]]:
@@ -1104,9 +1234,9 @@ def _t418_rows(cp1_text: str) -> list[tuple[str, str | None]]:
             continue
         at, currency = labels.index("Instrument"), labels.index("Currency")
         found += [
-            (_plain(row[at]).casefold(), currency_of(row[currency]))
+            (_facility_key(row[at]), currency_of(row[currency]))
             for row in rows
-            if len(row) > max(at, currency) and _plain(row[at]).casefold() != _FINANCING_ADJUSTMENT
+            if len(row) > max(at, currency) and _facility_key(row[at]) != _FINANCING_ADJUSTMENT
         ]
     return found
 
@@ -1118,7 +1248,7 @@ _LEAVE_OUT = (
 
 def _currency_refusal(name: str, rows: list[tuple[str, str | None]], code: str) -> str:
     """Why a facility is not one T4.18 prints in the block's currency, and what to do instead."""
-    key = _plain(name).casefold()
+    key = _facility_key(name)
     stated = [currency for row_name, currency in rows if row_name == key]
     if stated and stated[0] is not None:
         return (
@@ -1149,7 +1279,7 @@ def _check_facility_currencies(facilities: tuple[Facility, ...], cp1_text: str, 
         return
     own = {name for name, currency in rows if currency == code}
     for facility in facilities:
-        if _plain(facility.name).casefold() not in own:
+        if _facility_key(facility.name) not in own:
             raise ValueError(_currency_refusal(facility.name, rows, code))
 
 
@@ -1250,18 +1380,19 @@ def _unstated(facility: Facility) -> set[str]:
 
 
 def _maturity_limits(inputs: ForecastInputs, facilities: tuple[Facility, ...]) -> list[str]:
-    spans = [(date.fromisoformat(s.start), date.fromisoformat(s.end), s.year) for s in inputs.years]
+    spans = _spans(inputs)
     has_base_undrawn = inputs.base["undrawn"].amount is not None
     limits: list[str] = []
     for facility in facilities:
         if facility.maturity is None:
             continue
         due = date.fromisoformat(facility.maturity)
-        if due > spans[2][1]:
-            continue
-        before = due < spans[0][0]
-        year = spans[0][2] if before else next(y for _, end, y in spans if due <= end)
-        limits.append(_maturity_limit(facility, year, before, has_base_undrawn))
+        index = year_index(due, spans)
+        if index is not None:
+            before = due < spans[0][0]
+            limits.append(
+                _maturity_limit(facility, inputs.years[index].year, before, has_base_undrawn)
+            )
     return limits
 
 
@@ -1432,7 +1563,7 @@ def model_files(
     cp1_text = cp1.decode("utf-8")
     # Parsed once when the history will read it too (`parse` and `history` share the one parse).
     tables = _tables(cp1_text) if history else None
-    inputs = _parse(handoff.decode("utf-8"), cp1_text, source, False, tables)
+    inputs, evidence_limits = _parse(handoff.decode("utf-8"), cp1_text, source, False, tables)
     currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
     operands, results, plan = _computed(inputs)
     facilities = inputs.facilities
@@ -1500,6 +1631,7 @@ def model_files(
                 ),
                 *inputs.scope_limits,
                 *limits,
+                *evidence_limits,
             ],
         }
     )
