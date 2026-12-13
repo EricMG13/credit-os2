@@ -17,6 +17,6 @@
     "PLAYWRIGHT_BROWSERS_PATH": "/var/cache/credit-os2/ms-playwright"
   },
   "updateContentCommand": "bash .devcontainer/post-create.sh",
-  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postCreateCommand": "bash .devcontainer/post-create.sh --post-create",
   "remoteUser": "vscode"
 }

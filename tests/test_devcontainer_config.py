@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
 import re
-import shutil
 import subprocess  # nosec B404
 import tomllib
 from pathlib import Path
@@ -24,6 +24,20 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _bash(
+    args: list[str], cwd: Path, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # nosec B603
+        ["bash", *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+
+
 @pytest.fixture(scope="module")
 def config() -> dict[str, Any]:
     parsed = json.loads(_read(CONFIG))
@@ -31,31 +45,19 @@ def config() -> dict[str, Any]:
     return parsed
 
 
-def _container_config(config: dict[str, Any]) -> dict[str, Any]:
-    container = config.get("containerEnv", config.get("remoteEnv"))
-    assert isinstance(container, dict), "containerEnv or remoteEnv must be an object"
-    return container
-
-
 def _workflow_versions(workflow: str) -> tuple[str, str, str, str, str]:
-    uv = re.search(r'(?m)^\s*version:\s*["\']?(\d+\.\d+\.\d+)', workflow)
+    uv = re.search(
+        r"(?m)^(?P<indent> +)- uses: astral-sh/setup-uv@[^\n]+\n"
+        r"(?:(?P=indent)  [^\n]+\n)*?"
+        r'(?P=indent)  with: *\n(?P=indent)    version: *["\']?(?P<version>\d+\.\d+\.\d+)',
+        workflow,
+    )
     node = re.search(r"(?m)^\s*node-version:\s*(\d+)", workflow)
     fallow = re.search(r'FALLOW_VERSION:\s*["\'](\d+\.\d+\.\d+)', workflow)
     gitleaks = re.search(r"install gitleaks (\d+\.\d+\.\d+)", workflow)
     checksum = re.search(r"([0-9a-f]{64})\s+\$dir/gitleaks\.tar\.gz", workflow)
     assert uv and node and fallow and gitleaks and checksum, "CI tool pins must remain discoverable"
-    return uv[1], node[1], fallow[1], gitleaks[1], checksum[1]
-
-
-def _setting(config: dict[str, Any], *keys: str) -> str:
-    value: Any = config
-    for key in keys:
-        assert isinstance(value, dict) and key in value, (
-            f"missing devcontainer setting: {'.'.join(keys)}"
-        )
-        value = value[key]
-    assert isinstance(value, str)
-    return value
+    return uv["version"], node[1], fallow[1], gitleaks[1], checksum[1]
 
 
 def test_devcontainer_json_enables_sshd_and_shared_caches(config: dict[str, Any]) -> None:
@@ -63,18 +65,16 @@ def test_devcontainer_json_enables_sshd_and_shared_caches(config: dict[str, Any]
     assert isinstance(features, dict)
     sshd = features.get("ghcr.io/devcontainers/features/sshd:1")
     assert isinstance(sshd, dict), "sshd feature options must be an object"
+    assert isinstance(features.get("ghcr.io/devcontainers/features/github-cli:1"), dict)
 
-    env = _container_config(config)
-    for key in ("UV_CACHE_DIR", "npm_config_cache", "PLAYWRIGHT_BROWSERS_PATH"):
-        value = env.get(key)
-        assert isinstance(value, str) and value.startswith("/var/cache/")
+    env = config.get("containerEnv")
+    assert isinstance(env, dict), "sshd needs containerEnv"
+    assert env["UV_CACHE_DIR"] == "/var/cache/credit-os2/uv"
+    assert env["npm_config_cache"] == "/var/cache/credit-os2/npm"
+    assert env["PLAYWRIGHT_BROWSERS_PATH"] == "/var/cache/credit-os2/ms-playwright"
 
-    update_command = config.get("updateContentCommand")
-    assert isinstance(update_command, (str, list))
-    assert ".devcontainer/post-create.sh" in str(update_command)
-    post_create_command = config.get("postCreateCommand")
-    if post_create_command is not None:
-        assert isinstance(post_create_command, (str, list)) and post_create_command
+    assert config["updateContentCommand"] == "bash .devcontainer/post-create.sh"
+    assert config["postCreateCommand"] == "bash .devcontainer/post-create.sh --post-create"
 
 
 def test_devcontainer_tool_versions_match_repo_and_ci(config: dict[str, Any]) -> None:
@@ -97,43 +97,45 @@ def test_devcontainer_tool_versions_match_repo_and_ci(config: dict[str, Any]) ->
     assert requires_python == ">=3.13,<3.14"
     assert (3, 13) <= tuple(map(int, py_version.split(".")[:2])) < (3, 14)
 
-    post_create = _read(POST_CREATE)
-    bootstrap = _read(BOOTSTRAP)
-    config_text = _read(CONFIG)
-    combined = f"{config_text}\n{post_create}\n{bootstrap}"
+    post_create = _read(POST_CREATE).splitlines()
     assert uv_required == f"=={uv_ci}"
-    assert re.search(rf"(?<!\d){re.escape(uv_ci)}(?!\d)", combined)
-    assert re.search(rf"(?<!\d){re.escape(node_ci)}(?!\d)", combined)
-    assert re.search(rf"fallow(?:@|\s+|['\"]){re.escape(fallow_ci)}", combined)
-    assert re.search(rf"gitleaks(?:@|\s+|['\"]){re.escape(gitleaks_ci)}", combined)
-    assert re.search(rf"(?<!\d){re.escape(gitleaks_ci)}(?!\d)", combined)
-    assert checksum_ci in combined
+    assert f'readonly UV_VERSION="{uv_ci}"' in post_create
+    assert f'readonly GITLEAKS_VERSION="{gitleaks_ci}"' in post_create
+    assert f'readonly GITLEAKS_SHA256="{checksum_ci}"' in post_create
+    assert f"npm install --global fallow@{fallow_ci} @openai/codex @anthropic-ai/claude-code" in [
+        line.strip() for line in post_create
+    ]
 
 
 def test_scripts_are_strict_and_complete() -> None:
     post = _read(POST_CREATE)
     bootstrap = _read(BOOTSTRAP)
     for path in (POST_CREATE, BOOTSTRAP):
-        result = subprocess.run(  # nosec B603
-            [shutil.which("bash") or "bash", "-n", str(path)],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = _bash(["-n", str(path)], REPO)
         assert result.returncode == 0, result.stderr
     assert re.search(r"(?m)^set -euo pipefail$", post)
     assert re.search(r"(?m)^set -euo pipefail$", bootstrap)
 
     assert "uv sync --locked --group dev --extra work-pc" in post
     assert "npm --prefix web ci" in post
-    assert "playwright install --with-deps chrome msedge" in post
-    assert "@openai/codex" in post
-    assert "@anthropic-ai/claude-code" in post
-    assert re.search(r"agy|ANTIGRAVITY.*INSTALL", post, re.IGNORECASE)
     assert re.search(
-        r"agy.*(\|\| true|if|non-fatal)|([|][|].*agy)", post, re.IGNORECASE | re.DOTALL
+        r"(?m)^ +run_root env DEBIAN_FRONTEND=noninteractive apt-get install .*\bjq\b", post
     )
+    checksum = re.search(
+        r'(?m)^ +echo "\$GITLEAKS_SHA256  \$dir/gitleaks\.tar\.gz" \| sha256sum -c -$', post
+    )
+    extract = re.search(r"(?m)^ +tar -xzf ", post)
+    assert checksum and extract and checksum.start() < extract.start()
+    for executable, channel in (("google-chrome", "chrome"), ("microsoft-edge", "msedge")):
+        assert f"if ! command -v {executable} >/dev/null 2>&1; then" in post
+        assert re.search(
+            rf"(?m)^ +\(cd web && node_modules/\.bin/playwright install --with-deps {channel}\)$",
+            post,
+        )
+    assert re.search(r"(?m)^command -v google-chrome >/dev/null 2>&1$", post)
+    assert re.search(r"(?m)^command -v microsoft-edge >/dev/null 2>&1$", post)
+    assert re.search(r'(?m)^ +if \[\[ "\$ANTIGRAVITY_INSTALL_URL" != https://\* \]\]; then$', post)
+    assert re.search(r"(?m)^ +install_agy \|\| printf .* >&2$", post)
 
     assert re.search(r"\$1|\$\{1|\$#", bootstrap), (
         "bootstrap must validate a positional worktree path"
@@ -142,7 +144,145 @@ def test_scripts_are_strict_and_complete() -> None:
     assert "uv sync --frozen --group dev --extra work-pc" in bootstrap
     assert "npm --prefix web ci --prefer-offline" in bootstrap
     assert re.search(r"\|\|\s*uv sync --frozen --group dev --extra work-pc", bootstrap)
-    assert re.search(r"\.venv|uv sync", bootstrap) and "web" in bootstrap
+
+
+@pytest.mark.parametrize("relative", [True, False], ids=["relative", "absolute"])
+def test_bootstrap_creates_worktree_dependencies(tmp_path: Path, relative: bool) -> None:
+    worktree = tmp_path / "secondary worktree"
+    web = worktree / "web"
+    web.mkdir(parents=True)
+    (web / "package-lock.json").write_text("{}", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, destination in (("uv", ".venv"), ("npm", "web/node_modules")):
+        executable = bin_dir / name
+        executable.write_text(f"#!/bin/bash\nmkdir -p {destination}\n", encoding="utf-8")
+        executable.chmod(0o700)
+
+    result = _bash(
+        [str(BOOTSTRAP), worktree.name if relative else str(worktree)],
+        tmp_path,
+        {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert (worktree / ".venv").is_dir()
+    assert (web / "node_modules").is_dir()
+
+
+@pytest.fixture
+def post_create_env(tmp_path: Path) -> dict[str, str]:
+    shell_env = tmp_path / "shell-env"
+    # Bash functions keep the test isolated even when the script prepends /usr/local/bin.
+    shell_env.write_text(
+        """id() { printf '1000\\n'; }
+sudo() { printf '%s\\n' "$*" >> root-calls; }
+command() {
+    case "$*" in
+        '-v uv') printf '%s\\n' "$TEST_UV_LOCATION" ;;
+        '-v agy') return 1 ;;
+        '-v microsoft-edge') [[ -f edge-installed ]] ;;
+        *) builtin command "$@" ;;
+    esac
+}
+jq() { :; }
+dpkg-query() { printf 'install ok installed\\n'; }
+uv() {
+    if [[ "$1" == --version ]]; then
+        printf 'uv 0.12.5 (abcdef 2026-12-13)\\n'
+    else
+        printf '%s\\n' "$*" >> heavy-calls
+    fi
+}
+npm() { printf '%s\\n' "$*" >> heavy-calls; }
+google-chrome() { :; }
+gitleaks() { printf '%s\\n' "$TEST_GITLEAKS_VERSION"; }
+curl() {
+    printf '%s\\n' "$*" >> downloads
+    while [[ "$1" != -o ]]; do shift; done
+    printf 'touch installer-ran\\n' > "$2"
+}
+tar() { touch extraction-attempted; return 97; }
+""",
+        encoding="utf-8",
+    )
+    return {
+        **os.environ,
+        "BASH_ENV": str(shell_env),
+        "TMPDIR": str(tmp_path),
+        "HOME": str(tmp_path),
+        "TEST_GITLEAKS_VERSION": "gitleaks version v8.30.1",
+        "TEST_UV_LOCATION": "/usr/local/bin/uv",
+    }
+
+
+def test_gitleaks_checksum_mismatch_aborts_before_extraction(
+    tmp_path: Path, post_create_env: dict[str, str]
+) -> None:
+    post_create_env["TEST_GITLEAKS_VERSION"] = "8.30.0"
+    result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
+    assert result.returncode == 1, result
+    assert "gitleaks.tar.gz: FAILED" in result.stdout
+    assert not (tmp_path / "extraction-attempted").exists()
+
+
+def test_prebuild_installs_missing_edge_with_chrome_present(
+    tmp_path: Path, post_create_env: dict[str, str]
+) -> None:
+    playwright = tmp_path / "web/node_modules/.bin/playwright"
+    playwright.parent.mkdir(parents=True)
+    playwright.write_text(
+        '#!/bin/bash\nprintf "%s\\n" "$*" >> ../browser-calls\n'
+        '[[ "$*" == "install --with-deps msedge" ]] && touch ../edge-installed\n',
+        encoding="utf-8",
+    )
+    playwright.chmod(0o700)
+
+    result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
+    assert result.returncode == 0, result
+    assert (tmp_path / "browser-calls").read_text() == "install --with-deps msedge\n"
+    assert (tmp_path / "heavy-calls").read_text().splitlines() == [
+        "install --global fallow@3.51.0 @openai/codex @anthropic-ai/claude-code",
+        "sync --locked --group dev --extra work-pc",
+        "--prefix web ci",
+    ]
+    assert not (tmp_path / "downloads").exists()
+    assert "pip install" not in (tmp_path / "root-calls").read_text()
+
+
+def test_prebuild_requires_pinned_uv_on_system_path(
+    tmp_path: Path, post_create_env: dict[str, str]
+) -> None:
+    post_create_env["TEST_UV_LOCATION"] = str(tmp_path / ".local/bin/uv")
+    result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
+    assert result.returncode == 1, result
+    assert "expected uv 0.12.5 on PATH" in result.stderr
+    root_calls = (tmp_path / "root-calls").read_text()
+    assert (
+        "-m pip install --no-cache-dir --upgrade --target /opt/credit-os2-uv uv==0.12.5"
+        in root_calls
+    )
+    assert "ln -sf /opt/credit-os2-uv/bin/uv /usr/local/bin/uv" in root_calls
+    assert not (tmp_path / "heavy-calls").exists()
+
+
+@pytest.mark.parametrize(
+    ("url", "warning", "attempted"),
+    [
+        ("http://example.invalid/install", "must use https://", False),
+        ("https://example.invalid/install", "optional agy installation failed", True),
+    ],
+)
+def test_post_create_stays_lightweight_when_agy_is_rejected(
+    tmp_path: Path, post_create_env: dict[str, str], url: str, warning: str, attempted: bool
+) -> None:
+    post_create_env["ANTIGRAVITY_INSTALL_URL"] = url
+    post_create_env["ANTIGRAVITY_INSTALL_SHA256"] = "0" * 64
+    result = _bash([str(POST_CREATE), "--post-create"], tmp_path, post_create_env)
+    assert result.returncode == 0, result
+    assert warning in result.stderr
+    assert (tmp_path / "downloads").exists() is attempted
+    assert not (tmp_path / "installer-ran").exists()
+    assert not (tmp_path / "heavy-calls").exists()
 
 
 def test_devcontainer_has_no_credential_or_secret_patterns(config: dict[str, Any]) -> None:

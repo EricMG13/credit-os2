@@ -7,9 +7,11 @@ if [[ ! -d "$worktree" ]]; then
   exit 1
 fi
 
-cd "$worktree"
+worktree="$(CDPATH='' cd -- "$worktree" && pwd -P)"
+cd -- "$worktree"
 uv sync --frozen --offline --group dev --extra work-pc || uv sync --frozen --group dev --extra work-pc
+test -d ".venv"
 if [[ -f "web/package-lock.json" ]]; then
   npm --prefix web ci --prefer-offline
+  test -d "web/node_modules"
 fi
-test -d "$worktree/.venv"
