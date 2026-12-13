@@ -1,11 +1,12 @@
 // What a feed shows instead of stories: the loading skeleton, the error alert and the empty states.
 // Wording is the predecessor's (behaviour list 2.2); the layout follows mock states frames 2 to 7.
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Plus, Star01 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
+import { CrossFade } from "@/motion/CrossFade";
 import { useSignalActions } from "./actions";
 import { LIST_TILE } from "./parts/classes";
 
@@ -26,6 +27,29 @@ export function FeedSkeleton() {
         </div>
       ))}
     </section>
+  );
+}
+
+export function FeedSkeletonSwap({
+  loading,
+  children,
+  skeleton = <FeedSkeleton />,
+  className,
+}: {
+  loading: boolean;
+  children: ReactNode;
+  skeleton?: ReactNode;
+  className?: string;
+}) {
+  const [load, setLoad] = useState({ loading, cycle: 0 });
+  if (loading !== load.loading) {
+    // A new request clears the previous results immediately. Only the skeleton fades away.
+    setLoad({ loading, cycle: load.cycle + Number(loading) });
+  }
+  return (
+    <CrossFade key={load.cycle} stateKey={loading ? "loading" : "ready"} className={className}>
+      {loading ? skeleton : children}
+    </CrossFade>
   );
 }
 

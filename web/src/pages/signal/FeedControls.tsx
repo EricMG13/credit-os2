@@ -118,6 +118,7 @@ export function FeedControls({
   marketFilter = null,
   onMarketFilter,
   filterMeta = null,
+  filterLoading = false,
   collapseEmptyFilters = false,
   filtersDisabled = false,
   above,
@@ -132,6 +133,7 @@ export function FeedControls({
   marketFilter?: SignalMarketName | null;
   onMarketFilter?: (market: SignalMarketName | null) => void;
   filterMeta?: FeedFilterMeta | null;
+  filterLoading?: boolean;
   collapseEmptyFilters?: boolean;
   filtersDisabled?: boolean;
   /** Drawn between the controls and the panel (the new-stories pill, the alert and the status line). */
@@ -318,28 +320,36 @@ export function FeedControls({
               })}
             </div>
           ) : null}
-          {filterMeta ? (
+          {filterMeta || filterLoading ? (
             <div
               role="status"
-              className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary"
-            >
-              {filterMeta.totalMatching === null ? (
-                filterMeta.truncated && <span>More results available to search</span>
-              ) : (
-                <span className="font-mono tabular-nums">
-                  {String(filterMeta.totalMatching)} matching
-                  {filterMeta.truncated ? " (more results available)" : ""}
-                </span>
+              className={cx(
+                "flex flex-wrap items-center gap-2 text-caption text-text-tertiary",
+                // An empty row reserves the small badge's line height plus vertical padding.
+                filterLoading && "min-h-5.5",
               )}
-              {Object.entries(filterMeta.lanesStatus).map(([lane, status]) => (
-                <Badge
-                  key={lane}
-                  size="sm"
-                  color={status === "active" || status === "searched" ? "brand" : "gray"}
-                >
-                  {laneLabel(lane)}: {status}
-                </Badge>
-              ))}
+            >
+              {filterMeta && (
+                <>
+                  {filterMeta.totalMatching === null ? (
+                    filterMeta.truncated && <span>More results available to search</span>
+                  ) : (
+                    <span className="font-mono tabular-nums">
+                      {String(filterMeta.totalMatching)} matching
+                      {filterMeta.truncated ? " (more results available)" : ""}
+                    </span>
+                  )}
+                  {Object.entries(filterMeta.lanesStatus).map(([lane, status]) => (
+                    <Badge
+                      key={lane}
+                      size="sm"
+                      color={status === "active" || status === "searched" ? "brand" : "gray"}
+                    >
+                      {laneLabel(lane)}: {status}
+                    </Badge>
+                  ))}
+                </>
+              )}
             </div>
           ) : null}
         </div>
