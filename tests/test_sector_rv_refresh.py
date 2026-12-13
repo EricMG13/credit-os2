@@ -1001,10 +1001,8 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
         for m in prepared.ordered
         if m != "CP-8"
     )
-    # The shared ceiling is in characters. This fixture's 1,678,466 characters
-    # occupy 1,684,281 UTF-8 bytes.
-    # 2026-12-13 QA S6a facility treatment rule (D-S6-3)
-    assert total <= 1_684_281
+    # 2026-12-13 QA S6b forecast rows contract (D-S6-13)
+    assert total <= 1_684_370
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

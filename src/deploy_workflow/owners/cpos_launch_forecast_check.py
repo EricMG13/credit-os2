@@ -10,6 +10,7 @@ from deploy_workflow.handoff_contract import HandoffTask
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast
 from deploy_workflow.owners.cpos_forecast_rows import (
+    NO_FORWARD_INTEREST,
     ONE,
     Cases,
     Unit,
@@ -105,10 +106,10 @@ def _cp2a_stressed_interest(cp2a: str, unit: Unit) -> tuple[Decimal, int]:
         raise Unread(f"T2DS.3 has {len(rows)} `Stressed cash interest` rows")
     at = columns[0]
     cell = rows[0][at]
+    currency, scale = stated_unit(cell, rows[0][0], table[0][at])
     read = figure(cell)
     if read is None:
         raise Unread("T2DS.3's `Stressed cash interest` cell is not a figure")
-    currency, scale = stated_unit(cell, rows[0][0], table[0][at])
     if currency and unit.currency and currency != unit.currency:
         raise Unread(f"T2DS.3's currency is {currency}; the block uses {unit.currency}")
     value, places = read
@@ -127,6 +128,9 @@ def stressed_interest_issue(
     shock = inputs.downside_shock
     if shock is None or shock.rate_increase_base is None:
         return ()
+    forward = _forward_interest(cases)
+    if forward is None:
+        return ()  # acceptance already returns NO_FORWARD_INTEREST
     cp2a = task.handoffs.get("CP-2A")
     if cp2a is None:
         log.warning("CP-2A's stressed cash interest not checked (T2DS.3): CP-2A is not sent")
@@ -138,7 +142,7 @@ def stressed_interest_issue(
         log.warning("CP-2A's stressed cash interest not checked (T2DS.3): %s", error)
         return _unchecked_interest_issue(inputs.scope_limits)
     with localcontext(cp2g._EXACT):
-        product = _forward_interest(cases) * unit.scale * (1 + Decimal(shock.rate_increase))
+        product = forward * unit.scale * (1 + Decimal(shock.rate_increase))
         if abs(product - stated) <= ONE.scaleb(-places):
             return ()
     return (
@@ -198,16 +202,14 @@ def _years(inputs: cpos_forecast.ForecastInputs) -> tuple[int, ...]:
 def _base_issues(
     task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs, cases: Cases
 ) -> tuple[str, ...]:
-    try:
-        problem = rate_base_problem(
-            cpos_forecast.stated_rate_base(text),
-            inputs.scale or 1,
-            cases,
-            shock_stated=inputs.downside_shock is not None,
-        )
-    except Unread as error:
-        log.warning("`rate_increase_base` not checked against the forecast: %s", error)
-        return ()
+    problem = rate_base_problem(
+        cpos_forecast.stated_rate_base(text),
+        inputs.scale or 1,
+        cases,
+        shock_stated=inputs.downside_shock is not None,
+    )
+    if problem == NO_FORWARD_INTEREST:
+        return (f"Forecast inputs: {problem}.",)
     if problem is not None:
         advice = "State your first forecast year's cash interest before the shock."
         return (f"Forecast inputs: {problem}. {advice}",)

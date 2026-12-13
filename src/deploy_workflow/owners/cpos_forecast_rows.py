@@ -8,6 +8,7 @@ from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from typing import NamedTuple
 
 from deploy_workflow import method_scripts
+from deploy_workflow.prose_checks import ISO_4217
 
 Cases = dict[str, list[dict[str, dict[str, str | None]]]]  # case -> year cells, as published
 ONE = Decimal(1)
@@ -53,9 +54,22 @@ _COLUMNS: tuple[_Column, ...] = (
 )
 _FIGURE = re.compile(r"\d+(?:,\d{3})*(?:\.(\d+))?")
 _ANNUAL = re.compile(r"(?:fy\s*)?(\d{4})e?", re.IGNORECASE)
+# Keep these local: the other method scripts read their own units.
+_GLUED_UNIT = re.compile(r"(?<![A-Za-z])(?:[A-Z]{3}|US\$|[€£$])(?=(?i:mn|mm|bn|m|k)\b|['’]000s?\b)")
+_US_DOLLAR = re.compile(r"us\$", re.IGNORECASE)
+_THOUSANDS = re.compile(r"(?<![\w.,])(?:['’]000s?|000s)\b", re.IGNORECASE)
+_UNIT_WORD = re.compile(r"\w+")
+_UNIT_PREFIX = re.compile(r"^([(+\-−–]?\s*)([a-z]+)\s+(?=[(+\-−–\d])", re.IGNORECASE)
+_COLUMN_NOTE = re.compile(r"\s*(?:\([^()]*\)|\[[^\[\]]*\])$")
+_PERCENT_NOTE = re.compile(r"\([^()]*%[^()]*\)|\[[^\[\]]*%[^\[\]]*\]")
 # The slash in n/a and n/m belongs to the null word, even when used in a pair.
-_PAIR_SEPARATOR = re.compile(r"(?<!\bn)/|(?<=\bn)/(?![am]\b)", re.IGNORECASE)
+_PAIR_MARK = re.compile(r"[()\[\]]|(?<!\bn)/|(?<=\bn)/(?![am]\b)", re.IGNORECASE)
+_NULL_WORDS = (*method_scripts.NOT_MEANINGFUL, "n/a")
 _NO_DOWNSIDE = "the block states no downside case, but T2H.4, T2H.5 or T2H.6 holds Downside figures"
+NO_FORWARD_INTEREST = (
+    "the first forecast year's cash interest is not calculable: set `downside_shock` to null "
+    "and state the downside in `downside_drivers`"
+)
 
 
 class Unread(Exception):
@@ -70,13 +84,35 @@ def plain(cell: str) -> str:
     return method_scripts._plain(cell).strip("_").strip()
 
 
+def _normalise_unit(cell: str) -> str:
+    text = _GLUED_UNIT.sub(
+        lambda mark: mark[0] + " " if mark[0] in ISO_4217 or not mark[0].isalpha() else mark[0],
+        _US_DOLLAR.sub("US$", plain(cell)),
+    )
+    return _THOUSANDS.sub("k", text)
+
+
+def _money_figure(cell: str) -> str:
+    text = _normalise_unit(cell)
+    bare = method_scripts.bare(text)
+    prefix = _UNIT_PREFIX.match(bare)
+    if (
+        prefix
+        and prefix[2].casefold() in method_scripts._SCALES
+        and method_scripts._CODE.search(text)
+    ):
+        return prefix[1] + bare[prefix.end() :]
+    return bare
+
+
 def figure(cell: str, *, amount: bool = True) -> tuple[Decimal, int] | None:
     """The signed figure and its displayed decimal places, or None for a non-number."""
-    text = method_scripts.bare(plain(cell)) if amount else plain(cell)
-    text = re.sub(r"[xX]$", "", text).strip()
+    text = _money_figure(cell) if amount else plain(cell)
+    suffix = "xX" if amount else "xX×"
+    text = re.sub(rf"[{suffix}]$", "", text).strip()
     negative = text.startswith("(") and text.endswith(")")
     if negative:
-        text = re.sub(r"[xX]$", "", text[1:-1].strip()).strip()
+        text = re.sub(rf"[{suffix}]$", "", text[1:-1].strip()).strip()
     elif text[:1] in ("+", "-", "−", "–"):
         negative, text = text[0] != "+", text[1:].strip()
     match = _FIGURE.fullmatch(text)
@@ -96,13 +132,38 @@ def shown(value: Decimal, places: int, multiple: bool = False) -> str:
     return f"{text}x" if multiple else text
 
 
+def _read_unit(cell: str, *, heading: bool) -> tuple[str | None, str | None]:
+    text = _normalise_unit(cell)
+    currencies = set()
+    for mark in method_scripts._CODE.finditer(text):
+        code = method_scripts.currency_of(mark[0])
+        if code is None:
+            continue
+        currencies.add(code)
+        token = _UNIT_WORD.match(text[mark.end() :].lstrip())
+        if (
+            token
+            and token[0].casefold() not in method_scripts._SCALES
+            and (heading or not token[0][0].isdigit() or figure(text) is None)
+        ):
+            raise Unread(f"`{_excerpt(cell)}` has an unreadable unit")
+    scales = {
+        method_scripts._SCALES[word]
+        for word in re.findall(r"[a-z]+", method_scripts.unscaled_periods(text, heading=heading))
+        if word in method_scripts._SCALES
+    }
+    if len(currencies) > 1 or len(scales) > 1:
+        raise Unread(f"`{_excerpt(cell)}` has an unreadable unit")
+    return method_scripts.currency_of(text), method_scripts.scale_of(text, heading=heading)
+
+
 def stated_unit(cell: str, *headers: str) -> tuple[str | None, str | None]:
     """A cell's currency and scale, each inherited from the first heading that states it."""
-    currency = method_scripts.currency_of(cell)
-    scale = method_scripts.scale_of(cell)
+    currency, scale = _read_unit(cell, heading=False)
     for header in headers:
-        currency = currency or method_scripts.currency_of(header)
-        scale = scale or method_scripts.scale_of(header, heading=True)
+        head_currency, head_scale = _read_unit(header, heading=True)
+        currency = currency or head_currency
+        scale = scale or head_scale
     return currency, scale
 
 
@@ -121,7 +182,7 @@ def _check_unit(cell: str, header: str, unit: Unit) -> None:
 def _said_none(cell: str) -> bool:
     cell = plain(cell)
     return method_scripts.said_none(cell) or bool(
-        re.match(r"n/a(?:$|[\s:(,;])", cell, re.IGNORECASE)
+        re.match(r"n/a(?:$|[\s:(,;\-—–])", cell, re.IGNORECASE)
     )
 
 
@@ -151,10 +212,35 @@ def _published_at(cases: Cases, case: str, index: int, key: str) -> Decimal | No
     return None if amount is None else Decimal(amount)
 
 
+def _reason_slash(cell: str, at: int, before: str) -> bool:
+    if not _said_none(before) or plain(before).casefold() in _NULL_WORDS:
+        return False
+    # Inside an explanation, only a spaced slash followed by another reading separates the pair.
+    after = cell[at + 1 :].strip()
+    spaced = cell[at - 1 : at].isspace() and cell[at + 1 : at + 2].isspace()
+    return not (spaced and (_said_none(after) or _figure_written(after)))
+
+
+def _pair_parts(cell: str) -> list[str]:
+    parts = []
+    start = depth = 0
+    for mark in _PAIR_MARK.finditer(cell):
+        if mark[0] in "([":
+            depth += 1
+        elif mark[0] in ")]":
+            depth = max(depth - 1, 0)
+        elif depth == 0:
+            before = cell[start : mark.start()].strip()
+            if not _reason_slash(cell, mark.start(), before):
+                parts.append(before)
+                start = mark.end()
+    return [*parts, cell[start:].strip()]
+
+
 def _halves(cell: str, count: int) -> list[str]:
     if count == 1:
         return [cell]
-    parts = [part.strip() for part in _PAIR_SEPARATOR.split(cell)]
+    parts = _pair_parts(cell)
     if len(parts) == count:
         return parts
     if len(parts) == 1 and (_said_none(cell) or cell in ("", "-", "–", "—", "−")):
@@ -162,14 +248,38 @@ def _halves(cell: str, count: int) -> list[str]:
     raise Unread(f"`{_excerpt(cell)}` does not hold {count} figures")
 
 
-def _column(table: method_scripts.Table, name: str, ident: str) -> int:
+def _column_name(header: str, *, metric: bool) -> str:
+    if metric and _PERCENT_NOTE.search(header):
+        return ""
+    while True:
+        if note := _COLUMN_NOTE.search(header):
+            header = header[: note.start()]
+            continue
+        name, _, tail = header.rpartition(",")
+        if not name:
+            return method_scripts._label(header)
+        unit = _normalise_unit(tail).split()
+        if not (
+            len(unit) == 2
+            and method_scripts._CODE.fullmatch(unit[0])
+            and unit[1].casefold() in method_scripts._SCALES
+        ):
+            return method_scripts._label(header)
+        header = name.rstrip()
+
+
+def _column(table: method_scripts.Table, name: str, ident: str, *, metric: bool = False) -> int:
     wanted = method_scripts._label(name)
     headers = [plain(cell) for cell in table[0]]
-    exact = [i for i, cell in enumerate(headers) if method_scripts._label(cell) == wanted]
+    names = [_column_name(cell, metric=metric) for cell in headers]
+    exact = [i for i, label in enumerate(names) if label == wanted]
     if len(exact) == 1:
         return exact[0]
+    if len(exact) > 1:
+        raise Unread(f"{ident} has {len(exact)} `{name}` columns")
+    eligible = [cell if label else "" for cell, label in zip(headers, names, strict=True)]
     try:
-        return method_scripts.column((headers, table[1]), name, ident)[0]
+        return method_scripts.column((eligible, table[1]), name, ident)[0]
     except method_scripts._NotChecked as error:
         raise Unread(str(error)) from error
 
@@ -212,14 +322,18 @@ def _compare_cell(
     return differing, unread
 
 
+def _figure_written(part: str) -> bool:
+    return figure(part.removesuffix("%")) is not None or figure(part, amount=False) is not None
+
+
 def _has_downside_figures(table: method_scripts.Table, period: int, case: int) -> bool:
     return any(
-        figure(part.strip().removesuffix("%")) is not None
+        _figure_written(part)
         for row in table[1]
         if _case(row[case]) == "downside"
         for index, cell in enumerate(row)
         if index not in (period, case)
-        for part in _PAIR_SEPARATOR.split(cell)
+        for part in _pair_parts(cell)
     )
 
 
@@ -240,7 +354,7 @@ def _table_findings(
     if "Downside" not in wanted and _has_downside_figures(table, period, case):
         unread.append(_NO_DOWNSIDE)
     try:
-        at = _column(table, header, ident)
+        at = _column(table, header, ident, metric=True)
     except Unread as error:
         return [], [*unread, str(error)]
     for name, published in wanted.items():
@@ -271,13 +385,10 @@ def row_findings(
     return differing, list(dict.fromkeys(unread))
 
 
-def _forward_interest(cases: Cases) -> Decimal:
+def _forward_interest(cases: Cases) -> Decimal | None:
     """The stress basis's unshocked interest of the first forecast year, in millions."""
     basis = "DOWNSIDE_DRIVERS" if "DOWNSIDE_DRIVERS" in cases else "REFERENCE"
-    interest = _published_at(cases, basis, 0, "interest")
-    if interest is None:
-        raise Unread("the first forecast year's cash interest is not calculable")
-    return interest
+    return _published_at(cases, basis, 0, "interest")
 
 
 def rate_base_problem(
@@ -286,12 +397,15 @@ def rate_base_problem(
     """Why the stated base does not match the first-year interest, in the block's unit."""
     if not shock_stated:
         return None
+    interest = _forward_interest(cases)
+    if interest is None:
+        return NO_FORWARD_INTEREST
     if base_text is None:
         return "`rate_increase_base` is not stated"
-    forward = _forward_interest(cases) * scale
+    forward = interest * scale
     stated = figure(base_text)
     if stated is None:
-        raise Unread(f"`rate_increase_base` {_excerpt(base_text)} is not a figure")
+        return f"`rate_increase_base` {_excerpt(base_text)} is not a figure"
     value, places = stated
     if abs(value - forward) <= ONE.scaleb(-places):
         return None
@@ -318,14 +432,10 @@ def withhold_problems(handoff: str, block: Block, cases: Cases) -> list[str]:
     forecast, or a table, column or cell that cannot be read. Empty when it agrees."""
     if method_scripts.blocked(handoff):
         return ["the CP-2G handoff is blocked"]
-    problems: list[str] = []
-    try:
-        base = rate_base_problem(
-            block.base_text, block.unit.scale, cases, shock_stated=block.shock_stated
-        )
-        problems += [] if base is None else [base]
-    except Unread as error:
-        problems.append(str(error))
+    base = rate_base_problem(
+        block.base_text, block.unit.scale, cases, shock_stated=block.shock_stated
+    )
+    problems = [] if base is None else [base]
     differing, unread = row_findings(handoff, block.years, cases, block.unit)
     if differing:
         problems.append(
