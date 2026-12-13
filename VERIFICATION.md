@@ -980,3 +980,16 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=s3-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=5 gates-first-pass=n
 - s3-t1 rounds 3-5 were owner-authorised (D808, D816).
 - Not verified: Windows `normpath`; a directory swapped for a symlink during the pinned read; a live provider executor; delivery drawing `module_compaction` (S8); 46 mutants unchecked.
+
+## 2026-12-13 — QA root-cause S1b: host Codex driver pre-merge and live rounds (#637, merged `ba1068c7c`, head `83a3f2646`, D845)
+- **Scope:** `tools/host_codex_driver.py` and its tests and fixtures; `tools/bandit-baseline.json` adds `tools/host_codex_driver.py` (`B108` 1, `B404` 1, `B603` 2: the driver's subprocess calls and its per-call temp folder); ruling rows in `docs/rulings/2026-12-12-qa-root-cause.md`. Owner rulings applied: D730, D756, D780, D792, D803, D812, D814, D818, D820, D822 (best-effort event audit, the live-verified profile enforces; command-text paths logged as suspects).
+- **Reviews:** task review Sol xhigh and Neon pass after rounds; `mx-adversary` no High or Medium; pre-merge Fable pass, Astra and Neon through the D756 cycle and D780; `/code-review` nits applied; `/security-review` no High or Medium; re-reviews 4 to 13, the last two pass. Answer-key edits only as D780, D798, D814, D821 and D822 authorised.
+- **Gates:** 415 tests passed; quality gate and `--checks security` 0 findings; frozen probes pass; 18 live events files pass `--check-events`; CI green. Live retest on the candidate: B0-ARCC CP-0 attempts 1 to 3 with no driver failure (one D812 call accepted as unresolved); B0-TDG and B0-CZR passed the driver on `8d732eae7`.
+- task=S1b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=n
+- task=S1b-pm-fix agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S1b-d792 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S1b-live2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S1b-d820 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- task=S1b-d822 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- S1b round 3 was owner-authorised (D730).
+- Not verified: shell-audit evasion classes parked under D748, D750, D810 and D818; CP-8 offline only (refused, D780); no scorer reads `truncated_unresolved` or `outside_path_suspects` yet; Neon reviews launched by hand through agy.
