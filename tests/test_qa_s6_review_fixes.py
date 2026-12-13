@@ -32,6 +32,10 @@ REPAID_LIMIT = (
     "Term Loan A is repaid at maturity 2027-09-30 (FY2027), as the forward credit model "
     "states; that year bears a full year's interest."
 )
+EXPIRY_GAP = (
+    "Revolving Credit Facility: Financial foundation's debt table has no row of that name, "
+    "so its balance, undrawn amount and fixed rate were not checked."
+)
 MISSING_BASE_UNDRAWN = {"amount": None, "reason": "CP-1 states no base undrawn commitment."}
 
 
@@ -40,7 +44,7 @@ def test_expiry_before_forecast_is_refused(maturity: str) -> None:
     with pytest.raises(ValueError, match=rf"{REVOLVER}.*before the first forecast year") as error:
         _exact(_with(2, maturity=maturity))
     assert str(error.value) == (
-        f"facility Revolving Credit Facility states `expires` at maturity {maturity}, "
+        f"CP-2G: facility Revolving Credit Facility states `expires` at maturity {maturity}, "
         "before the first forecast year. Leave it out of `facilities`; if `base.undrawn` "
         "still counts it, state that operand as missing, with that reason."
     )
@@ -72,7 +76,7 @@ def test_repayment_before_forecast_names_the_affected_operands(
             _with(0, maturity="2026-03-31", balance=balance, undrawn=undrawn), cp1=_cp1(extra=(20,))
         )
     assert str(error.value) == (
-        "facility Term Loan A states `repaid` at maturity 2026-03-31, before the first "
+        "CP-2G: facility Term Loan A states `repaid` at maturity 2026-03-31, before the first "
         f"forecast year. Leave it out of `facilities`; if {affected} still counts it, "
         "state that operand as missing, with that reason."
     )
@@ -140,7 +144,14 @@ def test_repaid_facility_limits_and_liquidity(
     facilities[2]["undrawn"] = "30"
     base = {"undrawn": MISSING_BASE_UNDRAWN} if use_missing_base else {}
     exact = _exact(facilities, cp1=_cp1(extra=(20, 30)), **base)
-    assert _limits_naming(exact, TERM_LOAN) == [REPAID_LIMIT + limit_suffix]
+    terms = (
+        "balance and fixed rate" if undrawn is None else "balance, undrawn amount and fixed rate"
+    )
+    gap = (
+        "Term Loan A: Financial foundation's debt table has no row of that name, "
+        f"so its {terms} were not checked."
+    )
+    assert _limits_naming(exact, TERM_LOAN) == [REPAID_LIMIT + limit_suffix, gap]
     assert _reference(exact, "undrawn") == expected_undrawn
     assert _reference(exact, "liquidity") == expected_liquidity
 
@@ -186,7 +197,8 @@ def test_expiry_limit_uses_undrawn_in_published_millions() -> None:
         (
             "Revolving Credit Facility expires on 2027-09-30; its undrawn 50 leaves accessible "
             "liquidity from the end of FY2027."
-        )
+        ),
+        EXPIRY_GAP,
     ]
 
 
@@ -196,7 +208,8 @@ def test_expiry_limit_when_base_undrawn_is_missing() -> None:
         (
             "Revolving Credit Facility expires on 2027-09-30. Its undrawn 50 is not deducted, "
             "because the base undrawn is not stated."
-        )
+        ),
+        EXPIRY_GAP,
     ]
 
 
