@@ -50,7 +50,7 @@ export function Segmented({
             layoutDependency={current}
             initial={false}
             transition={SPRING}
-            className="pointer-events-none absolute -inset-px -z-10 rounded-ds-sm border border-border-hairline bg-surface-card print:border-text-primary forced-colors:z-0 forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none]"
+            className="pointer-events-none absolute -inset-px -z-10 rounded-ds-sm border border-border-hairline bg-surface-card print:border-text-primary print:[print-color-adjust:exact] forced-colors:z-0 forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none]"
           />
         )}
         {segment.label}
