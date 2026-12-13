@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 const WANT = [
+  "Recommendation",
   "proposed · to review",
   "Liquidity scored 2 of 5",
   "11 months to empty, from the Liquidity module",

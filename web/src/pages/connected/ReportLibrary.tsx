@@ -660,7 +660,7 @@ function Deliverables({
       )}
       <ul className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
         {workbookAvailable && (
-          <li className="min-w-0 [&>[data-recommendation-review]]:px-5">
+          <li className="min-w-0 [&>[data-recommendation-review]]:pl-[calc(var(--cs-pad-card)+1px)]">
             <a
               data-deliverable-id="credit-snapshot"
               className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
