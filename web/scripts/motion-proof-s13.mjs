@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { ENVELOPE } from "../src/motion/tokens.ts";
 import { animationCounts, installProbe, motionState, reducedState } from "./motion-probe.mjs";
@@ -8,6 +9,36 @@ const paletteRoot = ".cs-dialog";
 const railRoot = ".cs-rail";
 const evidenceRoot = "#main";
 const query = "net leverage";
+const { PNG } = createRequire(import.meta.resolve("playwright"))("playwright-core/lib/utilsBundle");
+
+async function parkPointerClear(page) {
+  const viewport = page.viewportSize();
+  assert.ok(viewport, "S13 needs a fixed viewport for pointer parking");
+  await page.mouse.move(viewport.width - 2, 2);
+}
+
+async function waitForRailCollapse(page) {
+  const collapsed = await page.waitForFunction(
+    () => {
+      const content = document.querySelector(".cs-rail-content");
+      return (
+        content?.parentElement.dataset.expanded === "false" &&
+        content.getBoundingClientRect().width ===
+          parseFloat(getComputedStyle(content).getPropertyValue("--cs-rail-narrow")) &&
+        !content
+          .getAnimations()
+          .some(
+            (animation) =>
+              animation instanceof CSSTransition &&
+              (animation.pending || animation.playState === "running"),
+          )
+      );
+    },
+    undefined,
+    { timeout: 1500 },
+  );
+  await collapsed.dispose();
+}
 
 // Start before Playwright sends the input. Begin the probe on the first frame that sees the
 // committed selection or result. Frame zero is allowed to show the intended instant change.
@@ -165,6 +196,66 @@ function checkHighlight({ baseline, frames, sample, multiStep }, label, reduced,
   return sample.frames;
 }
 
+async function checkPaletteShift(dialog, box) {
+  const before = await dialog.evaluate((node) => {
+    const input = node.querySelector('[role="combobox"]');
+    const [coverage, library] = node.querySelectorAll('[role="option"]');
+    const read = () => {
+      // The combobox's DOM ids are positional. The keyed Library link must stay selected.
+      const active = document.getElementById(input.getAttribute("aria-activedescendant"));
+      const marker = library.querySelector(":scope > [data-motion]");
+      if (active !== library || library.getAttribute("aria-selected") !== "true" || !marker)
+        return null;
+      const option = library.getBoundingClientRect();
+      const rect = marker.getBoundingClientRect();
+      const { opacity, transform } = getComputedStyle(marker);
+      return {
+        optionTop: option.top,
+        markerTop: rect.top,
+        dx: rect.left + (rect.width - option.width) / 2 - option.left,
+        dy: rect.top + (rect.height - option.height) / 2 - option.top,
+        opacity,
+        atRest: transform === "none" || new DOMMatrixReadOnly(transform).isIdentity,
+      };
+    };
+    if (coverage?.getAttribute("href") !== "/coverage" || library?.getAttribute("href") !== "/")
+      throw new Error("S13 palette shift needs Coverage directly above Library");
+    const baseline = read();
+    const armedAt = performance.now();
+    const frames = [];
+    window.__s13PaletteShift = new Promise((resolve) => {
+      const tick = (time) => {
+        // Arm before fill so the first frame with Coverage filtered out cannot be missed.
+        if (frames.length || (input.value === "library" && !node.contains(coverage)))
+          frames.push(read());
+        if (frames.length === 30 || time - armedAt >= 2500) resolve(frames);
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    return baseline;
+  });
+  await box.fill("library");
+  const frames = await box.page().evaluate(() => window.__s13PaletteShift);
+  assert.equal(frames.length, 30, "palette filter must deliver 30 consecutive frames");
+  for (const [index, frame] of [before, ...frames].entries()) {
+    const label = index ? `palette filter frame ${index}` : "palette before filtering";
+    assert.ok(frame, `${label}: Library must stay active`);
+    assert.ok(frame.atRest && frame.opacity === "1", `${label}: marker must stay at rest`);
+    const maxMarkerDetachPx = Math.max(Math.abs(frame.dx), Math.abs(frame.dy));
+    assert.ok(maxMarkerDetachPx <= 1, `${label}: marker detached by ${maxMarkerDetachPx}px`);
+    if (index) {
+      assert.ok(before.optionTop - frame.optionTop >= 20, `${label}: Library must move up 20px`);
+      assert.ok(
+        Math.abs(frame.markerTop - before.markerTop - (frame.optionTop - before.optionTop)) <= 1,
+        `${label}: marker must move with Library`,
+      );
+    }
+  }
+  await box.fill("");
+  return frames.length;
+}
+
 async function paletteProof(page, reduced) {
   const dialog = page.getByRole("dialog", { name: "Command palette" });
   const box = dialog.getByRole("combobox");
@@ -199,23 +290,12 @@ async function paletteProof(page, reduced) {
   const hoverIndex = 5 % ids.length === 0 ? 1 : 0;
   const hovered = await run(() => options.nth(hoverIndex).hover());
   counts.push(checkHighlight(hovered, "palette pointer", reduced, true, ids[hoverIndex]));
-  await page.mouse.move(1, 1);
-  // Move the containing box independently of selection. The marker must remain seated.
-  const shift = await dialog.evaluate((node) => {
-    const marker = node.querySelector('[role="option"][aria-selected="true"] > [data-motion]');
-    const y = (element) => element.getBoundingClientRect().top;
-    const previous = [y(node), y(marker.parentElement), y(marker)];
-    node.style.marginTop = `${parseFloat(getComputedStyle(node).marginTop) + 12}px`;
-    return [y(node), y(marker.parentElement), y(marker)].map(
-      (value, index) => value - previous[index],
-    );
-  });
-  assert.ok(Math.abs(shift[0]) > 1, "the palette layout shift must actually move the dialog");
-  assert.ok(
-    shift.every((delta) => Math.abs(delta - shift[0]) <= 1),
-    "palette marker detached",
-  );
-  await dialog.evaluate((node) => node.style.removeProperty("margin-top"));
+  await parkPointerClear(page);
+  if (hoverIndex === 0) {
+    const library = await run(() => box.press("ArrowDown"));
+    checkHighlight(library, "palette select Library", reduced, true, ids[1]);
+  }
+  counts.push(await checkPaletteShift(dialog, box));
   return counts;
 }
 
@@ -231,6 +311,8 @@ async function railProof(page, reduced) {
     const { x, width } = await box(main);
     return { x, width };
   };
+  await parkPointerClear(page);
+  await waitForRailCollapse(page);
   const mainBefore = await mainFootprint();
   const narrow = (await box(overlay)).width;
   const pointer = (action) => measured(page, railRoot, "rail-pointer", reduced, action);
@@ -255,7 +337,7 @@ async function railProof(page, reduced) {
   assert.equal(await rail.getAttribute("data-pinned"), "false");
   assert.ok((await box(overlay)).width > narrow, "hover must widen the overlay");
   assert.deepEqual(await mainFootprint(), mainBefore, "rail hover must not shift the reader");
-  await page.mouse.move((await box(main)).right - 1, 2);
+  await parkPointerClear(page);
   await rail.locator("[data-motion]").waitFor({ state: "detached" });
   // Establish keyboard modality, then traverse actual browser tab stops.
   await page.keyboard.press("Tab");
@@ -277,8 +359,31 @@ async function railProof(page, reduced) {
     ),
   );
   assert.deepEqual(await mainFootprint(), mainBefore, "rail focus must not shift the reader");
+  await coverage.hover();
+  const marker = rail.locator("[data-motion]");
+  assert.equal(await coverage.locator(":scope > [data-motion]").count(), 1, "hover owns marker");
+  const blank = await overlay.evaluate((content) => {
+    const { left, width } = content.getBoundingClientRect();
+    const listBottom = content.querySelector("ul.cs-rail-list").getBoundingClientRect().bottom;
+    const footerTop = content.querySelector(".cs-rail-footer").getBoundingClientRect().top;
+    const x = left + width / 2;
+    const y = (listBottom + footerTop) / 2;
+    const target = document.elementFromPoint(x, y);
+    if (listBottom >= footerTop || !content.contains(target) || target.closest("[data-rail-key]"))
+      throw new Error("S13 rail proof needs blank space between the list and footer");
+    return { x, y };
+  });
+  await page.mouse.move(blank.x, blank.y);
+  assert.ok(await library.evaluate((node) => document.activeElement === node));
+  assert.equal(await library.locator(":scope > [data-motion]").count(), 1, "focus reclaims marker");
+  assert.equal(await marker.count(), 1, "the rail has one marker on blank hover");
+  assert.equal(await rail.getAttribute("data-expanded"), "true");
   await main.focus();
-  await rail.locator("[data-motion]").waitFor({ state: "detached" });
+  await marker.waitFor({ state: "detached", timeout: 1500 });
+  assert.equal(await marker.count(), 0, "no rail marker after blur on blank hover");
+  assert.equal(await rail.getAttribute("data-expanded"), "true", "pointer is still in the rail");
+  await parkPointerClear(page);
+  await waitForRailCollapse(page);
   return counts;
 }
 
@@ -334,93 +439,176 @@ async function evidenceProof(page, reduced) {
   return sample.frames;
 }
 
-// Measure painted fills, borders and outlines against the actual inactive ground. Canvas
-// normalizes modern CSS and forced-colour values to sRGB; alpha is composited before comparison.
-async function checkContrast(subject, inactive, print) {
-  const reference = await inactive.elementHandle();
-  try {
-    const { ratio, exact, stroke } = await subject.evaluate((host, other) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 1;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      const paint = (color) => {
-        ctx.fillStyle = color;
-        ctx.fillRect(0, 0, 1, 1);
-      };
-      function luminance() {
-        const pixel = ctx.getImageData(0, 0, 1, 1).data;
-        return [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
-          const v = pixel[index] / 255;
-          return sum + weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-        }, 0);
-      }
-      function ground(node) {
-        ctx.clearRect(0, 0, 1, 1);
-        paint("Canvas");
-        const layers = [];
-        for (let at = node; at; at = at.parentElement)
-          layers.unshift(getComputedStyle(at).backgroundColor);
-        for (const layer of layers) paint(layer);
-      }
-      ground(other);
-      const idle = luminance();
-      function contrast(color) {
-        ground(other);
-        paint(color);
-        const active = luminance();
-        return (Math.max(idle, active) + 0.05) / (Math.min(idle, active) + 0.05);
-      }
-      const marker = host.querySelector("[data-motion]") ?? host;
-      for (const node of [host, marker]) {
-        const style = getComputedStyle(node);
+async function waitForMediaSettle(page, selector) {
+  const settled = await page.waitForFunction(
+    (selector) => {
+      const root = document.querySelector(selector);
+      if (!root) return false;
+      const rail = document.querySelector(".cs-rail-content");
+      return !document.getAnimations().some((animation) => {
         if (
-          style.visibility !== "visible" ||
-          style.opacity !== "1" ||
-          !node.getClientRects().length
-        ) {
-          throw new Error("The contrast indicator must be rendered at rest");
-        }
-      }
-      const strokes = [
-        ["borderTopStyle", "borderTopWidth", "borderTopColor"],
-        ["borderRightStyle", "borderRightWidth", "borderRightColor"],
-        ["borderBottomStyle", "borderBottomWidth", "borderBottomColor"],
-        ["borderLeftStyle", "borderLeftWidth", "borderLeftColor"],
-        ["outlineStyle", "outlineWidth", "outlineColor"],
-      ];
-      const styles = [getComputedStyle(host), getComputedStyle(marker)];
-      const stroke = Math.max(
-        1,
-        ...styles.flatMap((style) =>
-          strokes
-            .filter(
-              ([kind, width]) =>
-                !["hidden", "none"].includes(style[kind]) && parseFloat(style[width]) > 0,
-            )
-            .map(([, , color]) => contrast(style[color])),
-        ),
-      );
-      const fills = styles.map((style) => ({
-        contrast: contrast(style.backgroundColor),
-        exact: style.printColorAdjust === "exact",
-      }));
-      return {
-        ratio: Math.max(stroke, ...fills.map((fill) => fill.contrast)),
-        exact: fills.some((fill) => fill.exact && fill.contrast >= 3),
-        stroke,
-      };
-    }, reference);
-    assert.ok(ratio >= 3, `highlight contrast ${ratio.toFixed(2)}:1 is below 3:1`);
-    if (print && stroke < 3) assert.ok(exact, "printed fills must use print-color-adjust: exact");
-    return ratio;
-  } finally {
-    await reference.dispose();
+          !(animation instanceof CSSTransition || animation instanceof CSSAnimation) ||
+          (!animation.pending && animation.playState !== "running")
+        )
+          return false;
+        const target = animation.effect?.target;
+        return (
+          target instanceof Element &&
+          (target === rail || root.contains(target) || target.contains(root))
+        );
+      });
+    },
+    selector,
+    { timeout: 1500 },
+  );
+  await settled.dispose();
+}
+
+async function ensureVisibleMark(page) {
+  const selector = "#main mark";
+  const mark = page.locator(selector).first();
+  await mark.evaluate((node) => node.scrollIntoView({ block: "center", inline: "nearest" }));
+  await waitForMediaSettle(page, selector);
+  await waitForRailCollapse(page);
+  const { markBox, railRight, viewport, unobstructed } = await mark.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return {
+      markBox: box.toJSON(),
+      railRight: document.querySelector(".cs-rail-content").getBoundingClientRect().right,
+      viewport: { width: innerWidth, height: innerHeight },
+      unobstructed: node.contains(center),
+    };
+  });
+  assert.ok(
+    markBox.width > 0 &&
+      markBox.height > 0 &&
+      markBox.left >= railRight &&
+      markBox.right <= viewport.width &&
+      markBox.top >= 0 &&
+      markBox.bottom <= viewport.height,
+    "the Evidence mark must fit in the viewport to the right of the collapsed rail",
+  );
+  assert.ok(unobstructed, "the Evidence mark center must be unobstructed");
+  return mark;
+}
+
+function pixelLuminance(image, x, y) {
+  assert.ok(x >= 0 && x < image.width && y >= 0 && y < image.height, "pixel outside screenshot");
+  const offset = 4 * (y * image.width + x);
+  const linear = (byte) => {
+    const value = byte / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return (
+    0.2126 * linear(image.data[offset]) +
+    0.7152 * linear(image.data[offset + 1]) +
+    0.0722 * linear(image.data[offset + 2])
+  );
+}
+
+function contrast(a, b) {
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function closestLuminance(value, band) {
+  return band.reduce((closest, pixel) =>
+    Math.abs(value - pixel) < Math.abs(value - closest) ? pixel : closest,
+  );
+}
+
+function bottomEdge(box) {
+  return Math.ceil(box.y + box.height - 1e-3) - 1;
+}
+
+function edgeBand(image, x, bottom) {
+  return [pixelLuminance(image, x, bottom), pixelLuminance(image, x, bottom - 1)];
+}
+
+function middleSpanContrast(box, atColumn) {
+  // Compare the flat middle half, away from the rounded corners.
+  const left = Math.ceil(box.x + 0.25 * box.width);
+  const right = Math.floor(box.x + 0.75 * box.width);
+  assert.ok(right > left, "contrast requires a nonempty middle span");
+  let minimum = Infinity;
+  for (let x = left; x < right; x++) {
+    const fraction = (x + 0.5 - box.x) / box.width;
+    minimum = Math.min(minimum, atColumn(x, fraction));
   }
+  return minimum;
+}
+
+function selectionContrast(image, selected, unselected) {
+  const bottom = bottomEdge(selected);
+  return middleSpanContrast(selected, (x, fraction) => {
+    const interior = pixelLuminance(image, x, bottom - 3);
+    const [first, second] = edgeBand(image, x, bottom);
+    const peak = contrast(first, interior) >= contrast(second, interior) ? first : second;
+    const otherX = Math.floor(unselected.x + unselected.width * fraction);
+    const inactiveBand = edgeBand(image, otherX, bottomEdge(unselected));
+    // Fractional box heights can move the inactive stroke into either band row.
+    return contrast(peak, closestLuminance(peak, inactiveBand));
+  });
+}
+
+function evidenceContrast(image, markBox, liBox) {
+  const midY = Math.floor(markBox.y + markBox.height / 2);
+  const groundX = Math.ceil(liBox.x);
+  const ground = Array.from({ length: 7 }, (_, i) => pixelLuminance(image, groundX + 4 + i, midY));
+  return middleSpanContrast(markBox, (x) =>
+    Math.max(
+      ...edgeBand(image, x, bottomEdge(markBox)).map((pixel) =>
+        contrast(pixel, closestLuminance(pixel, ground)),
+      ),
+    ),
+  );
+}
+
+async function captureEvidenceContrast(page, capture, label, mark) {
+  const [markBox, liBox] = await Promise.all([
+    mark.boundingBox(),
+    mark.locator("xpath=ancestor::li[1]").boundingBox(),
+  ]);
+  assert.ok(markBox && liBox, "the Evidence mark and its result row need visible boxes");
+  const image = PNG.sync.read(
+    await page.screenshot({ path: capture(`evidence-${label}`), scale: "css" }),
+  );
+  const ratio = evidenceContrast(image, markBox, liBox);
+  assert.ok(ratio >= 3, `Evidence ${label}: mark contrast ${ratio.toFixed(2)}:1 < 3:1`);
+  if (label === "print") {
+    assert.ok(
+      await mark.evaluate((host) =>
+        [host, ...host.querySelectorAll("[data-motion]")].every((node) => {
+          const style = getComputedStyle(node);
+          const transparent =
+            style.backgroundColor === "transparent" ||
+            /(?:^rgba\(.*,\s*|\/\s*)0(?:\.0+)?%?\)$/u.test(style.backgroundColor);
+          return transparent || style.printColorAdjust === "exact";
+        }),
+      ),
+      "printed mark fills must use print-color-adjust: exact",
+    );
+  }
+}
+
+async function captureSelectionContrast(page, filename, selected, unselected) {
+  assert.equal(await selected.locator(":scope > [data-motion]").count(), 1);
+  assert.equal(await unselected.locator(":scope > [data-motion]").count(), 0);
+  const [selectedBox, unselectedBox] = await Promise.all([
+    selected.boundingBox(),
+    unselected.boundingBox(),
+  ]);
+  assert.ok(selectedBox && unselectedBox, `${filename}: expected both item boxes`);
+  const image = PNG.sync.read(await page.screenshot({ path: filename, scale: "css" }));
+  const ratio = selectionContrast(image, selectedBox, unselectedBox);
+  assert.ok(ratio >= 3, `${filename}: selection stroke contrast ${ratio.toFixed(2)}:1 < 3:1`);
 }
 
 async function evidencePrint(page, capture) {
   const search = page.getByRole("searchbox", { name: "Search evidence" });
   await search.fill("");
+  await parkPointerClear(page);
+  await waitForRailCollapse(page);
   await search.evaluate((input) => {
     input.addEventListener(
       "input",
@@ -462,34 +650,48 @@ async function evidencePrint(page, capture) {
         ),
       "mid-sweep print must show all search marks, fully drawn",
     );
-    await page.screenshot({ path: capture("evidence-print-mid-sweep") });
+    await ensureVisibleMark(page);
+    await page.screenshot({ path: capture("evidence-print-mid-sweep"), scale: "css" });
   } finally {
     await page.emulateMedia({ media: "screen" });
   }
 }
 
 async function checkPrintAndForcedColors(page, capture) {
+  const rail = page.getByRole("navigation", { name: "Areas" });
+  const coverage = rail.getByRole("link", { name: "Coverage", exact: true });
+  const runs = rail.getByRole("link", { name: "Runs", exact: true });
   for (const [label, media] of [
     ["print", { media: "print", forcedColors: "none" }],
     ["forced-colors", { media: "screen", forcedColors: "active" }],
   ]) {
+    await parkPointerClear(page);
     await page.emulateMedia(media);
-    const mark = page.locator("#main mark").first();
-    await checkContrast(mark, mark.locator("xpath=.."), label === "print");
-    await page.screenshot({ path: capture(`evidence-${label}`) });
+    const mark = await ensureVisibleMark(page);
+    await captureEvidenceContrast(page, capture, label, mark);
+
+    await coverage.hover();
+    await waitForMediaSettle(page, railRoot);
+    await captureSelectionContrast(page, capture(`rail-${label}`), coverage, runs);
+    await parkPointerClear(page);
+    await waitForRailCollapse(page);
+
     await page.getByRole("button", { name: /open command palette/u }).click();
     const dialog = page.getByRole("dialog", { name: "Command palette" });
-    await page.mouse.move(1, 1);
+    await parkPointerClear(page);
     await dialog.getByRole("combobox").press("ArrowDown");
-    await dialog.evaluate((node) =>
+    const sample = await dialog.evaluate((node) =>
       window.__motionProbe.sample(node, undefined, { markedOnly: true }),
     );
-    await checkContrast(
+    assert.ok(sample.settled && !sample.overflow, `palette ${label} must settle`);
+    assert.deepEqual(sample.atRest, [], `palette ${label} must finish at rest`);
+    await waitForMediaSettle(page, paletteRoot);
+    await captureSelectionContrast(
+      page,
+      capture(`palette-${label}`),
       dialog.getByRole("option", { selected: true }),
       dialog.getByRole("option", { selected: false }).first(),
-      label === "print",
     );
-    await page.screenshot({ path: capture(`palette-${label}`) });
     await page.keyboard.press("Escape");
   }
   await page.emulateMedia({ media: "screen", forcedColors: "none" });
