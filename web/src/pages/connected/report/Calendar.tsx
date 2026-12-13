@@ -1,17 +1,9 @@
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Table as KitTable } from "@/components/application/table/table";
 import { Button } from "@/components/base/buttons/button";
-import {
-  Fragment,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Missing } from "@/components/gap/Missing";
+import { Expanding } from "@/components/kit/Expanding";
 import { TRACE_HOST, TraceButton } from "@/pages/library/parts/TraceControl";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
@@ -562,14 +554,7 @@ function axisReading(events: EventRecord[], total: number) {
 /** From this viewport width up the table behind the axis starts open; on a phone it starts closed. */
 const WIDE_QUERY = "(min-width: 641px)";
 
-/** The table behind the axis, in a disclosure: open on a desktop, closed on a phone. */
-function TableDisclosure({
-  detailsRef,
-  children,
-}: {
-  detailsRef: RefObject<HTMLDetailsElement | null>;
-  children: ReactNode;
-}) {
+function useEventTableOpen() {
   const [open, setOpen] = useState(
     () => typeof window.matchMedia !== "function" || window.matchMedia(WIDE_QUERY).matches,
   );
@@ -585,21 +570,7 @@ function TableDisclosure({
       query.removeEventListener("change", read);
     };
   }, []);
-  return (
-    <details
-      className="motion-none"
-      ref={detailsRef}
-      open={open}
-      onToggle={(event) => {
-        setOpen(event.currentTarget.open);
-      }}
-    >
-      <summary className="mb-2 flex min-h-8 cursor-pointer items-center text-small font-medium text-text-link max-[480px]:min-h-11">
-        Table of events
-      </summary>
-      {children}
-    </details>
-  );
+  return [open, setOpen] as const;
 }
 
 function CalendarFigure({
@@ -610,7 +581,7 @@ function CalendarFigure({
   asOf: string | null | undefined;
 }) {
   const prefix = useId();
-  const table = useRef<HTMLDetailsElement>(null);
+  const [tableOpen, setTableOpen] = useEventTableOpen();
   const pendingFocus = useRef<number | null>(null);
   const [pageState, setPageState] = useState({ count: folded.length, page: 0 });
   const totalPages = Math.max(1, Math.ceil(folded.length / PAGE_SIZE));
@@ -627,12 +598,12 @@ function CalendarFigure({
   const time = asOfTimestamp(asOf);
   const ordered = [...events].sort((a, b) => a.from - b.from || a.to - b.to);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const index = pendingFocus.current;
-    if (index === null || Math.floor(index / PAGE_SIZE) !== safePage) return;
+    if (!tableOpen || index === null || Math.floor(index / PAGE_SIZE) !== safePage) return;
     pendingFocus.current = null;
     focusRow(`${prefix}-row-${String(index)}`);
-  }, [prefix, safePage]);
+  }, [prefix, safePage, tableOpen]);
 
   return (
     <>
@@ -644,13 +615,14 @@ function CalendarFigure({
             asOf={time === null || !asOf ? null : { time, text: asOf }}
             rowId={rowId}
             onSelect={(index) => {
-              if (table.current) table.current.open = true;
               const targetPage = Math.floor(index / PAGE_SIZE);
-              if (targetPage === safePage) {
-                pendingFocus.current = null;
+              if (tableOpen && targetPage === safePage) {
                 focusRow(`${prefix}-row-${String(index)}`);
-              } else {
-                pendingFocus.current = index;
+                return;
+              }
+              pendingFocus.current = index;
+              setTableOpen(true);
+              if (targetPage !== safePage) {
                 setPageState({ count: folded.length, page: targetPage });
               }
             }}
@@ -659,7 +631,12 @@ function CalendarFigure({
         </figure>
       </Tile>
       <Tile span={12} label="Event list" title="Every event, in date order">
-        <TableDisclosure detailsRef={table}>
+        <Expanding
+          summary="Table of events"
+          open={tableOpen}
+          onOpenChange={setTableOpen}
+          triggerClassName="mb-2 min-h-8 w-full max-[480px]:min-h-11"
+        >
           <EventsTable events={pageEvents} rowId={rowId} offset={start} />
           {folded.length > PAGE_SIZE && (
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-hairline pt-3">
@@ -694,7 +671,7 @@ function CalendarFigure({
               </Button>
             </div>
           )}
-        </TableDisclosure>
+        </Expanding>
       </Tile>
     </>
   );

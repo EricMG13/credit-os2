@@ -1,6 +1,7 @@
 import { ArrowRight, ClockRewind } from "@untitledui/icons";
 import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { Expanding } from "@/components/kit/Expanding";
 import { cx } from "@/utils/cx";
 import { Segmented } from "@/components/kit/Segmented";
 import { periodLabel } from "@/utils/periodLabel";
@@ -503,10 +504,10 @@ function Comparison({
       )}
       {unmoved.length > 0 && (
         <Tile span={12} label="Measures that did not move" title="Measures that did not move">
-          <details className="motion-none">
-            <summary className="flex min-h-8 cursor-pointer items-center text-small font-medium text-text-link max-[480px]:min-h-11">
-              Show the {unmoved.length} {unmoved.length === 1 ? "measure" : "measures"}
-            </summary>
+          <Expanding
+            summary={`Show the ${String(unmoved.length)} ${unmoved.length === 1 ? "measure" : "measures"}`}
+            triggerClassName="min-h-8 w-full max-[480px]:min-h-11"
+          >
             <div className="mt-4">
               <MeasureList
                 label="Measures that did not move"
@@ -516,7 +517,7 @@ function Comparison({
                 quiet
               />
             </div>
-          </details>
+          </Expanding>
         </Tile>
       )}
     </Bento>

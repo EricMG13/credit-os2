@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MissingValue } from "@/components/gap/MissingValue";
+import { Expanding } from "@/components/kit/Expanding";
 import { Segmented } from "@/components/kit/Segmented";
 import { unitLabel } from "../publishedReport";
 import { RecordedForecastAssumptions, type ForecastSource } from "./ForecastRecord";
@@ -173,14 +174,15 @@ export function ForecastPlanningGrid({
           </div>
         </>
       )}
-      <details className="motion-none min-w-0">
-        <summary className="w-fit cursor-pointer rounded-ds-xs px-1 py-2 text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2">
-          Recorded drivers, rationale and limitations
-        </summary>
+      <Expanding
+        className="min-w-0"
+        summary="Recorded drivers, rationale and limitations"
+        triggerClassName="py-2"
+      >
         <div className="mt-3 grid gap-3">
           <RecordedForecastAssumptions document={document} source={source} />
         </div>
-      </details>
+      </Expanding>
     </Tile>
   );
 }
