@@ -383,12 +383,15 @@ def test_ak61_guard_incurrence_row_can_say_not_tested():
     assert method_scripts.issues("CP-4", text) == ()
 
 
-def test_ak61_guard_blank_tested_maintenance_status_is_flagged():
-    text = cp4({"Maintenance leverage": ("max-ratio", "5.00x", "4.20x", "0.80x", "")})
+@pytest.mark.parametrize(
+    "status_cell", ("", "Not tested: no maintenance level stated"), ids=("blank", "not-tested")
+)
+def test_ak61_blank_or_not_tested_status_on_a_tested_maintenance_row_is_sent_back(status_cell):
+    text = cp4({"Maintenance leverage": ("max-ratio", "5.00x", "4.20x", "0.80x", status_cell)})
     outcomes = {outcome.figure: outcome for outcome in method_scripts.run("CP-4", text)}
     assert outcomes["Headroom: Maintenance leverage"].recomputed == pytest.approx(0.8)
     status = outcomes["Status: Maintenance leverage"]
-    assert status.status == "not checked" or status.status in method_scripts.SENT_BACK
+    assert status.status in method_scripts.SENT_BACK
     assert "status" in status.reason.lower()
 
 
