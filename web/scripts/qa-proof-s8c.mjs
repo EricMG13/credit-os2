@@ -68,8 +68,7 @@ export async function checkQaS8c({ context, endpoint, workspace, run, artifacts,
     assert.equal(drawn, scope, "the drawn scope is exactly what delivery.json holds");
     const body = await page.locator("body").innerText();
     assert.equal(body.split("Handoffs written by:").length - 1, 1, "the sentence appears once");
-    const sentenceModules = drawn.match(MODULE_ID).filter((_, i, all) => all.indexOf(_) === i);
-    assert.deepEqual(sentenceModules, [...new Set(listed)]);
+    assert.deepEqual(SENTENCE.exec(drawn)[0].match(MODULE_ID), listed);
     await line.scrollIntoViewIfNeeded();
     const capture = path.join(artifacts, `${channel}-qa-s8c-evidence-scope.png`);
     await summary.screenshot({ path: capture, scale: "device" });
