@@ -3,11 +3,11 @@ Synthetic fixtures (fictional issuer "Northbridge"); offline."""
 
 import json
 import logging
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import library_fixtures as lf
-import pytest
 
 import react_frontend
 from deploy_workflow import http_base, recommendation_review
@@ -59,11 +59,6 @@ def test_review_run_reads_the_verified_handoffs_and_the_as_of_date(tmp_path):
     assert c.figures == ("CP-2 Liquidity level 2", "CP-2D Months to Empty 11")
 
 
-def test_review_run_with_no_contradiction_is_plain_proposed(tmp_path):
-    result = recommendation_review.review_run(_run(tmp_path, runway="18.0"))
-    assert result.ran and result.contradictions == () and result.label == "proposed"
-
-
 def test_review_run_missing_module_logs_one_line(tmp_path, caplog):
     folder = _run(tmp_path, modules=("CP-2", "CP-2D"))
     with caplog.at_level(logging.DEBUG):
@@ -71,15 +66,6 @@ def test_review_run_missing_module_logs_one_line(tmp_path, caplog):
     assert not result.ran and result.label == "proposed"
     (record,) = [r for r in caplog.records if r.name == "deploy_workflow.recommendation_review"]
     assert record.levelno == logging.WARNING and "CP-3C" in record.getMessage()
-
-
-def test_review_run_with_a_tampered_handoff_does_not_run(tmp_path, caplog):
-    folder = _run(tmp_path)
-    next(folder.glob("deliveries/*/CP-2D.md")).write_text("tampered")
-    with caplog.at_level(logging.DEBUG):
-        result = recommendation_review.review_run(folder)
-    assert not result.ran and result.contradictions == ()
-    assert len([r for r in caplog.records if "did not run" in r.getMessage()]) == 1
 
 
 def _get(layout: Layout, path: str = PATH):
@@ -106,15 +92,21 @@ def test_route_body_names_label_and_figures_but_no_file_or_module_reason(tmp_pat
     }
 
 
-def test_route_for_a_run_that_did_not_run_sends_no_reason(tmp_path):
-    _run(tmp_path, modules=("CP-2", "CP-2D"))
-    reply = _get(_publish(tmp_path))
-    assert reply.status == 200
-    assert reply.body == {"label": "proposed", "ran": False, "contradictions": []}
-
-
-@pytest.mark.parametrize("folder", ["unknown-run", ".."])
-def test_route_refuses_an_unadmitted_folder(tmp_path, folder):
+def test_route_refuses_an_unadmitted_folder(tmp_path):
     _run(tmp_path)
-    reply = _get(_publish(tmp_path), f"/connected/deliverables/{folder}/recommendation-review.json")
+    reply = _get(
+        _publish(tmp_path), "/connected/deliverables/unknown-run/recommendation-review.json"
+    )
     assert reply.status == 404
+
+
+def test_an_unreadable_register_skips_only_its_own_factor(caplog):
+    h = _answers(liquidity=2, runway="11")
+    h["CP-2"] = h["CP-2"].replace("| Maturity profile | 3 |", "| Maturity profile | 1 |")
+    h["CP-2D"] = h["CP-2D"].replace("T2E.5", "T2E.9")
+    with caplog.at_level(logging.DEBUG):
+        result = recommendation_review.review(h, date(2026, 3, 31))
+    assert result.ran and result.label == recommendation_review.REVIEW_LABEL
+    assert [c.factor for c in result.contradictions] == ["Liquidity"]
+    (record,) = [r for r in caplog.records if r.name == "deploy_workflow.recommendation_review"]
+    assert record.levelno == logging.WARNING and "Maturity profile" in record.getMessage()

@@ -120,9 +120,16 @@ def _plus_months(start: date, months: int) -> date:
     return date(year, month, min(start.day, calendar.monthrange(year, month)[1]))
 
 
-def _maturities(handoff: str, as_of: date, unit: str) -> tuple[Decimal, int, str]:
+def _unit(text: str) -> str | None:
+    """`GBP m` for a text that states one currency and one scale, else None."""
+    currency, scale = currency_of(text), scale_of(text)
+    return f"{currency} {scale}" if currency and scale else None
+
+
+def _maturities(handoff: str, as_of: date) -> tuple[Decimal, int, str | None]:
     """The sum of CP-3C's amounts maturing from ``as_of`` to 24 months on, their decimal places and
-    their unit; it raises `_Skipped` when a counted row's unit, amount or date is not readable."""
+    their one unit (None when no row is counted); it raises `_Skipped` when a counted row's unit,
+    amount or date is not readable or the units differ."""
     head, rows = _table(handoff, "T3D.2", "CP-3C")
     end = _plus_months(as_of, _WINDOW_MONTHS)
     total, places, units = Decimal(0), 0, set()
@@ -133,22 +140,15 @@ def _maturities(handoff: str, as_of: date, unit: str) -> tuple[Decimal, int, str
             raise _Skipped("a CP-3C maturity date is unreadable") from None
         if not as_of <= due <= end:
             continue
-        currency, scale = _cell(row, head, "Currency"), _cell(row, head, "Scale")
-        if currency_of(currency) is None or scale_of(scale) is None:
+        unit = _unit(f"{_cell(row, head, 'Currency')} {_cell(row, head, 'Scale')}")
+        if unit is None:
             raise _Skipped("a counted CP-3C row states no currency and scale")
         amount, digits = _amount(_cell(row, head, "Amount"))
         total, places = total + amount, max(places, digits)
-        units.add(f"{currency_of(currency)} {scale_of(scale)}")
+        units.add(unit)
     if len(units) > 1:
         raise _Skipped("the counted CP-3C rows state different currencies or scales")
-    return total, places, next(iter(units), unit)
-
-
-def _same_unit(a: str, b: str) -> bool:
-    return (currency_of(a), scale_of(a)) == (currency_of(b), scale_of(b)) and None not in (
-        currency_of(a),
-        scale_of(a),
-    )
+    return total, places, next(iter(units), None)
 
 
 def _liquidity_check(levels: Mapping[str, int | None], cp2d: str) -> Contradiction | None:
@@ -170,9 +170,10 @@ def _maturity_check(
     if level not in _STRONG_OR_GOOD:
         return None
     liquidity, written = _liquidity(handoffs["CP-2D"])
-    unit = written.split(" ", 1)[1]
-    total, places, sum_unit = _maturities(handoffs["CP-3C"], as_of, unit)
-    if not _same_unit(sum_unit, unit):
+    total, places, sum_unit = _maturities(handoffs["CP-3C"], as_of)
+    if sum_unit is None:
+        return None
+    if sum_unit != _unit(written.split(" ", 1)[1]):
         raise _Skipped("CP-3C's currency and scale differ from CP-2D's liquidity")
     if total <= liquidity:
         return None
@@ -200,14 +201,14 @@ def review(handoffs: Mapping[str, str], as_of: date) -> Review:
     skipped: list[str] = []
     try:
         levels = _levels(handoffs["CP-2"])
-        for check in (
-            partial(_liquidity_check, levels, handoffs["CP-2D"]),
-            partial(_maturity_check, levels, handoffs, as_of),
+        for name, check in (
+            ("Liquidity", partial(_liquidity_check, levels, handoffs["CP-2D"])),
+            ("Maturity profile", partial(_maturity_check, levels, handoffs, as_of)),
         ):
             try:
                 hit = check()
-            except _Skipped as error:
-                skipped.append(str(error))
+            except (_Skipped, _Unread) as error:
+                skipped.append(f"{name}: {error}")
             else:
                 found.extend([hit] if hit else [])
     except _Unread as error:
