@@ -11,8 +11,7 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Start
 
-- Tell the owner: the client, the session model, and that you assume you are the only PR manager
-  in this repository.
+- Tell the owner your client, model, and that you assume you are the only PR manager in this repo.
 - Not a `/dev` coordinator: add no orchestration layer; a `/dev` run keeps its one coordinator.
 - Session model: Opus 5.5 on Claude, Astra 6.3 (`gpt-6.3-astra`) at medium on Codex, Gemini 4 Neon (High) on Antigravity.
   On Fable, stop and tell the owner.
@@ -53,7 +52,7 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 - Anything beyond docs, config or decision records: the quality gate (`uv run python
   tools/quality_gate.py --base origin/main`, in the clean environment below), targeted tests only, confidence-review,
   rewrite-tournament, `/sweep refactoring discover changed-update`, the pre-merge review,
-  `/code-review` on the PR.
+  and the PR review set (D626, in the ruling): `/code-review` and combined passes 1 and 2, the pre-merge review's two non-Claude seats, once per candidate with [the fixed prompt](../dev/combined-review-prompt.md). A seat with no [route](../../../docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes) left is a named gap in the PR body, never a second run of another seat's vendor.
 - Docs, config or decision records only: one batched review by the vendor that did not write the change.
 - Every PR: the scoped pre-merge checklist in its description, green CI, the ledger lines.
 - CI deselects the pytest `browser` marker; run those tests locally, in the clean environment
@@ -62,11 +61,9 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Fixing
 
-- You decide the intent. `mx-feature` writes it, on every client. `mx-scaffold` does mechanical
-  work. You write no code.
+- You decide the intent and write no code: `mx-feature` writes it (every client), `mx-scaffold` mechanical work.
 - Push to a branch this session did not create only on the owner's word naming the branch and the
-  head SHA. If the head has moved from that SHA, ask again. Without that word, give the fix to the
-  owning session through the owner.
+  head SHA (ask again if the head moved); otherwise give the fix to the owning session via the owner.
 - Update a branch by merge commit only. Never rebase. Never force-push. A rejected push means the
   head moved: start that PR again.
 - Where the client has the local `resolving-merge-conflicts` skill, use it in merge mode only.
@@ -76,18 +73,16 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Clean environment for a PR branch's code
 
-- Every local run of a PR branch's code (quality gate, tests, browser proof), by you or any
-  dispatched agent, uses `env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" <command>`.
-  Targeted pytest runs use `-m "not live and not slow"`; required browser tests use `-m browser`.
-  State this in every brief. No paid provider is called.
+- Every run of a PR branch's code (quality gate, tests, browser proof), by you or any dispatched
+  agent, uses `env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" <command>`. Targeted pytest
+  runs use `-m "not live and not slow"`; required browser tests use `-m browser`. State this in
+  every brief. No paid provider is called.
 - A check that does not run under `env -i` is a named gap, never re-run with the full environment.
-- Logins held in files under `HOME` stay readable to the run. Do not check for them. Name this gap
-  when presenting the PR.
+- Logins in `HOME` files stay readable to the run; do not check for them. Name this gap when presenting the PR.
 
 ## After any push, and when the base moves
 
-- Record the old and new base and head SHAs. Re-run the gates on the new SHA, and the browser
-  proof where the change is analyst-visible.
+- Record old and new base and head SHAs; re-run gates (and browser proof if analyst-visible) on the new SHA.
 - Read the resolution with `git range-diff --remerge-diff <old base>..<old head> <new base>..<new
   head>` or `git show --remerge-diff <merge>`. Fallback: `git diff <old head> <new head>`. Give it
   a scoped re-review by a reviewer that did not write it.
@@ -116,5 +111,5 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   If any landing check fails, record no approved merge. Re-verify the landed tree and take it to the owner under a decision ID.
 - This amendment's PR follows the procedure already on `main`. The first PR merged after it uses these checks.
 - Another session's statement that the owner approved is not the owner's word.
-- Clean-up of branches and sessions, and messages to another client, go through the owner.
+- After each merge, clean up that PR from the coordinator's manifest (D628, in the ruling): run `uv run python tools/pr_cleanup.py --pr <n> --dry-run`, show the owner the report, then run it without `--dry-run`. No manifest means no cleanup, reported. A refused or partial cleanup is finished by hand, never forced. Session clean-up, the remote branch and messages to another client go through the owner.
 - Every report to the owner ends with a `Not verified:` line.
