@@ -323,9 +323,9 @@ def _validate_cloud_paths(root: object, prefix: object) -> None:
         raise ValueError("cloud remote_root must be normalized without parent segments")
     if (
         not isinstance(prefix, str)
-        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}/", prefix)
+        or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*/", prefix)
         or ".." in prefix
-        or prefix[:-1].endswith((".", ".lock"))
+        or prefix[:-1].endswith(".lock")
     ):
         raise ValueError("invalid cloud branch_prefix")
 
@@ -1088,7 +1088,9 @@ def _attempt_environment(db: sqlite3.Connection, run: str, attempt: str) -> str 
     if "environment" not in parsed:
         return "local"
     environment = parsed["environment"]
-    return environment if isinstance(environment, str) else None
+    if not isinstance(environment, str) or not environment or environment.strip() != environment:
+        return None
+    return environment
 
 
 def _is_codespace_attempt(db: sqlite3.Connection, run: str, attempt: str) -> bool:

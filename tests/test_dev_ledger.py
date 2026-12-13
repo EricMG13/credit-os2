@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sqlite3
 import subprocess
@@ -2516,11 +2517,10 @@ BAD_CLOUD_PREFIXES = (
     "../",
     "./",
     "a..b/",
+    "dev../",
     ".hidden/",
     "-flag/",
     "dev.lock/",
-    "dev./",
-    "a" * 64 + "/",
 )
 
 
@@ -2541,6 +2541,20 @@ def test_cloud_policy_refuses_ambiguous_paths_and_duplicate_hosts(
     assert not dev_ledger.policy_allows_cloud(policy, "local", None, None, None)
 
 
+@pytest.mark.parametrize("prefix", ["_dev/", "dev./", "a" * 64 + "/"])
+def test_cloud_policy_accepts_valid_branch_prefixes(tmp_path: Path, prefix: str) -> None:
+    policy = {**cloud_policy(), "cloud": {**cloud_scope(), "branch_prefix": prefix}}
+    raw = json.dumps(policy).encode()
+    assert dev_ledger.parse_policy_json(raw) == policy
+    path = tmp_path / "dispatch.json"
+    path.write_bytes(raw)
+    args = argparse.Namespace(dispatch_policy=path, shown_policy=hashlib.sha256(raw).hexdigest())
+    assert dev_ledger.approved_policy(args) == json.dumps(policy, sort_keys=True)
+    assert dev_ledger.policy_allows_cloud(
+        policy, "gh-codespace", "approved-host", "/workspaces/credit-os2", "bundle_only"
+    )
+
+
 def test_local_cloud_policy_checks_present_scope() -> None:
     policy = cloud_policy()
     assert dev_ledger.policy_allows_cloud(policy, "local", None, None, None)
@@ -2556,7 +2570,17 @@ def test_local_cloud_policy_checks_present_scope() -> None:
     "record",
     [
         ("route:a", "route-resolved", raw, None)
-        for raw in (None, "[]", "null", "{bad", '{"environment": 3}', '{"environment": null}')
+        for raw in (
+            None,
+            "[]",
+            "null",
+            "{bad",
+            '{"environment": 3}',
+            '{"environment": null}',
+            '{"environment": ""}',
+            '{"environment": "   "}',
+            '{"environment": " gh-codespace"}',
+        )
     ]
     + [
         ("observed:a", "worker-result", None, "recover"),
