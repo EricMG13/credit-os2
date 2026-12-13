@@ -111,6 +111,7 @@ from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
 from deploy_workflow.owners.cpos_retained_origin import (
     refuse_self_sources,
+    retained_compaction,
     verify_dispatch_sources,
     verify_origins,
 )
@@ -151,6 +152,7 @@ class RetainedHandoff(HandoffInput):
     source_hashes: dict[str, Hash]  # Legacy manifest field. Replay uses the pinned request.
     upstream: dict[str, Hash]
     origin_request: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
+    compaction: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
     review: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
     signal_authority: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
     provenance_schema: str | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -664,24 +666,32 @@ def _prepare_attempt_response(
     response_path = folder / f"{attempt}.response.md"
     review_path = folder / f"{attempt}.review.json"
     authority_path = folder / f"{attempt}{SIGNAL_AUTHORITY_NOTE}"
-    if origin := ctx.legacy_signal_origin:
-        directory = folder.parents[2]
-        cpos_history.verify_legacy_attempt(
-            directory, current.module_id, response_path.relative_to(directory).as_posix(), origin
-        )
     response = ctx.retained
+    replayed = None
     if response is not None:
         if ctx.retained_origin is None:
             raise ValueError(f"cpos_retained_origin: {current.module_id}")
         # A revoked signal can change the rebuilt News Pack view.
         module_admitted, auth_bytes = _resolve_retained_authority(ctx, _sha(response))
         verify_dispatch_sources(current.module_id, ctx.retained_origin, current.sources)
+        if ctx.manifest_dir is not None and ctx.retained_spec is not None:
+            replayed = retained_compaction(
+                ctx.manifest_dir,
+                current.module_id,
+                ctx.retained_spec,
+                partial(_read_verified_pin, no_symlink_walk=True),
+            )
     already_started = _retain_request(request_path, raw_request, ctx.module_id)
+    if already_started and not response_path.exists():
+        raise ValueError(f"cpos_interrupted: response not retained for {ctx.module_id}")
+    if origin := ctx.legacy_signal_origin:
+        directory = folder.parents[2]
+        cpos_history.verify_legacy_attempt(
+            directory, current.module_id, response_path.relative_to(directory).as_posix(), origin
+        )
     if response_path.exists():
         admitted, existing_auth = _existing_attempt_authority(authority_path, review_path, ctx)
         return response_path.read_bytes(), admitted, existing_auth
-    if already_started:
-        raise ValueError(f"cpos_interrupted: response not retained for {ctx.module_id}")
     if response is None:
         verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
         if ctx.execution == "host-session" and ctx.module_id == "CP-NEWS":
@@ -695,7 +705,7 @@ def _prepare_attempt_response(
         verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
         auth_bytes = module_admitted.to_bytes()
     # first: the retained response is what a resume trusts, so the note is already there
-    _retain_compaction(execute, ctx, folder / f"{attempt}{COMPACTION_NOTE}")
+    _retain_compaction(execute, ctx.retained, folder / f"{attempt}{COMPACTION_NOTE}", replayed)
     if ctx.retained is None and ctx.fresh:
         _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
     _put(authority_path, auth_bytes)
@@ -809,27 +819,11 @@ def _with_web_checks(
 COMPACTION_NOTE = ".compaction.json"  # beside ``<attempt>.response.md``: the context was summarised
 
 
-def _copy_origin_compaction(ctx: _AttemptCtx, note: Path) -> None:
-    """Copy the note of the attempt named by the verified origin request pin."""
-    if ctx.manifest_dir is None or ctx.retained_spec is None:
-        return
-    origin = ctx.retained_spec.origin_request
-    if origin is None:
-        return
-    attempt = re.fullmatch(r"([1-9][0-9]*)\.request\.json", Path(origin.path).name)
-    if attempt is None:
-        return
-    request = _check_no_symlink_walk(ctx.manifest_dir, origin.path)
-    sibling = request.with_name(attempt[1] + COMPACTION_NOTE)
-    if not _is_plain_file(sibling):
-        return
-    flags = os.O_RDONLY | platform_io.flags("O_NOFOLLOW", "O_NONBLOCK")
-    with os.fdopen(platform_io.regular_open(sibling, flags), "rb") as stream:
-        _put(note, stream.read())
-
-
 def _retain_compaction(
-    execute: Callable[[HandoffTask], bytes], ctx: _AttemptCtx, note: Path
+    execute: Callable[[HandoffTask], bytes],
+    retained: bytes | None,
+    note: Path,
+    replayed: bytes | None,
 ) -> None:
     """Keep the compaction note beside the response, including when it is replayed.
 
@@ -837,8 +831,9 @@ def _retain_compaction(
     """
     from deploy_workflow.model.handoff import HandoffExecutor
 
-    if ctx.retained is not None:
-        _copy_origin_compaction(ctx, note)
+    if retained is not None:
+        if replayed is not None:
+            _put(note, replayed)
         return
     if not isinstance(execute, HandoffExecutor):
         return

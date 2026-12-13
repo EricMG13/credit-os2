@@ -6,9 +6,8 @@ from decimal import Decimal
 
 import pytest
 import test_qa_s3_replay as replay_fixtures
-from test_cpos_launch import REVIEW_CP4, RULING
+from test_cpos_launch import RULING
 from test_qa_s3_replay import (
-    _delivery_manifest,
     _manifest,
     _offline_replay,
     _with_origin,
@@ -18,8 +17,6 @@ from test_qa_s3_replay import (
 from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.owners import cpos
 from deploy_workflow.owners.cpos_launch import checker
-from deploy_workflow.owners.cpos_launch_review import _review_lines
-from deploy_workflow.run_events import read_events
 
 provider = replay_fixtures.provider
 six_source_run = replay_fixtures.six_source_run
@@ -86,44 +83,6 @@ def test_d786_response_manifest_refuses_an_answer_pinned_as_a_source(tmp_path, s
     with pytest.raises(ValueError, match=r"^cpos_retained_self_source: CP-4$"):
         cpos.replay_handoffs(manifest, out, responses)
     assert not out.exists()
-
-
-@pytest.mark.parametrize(
-    ("kind", "expected"),
-    [("regular", {"CP-4": 259070}), ("unreadable", {"CP-4": None}), ("symlink", None)],
-)
-def test_replay_preserves_origin_compaction(tmp_path, six_source_run, kind, expected):
-    root, plan, pins, origins = six_source_run
-    note = (root / origins["CP-4"].path).with_name("1.compaction.json")
-    body = b"{not JSON" if kind == "unreadable" else b'{"tokens_before": 259070}\n'
-    if kind == "symlink":
-        target = note.with_name("outside-note.json")
-        target.write_bytes(body)
-        note.symlink_to(target)
-    else:
-        note.write_bytes(body)
-    manifest = _manifest(root, _offline_replay(plan), _retained(pins, origins))
-    out = tmp_path / "replayed"
-
-    cpos.run_handoffs(
-        manifest, out, execute=_unexpected_execution, check=checker(plan.layout), events=out
-    )
-
-    delivery = json.loads(_delivery_manifest(out).read_bytes())
-    assert delivery.get("module_compaction") == expected
-    accepted = [e for e in read_events(out / "events.jsonl") if e["event"] == "module_accepted"]
-    flagged = [e["module"] for e in accepted if e.get("written_after_compaction")]
-    assert flagged == ([] if expected is None else ["CP-4"])
-    copied = list(out.glob("requests/*/*/*.compaction.json"))
-    if expected is None:
-        assert not copied and not _review_lines(out)
-    else:
-        assert len(copied) == 1 and copied[0].read_bytes() == body
-        (line,) = _review_lines(out)
-        if kind == "regular":
-            assert line == REVIEW_CP4
-        else:
-            assert line.startswith("Review: CP-4 was written after GitHub Copilot summarised")
 
 
 def test_attempt_refuses_missing_origin_before_writing(tmp_path, six_source_run):

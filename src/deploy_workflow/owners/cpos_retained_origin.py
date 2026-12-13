@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -104,3 +105,38 @@ def verify_dispatch_sources(
     """Compare replay sources, including any generated comparison pack or News Pack view."""
     current = {name: hashlib.sha256(raw).hexdigest() for name, raw in sources.items()}
     _compare_sources(module_id, origin, current)
+
+
+def retained_compaction(
+    base: Path,
+    module_id: str,
+    answer: "RetainedHandoff",
+    read_pin: Callable[[Path, HandoffInput, str], bytes],
+) -> bytes | None:
+    """Read the pinned note before recording a replay attempt."""
+    error = f"cpos_retained_compaction: {module_id}"
+    pin = answer.compaction
+    if pin is None:
+        origin = answer.origin_request
+        suffix = ".request.json"
+        if origin is not None and origin.path.endswith(suffix):
+            sibling = base / (origin.path.removesuffix(suffix) + ".compaction.json")
+            if os.path.lexists(sibling):
+                raise ValueError(f"{error}: origin note not pinned")
+        return None
+    try:
+        raw = read_pin(base, pin, f"{module_id} compaction")
+    except (OSError, SignalAuthorityRevoked) as exc:
+        raise ValueError(f"{error}: unreadable") from exc
+    if len(raw) > 4096:
+        raise ValueError(f"{error}: note too large")
+    try:
+        note = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"{error}: invalid note") from exc
+    if not isinstance(note, dict) or "tokens_before" not in note:
+        raise ValueError(f"{error}: invalid note")
+    tokens = note["tokens_before"]
+    if tokens is not None and (type(tokens) is not int or tokens < 0):
+        raise ValueError(f"{error}: invalid note")
+    return raw
