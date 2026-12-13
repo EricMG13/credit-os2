@@ -22,6 +22,7 @@ UNRESOLVED = (
 NO_LOOKUP = (
     "> CP-4 has no lookup tool. Record a missing governing document as a gap under the gate."
 )
+SCREENING_SECTION = "/cp-l10-financial-change-screen/SKILL.md"
 
 PRIMARY_REANCHOR = (
     "<!-- Upstream re-anchor (common_rules #10): at this gate, re-import and verify the "
@@ -41,6 +42,7 @@ class Replacement:
     count: int = 1
     # Each absent phase companion removes one expected occurrence.
     phase_files: tuple[str, ...] = ()
+    first_section_suffix: str = ""
 
 
 REPLACEMENTS = (
@@ -271,9 +273,36 @@ REPLACEMENTS = (
         "consistent with the `## Findings` section.",
     ),
     Replacement(
-        frozenset(("CP-4",)),
+        frozenset(("CP-2D", "CP-4", "CP-4C")),
         "`## Gaps & Conflicts`",
         "`## Gaps`",
+    ),
+    Replacement(
+        frozenset(("CP-2D", "CP-4C")),
+        "open `## Analysis` with",
+        "open `## Findings` with",
+    ),
+    Replacement(
+        frozenset(("CP-L10",)),
+        "## Audit Summary; ## Analysis; ## Evidence Trace; ## Source Registry; "
+        "## Gaps & Conflicts; ## QA Validation",
+        "## Request; ## Sources; ## Findings; ## Calculations; ## Gaps; ## Next module",
+        count=5,
+        first_section_suffix=SCREENING_SECTION,
+    ),
+    Replacement(
+        frozenset(("CP-L10",)),
+        "exactly six canonical H2 sections",
+        "the six H2 headings named above",
+        count=5,
+        first_section_suffix=SCREENING_SECTION,
+    ),
+    Replacement(
+        frozenset(("CP-L10",)),
+        "Open `## Analysis` with",
+        "Open `## Findings` with",
+        count=5,
+        first_section_suffix=SCREENING_SECTION,
     ),
     # Keep the distinction between register gaps and typed value cells.
     Replacement(
@@ -374,7 +403,7 @@ REPLACEMENTS = (
     Replacement(
         frozenset(("CP-1A",)),
         "**Upstream:** CP-1A, CP-2",
-        "**Upstream:** CP-1A; downstream: CP-2",
+        "**Upstream:** This module's business and transaction facts.\n**Downstream:** CP-2",
     ),
     Replacement(
         frozenset(("CP-2G",)),
@@ -489,9 +518,10 @@ _COMPANION = re.compile(r"^=== [^\n]*/([^/\n]+_STEPS\.md) sha256 ", re.MULTILINE
 
 def apply_replacements(module: str, text: str) -> str:
     """Apply the exact per-module edits, checking counts for the method sections sent."""
+    first_section = text.partition("\n")[0].partition(" sha256 ")[0]
     companions = frozenset(_COMPANION.findall(text))
     for entry in REPLACEMENTS:
-        if module not in entry.modules:
+        if module not in entry.modules or not first_section.endswith(entry.first_section_suffix):
             continue
         expected = entry.count - len(set(entry.phase_files) - companions)
         actual = text.count(entry.old)
