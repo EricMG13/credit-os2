@@ -48,6 +48,7 @@ import {
 import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
 import { writtenView } from "./drawnNames";
 import { reportDate } from "./issuerEntry";
+import { CreditSnapshotReview, useRecommendationReview } from "./export/recommendationReview";
 import { RunSwitcher } from "./report/RunSwitcher";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
@@ -389,6 +390,7 @@ function Overview({
   const signal = useIssuerSignal(snapshot.preview ? null : run.issuerKey || run.folder);
   const workbook =
     !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
+  const review = useRecommendationReview(run.folder, workbook);
   return (
     <section aria-labelledby="overview-title" className="min-w-0">
       <h2 id="overview-title" className="sr-only">
@@ -408,7 +410,11 @@ function Overview({
           </Bento>
         </div>
         <aside aria-label="Resources and Signal" className="grid min-w-0 gap-4 xl:sticky xl:top-4">
-          <ResourcesRail workbookAvailable={workbook} options={exports.options} />
+          <ResourcesRail
+            workbookAvailable={workbook}
+            options={exports.options}
+            recommendationReview={review}
+          />
           <ScopedSignalStrip {...signal} />
         </aside>
       </div>
@@ -632,6 +638,7 @@ function Deliverables({
   workbookAvailable: boolean;
 }) {
   const printOptions = exports.options;
+  const review = useRecommendationReview(folder, workbookAvailable);
   const empty = !workbookAvailable && printOptions.length === 0;
   return (
     <section aria-labelledby="deliverables-title" className="grid min-w-0 gap-4">
@@ -665,6 +672,7 @@ function Deliverables({
                 action="Download Excel workbook · XLSX"
               />
             </a>
+            <CreditSnapshotReview review={review} />
           </li>
         )}
         {printOptions.map(({ id, name }) => (

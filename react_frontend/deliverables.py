@@ -9,7 +9,7 @@ import math
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -19,7 +19,13 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
-from deploy_workflow import credit_snapshot, credit_snapshot_workbook, http_base, library_index
+from deploy_workflow import (
+    credit_snapshot,
+    credit_snapshot_workbook,
+    http_base,
+    library_index,
+    recommendation_review,
+)
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio
@@ -28,6 +34,7 @@ from deploy_workflow.run_start.submissions import Refused as NoRunStore
 from . import artifacts
 
 SNAPSHOT = re.compile(r"/connected/deliverables/([^/]+)/credit-snapshot\.xlsx")
+REVIEW = re.compile(r"/connected/deliverables/([^/]+)/recommendation-review\.json")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _LOG = logging.getLogger(__name__)
 
@@ -308,3 +315,42 @@ def reply(
             "Cache-Control": "no-store",
         },
     )
+
+
+def route(
+    path: str,
+    layout: Layout,
+    folder_pattern: re.Pattern[str],
+    scope: Callable[[], dict[str, Any] | None],
+) -> http_base.Reply | None:
+    """The reply to a request for one of a run's deliverables, None for any other path."""
+    if match := SNAPSHOT.fullmatch(path):
+        return reply(match, layout, folder_pattern, scope())
+    if match := REVIEW.fullmatch(path):
+        return review_reply(match, layout, folder_pattern, scope())
+    return None
+
+
+def review_reply(
+    match: re.Match[str],
+    layout: Layout,
+    folder_pattern: re.Pattern[str],
+    snapshot: dict[str, Any] | None,
+) -> http_base.Reply:
+    """The D666 cross-check of the run's proposed recommendation. The reason a check did not run
+    names files and modules, which only Evidence draws, so it is logged and not sent."""
+    folder, _ = artifacts.admitted(match[1], folder_pattern, snapshot)
+    path = layout.engine / "runs" / folder
+    if not _plain_folder(path):
+        _LOG.warning("recommendation review refused for run %r: not a plain folder", folder)
+        raise http_base.refuse(404, "recommendation review unavailable")
+    result = recommendation_review.review_run(path)
+    body = {
+        "label": result.label,
+        "ran": result.ran,
+        "contradictions": [
+            {"factor": c.factor, "level": c.level, "figures": list(c.figures)}
+            for c in result.contradictions
+        ],
+    }
+    return http_base.Reply(200, body, {"Cache-Control": "no-store"})
