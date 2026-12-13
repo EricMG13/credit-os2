@@ -11,6 +11,8 @@ FAULTS = frozenset({"critical", "major"})
 GRADES = FAULTS | {"minor"}
 _SECTION = re.compile(r"^###\s+(.+?)\s*$")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
+_NO_LIMITATION = re.compile(r"none|no (?:material )?limitations|none identified|not applicable|n/a")
+_WORD = re.compile(r"(?<!\S)\S*\w\S*")
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
@@ -51,7 +53,7 @@ def limitations(handoff: str) -> list[str]:
             starts_item = False
         else:
             items[-1] += " " + line
-    return items
+    return [item for item in items if not _NO_LIMITATION.fullmatch(_flat(item))]
 
 
 def _cells(row: str) -> list[str]:
@@ -63,9 +65,7 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
     """The issues of ``audit``, an audit of the handoff ``audited``; empty when it is accepted."""
     rows = [line.strip() for line in _section(audit, "Audit findings", to_end=True) if line.strip()]
     if len(rows) < 2 or len(_cells(rows[0])) != 4 or not _RULE.fullmatch(rows[1]):
-        return (
-            "Write `### Audit findings` as the table `| # | Severity | Finding | Quoted text |`.",
-        )
+        return ("Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`.",)
     declared = [(item, _flat(item)) for item in limitations(audited)]
     issues: list[str] = []
     for row in rows[2:]:  # the header and its rule
@@ -81,17 +81,15 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
     return tuple(issues)
 
 
-def _fault_issues(
-    number: str, grade: str, quote: str, declared: list[tuple[str, str]]
-) -> list[str]:
+def _fault_issues(number: str, grade: str, quote: str, limits: list[tuple[str, str]]) -> list[str]:
     quoted = _flat(quote)
     if not quoted:
         return [f"Finding {number} is graded {grade} and must quote the text it faults."]
     return [
         f"Finding {number} is graded {grade} but quotes a limitation the audited module declared "
         f"({item[:120]}): a declared limitation is never a fault; grade it Minor or drop it."
-        for item, flat in declared
-        if flat and (quoted in flat or flat in quoted)
+        for item, flat in limits
+        if quoted in flat or (flat in quoted and len(_WORD.findall(flat)) >= 5)
     ]
 
 

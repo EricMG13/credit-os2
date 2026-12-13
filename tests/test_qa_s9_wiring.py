@@ -33,12 +33,9 @@ def test_hybrid_delivers_and_publishes_only_modules(tmp_path, monkeypatch):
     done = json.loads(next(out.glob("completed-*.json")).read_text())
     assert set(done["modules"]) == {"CP-0", "CP-1", "CP-1A", "CP-5"}  # no audit is delivered
     assert set(done["module_execution"]) == set(done["modules"])
-    published = (
-        run_record(out, out.name, []),
-        instruction_rows(hybrid.plan, out.name, []),
-        run_hashes(out, hybrid.plan, []),
-    )
-    assert "CP-5Q" not in json.dumps(published)
+    assert "CP-5Q" not in json.dumps(run_record(out, out.name, []))
+    assert "CP-5Q" not in json.dumps(instruction_rows(hybrid.plan, out.name, []))
+    assert "CP-5Q" not in json.dumps(run_hashes(out, hybrid.plan, []))
     delivered = verified_delivery(out, done)
     ordinary = dict(hybrid.plan, instructions=dict.fromkeys(done["modules"]))
     assert assessment_scope(hybrid.plan, delivered) == assessment_scope(ordinary, delivered)
@@ -85,15 +82,22 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
     assert sum(row.figure for row in estimate.rows) == estimate.total
 
 
-@pytest.mark.parametrize("quote", [f"- {LIMIT}", "rests on group figures only.", f"{LIMIT} More."])
-def test_audit_rejects_normalized_limitation_quotes(quote):
-    assert any("limitation" in i for i in audit_issues(AUDITED, _audit(_row("Critical", quote))))
-
-
-def test_audit_recognizes_prose_limitations():
-    audited = f"### Limitations\n\n{LIMIT}\nBasis: document"
-    assert "limitation" in audit_issues(audited, _audit(_row("Critical", LIMIT)))[0]
-    assert not audit_issues(audited, _audit(_row("Critical", "Basis: document")))
+@pytest.mark.parametrize(
+    "limitation, quote, refused",
+    [
+        (f"- {LIMIT}", f"- {LIMIT}", True),
+        (f"- {LIMIT}", "rests on group figures only.", True),
+        (f"- {LIMIT}", f"{LIMIT} More.", True),
+        (LIMIT, LIMIT, True),
+        (LIMIT, "Basis: document", False),
+        ("- None.", "None of the revolver is drawn.", False),
+        ("No material limitations.", "No material limitations apply to the covenant.", False),
+    ],
+)
+def test_audit_matches_only_declared_limitations(limitation, quote, refused):
+    audited = f"### Key findings\n\n{quote}\n\n### Limitations\n\n{limitation}\nBasis: document"
+    issues = audit_issues(audited, _audit(_row("Critical", quote)))
+    assert "limitation" in issues[0] if refused else not issues
 
 
 @pytest.mark.parametrize(
