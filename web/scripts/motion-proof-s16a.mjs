@@ -267,6 +267,7 @@ async function armFeed(page, grid) {
               entry.sources.map(({ node, previousRect, currentRect }) => ({
                 inPanel: node && panel ? panel.contains(node) : null,
                 top: previousRect.y,
+                dx: currentRect.x - previousRect.x,
                 dy: currentRect.y - previousRect.y,
               })),
             ),
@@ -352,7 +353,8 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
     const cellBottom = before.top + before.height;
     assert.ok(
       sources.every(
-        ({ inPanel, top, dy }) => inPanel === false || dy === panelShift || top >= cellBottom,
+        ({ inPanel, top, dx, dy }) =>
+          inPanel === false || (dx === 0 && (dy === panelShift || top >= cellBottom)),
       ),
       "the filtered loading swap shifts nothing in its tab panel apart from the cell's growth",
     );
