@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
+import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
@@ -91,13 +92,18 @@ const python = path.join(
   ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]),
 );
 const browserProofs = [];
+const s1Proofs = [];
 
 if (runAsScript)
   after(async () => {
-    if (browserProofs.length === 2) {
+    if (browserProofs.length === 2 && s1Proofs.length === 2) {
       await writeFile(
         path.join(artifacts, "proof.json"),
-        JSON.stringify({ ...provenance, browser_proofs: browserProofs }, null, 2) + "\n",
+        JSON.stringify(
+          { ...provenance, browser_proofs: browserProofs, s1_proofs: s1Proofs },
+          null,
+          2,
+        ) + "\n",
       );
     }
   });
@@ -2495,6 +2501,56 @@ for (const [channel, brand, envName] of browserCases) {
       console.log(`${brand} ${record.version} completed run ${record.run}`);
     },
   );
+  test(`${brand} S1 selection marker proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    let record;
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const { endpoint } = service;
+      const connectedAssets = observeConnectedAssets(
+        context,
+        endpoint,
+        retainedBuildManifest.built_bundles,
+      );
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(endpoint);
+      const setupChannel = `${channel}-s1-setup`;
+      const run = await submit(page, setupChannel);
+      await waitForFinishedRun(page, endpoint, workspace, setupChannel, run);
+      await page.close();
+      const s1 = await checkMotionS1(context, { endpoint, run, artifacts, channel });
+      guard.assertOffline();
+      record = {
+        ...provenance,
+        browser: brand,
+        version: browser.version(),
+        run,
+        connected_assets: await connectedAssets(),
+        s1,
+      };
+    } finally {
+      await resources.disposeAsync();
+    }
+    await writeFile(
+      path.join(artifacts, `${channel}-s1.json`),
+      JSON.stringify(record, null, 2) + "\n",
+    );
+    s1Proofs.push(record);
+  });
   test(`${brand} S3a expanding proof`, { timeout: 300000 }, async () => {
     const resources = new AsyncDisposableStack();
     try {
