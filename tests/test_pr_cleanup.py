@@ -465,23 +465,70 @@ def test_process_entering_during_archive_blocks_removal(fx, run_clean, monkeypat
     assert run_clean().returncode == 0
 
 
-def test_archive_source_changing_during_final_checks_blocks_removal(fx, run_clean, monkeypatch):
+@pytest.mark.parametrize("name", ["late.txt", "a.txt", "link"])
+def test_archive_source_changing_during_final_checks_blocks_removal(
+    fx, run_clean, monkeypatch, name
+):
     manifest(fx)
-    late = fx.wt / ".superpowers" / "late.txt"
+    late = fx.wt / ".superpowers" / name
+    if name == "link":
+        late.symlink_to("a.txt")
     wrote = False
 
     def scan():
         nonlocal wrote
         if not wrote and fx.archive.parent.exists():
-            late.write_text("keep")
+            if name == "link":
+                late.unlink()
+                late.symlink_to("b.txt")
+            else:
+                late.write_text("omega")
             wrote = True
         return cleanup.Procs()
 
     monkeypatch.setattr(cleanup, "gather_procs", scan)
     done = run_clean(scan=True)
-    assert done.returncode != 0 and "differs from the source" in done.stdout, done.stdout
+    assert done.returncode != 0 and "differs from the source" in done.stdout, (
+        f"source changed after copy but cleanup did not refuse\n{done.stdout}"
+    )
     assert_intact(fx)
-    assert late.read_text() == "keep"
+    assert (os.readlink(late) if name == "link" else late.read_text()) == (
+        "b.txt" if name == "link" else "omega"
+    )
+
+
+@pytest.mark.parametrize("checkout_elsewhere", [False, True], ids=["detach", "checkout"])
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)], ids=["live", "dry"])
+def test_worktree_changes_during_final_status_refuse_cleanup(
+    fx, run_clean, monkeypatch, checkout_elsewhere, flags
+):
+    manifest(fx)
+    run = cleanup.run
+    status_calls = 0
+    head = fx.head
+
+    def interleave(tool, args, cwd=None):
+        nonlocal status_calls, head
+        result = run(tool, args, cwd)
+        if tool == "git" and args[0] == "status":
+            status_calls += 1
+            if status_calls == 2:
+                git(fx.env, fx.wt, "switch", "--detach")
+                git(fx.env, fx.wt, "commit", "--allow-empty", "-m", "detached work")
+                head = git(fx.env, fx.wt, "rev-parse", "HEAD").strip()
+                if checkout_elsewhere:
+                    git(fx.env, fx.other, "switch", "pr-branch")
+        return result
+
+    monkeypatch.setattr(cleanup, "run", interleave)
+    done = run_clean(*flags)
+    reason = "checked out at" if checkout_elsewhere else "must be attached"
+    assert done.returncode != 0 and reason in done.stdout and "would remove" not in done.stdout, (
+        f"cleanup did not refuse before removal after the worktree changed\n{done.stdout}"
+    )
+    assert_intact(fx)
+    assert git(fx.env, fx.wt, "rev-parse", "HEAD").strip() == head != fx.head
+    assert git(fx.env, fx.primary, "rev-parse", "pr-branch").strip() == fx.head
 
 
 @pytest.mark.parametrize("state", ["full", "partial", "partial-no-archive"])
@@ -502,6 +549,27 @@ def test_rerun_after_cleanup_refuses_and_preserves_reused_scratch(fx, run_clean,
     branch = "absent" if state == "full" else "exists"
     assert f"branch pr-branch: {branch}" in done.stdout
     assert f"scratch {fx.scratch}: exists" in done.stdout
+
+
+def test_rerun_without_source_archive_preserves_reused_scratch(fx, run_clean):
+    manifest(fx)
+    shutil.rmtree(fx.wt / ".superpowers")
+    dry = run_clean("--dry-run")
+    assert dry.returncode == 0, dry.stdout
+    assert_intact(fx)
+    first = run_clean()
+    assert first.returncode == 0, first.stdout
+    git(fx.env, fx.primary, "worktree", "add", "-b", "pr-branch", str(fx.wt), fx.head)
+    fx.scratch.mkdir()
+    keep = fx.scratch / "new-session"
+    keep.write_text("keep")
+    done = run_clean()
+    assert done.returncode != 0 and "archive folder already exists" in done.stdout, (
+        f"reused manifest was accepted\n{done.stdout}"
+    )
+    assert_intact(fx, archive=True)
+    assert not list(fx.archive.iterdir()) and keep.read_text() == "keep"
+    assert "would create empty marker" in dry.stdout and "created empty marker" in first.stdout
 
 
 def test_archive_error_preserves_all_removal_targets(fx, run_clean):

@@ -187,8 +187,13 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
   repository, or passing through a symbolic link block cleanup. An incomplete process scan also blocks cleanup.
   A failed precondition is reported.
 - The script archives the worktree's `.superpowers/` to
-  `<primary checkout>/.superpowers/archive/pr-<number>-<head, 12 hex>/` after verifying a staged copy
-  and rechecking the live preconditions. A later invocation after complete or partial cleanup
+  `<primary checkout>/.superpowers/archive/pr-<number>-<head, 12 hex>/` after comparing file SHA-256
+  hashes and symbolic link targets in a staged copy, then rechecking the live preconditions.
+  A live run publishes an empty marker at the same path if there is no `.superpowers/` folder.
+  D901 accepts changes by another session between the final check and deletion, including a
+  detach and commit, a checkout elsewhere, a new untracked file after publication, a repository
+  created around a scratch folder, or an empty archive destination created in that interval.
+  A later invocation after complete or partial cleanup
   refuses and reports which worktree, branch and scratch paths still exist for manual completion.
   The script preserves any existing archive. The PR manager runs `--dry-run` first and shows the owner the report (df
   and du before and after, each path's outcome), then the real run. A PR with no manifest gets no

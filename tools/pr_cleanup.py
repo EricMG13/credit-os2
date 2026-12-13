@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -363,17 +364,25 @@ def worktree_reasons(m: Manifest, tree: Tree, procs: Procs) -> list[str]:
     return reasons
 
 
-def listing(root: str) -> dict[str, int | None]:
-    entries: dict[str, int | None] = {}
+def listing(root: str) -> dict[str, tuple[int, str]]:
+    entries: dict[str, tuple[int, str]] = {}
     for here, dirs, files in os.walk(root, onerror=scan_error):
         for name in dirs + files:
             full = os.path.join(here, name)
-            info = os.lstat(full)
-            if stat.S_IFMT(info.st_mode) not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK):
+            kind = stat.S_IFMT(os.lstat(full).st_mode)
+            if kind == stat.S_IFREG:
+                fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as stream:
+                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                        raise Refused(f"archive entry is no longer a regular file: {full}")
+                    value = hashlib.file_digest(stream, "sha256").hexdigest()
+            elif kind == stat.S_IFLNK:
+                value = os.readlink(full)
+            elif kind == stat.S_IFDIR:
+                value = ""
+            else:
                 raise Refused(f"archive contains a special file: {full}")
-            entries[os.path.relpath(full, root)] = (
-                None if stat.S_ISDIR(info.st_mode) else info.st_size
-            )
+            entries[os.path.relpath(full, root)] = (kind, value)
     return entries
 
 
@@ -394,18 +403,21 @@ def archive_path(m: Manifest, primary: str) -> str:
 
 def archive(
     src: str, dest: str, dry: bool, stack: contextlib.ExitStack
-) -> tuple[str | None, dict[str, int | None] | None]:
+) -> tuple[str | None, dict[str, tuple[int, str]] | None]:
     check_archive(src, dest)
     before = listing(src) if os.path.lexists(src) else None
-    if before is None or dry:
+    if dry:
         return None, before
     parent = Path(dest).parent
     parent.mkdir(parents=True, exist_ok=True)
     stage = stack.enter_context(tempfile.TemporaryDirectory(dir=parent, prefix=".tmp-pr-"))
     copy = os.path.join(stage, "archive")
-    shutil.copytree(src, copy, symlinks=True)
-    if listing(copy) != before:
-        raise Refused("the copy differs from the source in file list or sizes")
+    if before is None:
+        os.mkdir(copy)
+    else:
+        shutil.copytree(src, copy, symlinks=True)
+        if listing(copy) != before:
+            raise Refused("the copy differs from the source in paths or contents")
     return copy, before
 
 
@@ -522,22 +534,32 @@ def stage_archive(m: Manifest, caller: str, trees: list[Tree], tip: str, dry: bo
             latest = registered_trees(caller)
             tree = check_relations(m, caller, latest)
             reasons = live_blockers(m, tree, latest)
-            if tree.head != tip:
-                reasons.append("worktree branch tip changed during cleanup")
             if reasons:
                 print("archive: final checks refused cleanup")
                 return reasons
             check_archive(src, dest)
             after = listing(src) if os.path.lexists(src) else None
             if before != after:
-                raise Refused("the copy differs from the source in file list or sizes")
+                raise Refused("the copy differs from the source in paths or contents")
+            latest = registered_trees(caller)
+            tree = check_relations(m, caller, latest)
+            if checked_out := branch_checkout(m, latest, allow_target=True):
+                raise Refused(checked_out)
+            if tree.branch != m.branch:
+                raise Refused(f"worktree must be attached to branch {m.branch}")
+            if tree.head != tip:
+                raise Refused("worktree branch tip changed during cleanup")
+            if tree.locked:
+                raise Refused("worktree is locked")
             if copy is not None:
                 os.rename(copy, dest)
+            if before is None:
+                action = "would create" if dry else "created"
+                print(f"archive: {action} empty marker at {dest} (nothing to archive)")
+            elif copy is not None:
                 print(f"archive: copied to {dest}, verified")
-            elif before is not None:
-                print(f"archive: would copy to {dest}")
             else:
-                print("archive: nothing to archive")
+                print(f"archive: would copy to {dest}")
     except (OSError, Refused) as exc:
         print(f"archive: refused: {exc}")
         return [str(exc)]
