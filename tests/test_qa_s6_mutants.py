@@ -103,7 +103,8 @@ def test_a_repaid_maturity_before_the_forecast_is_refused_in_full_words(
     with pytest.raises(ValueError) as error:
         schedule([_facility(maturity="2026-03-31", balance=balance, undrawn=undrawn)], SPANS)
     assert str(error.value) == (
-        "facility Notes states `repaid` at maturity 2026-03-31, before the first forecast year. "
+        "CP-2G: facility Notes states `repaid` at maturity 2026-03-31, before the first forecast "
+        "year. "
         f"Leave it out of `facilities`; if {affected} still counts it, state that operand as "
         "missing, with that reason."
     )
@@ -351,16 +352,24 @@ def _limit(facilities: list[dict[str, object]], name: str) -> list[str]:
 def test_a_refinanced_facility_limit_is_exact_inside_and_before_the_forecast() -> None:
     carried = "and is refinanced, as the forward credit model states; its balance is carried."
     assert _limit(_with(1, treatment="refinanced"), "Senior Notes") == [
-        f"Senior Notes matures in FY2027 {carried}"
+        f"Senior Notes matures in FY2027 {carried}",
+        (
+            "Senior Notes: Financial foundation's debt table has no row of that name, so its "
+            "balance and fixed rate were not checked."
+        ),
     ]
     before = _with(1, treatment="refinanced", maturity=BEFORE_FORECAST)
     assert _limit(before, "Senior Notes") == [
-        f"Senior Notes has a stated maturity of {BEFORE_FORECAST}, before the forecast {carried}"
+        f"Senior Notes has a stated maturity of {BEFORE_FORECAST}, before the forecast {carried}",
+        (
+            "Senior Notes: Financial foundation's debt table has no row of that name, so its "
+            "balance and fixed rate were not checked."
+        ),
     ]
 
 
 @pytest.mark.parametrize(
-    ("undrawn", "suffix"),
+    ("undrawn", "suffix", "unchecked"),
     [
         (
             None,
@@ -368,13 +377,31 @@ def test_a_refinanced_facility_limit_is_exact_inside_and_before_the_forecast() -
                 " No undrawn commitment is stated for it, so none is removed from accessible "
                 "liquidity."
             ),
+            (
+                "Term Loan A: Financial foundation's debt table has no row of that name, so its "
+                "balance and fixed rate were not checked."
+            ),
         ),
-        ("0", ""),
-        ("20", " Its undrawn 20 leaves accessible liquidity from the end of FY2027."),
+        (
+            "0",
+            "",
+            (
+                "Term Loan A: Financial foundation's debt table has no row of that name, so its "
+                "balance, undrawn amount and fixed rate were not checked."
+            ),
+        ),
+        (
+            "20",
+            " Its undrawn 20 leaves accessible liquidity from the end of FY2027.",
+            (
+                "Term Loan A: Financial foundation's debt table has no row of that name, so its "
+                "balance, undrawn amount and fixed rate were not checked."
+            ),
+        ),
     ],
 )
 def test_a_repaid_facility_limit_states_interest_and_the_undrawn_treatment(
-    undrawn: str | None, suffix: str
+    undrawn: str | None, suffix: str, unchecked: str
 ) -> None:
     facilities = _with(0, undrawn=undrawn)
     facilities[2].update(treatment="refinanced", undrawn="30")
@@ -383,7 +410,8 @@ def test_a_repaid_facility_limit_states_interest_and_the_undrawn_treatment(
         (
             "Term Loan A is repaid at maturity 2027-09-30 (FY2027), as the forward credit model "
             f"states; that year bears a full year's interest.{suffix}"
-        )
+        ),
+        unchecked,
     ]
 
 
@@ -392,7 +420,11 @@ def test_an_expiring_facility_limit_names_undrawn_and_year_end() -> None:
         (
             "Revolving Credit Facility expires on 2027-09-30; its undrawn 50 leaves accessible "
             "liquidity from the end of FY2027."
-        )
+        ),
+        (
+            "Revolving Credit Facility: Financial foundation's debt table has no row of that name, "
+            "so its balance, undrawn amount and fixed rate were not checked."
+        ),
     ]
 
 
@@ -400,7 +432,7 @@ def test_an_expiry_before_the_forecast_is_refused_in_full_words() -> None:
     with pytest.raises(ValueError) as error:
         _exact(_with(2, maturity=BEFORE_FORECAST))
     assert str(error.value) == (
-        "facility Revolving Credit Facility states `expires` at maturity 2026-03-31, "
+        "CP-2G: facility Revolving Credit Facility states `expires` at maturity 2026-03-31, "
         "before the first forecast year. Leave it out of `facilities`; if `base.undrawn` "
         "still counts it, state that operand as missing, with that reason."
     )
@@ -415,5 +447,13 @@ def test_a_facility_without_a_maturity_or_past_the_horizon_does_not_hide_the_nex
         (
             "Dated Notes matures in FY2027 and is refinanced, as the forward credit model states; "
             "its balance is carried."
-        )
+        ),
+        (
+            "Later Notes: Financial foundation's debt table has no row of that name, so its "
+            "balance and fixed rate were not checked."
+        ),
+        (
+            "Dated Notes: Financial foundation's debt table has no row of that name, so its "
+            "balance and fixed rate were not checked."
+        ),
     ]
