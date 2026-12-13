@@ -294,7 +294,9 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
                     workspace / "runs" / folder, f"{delivered['folder']}/delivery.json", digest
                 )
             except (OSError, Refused):
-                store["issues"].append(f"{folder}: delivery receipt changed before the snapshot")
+                store.setdefault("issues", []).append(
+                    f"{folder}: delivery receipt changed before the snapshot"
+                )
             else:
                 if isinstance(scope := json.loads(receipt).get("scope"), str) and scope:
                     run["scope"] = scope
