@@ -6,6 +6,8 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from deploy_workflow.owners.cpos_launch_methods import METHODS, READER_LAYER
+
 STOP_NEW = (
     "Missing, Blocked or mismatched upstream: restrict only the work that depends on it, "
     "state the gap, infer nothing."
@@ -23,6 +25,18 @@ UNRESOLVED = (
 LEGAL_SOURCE_GAP = "Record a missing governing document as a gap under the gate."
 NO_LOOKUP = f"> CP-4 has no lookup tool. {LEGAL_SOURCE_GAP}"
 SCREENING_SECTION = "/cp-l10-financial-change-screen/SKILL.md"
+_READER_MODULES = frozenset(
+    module for module, sections in METHODS.items() if READER_LAYER[0] in sections
+)
+_LEGACY_LITE_BOUNDARY = (
+    "This module remains a FULL run when the run profile is `LITE_CREDIT_22`; the retained "
+    "input boundary is `NAMED_LITE_OBJECT_ACCEPTED`. A LITE object never completes this FULL "
+    "module."
+)
+_ROUTED_SCREENING = (
+    "Use only the named screening objects supplied by the route. "
+    "A screening handoff never completes this module."
+)
 
 PRIMARY_REANCHOR = (
     "<!-- Upstream re-anchor (common_rules #10): at this gate, re-import and verify the "
@@ -171,6 +185,42 @@ REPLACEMENTS = (
         REANCHOR,
     ),
     # Use the transport's headings to write and audit handoffs.
+    Replacement(
+        _READER_MODULES,
+        "The front of `## Analysis` therefore uses decision-useful summary tables",
+        "The front of `## Findings` therefore uses decision-useful summary tables",
+    ),
+    Replacement(
+        _READER_MODULES,
+        "The reader-facing portion of `## Analysis` follows this sequence:",
+        "The reader-facing portion of `## Findings` follows this sequence:",
+    ),
+    Replacement(
+        _READER_MODULES,
+        "`### Analytical appendix — complete canonical registers` inside\n`## Analysis`.",
+        "`### Analytical appendix — complete canonical registers` inside\n`## Findings`.",
+    ),
+    Replacement(
+        frozenset(("CP-1C", "CP-2A", "CP-2H")),
+        _LEGACY_LITE_BOUNDARY,
+        _ROUTED_SCREENING,
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        _LEGACY_LITE_BOUNDARY,
+        _ROUTED_SCREENING,
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-6",)),
+        (
+            "This module is not executable in `LITE_CREDIT_22`; its retained input boundary is "
+            "`FULL_INPUTS_ONLY`. CP-L objects cannot satisfy or launch this FULL-only decision "
+            "stage."
+        ),
+        "Only full analytical handoffs can satisfy this decision stage's inputs. "
+        "A screening handoff cannot launch it.",
+    ),
     Replacement(
         frozenset(
             (
@@ -753,7 +803,8 @@ REPLACEMENTS = (
         "Re-anchor debt, cash, liquidity and forecast cases to CP-1/2H/2E; recovery assumptions "
         "to CP-3A; legal/entity priority to CP-4/4D.",
         "Re-anchor debt and cash to CP-1, liquidity and forecast cases to CP-2G when supplied, "
-        "and legal/entity priority to CP-4. State any recovery assumptions the evidence cannot support.",
+        "and legal/entity priority to CP-4. State any recovery assumptions the evidence cannot "
+        "support.",
     ),
     Replacement(
         frozenset(("CP-5",)),

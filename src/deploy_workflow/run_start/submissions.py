@@ -83,7 +83,6 @@ from deploy_workflow.model.handoff import (
     web_source_issues,
 )
 from deploy_workflow.owners import cpos, cpos_custom, cpos_history, cpos_launch
-from deploy_workflow.owners.cpos_launch_notice import request_notices
 from deploy_workflow.owners.cpos import host_web_search_run, web_search_run
 from deploy_workflow.owners.cpos_launch import (
     BALANCED_HIGH_MODULES,
@@ -97,6 +96,7 @@ from deploy_workflow.owners.cpos_launch import (
     refuse_deactivated,
     web_search_on,
 )
+from deploy_workflow.owners.cpos_launch_notice import request_notices
 from deploy_workflow.platform_io import regular_open
 from deploy_workflow.research import weblookup
 from deploy_workflow.research.contracts import ResearchError
@@ -2569,7 +2569,9 @@ def _collect_accepted_prefix(
             accepted=MappingProxyType(dict(accepted_bytes)),
             prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
         )
-        if cpos._checked_handoff(replace(task, feedback=request_notices(task)), resp_bytes, check_fn):
+        if cpos._checked_handoff(
+            replace(task, feedback=request_notices(task)), resp_bytes, check_fn
+        ):
             break
         if web_lookup_offered(expected_web_lookup, module_id, case_kind) and not (
             _verify_module_web_citations(

@@ -303,6 +303,7 @@ def test_cp_l10_in_credit_screening_is_sent_main_trim_of_its_seventeen_sections(
     assert len(sections) == 17
     untrimmed = _l10_untrimmed()
     # S5 (QA root cause, D861): Put the five screens after the required reader passages.
+    # The three shared reader rules also use the transport's Findings heading.
     expected = (
         cpos_launch.trim_method(untrimmed)
         .replace(
@@ -313,6 +314,17 @@ def test_cp_l10_in_credit_screening_is_sent_main_trim_of_its_seventeen_sections(
         )
         .replace("exactly six canonical H2 sections", "the six H2 headings named above", 5)
         .replace("Open `## Analysis` with", "After the reader passages in `## Findings`, write", 5)
+        .replace("The front of `## Analysis`", "The front of `## Findings`", 1)
+        .replace(
+            "The reader-facing portion of `## Analysis`",
+            "The reader-facing portion of `## Findings`",
+            1,
+        )
+        .replace(
+            "`### Analytical appendix — complete canonical registers` inside\n`## Analysis`.",
+            "`### Analytical appendix — complete canonical registers` inside\n`## Findings`.",
+            1,
+        )
     )
     assert cpos_launch.method_text("CP-L10", PATHWAY) == expected
     assert "CP-L10" in cpos_launch.TRIMMED_METHODS

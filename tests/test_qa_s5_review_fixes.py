@@ -141,9 +141,8 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
             (),
             accepted=dict(accepted),
         )
-        accepted[module], _ = cpos._handoff(
-            task, old_run, lambda _, raw=text.encode(): raw, check, 1
-        )
+        response = text.encode()
+        accepted[module], _ = cpos._handoff(task, old_run, lambda _, raw=response: raw, check, 1)
     prefix = submissions._collect_accepted_prefix(old_run, prepared, False)
     assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A", "CP-2"]
     assert (
@@ -196,7 +195,9 @@ def test_cp4_applies_the_status_requirement_only_when_pinned_for_a_run(tmp_path)
     task = HandoffTask(prepared.plan.run, "CP-4", instructions["CP-4"].encode(), {}, {}, 1, ())
     assert any("Status: Net leverage" in issue for issue in cpos_launch._method_issues(task, text))
     old = replace(task, instructions=b"CP-4 instructions prepared before S5.\n")
-    assert all("Status: Net leverage" not in issue for issue in cpos_launch._method_issues(old, text))
+    assert all(
+        "Status: Net leverage" not in issue for issue in cpos_launch._method_issues(old, text)
+    )
 
 
 def test_prepared_inputs_follow_routed_producers(tmp_path):
@@ -204,7 +205,10 @@ def test_prepared_inputs_follow_routed_producers(tmp_path):
     expected = {
         "CP-1A": (
             "CP-0 registry; business and ownership facts established in this module.</input>",
-            "Identify missing required inputs: ownership documents, sponsor materials, governance disclosures, financial policy evidence.",
+            (
+                "Identify missing required inputs: ownership documents, sponsor materials, "
+                "governance disclosures, financial policy evidence."
+            ),
         ),
         "CP-4C": (
             "Use CP-4 for legal priority and security/guarantee reach.",
@@ -220,8 +224,8 @@ def test_research_search_rule_is_separate_from_invocation_card(tmp_path):
     _, instructions = all_instructions(tmp_path, "deep_credit_assessment")
     research = instructions["CP-DR"]
     assert (
-        "Reuse inherited context; show only unresolved material deltas. Each stage: ≤3 fields, one question."
-        in research
+        "Reuse inherited context; show only unresolved material deltas. "
+        "Each stage: ≤3 fields, one question." in research
     )
     assert research.index("Source and Search Policy") < research.index(
         "Write unresolved only after the phrase search and the all-words search"
@@ -229,3 +233,21 @@ def test_research_search_rule_is_separate_from_invocation_card(tmp_path):
     assert (
         "Use the six canonical H2 headings exactly once and in order: Audit Summary" not in research
     )
+
+
+def test_sent_reader_canon_uses_the_findings_heading(tmp_path):
+    _, instructions = all_instructions(tmp_path, "deep_credit_assessment")
+    method = instructions["CP-2"].partition(cpos_launch.METHOD_MARK)[2]
+    assert "The front of `## Findings` therefore uses decision-useful summary tables" in method
+    assert "The reader-facing portion of `## Findings` follows this sequence:" in method
+    assert (
+        "`### Analytical appendix — complete canonical registers` inside\n`## Findings`." in method
+    )
+
+
+def test_prepared_screening_boundaries_use_the_current_route(tmp_path):
+    _, instructions = all_instructions(tmp_path, "deep_credit_assessment")
+    for module in ("CP-1C", "CP-2A", "CP-2H", "CP-5", "CP-6"):
+        assert "LITE_CREDIT_22" not in instructions[module]
+    assert "A screening handoff never completes this module." in instructions["CP-5"]
+    assert "Only full analytical handoffs can satisfy this decision stage" in instructions["CP-6"]

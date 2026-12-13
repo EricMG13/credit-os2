@@ -179,7 +179,9 @@ def _status(where: _Where, cell: str, result: dict[str, Any], timing: str) -> Ou
             return where(
                 "missing",
                 stated=cell,
-                reason=f"T4C.4 row `{where.figure}` must state Compliant, At threshold or Breached.",
+                reason=(
+                    f"T4C.4 row `{where.figure}` must state Compliant, At threshold or Breached."
+                ),
             )
         why = f"Status `{cell}` is none of Compliant, At threshold, Breached"
         return where("not checked", stated=cell, reason=why)
