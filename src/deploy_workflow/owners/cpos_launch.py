@@ -42,7 +42,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.registry import hybrid_order, modules, plan
+from deploy_vii.registry import hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
     method_scripts,
@@ -1699,14 +1699,14 @@ def _cap_differs(held: HandoffPlan | None, request: HandoffPlan) -> str:
 def _custom_resume_advice(
     held: HandoffPlan | None,
     request: HandoffPlan,
-    cap_for: Callable[[frozenset[str]], int],
+    estimate_for: Callable[[frozenset[str]], cpos_custom.Estimate],
     config: str,
     ordered: Sequence[str],
 ) -> str:
     """Why a custom run folder's request differs when its cap is the cause: the effort flags it
     was started with. A custom run's cap follows from them and never from ``--cap``, so the advice
-    names the flags: none, ``--balanced``, or the ``--high-modules`` it was given. ``cap_for`` is
-    the cap the estimate gives for the modules sent at high effort."""
+    names the flags: none, ``--balanced``, or the ``--high-modules`` it was given. ``estimate_for``
+    prices the modules sent at high effort before adding any audit costs."""
     if held is None or held.provider_cap_usd == request.provider_cap_usd:
         return ""
     options = (
@@ -1715,7 +1715,16 @@ def _custom_resume_advice(
     )
     advice = "with the --high-modules it was started with"
     for high, words in options:
-        if Decimal(cap_for(high)) == held.provider_cap_usd:
+        estimate = estimate_for(high)
+        candidate: cpos_custom.Estimate | None = estimate
+        if request.cp5_hybrid and config != HOST:
+            try:
+                candidate = cpos_cp5_plan.audited_estimate(
+                    estimate, ordered, request.run, (high, estimate.hold), LaunchRefused
+                )
+            except LaunchRefused:
+                continue  # An over-cap option could never have started this folder.
+        if candidate is not None and candidate.cap == held.provider_cap_usd:
             advice = words
             break
     return (
@@ -2479,10 +2488,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             _custom_resume_advice(
                 held,
                 request,
-                lambda high: (
-                    cpos_custom.estimate(
-                        completion, compared=prior is not None, high=high, hold=estimate_hold
-                    ).cap
+                lambda high: cpos_custom.estimate(
+                    completion, compared=prior is not None, high=high, hold=estimate_hold
                 ),
                 config,
                 ordered,
@@ -2678,7 +2685,7 @@ def checker(layout: MarkdownLayout) -> Check:
         if task.run.as_of.isoformat() not in text:
             issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
         for name, handoff in task.handoffs.items():
-            if _sha(handoff) not in text:
+            if not is_audit_id(name) and _sha(handoff) not in text:
                 issues.append(f"List the current {name} handoff with its exact sha256.")
         evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
         if not any(digest in text for digest in evidence):

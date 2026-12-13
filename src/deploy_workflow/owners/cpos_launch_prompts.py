@@ -324,8 +324,12 @@ DECLARED_LIMITATION_RULE = (
 CP5_AUDIT_TEXT = (
     f"{MARKER}\n\n"
     "This task audits one module's handoff, the only handoff supplied, against the method below "
-    "and the sources. This contract replaces the six-heading handoff format and every output "
-    "rule of the method: write no `##` heading and no front matter. Answer with the one section "
+    "and the sources. This contract replaces the six-heading handoff format and every output rule "
+    "in the text below, in the reading rules, the transport rules and the method alike: write no "
+    "`##` heading, no front matter and no other section. Where a rule below asks for a row of "
+    "`## Calculations`, put the arithmetic in that finding's Finding cell. Where one asks for a "
+    "gap in the Limitations passage or under `## Gaps`, write a Minor finding that quotes the "
+    "passage you could not check and says why. Answer with the one section "
     "`### Audit findings`, a table `| # | Severity | Finding | Quoted text |`. Severity is "
     "`Critical`, `Major` or `Minor`; Critical and Major are faults. Quoted text is the exact "
     "passage of the handoff the finding is about, never empty. With no finding write no row "
@@ -335,7 +339,10 @@ CP5_AUDIT_TEXT = (
 CP5_HYBRID_BLOCK = (
     "Per-module audits: each module before you was audited on its own (task ids `CP-5Q...`); "
     "every audit is supplied beside the handoffs. Read them and judge across modules; do not "
-    "repeat a finding that holds inside one module. " + DECLARED_LIMITATION_RULE
+    "repeat a finding that holds inside one module. The audits are working notes of this run: "
+    "do not list them in `## Sources`, and do not name an audit or its task id anywhere in the "
+    "handoff; cite the module handoff or the issuer source itself. This overrides the rule to list "
+    "each supplied handoff. " + DECLARED_LIMITATION_RULE
 )
 # CP-2A only. Its two methods disagree on who sets the stress sizes; run tdg-forecast-005 followed
 # the SKILL, gave no shock, and CP-2G had no stress case to compute. The stress design text is

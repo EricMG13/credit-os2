@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from deploy_vii import registry
 from deploy_workflow.handoff_contract import HandoffTask
 
 MARKER = "CP-5 per-module audit contract v1"
@@ -19,8 +20,10 @@ _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
 
 def is_audit(task: HandoffTask) -> bool:
-    """Whether ``task`` is a CP-5 per-module audit: its instructions carry the marker."""
-    return MARKER in task.instructions.decode("utf-8", errors="replace")
+    """Whether the task has both a CP-5 audit id and the audit contract marker."""
+    return registry.is_audit_id(task.module_id) and MARKER in task.instructions.decode(
+        "utf-8", errors="replace"
+    )
 
 
 def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
@@ -67,7 +70,12 @@ def _cells(row: str) -> list[str]:
 def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
     """The issues of ``audit``, an audit of the handoff ``audited``; empty when it is accepted."""
     rows = [line.strip() for line in _section(audit, "Audit findings", to_end=True) if line.strip()]
-    if len(rows) < 2 or len(_cells(rows[0])) != 4 or not _RULE.fullmatch(rows[1]):
+    if (
+        len(rows) < 2
+        or [cell.casefold() for cell in _cells(rows[0])]
+        != ["#", "severity", "finding", "quoted text"]
+        or not _RULE.fullmatch(rows[1])
+    ):
         return ("Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`.",)
     declared = [(item, _flat(item)) for item in limitations(audited)]
     issues: list[str] = []
