@@ -501,13 +501,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Perf harness (D375):** the miss benchmark held its 22 decoded replies, so a 25–28 ms generation-1 GC pause fell inside timed requests (about 60 ms on CI). It now checks and drops each reply (`877a5cd8d`); the requests, checks and 50 ms budget are unchanged. Local rebuilt p95 18.8 ms, budget test 3/3. The web overlaid-trends test has a 15 s timeout (`0d06c9570`).
 - **Ledger:** W5 integration agent=mx-feature fix-rounds=6 gates-first-pass=n. Fix 3 followed an `mx-autonomous` plan. Fixes 4–5 were under owner ruling D348 and the coordinator's reading D350, and fix 6 under D351 and D357. The perf and `/code-review` fixes are not counted as rounds.
 
-## 2026-12-06 — Coverage Workbench Redesign Wave 6 companions, global shell `⌘K` search & live browser/Impeccable proof (`feat/cov-w6d-global-shell-search`, base `#559` `e656cbc92`)
-
-- Scope: Persistent `⌘K` header trigger, expanded `CommandPalette` (Issuers on `/` and `/?tab=evidence`, Coverage presets/metrics, Watchlists, Saved Views, Signal headlines via `/signal/api/snapshot?format=2`, Evidence Hub `/?tab=evidence`), degraded-results status banner + `/signal/api/snapshot` `401` session watch, and `.cs-filter-bar > div` `11rem` min-width Impeccable fix (`782` LOC).
-- Reviews: `mx-architect` PASS (`0H/0M`); `mx-precise` Round-1 scoped re-review PASS (`0H/0M/0L/0I`).
-- Live browser & Impeccable: `docs/design/preview/check-render.cjs` 36/36 PASS on `/report/r1`, `/coverage`, `/signal` (`1440`/`1280`/`1024` × `light`/`dim`/`dark` + `--stress light`); live `browser` subagent (`Model: "flash"`, host-verified `http://127.0.0.1:8765`, `final_step_100.png` + `final_step_111.png`) PASS across `/` (6 issuers, 5-chip `R/F/C/M/S`, `11rem` filters, `⌘K`), `/?tab=evidence` (6 PDFs, `176px` `Issuer` dropdown, `⌘K` Issuers), `/report/r1` (Overview 3-col cockpit + `ScopedSignalStrip`, `CapitalStructureView`, `CP-2` Scorecard), `/signal` (`Split pane` + `RunChangesRail`), `/coverage` (`0` `GET /connected/coverage`, `0` `GET /connected/snapshot` on `/`, `/?tab=evidence`, `/coverage`, `0` console/HTTP errors); `npm --prefix web run proof:connected` 2/2 PASS (Chrome + Edge) on final committed HEAD.
-- Gates: targeted Vitest 41/41 (`538/538`), `theme.test.ts` 74/74, `EvidenceHub` + `LibraryIndex` 7/7; `eslint`, `prettier`, `typecheck`, `audit` (`0`), `knip` (`0`), `duplication` (`2.83%`), `build`, `test:scripts` (`120/120`), `test:file:gates`, `classes.test.mjs` + `connected-proof-coverage.test.mjs` `25/25`, `fallow@3.51.0` `0`, `quality_gate` `0`, `test_repo_rules.py` `33/33`. Not verified: populated Signal stories & CP-1 debt-stack/maturities sub-tables in live demo (covered by unit tests); full 4-shard Vitest `--coverage` runs in CI.
-
 ## 2026-12-07 — Signal S2 integration (#549–#556)
 
 - **Scope:** one integration PR (D276) merging #556's head (the stack #549–#555) over main `4bff29625`, after #567, #568 and #569. It carries owner decisions D-PR-29 and D-PR-37 to D-PR-43 from the previous PR manager's reconciled candidates.
@@ -558,13 +551,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Checks:** Baseline 109 Python and 14 web cases. Follow-up 103 Python cases, scoped quality and clean build. Fable 5.2 Medium re-reviewed the follow-up with zero High or Medium findings.
 - **Browser fidelity:** Signed-in offline Chrome 158 at 1280×900 returned one Northbridge fixture for each separately applied filter, Negative and Watch positive. The authored 2.25x remained visible. Zero scoped Impeccable findings. Follow-up receipt SHA-256 `88f73e27c96b2cbe58e7343a294432bd0cec03911a52f615b9884de5132a7ede`.
 - **Not verified:** other browser profiles, hosted CI, and merge.
-
-## 2026-12-06 — Coverage Workbench Redesign Wave 4 live browser & Impeccable proof (`feat/cov-w4d-browser-proof`, base `#491` `7592b6d10`)
-
-- Scope: Wave 4 Monitor & Screener live acceptance (`PR 4A-1`..`PR 4C-2`, `#473`–`#491`) on `/coverage?workbench=1`, plus 5 Impeccable visual/UX polish fixes (`WorkbenchBentoCard` single-visible-child full 12-col span hiding no-op `Expand`, opaque `bg-surface-card` `IssuerInspector`/`TraceDrawer`, `whitespace-nowrap` tranche maturity + stacked `Peers` heading, `ScopeBar` `items-end` baseline alignment, grouped `MonitorSummary` header actions).
-- Live browser & Impeccable: `npm --prefix web run proof:connected` 2/2 PASS on candidate code commit `ba10d2dd4` (`proof-artifacts/run-zL7fTn`, Google Chrome 158.0.8127.108 + Microsoft Edge 158.0.4370.61; exercises connected upload/submit/report + `/coverage`); `docs/design/preview/check-render.cjs` 9/9 PASS on `/coverage?workbench=1` (`1440`/`1280`/`1024` × `light`/`dim`/`dark`, plus 3/3 `--stress light`); live `browser` subagent (`Model: "flash"`) PASS on `/coverage?workbench=1` across 6 seeded issuers (`Industrials` & `Telecoms` + RV book), KPI Ribbon, Summary Table (no Expand), Filter Drawer (4 tabs + chip + Clear all), Issuer Inspector (opaque surface in Light/Dark, single-line dates, stacked Peers) + Trace Drawer (layered `Escape`), Expand/`Escape`, Screener (`Issuers`/`Instruments`, 5 Column Packs, sort, checkboxes, Export CSV), `1440`/`1280`/`1024` pinned auto-stacking, Light/Dim/Dark, `0` console/network errors, `0` raw `CP-*` leaks outside Trace.
-- Gates: workbench + `linkStyle` Vitest 45/45; `typecheck`, `eslint`, `prettier`, `knip`, `duplication`, `build`, `classes.test.mjs` 23/23, `fallow@3.51.0` 0, `quality_gate --checks all` & `--checks security` 0, `tests/test_repo_rules.py` 33/33 PASS.
-- Not verified: `prefers-reduced-motion: reduce` media emulation (`page.emulateMedia` unavailable in browser sandbox); populated `Credit Score × Valuation` cell click (seeded demo had no reference-linked coordinates); `browser` / `check-render.cjs` were run on the pre-R1 polish build (`4e268f7e0`, whose lone-card `Expand` suppression in `ba10d2dd4` is verified by `MonitorBentoRow3.test.tsx`); full weekly CI suite.
 
 ## 2026-12-07 — Signal S1.1c–S1.3 integration (#514–#532)
 
@@ -973,3 +959,28 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - S0a: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (round 2 the root-cause round: `mx-autonomous` plan, fresh Sol writer). Gap (D770): S0a's Codex writers and reviewers were launched with `codex exec` directly, not through `tools/dev_dispatch.py`, so no ledger attempt records their resolved routes; requested routes only.
 - **Pre-merge (D539):** Fable 2 High (Fallow entries; audit requirements table lacked the new packages), fixed in an owner-authorised extra round (D758, `07973196b`; audit pin rows 57, npmd 12). Astra 2 Medium (moved to S0b by the owner, D758) and Gemini 1 Medium (D759), all in the detector. `/code-review`: the dependency record now lands in this PR (`docs/rulings/2026-12-12-motion-dependencies.md`; bundle rows measured in S0b).
 - Not verified: product-entry CSP with `MotionRoot` mounted and bundle budgets with Motion imported (S0b); the tarball-reading row was done in the spike, not re-read at pre-merge.
+
+## 2026-12-13 — QA root-cause S1a/S1d: launcher host mode and register scope (#636, merged `ddf67dc45`, head `9280c8857`, D791)
+- **Scope:** host mode for every module of the three pathways, `HOST_READING` for absent tools, run-local `--register-scope`, judged-instruction scope (`owners/cpos_launch*.py`, `cpos.py`). Ruling `docs/rulings/2026-12-12-qa-root-cause.md` (D696 row added).
+- **Reviews:** task review Sol xhigh + slot B; pre-merge (D539) Fable pass, Neon pass, Astra 2 Medium fixed under D756 (fix round, root-cause round), re-reviews Sol xhigh and Neon pass; `/code-review` 2 nits withdrawn (already refused in `prepare()`). Size overrun accepted (D752, D772).
+- **Gates:** named tests 371 passed; `tests/test_cpos_launch.py` 1,432 passed, 1 skipped; quality gate and `--checks security` 0 findings; CI 20 of 20 on `9280c8857`.
+- task=S1a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=S1d agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n
+- task=PR636-premerge agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- Not verified: no live host run on this head (B0 runs use the driver, #637); browser proof not owed (no analyst-visible change).
+
+## 2026-12-13 — QA root-cause S1c: signature scan (#638, merged `10f26b657`, head `0c0176a6e`, D793)
+- **Scope:** `tools/qa_signature_scan.py`, an offline scan of retained runs for the six fault signatures used by the baselines and pass rule D-C3.
+- **Reviews:** task review (two gaps parked, D702); pre-merge Neon 1 High + Mediums, Astra 3 Medium, Fable 1 Medium, fixed and re-reviewed clean; owner's extra round D771 for three `/code-review` scan-logic findings, slots A and B pass. Parked: S4 compaction count (answer-key change), base-scenario rows (D776). Size accepted (D771).
+- **Gates:** 58 tests passed; quality gate and `--checks security` 0 findings; 70-run corpus parity with the base except the intended S2 change; CI 20 of 20.
+- task=S1c agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n
+- task=S1c-pm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y (third round owner ruling D771)
+- Not verified: runs with several deliveries or several request folders per module (none retained).
+
+## 2026-12-13 — QA root-cause S2: search fallback, tool text, unlisted-model context guard (#641, merged `a6a7c1754`, head `18fb30d7a`, D794)
+- **Scope:** `model/handoff.py` all-words search fallback and tool text, `model/copilot.py` limits, `copilot_adapter.py` context guard (D760). Astra's prompt-only-limit Medium ruled no change (D769).
+- **Reviews:** task review one fix round, then pass; pre-merge Fable and Neon pass.
+- **Gates:** named suite 417 passed; `-k search` 308 passed; quality gate and `--checks security` 0 findings; reviewer probes exit 0; CI 20 of 20 after re-running two web-test timeouts unrelated to the diff.
+- task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
+- task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- Not verified: the search and compaction contracts are proven offline only (spec Limits).
