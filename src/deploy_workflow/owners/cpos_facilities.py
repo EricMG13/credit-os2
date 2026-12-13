@@ -75,14 +75,14 @@ class Facility(Contract):
             return
         if self.maturity is None:
             raise ValueError(
-                f"facility {self.name} states treatment {self.treatment} but no maturity"
+                f"facility {self.name} states treatment {self.treatment} but no maturity. "
+                "Leave it out of `facilities` so its debt stays in base debt."
             )
         if self.treatment != "expires":
             return
-        if self.undrawn is None:
+        if self.undrawn is None or Decimal(self.undrawn) <= 0:
             raise ValueError(
-                f"facility {self.name} expires but states no undrawn commitment; "
-                "missing is not zero"
+                f"facility {self.name} expires and must state an undrawn commitment above 0"
             )
         if Decimal(self.balance) != 0:
             raise ValueError(
@@ -136,30 +136,28 @@ def year_index(due: date, spans: Sequence[Span]) -> int | None:
     return next((t for t, (_, end) in enumerate(spans) if due <= end), None)
 
 
-def _repayment_year(facility: Facility, spans: Sequence[Span] | None) -> int | None:
-    """The year a `repaid` facility is repaid in whole; refused when it fell due before the
-    forecast, None when it falls due after it (no repayment inside the horizon)."""
-    if facility.treatment != "repaid" or facility.maturity is None:
+def _maturity_year(facility: Facility, spans: Sequence[Span] | None) -> int | None:
+    """Place a repayment or expiry inside the forecast, if it falls within the horizon."""
+    if facility.treatment not in ("repaid", "expires") or facility.maturity is None:
         return None
-    if spans is None:
+    if not spans:
         raise ValueError(
             f"facility {facility.name} states a treatment: the schedule needs the years"
         )
     due = date.fromisoformat(facility.maturity)
     if due < spans[0][0]:
         raise ValueError(
-            f"facility {facility.name} is repaid at maturity {facility.maturity}, before the "
-            "first forecast year; it is not a repayment of the forecast"
+            f"facility {facility.name} states `{facility.treatment}` at maturity "
+            f"{facility.maturity}, before the first forecast year. Leave it out of `facilities`."
         )
     return year_index(due, spans)
 
 
 def _years(
-    facility: Facility, spans: Sequence[Span] | None
+    facility: Facility, repayment_year: int | None
 ) -> tuple[FacilityYear, FacilityYear, FacilityYear]:
     amortisation = Decimal(facility.annual_amortisation or 0)
     opening = Decimal(facility.balance)
-    repayment_year = _repayment_year(facility, spans)
     years: list[FacilityYear] = []
     for t in range(3):
         rate = _rate(facility, t)
@@ -169,23 +167,20 @@ def _years(
     return years[0], years[1], years[2]
 
 
-def _removed(facilities: Sequence[Facility], spans: Sequence[Span] | None) -> Triple:
-    """Per year, the stated undrawn of the repaid and expired facilities whose maturity is on or
-    before that year's end; a facility with no treatment or no stated undrawn removes nothing."""
-    gone = [
-        (year_index(date.fromisoformat(f.maturity), spans), Decimal(f.undrawn))
-        for f in facilities
-        if spans is not None
-        and f.treatment in ("repaid", "expires")
-        and f.maturity is not None
-        and f.undrawn is not None
-    ]
-    sums = [sum((u for y, u in gone if y is not None and y <= t), Decimal(0)) for t in range(3)]
-    return sums[0], sums[1], sums[2]
-
-
 def schedule(facilities: Sequence[Facility], spans: Sequence[Span] | None = None) -> Schedule:
-    """One three-year triple per facility, in input order. `spans` (each forecast year's start and
-    end) place a treated facility's maturity; a facility with no treatment ignores them."""
+    """Schedule interest and repayment in input order, and undrawn removed at each year-end.
+
+    `spans` places the maturity of repaid and expiring facilities, including undrawn removal.
+    """
+    rows = []
+    removed = [Decimal(0)] * 3
     with localcontext(cp2g._EXACT):
-        return Schedule(tuple(_years(f, spans) for f in facilities), _removed(facilities, spans))
+        for facility in facilities:
+            maturity_year = _maturity_year(facility, spans)
+            repayment_year = maturity_year if facility.treatment == "repaid" else None
+            rows.append(_years(facility, repayment_year))
+            if maturity_year is not None and facility.undrawn is not None:
+                undrawn = Decimal(facility.undrawn)
+                for year in range(maturity_year, 3):
+                    removed[year] += undrawn
+    return Schedule(tuple(rows), (removed[0], removed[1], removed[2]))

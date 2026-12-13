@@ -1036,11 +1036,12 @@ def _spans(inputs: ForecastInputs) -> list[tuple[date, date]]:
 def _check_removed_undrawn(
     inputs: ForecastInputs, removed: tuple[Decimal, ...], divided: str
 ) -> None:
-    """The undrawn that repaid and expired facilities take away cannot exceed the base undrawn."""
+    """A positive removal cannot exceed the base undrawn."""
     base = inputs.base["undrawn"].amount
-    if base is not None and max(removed) > Decimal(base):
+    largest = max(removed)
+    if base is not None and largest > 0 and largest > Decimal(base):
         raise ValueError(
-            f"CP-2G: expiring or repaid facilities remove undrawn {_plain_amount(max(removed))}, "
+            f"CP-2G: expiring or repaid facilities remove undrawn {_plain_amount(largest)}, "
             f"more than base undrawn {_plain_amount(Decimal(base))}{divided}"
         )
 
@@ -1242,6 +1243,7 @@ def _unstated(facility: Facility) -> set[str]:
 
 def _maturity_limits(inputs: ForecastInputs, facilities: tuple[Facility, ...]) -> list[str]:
     spans = [(date.fromisoformat(s.start), date.fromisoformat(s.end), s.year) for s in inputs.years]
+    has_base_undrawn = inputs.base["undrawn"].amount is not None
     limits: list[str] = []
     for facility in facilities:
         if facility.maturity is None:
@@ -1251,18 +1253,21 @@ def _maturity_limits(inputs: ForecastInputs, facilities: tuple[Facility, ...]) -
             continue
         before = due < spans[0][0]
         year = spans[0][2] if before else next(y for _, end, y in spans if due <= end)
-        limits.append(_maturity_limit(facility, year, before))
+        limits.append(_maturity_limit(facility, year, before, has_base_undrawn))
     return limits
 
 
-def _maturity_limit(facility: Facility, year: int, before: bool) -> str:
+def _maturity_limit(facility: Facility, year: int, before: bool, has_base_undrawn: bool) -> str:
     name, due = facility.name, facility.maturity
     if facility.treatment == "repaid":
-        return f"{name} is repaid at maturity {due} (FY{year}), as the forward credit model states."
+        stem = (
+            f"{name} is repaid at maturity {due} (FY{year}), as the forward credit model states; "
+            "that year bears a full year's interest"
+        )
+        return _maturity_liquidity_limit(stem, facility, year, has_base_undrawn)
     if facility.treatment == "expires":
-        return (
-            f"{name} expires on {due}; its undrawn {facility.undrawn} is removed from "
-            f"accessible liquidity from FY{year}."
+        return _maturity_liquidity_limit(
+            f"{name} expires on {due}", facility, year, has_base_undrawn
         )
     if facility.treatment == "refinanced":
         when = (
@@ -1283,6 +1288,26 @@ def _maturity_limit(facility: Facility, year: int, before: bool) -> str:
         f"{name} matures in FY{year} and is assumed refinanced; "
         "no repayment at maturity is modelled."
     )
+
+
+def _maturity_liquidity_limit(
+    stem: str, facility: Facility, year: int, has_base_undrawn: bool
+) -> str:
+    if facility.undrawn is None:
+        return (
+            f"{stem}. No undrawn commitment is stated for it, "
+            "so none is removed from accessible liquidity."
+        )
+    undrawn = Decimal(facility.undrawn)
+    if undrawn == 0:
+        return f"{stem}."
+    amount = _plain_amount(undrawn)
+    if not has_base_undrawn:
+        return (
+            f"{stem}. Its undrawn {amount} is not deducted, because the base undrawn is not stated."
+        )
+    wording = "; its" if facility.treatment == "expires" else ". Its"
+    return f"{stem}{wording} undrawn {amount} leaves accessible liquidity from the end of FY{year}."
 
 
 def _sha(raw: bytes) -> str:

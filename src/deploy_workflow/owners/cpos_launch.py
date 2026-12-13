@@ -3326,8 +3326,8 @@ def _stated_downside(text: str) -> dict[int, str]:
 def _downside_issues(
     task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs
 ) -> tuple[str, ...]:
-    """The facility treatment issue (D659), then the downside net leverage's."""
-    return (*treatment_issues(task, inputs), *_downside_net_issues(task, text, inputs))
+    """Check downside net leverage only once required facility treatments are stated."""
+    return treatment_issues(task, inputs) or _downside_net_issues(task, text, inputs)
 
 
 def _downside_net_issues(
