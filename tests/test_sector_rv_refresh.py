@@ -1001,9 +1001,10 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
         for m in prepared.ordered
         if m != "CP-8"
     )
-    # The shared ceiling is in characters. On this fixture its 1,677,996 characters
-    # occupy 1,683,938 UTF-8 bytes after CP-NEWS joined the pathway.
-    assert total <= 1_683_938
+    # The shared ceiling is in characters. This fixture's 1,678,466 characters
+    # occupy 1,684,281 UTF-8 bytes.
+    # 2026-12-13 QA S6a facility treatment rule (D-S6-3)
+    assert total <= 1_684_281
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(
