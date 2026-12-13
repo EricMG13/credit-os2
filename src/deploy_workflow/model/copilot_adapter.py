@@ -540,11 +540,9 @@ def _default_price_problem(
     return _price_over_rates(prices, "default-tier", batch, top)
 
 
-def _effective_window(state: _State, model: str | None) -> tuple[int | None, str]:
+def _effective_window(state: _State) -> tuple[int | None, str]:
     if state.context_window_tokens is not None or state.max_prompt_tokens is not None:
         return state.context_window_tokens, "the seat's"
-    if model is not None and model in TOKEN_LIMITS:
-        return TOKEN_LIMITS[model], "the model's"
     return min(TOKEN_LIMITS.values()), "the lowest known"
 
 
@@ -556,7 +554,7 @@ def _guard_context(request: TurnRequest, state: _State, model: str | None = None
             "ContextTooLong",
             f"estimated input exceeds the seat's {state.max_prompt_tokens:,}-token limit",
         )
-    window, limit_source = _effective_window(state, model)
+    window, limit_source = _effective_window(state)
     if window is not None and estimate + request.max_output_tokens > window:
         raise _Refuse(
             "ContextTooLong",
@@ -933,7 +931,7 @@ class CopilotAdapter:
         if state is None or state.releasing is not None:
             return None
         limits = [] if state.max_prompt_tokens is None else [state.max_prompt_tokens]
-        window, _ = _effective_window(state, self._model.model)
+        window, _ = _effective_window(state)
         output = state.max_output_tokens
         if window is not None and output is not None:
             limits.append(window - output)

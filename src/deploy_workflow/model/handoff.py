@@ -770,10 +770,14 @@ _PAGE_TEXT_CHARS = 50_000_000
 
 
 def _search_words(text: str) -> Iterator[str]:
+    # ponytail: Pure-Python scan, about 3.7 s per missed multi-word search at the 50M-character
+    # page-text cap. Upgrade to one compiled regex plus a digit-separator post-filter.
     text = unicodedata.normalize("NFC", text)
     start = 0
     for index, char in enumerate(text):
         if char.isalpha() or char.isdecimal():
+            continue
+        if not char.isascii() and start < index and unicodedata.category(char)[0] == "M":
             continue
         if (
             char in ".,%$"
