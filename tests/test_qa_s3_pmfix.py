@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from shutil import copytree
 
 import pytest
 import test_qa_s3_replay as replay_fixtures
@@ -47,6 +48,25 @@ def test_relative_manifest_accepts_parent_relative_origin(tmp_path, six_source_r
         execute=_unexpected_execution,
         check=checker(plan.layout),
     ).is_file()
+
+
+def test_manifest_base_refuses_symlink_before_parent(tmp_path, six_source_run):
+    root, plan, pins, origins = six_source_run
+    manifest = _manifest(root, _offline_replay(plan), _retained(pins, origins))
+    other = copytree(root, tmp_path / "other")
+    (root / "link").symlink_to(other / "requests", target_is_directory=True)
+    out = tmp_path / "replayed"
+
+    with pytest.raises(
+        ValueError, match=r"^cpos_retained_origin: CP-[0-9A-Z-]+: invalid request pin or JSON$"
+    ):
+        cpos.run_handoffs(
+            root / "link" / ".." / manifest.name,
+            out,
+            execute=_unexpected_execution,
+            check=checker(plan.layout),
+        )
+    assert not (out / "identity.json").exists()
 
 
 @pytest.mark.parametrize("relative_manifest", [False, True], ids=["absolute", "parent-relative"])

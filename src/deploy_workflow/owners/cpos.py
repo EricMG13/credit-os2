@@ -426,11 +426,25 @@ def _is_confined_child(parent: Path, child: Path) -> bool:
         return False
 
 
+def _check_base_parent_steps(base: Path) -> None:
+    """Refuse parent steps that would collapse a symlink in the manifest base."""
+    absolute = base.absolute()
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        if part == "..":
+            if current.is_symlink():
+                raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+            current = current.parent
+        elif part not in ("", "."):
+            current /= part
+
+
 def _read_verified_pin(
     base: Path, spec: HandoffInput, label: str, *, no_symlink_walk: bool = False
 ) -> bytes:
     path = base / spec.path
     if no_symlink_walk:
+        _check_base_parent_steps(base)
         _check_no_symlink_walk(Path(os.path.abspath(base)), spec.path)
         path = pin_location(base, spec.path)
     if not _is_plain_file(path):
