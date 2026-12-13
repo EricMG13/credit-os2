@@ -124,13 +124,7 @@ from deploy_workflow.owners.cpos_retained_origin import (
     verify_dispatch_sources,
     verify_origins,
 )
-from deploy_workflow.run_events import (
-    EVENTS,
-    ResponseRefused,
-    append_event,
-    read_events,
-    stop_fields,
-)
+from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
 from deploy_workflow.workflow import _put
@@ -1216,7 +1210,6 @@ class _ModuleLoop:
     not_produced: str | None = None  # why CP-8 was planned and not produced
     flights: _Flights = field(default_factory=dict)  # each module started beside others
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
-    logged: set[str] = field(default_factory=set)  # hybrid run: accepted in an earlier launch
 
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
         with self._admitted_lock:
@@ -1336,13 +1329,6 @@ class _ModuleLoop:
             hist = self._historical_admitted()
             if hist.items:
                 verify_admitted_signal(hist, self.signal_authority_verifier)
-        if self.events is not None and self.request.cp5_hybrid and (self.events / EVENTS).exists():
-            # A resumed hybrid run does not announce an accepted module or audit a second time.
-            self.logged = {
-                e["module"]
-                for e in read_events(self.events / EVENTS)
-                if e["event"] == "module_accepted"
-            }
         if self.events is not None:
             # A launch boundary for the readers of the log (``run_events.progress``): what an
             # earlier, killed launch left running ended before this one started anything.
@@ -1504,7 +1490,7 @@ class _ModuleLoop:
 
     def _accept(self, task: HandoffTask, raw: bytes, path: str) -> None:
         self.selected[task.module_id] = path
-        if self.events is not None and task.module_id not in self.logged:
+        if self.events is not None:
             append_event(
                 self.events,
                 "module_accepted",
