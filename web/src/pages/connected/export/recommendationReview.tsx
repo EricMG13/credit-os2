@@ -1,55 +1,36 @@
-import { useEffect, useState } from "react";
-import { cx } from "@/utils/cx";
+import { useCallback } from "react";
+import { useResource } from "../useResource";
 
 export type Review = {
   label: string;
   ran: boolean;
+  not_run?: string[];
   contradictions: { factor: string; level: number; figures: [string, string] }[];
 };
-
 const REVIEW_CHIP =
   "cs-num inline-flex justify-self-start min-h-6 max-w-full items-center rounded-ds-full border border-warning-edge bg-warning-fill px-2.5 py-0.5 text-caption font-medium text-warning-text wrap-anywhere";
 
 // Built, not quoted: the class-coverage gate reads a quoted "to-review" as a `to-*` utility.
 const TO_REVIEW = ["to", "review"].join("-");
 
-const isReview = (value: unknown): value is Review =>
-  Array.isArray((value as Partial<Review> | null)?.contradictions);
-
-/** The run's D666 cross-check; undefined while loading, unasked, or when the service has none. */
 export function useRecommendationReview(folder: string, available: boolean): Review | undefined {
-  const [found, setFound] = useState<{ folder: string; review: Review } | undefined>();
-  useEffect(() => {
-    if (!available) return;
-    const controller = new AbortController();
-    const url = `/connected/deliverables/${encodeURIComponent(folder)}/recommendation-review.json`;
-    fetch(url, { cache: "no-store", signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : undefined))
-      .then((body: unknown) => {
-        if (isReview(body)) setFound({ folder, review: body });
-      })
-      .catch(() => undefined);
-    return () => {
-      controller.abort();
-    };
-  }, [folder, available]);
-  return available && found?.folder === folder ? found.review : undefined;
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      if (!available) return;
+      const url = `/connected/deliverables/${encodeURIComponent(folder)}/recommendation-review.json`;
+      const response = await fetch(url, { cache: "no-store", signal });
+      const review = response.ok ? ((await response.json()) as Review) : undefined;
+      return Array.isArray(review?.contradictions) ? review : undefined;
+    },
+    [folder, available],
+  );
+  return useResource(load).value;
 }
 
-/** The label and both figures of each contradiction; nothing when none or the check did not run. */
-export function CreditSnapshotReview({
-  review,
-  className,
-}: {
-  review?: Review;
-  className?: string;
-}) {
-  if (!review?.ran || review.contradictions.length === 0) return null;
+export function CreditSnapshotReview({ review }: { review?: Review }) {
+  if (!review?.contradictions.length) return null;
   return (
-    <div
-      data-recommendation-review={TO_REVIEW}
-      className={cx("mt-2 grid min-w-0 gap-1", className)}
-    >
+    <div data-recommendation-review={TO_REVIEW} className="mt-2 grid min-w-0 gap-1">
       <span className={REVIEW_CHIP}>{review.label}</span>
       {review.contradictions.map((c) => (
         <p key={c.factor} className="grid gap-0.5 text-caption text-text-secondary">

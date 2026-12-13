@@ -333,6 +333,7 @@ def review_reply(
     body = {
         "label": result.label,
         "ran": result.ran,
+        "not_run": list(result.not_run),
         "contradictions": [
             {**asdict(c), "figures": list(c.figures)} for c in result.contradictions
         ],

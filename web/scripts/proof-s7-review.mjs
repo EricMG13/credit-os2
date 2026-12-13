@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 
-// AK-62: a run built to trip D666 draws the label and both figures on Overview and Deliverables.
-const WANT = ["proposed · to review", "CP-2 Liquidity level 2", "CP-2D Months to Empty 11"];
+const WANT = [
+  "proposed · to review",
+  "Liquidity scored 2 of 5",
+  "11 months to empty, from the Liquidity module",
+];
+
+export async function checkNoReview(page, open) {
+  const response = page.waitForResponse(/\/recommendation-review\.json$/u);
+  const [reply] = await Promise.all([response, open.click()]);
+  assert.deepEqual((await reply.json()).contradictions, []);
+  assert.equal(await page.locator("[data-recommendation-review]").count(), 0);
+}
 
 export async function checkS7Review(context, endpoint, run, prefix) {
   const records = [];
@@ -10,15 +20,12 @@ export async function checkS7Review(context, endpoint, run, prefix) {
     await page.goto(new URL(`/report/${encodeURIComponent(run)}#${name}`, endpoint).href);
     const mark = page.locator('[data-recommendation-review="to-review"]').first();
     await mark.waitFor({ state: "visible" });
-    const text = (await mark.innerText())
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const text = (await mark.innerText()).trim().split(/\s*\n\s*/u);
     assert.deepEqual(text, WANT, `${name} draws the label and both figures`);
-    const shot = `${prefix}-s7-${name}.png`;
-    await page.screenshot({ path: shot, fullPage: true });
+    const download = page.getByRole("link", { name: /^Credit Snapshot/ });
+    if (name === "deliverables") assert.doesNotMatch(await download.ariaSnapshot(), /to review/u);
+    await page.screenshot({ path: `${prefix}-s7-${name}.png`, fullPage: true });
     records.push({ name, text });
-    await page.close();
   }
   return records;
 }

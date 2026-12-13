@@ -11,7 +11,7 @@ import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
-import { checkS7Review } from "./proof-s7-review.mjs";
+import { checkNoReview, checkS7Review } from "./proof-s7-review.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -2077,7 +2077,7 @@ async function checkLedCall(report) {
 }
 
 async function checkFinishedReport(page, open, scriptRequests, channel, run) {
-  await open.click();
+  await checkNoReview(page, open);
   await page.waitForURL((url) => url.pathname === `/report/${run}`);
   await page.getByRole("heading", { name: "Overview" }).waitFor();
   assert.ok(
@@ -2536,29 +2536,25 @@ for (const [channel, brand, envName] of browserCases) {
     }
   });
   test(`${brand} S7 to-review proof`, { timeout: 300000 }, async () => {
-    const resources = new AsyncDisposableStack();
-    try {
-      const workspace = await mkdtemp(path.join("/tmp", "coc-"));
-      resources.defer(() => rm(workspace, { recursive: true, force: true }));
-      const overlay = path.join(project, "proof", "handoffs-s7-review.json");
-      const service = await startService(workspace, { CREDIT_OS_PROOF_HANDOFF_OVERLAY: overlay });
-      resources.defer(() => service.stop());
-      const proxy = await createOfflineProxy();
-      resources.defer(() => proxy.close());
-      const browser = await launchBrowser(channel, envName, proxy.settings);
-      resources.defer(() => browser.close());
-      const context = await browser.newContext({ serviceWorkers: "block" });
-      const guard = await installOfflineGuard(context);
-      const page = await context.newPage();
-      await page.goto(service.endpoint);
-      const run = await submit(page, `${channel}-s7`);
-      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s7`, run);
-      const rec = await checkS7Review(context, service.endpoint, run, `${artifacts}/${channel}`);
-      guard.assertOffline();
-      await writeFile(path.join(artifacts, `${channel}-s7.json`), JSON.stringify({ run, rec }));
-    } finally {
-      await resources.disposeAsync();
-    }
+    await using resources = new AsyncDisposableStack();
+    const workspace = await mkdtemp(path.join("/tmp", "coc-"));
+    resources.defer(() => rm(workspace, { recursive: true, force: true }));
+    const overlay = path.join(project, "proof", "handoffs-s7-review.json");
+    const service = await startService(workspace, { CREDIT_OS_PROOF_HANDOFF_OVERLAY: overlay });
+    resources.defer(() => service.stop());
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const guard = await installOfflineGuard(context);
+    const page = await context.newPage();
+    await page.goto(service.endpoint);
+    const run = await submit(page, `${channel}-s7`);
+    await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s7`, run);
+    const rec = await checkS7Review(context, service.endpoint, run, `${artifacts}/${channel}`);
+    guard.assertOffline();
+    await writeFile(path.join(artifacts, `${channel}-s7.json`), JSON.stringify({ run, rec }));
   });
   test(`${brand} S16a cross-fade proof`, { timeout: 300000 }, () =>
     checkSignalS16a(() => launchBrowser(channel, envName), artifacts, channel),
