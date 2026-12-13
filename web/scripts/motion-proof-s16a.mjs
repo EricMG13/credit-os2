@@ -91,6 +91,19 @@ async function fixtureBuild() {
 
 async function serve(context, { files, html }) {
   const sample = JSON.parse(await readFile(path.join(web, "fixtures/signal-live.json"), "utf8"));
+  const current = JSON.parse(
+    await readFile(path.join(web, "src/pages/signal/live/snapshot.sample.json"), "utf8"),
+  ).scenes[0].snapshot;
+  const { groups, channels, settings } = sample.scenes[0].snapshot;
+  // The Shipping desk sample has no threads that would require adding stories to this feed.
+  const group = current.groups.find(({ name }) => name === "Shipping desk");
+  assert.ok(group && group.threads.length === 0, "the proof uses one group without threads");
+  const channel = current.channels.groups.find(({ id }) => id === group.id);
+  const setting = current.settings.groups.find(({ id }) => id === group.id);
+  assert.ok(channel && setting, "the sample group is listed in Channels and Settings");
+  groups.push(group);
+  channels.groups.push(channel);
+  settings.groups.push(setting);
   const stories = sample.scenes[0].snapshot.feed.stories.filter(({ kind }) => kind === "news");
   const requests = new Map();
   const reads = new Map([
@@ -672,6 +685,7 @@ async function runScene(browser, artifacts, label, fixture) {
         assert.equal(await rail.count(), 0, "the held rail read lands after the measured swap");
         releaseCompanions();
         await rail.waitFor();
+        await page.getByText("Quick research note", { exact: true }).waitFor();
         const filtered = await measureFeed(
           page,
           await startFiltered(page, nextFiltered, "1Y"),

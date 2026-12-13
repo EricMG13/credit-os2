@@ -1081,7 +1081,7 @@ export function FeedPage({
           }}
         />
       ) : null}
-      {writer && !effectiveLoading ? <QuickNoteBar scene={scene} /> : null}
+      {writer && !loading ? <QuickNoteBar scene={scene} /> : null}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         {data && (data.options.length > 1 || data.scope) && (
           <SelectMenu
