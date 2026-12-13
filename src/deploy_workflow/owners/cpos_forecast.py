@@ -29,7 +29,7 @@ from deploy_workflow.owners import cp2g
 from deploy_workflow.owners.cpos_cp1_statements import _cells as _row_cells
 from deploy_workflow.owners.cpos_cp1_statements import money_unit, statement_units
 from deploy_workflow.owners.cpos_facilities import Facility, Schedule, schedule
-from deploy_workflow.owners.cpos_forecast_rows import Block, withhold_problems
+from deploy_workflow.owners.cpos_forecast_rows import Block, Unit, withhold_problems
 from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_passages
 
 HEADING = FORECAST_HEADING
@@ -957,6 +957,8 @@ def _stated_block(
     if document is None:
         raise ValueError(f"{source}: the forecast inputs block is not a bounded JSON object")
     json.loads(block, object_pairs_hook=_unique_forecast_keys)
+    if source != "CP-2G" and document.get("schema_version") == SCHEMA_VERSION_V2:
+        raise ValueError(f"{source}: {SCHEMA_VERSION_V2} is reserved for CP-2G")
     _declined(document, source)
     _check_written_contract(document, source, require_lines)
     stated = _to_millions(document, source)
@@ -1581,7 +1583,7 @@ def _withhold_unless_agreed(
         handoff,
         Block(
             tuple(span.year for span in inputs.years),
-            inputs.scale or 1,
+            Unit(inputs.currency, inputs.scale or 1),
             inputs.downside_shock is not None,
             stated_rate_base(handoff),
         ),

@@ -4,70 +4,144 @@ CP-OS acceptance (`cpos_launch_forecast_check`) and the delivery hook (`cpos_for
 it takes plain values so that it imports neither."""
 
 import re
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from typing import NamedTuple
 
 from deploy_workflow import method_scripts
 
 Cases = dict[str, list[dict[str, dict[str, str | None]]]]  # case -> year cells, as published
 ONE = Decimal(1)
-# table, column header, the figures a cell holds: (label, published key, is an amount)
-_Spec = tuple[tuple[str, str, bool], ...]
-_COLUMNS: tuple[tuple[str, str, _Spec], ...] = (
-    ("T2H.4", "fcf", (("FCF", "fcf", True),)),
-    ("T2H.5", "interest", (("interest", "interest", True),)),
+_SCALE = {1: "m", 1000: "k"}
+_SCALE_NAME = {"m": "millions", "k": "thousands", "bn": "billions", "units": "units"}
+_RELATIVE = Decimal("0.001")
+
+
+class Unit(NamedTuple):
+    currency: str | None
+    scale: int
+
+
+class Metric(NamedTuple):
+    label: str
+    key: str
+    amount: bool
+    relative: Decimal = Decimal(0)
+
+
+_Spec = tuple[Metric, ...]
+_Column = tuple[str, str, _Spec]
+_COLUMNS: tuple[_Column, ...] = (
+    ("T2H.4", "fcf", (Metric("FCF", "fcf", True, _RELATIVE),)),
+    ("T2H.5", "interest", (Metric("interest", "interest", True),)),
     (
         "T2H.5",
         "closing debt/cash",
-        (("closing debt", "closing_debt", True), ("closing cash", "closing_cash", True)),
+        (
+            Metric("closing debt", "closing_debt", True),
+            Metric("closing cash", "closing_cash", True, _RELATIVE),
+        ),
     ),
     (
         "T2H.6",
         "gross/net leverage",
-        (("gross leverage", "total_leverage", False), ("net leverage", "net_leverage", False)),
+        (
+            Metric("gross leverage", "total_leverage", False),
+            Metric("net leverage", "net_leverage", False),
+        ),
     ),
-    ("T2H.6", "coverage", (("coverage", "coverage", False),)),
+    ("T2H.6", "coverage", (Metric("coverage", "coverage", False),)),
 )
-_FIGURE = re.compile(r"\d[\d,]*(?:\.(\d+))?")
+_FIGURE = re.compile(r"\d+(?:,\d{3})*(?:\.(\d+))?")
+_ANNUAL = re.compile(r"(?:fy\s*)?(\d{4})e?", re.IGNORECASE)
+# The slash in n/a and n/m belongs to the null word, even when used in a pair.
+_PAIR_SEPARATOR = re.compile(r"(?<!\bn)/|(?<=\bn)/(?![am]\b)", re.IGNORECASE)
+_NO_DOWNSIDE = "the block states no downside case, but T2H.4, T2H.5 or T2H.6 holds Downside figures"
 
 
 class Unread(Exception):
     """A table, column or cell the comparison cannot read, and why."""
 
 
-def figure(cell: str) -> tuple[Decimal, int] | None:
-    """A cell's figure and its displayed decimal places, exactly; None when it is not a number.
-    A whole cell in brackets is negative; a trailing `x` is dropped."""
-    text = re.sub(r"[xX]$", "", method_scripts.bare(cell).strip()).strip()
+def _excerpt(text: str) -> str:
+    return text if len(text) <= 80 else text[:80] + "..."
+
+
+def plain(cell: str) -> str:
+    return method_scripts._plain(cell).strip("_").strip()
+
+
+def figure(cell: str, *, amount: bool = True) -> tuple[Decimal, int] | None:
+    """The signed figure and its displayed decimal places, or None for a non-number."""
+    text = method_scripts.bare(plain(cell)) if amount else plain(cell)
+    text = re.sub(r"[xX]$", "", text).strip()
     negative = text.startswith("(") and text.endswith(")")
-    text = text[1:-1].strip() if negative else text
-    if text[:1] in ("-", "\u2212"):
-        negative, text = True, text[1:]
+    if negative:
+        text = re.sub(r"[xX]$", "", text[1:-1].strip()).strip()
+    elif text[:1] in ("+", "-", "−", "–"):
+        negative, text = text[0] != "+", text[1:].strip()
     match = _FIGURE.fullmatch(text)
     if match is None:
         return None
     number = Decimal(text.replace(",", ""))
-    return (-number if negative else number), len(match[1] or "")
+    return (number.copy_negate() if negative else number), len(match[1] or "")
 
 
 def shown(value: Decimal, places: int, multiple: bool = False) -> str:
-    """`value` rounded half-even to `places` for display, with thousands separators."""
-    text = f"{value.quantize(ONE.scaleb(-places), rounding=ROUND_HALF_EVEN):,}"
+    """Render a half-even rounded value, bounding precision in repair messages."""
+    places = min(places, 38)
+    with localcontext() as context:
+        context.prec = max(context.prec, value.adjusted() + max(0, places) + 2)
+        rounded = value.quantize(ONE.scaleb(-places), rounding=ROUND_HALF_EVEN)
+    text = _excerpt(f"{rounded:,.{max(0, places)}f}")
     return f"{text}x" if multiple else text
 
 
-def _agrees(cell: str, python: Decimal | None, multiple: bool) -> str | None:
-    """None when the cell agrees with the figure to one unit in its last place; else the figure as
-    shown beside it. `Not calculable: ...` agrees only with a missing figure, and a number never
-    agrees with a missing one."""
-    if method_scripts.said_none(cell):
+def stated_unit(cell: str, *headers: str) -> tuple[str | None, str | None]:
+    """A cell's currency and scale, each inherited from the first heading that states it."""
+    currency = method_scripts.currency_of(cell)
+    scale = method_scripts.scale_of(cell)
+    for header in headers:
+        currency = currency or method_scripts.currency_of(header)
+        scale = scale or method_scripts.scale_of(header, heading=True)
+    return currency, scale
+
+
+def _check_unit(cell: str, header: str, unit: Unit) -> None:
+    currency, scale = stated_unit(cell, header)
+    expected = _SCALE[unit.scale]
+    if (unit.currency and currency and currency != unit.currency) or (scale and scale != expected):
+        written_currency = currency or unit.currency or "unspecified currency"
+        written = f"{written_currency} {_SCALE_NAME[scale or expected]}"
+        raise Unread(
+            f"`{_excerpt(cell)}` uses {written}; the block uses "
+            f"{unit.currency or 'unspecified currency'} {_SCALE_NAME[expected]}"
+        )
+
+
+def _said_none(cell: str) -> bool:
+    cell = plain(cell)
+    return method_scripts.said_none(cell) or bool(
+        re.match(r"n/a(?:$|[\s:(,;])", cell, re.IGNORECASE)
+    )
+
+
+def _agrees(
+    cell: str, python: Decimal | None, metric: Metric, header: str, unit: Unit
+) -> str | None:
+    """Return the published figure to display only when the cell differs."""
+    multiple = not metric.amount
+    if metric.amount and python is not None:
+        python *= unit.scale
+    if _said_none(cell):
         return None if python is None else shown(python, 1, multiple)
-    stated = figure(cell)
+    if metric.amount:
+        _check_unit(cell, header, unit)
+    stated = figure(cell, amount=metric.amount)
     if stated is None:
-        raise Unread(f"`{cell}` is not a figure")
+        raise Unread(f"`{_excerpt(cell)}` is not a figure")
     if python is None:
         return "Not calculable"
-    if abs(stated[0] - python) <= ONE.scaleb(-stated[1]):
+    if abs(stated[0] - python) <= max(ONE.scaleb(-stated[1]), abs(python) * metric.relative):
         return None
     return shown(python, stated[1], multiple)
 
@@ -78,34 +152,39 @@ def _published_at(cases: Cases, case: str, index: int, key: str) -> Decimal | No
 
 
 def _halves(cell: str, count: int) -> list[str]:
-    parts = [p.strip() for p in cell.split("/")]
+    if count == 1:
+        return [cell]
+    parts = [part.strip() for part in _PAIR_SEPARATOR.split(cell)]
     if len(parts) == count:
         return parts
-    if method_scripts.said_none(cell):
+    if len(parts) == 1 and (_said_none(cell) or cell in ("", "-", "–", "—", "−")):
         return [cell] * count
-    raise Unread(f"`{cell}` does not hold {count} figures")
+    raise Unread(f"`{_excerpt(cell)}` does not hold {count} figures")
 
 
-def _table_columns(
-    text: str, ident: str, header: str
-) -> tuple[method_scripts.Table, int, int, int]:
-    """The register's table and the indexes of its period, case and `header` columns."""
-    table = method_scripts.register_table(text, ident)
-    if isinstance(table, str):
-        raise Unread(table)
+def _column(table: method_scripts.Table, name: str, ident: str) -> int:
+    wanted = method_scripts._label(name)
+    headers = [plain(cell) for cell in table[0]]
+    exact = [i for i, cell in enumerate(headers) if method_scripts._label(cell) == wanted]
+    if len(exact) == 1:
+        return exact[0]
     try:
-        at = [method_scripts.column(table, name, ident)[0] for name in ("period", "case", header)]
+        return method_scripts.column((headers, table[1]), name, ident)[0]
     except method_scripts._NotChecked as error:
         raise Unread(str(error)) from error
-    return table, at[0], at[1], at[2]
+
+
+def _case(cell: str) -> str:
+    return " ".join(plain(cell).casefold().split()).removesuffix(" case")
 
 
 def _row_of(table: method_scripts.Table, at: tuple[int, int], year: int, case: str) -> list[str]:
     found = [
         row
         for row in table[1]
-        if re.fullmatch(rf"FY\s*{year}", row[at[0]].strip(), re.IGNORECASE)
-        and row[at[1]].strip().casefold() == case.casefold()
+        if (match := _ANNUAL.fullmatch(plain(row[at[0]])))
+        and int(match[1]) == year
+        and _case(row[at[1]]) == case.casefold()
     ]
     if len(found) != 1:
         raise Unread(f"the table has {len(found)} FY{year} {case} rows")
@@ -118,57 +197,78 @@ def _wanted_cases(cases: Cases) -> dict[str, str]:
     return {"Base": "REFERENCE"} | ({} if downside is None else {"Downside": downside})
 
 
-def _differences(
-    row: list[str], column: int, spec: _Spec, values: list[Decimal | None], scale: int
-) -> list[tuple[str, str, str]]:
-    """(label, cell as printed, published figure shown) of each figure the cell holds that differs;
-    amounts are compared in the block's unit."""
-    out = []
-    for part, (label, _, amount), value in zip(
-        _halves(row[column], len(spec)), spec, values, strict=True
-    ):
-        python = value * scale if amount and value is not None else value
-        wrong = _agrees(part, python, not amount)
-        if wrong is not None:
-            out.append((label, part, wrong))
-    return out
+def _compare_cell(
+    cell: str, header: str, spec: _Spec, values: list[Decimal | None], unit: Unit
+) -> tuple[list[str], list[str]]:
+    differing, unread = [], []
+    for part, metric, value in zip(_halves(cell, len(spec)), spec, values, strict=True):
+        try:
+            wrong = _agrees(part, value, metric, header, unit)
+        except Unread as error:
+            unread.append(f"{metric.label}: {error}")
+        else:
+            if wrong is not None:
+                differing.append(f"{metric.label} {_excerpt(part)} against {wrong}")
+    return differing, unread
+
+
+def _has_downside_figures(table: method_scripts.Table, period: int, case: int) -> bool:
+    return any(
+        figure(part.strip().removesuffix("%")) is not None
+        for row in table[1]
+        if _case(row[case]) == "downside"
+        for index, cell in enumerate(row)
+        if index not in (period, case)
+        for part in _PAIR_SEPARATOR.split(cell)
+    )
 
 
 def _table_findings(
-    text: str, years: tuple[int, ...], cases: Cases, scale: int, column: tuple[str, str, _Spec]
+    text: str, years: tuple[int, ...], cases: Cases, unit: Unit, column: _Column
 ) -> tuple[list[str], list[str]]:
     ident, header, spec = column
+    table = method_scripts.register_table(text, ident)
+    if isinstance(table, str):
+        return [], [table]
     try:
-        table, period, case, at = _table_columns(text, ident, header)
+        period, case = (_column(table, name, ident) for name in ("period", "case"))
     except Unread as error:
         return [], [str(error)]
     differing: list[str] = []
     unread: list[str] = []
-    for name, published in _wanted_cases(cases).items():
+    wanted = _wanted_cases(cases)
+    if "Downside" not in wanted and _has_downside_figures(table, period, case):
+        unread.append(_NO_DOWNSIDE)
+    try:
+        at = _column(table, header, ident)
+    except Unread as error:
+        return [], [*unread, str(error)]
+    for name, published in wanted.items():
         for index, year in enumerate(years):
+            coordinate = f"FY{year} {name}"
             try:
                 row = _row_of(table, (period, case), year, name)
-                values = [_published_at(cases, published, index, key) for _, key, _ in spec]
-                for label, cell, python in _differences(row, at, spec, values, scale):
-                    differing.append(f"FY{year} {name} {label} {cell} against {python}")
+                values = [_published_at(cases, published, index, metric.key) for metric in spec]
+                wrong, reasons = _compare_cell(row[at], table[0][at], spec, values, unit)
             except Unread as error:
-                unread.append(f"{ident} FY{year} {name}: {error}")
+                unread.append(f"{ident} {coordinate}: {error}")
+            else:
+                differing.extend(f"{coordinate} {reason}" for reason in wrong)
+                unread.extend(f"{ident} {coordinate}: {reason}" for reason in reasons)
     return differing, unread
 
 
 def row_findings(
-    text: str, years: tuple[int, ...], cases: Cases, scale: int
+    text: str, years: tuple[int, ...], cases: Cases, unit: Unit
 ) -> tuple[list[str], list[str]]:
-    """(figures that differ, reasons something could not be read) for the Base and Downside rows
-    of T2H.4, T2H.5 and T2H.6 against the published forecast; each difference reads
-    `FY2025 Downside interest 1,554.0 against 2,046.7`."""
+    """The Base and Downside figures that differ, and the reasons a row could not be checked."""
     differing: list[str] = []
     unread: list[str] = []
     for column in _COLUMNS:
-        found = _table_findings(text, years, cases, scale, column)
-        differing += found[0]
-        unread += found[1]
-    return differing, unread
+        wrong, reasons = _table_findings(text, years, cases, unit, column)
+        differing.extend(wrong)
+        unread.extend(reasons)
+    return differing, list(dict.fromkeys(unread))
 
 
 def _forward_interest(cases: Cases) -> Decimal:
@@ -183,9 +283,7 @@ def _forward_interest(cases: Cases) -> Decimal:
 def rate_base_problem(
     base_text: str | None, scale: int, cases: Cases, *, shock_stated: bool
 ) -> str | None:
-    """Why the block's `rate_increase_base` is absent or not the forecast's first-year interest
-    (to one unit in the last place the base states), in the block's unit (`scale` millions per
-    unit); None when it is, or when the block states no shock."""
+    """Why the stated base does not match the first-year interest, in the block's unit."""
     if not shock_stated:
         return None
     if base_text is None:
@@ -193,21 +291,23 @@ def rate_base_problem(
     forward = _forward_interest(cases) * scale
     stated = figure(base_text)
     if stated is None:
-        raise Unread(f"`rate_increase_base` {base_text} is not a figure")
-    if abs(stated[0] - forward) <= ONE.scaleb(-stated[1]):
+        raise Unread(f"`rate_increase_base` {_excerpt(base_text)} is not a figure")
+    value, places = stated
+    if abs(value - forward) <= ONE.scaleb(-places):
         return None
+    places = max(1, places)
     return (
-        f"`rate_increase_base` {shown(*stated)} differs from your forecast's first-year cash "
-        f"interest before the shock, {shown(forward, 1)}"
+        f"`rate_increase_base` {shown(value, places)} differs from your forecast's first-year cash "
+        f"interest before the shock, {shown(forward, places)}"
     )
 
 
 class Block(NamedTuple):
-    """What the delivery hook reads from an inputs block: its forecast years, its scale, whether it
+    """What the delivery hook reads from an inputs block: its forecast years, its unit, whether it
     states a `downside_shock` and the `rate_increase_base` as written (None: absent)."""
 
     years: tuple[int, ...]
-    scale: int
+    unit: Unit
     shock_stated: bool
     base_text: str | None
 
@@ -221,12 +321,12 @@ def withhold_problems(handoff: str, block: Block, cases: Cases) -> list[str]:
     problems: list[str] = []
     try:
         base = rate_base_problem(
-            block.base_text, block.scale, cases, shock_stated=block.shock_stated
+            block.base_text, block.unit.scale, cases, shock_stated=block.shock_stated
         )
         problems += [] if base is None else [base]
     except Unread as error:
         problems.append(str(error))
-    differing, unread = row_findings(handoff, block.years, cases, block.scale)
+    differing, unread = row_findings(handoff, block.years, cases, block.unit)
     if differing:
         problems.append(
             f"rows differ from the forecast the inputs block defines: {', '.join(differing)}"

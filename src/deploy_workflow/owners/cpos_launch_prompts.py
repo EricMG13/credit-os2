@@ -477,9 +477,8 @@ DOWNSIDE_COPY_RULE = (
 )
 FORECAST_ROWS_RULE = (
     f"\n\n{CP2G_FORECAST_ROWS_CONTRACT}. Every Base and Downside row of T2H.4, T2H.5 and T2H.6 "
-    "(FCF, interest, closing debt and cash, gross and net leverage, coverage) is compared "
-    "with the forecast your block defines, to one unit in the last place you state; a row "
-    "that differs is sent back."
+    "(FCF, interest, closing debt and cash, leverage, coverage) must match the forecast your block "
+    "defines to one unit in the last place you state, or it is sent back."
 )
 FACILITY_TREATMENT_RULE = (
     f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. Every `facilities` row states `treatment` "
@@ -563,15 +562,15 @@ FORECAST_BLOCK = (
     f"{', '.join(f'`{c}`' for c in get_args(Category))}. When the method gives no forecast "
     "(for example a blocked dependency), still write the block, with every driver's `values` as "
     "`[null, null, null]`. `downside_shock` is "
-    '`{"ebitda_decline": "<0 to 1>", "rate_increase": "<0 to 1, up to six decimals>", '
-    '"rate_increase_base": "<amount>"}`: `ebitda_decline` is copied unchanged from CP-2A\'s '
-    "Downside row; `rate_increase` is restated over your own forward cash interest so that "
-    "(1 + `rate_increase`) x `rate_increase_base` equals CP-2A's stressed cash interest, never "
-    "a yield change; `rate_increase_base` is your first forecast year's cash interest before "
-    "the shock, in the block's unit; null when no shock was supplied; the shock is applied "
-    "to your downside drivers, or to the base drivers when you set none. "
+    '`{"ebitda_decline": "<0 to 1>", "rate_increase": "<0 to 1, at most six decimals>", '
+    '"rate_increase_base": "<amount>"}`, or null when no shock was supplied. '
+    "`ebitda_decline` is copied from CP-2A's Downside row. `rate_increase_base` is your first "
+    "forecast year's cash interest before the shock, in the block's unit. `rate_increase` is a "
+    "proportional cash-interest increase, never a yield change: (1 + `rate_increase`) x "
+    "`rate_increase_base` equals CP-2A's stressed cash interest. The shock is applied to your "
+    "downside drivers, or to the base drivers when you set none. "
     "The reader is shown the forecast this block defines, not your tables: every downside "
-    "figure you write in a table or in prose must follow from "
+    "figure in a table or in prose must follow from "
     "`downside_shock` over those drivers, and a driver you hold flat or at another level in the "
     "downside (cash interest held flat, for example) you state in `downside_drivers`, whose keys "
     "are `revenue_growth`, `ebitda_margin`, `capex_pct_revenue`, `tax_wc_pct_revenue`, "
@@ -579,8 +578,7 @@ FORECAST_BLOCK = (
     "those drivers (it lowers EBITDA and raises cash interest), so a driver held flat is stated "
     "at its level before the shock, or you set `downside_shock` to null and state the whole "
     "downside case in `downside_drivers`; your downside rows in the cash-flow, debt and "
-    "credit-metrics tables must all be that path, and a downside net leverage that differs from "
-    "it is sent back. "
+    "credit-metrics tables must all be that path. "
     "`upside_drivers` and `downside_drivers` are your own upside and downside cases: each holds "
     "only the drivers that differ from base, in the same driver form (every other driver is "
     "inherited from base), or null when you set no such case. "

@@ -2,7 +2,8 @@
 module's Base and Downside rows follow the forecast its inputs block defines (D-A4, D-C5)."""
 
 import logging
-from decimal import Decimal
+import re
+from decimal import Decimal, localcontext
 
 from deploy_workflow import method_scripts
 from deploy_workflow.handoff_contract import HandoffTask
@@ -11,11 +12,15 @@ from deploy_workflow.owners import cp2g, cpos_forecast
 from deploy_workflow.owners.cpos_forecast_rows import (
     ONE,
     Cases,
+    Unit,
     Unread,
+    _forward_interest,
     figure,
+    plain,
     rate_base_problem,
     row_findings,
     shown,
+    stated_unit,
 )
 
 CP2G_FACILITY_TREATMENT_CONTRACT = "CP-2G facility treatment contract v1"
@@ -44,6 +49,9 @@ def treatment_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) ->
 
 CP2G_FORECAST_ROWS_CONTRACT = "CP-2G forecast rows contract v1"
 log = logging.getLogger(__name__)
+_UNCHECKED_INTEREST = "The downside's interest was not checked against the stress case."
+_INTEREST_ROW = re.compile(r"stressed cash interest(?:\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]))?")
+_SCALE_EXPONENT = {"bn": 3, "m": 0, "k": -3, "units": -6}
 SCHEMA_ISSUE = (
     "Forecast inputs: set `schema_version` to `cpos-forecast-inputs/2` and, when "
     "`downside_shock` is stated, add `rate_increase_base` to it: your first forecast year's "
@@ -68,66 +76,111 @@ def _designated_scenario(cp2a: str) -> str:
         at = method_scripts.column(table, "designation", "T2DS.1")[0]
     except method_scripts._NotChecked as error:
         raise Unread(str(error)) from error
-    found = [row[0] for row in table[1] if row[at].strip().casefold() == "downside"]
+    found = [plain(row[0]) for row in table[1] if plain(row[at]).casefold() == "downside"]
     if len(found) != 1:
         raise Unread(f"T2DS.1 designates {len(found)} scenarios `Downside`")
     return found[0]
 
 
-def _cp2a_stressed_interest(cp2a: str) -> tuple[Decimal, int]:
-    """CP-2A's `Stressed cash interest` of the Downside scenario (T2DS.3) and its places."""
+def _is_interest_row(label: str) -> bool:
+    match = _INTEREST_ROW.fullmatch(method_scripts._label(plain(label)))
+    if match is None:
+        return False
+    suffix = match[1] or match[2]
+    return suffix is None or any(stated_unit("", label))
+
+
+def _cp2a_stressed_interest(cp2a: str, unit: Unit) -> tuple[Decimal, int]:
+    """The T2DS.3 Downside interest and its precision, converted to the block's unit."""
     scenario = _designated_scenario(cp2a)
     table = method_scripts.register_table(cp2a, "T2DS.3")
     if isinstance(table, str):
         raise Unread(table)
-    names = [method_scripts.bare(c).strip().casefold() for c in table[0]]
-    if names.count(scenario.casefold()) != 1:
-        raise Unread(f"T2DS.3 has no single column headed {scenario}")
-    rows = [r for r in table[1] if r[0].strip().casefold().startswith("stressed cash interest")]
+    opening_id = re.compile(rf"{re.escape(scenario)}(?=$|[\s(:])", re.IGNORECASE)
+    columns = [i for i, header in enumerate(table[0]) if opening_id.match(plain(header))]
+    if len(columns) != 1:
+        raise Unread(f"T2DS.3 has no single column headed {cpos_forecast._cut(scenario)}")
+    rows = [row for row in table[1] if _is_interest_row(row[0])]
     if len(rows) != 1:
         raise Unread(f"T2DS.3 has {len(rows)} `Stressed cash interest` rows")
-    read = figure(rows[0][names.index(scenario.casefold())])
+    at = columns[0]
+    cell = rows[0][at]
+    read = figure(cell)
     if read is None:
         raise Unread("T2DS.3's `Stressed cash interest` cell is not a figure")
-    return read
+    currency, scale = stated_unit(cell, rows[0][0], table[0][at])
+    if currency and unit.currency and currency != unit.currency:
+        raise Unread(f"T2DS.3's currency is {currency}; the block uses {unit.currency}")
+    value, places = read
+    shift = 0 if scale is None else _SCALE_EXPONENT[scale] + (3 if unit.scale == 1000 else 0)
+    return value.scaleb(shift), places - shift
 
 
 def stressed_interest_issue(
-    task: HandoffTask, inputs: cpos_forecast.ForecastInputs
+    task: HandoffTask, inputs: cpos_forecast.ForecastInputs, cases: Cases
 ) -> tuple[str, ...]:
-    """(1 + `rate_increase`) x `rate_increase_base` must be CP-2A's stressed cash interest to one
-    unit in the last place CP-2A states. Documented fail-open, logged at WARNING with its reason,
-    and nothing is checked: CP-2A not sent, no T2DS.3 or no single `Downside` designation, no such
-    row, or a cell that is not a number (delivery does not receive CP-2A)."""
+    """Published downside interest must match CP-2A to one unit in its last stated place.
+
+    D918 amends the logged fail-open: when CP-2A was sent but its figure cannot be checked,
+    require the model to disclose that limitation. An absent handoff only logs the reason.
+    """
     shock = inputs.downside_shock
     if shock is None or shock.rate_increase_base is None:
         return ()
+    cp2a = task.handoffs.get("CP-2A")
+    if cp2a is None:
+        log.warning("CP-2A's stressed cash interest not checked (T2DS.3): CP-2A is not sent")
+        return ()
+    unit = Unit(inputs.currency, inputs.scale or 1)
     try:
-        if "CP-2A" not in task.handoffs:
-            raise Unread("CP-2A is not sent")
-        stated, places = _cp2a_stressed_interest(task.handoffs["CP-2A"].decode("utf-8"))
+        stated, places = _cp2a_stressed_interest(cp2a.decode("utf-8"), unit)
     except Unread as error:
         log.warning("CP-2A's stressed cash interest not checked (T2DS.3): %s", error)
-        return ()
-    product = (1 + Decimal(shock.rate_increase)) * Decimal(shock.rate_increase_base)
-    if abs(product - stated) <= ONE.scaleb(-places):
-        return ()
+        return _unchecked_interest_issue(inputs.scope_limits)
+    with localcontext(cp2g._EXACT):
+        product = _forward_interest(cases) * unit.scale * (1 + Decimal(shock.rate_increase))
+        if abs(product - stated) <= ONE.scaleb(-places):
+            return ()
     return (
         (
-            "Forecast inputs: (1 + `rate_increase`) x `rate_increase_base` is "
+            "Forecast inputs: applying `rate_increase` to your forecast's first-year cash "
+            "interest gives "
             f"{shown(product, places)}, but CP-2A's stressed cash interest is "
             f"{shown(stated, places)}. Restate `rate_increase` over your own "
-            "`rate_increase_base` so that the product is CP-2A's figure."
+            "`rate_increase_base` so that the product is CP-2A's figure. "
+            "If that needs an increase below 0 or above 1, set `downside_shock` to null and "
+            "state the downside in `downside_drivers`."
         ),
     )
 
 
+def _unchecked_interest_issue(limits: tuple[str, ...]) -> tuple[str, ...]:
+    first = limits[0] if limits else ""
+    if " ".join(first.casefold().split()) == _UNCHECKED_INTEREST.casefold():
+        return ()
+    return (f'Forecast inputs: write "{_UNCHECKED_INTEREST}" as the first line of `scope_limits`.',)
+
+
 def decline_issues(
-    stated: cpos_forecast.Shock, downside: tuple[str, str] | None
+    stated: cpos_forecast.Shock,
+    downside: tuple[str, str] | None,
+    scenarios: tuple[tuple[str, str], ...] = (),
 ) -> tuple[str, ...]:
-    """Under the rows contract only `ebitda_decline` is copied from CP-2A's Downside row (None:
-    no designated row to compare); `rate_increase` is checked against its base instead."""
-    if downside is None or Decimal(stated.ebitda_decline) == Decimal(downside[0]):
+    """Check CP-2A's downside decline, or any readable scenario if none is designated."""
+    declines = tuple(dict.fromkeys(s for s, _ in scenarios))
+    if downside is None:
+        if not declines or Decimal(stated.ebitda_decline) in {Decimal(s) for s in declines}:
+            return ()
+        listed = "; ".join(declines[:8])
+        if len(declines) > 8:
+            listed += f"; and {len(declines) - 8} more"
+        issue = (
+            f"Forecast inputs: `ebitda_decline` {stated.ebitda_decline} is not a CP-2A scenario. "
+            f"CP-2A's table T2DS.1 states these declines: {listed}. Copy one or set "
+            "`downside_shock` to null."
+        )
+        return (issue,)
+    if Decimal(stated.ebitda_decline) == Decimal(downside[0]):
         return ()
     return (
         (
@@ -158,22 +211,27 @@ def _base_issues(
     if problem is not None:
         advice = "State your first forecast year's cash interest before the shock."
         return (f"Forecast inputs: {problem}. {advice}",)
-    return stressed_interest_issue(task, inputs)
+    return stressed_interest_issue(task, inputs, cases)
 
 
 def _row_issues(text: str, inputs: cpos_forecast.ForecastInputs, cases: Cases) -> tuple[str, ...]:
-    differing, unread = row_findings(text, _years(inputs), cases, inputs.scale or 1)
-    for reason in unread:
-        log.warning("forecast rows not fully checked against the inputs block: %s", reason)
-    if not differing:
-        return ()
-    return (
-        (
-            "Forecast inputs: these rows of T2H.4, T2H.5 and T2H.6 differ from the forecast your "
-            f"inputs block defines: {', '.join(differing)}. Correct the block or the rows so that "
-            "every Base and Downside row follows the forecast the block defines."
-        ),
+    differing, unread = row_findings(
+        text, _years(inputs), cases, Unit(inputs.currency, inputs.scale or 1)
     )
+    if not differing and not unread:
+        return ()
+    details = []
+    if differing:
+        details.append(
+            f"rows differ from the forecast your inputs block defines: {', '.join(differing)}"
+        )
+    if unread:
+        details.append(f"rows could not be checked: {'; '.join(unread)}")
+    issue = (
+        f"Forecast inputs: {'. '.join(details)}. Correct T2H.4, T2H.5, T2H.6 or the inputs block "
+        "so that every Base and Downside row is readable and follows the forecast."
+    )
+    return (issue,)
 
 
 def rows_issues(
@@ -181,9 +239,8 @@ def rows_issues(
 ) -> tuple[str, ...]:
     """Acceptance under the rows contract marker: the block's schema and `rate_increase_base`,
     then every Base and Downside row of T2H.4 to T2H.6 against the forecast the block defines.
-    Documented fail-open, each logged at WARNING with its reason: nothing is raised for a blocked
-    module or an analyst overpayment, and a table, column or cell that cannot be read is not
-    compared (CP-OS withholds the forecast at delivery, `withhold_problems`)."""
+    Unreadable rows and mismatches share a repair issue. Blocked modules are exempt and
+    analyst overpayment remains a documented fail-open logged at WARNING."""
     if method_scripts.blocked(text):
         return ()
     try:

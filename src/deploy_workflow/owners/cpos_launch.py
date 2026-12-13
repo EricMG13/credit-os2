@@ -3250,7 +3250,8 @@ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tu
         return ()
     cp2a = task.handoffs["CP-2A"].decode("utf-8")
     if rows_marked(task):  # `rate_increase` is checked against its base, not copied
-        return decline_issues(stated, _designated_downside(cp2a))
+        downside = _designated_downside(cp2a)
+        return decline_issues(stated, downside, _cp2a_scenarios(cp2a) if downside is None else ())
     return _copied_shock_issues(task, stated, cp2a)
 
 
