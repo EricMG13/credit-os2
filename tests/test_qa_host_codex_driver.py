@@ -346,10 +346,11 @@ def long_read_events(*, omit_middle):
 @pytest.mark.parametrize("omit_middle", [True, False], ids=["missing-line", "covered-span"])
 def test_d679_b_retries_only_a_truncated_read_with_unseen_lines(case, omit_middle):
     events = long_read_events(omit_middle=omit_middle)
-    allowed_calls = "4" if omit_middle else "1"
+    allowed_calls = "2" if omit_middle else "1"
     result = case.drive("--max-calls", allowed_calls, replies=[{"events": events}] * 2)
     if omit_middle:
-        # D812/D814: a retry that is truncated again is accepted and flagged
+        # D812/D814: a retry that is truncated again is accepted and flagged;
+        # the call cap (line 349) stops the next module.
         assert len(case.calls) == 2
         (answer,) = case.answers
         assert answer.relative_to(case.run).parts[1] == "CP-0"
