@@ -29,6 +29,13 @@ SEARCH = (
     "| --- | --- | --- |\n"
     "| Filing | Notes | Locate the schedule |\n"
 )
+HEADER_REPAIR = (
+    "If this table lists gaps, rename its headers to exactly one `Severity` and one `Gap`. "
+    "Allowed severities are Critical, Material, Minor, Scope limit. If it is another register, "
+    "move it unchanged under `#### Supporting register` within `### Analytical appendix` "
+    "of `## Findings`."
+)
+APPENDIX = "### Analytical appendix\n\n#### Supporting register"
 
 
 @pytest.mark.parametrize(
@@ -39,9 +46,7 @@ SEARCH = (
             (
                 (
                     "CP-4 `Gaps`: table “Evidence search record | Pages or sections checked | "
-                    "Purpose”: this section holds gap tables only. Move this table unchanged under "
-                    "a `###` heading in the analytical appendix of `## Findings`, leaving the gap "
-                    "table as it is."
+                    f"Purpose”: `Severity` is missing and `Gap` is missing. {HEADER_REPAIR}"
                 ),
             ),
         ),
@@ -49,10 +54,8 @@ SEARCH = (
             "## Findings\n\n### Gap register",
             (
                 (
-                    "CP-4 `Gap register`: table “Evidence search record | Pages or sections "
-                    "checked | Purpose”: this section holds gap tables only. Move this table "
-                    "unchanged under a `###` heading in the analytical appendix of `## Findings`, "
-                    "leaving the gap table as it is."
+                    "CP-4 `Gap register`: table “Evidence search record | Pages or sections checked"
+                    f" | Purpose”: `Severity` is missing and `Gap` is missing. {HEADER_REPAIR}"
                 ),
             ),
         ),
@@ -64,14 +67,14 @@ def test_non_gap_table_names_only_that_table(heading, expected):
 
 def test_relocated_search_table_passes_prose_checks():
     original = f"{FINDINGS}## Gaps\n\n{GAP}\n{SEARCH}"
-    moved = original.removesuffix(SEARCH).replace(
-        "## Gaps", f"### Analytical appendix — complete canonical registers\n\n{SEARCH}\n## Gaps"
-    )
+    issues = gap_severity_issues("CP-4", original)
+    moved = original.removesuffix(SEARCH).replace("## Gaps", f"{APPENDIX}\n\n{SEARCH}\n## Gaps")
 
     assert gap_severity_issues("CP-4", moved) == ()
     assert prose_issues(moved) == ()
     assert lead_issues("CP-4", moved) == ()
     assert figure_issues(moved) == ()
+    assert lost_values(original, moved, issues) == []
 
 
 @pytest.mark.parametrize(
@@ -81,8 +84,8 @@ def test_relocated_search_table_passes_prose_checks():
             GAP.replace("| Gap |", "| Gap title |"),
             (
                 (
-                    "CP-4 `Gaps`: table “Reference | Gap title | Severity | Impact”: write exactly "
-                    "one column headed `Severity` and one headed `Gap`. `Gap` is missing."
+                    "CP-4 `Gaps`: table “Reference | Gap title | Severity | Impact”: "
+                    f"`Gap` is missing. {HEADER_REPAIR}"
                 ),
             ),
         ),
@@ -90,8 +93,8 @@ def test_relocated_search_table_passes_prose_checks():
             GAP.replace("| Impact |", "| Severity |"),
             (
                 (
-                    "CP-4 `Gaps`: table “Reference | Gap | Severity | Severity”: write exactly one "
-                    "column headed `Severity` and one headed `Gap`. `Severity` is repeated."
+                    "CP-4 `Gaps`: table “Reference | Gap | Severity | Severity”: "
+                    f"`Severity` is repeated. {HEADER_REPAIR}"
                 ),
             ),
         ),
@@ -99,16 +102,44 @@ def test_relocated_search_table_passes_prose_checks():
             GAP.replace("| Gap |", "| Severity |"),
             (
                 (
-                    "CP-4 `Gaps`: table “Reference | Severity | Severity | Impact”: write exactly "
-                    "one column headed `Severity` and one headed `Gap`. `Severity` is repeated "
-                    "and `Gap` is missing."
+                    "CP-4 `Gaps`: table “Reference | Severity | Severity | Impact”: "
+                    f"`Severity` is repeated and `Gap` is missing. {HEADER_REPAIR}"
                 ),
             ),
         ),
     ],
 )
 def test_missing_and_repeated_headers_get_one_issue_per_table(table, expected):
-    assert gap_severity_issues("CP-4", f"## Gaps\n\n{table}") == expected
+    draft, fixed = f"## Gaps\n\n{table}", f"## Gaps\n\n{GAP}"
+    issues = gap_severity_issues("CP-4", draft)
+    assert issues == expected
+    assert gap_severity_issues("CP-4", fixed) == ()
+    assert lost_values(draft, fixed, issues) == []
+
+
+@pytest.mark.parametrize("severity", ["Severity level", "Priority"])
+def test_renamed_gap_headers_can_stay_in_gaps(severity):
+    table = f"| Gap title | {severity} |\n| --- | --- |\n| Missing schedule | Material |"
+    draft = f"## Gaps\n\n{table}"
+    issues = gap_severity_issues("CP-4", draft)
+    where = f"CP-4 `Gaps`: table “Gap title | {severity}”"
+    assert issues == (f"{where}: `Severity` is missing and `Gap` is missing. {HEADER_REPAIR}",)
+    fixed = draft.replace(f"| Gap title | {severity} |", "| Gap | Severity |")
+    assert gap_severity_issues("CP-4", fixed) == ()
+    assert lost_values(draft, fixed, issues) == []
+
+
+def test_repeated_headers_identify_the_physical_table():
+    register = "| Event | Severity |\n| --- | --- |\n| Filing | High |\n"
+    draft = f"## Gaps\n\n{GAP}\n{register}\n{register}"
+    issues = gap_severity_issues("CP-4", draft)
+    assert issues == (
+        f"CP-4 `Gaps`: table 2 of 3 “Event | Severity”: `Gap` is missing. {HEADER_REPAIR}",
+        f"CP-4 `Gaps`: table 3 of 3 “Event | Severity”: `Gap` is missing. {HEADER_REPAIR}",
+    )
+    moved = f"{FINDINGS}{APPENDIX}\n\n{register}\n{register}\n## Gaps\n\n{GAP}"
+    assert gap_severity_issues("CP-4", moved) == ()
+    assert lost_values(draft, moved, issues) == []
 
 
 def test_two_valid_gap_tables_pass():
@@ -139,12 +170,15 @@ def test_single_table_empty_title_names_the_gap_cell():
 
 
 def test_table_name_does_not_excuse_dropping_a_figure_in_a_retry():
+    header = 'FY2025 | Evidence for "USD 100 million"'
     previous = (
         "The gross debt was USD 100 million.\n\n"
-        "## Gaps\n\n| FY2025 | USD 100 million |\n| --- | --- |\n| Statement | Total |\n"
+        f"## Gaps\n\n| {header} |\n| --- | --- |\n| Statement | Total |\n"
     )
     repaired = "The debt was stated.\n\n## Gaps\n\nNone.\n"
     issues = gap_severity_issues("CP-4", previous)
+    where = "CP-4 `Gaps`: table “FY2025 | Evidence for “USD 100 million””"
+    assert issues == (f"{where}: `Severity` is missing and `Gap` is missing. {HEADER_REPAIR}",)
     assert lost_values(previous, repaired, issues) == [
         {
             "value": "USD 100 million",

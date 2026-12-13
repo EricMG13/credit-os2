@@ -2052,24 +2052,22 @@ def lead_issues(module: str, text: str) -> tuple[str, ...]:
     )
 
 
-def _gap_row_issues(header: list[str], rows: list[list[str]], *, name_rows: bool) -> Iterator[str]:
-    # The repair audit treats ASCII quotes as permission to replace the quoted value.
-    table = f"table “{' | '.join(header)}”"
+def _gap_row_issues(
+    header: list[str], rows: list[list[str]], table: str, *, name_rows: bool
+) -> Iterator[str]:
     severity_count, gap_count = header.count("Severity"), header.count("Gap")
-    if severity_count == gap_count == 0:
-        yield (
-            f"{table}: this section holds gap tables only. Move this table unchanged under "
-            "a `###` heading in the analytical appendix of `## Findings`, leaving the gap "
-            "table as it is"
-        )
-        return
     if severity_count != 1 or gap_count != 1:
         defects = " and ".join(
             f"`{column}` is {'missing' if count == 0 else 'repeated'}"
             for column, count in (("Severity", severity_count), ("Gap", gap_count))
             if count != 1
         )
-        yield f"{table}: write exactly one column headed `Severity` and one headed `Gap`. {defects}"
+        yield (
+            f"{table}: {defects}. If this table lists gaps, rename its headers to exactly one "
+            f"`Severity` and one `Gap`. Allowed severities are {', '.join(GAP_SEVERITIES)}. "
+            "If it is another register, move it unchanged under `#### Supporting register` "
+            "within `### Analytical appendix` of `## Findings`"
+        )
         return
     severity_at, title_at = header.index("Severity"), header.index("Gap")
     row_prefix = f"{table}, " if name_rows else ""
@@ -2111,9 +2109,16 @@ def gap_severity_issues(module: str, text: str) -> tuple[str, ...]:
         if prose and (prose != ["None."] or tables):
             issues.append(f"{where}: write each gap as a table row; use `None.` if there are none.")
         checked_tables = [table for table in tables if len(table) >= 2]
-        for header, _, *rows in checked_tables:
+        headers = [table[0] for table in checked_tables]
+        for index, (header, _, *rows) in enumerate(checked_tables, 1):
+            ordinal = f" {index} of {len(headers)}" if headers.count(header) > 1 else ""
+            # The retry audit treats ASCII quotes and backticks as permission to drop a value.
+            label = re.sub(r'"([^"]*)"', r"“\1”", " | ".join(header))
+            label = label.replace('"', "”").replace("`", "’")
             issues.extend(
                 f"{where}: {issue}."
-                for issue in _gap_row_issues(header, rows, name_rows=len(checked_tables) > 1)
+                for issue in _gap_row_issues(
+                    header, rows, f"table{ordinal} “{label}”", name_rows=len(checked_tables) > 1
+                )
             )
     return tuple(issues)
