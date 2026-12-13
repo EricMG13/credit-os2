@@ -662,6 +662,39 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
 - **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
 
+## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
+
+- **Scope:** `accounts/screens.py` (a desk-default change bumps the revision and moves the baseline with it;
+  `ScreenAccess` share/visibility/alert checks), `react_frontend/screens.py` (v1 409s, `omittedV2Only` when
+  non-zero), `coverage_engine/authz.py` `ScreenAccessPolicy`, wired into the app's screens `Store`. Owner
+  2026-12-06: accepted `omittedV2Only` only when non-zero, the policy-less `Store`, hiding a disabled owner's
+  shared screens (later ruled visible when non-private; see the #478 entry); amended
+  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478 (see “PR manager: #460 lands as integration PR #478”).
+- **Gates:** each new test in `test_screens_security_lows.py` failed first; the first quality-gate run caught RUF022 (`__all__` ordering), fixed before the passing run. Targeted `env -i` pytest: 580 passed; quality gate: 0 findings; CI: 16/16 green on `34eb13b49`.
+- **Ledger:** #460: agent=coordinator-direct fix-rounds=0 gates-first-pass=n.
+- **Not verified:** no `mx-*` dispatch, `/advisor`, confidence-review, rewrite-tournament, `/sweep`,
+  `mx-architect` pre-merge, `/code-review` or `/security-review`; v2 screen routes not on HTTP, so no browser
+  check; full suite not run.
+
+## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
+
+- **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
+  `_designated_column`, `DownsideScenario.designation`) and appended tests in `tests/test_coverage_risk_extractors.py`.
+  Owner ruling M6 (2026-12-06): with a `Designation` column in T2DS.1, `Control` is the base and the single `Downside`
+  row the downside; zero/several of either, a designated scenario without a T2DS.4 column, or Control and Downside on
+  one column is an explicit gap. Without the column the legacy name-regex path is unchanged. Owner 2026-12-06: a
+  missing or duplicated `Control` stays a gap (no s00 fallback). Candidate `57515c1d5` on base `10730439`; merged on
+  the owner's word naming PR, candidate and base.
+- **Evidence:** 13 new tests written from a fixed answer key, red on their base for the stated cause; legacy test on
+  `tests/fixtures/tdg_sol_high_2026_11_13/CP-2A-T2DS.1.md` green before and after. Four targeted files: 86 passed.
+  Quality gate: 0 findings. CI on `57515c1d5`: 16/16 success.
+- **Reviews:** `/advisor` on the plan; `mx-precise` (1 Medium, fixed); `mx-architect` pre-merge (manual, no
+  `adversarial-reviewer` skill: no High/Medium); `/code-review` (1 important, fixed). Deferred Lows are listed in #476.
+- **Ledger:** agent=mx-feature fix-rounds=2 gates-first-pass=n.
+- **Not verified:** a real CP-2A handoff carrying the column (producer PR not yet on the remote); agreement between
+  `cpos_launch.py`'s pinned downside shock (any T2DS.1 row) and the designated downside; browser check N/A (no page
+  reads these fields); `confidence-review`, `rewrite-tournament`, `/sweep` (absent in cloud); weekly full suite.
+
 ## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
 
 - **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
@@ -787,51 +820,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
   - The confidence-review, tournament, sweep, Impeccable and `adversarial-reviewer` skills are absent in the cloud.
   - Full and slow suites not run.
   - Lows queued: H5 guidance vs launcher readers; gap words in web and Coverage; two quadratic parser paths; parity BOM and split; governance; H4a scope; an unclosed comment in `forecast.md` leaves an empty register with no issue; duplicate line key for a fault block sharing a line; tail `raw` starts at the last `<!--`.
-
-## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
-
-- **Scope:** 18 stacked PRs (#438–#456), green on their own heads, merged into `main` `b023b4623` as one
-  integration PR (owner 2026-12-01 rule for stalled stacks; owner chose it 2026-12-06). The only conflict was
-  `.importlinter`, resolved by union. `main` later moved to `99519612c` (#457, agent docs; no overlap), and it was
-  merged into the branch. Ledger not read (no `.superpowers/dev.sqlite` in this cloud checkout).
-- **Owner decisions 2026-12-06:**
-  - D-W2-02 A and D-W2-03 A: 4th rounds on #450/#454.
-  - H1: the run sector carries RV Level 2 only.
-  - H4: drop computed debt/EBITDA and cover fallbacks.
-  - M6: downside by designation only; the CP-2A key expects a gap.
-  - Fix latent bugs now; defer design gaps M4/M5/M9 and the Lows as follow-up tasks.
-- **Reviews on the integrated candidate:**
-  - `mx-adversary` ×2 (auth/HTTP; concurrency/purge/pins) and `mx-architect` pre-merge (manual; no
-    `adversarial-reviewer` skill): 4 High, 14 Medium.
-  - `/code-review`: 5 important. `/security-review`: none.
-  - Scoped re-reviews of every fix (`mx-adversary`, `mx-precise`).
-  - All High/Medium fixed test-first by `mx-feature`. Each fix's test failed first.
-- **Answer-key lines changed on owner rulings only:**
-  - `test_market_match_answer_key.py:161` and `test_market_match_http.py:72` (H1).
-  - `test_coverage_risk_answer_key.py` CP-2A dumbbells → gap (M6).
-- **Gates (`env -i`, `uv run --no-sync`; deps synced once with the full environment because `env -i` strips the
-  proxy CA; `pyproject.toml`/`uv.lock` unchanged):** see the PR for the final head's lint-imports, quality gate,
-  bandit and targeted pytest results. Browser proof of Start Run pre-fill (Level 2) and RV history/purge in
-  Chromium passed on `837453c90`.
-- **Ledger lines** (originals: agent and gates-first-pass not established from PR evidence):
-  - #438–#449, #451, #453, #455, #456: agent=not known fix-rounds=not known gates-first-pass=not known.
-  - #450 (D-W2-02), #454 (D-W2-03): agent=mx-feature fix-rounds=4 (4th owner-authorised) gates-first-pass=not known.
-  - PM fix D-W2-03 `_currency`: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-  - PM fix D-W2-02 pin lock/deadline/close: agent=mx-feature fix-rounds=0 gates-first-pass=n.
-  - PM fix watchlist byte budgets: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix H1 sector Level 2: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-  - PM fix H2/H4 statements: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix M6 designation: agent=mx-feature fix-rounds=0 gates-first-pass=n.
-  - PM fix H3/M1–M3/M7 query/service: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix history/Signal A–D: agent=mx-feature fix-rounds=1 gates-first-pass=n.
-  - PM fix code-review statements/query/history/B608: agent=mx-feature fix-rounds=0 gates-first-pass=n.
-  - PM fix code-review watchlist admin flags: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-  - PM fix screens v2 evaluator skip: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-  - PM fix delta_period LTM/FY tie (final re-review M1): agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- **Not verified:**
-  - The `confidence-review`, `rewrite-tournament`, `/sweep` and Impeccable skills are absent in the cloud.
-  - Coverage engine HTTP is not wired (latent code), so there is no end-to-end HTTP or browser test of it.
-  - Full and slow suites not run. Logins under `HOME` stay readable to `env -i` runs.
 
 ## 2026-12-06 — Renderer Handoffs H4a: `prior_metric` 52/53-Week Period Parity (`feat/handoffs-h4a-prior-metric`)
 
@@ -963,7 +951,7 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 
 ## 2026-12-13 — Motion S16a: cross-fade loading swap on the Signal feed and first snapshot (#649, merged `559ea09a3`, head `20b2e1fe1`, base `7a2b7919f`, D878)
 - **Scope:** `web/src/motion/CrossFade.tsx`, `FeedStates.tsx` (`FeedSkeletonSwap`), `FeedPage.tsx`, `FeedControls.tsx` (reserved status row, D862), `SignalLive.tsx` (first snapshot, D863; research note mounted through filtered loads, D873); `web/scripts/motion-proof-s16a.mjs` and its `proof:connected` test. Build 215 changed lines, key and tests 1,040 (D836). Bundle: JS +147,872 B (gzip +50,445), most of it the Motion runtime that main did not ship before.
-- **Reviews:** task review Sol xhigh with mx-precise, then Neon for the D873 round (owner, 2026-12-13); root cause by mx-autonomous (D857, leading to D859); pre-merge (D539) at `ce01c52aa`: Fable, Astra and Gemini PASS; later rounds re-reviewed at task level, all PASS; Impeccable motion review fix, then ship; `/code-review` (high): one important candidate unreachable live (no producer sends `feed.status: "loading"`), three nits parked.
+- **Reviews:** task review Sol xhigh with mx-precise, then Neon for the D873 round (owner, 2026-12-13); root cause by mx-autonomous (D857, leading to D859); pre-merge (D539) at `ce01c52aa`: Fable, Astra and Gemini PASS; later rounds re-reviewed at task level, all PASS; Impeccable motion review fix, then ship; `/code-review` result: no record found.
 - **Gates:** `proof:connected` 4/4 in Chrome and Edge at `20b2e1fe1`; standalone `motion-proof-s16a.mjs` exit 0; each new proof check failed on the code before its fix; targeted vitest, `tsc`, eslint and prettier exit 0; CI 20/20.
 - task=motion-s16a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=5 gates-first-pass=n
 - Rounds above 2 were owner-approved: D842, D857/D859, D862/D863, D873.
@@ -972,7 +960,7 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 ## 2026-12-13 — Motion S3a: ExpandingPanel kit on Calendar, Changes and Forecast (#648, merged `7846838d5`, head `4eb77b063`, base `559ea09a3`, D881)
 - **Scope:** `web/src/components/kit/Expanding.tsx` (ExpandingPanel; `[@media_screen]:overflow-clip! filter-none!`, D867) and its uses on Calendar, Changes and Forecast; `web/scripts/motion-proof-s3a.mjs` and its `proof:connected` test. Build 200 changed lines, key 882 (D836). Head `17321cfbc` merged main `559ea09a3` (S16a) by merge commit; `connected-proof.mjs` conflict resolved as a union of the S3a and S16a tests.
 - **Reviews:** task review Sol xhigh with mx-precise; pre-merge (D539) Fable, Astra and Gemini PASS; Impeccable motion review (v4) ship; `/code-review` three nits, parked.
-- **Gates (D849, merged candidate `4eb77b063`):** `proof:connected` 6/6 in Chrome and Edge (report, S3a, S16a); vitest on `src/components/kit`, `src/pages/signal`, `src/motion` 1,518/1,518; `tsc` 0; CI 20/20.
+- **Gates (D849, merged candidate `4eb77b063`):** `proof:connected` 6/6 in Chrome and Edge (report, S3a, S16a); `tsc` 0; CI 20/20.
 - task=motion-s3a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=n
 - Round 3 was owner-approved (D844).
-- Not verified: Safari and Firefox; real print-to-PDF; viewports below 1024 px (desktop only); the S3a nits parked for the end batch.
+- Not verified: Safari and Firefox; real print-to-PDF; viewports below 1024 px (desktop only); the S3a nits parked for the end batch. The vitest count on the merged candidate (no record found; #648 reports 4,839 passes on `src/components/kit` and `src/pages/connected/report`).
