@@ -192,6 +192,16 @@ def review(handoffs: Mapping[str, str], as_of: date) -> Review:
     return _result(tuple(found), tuple(skipped), "; ".join(skipped.values()))
 
 
+def review_handoffs(handoffs: Mapping[str, bytes], as_of: str) -> Review:
+    """Review the D666 inputs from a verified run."""
+    try:
+        day = date.fromisoformat(as_of)
+        texts = {module: handoffs[module].decode() for module in MODULES if module in handoffs}
+    except ValueError as error:
+        return _result((), FACTORS, f"the run's handoffs or as-of date cannot be read ({error})")
+    return review(texts, day)
+
+
 def review_run(run_folder: Path) -> Review:
     try:
         digest = li.report_completion(run_folder).get("delivery_manifest_sha256")
@@ -202,14 +212,14 @@ def review_run(run_folder: Path) -> Review:
         run, pins = manifest.get("run"), manifest.get("handoffs")
         if not isinstance(run, dict) or not isinstance(pins, dict):
             raise li.Refused("the delivery manifest does not record the run and handoffs")
-        as_of = date.fromisoformat(li.run_identity(run)["as_of"])
+        as_of = li.run_identity(run)["as_of"]
         handoffs = {}
         for module in MODULES:
             if not isinstance(pin := pins.get(module), dict) or not isinstance(
                 pin.get("path"), str
             ):
                 raise li.Refused(f"the delivery does not pin {module}'s handoff")
-            handoffs[module] = li.read_pinned(run_folder, pin["path"], pin.get("sha256")).decode()
+            handoffs[module] = li.read_pinned(run_folder, pin["path"], pin.get("sha256"))
     except (ValueError, OSError) as error:
         return _result((), FACTORS, f"the run's handoffs or as-of date cannot be read ({error})")
-    return review(handoffs, as_of)
+    return review_handoffs(handoffs, as_of)
