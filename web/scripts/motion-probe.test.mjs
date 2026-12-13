@@ -475,6 +475,28 @@ test("layout from a marked child is not an unmarked element's own animation", as
   assert.deepEqual(afterFirst.unmarked, ["own"]);
 });
 
+// Run queued callbacks together, as in a browser rendering step: promise jobs run after each
+// callback, but no task does. A timer per callback would let a task run between two of them.
+function renderFrames(window) {
+  let queue = [];
+  let now = 0;
+  Object.defineProperty(window.performance, "now", { value: () => now });
+  window.requestAnimationFrame = (callback) => {
+    if (!queue.length) {
+      window.setTimeout(async () => {
+        now += 16;
+        const callbacks = queue;
+        queue = [];
+        for (const frame of callbacks) {
+          frame(now);
+          await new Promise(process.nextTick);
+        }
+      }, 5);
+    }
+    queue.push(callback);
+  };
+}
+
 test("D729 measures the first rendered frame after a commit between frames", async (t) => {
   const { window } = new JSDOM(
     "<style>* { opacity: 1; transform: none }</style>" +
@@ -483,9 +505,9 @@ test("D729 measures the first rendered frame after a commit between frames", asy
     { runScripts: "outside-only" },
   );
   t.after(() => window.close());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   window.document.getAnimations = () => [];
-  window.requestAnimationFrame = (callback) =>
-    window.setTimeout(() => callback(window.performance.now()), 5);
+  renderFrames(window);
   window.eval(`(${installProbe})(${animationCounts}, ${motionState});`);
   const root = window.document.querySelector("section");
   const bar = root.querySelector("[data-sample=bar]");
@@ -496,11 +518,21 @@ test("D729 measures the first rendered frame after a commit between frames", asy
         window.requestAnimationFrame(() => {
           bar.style.width = "132px";
         });
-      }, 0);
+      }, 1); // Node runs a 0 ms timer after 1 ms; the mocked clock would run it at once.
     });
+    // The handler takes 2 ms, so the probe asks for the same frame later than the handler did.
+    t.mock.timers.tick(2);
   };
 
-  const result = await window.__motionProbe.run("bar");
+  let done = false;
+  const run = window.__motionProbe.run("bar").finally(() => {
+    done = true;
+  });
+  while (!done) {
+    t.mock.timers.tick(1);
+    await new Promise(setImmediate);
+  }
+  const result = await run;
   assert.equal(result.before.find(({ name }) => name === "bar").values.width, "52px");
   assert.equal(result.first.find(({ name }) => name === "bar").values.width, "132px");
   assert.equal(reducedState(result), "still");
@@ -515,21 +547,7 @@ test("D729 measures the frame that paints a commit made inside a rendering frame
   );
   t.after(() => window.close());
   window.document.getAnimations = () => [];
-  // Run queued callbacks together, as in a browser rendering step.
-  let queue = [];
-  let now = 0;
-  Object.defineProperty(window.performance, "now", { value: () => now });
-  window.requestAnimationFrame = (callback) => {
-    if (!queue.length) {
-      window.setTimeout(() => {
-        now += 16;
-        const callbacks = queue;
-        queue = [];
-        for (const frame of callbacks) frame(now);
-      }, 5);
-    }
-    queue.push(callback);
-  };
+  renderFrames(window);
   window.eval(`(${installProbe})(${animationCounts}, ${motionState});`);
   const root = window.document.querySelector("section");
   const bar = root.querySelector("[data-sample=bar]");
