@@ -220,19 +220,17 @@ def test_missing_per_facility_treatment_explains_how_to_handle_missing_maturity(
 def test_shortened_facility_instructions() -> None:
     assert FACILITY_TREATMENT_RULE == (
         "\n\nCP-2G facility treatment contract v1. Every `facilities` row states `treatment` "
-        "at `maturity`: `repaid` (repaid that year, full year's interest), `refinanced` "
-        "(carried) or `expires` (`balance` 0, `undrawn` > 0). `undrawn` is that facility's own "
-        "CP-1 undrawn amount (never the total), in the block's unit, else null; if any leaves, "
-        "sum of all `undrawn` ≤ known `base.undrawn`; a `repaid` or `expires` row's leaves "
-        "liquidity from that year-end. Neither may precede the forecast: omit the row, and if "
-        "`base.debt` or `base.undrawn` still counts it, state that operand missing with that "
-        "reason. Omit rows with no CP-1 maturity: their debt stays in base debt."
+        "at `maturity`: `repaid` (that year, full year's interest), `refinanced` "
+        "(carried) or `expires` (`balance` 0, `undrawn` > 0). `undrawn` is the row's own CP-1 "
+        "undrawn amount, never the total, in the block's unit, else null. A `repaid` or `expires` "
+        "row's leaves liquidity at that year-end; all rows' then sum to at most `base.undrawn`. "
+        "Omit such a row maturing before the forecast; if `base.debt` or `base.undrawn` still "
+        "counts it, state that operand missing."
     )
-    assert len(FACILITY_TREATMENT_RULE) == 655
+    assert len(FACILITY_TREATMENT_RULE) == 538
     assert '"annual_amortisation", "maturity", "treatment", "undrawn"}' in FORECAST_BLOCK
-    assert "`maturity` is YYYY-MM-DD or null. A row's `balance` is its drawn principal." in (
-        FORECAST_BLOCK
-    )
+    assert "`maturity` is YYYY-MM-DD. A row's `balance` is its drawn principal." in FORECAST_BLOCK
+    assert "Leave out a facility with no CP-1 maturity" in FORECAST_BLOCK
 
 
 def test_missing_treatments_are_reported_without_downside_comparison(tmp_path: Path) -> None:
