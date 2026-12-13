@@ -32,7 +32,7 @@ import {
   type SignalMarketName,
   type SignalWindow,
 } from "./FeedControls";
-import { EmptyNote, FeedAlert, FeedEmpty, FeedSkeleton, type EmptyContext } from "./FeedStates";
+import { EmptyNote, FeedAlert, FeedEmpty, FeedSkeletonSwap, type EmptyContext } from "./FeedStates";
 import { useDismissInboundIssuer, useInboundIssuer, useLibraryIssuer } from "./live/libraryBridge";
 import { readFilteredFeed, type Failure, type FeedFilterParams } from "./live/service";
 import { useOpener } from "./parts/focus";
@@ -255,12 +255,22 @@ function EntryList({
 
 /** The stories that pass the filter; when none does, the words for why: the search, the kind, or an empty view. */
 function FeedResult({
+  loading,
+  ...result
+}: Parameters<typeof ReadyFeedResult>[0] & { loading: boolean }) {
+  return (
+    <FeedSkeletonSwap loading={loading}>
+      <ReadyFeedResult {...result} />
+    </FeedSkeletonSwap>
+  );
+}
+
+function ReadyFeedResult({
   hasEntries,
   kind,
   needle,
   filtered,
   empty,
-  loading,
   children,
   scoped,
 }: {
@@ -270,10 +280,8 @@ function FeedResult({
   needle: string;
   filtered: boolean;
   empty: EmptyContext;
-  loading: boolean;
   children: ReactNode;
 }) {
-  if (loading) return <FeedSkeleton />;
   if (hasEntries) return children;
   if (needle !== "") {
     return (

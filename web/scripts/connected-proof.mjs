@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
@@ -2444,6 +2445,7 @@ for (const [channel, brand, envName] of browserCases) {
             `the browser loaded the ${routeBundle} route bundle`,
           );
         assert.ok(record.connected_assets.some((asset) => asset.path.endsWith(".css")));
+        await checkSignalS16a(browser, artifacts, channel);
       } catch (error) {
         if (service !== undefined) console.error(service.stderr());
         await cp(path.join(workspace, "_engine", "logs"), path.join(artifacts, `${channel}-logs`), {

@@ -1,7 +1,15 @@
 // Signal in the connected app: the Signal screens on the service's snapshot. The page sits at the
 // path /signal, edge to edge in the shell, and moves between its screens on the URL hash. Only the
 // connected app mounts it; the design-reference app has no service and never asks for one.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/base/buttons/button";
 import { useRegisterQuickItems } from "../../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../../clean-sheet/CommandPalette";
@@ -12,7 +20,7 @@ import { SignalActionsContext, SignalAsOfContext } from "../actions";
 import { request, RequestError } from "../../connected/api";
 import { useResource } from "../../connected/useResource";
 import { SignalCompanionsContext, type SignalCompanionsData } from "../companions";
-import { FeedSkeleton } from "../FeedStates";
+import { FeedSkeleton, FeedSkeletonSwap } from "../FeedStates";
 import { SignalLogosContext } from "../logos";
 import { TARGET } from "../parts/classes";
 import { sceneHref } from "../SignalFrame";
@@ -26,6 +34,7 @@ import { useLiveSignal } from "./useLiveSignal";
 
 /** A full-bleed page restores the shell's padding around what is not the Signal frame. */
 const PADDED = "p-4 sm:p-8";
+const InitialSnapshotPending = createContext(false);
 type Portfolio = {
   key: string;
   name: string;
@@ -144,9 +153,16 @@ function NotFound() {
 
 /** Before the first snapshot: who is reading and what they follow is not known yet, so no frame is drawn. */
 function Loading() {
+  // The frame owns the page heading as soon as it mounts. Keep the visual title in place as the
+  // skeleton leaves so the skeleton's rows keep their position during the fade.
+  const Heading = useContext(InitialSnapshotPending) ? "h1" : "div";
   return (
     <div className={PADDED}>
-      <PageHeader title="Signal" />
+      <div className="border-b border-secondary pb-4">
+        <Heading className="font-display text-h1 text-balance wrap-anywhere text-text-primary">
+          Signal
+        </Heading>
+      </div>
       <FeedSkeleton />
     </div>
   );
@@ -255,22 +271,28 @@ export function SignalLive({
   }, [source]);
   useRegisterQuickItems(quickItems);
   if (place.matched === null) return <NotFound />;
-  if (source === null) {
-    return failure === null ? <Loading /> : <Unread failure={failure} onRetry={actions.refresh} />;
+  if (source === null && failure !== null) {
+    return <Unread failure={failure} onRetry={actions.refresh} />;
   }
   return (
-    <SignalActionsContext value={actions}>
-      <SignalAsOfContext value={asOf}>
-        <SignalLogosContext value={logos}>
-          <SignalLibraryProvider route={route}>
-            <CompanionsProvider readOnly={readOnly} profileRevision={profileRevision}>
-              <SourceContext value={source}>
-                {place.matched.route.render(place.matched.params)}
-              </SourceContext>
-            </CompanionsProvider>
-          </SignalLibraryProvider>
-        </SignalLogosContext>
-      </SignalAsOfContext>
-    </SignalActionsContext>
+    <InitialSnapshotPending value={source === null}>
+      <FeedSkeletonSwap loading={source === null} skeleton={<Loading />} className="h-full">
+        {source === null ? null : (
+          <SignalActionsContext value={actions}>
+            <SignalAsOfContext value={asOf}>
+              <SignalLogosContext value={logos}>
+                <SignalLibraryProvider route={route}>
+                  <CompanionsProvider readOnly={readOnly} profileRevision={profileRevision}>
+                    <SourceContext value={source}>
+                      {place.matched.route.render(place.matched.params)}
+                    </SourceContext>
+                  </CompanionsProvider>
+                </SignalLibraryProvider>
+              </SignalLogosContext>
+            </SignalAsOfContext>
+          </SignalActionsContext>
+        )}
+      </FeedSkeletonSwap>
+    </InitialSnapshotPending>
   );
 }
