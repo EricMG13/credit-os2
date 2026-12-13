@@ -534,6 +534,49 @@ def test_d792_saved_python_temp_warning_is_ignored_only_as_a_full_line(tmp_path,
         assert "Codex output names a path outside the bundle: /tmp" in output(result)
 
 
+PYTHON_CACHE_ERROR = (
+    "python3: error: couldn't create cache file '/tmp/xcrun_db-mPUu4pyH' "
+    "(errno=Operation not permitted)"
+)
+
+
+@pytest.mark.parametrize("command", ["python3 --version", "f=(input-1/*.md); python3 --version"])
+@pytest.mark.parametrize(
+    ("stdout", "outside_path"),
+    [
+        (PYTHON_CACHE_ERROR, None),
+        (PYTHON_CACHE_ERROR.replace("python3:", "python:"), None),
+        (PYTHON_CACHE_ERROR.replace("python3:", "python3.13:"), None),
+        (
+            PYTHON_CACHE_ERROR.replace("/tmp/", "/tmp/other/"),
+            "/tmp/other/xcrun_db-mPUu4pyH",
+        ),
+        (PYTHON_CACHE_ERROR.replace("xcrun_db-", "other_db-"), "/tmp/other_db-mPUu4pyH"),
+        (PYTHON_CACHE_ERROR.replace("mPUu4pyH", "mPUu4py"), "/tmp/xcrun_db-mPUu4py"),
+        (PYTHON_CACHE_ERROR.replace("mPUu4pyH", "mPUu4py_"), "/tmp/xcrun_db-mPUu4py_"),
+        (PYTHON_CACHE_ERROR + " extra text", "/tmp/xcrun_db-mPUu4pyH"),
+    ],
+)
+def test_d792_saved_python_cache_error_is_ignored_only_as_a_full_line(
+    tmp_path, command, stdout, outside_path
+):
+    events = tmp_path / "events.jsonl"
+    event = command_output("python", command, stdout + "\n")
+    events.write_text(json.dumps(event) + "\n", encoding="utf-8")
+
+    result = driver_cli("--check-events", str(events), "--bundle-root", str(tmp_path))
+
+    if outside_path is None:
+        assert result.returncode == 0, output(result)
+        expected = (
+            {"unaudited_commands": [event["item"]["command"]]} if command.startswith("f=") else {}
+        )
+        assert json.loads(result.stdout or "{}") == expected
+    else:
+        assert result.returncode == 2, output(result)
+        assert f"Codex output names a path outside the bundle: {outside_path}" in output(result)
+
+
 def write_html(case):
     source = case.folder / "drop" / "synthetic filing.HTML"
     source.write_text(

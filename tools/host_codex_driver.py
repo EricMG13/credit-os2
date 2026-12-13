@@ -136,6 +136,10 @@ PYTHON_TEMP_WARNING = re.compile(
     r"python(?:3(?:\.[0-9]+)?)?: warning: confstr\(\) failed with code [0-9]+: "
     r"couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead"
 )
+PYTHON_CACHE_ERROR = re.compile(
+    r"python(?:3(?:\.[0-9]+)?)?: error: couldn't create cache file "
+    r"'/tmp/xcrun_db-[A-Za-z0-9]{8}' \(errno=Operation not permitted\)"
+)
 SYSTEM_FILES = {Path("/dev") / name for name in ("null", "stdin", "stdout", "stderr")}
 SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library")))
 CONFIG_WARNING = re.compile(
@@ -836,7 +840,7 @@ def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: b
                 denied.add(path)
                 start, end = match.span(1)
                 line = f"{line[:start]} {line[end:]}"
-        if PYTHON_TEMP_WARNING.fullmatch(line):
+        if PYTHON_TEMP_WARNING.fullmatch(line) or PYTHON_CACHE_ERROR.fullmatch(line):
             continue
         for token in pattern.finditer(line):
             if _outside_output_path(token[1], bundle):
