@@ -63,7 +63,12 @@ def test_other_pathways_resolve_repeated_lines(tmp_path, kind, second):
         ("Include;", "Include"),
         ("Include (if eligible)", "Include"),
         ("**Include**", "Include"),
+        ("*Include*", "Include"),
+        ("_Include_", "Include"),
+        ("Include: capped", "Include"),
+        ("Include - capped", "Include"),
         ("Include only if priced wider", None),
+        ("Include-Plus", None),
     ],
 )
 def test_value_boundaries(tmp_path, written, expected):
@@ -76,6 +81,58 @@ def test_value_boundaries(tmp_path, written, expected):
         assert report.call_withheld == "unknown_posture"
         assert report.call_withheld_reason and written in report.call_withheld_reason
         assert "the Committee decision" in report.call_withheld_reason
+
+
+INCLUDE = "Final Sizing Posture: Include."
+AVOID = "Final Sizing Posture: Avoid."
+HOLD = "Final Action Bias: Core Hold"
+
+
+@pytest.mark.parametrize(
+    ("heading", "body", "value", "withheld"),
+    [
+        (
+            "### Portfolio posture <!--",
+            f"{AVOID}\n{AVOID} --> Draft omitted.\n{INCLUDE}",
+            "Include",
+            None,
+        ),
+        ("", f"{INCLUDE[:-1]} <!--\n{AVOID}\n-->", "Include", None),
+        ("", f"```md\n{AVOID}\n```\nThe committee met.\n{INCLUDE}", "Include", None),
+        ("", f"- Lead: Visible decision\n  {INCLUDE}", "Include", None),
+        ("", f"- {INCLUDE}", "Include", None),
+        ("", f"{HOLD}\nConfidence: Medium.", "Core Hold", None),
+        ("", f"{INCLUDE}\n{INCLUDE}", "Include", None),
+        ("", f"{INCLUDE}\n{AVOID}", None, "unknown_posture"),
+        ("## Gaps", HOLD + ".", None, "no_posture"),
+    ],
+    ids=[
+        "comment-tail",
+        "comment-opener",
+        "fence",
+        "listed-lead",
+        "listed-posture",
+        "one-line-bias",
+        "same-paragraph-repeat",
+        "same-paragraph-conflict",
+        "gaps-bias",
+    ],
+)
+def test_posture_reads_visible_findings_lines(tmp_path, heading, body, value, withheld):
+    def edit(raw):
+        passage = f"{body}\n{key.BASIS}\n\n"
+        if heading == "## Gaps":
+            return key.SECTION.sub("", raw).replace(f"{heading}\n\n", f"{heading}\n\n{passage}")
+        return key.SECTION.sub(f"{heading or '### Portfolio posture'}\n\n{passage}", raw)
+
+    report = key._report(key._delivery(tmp_path, key.PORTFOLIO, edit))
+    assert report.call_withheld == withheld
+    if value:
+        assert report.call[0].value_text == value
+        assert report.call[0].ref_id
+    elif withheld == "unknown_posture":
+        assert report.call_withheld_reason
+        assert all(word in report.call_withheld_reason for word in ("Include", "Avoid"))
 
 
 @pytest.mark.parametrize("case", ["synthetic", "blocked producer", "blocked committee"])

@@ -236,6 +236,18 @@ def findings_sentences(text: str, title: str) -> list[str] | None:
     return [line.text for body in bodies for line in _sentence_lines(body) if line.text.strip()]
 
 
+def findings_sentence_lines(text: str) -> list[tuple[str, int, str]]:
+    """Each non-blank sentence line under a Findings H3, with its title and physical line number."""
+    raw = _physical_lines(text)
+    # Include the heading so a comment opening there still hides the lines that follow it.
+    return [
+        (section.title, line.number, line.text)
+        for section in _findings_sections(text) or []
+        for line in _sentence_lines([(section.line, raw[section.line - 1]), *section.body])
+        if line.text.strip()
+    ]
+
+
 def _limitation_items(text: str) -> list[tuple[int, str]]:
     """(first line number, text) of every item of `### Limitations`, its Basis line dropped."""
     items: list[tuple[int, list[str]]] = []

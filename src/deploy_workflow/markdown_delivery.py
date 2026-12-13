@@ -83,6 +83,7 @@ from deploy_workflow.model_handoff_delivery import (
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from deploy_workflow.owners.cpos_cp1_statements import money_unit
 from deploy_workflow.owners.cpos_forecast import model_files
+from deploy_workflow.prose_checks import findings_sentence_lines
 
 CHART_TYPED = {
     "x": ("MULTIPLE", Decimal(1)),
@@ -408,20 +409,11 @@ def _literal_view(
     )
 
 
-def _names_section(meta: tuple[str, str] | None, heading: str) -> bool:
-    """Whether prose metadata is a `heading` section, under its bare label or, where the heading
-    repeats, its path label (`Findings > heading`, `... (line 12)`), so no copy goes unseen."""
-    return (
-        meta is not None
-        and meta[1] == "prose"
-        and re.fullmatch(rf"(?:.+ > )?{re.escape(heading)}(?: \(line \d+\))?", meta[0]) is not None
-    )
-
-
 BLOCKED_REASON = (
     "The call is withheld because the Committee decision reports its module status as Blocked."
 )
 _POSTURE_SECTIONS = ("Final Sizing Posture", "Portfolio posture")
+_POSTURE_END = re.compile(r"\.(?=\s|$)|[,;:—–(]|\s+-(?=\s|$)")
 
 
 @dataclass(frozen=True)
@@ -435,6 +427,7 @@ class _PostureOutcome:
 
 def _portfolio_call(
     module: ModuleView | None,
+    text: str,
     metadata: dict[str, tuple[str, str]],
     refs: dict[tuple[str, str], tuple[str, ...]],
     *,
@@ -443,24 +436,24 @@ def _portfolio_call(
     """Copy the pathway's preferred written formulation, or state why the call is withheld."""
     if module is None or module.module_id != "CP-6" or module.status == "blocked":
         return None
+    fact_by_line = {
+        int(citation.locator.split()[-1]): fact.fact_id
+        for fact in module.facts
+        if (meta := metadata.get(fact.table_id)) and meta[1] == "prose"
+        for citation in fact.citations
+    }
+    lines = findings_sentence_lines(text)
     for sizing in (portfolio, not portfolio):
         label = "Portfolio posture" if sizing else "Action bias"
         prefix = "Final Sizing Posture:" if sizing else "Final Action Bias:"
-        start = re.compile(rf"^(?:Lead:[^\n]*\n)?{prefix}[ \t]*", re.MULTILINE)
-        records: list[tuple[Fact, str]] = []
-        for fact in module.facts:
-            meta = metadata.get(fact.table_id)
-            if meta is None or meta[1] != "prose":
+        records: list[tuple[str, str]] = []
+        for title, number, line in lines:
+            if sizing and title not in _POSTURE_SECTIONS:
                 continue
-            if sizing and not any(_names_section(meta, heading) for heading in _POSTURE_SECTIONS):
-                continue
-            # Keep line breaks so adjacent formulations count as repeats within one paragraph.
-            passage = "\n".join(plain(visible(c.quote)) for c in fact.citations)
-            before, *formulations = start.split(passage)
-            if not before:
-                for text in formulations:
-                    value = re.split(r"\.(?=\s|$)|[,;—–(]|\nBasis:", text, maxsplit=1)[0]
-                    records.append((fact, " ".join(value.split())))
+            clean = re.sub(r"[*_`]", "", line).lstrip()
+            if clean.startswith(prefix) and (fact_id := fact_by_line.get(number)):
+                value = _POSTURE_END.split(clean[len(prefix) :], maxsplit=1)[0]
+                records.append((fact_id, " ".join(value.split())))
         if records:
             break
     else:
@@ -469,9 +462,10 @@ def _portfolio_call(
             withheld="no_posture",
             reason=f'The call is withheld because the Committee decision has no "{prefix}" line.',
         )
-    fact, value = records[0]
+    fact_id, value = records[0]
+    duplicate_paragraphs = portfolio and sizing and any(other != fact_id for other, _ in records)
     values = tuple(dict.fromkeys(value for _, value in records))
-    if len(values) > 1 and not (portfolio and sizing):
+    if len(values) > 1 and not duplicate_paragraphs:
         return _PostureOutcome(
             withheld="unknown_posture",
             reason=(
@@ -480,14 +474,10 @@ def _portfolio_call(
             ),
         )
     source_ref = next(
-        (
-            ref
-            for ref in refs.get((module.module_id, fact.fact_id), ())
-            if ref.startswith(("C", "S"))
-        ),
+        (ref for ref in refs.get((module.module_id, fact_id), ()) if ref.startswith(("C", "S"))),
         None,
     )
-    if (portfolio and sizing and len(records) != 1) or source_ref is None:
+    if duplicate_paragraphs or source_ref is None:
         raise ValueError(
             "markdown_posture: one explicit terminal CP-6 posture with a citation required"
         )
@@ -1435,7 +1425,11 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
     call, withheld = _call({m.module_id: m for m in module_views}, pathway)
     cp6 = next((m for m in module_views if m.module_id == "CP-6"), None)
     posture = _portfolio_call(
-        cp6, metadata.get("CP-6", {}), refs, portfolio=pathway.id == "portfolio_decision"
+        cp6,
+        files.get("CP-6.md", b"").decode(),
+        metadata.get("CP-6", {}),
+        refs,
+        portfolio=pathway.id == "portfolio_decision",
     )
     reason: str | None = None
     if posture is not None and posture.item is not None:

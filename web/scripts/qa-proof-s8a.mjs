@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { cp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-export const BLOCKED = "CP-4";
+const BLOCKED = "CP-4";
 const FRONT = `---\nmodule_id: ${BLOCKED}\nmodule_status: Blocked\n---\n`;
 const QUALIFIED = "Include only if priced wider";
 const REASON = /withheld because the Committee decision writes "Include only if priced wider"/u;
