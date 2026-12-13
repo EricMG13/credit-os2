@@ -23,6 +23,7 @@ import typing
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, nullcontext, suppress
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -586,7 +587,7 @@ def _fetch_candidate(repo: Path, request: _CandidateRequest, bundle: Path | None
     except BaseException as primary:
         try:
             _git_local(repo, "update-ref", "-d", tmp_ref)
-        except (subprocess.SubprocessError, OSError, ValueError) as cleanup:
+        except (subprocess.SubprocessError, OSError, ValueError, RuntimeError) as cleanup:
             primary.add_note(f"failed to delete {tmp_ref}: {cleanup}")
         raise
     _git_local(repo, "update-ref", "-d", tmp_ref)
@@ -647,27 +648,32 @@ def _drain_pipes(
     return bytes(out), bytes(err)
 
 
+@cache
+def _darwin_proc_listpids() -> Callable[[int, int, Any, int], int]:
+    list_pids = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).proc_listpids
+    list_pids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
+    list_pids.restype = ctypes.c_int
+    return typing.cast(Callable[[int, int, Any, int], int], list_pids)
+
+
 def _darwin_sole_exited_leader(pid: int) -> bool:
     if sys.platform != "darwin":
         return False
     deadline = time.monotonic() + 0.2
     try:
-        # A leader in P_LEXIT may still be transitioning to SZOMB.
+        # A leader in P_LEXIT may still be transitioning to SZOMB (still on pg_members).
         while os.waitid(os.P_PID, pid, _WAIT) is None:
             if (remaining := deadline - time.monotonic()) <= 0:
                 return False
             time.sleep(min(0.02, remaining))
-        list_pids = ctypes.CDLL("/usr/lib/libSystem.B.dylib").proc_listpids
-        list_pids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
-        list_pids.restype = ctypes.c_int
         pids = (ctypes.c_int * 64)()
-        size = list_pids(2, pid, pids, ctypes.sizeof(pids))  # PROC_PGRP_ONLY
+        ctypes.set_errno(0)
+        size = _darwin_proc_listpids()(2, pid, pids, ctypes.sizeof(pids))  # PROC_PGRP_ONLY
     except (OSError, AttributeError, ctypes.ArgumentError):
         return False
     count, trailing = divmod(size, ctypes.sizeof(ctypes.c_int))
-    if trailing or not 0 < size < ctypes.sizeof(pids):
-        return False
-    return [p for p in pids[:count] if p > 0] == [pid]
+    valid = not ctypes.get_errno() and not trailing and 0 < size < ctypes.sizeof(pids)
+    return valid and list(pids[:count]) == [pid]
 
 
 def _reap_ssh_child(child: subprocess.Popen[bytes]) -> int:
@@ -682,6 +688,8 @@ def _reap_ssh_child(child: subprocess.Popen[bytes]) -> int:
         pass
     except PermissionError:
         if not _darwin_sole_exited_leader(child.pid):
+            with suppress(ChildProcessError):
+                child.poll()
             raise
     try:
         return child.wait(timeout=5)

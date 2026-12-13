@@ -266,13 +266,17 @@ def test_ssh_group_after_pipe_eof(
     if not deny_signal:
         script += "; exec 1>&- 2>&-; exec sleep 5"
     elif sys.platform == "darwin":
-        monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError))
+        monkeypatch.setattr(os, "killpg", killpg := Mock(side_effect=PermissionError))
     else:
         pytest.skip("Darwin can deny killpg for an exited leader")
     try:
-        with pytest.raises(PermissionError if deny_signal else subprocess.TimeoutExpired):
+        with pytest.raises(PermissionError if deny_signal else subprocess.TimeoutExpired) as raised:
             cloud._bounded_ssh_reply(["/bin/sh", "-c", script, "ssh", str(pid_file)], "", 1, 1)
-        if not deny_signal:
+        if deny_signal:
+            with pytest.raises(ChildProcessError):
+                os.waitpid(killpg.call_args.args[0], os.WNOHANG)
+            assert raised.type is PermissionError
+        else:
             pid = int(pid_file.read_text())
             for _ in range(50):
                 try:
@@ -293,3 +297,27 @@ def test_ssh_drains_large_stdin_and_stderr() -> None:
     body = "x" * 100_000
     argv = ["/bin/sh", "-c", "head -c 100000 /dev/zero >&2 & cat; wait"]
     assert cloud._bounded_ssh_reply(argv, body, len(body), 3) == (body.encode(), 0, bytes(4096))
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin sole-leader PermissionError path")
+def test_ssh_darwin_sole_exited_leader(monkeypatch: pytest.MonkeyPatch) -> None:
+    killpg = Mock(side_effect=PermissionError)
+    monkeypatch.setattr(os, "killpg", killpg)
+    assert cloud._bounded_ssh_reply(["/bin/sh", "-c", "exit 0"], "", 1, 1) == (b"", 0, b"")
+    killpg.assert_called_once()
+    assert cloud._darwin_proc_listpids() is cloud._darwin_proc_listpids()
+    monkeypatch.setattr(cloud, "_darwin_proc_listpids", lambda: lambda *_a: 0)
+    with pytest.raises(PermissionError):
+        cloud._bounded_ssh_reply(["/bin/sh", "-c", "exit 0"], "", 1, 1)
+
+
+def test_fetch_cleanup_runtime_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_git(_cwd: Path, *args: str, timeout: int = 30) -> str:
+        if args[:2] == ("update-ref", "-d"):
+            raise RuntimeError("cleanup timeout")
+        return "0" * 40 if args[0] == "rev-parse" else ""
+
+    monkeypatch.setattr(cloud, "_git_local", fake_git)
+    req = {"run": "r1", "attempt": "a1", "branch": BRANCH, "approved_base": "a" * 40}
+    with pytest.raises(ValueError, match="(?s)differs.*failed to delete refs/dev-candidates-tmp/"):
+        cloud.fetch_pushed_candidate(tmp_path, expected_candidate="b" * 40, **req)
