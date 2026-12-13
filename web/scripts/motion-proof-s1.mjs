@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { reducedState } from "./motion-probe.mjs";
 
@@ -265,10 +266,146 @@ async function checkScene(page, reportUrl, name, reduced, artifacts) {
   return { report, chart, underline, atRest: [reportRest, chartRest, await atRest(page)] };
 }
 
+async function buildShiftFixture() {
+  // Use the esbuild already installed for Vite, including when it isn't hoisted.
+  const { build } = createRequire(import.meta.resolve("vite"))("esbuild");
+  const { outputFiles } = await build({
+    stdin: {
+      loader: "tsx",
+      resolveDir: path.resolve(import.meta.dirname, ".."),
+      contents: `
+        import { useState } from "react";
+        import { createRoot } from "react-dom/client";
+        import { Segmented } from "@/components/kit/Segmented";
+        import { Tabs, TabList, Tab, TabPanel } from "@/components/application/tabs/tabs";
+
+        const segments = [{ key: "figure", label: "Figure" }, { key: "table", label: "Table" }];
+        function App() {
+          const [shifted, setShifted] = useState(false);
+          const [view, setView] = useState("figure");
+          const [tab, setTab] = useState("one");
+          return (
+            <>
+              <button id="shift" onClick={() => setShifted(true)}>Insert banner</button>
+              {shifted && <div style={{ height: 80 }} />}
+              <div id="segmented">
+                <Segmented label="View" segments={segments} current={view} onSelect={setView} />
+              </div>
+              <div id="tabs">
+                <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(String(key))}>
+                  <TabList type="underline"><Tab id="one">One</Tab><Tab id="two">Two</Tab></TabList>
+                  <TabPanel id="one">First panel</TabPanel>
+                  <TabPanel id="two">Second panel</TabPanel>
+                </Tabs>
+              </div>
+            </>
+          );
+        }
+        createRoot(document.getElementById("root")).render(<App />);
+      `,
+    },
+    alias: { "@": path.resolve(import.meta.dirname, "../src") },
+    bundle: true,
+    format: "iife",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+    write: false,
+  });
+  return outputFiles[0].text;
+}
+
+export async function checkUnrelatedLayoutShift(context) {
+  const bundle = await buildShiftFixture();
+  const page = await context.newPage();
+  try {
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const html = `<!doctype html><style>
+      body { margin: 20px; font: 14px system-ui; }
+      #segmented [role=group] { display: flex; gap: 2px; width: fit-content; isolation: isolate; }
+      #segmented button { position: relative; padding: 6px 12px; border: 1px solid transparent; }
+      #segmented [data-motion] { position: absolute; inset: -1px; background: #eee; }
+      #tabs [role=tablist] { display: flex; gap: 12px; }
+      #tabs [role=tab] { position: relative; padding: 6px 2px; border-bottom: 2px solid transparent; }
+      #tabs [data-motion] { position: absolute; inset: auto 0 -2px; height: 2px; background: blue; }
+    </style><div id="root"></div>`;
+    await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+    await page.addScriptTag({ content: bundle });
+
+    const group = page.getByRole("group", { name: "View" });
+    const tabs = page.getByRole("tablist");
+    await group.getByRole("button", { name: "Figure" }).locator(marker).waitFor();
+    await tabs.getByRole("tab", { name: "One" }).locator(marker).waitFor();
+    const positiveControls = {
+      segmented: await checkTravel(
+        group,
+        group.getByRole("button", { name: "Figure" }),
+        group.getByRole("button", { name: "Table" }),
+        "aria-pressed",
+        false,
+      ),
+      tabs: await checkTravel(
+        tabs,
+        tabs.getByRole("tab", { name: "One" }),
+        tabs.getByRole("tab", { name: "Two" }),
+        "aria-selected",
+        false,
+      ),
+    };
+
+    const shift = await page.evaluate(async (marker) => {
+      const measure = (root, selected) => {
+        const control = document.querySelector(root);
+        const item = control.querySelector(selected);
+        return () => {
+          if (control.querySelector(selected) !== item)
+            throw new Error(`${root} changed selection`);
+          const mark = control.querySelector(marker).getBoundingClientRect();
+          const box = item.getBoundingClientRect();
+          return { dx: mark.left - box.left, dy: mark.top - box.top, top: box.top };
+        };
+      };
+      const controls = [
+        measure("#segmented", 'button[aria-pressed="true"]'),
+        measure("#tabs", '[role="tab"][aria-selected="true"]'),
+      ];
+      const before = controls.map((read) => read());
+      document.querySelector("#shift").click();
+      const frames = [];
+      for (let frame = 0; frame < 30; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+        frames.push(controls.map((read) => read()));
+      }
+      return before.map((base, index) => ({
+        itemMovedPx: frames.at(-1)[index].top - base.top,
+        maxMarkerDetachPx: Math.max(
+          ...frames.map((frame) =>
+            Math.hypot(frame[index].dx - base.dx, frame[index].dy - base.dy),
+          ),
+        ),
+        frames: frames.length,
+      }));
+    }, marker);
+    const [segmented, underline] = shift;
+    const measurements = { segmented, tabs: underline };
+    assert.ok(
+      shift.every(({ itemMovedPx }) => Math.abs(itemMovedPx - 80) <= tolerance),
+      `both selected items must move 80 px: ${JSON.stringify(measurements)}`,
+    );
+    assert.ok(
+      shift.every(({ maxMarkerDetachPx }) => maxMarkerDetachPx <= tolerance),
+      `markers must stay within 1 px of their selected items: ${JSON.stringify(measurements)}`,
+    );
+    return { ...measurements, positiveControls };
+  } finally {
+    await page.close();
+  }
+}
+
 // Uses the published Northbridge run and authenticated context from connected-proof.mjs.
 // The caller's context already enforces loopback-only requests and installs the shared probe.
 export async function checkMotionS1(context, { endpoint, run, artifacts, channel }) {
-  const results = {};
+  const results = { unrelatedLayoutShift: await checkUnrelatedLayoutShift(context) };
   const url = new URL(`/report/${run}`, endpoint);
   for (const [theme, width] of [
     ["light", 1440],

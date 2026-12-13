@@ -47,6 +47,7 @@ export function Segmented({
             aria-hidden="true"
             data-motion
             layoutId={markerId}
+            layoutDependency={current}
             initial={false}
             transition={SPRING}
             className="pointer-events-none absolute -inset-px -z-10 rounded-ds-sm border border-border-hairline bg-surface-card print:border-text-primary forced-colors:border-[Highlight] forced-colors:[forced-color-adjust:none]"

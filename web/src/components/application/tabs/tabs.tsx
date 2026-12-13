@@ -180,6 +180,7 @@ export const Tab = ({ children, badge, className, ...otherProps }: TabComponentP
               aria-hidden="true"
               data-motion
               layoutId={markerId}
+              layoutDependency={otherProps.id ?? isSelected}
               initial={false}
               transition={SPRING}
               className="pointer-events-none absolute inset-x-0 -bottom-0.5 h-0.5 border-b-2 border-fg-brand-primary_alt forced-colors:border-[Highlight] forced-colors:[forced-color-adjust:none]"

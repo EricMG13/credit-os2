@@ -369,6 +369,7 @@ function ReportNav({ tab }: { tab: Tab }) {
                 aria-hidden="true"
                 data-motion
                 layoutId={markerId}
+                layoutDependency={tab}
                 initial={false}
                 transition={SPRING}
                 className="report-nav-marker"
