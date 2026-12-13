@@ -55,6 +55,9 @@ def test_m1_launcher_derived_source_reaches_codex(case, capsys, module):
     assert ask.answer.read_text(encoding="utf-8") == reply
     assert driver.PACK_NAME == changes.PACK_NAME
     assert driver.NEWS_PACK_VIEW_NAME == news_pack.NEWS_PACK_VIEW_NAME
+    assert driver.NEWS_PACK_FILENAME == news_pack.NEWS_PACK_FILENAME
+    assert driver.NEWS_PACK_SEALED_NAME == news_pack.NEWS_PACK_SEALED_NAME
+    assert driver.PRIOR_PREFIX == changes.PRIOR_PREFIX
 
 
 def _request_fixture(root, module, item, *, sources=None, handoffs=None):
@@ -115,9 +118,74 @@ def test_m1_invalid_derived_source_cannot_use_pin_as_fallback(tmp_path, monkeypa
     _assert_refused(root, monkeypatch, block, item, {path})
 
 
+def test_h1_news_pack_requires_matching_pinned_bytes(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    pack = root / news_pack.NEWS_PACK_FILENAME
+    pack.write_bytes(b'{"items": []}')
+    workflow = {
+        "sources": {
+            news_pack.NEWS_PACK_SEALED_NAME: {
+                "path": f"inputs/{news_pack.NEWS_PACK_SEALED_NAME}",
+                "sha256": hashlib.sha256(b'{"items": ["different pack"]}').hexdigest(),
+            },
+        },
+    }
+    (root / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+    name = news_pack.NEWS_PACK_VIEW_NAME
+    path = root / "inputs" / name
+    path.parent.mkdir()
+    path.write_bytes(b'{"items": ["different pack"]}')
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    item = driver.BundleInput("Source", path, name, digest)
+    block, _ = _request_fixture(root, "CP-NEWS", item, sources={name: digest})
+    _assert_refused(root, monkeypatch, block, item, {pack})
+
+
+@pytest.mark.parametrize("fault", ["second-folder", "unlisted-source", "missing-workflow"])
+def test_h1b_changes_pack_requires_named_prior_inputs(tmp_path, monkeypatch, fault):
+    root = tmp_path.resolve()
+    prior_source = "prior/CP-1.md"
+    prior_raw = b"# Fundamental credit\n"
+    prior_path = root / "older" / "CP-1.md"
+    prior_path.parent.mkdir()
+    prior_path.write_bytes(prior_raw)
+    prior_digest = hashlib.sha256(prior_raw).hexdigest()
+    workflow = {
+        "prior": {"folder": "older"},
+        "prior_runs": [{"folder": "older"}],
+        "sources": {prior_source: {"path": "older/CP-1.md", "sha256": prior_digest}},
+    }
+    if fault == "second-folder":
+        workflow["prior_runs"].append({"folder": "another"})
+    if fault != "missing-workflow":
+        (root / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+
+    raw = b'{"changes": []}'
+    digest = hashlib.sha256(raw).hexdigest()
+    path = root / "inputs" / digest
+    path.parent.mkdir()
+    path.write_bytes(raw)
+    sources = {changes.PACK_NAME: digest}
+    if fault != "unlisted-source":
+        sources[prior_source] = prior_digest
+    item = driver.BundleInput("Source", path, changes.PACK_NAME, digest)
+    block, _ = _request_fixture(root, "CP-8", item, sources=sources)
+    if prior_source in sources:
+        block += f"Source: {prior_source} sha256 {prior_digest} at {prior_path}\n"
+    _assert_refused(root, monkeypatch, block, item, {prior_path})
+
+
 @pytest.mark.parametrize(
     "fault",
-    ["workflow", "request-name", "request-digest", "other-folder", "rejected", "review-digest"],
+    [
+        "workflow",
+        "request-name",
+        "request-digest",
+        "other-folder",
+        "rejected",
+        "review-digest",
+        "no-review",
+    ],
 )
 def test_m2_handoff_requires_matching_request_path_and_acceptance(tmp_path, monkeypatch, fault):
     root = tmp_path.resolve()
@@ -133,7 +201,8 @@ def test_m2_handoff_requires_matching_request_path_and_acceptance(tmp_path, monk
         "response_sha256": "0" * 64 if fault == "review-digest" else digest,
         "issues": ["rejected"] if fault == "rejected" else [],
     }
-    (folder / "2.review.json").write_text(json.dumps(review), encoding="utf-8")
+    if fault != "no-review":
+        (folder / "2.review.json").write_text(json.dumps(review), encoding="utf-8")
     listed = "CP-3" if fault == "request-name" else name
     handoffs = {listed: "0" * 64 if fault == "request-digest" else digest}
     item = driver.BundleInput("Handoff", path, name, digest)
@@ -175,6 +244,32 @@ def test_m3_three_bounded_reads_cover_a_long_line_by_position(case):
     assert case.answers, case.records[0].get("error", output(result))
 
 
+def _uncovered(first, rereads):
+    pending = []
+    driver._watch_output(first, pending)
+    for reread in rereads:
+        driver._watch_output(reread, pending)
+    return sum(span.uncovered.count(1) for span in pending)
+
+
+def test_m3_a_repetitive_chunks_cover_the_complete_span():
+    line = b"evidence " + b"x" * 70 + b"\n"
+    assert _uncovered(line * 1000, [line * 100] * 10) == 0
+
+
+def test_m3_c_superset_reread_covers_the_original_suffix():
+    original = b"".join(f"{index:05} ".encode() + b"y" * 73 + b"\n" for index in range(300))
+    extra = b"".join(f"{index:05} ".encode() + b"z" * 73 + b"\n" for index in range(300, 320))
+    assert (
+        _uncovered(original, [original[:8000], original[8000:16000], original[16000:] + extra]) == 0
+    )
+
+
+def test_m3_d_short_outputs_leave_the_span_uncovered():
+    original = b"".join(f"{index:05} ".encode() + b"y" * 73 + b"\n" for index in range(300))
+    assert _uncovered(original, [b"0\n", b"\n", b"y\n"] * 50) == 15840
+
+
 @pytest.mark.parametrize("model", [None, "reported-model"])
 def test_l2_log_identifies_observed_route_source(case, model):
     events = jsonl(FIXTURES / "bundle-read.jsonl")
@@ -189,6 +284,19 @@ def test_l2_log_identifies_observed_route_source(case, model):
     assert record["observed_model"] == model
     assert record["observed_effort"] is None
     assert record["observed_tier"] is None
+
+
+def test_lb_bundle_refusal_logs_codex_was_not_called(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    path = root / "unpinned.txt"
+    raw = b"Unapproved source.\n"
+    path.write_bytes(raw)
+    item = driver.BundleInput("Source", path, path.name, hashlib.sha256(raw).hexdigest())
+    block, _ = _request_fixture(root, "CP-0", item)
+    _assert_refused(root, monkeypatch, block, item, set())
+    (record,) = jsonl(root / "logs" / "driver-log.jsonl")
+    assert record["events_file"] is None
+    assert record["observed_route_source"] == "unknown: codex not called"
 
 
 def test_l3_restart_preserves_events_and_stderr_from_the_failed_call(case):

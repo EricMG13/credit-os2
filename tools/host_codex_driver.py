@@ -25,6 +25,8 @@ from typing import Any, BinaryIO
 PAGE_BYTES = 8192
 OUTPUT_BYTES = 9728
 VISIBLE_BYTES = 4096
+MIN_COVER = 32
+MAX_CANDIDATES = 1000
 MODULE = re.compile(r"CP-[A-Z0-9]+")
 HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
 NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
@@ -32,6 +34,9 @@ HANDOFF_PATH = re.compile(
     rf"requests/({MODULE.pattern})/[0-9a-f]{{64}}/([1-9][0-9]*)\.response\.md"
 )
 PACK_NAME = "changes.json"
+PRIOR_PREFIX = "prior/"
+NEWS_PACK_FILENAME = "_news_pack.json"
+NEWS_PACK_SEALED_NAME = "news_pack_sealed.json"
 NEWS_PACK_VIEW_NAME = "news_pack_view.json"
 # Recognize operators before shlex removes quoting. A quoted "|" remains an operand.
 SHELL_LEXEME = re.compile(
@@ -363,14 +368,53 @@ def _listed_input(request: Request, section: str, item: BundleInput) -> bool:
     return isinstance(entries, dict) and entries.get(item.name) == item.digest
 
 
+def _optional_record(path: Path) -> dict[str, object]:
+    try:
+        return _read_record(path)
+    except FileNotFoundError:
+        return {}
+
+
 def _accepted_handoff(item: BundleInput, run: Path) -> bool:
     if not item.path.is_relative_to(run):
         return False
     match = HANDOFF_PATH.fullmatch(item.path.relative_to(run).as_posix())
     if match is None or match[1] != item.name:
         return False
-    review = _read_record(item.path.with_name(f"{match[2]}.review.json"))
+    review = _optional_record(item.path.with_name(f"{match[2]}.review.json"))
     return review.get("response_sha256") == item.digest and review.get("issues") == []
+
+
+def _pinned_news_pack(workflow: dict[str, object], pinned: set[Path]) -> bool:
+    sources = workflow.get("sources")
+    sealed = sources.get(NEWS_PACK_SEALED_NAME) if isinstance(sources, dict) else None
+    digest = sealed.get("sha256") if isinstance(sealed, dict) else None
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        return False
+    return any(
+        hashlib.sha256(_read_regular(path, "Pinned news pack")).hexdigest() == digest
+        for path in pinned
+        if path.name == NEWS_PACK_FILENAME
+    )
+
+
+def _named_prior(workflow: dict[str, object], request: Request) -> bool:
+    prior = workflow.get("prior")
+    folder = prior.get("folder") if isinstance(prior, dict) else None
+    if not isinstance(folder, str) or not folder:
+        return False
+    runs = workflow.get("prior_runs", [])
+    if not isinstance(runs, list) or not all(
+        isinstance(run, dict) and run.get("folder") == folder for run in runs
+    ):
+        return False
+    sources = workflow.get("sources")
+    request_sources = request.record.get("sources")
+    return (
+        isinstance(sources, dict)
+        and isinstance(request_sources, dict)
+        and all(name in request_sources for name in sources if name.startswith(PRIOR_PREFIX))
+    )
 
 
 def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Request) -> bool:
@@ -380,11 +424,16 @@ def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Re
         module, filename = (
             ("CP-8", item.digest) if item.name == PACK_NAME else ("CP-NEWS", NEWS_PACK_VIEW_NAME)
         )
-        return (
+        if not (
             request.module == module
             and item.path == run / "inputs" / filename
             and _listed_input(request, "sources", item)
-        )
+        ):
+            return False
+        workflow = _optional_record(run / "workflow.json")
+        if module == "CP-8":
+            return _named_prior(workflow, request)
+        return _pinned_news_pack(workflow, pinned)
     return item.path in pinned or (
         item.label == "Method" and item.path == run / "instructions" / f"{request.module}.md"
     )
@@ -885,21 +934,54 @@ class TruncatedOutput:
         return cls(output, start, bytearray(b"\x01") * (end - start))
 
     def cover(self, output: bytes) -> None:
-        # ponytail: substring search per reread and one coverage byte per omitted position.
         needle = output.removesuffix(b"\n") or output
-        position = max(0, self.start - len(output) + 1)
-        while (found := self.data.find(needle, position)) >= 0:
-            if found >= self.start + len(self.uncovered):
+        if len(needle) < MIN_COVER:
+            return
+        window = self._whole_match(needle, len(needle) != len(output))
+        if window is None:
+            window = self._overhanging_match(needle)
+        if window is not None:
+            left, right = window
+            self.uncovered[left:right] = b"\0" * (right - left)
+
+    def _whole_match(self, needle: bytes, include_newline: bool) -> tuple[int, int] | None:
+        # ponytail: each reread uses at most 1,000 finds, each followed by a count over
+        # at most OUTPUT_BYTES bytes, plus at most OUTPUT_BYTES suffix anchor checks.
+        size = len(self.uncovered)
+        position = max(0, self.start - len(needle) + 1)
+        best = None
+        most_new = -1
+        for _ in range(MAX_CANDIDATES):
+            found = self.data.find(needle, position)
+            if not 0 <= found < self.start + size:
                 break
             end = found + len(needle)
-            if len(needle) != len(output) and self.data[end : end + 1] == b"\n":
+            if include_newline and self.data[end : end + 1] == b"\n":
                 end += 1
             left = max(0, found - self.start)
-            right = min(end - self.start, len(self.uncovered))
-            if self.uncovered.find(b"\x01", left, right) >= 0:
-                self.uncovered[left:right] = b"\0" * (right - left)
-                return
-            position = found + 1
+            right = min(end - self.start, size)
+            new = self.uncovered.count(1, left, right)
+            if new > most_new:
+                best = (left, right)
+                most_new = new
+            last_covered = self.uncovered.rfind(0, left, right)
+            if last_covered < 0:
+                break
+            # Any later match starting through this byte still contains it.
+            position = max(found + 1, self.start + last_covered + 1)
+        return best
+
+    def _overhanging_match(self, needle: bytes) -> tuple[int, int] | None:
+        anchor = self.data[-MIN_COVER:]
+        stop = len(needle) - 1
+        while (index := needle.rfind(anchor, 0, stop)) >= 0:
+            length = index + MIN_COVER
+            if self.data.endswith(needle[:length]):
+                left = max(0, len(self.data) - length - self.start)
+                right = len(self.uncovered)
+                return (left, right) if left < right else None
+            stop = length - 1
+        return None
 
 
 def _watch_output(output: bytes, truncated: list[TruncatedOutput]) -> None:
@@ -1079,6 +1161,11 @@ class Driver:
             record["error"] = str(error)
             raise
         finally:
+            route_source = (
+                "codex events" if result.observed else "unknown: codex exec events carry no route"
+            )
+            if result.events_file is None:
+                route_source = "unknown: codex not called"
             record.update(
                 tokens_in=result.tokens_in,
                 tokens_out=result.tokens_out,
@@ -1088,11 +1175,7 @@ class Driver:
                 exit=result.exit_code,
                 wall_seconds=time.monotonic() - start,
                 events_file=result.events_file,
-                observed_route_source=(
-                    "codex events"
-                    if result.observed
-                    else "unknown: codex exec events carry no route"
-                ),
+                observed_route_source=route_source,
                 **{
                     f"observed_{key}": result.observed.get(key)
                     for key in ("model", "effort", "tier")
