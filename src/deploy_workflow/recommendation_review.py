@@ -197,9 +197,9 @@ def review_handoffs(handoffs: Mapping[str, bytes], as_of: str) -> Review:
     try:
         day = date.fromisoformat(as_of)
         texts = {module: handoffs[module].decode() for module in MODULES if module in handoffs}
+        return review(texts, day)
     except ValueError as error:
-        return _result((), FACTORS, f"the run's handoffs or as-of date cannot be read ({error})")
-    return review(texts, day)
+        return _result((), FACTORS, f"could not use the run's handoffs and as-of date ({error})")
 
 
 def review_run(run_folder: Path) -> Review:

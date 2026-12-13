@@ -60,6 +60,23 @@ def _formulas(book):
     return tuple(book["Snapshot"][address].value for address in ("AG6", "AS27"))
 
 
+def _maturity_case(run):
+    handoffs = _handoffs(liquidity=3, runway="11", maturity=1, near="1,500.0", late="2,500.0")
+    return replace(run, handoffs=run.handoffs | {m: text.encode() for m, text in handoffs.items()})
+
+
+def test_d911_maturity_only_contradiction_labels_both_status_formulas(run):
+    assert _formulas(_workbook(snap.gather(_maturity_case(run)))) == REVIEW_FORMULAS
+
+
+def test_d911_maturity_window_overflow_keeps_original_formulas(run, caplog):
+    run = replace(_maturity_case(run), as_of="9998-01-01")
+    assert _formulas(_workbook(snap.gather(run))) == ORIGINAL_FORMULAS
+    (record,) = [r for r in caplog.records if r.name == LOGGER]
+    assert "did not run" in record.getMessage()
+    assert "year 10000 is out of range" in record.getMessage()
+
+
 def test_d911_disputed_status_branches(disputed):
     portfolio, facility = _formulas(disputed)
     assert (portfolio, facility) == REVIEW_FORMULAS
@@ -172,6 +189,26 @@ def test_d911_no_contradiction_matches_the_default_snapshot_bytes(run):
     assert _xlsx_payload(writer.workbook_bytes(snapshot)) == _xlsx_payload(
         writer.workbook_bytes(control)
     )
+
+
+def test_d911_twelve_months_keeps_status_rows_on_one_line(run):
+    run = _twelve_months(run)
+    # Keep the adjacent shareholder and portfolio names from wrapping independently of Status.
+    company = re.sub(rb"(?m)^\| Public shareholders \|.*\n", b"", run.handoffs["CP-1A"])
+    references = [
+        (replace(ref, name=ref.key.upper()), portfolio) for ref, portfolio in run.references
+    ]
+    run = replace(run, references=references, handoffs=run.handoffs | {"CP-1A": company})
+    sheet = _workbook(snap.gather(run))["Snapshot"]
+    for address in ("AG6", "AG7", "AG8"):
+        row = sheet[address].row
+        height = sheet.row_dimensions[row].height or sheet.sheet_format.defaultRowHeight
+        assert height < 27, (address, height)
+    for row in range(27, 32):
+        address = f"AS{row}"
+        assert sheet[address].data_type == "f", address
+        region = next(r for r in sheet.merged_cells.ranges if address in r)
+        assert region.min_row == region.max_row == row, address
 
 
 def _twelve_months(run):

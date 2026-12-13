@@ -833,10 +833,8 @@ class _Page:
             and spec.column == "Status"
             and spec.block in (fx.RECOMMENDATION, CAPITAL)
         ):
-            formula = self.book.plan.formulas[int(spec.text.removeprefix(fx.HANDLE))]
-            label = "proposed · to review"
-            if f'"{label}"' in formula.template:
-                return label
+            label = self.book.snapshot.proposal_label
+            return "" if label == "proposed" else label
         if (
             spec.kind == FORMULA
             and (spec.block, spec.column) == (fx.RECOMMENDATION, "Weight (%)")
