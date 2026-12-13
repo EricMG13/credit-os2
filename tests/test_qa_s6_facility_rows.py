@@ -39,6 +39,18 @@ def _register(*rows: str) -> str:
     return "\n".join(("\n### T4.18 Debt instruments\n", DEBT_HEADER, DEBT_SEPARATOR, *rows, ""))
 
 
+def _maturity_register(*rows: tuple[str, str]) -> str:
+    return "\n".join(
+        (
+            "\n### T4.18 Debt instruments\n",
+            f"{DEBT_HEADER} Maturity |",
+            f"{DEBT_SEPARATOR} --- |",
+            *(f"{row} {maturity} |" for row, maturity in rows),
+            "",
+        )
+    )
+
+
 def _answer(balance=20, undrawn=30, *, rate="4.00", treatment="repaid", scale=1, **terms):
     facility = _facility(NAME, balance, rate, MATURITY, scale, undrawn=undrawn)
     if treatment is not None:
@@ -102,7 +114,7 @@ def test_undrawn_is_derived_even_when_not_printed(treatment, closing, undrawn):
 @pytest.mark.parametrize(
     "register",
     [
-        _register(OTHER),
+        _maturity_register((OTHER, "Not applicable")),
         "",
         _register(LATEST, LATEST.replace("North Revolver", "**NORTH REVOLVER**")),
     ],
@@ -126,7 +138,11 @@ def test_gap_wording_tells_the_three_causes_apart():
         (
             f"North Revolver: {table} has no row of that name, "
             "so its balance, undrawn amount and fixed rate were not checked."
-        )
+        ),
+        (
+            f"{table} gives no readable maturity date for South Revolver, "
+            "so it was not checked whether it matures inside the forecast."
+        ),
     ]
     assert twice == [
         (
@@ -310,9 +326,120 @@ def test_untreated_facility_publishes_the_base_bytes():
 @given(st.integers(0, 600), st.integers(0, 30), st.booleans())
 def test_changing_another_row_cannot_change_the_verdict(other_drawn, other_rate, valid):
     other = f"| South Revolver | USD | {other_drawn} | {other_drawn} | 70 | {other_rate}% | - | - |"
-    cp1 = _cp1() + _register(other, LATEST)
+    cp1 = _cp1() + _maturity_register((other, "Not applicable"), (LATEST, MATURITY))
     if valid:
         assert _row_limits(_exact(_answer(), cp1)) == []
     else:
         with pytest.raises(ValueError, match="balance.*45.*20"):
             _exact(_answer(45, 30), cp1)
+
+
+def test_omitted_revolver_is_disclosed_without_removing_undrawn_liquidity():
+    revolver = "| Revolver B | USD | 0 | 0 | 40 | SOFR + 2.00% | 200 | Not applicable |"
+    cp1 = _cp1() + _maturity_register((LATEST, "2031-01-01"), (revolver, "2027-09-30"))
+    exact = _exact(_answer(treatment="refinanced", maturity="2031-01-01"), cp1)
+    years = exact["outputs"]["REFERENCE"]["years"]
+    assert [Decimal(year["undrawn"]["amount"]) for year in years] == [50, 50, 50]
+    assert [Decimal(year["liquidity"]["amount"]) for year in years] == [
+        Decimal("274.4"),
+        Decimal("398.8"),
+        Decimal("523.2"),
+    ]
+    assert [line for line in exact["scope_limits"] if "Revolver B" in line] == [
+        (
+            "Revolver B matures on 2027-09-30, inside the forecast, and is not a stated facility: "
+            "its debt is not repaid here, and any undrawn amount stays in accessible liquidity."
+        )
+    ]
+
+
+TERM_LOAN = "| South Term Loan | USD | 30 | 30 | 30 | 7.00% | Not applicable | Not applicable |"
+
+
+@pytest.mark.parametrize(
+    ("maturity", "lead"),
+    [
+        ("2028-05-24", "South Term Loan matures on 2028-05-24, inside the forecast"),
+        ("2029-03-31", "South Term Loan matures on 2029-03-31, inside the forecast"),
+        ("2026-03-31", "South Term Loan matures on 2026-03-31, before the forecast"),
+        ("2029-04-01", None),
+    ],
+)
+def test_omitted_term_loan_uses_actual_forecast_dates(maturity, lead):
+    cp1 = _cp1() + _maturity_register((LATEST, MATURITY), (TERM_LOAN, maturity))
+    exact = _exact(_answer(treatment="refinanced"), cp1)
+    assert [line for line in exact["scope_limits"] if "South Term Loan" in line] == (
+        []
+        if lead is None
+        else [
+            (
+                f"{lead}, and is not a stated facility: its debt is not repaid here, "
+                "and any undrawn amount stays in accessible liquidity."
+            )
+        ]
+    )
+    years = exact["outputs"]["REFERENCE"]["years"]
+    assert [Decimal(year["closing_debt"]["amount"]) for year in years] == [600, 600, 600]
+
+
+@pytest.mark.parametrize(
+    ("maturity", "expected"),
+    [
+        ("2028", True),
+        ("2028 (day not read)", True),
+        ("2029", True),
+        ("2028-02-30", True),
+        ("Not supplied: multiple leases", True),
+        ("Repayment depends on revenue", True),
+        ("2035", False),
+        ("2035, day not stated", False),
+        ("**Not applicable**", False),
+    ],
+)
+def test_omitted_facility_without_a_day(maturity, expected):
+    cp1 = _cp1() + _maturity_register((LATEST, MATURITY), (TERM_LOAN, maturity))
+    limits = [line for line in _exact(_answer(), cp1)["scope_limits"] if "South Term Loan" in line]
+    unreadable = (
+        "Financial foundation's debt table gives no readable maturity date for South Term Loan, "
+        "so it was not checked whether it matures inside the forecast."
+    )
+    assert limits == ([unreadable] if expected else [])
+
+
+def test_undated_facilities_share_one_limit_and_financing_adjustment_is_skipped():
+    adjustment = "| Financing cost adjustment | Not applicable | -5 | - | - | - | - | - |"
+    cp1 = _cp1() + _maturity_register(
+        (LATEST, MATURITY),
+        (TERM_LOAN, "2028"),
+        (OTHER, "Not supplied: multiple leases"),
+        (adjustment, "2028-01-01"),
+    )
+    exact = _exact(_answer(), cp1)
+    assert _row_limits(exact) == [
+        (
+            "Financial foundation's debt table gives no readable maturity date for South Term Loan "
+            "and South Revolver, so it was not checked whether they mature inside the forecast."
+        )
+    ]
+    assert all("Financing cost adjustment" not in line for line in exact["scope_limits"])
+
+
+def test_no_omission_for_stated_name_with_emphasis_and_case_difference():
+    row = LATEST.replace(NAME, "**NORTH REVOLVER**")
+    cp1 = _cp1() + _maturity_register((row, MATURITY))
+    limits = _exact(_answer(), cp1)["scope_limits"]
+    assert all("NORTH REVOLVER" not in line for line in limits)
+    assert not any("is not a stated facility:" in line for line in limits)
+
+
+def test_untreated_answer_with_omitted_maturity_preserves_each_file():
+    cp1 = _cp1() + _maturity_register((LATEST, MATURITY), (OTHER, "2028-05-24")) + OLDER
+    files = _files(_answer(45, 5, rate="5.00", treatment=None), cp1)
+    # Hashes recorded from 14031033b before changing production code.
+    assert {name: hashlib.sha256(data).hexdigest() for name, data in files.items()} == {
+        "annual.md": "a3bd343a137ac89719eb97afa69412f45d688c04113ef944b5fca8e38d961faf",
+        "forecast.md": "b1e55670a22cdb11f291fa0a93da73d01831980e949d9de14e0ffd72b33aef24",
+        "forecast_exact.json": "8d8b883c6cbf39fe7030dbbb0ef1f22f4df212f5a0508bde75355cbe67814bc3",
+        "calculation.json": "ec7fc9a688a02a1db68265d6081f4c8b4f8ce3248169978dc6a74165b50184ca",
+        "quarter.md": "2ebd4cd19a8d654820261be9ed74bfecc81da5ebf89b39fbc2d963434a49e74f",
+    }

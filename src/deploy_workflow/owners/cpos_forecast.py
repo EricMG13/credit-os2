@@ -1094,9 +1094,11 @@ def _facility_gap(name: str, terms: list[str], rows: int, has_row: bool) -> str:
 
 
 def _check_facility_terms(
-    facilities: tuple[Facility, ...], cp1_text: str, stated: dict[str, str]
+    facilities: tuple[Facility, ...],
+    cp1_text: str,
+    stated: dict[str, str],
+    rows: dict[str, list[dict[str, str]]],
 ) -> list[str]:
-    rows = _facility_term_rows(cp1_text) if any(f.treatment for f in facilities) else {}
     limits: list[str] = []
     refusals: list[str] = []
     for number, facility in enumerate(facilities, 1):
@@ -1123,16 +1125,69 @@ def _check_facility_terms(
     return limits
 
 
+def _maturity_date(cell: str) -> date | None:
+    """Read a full calendar day, without assuming a day for a partial maturity."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", cell):
+        return None
+    try:
+        return date.fromisoformat(cell)
+    except ValueError:
+        return None
+
+
+def _omitted_maturity_limits(
+    rows: dict[str, list[dict[str, str]]],
+    facilities: tuple[Facility, ...],
+    start: date,
+    end: date,
+) -> list[str]:
+    """Disclose debt-table maturities missing from the facility schedule."""
+    stated = {_facility_key(facility.name) for facility in facilities}
+    limits: list[str] = []
+    undated: list[str] = []
+    for key, instruments in rows.items():
+        if key in stated:
+            continue
+        for row in instruments:
+            maturity = _plain(row.get("Maturity", ""))
+            if maturity.casefold() == "not applicable":
+                continue
+            name = _plain(row["Instrument"])
+            due = _maturity_date(maturity)
+            if due is not None:
+                if due <= end:
+                    when = "before the forecast" if due < start else "inside the forecast"
+                    limits.append(
+                        f"{name} matures on {due}, {when}, and is not a stated facility: "
+                        "its debt is not repaid here, and any undrawn amount stays in "
+                        "accessible liquidity."
+                    )
+                continue
+            year = re.match(r"([0-9]{4})\b", maturity)
+            if year is None or int(year[1]) <= end.year:
+                undated.append(name)
+    if undated:
+        names = ", ".join(undated[:-1]) + f" and {undated[-1]}" if len(undated) > 1 else undated[0]
+        subject = "they mature" if len(undated) > 1 else "it matures"
+        limits.append(
+            f"Financial foundation's debt table gives no readable maturity date for {names}, "
+            f"so it was not checked whether {subject} inside the forecast."
+        )
+    return limits
+
+
 def _check_facilities(
     inputs: ForecastInputs, facilities: tuple[Facility, ...], cp1_text: str, stated: dict[str, str]
 ) -> list[str]:
     """Validate facility currency, terms and schedule, returning any gaps in row evidence."""
     code = _facility_currency(inputs, cp1_text)
     _check_facility_currencies(facilities, cp1_text, code)
-    limits = _check_facility_terms(facilities, cp1_text, stated)
+    rows = _facility_term_rows(cp1_text) if any(f.treatment for f in facilities) else {}
+    limits = _check_facility_terms(facilities, cp1_text, stated, rows)
     debt = inputs.base["debt"].amount
     divided = f", in {code} millions after dividing by scale 1000" if inputs.scale == 1000 else ""
-    plan = schedule(facilities, _spans(inputs))
+    spans = _spans(inputs)
+    plan = schedule(facilities, spans)
     _check_undrawn(inputs, facilities, plan.removed_undrawn, divided)
     if debt is not None:
         with localcontext(cp2g._EXACT):
@@ -1156,7 +1211,7 @@ def _check_facilities(
             raise ValueError(
                 f"CP-2G: {name} states debt_repayment, which is not used when facilities are stated"
             )
-    return limits
+    return limits + _omitted_maturity_limits(rows, facilities, spans[0][0], spans[-1][1])
 
 
 def _spans(inputs: ForecastInputs) -> list[tuple[date, date]]:
