@@ -234,6 +234,7 @@ class Request:
     inputs: list[BundleInput]
     feedback: list[str]
     record: dict[str, object]
+    previous_answer: BundleInput | None = None
 
 
 @dataclass
@@ -321,18 +322,38 @@ def _request_input(line: str) -> BundleInput | None:
 def _read_regular(path: Path, label: str) -> bytes:
     if path.resolve() != path:
         raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(f"{label} is missing: {path}") from error
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError(f"{label} is not a regular file: {path}")
         return stream.read()
 
 
-def _read_record(path: Path) -> dict[str, object]:
-    record = json.loads(_read_regular(path, "Launcher record"))
+def _read_record(path: Path, label: str = "Launcher record") -> dict[str, object]:
+    record = json.loads(_read_regular(path, label))
     if not isinstance(record, dict):
-        raise TypeError(f"launcher record must be a JSON object: {path}")
+        raise TypeError(f"{label} must be a JSON object: {path}")
     return record
+
+
+def _previous_answer(answer: Path, attempt: int) -> BundleInput | None:
+    if attempt == 1:
+        return None
+    if re.fullmatch(r"[0-9a-f]{64}", answer.parent.name) is None:
+        raise ValueError(f"Previous answer requires a request fingerprint: {answer.parent}")
+    prior = answer.with_name(f"{attempt - 1}.response.md")
+    review_path = answer.with_name(f"{attempt - 1}.review.json")
+    review = _read_record(review_path, "Previous answer review")
+    digest = review.get("response_sha256")
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError(f"Previous answer review has no valid response_sha256: {review_path}")
+    issues = review.get("issues")
+    if not isinstance(issues, list) or not issues:
+        raise ValueError(f"Previous answer review must list issues: {review_path}")
+    return BundleInput("Previous answer", prior, prior.name, digest)
 
 
 def _request(output: str, directory: Path) -> Request:
@@ -363,7 +384,9 @@ def _request(output: str, directory: Path) -> Request:
     _one(block, "Method:")
     inputs = [item for line in block if (item := _request_input(line)) is not None]
     feedback = [line for line in block if line.startswith("Feedback:")]
-    return Request(module, number, answer, inputs, feedback, record)
+    return Request(
+        module, number, answer, inputs, feedback, record, _previous_answer(answer, number)
+    )
 
 
 def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
@@ -403,7 +426,7 @@ def _bundle_file(
         raise ValueError(f"{item.label} digest changed: {item.path}")
     folder.mkdir()
     local = folder / item.path.name
-    if item.label != "Source" or len(data) <= PAGE_BYTES:
+    if item.label not in {"Source", "Previous answer"} or len(data) <= PAGE_BYTES:
         local.write_bytes(data)
         return [(local, False)]
     pages = []
@@ -517,6 +540,8 @@ def _admitted_input(
     request: Request,
     sources_folder: Path | None = None,
 ) -> bool:
+    if item.label == "Previous answer":
+        return item == request.previous_answer and item.path.is_relative_to(run)
     if item.label == "Handoff":
         return _listed_input(request, "handoffs", item) and _accepted_handoff(item, run)
     if item.label == "Source" and (request.module, item.name) == ("CP-NEWS", NEWS_PACK_VIEW_NAME):
@@ -537,14 +562,23 @@ def _build_bundle(
     request: Request, pinned: set[Path], bundle: Path, sources_folder: Path | None = None
 ) -> None:
     lines = [f"Answer needed: {request.module}, attempt {request.attempt}"]
-    for index, item in enumerate(request.inputs, 1):
+    previous = request.previous_answer
+    inputs = request.inputs if previous is None else [*request.inputs, previous]
+    for index, item in enumerate(inputs, 1):
         pages = _bundle_file(item, pinned, bundle / f"input-{index}", request, sources_folder)
         location = f" {item.name} sha256 {item.digest} at" if item.name else ""
         lines.append(f"{item.label}:{location}")
         for page, continuation in pages:
             name = str(page.relative_to(bundle))
-            note = " (continuation of preceding source line)" if continuation else ""
+            kind = "answer" if item.label == "Previous answer" else "source"
+            note = f" (continuation of preceding {kind} line)" if continuation else ""
             lines.append(f"  {json.dumps(name, ensure_ascii=False)}{note}")
+    if previous is not None:
+        lines.append(
+            "This is your previous answer. Correct every fault listed under Feedback. "
+            "Keep everything else exactly as it is. Return the complete corrected answer, "
+            "not a list of changes."
+        )
     lines.extend(request.feedback)
     (bundle / "REQUEST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -1535,6 +1569,8 @@ class Driver:
             "requested_tier": self.route.tier,
             "writer": self.writer,
         }
+        if request.previous_answer is not None:
+            record["previous_answer_sha256"] = request.previous_answer.digest
         result = Telemetry()
         start = time.monotonic()
         try:
