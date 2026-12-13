@@ -755,7 +755,13 @@ function AuditRecord({
           Boolean(run.changes?.note || run.changes?.problem)
         }
       >
-        <ReportRecord run={run} entries={entries} module={module} mode={mode} />
+        <ReportRecord
+          run={run}
+          entries={entries}
+          module={module}
+          mode={mode}
+          scopes={[...new Set((models ?? []).flatMap(({ scope }) => (scope ? [scope] : [])))]}
+        />
       </Disclosure>
       <EvidenceHandoffs entries={entries} module={module} run={run} />
       <div id="evidence-record-files" tabIndex={-1} className="min-w-0 outline-none lg:col-span-12">
