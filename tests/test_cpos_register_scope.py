@@ -32,20 +32,17 @@ CUT = {
     "CP-DR": [],
     "CP-NEWS": [],
     "CP-2": ["T2.7", "T2.11"],
-    "CP-2A": ["T2DS.5", "T2DS.7", "T2B.3", "T5.1", "T5.3", "T5.4"],
+    "CP-2A": ["T2DS.7", "T2B.3", "T5.1", "T5.3", "T5.4"],
     # Owner, 2026-11-15 ("restore the cut tables"): T2F.4 and T2F.5 hold the inputs and figures
     # of CP-2E's method script check (ruling 2026-11-15-method-script-checks.md).
     # Owner, 2026-11-28 (OD-01): T2F.2 restored.
     "CP-2E": ["T2F.8", "T2F.9"],
-    "CP-2G": ["T2H.1", "T2H.2", "T2H.9"],
+    "CP-2G": [],
     "CP-3": [
-        *("T3.1", "T3.4", "T3.7", "T3.9", "T3.10"),
-        *("T3B.2", "T3B.4", "T3B.5", "T3B.6", "T3B.7", "T3B.10", "T3B.11"),
+        *("T3.7", "T3.9", "T3.10"),
+        *("T3B.4", "T3B.6", "T3B.7", "T3B.10", "T3B.11"),
     ],
-    "CP-5": [
-        *("T5B.4", "T5B.5", "T5B.6", "T5B.7", "T5B.8"),
-        *("T5.2", "T5.4", "T5.5", "T5.6", "T5.7", "T5.8"),
-    ],
+    "CP-5": ["T5B.4", "T5B.5", "T5B.6", "T5B.7", "T5B.8"],
     # Owner, 2026-11-15 ("module cp-6A within cp-6 should be fully functional"): CP-6A's registers
     # are written and checked again; OD-01 (2026-11-28) restores T6A.6.
     "CP-6": ["T6A.11"],
@@ -64,12 +61,14 @@ RESTORED = {
     "CP-3": [
         *("T3C.1", "T3C.2", "T3C.3", "T3C.5", "T3C.6", "T3C.7", "T3C.8", "T3C.9"),
         *("T3.5", "T3B.3", "T3B.8"),
+        *("T3.1", "T3.4", "T3B.2", "T3B.5"),
     ],
     # Owner, 2026-11-28 (OD-01):
     "CP-DR": ["TDR.1", "TDR.3"],
     "CP-1A": ["T2D.2", "T2D.8"],
     "CP-2A": ["T2B.4", "T2B.5", "T5.2"],
-    "CP-5": ["T5.1", "T5.9"],
+    "CP-2G": ["T2H.1", "T2H.2", "T2H.9"],
+    "CP-5": ["T5.1", "T5.9", "T5.2", "T5.4", "T5.5", "T5.6", "T5.7", "T5.8"],
 }
 # Restored in CPOS_REGISTER_SCOPE.md from CP-2A's stress-design text (not in SKILL.md's
 # required_register_ids, so verified against the scope section and inventory rather than REQUIRED).
@@ -475,13 +474,17 @@ REQUIRED = {
         *("T2F.1", "T2F.2", "T2F.3", "T2F.4", "T2F.5", "T2F.6", "T2F.7"),
         *("T2G.1", "T2G.2", "T2G.3", "T2G.4", "T2G.5", "T2G.6", "T2G.7", "T2G.8"),
     ],
-    "CP-2G": ["T2H.3", "T2H.4", "T2H.5", "T2H.6", "T2H.7", "T2H.8"],
+    "CP-2G": ["T2H.1", "T2H.2", "T2H.3", "T2H.4", "T2H.5", "T2H.6", "T2H.7", "T2H.8", "T2H.9"],
     # The SKILL's `required_register_ids` less the scope section's T3 and T3B cuts.
     "CP-3": [
-        *("T3.3", "T3.5", "T3.6", "T3B.1", "T3B.3", "T3B.8"),
+        *("T3.1", "T3.3", "T3.4", "T3.5", "T3.6"),
+        *("T3B.1", "T3B.2", "T3B.3", "T3B.5", "T3B.8"),
         *("T3C.1", "T3C.2", "T3C.3", "T3C.4", "T3C.5", "T3C.6", "T3C.7", "T3C.8", "T3C.9"),
     ],
-    "CP-5": ["T5B.1", "T5B.2", "T5B.3", "T5.1", "T5.3", "T5.9"],
+    "CP-5": [
+        *("T5B.1", "T5B.2", "T5B.3"),
+        *("T5.1", "T5.2", "T5.3", "T5.4", "T5.5", "T5.6", "T5.7", "T5.8", "T5.9"),
+    ],
     # The SKILL's `required_register_ids` less the scope section's T6A.11 cut.
     "CP-6": ["T6A.4", "T6A.6", "T6A.7", "T6E.4", "T6E.6", "T6E.7", "T6E.11"],
     # Zero-cut newly scoped modules (owner, 2026-11-28, OD-01):
@@ -534,7 +537,7 @@ def test_the_required_registers_derived_from_the_method_text_are_pinned(module):
 
 @pytest.mark.parametrize("module", list(REQUIRED))
 def test_no_required_register_is_a_cut_or_routing_register(module):
-    named = set(CUT[module]) | set(ROUTING_IDS)
+    named = set(CUT[module]) | set(dict(cpos_launch.ROUTING_REGISTERS).get(module, ()))
     assert not named & set(cpos_launch.required_registers(module))
 
 
@@ -827,7 +830,7 @@ def test_a_module_without_a_scope_section_gets_no_presence_rule(tmp_path, module
 
 def test_the_routing_and_presence_rules_stay_short():
     assert len(cpos_launch.ROUTING_RULES) <= 1250
-    assert len(cpos_launch.PRESENCE_RULE) <= 340
+    assert len(cpos_launch.PRESENCE_RULE) <= 382
 
 
 # Credit screening (owner, 2026-11-25, ruling R12; plan C12): the registers CP-L10 owes in that

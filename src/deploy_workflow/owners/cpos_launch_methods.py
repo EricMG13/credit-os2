@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from deploy_workflow.owners.cpos_launch_replacements import apply_replacements
 from deploy_workflow.prose_checks import DATA_MODULES
 
 _SKILLS = "docs/reuse/selected-methods/skills/"
@@ -342,6 +343,9 @@ PATHWAY_SELECTED: dict[tuple[str, str], tuple[str, ...]] = {
 PATHWAY_METHODS: dict[tuple[str, str], tuple[str, ...]] = {
     key: _method_of(key[1], paths, scoped=True) for key, paths in PATHWAY_SELECTED.items()
 }
+_MODULE_BY_FIRST_SECTION = {files[0]: module for module, files in METHODS.items()} | {
+    files[0]: module for (_, module), files in PATHWAY_METHODS.items()
+}
 
 
 def pathway_method(module: str, pathway: str | None) -> tuple[str, ...] | None:
@@ -397,7 +401,7 @@ def _body(paragraph: str) -> str:
 def trim_method(method: str) -> str:
     """A method block without its repeats: the second and later copies of a paragraph body of
     200 characters or more are dropped, and so is each paragraph that cannot apply in this
-    transport. Nothing is reworded and no heading of a method file is touched."""
+    transport. Apply the transport's exact edits to the remaining text."""
     seen: set[str] = set()
     kept = []
     for paragraph in re.split(r"\n[ \t]*\n", method):
@@ -414,7 +418,10 @@ def trim_method(method: str) -> str:
                 continue
             seen.add(body)
         kept.append(paragraph)
-    return "\n\n".join(kept)
+    trimmed = "\n\n".join(kept)
+    first_section = method.partition("\n")[0].removeprefix("=== ").partition(" sha256 ")[0]
+    module = _MODULE_BY_FIRST_SECTION.get(first_section)
+    return apply_replacements(module, trimmed) if module is not None else trimmed
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,504 @@
+"""Exact adaptations of the archived method text for the Markdown handoff transport."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+STOP_NEW = (
+    "Missing, Blocked or mismatched upstream: restrict only the work that depends on it, "
+    "state the gap, infer nothing."
+)
+REANCHOR = (
+    "Upstream re-anchor: at this gate, re-read the upstream module outputs this module consumes "
+    "and restate the exact datapoints and period used. If a required upstream value is absent or "
+    "its period differs from this run, mark [Insufficient Information], gate the dependent step, "
+    "and do not re-derive the value."
+)
+UNRESOLVED = (
+    "Write unresolved only after the phrase search and the all-words search of the same query "
+    "both return nothing."
+)
+NO_LOOKUP = (
+    "> CP-4 has no lookup tool. Record a missing governing document as a gap under the gate."
+)
+
+PRIMARY_REANCHOR = (
+    "<!-- Upstream re-anchor (common_rules #10): at this gate, re-import and verify the "
+    "specific upstream module outputs this module consumes (per declared Upstream); "
+    "restate the exact datapoints/run_id/period used. If a required upstream value is "
+    "absent or its run_id/period mismatches this run, mark [Insufficient Information] "
+    "and gate the dependent step — do not re-derive or infer the upstream value from "
+    "memory. -->"
+)
+
+
+@dataclass(frozen=True)
+class Replacement:
+    modules: frozenset[str]
+    old: str
+    new: str
+    count: int = 1
+    # Each absent phase companion removes one expected occurrence.
+    phase_files: tuple[str, ...] = ()
+
+
+REPLACEMENTS = (
+    # Stop only the work that depends on an unavailable upstream.
+    Replacement(
+        frozenset(
+            (
+                "CP-0",
+                "CP-1A",
+                "CP-1B",
+                "CP-1C",
+                "CP-1D",
+                "CP-2",
+                "CP-2A",
+                "CP-2E",
+                "CP-2G",
+                "CP-2H",
+                "CP-3",
+                "CP-3C",
+                "CP-3D",
+                "CP-5",
+                "CP-6",
+                "CP-DR",
+            )
+        ),
+        "Missing/Blocked/mismatch→`[Insufficient Information]`+stop/no inference.",
+        STOP_NEW,
+    ),
+    Replacement(
+        frozenset(("CP-4", "CP-4C", "CP-2D")),
+        (
+            "Delivered but Blocked/mismatch→`[Insufficient Information] — ` reason+stop that "
+            "step/no inference;"
+        ),
+        STOP_NEW,
+    ),
+    Replacement(
+        frozenset(("CP-1",)),
+        (
+            "A delivered handoff that is Blocked or mismatched: say the information is "
+            "insufficient, give the reason, stop that step and infer nothing."
+        ),
+        STOP_NEW,
+    ),
+    # Re-anchor visibly in the core step and each selected phase step.
+    Replacement(
+        frozenset(("CP-1A", "CP-1B", "CP-1C", "CP-2", "CP-2D", "CP-2E")),
+        PRIMARY_REANCHOR,
+        REANCHOR,
+    ),
+    Replacement(
+        frozenset(("CP-2A",)),
+        PRIMARY_REANCHOR,
+        REANCHOR,
+        count=2,
+        phase_files=("REF_CP-2B_STEPS.md",),
+    ),
+    Replacement(
+        frozenset(("CP-3",)),
+        PRIMARY_REANCHOR,
+        REANCHOR,
+        count=3,
+        phase_files=("REF_CP-3A_STEPS.md", "REF_CP-3B_STEPS.md"),
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "<!-- Upstream re-anchor (common_rules #10): at this gate, re-import and verify the "
+            "specific upstream module outputs this module consumes (per declared Upstream); "
+            "restate the exact datapoints/run_id/period used. If a required upstream value is "
+            "absent or its run_id/period mismatches this run, mark [Insufficient Information] — "
+            "the absent or mismatched upstream value and gate the dependent step — do not "
+            "re-derive or infer the upstream value from memory. -->"
+        ),
+        REANCHOR,
+        count=3,
+        phase_files=("REF_CP-4A_STEPS.md",),
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        PRIMARY_REANCHOR,
+        REANCHOR,
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-6",)),
+        PRIMARY_REANCHOR,
+        REANCHOR,
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "<!-- Upstream re-anchor (common_rules #10): re-import and verify the specific "
+            "upstream outputs this module consumes (CP-1 debt-by-entity, CP-1A entity/ownership "
+            "facts, CP-4 covenant findings); restate the exact datapoints/run_id/period used. If"
+            " a required upstream value is absent or its run_id/period mismatches, mark "
+            "[Insufficient Information] — the absent or mismatched upstream value and gate the "
+            "dependent step — do not infer it. -->"
+        ),
+        REANCHOR,
+        phase_files=("REF_CP-4B_STEPS.md",),
+    ),
+    Replacement(
+        frozenset(("CP-2E",)),
+        (
+            "<!-- Upstream re-anchor (common_rules #10): re-import and verify the specific "
+            "upstream outputs consumed (CP-1, CP-1A, CP-2); restate exact run_id/period. If a "
+            "required upstream value is absent or mismatched, mark [Insufficient Information] "
+            "and gate the dependent step — do not infer it. -->"
+        ),
+        REANCHOR,
+    ),
+    Replacement(
+        frozenset(("CP-3C",)),
+        (
+            "<!-- Upstream re-anchor (common_rules #10): at this gate, re-import and verify the "
+            "specific upstream module outputs this module consumes (CP-1/CP-1A financials, CP-2A"
+            " downside, CP-2D liquidity bridge, CP-4/CP-4A legal/covenant, CP-2C sponsor) with "
+            "their run_id/period. If a required upstream value is absent or its run_id/period "
+            "mismatches this run, mark [Insufficient Information] and gate the dependent step — "
+            "do not re-derive or infer the upstream value from memory. -->"
+        ),
+        REANCHOR,
+    ),
+    # Use the transport's headings to write and audit handoffs.
+    Replacement(
+        frozenset(
+            (
+                "CP-0",
+                "CP-1A",
+                "CP-1B",
+                "CP-1C",
+                "CP-1D",
+                "CP-2",
+                "CP-2A",
+                "CP-2E",
+                "CP-2G",
+                "CP-2H",
+                "CP-3",
+                "CP-3C",
+                "CP-3D",
+                "CP-5",
+                "CP-6",
+                "CP-DR",
+                "CP-4",
+                "CP-4C",
+                "CP-2D",
+            )
+        ),
+        "six H2s. `## Analysis` leads",
+        "the six H2s named above. `## Findings` leads",
+    ),
+    Replacement(
+        frozenset(("CP-0",)),
+        "Preserve the canonical YAML plus six H2 sections.",
+        "Use the YAML front matter and the six H2 headings named above.",
+    ),
+    Replacement(
+        frozenset(("CP-0",)),
+        (
+            "- `## Audit Summary`\n"
+            "- `## Analysis`\n"
+            "- `## Evidence Trace`\n"
+            "- `## Source Registry`\n"
+            "- `## Gaps & Conflicts`\n"
+            "- `## QA Validation`"
+        ),
+        (
+            "- `## Request`\n"
+            "- `## Sources`\n"
+            "- `## Findings`\n"
+            "- `## Calculations`\n"
+            "- `## Gaps`\n"
+            "- `## Next module`"
+        ),
+    ),
+    Replacement(
+        frozenset(("CP-3C",)),
+        (
+            "`## Audit Summary` / `## Analysis` / `## Evidence Trace` / `## Source Registry` / "
+            "`## Gaps & Conflicts` / `## QA Validation`"
+        ),
+        (
+            "`## Request` / `## Sources` / `## Findings` / `## Calculations` / `## Gaps` / `## "
+            "Next module`"
+        ),
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        (
+            "`## Audit Summary`, `## Analysis`, `## Evidence Trace`, `## Source Registry`, `## "
+            "Gaps & Conflicts`, `## QA Validation`"
+        ),
+        (
+            "`## Request`, `## Sources`, `## Findings`, `## Calculations`, `## Gaps`, `## Next "
+            "module`"
+        ),
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        (
+            "## Audit Summary, ## Analysis, ## Evidence Trace, ## Source Registry, ## Gaps & "
+            "Conflicts, ## QA Validation"
+        ),
+        "## Request, ## Sources, ## Findings, ## Calculations, ## Gaps, ## Next module",
+        count=3,
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "incl `## Evidence Trace` and `## Source Registry`",
+        "including claim Basis lines and `## Sources`",
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "with `## Evidence Trace` / `## Source Registry` headings populated",
+        "with claim Basis lines and `## Sources` populated",
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "the `## Evidence Trace` section of each handoff",
+        "the Basis lines, `## Calculations` and `## Sources` of each handoff",
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "consistent with the `## Analysis` section.",
+        "consistent with the `## Findings` section.",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        "`## Gaps & Conflicts`",
+        "`## Gaps`",
+    ),
+    # Keep the distinction between register gaps and typed value cells.
+    Replacement(
+        frozenset(("CP-1",)),
+        (
+            "- A missing value is `Not supplied: <reason>` (the source does not state it) or "
+            "`Not calculable: <reason>` (an input is missing), in every table: never `null`, an "
+            "empty cell or a dash, and never zero unless the source states zero. Each missing "
+            "value in a value-bearing cell also has a gap line."
+        ),
+        (
+            "- In registers such as T4.9, a missing value is `Not supplied: <reason>` when the "
+            "source does not state it or `Not calculable: <reason>` when an input is missing. In"
+            " the `### Chart data`, `### Net debt data`, `### Debt principal to carrying value`,"
+            " `### Post-balance-sheet adjustments` and `### Pro forma interest and cover` "
+            "tables, each value cell takes a plain number or `Not supplied: <reason>`. Never "
+            "write `null`, an empty cell or a dash, and never write zero unless the source "
+            "states zero. Each missing value in a value-bearing cell also has a gap line."
+        ),
+    ),
+    # Leave engineering notes out and keep acquisition within the available tools.
+    Replacement(
+        frozenset(("CP-2A",)),
+        (
+            "## Connection notes (Stage 2)\n"
+            "- **Base periods offered.** The view offers a period only if CP-1 holds exactly one"
+            " T4.10 fact for each of the nine operand and reported-ratio metrics for it and its "
+            "label parses as `LTM Qn yy`, `FYyy` or `Qn yy`. A period that fails either test is "
+            "not offered, so it cannot be chosen; the view's `kind` and the core's "
+            "`offered_periods` come from the same derivation. CP-1 head integrity is not "
+            "repaired here.\n"
+            "- **Guard limits.** CP-2A takes no citations and has no tool-loop rules or "
+            "precheck, so the rule W, B8, item 8 comma and blank support-quote limits of other "
+            "owners do not apply. The `{ref|unit}` references and the free-text checks are "
+            "`prose.issues`, `prose.bare_figures` and `prohibited_issues` over the analyst's "
+            "text only; a figure written as a bare numeral is refused, never read.\n"
+            "- **Issue lines.** A line that quotes the analyst's text (a scenario name, a prose "
+            "issue) is cut at 600 characters (`execution.clipped`); the journal keeps at most 20"
+            " lines.\n"
+            "- **Staleness.** The step validator reports `Stale input CP-1: bound <status> <12 "
+            "hex>, current <status> <12 hex>` when the bound CP-1 head is no longer current, as "
+            "defence in depth; through the workflow a changed head refuses `stale_binding` "
+            "first.\n"
+            "- **Offer differs from Stage 1 on purpose (L6).** The Stage 1 tests hand the core "
+            "the periods `(LTM, Q3, Q4)` their fixture states. The adapter offers only the "
+            "periods the CP-1 head supports, in the head's order (`(LTM, Q3)` for the positive "
+            "head, `(Q3, LTM)` for the gap head), so a base period the head cannot compose is "
+            "refused as `not an offered period`, never raised. Every other `Inputs` field equals"
+            " the Stage 1 object, and the composed result is the same.\n"
+            "- **Units.** A base period is offered only if every known operand it reads (EBITDA,"
+            " cash interest, free cash flow, total debt, cash) is in the run's reporting "
+            "currency (the currency of CP-1's statements) millions (`unit` MILLIONS, `currency` "
+            "that currency, `scale` 1000000), because the composer stamps every amount that way."
+            " A base in another currency, or not in millions, is not offered, so it is refused "
+            "as `not an offered period`.\n"
+            "- **Derived-fact citations.** The lineage rule (rulings stage2 round 3 item 3, "
+            "applied to this module at the Stage 2 close release, round 5 item 17): a calculated"
+            " fact has one `Citation` per (source, page), quoting the first of its inputs' "
+            "quotes on that page, in `derives_from` order "
+            "(`deploy_workflow.owners.blank.one_per_page`). A copied CP-1 operand keeps CP-1's "
+            "own citations. No quote is invented.\n"
+            "\n"
+        ),
+        "",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "> **Free acquisition lane (added 2026-06-15):** Before assigning **Blocked** for a\n"
+            "> missing governing document, attempt the free SEC EDGAR lane in\n"
+            "> `REF_CP-4_EDGARCovenantSourceMap` (credit agreements = Ex-10.x; indentures /\n"
+            '> supplements = Ex-4.x; covenant "Description of Notes" = S-4 / 424B). A\n'
+            "> **pulled-and-vaulted** EDGAR exhibit is an executed primary source (Authority\n"
+            "> Rank 1–4); an **unfetched** full-text hit is `external · unverified` and does\n"
+            "> **not** satisfy the BLOCKING gate until the exhibit is ingested."
+        ),
+        NO_LOOKUP,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "> **Free acquisition lane:** before assigning **Blocked**, attempt the free SEC "
+            "EDGAR lane — Ex-21 (subsidiaries list), Ex-10.x (credit agreements with guarantor +"
+            " collateral schedules), Ex-4.x (indentures / supplemental indentures). A "
+            "pulled-and-vaulted exhibit is an executed primary source; an unfetched full-text "
+            "hit is `external · unverified` and does **not** satisfy the BLOCKING gate until "
+            "ingested."
+        ),
+        NO_LOOKUP,
+        phase_files=("REF_CP-4B_STEPS.md",),
+    ),
+    # Align producer names and downstream use with the registry.
+    Replacement(
+        frozenset(("CP-1A",)),
+        "**Upstream:** CP-0, CP-X ->",
+        "**Upstream:** CP-0 ->",
+    ),
+    Replacement(
+        frozenset(("CP-1A",)),
+        "**Upstream:** CP-1A, CP-2",
+        "**Upstream:** CP-1A; downstream: CP-2",
+    ),
+    Replacement(
+        frozenset(("CP-2G",)),
+        "CP-1 is required; CP-1B and CP-2 are advisory.",
+        "CP-1 and CP-2A are required.",
+    ),
+    Replacement(
+        frozenset(("CP-2G",)),
+        (
+            "CP-1B may contribute earnings trajectory and guidance deltas; CP-2 may contribute "
+            "business drivers and risks; CP-2E may contribute macro/FX sensitivities."
+        ),
+        "CP-1D may contribute earnings-quality findings when supplied.",
+    ),
+    Replacement(
+        frozenset(("CP-2G",)),
+        (
+            "- CP-2 consumes the forecast profile for integrated credit synthesis.\n"
+            "- CP-2A consumes driver breakpoints and stress transmission.\n"
+            "- CP-2D consumes near-term sources/uses and minimum-liquidity periods."
+        ),
+        (
+            "- CP-2A is a required producer and CP-2D is an optional producer. Take the "
+            "EBITDA-to-cash bridge from CP-2D's handoff when it is supplied."
+        ),
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        "Optional upstream, used when present: CP-4C. ",
+        "",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        "**Upstream:** CP-1, CP-1A, CP-3C",
+        "**Upstream:** CP-1, CP-1A",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        ", financials, ICA, or CP-3C).",
+        ", financials or ICA).",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        "UP: CP-1, CP-1A, CP-3C | DOWN (Analytical): CP-4A, CP-6",
+        "UP: CP-1, CP-1A | DOWN (Analytical): CP-4A, CP-3C, CP-6",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "| CP-3C | Refinancing pressure, maturity wall, LME path assessment | LME "
+            "legal-capacity overlay incomplete |\n"
+        ),
+        "",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        ("- **Restricted (LME):** CP-3C unavailable → LME legal-capacity overlay incomplete."),
+        (
+            "- **Restricted (LME):** Describe the legal limits supported by the governing "
+            "documents for downstream LME analysis."
+        ),
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        ", CP-3C refinancing/LME output.",
+        ".",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        ("10. If CP-3C missing: LME legal-capacity overlay incomplete — flag.\n"),
+        "",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        ", CP-3C LME output,",
+        ",",
+    ),
+    Replacement(
+        frozenset(("CP-3C",)),
+        (
+            "## LITE profile compatibility\n"
+            "In LITE_CREDIT_22 require CP-0 and the validated CP-L10 screening handoff "
+            "containing the named liquidity, market/recovery and legal-capacity screen "
+            "registers. These substitute only the explicitly supported screening inputs for "
+            "CP-1/CP-2D. Preserve SCREENING_ONLY limitations; no full underwriting or "
+            "legal-capacity assertion may be inferred. A full decision requires a new FULL run. "
+            "In FULL_CREDIT_32 use the required handoffs above."
+        ),
+        (
+            "## Source compatibility\n"
+            "Use the required handoffs named above. If this run supplies only screening evidence"
+            " for a question, state that limit and do not infer full underwriting or legal "
+            "capacity from it."
+        ),
+    ),
+    # Check both supported source search modes before recording an unresolved item.
+    Replacement(
+        frozenset(("CP-DR",)),
+        "Reuse inherited context; show only unresolved material deltas.",
+        "Reuse inherited context; show only unresolved material deltas." + "\n\n" + UNRESOLVED,
+    ),
+    Replacement(
+        frozenset(("CP-NEWS",)),
+        "## Required Handoff Structure",
+        UNRESOLVED + "\n\n" + "## Required Handoff Structure",
+    ),
+)
+
+_COMPANION = re.compile(r"^=== [^\n]*/([^/\n]+_STEPS\.md) sha256 ", re.MULTILINE)
+
+
+def apply_replacements(module: str, text: str) -> str:
+    """Apply the exact per-module edits, checking counts for the method sections sent."""
+    companions = frozenset(_COMPANION.findall(text))
+    for entry in REPLACEMENTS:
+        if module not in entry.modules:
+            continue
+        expected = entry.count - len(set(entry.phase_files) - companions)
+        actual = text.count(entry.old)
+        if actual != expected:
+            raise ValueError(
+                f"cpos_replacement: {module}: expected {expected}, found {actual} "
+                f"for {entry.old[:100]!r}"
+            )
+        text = text.replace(entry.old, entry.new)
+    return text

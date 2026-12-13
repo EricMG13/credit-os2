@@ -2769,7 +2769,7 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # news (CP-NEWS) to the plain-name list in READER_METADATA_PIN before METHOD_MARK; the digest was
 # recomputed for both changes. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "0e0548e83a7f27b58ac20d9669a412cbae2eae9728e4fc59d7758b285cd27433"
+    "1fa6398cf3f63e65e432bd06c250d14df340459c05c97170921a4860869a7479"
 )
 
 
@@ -4197,32 +4197,33 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # The CP-1D rule now also distinguishes unknown all-gap bridge keys from known zero add-backs,
 # retains literal embedded Markdown characters, and lets blocked outputs stop before registers.
 # CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
+# S5 (QA root cause): instruction replacements, H2 rule, basis rule, scope restore
 METHOD_TEXT_SHA256_AT_1B41E65 = {
-    "CP-0": "b194264a0faa2d8fba237a77d1cf0511b9199c7d3079fd9b9f25127945d20cf1",
-    "CP-1": "58a9d83093b9932163d537073388e96e72659ec80004ff10a9aa91d7c6daeb5f",
-    "CP-1A": "cdbd3dc742241abb37518264f0f23c2e1619cd576199836362b9ca394f9d3ce0",
-    "CP-1B": "4f8197dbb3b3d9d2aef98ca81f4b27e31a7250b366b86508868e97d2c85927af",
-    "CP-1C": "e9592fe6f9b5b566bfb148ed40e4d7f507f6413a322118f0134ee6389ffef57b",
-    "CP-1D": "06610ed67c2d358d8cdedec0da0834db3234d53c896f4482a1daca2a9936e3a3",
-    "CP-2": "a48a963cb84e36d4e245960913fff8ff6ca773ca982a359cd37c032158447021",
-    "CP-2A": "c67a27440306bc6d0486e1d1dda676efae2bfb0ca86846e17d3402b3c417da73",
-    "CP-2D": "5e7749c6121a1e420aeaae7f726c15d982564e4a63c911e597de32e568785f40",
-    "CP-2E": "1c14598c39b5ae06bb072304dd288528754d0418b1892d1aad5ba298c0a291d6",
-    "CP-2G": "77e5dc8f2e53f9a97cd082211483dbc6f2418f32b0ab1ae0abaf24829a92fd2f",
-    "CP-2H": "3a5f0cba30e1fd7b306b573a87c55e6867941b2bd382ebebbf6030acce16159e",
-    "CP-3": "f7db1e96f000382e85fa14272081fcbe1df732e00deb74622a4fa64ac0f1169f",
-    "CP-3C": "4c3adc2d22459456b45b07e5580392822a9fc1191845faf9ee4407ffa3704308",
-    "CP-3D": "d7ee4567ac4928527caa916fba70688c300c753b9b0f6a3cb19a52535d513698",
-    "CP-4": "7e2313565c56bbc1c4fa7652a29a288818f5c44a8ea431cf5b057ce118037e42",
-    "CP-4C": "d6b1778ee2eda722e0f0238b5a946f9fee5af9c0981a81638801ae5a94e7c7ba",
+    "CP-0": "f42bfe42a916631ddbb3d09768a2c58c43dfaefe616cd60ec38fe8e467bdbca4",
+    "CP-1": "93a44ce7f14b48d2d4382f5b6ba91dda004bf69484126789e96607e887e56240",
+    "CP-1A": "314c05001742e9a5a8fc40086e816c0d16bfb6010bda592364092c09a7ffe108",
+    "CP-1B": "617524c5df02db2f9fdeb0f7a94ed0cc346f39e03e9a0c616fd21431b9b2cc30",
+    "CP-1C": "ad432d992984ae7d3e26022de3bc1483ab1b9b8944efea1cdf6696b50d7b3fa4",
+    "CP-1D": "afa673cc4034a67f0852e6edb7206d7dac4bdaf85a8b35500714035d1aaaeb4c",
+    "CP-2": "650c4f260a63661ce995f8492b8e22eaf146cc7700fd7f62f9311f6ce5e49b48",
+    "CP-2A": "b59a2b2bb60461e272e4612804dc85895186b75f1ee4310100069c621d2b47e0",
+    "CP-2D": "03af4917ee38ef00762086f2536112e5c8f31bb8eb704eaacacdc7ecd367d02b",
+    "CP-2E": "9dd5425a9f94915ed836ed5722e2f96e8bfbe5939973a56743a6fb760b418772",
+    "CP-2G": "a259ebeb4e9f6c965d48d7ab57ec5f9d6798fe5f24fe2086312f143e2b43a4f0",
+    "CP-2H": "c7a6d2c160a1b8021d7fb918890186146a140fa6a2cbcb39331f353bda56e78f",
+    "CP-3": "4c5f392e716e750de045025615666a9a1d91a12d00d0b515a55b1365fd87c044",
+    "CP-3C": "bd7372ea484a1d104326db77b71c33d0e33609126e290eb735f755fa68d866a4",
+    "CP-3D": "3ed3597eaaad360a0d940e76e784a911ed71ee7bd08b25975b0db0c3959c74af",
+    "CP-4": "c883beff1132c94ddb9c195a2f76428c067f6184c1c67b1d15366db0ab745041",
+    "CP-4C": "345b55bc69317599d4e777bf143e20073460eaf9adaeee47d652b45b5c74360e",
     # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
     # Twelve pins recomputed on 2026-11-28 (OD-01): CP-1A, CP-DR, CP-2A, CP-2E, CP-3, CP-5, CP-6,
     # and the five zero-cut modules CP-2H, CP-3C, CP-3D, CP-4, CP-4C.
-    "CP-5": "b87c5b08edcfc559a7b376814254bc88815be266850860beef51c229c553a505",
-    "CP-6": "e683ca6fb758c713c38c439c75d7178537352a8e5d13922484b55496eebe6770",
+    "CP-5": "778e2829458e0a5728b58bff3f33b334dc888d7baaa2aa4203e427b5c9510761",
+    "CP-6": "c029f4e0cf39aee2d02177da5ee7eb20b17d1a3923221fe87c25ce5241cebd7c",
     "CP-8": "212a91e186b9683c7a63a49b7f8b69f080763aa1f23a393d4d832735d5f09db9",
-    "CP-DR": "18ef3632a4be9a341ca6ae5657bcbc38b9f928ae6ccca5470b3564df606053ca",
-    "CP-NEWS": "6ee7a313b59f35ba678ac252b3881dffb8036421fb6d3e7c1018260a236ad961",
+    "CP-DR": "b9782abe54039fe86c42b0514a03e2721fa24ba731f42742d2af422abd4c3f22",
+    "CP-NEWS": "bb1a220b884008f9ff2d4a07d6e4cd2609f2c9505ca73ad17f24708b3b260c43",
     "CP-L10": "5b0e904dd62e1d1b341ec3d7d1717500d68ce1aee734b347e0dbbdfbe696b006",
 }
 

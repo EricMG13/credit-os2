@@ -212,6 +212,7 @@ from deploy_workflow.owners.cpos_launch_methods import (
 )
 from deploy_workflow.owners.cpos_launch_prompts import (
     APPENDIX_HEADING_NOTE,
+    BASIS,
     CHART_NOTE_RULE,
     CONFIDENCE_RULE,
     CP0_BLOCK,
@@ -232,6 +233,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     DATA_PASSAGE,
     DEEP_DEBATE_BLOCK,
     FORECAST_BLOCK,
+    H2_RULE,
     LAYER1_FORECAST_BLOCK,
     MAP_TEXT_RULE,
     PEER_PACK_BLOCK,
@@ -1456,6 +1458,8 @@ def _instructions(
             if selectors
             else ""
         )
+        + H2_RULE
+        + (BASIS if module in {"CP-2", "CP-2A", "CP-2D", "CP-3C", "CP-6"} else "")
         + f"{METHOD_MARK}{method}\n"
     ).encode()
 

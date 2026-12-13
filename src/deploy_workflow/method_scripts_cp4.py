@@ -61,7 +61,9 @@ CP4_NOTE = (
     "Test Type as `max-ratio` or `min-ratio` (it is never inferred: a row without one is not "
     "checked), and Threshold, Current Basis and Headroom each as one figure in one unit (`5.00x`). "
     "A figure that disagrees is sent back for repair; one whose input is missing is not checked, "
-    "never read as zero.\n\n"
+    "never read as zero. A T4C.4 row that is not a tested maintenance covenant with a stated "
+    "level may read `Not tested: <reason>` in Status; a tested maintenance row still owes "
+    "Compliant, At threshold or Breached.\n\n"
 )
 _UNIT_SUFFIX = re.compile(r"(?i)\s*(?:x|%)(?=\)?$)")
 _COMPARATOR = re.compile(r"^(?:[≤≥<>=]|&[lg]t;)+\s*")
