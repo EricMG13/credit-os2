@@ -71,7 +71,12 @@ CP4_NOTE = (
 )
 _UNIT_SUFFIX = re.compile(r"(?i)\s*(?:x|%)(?=\)?$)")
 _COMPARATOR = re.compile(r"^(?:[≤≥<>=]|&[lg]t;)+\s*")
-_NON_MAINTENANCE = re.compile(r"\b(?:incurrence|non[\s-]+maintenance)\b", re.IGNORECASE)
+_NON_MAINTENANCE = re.compile(
+    r"\b(?:incurrence|non[\s-]+maintenance|not\s+a\s+maintenance|springing|undrawn|"
+    r"not\s+drawn|not\s+triggered|untriggered|hypothetical|illustrative|stress(?:ed)?|"
+    r"sensitivity|waived|covenant\s+holiday)\b",
+    re.IGNORECASE,
+)
 
 
 def _where(figure_name: str, test: str) -> _Where:
@@ -129,7 +134,7 @@ def _row(row: list[str], cols: dict[str, int], loaded: Loaded) -> list[Outcome]:
             headroom, stated.text, result["headroom"], HEADROOM_STEP, stated.unit, HEADROOM_FORMULA
         )
         first = _judged(replace(claim, slack=result["slack"]), loaded.tables)
-    timing = f"{test} {_plain(row[cols['Test Type']])}"
+    timing = f"{test} | {_plain(row[cols['Test Type']])}"
     return [first, _status(status, row[cols["Status"]], result, timing)]
 
 
@@ -157,7 +162,13 @@ def _headroom(row: list[str], cols: dict[str, int], loaded: Loaded) -> dict[str,
 
 def _status_required(stated: str, timing: str) -> bool:
     pinned = judged_instruction_contains(CP4_STATUS_RULE.encode())
-    if pinned is False or _NON_MAINTENANCE.search(timing):
+    status, _, reason = stated.partition(":")
+    status = status.rstrip()
+    if pinned is False or (
+        status == "not tested"
+        and reason.strip()
+        and _NON_MAINTENANCE.search(f"{timing} | {reason}")
+    ):
         return False
     if pinned:
         return True
@@ -165,7 +176,7 @@ def _status_required(stated: str, timing: str) -> bool:
     # legacy status words such as "Pass" for a row whose test timing is unstated.
     return (
         not stated
-        or stated == "not tested"
+        or status == "not tested"
         or stated.startswith("not tested ")
         or "maintenance" in _label(timing).split()
     )

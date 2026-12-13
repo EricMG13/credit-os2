@@ -790,6 +790,21 @@ REPLACEMENTS = (
         "Compare market-implied stress with CP-2H when supplied and retain disagreement.",
     ),
     Replacement(
+        frozenset(("CP-3D",)),
+        "Compare the market-implied map with CP-2 fundamental risk, CP-2G cases and CP-2H "
+        "trigger headroom.",
+        "Compare the market-implied map with CP-2H trigger headroom when supplied.",
+        count=1,
+    ),
+    Replacement(
+        frozenset(("CP-3D",)),
+        "**columns**: market implication; CP-2/2H/2R evidence; aligned/divergent; possible "
+        "basis; unresolved question",
+        "**columns**: market implication; CP-2H trigger headroom when supplied; "
+        "aligned/divergent; possible basis; unresolved question",
+        count=1,
+    ),
+    Replacement(
         frozenset(("CP-4C",)),
         "Use CP-4/4D for legal priority and security/guarantee reach. Use CP-3A for ordinary "
         "recovery assumptions but rebuild the waterfall when the restructuring scenario changes "

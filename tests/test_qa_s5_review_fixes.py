@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,7 +13,9 @@ from test_method_scripts import cp4
 from deploy_vii.registry import dependencies
 from deploy_workflow import method_scripts
 from deploy_workflow.handoff_contract import HandoffTask
+from deploy_workflow.method_scripts_cp4 import CP4_STATUS_RULE
 from deploy_workflow.owners import cpos, cpos_launch, cpos_launch_notice
+from deploy_workflow.owners.cpos_launch_methods import judging_scope
 from deploy_workflow.run_start import submissions
 
 
@@ -251,3 +254,103 @@ def test_prepared_screening_boundaries_use_the_current_route(tmp_path):
         assert "LITE_CREDIT_22" not in instructions[module]
     assert "A screening handoff never completes this module." in instructions["CP-5"]
     assert "Only full analytical handoffs can satisfy this decision stage" in instructions["CP-6"]
+
+
+@pytest.mark.parametrize(
+    ("pathway", "modules"),
+    (
+        ("deep_credit_assessment", None),
+        ("relative_value", None),
+        ("custom", ("CP-3D",)),
+    ),
+)
+def test_cp3d_instructions_only_compare_market_risk_with_routed_inputs(tmp_path, pathway, modules):
+    _, instructions = all_instructions(tmp_path, pathway, modules=modules)
+    market = instructions["CP-3D"]
+    assert "Compare the market-implied map with CP-2H trigger headroom when supplied." in market
+    for unrouted in ("CP-2 fundamental risk", "CP-2G cases", "CP-2/2H/2R"):
+        assert unrouted not in market
+
+    register = market.split("**T3E.7**:", 1)[1].split("**T3E.8**:", 1)[0]
+    assert "CP-2H trigger headroom when supplied" in register
+    assert not re.search(r"\bCP-2(?:G|R)?\b", register)
+
+
+@pytest.mark.parametrize("scope", (None, CP4_STATUS_RULE.encode()), ids=("standalone", "s5-pinned"))
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    (
+        (
+            (
+                "Fixed Charge Coverage Ratio",
+                "min-ratio",
+                "2.00x",
+                "2.50x",
+                "0.50x",
+                "Not tested: incurrence covenant",
+            ),
+            "not checked",
+        ),
+        (
+            (
+                "Debt / EBITDA",
+                "max-ratio",
+                "5.00x",
+                "4.20x",
+                "0.80x",
+                "Not tested: incurrence only",
+            ),
+            "not checked",
+        ),
+        (
+            (
+                "Springing RCF Leverage",
+                "max-ratio",
+                "5.00x",
+                "4.20x",
+                "0.80x",
+                "Not tested: RCF undrawn",
+            ),
+            "not checked",
+        ),
+        (("Springing RCF Leverage", "max-ratio", "5.00x", "4.20x", "0.80x", ""), "missing"),
+        (
+            (
+                "Debt / EBITDA",
+                "max-ratio",
+                "5.00x",
+                "5.60x",
+                "-0.60x",
+                "Not tested: hypothetical stress",
+            ),
+            "not checked",
+        ),
+        (
+            (
+                "Maintenance leverage",
+                "max-ratio",
+                "5.00x",
+                "4.20x",
+                "0.80x",
+                "Not tested: no maintenance level stated",
+            ),
+            "missing",
+        ),
+    ),
+    ids=("incurrence-coverage", "incurrence-only", "undrawn", "blank", "stress", "maintenance"),
+)
+def test_cp4_checks_status_for_tested_maintenance_rows(scope, row, expected):
+    test, *cells = row
+    text = cp4({test: cells})
+    with nullcontext() if scope is None else judging_scope(scope):
+        outcomes = method_scripts.run("CP-4", text)
+        issues = method_scripts.issues("CP-4", text)
+    (status_check,) = (outcome for outcome in outcomes if outcome.figure == f"Status: {test}")
+    assert status_check.status == expected
+    assert len(issues) == (1 if expected == "missing" else 0)
+
+
+def test_cp4_preserves_pre_s5_pinned_blank_maintenance_status():
+    text = cp4({"Maintenance leverage": ("max-ratio", "5.00x", "4.20x", "0.80x", "")})
+    with judging_scope(b"pre-S5"):
+        assert method_scripts.issues("CP-4", text) == ()

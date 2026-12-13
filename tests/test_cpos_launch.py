@@ -4226,7 +4226,8 @@ METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-2H": "e3a3aee1470a333244340965c3c0e43234323487035bcb4fad0f0dea27c20225",
     "CP-3": "565b66de8ce6293b48c7d946c36cd97bf9ce805e58f37dd3762684bd8c71fdbd",
     "CP-3C": "ca108970f167c5d8e60b5c0022dd20ee959c7170b393baa930fc6128ed0dd4d8",
-    "CP-3D": "63b03c81f8a9c8bdab66136b9111f6e071885b10df95ac6eb9ae3e02c3b20dd2",
+    # S5 (D874): the market comparison and T3E.7 cite CP-2H when supplied.
+    "CP-3D": "af2febf6d3438d61e2bd6193c1255d068fd634137b3349704bf63f4c7d8ac7f5",
     "CP-4": "f70de651dc63ebd425f686d3289b5312a6f2876a8272b7e6b80b1148fcb77008",
     "CP-4C": "d41121931804a4de30b5459c5f6c38792cc5b0657198aa5040ca5e0268e08415",
     # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
