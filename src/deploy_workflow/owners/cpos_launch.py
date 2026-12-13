@@ -178,7 +178,7 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
-from deploy_workflow.owners.cpos_launch_carry import carry_issues, carry_rule
+from deploy_workflow.owners.cpos_launch_carry import carry_issues, carry_rule, has_carry_marker
 from deploy_workflow.owners.cpos_launch_host import (
     ANSWER_NEEDED,
     HOST,
@@ -2671,7 +2671,11 @@ def checker(layout: MarkdownLayout) -> Check:
         if not any(digest in text for digest in evidence):
             issues.append("List each issuer source relied on with its exact name and sha256.")
         issues += [
-            *prose_issues(text, {m: v.decode("utf-8") for m, v in task.accepted.items()}),
+            *prose_issues(
+                text,
+                {m: v.decode("utf-8") for m, v in task.accepted.items()},
+                exempt_blocked_repeats=has_carry_marker(task),
+            ),
             *figure_issues(text),
             *calc_issues(text),
             *_front_matter_score_issues(text),
