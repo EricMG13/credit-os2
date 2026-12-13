@@ -327,35 +327,41 @@ def test_codespace_precheck_stall_leaves_sqlite_available(
 def test_classify_symlinks_and_checkout_roots(repos, tmp_path, monkeypatch) -> None:
     upstream, repo, base = repos
     classify = cloud.classify_approved_documents
-    upper = repo.with_name(repo.name.upper())
-    (repo / "sub").mkdir()
-    (repo / "sub" / DOC).touch()
+    alias = upper if (upper := repo.with_name(repo.name.upper())).exists() else repo
+    sha = "a" * 64
+    (sub := repo / "sub").mkdir()
+    (sub / DOC).touch()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(repo))
     for link, target in (
         (repo / "link.md", upstream / DOC),
         (repo.parent / "link.md", repo / DOC),
         (repo / "alias", repo),
-        (repo.parent / "dir-link", (upper if upper.exists() else repo) / "sub"),
+        (repo.parent / "dir-link", alias / "sub"),
     ):
         link.symlink_to(target)
         path = link / DOC if target.is_dir() else link
-        pytest.raises(ValueError, classify, repo, base, {path: "a" * 64})
-    linked = repo / "secondary"
-    git(repo, "worktree", "add", "--detach", str(linked), base)
-    with pytest.raises(ValueError, match="another worktree"):
-        classify(repo, base, {linked / DOC: "a" * 64})
-    other = tmp_path / "other-clone"
-    git(tmp_path, "clone", "-q", str(upstream), str(other))
-    pytest.raises(ValueError, classify, repo, base, {other / DOC: "a" * 64})
+        pytest.raises(ValueError, classify, repo, base, {path: sha})
+    git(repo, "worktree", "add", "--detach", str(linked := repo / "secondary"), base)
+    pytest.raises(ValueError, classify, repo, base, {linked / DOC: sha}).match("another worktree")
+    git(tmp_path, "clone", "-q", str(upstream), str(other := tmp_path / "other-clone"))
+    pytest.raises(ValueError, classify, repo, base, {other / DOC: sha})
+    (other / "sub").mkdir()
+    (nested := other / "sub" / DOC).touch()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(other))
+    pytest.raises(ValueError, classify, repo, base, {nested: sha})
+    (other / ".git/config").write_text("[bad\n")
+    pytest.raises(ValueError, classify, repo, base, {other / DOC: sha})
     upstream_only = commit(upstream, "other.md", "Upstream only\n")
     (repo / "other.md").touch()
     monkeypatch.setenv("GIT_DIR", str(upstream / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(repo))
-    pytest.raises(REFUSAL, classify, repo, upstream_only, {repo / "other.md": "a" * 64})
-    expected = ({DOC: "a" * 64}, {})
+    pytest.raises(REFUSAL, classify, repo, upstream_only, {repo / "other.md": sha})
+    expected = ({DOC: sha}, {})
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "bogus")
-    alias = upper if upper.exists() else repo
     assert classify(repo, base, {alias / DOC: "A" * 64}) == expected
     assert classify(alias, base, {repo / DOC: "A" * 64}) == expected
+    external = {Path("/etc/hosts").resolve(): "b" * 64}
+    assert classify(repo, base, {**external, repo / DOC: sha}) == (expected[0], external)
 
 
 @pytest.mark.parametrize("drift", ["url", "refs", "grafts", "shallow", "common", "config", "blob"])
@@ -384,6 +390,8 @@ def test_pre_admission_refuses_repository_drift(remote_repos, monkeypatch, drift
 
 
 def test_pre_admission_candidate_env_and_tokens(remote_repos, monkeypatch) -> None:
+    from functools import partial
+
     _, repo, base = remote_repos
     candidate = commit(repo, "review.txt", "Review\n")
     git(repo, "tag", "origin/main", candidate)
@@ -394,8 +402,7 @@ def test_pre_admission_candidate_env_and_tokens(remote_repos, monkeypatch) -> No
     expected = check_remote(repo, base, candidate=candidate)
     for key, value in {
         **dict.fromkeys(("GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"), os.devnull),
-        "GIT_CONFIG_NOSYSTEM": "bogus",
-        "GIT_CONFIG_PARAMETERS": "invalid",
+        **dict.fromkeys(("GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_PARAMETERS"), "invalid"),
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "remote.origin.pushurl",
         "GIT_CONFIG_VALUE_0": "https://example.invalid/other",
@@ -410,11 +417,8 @@ def test_pre_admission_candidate_env_and_tokens(remote_repos, monkeypatch) -> No
             pytest.raises(ValueError, check_remote, repo, base, attempt=token).match("worktree")
     assert cloud.derive_remote_branch("cloud-dev/", "_run", "_a1") == "cloud-dev/_run/_a1"
 
-    def evidence(tree: PurePosixPath, **ids: str):
-        return cloud.collect_pre_admission_evidence(
-            HOST, str(repo), base, tree, role="builder", candidate=None, tracked_docs={}, **ids
-        )
-
+    options = {"role": "builder", "candidate": None, "tracked_docs": {}}
+    evidence = partial(cloud.collect_pre_admission_evidence, HOST, str(repo), base, **options)
     tree = cloud.derive_remote_worktree(str(repo), "_run", "_a1")
     assert evidence(tree)["worktree"] == str(repo / ".worktrees/_run-_a1")
     tree = cloud.derive_remote_worktree(str(repo), "dev-1", "a")
