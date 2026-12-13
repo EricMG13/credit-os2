@@ -1,11 +1,13 @@
 """S9c CP-5 hybrid readiness regressions. Offline, using synthetic issuer handoffs."""
 
+import json
 import socket
 from dataclasses import replace
+from decimal import Decimal
 from subprocess import CompletedProcess
 
 import pytest
-from test_cpos_launch_host import KEYS, host_argv, launch
+from test_cpos_launch_host import KEYS, host_argv, launch, printed
 from test_cpos_parallel import CONFIG, workspace
 from test_custom_estimate import BALANCED, MEDIUM, context_file, issuer_folder
 from test_qa_s9_hybrid import AUDITED, LIMIT, MARKER, Hybrid, _audit, _row
@@ -21,9 +23,17 @@ OUTPUT_RULE = (
     "This contract replaces the six-heading handoff format and every output rule in the text "
     "below, in the reading rules, the transport rules and the method alike: write no `##` heading, "
     "no front matter and no other section. Where a rule below asks for a row of `## Calculations`, "
-    "put the arithmetic in that finding's Finding cell. Where one asks for a gap in the "
-    "Limitations passage or under `## Gaps`, write a Minor finding that quotes the passage you "
-    "could not check and says why. "
+    "put the arithmetic in that finding's Finding cell. A rule below that asks for a gap in the "
+    "Limitations passage or under `## Gaps` does not apply: what this task was not given is no "
+    "finding. Write no row for a check that needs a second handoff, a tool, a web lookup or a file "
+    "you do not have, or for a heading the method expects and this handoff does not use. A claim "
+    "the supplied sources do not support is still a finding, at the severity the method gives it; "
+    "the method's Material is `Major` here. "
+)
+QUOTE_RULE = (
+    "Quoted text is the exact passage of the handoff the finding is about, copied character for "
+    "character and never empty: write a `|` inside it as `\\|`, and mark a gap inside it with "
+    "`...`."
 )
 
 
@@ -135,6 +145,24 @@ def test_audit_output_rule_precedes_reading_transport_and_method(tmp_path, monke
             assert heading in after
 
 
+@pytest.mark.parametrize("config", [CONFIG, "host"])
+def test_audit_quote_rule_is_sent_in_live_and_host_instructions(tmp_path, monkeypatch, config):
+    monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"credit_snapshot"}))
+    context, sources = workspace(tmp_path)
+    prepared = cpos_launch.prepare(
+        context,
+        sources,
+        tmp_path / "out",
+        config=config,
+        cap=None if config == "host" else "25",
+        prior="none",
+        modules=SELECTION,
+    )
+    for module in ("CP-5Q0", "CP-5Q1", "CP-5Q1A"):
+        text = (prepared.directory / prepared.plan.instructions[module].path).read_text()
+        assert text.count(QUOTE_RULE) == 1
+
+
 @pytest.mark.parametrize(
     ("hybrid", "budget"), [(True, (None, 21)), (False, (None, 12)), (True, (1, 1))]
 )
@@ -176,6 +204,48 @@ def test_driver_call_budget_includes_manifest_audits(tmp_path, monkeypatch, caps
     assert limits == [expected]
 
 
+@pytest.mark.parametrize(
+    ("instructions", "error"),
+    [
+        ([], "launcher manifest has no instructions object"),
+        ({}, "launcher manifest instructions differ from the Modules: line"),
+    ],
+)
+def test_driver_refuses_invalid_manifest_instructions(
+    tmp_path, monkeypatch, capsys, instructions, error
+):
+    argv = host_argv(tmp_path, "--no-library", "--modules", *SELECTION)
+    first = launch(argv, capsys)
+    assert first.code == 3, first.err
+    run = tmp_path / "out"
+    (manifest_name,) = printed(first.out, "Manifest:")
+    manifest = run / manifest_name
+    record = json.loads(manifest.read_text())
+    record.pop("cp5_hybrid", None)
+    record["instructions"] = instructions
+    manifest.write_text(json.dumps(record))
+    pins = tmp_path / "pins"
+    pins.write_text(str(tmp_path / "context.json") + "\n")
+    launcher_reply = iter([CompletedProcess([], 3, first.out, first.err)])
+    monkeypatch.setattr(driver.subprocess, "run", lambda *args, **kwargs: next(launcher_reply))
+
+    def unexpected_answer(*args, **kwargs):
+        pytest.fail("The driver tried to answer despite the invalid manifest")
+
+    monkeypatch.setattr(driver.Driver, "answer", unexpected_answer)
+    driver_argv = [
+        "--pinned",
+        str(pins),
+        "--log-dir",
+        str(tmp_path / "logs"),
+        "--",
+        "launcher",
+        *argv,
+    ]
+    assert driver.main(driver_argv) == 2
+    assert capsys.readouterr().err.strip().endswith(error)
+
+
 @pytest.mark.parametrize("balanced", [False, True])
 def test_resume_advice_uses_hybrid_cost(tmp_path, monkeypatch, balanced):
     monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"custom"}))
@@ -189,3 +259,22 @@ def test_resume_advice_uses_hybrid_cost(tmp_path, monkeypatch, balanced):
     expected = "with --balanced" if balanced else "without --balanced or --high-modules"
     assert f"started at a cap of USD {original.plan.provider_cap_usd}" in message
     assert f"resume it {expected})" in message
+
+
+def test_resume_advice_skips_an_over_cap_balanced_choice(tmp_path, monkeypatch):
+    monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"custom"}))
+    context, sources = context_file(tmp_path, "custom"), issuer_folder(tmp_path)
+    modules = ("CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", "CP-2A", "CP-2D", "CP-2E", "CP-6")
+    options = {"config": MEDIUM, "modules": modules, "cap": None, "prior": "none"}
+    run = tmp_path / "out"
+    original = cpos_launch.prepare(context, sources, run, **options, high_modules=("CP-1",))
+    assert original.plan.provider_cap_usd == Decimal(48)
+    with pytest.raises(cpos_launch.LaunchRefused, match=r"CP-5 hybrid: .*over the USD 50 cap"):
+        cpos_launch.prepare(
+            context, sources, tmp_path / "balanced", **options, high_modules=tuple(BALANCED)
+        )
+    with pytest.raises(cpos_launch.LaunchRefused, match="holds a different request") as refused:
+        cpos_launch.prepare(context, sources, run, **options)
+    message = str(refused.value)
+    assert "started at a cap of USD 48" in message
+    assert "not USD 47; resume it with the --high-modules it was started with)" in message
