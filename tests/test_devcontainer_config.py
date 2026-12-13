@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -214,11 +215,21 @@ def test_bootstrap_preserves_caller_cache_env(
     assert (worktree / "cache-env").read_text().splitlines() == list(overrides.values()) * 2
 
 
+def test_bootstrap_requires_web_lockfile(
+    tmp_path: Path, bootstrap_worktree: tuple[Path, dict[str, str]]
+) -> None:
+    worktree, env = bootstrap_worktree
+    (worktree / "web/package-lock.json").unlink()
+    result = _bash([str(BOOTSTRAP), str(worktree)], tmp_path, env)
+    assert result.returncode != 0, result
+    assert not (worktree / "web/node_modules").exists()
+
+
 @pytest.fixture
 def post_create_env(tmp_path: Path) -> dict[str, str]:
     feature_bin = tmp_path / "feature-bin"
     feature_bin.mkdir()
-    for name in FEATURE_BINS:
+    for name in (*FEATURE_BINS, "python3"):
         executable = feature_bin / name
         executable.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
         executable.chmod(0o700)
@@ -226,11 +237,16 @@ def post_create_env(tmp_path: Path) -> dict[str, str]:
     # Bash functions keep the test isolated even when the script prepends /usr/local/bin.
     shell_env.write_text(
         """id() { printf '1000\\n'; }
-sudo() { printf '%s\\n' "$*" >> root-calls; }
+uname() { printf '%s\\n' "${TEST_UNAME_M:-x86_64}"; }
+sudo() {
+    printf '%s\\n' "$*" >> root-calls
+    [[ "${TEST_FAIL_AGY_SYMLINK:-0}:$1:${@: -1}" != '1:ln:/usr/local/bin/agy' ]]
+}
 command() {
     case "$*" in
         '-v uv') printf '%s\\n' "$TEST_UV_LOCATION" ;;
-        '-v agy') return 1 ;;
+        '-v agy'|'-v python3.13'|'-v python3')
+            PATH="$TEST_FEATURE_BIN" builtin command -v "$2" ;;
         '-v microsoft-edge') [[ -f edge-installed ]] ;;
         *) builtin command "$@" ;;
     esac
@@ -264,21 +280,41 @@ uv() {
 }
 npm() { printf '%s\\n' "$*" >> heavy-calls; }
 google-chrome() { :; }
-gitleaks() { printf '%s\\n' "$TEST_GITLEAKS_VERSION"; }
+gitleaks() { touch path-gitleaks-ran; printf '%s\\n' "$TEST_GITLEAKS_VERSION"; }
 curl() {
     printf '%s\\n' "$*" >> downloads
     while [[ "$1" != -o ]]; do shift; done
-    printf 'touch installer-ran\\n' > "$2"
+    printf '%s\\n' "${TEST_AGY_SCRIPT:-touch installer-ran}" > "$2"
 }
-tar() { touch extraction-attempted; return 97; }
+sha256sum() {
+    if [[ "${TEST_GITLEAKS_SHA256_OK:-1}" == 1 ]]; then
+        cat >/dev/null
+    else
+        command sha256sum "$@"
+    fi
+}
+tar() {
+    if [[ "${TEST_GITLEAKS_SHA256_OK:-1}" == 1 ]]; then
+        touch "$4/gitleaks"
+    else
+        touch extraction-attempted
+        return 97
+    fi
+}
 """,
         encoding="utf-8",
     )
     return {
-        **{key: value for key, value in os.environ.items() if key not in CACHE_ENV},
+        **{
+            key: value
+            for key, value in os.environ.items()
+            if key not in CACHE_ENV
+            and key not in {"ANTIGRAVITY_INSTALL_URL", "ANTIGRAVITY_INSTALL_SHA256"}
+        },
         "BASH_ENV": str(shell_env),
         "TMPDIR": str(tmp_path),
         "HOME": str(tmp_path),
+        "PATH": f"{feature_bin}{os.pathsep}{os.environ['PATH']}",
         "TEST_FEATURE_BIN": str(feature_bin),
         "TEST_GITLEAKS_VERSION": "gitleaks version v8.30.1",
         "TEST_SYSTEM_BINS": "",
@@ -290,10 +326,23 @@ def test_gitleaks_checksum_mismatch_aborts_before_extraction(
     tmp_path: Path, post_create_env: dict[str, str]
 ) -> None:
     post_create_env["TEST_GITLEAKS_VERSION"] = "8.30.0"
+    post_create_env["TEST_GITLEAKS_SHA256_OK"] = "0"
     result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
     assert result.returncode == 1, result
     assert "gitleaks.tar.gz: FAILED" in result.stdout
     assert not (tmp_path / "extraction-attempted").exists()
+    assert "/usr/local/bin/gitleaks" not in (tmp_path / "root-calls").read_text()
+
+
+def test_gitleaks_rejects_non_x86_64_before_download(
+    tmp_path: Path, post_create_env: dict[str, str]
+) -> None:
+    post_create_env["TEST_UNAME_M"] = "aarch64"
+    result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
+    assert result.returncode == 1, result
+    assert "gitleaks" in result.stderr and "x86_64" in result.stderr
+    assert not (tmp_path / "downloads").exists()
+    assert not (tmp_path / "path-gitleaks-ran").exists()
 
 
 @pytest.fixture
@@ -320,6 +369,8 @@ def test_prebuild_installs_missing_edge_with_chrome_present(
     tmp_path: Path, post_create_env: dict[str, str]
 ) -> None:
     (tmp_path / "chrome-installed").touch()
+    post_create_env["ANTIGRAVITY_INSTALL_URL"] = "https://example.invalid/install"
+    post_create_env["ANTIGRAVITY_INSTALL_SHA256"] = "0" * 64
     result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
     assert result.returncode == 0, result
     assert (tmp_path / "browser-calls").read_text() == "install --with-deps msedge\n"
@@ -329,7 +380,14 @@ def test_prebuild_installs_missing_edge_with_chrome_present(
         "--prefix web ci",
     ]
     assert (tmp_path / "cache-env").read_text().splitlines() == list(CACHE_ENV.values())
-    assert not (tmp_path / "downloads").exists()
+    (download,) = (tmp_path / "downloads").read_text().splitlines()
+    assert download.split()[-1] == (
+        "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/"
+        "gitleaks_8.30.1_linux_x64.tar.gz"
+    )
+    assert "--proto =https --tlsv1.2 --connect-timeout 15 --max-time 120" in download
+    assert not (tmp_path / "path-gitleaks-ran").exists()
+    assert " /usr/local/bin/gitleaks\n" in (tmp_path / "root-calls").read_text()
     assert "pip install" not in (tmp_path / "root-calls").read_text()
 
 
@@ -382,16 +440,21 @@ def test_prebuild_rejects_missing_feature_bin_before_dependency_sync(
     assert "sync --locked" not in (tmp_path / "heavy-calls").read_text()
 
 
+@pytest.mark.parametrize("python", ["python3.13", "python3"])
 def test_prebuild_requires_pinned_uv_on_system_path(
-    tmp_path: Path, post_create_env: dict[str, str]
+    tmp_path: Path, post_create_env: dict[str, str], python: str
 ) -> None:
+    feature_bin = Path(post_create_env["TEST_FEATURE_BIN"])
+    if python == "python3":
+        (feature_bin / "python3.13").unlink()
     post_create_env["TEST_UV_LOCATION"] = str(tmp_path / ".local/bin/uv")
     result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
     assert result.returncode == 1, result
     assert "expected uv 0.12.5 on PATH" in result.stderr
     root_calls = (tmp_path / "root-calls").read_text()
     assert (
-        "-m pip install --no-cache-dir --break-system-packages --only-binary=:all: "
+        f"{feature_bin / python} -m pip install --no-cache-dir --break-system-packages "
+        "--only-binary=:all: "
         "--upgrade --target /opt/credit-os2-uv uv==0.12.5" in root_calls
     )
     assert "ln -sf /opt/credit-os2-uv/bin/uv /usr/local/bin/uv" in root_calls
@@ -399,23 +462,65 @@ def test_prebuild_requires_pinned_uv_on_system_path(
 
 
 @pytest.mark.parametrize(
-    ("url", "warning", "attempted"),
+    ("url", "digest", "expected"),
     [
-        ("http://example.invalid/install", "must use https://", False),
-        ("https://example.invalid/install", "optional agy installation failed", True),
+        (None, None, ("ANTIGRAVITY_INSTALL_URL is unset", False)),
+        ("http://example.invalid/install", "0" * 64, ("must use https://", False)),
+        ("https://example.invalid/install", None, ("ANTIGRAVITY_INSTALL_SHA256 is unset", False)),
+        ("https://example.invalid/install", "invalid", ("optional agy installation failed", False)),
+        ("https://example.invalid/install", "0" * 64, ("optional agy installation failed", True)),
     ],
 )
 def test_post_create_stays_lightweight_when_agy_is_rejected(
-    tmp_path: Path, post_create_env: dict[str, str], url: str, warning: str, attempted: bool
+    tmp_path: Path,
+    post_create_env: dict[str, str],
+    url: str | None,
+    digest: str | None,
+    expected: tuple[str, bool],
 ) -> None:
-    post_create_env["ANTIGRAVITY_INSTALL_URL"] = url
-    post_create_env["ANTIGRAVITY_INSTALL_SHA256"] = "0" * 64
+    if url is not None:
+        post_create_env["ANTIGRAVITY_INSTALL_URL"] = url
+    if digest is not None:
+        post_create_env["ANTIGRAVITY_INSTALL_SHA256"] = digest
+    post_create_env["TEST_GITLEAKS_SHA256_OK"] = "0"
     result = _bash([str(POST_CREATE), "--post-create"], tmp_path, post_create_env)
+    warning, attempted = expected
     assert result.returncode == 0, result
     assert warning in result.stderr
     assert (tmp_path / "downloads").exists() is attempted
     assert not (tmp_path / "installer-ran").exists()
     assert not (tmp_path / "heavy-calls").exists()
+
+
+@pytest.mark.parametrize("symlink_fails", [False, True])
+def test_post_create_exposes_existing_agy_on_path(
+    tmp_path: Path, post_create_env: dict[str, str], symlink_fails: bool
+) -> None:
+    agy = Path(post_create_env["TEST_FEATURE_BIN"]) / "agy"
+    agy.touch(mode=0o700)
+    post_create_env["TEST_FAIL_AGY_SYMLINK"] = str(int(symlink_fails))
+    result = _bash([str(POST_CREATE), "--post-create"], tmp_path, post_create_env)
+    assert result.returncode == 0, result
+    assert f"ln -sf {agy} /usr/local/bin/agy" in (tmp_path / "root-calls").read_text()
+    assert ("optional agy installation failed" in result.stderr) is symlink_fails
+    assert not (tmp_path / "downloads").exists()
+
+
+def test_post_create_exposes_agy_after_verified_install(
+    tmp_path: Path, post_create_env: dict[str, str]
+) -> None:
+    script = 'touch installer-ran\ntouch "$TEST_FEATURE_BIN/agy"\nchmod +x "$TEST_FEATURE_BIN/agy"'
+    post_create_env.update(
+        ANTIGRAVITY_INSTALL_URL="https://example.invalid/install",
+        ANTIGRAVITY_INSTALL_SHA256=hashlib.sha256(f"{script}\n".encode()).hexdigest(),
+        TEST_AGY_SCRIPT=script,
+        TEST_GITLEAKS_SHA256_OK="0",
+    )
+    result = _bash([str(POST_CREATE), "--post-create"], tmp_path, post_create_env)
+    assert result.returncode == 0 and not result.stderr, result
+    assert (tmp_path / "installer-ran").is_file()
+    agy = Path(post_create_env["TEST_FEATURE_BIN"]) / "agy"
+    assert f"ln -sf {agy} /usr/local/bin/agy" in (tmp_path / "root-calls").read_text()
 
 
 def test_devcontainer_has_no_credential_or_secret_patterns(config: dict[str, Any]) -> None:

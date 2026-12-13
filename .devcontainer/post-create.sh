@@ -40,16 +40,21 @@ expose_system_bins() {
       return 1
     fi
     if [[ "$bin_path" != "/usr/local/bin/$bin" ]]; then
-      run_root ln -sf "$bin_path" "/usr/local/bin/$bin"
+      run_root ln -sf "$bin_path" "/usr/local/bin/$bin" || return 1
     fi
   done
   hash -r
 }
 
 install_gitleaks() (
+  if [[ "$(uname -m)" != x86_64 ]]; then
+    printf '%s\n' 'Error: the pinned gitleaks archive requires x86_64.' >&2
+    return 1
+  fi
   dir="$(mktemp -d)"
   trap 'rm -rf "$dir"' EXIT
-  curl -fsSL --retry 3 --retry-all-errors -o "$dir/gitleaks.tar.gz" \
+  curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 \
+    -fsSL --retry 3 --retry-all-errors -o "$dir/gitleaks.tar.gz" \
     "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
   echo "$GITLEAKS_SHA256  $dir/gitleaks.tar.gz" | sha256sum -c -
   tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
@@ -66,20 +71,19 @@ install_agy() (
       printf '%s\n' 'Warning: ANTIGRAVITY_INSTALL_URL must use https://; optional agy installation skipped.' >&2
       return 0
     fi
+    if [[ -z "${ANTIGRAVITY_INSTALL_SHA256:-}" ]]; then
+      printf '%s\n' 'Warning: ANTIGRAVITY_INSTALL_SHA256 is unset; optional agy installation skipped.' >&2
+      return 0
+    fi
+    [[ "$ANTIGRAVITY_INSTALL_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || return 1
     agy_script="$(mktemp)" || return 1
     trap 'rm -f "$agy_script"' EXIT
     curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 \
       -fsSL -o "$agy_script" -- "$ANTIGRAVITY_INSTALL_URL" || return 1
-    if [[ -n "${ANTIGRAVITY_INSTALL_SHA256:-}" ]]; then
-      [[ "$ANTIGRAVITY_INSTALL_SHA256" =~ ^[[:xdigit:]]{64}$ ]] || return 1
-      printf '%s  %s\n' "$ANTIGRAVITY_INSTALL_SHA256" "$agy_script" | sha256sum -c - || return 1
-    fi
+    printf '%s  %s\n' "$ANTIGRAVITY_INSTALL_SHA256" "$agy_script" | sha256sum -c - || return 1
     bash "$agy_script" || return 1
   fi
-  if [[ -e "$HOME/.local/bin/agy" && ! -e /usr/local/bin/agy ]]; then
-    run_root ln -sf "$HOME/.local/bin/agy" /usr/local/bin/agy || return 1
-  fi
-  command -v agy >/dev/null 2>&1
+  expose_system_bins agy || return 1
 )
 
 if (( $# > 1 )) || [[ $# -eq 1 && "$1" != --post-create ]]; then
@@ -105,7 +109,7 @@ fi
 
 if ! has_pinned_uv; then
   run_root mkdir -p /opt/credit-os2-uv
-  run_root "$(command -v python3)" -m pip install --no-cache-dir --break-system-packages \
+  run_root "$(command -v python3.13 || command -v python3)" -m pip install --no-cache-dir --break-system-packages \
     --only-binary=:all: --upgrade --target /opt/credit-os2-uv "uv==$UV_VERSION"
   run_root ln -sf /opt/credit-os2-uv/bin/uv /usr/local/bin/uv
   run_root ln -sf /opt/credit-os2-uv/bin/uvx /usr/local/bin/uvx
@@ -116,9 +120,7 @@ if ! has_pinned_uv; then
   fi
 fi
 
-if [[ "$(gitleaks version 2>/dev/null | awk 'NR == 1 { sub(/^gitleaks version /, ""); sub(/^v/, ""); print }')" != "$GITLEAKS_VERSION" ]]; then
-  install_gitleaks
-fi
+install_gitleaks
 
 npm install --global fallow@3.51.0 @openai/codex @anthropic-ai/claude-code
 expose_system_bins python3.13 node npm npx fallow codex claude
