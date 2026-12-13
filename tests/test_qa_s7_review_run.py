@@ -130,6 +130,49 @@ def test_maturity(want, row, swap, options, caplog):
         assert result.reason == "Term Loan B: amount or unit is unreadable"
 
 
+_WALL_23 = "620;1240;1160;0;35;980|905;0;52;510;85;1230;1010;0;960;850;870;1090;515;705;480;555|40"
+
+
+_RC4_CASES = {
+    "named-subtotal": ("500;1000;1000;Subtotal=2000;Gross debt=2500", "3,550.1", "GBP", None),
+    "unnamed-subtotal": ("500;1000;1000;Term loans=2000;Gross debt=2500", "3,550.1", "GBP", None),
+    "nonadjacent": ("1500;Undrawn=500;1500;3000", "3,550.1", "GBP", None),
+    "rounded-total": ("1500;1500;3001", "3,550.1", "GBP", None),
+    "sum-without-total": ("500.0;500.0;1000.0;4000.0", "3,550.1", "GBP", "at least 5,000.0"),
+    "sum-equals-largest": ("1500.0;2500.0;4000.0", "3,550.1", "GBP", "at least 4,000.0"),
+    "lower-bound": ("1500.0;1500.0;3000.0", "2,900", "GBP", "at least 3,000.0"),
+    "subset-cap": (";".join(["400"] * 14), "3,000", "GBP", None),
+    "dollar-in-eur": ("$1,000 EUR", "3,550.1", "EUR", None),
+    "23-row-breach": (_WALL_23, "4,034", "USD", "4,035"),
+    "23-row-uncertain": (_WALL_23, "4,035", "USD", None),
+    "23-row-clean": (_WALL_23, "4,075", "USD", ""),
+}
+
+
+@pytest.mark.parametrize(
+    ("schedule", "liq", "currency", "want"), _RC4_CASES.values(), ids=_RC4_CASES
+)
+def test_rc4_maturity_bounds(schedule, liq, currency, want, caplog):
+    wall = ["## T3D.2", "|Instrument|Amount|Currency|Scale|Maturity Date|", "|---|---|---|---|---|"]
+    for cells, when in zip(schedule.split("|"), (EARLY, "2031-06-15", "")):
+        for cell in cells.split(";"):
+            name, sep, amount = cell.partition("=")
+            if not sep:
+                name, amount = f"Facility {len(wall)}", cell
+            wall.append(f"| {name} | {amount} | {currency} | million | {when} |")
+    h = _handoffs(maturity=1, liq=liq)
+    h["CP-2D"] = h["CP-2D"].replace("GBP m", f"{currency} m")
+    h["CP-3C"] = "\n".join(wall)
+    figures = (
+        (
+            f"Maturity profile scored 1 of 5; dated debt due within 24 months "
+            f"{want} {currency} m, from the Refinancing & LME module"
+        ),
+        f"Beginning accessible liquidity {liq} {currency} m, from the Liquidity module",
+    )
+    _check(rr.review(h, AS_OF), caplog, (MAT,) if want is None else (), figures if want else ())
+
+
 def test_missing_scorecard(caplog):
     _check(rr.review(_handoffs() | {"CP-2": ""}, AS_OF), caplog, (LIQ, MAT))
 

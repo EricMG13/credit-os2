@@ -8,7 +8,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, localcontext
+from itertools import combinations
 from pathlib import Path
+from typing import Literal
 
 from deploy_workflow import library_index as li
 from deploy_workflow import method_scripts as ms
@@ -25,6 +27,8 @@ _MEMO = re.compile(
     r"|combined|undrawn|unused|unutili[sz]ed|commitments?)\b"
 )
 _POWERS = {"units": 0, "k": 3, "m": 6, "bn": 9}
+_MAX_TOTAL_PARTS = 12
+_Window = Literal["inside", "uncertain", "later"]
 
 
 @dataclass(frozen=True)
@@ -74,7 +78,7 @@ def _item(text: str, ident: str, name: str, *columns: str) -> tuple[str, ...]:
 
 def _amount(cell: str, currency: str | None, scale: str | None) -> Decimal | None:
     codes = ms._CODE.findall(cell)
-    if "$" in codes and currency not in codes:
+    if "$" in codes and (currency != "USD" or "USD" not in codes):
         return None
     different_currency = any(ms.currency_of(code) != currency for code in codes if code != "$")
     if different_currency or ms.scale_of(cell) not in (None, scale):
@@ -84,41 +88,73 @@ def _amount(cell: str, currency: str | None, scale: str | None) -> Decimal | Non
     return Decimal(text.replace(",", "")) if re.fullmatch(rf"-?{_NUMBER}", text) else None
 
 
-def _placement(text: str, name: str, start: date, end: date) -> bool | None:
-    """True within the window, False uncertain, None outside."""
+@dataclass(frozen=True)
+class _Debt:
+    amount: Decimal
+    scale: str
+    window: _Window
+    drawn: bool
+
+    @property
+    def half_place(self) -> Decimal:
+        return Decimal("0.5").scaleb(int(self.amount.as_tuple().exponent))
+
+
+def _window(text: str, start: date, end: date) -> _Window:
     if not re.fullmatch(rf"(?i){_DATE}(?:(?:\s+(?:to|-)\s+|-|\s*[–—]\s*){_DATE})?", text):
-        return False
+        return "uncertain"
     try:
         first, last = date.fromisoformat(text[:10]), date.fromisoformat(text[-10:])
     except ValueError:
-        return False
+        return "uncertain"
     if end < first <= last:
-        return None
-    return start <= first <= last <= end and not _MEMO.search(name)
+        return "later"
+    return "inside" if start <= first <= last <= end else "uncertain"
 
 
-def _row_debt(row: tuple[str, ...], currency: str) -> tuple[str | None, str | None, Decimal | None]:
-    _, cell, row_currency, row_scale, _ = row
+def _read_debt(row: tuple[str, ...], currency: str, window: _Window) -> _Debt | None:
+    name, cell, row_currency, row_scale, _ = row
     code, unit = ms.currency_of(row_currency), ms.scale_of(row_scale)
     if code == currency and unit and (amount := _amount(cell, currency, unit)) is not None:
-        return code, unit, amount.scaleb(_POWERS[unit])
-    return code, unit, None
+        # A zero cannot turn one matching facility into a sum of two.
+        drawn = window == "inside" and amount > 0 and not _MEMO.search(name)
+        return _Debt(amount.scaleb(_POWERS[unit]), unit, window, drawn) if amount else None
+    if window == "later":
+        return None
+    if code and code != currency:
+        raise _Unread(f"{name}: maturity and liquidity currencies differ")
+    raise _Unread(f"{name or 'Unnamed instrument'}: amount or unit is unreadable")
 
 
-def _possible_totals(amounts: list[Decimal | None]) -> set[int]:
-    totals: set[int] = set()
-    indexed = list(enumerate(amounts))
-    for ordered in (indexed, reversed(indexed)):
-        prefixes: set[Decimal] = set()
-        prior = cumulative = Decimal(0)
-        for index, amount in ordered:
-            if amount is not None and amount > 0:
-                # A difference of prefixes is an adjacent sum. An equal neighbor is one row.
-                if amount != prior and cumulative - amount in prefixes:
-                    totals.add(index)
-                prefixes.add(cumulative)
-                prior, cumulative = amount, cumulative + amount
-    return totals
+def _looks_like_total(target: _Debt, pool: list[_Debt]) -> bool:
+    # Beyond 12 other rows, assume a possible total and skip the exponential search.
+    if len(pool) > _MAX_TOTAL_PARTS + 1:
+        return True
+    others = [(row.amount, row.half_place) for row in pool if row is not target]
+    target_half = target.half_place
+    return any(
+        abs(target.amount - sum(amount for amount, _ in parts))
+        <= target_half + sum(half for _, half in parts)
+        for size in range(2, len(others) + 1)
+        for parts in combinations(others, size)
+    )
+
+
+def _read_wall(rows: list[tuple[str, ...]], as_of: date, currency: str) -> tuple[list[_Debt], str]:
+    end = add_months(as_of, 24)
+    debts: list[_Debt] = []
+    gap = ""
+    for row in rows:
+        name, cell, _, _, when = row
+        window = _window(when, as_of, end)
+        text = ms._plain(cell).casefold()
+        blank = text.startswith(ms.GAP_WORDS) or ms._NULL_EXPLAINED.match(text)
+        if blank or ms.said_none(cell) or not re.search(r"\d", cell):
+            if window != "later":
+                gap = f"{name or 'Unnamed instrument'}: amount is not supplied"
+        elif debt := _read_debt(row, currency, window):
+            debts.append(debt)
+    return debts, gap
 
 
 def _maturities(
@@ -127,40 +163,27 @@ def _maturities(
     rows = _rows(handoff, "T3D.2", "Instrument", "Amount", "Currency", "Scale", "Maturity Date")
     if not rows:
         raise _Unread("T3D.2 has no maturity rows")
-    parsed = [_row_debt(row, currency) for row in rows]
-    totals = _possible_totals([amount for _, _, amount in parsed])
-    end = add_months(as_of, 24)
-    due = Decimal("0E9")  # retain the written precision when summing scaled amounts
-    negative = positive = Decimal(0)
-    scales: set[str] = set()
-    uncertain = gap = ""
-    for index, (name, cell, _, _, when) in enumerate(rows):
-        placement = _placement(when, name, as_of, end)
-        if placement is None:
-            continue
-        text = ms._plain(cell).casefold()
-        blank = text.startswith(ms.GAP_WORDS) or ms._NULL_EXPLAINED.match(text)
-        if blank or ms.said_none(cell) or not re.search(r"\d", cell):
-            gap = f"{name}: amount is not supplied"
-            continue
-        code, unit, amount = parsed[index]
-        if code and code != currency:
-            raise _Unread(f"{name}: maturity and liquidity currencies differ")
-        if unit is None or amount is None:
-            raise _Unread(f"{name or 'Unnamed instrument'}: amount or unit is unreadable")
-        if placement and amount > 0 and index not in totals:
-            due += amount
-            scales.add(unit)
-        elif amount:
-            negative += min(amount, Decimal(0))
-            positive += max(amount, Decimal(0))
-            uncertain = name or "unnamed instrument"
-    if due + negative > liquidity:
-        shown = next(iter(scales)) if len(scales) == 1 else scale
-        return f"{due.scaleb(-_POWERS[shown]):,f} {currency} {shown}"
-    if gap or due + positive > liquidity:
-        raise _Unread(gap or f"{uncertain}: maturity bounds straddle liquidity")
-    return None
+    debts, gap = _read_wall(rows, as_of, currency)
+    possible = [row for row in debts if row.window != "later"]
+    if not gap and sum(row.amount for row in possible if row.amount > 0) <= liquidity:
+        return None
+    # Above 13 rows, later maturities make chance matches for near-term debt too likely.
+    pool = debts if len(debts) <= _MAX_TOTAL_PARTS + 1 else possible
+    drawn = [row for row in possible if row.drawn]
+    kept = [row for row in drawn if not _looks_like_total(row, pool)]
+    largest = max(drawn, key=lambda row: row.amount, default=None)
+    if largest is not None and (gap or sum(row.amount for row in kept) < largest.amount):
+        kept = [largest]  # A single drawn row can establish a breach even if it is a total.
+    due = sum((row.amount for row in kept), Decimal("0E9"))  # Preserve written precision.
+    adjustments = sum(row.amount for row in possible if row.amount < 0)
+    if not kept or due + adjustments <= liquidity:
+        raise _Unread(
+            gap or "T3D.2: possible maturities exceed liquidity, but dated debt is inconclusive"
+        )
+    scales = {row.scale for row in kept}
+    shown = next(iter(scales)) if len(scales) == 1 else scale
+    lower_bound = "at least " if gap or len(kept) < len(drawn) else ""
+    return f"{lower_bound}{due.scaleb(-_POWERS[shown]):,f} {currency} {shown}"
 
 
 def _runway(level: int, handoffs: Mapping[str, str], _as_of: date) -> Contradiction | None:
