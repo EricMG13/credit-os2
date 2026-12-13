@@ -158,6 +158,7 @@ _RC4_CASES = {
     "gap-prevents-summing": ("1500;Missing=;3000", "3,550.1", "GBP", None),
     "gap-with-possible-total": ("2000;Missing=;Both=4000|2000", "3,550.1", "GBP", None),
     "gap-keeps-single-drawn": ("4000;Missing=", "3,550.1", "GBP", "at least 4,000"),
+    "gap-keeps-largest": ("4000;Missing=;1500", "3,550.1", "GBP", "at least 4,000"),
     "nested-possible-totals": ("500;1000;1500;1500;3000", "2,900", "GBP", None),
     "unreadable-later-amount": ("4000|~60", "3,550.1", "GBP", "4,000"),
     "13-rows-search-later": (_WALL_13, "3,000", "GBP", None),
