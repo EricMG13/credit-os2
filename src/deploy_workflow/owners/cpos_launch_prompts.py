@@ -571,14 +571,12 @@ FORECAST_BLOCK = (
     "`upside_drivers` and `downside_drivers` are your own upside and downside cases: each holds "
     "only the drivers that differ from base, in the same driver form (every other driver is "
     "inherited from base), or null when you set no such case. "
-    "`facilities`: state it when CP-1 prints the debt facilities' balances and rate "
-    "terms, otherwise null. Rows: "
+    "`facilities`: null unless CP-1 prints balances and rate terms. Rows: "
     '`{"name", "balance", "fixed_rate_pct", "spread_pct", "floor_pct", "reference_rate", '
     '"annual_amortisation", "maturity", "treatment", "undrawn"}`. `balance` is in the block\'s '
-    "unit and `fixed_rate_pct`, "
-    "`spread_pct` and `floor_pct` are percents, each copied exactly as CP-1 prints it; CP-1 must "
-    'print each rate with its % sign (a 9.500% coupon is "9.500"). A fixed-rate facility states '
-    "`fixed_rate_pct` and null for the other rate fields; a floating-rate facility states "
+    'unit. Copy rates with a % sign exactly as CP-1 prints them, omitting % (9.500% is "9.500"). '
+    'Write spreads or floors stated in bps as percents (325 bps is "3.25"). A fixed rate uses '
+    "`fixed_rate_pct` and null for the other rate fields. A floating rate uses "
     "`spread_pct`, `floor_pct` or null, and `reference_rate`, three annual assumed rates "
     "as decimal fractions "
     '(4% is "0.04"); that rate (or the floor, when higher) plus the spread must be between 0% '
