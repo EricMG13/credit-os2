@@ -1,0 +1,22 @@
+{
+  "name": "credit-os2-cloud",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/sshd:1": {},
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "3.13.15"
+    },
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "24"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "containerEnv": {
+    "UV_CACHE_DIR": "/var/cache/credit-os2/uv",
+    "npm_config_cache": "/var/cache/credit-os2/npm",
+    "PLAYWRIGHT_BROWSERS_PATH": "/var/cache/credit-os2/ms-playwright"
+  },
+  "updateContentCommand": "bash .devcontainer/post-create.sh",
+  "postCreateCommand": "bash .devcontainer/post-create.sh --post-create",
+  "remoteUser": "vscode"
+}
