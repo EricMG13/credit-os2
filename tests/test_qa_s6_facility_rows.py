@@ -10,6 +10,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from deploy_workflow.credit_os import store
 from deploy_workflow.owners import cpos_forecast
 from deploy_workflow.owners.cpos_launch import _forecast_issues
 from tests.test_cpos_launch import _built_instruction
@@ -794,3 +795,121 @@ def test_untreated_answer_with_omitted_maturity_preserves_each_file():
         "calculation.json": "ec7fc9a688a02a1db68265d6081f4c8b4f8ce3248169978dc6a74165b50184ca",
         "quarter.md": "2ebd4cd19a8d654820261be9ed74bfecc81da5ebf89b39fbc2d963434a49e74f",
     }
+
+
+NO_FACILITY_LIMIT = (
+    "The forecast carries no facility detail: no facility's maturity, repayment or undrawn "
+    "expiry is reflected in its debt, interest or liquidity."
+)
+UNCHECKED_INTEREST_LIMIT = "The downside's interest was not checked against the stress case."
+OMITTED_REVOLVER = (
+    "South Revolver matures on 2027-09-30, inside the forecast, and is not a stated facility: "
+    "its debt is not repaid here, and no undrawn amount of it is removed from accessible liquidity."
+)
+
+
+def _s6e_answer(schema=2, *, stated=False, declined=False):
+    facilities = [_facility(NAME, 20, "6.00", MATURITY, treatment="refinanced", undrawn=30)]
+    document = json.loads(_block(facilities).split("```json\n", 1)[1].split("\n```", 1)[0])
+    document.update(
+        schema_version=f"cpos-forecast-inputs/{schema}",
+        facilities=facilities if stated else None,
+        currency="USD",
+        scale=1,
+        downside_shock={
+            "ebitda_decline": "0.10",
+            "rate_increase": "0",
+            "rate_increase_base": "36",
+        },
+        scope_limits=[UNCHECKED_INTEREST_LIMIT],
+    )
+    if declined:
+        for driver in document["base_drivers"].values():
+            driver["values"] = [None] * 3
+        document["downside_shock"] = None
+    # At 6% on 600, interest is 36 in every year. Base EBITDA of 300 less interest,
+    # 100 tax and working capital, and 40 capex yields 124 each year; downside yields 94.
+    tables = """## Findings
+
+### T2H.4 Forecast cash flow
+
+| Period | Case | FCF (USD m) |
+| --- | --- | --- |
+| FY2026 | Base | 124 |
+| FY2027 | Base | 124 |
+| FY2028 | Base | 124 |
+| FY2026 | Downside | 94 |
+| FY2027 | Downside | 94 |
+| FY2028 | Downside | 94 |
+
+### T2H.5 Forecast debt and cash
+
+| Period | Case | Interest (USD m) | Closing debt / cash (USD m) |
+| --- | --- | --- | --- |
+| FY2026 | Base | 36 | 600 / 224 |
+| FY2027 | Base | 36 | 600 / 348 |
+| FY2028 | Base | 36 | 600 / 472 |
+| FY2026 | Downside | 36 | 600 / 194 |
+| FY2027 | Downside | 36 | 600 / 288 |
+| FY2028 | Downside | 36 | 600 / 382 |
+
+### T2H.6 Forecast credit metrics
+
+| Period | Case | Gross / net leverage (x) | Coverage (x) |
+| --- | --- | --- | --- |
+| FY2026 | Base | 2.00x / 1.25x | 8.33x |
+| FY2027 | Base | 2.00x / 0.84x | 8.33x |
+| FY2028 | Base | 2.00x / 0.43x | 8.33x |
+| FY2026 | Downside | 2.22x / 1.50x | 7.50x |
+| FY2027 | Downside | 2.22x / 1.16x | 7.50x |
+| FY2028 | Downside | 2.22x / 0.81x | 7.50x |
+
+"""
+    return (
+        f"{tables}### Forecast inputs (machine-readable)\n\n```json\n{json.dumps(document)}\n```\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "debt_table",
+    ["", _maturity_register((OTHER, MATURITY), (LATEST, MATURITY))],
+    ids=["without-debt-table", "with-maturing-debt"],
+)
+def test_s6e_published_v2_without_facilities_discloses_scope_once(debt_table):
+    answer = _s6e_answer()
+    files = _files(answer, _cp1() + debt_table)
+    assert files["forecast.md"] == answer.encode()
+    limits = json.loads(files["forecast_exact.json"])["scope_limits"]
+    assert limits.count(NO_FACILITY_LIMIT) == 1
+    assert limits.index(UNCHECKED_INTEREST_LIMIT) < limits.index(NO_FACILITY_LIMIT)
+    assert OMITTED_REVOLVER not in limits
+    grid, problem = store.read_cashflow(files, None)
+    assert problem is None
+    assert grid["limits"].count(NO_FACILITY_LIMIT) == 1
+
+
+def test_s6e_v1_without_facilities_preserves_each_file():
+    cp1 = _cp1() + _maturity_register((OTHER, MATURITY), (LATEST, MATURITY))
+    files = _files(_s6e_answer(1), cp1)
+    # Recorded on 4a7f5deac before changing production code.
+    assert {name: hashlib.sha256(data).hexdigest() for name, data in files.items()} == {
+        "annual.md": "bf2c5e0137d114eb491b7ab378cc0e3cf9dc59cd730b8cb2011fdd631cce89ff",
+        "forecast.md": "02f44beef23bd66bc08e8e9f3cfec24b8a75bc4cdddac692ab31dd913f0a5971",
+        "forecast_exact.json": "23ab10ea0d0a12d1543c10325020f8fcbf59449e114dc2a863e8138e446fabcb",
+        "calculation.json": "32b1663561bfa24251be809b3eb0e405f6990a0ffaa8ef545b0d6fddacbc97ae",
+        "quarter.md": "2ebd4cd19a8d654820261be9ed74bfecc81da5ebf89b39fbc2d963434a49e74f",
+    }
+
+
+def test_s6e_v2_with_a_treated_facility_keeps_the_specific_omission():
+    row = LATEST.replace("4.00%", "6.00%")
+    cp1 = _cp1() + _maturity_register((row, MATURITY), (OTHER, MATURITY))
+    limits = _exact(_s6e_answer(stated=True), cp1)["scope_limits"]
+    assert NO_FACILITY_LIMIT not in limits
+    assert [line for line in limits if "South Revolver" in line] == [OMITTED_REVOLVER]
+
+
+def test_s6e_declined_v2_does_not_publish_a_forecast():
+    cp1 = _cp1() + _maturity_register((OTHER, MATURITY))
+    with pytest.raises(ValueError, match="no forecast drivers, so no forecast was computed"):
+        _files(_s6e_answer(declined=True), cp1)
