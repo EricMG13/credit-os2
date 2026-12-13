@@ -26,13 +26,12 @@ type VerticalTypes = "line";
 type TabTypeColors<T> = T extends "horizontal" ? HorizontalTypes : VerticalTypes;
 type TabType = HorizontalTypes | VerticalTypes;
 
-// Styles for different types of tab
-// The selected tab is told by its action colour and its 2px line. Hover changes the text colour
-// alone, to a darker neutral, so a hovered tab never reads as a second selected one (D-27).
+// The Motion marker draws the selected underline. Vertical tabs use their own border.
+// Hover changes only the text colour of an unselected tab (D-27).
 const getTabStyles = ({ isFocusVisible, isSelected, isHovered }: AriaTabRenderProps) => {
   const state = cx(
     isFocusVisible && "outline-2 -outline-offset-2",
-    isSelected && "border-fg-brand-primary_alt text-brand-secondary",
+    isSelected && "text-brand-secondary",
     isHovered && !isSelected && "text-secondary",
   );
   return {
@@ -40,7 +39,11 @@ const getTabStyles = ({ isFocusVisible, isSelected, isHovered }: AriaTabRenderPr
       "relative rounded-none border-b-2 border-b-transparent outline-focus-ring",
       state,
     ),
-    line: cx("rounded-none border-l-2 border-transparent outline-focus-ring", state),
+    line: cx(
+      "rounded-none border-l-2 border-transparent outline-focus-ring",
+      state,
+      isSelected && "border-fg-brand-primary_alt",
+    ),
   };
 };
 
