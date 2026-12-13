@@ -2553,13 +2553,7 @@ for (const [channel, brand, envName] of browserCases) {
       await page.goto(service.endpoint);
       const run = await submit(page, `${channel}-s7`);
       await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s7`, run);
-      const rec = await checkS7Review({
-        context,
-        endpoint: service.endpoint,
-        run,
-        artifacts,
-        channel,
-      });
+      const rec = await checkS7Review(context, service.endpoint, run, `${artifacts}/${channel}`);
       guard.assertOffline();
       await writeFile(path.join(artifacts, `${channel}-s7.json`), JSON.stringify({ run, rec }));
     } finally {

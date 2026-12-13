@@ -671,8 +671,8 @@ function Deliverables({
                 caption="Excel model workbook filled from this run"
                 action="Download Excel workbook · XLSX"
               />
+              <CreditSnapshotReview review={review} className="mt-0" />
             </a>
-            <CreditSnapshotReview review={review} />
           </li>
         )}
         {printOptions.map(({ id, name }) => (

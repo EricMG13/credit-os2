@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { cx } from "@/utils/cx";
 
-/** The JSON form of `deploy_workflow.recommendation_review.Review` the service sends. */
 export type Review = {
   label: string;
   ran: boolean;
@@ -9,13 +8,12 @@ export type Review = {
 };
 
 const REVIEW_CHIP =
-  "cs-num inline-flex min-h-6 max-w-full items-center rounded-ds-full border border-warning-edge bg-warning-fill px-2.5 py-0.5 text-caption font-medium text-warning-text wrap-anywhere";
+  "cs-num inline-flex justify-self-start min-h-6 max-w-full items-center rounded-ds-full border border-warning-edge bg-warning-fill px-2.5 py-0.5 text-caption font-medium text-warning-text wrap-anywhere";
 
 const isReview = (value: unknown): value is Review =>
   Array.isArray((value as Partial<Review> | null)?.contradictions);
 
-/** The run's D666 cross-check, or undefined while it loads, when it is not asked for or when the
- * service cannot give it: the proposal then carries no new mark, and the service logs why. */
+/** The run's D666 cross-check; undefined while loading, unasked, or when the service has none. */
 export function useRecommendationReview(folder: string, available: boolean): Review | undefined {
   const [found, setFound] = useState<{ folder: string; review: Review } | undefined>();
   useEffect(() => {
@@ -24,12 +22,10 @@ export function useRecommendationReview(folder: string, available: boolean): Rev
     const url = `/connected/deliverables/${encodeURIComponent(folder)}/recommendation-review.json`;
     fetch(url, { cache: "no-store", signal: controller.signal })
       .then((res) => (res.ok ? res.json() : undefined))
-      .then(
-        (body: unknown) => {
-          if (isReview(body)) setFound({ folder, review: body });
-        },
-        () => undefined,
-      );
+      .then((body: unknown) => {
+        if (isReview(body)) setFound({ folder, review: body });
+      })
+      .catch(() => undefined);
     return () => {
       controller.abort();
     };
@@ -37,8 +33,7 @@ export function useRecommendationReview(folder: string, available: boolean): Rev
   return available && found?.folder === folder ? found.review : undefined;
 }
 
-/** The label and both figures of every contradiction; nothing when there is none or the check did
- * not run. */
+/** The label and both figures of each contradiction; nothing when none or the check did not run. */
 export function CreditSnapshotReview({
   review,
   className,

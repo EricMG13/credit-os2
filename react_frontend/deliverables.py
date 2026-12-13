@@ -9,9 +9,9 @@ import math
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -317,28 +317,13 @@ def reply(
     )
 
 
-def route(
-    path: str,
-    layout: Layout,
-    folder_pattern: re.Pattern[str],
-    scope: Callable[[], dict[str, Any] | None],
-) -> http_base.Reply | None:
-    """The reply to a request for one of a run's deliverables, None for any other path."""
-    if match := SNAPSHOT.fullmatch(path):
-        return reply(match, layout, folder_pattern, scope())
-    if match := REVIEW.fullmatch(path):
-        return review_reply(match, layout, folder_pattern, scope())
-    return None
-
-
 def review_reply(
     match: re.Match[str],
     layout: Layout,
     folder_pattern: re.Pattern[str],
     snapshot: dict[str, Any] | None,
 ) -> http_base.Reply:
-    """The D666 cross-check of the run's proposed recommendation. The reason a check did not run
-    names files and modules, which only Evidence draws, so it is logged and not sent."""
+    """The D666 cross-check; the reason it did not run names files, so it is logged, not sent."""
     folder, _ = artifacts.admitted(match[1], folder_pattern, snapshot)
     path = layout.engine / "runs" / folder
     if not _plain_folder(path):
@@ -349,8 +334,7 @@ def review_reply(
         "label": result.label,
         "ran": result.ran,
         "contradictions": [
-            {"factor": c.factor, "level": c.level, "figures": list(c.figures)}
-            for c in result.contradictions
+            {**asdict(c), "figures": list(c.figures)} for c in result.contradictions
         ],
     }
     return http_base.Reply(200, body, {"Cache-Control": "no-store"})

@@ -1,7 +1,5 @@
-"""The D666 cross-check of a proposed recommendation: CP-2's Liquidity and Maturity profile levels
-against CP-2D's runway and liquidity and CP-3C's maturities. It reads the handoffs as written,
-changes no score and recomputes no recommendation; a contradiction only labels the proposal
-`proposed · to review` and shows both figures."""
+"""The D666 cross-check: CP-2's Liquidity and Maturity profile levels against CP-2D's runway and
+liquidity and CP-3C's maturities. It changes no score; a contradiction only labels the proposal."""
 
 from __future__ import annotations
 
@@ -49,7 +47,7 @@ class Review:
 
 
 class _Unread(ValueError):
-    """The handoff does not state what a check needs; the sentence says what is missing."""
+    """The handoff does not state what a check needs."""
 
 
 def _cell(row: list[str], head: list[str], name: str) -> str:
@@ -85,19 +83,12 @@ def _levels(handoff: str) -> dict[str, int | None]:
 
 
 def _row(handoff: str, ident: str, name: str) -> tuple[list[str], list[str]]:
-    """The header and the one row of CP-2D's register ``ident`` whose first cell is ``name``."""
+    """CP-2D's register ``ident``: its header and the one row whose first cell is ``name``."""
     head, rows = _table(handoff, ident, "CP-2D")
     hits = [r for r in rows if r and bare(r[0]).casefold() == name.casefold()]
     if len(hits) != 1:
         raise _Unread(f"CP-2D: {ident} has {len(hits)} {name} rows")
     return head, hits[0]
-
-
-def _runway(handoff: str) -> tuple[Decimal, str] | None:
-    """CP-2D's Months to Empty result and its text; None when it is not a number."""
-    head, row = _row(handoff, "T2E.6", "Months to Empty")
-    text = bare(_cell(row, head, "Result"))
-    return (Decimal(text), text) if _NUMBER.fullmatch(text) else None
 
 
 def _liquidity(handoff: str) -> tuple[Decimal, str]:
@@ -119,9 +110,8 @@ def _unit(text: str) -> str | None:
 
 
 def _maturities(handoff: str, as_of: date) -> tuple[Decimal, int, str | None]:
-    """The sum of CP-3C's amounts maturing from ``as_of`` to 24 months on, their decimal places and
-    their one unit (None when no row is counted); it raises `_Unread` when a counted row's unit,
-    amount or date is not readable or the units differ."""
+    """The sum of CP-3C's amounts maturing within 24 months of ``as_of``, its decimal places and
+    the one unit (None when no row counts); `_Unread` when a row or the units are unreadable."""
     head, rows = _table(handoff, "T3D.2", "CP-3C")
     end = _plus_months(as_of, _WINDOW_MONTHS)
     total, places, units = Decimal(0), 0, set()
@@ -147,11 +137,12 @@ def _liquidity_check(levels: Mapping[str, int | None], cp2d: str) -> Contradicti
     level = levels.get("Liquidity")
     if level not in _STRONG_OR_GOOD:
         return None
-    runway = _runway(cp2d)
-    if runway is None or runway[0] >= _RUNWAY_MONTHS:
+    head, row = _row(cp2d, "T2E.6", "Months to Empty")
+    text = bare(_cell(row, head, "Result"))
+    if not _NUMBER.fullmatch(text) or Decimal(text) >= _RUNWAY_MONTHS:
         return None
     return Contradiction(
-        "Liquidity", level, (f"CP-2 Liquidity level {level}", f"CP-2D Months to Empty {runway[1]}")
+        "Liquidity", level, (f"CP-2 Liquidity level {level}", f"CP-2D Months to Empty {text}")
     )
 
 
@@ -193,18 +184,18 @@ def review(handoffs: Mapping[str, str], as_of: date) -> Review:
     skipped: list[str] = []
     try:
         levels = _levels(handoffs["CP-2"])
-        for name, check in (
-            ("Liquidity", partial(_liquidity_check, levels, handoffs["CP-2D"])),
-            ("Maturity profile", partial(_maturity_check, levels, handoffs, as_of)),
-        ):
-            try:
-                hit = check()
-            except _Unread as error:
-                skipped.append(f"{name}: {error}")
-            else:
-                found.extend([hit] if hit else [])
     except _Unread as error:
         return _not_run(str(error))
+    for name, check in (
+        ("Liquidity", partial(_liquidity_check, levels, handoffs["CP-2D"])),
+        ("Maturity profile", partial(_maturity_check, levels, handoffs, as_of)),
+    ):
+        try:
+            hit = check()
+        except _Unread as error:
+            skipped.append(f"{name}: {error}")
+        else:
+            found.extend([hit] if hit else [])
     if skipped:
         _LOG.warning("recommendation review did not run a check: %s", "; ".join(skipped))
     return Review(True, tuple(found), "")

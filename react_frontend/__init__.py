@@ -458,10 +458,10 @@ def _connected_report_reply(
     if match := artifacts.GRAPH.fullmatch(path):
         snapshot = _admitted_scope(layout, None)
         return artifacts.reply(match, layout.engine / "runs", REPORT_FOLDER, snapshot)
-    if deliverable := deliverables.route(
-        path, layout, REPORT_FOLDER, lambda: _admitted_scope(layout, None)
-    ):
-        return deliverable
+    if match := deliverables.SNAPSHOT.fullmatch(path) or deliverables.REVIEW.fullmatch(path):
+        snapshot = _admitted_scope(layout, None)
+        serve = deliverables.review_reply if match.re is deliverables.REVIEW else deliverables.reply
+        return serve(match, layout, REPORT_FOLDER, snapshot)
     if match := portfolio.PORTFOLIO.fullmatch(path):
         snapshot = _admitted_scope(layout, None)
         basis = portfolio.attested(layout.runs, match[1], snapshot)

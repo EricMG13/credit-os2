@@ -208,10 +208,10 @@ it("synthetic Example Credit as of 2025-02-04 opens the applicable purpose tile 
   });
   expect(screen.getByRole("button", { name: /Earnings Update.*Open print dialog/ })).toHaveFocus();
   expect(window.location.pathname).toBe(address);
-  // The run's snapshot is read once; the Credit Snapshot tile also asks for its review (S7).
-  expect(
-    fetch.mock.calls.filter((call: unknown[]) => String(call[0]).includes("/connected/snapshot")),
-  ).toHaveLength(1);
+  const snapshotReads = fetch.mock.calls.filter((call: unknown[]) =>
+    String(call[0]).includes("/snapshot"),
+  );
+  expect(snapshotReads).toHaveLength(1); // the tile's review (S7) is the other fetch
   window.history.forward();
   await waitFor(() => {
     expect(window.location.hash).toBe("#export/earnings-update");
