@@ -776,6 +776,14 @@ def _with_copy_number(text: str, number: int, suffix: str = "") -> str:
     return f"{base} ({number}){text[len(base) :]}"
 
 
+def _is_proposal_status(spec: _Put) -> bool:
+    return (
+        spec.kind == FORMULA
+        and spec.column == "Status"
+        and spec.block in (fx.RECOMMENDATION, CAPITAL)
+    )
+
+
 class _Page:
     """One sheet being written: the cells, their heights, and the Sources rows they add."""
 
@@ -828,11 +836,7 @@ class _Page:
     def _height_text(self, spec: _Put) -> str:
         """The text a cell shows for row height, including a proposal review tag or a mirrored
         `Recommendation` weight warning."""
-        if (
-            spec.kind == FORMULA
-            and spec.column == "Status"
-            and spec.block in (fx.RECOMMENDATION, CAPITAL)
-        ):
+        if _is_proposal_status(spec):
             label = self.book.snapshot.proposal_label
             return "" if label == "proposed" else label
         if (
@@ -920,6 +924,13 @@ class _Page:
                 notes.insert(0, item.basis)
         if spec.kind == snap.ANALYST and (spec.block, spec.column) == RATING_CELL:
             notes.append(NOT_ENTERED)  # RD51(b), RD8: the analyst cell says why it is empty
+        snapshot = self.book.snapshot
+        if (
+            snapshot.proposal_note
+            and snapshot.proposal_label == "proposed · to review"
+            and _is_proposal_status(spec)
+        ):
+            notes.append(snapshot.proposal_note)
         if notes:
             held = [] if first.comment is None else [first.comment.text]
             self._comment(first, "\n".join([*held, *notes]))

@@ -48,6 +48,10 @@ class Review:
     def label(self) -> str:
         return "proposed · to review" if self.contradictions else "proposed"
 
+    @property
+    def note(self) -> str:
+        return "\n".join(figure for item in self.contradictions for figure in item.figures)
+
 
 class _Unread(ValueError):
     """The handoff does not establish the result of a check."""

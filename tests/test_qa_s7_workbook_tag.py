@@ -15,6 +15,7 @@ from test_qa_s7_recommendation_review import LOGGER, _handoffs
 
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow.recommendation_review import review_handoffs
 from react_frontend.deliverables import _run_fingerprint
 
 REVIEW_FORMULAS = (
@@ -32,6 +33,14 @@ ORIGINAL_FORMULAS = (
     '=IF(Snapshot!$AO$27="","",IF(Snapshot!$AU$27<>"","confirmed","proposed"))',
 )
 STATUS = ("AG6", "AG7", "AG8", "AS27", "AS29", "AS31", "AS33", "AS35")
+LIQUIDITY_FIGURES = ("Liquidity scored 2 of 5", "11 months to empty, from the Liquidity module")
+MATURITY_FIGURES = (
+    (
+        "Maturity profile scored 1 of 5; dated debt due within 24 months 4,000.0 GBP m, "
+        "from the Refinancing & LME module"
+    ),
+    "Beginning accessible liquidity 3,550.1 GBP m, from the Liquidity module",
+)
 SNAPSHOT_REFERENCE = re.compile(r'"(?:[^"]|"")*"|Snapshot!(\$[A-Z]+\$\d+)(?::(\$[A-Z]+\$\d+))?')
 
 
@@ -60,9 +69,48 @@ def _formulas(book):
     return tuple(book["Snapshot"][address].value for address in ("AG6", "AS27"))
 
 
-def _maturity_case(run):
-    handoffs = _handoffs(liquidity=3, runway="11", maturity=1, near="1,500.0", late="2,500.0")
+def _maturity_case(run, liquidity=3):
+    handoffs = _handoffs(
+        liquidity=liquidity, runway="11", maturity=1, near="1,500.0", late="2,500.0"
+    )
     return replace(run, handoffs=run.handoffs | {m: text.encode() for m, text in handoffs.items()})
+
+
+def _comment_text(cell):
+    return cell.comment.text if cell.comment is not None else None
+
+
+def _status_comments(book):
+    return {
+        (block, row): _comment_text(book[sheet][address])
+        for sheet, address, kind, block, row, column, *_ in book["Sources"].iter_rows(
+            min_row=2, values_only=True
+        )
+        if sheet == "Snapshot"
+        and kind == "formula"
+        and column == "Status"
+        and block in ("Recommendation", "Capital structure")
+    }
+
+
+@pytest.mark.parametrize(
+    ("case", "figures"),
+    [
+        ("liquidity", LIQUIDITY_FIGURES),
+        ("maturity", MATURITY_FIGURES),
+        ("both", LIQUIDITY_FIGURES + MATURITY_FIGURES),
+    ],
+)
+def test_d667_status_comments_show_the_written_contradiction_figures(run, case, figures):
+    if case != "liquidity":
+        run = _maturity_case(run, liquidity=2 if case == "both" else 3)
+    comments = _status_comments(_workbook(snap.gather(run)))
+    assert sum(block == "Recommendation" for block, _ in comments) == 3
+    assert sum(block == "Capital structure" for block, _ in comments) == 5
+    assert list(comments.values()) == ["\n".join(figures)] * 8
+    review = review_handoffs(run.handoffs, run.as_of)
+    page_figures = tuple(figure for item in review.contradictions for figure in item.figures)
+    assert all(comment.splitlines() == list(page_figures) for comment in comments.values())
 
 
 def test_d911_maturity_only_contradiction_labels_both_status_formulas(run):
@@ -152,6 +200,8 @@ def test_d911_only_eight_status_cells_and_their_source_copies_change(run, disput
         assert (old[0], *old[2:9], *old[10:]) == (sheet, *new[2:9], *new[10:])
         old_cell, new_cell = original[sheet][old[1]], disputed[sheet][address]
         assert old_cell.number_format == new_cell.number_format
+        if sheet != "Snapshot" or address not in STATUS:
+            assert _comment_text(old_cell) == _comment_text(new_cell), (block, new[4], column)
         listed_before[sheet].add(old[1])
         listed_after[sheet].add(address)
         if kind != "formula":
@@ -229,7 +279,11 @@ def test_d911_original_formula_when_no_contradiction(run, case, caplog):
         run = replace(run, handoffs=handoffs)
     else:
         run = _twelve_months(run)
-    assert _formulas(_workbook(snap.gather(run))) == ORIGINAL_FORMULAS
+    book = _workbook(snap.gather(run))
+    assert _formulas(book) == ORIGINAL_FORMULAS
+    comments = _status_comments(book)
+    assert len(comments) == 8
+    assert all(comment is None for comment in comments.values())
     review_logs = [r.getMessage() for r in caplog.records if r.name == LOGGER]
     if case == "no liquidity handoff":
         assert len(review_logs) == 1
