@@ -321,6 +321,50 @@ it("closes the agreed group when it holds more than twenty checks", () => {
   expect(groupOf("agreed").trigger).toHaveAttribute("aria-expanded", "true");
 });
 
+it("stretches the not checked heading and extends its button target over the hint", () => {
+  render(<ScriptChecks records={mixed} />);
+  const heading = screen.getByRole("heading", { level: 4, name: "not checked · 1" });
+  const trigger = within(heading).getByRole("button");
+  const hint = screen.getByText(/the reason for each is inside/u);
+
+  expect(heading.textContent).toBe("not checked · 1");
+  expect.soft(heading).toHaveClass("w-full");
+  expect.soft(heading.parentElement).toHaveClass("relative");
+  expect.soft(trigger).toHaveClass("after:absolute", "after:inset-0");
+  expect.soft(hint).toHaveClass("pointer-events-none");
+  expect(trigger).toHaveAccessibleDescription(hint.textContent);
+});
+
+it.each([
+  [20, 21, true, false],
+  [21, 20, false, true],
+])("resyncs the agreed group when the count changes from %i to %i", (from, to, was, now) => {
+  const many = Array.from({ length: 21 }, (_, index) => bare("agreed", `R${String(index)}`));
+  const { rerender } = render(
+    <ScriptChecks records={[{ ...record, outcomes: many.slice(0, from) }]} />,
+  );
+  expect(groupOf("agreed").trigger).toHaveAttribute("aria-expanded", String(was));
+
+  rerender(<ScriptChecks records={[{ ...record, outcomes: many.slice(0, to) }]} />);
+
+  expect(groupOf("agreed").trigger).toHaveAttribute("aria-expanded", String(now));
+});
+
+it("keeps a user's agreed-group toggle when the default stays the same", () => {
+  const agreed = { ...record, outcomes: [bare("agreed", "A1")] };
+  const { rerender } = render(<ScriptChecks records={[agreed]} />);
+  fireEvent.click(groupOf("agreed").trigger);
+  expect(groupOf("agreed").trigger).toHaveAttribute("aria-expanded", "false");
+
+  rerender(
+    <ScriptChecks
+      records={[{ ...agreed, outcomes: [...agreed.outcomes, bare("agreed", "A2")] }]}
+    />,
+  );
+
+  expect(groupOf("agreed").trigger).toHaveAttribute("aria-expanded", "false");
+});
+
 it.each(["not checked", "agreed", "disagreed"])(
   "uses the shared disclosure panel for the uncapped %s outcome group (D646)",
   (status) => {

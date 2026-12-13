@@ -29,15 +29,16 @@ function OutcomeGroup({
   status,
   modules,
   count,
+  defaultOpen,
   pathway,
 }: {
   status: string;
   modules: readonly ModuleOutcomes[];
   count: number;
+  defaultOpen: boolean;
   pathway?: string | null;
 }) {
-  const open = status !== "not checked" && (status !== "agreed" || count <= OPEN_AGREED);
-  const [expanded, setExpanded] = useState(open);
+  const [expanded, setExpanded] = useState(defaultOpen);
   const panelId = useId();
   const hintId = status === "not checked" ? `${panelId}-hint` : undefined;
   const held = modules.flatMap(([id, outcomes]) => {
@@ -46,8 +47,8 @@ function OutcomeGroup({
   });
   return (
     <section className="cs-mod-well min-w-0 rounded-ds-md border border-border-hairline">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
-        <h4 className={hintId ? undefined : "w-full"}>
+      <div className="relative flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
+        <h4 className="w-full">
           <button
             type="button"
             aria-expanded={expanded}
@@ -56,7 +57,7 @@ function OutcomeGroup({
             onClick={() => {
               setExpanded((current) => !current);
             }}
-            className="group flex min-h-8 w-full cursor-pointer items-center gap-3 rounded-ds-md text-left outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
+            className="group flex min-h-8 w-full cursor-pointer items-center gap-3 rounded-ds-md text-left outline-focus-ring after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
           >
             <span className="cs-severity-ink text-h4 font-medium text-text-primary">
               <CheckStatusMark status={status} glyphOnly />
@@ -71,7 +72,7 @@ function OutcomeGroup({
           </button>
         </h4>
         {hintId && (
-          <p id={hintId} className="text-small text-text-secondary">
+          <p id={hintId} className="pointer-events-none text-small text-text-secondary">
             {count === 1 ? "1 item" : `${String(count)} items`} without a completed script check;
             the reason for each is inside
           </p>
@@ -115,15 +116,19 @@ function Outcomes({
       <ModuleOutcomeTable modules={modules} statuses={statuses} pathway={pathway} />
       {[...counts]
         .sort(([a], [b]) => byAttention(a, b))
-        .map(([status, n]) => (
-          <OutcomeGroup
-            key={status}
-            status={status}
-            modules={modules}
-            count={n}
-            pathway={pathway}
-          />
-        ))}
+        .map(([status, n]) => {
+          const defaultOpen = status !== "not checked" && (status !== "agreed" || n <= OPEN_AGREED);
+          return (
+            <OutcomeGroup
+              key={`${status}:${String(defaultOpen)}`}
+              status={status}
+              modules={modules}
+              count={n}
+              defaultOpen={defaultOpen}
+              pathway={pathway}
+            />
+          );
+        })}
     </>
   );
 }
