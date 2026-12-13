@@ -1677,12 +1677,20 @@ def _fidelity_problem(
     )
 
 
-def _figure_key(figure: _Figure) -> tuple[str, bool, str | None, str | None]:
+def _repair_currency(written: str) -> str:
+    code = _CURRENCY_CODES.get(written.casefold(), written.upper())
+    return _DOLLAR_CODES.get(code, code.removesuffix("$") if len(code) == 4 else code)
+
+
+def _figure_key(figure: _Figure) -> tuple[Decimal, bool, str | None, str | None]:
     written = figure.currency or ""
     code = _DOLLAR_CODES.get(written, figure.currency)
     if code == written and len(written) == 4 and written.endswith("$") and written[:3].isalpha():
         code = written[:3]  # An ISO code before the dollar sign (`CAD$`) is that code.
-    return figure.number, figure.negative, figure.unit, code
+    unit = figure.unit
+    power = _SCALE_EXP.get(unit or "")
+    value = Decimal(f"{figure.number}e{power or 0}")
+    return value, figure.negative, unit if power is None else "amount", code
 
 
 def _is_percent_of(figure: _Figure, held: list[_Figure]) -> bool:
@@ -1695,56 +1703,27 @@ def _is_percent_of(figure: _Figure, held: list[_Figure]) -> bool:
     )
 
 
+_REPAIR_CURRENCY = _CURRENCY_BEFORE.pattern.removesuffix(r"\s?$") + r"(?![A-Za-z])"
+_CELL_CURRENCIES = re.compile(rf"(?<![A-Za-z]){_REPAIR_CURRENCY}", re.IGNORECASE)
 _TRAILING_CURRENCY = re.compile(
-    r"(?:\s?(?:thousands?|millions?|billions?|trillions?|bn|mm|k|m)\b)?\s?(USD|EUR|GBP|US\$|€|£)(?!\w)",
-    re.IGNORECASE,
+    rf"(?:{_NUMBER_UNIT})?\)?[ \t]*({_REPAIR_CURRENCY})(?![ \t]*[(−-]?\d)", re.IGNORECASE
 )
-_ISO_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
-_WRITTEN_DATE = re.compile(
-    rf"(?:(\d{{1,2}}){_ORDINAL}\s+({_MONTH})|({_MONTH})\.?\s+(\d{{1,2}}){_ORDINAL}),?\s+(\d{{4}})",
-    re.IGNORECASE,
-)
-_MONTH_NUMBER = {
-    m: n
-    for n, m in enumerate(
-        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1
-    )
-}
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 
-def _loose_figures(text: str) -> list[tuple[_Figure, object]]:
-    """Each figure of `text` with its notation-free key: the amount in whole units (`1.2bn` is
-    `1,200m`), its sign, its unit family and its currency whether written before the number or
-    after the scale (`EUR 47m`, `47m EUR`). A bare number stays bare, so it never matches a
-    unit-bearing one (a documented limit)."""
+def _repair_figures(text: str, *, amounts_only: bool = False) -> Iterator[_Figure]:
     base = CODE.sub(" ", text)
-    found: list[tuple[_Figure, object]] = []
-    for fig, _, end in _figures_with_spans(text):
-        currency = fig.currency
-        if currency is None and (after := _TRAILING_CURRENCY.match(base, end)):
-            currency = _CURRENCY_CODES.get(after[1].casefold())
-        code = _DOLLAR_CODES.get(currency or "", currency)
-        value = Decimal(fig.number)
-        unit = fig.unit
-        if unit in _SCALE_EXP:
-            value = value.scaleb(_SCALE_EXP[unit])
-            unit = "amount"
-        found.append((fig, (value, fig.negative, unit, code)))
-    return found
-
-
-def _written_date(text: str) -> str:
-    """A date as year-month-day however it is written (ISO, `5 March 2027`, `March 5, 2027`,
-    `5 Mar 2027`); a date without a day, month and year is its words, casefolded."""
-    if iso := _ISO_DATE.fullmatch(text.strip()):
-        return iso[0]
-    if m := _WRITTEN_DATE.fullmatch(text.strip()):
-        day, month = (m[1], m[2]) if m[1] else (m[4], m[3])
-        return f"{m[5]}-{_MONTH_NUMBER[month[:3].casefold()]:02d}-{int(day):02d}"
-    return _date_key(text)
+    for fig, _, end in _figures_with_spans(text, amounts_only=amounts_only):
+        if fig.currency is None and (after := _TRAILING_CURRENCY.match(base, end)):
+            fig = fig._replace(currency=_repair_currency(after[1]))
+        yield fig
 
 
 def _date_key(date_text: str) -> str:
+    month = re.search(_MONTH, date_text, re.IGNORECASE)
+    digits = re.findall(r"\d+", date_text)
+    if month and len(digits) == 2 and len(digits[1]) == 4:
+        return f"{digits[1]}-{_MONTHS.index(month[0][:3].casefold()) + 1:02d}-{int(digits[0]):02d}"
     return " ".join(date_text.casefold().split())
 
 
@@ -1790,25 +1769,26 @@ def _issue_quotes(issue: str) -> tuple[frozenset[int] | None, bool, set[str]]:
     return _named_lines(issue), bool(spans), _tokens(text)
 
 
-def _tracked(line: str) -> list[tuple[object, str, str, _Figure | None]]:
-    """The (key, shown, excuse token) of every value of a line that a repair must not drop
-    silently: amounts, bracketed negatives of three digits or more, a bare number alone in a table
-    cell and dates."""
+def _tracked(
+    line: str, kept: set[object], table: bool
+) -> list[tuple[object, str, str, _Figure | None]]:
+    """Track figures and dates in one cell or prose line, completing notation from that text."""
     found: list[tuple[object, str, str, _Figure | None]] = []
-    figures = _figures(line, amounts_only=True)
+    figures = list(_repair_figures(line, amounts_only=not (table and _BARE_CELL.fullmatch(line))))
     figures += [
         f
-        for f in _figures(line)
+        for f in _repair_figures(line)
         if f.bracketed and (len(f.number) >= 3 or "." in f.number) and f not in figures
     ]
-    if line.lstrip().startswith("|"):
-        for cell in _cells(line):
-            alone = _figures(cell)
-            if _BARE_CELL.fullmatch(cell.strip()) and len(alone) == 1 and alone[0] not in figures:
-                figures.append(alone[0])
+    currencies = {_repair_currency(m[0]) for m in _CELL_CURRENCIES.finditer(line)}
+    currency = next(iter(currencies)) if len(currencies) == 1 else None
+    scales = _find_scale_tokens(line) | {f.unit for f in figures if f.unit in _SCALE_EXP}
+    scale = next(iter(scales)) if len(scales) == 1 else None
     for f in figures:
         shown = f"{f.currency} {f.shown}" if f.currency else f.shown
-        found.append((_figure_key(f), shown, f.number, f))
+        if (key := _figure_key(f)) not in kept:
+            key = _figure_key(f._replace(currency=f.currency or currency, unit=f.unit or scale))
+        found.append((key, shown, f.number, f))
     found += [(_date_key(m[0]), m[0], _date_key(m[0]), None) for m in DATE.finditer(line)]
     return found
 
@@ -1818,8 +1798,8 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     table cell, and dates written in the `previous` rejected draft and nowhere in `new`, in the
     order they first appear, as one list of {value, previous_line, context}. A value changed in
     place (247 to 240) is a dropped old value: the old one is absent. An amount is its number,
-    sign, unit and currency, and counts as present in `new` however it is written there (a
-    bracket, a date, a label number), so only a value that has gone is listed.
+    sign, unit and currency. Missing currency or scale can be completed from the same old cell
+    (or prose line) when unambiguous. Either notation can match anywhere in the new draft.
 
     Left out: a value an issue in `named` quotes inside "..." or backticks, only on the lines the
     issue names, or on any line holding it when the issue names none; a number in an issue that
@@ -1830,8 +1810,8 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     Limits: a small bare table cell whose unit sits in the column header is tracked only as a
     bare number, so `| 47 |` is compared with a bare 47, not with `47 USD m`; a fraction is
     hidden by a percentage of that value times 100 on a line of the same shape, related or not."""
-    kept = {_figure_key(f) for f in _figures(new)} | {_date_key(m[0]) for m in DATE.finditer(new)}
-    loose = {k for _, k in _loose_figures(new)} | {_written_date(m[0]) for m in DATE.finditer(new)}
+    kept: set[object] = {_figure_key(f) for f in _repair_figures(new)}
+    kept.update(_date_key(m[0]) for m in DATE.finditer(new))
     quotes = [_issue_quotes(issue) for issue in named]
     twins: dict[str, set[str]] = {}
     twin_figures: dict[str, list[_Figure]] = {}
@@ -1843,12 +1823,9 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     for number, line in enumerate(_physical_lines(previous), 1):
         # only numbers the repair brought onto the line can be a correction of it
         nearby = twins.get(_shape(line), set()) - set(_tokens(line))
-        written = dict(_loose_figures(line))
-        for key, shown, token, figure in _tracked(line):
-            if figure is not None and written.get(figure) in loose:
-                continue  # the same amount in another notation is still written
-            if figure is None and _written_date(shown) in loose:
-                continue
+        cells = _cells(line) if line.lstrip().startswith("|") else []
+        values = (value for cell in cells or (line,) for value in _tracked(cell, kept, bool(cells)))
+        for key, shown, token, figure in values:
             excused = any(
                 (lines is None or number in lines)
                 and (((quoted or lines is not None) and token in tokens) or tokens & nearby)

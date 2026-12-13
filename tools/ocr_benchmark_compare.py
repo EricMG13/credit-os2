@@ -63,7 +63,15 @@ _STATEMENT_KEYWORDS = (
     "reconciliation of net income to ebitda",
     "reconciliation of net cash provided by operating activities to ebitda",
 )
-_METHOD_STATUSES = ("agreed", "disagreed", "contradicted", "missing", "noted", "not checked")
+_METHOD_STATUSES = (
+    "agreed",
+    "present",
+    "disagreed",
+    "contradicted",
+    "missing",
+    "noted",
+    "not checked",
+)
 _ATTEMPT_STEM_RE = re.compile(r"^(\d+)$")
 _ORIG_PAGE_TAG_RE = re.compile(r"\[Original PDF page (\d+)\b")
 _NEG_PREFIX_RE = re.compile(r"(?:[-−(]\s*(?:[$€£]\s*)?|[$€£]\s*[-−(]\s*)$")

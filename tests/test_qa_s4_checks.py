@@ -83,3 +83,15 @@ def test_ak18_guards_a_removed_value_and_a_changed_unit_stay_reported() -> None:
     assert [v["value"] for v in gone] == ["USD 47m"]
     unit = lost_values(head + "| X | 47 | 5 |\n", head + "| X | 5 | 47x |\n")
     assert [v["value"] for v in unit] == ["47"]
+
+
+def test_ak18_shared_scale_in_one_cell_keeps_its_figures() -> None:
+    prefix = "| D1 | Reported 3813"
+    old = f"{prefix}, as defined 4173, and supported EBITDA 3886, FY2024 USD million | x |"
+    new = f"{prefix} USD million; as defined 4173 USD million; supported 3886 USD million | x |"
+    assert lost_values(old, new) == []
+
+
+def test_ak18_shared_currency_in_one_cell_keeps_its_figures() -> None:
+    old = "| P | FY2023 USD 4m and 5m | x |"
+    assert lost_values(old, "| P | FY2023 US USD 4m and non-US USD 5m | x |") == []

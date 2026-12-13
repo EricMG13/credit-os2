@@ -106,7 +106,8 @@ export function EvidenceTrust({
   const outcomes = checks
     .filter((check) => !module || check.module === module)
     .flatMap((check) => check.outcomes);
-  const ran = outcomes.filter((outcome) => outcome.status !== "not checked");
+  const present = outcomes.filter((outcome) => outcome.status === "present").length;
+  const ran = outcomes.filter(({ status }) => status !== "not checked" && status !== "present");
   const passed = ran.filter((outcome) => outcome.status === "agreed");
   const { timeline, namedOnly, unplaced } = sourceCoverage(sources, entries, module);
   const chips = Object.entries(snapshot.chips);
@@ -173,8 +174,9 @@ export function EvidenceTrust({
               label: "checks passed",
               value: ran.length
                 ? `${String(passed.length)} of ${String(ran.length)}`
-                : "No checks run",
+                : present ? "None recomputed" : "No checks run",
             },
+            ...(present ? [{ label: "columns present", value: String(present) }] : []),
           ]}
         />
         {unlocated > 0 && (

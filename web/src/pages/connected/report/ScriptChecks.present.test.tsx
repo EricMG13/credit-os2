@@ -37,7 +37,7 @@ function recordOf(outcomes: ScriptCheckOutcome[]): ScriptCheckRecord {
 
 afterEach(cleanup);
 
-function show(record: ScriptCheckRecord) {
+function show(record: ScriptCheckRecord, target = "checks/CP-1") {
   const run = {
     folder: "run",
     evidence: { scriptChecks: [record], sources: [], unused: [], unrecorded: [], handoffs: [] },
@@ -48,7 +48,7 @@ function show(record: ScriptCheckRecord) {
       snapshot={snapshot}
       run={run}
       entries={[]}
-      target="checks/CP-1"
+      target={target}
       mode="synthetic"
     />,
   );
@@ -81,4 +81,14 @@ it("closes a present group of more than 20 checks, like agreed", () => {
   show(recordOf(many));
   const heading = screen.getByRole("heading", { level: 4, name: /^present · 21$/ });
   expect(heading.closest("details")?.open).toBe(false);
+});
+
+it.each([
+  [["agreed", "disagreed", "present", "present"], "1 of 2"],
+  [["present", "present"], "None recomputed"],
+])("separates column presence from check totals for %j", (statuses, passed) => {
+  show(recordOf(statuses.map((status, i) => check(status, `T1.${String(i + 1)}`))), "trust/CP-1");
+  const strip = within(screen.getByLabelText("Check totals"));
+  expect(strip.getByText("checks passed").parentElement?.textContent).toContain(passed);
+  expect(strip.getByText("columns present").nextElementSibling).toHaveTextContent(/^2$/);
 });
