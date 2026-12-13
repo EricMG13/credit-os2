@@ -808,7 +808,9 @@ OMITTED_REVOLVER = (
 )
 
 
-def _s6e_answer(schema=2, *, stated=False, declined=False):
+def _s6e_answer(
+    schema=2, *, stated=False, declined=False, scope_limits=(UNCHECKED_INTEREST_LIMIT,)
+):
     facilities = [_facility(NAME, 20, "6.00", MATURITY, treatment="refinanced", undrawn=30)]
     document = json.loads(_block(facilities).split("```json\n", 1)[1].split("\n```", 1)[0])
     document.update(
@@ -821,7 +823,7 @@ def _s6e_answer(schema=2, *, stated=False, declined=False):
             "rate_increase": "0",
             "rate_increase_base": "36",
         },
-        scope_limits=[UNCHECKED_INTEREST_LIMIT],
+        scope_limits=list(scope_limits),
     )
     if declined:
         for driver in document["base_drivers"].values():
@@ -886,6 +888,17 @@ def test_s6e_published_v2_without_facilities_discloses_scope_once(debt_table):
     grid, problem = store.read_cashflow(files, None)
     assert problem is None
     assert grid["limits"].count(NO_FACILITY_LIMIT) == 1
+
+
+def test_s6e_published_v2_keeps_written_no_facility_limit_once():
+    answer = _s6e_answer(scope_limits=(UNCHECKED_INTEREST_LIMIT, NO_FACILITY_LIMIT))
+    files = _files(answer, _cp1())
+    published_limits = json.loads(files["forecast_exact.json"])["scope_limits"]
+    grid, problem = store.read_cashflow(files, None)
+    assert problem is None
+    for limits in (published_limits, grid["limits"]):
+        assert limits.count(NO_FACILITY_LIMIT) == 1
+        assert limits.index(UNCHECKED_INTEREST_LIMIT) < limits.index(NO_FACILITY_LIMIT)
 
 
 def test_s6e_v1_without_facilities_preserves_each_file():
