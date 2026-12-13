@@ -44,6 +44,7 @@ _SUPPLY_TOPICS = {
     ),
 }
 _AMOUNT_EXCLUSIONS = re.compile(r"[/%]|\b(to\s+debt|margin|yield)\b")
+_COVERAGE_LABEL = re.compile(r"\bcover(?:age)?\b")
 _INTEREST_COVERAGE_RATIO = re.compile(r"\b(?:ebitda|ebit|ffo)\b[^/]*/[^/]*\binterest\b")
 _STATED_VALUE = re.compile(r"(?P<number>-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?P<suffix>x?)")
 _MODULE_ID = re.compile(r"\bCP-[0-9A-Z]+\b")
@@ -236,17 +237,20 @@ def _markdown_tables(markdown: str) -> list[tuple[list[str], list[list[str]]]]:
     return tables
 
 
-def _forecast_inputs(reader: _RunReader, delivery: Path) -> tuple[dict[str, Any], str] | None:
+def _forecast_inputs(reader: _RunReader, delivery: Path) -> tuple[list[dict[str, Any]], str] | None:
     exact = reader.load_json(delivery / "forecast_exact.json", dict, optional=True)
     if exact is None:
         return None
     outputs = exact.get("outputs", {})
     downside = outputs.get("DOWNSIDE", {}) if isinstance(outputs, dict) else {}
     years = downside.get("years", []) if isinstance(downside, dict) else []
-    if not isinstance(years, list) or not years or not isinstance(years[0], dict):
+    if not isinstance(years, list):
+        return None
+    forecast_years = [year for year in years if isinstance(year, dict)]
+    if not forecast_years:
         return None
     markdown = reader.text(delivery / "CP-2G.md", optional=True)
-    return (years[0], markdown) if markdown is not None else None
+    return (forecast_years, markdown) if markdown is not None else None
 
 
 def _forecast_row_matches(row: list[str], year_label: str) -> bool:
@@ -254,7 +258,7 @@ def _forecast_row_matches(row: list[str], year_label: str) -> bool:
 
 
 def _forecast_kind(label: str) -> str | None:
-    if "cover" in label or _INTEREST_COVERAGE_RATIO.search(label):
+    if _COVERAGE_LABEL.search(label) or _INTEREST_COVERAGE_RATIO.search(label):
         return "coverage"
     if _AMOUNT_EXCLUSIONS.search(label):
         return None
@@ -263,9 +267,11 @@ def _forecast_kind(label: str) -> str | None:
     return "fcf" if label.startswith(("free cash flow", "fcf")) else None
 
 
-def _stated_forecast_values(markdown: str, year_label: str) -> dict[str, tuple[float, int]]:
+def _stated_forecast_values(
+    tables: list[tuple[list[str], list[list[str]]]], year_label: str
+) -> dict[str, tuple[float, int]]:
     stated: dict[str, tuple[float, int]] = {}
-    for header, rows in _markdown_tables(markdown):
+    for header, rows in tables:
         lowered = [cell.lower() for cell in header]
         for row in rows:
             if len(row) != len(header) or not _forecast_row_matches(row, year_label):
@@ -302,21 +308,34 @@ def _forecast_mismatches(
     return compared, mismatches
 
 
+def _compare_forecast_years(
+    years: list[dict[str, Any]], markdown: str
+) -> tuple[int, dict[str, dict[str, float]]]:
+    tables = _markdown_tables(markdown)
+    compared = 0
+    mismatches: dict[str, dict[str, float]] = {}
+    for index, year in enumerate(years):
+        year_label = f"FY{year.get('year', 0)}"
+        stated = _stated_forecast_values(tables, year_label)
+        count, year_mismatches = _forecast_mismatches(stated, year)
+        compared += count
+        suffix = f" {year_label}" if index else ""
+        mismatches.update({f"{kind}{suffix}": values for kind, values in year_mismatches.items()})
+    return compared, mismatches
+
+
 def _s6_mismatches(reader: _RunReader) -> tuple[int, dict[str, dict[str, float]]] | None:
     # ponytail: retained runs record no delivery order, so mtime is the ceiling.
-    delivery = max(
+    deliveries = sorted(
         (path for path in reader.entries(reader.run / "deliveries") if path.is_dir()),
         key=lambda path: reader.mtime(path / "delivery.json", fallback=path),
-        default=None,
+        reverse=True,
     )
-    if delivery is None:
-        return None
-    inputs = _forecast_inputs(reader, delivery)
-    if inputs is None:
-        return 0, {}
-    year, markdown = inputs
-    year_label = f"FY{year.get('year', 0)}"
-    return _forecast_mismatches(_stated_forecast_values(markdown, year_label), year)
+    for delivery in deliveries:
+        inputs = _forecast_inputs(reader, delivery)
+        if inputs is not None:
+            return _compare_forecast_years(*inputs)
+    return (0, {}) if deliveries else None
 
 
 def _turn_no_hits(reader: _RunReader, path: Path, call_ids: list[str], results: list[Any]) -> int:

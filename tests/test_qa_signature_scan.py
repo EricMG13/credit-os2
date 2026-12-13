@@ -456,3 +456,72 @@ def test_run_without_forecast_requests_or_deliveries_omits_cp2g(run_copy: Path) 
     shutil.rmtree(run_copy / "deliveries")
 
     assert "CP-2G" not in SCAN.scan_run(run_copy)
+
+
+def test_s6_uses_latest_delivery_with_forecast_inputs(run_copy: Path) -> None:
+    import os
+
+    first = run_copy / "deliveries/d1"
+    newest = first.with_name("d2")
+    newest.mkdir()
+    (newest / "CP-6.md").write_text("## Portfolio decision\n", encoding="utf-8")
+    manifest = newest / "delivery.json"
+    manifest.write_text("{}", encoding="utf-8")
+    os.utime(first, (10, 10))
+    os.utime(manifest, (20, 20))
+
+    forecast = SCAN.scan_run(run_copy)["CP-2G"]
+    assert forecast["S6_forecast_mismatches"] == {
+        "interest": {"handoff": 1554.0, "python": 1540.0},
+        "coverage": {"handoff": 2.16, "python": 2.1},
+        "fcf": {"handoff": 614.4, "python": 610.0},
+    }
+    assert forecast["S6_rows_compared"] == 3
+
+
+@pytest.mark.parametrize("first_year_matches", [False, True], ids=["both-years", "later-year-only"])
+def test_s6_compares_every_downside_year(run_copy: Path, first_year_matches: bool) -> None:
+    delivery = run_copy / "deliveries/d1"
+    with (delivery / "CP-2G.md").open("a", encoding="utf-8") as handoff:
+        handoff.write("| Downside | FY2026 | 1,700.0 | 2.00x | 500.0 |\n")
+    path = delivery / "forecast_exact.json"
+    exact = json.loads(path.read_text(encoding="utf-8"))
+    years = exact["outputs"]["DOWNSIDE"]["years"]
+    years.extend(
+        [
+            {
+                "year": 2026,
+                "interest": {"amount": "2046.74"},
+                "coverage": {"amount": "2.0"},
+                "fcf": {"amount": "500.0"},
+            },
+            None,
+            {"year": 2027, "interest": {"amount": "2000.0"}},
+        ]
+    )
+    expected = {"interest FY2026": {"handoff": 1700.0, "python": 2046.74}}
+    if first_year_matches:
+        years[0].update(
+            interest={"amount": 1554.0}, coverage={"amount": 2.16}, fcf={"amount": 614.4}
+        )
+    else:
+        expected.update(
+            interest={"handoff": 1554.0, "python": 1540.0},
+            coverage={"handoff": 2.16, "python": 2.1},
+            fcf={"handoff": 614.4, "python": 610.0},
+        )
+    path.write_text(json.dumps(exact), encoding="utf-8")
+
+    forecast = SCAN.scan_run(run_copy)["CP-2G"]
+    assert forecast["S6_forecast_mismatches"] == expected
+    assert forecast["S6_rows_compared"] == 6
+
+
+def test_s6_does_not_compare_recovery_as_coverage(run_copy: Path) -> None:
+    (run_copy / "deliveries/d1/CP-2G.md").write_text(
+        "| Scenario | Year | Recovery |\n| --- | --- | ---: |\n| Downside | FY2025 | 45.0 |\n",
+        encoding="utf-8",
+    )
+
+    forecast = SCAN.scan_run(run_copy)["CP-2G"]
+    assert (forecast["S6_rows_compared"], forecast["S6_forecast_mismatches"]) == (0, {})
