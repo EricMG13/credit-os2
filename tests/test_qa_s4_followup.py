@@ -1,6 +1,7 @@
 """PR 668 review findings at the carry and launcher acceptance boundaries."""
 
 from dataclasses import replace
+from time import perf_counter
 
 import pytest
 from test_cpos_launch import all_instructions
@@ -13,6 +14,17 @@ from deploy_workflow.owners.cpos_launch_carry import CARRY_RULE, carry_issues
 @pytest.fixture(scope="module")
 def committee_task(tmp_path_factory):
     return task(tmp_path_factory.mktemp("committee"), blocked=True)
+
+
+@pytest.fixture
+def two_blocked_task(committee_task):
+    return replace(
+        committee_task,
+        handoffs={
+            **committee_task.handoffs,
+            "CP-2": BLOCKED_FRONT.replace("CP-1", "CP-2").encode(),
+        },
+    )
 
 
 @pytest.mark.parametrize(
@@ -31,7 +43,43 @@ def committee_task(tmp_path_factory):
         pytest.param(
             "Financial foundation is Blocked, since we rely on Fundamental credit.",
             ("Fundamental credit (CP-2)",),
-            id="comma-since-separates-clauses",
+            id="causal-since",
+        ),
+        pytest.param(
+            "Financial foundation is Blocked pending the 10-K. We rely on Fundamental credit.",
+            ("Fundamental credit (CP-2)",),
+            id="sentence-after-10-k",
+        ),
+        pytest.param(
+            "Financial foundation is Blocked (missing FY25 filings). "
+            "We rely on Fundamental credit.",
+            ("Fundamental credit (CP-2)",),
+            id="sentence-after-parenthesis",
+        ),
+        pytest.param(
+            "Financial foundation is Blocked and Fundamental credit supplies the leverage.",
+            ("Fundamental credit (CP-2)",),
+            id="and-starts-unrelated-predicate",
+        ),
+        pytest.param(
+            "We rely on Fundamental credit because Financial foundation is Blocked.",
+            ("Fundamental credit (CP-2)",),
+            id="because-introduces-acknowledgement",
+        ),
+        pytest.param(
+            "Financial foundation is Blocked. Fundamental credit is not Blocked.",
+            ("Fundamental credit (CP-2)",),
+            id="negated-status",
+        ),
+        pytest.param(
+            "Financial foundation is Blocked. Fundamental credit is Blocked-adjacent.",
+            ("Fundamental credit (CP-2)",),
+            id="hyphenated-status",
+        ),
+        pytest.param(
+            "Blocked inputs include Financial foundation and Fundamental credit is not Blocked.",
+            ("Financial foundation (CP-1)", "Fundamental credit (CP-2)"),
+            id="list-runs-into-negated-predicate",
         ),
         pytest.param(
             "Financial foundation and Fundamental credit have since been marked Blocked.",
@@ -46,31 +94,45 @@ def committee_task(tmp_path_factory):
         ),
         pytest.param(
             "Financial foundation and Fundamental credit for Acme Inc. are Blocked.",
-            (),
+            ("Financial foundation (CP-1)", "Fundamental credit (CP-2)"),
             id="company-abbreviation",
         ),
         pytest.param(
             "The U.S. filing review left Financial foundation Blocked. "
             "Fundamental credit is Blocked.",
-            (),
+            ("Financial foundation (CP-1)",),
             id="initialism-and-sentence-end",
         ),
+        ("**Financial foundation** is Blocked. **Fundamental credit** is Blocked.", ()),
+        ("Financial foundation (CP-1) and Fundamental credit (CP-2) are Blocked.", ()),
+        ("Both `CP-1` & the **FUNDAMENTAL   CREDIT** handoff (CP-2) are now Blocked.", ()),
+        ("Blocked required upstream handoffs include: CP-1, CP-2.", ()),
+        ("Blocked inputs CP-1 and CP-2", ()),
+        ("Because CP-1 and CP-2 are Blocked, the leverage work is restricted.", ()),
         ("Financial foundation and Fundamental credit are Blocked.", ()),
         ("The Blocked upstream modules are Financial foundation, Fundamental credit.", ()),
         ("Financial foundation is Blocked.\n- Fundamental credit is Blocked.", ()),
         ("Financial foundation is Blocked; Fundamental credit is Blocked.", ()),
     ],
 )
-def test_two_blocked_producers(committee_task, limitation, expected):
-    built = replace(
-        committee_task,
-        handoffs={
-            **committee_task.handoffs,
-            "CP-2": BLOCKED_FRONT.replace("CP-1", "CP-2").encode(),
-        },
-    )
-    issues = carry_issues(built, answer(limitation=limitation))
+def test_two_blocked_producers(two_blocked_task, limitation, expected):
+    issues = carry_issues(two_blocked_task, answer(limitation=limitation))
     assert tuple(issue.split(" is Blocked:")[0] for issue in issues) == expected
+    for issue, label in zip(issues, expected, strict=True):
+        assert f'"{label.split(" (")[0]} is Blocked"' in issue
+
+
+def test_long_limitation_finishes_in_under_one_second(two_blocked_task):
+    limitation = (
+        "Financial foundation is Blocked. " + " and ".join(["CP-2"] * 2500) + " supplies leverage."
+    )
+    text = answer(limitation=limitation)
+    start = perf_counter()
+    issues = carry_issues(two_blocked_task, text)
+    assert perf_counter() - start < 1
+    assert tuple(issue.split(" is Blocked:")[0] for issue in issues) == (
+        "Fundamental credit (CP-2)",
+    )
 
 
 @pytest.mark.parametrize(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from deploy_vii.registry import modules
+from deploy_vii.registry import dependencies, modules
 from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.handoff_contract import HandoffTask
 from deploy_workflow.method_scripts import blocked
@@ -19,10 +19,6 @@ CARRY_RULE = (
     "Blocked` or name it and its Blocked status in `### Limitations`.\n\n"
 )
 _BASIS_LINE = re.compile(r"(?im)^[^\w\n]*(?:\d+\.[^\w\n]+)?Basis\*{0,2}:.*$")
-_CLAUSE_END = re.compile(
-    r"(?<=[a-z]{3})[.!?](?= +[A-Z])|;"
-    r"|(?i:, since\b|\b(?:so|because|while|whereas|but|therefore|hence)\b)"
-)
 _AMP_ENTITY = re.compile(r"&amp;", re.IGNORECASE)
 _EARLIER_RUN = re.compile(r"\bearlier run\b", re.IGNORECASE)
 
@@ -43,15 +39,38 @@ def _cites(basis: list[str], name: str, code: str) -> bool:
     return any(citation.search(_citation_text(item)) for item in basis)
 
 
-def _blocked_items(text: str, notice_count: int) -> list[str]:
+def _blocked_items(task: HandoffTask, text: str, count: int, names: dict[str, str]) -> list[str]:
+    """With multiple notices, accept explicit status statements or Blocked lists only.
+
+    Other wording is refused by design and costs one retry with the exact words to use.
+    """
     items = limitation_texts(text)
-    if notice_count < 2:
+    if count < 2:
         return [item for item in map(str.casefold, items) if "blocked" in item]
+    codes = dependencies(task.run.requested_modules).keys() | task.handoffs.keys()
+    forms = {
+        code.lower().replace("-", "_"): rf"{re.escape(_citation_text(names[code]).casefold())}"
+        rf"(?: handoff| module)?(?: ?\( ?{re.escape(code.lower())} ?\))?|{re.escape(code.lower())}"
+        for code in sorted(codes & names.keys())
+    }
+    ref = rf"(?:the |both ){{0,2}}(?:{'|'.join(forms.values())})(?![\w-])"
+    listing = rf"{ref}(?:(?: ?, ?(?:and )?| and | (?=the |both )){ref})*+"
+    start = r"(?:^|(?<=[.!?;]) |(?<=\bbecause ))"
+    link = r"(?:is|are|was|were|remains?|(?:has|have)(?: since)? been)"
+    status = rf" {link}(?: still| also| both| now| currently| marked)? blocked(?![\w-])"
+    nouns = r"(?: upstream| required| modules?| handoffs?| inputs?| producers?){1,3}"
+    delimiter = r"(?: ?: ?| ?(?P<paren>\()(?:e\.g\.,)? ?| )"
+    statement = re.compile(
+        rf"{start}(?:(?P<subject>{listing}){status}|(?:the )?blocked{nouns}(?: are| include)?"
+        rf"{delimiter}(?P<listed>{listing})(?(paren) ?\)|(?=$|[.!?;])))"
+    )
+    aliases = re.compile("|".join(rf"(?P<{key}>{form})(?![\w-])" for key, form in forms.items()))
     return [
-        clause.casefold()
+        name.lastgroup.replace("_", "-")
         for item in items
-        for clause in _CLAUSE_END.split(item)
-        if re.search(r"\bblocked\b", clause, re.IGNORECASE)
+        for match in statement.finditer(_citation_text(item.replace("`", "")).casefold())
+        for name in aliases.finditer(match["subject"] or match["listed"])
+        if name.lastgroup is not None
     ]
 
 
@@ -62,7 +81,7 @@ def carry_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     required = next((m.required for m in modules() if m.module_id == task.module_id), ())
     names = module_names(task.run.pathway)
     notices = request_notices(task)
-    items = _blocked_items(text, len(notices))
+    items = _blocked_items(task, text, len(notices), names)
     basis = [
         item
         for line in _BASIS_LINE.finditer(text)
