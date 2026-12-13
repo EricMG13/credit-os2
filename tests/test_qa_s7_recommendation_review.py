@@ -16,21 +16,24 @@ LABEL = "proposed"
 REVIEW = "proposed · to review"
 
 
-def _handoffs(
-    *,
-    liquidity: int = 2,
-    maturity: int = 3,
-    runway: str = "18.0",
-    liq: str = "3,550.1",
-    near: str = "1,000.0",
-    late: str = "2,000.0",
-    late_date: str = "2028-03-31",
-) -> dict[str, str]:
+_DEFAULTS = {
+    "liquidity": 2,
+    "maturity": 3,
+    "runway": "18.0",
+    "liq": "3,550.1",
+    "near": "1,000.0",
+    "late": "2,000.0",
+    "late_date": "2028-03-31",
+}
+
+
+def _handoffs(**overrides: object) -> dict[str, str]:
+    v = {**_DEFAULTS, **overrides}
     text = {p: (FIX / f"{p}.md").read_text() for p in ("CP-2", "CP-2D", "CP-3C")}
     return {
-        "CP-2": text["CP-2"].format(liquidity=liquidity, maturity=maturity),
-        "CP-2D": text["CP-2D"].format(runway=runway, liquidity=liq),
-        "CP-3C": text["CP-3C"].format(near=near, late=late, late_date=late_date),
+        "CP-2": text["CP-2"].format(liquidity=v["liquidity"], maturity=v["maturity"]),
+        "CP-2D": text["CP-2D"].format(runway=v["runway"], liquidity=v["liq"]),
+        "CP-3C": text["CP-3C"].format(near=v["near"], late=v["late"], late_date=v["late_date"]),
     }
 
 
