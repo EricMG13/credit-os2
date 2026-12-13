@@ -9,12 +9,42 @@ from deploy_workflow.owners.cpos_launch_tables import split_cell_instructions, s
 GAP = "Not supplied: quote identity unconfirmed"
 LOAN = "Synthetic term loan"
 SHEET = "Unmatched sheet label"
+PEER = "Example Peer Term Loan"
+NOTES = "Synthetic secured notes"
+WHERE = "CP-3 `### Descriptive peer and benchmark evidence`: "
+COPY = (
+    "Copy Rank, ratings, Size, Size unit, Quote date and Maturity (as Mat) from Instrument data, "
+    "gaps included. Copy Yield as YTM only with a YTM yield basis and DM as 3Y DM only with a "
+    "3Y DM tenor. Otherwise give a reasoned gap for that quote."
+)
+UNKNOWN_REPAIR = (
+    "Set Reference on every row of each unknown group to the listed instrument's exact name "
+    "and use that name as Comparator on its Issuer row. "
+    f"{COPY} Write a reasoned gap for Δ vs reference only where either row lacks 3Y DM."
+)
+ISSUER_DM_ISSUE = (
+    f"{WHERE}Reference `{LOAN}` (3 rows): a 3Y DM difference needs written 3Y DM on both sides. "
+    "Instrument data has no 3Y DM for the Issuer. Write a reasoned gap for each Δ vs reference."
+)
+LOAN_PEER_DM_ISSUE = (
+    f"{WHERE}{PEER}: a 3Y DM difference needs written 3Y DM on both sides. "
+    f"Since this row has no 3Y DM for Reference `{LOAN}`, "
+    "write a reasoned gap for Δ vs reference."
+)
+MISSING_LOAN_ISSUER = (
+    f"{WHERE}Reference `{LOAN}` (3 rows) has no Issuer row. Add its Issuer row first, "
+    f"using `{LOAN}` as Comparator and Reference. {COPY}"
+)
 
 
 @pytest.fixture
-def unconfirmed():
-    text = (Path(__file__).resolve().parents[1] / "proof/handoffs/CP-3.md").read_text()
-    lines = text.splitlines()
+def handoff():
+    return (Path(__file__).resolve().parents[1] / "proof/handoffs/CP-3.md").read_text()
+
+
+@pytest.fixture
+def unconfirmed(handoff):
+    lines = handoff.splitlines()
     instrument = next(i for i, line in enumerate(lines) if line.startswith(f"| {LOAN} | 2025"))
     cells = lines[instrument].split(" | ")
     cells[9:15] = [GAP] * 6
@@ -28,67 +58,199 @@ def unconfirmed():
     return "\n".join(lines)
 
 
-def test_unlisted_reference_is_reported_once_with_all_listed_names(unconfirmed):
-    before, heading, remainder = unconfirmed.partition(
-        "### Descriptive peer and benchmark evidence\n"
+def test_two_unlisted_references_share_one_repair_and_list_of_17_names(unconfirmed):
+    lines = unconfirmed.splitlines()
+    for prefix in (f"| {LOAN} | Synthetic reference case", f"| {LOAN} | 2025"):
+        index = next(i for i, line in enumerate(lines) if line.startswith(prefix))
+        lines[index:index] = [
+            lines[index].replace(LOAN, f"Synthetic instrument {i:02d}") for i in range(1, 15)
+        ]
+    for index, line in enumerate(lines):
+        cells = line.split(" | ")
+        if cells[1:3] in (["Issuer", LOAN], ["Peer", LOAN]):
+            name = (
+                "Second unmatched label" if line.startswith("| Third synthetic peer |") else SHEET
+            )
+            lines[index] = line.replace(f"| {LOAN} |", f"| {name} |")
+    assert split_cell_issues("CP-3", "\n".join(lines)) == (
+        (
+            f"{WHERE}Unknown References. Instrument data lists `Synthetic instrument 01`, "
+            "`Synthetic instrument 02`, `Synthetic instrument 03`, `Synthetic instrument 04`, "
+            "`Synthetic instrument 05`, `Synthetic instrument 06`, `Synthetic instrument 07`, "
+            "`Synthetic instrument 08`, `Synthetic instrument 09`, `Synthetic instrument 10`, "
+            "`Synthetic instrument 11`, `Synthetic instrument 12`, `Synthetic instrument 13`, "
+            "`Synthetic instrument 14`, `Synthetic secured notes`, `Synthetic term loan`, "
+            f"`Synthetic unsecured notes`. {UNKNOWN_REPAIR}"
+        ),
+        f"{WHERE}Reference `{SHEET}` (3 rows) is not an instrument in Instrument data.",
+        (
+            f"{WHERE}Reference `Second unmatched label` (1 row) is not an instrument in "
+            "Instrument data."
+        ),
     )
-    peers, next_heading, after = remainder.partition("\n### Coverage data")
-    unlisted = (
-        before + heading + peers.replace(f"| {LOAN} |", f"| {SHEET} |") + next_heading + after
-    )
-    issues = split_cell_issues("CP-3", unlisted)
-    (issue,) = issues
-    assert f"Reference `{SHEET}`" in issue
-    assert "4 rows" in issue
-    assert "is not an instrument in Instrument data" in issue
-    assert all(
-        f"`{name}`" in issue
-        for name in (LOAN, "Synthetic secured notes", "Synthetic unsecured notes")
-    )
-    assert "Comparator and Reference" in issue and "copy" in issue and "gaps included" in issue
 
 
 def test_listed_reference_gets_the_cells_and_one_issuer_dm_issue(unconfirmed):
-    issues = split_cell_issues("CP-3", unconfirmed)
-    for field, expected in (("Moody's", GAP), ("S&P", GAP), ("Quote date", GAP), ("Fitch", GAP)):
-        assert any(
-            f"copy the reference instrument's {field}" in i and f"`{expected}`" in i for i in issues
-        )
-    for field in ("YTM", "3Y DM"):
-        assert any(
-            f"gap for {field} without the required quote basis" in i
-            and f"Instrument data has no {field} for `{LOAN}`" in i
-            for i in issues
-        )
-    (difference,) = [i for i in issues if "needs written 3Y DM" in i]
-    assert f"Reference `{LOAN}`" in difference and "3 rows" in difference
-    assert "Issuer" in difference and "reasoned gap" in difference
+    assert split_cell_issues("CP-3", unconfirmed) == (
+        f"{WHERE}{LOAN}: copy the reference instrument's Moody's as `{GAP}`.",
+        f"{WHERE}{LOAN}: copy the reference instrument's S&P as `{GAP}`.",
+        f"{WHERE}{LOAN}: copy the reference instrument's Fitch as `{GAP}`.",
+        f"{WHERE}{LOAN}: copy the reference instrument's Quote date as `{GAP}`.",
+        (
+            f"{WHERE}{LOAN}: give a gap for YTM without the required quote basis "
+            f"(Instrument data has no YTM for `{LOAN}`)."
+        ),
+        (
+            f"{WHERE}{LOAN}: give a gap for 3Y DM without the required quote basis "
+            f"(Instrument data has no 3Y DM for `{LOAN}`)."
+        ),
+        ISSUER_DM_ISSUE,
+    )
 
 
 def test_peer_without_dm_gets_its_own_difference_issue(unconfirmed):
-    issues = split_cell_issues("CP-3", unconfirmed.replace("| 243 | +17 |", f"| {GAP} | +17 |", 1))
-    (peer_issue,) = [i for i in issues if "Example Peer Term Loan: a 3Y DM difference" in i]
-    assert "this row has no 3Y DM" in peer_issue and "reasoned gap" in peer_issue
-    assert any(f"Reference `{LOAN}`" in i and "3 rows" in i for i in issues)
+    draft = unconfirmed.replace("| 243 | +17 |", f"| {GAP} | +17 |", 1)
+    repaired = _copy_gaps(draft, differences=False)
+    assert split_cell_issues("CP-3", repaired) == (
+        LOAN_PEER_DM_ISSUE,
+        ISSUER_DM_ISSUE,
+    )
 
 
-def test_copied_gaps_pass(unconfirmed):
-    lines = unconfirmed.splitlines()
+def _copy_gaps(text, *, differences=True):
+    lines = text.splitlines()
     issuer = next(i for i, line in enumerate(lines) if line.startswith(f"| {LOAN} | Issuer |"))
     cells = lines[issuer].split(" | ")
     for idx in (4, 5, 6, 10, 11, 13):
         cells[idx] = GAP
     lines[issuer] = " | ".join(cells)
-    assert split_cell_issues("CP-3", "\n".join(lines).replace("| +17 |", f"| {GAP} |")) == ()
+    result = "\n".join(lines)
+    return result.replace("| +17 |", f"| {GAP} |") if differences else result
 
 
-def test_listed_reference_without_an_issuer_row(unconfirmed):
+def test_copied_gaps_pass(unconfirmed):
+    assert split_cell_issues("CP-3", _copy_gaps(unconfirmed)) == ()
+
+
+def test_missing_issuer_and_other_row_faults_are_reported_in_one_pass(unconfirmed):
     no_issuer = "\n".join(
         line for line in unconfirmed.splitlines() if not line.startswith(f"| {LOAN} | Issuer |")
     )
-    (issue,) = split_cell_issues("CP-3", no_issuer)
-    assert f"Reference `{LOAN}`" in issue and "has no Issuer row" in issue
-    assert "3 rows" in issue
+    draft = no_issuer.replace("| 243 | +17 | 2025-03-31 |", f"| {GAP} | +17 | 2025-05-01 |", 1)
+    assert split_cell_issues("CP-3", draft) == (
+        LOAN_PEER_DM_ISSUE,
+        f"{WHERE}{PEER}: Quote date is after the reference assessment Period.",
+        MISSING_LOAN_ISSUER,
+        ISSUER_DM_ISSUE,
+    )
+    issuer = next(
+        line for line in unconfirmed.splitlines() if line.startswith(f"| {LOAN} | Issuer |")
+    )
+    repaired = draft.replace(f"| {PEER} |", f"{issuer}\n| {PEER} |", 1).replace(
+        "| 2025-05-01 |", "| 2025-03-31 |", 1
+    )
+    assert split_cell_issues("CP-3", _copy_gaps(repaired)) == ()
+
+
+def test_missing_issuer_does_not_hide_difference_on_a_row_with_an_invalid_kind(unconfirmed):
+    draft = (
+        "\n".join(
+            line
+            for line in _copy_gaps(unconfirmed).splitlines()
+            if not line.startswith(f"| {LOAN} | Issuer |")
+        )
+        .replace(f"| {PEER} | Peer | {LOAN}", f"| {PEER} | Unclassified | {LOAN}", 1)
+        .replace(f"| 243 | {GAP} |", f"| {GAP} | +17 |", 1)
+    )
+    assert split_cell_issues("CP-3", draft) == (
+        f"{WHERE}{PEER}: identify the Issuer reference, Peer or Benchmark.",
+        LOAN_PEER_DM_ISSUE,
+        MISSING_LOAN_ISSUER,
+        (
+            f"{WHERE}Reference `{LOAN}` (1 row): a 3Y DM difference needs written 3Y DM on both "
+            "sides. Instrument data has no 3Y DM for the Issuer. "
+            "Write a reasoned gap for each Δ vs reference."
+        ),
+    )
+
+
+@pytest.fixture
+def mixed_quotes(unconfirmed):
+    text = _copy_gaps(unconfirmed).replace(
+        "7.0100 | YTM | Not supplied: no three-year discount margin for the fixed-rate note | "
+        "Not supplied: no three-year discount margin for the fixed-rate note",
+        "7.0100 | YTM | 275 | 3Y",
+        1,
+    )
+    return text.replace(
+        "\n### Coverage data",
+        f"| {NOTES} | Issuer | {NOTES} | First lien | Ba3 | B+ | "
+        "Not supplied: no Fitch rating in the source | 2030-06-30 | 550 | USD million | "
+        "7.0100 | 275 | Not supplied: reference observation | 2025-03-31 | "
+        "Synthetic filing, line 2 |\n"
+        f"| {PEER} | Peer | {NOTES} | First lien | B1 | B+ | "
+        "Not supplied: no Fitch rating in the source | 2031-12-31 | 525 | EUR million | "
+        "5.91 | 243 | +32 | 2025-03-31 | Synthetic filing, line 7 |\n\n"
+        "### Coverage data",
+        1,
+    )
+
+
+def test_confirmed_quotes_and_differences_pass_alongside_an_unconfirmed_group(mixed_quotes):
+    assert "| 7.0100 | 275 |" in mixed_quotes
+    assert "| 5.91 | 243 | +32 |" in mixed_quotes
+    assert split_cell_issues("CP-3", mixed_quotes) == ()
+
+
+def test_peer_under_two_references_gets_an_issue_naming_only_the_affected_reference(mixed_quotes):
+    draft = mixed_quotes.replace("| 243 | +32 |", f"| {GAP} | +32 |", 1)
+    assert split_cell_issues("CP-3", draft) == (
+        (
+            f"{WHERE}{PEER}: a 3Y DM difference needs written 3Y DM on both sides. "
+            f"Since this row has no 3Y DM for Reference `{NOTES}`, "
+            "write a reasoned gap for Δ vs reference."
+        ),
+    )
+
+
+def test_other_dm_tenor_cannot_supply_3y_dm_or_a_difference(mixed_quotes):
+    draft = mixed_quotes.replace("| 275 | 3Y |", "| 275 | 4Y |", 1)
+    assert split_cell_issues("CP-3", draft) == (
+        (
+            f"{WHERE}{NOTES}: give a gap for 3Y DM without the required quote basis "
+            f"(Instrument data has no 3Y DM for `{NOTES}`)."
+        ),
+        (
+            f"{WHERE}Reference `{NOTES}` (1 row): a 3Y DM difference needs written 3Y DM on both "
+            "sides. Instrument data has no 3Y DM for the Issuer. "
+            "Write a reasoned gap for each Δ vs reference."
+        ),
+    )
+
+
+def test_unknown_reference_when_no_instrument_was_assessed(handoff):
+    start = handoff.index(f"| {NOTES} | 2025")
+    end = handoff.index("\n\n### Descriptive peer", start)
+    placeholder = " | ".join(
+        ["| No instrument assessed", "2025-04-30", *([GAP] * 24), "Synthetic filing", GAP + " |"]
+    )
+    draft = handoff[:start] + placeholder + handoff[end:]
+    assert split_cell_issues("CP-3", draft) == (
+        (
+            f"{WHERE}Instrument data lists no assessed instruments. Use the sole row "
+            "`No comparable assessed` with reasoned gaps except for Comparator and Source."
+        ),
+        f"{WHERE}Reference `{LOAN}` (3 rows) is not an instrument in Instrument data.",
+    )
+
+
+def test_unreadable_instrument_table_is_not_evidence_of_no_assessed_instrument(handoff):
+    draft = handoff.replace("| Instrument | Period |", "| Wrong header | Period |", 1)
+    assert split_cell_issues("CP-3", draft) == (
+        "CP-3 `### Instrument data`: write the exact typed header and at least one row.",
+        f"{WHERE}Write a valid Instrument data table before assigning References.",
+        f"{WHERE}Reference `{LOAN}` (3 rows) is not an instrument in Instrument data.",
+    )
 
 
 def test_instructions_keep_base_and_explain_unconfirmed_quotes():
@@ -143,13 +305,15 @@ def test_instructions_keep_base_and_explain_unconfirmed_quotes():
     )
     for sentence in original_sentences:
         assert sentence in instructions
-    for rule in (
-        "exact name in Instrument data for both Comparator and Reference",
-        "Rank, ratings, Size, Size unit, Quote date and Maturity (as Mat), gaps included",
-        "only when its yield basis is YTM or its DM tenor is 3Y, respectively",
-        "quoted fields as gaps in both tables",
-        "Peers and benchmarks keep their own quotes",
-        "each Δ vs reference is a gap",
-        "unconfirmed quotes and their differences in an appendix table under the sheet's own names",
-    ):
-        assert rule in instructions
+    assert (
+        "then Peer and Benchmark rows. "
+        "Use the exact Instrument data name as Reference, and as Comparator on the Issuer row. "
+        "The Issuer row copies that instrument's Rank, ratings, Size, Size unit, Quote date and "
+        "Maturity (as Mat), gaps included; it copies Yield as YTM only when the yield basis is "
+        "YTM, and DM as 3Y DM only when the DM tenor is 3Y, and otherwise holds a reasoned gap. "
+        "Δ vs reference needs a 3Y DM on both rows and is otherwise a reasoned gap. A quote not "
+        "confirmed as a listed instrument's fills none of that instrument's cells in either table: "
+        "say so in the gap's reason, and list the quote and its written differences in an appendix "
+        "table under the source's own name for it. Confirmed quotes, and the peers' and "
+        "benchmarks' own, stay. Keep YTM in %, 3Y DM and its written difference in bp."
+    ) in instructions
