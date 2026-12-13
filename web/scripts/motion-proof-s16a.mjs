@@ -200,14 +200,21 @@ async function startFiltered(page, nextFiltered, window) {
 }
 
 function skeletonGrid(page) {
-  // SignalLive also wraps the page, so the nearest marked ancestor of a story may belong to
-  // another grid. Locate the pair by the actual loading skeleton before releasing the response.
+  // Locate the filtered pair by the actual loading skeleton before releasing the response.
   return loadingStories(page).evaluateHandle((node) => node.closest("[data-motion]").parentElement);
 }
 
-async function armFeed(page, grid) {
+async function feedTarget(page, filtered) {
+  return {
+    grid: filtered ? await skeletonGrid(page) : await page.locator("#root").elementHandle(),
+    skeleton: await loadingStories(page).elementHandle(),
+    layers: filtered ? ":scope" : ":scope > div",
+  };
+}
+
+async function armFeed(page, target) {
   await page.evaluate(
-    async ({ grid, leaving }) => {
+    async ({ grid, skeleton, layers, leaving }) => {
       // Font swaps are independent of the loading transition being measured.
       await Promise.all(Array.from(document.fonts, (face) => face.load()));
       const shifts = [];
@@ -230,9 +237,11 @@ async function armFeed(page, grid) {
       const layerLeft = grid.firstElementChild.getBoundingClientRect().x;
       const beforePlace = place(before);
       // Start the shared detector at the React commit, before the next animation frame.
-      const enterLayer = () => grid.querySelector(':scope > [data-motion=""]');
+      const enterLayer = () => grid.querySelector(`${layers} > [data-motion=""]`);
+      let skeletonAtCommit;
       const committed = new MutationObserver(() => {
         if (!enterLayer()?.querySelector("article")) return;
+        skeletonAtCommit = skeleton.isConnected;
         committed.disconnect();
         window.s16aProbe = window.__motionProbe.sample(grid, undefined, { markedOnly: true });
       });
@@ -245,7 +254,7 @@ async function armFeed(page, grid) {
             const incoming = enterLayer();
             const story = incoming?.querySelector("article");
             if (!story) continue;
-            const outgoing = grid.querySelector(`:scope > ${leaving}`);
+            const outgoing = grid.querySelector(`${layers} > ${leaving}`);
             const opacity = (node) => (node ? Number(getComputedStyle(node).opacity) : null);
             const rect = grid.getBoundingClientRect();
             frames.push({
@@ -257,7 +266,8 @@ async function armFeed(page, grid) {
               top: rect.top,
               inLeft: incoming?.getBoundingClientRect().x ?? null,
               outLeft: outgoing?.getBoundingClientRect().x ?? null,
-              count: grid.querySelectorAll(`:scope > ${leaving}`).length,
+              count: grid.querySelectorAll(`${layers} > ${leaving}`).length,
+              skeletonMounted: skeleton.isConnected,
               ...place(rect),
             });
           }
@@ -265,6 +275,7 @@ async function armFeed(page, grid) {
           return {
             before: { height: before.height, top: before.top, layerLeft, ...beforePlace },
             frames,
+            skeletonAtCommit,
             shifts: entries.map(({ value }) => value),
             // A source detached by then (the removed leaving layer) has a null node.
             sources: entries.flatMap((entry) =>
@@ -286,12 +297,14 @@ async function armFeed(page, grid) {
         }
       })();
     },
-    { grid, leaving },
+    { ...target, leaving },
   );
 }
 
 async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
-  const { before, frames, shifts, sources } = await page.evaluate(() => window.s16aTrace);
+  const { before, frames, skeletonAtCommit, shifts, sources } = await page.evaluate(
+    () => window.s16aTrace,
+  );
   assert.equal(frames.length, 30, "sampled the feed commit and subsequent frames");
   assert.ok(
     frames.every(({ count }) => count <= 1),
@@ -308,17 +321,22 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       ),
       "the filtered feed reserves the taller layer for the overlap and then fits the results",
     );
-    // The base app's "N matching" status row mounts above the tab panel with the results, so the
-    // viewport top is not the swap's. The swap keeps the feed's place in its panel.
     assert.notEqual(before.offset, null, "the filtered feed is measured inside its tab panel");
     assert.ok(
       frames.every(({ offset }) => offset === before.offset),
       "the filtered feed keeps its position in the tab panel across the commit",
     );
-    assert.equal(
-      first.panelTop - before.panelTop,
-      first.aboveBottom - before.aboveBottom,
-      "the tab panel moves only with the controls above it",
+    assert.ok(
+      frames.every(({ panelTop }) => panelTop === before.panelTop),
+      "the matching line keeps the filtered panel at its loading position in every frame",
+    );
+  } else {
+    assert.equal(skeletonAtCommit, false, "the first frame mounts without the page skeleton");
+    assert.ok(
+      frames.every(
+        ({ marked, count, skeletonMounted }) => marked && count === 0 && !skeletonMounted,
+      ),
+      "the entering Signal frame is the only layer throughout the first snapshot",
     );
   }
   if (reduce) {
@@ -335,8 +353,13 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
   } else {
     assert.ok(first.marked, "the story list enters through CrossFade");
     assert.ok(
-      frames.some(({ incoming, outgoing }) => between(incoming) && between(outgoing)),
-      "skeleton and list have intermediate opacities in the same frame",
+      frames.some(
+        ({ incoming, outgoing }) =>
+          between(incoming) && (checkReservedSpace ? between(outgoing) : outgoing === null),
+      ),
+      checkReservedSpace
+        ? "skeleton and list have intermediate opacities in the same frame"
+        : "the Signal frame fades in alone",
     );
     assert.ok(
       frames.every(
@@ -346,7 +369,7 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       "the cell keeps its height during overlap",
     );
     const complete = frames.find(({ incoming, outgoing }) => incoming === 1 && outgoing === null);
-    assert.ok(complete, "the skeleton leaves and the list reaches full opacity");
+    assert.ok(complete, "the incoming layer reaches full opacity on its own");
     // The frozen 200 ms oracle allows for two display frames around commit and removal.
     assert.ok(
       Math.abs(complete.time - first.time - 200) <= 40,
@@ -390,55 +413,68 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
   assert.ok(probe.settled);
   assert.deepEqual(probe.atRest, []);
   if (reduce) assert.equal(reducedState(probe), "still");
-  return { before, frames, shifts, sources, probeFrames: probe.frames, csp: probe.diagnostics.csp };
+  return {
+    before,
+    frames,
+    skeletonAtCommit,
+    shifts,
+    sources,
+    probeFrames: probe.frames,
+    csp: probe.diagnostics.csp,
+  };
 }
 
-async function measureFeed(page, release, reduce, options) {
-  const grid = await skeletonGrid(page);
-  await armFeed(page, grid);
+async function measureFeed(page, release, reduce, options = {}) {
+  await armFeed(page, await feedTarget(page, options.checkReservedSpace));
   release();
   return feedProof(page, reduce, options);
 }
 
-async function printProof(page, release, capture) {
-  const grid = await skeletonGrid(page);
+async function printProof(page, release, capture, filtered = false) {
+  const target = await feedTarget(page, filtered);
   release();
   await page.waitForFunction(
-    ({ grid, leaving }) => {
-      const outgoing = grid.querySelector(`:scope > ${leaving}`);
-      const incoming = grid.querySelector(':scope > [data-motion=""]');
+    ({ grid, skeleton, layers, leaving, filtered }) => {
+      const outgoing = grid.querySelector(`${layers} > ${leaving}`);
+      const incoming = grid.querySelector(`${layers} > [data-motion=""]`);
       const between = (node) => {
         const opacity = node && Number(getComputedStyle(node).opacity);
         return opacity > 0 && opacity < 1;
       };
-      if (!incoming?.querySelector("article") || !between(outgoing) || !between(incoming))
-        return false;
-      window.s16aPrintNodes = { outgoing, incoming };
+      if (!incoming?.querySelector("article") || !between(incoming)) return false;
+      if (filtered && !between(outgoing)) return false;
+      window.s16aPrintNodes = { outgoing, incoming, skeleton };
       // Hold an observed WAAPI frame while Playwright switches media. The connected-node check
       // below also prevents a script-driven exit from disappearing early and passing vacuously.
       for (const node of [incoming, outgoing]) {
-        for (const animation of node.getAnimations()) animation.pause();
+        for (const animation of node?.getAnimations() ?? []) animation.pause();
       }
       return true;
     },
-    { grid, leaving },
+    { ...target, leaving, filtered },
   );
   await page.emulateMedia({ media: "print" });
   const print = await page.evaluate(() => {
-    const { incoming, outgoing } = window.s16aPrintNodes;
+    const { incoming, outgoing, skeleton } = window.s16aPrintNodes;
     const style = getComputedStyle(incoming);
     return {
-      bothMounted: incoming.isConnected && outgoing.isConnected,
-      outgoing: getComputedStyle(outgoing).display,
+      bothMounted: incoming.isConnected && outgoing?.isConnected === true,
+      skeletonMounted: skeleton.isConnected,
+      outgoing: outgoing ? getComputedStyle(outgoing).display : null,
       incomingVisible: incoming.getClientRects().length > 0 && style.visibility === "visible",
       ...window.__motionProbe.printIssues(document.body),
       csp: window.__motionProbe.diagnostics.csp,
     };
   });
-  assert.ok(print.bothMounted, "print is sampled before either fading state unmounts");
-  assert.equal(print.outgoing, "none");
+  if (filtered) {
+    assert.ok(print.bothMounted, "print is sampled before either fading state unmounts");
+    assert.equal(print.outgoing, "none");
+  } else {
+    assert.equal(print.skeletonMounted, false, "the first snapshot has no skeleton in print");
+    assert.equal(print.outgoing, null, "the first snapshot prints the entering frame alone");
+  }
   assert.ok(print.incomingVisible);
-  assert.ok(print.printChecked >= 2);
+  assert.ok(print.printChecked >= (filtered ? 2 : 1));
   assert.deepEqual(print.issues, []);
   assert.deepEqual(print.csp, []);
   await page.screenshot({ path: capture });
@@ -652,6 +688,7 @@ async function runScene(browser, artifacts, label, fixture) {
               page,
               await startFiltered(page, nextFiltered, "6M"),
               filteredPrintCapture,
+              true,
             )
           : null;
         if (filteredPrintCapture) await page.emulateMedia({ media: "screen" });

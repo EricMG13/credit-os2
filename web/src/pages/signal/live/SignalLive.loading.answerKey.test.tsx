@@ -12,9 +12,10 @@ it("ends the initial Signal loading announcement when the live feed mounts", asy
   const { container } = showLive();
   const stories = screen.getByRole("region", { name: "Stories", busy: true });
   expect(within(stories).getByText("Loading stories")).toBeInTheDocument();
+  expect([...container.querySelectorAll("h1")].map((node) => node.textContent)).toEqual(["Signal"]);
   expect(screen.queryByRole("article")).toBeNull();
 
-  // Capture the first commit that shows the story or ends loading, before Motion removes the skeleton.
+  // Capture the first commit that shows the story or ends loading.
   let swap: unknown;
   const observer = new MutationObserver(() => {
     const heading = screen.queryByRole("heading", {
@@ -24,14 +25,12 @@ it("ends the initial Signal loading announcement when the live feed mounts", asy
     const accessibleStories = screen.queryByRole("region", { name: "Stories" });
     const loading = accessibleStories === stories && stories.getAttribute("aria-busy") === "true";
     if (heading === null && loading && within(stories).queryByText("Loading stories")) return;
-    const leaving = stories.closest('[data-motion="leaving"]');
     swap = {
       headingMounted: heading !== null,
       storiesReachable: accessibleStories !== null,
       skeletonMounted: stories.isConnected,
-      leaving: leaving !== null,
-      inert: leaving?.hasAttribute("inert") ?? false,
-      ariaHidden: leaving?.getAttribute("aria-hidden") ?? null,
+      leaving: container.querySelector('[data-motion="leaving"]') !== null,
+      pageHeadings: [...container.querySelectorAll("h1")].map((node) => node.textContent),
     };
     observer.disconnect();
   });
@@ -49,15 +48,13 @@ it("ends the initial Signal loading announcement when the live feed mounts", asy
   } finally {
     observer.disconnect();
   }
-  expect(swap, "the initial skeleton remains mounted during the cross-fade").toEqual({
+  expect(swap, "the first snapshot replaces the page skeleton in the same commit").toEqual({
     headingMounted: true,
     storiesReachable: false,
-    skeletonMounted: true,
-    leaving: true,
-    inert: true,
-    ariaHidden: "true",
+    skeletonMounted: false,
+    leaving: false,
+    pageHeadings: ["For you"],
   });
 
-  await waitFor(() => expect(stories).not.toBeInTheDocument());
   expect(screen.queryByText("Loading stories")).toBeNull();
 });

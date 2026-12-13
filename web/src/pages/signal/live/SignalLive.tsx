@@ -1,16 +1,9 @@
 // Signal in the connected app: the Signal screens on the service's snapshot. The page sits at the
 // path /signal, edge to edge in the shell, and moves between its screens on the URL hash. Only the
 // connected app mounts it; the design-reference app has no service and never asks for one.
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { CrossFade } from "@/motion/CrossFade";
 import { useRegisterQuickItems } from "../../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../../clean-sheet/CommandPalette";
 import { useHashRoute } from "../../../route";
@@ -20,7 +13,7 @@ import { SignalActionsContext, SignalAsOfContext } from "../actions";
 import { request, RequestError } from "../../connected/api";
 import { useResource } from "../../connected/useResource";
 import { SignalCompanionsContext, type SignalCompanionsData } from "../companions";
-import { FeedSkeleton, FeedSkeletonSwap } from "../FeedStates";
+import { FeedSkeleton } from "../FeedStates";
 import { SignalLogosContext } from "../logos";
 import { TARGET } from "../parts/classes";
 import { sceneHref } from "../SignalFrame";
@@ -34,7 +27,6 @@ import { useLiveSignal } from "./useLiveSignal";
 
 /** A full-bleed page restores the shell's padding around what is not the Signal frame. */
 const PADDED = "p-4 sm:p-8";
-const InitialSnapshotPending = createContext(false);
 type Portfolio = {
   key: string;
   name: string;
@@ -153,15 +145,12 @@ function NotFound() {
 
 /** Before the first snapshot: who is reading and what they follow is not known yet, so no frame is drawn. */
 function Loading() {
-  // The frame owns the page heading as soon as it mounts. Keep the visual title in place as the
-  // skeleton leaves so the skeleton's rows keep their position during the fade.
-  const Heading = useContext(InitialSnapshotPending) ? "h1" : "div";
   return (
     <div className={PADDED}>
       <div className="border-b border-secondary pb-4">
-        <Heading className="font-display text-h1 text-balance wrap-anywhere text-text-primary">
+        <h1 className="font-display text-h1 text-balance wrap-anywhere text-text-primary">
           Signal
-        </Heading>
+        </h1>
       </div>
       <FeedSkeleton />
     </div>
@@ -275,8 +264,10 @@ export function SignalLive({
     return <Unread failure={failure} onRetry={actions.refresh} />;
   }
   return (
-    <InitialSnapshotPending value={source === null}>
-      <FeedSkeletonSwap loading={source === null} skeleton={<Loading />} className="h-full">
+    <>
+      {/* The page skeleton has no sidebar, so remove it as the Signal frame enters. */}
+      {source === null && <Loading />}
+      <CrossFade stateKey="snapshot" className="h-full">
         {source === null ? null : (
           <SignalActionsContext value={actions}>
             <SignalAsOfContext value={asOf}>
@@ -292,7 +283,7 @@ export function SignalLive({
             </SignalAsOfContext>
           </SignalActionsContext>
         )}
-      </FeedSkeletonSwap>
-    </InitialSnapshotPending>
+      </CrossFade>
+    </>
   );
 }

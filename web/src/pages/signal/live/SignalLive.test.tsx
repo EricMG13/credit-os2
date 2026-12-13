@@ -122,6 +122,41 @@ describe("arriving", () => {
   });
 });
 
+it("reserves the filtered feed's matching line without announcing text before the response", async () => {
+  const service = serve();
+  service.replies.set("GET /connected/signal-linked", () => Response.json({ linked: [] }));
+  let deliver!: (response: Response) => void;
+  const filtered = new Promise<Response>((resolve) => {
+    deliver = resolve;
+  });
+  service.replies.set("GET /signal/api/feed?view=foryou&window=1Y", () => filtered);
+  showLive();
+  await title("For you");
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Time window" })).getByRole("button", { name: "1Y" }),
+  );
+
+  expect(screen.getByRole("region", { name: "Stories", busy: true })).toBeInTheDocument();
+  const status = screen.getByRole("status");
+  expect(status).toBeVisible();
+  expect(status).toBeEmptyDOMElement();
+
+  deliver(
+    Response.json({
+      cards: [],
+      next_before: null,
+      newest: null,
+      total_matching: 0,
+      truncated: false,
+      lanes_status: { archive: "searched", vendor_email: "empty" },
+    }),
+  );
+  expect(await screen.findByText("0 matching")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toBe(status);
+  expect(within(status).getByText("Archive: searched")).toBeVisible();
+});
+
 describe("moving to another screen", () => {
   it("returns a feed-opened thread to the filtered story and its comment link", async () => {
     serve(format2With());

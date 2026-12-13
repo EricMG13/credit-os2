@@ -1129,6 +1129,7 @@ export function FeedPage({
         marketFilter={feed.filter.marketFilter}
         onMarketFilter={feed.filter.setMarketFilter}
         filterMeta={feed.filter.filterMeta}
+        filterLoading={feed.filter.serverFiltered && feed.filter.serverLoading}
         collapseEmptyFilters={
           !effectiveLoading &&
           (!scene.snapshot.feed.sources.approved ||
