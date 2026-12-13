@@ -343,10 +343,16 @@ def _unbound_reference_issues(
         listed = ", ".join(f"`{name}`" for name in sorted(listed_names))
         repair = (
             f"Unknown References. Instrument data lists {listed}. "
-            "Set Reference on every row of each unknown group to the listed instrument's exact "
-            "name and use that name as Comparator on its Issuer row. "
-            f"{_COPY_ISSUER}. Write a reasoned gap for Δ vs reference only where either row "
-            "lacks 3Y DM"
+            "For each compared listed instrument, put one Issuer row first, using its exact name "
+            "as Comparator and Reference. Add the row if missing or replace the Issuer row under "
+            "the unknown name. Follow it with its Peer and Benchmark rows, each with that same "
+            f"Reference. {_COPY_ISSUER}. Keep a Δ vs reference only when both rows have 3Y DM and "
+            "the source wrote that difference against this instrument's confirmed 3Y DM. "
+            "Otherwise write a reasoned gap. Never compute a difference or reuse one measured "
+            "against an unconfirmed or other quote. Keep confirmed Peer and Benchmark quotes. "
+            "List the unconfirmed quote and its written differences in an appendix table under "
+            "the source's own name for it. Each Quote date must be on or before the reference "
+            "instrument's Period, or be a reasoned gap"
         )
     elif len(instruments) == 1:
         repair = (

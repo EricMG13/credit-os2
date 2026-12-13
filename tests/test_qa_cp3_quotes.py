@@ -18,9 +18,15 @@ COPY = (
     "3Y DM tenor. Otherwise give a reasoned gap for that quote."
 )
 UNKNOWN_REPAIR = (
-    "Set Reference on every row of each unknown group to the listed instrument's exact name "
-    "and use that name as Comparator on its Issuer row. "
-    f"{COPY} Write a reasoned gap for Δ vs reference only where either row lacks 3Y DM."
+    "For each compared listed instrument, put one Issuer row first, using its exact name as "
+    "Comparator and Reference. Add the row if missing or replace the Issuer row under the "
+    "unknown name. Follow it with its Peer and Benchmark rows, each with that same Reference. "
+    f"{COPY} Keep a Δ vs reference only when both rows have 3Y DM and the source wrote that "
+    "difference against this instrument's confirmed 3Y DM. Otherwise write a reasoned gap. "
+    "Never compute a difference or reuse one measured against an unconfirmed or other quote. "
+    "Keep confirmed Peer and Benchmark quotes. List the unconfirmed quote and its written "
+    "differences in an appendix table under the source's own name for it. Each Quote date must "
+    "be on or before the reference instrument's Period, or be a reasoned gap."
 )
 ISSUER_DM_ISSUE = (
     f"{WHERE}Reference `{LOAN}` (3 rows): a 3Y DM difference needs written 3Y DM on both sides. "
@@ -172,6 +178,67 @@ def test_missing_issuer_does_not_hide_difference_on_a_row_with_an_invalid_kind(u
             "Write a reasoned gap for each Δ vs reference."
         ),
     )
+
+
+@pytest.fixture
+def repaired_reference(handoff):
+    return handoff.replace(
+        "7.0100 | YTM | Not supplied: no three-year discount margin for the fixed-rate note | "
+        "Not supplied: no three-year discount margin for the fixed-rate note",
+        "7.0100 | YTM | 275 | 3Y",
+        1,
+    ).replace(
+        "\n### Coverage data",
+        f"| {NOTES} | Issuer | {NOTES} | First lien | Ba3 | B+ | "
+        "Not supplied: no Fitch rating in the source | 2030-06-30 | 550 | USD million | "
+        "7.0100 | 275 | Not supplied: reference observation | 2025-03-31 | "
+        "Synthetic filing, line 2 |\n"
+        f"| Second synthetic peer | Peer | {NOTES} | First lien | B1 | B+ | "
+        "Not supplied: no Fitch rating in the source | 2031-12-31 | 525 | EUR million | "
+        "5.91 | 243 | Not supplied: difference against an unconfirmed quote | 2025-03-31 | "
+        "Synthetic filing, line 9 |\n"
+        f"| Third synthetic peer | Peer | {NOTES} | First lien | B1 | B+ | "
+        "Not supplied: no Fitch rating in the source | 2032-12-31 | 500 | EUR million | "
+        "5.95 | 248 | Not supplied: no written difference | "
+        "Not supplied: quote date after Period | Synthetic filing, line 10 |\n\n"
+        "### Coverage data",
+        1,
+    )
+
+
+@pytest.mark.parametrize("issuer_dm", [None, "211"], ids=["no-issuer", "unconfirmed-issuer"])
+def test_unknown_reference_repairs_group_difference_and_date(repaired_reference, issuer_dm):
+    lines = repaired_reference.splitlines()
+    issuer = next(idx for idx, line in enumerate(lines) if line.startswith(f"| {NOTES} | Issuer |"))
+    lines[issuer + 1] = (
+        lines[issuer + 1]
+        .replace(f"| Peer | {NOTES} |", f"| Peer | {SHEET} |")
+        .replace("| 243 | Not supplied: difference against an unconfirmed quote |", "| 243 | +32 |")
+    )
+    lines[issuer + 2] = (
+        lines[issuer + 2]
+        .replace(f"| Peer | {NOTES} |", f"| Peer | {SHEET} |")
+        .replace("| Not supplied: quote date after Period |", "| 2025-05-01 |")
+    )
+    if issuer_dm is None:
+        del lines[issuer]
+        count = 2
+    else:
+        lines[issuer] = lines[issuer].replace(NOTES, SHEET).replace("| 275 |", f"| {issuer_dm} |")
+        count = 3
+    assert split_cell_issues("CP-3", "\n".join(lines)) == (
+        (
+            f"{WHERE}Unknown References. Instrument data lists `{NOTES}`, `{LOAN}`, "
+            f"`Synthetic unsecured notes`. {UNKNOWN_REPAIR}"
+        ),
+        f"{WHERE}Reference `{SHEET}` ({count} rows) is not an instrument in Instrument data.",
+    )
+
+
+def test_repaired_reference_passes_with_confirmed_differences_in_the_same_table(repaired_reference):
+    assert "| 243 | +17 | 2025-03-31 |" in repaired_reference
+    assert "| 270 | -10 | 2025-03-31 |" in repaired_reference
+    assert split_cell_issues("CP-3", repaired_reference) == ()
 
 
 @pytest.fixture
