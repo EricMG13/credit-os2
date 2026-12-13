@@ -48,7 +48,7 @@ SHELL_LEXEME = re.compile(
 )
 SHELL_QUOTED_OR_ESCAPED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]""")
 UNQUOTED_TILDE = re.compile(
-    rf"""{SHELL_QUOTED_OR_ESCAPED.pattern}|(?:^|[\s;|&(])(?P<path>~[^\s'";&|()<>]*)"""
+    rf"""{SHELL_QUOTED_OR_ESCAPED.pattern}|(?:^|(?<=[\s;|&(=<>:]))(?P<path>~[^\s'";&|()<>]*)"""
 )
 SHELL_DOUBLE_ESCAPE = re.compile(r"\\[\s\S]")
 SHELLS = {"bash", "sh", "zsh"}
@@ -121,6 +121,13 @@ UNSPACED_PATH = rf"/(?!/){PATH_CHARS}+"
 PATH_TOKEN = re.compile(rf"{PATH_BOUNDARY}({UNSPACED_PATH})")
 GLUED_OPTION = re.compile(r"^-[A-Za-z]+(?=/)")
 PARENT_COMPONENT = re.compile(r"(?:^|/)\.\.(?:/|$)")
+RAW_SEPARATOR = r"""[\s=:,;'"<>()\[\]{}|&\x60]"""
+RAW_BOUNDARY = rf"(?:^|(?<={RAW_SEPARATOR}))"
+RAW_PATH_CHAR = r"""[^\s=:,;'"<>(){}|&\x60]"""
+RAW_PATH_START = rf"{RAW_BOUNDARY}(?:-[A-Za-z]+)?"
+RAW_ABSOLUTE = re.compile(rf"{RAW_PATH_START}(/(?:{RAW_PATH_CHAR})*)")
+RAW_PARENT = re.compile(rf"(?:{RAW_PATH_START}|(?<=/))\.\.(?=/|$|{RAW_SEPARATOR})")
+RAW_CD = re.compile(rf"{RAW_BOUNDARY}cd(?=$|{RAW_SEPARATOR})")
 GLOB_CHAR = re.compile(r"[*?\[]")
 LITERAL_GLOBS = str.maketrans("*?[]", "____")
 DENIAL_SUFFIX = re.compile(
@@ -129,7 +136,7 @@ DENIAL_SUFFIX = re.compile(
 )
 DENIAL_PREFIX = re.compile(r"(?:zsh(?::\d+)?: )?operation not permitted: (.+)", re.IGNORECASE)
 DENIAL_LINE = re.compile(
-    r"(?:^|:\s+)(?:operation not permitted|permission denied)"
+    r"(?:^|[:\]]\s+)(?:operation not permitted|permission denied)"
     r"(?:\s+\(os error \d+\))?(?:$|:\s+)",
     re.IGNORECASE,
 )
@@ -147,9 +154,7 @@ TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 TOOL_PATH = rf"(?:{'|'.join(TOOL_DIRS)})/[A-Za-z0-9][A-Za-z0-9._+-]*"
 TOOL_EXECUTABLE = re.compile(TOOL_PATH)
 PYTHON_INTERPRETER = re.compile(r"(?:/usr/bin/)?python(?:3(?:\.[0-9]+)?)?")
-PYTHON_TOOL_CALL = re.compile(
-    rf"""subprocess\.(?:run|call|check_call|check_output|Popen)\(\s*\[\s*(['"])({TOOL_PATH})\1""".encode()
-)
+SUBPROCESS_CALLS = {"run", "call", "check_call", "check_output", "Popen"}
 CONFIG_WARNING = re.compile(
     r"ignored|falling back|cannot both be set|failed to load", re.IGNORECASE
 )
@@ -371,11 +376,15 @@ def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
 
 
 def _bundle_file(
-    item: BundleInput, pinned: set[Path], folder: Path, request: Request
+    item: BundleInput,
+    pinned: set[Path],
+    folder: Path,
+    request: Request,
+    sources_folder: Path | None = None,
 ) -> list[tuple[Path, bool]]:
     path = item.path
     run = request.answer.parents[3]
-    if not _admitted_input(item, pinned, run, request):
+    if not _admitted_input(item, pinned, run, request, sources_folder):
         raise ValueError(f"{item.label} outside pinned files or run-local inputs: {path}")
     data = _read_regular(path, item.label)
     if item.digest and hashlib.sha256(data).hexdigest() != item.digest:
@@ -459,8 +468,14 @@ def _pinned_news_pack(workflow: dict[str, object], pinned: set[Path]) -> bool:
     )
 
 
-def _pinned_extract(item: BundleInput, pinned: set[Path], run: Path, request: Request) -> bool:
-    if not item.name.endswith(".jsonl"):
+def _pinned_extract(
+    item: BundleInput,
+    pinned: set[Path],
+    run: Path,
+    request: Request,
+    sources_folder: Path | None,
+) -> bool:
+    if sources_folder is None or not item.name.endswith(".jsonl"):
         return False
     name = item.name.removesuffix(".jsonl")
     original = Path(name)
@@ -474,7 +489,7 @@ def _pinned_extract(item: BundleInput, pinned: set[Path], run: Path, request: Re
         or not _listed_input(request, "sources", item)
     ):
         return False
-    if not any(path.parts[-len(original.parts) :] == original.parts for path in pinned):
+    if (sources_folder / original).resolve() not in pinned:
         return False
     sources = _optional_record(run / "workflow.json").get("sources")
     return isinstance(sources, dict) and sources.get(item.name) == {
@@ -483,7 +498,13 @@ def _pinned_extract(item: BundleInput, pinned: set[Path], run: Path, request: Re
     }
 
 
-def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Request) -> bool:
+def _admitted_input(
+    item: BundleInput,
+    pinned: set[Path],
+    run: Path,
+    request: Request,
+    sources_folder: Path | None = None,
+) -> bool:
     if item.label == "Handoff":
         return _listed_input(request, "handoffs", item) and _accepted_handoff(item, run)
     if item.label == "Source" and (request.module, item.name) == ("CP-NEWS", NEWS_PACK_VIEW_NAME):
@@ -494,16 +515,18 @@ def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Re
         workflow = _optional_record(run / "workflow.json")
         return _pinned_news_pack(workflow, pinned)
     if item.label == "Source" and item.path.is_relative_to(run / "source-text"):
-        return _pinned_extract(item, pinned, run, request)
+        return _pinned_extract(item, pinned, run, request, sources_folder)
     return item.path in pinned or (
         item.label == "Method" and item.path == run / "instructions" / f"{request.module}.md"
     )
 
 
-def _build_bundle(request: Request, pinned: set[Path], bundle: Path) -> None:
+def _build_bundle(
+    request: Request, pinned: set[Path], bundle: Path, sources_folder: Path | None = None
+) -> None:
     lines = [f"Answer needed: {request.module}, attempt {request.attempt}"]
     for index, item in enumerate(request.inputs, 1):
-        pages = _bundle_file(item, pinned, bundle / f"input-{index}", request)
+        pages = _bundle_file(item, pinned, bundle / f"input-{index}", request, sources_folder)
         location = f" {item.name} sha256 {item.digest} at" if item.name else ""
         lines.append(f"{item.label}:{location}")
         for page, continuation in pages:
@@ -522,6 +545,7 @@ class CommandAudit:
     loop_vars: list[str] = field(default_factory=list)
     compound: bool = False
     executable_context: bool = True
+    unaudited: bool = False
 
 
 def _unverifiable(construct: str) -> UnverifiableCommand:
@@ -564,24 +588,36 @@ def _shell_hazard(word: str, index: int, quote: str) -> bool:
     return not quote and char == "{" and word != "{"
 
 
-def _command_words(command: str) -> Iterator[tuple[str, str]]:
+def _opaque_group_end(command: str, position: int) -> int:
+    """Find a balanced group boundary without interpreting the group as commands."""
+    depth = 1
+    while match := SHELL_LEXEME.match(command, position):
+        if match.lastgroup == "substitution" or match[0] == "(":
+            depth += 1
+        elif match[0] == ")":
+            depth -= 1
+            if not depth:
+                return match.end()
+        position = match.end()
+    raise _unverifiable("unclosed parenthesis")
+
+
+def _command_words(command: str) -> Iterator[tuple[str, str, int]]:
     position = 0
     while position < len(command):
         match = SHELL_LEXEME.match(command, position)
-        if match is None or match.lastgroup == "substitution":
+        if match is None:
             raise _unverifiable(command[position : position + 64])
         kind, raw = match.lastgroup, match[0]
-        if (
-            kind == "separator"
-            and raw == "("
-            and position
-            and command[position - 1] not in (" \t\r\n;|&(")
+        if kind == "substitution" or (
+            raw == "(" and position and command[position - 1] not in " \t\r\n;|&("
         ):
-            raise _unverifiable(
-                "parenthesis inside a word: " + command[position - 1 : position + 1]
-            )
+            end = _opaque_group_end(command, match.end())
+            yield "opaque", command[position:end], position
+            position = end
+            continue
         if kind and kind != "space":
-            yield kind, raw
+            yield kind, raw, position
         position = match.end()
 
 
@@ -598,13 +634,18 @@ def _join_shell_lines(command: str) -> str:
     return SHELL_QUOTED_OR_ESCAPED.sub(join, command)
 
 
-def _segments(command: str) -> Iterator[tuple[list[str], list[str]]]:
+def _segments(command: str) -> Iterator[tuple[list[str], list[str], str, bool]]:
     """Split commands and preserve redirection targets without changing command position."""
     words: list[str] = []
     redirects: list[str] = []
     target = False
-    for kind, raw in _command_words(command):
-        if target:
+    opaque = False
+    start = 0
+    for kind, raw, offset in _command_words(command):
+        if kind == "opaque":
+            opaque = True
+            target = False
+        elif target:
             if kind != "word":
                 raise _unverifiable("redirection without a target")
             redirects.append(raw)
@@ -614,13 +655,15 @@ def _segments(command: str) -> Iterator[tuple[list[str], list[str]]]:
                 raise _unverifiable("here-document")
             target = True
         elif kind == "separator":
-            yield words, redirects
+            yield words, redirects, command[start:offset], opaque
             words, redirects = [], []
+            start = offset + len(raw)
+            opaque = False
         else:
             words.append(raw)
     if target:
         raise _unverifiable("redirection without a target")
-    yield words, redirects
+    yield words, redirects, command[start:], opaque
 
 
 def _checked_word(raw: str, audit: CommandAudit) -> str:
@@ -632,19 +675,33 @@ def _checked_word(raw: str, audit: CommandAudit) -> str:
 
 def _audit_script(script: str, audit: CommandAudit) -> None:
     seen_command = False
+    script = _join_shell_lines(script)
     try:
-        for words, redirects in _segments(_join_shell_lines(script)):
-            if not words and not redirects:
+        for words, redirects, raw, opaque in _segments(script):
+            if not (words or redirects or opaque):
                 continue
             audit.compound |= seen_command
             seen_command = True
-            for raw in redirects:
-                _audit_operand(_checked_word(raw, audit), raw, audit)
-            _audit_segment(words, audit)
+            _audit_shell_segment(words, redirects, raw, opaque, audit)
     except UnverifiableCommand:
-        # A shell -c script reaches this check before its surrounding command does.
         _check_raw_command_paths(script, audit.bundle)
-        raise
+        audit.unaudited = True
+
+
+def _audit_shell_segment(
+    words: list[str], redirects: list[str], raw: str, opaque: bool, audit: CommandAudit
+) -> None:
+    if not opaque:
+        try:
+            for target in redirects:
+                _audit_operand(_checked_word(target, audit), target, audit)
+            _audit_segment(words, audit)
+        except UnverifiableCommand:
+            opaque = True
+    if not opaque:
+        return
+    _check_raw_command_paths(raw, audit.bundle)
+    audit.unaudited = True
 
 
 def _command_start(raw_words: list[str], audit: CommandAudit) -> list[str]:
@@ -685,6 +742,8 @@ def _audit_segment(raw_words: list[str], audit: CommandAudit) -> None:
     elif command == "cd":
         _audit_cd(args, audit)
     elif command in UNVERIFIABLE_COMMANDS or head == ".":
+        if command == "env":
+            _audit_env_assignments(args, raw_words[1:], audit)
         raise _unverifiable(command)
     elif command == "set":
         _audit_set(args)
@@ -702,6 +761,13 @@ def _executable_index(words: list[str]) -> int:
             (index for index in range(1, len(words)) if not ASSIGNMENT.match(words[index])), 0
         )
     return 0
+
+
+def _audit_env_assignments(args: list[str], raw_args: list[str], audit: CommandAudit) -> None:
+    for word, raw in zip(args, raw_args, strict=True):
+        if not ASSIGNMENT.match(word):
+            return
+        _audit_operand(word, raw, audit)
 
 
 def _audit_for(args: list[str], raw_args: list[str], audit: CommandAudit) -> None:
@@ -768,6 +834,7 @@ def _audit_operands(
                 )
                 _audit_script(script[0], nested)
                 audit.compound |= nested.compound
+                audit.unaudited |= nested.unaudited
                 index += 3
                 continue
             if index == 0:
@@ -776,36 +843,80 @@ def _audit_operands(
 
 
 def _mask_python_tools(script: str) -> str:
-    """Mask only an exact executable literal at the start of a subprocess call."""
-    source = script.encode()
-    if not PYTHON_TOOL_CALL.search(source):
+    """Mask only exact executable literals passed directly to an unmodified subprocess."""
+    if not any(folder in script for folder in TOOL_DIRS):
         return script
     try:
         tree = ast.parse(script)
     except SyntaxError:
         return script
+    nodes = list(ast.walk(tree))
+    if not any(_subprocess_import(node) for node in nodes) or any(
+        _subprocess_rebound(node) for node in nodes
+    ):
+        return script
+    source = script.encode()
     # AST column offsets count UTF-8 bytes, including for non-ASCII script text.
     starts = [0, *(newline.end() for newline in re.finditer(rb"\r\n?|\n", source))]
-    calls = set()
-    literals = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            calls.add(starts[node.lineno - 1] + node.col_offset)
-        elif isinstance(node, ast.List) and node.elts:
-            first = node.elts[0]
-            if isinstance(first, ast.Constant) and first.end_lineno and first.end_col_offset:
-                literals.add(
-                    (
-                        starts[first.lineno - 1] + first.col_offset,
-                        starts[first.end_lineno - 1] + first.end_col_offset,
-                    )
-                )
     masked = bytearray(source)
-    for match in PYTHON_TOOL_CALL.finditer(source):
-        if match.start() in calls and (match.start(1), match.end()) in literals:
-            start, end = match.span(2)
+    for node in nodes:
+        tool = _subprocess_tool_literal(node)
+        if tool is None:
+            continue
+        literal, path = tool
+        if literal.end_lineno is None or literal.end_col_offset is None:
+            continue
+        start = starts[literal.lineno - 1] + literal.col_offset + 1
+        end = starts[literal.end_lineno - 1] + literal.end_col_offset - 1
+        if source[start:end] == path.encode():
             masked[start:end] = b" " * (end - start)
     return masked.decode()
+
+
+def _subprocess_import(node: ast.AST) -> bool:
+    return isinstance(node, ast.Import) and any(
+        alias.name == "subprocess" and alias.asname is None for alias in node.names
+    )
+
+
+def _subprocess_rebound(node: ast.AST) -> bool:
+    match node:
+        case (
+            ast.Name(id="subprocess", ctx=ast.Store() | ast.Del())
+            | ast.Attribute(value=ast.Name(id="subprocess"), ctx=ast.Store() | ast.Del())
+            | ast.alias(asname="subprocess")
+            | ast.arg(arg="subprocess")
+            | ast.ExceptHandler(name="subprocess")
+            | ast.FunctionDef(name="subprocess")
+            | ast.AsyncFunctionDef(name="subprocess")
+            | ast.ClassDef(name="subprocess")
+            | ast.MatchAs(name="subprocess")
+            | ast.MatchStar(name="subprocess")
+            | ast.MatchMapping(rest="subprocess")
+        ):
+            return True
+        case ast.ImportFrom(names=names):
+            return any(
+                alias.asname is None and alias.name in {"subprocess", "*"} for alias in names
+            )
+        case _:
+            return False
+
+
+def _subprocess_tool_literal(node: ast.AST) -> tuple[ast.Constant, str] | None:
+    match node:
+        case ast.Call(
+            func=ast.Attribute(value=ast.Name(id="subprocess"), attr=method),
+            args=[ast.List(elts=[ast.Constant(value=str() as path) as literal, *_]), *_],
+            keywords=keywords,
+        ):
+            if (
+                method in SUBPROCESS_CALLS
+                and TOOL_EXECUTABLE.fullmatch(path)
+                and all(keyword.arg not in {None, "executable"} for keyword in keywords)
+            ):
+                return literal, path
+    return None
 
 
 def _absolute_tokens(text: str) -> Iterator[str]:
@@ -834,6 +945,12 @@ def _normalise_operand(path: str) -> str:
     return os.path.normpath(path)
 
 
+def _absolute_glob_escapes(path: str, offset: int, bundle: Path) -> bool:
+    # A basename prefix alone could also select a sibling of the bundle.
+    directory = path[:offset].rpartition("/")[0] or "/"
+    return not Path(directory).resolve().is_relative_to(bundle)
+
+
 def _check_operand_glob(raw: str, path: str, bundle: Path) -> None:
     if not path or not GLOB_CHAR.search(path):
         return
@@ -842,12 +959,8 @@ def _check_operand_glob(raw: str, path: str, bundle: Path) -> None:
     shape = shlex.split(masked)[0][-len(path) :]
     if not (glob := GLOB_CHAR.search(shape)):
         return
-    if path.startswith("/"):
-        # Require a complete directory before the wildcard. A matching basename
-        # prefix by itself could also select a sibling of the bundle.
-        directory = path[: glob.start()].rpartition("/")[0] or "/"
-        if not Path(directory).resolve().is_relative_to(bundle):
-            raise _outside_operand(raw)
+    if path.startswith("/") and _absolute_glob_escapes(path, glob.start(), bundle):
+        raise _outside_operand(raw)
     if any(
         part.startswith(".") and part != ".." and fnmatchcase("..", part)
         for part in shape.split("/")
@@ -900,22 +1013,41 @@ def _output_path_pattern(bundle: Path) -> re.Pattern[str]:
 
 
 def _check_raw_command_paths(command: str, bundle: Path) -> None:
-    for token in _output_path_pattern(bundle).finditer(command):
-        path = token[1]
-        local_path = path.startswith(("/opt/", "/usr/local/"))
-        if _outside_output_path(path, bundle) or (
-            local_path and not _allowed_absolute(path, bundle)
-        ):
-            raise OutsideBundle(f"Codex event names a path outside the bundle: {path}")
     for match in UNQUOTED_TILDE.finditer(command):
         if path := match["path"]:
             raise _outside_operand(path)
+    command = re.sub(r"\\(.)", r"\1", command, flags=re.DOTALL)
+    audit = CommandAudit(bundle, set(), set())
+    for match in _raw_absolute_pattern(bundle).finditer(command):
+        path = match[1]
+        glob = GLOB_CHAR.search(path)
+        if glob and _absolute_glob_escapes(path, glob.start(), bundle):
+            raise _outside_operand(path)
+        if not TOOL_EXECUTABLE.fullmatch(path):
+            _audit_absolute(path, audit)
+    if audit.outside:
+        raise OutsideBundle(f"Codex event names a path outside the bundle: {min(audit.outside)}")
+    if RAW_CD.search(command):
+        raise _outside_operand("cd")
+    if RAW_PARENT.search(command):
+        raise _outside_operand("..")
+
+
+def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:
+    root = str(bundle)
+    if not any(char.isspace() for char in root):
+        return RAW_ABSOLUTE
+    suffix = rf"(?:{RAW_PATH_CHAR})*"
+    exact_prefix = rf"{re.escape(root)}(?:/{suffix})?(?!{RAW_PATH_CHAR})"
+    return re.compile(rf"{RAW_PATH_START}({exact_prefix}|/{suffix})")
 
 
 def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: bool) -> set[str]:
     denied: set[str] = set()
     pattern = _output_path_pattern(bundle)
     for line in output.splitlines():
+        if PYTHON_TEMP_WARNING.fullmatch(line) or PYTHON_CACHE_ERROR.fullmatch(line):
+            continue
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
         if unaudited and (match or DENIAL_LINE.search(line.strip())):
             raise OutsideBundle(f"Codex unaudited command reports a denied read: {line}")
@@ -925,8 +1057,6 @@ def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: b
                 denied.add(path)
                 start, end = match.span(1)
                 line = f"{line[:start]} {line[end:]}"
-        if PYTHON_TEMP_WARNING.fullmatch(line) or PYTHON_CACHE_ERROR.fullmatch(line):
-            continue
         for token in pattern.finditer(line):
             if _outside_output_path(token[1], bundle):
                 raise OutsideBundle(f"Codex output names a path outside the bundle: {token[1]}")
@@ -943,14 +1073,10 @@ def _check_command(
 ) -> list[str]:
     """Audit shell operands and output paths. The filesystem profile enforces access."""
     audit = CommandAudit(bundle, {cwd}, set())
-    unaudited = False
-    try:
-        _audit_script(command, audit)
-    except UnverifiableCommand:
-        unaudited = True
-        if unaudited_commands is not None:
-            unaudited_commands.append(command)
-    denied = _check_output(output, bundle, audit.outside, unaudited=unaudited)
+    _audit_script(command, audit)
+    if audit.unaudited and unaudited_commands is not None:
+        unaudited_commands.append(command)
+    denied = _check_output(output, bundle, audit.outside, unaudited=audit.unaudited)
     # A compound command shares one output stream, so a denial line cannot
     # establish which of its commands emitted that line.
     unaccounted = audit.outside if audit.compound else audit.outside - denied
@@ -1313,6 +1439,7 @@ class Driver:
     pinned: set[Path]
     calls: int = 0
     writer: str | None = None
+    sources_folder: Path | None = None
 
     def call(self, request: Request, *, retry: bool) -> None:
         name = f"{request.module}-{request.attempt}"
@@ -1334,7 +1461,7 @@ class Driver:
                 bundle = Path(temp) / "bundle"
                 bundle.mkdir()
                 record["bundle_root"] = str(bundle)
-                _build_bundle(request, self.pinned, bundle)
+                _build_bundle(request, self.pinned, bundle, self.sources_folder)
                 self.calls += 1
                 answer = call_codex(self.route, bundle, self.logs / f"{name}.events.jsonl", result)
             _save_answer(request.answer, answer)
@@ -1385,6 +1512,7 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     parser.add_argument("--config", action="append")
     parser.add_argument("--modules", nargs="+", default=[])
     parser.add_argument("--out")
+    parser.add_argument("--sources", type=Path)
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--prior", action="append", default=[])
     options, _ = parser.parse_known_args(command)
@@ -1430,7 +1558,10 @@ def _drive(args: argparse.Namespace) -> int:
     options = _launcher_options(command)
     logs = args.log_dir.resolve()
     route = CodexRoute(args.model, args.effort, args.tier, args.call_timeout)
-    driver = Driver(route, logs, _pinned_paths(args.pinned), writer=args.writer)
+    sources_folder = options.sources.expanduser().resolve() if options.sources else None
+    driver = Driver(
+        route, logs, _pinned_paths(args.pinned), writer=args.writer, sources_folder=sources_folder
+    )
     if options.out:
         _separate_logs(logs, Path(options.out).expanduser().resolve())
     if args.restore_all_registers:

@@ -606,7 +606,7 @@ def _d803_saved_event(tmp_path, command, stdout):
         _d803_python(
             "import subprocess\n"
             "b=open('input-7/a.p01.pdf','rb').read()\n"
-            """p=subprocess.run(['/opt/homebrew/bin/pdfinfo'] + ["-"],input=b)"""
+            """p=subprocess.run(['/opt/homebrew/bin/pdfinfo', "-"],input=b)"""
         ),
     ],
 )
@@ -762,5 +762,104 @@ def test_p637_extract_requires_matching_records_and_bytes(case, capsys, change, 
         # A resumed run can list the extract itself after the launcher created it.
         pins.add(extract)
     with pytest.raises(ValueError, match=diagnostic) as rejected:
-        driver._build_bundle(request, pins, bundle)
+        driver._build_bundle(request, pins, bundle, sources_folder=source.parent)
     assert name in str(rejected.value)
+
+
+def test_rerev4_extract_refuses_pinned_namesake(case):
+    source = write_html(case)
+    namesake = case.folder / "approved" / source.name
+    namesake.parent.mkdir()
+    namesake.write_text("<p>Separate approved synthetic filing.</p>", encoding="utf-8")
+
+    result = case.drive(excluded=source, pinned_answers=[namesake])
+
+    assert result.returncode == 2, output(result)
+    assert "Source outside pinned files" in output(result)
+    assert not case.calls
+
+
+def test_rerev4_extract_requires_known_sources_folder(case, capsys):
+    source = write_html(case)
+    step = launch(case.argv, capsys)
+    assert step.code == 3, step.err
+    request = driver._request(step.out, case.run)
+    item = next(item for item in request.inputs if item.name == source.name + ".jsonl")
+
+    assert driver._admitted_input(item, {source}, case.run, request, sources_folder=source.parent)
+    assert not driver._admitted_input(item, {source}, case.run, request)
+
+
+@pytest.mark.parametrize(
+    ("command", "diagnostic"),
+    [
+        ("f=(input-1/*.md); cat ../../s", r"\.\./\.\./s"),
+        ("f=(input-1/*.md); cd; cat x", "cd"),
+        ("cd -- ..; cat x", "cd|outside the bundle"),
+        ("f=(input-1/*.md); cat <~/x", "~/x"),
+        ("f=(input-1/*.md); /bin/zsh -lc 'cat ~/x'", "~/x"),
+        ("f=(input-1/*.md); grep -f/Users/x/p a", "/Users/x/p"),
+        ('cat /Library/Preferences/x.plist "$X"', "/Library/Preferences/x.plist"),
+        ('cat /V*/example.txt "$X"', "unverifiable"),
+        ('cat / "$X"', "outside the bundle: /"),
+        ('cat ../example.txt "$X"', r"\.\."),
+        ("echo $Y; cd /; cat Library/x", "cd"),
+        (r"f=(a/*); cat \/Users/x", "/Users/x"),
+        ("X=~/x; f=(a/*)", "~/x"),
+    ],
+)
+def test_rerev4_unaudited_commands_still_refuse_outside_evidence(tmp_path, command, diagnostic):
+    with pytest.raises(driver.OutsideBundle, match=diagnostic):
+        driver._check_command(command, "", tmp_path, tmp_path)
+
+
+def test_rerev4_audits_executable_segment_after_array(tmp_path):
+    command = 'f=(input-1/*.md); /usr/local/bin/pdftotext "$f[1]" -'
+    unaudited = []
+    assert (
+        driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=unaudited) == []
+    )
+    assert unaudited == [command]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "PermissionError: [Errno 1] Operation not permitted: 'fixture.md'",
+        "PermissionError: [Errno 13] Permission denied: 'fixture.md'",
+    ],
+)
+def test_rerev4_unaudited_python_denial_fails(tmp_path, line):
+    with pytest.raises(driver.OutsideBundle, match="unaudited command reports a denied read"):
+        driver._check_command("f=(input-1/*.md)", line, tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        'subprocess.run(["/opt/homebrew/bin/pdftotext", "/bin/cat"][::-1])',
+        'subprocess.run = lambda args: args; subprocess.run(["/opt/homebrew/bin/pdftotext"])',
+        'subprocess.run(["/opt/homebrew/bin/pdftotext"], executable="/bin/cat")',
+        'subprocess.run(["/opt/homebrew/bin/pdftotext"], **options)',
+        'subprocess.run(["/opt/homebrew/bin/pdftotext"] + ["-"])',
+        'import example as subprocess; subprocess.run(["/opt/homebrew/bin/pdftotext"])',
+        'for subprocess in modules: subprocess.run(["/opt/homebrew/bin/pdftotext"])',
+        'with example() as subprocess: subprocess.run(["/opt/homebrew/bin/pdftotext"])',
+        'del subprocess.run; subprocess.run(["/opt/homebrew/bin/pdftotext"])',
+    ],
+)
+def test_rerev4_only_masks_unmodified_subprocess_list_arguments(tmp_path, statement):
+    with pytest.raises(
+        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
+    ):
+        driver._check_command(
+            _d803_python("import subprocess\n" + statement), "", tmp_path, tmp_path
+        )
+
+
+def test_rerev4_subprocess_executable_requires_import(tmp_path):
+    command = _d803_python('subprocess.run(["/opt/homebrew/bin/pdftotext"])')
+    with pytest.raises(
+        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
+    ):
+        driver._check_command(command, "", tmp_path, tmp_path)
