@@ -3,7 +3,7 @@ import path from "node:path";
 import { reducedState } from "./motion-probe.mjs";
 
 const marker = "[data-motion]";
-const settleLimitMs = 500; // D819 acceptance limit, measured from the click.
+const settleLimitMs = 500; // D819 acceptance limit, measured from the first committed frame after the click (D839).
 const tolerance = 1; // CSS pixel tolerance for comparisons with fractional layout boxes.
 
 function near(a, b) {
@@ -40,13 +40,17 @@ async function checkTravel(control, from, to, attr, reduced, otherControl) {
         if (item.getAttribute(attr) === value) root.dataset.sceneState = value;
       });
       commit.observe(item, { attributes: true, attributeFilter: [attr] });
-      let start;
       let active = true;
-      const next = () => requestAnimationFrame(() => setTimeout(record, 0));
-      function record() {
+      const next = () =>
+        requestAnimationFrame((frame) => {
+          const committed = item.getAttribute(attr) === value;
+          setTimeout(() => record(frame, committed), 0);
+        });
+      function record(frame, committed) {
         if (!active) return;
         trace.push({
-          ms: performance.now() - start,
+          frame,
+          committed,
           point: position(root),
           other: other && position(other),
         });
@@ -55,7 +59,6 @@ async function checkTravel(control, from, to, attr, reduced, otherControl) {
       try {
         const trigger = {
           click() {
-            start = performance.now();
             item.click();
             next();
           },
@@ -127,37 +130,49 @@ async function checkTravel(control, from, to, attr, reduced, otherControl) {
     "marker passed through an intermediate position",
   );
   const moving = trace.findLastIndex(({ point }) => !point?.still || !near(point, end));
-  const settleMs = trace[moving + 1].ms;
-  assert.ok(settleMs <= settleLimitMs, `marker settled ${settleMs.toFixed(1)} ms after click`);
+  const firstCommitted = trace.find(({ committed }) => committed);
+  const settleMs = trace[moving + 1].frame - firstCommitted.frame;
+  assert.ok(
+    settleMs <= settleLimitMs,
+    `marker settled ${settleMs.toFixed(1)} ms after the first committed frame`,
+  );
   return { frames: sample.frames, settleMs };
 }
 
-async function startPrint(target) {
-  return target.evaluate(
-    async (item, { marker, settleLimitMs }) => {
-      const start = performance.now();
-      item.click();
-      while (performance.now() - start < settleLimitMs) {
-        await new Promise(requestAnimationFrame);
-        const transform = item.querySelector(marker)?.style.transform;
-        if (transform && transform !== "none" && !new DOMMatrixReadOnly(transform).isIdentity)
-          return start;
-      }
-      throw new Error("Print proof did not catch a marker in flight");
-    },
-    { marker, settleLimitMs },
-  );
+async function startPrint(page, target) {
+  const selected = target.and(page.locator('[aria-current="page"]'));
+  const [, firstFrame] = await Promise.all([
+    selected.waitFor({ state: "attached" }),
+    target.evaluate(
+      async (item, { marker, settleLimitMs }) => {
+        item.click();
+        let firstFrame;
+        while (true) {
+          const frame = await new Promise(requestAnimationFrame);
+          if (firstFrame !== undefined && performance.now() - firstFrame >= settleLimitMs) break;
+          if (item.getAttribute("aria-current") !== "page") continue;
+          firstFrame ??= frame;
+          const transform = item.querySelector(marker)?.style.transform;
+          if (transform && transform !== "none" && !new DOMMatrixReadOnly(transform).isIdentity)
+            return firstFrame;
+        }
+        throw new Error("Print proof did not catch a marker in flight");
+      },
+      { marker, settleLimitMs },
+    ),
+  ]);
+  return firstFrame;
 }
 
 async function captureMedia(page, item, name, artifacts, next) {
   for (const media of ["forced-colours", "print"]) {
     const printing = media === "print";
-    const start = printing && next ? await startPrint(next) : null;
-    const selection = start === null ? item : next;
+    const firstFrame = printing && next ? await startPrint(page, next) : null;
+    const selection = firstFrame === null ? item : next;
     await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
     try {
       const state = await selection.locator(marker).evaluate(
-        (node, { start, printing, settleLimitMs }) => {
+        (node, { firstFrame, printing, settleLimitMs }) => {
           const style = getComputedStyle(node);
           const transparent = "rgba(0, 0, 0, 0)";
           let surface = node.parentElement;
@@ -177,13 +192,13 @@ async function captureMedia(page, item, name, artifacts, next) {
               (style.transform === "none" || new DOMMatrixReadOnly(style.transform).isIdentity),
             issues: printing ? window.__motionProbe.printIssues(document.body).issues : [],
             inFlight:
-              start === null ||
-              (performance.now() - start < settleLimitMs &&
+              firstFrame === null ||
+              (performance.now() - firstFrame < settleLimitMs &&
                 !["", "none"].includes(node.style.transform) &&
                 !new DOMMatrixReadOnly(node.style.transform).isIdentity),
           };
         },
-        { start, printing, settleLimitMs },
+        { firstFrame, printing, settleLimitMs },
       );
       assert.deepEqual(state, { visible: true, still: true, issues: [], inFlight: true }, media);
       await page.screenshot({ path: path.join(artifacts, name + "-" + media + ".png") });
