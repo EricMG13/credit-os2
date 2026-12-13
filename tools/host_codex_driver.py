@@ -221,10 +221,15 @@ CODEX_ENV = (
     "APPDATA",
     "LOCALAPPDATA",
 )
-PROMPT = (
+PROMPT_READING = (
     "Open REQUEST.md in this bundle. Follow its method and use only the named evidence and "
     "handoffs. Read source pages individually and keep each command output under 9.5 KiB. "
-    "Return only the requested UTF-8 Markdown answer as your final message."
+)
+PROMPT = PROMPT_READING + "Return only the requested UTF-8 Markdown answer as your final message."
+RETRY_ANSWER = ".tmp/answer.md"
+RETRY_PROMPT = (
+    PROMPT_READING
+    + f"Write the complete corrected UTF-8 Markdown answer to `{RETRY_ANSWER}` and reply `Done.`."
 )
 
 
@@ -244,6 +249,7 @@ class Request:
     inputs: list[BundleInput]
     feedback: list[str]
     record: dict[str, object]
+    previous_answer: BundleInput | None = None
 
 
 @dataclass
@@ -259,6 +265,7 @@ class Telemetry:
     unaudited_commands: list[str] = field(default_factory=list)
     outside_path_suspects: list[str] = field(default_factory=list)
     events_file: str | None = None
+    answer_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -267,6 +274,15 @@ class CodexRoute:
     effort: str
     tier: str
     timeout: float
+
+
+@dataclass(frozen=True)
+class CallOptions:
+    allow_truncated: bool = False
+    module_retry: bool = False
+
+
+DEFAULT_CALL_OPTIONS = CallOptions()
 
 
 class TruncatedRead(ValueError):
@@ -328,21 +344,46 @@ def _request_input(line: str) -> BundleInput | None:
     return None
 
 
-def _read_regular(path: Path, label: str) -> bytes:
-    if path.resolve() != path:
-        raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+def _read_regular(path: Path, label: str, *, single_link: bool = False) -> bytes:
+    try:
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode) or path.parent.resolve() != path.parent:
+            raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
+        if not stat.S_ISREG(mode):
             raise ValueError(f"{label} is not a regular file: {path}")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(f"{label} is missing: {path}") from error
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{label} is not a regular file: {path}")
+        if single_link and info.st_nlink != 1:
+            raise ValueError(f"{label} cannot use hard links: {path}")
         return stream.read()
 
 
-def _read_record(path: Path) -> dict[str, object]:
-    record = json.loads(_read_regular(path, "Launcher record"))
+def _read_record(
+    path: Path, label: str = "Launcher record", *, single_link: bool = False
+) -> dict[str, object]:
+    record = json.loads(_read_regular(path, label, single_link=single_link))
     if not isinstance(record, dict):
-        raise TypeError(f"launcher record must be a JSON object: {path}")
+        raise TypeError(f"{label} must be a JSON object: {path}")
     return record
+
+
+def _previous_answer(answer: Path, attempt: int) -> BundleInput | None:
+    if attempt == 1:
+        return None
+    if re.fullmatch(r"[0-9a-f]{64}", answer.parent.name) is None:
+        raise ValueError(f"Previous answer requires a request fingerprint: {answer.parent}")
+    prior = answer.with_name(f"{attempt - 1}.response.md")
+    review_path = answer.with_name(f"{attempt - 1}.review.json")
+    review = _read_record(review_path, "Previous answer review", single_link=True)
+    digest = review.get("response_sha256")
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError(f"Previous answer review has no valid response_sha256: {review_path}")
+    return BundleInput("Previous answer", prior, prior.name, digest)
 
 
 def _request(output: str, directory: Path) -> Request:
@@ -373,7 +414,11 @@ def _request(output: str, directory: Path) -> Request:
     _one(block, "Method:")
     inputs = [item for line in block if (item := _request_input(line)) is not None]
     feedback = [line for line in block if line.startswith("Feedback:")]
-    return Request(module, number, answer, inputs, feedback, record)
+    if number > 1 and not any(line.removeprefix("Feedback:").strip() for line in feedback):
+        raise ValueError(f"Retry requires a launcher Feedback: line: {request}")
+    return Request(
+        module, number, answer, inputs, feedback, record, _previous_answer(answer, number)
+    )
 
 
 def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
@@ -408,12 +453,12 @@ def _bundle_file(
     run = request.answer.parents[3]
     if not _admitted_input(item, pinned, run, request, sources_folder):
         raise ValueError(f"{item.label} outside pinned files or run-local inputs: {path}")
-    data = _read_regular(path, item.label)
+    data = _read_regular(path, item.label, single_link=item.label == "Previous answer")
     if item.digest and hashlib.sha256(data).hexdigest() != item.digest:
         raise ValueError(f"{item.label} digest changed: {item.path}")
     folder.mkdir()
     local = folder / item.path.name
-    if item.label != "Source" or len(data) <= PAGE_BYTES:
+    if item.label not in {"Source", "Previous answer"} or len(data) <= PAGE_BYTES:
         local.write_bytes(data)
         return [(local, False)]
     pages = []
@@ -527,6 +572,8 @@ def _admitted_input(
     request: Request,
     sources_folder: Path | None = None,
 ) -> bool:
+    if item.label == "Previous answer":
+        return item == request.previous_answer and item.path.is_relative_to(run)
     if item.label == "Handoff":
         return _listed_input(request, "handoffs", item) and _accepted_handoff(item, run)
     if item.label == "Source" and (request.module, item.name) == ("CP-NEWS", NEWS_PACK_VIEW_NAME):
@@ -547,14 +594,25 @@ def _build_bundle(
     request: Request, pinned: set[Path], bundle: Path, sources_folder: Path | None = None
 ) -> None:
     lines = [f"Answer needed: {request.module}, attempt {request.attempt}"]
-    for index, item in enumerate(request.inputs, 1):
+    previous = request.previous_answer
+    inputs = request.inputs if previous is None else [*request.inputs, previous]
+    for index, item in enumerate(inputs, 1):
         pages = _bundle_file(item, pinned, bundle / f"input-{index}", request, sources_folder)
         location = f" {item.name} sha256 {item.digest} at" if item.name else ""
         lines.append(f"{item.label}:{location}")
         for page, continuation in pages:
             name = str(page.relative_to(bundle))
-            note = " (continuation of preceding source line)" if continuation else ""
+            kind = "answer" if item.label == "Previous answer" else "source"
+            note = f" (continuation of preceding {kind} line)" if continuation else ""
             lines.append(f"  {json.dumps(name, ensure_ascii=False)}{note}")
+    if previous is not None:
+        lines.append(
+            "This is your previous answer. Read every page of it, one page at a time. "
+            "Correct every fault listed under Feedback by editing a copy with a script. "
+            "Keep everything else exactly as it is. "
+            "To return the complete corrected answer, not a list of changes, "
+            f"write it to `{RETRY_ANSWER}` in this bundle and reply `Done.`"
+        )
     lines.extend(request.feedback)
     (bundle / "REQUEST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -1425,13 +1483,33 @@ def _codex_argv(route: CodexRoute, bundle: Path, answer: Path) -> list[str]:
     ]
 
 
-def _read_answer(path: Path) -> bytes:
-    if not path.is_file():
+def _read_corrected_answer(bundle: Path) -> bytes | None:
+    path = bundle / RETRY_ANSWER
+    if path.parent.is_symlink():
+        raise ValueError(f"Corrected answer directory cannot use symlinks: {path.parent}")
+    try:
+        return _read_regular(path, "Corrected answer", single_link=True)
+    except FileNotFoundError:
+        return None
+
+
+def _read_answer(path: Path, correction_bundle: Path | None) -> tuple[bytes, str]:
+    if (
+        correction_bundle is not None
+        and (data := _read_corrected_answer(correction_bundle)) is not None
+    ):
+        source = "file"
+    elif path.is_file():
+        data, source = path.read_bytes(), "message"
+    else:
         raise ValueError("empty answer from Codex")
-    data = path.read_bytes()
-    if not data.decode("utf-8").strip():
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Codex answer contains invalid UTF-8") from error
+    if not text.strip():
         raise ValueError("empty answer from Codex")
-    return data
+    return data, source
 
 
 def _save_answer(path: Path, answer: bytes) -> None:
@@ -1478,7 +1556,7 @@ def call_codex(
     bundle: Path,
     events: Path,
     telemetry: Telemetry,
-    allow_truncated: bool = False,
+    options: CallOptions = DEFAULT_CALL_OPTIONS,
 ) -> bytes:
     """Return a checked Codex answer and retain raw events for a caller-provided bundle."""
     bundle_temp = bundle / ".tmp"
@@ -1492,6 +1570,7 @@ def call_codex(
         TEMP=temp_path,
         TMPPREFIX=str(bundle_temp / "zsh"),
     )
+    prompt = RETRY_PROMPT if options.module_retry else PROMPT
     with tempfile.TemporaryDirectory(prefix="reply-", dir=events.parent) as temp:
         output_path = Path(temp) / "answer.md"
         with _call_logs(events) as (saved_events, stream, log):
@@ -1499,7 +1578,7 @@ def call_codex(
             try:
                 process = subprocess.run(
                     _codex_argv(route, bundle, output_path),
-                    input=PROMPT.encode("utf-8"),
+                    input=prompt.encode("utf-8"),
                     stdout=stream,
                     stderr=subprocess.PIPE,
                     env=env,
@@ -1518,10 +1597,12 @@ def call_codex(
         _scan_events(saved_events, bundle, telemetry)
         if process.returncode:
             raise ValueError(f"Codex exit {process.returncode}: {message.strip()}")
-        answer = _read_answer(output_path)
+        answer, telemetry.answer_source = _read_answer(
+            output_path, bundle if options.module_retry else None
+        )
     if telemetry.tokens_in is None or telemetry.tokens_out is None:
         raise ValueError("Codex events have no completed turn usage")
-    if telemetry.truncated_outputs and not allow_truncated:
+    if telemetry.truncated_outputs and not options.allow_truncated:
         raise TruncatedRead("truncated read: omitted bytes were absent from later small reads")
     return answer
 
@@ -1549,6 +1630,8 @@ class Driver:
             "requested_tier": self.route.tier,
             "writer": self.writer,
         }
+        if request.previous_answer is not None:
+            record["previous_answer_sha256"] = request.previous_answer.digest
         result = Telemetry()
         start = time.monotonic()
         try:
@@ -1559,7 +1642,11 @@ class Driver:
                 _build_bundle(request, self.pinned, bundle, self.sources_folder)
                 self.calls += 1
                 answer = call_codex(
-                    self.route, bundle, self.logs / f"{name}.events.jsonl", result, retry
+                    self.route,
+                    bundle,
+                    self.logs / f"{name}.events.jsonl",
+                    result,
+                    CallOptions(allow_truncated=retry, module_retry=request.attempt > 1),
                 )
             _save_answer(request.answer, answer)
             record["truncated_unresolved"] = bool(result.truncated_outputs)
@@ -1584,6 +1671,7 @@ class Driver:
                 exit=result.exit_code,
                 wall_seconds=time.monotonic() - start,
                 events_file=result.events_file,
+                answer_source=result.answer_source,
                 observed_route_source=route_source,
                 **{
                     f"observed_{key}": result.observed.get(key)
