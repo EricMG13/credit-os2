@@ -986,15 +986,18 @@ _FACILITY_TERMS = {
     "spread_pct": "spread",
     "floor_pct": "floor",
 }
-_UNSIGNED_PERCENT = r"[0-9]+(?:\.[0-9]+)?\s*%"
+_UNSIGNED_NUMBER = r"[0-9]+(?:\.[0-9]+)?"
+_UNSIGNED_PERCENT = rf"{_UNSIGNED_NUMBER}\s*%"
 _RATE_NAME = r"[a-z0-9](?:[a-z0-9 -]*[a-z0-9])?"
+_RATE_NAME_EXCLUSIONS = re.compile(r"\b(?:plus|bps?)\b", re.IGNORECASE)
 _FIXED_COUPON = re.compile(rf"(?P<rate>{_UNSIGNED_PERCENT})(?:\s+fixed)?", re.IGNORECASE)
 _SPREAD_COUPON = re.compile(
-    rf"(?:{_RATE_NAME}\s*)?(?:\+|\bplus\b)\s*(?P<rate>{_UNSIGNED_PERCENT})(?P<tail>.*)",
+    rf"(?:(?P<name>{_RATE_NAME})\s*)?(?:\+|\bplus\b)\s*"
+    rf"(?P<rate>{_UNSIGNED_NUMBER})\s*(?P<unit>%|bps?\b)(?P<tail>.*)",
     re.IGNORECASE,
 )
 _FLOOR_PHRASE = re.compile(
-    rf"(?P<before>{_UNSIGNED_PERCENT})\s+(?:{_RATE_NAME}\s+)?floor"
+    rf"(?P<before>{_UNSIGNED_PERCENT})\s+(?:[a-z]+\s+){{0,2}}floor"
     rf"|floor\s+of\s+(?P<after>{_UNSIGNED_PERCENT})",
     re.IGNORECASE,
 )
@@ -1042,13 +1045,15 @@ def _coupon_terms(cell: str) -> tuple[Decimal | None, Decimal | None, Decimal | 
     if (fixed := _FIXED_COUPON.fullmatch(coupon)) is not None:
         return Decimal(fixed["rate"][:-1]), None, None
     spread = _SPREAD_COUPON.fullmatch(coupon)
-    if spread is None:
+    if spread is None or _RATE_NAME_EXCLUSIONS.search(spread["name"] or ""):
         return None, None, None
     tail = spread["tail"].strip()
     floor = _coupon_floor(tail)
     if tail and floor is None:
         return None, None, None
-    return None, Decimal(spread["rate"][:-1]), floor
+    rate = Decimal(spread["rate"])
+    with localcontext(cp2g._EXACT):
+        return None, rate if spread["unit"] == "%" else rate.scaleb(-2), floor
 
 
 def _bps_or_coupon(cell: str, fallback: Decimal | None) -> Decimal | None:
@@ -1061,6 +1066,8 @@ def _row_facility_terms(row: dict[str, str]) -> dict[str, Decimal | None]:
     commitment = _signed(row.get("Commitment", ""))
     fixed, spread, floor = _coupon_terms(row.get("Coupon or Margin", ""))
     rate_type = _plain(row.get("Rate Type", "")).casefold()
+    if rate_type.startswith("not "):
+        rate_type = ""
     with localcontext(cp2g._EXACT):
         undrawn = (
             commitment - drawn
@@ -1070,40 +1077,32 @@ def _row_facility_terms(row: dict[str, str]) -> dict[str, Decimal | None]:
         return {
             "balance": _signed(row.get("Principal", "")) if drawn is None else drawn,
             "undrawn": undrawn,
-            "fixed_rate_pct": None if rate_type == "floating" else fixed,
-            "spread_pct": None
-            if rate_type == "fixed"
-            else _bps_or_coupon(row.get("Spread (bps)", ""), spread),
-            "floor_pct": None
-            if rate_type == "fixed"
-            else _bps_or_coupon(row.get("Floor (bps)", ""), floor),
+            "fixed_rate_pct": fixed if rate_type in ("", "fixed") else None,
+            "spread_pct": _bps_or_coupon(row.get("Spread (bps)", ""), spread)
+            if rate_type in ("", "floating")
+            else None,
+            "floor_pct": _bps_or_coupon(row.get("Floor (bps)", ""), floor)
+            if rate_type in ("", "floating")
+            else None,
         }
 
 
-def _facility_correction(
-    facility: Facility, field: str, expected: Decimal | None, scale: int | None
-) -> str | None:
-    """A debt-row value is usable only if it can be written in this facility's input slot."""
+def _facility_correction(field: str, expected: Decimal | None, scale: int | None) -> str | None:
+    """Format a usable debt-row figure in its original units."""
     if expected is None or expected < 0:
         return None
     text = format(expected.copy_abs(), "f")
-    thousands = scale == 1000 and not field.endswith("_pct")
-    places = 1 if thousands else 4
+    percent = field.endswith("_pct")
+    places = 1 if scale == 1000 and not percent else 4
     if len(text.partition(".")[2]) > places:
         text = text.rstrip("0").rstrip(".")
-    if thousands and _THOUSANDS.fullmatch(text) is None:
+    if percent and len(text.partition(".")[2]) > 4:
         return None
-    with localcontext(cp2g._EXACT):
-        candidate = format(cp2g._exact(Decimal(text).scaleb(-3)), "f") if thousands else text
-    try:
-        Facility.model_validate(facility.model_dump() | {field: candidate})
-    except ValidationError:
-        return None  # The row cannot settle a correction that the facility schema rejects.
     return text
 
 
 def _facility_term_issue(
-    field: str, written: str | None, correction: str | None, cp1_text: str
+    facility: Facility, field: str, written: str | None, correction: str | None, cp1_text: str
 ) -> str | None:
     if written is None:
         if correction is None or Decimal(correction) == 0:
@@ -1117,10 +1116,20 @@ def _facility_term_issue(
     if correction is None:
         printed = _printed_percent if percent else _printed
         return None if printed(cp1_text, written) else f"{stated} is not printed in CP-1"
+    conflict = f"{stated} disagrees with its CP-1 debt row: write {field} as {correction}{suffix}"
+    if facility.treatment == "expires":
+        if field == "balance":
+            return (
+                f"{conflict} and state `repaid` or `refinanced`: "
+                "`expires` is only for a facility with nothing drawn"
+            )
+        if field == "undrawn" and Decimal(correction) == 0:
+            return (
+                f"{stated} is unsupported because its CP-1 debt row shows nothing undrawn: "
+                "leave the facility out"
+            )
     basis = " (commitment less drawn, before letters of credit)" if field == "undrawn" else ""
-    return (
-        f"{stated} disagrees with its CP-1 debt row: write {field} as {correction}{suffix}{basis}"
-    )
+    return conflict + basis
 
 
 def _facility_gap(name: str, terms: list[str], rows: int, has_row: bool) -> str:
@@ -1160,8 +1169,8 @@ def _check_facility_terms(
             value = expected.get(field)
             if value is not None and written is not None and Decimal(written) == value:
                 continue  # The handoff already supplied this value and passed schema validation.
-            correction = _facility_correction(facility, field, value, scale)
-            if issue := _facility_term_issue(field, written, correction, cp1_text):
+            correction = _facility_correction(field, value, scale)
+            if issue := _facility_term_issue(facility, field, written, correction, cp1_text):
                 refusals.append(f"facility {facility.name} {issue}")
                 if facility.treatment is None:
                     break  # legacy validation reports the first unprinted term
