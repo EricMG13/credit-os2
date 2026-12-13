@@ -2009,10 +2009,10 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,108,520 to 1,113,058 (+4,538).
 # short_snapshot: 166,592 to 167,977 (+1,385).
 # Deep and custom retain their ceilings.
-# 2026-12-13 (QA root cause S6a, D659/D-S6-3): the CP-2G facility treatment contract
-# (FACILITY_TREATMENT_RULE and the treatment/undrawn sentences of FORECAST_BLOCK) adds +817
-# chars to every pathway that runs CP-2G; covenant_refinancing rises to 1,175,317,
-# credit_snapshot to 1,678,604 and distressed_restructuring to 1,210,397; the other ceilings
+# 2026-12-13 (QA root cause S6a, D659/D-S6-3): the shortened CP-2G facility treatment rule
+# and the two facility keys in FORECAST_BLOCK add 685 chars to each pathway that runs CP-2G.
+# The measured totals are covenant_refinancing 1,175,185, credit_snapshot 1,678,472 and
+# distressed_restructuring 1,210,265, each 132 chars below the first S6a wording. Other ceilings
 # hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 364_395,
@@ -2021,9 +2021,9 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_678_604,
-    "covenant_refinancing": 1_175_317,
-    "distressed_restructuring": 1_210_397,
+    "credit_snapshot": 1_678_472,
+    "covenant_refinancing": 1_175_185,
+    "distressed_restructuring": 1_210_265,
     "earnings_update": 690_951,
     "portfolio_decision": 970_892,
     "relative_value": 1_113_058,
