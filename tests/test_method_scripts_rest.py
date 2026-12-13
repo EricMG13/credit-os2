@@ -71,7 +71,7 @@ def test_the_retained_cp2e_handoffs_are_not_sent_back():
         assert {o.register for o in outcomes if o.status == "noted"} == noted, name
         cut = {o.register for o in outcomes if "not required in this transport" in o.reason}
         assert cut == {"T2F.8", "T2F.9"}, name  # CPOS_REGISTER_SCOPE.md § CP-2E (T2F.2 restored)
-        columns = {o.register for o in outcomes if o.figure == "columns" and o.status == "agreed"}
+        columns = {o.register for o in outcomes if o.figure == "columns" and o.status == "present"}
         gaps = {o.register for o in outcomes if "states a gap" in o.reason}
         assert len(columns | gaps) == 15, name  # 17 declared, less the two cut
         assert gaps <= {"T2G.5"}, name  # h3's T2G.5: every row `Not supplied` (no linked debt)
@@ -84,7 +84,7 @@ def test_the_h3_placeholder_count_is_the_scripts_own():
 
 
 def test_the_declared_columns_pass():
-    assert statuses("CP-2E", cp2e(T2F4, T2F5))[("T2F.4", "columns")] == "agreed"
+    assert statuses("CP-2E", cp2e(T2F4, T2F5))[("T2F.4", "columns")] == "present"
     assert ms.shared_issues("CP-2E", cp2e(T2F4, T2F5)) == ()
 
 
@@ -162,7 +162,7 @@ def test_a_cut_register_and_a_routing_column_are_never_required():
     )
     text = cp2e(cut, t2f1, T2F4, T2F5)
     assert ms.shared_issues("CP-2E", text) == ()
-    assert statuses("CP-2E", text)[("T2F.1", "columns")] == "agreed"
+    assert statuses("CP-2E", text)[("T2F.1", "columns")] == "present"
 
 
 def test_cpdr_tdr1_omitting_routing_columns_has_no_missing_outcome():
@@ -177,7 +177,7 @@ def test_cpdr_tdr1_omitting_routing_columns_has_no_missing_outcome():
     text = SHELL.replace("CP-2E", "CP-DR").format(tdr1)
     tdr1_outcomes = [o for o in complete("CP-DR", text) if o.register == "TDR.1"]
     assert [o for o in tdr1_outcomes if o.status == "missing"] == []
-    assert statuses("CP-DR", text)[("TDR.1", "columns")] == "agreed"
+    assert statuses("CP-DR", text)[("TDR.1", "columns")] == "present"
 
 
 def test_a_blocked_module_owes_nothing():
@@ -199,7 +199,7 @@ def test_short_registers_and_placeholders_are_noted_not_sent_back():
     assert ms.shared_issues("CP-2", text) == ()
     by = statuses("CP-2", text)
     assert by[("T2.12", "rows")] == by[("T2.12", "placeholders")] == "noted"
-    assert by[("T2.12", "columns")] == "agreed"
+    assert by[("T2.12", "columns")] == "present"
 
 
 def test_a_missing_declared_column_is_sent_back_once_per_register():
@@ -255,7 +255,7 @@ def test_a_register_split_over_two_tables_or_after_prose_is_read_whole():
     split += "| Metric | Credit Implication | Source Trace |\n|---|---|---|\n"
     split += "| Total debt | Context. | S1 |\n\n"
     assert ms.shared_issues("CP-2E", cp2e(split, T2F5)) == ()
-    assert statuses("CP-2E", cp2e(split, T2F5))[("T2F.4", "columns")] == "agreed"
+    assert statuses("CP-2E", cp2e(split, T2F5))[("T2F.4", "columns")] == "present"
     # A table after the next heading is not this register's.
     later = split.replace("\n| Metric | Credit", "\n### Notes\n\n| Metric | Credit")
     assert statuses("CP-2E", cp2e(later, T2F5))[("T2F.4", "columns")] == "missing"
@@ -1042,8 +1042,8 @@ def test_completeness_accepts_every_enforced_registers_harmless_headers(module, 
         parts.append(f"### {ident} - Register\n\n| {' | '.join(header)} |\n{rows}")
     text = "\n".join(parts) + "\n## Gaps\n"
     assert ms.shared_issues(module, text) == (), (module, transform)
-    agreed = [o for o in complete(module, text) if o.figure == "columns" and o.status == "agreed"]
-    assert len(agreed) == len(_declared(module)), (module, transform)
+    present = [o for o in complete(module, text) if o.figure == "columns" and o.status == "present"]
+    assert len(present) == len(_declared(module)), (module, transform)
 
 
 @pytest.mark.parametrize(
@@ -1257,7 +1257,7 @@ def test_completeness_review_a_register_split_under_sub_headings_is_read_whole()
         "| Metric | Credit Implication | Source Trace |\n|---|---|---|\n"
         "| Total debt | Context. | S1 |\n\n"
     )
-    assert statuses("CP-2E", cp2e(split, T2F5))[("T2F.4", "columns")] == "agreed"
+    assert statuses("CP-2E", cp2e(split, T2F5))[("T2F.4", "columns")] == "present"
 
 
 def test_cp1c_quartiles_follow_the_scripts_inclusive_convention():
