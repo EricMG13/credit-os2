@@ -30,25 +30,16 @@ def _answers(liquidity: int = 2, runway: str = "11") -> dict[str, str]:
 def _run(root: Path, modules: tuple[str, ...] = ("CP-2", "CP-2D", "CP-3C"), **answers) -> Path:
     engine = root / "_engine"
     return lf.make_run(
-        engine,
-        FOLDER,
-        issuer_id="northbridge",
-        as_of="2026-03-31",
-        modules=modules,
-        answers=_answers(**answers),
+        engine, FOLDER, as_of="2026-03-31", modules=modules, answers=_answers(**answers)
     )
 
 
 def _publish(root: Path) -> Layout:
     library = root / "_engine" / "library"
     library.mkdir(parents=True, exist_ok=True)
-    published = {
-        "catalogue": {"real": []},
-        "workspace": {"runs": {"one": {"folder": FOLDER, "pathway": "credit_snapshot"}}},
-        "activity": {},
-        "chips": {},
-    }
-    (library / "data.js").write_text(f"window.CREDIT_OS_DATA={json.dumps(published)};")
+    runs = {"one": {"folder": FOLDER, "pathway": "credit_snapshot"}}
+    data = {"catalogue": {"real": []}, "workspace": {"runs": runs}, "activity": {}, "chips": {}}
+    (library / "data.js").write_text(f"window.CREDIT_OS_DATA={json.dumps(data)};")
     return Layout(root)
 
 
@@ -79,16 +70,11 @@ def test_route_body_names_label_and_figures_but_no_file_or_module_reason(tmp_pat
     _run(tmp_path)
     reply = _get(_publish(tmp_path))
     assert reply.status == 200
+    figures = ["CP-2 Liquidity level 2", "CP-2D Months to Empty 11"]
     assert reply.body == {
         "label": "proposed · to review",
         "ran": True,
-        "contradictions": [
-            {
-                "factor": "Liquidity",
-                "level": 2,
-                "figures": ["CP-2 Liquidity level 2", "CP-2D Months to Empty 11"],
-            }
-        ],
+        "contradictions": [{"factor": "Liquidity", "level": 2, "figures": figures}],
     }
 
 

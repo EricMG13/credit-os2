@@ -49,11 +49,7 @@ class Review:
 
 
 class _Unread(ValueError):
-    """The handoff does not state what the check needs; the sentence says what is missing."""
-
-
-class _Skipped(ValueError):
-    """One factor's check cannot run; the others still do."""
+    """The handoff does not state what a check needs; the sentence says what is missing."""
 
 
 def _cell(row: list[str], head: list[str], name: str) -> str:
@@ -74,7 +70,7 @@ def _amount(cell: str) -> tuple[Decimal, int]:
     """The exact amount a cell writes and its decimal places; a gap or a non-number raises."""
     text = bare(cell).replace(",", "")
     if not _NUMBER.fullmatch(text):
-        raise _Skipped(f"`{cell}` is not a plain amount")
+        raise _Unread(f"`{cell}` is not a plain amount")
     return Decimal(text), len(text.partition(".")[2])
 
 
@@ -88,30 +84,26 @@ def _levels(handoff: str) -> dict[str, int | None]:
     return {f.factor: f.level for f in card.factors}
 
 
+def _row(handoff: str, ident: str, name: str) -> tuple[list[str], list[str]]:
+    """The header and the one row of CP-2D's register ``ident`` whose first cell is ``name``."""
+    head, rows = _table(handoff, ident, "CP-2D")
+    hits = [r for r in rows if r and bare(r[0]).casefold() == name.casefold()]
+    if len(hits) != 1:
+        raise _Unread(f"CP-2D: {ident} has {len(hits)} {name} rows")
+    return head, hits[0]
+
+
 def _runway(handoff: str) -> tuple[Decimal, str] | None:
     """CP-2D's Months to Empty result and its text; None when it is not a number."""
-    head, rows = _table(handoff, "T2E.6", "CP-2D")
-    hits = [r for r in rows if r and bare(r[0]).casefold() == "months to empty"]
-    if len(hits) != 1:
-        raise _Unread(f"CP-2D: T2E.6 has {len(hits)} Months to Empty rows")
-    text = bare(_cell(hits[0], head, "Result"))
+    head, row = _row(handoff, "T2E.6", "Months to Empty")
+    text = bare(_cell(row, head, "Result"))
     return (Decimal(text), text) if _NUMBER.fullmatch(text) else None
 
 
 def _liquidity(handoff: str) -> tuple[Decimal, str]:
-    head, rows = _table(handoff, "T2E.5", "CP-2D")
-    hits = [r for r in rows if r and bare(r[0]).casefold() == "beginning accessible liquidity"]
-    if len(hits) != 1:
-        raise _Unread(f"CP-2D: T2E.5 has {len(hits)} Beginning accessible liquidity rows")
-    amount = _cell(hits[0], head, "Amount")
-    unit = _cell(hits[0], head, "Currency and Scale")
-    try:
-        value, _ = _amount(amount)
-    except _Skipped as error:
-        raise _Unread(
-            f"CP-2D: the beginning accessible liquidity is unreadable ({error})"
-        ) from None
-    return value, f"{amount} {unit}"
+    head, row = _row(handoff, "T2E.5", "Beginning accessible liquidity")
+    amount, unit = _cell(row, head, "Amount"), _cell(row, head, "Currency and Scale")
+    return _amount(amount)[0], f"{amount} {unit}"
 
 
 def _plus_months(start: date, months: int) -> date:
@@ -128,7 +120,7 @@ def _unit(text: str) -> str | None:
 
 def _maturities(handoff: str, as_of: date) -> tuple[Decimal, int, str | None]:
     """The sum of CP-3C's amounts maturing from ``as_of`` to 24 months on, their decimal places and
-    their one unit (None when no row is counted); it raises `_Skipped` when a counted row's unit,
+    their one unit (None when no row is counted); it raises `_Unread` when a counted row's unit,
     amount or date is not readable or the units differ."""
     head, rows = _table(handoff, "T3D.2", "CP-3C")
     end = _plus_months(as_of, _WINDOW_MONTHS)
@@ -137,17 +129,17 @@ def _maturities(handoff: str, as_of: date) -> tuple[Decimal, int, str | None]:
         try:
             due = date.fromisoformat(bare(_cell(row, head, "Maturity Date")))
         except ValueError:
-            raise _Skipped("a CP-3C maturity date is unreadable") from None
+            raise _Unread("a CP-3C maturity date is unreadable") from None
         if not as_of <= due <= end:
             continue
         unit = _unit(f"{_cell(row, head, 'Currency')} {_cell(row, head, 'Scale')}")
         if unit is None:
-            raise _Skipped("a counted CP-3C row states no currency and scale")
+            raise _Unread("a counted CP-3C row states no currency and scale")
         amount, digits = _amount(_cell(row, head, "Amount"))
         total, places = total + amount, max(places, digits)
         units.add(unit)
     if len(units) > 1:
-        raise _Skipped("the counted CP-3C rows state different currencies or scales")
+        raise _Unread("the counted CP-3C rows state different currencies or scales")
     return total, places, next(iter(units), None)
 
 
@@ -174,7 +166,7 @@ def _maturity_check(
     if sum_unit is None:
         return None
     if sum_unit != _unit(written.split(" ", 1)[1]):
-        raise _Skipped("CP-3C's currency and scale differ from CP-2D's liquidity")
+        raise _Unread("CP-3C's currency and scale differ from CP-2D's liquidity")
     if total <= liquidity:
         return None
     return Contradiction(
@@ -207,7 +199,7 @@ def review(handoffs: Mapping[str, str], as_of: date) -> Review:
         ):
             try:
                 hit = check()
-            except (_Skipped, _Unread) as error:
+            except _Unread as error:
                 skipped.append(f"{name}: {error}")
             else:
                 found.extend([hit] if hit else [])
