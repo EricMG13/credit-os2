@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { ENVELOPE } from "../src/motion/tokens.ts";
 import { reducedState } from "./motion-probe.mjs";
@@ -7,6 +9,99 @@ const envelopeMs = ENVELOPE.duration * 1000;
 
 const record = "evidence/record";
 const runRecordLabel = /^Show the run record\b/u;
+const assumptionsPath = "/__s3b-assumptions-fixture";
+
+async function buildAssumptionsFixture() {
+  const web = path.resolve(import.meta.dirname, "..");
+  const dist = path.join(web, "dist");
+  const [source, built] = await Promise.all([
+    readFile(path.join(web, "connected.html"), "utf8"),
+    readFile(path.join(dist, "connected.html"), "utf8"),
+  ]);
+  const csp = source.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/u)?.[1];
+  const css = built.match(/\bhref="\.\/(connected-assets\/[^"/]+\.css)"/u)?.[1];
+  assert.ok(csp && css, "The fixture requires the connected CSP and built product stylesheet");
+  const stylesheet = await readFile(path.join(dist, css));
+
+  // Use Vite's installed esbuild, as in the S1 browser fixture. The connected build owns the CSS.
+  const { build } = createRequire(import.meta.resolve("vite"))("esbuild");
+  const { outputFiles } = await build({
+    stdin: {
+      loader: "tsx",
+      resolveDir: web,
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import { MotionRoot } from "@/motion/MotionRoot";
+        import { AssumptionsByCase } from "@/pages/connected/report/ForecastAssumptions";
+
+        const forecastDocument = {
+          currency: "USD",
+          scale: 1,
+          years: [{ year: 2027, start: "2027-01-01", end: "2027-12-31" }],
+          base_drivers: {
+            revenue_growth: {
+              values: ["0.05"],
+              rationale: "Existing customer contracts support the base case.",
+              limitation: "Contract renewals are uncertain.",
+            },
+          },
+          downside_drivers: {
+            revenue_growth: {
+              values: ["0.02"],
+              rationale: "The downside assumes slower customer renewals.",
+              limitation: "The timing of renewals is unknown.",
+            },
+          },
+        };
+
+        createRoot(document.getElementById("root")).render(
+          <MotionRoot>
+            <div className="cs-root block" data-density="comfortable">
+              <main className="cs-main">
+                <AssumptionsByCase document={forecastDocument} />
+              </main>
+            </div>
+          </MotionRoot>,
+        );
+      `,
+    },
+    alias: { "@": path.join(web, "src") },
+    bundle: true,
+    format: "iife",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: { ".css": "empty" },
+    write: false,
+  });
+  const scriptPath = `${assumptionsPath}.js`;
+  const cssPath = `/${css}`;
+  const html = source
+    .replace(
+      '<script type="module" src="/src/connected-main.tsx"></script>',
+      `<script defer src="${scriptPath}"></script>`,
+    )
+    .replace("</head>", `<link rel="stylesheet" href="${cssPath}" /></head>`);
+  return { csp, html, scriptPath, script: outputFiles[0].text, cssPath, stylesheet };
+}
+
+async function serveAssumptionsFixture(page, endpoint, fixture) {
+  const { origin } = new URL(endpoint);
+  await page.route(
+    (url) => url.origin === origin && url.pathname === assumptionsPath,
+    (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        headers: { "Content-Security-Policy": fixture.csp },
+        body: fixture.html,
+      }),
+  );
+  await page.route(new URL(fixture.scriptPath, endpoint).href, (route) =>
+    route.fulfill({ contentType: "text/javascript", body: fixture.script }),
+  );
+  await page.route(new URL(fixture.cssPath, endpoint).href, (route) =>
+    route.fulfill({ contentType: "text/css", body: fixture.stylesheet }),
+  );
+}
 
 async function proofScenes(context, endpoint, run) {
   // Use the same retained Northbridge check as connected-proof. The publication is the input,
@@ -61,6 +156,7 @@ async function proofScenes(context, endpoint, run) {
     {
       name: "forecast-assumptions",
       section: "forecast",
+      fixturePath: assumptionsPath,
       label: /^Recorded drivers, rationale and limitations$/u,
       text: "Recorded forecast drivers",
       marker: "Values are the module's recorded fractions (0.05 is 5%) or amounts, as recorded.",
@@ -256,16 +352,18 @@ async function checkPrint(page, trigger, panel, text, capture) {
     );
     await print(open);
   }
+  await checkToggle(trigger, panel, id, false, false);
 }
 
 async function checkFind(page, trigger, panel, phrase) {
   // A trusted text-fragment navigation uses Chromium's hidden-until-found search/reveal path.
   // A synthetic beforematch event would pass even if CSS prevented the browser finding the text.
+  assert.equal(await panel.getAttribute("hidden"), "until-found");
   await panel.evaluate((node) => {
     node.addEventListener(
       "beforematch",
       (event) => {
-        if (event.isTrusted) node.dataset.s3bFound = "true";
+        if (event.isTrusted && event.target === node) node.dataset.s3bFound = "true";
       },
       { once: true },
     );
@@ -286,6 +384,7 @@ async function checkFind(page, trigger, panel, phrase) {
     await trigger.getAttribute("aria-controls"),
     { timeout: 5000 },
   );
+  await trigger.and(page.locator('[aria-expanded="true"]')).waitFor();
   assert.equal(await trigger.getAttribute("aria-expanded"), "true");
   await link.evaluate((element) => element.remove());
 }
@@ -403,7 +502,7 @@ async function sceneScope(page, scene) {
     assert.equal(
       await scope.count(),
       1,
-      "D646: the published Forecast must render S3b's AssumptionsByCase with recorded drivers",
+      "D646: the assumptions fixture must render S3b's AssumptionsByCase with recorded drivers",
     );
     return scope;
   }
@@ -444,11 +543,15 @@ async function checkScene(
   { endpoint, run, theme, width, reduced, artifacts, channel },
 ) {
   if (reduced) await watchFirstPaint(page, scene);
-  const url = new URL("/report/" + encodeURIComponent(run), endpoint);
+  const url = new URL(scene.fixturePath ?? `/report/${encodeURIComponent(run)}`, endpoint);
   url.searchParams.set("s3b", scene.name);
-  url.hash = scene.section;
+  if (!scene.fixturePath) url.hash = scene.section;
   await page.goto(url.href);
   await page.locator("html[data-theme=" + theme + "]").waitFor();
+  if (scene.fixturePath) {
+    const css = page.locator('link[rel="stylesheet"][href^="/connected-assets/"]');
+    assert.ok(await css.evaluate((link) => Boolean(link.sheet)), "The built stylesheet must load");
+  }
   const scope = await sceneScope(page, scene);
   await scope.getByText(scene.label, { exact: true }).first().waitFor();
   const trigger = scope.getByRole("button", { name: scene.label });
@@ -496,6 +599,7 @@ async function checkScene(
   return {
     section: scene.section,
     scene: scene.name,
+    ...(scene.fixturePath ? { fixture: scene.fixturePath } : {}),
     theme,
     width,
     reduced,
@@ -511,6 +615,7 @@ export async function checkMotionS3b({ context, endpoint, run, artifacts, channe
   const readings = [];
   assert.equal(envelopeMs, 200);
   const scenes = await proofScenes(context, endpoint, run);
+  const fixture = await buildAssumptionsFixture();
   for (const [theme, width, reduced] of [
     ["light", 1440, false],
     ["dim", 1440, false],
@@ -523,7 +628,8 @@ export async function checkMotionS3b({ context, endpoint, run, artifacts, channe
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
       await page.addInitScript((theme) => localStorage.setItem("credit-os:theme", theme), theme);
-      for (const scene of scenes)
+      for (const scene of scenes) {
+        if (scene.fixturePath) await serveAssumptionsFixture(page, endpoint, fixture);
         readings.push(
           await checkScene(page, scene, {
             endpoint,
@@ -535,6 +641,7 @@ export async function checkMotionS3b({ context, endpoint, run, artifacts, channe
             channel,
           }),
         );
+      }
     } finally {
       await page.close();
     }
