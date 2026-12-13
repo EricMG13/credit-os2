@@ -240,7 +240,10 @@ def test_flat_quotes_match_across_case_markup_and_edge_quotes():
         "“Group figures only!”.",
         "“Group figures only…”",
         "“… 1. Group figures only”.",
+        "... 1. Group figures only",
         "**Group figures only.**",
+        "Group — figures only",
+        "Group – figures only",
     ],
 )
 def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
@@ -248,6 +251,54 @@ def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
         _handoff("Group figures only"), _table(f"| 1 | Critical | A. | {quote} |")
     )
     assert "quotes a limitation the audited module declared (Group figures only)" in issue
+
+
+@pytest.mark.parametrize(
+    ("limitation", "quote"),
+    [
+        ("Only Non-GAAP figures are disclosed.", "GAAP figures are disclosed"),
+        (
+            "GAAP figures need a reconciliation.",
+            "The report says Non-GAAP figures need a reconciliation here.",
+        ),
+        ("The $10m provision is unaudited.", "The €10m provision is unaudited."),
+        ("The +10% growth figure is unaudited.", "The -10% growth figure is unaudited."),
+        ("The 4.5x leverage ratio is unaudited.", "The 4.5 leverage ratio is unaudited."),
+        ("Debt of 1,250 is unverified.", "250 is unverified"),
+    ],
+)
+def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
+    issues = cpos_cp5_audit.audit_issues(
+        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+    )
+    assert issues == ()
+
+
+@pytest.mark.parametrize(
+    ("limitation", "quote", "refused"),
+    [
+        ("The schedule excludes overseas assets.", "The schedule excludes overseas ass", True),
+        # D923 accepts clips after only one or two letters, or after a digit.
+        ("The schedule excludes overseas assets.", "The schedule excludes overseas a", False),
+        ("The schedule excludes overseas assets.", "The schedule excludes overseas as", False),
+        ("The table ends at FY2025A.", "The table ends at FY2025", False),
+        ("Term Loan ABC2 has no maturity date.", "Term Loan ABC", False),
+        ("Term Loan B2 has no maturity date.", "Term Loan B", False),
+        ("Term Loan BB has no maturity date.", "Term Loan B", False),
+        ("Term Loan B has no maturity date.", "Term Loan B", True),
+        ("No covenant test was referred to here.", "No covenant test was referred to", True),
+        ("The lender’s debt of 1,250 is unverified.", "The lender's debt of 1,250", True),
+    ],
+)
+def test_fault_quote_checks_where_the_last_word_ends(limitation, quote, refused):
+    issues = cpos_cp5_audit.audit_issues(
+        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+    )
+    expected = (
+        f"Finding 1 is graded Critical but quotes a limitation the audited module declared "
+        f"({limitation}): a declared limitation is never a fault; grade it Minor or drop it."
+    )
+    assert issues == ((expected,) if refused else ())
 
 
 @pytest.mark.parametrize(
@@ -309,9 +360,10 @@ def test_audit_reports_non_table_lines_after_the_separator(row):
 
 def test_escaped_pipe_stays_in_the_quoted_cell():
     quote = r"cash \| equivalents"
-    (issue,) = cpos_cp5_audit.audit_issues(
-        _handoff(f"Reported only {quote}."), _table(f"| 1 | Major | A. | {quote} |")
-    )
+    row = f"| 1 | Major | A. | {quote} |"
+    assert cpos_cp5_audit._cells(row) == ["1", "Major", "A.", "cash | equivalents"]
+    audited = _handoff("Reported only cash | equivalents.")
+    (issue,) = cpos_cp5_audit.audit_issues(audited, _table(row))
     assert "quotes a limitation the audited module declared" in issue
 
 
@@ -438,17 +490,49 @@ def _preset(run: Run) -> Run:
     return run.model_copy(update={"pathway": "lite"})
 
 
-def test_a_custom_estimate_adds_audit_cost_only_to_the_cp5_row(run, monkeypatch):
+@pytest.mark.parametrize(
+    ("audited", "added", "expected"),
+    [
+        (
+            ("CP-0", "CP-1"),
+            None,
+            (
+                Decimal("5.06"),
+                "Includes an estimated cost for auditing each of the 2 modules it reviews.",
+            ),
+        ),
+        (
+            ("CP-0",),
+            None,
+            (Decimal("2.26"), "Includes an estimated cost for auditing the one module it reviews."),
+        ),
+        (
+            ("CP-0", "CP-1"),
+            "Needed by Portfolio decision.",
+            (
+                Decimal("5.06"),
+                (
+                    "Needed by Portfolio decision. "
+                    "Includes an estimated cost for auditing each of the 2 modules it reviews."
+                ),
+            ),
+        ),
+    ],
+)
+def test_a_custom_estimate_adds_audit_cost_only_to_the_cp5_row(
+    run, monkeypatch, audited, added, expected
+):
     _caps(monkeypatch, Decimal(50))
-    ordered = ("CP-0", "CP-1", "CP-5")
-    done = cpos_custom.Completion(ordered, {}, frozenset(), {}, {})
+    ordered = (*audited, "CP-5")
+    reasons = {"CP-5": added} if added is not None else {}
+    done = cpos_custom.Completion(ordered, reasons, frozenset(), {}, {})
     base = cpos_custom.estimate(done, compared=False, high={"CP-1"}, hold=Decimal("1.20"))
-    zero, one, cp5 = base.rows
+    *other_rows, cp5 = base.rows
     assert cp5.measured
     got = cpos_cp5_plan.audited_estimate(base, ordered, run, ({"CP-1"}, Decimal("1.20")), _Refused)
-    extra = Decimal("2.26") + Decimal("2.80")
+    extra, expected_added = expected
     assert got is not None
-    assert got.rows == (zero, one, replace(cp5, figure=cp5.figure + extra, measured=False))
+    assert got.rows == (*other_rows, replace(cp5, figure=cp5.figure + extra, added=expected_added))
     total = base.total + extra
     assert got.total == total and got.hold == base.hold
     assert sum(row.figure for row in got.rows) == total
