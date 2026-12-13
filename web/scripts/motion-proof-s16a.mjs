@@ -217,15 +217,17 @@ async function armFeed(page, grid) {
       const panel = grid.closest('[role="tabpanel"]');
       const place = (rect) => {
         if (!panel) return { offset: null, panelTop: null, aboveBottom: null };
-        const panelTop = panel.getBoundingClientRect().top;
+        const { top: panelTop, x: panelLeft } = panel.getBoundingClientRect();
         const above = panel.previousElementSibling;
         return {
           offset: rect.top - panelTop,
           panelTop,
+          panelLeft,
           aboveBottom: above ? above.getBoundingClientRect().bottom : null,
         };
       };
       const before = grid.getBoundingClientRect();
+      const layerLeft = grid.firstElementChild.getBoundingClientRect().x;
       const beforePlace = place(before);
       // Start the shared detector at the React commit, before the next animation frame.
       const enterLayer = () => grid.querySelector(':scope > [data-motion=""]');
@@ -253,19 +255,25 @@ async function armFeed(page, grid) {
               outgoing: opacity(outgoing),
               height: rect.height,
               top: rect.top,
+              inLeft: incoming?.getBoundingClientRect().x ?? null,
+              outLeft: outgoing?.getBoundingClientRect().x ?? null,
               count: grid.querySelectorAll(`:scope > ${leaving}`).length,
               ...place(rect),
             });
           }
           const entries = [...shifts, ...observer.takeRecords()];
           return {
-            before: { height: before.height, top: before.top, ...beforePlace },
+            before: { height: before.height, top: before.top, layerLeft, ...beforePlace },
             frames,
             shifts: entries.map(({ value }) => value),
             // A source detached by then (the removed leaving layer) has a null node.
             sources: entries.flatMap((entry) =>
               entry.sources.map(({ node, previousRect, currentRect }) => ({
                 inPanel: node && panel ? panel.contains(node) : null,
+                // The panel's reported shift rectangle includes the skeleton's painted overflow.
+                isPanel: node === panel,
+                // A source pushed out of the viewport reports a zero-size current rectangle.
+                gone: currentRect.width === 0 && currentRect.height === 0,
                 top: previousRect.y,
                 dx: currentRect.x - previousRect.x,
                 dy: currentRect.y - previousRect.y,
@@ -352,9 +360,19 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
     const panelShift = first.panelTop - before.panelTop;
     const cellBottom = before.top + before.height;
     assert.ok(
+      frames.every(
+        ({ panelLeft, inLeft, outLeft }) =>
+          panelLeft === before.panelLeft &&
+          (inLeft === null || inLeft === before.layerLeft) &&
+          (outLeft === null || outLeft === before.layerLeft),
+      ),
+      "the tab panel and the cell's layers do not move sideways",
+    );
+    assert.ok(
       sources.every(
-        ({ inPanel, top, dx, dy }) =>
-          inPanel === false || (dx === 0 && (dy === panelShift || top >= cellBottom)),
+        ({ inPanel, isPanel, gone, top, dx, dy }) =>
+          inPanel === false ||
+          ((isPanel || gone || dx === 0) && (dy === panelShift || top >= cellBottom)),
       ),
       "the filtered loading swap shifts nothing in its tab panel apart from the cell's growth",
     );
