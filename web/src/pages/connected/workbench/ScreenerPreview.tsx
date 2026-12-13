@@ -345,7 +345,7 @@ export function ScreenerLens(
         >
           <DivGrid
             className="cs-cov-div-grid"
-            columns={`max-content repeat(${String(cols.length)}, minmax(max-content, 1fr))`}
+            columns={`max-content repeat(${String(cols.length)}, minmax(max-content, auto))`}
             aria-label="Screener table"
             aria-rowcount={sorted.length + 1}
             aria-colcount={cols.length + 1}

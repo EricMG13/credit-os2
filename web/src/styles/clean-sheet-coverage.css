@@ -109,6 +109,10 @@
     @apply border-t border-[var(--cs-border)];
   }
 
+  .cs-cov-div-grid-body > [role="row"]:first-child {
+    border-top-width: 0;
+  }
+
   .cs-cov-div-grid-body [role="row"]:not([aria-current]):hover {
     @apply bg-[var(--cs-surface-muted)];
   }
@@ -136,7 +140,15 @@
   }
 
   @media print {
-    .cs-cov-div-grid {
+    .cs-cov-div-grid-head,
+    .cs-cov-div-grid-body [role="row"][aria-current="true"],
+    .cs-cov-div-grid-body
+      [role="cell"]:is(
+        .bg-pastel-red-fill,
+        .bg-pastel-amber-fill,
+        .bg-pastel-green-fill,
+        .bg-pastel-blue-fill
+      ) {
       print-color-adjust: exact;
     }
   }
