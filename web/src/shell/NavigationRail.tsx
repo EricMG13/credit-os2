@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import {
   BarChartSquare02,
   BookOpen01,
@@ -216,17 +217,27 @@ export function NavigationRail({
       data-expanded={expanded}
       data-pinned={String(pinned)}
       onPointerEnter={(event) => {
-        if (event.pointerType !== "touch") setHovered(true);
+        if (event.pointerType === "touch" || hovered) return;
+        // Commit pointer changes before the browser paints the new :hover state.
+        flushSync(() => {
+          setHovered(true);
+        });
       }}
       onPointerOver={(event) => {
         if (event.pointerType === "touch") return;
         const key = railItemKey(event.target, event.currentTarget);
         // Keep the marker available to slide while crossing a gap between items.
-        if (key) setHoveredKey(key);
+        if (!key || key === hoveredKey) return;
+        flushSync(() => {
+          setHoveredKey(key);
+        });
       }}
       onPointerLeave={() => {
-        setHovered(false);
-        setHoveredKey(undefined);
+        if (!hovered && hoveredKey === undefined) return;
+        flushSync(() => {
+          setHovered(false);
+          setHoveredKey(undefined);
+        });
       }}
       onFocus={(event) => {
         const visible = event.target.matches(":focus-visible");
