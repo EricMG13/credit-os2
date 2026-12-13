@@ -1,0 +1,270 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { reducedState } from "./motion-probe.mjs";
+
+const marker = "[data-motion]";
+const settleLimitMs = 500; // D819 acceptance limit, measured from the click.
+const tolerance = 1; // CSS pixel tolerance for comparisons with fractional layout boxes.
+
+function near(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y) <= tolerance;
+}
+
+async function checkTravel(control, from, to, attr, reduced, otherControl) {
+  assert.equal(
+    await from.locator(marker).count(),
+    1,
+    "expected a Motion marker in the current item",
+  );
+  await to.scrollIntoViewIfNeeded();
+  const result = await to.evaluate(
+    async (item, { root, other, marker, attr }) => {
+      function position(control) {
+        const node = control.querySelector(marker);
+        if (!node) return null;
+        const box = node.getBoundingClientRect();
+        const origin = control.getBoundingClientRect();
+        const { transform } = getComputedStyle(node);
+        return {
+          x: box.x + box.width / 2 - origin.x,
+          y: box.y + box.height / 2 - origin.y,
+          still: transform === "none" || new DOMMatrixReadOnly(transform).isIdentity,
+        };
+      }
+      const before = position(root);
+      const otherBefore = other && position(other);
+      const trace = [];
+      const value = attr === "aria-current" ? "page" : "true";
+      // The shared sampler waits for the actual selection to commit (D729).
+      const commit = new MutationObserver(() => {
+        if (item.getAttribute(attr) === value) root.dataset.sceneState = value;
+      });
+      commit.observe(item, { attributes: true, attributeFilter: [attr] });
+      let start;
+      let active = true;
+      const next = () => requestAnimationFrame(() => setTimeout(record, 0));
+      function record() {
+        if (!active) return;
+        trace.push({
+          ms: performance.now() - start,
+          point: position(root),
+          other: other && position(other),
+        });
+        next();
+      }
+      try {
+        const trigger = {
+          click() {
+            start = performance.now();
+            item.click();
+            next();
+          },
+        };
+        const sample = await window.__motionProbe.sample(root, trigger, { markedOnly: true });
+        return { before, otherBefore, trace, sample };
+      } finally {
+        active = false;
+        commit.disconnect();
+        delete root.dataset.sceneState;
+      }
+    },
+    {
+      root: await control.elementHandle(),
+      other: otherControl && (await otherControl.elementHandle()),
+      marker,
+      attr,
+    },
+  );
+  const { before, otherBefore, trace, sample } = result;
+  assert.ok(sample.settled);
+  assert.deepEqual(sample.atRest, []);
+  assert.equal(sample.last.length, 1);
+  assert.equal(await to.locator(marker).count(), 1, "marker reached the new selection");
+  const [box, item] = await Promise.all([to.locator(marker).boundingBox(), to.boundingBox()]);
+  assert.ok(
+    box?.width && box.height && item,
+    "both the marker and the new item have visible boxes",
+  );
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
+  assert.ok(
+    centerX >= item.x &&
+      centerX <= item.x + item.width &&
+      centerY >= item.y &&
+      centerY <= item.y + item.height + tolerance,
+    "the marker is painted within the new item",
+  );
+  if (otherControl) {
+    assert.ok(otherBefore?.still);
+    assert.ok(
+      trace.every(({ other }) => other?.still && near(other, otherBefore)),
+      "the other chart must keep its own marker",
+    );
+  }
+  if (reduced) {
+    assert.equal(sample.first.length, 1);
+    assert.equal(reducedState(sample), "still", "no movement after the first committed frame");
+    return { frames: sample.frames };
+  }
+  const end = trace.at(-1)?.point;
+  assert.ok(before && end?.still && !near(before, end), "the marker reached a new position");
+  const distance = Math.hypot(end.x - before.x, end.y - before.y);
+  const points = trace.map(({ point }) => point).filter(Boolean);
+  const pathLength = ({ x, y }) =>
+    Math.hypot(x - before.x, y - before.y) + Math.hypot(x - end.x, y - end.y);
+  assert.ok(
+    points.every((point) => pathLength(point) <= distance * 1.4 + tolerance),
+    "marker stayed near its own path, allowing spring overshoot",
+  );
+  assert.ok(
+    points.some(
+      (point) =>
+        !point.still &&
+        !near(before, point) &&
+        !near(end, point) &&
+        pathLength(point) <= distance + tolerance,
+    ),
+    "marker passed through an intermediate position",
+  );
+  const moving = trace.findLastIndex(({ point }) => !point?.still || !near(point, end));
+  const settleMs = trace[moving + 1].ms;
+  assert.ok(settleMs <= settleLimitMs, `marker settled ${settleMs.toFixed(1)} ms after click`);
+  return { frames: sample.frames, settleMs };
+}
+
+async function startPrint(target) {
+  return target.evaluate(
+    async (item, { marker, settleLimitMs }) => {
+      const start = performance.now();
+      item.click();
+      while (performance.now() - start < settleLimitMs) {
+        await new Promise(requestAnimationFrame);
+        const transform = item.querySelector(marker)?.style.transform;
+        if (transform && transform !== "none" && !new DOMMatrixReadOnly(transform).isIdentity)
+          return start;
+      }
+      throw new Error("Print proof did not catch a marker in flight");
+    },
+    { marker, settleLimitMs },
+  );
+}
+
+async function captureMedia(page, item, name, artifacts, next) {
+  for (const media of ["forced-colours", "print"]) {
+    const printing = media === "print";
+    const start = printing && next ? await startPrint(next) : null;
+    const selection = start === null ? item : next;
+    await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
+    try {
+      const state = await selection.locator(marker).evaluate(
+        (node, { start, printing, settleLimitMs }) => {
+          const style = getComputedStyle(node);
+          const transparent = "rgba(0, 0, 0, 0)";
+          let surface = node.parentElement;
+          while (surface.parentElement && getComputedStyle(surface).backgroundColor === transparent)
+            surface = surface.parentElement;
+          const background = getComputedStyle(surface).backgroundColor;
+          const distinct = (color) => color !== background && color !== transparent;
+          const fill =
+            distinct(style.backgroundColor) && (!printing || style.printColorAdjust === "exact");
+          const stroke = ["borderTop", "borderRight", "borderBottom", "borderLeft", "outline"].some(
+            (edge) => parseFloat(style[edge + "Width"]) > 0 && distinct(style[edge + "Color"]),
+          );
+          return {
+            visible: node.checkVisibility({ visibilityProperty: true }) && (fill || stroke),
+            still:
+              style.opacity === "1" &&
+              (style.transform === "none" || new DOMMatrixReadOnly(style.transform).isIdentity),
+            issues: printing ? window.__motionProbe.printIssues(document.body).issues : [],
+            inFlight:
+              start === null ||
+              (performance.now() - start < settleLimitMs &&
+                !["", "none"].includes(node.style.transform) &&
+                !new DOMMatrixReadOnly(node.style.transform).isIdentity),
+          };
+        },
+        { start, printing, settleLimitMs },
+      );
+      assert.deepEqual(state, { visible: true, still: true, issues: [], inFlight: true }, media);
+      await page.screenshot({ path: path.join(artifacts, name + "-" + media + ".png") });
+    } finally {
+      await page.emulateMedia({ media: "screen", forcedColors: "none" });
+    }
+  }
+}
+
+async function atRest(page) {
+  const screen = await page.evaluate(async () => {
+    const probe = window.__motionProbe;
+    const { settled, atRest } = await probe.sample(document.body, undefined, { markedOnly: true });
+    return { settled, atRest, ...probe.diagnostics };
+  });
+  assert.deepEqual(screen, { csp: [], styleElementsAdded: 0, atRest: [], settled: true });
+  return screen;
+}
+
+async function checkScene(page, reportUrl, name, reduced, artifacts) {
+  await page.goto(new URL("#overview", reportUrl).href);
+  const nav = page.getByRole("navigation", { name: "Report sections" });
+  const section = (name) => nav.getByRole("link", { name, exact: true });
+  const overview = section("Overview");
+  const forecast = section("Forecast");
+  const evidence = section("Evidence");
+  await overview.waitFor();
+  const report = [
+    await checkTravel(nav, overview, forecast, "aria-current", reduced),
+    await checkTravel(nav, forecast, evidence, "aria-current", reduced),
+  ];
+  if (!reduced) await captureMedia(page, evidence, name + "-report", artifacts, overview);
+  const reportRest = await atRest(page);
+
+  await page.goto(new URL("#modules/CP-2E", reportUrl).href);
+  const rate = page.getByRole("group", { name: "Rate sensitivity: figure or table" });
+  const debt = page.getByRole("group", {
+    name: "Hedged and unhedged floating-rate debt: figure or table",
+  });
+  const figure = rate.getByRole("button", { name: "Figure", exact: true });
+  const table = rate.getByRole("button", { name: /^Table view:/u });
+  await page.getByRole("list", { name: /^Added annual interest by rate shock/u }).waitFor();
+  await page.getByRole("img", { name: /^Floating-rate debt:/u }).waitFor();
+  const chart = await checkTravel(rate, figure, table, "aria-pressed", reduced, debt);
+  if (!reduced) await captureMedia(page, table, name + "-chart", artifacts);
+  const chartRest = await atRest(page);
+
+  await page.goto(new URL("/coverage", reportUrl).href);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "Filter categories" });
+  const scope = tabs.getByRole("tab", { name: "Quick & Scope" });
+  const financials = tabs.getByRole("tab", { name: "Financials" });
+  await scope.waitFor();
+  const underline = await checkTravel(tabs, scope, financials, "aria-selected", reduced);
+  if (!reduced) await captureMedia(page, financials, name + "-tabs", artifacts);
+  return { report, chart, underline, atRest: [reportRest, chartRest, await atRest(page)] };
+}
+
+// Uses the published Northbridge run and authenticated context from connected-proof.mjs.
+// The caller's context already enforces loopback-only requests and installs the shared probe.
+export async function checkMotionS1(context, { endpoint, run, artifacts, channel }) {
+  const results = {};
+  const url = new URL(`/report/${run}`, endpoint);
+  for (const [theme, width] of [
+    ["light", 1440],
+    ["dim", 1440],
+    ["dark", 1440],
+    ["light", 1024],
+  ]) {
+    for (const reduced of [false, true]) {
+      const name = `${channel}-s1-${theme}-${width}-${reduced ? "reduce" : "default"}`;
+      const page = await context.newPage();
+      try {
+        await page.setViewportSize({ width, height: 1080 });
+        await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
+        await page.addInitScript((theme) => localStorage.setItem("credit-os:theme", theme), theme);
+        results[name] = await checkScene(page, url, name, reduced, artifacts);
+      } finally {
+        await page.close();
+      }
+    }
+  }
+  return results;
+}
