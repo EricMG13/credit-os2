@@ -2,14 +2,17 @@
 
 import json
 import logging
+from decimal import Decimal
 
 import pytest
 from test_qa_s6_rows import CP2A, MARKED, T2DS3, _ak28, _ak29, _issues, _join, _task
 
 from deploy_workflow.credit_os import store
 from deploy_workflow.owners import cpos_forecast
+from deploy_workflow.owners.cpos_forecast_rows import Unit, figure, row_findings
 from deploy_workflow.owners.cpos_launch import _forecast_issues
-from deploy_workflow.owners.cpos_launch_forecast_check import rows_issues
+from deploy_workflow.owners.cpos_launch_forecast_check import _cp2a_stressed_interest, rows_issues
+from deploy_workflow.owners.cpos_launch_prompts import FORECAST_BLOCK
 
 LIMIT = "The downside's interest was not checked against the stress case."
 NO_DOWNSIDE = "the block states no downside case, but T2H.4, T2H.5 or T2H.6 holds Downside figures"
@@ -273,3 +276,226 @@ def test_base_issue_uses_same_precision_and_bounds_model_text(tmp_path):
     noise = "garbage" * 150
     (issue,) = _check(tmp_path, text.replace("1545.146500", noise, 1), cp1)
     assert "garbage" in issue and noise not in issue
+
+
+@pytest.mark.parametrize(
+    ("header", "unit"),
+    [
+        ("USD '000", "thousands"),
+        ("USD ’000", "thousands"),
+        ("USD '000s", "thousands"),
+        ("USD 000s", "thousands"),
+        ("USDk", "thousands"),
+        ("USDbn", "billions"),
+        ("€m", "EUR millions"),
+        ("£k", "GBP thousands"),
+        ("USD mio", "USD mio"),
+        ("USD 10^6", "USD 10^6"),
+        ("USD per year", "USD per year"),
+        ("USD m / EUR m", "USD m / EUR m"),
+        ("us$m / EUR m", "us$m / EUR m"),
+        ("USD m / k", "USD m / k"),
+        ("USDm", None),
+        ("US$m", None),
+        ("USD", None),
+        ("USD, cash basis", None),
+    ],
+)
+def test_forecast_header_units(tmp_path, header, unit):
+    text, cp1 = _ak29()
+    issues = _check(tmp_path, text.replace("Interest (USD m)", f"Interest ({header})"), cp1)
+    if unit is None:
+        assert issues == ()
+    else:
+        (issue,) = issues
+        assert "rows could not be checked" in issue and unit in issue
+        if unit in ("thousands", "billions") or unit.endswith("millions"):
+            assert "the block uses USD millions" in issue
+
+
+@pytest.mark.parametrize("header", ["USDm", "USD '000"])
+def test_interest_unit_on_thousands_block(header):
+    text, _ = _ak29()
+    cases = cpos_forecast.calculated_cases(text)
+    text = text.replace("Interest (USD m)", f"Interest ({header})")
+    text = text.replace("1545.146500", "1545146.500", 1)
+    differing, unread = row_findings(text, (2025,), cases, Unit("USD", 1000))
+    interest = [reason for reason in unread if "FY2025 Base: interest:" in reason]
+    if header == "USDm":
+        (reason,) = interest
+        assert "USD millions" in reason and "USD thousands" in reason
+    else:
+        assert interest == []
+        assert not any("FY2025 Base interest" in reason for reason in differing)
+
+
+@pytest.mark.parametrize("cell", ["USD 1,545.146500", "USDm 1,545.146500"])
+def test_cell_unit_allows_the_cells_own_figure(tmp_path, cell):
+    text, cp1 = _ak29()
+    assert _check(tmp_path, text.replace("1545.146500", cell, 1), cp1) == ()
+
+
+@pytest.mark.parametrize(
+    ("header", "label", "cell", "expected"),
+    [
+        ("s02 (USD '000)", "Stressed cash interest", "1,554,000", (1, "1554.0")),
+        ("s02 (Severe)", "Stressed cash interest", "1,554.0", (1, "1554.0")),
+        ("s02 (Severe, USD m)", "Stressed cash interest", "1,554.0", (1, "1554.0")),
+        ("s02", "Stressed cash interest (USDm)", "1,554.0", (1000, "1554000")),
+    ],
+)
+def test_t2ds3_units_and_scenario_names(tmp_path, header, label, cell, expected):
+    cp2a = CP2A + T2DS3.replace("| s02 |", f"| {header} |").replace(
+        "| Stressed cash interest | 1,525.1 | 1,554.0 |", f"| {label} | 1,525.1 | {cell} |"
+    )
+    scale, want = expected
+    assert _cp2a_stressed_interest(cp2a, Unit("USD", scale))[0] == Decimal(want)
+
+    def exact_ak28_basis(block):
+        # 30,502 × 5% is exactly AK-28b's stated 1,525.1. The retained block's
+        # unrounded basis is 1,525.144 and the new cell has a tighter tolerance.
+        block["base"]["debt"]["amount"] = "30502"
+        block["base_drivers"]["interest_rate"]["values"][0] = "0.05"
+
+    if scale == 1:
+        text = _edit(_ak28(), exact_ak28_basis)
+        inputs = cpos_forecast._stated_block(text, "CP-2G", False)[0]
+        issues = rows_issues(_task(tmp_path, MARKED, "", cp2a), text, inputs)
+        assert not any(
+            "scope_limits" in issue or "stressed cash interest" in issue for issue in issues
+        )
+
+
+@pytest.mark.parametrize("header", ["s02 (USD mio)", "s02 (USD m / EUR m)"])
+def test_unread_t2ds3_unit_requires_d918_disclosure(tmp_path, caplog, header):
+    cp2a = CP2A + T2DS3.replace("| s02 |", f"| {header} |")
+    issues = _issues(tmp_path, _ak28(), cp2a=cp2a)
+    assert any(LIMIT in issue for issue in issues)
+    assert any(header in record.message for record in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("header", "neighbours"),
+    [
+        ("FCF (USD m)", ["FCF margin (%)", "FCF (% of EBITDA)"]),
+        ("Interest (USD m)", ["Interest rate (%)"]),
+        ("Coverage (x)", ["Coverage headroom (%)"]),
+        ("Interest, USD m", ["Interest rate (%)"]),
+        ("Interest [Cash basis] (USD m)", ["Interest rate (%)"]),
+    ],
+)
+def test_unit_and_percentage_neighbours_do_not_hide_the_column(tmp_path, header, neighbours):
+    text, cp1 = _ak29()
+    source = "Coverage" if header.startswith("Coverage") else "Interest (USD m)"
+    if header.startswith("FCF"):
+        source = "FCF (USD m)"
+    expected_values = {
+        "Coverage": "2.615645x",
+        "Interest (USD m)": "1545.146500",
+        "FCF (USD m)": "1354.303300",
+    }
+    lines = text.splitlines()
+    at = next(i for i, line in enumerate(lines) if f"| {source} |" in line)
+    lines[at] = lines[at].replace(f"| {source} |", f"| {header} | {' | '.join(neighbours)} |")
+    column = [cell.strip() for cell in text.splitlines()[at].split("|")].index(source)
+    for i in range(at + 1, at + 11):
+        cells = lines[i].split("|")
+        cells[column + 1 : column + 1] = [" --- " if i == at + 1 else " 99% "] * len(neighbours)
+        lines[i] = "|".join(cells)
+    assert expected_values[source] in lines[at + 2]
+    assert _check(tmp_path, "\n".join(lines), cp1) == ()
+
+
+def test_two_columns_named_interest_are_unread(tmp_path):
+    text, cp1 = _ak29()
+    text = text.replace("| Accessible liquidity (USD m) |", "| Interest (EUR m) |")
+    (issue,) = _check(tmp_path, text, cp1)
+    assert "T2H.5 has 2 `interest` columns" in issue
+
+
+def test_fallback_cannot_select_a_percentage_column(tmp_path):
+    text, cp1 = _ak29()
+    text = text.replace("Interest (USD m)", "Interest (% of EBITDA) sensitivity")
+    (issue,) = _check(tmp_path, text, cp1)
+    assert "T2H.5 has no `interest` column" in issue
+
+
+@pytest.mark.parametrize(
+    ("cell", "expected", "precision"),
+    [("6.014021×", "6.014021", 6), ("(6.66×)", "-6.66", 2), ("6.01 ×", "6.01", 2)],
+)
+def test_unicode_multiple(cell, expected, precision):
+    assert figure(cell, amount=False) == (Decimal(expected), precision)
+
+
+def test_uncalculable_first_interest_requires_null_shock(tmp_path):
+    text, cp1 = _ak29()
+
+    def remove_base_debt(block):
+        block["base"]["debt"] = {"amount": None, "reason": "Debt was not supplied"}
+        block["facilities"] = None
+
+    head, tail = text.split("### Forecast inputs", 1)
+    for original, indices in (
+        ("T2H.4", [8]),
+        ("T2H.5", [6, 7]),
+        ("T2H.6", [3, 4]),
+    ):
+        start = head.index(f"### {original}")
+        end = head.find("\n### ", start + 1)
+        end = len(head) if end == -1 else end
+        lines = head[start:end].splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.startswith("| FY"):
+                cells = line.split("|")
+                for index in indices:
+                    cells[index] = " Not calculable "
+                lines[i] = "|".join(cells)
+        head = head[:start] + "".join(lines) + head[end:]
+    text = _edit(head + "### Forecast inputs" + tail, remove_base_debt)
+    reason = "cash interest is not calculable"
+    with pytest.raises(ValueError, match=reason) as error:
+        cpos_forecast.model_files(cp1.encode(), text.encode())
+    (issue,) = _check(tmp_path, text, cp1)
+    for message in (issue, str(error.value)):
+        assert reason in message and "`downside_shock` to null" in message
+        assert "`downside_drivers`" in message
+
+    def replace_shock(block):
+        block["downside_shock"] = None
+        block["downside_drivers"] = {"ebitda_margin": block["base_drivers"]["ebitda_margin"]}
+
+    text = _edit(text, replace_shock)
+    assert _check(tmp_path, text, cp1) == ()
+    assert "forecast_exact.json" in cpos_forecast.model_files(cp1.encode(), text.encode())
+
+
+@pytest.mark.parametrize(
+    ("before", "cell", "expected"),
+    [
+        ("6.014021x / 5.347619x", "Not meaningful (Debt/EBITDA)", "net leverage"),
+        ("24306 / 2693.303300", "Not calculable: no debt/cash", "closing cash"),
+        ("24306 / 2693.303300", "Not calculable: report due 6/30", "closing cash"),
+        ("24306 / 2693.303300", "Not calculable / 99999", "closing cash 99999"),
+        (
+            "6.014021x / 5.347619x",
+            "6.66x / Not meaningful (Net debt/EBITDA)",
+            "gross leverage 6.66x",
+        ),
+    ],
+)
+def test_pair_slashes_inside_missing_figure_reasons(tmp_path, before, cell, expected):
+    text, cp1 = _ak29()
+    (issue,) = _check(tmp_path, text.replace(before, cell, 1), cp1)
+    assert expected in issue
+    assert "not a figure" not in issue and "does not hold 2 figures" not in issue
+    assert "closing cash 30 against" not in issue
+
+
+def test_forecast_prompt_explains_when_the_shock_must_be_null():
+    assert (
+        "When `rate_increase_base` is not calculable, or the shock does not fit your downside, "
+        "set `downside_shock` to null and state the downside in "
+        "`downside_drivers`. The reader is shown the forecast this block defines, not your "
+        "tables: every downside figure in a table or in prose must follow from it. "
+    ) in FORECAST_BLOCK
