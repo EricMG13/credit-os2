@@ -662,20 +662,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
 - **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
 
-## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
-
-- **Scope:** `accounts/screens.py` (a desk-default change bumps the revision and moves the baseline with it;
-  `ScreenAccess` share/visibility/alert checks), `react_frontend/screens.py` (v1 409s, `omittedV2Only` when
-  non-zero), `coverage_engine/authz.py` `ScreenAccessPolicy`, wired into the app's screens `Store`. Owner
-  2026-12-06: accepted `omittedV2Only` only when non-zero, the policy-less `Store`, hiding a disabled owner's
-  shared screens (later ruled visible when non-private; see the #478 entry); amended
-  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478 (see “PR manager: #460 lands as integration PR #478”).
-- **Gates:** each new test in `test_screens_security_lows.py` failed first; the first quality-gate run caught RUF022 (`__all__` ordering), fixed before the passing run. Targeted `env -i` pytest: 580 passed; quality gate: 0 findings; CI: 16/16 green on `34eb13b49`.
-- **Ledger:** #460: agent=coordinator-direct fix-rounds=0 gates-first-pass=n.
-- **Not verified:** no `mx-*` dispatch, `/advisor`, confidence-review, rewrite-tournament, `/sweep`,
-  `mx-architect` pre-merge, `/code-review` or `/security-review`; v2 screen routes not on HTTP, so no browser
-  check; full suite not run.
-
 ## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
 
 - **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
@@ -993,3 +979,11 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=S1b-d822 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
 - S1b round 3 was owner-authorised (D730).
 - Not verified: shell-audit evasion classes parked under D748, D750, D810 and D818; CP-8 offline only (refused, D780); no scorer reads `truncated_unresolved` or `outside_path_suspects` yet; Neon reviews launched by hand through agy.
+
+## 2026-12-13 — Motion S16a: cross-fade loading swap on the Signal feed and first snapshot (#649, merged `559ea09a3`, head `20b2e1fe1`, base `7a2b7919f`, D878)
+- **Scope:** `web/src/motion/CrossFade.tsx`, `FeedStates.tsx` (`FeedSkeletonSwap`), `FeedPage.tsx`, `FeedControls.tsx` (reserved status row, D862), `SignalLive.tsx` (first snapshot, D863; research note mounted through filtered loads, D873); `web/scripts/motion-proof-s16a.mjs` and its `proof:connected` test. Build 215 changed lines, key and tests 1,040 (D836). Bundle: JS +147,872 B (gzip +50,445), most of it the Motion runtime that main did not ship before.
+- **Reviews:** task review Sol xhigh with mx-precise, then Neon for the D873 round (owner, 2026-12-13); root cause by mx-autonomous (D857, leading to D859); pre-merge (D539) at `ce01c52aa`: Fable, Astra and Gemini PASS; later rounds re-reviewed at task level, all PASS; Impeccable motion review fix, then ship; `/code-review` (high): one important candidate unreachable live (no producer sends `feed.status: "loading"`), three nits parked.
+- **Gates:** `proof:connected` 4/4 in Chrome and Edge at `20b2e1fe1`; standalone `motion-proof-s16a.mjs` exit 0; each new proof check failed on the code before its fix; targeted vitest, `tsc`, eslint and prettier exit 0; CI 20/20.
+- task=motion-s16a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=5 gates-first-pass=n
+- Rounds above 2 were owner-approved: D842, D857/D859, D862/D863, D873.
+- Not verified: Safari and Firefox; real print-to-PDF; VoiceOver on the reserved status row; a live Signal service; viewports below 1024 px (desktop only); no fresh Impeccable recording of the D873 round.
