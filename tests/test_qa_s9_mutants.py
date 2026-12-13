@@ -352,7 +352,10 @@ def test_empty_audit_table_accepts_an_aligned_separator_and_blank_lines():
 )
 def test_audit_reports_non_table_lines_after_the_separator(row):
     assert cpos_cp5_audit.audit_issues("", _table(row)) == (
-        f"Audit finding row `{row}` needs four cells.",
+        (
+            f"Audit finding row `{row}` needs four cells: write a `|` inside a cell as `\\|`, and "
+            "write nothing but rows after the header."
+        ),
     )
 
 
@@ -369,9 +372,10 @@ def test_audit_issues_name_each_bad_row_and_go_on_to_the_next():
     long = "| 1 | Minor | " + "w" * 80 + " |"
     rows = (f"   {long}", "| 2 | Fatal | B. | q |", f"| 3 | Major | C. | {LIMIT[:30]} |")
     issues = cpos_cp5_audit.audit_issues(_handoff(f"- {LIMIT}"), _table(*rows))
-    assert issues[0] == f"Audit finding row `{long[:60]}` needs four cells."  # trimmed, 60 chars
+    assert issues[0].startswith(f"Audit finding row `{long[:60]}` needs four cells: ")  # 60 chars
     assert issues[1] == "Finding 2: severity `Fatal` is not Critical, Major or Minor."
-    assert len(issues) == 3 and issues[2].startswith("Finding 3 is graded Major but quotes")
+    assert issues[2].startswith("Finding 3 is graded Major but quotes")
+    assert len(issues) == 4 and issues[3].startswith("Findings 2: the Quoted text is not in")
 
 
 def test_audit_issues_read_cells_with_padding_and_any_case():
@@ -384,7 +388,10 @@ def test_audit_issues_read_cells_with_padding_and_any_case():
 
 def test_a_fault_with_no_quote_is_refused_and_a_long_limitation_is_cut_at_120():
     (issue,) = cpos_cp5_audit.audit_issues("", _table("| 4 | Critical | A. |  |"))
-    assert issue == "Finding 4 is graded Critical and must quote the text it faults."
+    assert issue == (
+        "Finding 4 is graded Critical and must quote the text it faults: copy the passage from the "
+        "handoff into Quoted text."
+    )
     long = "L" * 119 + "AB" + "tail words"
     (issue,) = cpos_cp5_audit.audit_issues(
         _handoff(f"- {long}"), _table("| 5 | Major | A. | LLL |")
