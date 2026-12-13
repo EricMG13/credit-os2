@@ -52,7 +52,7 @@ from deploy_vii.report_view import (
     build_index,
     pathways,
 )
-from deploy_workflow.audit_marker import audit_markers
+from deploy_workflow.audit_marker import audit_markers, compaction_line
 from deploy_workflow.drawn_names import Names, table_texts
 from deploy_workflow.handoff_delivery import (
     CODE_OR_COMMENT,
@@ -922,16 +922,6 @@ def _registers(
             held = slots[merged[key]]
             slots[merged[key]] = replace(held, rows=held.rows + slot.rows)
     return slots
-
-
-def compaction_line(tokens: int | None) -> str:
-    """The limitation for a module written after its context was summarised, in words fixed here
-    (S8-R6); the token count is drawn only when the run recorded one."""
-    counted = "" if tokens is None else f" ({tokens:,} tokens before)"
-    return (
-        f"Written after the model's context was summarised{counted}; "
-        "check its figures against the earlier modules."
-    )
 
 
 EXECUTION_WORDS = {

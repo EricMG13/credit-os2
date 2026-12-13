@@ -1815,6 +1815,25 @@ def designate_published_outputs(
         run["publicationVerified"] = bool(digests) and resolved == digests.keys()
 
 
+def attach_module_notes(runs: dict[str, Any], manifests: Manifests) -> None:
+    """Put each delivered module's `auditMarker` and `compactionLine` (library_index.module_notes)
+    on its `runs[key].modules[id]`. A run's delivery is its last readable
+    `runs/<run>/deliveries/<id>` folder that states any; a module or run with none gains no key."""
+    for run in runs.values():
+        notes: dict[str, Any] = {}
+        for folder in sorted(manifests):
+            manifest = manifests[folder]
+            if (
+                isinstance(manifest, tuple)
+                and isinstance(manifest[1], dict)
+                and run_folder_of(folder) == run["folder"]
+            ):
+                notes = manifest[1].get("moduleNotes") or notes
+        for module_id, found in notes.items():
+            if module_id in run["modules"]:
+                run["modules"][module_id] |= found
+
+
 def workspace_store(
     root: str | Path,
     catalogue: dict[str, Any],
@@ -1863,6 +1882,7 @@ def workspace_store(
         root, catalogue, WorkspaceReads(outputs, keys, runs, manifests)
     )
     found += unread
+    attach_module_notes(runs, manifests)
     held = EvidenceReads(root, outputs, {h: p[0] for h, p in handoffs.parsed.items()}, models)
     for key, run in runs.items():
         run["evidence"] = run_evidence(key, run, held, found)

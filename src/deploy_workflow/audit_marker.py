@@ -12,6 +12,7 @@ from collections.abc import Sequence
 
 from deploy_vii.contracts import AuditMarker, Fact, ModuleView, ReportTable
 
+COMPACTION_START = "Written after the model's context was summarised"
 AUDIT_MODULE = "CP-5"
 REGISTER = "T5.9"
 # The CP-5 method's severity words, most severe first; a word it does not list follows, first seen.
@@ -57,3 +58,10 @@ def audit_markers(modules: Sequence[ModuleView]) -> dict[str, AuditMarker]:
         )
         for module, per in counts.items()
     }
+
+
+def compaction_line(tokens: int | None) -> str:
+    """The limitation for a module written after its context was summarised, in words fixed here
+    (S8-R6); the token count is drawn only when the run recorded one."""
+    counted = "" if tokens is None else f" ({tokens:,} tokens before)"
+    return f"{COMPACTION_START}{counted}; check its figures against the earlier modules."
