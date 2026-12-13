@@ -122,6 +122,80 @@ describe("arriving", () => {
   });
 });
 
+it("reserves the filtered feed's matching line without announcing text before the response", async () => {
+  const service = serve();
+  service.replies.set("GET /connected/signal-linked", () => Response.json({ linked: [] }));
+  let deliver!: (response: Response) => void;
+  const filtered = new Promise<Response>((resolve) => {
+    deliver = resolve;
+  });
+  service.replies.set("GET /signal/api/feed?view=foryou&window=1Y", () => filtered);
+  showLive();
+  await title("For you");
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Time window" })).getByRole("button", { name: "1Y" }),
+  );
+
+  expect(screen.getByRole("region", { name: "Stories", busy: true })).toBeInTheDocument();
+  const status = screen.getByRole("status");
+  expect(status).toBeVisible();
+  expect(status).toBeEmptyDOMElement();
+
+  deliver(
+    Response.json({
+      cards: [],
+      next_before: null,
+      newest: null,
+      total_matching: 0,
+      truncated: false,
+      lanes_status: { archive: "searched", vendor_email: "empty" },
+    }),
+  );
+  expect(await screen.findByText("0 matching")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toBe(status);
+  expect(within(status).getByText("Archive: searched")).toBeVisible();
+});
+
+it("keeps the writer's Quick research note mounted through a filtered request", async () => {
+  const service = serve(format2With());
+  service.replies.set("GET /connected/signal-linked", () => Response.json({ linked: [] }));
+  let deliver!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    deliver = resolve;
+  });
+  const request = "GET /signal/api/feed?view=foryou&window=1Y";
+  service.replies.set(request, () => pending);
+  showLive();
+  await title("For you");
+  const note = content().getByText("Quick research note");
+  const newThread = content().getByRole("button", { name: "New thread" });
+
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Time window" })).getByRole("button", { name: "1Y" }),
+  );
+
+  expect(service.signalCalls()).toContain(request);
+  expect(screen.getByRole("region", { name: "Stories", busy: true })).toBeInTheDocument();
+  expect(note).toBeInTheDocument();
+  expect(newThread).toBeVisible();
+
+  deliver(
+    Response.json({
+      cards: [],
+      next_before: null,
+      newest: null,
+      total_matching: 0,
+      truncated: false,
+      lanes_status: { archive: "searched" },
+    }),
+  );
+  expect(await screen.findByText("0 matching")).toBeInTheDocument();
+  expect(content().getByText("Quick research note")).toBe(note);
+  expect(content().getByText("Start a desk thread in a research group.")).toBeVisible();
+  expect(content().getByRole("button", { name: "New thread" })).toBe(newThread);
+});
+
 describe("moving to another screen", () => {
   it("returns a feed-opened thread to the filtered story and its comment link", async () => {
     serve(format2With());
