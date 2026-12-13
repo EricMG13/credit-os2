@@ -945,7 +945,10 @@ def prose_issues(text: str, accepted: Mapping[str, str] = {}) -> tuple[str, ...]
 # code is not compared with the passage's (old behaviour). In a table cell, a parenthesis with a
 # word after the cell's value is a note: its amounts hold nothing unless they restate that value
 # (`_stated_cell`, 2026-11-16).
-CODE = re.compile(r"\bCP-[A-Z0-9]+\b|\bT\d+[A-Z]?\.\d+\b|\b[0-9A-Fa-f]{16,}\b")
+CODE = re.compile(
+    r"\bCP-[A-Z0-9]+\b|\bT\d+[A-Z]?\.\d+\b|\b[0-9A-Fa-f]{16,}\b"
+    r"|\bCP\d[A-Z]{0,2}-\d{1,3}\b(?!\.\d|,\d{3}(?!\d))"
+)
 _NUMBER_UNIT = (
     r"%|x\b|\s?pp\b|\s?bps\b|\s?bp\b|\s?per ?cent\b"
     r"|(?:\s?(?:US\$|USD|\$|EUR|€|GBP|£))?\s?(?:thousands?|millions?|billions?|trillions?|bn|mm|k|m)\b"
