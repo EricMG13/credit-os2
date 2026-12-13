@@ -36,8 +36,8 @@ def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
 
 
 def _flat(text: str) -> str:
-    text = _ITEM.sub(r"\1", text.strip("\"'“”‘’ ")).replace("`", "").replace("*", "")
-    return " ".join(text.split()).strip("\"'“”‘’ ").rstrip(".!?…").casefold()
+    text = _ITEM.sub(r"\1", text.strip("\"'“”‘’ .!?…")).replace("`", "").replace("*", "")
+    return " ".join(text.split()).strip("\"'“”‘’ .!?…").casefold()
 
 
 def limitations(handoff: str) -> list[str]:
