@@ -109,7 +109,7 @@ from deploy_workflow.model.turn import (
     turn_to_json,
 )
 from deploy_workflow.platform_io import fsync_directory
-from deploy_workflow.prose_checks import GAP_SEVERITIES, _cells, _sections, _visible, lost_values
+from deploy_workflow.prose_checks import _cells, _sections, _visible, lost_values
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.plan import (
     DepthTracker,
@@ -1286,16 +1286,8 @@ def _classify_cpnews_token(
     return True, saw_declared, core
 
 
-def _signal_gap_tables(body: list[tuple[int, str]]) -> Iterator[tuple[int, str, bool]]:
-    def fix_severity(raw: str, visible: str, severity: int) -> str:
-        offset = raw.index("-->") + 3 if _visible([(0, raw)])[0].text != visible else 0
-        tokens = re.finditer(r"<!--.*?(?:-->|\Z)|.", raw[offset:])
-        positions = [offset + token.start() for token in tokens if not token[0].startswith("<!--")]
-        pipes = [positions[token.start()] for token in re.finditer(r"(?<!\\)\|", visible)]
-        start = pipes[severity] + 1
-        end = (pipes + [positions[-1] + 1])[severity + 1]
-        return f"{raw[:start]} Scope limit {raw[end:]}"
-
+def _signal_gap_tables(body: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
+    """Yield table end lines and new rows. An empty row means the gap is already present."""
     for is_table, group in groupby(
         _visible(body), key=lambda line: not line.skipped and line.text.lstrip().startswith("|")
     ):
@@ -1305,57 +1297,43 @@ def _signal_gap_tables(body: list[tuple[int, str]]) -> Iterator[tuple[int, str, 
         header = _cells(rows[0].text)
         if len(rows) < 2 or header.count("Gap") != 1 or header.count("Severity") != 1:
             continue
-        cells = ["–"] * len(header)
-        gap, severity = header.index("Gap"), header.index("Severity")
-        cells[gap], cells[severity] = _SIGNAL_ARCHIVE_GAP, "Scope limit"
-        for line in rows[2:]:
-            row = _cells(line.text)
-            if len(row) == len(header) and row[gap] == _SIGNAL_ARCHIVE_GAP:
-                updated = line.raw
-                if row[severity] not in GAP_SEVERITIES:
-                    updated = fix_severity(line.raw, line.text, severity)
-                yield line.number, updated, True
-                break
-        else:
-            yield rows[-1].number, f"| {' | '.join(cells)} |", False
+        gap = header.index("Gap")
+        if any(_cells(line.text)[gap : gap + 1] == [_SIGNAL_ARCHIVE_GAP] for line in rows[2:]):
+            yield rows[-1].number, ""
+            continue
+        cells = {"Gap": _SIGNAL_ARCHIVE_GAP, "Severity": "Scope limit"}
+        yield rows[-1].number, f"| {' | '.join(cells.get(column, '–') for column in header)} |"
 
 
 def _signal_gap_row(markdown: str) -> str:
     sections, _ = _sections(markdown, ("Gaps",), lead_in=True)
-    if not sections:
+    tables = [table for section in sections for table in _signal_gap_tables(section.body)]
+    if not sections or any(not row for _, row in tables):
         return markdown
     lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", markdown)
     start = sections[0].line
     ending = re.search(r"(?:\r\n|\r|\n)\Z", lines[start - 1])
     newline = ending[0] if ending else "\n"
     for section in sections:
-        for line in _visible(section.body):
+        visible = _visible(section.body)
+        for index, line in enumerate(visible):
             if not line.skipped and line.text.strip() in {"None.", _SIGNAL_ARCHIVE_GAP}:
                 edges = re.findall(r"\A(?:(?!<!--).)*?-->|<!--(?:(?!-->).)*\Z", line.raw)
-                after_row = lines[line.number - 2].lstrip().startswith("|")
+                after_row = index > 0 and visible[index - 1].text.lstrip().startswith("|")
                 lines[line.number - 1] = "".join(edges) + newline if edges or after_row else ""
-    tables = [table for section in sections for table in _signal_gap_tables(section.body)]
     if tables:
-        insert_at, row, existing = next((table for table in tables if table[2]), tables[0])
-        if existing:
-            lines[insert_at - 1] = re.sub(r"^[^\r\n]*", lambda _: row, lines[insert_at - 1])
-        else:
-            if not lines[insert_at - 1].endswith(("\n", "\r")):
-                lines[insert_at - 1] += newline
-            lines.insert(insert_at, row + newline)
+        insert_at, row = tables[0]
     else:
-        if not lines[start - 1].endswith(("\n", "\r")):
-            lines[start - 1] += newline
-        if start < len(lines) and lines[start] and not lines[start].strip():
-            start += 1
-        else:
-            lines.insert(start, newline)
-            start += 1
-        table = newline.join(
-            ("| Gap | Severity |", "| --- | --- |", f"| {_SIGNAL_ARCHIVE_GAP} | Scope limit |", "")
-        )
-        following = next((line for line in lines[start:] if line), "")
-        lines.insert(start, table + (newline if following.strip() else ""))
+        blank = start < len(lines) and lines[start].isspace()
+        insert_at = start + int(blank)
+        before = "" if blank else newline
+        after = newline if next(filter(None, lines[insert_at:]), "").strip() else ""
+        row = f"{before}| Gap | Severity |{newline}| --- | --- |{newline}"
+        row += f"| {_SIGNAL_ARCHIVE_GAP} | Scope limit |{after}"
+    # A comment continuing past the insertion point must not hide the new row.
+    previous, *comment = re.split(r"(<!--(?:(?!-->).)*\n?\Z)", lines[insert_at - 1])
+    previous = previous if previous.endswith(("\n", "\r")) else previous + newline
+    lines[insert_at - 1 : insert_at] = [previous, row + newline, *comment]
     return "".join(lines)
 
 

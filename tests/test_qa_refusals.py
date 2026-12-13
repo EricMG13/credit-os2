@@ -34,18 +34,19 @@ REORDERED_GAPS = (
 
 
 @pytest.mark.parametrize(
-    ("before", "after"),
+    ("before", "after", "issue"),
     [
-        ("None.\n", GAPS + f"| {SIGNAL} | Scope limit |\n"),
-        ("None. <!-- draft placeholder -->\n", GAPS + f"| {SIGNAL} | Scope limit |\n"),
-        (REORDERED_GAPS, REORDERED_GAPS + f"| – | Scope limit | {SIGNAL} |\n"),
+        ("None.\n", GAPS + f"| {SIGNAL} | Scope limit |\n", None),
+        ("None. <!-- draft placeholder -->\n", GAPS + f"| {SIGNAL} | Scope limit |\n", None),
+        (REORDERED_GAPS, REORDERED_GAPS + f"| – | Scope limit | {SIGNAL} |\n", None),
         (
             REORDERED_GAPS + f"| **Filing** \\| p. 4 <!-- | note --> | Urgent | {SIGNAL} |\n",
-            REORDERED_GAPS + f"| **Filing** \\| p. 4 <!-- | note --> | Scope limit | {SIGNAL} |\n",
+            REORDERED_GAPS + f"| **Filing** \\| p. 4 <!-- | note --> | Urgent | {SIGNAL} |\n",
+            "CP-DR `Gaps`: row 2: Severity must be one of Critical, Material, Minor, Scope limit.",
         ),
     ],
 )
-def test_signal_adds_an_accepted_gap_once(tmp_path, before, after):
+def test_signal_adds_a_gap_once_and_checks_existing_severity(tmp_path, before, after, issue):
     lookup = WebLookup(RunScope(tmp_path, date(2024, 9, 30), "CP-DR"), Runtime())
     tools = ModuleTools(
         replace(task(), module_id="CP-DR"),
@@ -60,11 +61,17 @@ def test_signal_adds_an_accepted_gap_once(tmp_path, before, after):
         "## Calculations\nNone\n## Gaps\n\n"
     )
     end = "\n## Next module\nDelivery\n"
-    assert tools.write_handoff(prefix + before + end) == "ACCEPTED"
+    result = tools.write_handoff(prefix + before + end)
+    if issue is None:
+        assert result == "ACCEPTED"
+    else:
+        assert result.startswith("REJECTED")
+        assert result.splitlines()[1:] == [issue]
     repaired = prefix + after + end
     assert (tmp_path / "1.draft.md").read_text() == repaired
-    assert tools.write_handoff(repaired.replace("Scope limit", "Minor")) == "ACCEPTED"
-    assert (tmp_path / "2.draft.md").read_text() == repaired.replace("Scope limit", "Minor")
+    retry = repaired.replace("| Scope limit |", "| Minor |").replace("| Urgent |", "| Minor |")
+    assert tools.write_handoff(retry) == "ACCEPTED"
+    assert (tmp_path / "2.draft.md").read_text() == retry
     assert sum(SIGNAL in gap for gap in gap_limitations(repaired)) == 1
 
 
