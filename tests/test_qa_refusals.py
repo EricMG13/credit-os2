@@ -11,13 +11,13 @@ from test_qa_cp3_quotes import UNKNOWN_REPAIR, WHERE
 from deploy_workflow import confidence
 from deploy_workflow.changes_check import _analysis_issues
 from deploy_workflow.markdown_delivery import gap_limitations
-from deploy_workflow.model.handoff import ModuleTools
+from deploy_workflow.model.handoff import ModuleTools, _signal_gap_row
 from deploy_workflow.owners.cpos_launch_tables import (
     _cover_issue,
     _coverage_rows,
     split_cell_issues,
 )
-from deploy_workflow.prose_checks import figure_issues, gap_severity_issues
+from deploy_workflow.prose_checks import figure_issues, gap_severity_issues, lost_values
 from deploy_workflow.research.weblookup import (
     Retained,
     RunScope,
@@ -37,7 +37,12 @@ REORDERED_GAPS = (
     ("before", "after"),
     [
         ("None.\n", GAPS + f"| {SIGNAL} | Scope limit |\n"),
+        ("None. <!-- draft placeholder -->\n", GAPS + f"| {SIGNAL} | Scope limit |\n"),
         (REORDERED_GAPS, REORDERED_GAPS + f"| – | Scope limit | {SIGNAL} |\n"),
+        (
+            REORDERED_GAPS + f"| **Filing** \\| p. 4 <!-- | note --> | Urgent | {SIGNAL} |\n",
+            REORDERED_GAPS + f"| **Filing** \\| p. 4 <!-- | note --> | Scope limit | {SIGNAL} |\n",
+        ),
     ],
 )
 def test_signal_adds_an_accepted_gap_once(tmp_path, before, after):
@@ -59,8 +64,17 @@ def test_signal_adds_an_accepted_gap_once(tmp_path, before, after):
     repaired = prefix + after + end
     assert (tmp_path / "1.draft.md").read_text() == repaired
     assert tools.write_handoff(repaired.replace("Scope limit", "Minor")) == "ACCEPTED"
-    assert (tmp_path / "2.draft.md").read_text() == repaired
+    assert (tmp_path / "2.draft.md").read_text() == repaired.replace("Scope limit", "Minor")
     assert sum(SIGNAL in gap for gap in gap_limitations(repaired)) == 1
+
+
+@pytest.mark.parametrize(
+    "split", ["```md\n| Example |\n```\n", "Notes follow.\n", "<!-- split -->\n"]
+)
+def test_signal_leaves_separated_tables_separate(split):
+    tail = "| Basis | Severity | Gap |\n| --- | --- | --- |\n| Filing | Minor | " + SIGNAL + " |\n"
+    draft = "## Gaps\n\n" + GAPS + split + tail
+    assert _signal_gap_row(draft) == draft
 
 
 BASKET_PREFIX = "CP-4 `### Covenant baskets`: "
@@ -77,9 +91,9 @@ def test_basket_reports_all_bad_cells_together():
     expected = (
         BASKET_PREFIX
         + "row 1 (General debt basket): give Type as stated or `Not supplied: <reason>`. "
-        "Give Floor as a nonnegative amount, ISO currency and scale (e.g. `250 USD million`), "
-        "or `Not supplied: <reason>`. Give Share of EBITDA as a nonnegative percentage "
-        "(e.g. `10%`) or `Not supplied: <reason>`. Give Ratio test as stated or "
+        'Give Floor "250m" as a nonnegative amount, ISO currency and scale (e.g. 250 USD million), '
+        'or `Not supplied: <reason>`. Give Share of EBITDA "10" as a nonnegative percentage '
+        "(e.g. 10%) or `Not supplied: <reason>`. Give Ratio test as stated or "
         "`Not supplied: <reason>`.",
     )
     assert split_cell_issues("CP-4", faulty) == expected
@@ -88,6 +102,7 @@ def test_basket_reports_all_bad_cells_together():
         "| General debt basket | Grower | 250 USD million | 10% | Not supplied: no ratio test |\n"
     )
     assert split_cell_issues("CP-4", repaired) == ()
+    assert lost_values(faulty, repaired.replace(" | 10% |", " | 12% |"), expected) == []
 
 
 def confidence_table(counts):
@@ -98,21 +113,26 @@ def confidence_table(counts):
 
 def test_confidence_names_every_malformed_count():
     faulty = {
-        "Directly Sourced": "1 source",
+        "Directly Sourced": "1.5",
         "Calculated": "0 sources",
         "CRITICAL": "0 claims",
         "MINOR": "0 claims",
+        "Fields total": "0",
     }
-    assert (confidence.from_handoff(confidence_table(faulty)),) == (
+    before = confidence_table(faulty)
+    issue = confidence.from_handoff(before)
+    assert (issue,) == (
         confidence.Refused(
             "Confidence inputs: use digits only in the Value cells for `Directly Sourced` "
-            "(“1 source”), `Calculated` (“0 sources”), `CRITICAL` (“0 claims”), "
-            "`MINOR` (“0 claims”). State the actual counts",
+            '("1.5"), `Calculated` ("0 sources"), `CRITICAL` ("0 claims"), '
+            '`MINOR` ("0 claims"). Fields total "0" must be positive. '
+            'Fields present "1" is outside 0..0. State the actual counts',
             shown=confidence.SHOWN_NOT_WHOLE,
         ),
     )
     partial = confidence_table({**faulty, "Directly Sourced": "1"})
     assert isinstance(confidence.from_handoff(partial), confidence.Refused)
+    assert lost_values(before, confidence_table({}), (issue.reason,)) == []
     assert confidence.from_handoff(confidence_table({"Directly Sourced": "1"})) == (
         100,
         "High",
@@ -132,17 +152,43 @@ def test_fraction_unit_lists_two_allowed_spellings():
     assert _coverage_rows([[*row[:3], "fraction", row[4]]], fields, None)[1] == []
     assert _coverage_rows([[*row[:3], "%", row[4]]], fields, None)[1] == []
     assert _coverage_rows([[*row[:3], "fraction or %", row[4]]], fields, None)[1]
+    both = (
+        "row 1 (`FCF / debt`, `FY2024`): write Unit as `fraction` or `%`, matching the source "
+        "when it states one. Write a plain decimal or `Not supplied: <reason>`"
+    )
+    assert tuple(_coverage_rows([[*row[:2], "3x", *row[3:]]], fields, None)[1]) == (both,)
+    assert _coverage_rows([[*row[:2], "10", "%", row[4]]], fields, None)[1] == []
 
 
 def test_unknown_basket_lists_the_supported_label():
-    row = "| Debt basket | Grower | 250 USD million | 10% | Secured leverage |\n"
-    assert split_cell_issues("CP-4", BASKETS + row) == (
-        BASKET_PREFIX + "row 1 (Debt basket): `Basket` is absent from T4C.5. "
-        "Copy the exact supported `Basket / Test` label from T4C.5: `General debt basket`.",
+    row = "| 300 USD million debt basket | Grower | 250 USD million | 10% | Secured leverage |\n"
+    issues = split_cell_issues("CP-4", BASKETS + row)
+    assert issues == (
+        BASKET_PREFIX
+        + (
+            'row 1 ("300 USD million debt basket"): `Basket` is absent from T4C.5. '
+            "Copy the exact supported `Basket / Test` label from T4C.5: General debt basket."
+        ),
     )
-    assert (
-        split_cell_issues("CP-4", BASKETS + row.replace("Debt basket", "General debt basket")) == ()
+    fixed = row.replace("300 USD million debt basket", "General debt basket")
+    assert split_cell_issues("CP-4", BASKETS + fixed) == ()
+    assert lost_values(row, fixed, issues) == []
+
+
+def test_occupied_and_blocked_basket_advice():
+    used = "| General debt basket | Grower | 250 USD million | 10% | Secured leverage |\n"
+    extra = used.replace("General debt basket", "")
+    assert split_cell_issues("CP-4", BASKETS + used + extra) == (
+        BASKET_PREFIX + "row 2 (unnamed basket): `Basket` is absent from T4C.5. "
+        "Remove the row or first state its `Basket / Test` in T4C.5.",
     )
+    assert split_cell_issues("CP-4", BASKETS + used) == ()
+    blocked = "---\nmodule_status: Blocked\n---\n" + BASKETS
+    assert split_cell_issues("CP-4", blocked + extra.replace("250 USD million", "250m")) == (
+        BASKET_PREFIX + "use `No basket assessed` as the sole row and give explicit gaps.",
+    )
+    reasons = " | ".join(["Not supplied: no filing"] * 4)
+    assert split_cell_issues("CP-4", blocked + f"| No basket assessed | {reasons} |\n") == ()
 
 
 def test_new_module_repairs_cause_and_keeps_status():
@@ -160,7 +206,12 @@ def test_new_module_repairs_cause_and_keeps_status():
         ),
     )
     assert _analysis_issues([[*row[:2], "Method change", row[3]]], pack) == []
-    assert _analysis_issues([[row[0], "Unchanged", *row[2:]]], pack)
+    for before, now, status in ((False, True, "New"), (True, False, "Not run this time")):
+        pack["modules"][0].update(ran_prior=before, ran_current=now)
+        assert tuple(_analysis_issues([[row[0], "Unchanged", "Method change", row[3]]], pack)) == (
+            f"Analysis register, CP-3D: write Status `{status}`.",
+        )
+        assert _analysis_issues([[row[0], status, "Method change", row[3]]], pack) == []
 
 
 def test_undated_source_advice_passes_both_checks():
@@ -186,16 +237,24 @@ def test_undated_source_advice_passes_both_checks():
         f"| web-001 | {url} | Undated |\n\n## Gaps\n\n"
     )
     row = "| The page states no date. | Minor | web-001 |"
-    assert tuple(web_handoff_issues(source + "None.\n", known)) == (
-        (
-            "## Gaps needs a row for undated source web-001. Remove any standalone `None.`. "
-            f"Use `| Gap | Severity | Basis |` with `{row}`. If the gap table already has "
-            "these columns, add the row in its column order."
-        ),
+    advice = (
+        "## Gaps needs a row for undated source web-001. Remove any standalone `None.`. "
+        'In a new row, follow the gap table\'s column order. Write "The page states no date." '
+        "as Gap, `Minor` as Severity, and web-001 in any other cell."
     )
     repaired = source + "| Gap | Severity | Basis |\n| --- | --- | --- |\n" + row + "\n"
+    assert tuple(web_handoff_issues(source + "None.\n", known)) == (
+        advice + f" If no gap table exists, use `| Gap | Severity | Basis |` with `{row}`.",
+    )
+    assert tuple(web_handoff_issues(source + GAPS, known)) == (
+        advice + " Add a `Basis` column to the gap table.",
+    )
+    four = "| ID | Gap | Severity | Basis |\n| --- | --- | --- | --- |\n"
+    assert tuple(web_handoff_issues(source + four, known)) == (advice,)
     assert web_handoff_issues(repaired, known) == []
     assert gap_severity_issues("CP-DR", repaired) == ()
+    reordered = source + four + "| G-1 | The page states no date. | Minor | web-001 |\n"
+    assert not (web_handoff_issues(reordered, known) or gap_severity_issues("CP-DR", reordered))
     assert gap_severity_issues("CP-DR", source + "- Page states no date.\nBasis: web-001\n")
 
 
@@ -203,12 +262,22 @@ def test_calculable_cover_prints_the_accepted_value():
     label = "`### Pro forma interest and cover` 2025-01-01 (row 1)"
     assert (_cover_issue(label, "100", "455", "4.6"),) == (
         (
-            f"{label}: Pro forma interest cover 4.6 must be a plain number with exactly two "
-            "decimal places. Write `4.55`, calculated from EBITDA 455 and interest 100."
+            f'{label}: Pro forma interest cover "4.6" must be a plain number with exactly two '
+            "decimal places. Write 4.55, calculated from EBITDA 455 and interest 100."
         ),
     )
     assert _cover_issue(label, "100", "455", "4.55") is None
     assert _cover_issue(label, "100", "455", "Not supplied: wrong precision")
+    issue = _cover_issue(label, "100", "455", "4.6")
+    assert lost_values("| 4.6 | 4.55 |", "| 7 |", (issue,)) == [
+        {"value": "4.55", "previous_line": 1, "context": "| 4.6 | 4.55 |"},
+    ]
+    issues = (_cover_issue(label, "0", "455", "4.6"),)
+    assert issues == (
+        f'{label}: Pro forma interest cover "4.6": write `Not supplied: interest is zero`.',
+    )
+    assert _cover_issue(label, "0", "455", "Not supplied: interest is zero") is None
+    assert lost_values("| 4.6 |", "| Not supplied: interest is zero |", issues) == []
 
 
 def test_fidelity_repairs_against_the_passages_own_metric():
@@ -220,7 +289,8 @@ def test_fidelity_repairs_against_the_passages_own_metric():
         (
             'Fidelity check, line 5: "−25 million" does not match the handoff. Other figures using '
             "those digits include 25 million. Add the sourced figure for this metric with its "
-            "sign, unit and scale, or correct the passage against that metric's evidence."
+            "sign, unit and scale as a table value outside the reader passages, or correct the "
+            "passage against that metric's evidence."
         ),
     )
     assert figure_issues(draft + "| FCF | −25 million |\n") == ()

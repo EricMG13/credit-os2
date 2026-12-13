@@ -252,10 +252,10 @@ def _check_counts(found: dict[str, str]) -> None:
     for name in COUNT_ROWS:
         if not re.fullmatch(r"\d+", found[name]):
             first = first or SHOWN_NOT_WHOLE
-            malformed.append(f"`{name}` (“{found[name]}”)")
+            malformed.append(f'`{name}` ("{found[name]}")')
         elif len(found[name]) > (MAX_FIELD_DIGITS if name in FIELD_ROWS else MAX_DIGITS):
             first = first or SHOWN_RANGE
-            oversized.append(f"`{name}`")
+            oversized.append(f'`{name}` ("{found[name]}")')
     if first is None:
         return
     issues = []
@@ -263,6 +263,14 @@ def _check_counts(found: dict[str, str]) -> None:
         issues.append(f"use digits only in the Value cells for {', '.join(malformed)}")
     if oversized:
         issues.append(f"these Value cells have too many digits: {', '.join(oversized)}")
+    total, present = (
+        int(value) if re.fullmatch(rf"\d{{1,{MAX_FIELD_DIGITS}}}", value) else None
+        for value in (found[TOTAL_ROW], found[PRESENT_ROW])
+    )
+    if total == 0:
+        issues.append(f'{TOTAL_ROW} "{found[TOTAL_ROW]}" must be positive')
+    if total is not None and present is not None and present > total:
+        issues.append(f'{PRESENT_ROW} "{found[PRESENT_ROW]}" is outside 0..{total}')
     raise Unreadable(f"{HEADING}: {'. '.join(issues)}. State the actual counts", first)
 
 

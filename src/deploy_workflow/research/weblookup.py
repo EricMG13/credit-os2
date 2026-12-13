@@ -2532,6 +2532,29 @@ def _unfetched(doc: _Handoff, row: str, label: str) -> list[str]:
     ]
 
 
+def _undated_gap_advice(doc: _Handoff, sid: str) -> str:
+    advice = (
+        f"## Gaps needs a row for undated source {sid}. Remove any standalone `None.`. "
+        'In a new row, follow the gap table\'s column order. Write "The page states no date." '
+        f"as Gap, `Minor` as Severity, and {sid} in any other cell."
+    )
+    widths = [
+        len(header)
+        for at in _section_numbers(doc.lines, "Gaps")
+        if (header := doc.cells.get(at))
+        and doc.headers[at] is header
+        and {"Gap", "Severity"}.issubset(cell.strip("`* ") for cell in header)
+        and (separator := doc.cells.get(at + 1))
+        and _is_separator(separator)
+    ]
+    if not widths:
+        return (
+            f"{advice} If no gap table exists, use `| Gap | Severity | Basis |` with "
+            f"`| The page states no date. | Minor | {sid} |`."
+        )
+    return advice + (" Add a `Basis` column to the gap table." if max(widths) == 2 else "")
+
+
 def _status_issues(doc: _Handoff, row: str, gaps: str) -> list[str]:
     issues: list[str] = []
     labels = _URL.sub(" ", row)  # an address such as .../undated is not the label
@@ -2545,12 +2568,7 @@ def _status_issues(doc: _Handoff, row: str, gaps: str) -> list[str]:
         if status == STATUS_UNDATED and _UNDATED_LABEL.search(labels) is None:
             issues.append(f'Sources row for {sid} has no stated date: write "Undated" in its row.')
         if status == STATUS_UNDATED and sid not in gaps:
-            issues.append(
-                f"## Gaps needs a row for undated source {sid}. Remove any standalone `None.`. "
-                f"Use `| Gap | Severity | Basis |` with "
-                f"`| The page states no date. | Minor | {sid} |`. If the gap table already has "
-                "these columns, add the row in its column order."
-            )
+            issues.append(_undated_gap_advice(doc, sid))
     return issues
 
 

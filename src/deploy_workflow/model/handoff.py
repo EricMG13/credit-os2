@@ -109,7 +109,7 @@ from deploy_workflow.model.turn import (
     turn_to_json,
 )
 from deploy_workflow.platform_io import fsync_directory
-from deploy_workflow.prose_checks import _cells, _sections, _visible, lost_values
+from deploy_workflow.prose_checks import GAP_SEVERITIES, _cells, _sections, _visible, lost_values
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.plan import (
     DepthTracker,
@@ -1286,9 +1286,19 @@ def _classify_cpnews_token(
     return True, saw_declared, core
 
 
-def _signal_gap_tables(body: list[tuple[int, str]]) -> Iterator[tuple[int, list[str], bool]]:
-    visible = (line for line in _visible(body) if not line.skipped)
-    for is_table, group in groupby(visible, key=lambda line: line.text.lstrip().startswith("|")):
+def _signal_gap_tables(body: list[tuple[int, str]]) -> Iterator[tuple[int, str, bool]]:
+    def fix_severity(raw: str, visible: str, severity: int) -> str:
+        offset = raw.index("-->") + 3 if _visible([(0, raw)])[0].text != visible else 0
+        tokens = re.finditer(r"<!--.*?(?:-->|\Z)|.", raw[offset:])
+        positions = [offset + token.start() for token in tokens if not token[0].startswith("<!--")]
+        pipes = [positions[token.start()] for token in re.finditer(r"(?<!\\)\|", visible)]
+        start = pipes[severity] + 1
+        end = (pipes + [positions[-1] + 1])[severity + 1]
+        return f"{raw[:start]} Scope limit {raw[end:]}"
+
+    for is_table, group in groupby(
+        _visible(body), key=lambda line: not line.skipped and line.text.lstrip().startswith("|")
+    ):
         if not is_table:
             continue
         rows = list(group)
@@ -1298,15 +1308,16 @@ def _signal_gap_tables(body: list[tuple[int, str]]) -> Iterator[tuple[int, list[
         cells = ["–"] * len(header)
         gap, severity = header.index("Gap"), header.index("Severity")
         cells[gap], cells[severity] = _SIGNAL_ARCHIVE_GAP, "Scope limit"
-        existing = next(
-            (
-                line.number
-                for line in rows[2:]
-                if len(row := _cells(line.text)) == len(header) and row[gap] == _SIGNAL_ARCHIVE_GAP
-            ),
-            None,
-        )
-        yield existing or rows[-1].number, cells, existing is not None
+        for line in rows[2:]:
+            row = _cells(line.text)
+            if len(row) == len(header) and row[gap] == _SIGNAL_ARCHIVE_GAP:
+                updated = line.raw
+                if row[severity] not in GAP_SEVERITIES:
+                    updated = fix_severity(line.raw, line.text, severity)
+                yield line.number, updated, True
+                break
+        else:
+            yield rows[-1].number, f"| {' | '.join(cells)} |", False
 
 
 def _signal_gap_row(markdown: str) -> str:
@@ -1319,18 +1330,19 @@ def _signal_gap_row(markdown: str) -> str:
     newline = ending[0] if ending else "\n"
     for section in sections:
         for line in _visible(section.body):
-            if not line.skipped and line.raw.strip() in {"None.", _SIGNAL_ARCHIVE_GAP}:
-                lines[line.number - 1] = ""
+            if not line.skipped and line.text.strip() in {"None.", _SIGNAL_ARCHIVE_GAP}:
+                edges = re.findall(r"\A(?:(?!<!--).)*?-->|<!--(?:(?!-->).)*\Z", line.raw)
+                after_row = lines[line.number - 2].lstrip().startswith("|")
+                lines[line.number - 1] = "".join(edges) + newline if edges or after_row else ""
     tables = [table for section in sections for table in _signal_gap_tables(section.body)]
     if tables:
-        insert_at, columns, existing = next((table for table in tables if table[2]), tables[0])
-        if not lines[insert_at - 1].endswith(("\n", "\r")):
-            lines[insert_at - 1] += newline
-        row = f"| {' | '.join(columns)} |{newline}"
+        insert_at, row, existing = next((table for table in tables if table[2]), tables[0])
         if existing:
-            lines[insert_at - 1] = row
+            lines[insert_at - 1] = re.sub(r"^[^\r\n]*", lambda _: row, lines[insert_at - 1])
         else:
-            lines.insert(insert_at, row)
+            if not lines[insert_at - 1].endswith(("\n", "\r")):
+                lines[insert_at - 1] += newline
+            lines.insert(insert_at, row + newline)
     else:
         if not lines[start - 1].endswith(("\n", "\r")):
             lines[start - 1] += newline

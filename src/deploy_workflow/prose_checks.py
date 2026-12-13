@@ -1647,14 +1647,14 @@ def _fidelity_problem(
     if not same:
         return (
             f'"{figure.shown}" does not appear {where}, with the same sign, unit and scale: add '
-            "it there or remove it from the passage."
+            "it as a sourced table value outside the reader passages or remove it from the passage."
         )
     written = ", ".join(dict.fromkeys(h.shown for h in same[:3]))
     return (
         f'"{figure.shown}" does not match the handoff. Other figures using those digits '
         f"include {written}. Add the sourced figure for "
-        "this metric with its sign, unit and scale, or correct the passage against that "
-        "metric's evidence."
+        "this metric with its sign, unit and scale as a table value outside the reader passages, "
+        "or correct the passage against that metric's evidence."
     )
 
 

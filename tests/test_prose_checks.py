@@ -419,8 +419,8 @@ def test_a_reader_figure_the_handoff_does_not_hold_is_refused() -> None:
     assert issues == (
         (
             'Fidelity check, line 11: "9.87x" does not appear elsewhere in the handoff (tables, '
-            "calculations or other findings), with the same sign, unit and scale: add it there or "
-            "remove it from the passage."
+            "calculations or other findings), with the same sign, unit and scale: add it as a "
+            "sourced table value outside the reader passages or remove it from the passage."
         ),
     )
 

@@ -686,7 +686,7 @@ def _cover_format_repair(
         if exact.adjusted() + 4 > context.prec:
             return f"{form} Divide the stated EBITDA by the stated interest."
         expected = exact.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    return f"{form} Write `{expected}`, calculated from EBITDA {ebitda} and interest {interest}."
+    return f"{form} Write {expected}, calculated from EBITDA {ebitda} and interest {interest}."
 
 
 def _cover_issue(row: str, interest: str, ebitda: str, cover: str) -> str | None:
@@ -694,7 +694,7 @@ def _cover_issue(row: str, interest: str, ebitda: str, cover: str) -> str | None
     two decimals, EBITDA over interest (half-up or half-even), and a gap only where interest is
     zero or a figure is itself a gap."""
     top, bottom = cp1_check._stated(ebitda), cp1_check._stated(interest)
-    lead = f"{row}: Pro forma interest cover {cover}"
+    lead = f'{row}: Pro forma interest cover "{cover}"'
     if _stated_gap(interest) or _stated_gap(ebitda):
         gap = "sits beside a figure no source states; write it as `Not supplied: <reason>`."
         return None if _stated_gap(cover) else f"{lead} {gap}"
@@ -2122,15 +2122,21 @@ def _coverage_row_issue(row: list[str], fields: dict[str, str], money: str | Non
         return "write both the Period and Basis"
     expected_unit = money or MONEY if expected == MONEY else expected
     units = ("fraction", "%") if expected_unit == "fraction or %" else (expected_unit,)
+    unit_issue = None
     if unit not in units:
         choices = " or ".join(f"`{choice}`" for choice in units)
         source = ", matching the source when it states one" if len(units) > 1 else ""
-        return f"write Unit as {choices}{source}"
-    if expected_unit == MONEY and not value.startswith(NOT_SUPPLIED):
-        return NO_MONEY
+        unit_issue = f"write Unit as {choices}{source}"
     if field == LEGAL_HEADROOM:
         value = _without_plus(value)
-    return _coverage_value_issue(field, value, expected)
+    value_issue = (
+        NO_MONEY
+        if expected_unit == MONEY and not value.startswith(NOT_SUPPLIED)
+        else _coverage_value_issue(field, value, expected)
+    )
+    if unit_issue and value_issue:
+        return f"{unit_issue}. {value_issue[0].upper()}{value_issue[1:]}"
+    return unit_issue or value_issue
 
 
 def _coverage_periods(findings: str) -> dict[str, str]:
@@ -2674,20 +2680,18 @@ def _legal_share(cell: str) -> bool:
 
 
 def _legal_basket_issue(row: list[str]) -> str | None:
-    basket, kind, floor, share, ratio = row
+    _, kind, floor, share, ratio = row
     issues = []
-    if not basket or basket.startswith(NOT_SUPPLIED):
-        issues.append("copy the exact Basket / Test name from T4C.5")
     if not kind or kind.casefold().startswith("not supplied") and not _stated_gap(kind):
         issues.append("give Type as stated or `Not supplied: <reason>`")
     if not (_legal_floor(floor) or _stated_gap(floor)):
         issues.append(
-            "give Floor as a nonnegative amount, ISO currency and scale (e.g. `250 USD million`), "
-            "or `Not supplied: <reason>`"
+            f'give Floor "{floor}" as a nonnegative amount, ISO currency and scale '
+            "(e.g. 250 USD million), or `Not supplied: <reason>`"
         )
     if not (_legal_share(share) or _stated_gap(share)):
         issues.append(
-            "give Share of EBITDA as a nonnegative percentage (e.g. `10%`) "
+            f'give Share of EBITDA "{share}" as a nonnegative percentage (e.g. 10%) '
             "or `Not supplied: <reason>`"
         )
     if not ratio or ratio.casefold().startswith("not supplied") and not _stated_gap(ratio):
@@ -2712,31 +2716,35 @@ def _legal_basket_names(findings: str) -> set[str]:
 def _legal_basket_issues(text: str, findings: str, rows: list[list[str]]) -> list[str]:
     stated = [_plain(row[0]) for row in rows]
     names = [" ".join(name.casefold().split()) for name in stated]
+    gaps_only = blocked(text) or NO_ASSESSED_BASKET.casefold() in names
     issues = [
         f"row {at} ({stated[at - 1] or 'unnamed basket'}): {issue}"
         for at, row in enumerate(rows, 1)
-        if (issue := _legal_basket_issue(row)) is not None
+        if not gaps_only and (issue := _legal_basket_issue(row)) is not None
     ]
     if len(names) != len(set(names)):
         issues.append("give each basket a distinct name")
     no_basket = len(rows) == 1 and rows[0][0] == NO_ASSESSED_BASKET
-    if blocked(text) or NO_ASSESSED_BASKET.casefold() in names:
+    if gaps_only:
         if not no_basket or not all(_stated_gap(cell) for cell in rows[0][1:]):
             issues.append(f"use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps")
     else:
         labels = _legal_basket_names(findings)
-        choices = ", ".join(f"`{label}`" for label in sorted(labels))
-        advice = (
-            f"Copy the exact supported `Basket / Test` label from T4C.5: {choices}"
-            if choices
-            else "If the evidence supports a basket, first state its `Basket / Test` in T4C.5. "
-            f"Otherwise use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps"
-        )
-        issues.extend(
-            f"row {at} ({name or 'unnamed basket'}): `Basket` is absent from T4C.5. {advice}"
-            for at, name in enumerate(stated, 1)
-            if name not in labels
-        )
+        offered = {label for label in labels if label and not label.startswith(NOT_SUPPLIED)}
+        for at, name in enumerate(stated):
+            if name in labels and rows[at][0] and not rows[at][0].startswith(NOT_SUPPLIED):
+                continue
+            used = {*names[:at], *names[at + 1 :], NO_ASSESSED_BASKET.casefold()}
+            choices = ", ".join(
+                label for label in sorted(offered) if " ".join(label.casefold().split()) not in used
+            )
+            advice = (
+                f"Copy the exact supported `Basket / Test` label from T4C.5: {choices}"
+                if choices
+                else "Remove the row or first state its `Basket / Test` in T4C.5"
+            )
+            shown = f'"{name}"' if name else "unnamed basket"
+            issues.append(f"row {at + 1} ({shown}): `Basket` is absent from T4C.5. {advice}")
     return issues
 
 

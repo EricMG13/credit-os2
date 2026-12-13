@@ -848,8 +848,15 @@ def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str
             )
             continue
         before, now = ran[code]
-        if status not in STATUSES:
-            issues.append(f"Analysis register, {code}: Status {status!r} is not one of {STATUSES}.")
+        expected = "New" if now else "Not run this time"
+        once = bool(before) != bool(now)
+        if status not in ((expected,) if once else STATUSES):
+            detail = (
+                f"write Status `{expected}`"
+                if once
+                else f"Status {status!r} is not one of {STATUSES}"
+            )
+            issues.append(f"Analysis register, {code}: {detail}.")
         elif status == "New" and (before or not now):
             issues.append(
                 f"Analysis register, {code}: `New` is only for a module that ran now, not before."
@@ -866,7 +873,6 @@ def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str
             )
         scope = []
         if status in ("New", "Not run this time"):
-            expected = "New" if now else "Not run this time"
             scope = _scope_issues(
                 pack, code, cause, status if before != now and status == expected else None
             )
