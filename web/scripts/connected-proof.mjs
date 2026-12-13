@@ -2445,7 +2445,6 @@ for (const [channel, brand, envName] of browserCases) {
             `the browser loaded the ${routeBundle} route bundle`,
           );
         assert.ok(record.connected_assets.some((asset) => asset.path.endsWith(".css")));
-        await checkSignalS16a(browser, artifacts, channel);
       } catch (error) {
         if (service !== undefined) console.error(service.stderr());
         await cp(path.join(workspace, "_engine", "logs"), path.join(artifacts, `${channel}-logs`), {
@@ -2494,5 +2493,8 @@ for (const [channel, brand, envName] of browserCases) {
       browserProofs.push(record);
       console.log(`${brand} ${record.version} completed run ${record.run}`);
     },
+  );
+  test(`${brand} S16a cross-fade proof`, { timeout: 300000 }, () =>
+    checkSignalS16a(() => launchBrowser(channel, envName), artifacts, channel),
   );
 }

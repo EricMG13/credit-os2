@@ -1,4 +1,5 @@
 import { createContext, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { MotionGlobalConfig, motion } from "motion/react";
 import { mountInitial } from "./mountInitial";
 import { ENVELOPE } from "./tokens";
@@ -58,11 +59,13 @@ export function CrossFade({
             transition={ENVELOPE}
             onAnimationComplete={(target) => {
               if (target !== transparent) return;
-              setSwap((current) =>
-                current.leaving?.revision === layer.revision
-                  ? { ...current, leaving: null }
-                  : current,
-              );
+              flushSync(() => {
+                setSwap((current) =>
+                  current.leaving?.revision === layer.revision
+                    ? { ...current, leaving: null }
+                    : current,
+                );
+              });
             }}
           >
             <CrossFadeSwapContext value={layer.revision !== 0}>
