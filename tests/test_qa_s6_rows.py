@@ -121,6 +121,11 @@ def _issues(tmp_path: Path, text: str, instructions: str = MARKED, cp2a: str | N
     return _forecast_issues(_task(tmp_path, instructions, _ak28_cp1(), cp2a), text)
 
 
+def _replace_once(text: str, old: str, new: str) -> str:
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
 def test_ak28a_verbatim_block_is_sent_back_naming_the_base_and_the_fy2025_downside_rows(
     tmp_path: Path,
 ) -> None:
@@ -135,20 +140,84 @@ def test_ak28a_verbatim_block_is_sent_back_naming_the_base_and_the_fy2025_downsi
 def test_ak28b_rate_increase_over_its_base_gives_the_spec_downside_and_no_issue(
     tmp_path: Path,
 ) -> None:
-    """rate_increase "0.01895", rate_increase_base "1525.1", schema /2, nothing else changed."""
+    """Use _ak28's schema /2, rate 0.01895 and base 1525.1. Correct these Downside cells:
+
+    Row               Column         FY2026 old -> new     FY2027 old -> new
+    T2H.4 Downside    CFO            1,046.4 -> 1,052.2     1,202.4 -> 1,214.0
+    T2H.4 Downside    FCF              766.0 -> 771.8         905.2 -> 916.8
+    T2H.5 Downside    Opening cash          (same)          3,108.4 -> 3,114.1
+    T2H.5 Downside    Interest       1,554.0 -> 1,548.2     1,554.0 -> 1,542.5
+    T2H.5 Downside    Closing cash   3,108.4 -> 3,114.1     3,921.6 -> 3,938.9
+    T2H.5 Downside    Liquidity      3,635.4 -> 3,641.1     4,448.6 -> 4,465.9
+    T2H.6 Downside    Coverage         2.31x -> 2.32x         2.45x -> 2.47x
+    T2H.6 Downside    FCF / debt       3.10% -> 3.13%         3.68% -> 3.73%
+
+    Independent Decimal calculation from the inputs block, without intermediate rounding:
+    grow revenue 10%, 7%, 6% from 7,940. EBITDA is revenue * 0.4802 * 0.8.
+    Interest is opening debt * 0.0613 * 1.01895. CFO is EBITDA less interest and
+    revenue * 0.1059 (tax and working capital); FCF subtracts revenue * 0.03 (capex).
+    Cash starts at 6,261 and adds FCF less repayments (93, 92, 92) and dividends
+    (4,348, 0, 0). Downside liquidity adds the printed 527 spread over closing cash.
+    Coverage is EBITDA / interest. Gross leverage is closing debt / EBITDA.
+    Net leverage is (closing debt - closing cash) / EBITDA. Both round as printed.
+    FCF / debt uses closing debt. Control FCF / closing cash from the same arithmetic:
+    FY2025 Base 1481.9722 / 3301.9722, FY2026 Base 1698.1712 / 4908.1434,
+    FY2027 Base 1896.8677 / 6713.0111, FY2025 Downside 614.2574 / 2434.2574.
+    """
     text = _ak28()
+    for prefix, old, new in (
+        (
+            "| FY2026 | Downside | 9,345.4 | 3,590.1 | 38.42% |",
+            " 1,046.4 | 280.4 | 766.0 | Synthetic |",
+            " 1,052.2 | 280.4 | 771.8 | Synthetic |",
+        ),
+        (
+            "| FY2027 | Downside | 9,906.1 | 3,805.5 | 38.42% |",
+            " 1,202.4 | 297.2 | 905.2 | Synthetic |",
+            " 1,214.0 | 297.2 | 916.8 | Synthetic |",
+        ),
+        (
+            "| FY2026 | Downside | 24,787 / 2,434.4 | 0 | 92 |",
+            " 1,554.0 | 24,695 / 3,108.4 | 3,635.4 |",
+            " 1,548.2 | 24,695 / 3,114.1 | 3,641.1 |",
+        ),
+        (
+            "| FY2027 | Downside | 24,695 /",
+            " 3,108.4 | 0 | 92 | 1,554.0 | 24,603 / 3,921.6 | 4,448.6 |",
+            " 3,114.1 | 0 | 92 | 1,542.5 | 24,603 / 3,938.9 | 4,465.9 |",
+        ),
+        (
+            "| FY2026 | Downside | 6.88x / 6.01x |",
+            " 2.31x | 3.10% | Not calculable: synthetic case |",
+            " 2.32x | 3.13% | Not calculable: synthetic case |",
+        ),
+        (
+            "| FY2027 | Downside | 6.47x / 5.43x |",
+            " 2.45x | 3.68% | Not calculable: synthetic case |",
+            " 2.47x | 3.73% | Not calculable: synthetic case |",
+        ),
+    ):
+        text = _replace_once(text, prefix + old, prefix + new)
     downside = cpos_forecast.calculated_cases(text)["DOWNSIDE"][0]
     for key, want, tolerance in (
         ("interest", "1554.0", "0.1"),
         ("coverage", "2.16", "0.01"),
-        ("fcf", "614.4", "0.1"),
-        ("closing_cash", "2434.4", "0.1"),
+        ("fcf", "614.4", "0.6"),
+        ("closing_cash", "2434.4", "2.4"),
         ("net_leverage", "6.66", "0.01"),
     ):
         assert abs(Decimal(downside[key]["amount"]) - Decimal(want)) <= Decimal(tolerance), key
     issues = _issues(tmp_path, text, cp2a=CP2A + T2DS3)
+    assert not [i for i in issues if any(table in i for table in ("T2H.4", "T2H.5", "T2H.6"))]
     assert not [i for i in issues if "rate_increase_base" in i or "FY2025" in i]
     assert not [i for i in issues if "tressed" in i]
+
+
+def test_ak28b_flat_downside_interest_is_sent_back_for_both_later_years(tmp_path: Path) -> None:
+    """Set the rate and base as in AK-28b, leaving the retained tables unchanged."""
+    issues = _issues(tmp_path, _ak28(), cp2a=CP2A + T2DS3)
+    assert any("FY2026 Downside interest 1,554.0" in issue for issue in issues)
+    assert any("FY2027 Downside interest 1,554.0" in issue for issue in issues)
 
 
 def test_ak28c_i_a_base_unlike_pythons_forward_interest_names_both(tmp_path: Path) -> None:
@@ -185,6 +254,33 @@ def test_ak30_control_the_unedited_answer_has_no_row_issue(tmp_path: Path) -> No
     """Same as the row above with the cell left at 24306."""
     text, cp1 = _ak29()
     assert _forecast_issues(_task(tmp_path, MARKED, cp1), text) == ()
+
+
+def test_d917_closing_debt_outside_one_unit_is_sent_back(tmp_path: Path) -> None:
+    """Change AK-29's FY2025 Base T2H.5 closing debt from 24306 to 24330 (within 0.1%)."""
+    text, cp1 = _ak29(cell="24330")
+    (issue,) = _forecast_issues(_task(tmp_path, MARKED, cp1), text)
+    assert "FY2025 Base closing debt 24330 against 24,306" in issue
+
+
+@pytest.mark.parametrize(
+    ("closing_cash", "expected_issue"),
+    [("2695", None), ("2697", "FY2025 Base closing cash 2697 against 2,693")],
+    ids=["within-point-one-percent", "outside-point-one-percent"],
+)
+def test_d917_closing_cash_uses_the_larger_tolerance(
+    tmp_path: Path, closing_cash: str, expected_issue: str | None
+) -> None:
+    """Change AK-29's FY2025 Base T2H.5 closing cash from 2693.303300 to 2695 or 2697."""
+    text, cp1 = _ak29()
+    old = "| FY2025 | Base | 24880 / 6261 | 0 | 574 | 1545.146500 | 24306 / 2693.303300 |"
+    text = _replace_once(text, old, old.replace("2693.303300", closing_cash))
+    issues = _forecast_issues(_task(tmp_path, MARKED, cp1), text)
+    if expected_issue is None:
+        assert issues == ()
+    else:
+        (issue,) = issues
+        assert expected_issue in issue
 
 
 def test_e3c_cp2a_without_t2ds3_logs_a_warning_and_runs_no_stressed_interest_check(
