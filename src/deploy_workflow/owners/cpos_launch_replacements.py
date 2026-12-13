@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 STOP_NEW = (
@@ -19,9 +20,8 @@ UNRESOLVED = (
     "Write unresolved only after the phrase search and the all-words search of the same query "
     "both return nothing."
 )
-NO_LOOKUP = (
-    "> CP-4 has no lookup tool. Record a missing governing document as a gap under the gate."
-)
+LEGAL_SOURCE_GAP = "Record a missing governing document as a gap under the gate."
+NO_LOOKUP = f"> CP-4 has no lookup tool. {LEGAL_SOURCE_GAP}"
 SCREENING_SECTION = "/cp-l10-financial-change-screen/SKILL.md"
 
 PRIMARY_REANCHOR = (
@@ -43,6 +43,8 @@ class Replacement:
     # Each absent phase companion removes one expected occurrence.
     phase_files: tuple[str, ...] = ()
     first_section_suffix: str = ""
+    # Expected archived occurrences in paragraphs the transport removes as repeats.
+    archive_extra: int = 0
 
 
 REPLACEMENTS = (
@@ -75,9 +77,9 @@ REPLACEMENTS = (
         frozenset(("CP-4", "CP-4C", "CP-2D")),
         (
             "Delivered but Blocked/mismatch→`[Insufficient Information] — ` reason+stop that "
-            "step/no inference;"
+            "step/no inference; an upstream the route does not include"
         ),
-        STOP_NEW,
+        STOP_NEW + " An upstream the route does not include",
     ),
     Replacement(
         frozenset(("CP-1",)),
@@ -242,6 +244,7 @@ REPLACEMENTS = (
             "module`"
         ),
         count=2,
+        archive_extra=2,
     ),
     Replacement(
         frozenset(("CP-5",)),
@@ -281,6 +284,12 @@ REPLACEMENTS = (
         frozenset(("CP-2D", "CP-4C")),
         "open `## Analysis` with",
         "open `## Findings` with",
+    ),
+    Replacement(
+        frozenset(("CP-2A",)),
+        "open `## Analysis` with",
+        "open `## Findings` with",
+        count=2,
     ),
     Replacement(
         frozenset(("CP-L10",)),
@@ -380,6 +389,7 @@ REPLACEMENTS = (
             "> **not** satisfy the BLOCKING gate until the exhibit is ingested."
         ),
         NO_LOOKUP,
+        archive_extra=1,
     ),
     Replacement(
         frozenset(("CP-4",)),
@@ -393,6 +403,112 @@ REPLACEMENTS = (
         ),
         NO_LOOKUP,
         phase_files=("REF_CP-4B_STEPS.md",),
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "# Purpose: A free, primary-source acquisition lane for covenant/legal documents "
+            "via SEC EDGAR"
+        ),
+        "# Purpose: Source authority for supplied SEC EDGAR covenant and legal documents",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "defines how to **locate and acquire**\n"
+            "controlling legal documents (credit agreements, indentures, supplements,\n"
+            "intercreditor agreements, covenant descriptions) from **SEC EDGAR** — a free,\n"
+            "public, primary source requiring **no paid API or key**."
+        ),
+        "classifies supplied SEC EDGAR documents by document type and source authority.",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "It exists to give the **Legal File Gate (Step 1, `REF_CP-4_01`)** a sourcing path\n"
+            "when an executed governing document is *missing*, so the gate can attempt free\n"
+            "acquisition before declaring **Blocked**. It does **not** replace the Covenant\n"
+            "Feature Register (Step 3) or the deep-dive steps (4–8) — it feeds them with\n"
+            "better-provenanced source material."
+        ),
+        LEGAL_SOURCE_GAP,
+        archive_extra=1,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "EDGAR may **inform, bootstrap, or locate** a document, but a covenant claim is\n"
+            "only as good as the **executed exhibit it resolves to**:"
+        ),
+        "An EDGAR covenant claim requires a supplied **executed exhibit**:",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        "EDGAR full-text *snippet* — pull and vault the exhibit, then read the clause.",
+        "EDGAR full-text *snippet*. Read the clause in the supplied executed exhibit.",
+        archive_extra=1,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        "## 4. EDGAR Retrieval Methods (free, no key)",
+        "## 4. Source availability",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "1. **Full-text search (EFTS)** — filings 2001–present. Query the public endpoint\n"
+            '   `efts.sec.gov/LATEST/search-index?q="..."` (the same API the EDGAR FTS UI\n'
+            "   calls); filter by `forms=8-K,S-4,10-K` and date. Useful queries: issuer name +\n"
+            '   `"Credit Agreement"` / `"Indenture"` / `"Supplemental Indenture"` /\n'
+            '   `"Description of Notes"` / a known tranche name.\n'
+            "2. **Submissions API** — `data.sec.gov/submissions/CIK##########.json` (10-digit\n"
+            "   zero-padded CIK): the issuer's full filing history; filter to the carrier forms\n"
+            "   in §3.\n"
+            "3. **Company browse** — "
+            "`sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=…&type=8-K`\n"
+            "   to list filings by type.\n"
+            "4. **Exhibit pull** — each filing's index at\n"
+            "   `sec.gov/Archives/edgar/data/{cik}/{accession}/` lists exhibits; fetch the\n"
+            "   specific **Ex-4.x / Ex-10.x** document, not the cover 8-K.\n\n"
+        ),
+        "",
+        archive_extra=1,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "**Fair-access (mandatory):** send a descriptive `User-Agent` (name + contact)\n"
+            "and stay **≤ 10 requests/second**. No key, no cost."
+        ),
+        LEGAL_SOURCE_GAP,
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "Before declaring **Blocked** for a missing governing doc, attempt the EDGAR lane "
+            "(§3–§4). A vaulted exhibit can satisfy the gate; a search hit cannot."
+        ),
+        LEGAL_SOURCE_GAP + " A supplied executed exhibit can satisfy the gate.",
+        archive_extra=1,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        (
+            "**Implementation status:** this lane is wired, not just described. The CAOS server\n"
+            "exposes it at `/api/edgar/*` "
+            "(`caos/server/edgar.py` + `caos/server/routes/edgar.py`)\n"
+            "— `search` / `filings` / `exhibits` return pointers; `vault-exhibit` fetches an\n"
+            "exhibit and runs it through the standard ingest path (→ E-xx eligible). An MCP\n"
+            "wrapper (`caos/mcp/edgar/`) surfaces the same four tools to an agent. Off until\n"
+            "`EDGAR_USER_AGENT` is set (SEC fair-access; no key, no cost).\n\n"
+        ),
+        "",
+        archive_extra=1,
     ),
     # Align producer names and downstream use with the registry.
     Replacement(
@@ -476,6 +592,7 @@ REPLACEMENTS = (
         frozenset(("CP-4",)),
         ("10. If CP-3C missing: LME legal-capacity overlay incomplete — flag.\n"),
         "",
+        archive_extra=1,
     ),
     Replacement(
         frozenset(("CP-4",)),
@@ -516,19 +633,31 @@ REPLACEMENTS = (
 _COMPANION = re.compile(r"^=== [^\n]*/([^/\n]+_STEPS\.md) sha256 ", re.MULTILINE)
 
 
-def apply_replacements(module: str, text: str) -> str:
-    """Apply the exact per-module edits, checking counts for the method sections sent."""
+def _replacement_counts(module: str, text: str) -> Iterator[tuple[Replacement, int]]:
     first_section = text.partition("\n")[0].partition(" sha256 ")[0]
     companions = frozenset(_COMPANION.findall(text))
     for entry in REPLACEMENTS:
-        if module not in entry.modules or not first_section.endswith(entry.first_section_suffix):
-            continue
-        expected = entry.count - len(set(entry.phase_files) - companions)
-        actual = text.count(entry.old)
-        if actual != expected:
-            raise ValueError(
-                f"cpos_replacement: {module}: expected {expected}, found {actual} "
-                f"for {entry.old[:100]!r}"
-            )
+        if module in entry.modules and first_section.endswith(entry.first_section_suffix):
+            yield entry, entry.count - len(set(entry.phase_files) - companions)
+
+
+def _check_count(module: str, text: str, old: str, expected: int) -> None:
+    actual = text.count(old)
+    if actual != expected:
+        raise ValueError(
+            f"cpos_replacement: {module}: expected {expected}, found {actual} for {old[:100]!r}"
+        )
+
+
+def validate_archive_replacements(module: str, archive: str) -> None:
+    """Check replacement sources before trimming can hide a missing or extra copy."""
+    for entry, expected in _replacement_counts(module, archive):
+        _check_count(module, archive, entry.old, expected + entry.archive_extra)
+
+
+def apply_replacements(module: str, text: str) -> str:
+    """Apply the exact per-module edits, checking counts for the method sections sent."""
+    for entry, expected in _replacement_counts(module, text):
+        _check_count(module, text, entry.old, expected)
         text = text.replace(entry.old, entry.new)
     return text

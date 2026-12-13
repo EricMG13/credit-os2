@@ -1998,25 +1998,25 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # deep_credit_assessment and distressed_restructuring and +526 to lite_credit_assessment; only
 # lite_credit_assessment exceeds its prior ceiling (+523) and rises to 697,746, while the other
 # ten ceilings hold unchanged.
-# 2026-12-13 (QA root cause S5, D673/D855): measured on this file's input before (base ba1068c7c)
-# and after. The ceilings rise by the measured growth only for covenant_refinancing 1,176,031 to
-# 1,177,174 (+1,143), credit_screening 361,992 to 364,374 (+2,382), credit_snapshot 1,677,996 to
-# 1,680,478 (+2,482), distressed_restructuring 1,210,790 to 1,212,365 (+1,575), earnings_update
-# 687,859 to 691,420 (+3,561), lite_credit_assessment 725,346 to 727,436 (+2,090),
-# portfolio_decision 967,599 to 971,323 (+3,724), relative_value 1,108,520 to 1,113,294 (+4,774),
-# and short_snapshot 166,592 to 168,003 (+1,411). Deep and custom stay within their
-# existing ceilings.
+# 2026-12-13 (QA root cause S5, D673/D855): measured S5 growth on the budget fixture
+# (base 7a2b7919f). Final review measurements: covenant_refinancing 1,176,031 to
+# 1,174,799 (-1,232), credit_screening 361,992 to 364,319 (+2,327), earnings_update
+# 687,859 to 691,365 (+3,506). Original S5 budget adjustments for the other pathways:
+# credit_snapshot 1,677,996 to 1,680,478 (+2,482), distressed_restructuring 1,210,790 to
+# 1,212,365 (+1,575), lite_credit_assessment 725,346 to 727,436 (+2,090), portfolio_decision
+# 967,599 to 971,323 (+3,724), relative_value 1,108,520 to 1,113,294 (+4,774), and
+# short_snapshot 166,592 to 168,003 (+1,411). Deep and custom retain their ceilings.
 INSTRUCTION_BUDGET = {
-    "credit_screening": 364_374,
+    "credit_screening": 364_319,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 727_436,
     "credit_snapshot": 1_680_478,
-    "covenant_refinancing": 1_177_174,
+    "covenant_refinancing": 1_174_799,
     "distressed_restructuring": 1_212_365,
-    "earnings_update": 691_420,
+    "earnings_update": 691_365,
     "portfolio_decision": 971_323,
     "relative_value": 1_113_294,
     "short_snapshot": 168_003,
@@ -2776,8 +2776,9 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # escaping and table-id placement sentence to _VOICE_HEAD before METHOD_MARK. S2.3a adds Issuer
 # news (CP-NEWS) to the plain-name list in READER_METADATA_PIN before METHOD_MARK; the digest was
 # recomputed for both changes. The constant keeps its name.
+# S5 (QA root cause): instruction replacements, H2 rule, basis rule, scope restore.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "1fa6398cf3f63e65e432bd06c250d14df340459c05c97170921a4860869a7479"
+    "757924324cc3ae9c321c6585e43b8e5ece704e48683970169529d6cbd2b2916b"
 )
 
 
@@ -4205,7 +4206,7 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # The CP-1D rule now also distinguishes unknown all-gap bridge keys from known zero add-backs,
 # retains literal embedded Markdown characters, and lets blocked outputs stop before registers.
 # CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
-# S5 (QA root cause): instruction replacements, H2 rule, basis rule, scope restore
+# S5 (QA root cause): instruction replacements, scope restore
 METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-0": "f42bfe42a916631ddbb3d09768a2c58c43dfaefe616cd60ec38fe8e467bdbca4",
     "CP-1": "9f5aea9f9459063d9628f814fecbbde50ca7e8755a5c224c5609f42047c1b4ef",
@@ -4214,16 +4215,16 @@ METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-1C": "ad432d992984ae7d3e26022de3bc1483ab1b9b8944efea1cdf6696b50d7b3fa4",
     "CP-1D": "afa673cc4034a67f0852e6edb7206d7dac4bdaf85a8b35500714035d1aaaeb4c",
     "CP-2": "650c4f260a63661ce995f8492b8e22eaf146cc7700fd7f62f9311f6ce5e49b48",
-    "CP-2A": "b59a2b2bb60461e272e4612804dc85895186b75f1ee4310100069c621d2b47e0",
-    "CP-2D": "223a52b8ed96e66233624117f853c81fb01f75d848a322b47b565f42c4aaafc1",
+    "CP-2A": "dae254f29956ab166db9c20c42a6f2c07b485fc1861c172d1198b3e5804c4b19",
+    "CP-2D": "e9813524a1697d8001c976edd528131e59c43049cff946031dbcd458e8fb93fd",
     "CP-2E": "9dd5425a9f94915ed836ed5722e2f96e8bfbe5939973a56743a6fb760b418772",
     "CP-2G": "a259ebeb4e9f6c965d48d7ab57ec5f9d6798fe5f24fe2086312f143e2b43a4f0",
     "CP-2H": "c7a6d2c160a1b8021d7fb918890186146a140fa6a2cbcb39331f353bda56e78f",
     "CP-3": "4c5f392e716e750de045025615666a9a1d91a12d00d0b515a55b1365fd87c044",
     "CP-3C": "bd7372ea484a1d104326db77b71c33d0e33609126e290eb735f755fa68d866a4",
     "CP-3D": "3ed3597eaaad360a0d940e76e784a911ed71ee7bd08b25975b0db0c3959c74af",
-    "CP-4": "c883beff1132c94ddb9c195a2f76428c067f6184c1c67b1d15366db0ab745041",
-    "CP-4C": "5ca6064fd5a6b1ef731c02d6e3f145d1c8b2c9c5da05b2cccda09e89576b5d99",
+    "CP-4": "0247b714716b4cd595b5e7cb95e159eea148866160a5e5315ce9ef1e78b33d43",
+    "CP-4C": "334c5c15e430e7b775911e1dd9c086a92adde90f29667f7b16b8c685866a7bf1",
     # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
     # Twelve pins recomputed on 2026-11-28 (OD-01): CP-1A, CP-DR, CP-2A, CP-2E, CP-3, CP-5, CP-6,
     # and the five zero-cut modules CP-2H, CP-3C, CP-3D, CP-4, CP-4C.

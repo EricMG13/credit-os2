@@ -7,9 +7,8 @@ from collections.abc import Sequence
 from deploy_vii.registry import modules
 from deploy_workflow.handoff_contract import HandoffTask
 from deploy_workflow.method_scripts import blocked
+from deploy_workflow.owners.cpos_launch_prompts import H2_RULE
 from deploy_workflow.owners.cpos_launch_replacements import STOP_NEW
-
-H2_RULE_PREFIX = "H2 headings: this handoff's H2 headings are exactly "
 
 
 def blocked_notice(consumer_instructions: str, blocked: Sequence[tuple[str, str]]) -> str:
@@ -28,7 +27,7 @@ def blocked_notice(consumer_instructions: str, blocked: Sequence[tuple[str, str]
 def request_notices(task: HandoffTask) -> tuple[str, ...]:
     """Use only the consumer's accepted required inputs, in registry order."""
     instructions = task.instructions.decode("utf-8")
-    if H2_RULE_PREFIX not in instructions:
+    if H2_RULE not in instructions:
         # Retain the exact request for a run prepared before S5.
         return ()
     registry = modules()

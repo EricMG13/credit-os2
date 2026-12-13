@@ -10,7 +10,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from deploy_workflow.owners.cpos_launch_replacements import apply_replacements
+from deploy_workflow.owners.cpos_launch_replacements import (
+    apply_replacements,
+    validate_archive_replacements,
+)
 from deploy_workflow.prose_checks import DATA_MODULES
 
 _SKILLS = "docs/reuse/selected-methods/skills/"
@@ -401,7 +404,11 @@ def _body(paragraph: str) -> str:
 def trim_method(method: str) -> str:
     """A method block without its repeats: the second and later copies of a paragraph body of
     200 characters or more are dropped, and so is each paragraph that cannot apply in this
-    transport. Apply the transport's exact edits to the remaining text."""
+    transport. Check archived edit counts first, then apply the edits to the remaining text."""
+    first_section = method.partition("\n")[0].removeprefix("=== ").partition(" sha256 ")[0]
+    module = _MODULE_BY_FIRST_SECTION.get(first_section)
+    if module is not None:
+        validate_archive_replacements(module, method)
     seen: set[str] = set()
     kept = []
     for paragraph in re.split(r"\n[ \t]*\n", method):
@@ -419,8 +426,6 @@ def trim_method(method: str) -> str:
             seen.add(body)
         kept.append(paragraph)
     trimmed = "\n\n".join(kept)
-    first_section = method.partition("\n")[0].removeprefix("=== ").partition(" sha256 ")[0]
-    module = _MODULE_BY_FIRST_SECTION.get(first_section)
     return apply_replacements(module, trimmed) if module is not None else trimmed
 
 
