@@ -67,6 +67,12 @@ async function capture(locator, file, captures) {
   captures.push({ path: file, mtime: (await stat(file)).mtime.toISOString() });
 }
 
+// The destination page is drawn once its module heading (the module's app name) is in main; a hash
+// change alone happens before React replaces the previous page's content.
+async function onModulePage(page, name) {
+  await page.locator("main").getByRole("heading", { name, exact: true, level: 2 }).waitFor();
+}
+
 async function bodyText(page) {
   return page.locator("main").innerText();
 }
@@ -100,14 +106,15 @@ export async function checkQaS8b({ context, browser, endpoint, run, artifacts, c
     observed.marker = marker;
     await link.click();
     await page.waitForFunction(() => location.hash === "#modules/CP-5");
+    await onModulePage(page, "Evidence validation");
     observed.linkHash = await page.evaluate(() => location.hash);
     assert.equal(observed.linkHash, "#modules/CP-5");
     assert.equal(await page.getByLabel("Delivery notes").count(), 0, "CP-5 carries no marker");
 
     // A module without findings: no marker.
     await page.goto(new URL(`/report/${run}#modules/${CLEAN}`, endpoint).href);
-    await page.locator("main h1, main h2").first().waitFor();
     await page.waitForFunction(() => location.hash === "#modules/CP-1");
+    await onModulePage(page, "Financial foundation");
     assert.equal(await page.getByLabel("Delivery notes").count(), 0);
     assert.ok(!(await bodyText(page)).includes("Audit findings"));
     await capture(page.locator("main"), at("clean-page"), captures);
@@ -120,6 +127,7 @@ export async function checkQaS8b({ context, browser, endpoint, run, artifacts, c
     assert.equal(await line.count(), 1);
     await capture(page.getByLabel("Delivery notes"), at("compaction"), captures);
     await page.goto(new URL(`/report/${run}#modules/${AUDITED}`, endpoint).href);
+    await onModulePage(page, "Legal & covenants");
     await page.getByLabel("Delivery notes").waitFor();
     assert.equal(await page.getByText(COMPACTION_LINE, { exact: true }).count(), 0);
     observed.compaction = "display proof on a patched snapshot; the line only on " + COMPACTED;
