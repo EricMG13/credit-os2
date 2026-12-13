@@ -165,3 +165,39 @@ def test_staging_and_path_limits(tree: Path, monkeypatch: pytest.MonkeyPatch) ->
         for name in ("d/" * 64 + "f.txt", ("d" * 205 + "/") * 5 + "f.txt"):
             with pytest.raises(ValueError, match="invalid relative artifact path"):
                 validate(name)
+
+
+def test_bounded_ssh_reply_kills_group_before_reaping_nonzero_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[tuple[str, int]] = []
+    real_killpg, real_wait = os.killpg, subprocess.Popen.wait
+
+    def spy_killpg(pgid: int, sig: int) -> None:
+        events.append(("killpg", pgid))
+        real_killpg(pgid, sig)
+
+    def spy_wait(self: subprocess.Popen[bytes], timeout: float | None = None) -> int:
+        events.append(("wait", self.pid))
+        return real_wait(self, timeout=timeout)
+
+    monkeypatch.setattr(os, "killpg", spy_killpg)
+    monkeypatch.setattr(subprocess.Popen, "wait", spy_wait)
+    script = "(exec sleep 15 >/dev/null 2>&1) & echo $!; echo boom >&2; exit 17"
+    out, code, err = cloud._bounded_ssh_reply(["/bin/sh", "-c", script], "", 10_000, 3)
+    assert code == 17
+    assert err == b"boom\n"
+    assert [name for name, _ in events] == ["killpg", "wait"]
+    assert events[0][1] == events[1][1]
+
+    desc_pid = int(out)
+    for _ in range(50):
+        try:
+            os.kill(desc_pid, 0)
+        except ProcessLookupError:
+            return
+        with suppress(FileNotFoundError):  # Linux init can leave an orphaned zombie.
+            if Path(f"/proc/{desc_pid}/stat").read_text().rpartition(") ")[2].startswith("Z"):
+                return
+        time.sleep(0.02)
+    pytest.fail("SSH descendant survived cleanup")
