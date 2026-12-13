@@ -349,10 +349,13 @@ def test_d679_b_retries_only_a_truncated_read_with_unseen_lines(case, omit_middl
     allowed_calls = "4" if omit_middle else "1"
     result = case.drive("--max-calls", allowed_calls, replies=[{"events": events}] * 2)
     if omit_middle:
-        assert result.returncode != 0, output(result)
+        # D812/D814: a retry that is truncated again is accepted and flagged
         assert len(case.calls) == 2
-        assert not case.answers
-        assert "truncated read" in json.dumps(case.records).lower()
+        (answer,) = case.answers
+        assert answer.relative_to(case.run).parts[1] == "CP-0"
+        (retry_record,) = [record for record in case.records if record["retry"] is True]
+        assert retry_record["truncated_unresolved"] is True
+        assert "error" not in retry_record
     else:
         # The cap can stop the next module, after this call delivers its answer.
         (answer,) = case.answers

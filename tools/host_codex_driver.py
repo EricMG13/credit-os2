@@ -1428,7 +1428,13 @@ def _call_logs(events: Path) -> Iterator[tuple[Path, BinaryIO, BinaryIO]]:
             return
 
 
-def call_codex(route: CodexRoute, bundle: Path, events: Path, telemetry: Telemetry) -> bytes:
+def call_codex(
+    route: CodexRoute,
+    bundle: Path,
+    events: Path,
+    telemetry: Telemetry,
+    allow_truncated: bool = False,
+) -> bytes:
     """Return a checked Codex answer and retain raw events for a caller-provided bundle."""
     env = {key: os.environ[key] for key in CODEX_ENV if key in os.environ}
     env["XLOOP_CHILD"] = "1"
@@ -1461,7 +1467,7 @@ def call_codex(route: CodexRoute, bundle: Path, events: Path, telemetry: Telemet
         answer = _read_answer(output_path)
     if telemetry.tokens_in is None or telemetry.tokens_out is None:
         raise ValueError("Codex events have no completed turn usage")
-    if telemetry.truncated_outputs:
+    if telemetry.truncated_outputs and not allow_truncated:
         raise TruncatedRead("truncated read: omitted bytes were absent from later small reads")
     return answer
 
@@ -1483,6 +1489,7 @@ class Driver:
             "module": request.module,
             "attempt": request.attempt,
             "retry": retry,
+            "truncated_unresolved": False,
             "requested_model": self.route.model,
             "requested_effort": self.route.effort,
             "requested_tier": self.route.tier,
@@ -1497,8 +1504,11 @@ class Driver:
                 record["bundle_root"] = str(bundle)
                 _build_bundle(request, self.pinned, bundle, self.sources_folder)
                 self.calls += 1
-                answer = call_codex(self.route, bundle, self.logs / f"{name}.events.jsonl", result)
+                answer = call_codex(
+                    self.route, bundle, self.logs / f"{name}.events.jsonl", result, retry
+                )
             _save_answer(request.answer, answer)
+            record["truncated_unresolved"] = bool(result.truncated_outputs)
         except (OSError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
             record["error"] = str(error)
             raise

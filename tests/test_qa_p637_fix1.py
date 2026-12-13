@@ -7,7 +7,14 @@ import shlex
 import pytest
 from library_fixtures import make_run
 from test_cpos_launch_host import asked_of, launch
-from test_qa_host_codex_driver import FIXTURES, command_output, driver_cli, jsonl, output
+from test_qa_host_codex_driver import (
+    FIXTURES,
+    command_output,
+    driver_cli,
+    jsonl,
+    long_read_events,
+    output,
+)
 from test_qa_host_codex_driver import case as driver_case
 from test_qa_s1a_fix1 import _answer_prerequisites, _seal_news_pack
 
@@ -224,6 +231,26 @@ def _drive_reads(case, reads):
     return case.drive(
         "--max-calls", "1", replies=[{"events": [*events[:-1], *before_usage, events[-1]]}]
     )
+
+
+@pytest.mark.parametrize("reads", [(True, True), (True, False), (False,)])
+def test_d812_flags_only_an_accepted_retry_with_unresolved_truncation(case, reads):
+    replies = [{"events": long_read_events(omit_middle=True)} if missed else {} for missed in reads]
+    result = case.drive("--max-calls", str(len(reads)), replies=replies)
+
+    assert len(case.calls) == len(reads), output(result)
+    records = case.records
+    assert len(records) == len(reads)
+    assert case.answers, output(result)
+    (answer,) = case.answers
+    assert answer.relative_to(case.run).parts[1] == "CP-0"
+    assert records[-1]["exit"] == 0
+    assert "error" not in records[-1]
+    assert [record["retry"] for record in records] == [False, True][: len(reads)]
+    unresolved = [False, reads[-1]][: len(reads)]
+    assert [record["truncated_unresolved"] for record in records] == unresolved
+    if len(reads) == 2:
+        assert "truncated read" in records[0]["error"]
 
 
 def test_m3_one_read_of_identical_line_leaves_other_occurrences_uncovered(case):
