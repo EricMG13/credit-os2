@@ -27,15 +27,18 @@ function ranker(ranks: Readonly<Record<string, number>>, unknown: number) {
   return (a: string, b: string) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
-/** Counting order: the known words first, then any other word alphabetically. */
+/** Counting order (`present` right after `agreed`): the known words first, then any other word alphabetically. */
 const byCount = ranker(
-  { agreed: 0, disagreed: 1, contradicted: 2, missing: 3, "not checked": 4 },
-  5,
+  { agreed: 0, present: 1, disagreed: 2, contradicted: 3, missing: 4, "not checked": 5 },
+  6,
 );
 
-/** Reading order, most attention first: unknown words after missing, not checked last. */
+/**
+ * Reading order, most attention first: unknown words after missing, then noted, present (a column
+ * found, nothing recomputed) and agreed, not checked last.
+ */
 export const byAttention = ranker(
-  { disagreed: 0, contradicted: 1, missing: 2, noted: 4, agreed: 5, "not checked": 6 },
+  { disagreed: 0, contradicted: 1, missing: 2, noted: 4, present: 5, agreed: 6, "not checked": 7 },
   3,
 );
 
@@ -86,8 +89,7 @@ const HATCH = "gap-hatch inline-flex rounded-ds-xs border border-dashed border-b
 
 /**
  * A status as an ink mark and its word, never colour alone: agreed a check, a failing word a cross,
- * "not checked" the word on the grey hatch, any
- * other word the neutral dash. The glyph is an `aria-hidden` icon, so the text is the word alone;
+ * "not checked" the word on the grey hatch, any other word (`present`, `noted`) the neutral dash. The glyph is an `aria-hidden` icon, so the text is the word alone;
  * `glyphOnly` draws the glyph without the word, for a heading that already says it.
  */
 export function CheckStatusMark({

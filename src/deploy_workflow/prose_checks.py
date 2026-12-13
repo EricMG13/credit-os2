@@ -560,9 +560,18 @@ def _check_register_ids(text: str, lines: list[_Line]) -> list[str]:
 
 def _check_limitation_repeats(text: str, accepted: Mapping[str, str]) -> list[str]:
     seen = {item for earlier in accepted.values() for item in limitation_items(earlier)}
+    from deploy_workflow.method_scripts import blocked  # method_scripts imports this module
+
     issues = []
+    names_blocked = {code for code, earlier in accepted.items() if blocked(earlier)}
     for number, item in _limitation_entries(text):
-        if item in seen:
+        # The line naming a Blocked producer's status is the consumer's own required answer to the
+        # upstream notice (D661), so a producer or an earlier consumer carrying it is no repeat.
+        status_line = "blocked" in item.casefold() and any(
+            re.search(rf"(?<![a-z0-9]){c.replace('-', '').casefold()}(?![a-z0-9])", item)
+            for c in names_blocked
+        )
+        if item in seen and not status_line:
             issues.append(
                 _issue(
                     7,
@@ -1674,6 +1683,55 @@ def _is_percent_of(figure: _Figure, held: list[_Figure]) -> bool:
     )
 
 
+_TRAILING_CURRENCY = re.compile(
+    r"(?:\s?(?:thousands?|millions?|billions?|trillions?|bn|mm|k|m)\b)?\s?(USD|EUR|GBP|US\$|€|£)(?!\w)",
+    re.IGNORECASE,
+)
+_ISO_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+_WRITTEN_DATE = re.compile(
+    rf"(?:(\d{{1,2}}){_ORDINAL}\s+({_MONTH})|({_MONTH})\.?\s+(\d{{1,2}}){_ORDINAL}),?\s+(\d{{4}})",
+    re.IGNORECASE,
+)
+_MONTH_NUMBER = {
+    m: n
+    for n, m in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1
+    )
+}
+
+
+def _loose_figures(text: str) -> list[tuple[_Figure, object]]:
+    """Each figure of `text` with its notation-free key: the amount in whole units (`1.2bn` is
+    `1,200m`), its sign, its unit family and its currency whether written before the number or
+    after the scale (`EUR 47m`, `47m EUR`). A bare number stays bare, so it never matches a
+    unit-bearing one (a documented limit)."""
+    base = CODE.sub(" ", text)
+    found: list[tuple[_Figure, object]] = []
+    for fig, _, end in _figures_with_spans(text):
+        currency = fig.currency
+        if currency is None and (after := _TRAILING_CURRENCY.match(base, end)):
+            currency = _CURRENCY_CODES.get(after[1].casefold())
+        code = _DOLLAR_CODES.get(currency or "", currency)
+        value = Decimal(fig.number)
+        unit = fig.unit
+        if unit in _SCALE_EXP:
+            value = value.scaleb(_SCALE_EXP[unit])
+            unit = "amount"
+        found.append((fig, (value, fig.negative, unit, code)))
+    return found
+
+
+def _written_date(text: str) -> str:
+    """A date as year-month-day however it is written (ISO, `5 March 2027`, `March 5, 2027`,
+    `5 Mar 2027`); a date without a day, month and year is its words, casefolded."""
+    if iso := _ISO_DATE.fullmatch(text.strip()):
+        return iso[0]
+    if m := _WRITTEN_DATE.fullmatch(text.strip()):
+        day, month = (m[1], m[2]) if m[1] else (m[4], m[3])
+        return f"{m[5]}-{_MONTH_NUMBER[month[:3].casefold()]:02d}-{int(day):02d}"
+    return _date_key(text)
+
+
 def _date_key(date_text: str) -> str:
     return " ".join(date_text.casefold().split())
 
@@ -1761,6 +1819,7 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     bare number, so `| 47 |` is compared with a bare 47, not with `47 USD m`; a fraction is
     hidden by a percentage of that value times 100 on a line of the same shape, related or not."""
     kept = {_figure_key(f) for f in _figures(new)} | {_date_key(m[0]) for m in DATE.finditer(new)}
+    loose = {k for _, k in _loose_figures(new)} | {_written_date(m[0]) for m in DATE.finditer(new)}
     quotes = [_issue_quotes(issue) for issue in named]
     twins: dict[str, set[str]] = {}
     twin_figures: dict[str, list[_Figure]] = {}
@@ -1772,7 +1831,12 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     for number, line in enumerate(_physical_lines(previous), 1):
         # only numbers the repair brought onto the line can be a correction of it
         nearby = twins.get(_shape(line), set()) - set(_tokens(line))
+        written = dict(_loose_figures(line))
         for key, shown, token, figure in _tracked(line):
+            if figure is not None and written.get(figure) in loose:
+                continue  # the same amount in another notation is still written
+            if figure is None and _written_date(shown) in loose:
+                continue
             excused = any(
                 (lines is None or number in lines)
                 and (((quoted or lines is not None) and token in tokens) or tokens & nearby)

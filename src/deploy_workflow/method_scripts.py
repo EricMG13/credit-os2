@@ -56,7 +56,9 @@ RECORD_SUFFIX = ".method-checks.json"  # beside a request folder's `<attempt>.re
 # `noted`: a finding recorded and not sent back (a placeholder in a column the method calls
 # critical, a register shorter than the method's minimum): in this transport an explicit gap is the
 # required answer for missing evidence, so such a cell classifies the run, it does not refuse it.
-Status = Literal["agreed", "disagreed", "not checked", "contradicted", "missing", "noted"]
+Status = Literal[
+    "agreed", "present", "disagreed", "not checked", "contradicted", "missing", "noted"
+]
 SENT_BACK = ("disagreed", "contradicted", "missing")
 # The handoffs a module was sent, by module id, as text: a check may read what it copied from.
 Upstream = Mapping[str, str]

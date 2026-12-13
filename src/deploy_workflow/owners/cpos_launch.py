@@ -178,6 +178,7 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
+from deploy_workflow.owners.cpos_launch_carry import carry_issues, carry_rule
 from deploy_workflow.owners.cpos_launch_host import (
     ANSWER_NEEDED,
     HOST,
@@ -1459,6 +1460,7 @@ def _instructions(
             else ""
         )
         + H2_RULE
+        + carry_rule(module)
         + (BASIS if module in {"CP-2", "CP-2A", "CP-2D", "CP-3C", "CP-6"} else "")
         + f"{METHOD_MARK}{method}\n"
     ).encode()
@@ -2724,6 +2726,7 @@ def checker(layout: MarkdownLayout) -> Check:
             *screen_issues(task.module_id, text, task.run.pathway),
             *scorecard_issues(task.module_id, text),
             *_method_issues(task, text),
+            *carry_issues(task, text),
             *_pinned_scenario_issues(task, text),
             *_designation_issues(task, text),
         ]
