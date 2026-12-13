@@ -482,14 +482,14 @@ FORECAST_ROWS_RULE = (
     "that differs is sent back."
 )
 FACILITY_TREATMENT_RULE = (
-    f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. Every row of `facilities` states `treatment`, "
-    "what happens at its `maturity` date: `repaid` (the balance is repaid in the year the "
-    "date falls in, with that year's interest charged in full), `refinanced` (the balance "
-    "is carried) or `expires` (an undrawn facility ends: `balance` is 0 and `undrawn` is "
-    "above 0). `undrawn` is the facility's undrawn commitment as CP-1 prints it, in the "
-    "block's unit, else null; a `repaid` or `expires` facility's leaves liquidity from "
-    "that year's end. Neither may fall before the first forecast year. Leave out a "
-    "facility whose maturity date CP-1 does not print: its debt stays in base debt."
+    f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. Every `facilities` row states `treatment` "
+    "at `maturity`: `repaid` (repaid that year, full year's interest), `refinanced` "
+    "(carried) or `expires` (`balance` 0, `undrawn` > 0). `undrawn` is that facility's own "
+    "CP-1 undrawn amount (never the total), in the block's unit, else null; if any leaves, "
+    "sum of all `undrawn` ≤ known `base.undrawn`; a `repaid` or `expires` row's leaves "
+    "liquidity from that year-end. Neither may precede the forecast: omit the row, and if "
+    "`base.debt` or `base.undrawn` still counts it, state that operand missing with that "
+    "reason. Omit rows with no CP-1 maturity: their debt stays in base debt."
 )
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "

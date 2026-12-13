@@ -1017,7 +1017,7 @@ def _check_facilities(
     debt = inputs.base["debt"].amount
     divided = f", in {code} millions after dividing by scale 1000" if inputs.scale == 1000 else ""
     plan = schedule(facilities, _spans(inputs))
-    _check_removed_undrawn(inputs, plan.removed_undrawn, divided)
+    _check_undrawn(inputs, facilities, plan.removed_undrawn, divided)
     if debt is not None:
         with localcontext(cp2g._EXACT):
             total = sum((Decimal(f.balance) for f in facilities), Decimal(0))
@@ -1046,16 +1046,24 @@ def _spans(inputs: ForecastInputs) -> list[tuple[date, date]]:
     return [(date.fromisoformat(s.start), date.fromisoformat(s.end)) for s in inputs.years]
 
 
-def _check_removed_undrawn(
-    inputs: ForecastInputs, removed: tuple[Decimal, ...], divided: str
+def _check_undrawn(
+    inputs: ForecastInputs,
+    facilities: tuple[Facility, ...],
+    removed: tuple[Decimal, ...],
+    divided: str,
 ) -> None:
-    """A positive removal cannot exceed the base undrawn."""
-    base = inputs.base["undrawn"].amount
-    largest = max(removed)
-    if base is not None and largest > 0 and largest > Decimal(base):
+    """When the forecast deducts a commitment, all stated amounts must fit the base undrawn."""
+    amount = inputs.base["undrawn"].amount
+    if amount is None or max(removed) <= 0:
+        return
+    base = Decimal(amount)
+    with localcontext(cp2g._EXACT):
+        total = sum((Decimal(f.undrawn) for f in facilities if f.undrawn is not None), Decimal(0))
+    if total > base:
         raise ValueError(
-            f"CP-2G: expiring or repaid facilities remove undrawn {_plain_amount(largest)}, "
-            f"more than base undrawn {_plain_amount(Decimal(base))}{divided}"
+            f"CP-2G: stated facility undrawn amounts total {_plain_amount(total)}, more than "
+            f"base undrawn {_plain_amount(base)}{divided}. State each facility's own amount, "
+            "or null for one that base undrawn does not count."
         )
 
 
