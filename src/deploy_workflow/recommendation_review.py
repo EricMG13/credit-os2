@@ -112,10 +112,7 @@ def _possible_totals(amounts: list[Decimal | None]) -> set[int]:
         prefixes: set[Decimal] = set()
         prior = cumulative = Decimal(0)
         for index, amount in ordered:
-            if amount is None:
-                prefixes.clear()
-                prior = cumulative = Decimal(0)
-            elif amount > 0:
+            if amount is not None and amount > 0:
                 # A difference of prefixes is an adjacent sum. An equal neighbor is one row.
                 if amount != prior and cumulative - amount in prefixes:
                     totals.add(index)
