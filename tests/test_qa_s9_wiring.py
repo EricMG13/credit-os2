@@ -86,8 +86,12 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "limitation, quote, refused",
     [
-        *((f"- {LIMIT}", q, True) for q in (f"- {LIMIT}", "group figures only.", f"{LIMIT} More.")),
-        *((f"B{m}it", q, True) for m in ("--", *"—;…()/,:.!?[") for q in ("B", f"B {m} it")),
+        *((f"- {LIMIT}", q, True) for q in (f"- {LIMIT}", "group figures only.")),
+        *(
+            (f"Loans{m}bonds", q, True)
+            for m in ("--", *"—;…()/,:.!?[")
+            for q in ("Loans", f"Loans {m} bonds")
+        ),
         *(("No material limitations.", "No material limitations yet.", False), ("1/3", "3", False)),
         *(("Net debt to fiscal 2025.", "Net debt to fiscal 2025Q3.", False), ("0.5x", "5x", False)),
         *(("`A | B` is out.", r"`A \| B` is out.", True), ("pre-**IFRS 16**", "pre-IFRS 16", True)),
@@ -98,9 +102,52 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
     ],
 )
 def test_audit_matches_only_declared_limitations(limitation, quote, refused):
-    audited = f"### Key findings\n\n{quote}\n\n### Limitations\n\n{limitation}\nBasis: document"
+    stated = "Cash was flat." if refused else quote  # a fault needs its passage outside them
+    audited = f"### Key findings\n\n{stated}\n\n### Limitations\n\n{limitation}\nBasis: document"
     issues = audit_issues(audited, _audit(_row("Critical", quote)))
     assert (issues and "limitation" in issues[0]) if refused else not issues
+
+
+MORE = f"{LIMIT} More."
+
+
+@pytest.mark.parametrize(
+    ("stated", "limitation", "quote", "refused"),
+    [
+        ("Margins rest on group figures only.", LIMIT, "group figures only.", False),
+        (MORE, LIMIT, MORE, False),
+        (LIMIT, LIMIT, LIMIT, True),  # the whole limitation, repeated elsewhere
+        ("Flat.", "It covers 2025 – 2027.", "It covers 2025–2027.", True),
+        ("It covers 2025.", "It covers 2025 – 2027.", "It covers 2025", False),
+        ("Flat.", "It omits ‘Term Loan B’because of age.", "It omits ‘Term Loan B’", True),
+        ("Flat.", "Emissions are in tCO₂.", "Emissions are in tCO2", True),
+        ("Emissions are in tCO.", "Emissions are in tCO₂.", "Emissions are in tCO", False),
+        ("Flat.", "No covenant data. Headroom is ample.", "No covenant data.", True),
+        ("Flat.", "- No covenant data.\n- No lease data.", "No covenant data. ... No lease", True),
+        ("| Net debt | 5.1x |", LIMIT, r"\| Net debt \| 5.1x \|", False),
+        ("| Net debt | 5.1x |", LIMIT, "Net debt 5.1x", False),
+        ("Debt rose. Cash fell. Tax was flat.", LIMIT, "Debt rose ... Tax was flat.", False),
+        ("Debt rose, we think.", LIMIT, f"Debt rose ... {LIMIT[:30]}", True),
+    ],
+)
+def test_where_the_passage_stands_decides(stated, limitation, quote, refused):
+    audited = f"### Key findings\n\n{stated}\n\n### Limitations\n\n{limitation}\n"
+    issues = audit_issues(audited, _audit(_row("Critical", quote)))
+    assert (issues and "quotes a limitation" in issues[0]) if refused else not issues
+
+
+def test_one_message_names_every_quote_that_is_not_word_for_word():
+    rows = [
+        f"| {n} | {grade} | A finding. | {quote} |"
+        for n, grade, quote in (
+            (1, "Critical", "Cash dropped"),
+            (2, "Major", "Cash was flat"),
+            (3, "Major", "Cash was ... broadly flat"),
+            (4, "Minor", "Cash dropped"),
+        )
+    ]
+    (issue,) = audit_issues(AUDITED, _audit(*rows))
+    assert issue.startswith("Findings 1, 3: the Quoted text is not in the audited handoff word for")
 
 
 @pytest.mark.parametrize(

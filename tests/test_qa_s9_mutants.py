@@ -37,8 +37,8 @@ def _table(*rows: str) -> str:
     return "\n".join(["### Audit findings", "", HEAD, *rows, ""])
 
 
-def _handoff(limitations: str) -> str:
-    return f"### Bottom line\n\nStable.\n\n### Limitations\n\n{limitations}\n"
+def _handoff(limitations: str, stated: str = "Stable.") -> str:
+    return f"### Bottom line\n\n{stated}\n\n### Limitations\n\n{limitations}\n"
 
 
 def _task(module: str, instructions: bytes = b"x", **more) -> HandoffTask:
@@ -242,9 +242,6 @@ def test_flat_quotes_match_across_case_markup_and_edge_quotes():
         "“… 1. Group figures only”.",
         "... 1. Group figures only",
         "**Group figures only.**",
-        "Group — figures only",
-        "Group – figures only",
-        "group–figures only",
     ],
 )
 def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
@@ -275,7 +272,7 @@ def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
 )
 def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
     issues = cpos_cp5_audit.audit_issues(
-        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+        _handoff(limitation, quote), _table(f"| 1 | Critical | A. | {quote} |")
     )
     assert issues == ()
 
@@ -284,10 +281,9 @@ def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
     ("limitation", "quote", "refused"),
     [
         ("The schedule excludes overseas assets.", "The schedule excludes overseas ass", True),
-        # D923 accepts clips after only one or two letters, or after a digit.
-        ("The schedule excludes overseas assets.", "The schedule excludes overseas a", False),
-        ("The schedule excludes overseas assets.", "The schedule excludes overseas as", False),
-        ("The schedule excludes overseas assets.", "as", False),
+        ("The schedule excludes overseas assets.", "The schedule excludes overseas a", True),
+        ("The schedule excludes overseas assets.", "The schedule excludes overseas as", True),
+        ("The schedule excludes overseas assets.", "as", True),
         ("The table ends at FY2025A.", "The table ends at FY2025", False),
         ("Term Loan ABC2 has no maturity date.", "Term Loan ABC", False),
         ("Term Loan B2 has no maturity date.", "Term Loan B", False),
@@ -299,7 +295,8 @@ def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
 )
 def test_fault_quote_checks_where_the_last_word_ends(limitation, quote, refused):
     issues = cpos_cp5_audit.audit_issues(
-        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+        _handoff(limitation, "Stable." if refused else quote),
+        _table(f"| 1 | Critical | A. | {quote} |"),
     )
     expected = (
         f"Finding 1 is graded Critical but quotes a limitation the audited module declared "
@@ -309,25 +306,19 @@ def test_fault_quote_checks_where_the_last_word_ends(limitation, quote, refused)
 
 
 @pytest.mark.parametrize(
-    ("limitation", "is_declared"),
+    "limitation",
     [
-        ("Only group figures disclosed", False),
-        ("Only group figures disclosed -", False),
-        ("Only consolidated group figures disclosed", True),
+        "Only group figures disclosed",
+        "Only group figures disclosed -",
+        "Only consolidated group figures disclosed",
     ],
 )
-def test_a_longer_quote_must_contain_at_least_five_words_of_the_whole_limitation(
-    limitation, is_declared
-):
+def test_a_longer_passage_outside_the_limitations_can_be_faulted(limitation):
     quote = f"{limitation} here."
     issues = cpos_cp5_audit.audit_issues(
-        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+        _handoff(limitation, quote), _table(f"| 1 | Critical | A. | {quote} |")
     )
-    if is_declared:
-        (issue,) = issues
-        assert f"quotes a limitation the audited module declared ({limitation})" in issue
-    else:
-        assert issues == ()
+    assert issues == ()
 
 
 def test_audit_issues_without_a_table_names_the_table():
