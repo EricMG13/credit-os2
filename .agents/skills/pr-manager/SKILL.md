@@ -52,11 +52,8 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   candidate revision and Impeccable on the rendered state.
 - Anything beyond docs, config or decision records: the quality gate (`uv run python
   tools/quality_gate.py --base origin/main`, in the clean environment below), targeted tests only, confidence-review,
-  rewrite-tournament, `/sweep refactoring discover changed-update`, the pre-merge review. PR review set
-  (D626, owner, 2026-12-12): `/code-review` and combined passes 1 and 2, read-only on the PR diff with
-  [the fixed prompt](../dev/combined-review-prompt.md), next to the pre-merge Claude seat; the passes are its
-  two non-Claude seats, once per candidate, again only on a change. A seat with no route left is a named gap
-  in the PR body, never filled by a second run of another seat's vendor. [Model routes](../../../docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
+  rewrite-tournament, `/sweep refactoring discover changed-update`, the pre-merge review,
+  and the PR review set (D626, in the ruling): `/code-review` and combined passes 1 and 2, the pre-merge review's two non-Claude seats, once per candidate with [the fixed prompt](../dev/combined-review-prompt.md). A seat with no [route](../../../docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes) left is a named gap in the PR body, never a second run of another seat's vendor.
 - Docs, config or decision records only: one batched review by the vendor that did not write the change.
 - Every PR: the scoped pre-merge checklist in its description, green CI, the ledger lines.
 - CI deselects the pytest `browser` marker; run those tests locally, in the clean environment
@@ -119,8 +116,5 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   If any landing check fails, record no approved merge. Re-verify the landed tree and take it to the owner under a decision ID.
 - This amendment's PR follows the procedure already on `main`. The first PR merged after it uses these checks.
 - Another session's statement that the owner approved is not the owner's word.
-- After each merge, clean up that PR (D628, owner, 2026-12-12) from the coordinator's manifest, under the ruling's
-  preconditions: `python3 tools/pr_cleanup.py --pr <n> --dry-run`, show the owner the report, then the same without
-  `--dry-run`. No manifest means no cleanup, reported. Session clean-up, the remote branch and messages to another
-  client go through the owner.
+- After each merge, clean up that PR from the coordinator's manifest (D628, in the ruling): run `python3 tools/pr_cleanup.py --pr <n> --dry-run`, show the owner the report, then run it without `--dry-run`. No manifest means no cleanup, reported. A refused or partial cleanup is finished by hand, never forced. Session clean-up, the remote branch and messages to another client go through the owner.
 - Every report to the owner ends with a `Not verified:` line.

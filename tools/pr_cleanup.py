@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import functools
 import json
 import os
 import re
@@ -23,8 +22,9 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tempfile
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,21 +34,12 @@ DROPPED_ENV = frozenset(
     {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"}
 )
 HEX = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
-GONE = frozenset({"removed", "would remove", "already absent"})
-EARLIER = "skipped: an earlier step did not succeed"
+GONE = frozenset({"removed", "would remove"})
 real = os.path.realpath
 
 
 class Refused(Exception):
     """The manifest or its paths cannot be trusted."""
-
-
-class NoManifest(Exception):
-    """The manifest file does not exist."""
-
-
-class Unknown(Exception):
-    """An answer a precondition needs could not be read."""
 
 
 @dataclass(frozen=True)
@@ -66,13 +57,10 @@ class Run:
 
 
 def run(tool: str, args: Sequence[str], cwd: str | None = None) -> Run:
-    exe = shutil.which(tool)
-    if exe is None:
-        return Run(None, "", f"{tool} is not available")
     env = {k: v for k, v in os.environ.items() if k not in DROPPED_ENV}
     try:
         done = subprocess.run(
-            [exe, *args],
+            [tool, *args],
             capture_output=True,
             text=True,
             errors="replace",
@@ -181,7 +169,7 @@ def load_manifest(path: str, pr: int) -> Manifest:
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError as exc:
-        raise NoManifest(path) from exc
+        raise Refused(f"no manifest: nothing is removed ({path})") from exc
     except (OSError, UnicodeDecodeError) as exc:
         raise Refused(f"cannot read the manifest: {exc}") from exc
     return parse_manifest(text, pr)
@@ -229,42 +217,28 @@ def registered_trees(caller: str) -> list[Tree]:
     return trees
 
 
-def check_relations(m: Manifest, caller: str, trees: list[Tree]) -> None:
-    own = real(m.worktree)
+def check_relations(m: Manifest, caller: str, trees: list[Tree]) -> Tree:
+    own = m.worktree
+    if real(own) != own:
+        raise Refused(f"worktree path is not canonical: {own}")
     registered = [real(t.path) for t in trees]
-    dest = archive_path(m, registered[0])
-    if own != m.worktree:
-        raise Refused(f"worktree path is not canonical: {m.worktree}")
-    if own not in registered and not resumable(own, dest):
-        raise Refused(f"worktree is not registered with this repository: {m.worktree}")
+    if own not in registered:
+        raise Refused(f"worktree is not registered with this repository: {own}")
     for checkout in (registered[0], caller, *(p for p in registered if p != own)):
         if contains(own, checkout):
             raise Refused(f"{own} is, or contains, the checkout {checkout}")
     check_scratch_relations(m, caller, trees)
+    return trees[registered.index(own)]
 
 
 def check_scratch_relations(m: Manifest, caller: str, trees: list[Tree]) -> None:
     registered = [real(t.path) for t in trees]
     dest = archive_path(m, registered[0])
-    guarded = [m.worktree, caller, dest, *registered, *git_dirs(caller)]
+    guarded = [m.worktree, caller, dest, *registered]
     for i, scratch in enumerate(m.scratch):
         for other in (*guarded, *m.scratch[:i]):
-            if overlaps(scratch, other):
+            if contains(scratch, other) or contains(other, scratch):
                 raise Refused(f"scratch path {scratch} overlaps protected path {other}")
-
-
-def git_dirs(caller: str) -> list[str]:
-    dirs = run(
-        "git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], caller
-    )
-    paths = dirs.out.splitlines()
-    if not dirs.ok or len(paths) != 2 or not all(os.path.isabs(path) for path in paths):
-        raise Refused("could not locate the Git directory and common directory")
-    return [real(path) for path in paths]
-
-
-def overlaps(left: str, right: str) -> bool:
-    return contains(left, right) or contains(right, left)
 
 
 @dataclass(frozen=True)
@@ -305,10 +279,18 @@ def linux_cwds() -> tuple[list[str], int]:
 
 
 def macos_cwds() -> list[str]:
-    listing = run("lsof", ["-a", "-d", "cwd", "-F", "pn"])
-    if not listing.ok:
-        raise Unknown(f"lsof {listing.failure()}")
-    return [real(line[1:]) for line in listing.out.splitlines() if line.startswith("n")]
+    scan = run("lsof", ["-a", "-d", "cwd", "-F", "pn"])
+    if scan.err or not scan.ok:
+        raise Refused(f"lsof: {scan.err.strip() or scan.failure()}")
+    if not scan.out.startswith("p"):
+        raise Refused("lsof returned no valid process records")
+    cwds: list[str] = []
+    for record in scan.out[1:].split("\np"):
+        paths = [line[1:] for line in record.splitlines() if line.startswith("n/")]
+        if not paths:
+            raise Refused("lsof process record has no absolute working directory")
+        cwds.extend(real(path) for path in paths)
+    return cwds
 
 
 def gather_procs() -> Procs:
@@ -319,20 +301,18 @@ def gather_procs() -> Procs:
             cwds, skipped = linux_cwds()
             return Procs(cwds=tuple(cwds), skipped=skipped)
         return Procs(unknown=f"unsupported platform {sys.platform}")
-    except (OSError, Unknown) as exc:
+    except (OSError, Refused) as exc:
         return Procs(unknown=str(exc))
 
 
 def merged_reasons(m: Manifest, caller: str) -> list[str]:
-    fetch = run("git", ["fetch", "origin", "main"], cwd=caller)
+    main = "refs/remotes/origin/main"
+    fetch = run("git", ["fetch", "--no-tags", "origin", f"+refs/heads/main:{main}"], caller)
     if not fetch.ok:
-        return [f"git fetch origin main failed: {fetch.failure()}"]
-    fetched = run("git", ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], cwd=caller)
-    if not fetched.ok or not HEX.fullmatch(fetched.out.strip()):
-        return [f"cannot resolve fetched main: {fetched.failure()}"]
+        return [f"git fetch origin main branch failed: {fetch.failure()}"]
     log = run(
         "git",
-        ["rev-list", "--first-parent", "--merges", "--parents", fetched.out.strip(), "--"],
+        ["rev-list", "--first-parent", "--merges", "--parents", f"{main}^{{commit}}", "--"],
         cwd=caller,
     )
     if not log.ok:
@@ -340,19 +320,6 @@ def merged_reasons(m: Manifest, caller: str) -> list[str]:
     if any(m.head in line.split()[2:] for line in log.out.splitlines()):
         return []
     return ["unmerged head: fetched main has no first-parent merge with head as a side parent"]
-
-
-def head_reasons(m: Manifest, caller: str, tree: Tree) -> list[str]:
-    reasons = []
-    if tree.branch is not None and tree.branch != m.branch:
-        reasons.append(f"worktree is on branch {tree.branch}, not {m.branch}")
-    if tree.head != m.head:
-        mb = run("git", ["merge-base", "--is-ancestor", tree.head, m.head], cwd=caller)
-        if mb.code == 1:
-            reasons.append("worktree has commits not in the merged head")
-        elif not mb.ok:
-            reasons.append(f"git merge-base failed: {mb.failure()}")
-    return reasons
 
 
 def attempt_reasons(m: Manifest) -> list[str]:
@@ -376,7 +343,7 @@ def attempt_reasons(m: Manifest) -> list[str]:
     return reasons
 
 
-def worktree_reasons(m: Manifest, caller: str, tree: Tree, procs: Procs | None = None) -> list[str]:
+def worktree_reasons(m: Manifest, tree: Tree, procs: Procs) -> list[str]:
     reasons: list[str] = []
     status = run(
         "git",
@@ -389,8 +356,9 @@ def worktree_reasons(m: Manifest, caller: str, tree: Tree, procs: Procs | None =
         reasons.append("worktree has uncommitted or untracked files")
     if tree.locked:
         reasons.append("worktree is locked")
-    reasons += head_reasons(m, caller, tree)
-    if (busy := (procs or gather_procs()).blocked(m.worktree)) is not None:
+    if tree.branch != m.branch:
+        reasons.append(f"worktree must be attached to branch {m.branch}")
+    if (busy := procs.blocked(m.worktree)) is not None:
         reasons.append(busy)
     return reasons
 
@@ -401,53 +369,44 @@ def listing(root: str) -> dict[str, int | None]:
         for name in dirs + files:
             full = os.path.join(here, name)
             info = os.lstat(full)
+            if stat.S_IFMT(info.st_mode) not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK):
+                raise Refused(f"archive contains a special file: {full}")
             entries[os.path.relpath(full, root)] = (
                 None if stat.S_ISDIR(info.st_mode) else info.st_size
             )
     return entries
 
 
-def archive_stop(src: str, dest: str) -> str | None:
+def check_archive(src: str, dest: str) -> None:
     if os.path.lexists(dest):
-        return f"archive folder already exists: {dest}"
+        raise Refused(f"archive folder already exists: {dest}")
     if real(dest) != dest:
-        return "archive path has a symbolic link component"
+        raise Refused("archive path has a symbolic link component")
     if os.path.islink(src):
-        return ".superpowers is a symbolic link"
+        raise Refused(".superpowers is a symbolic link")
     if os.path.lexists(src) and not os.path.isdir(src):
-        return ".superpowers is not a directory"
-    return None
+        raise Refused(".superpowers is not a directory")
 
 
 def archive_path(m: Manifest, primary: str) -> str:
     return os.path.join(primary, ".superpowers", "archive", f"pr-{m.pr}-{m.head[:12]}")
 
 
-def resumable(worktree: str, dest: str) -> bool:
-    return not os.path.lexists(worktree) and real(dest) == dest and os.path.isdir(dest)
-
-
-def archive(m: Manifest, primary: str, dry: bool) -> tuple[str, str | None]:
-    src = os.path.join(m.worktree, ".superpowers")
-    dest = archive_path(m, primary)
-    why = archive_stop(src, dest)
-    try:
-        if why is None:
-            if not os.path.lexists(src):
-                return "archive: nothing to archive", None
-            before = listing(src)
-            count = sum(1 for size in before.values() if size is not None)
-            if dry:
-                return f"archive: would copy {count} files to {dest}", None
-            Path(dest).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(src, dest, symlinks=True)
-            if listing(dest) != before:
-                why = "the copy differs from the source in file list or sizes"
-    except OSError as exc:  # Includes shutil.Error from copytree.
-        why = f"copy failed: {exc}"
-    if why is not None:
-        return f"archive: refused: {why}", why
-    return f"archive: copied {count} files to {dest}, verified", None
+def archive(
+    src: str, dest: str, dry: bool, stack: contextlib.ExitStack
+) -> tuple[str | None, dict[str, int | None] | None]:
+    check_archive(src, dest)
+    before = listing(src) if os.path.lexists(src) else None
+    if before is None or dry:
+        return None, before
+    parent = Path(dest).parent
+    parent.mkdir(parents=True, exist_ok=True)
+    stage = stack.enter_context(tempfile.TemporaryDirectory(dir=parent, prefix=".tmp-pr-"))
+    copy = os.path.join(stage, "archive")
+    shutil.copytree(src, copy, symlinks=True)
+    if listing(copy) != before:
+        raise Refused("the copy differs from the source in file list or sizes")
+    return copy, before
 
 
 def git_step(args: list[str], caller: str, dry: bool) -> str:
@@ -471,7 +430,9 @@ def has_git_metadata(path: Path) -> bool:
 
 def scratch_metadata_reason(path: str) -> str | None:
     for parent in Path(path).parents:
-        if parent.name.casefold() == ".git" or has_git_metadata(parent):
+        if parent.name.casefold() == ".git" or os.path.lexists(parent / ".git"):
+            return f"is inside a Git checkout or metadata at {parent}"
+        if has_git_metadata(parent):
             return f"is inside Git metadata at {parent}"
     for here, dirs, files in os.walk(path, onerror=scan_error):
         names = {name.casefold() for name in dirs + files}
@@ -480,11 +441,9 @@ def scratch_metadata_reason(path: str) -> str | None:
     return None
 
 
-def scratch_skip(path: str, resume: bool) -> str | None:
+def scratch_skip(path: str) -> str | None:
     if real(path) != path:
         return "symbolic link or non-canonical path, left untouched"
-    if resume and not os.path.lexists(path):
-        return None
     if not os.path.isdir(path):
         return "not a directory"
     try:
@@ -493,12 +452,10 @@ def scratch_skip(path: str, resume: bool) -> str | None:
         return f"cannot inspect scratch: {exc}"
 
 
-def scratch_step(m: Manifest, path: str, caller: str, resume: bool, dry: bool) -> str:
+def scratch_step(m: Manifest, path: str, caller: str, dry: bool) -> str:
     check_scratch_relations(m, caller, registered_trees(caller))
-    if (why := scratch_skip(path, resume) or gather_procs().blocked(path)) is not None:
+    if (why := scratch_skip(path) or gather_procs().blocked(path)) is not None:
         return f"skipped: {why}"
-    if resume and not os.path.lexists(path):
-        return "already absent"
     if dry:
         return "would remove"
     try:
@@ -508,78 +465,31 @@ def scratch_step(m: Manifest, path: str, caller: str, resume: bool, dry: bool) -
     return "removed"
 
 
-def branch_tip(
-    m: Manifest, caller: str, trees: list[Tree], resume: bool, *, allow_target: bool = True
-) -> str | None:
+def branch_checkout(m: Manifest, trees: list[Tree], *, allow_target: bool) -> str | None:
     for tree in trees:
         if tree.branch == m.branch and (not allow_target or real(tree.path) != m.worktree):
-            raise Refused(f"branch {m.branch} is checked out at {tree.path}")
-    ref = f"refs/heads/{m.branch}"
-    resolved = run("git", ["rev-parse", "--verify", "--quiet", ref], cwd=caller)
-    tip = resolved.out.strip()
-    if (
-        resume
-        and not resolved.ok
-        and run("git", ["show-ref", "--exists", ref], cwd=caller).code == 2
-    ):
-        return None
-    if not resolved.ok or not HEX.fullmatch(tip):
-        raise Refused(f"cannot resolve branch {m.branch}: {resolved.failure()}")
-    result = run("git", ["merge-base", "--is-ancestor", tip, m.head], cwd=caller)
-    if not result.ok:
-        raise Refused(f"branch {m.branch} is not contained in the merged head ({result.failure()})")
-    return tip
+            return f"branch {m.branch} is checked out at {tree.path}"
+    return None
 
 
-def worktree_step(m: Manifest, caller: str, dry: bool, resume: bool) -> str:
-    trees = registered_trees(caller)
-    check_relations(m, caller, trees)
-    tree = next((t for t in trees if real(t.path) == m.worktree), None)
-    if resume:
-        return "already absent" if tree is None else "skipped: worktree is registered again"
-    if tree is None:
-        return "skipped: worktree disappeared"
-    branch_tip(m, caller, trees, False)
-    if reasons := worktree_reasons(m, caller, tree):
-        return f"skipped: {'; '.join(reasons)}"
-    return git_step(["worktree", "remove", "--", m.worktree], caller, dry)
+def live_blockers(m: Manifest, tree: Tree, trees: list[Tree]) -> list[str]:
+    procs = gather_procs()
+    reasons = worktree_reasons(m, tree, procs) + attempt_reasons(m)
+    if checked_out := branch_checkout(m, trees, allow_target=True):
+        reasons.append(checked_out)
+    for scratch in m.scratch:
+        if why := scratch_skip(scratch) or procs.blocked(scratch):
+            reasons.append(f"scratch {scratch}: {why}")
+    return reasons
 
 
-def branch_step(m: Manifest, caller: str, dry: bool, resume: bool) -> str:
-    tip = branch_tip(m, caller, registered_trees(caller), resume, allow_target=dry)
-    if tip is None:
-        return "already absent"
-    return git_step(["update-ref", "-d", "--no-deref", f"refs/heads/{m.branch}", tip], caller, dry)
-
-
-def removals(
-    m: Manifest, caller: str, procs: Procs, dry: bool, blockers: list[str]
-) -> list[tuple[str, str]]:
-    resume = not os.path.lexists(m.worktree)
-    steps: list[tuple[str, Callable[[], str]]] = [
-        (f"worktree {m.worktree}", lambda: worktree_step(m, caller, dry, resume)),
-        (f"branch {m.branch}", lambda: branch_step(m, caller, dry, resume)),
-    ]
-    steps += [
-        (f"scratch {s}", functools.partial(scratch_step, m, s, caller, resume, dry))
-        for s in m.scratch
-    ]
-    reasons = blockers or [reason for reason in (procs.blocked(m.worktree),) if reason]
-    first = f"skipped: {'; '.join(reasons)}" if reasons else ""
-    results: list[tuple[str, str]] = []
-    for label, step in steps:
-        try:
-            outcome = EARLIER if results and results[-1][1] not in GONE else first or step()
-        except Refused as exc:
-            outcome = f"skipped: {exc}"
-        results.append((label, outcome))
-    return results
-
-
-def volume_dir(path: str) -> str:
-    while not os.path.isdir(path):
-        path = os.path.dirname(path)
-    return path
+def removal_steps(m: Manifest, caller: str, tip: str, dry: bool) -> Iterator[str]:
+    yield git_step(["worktree", "remove", "--", m.worktree], caller, dry)
+    if checked_out := branch_checkout(m, registered_trees(caller), allow_target=dry):
+        raise Refused(checked_out)
+    yield git_step(["update-ref", "-d", "--no-deref", f"refs/heads/{m.branch}", tip], caller, dry)
+    for scratch in m.scratch:
+        yield scratch_step(m, scratch, caller, dry)
 
 
 def du_size(path: str) -> str:
@@ -592,7 +502,9 @@ def du_size(path: str) -> str:
 
 
 def snapshot(when: str, m: Manifest) -> None:
-    df = run("df", ["-k", volume_dir(m.worktree)])
+    worktree = Path(m.worktree)
+    volume = next(parent for parent in (worktree, *worktree.parents) if parent.is_dir())
+    df = run("df", ["-k", str(volume)])
     print(f"df -k {when}:")
     for line in df.out.splitlines() if df.ok else [f"df failed: {df.failure()}"]:
         print(f"  {line}")
@@ -601,36 +513,96 @@ def snapshot(when: str, m: Manifest) -> None:
         print(f"  {du_size(path)}  {path}")
 
 
-def clean(m: Manifest, caller: str, trees: list[Tree], dry: bool) -> int:
-    check_relations(m, caller, trees)
-    tree = next((t for t in trees if real(t.path) == m.worktree), None)
-    resume = tree is None
-    procs = gather_procs()
-    snapshot("before", m)
-    blockers = merged_reasons(m, caller) + attempt_reasons(m)
-    if tree is not None:
-        blockers += worktree_reasons(m, caller, tree, procs)
-    for scratch in m.scratch:
-        if (why := scratch_skip(scratch, resume) or procs.blocked(scratch)) is not None:
-            blockers.append(f"scratch {scratch}: {why}")
+def stage_archive(m: Manifest, caller: str, trees: list[Tree], tip: str, dry: bool) -> list[str]:
+    src = os.path.join(m.worktree, ".superpowers")
+    dest = archive_path(m, real(trees[0].path))
     try:
-        branch_tip(m, caller, trees, resume)
-    except Refused as exc:
-        blockers.append(str(exc))
-    line = "archive: not attempted"
-    if not blockers and resume:
-        line = "archive: existing archive retained"
-    elif not blockers:
-        line, refusal = archive(m, real(trees[0].path), dry)
-        if refusal is not None:
-            blockers.append(f"archive refused: {refusal}")
-    print(line)
-    results = removals(m, caller, procs, dry, blockers)
+        with contextlib.ExitStack() as stack:
+            copy, before = archive(src, dest, dry, stack)
+            latest = registered_trees(caller)
+            tree = check_relations(m, caller, latest)
+            reasons = live_blockers(m, tree, latest)
+            if tree.head != tip:
+                reasons.append("worktree branch tip changed during cleanup")
+            if reasons:
+                print("archive: final checks refused cleanup")
+                return reasons
+            check_archive(src, dest)
+            after = listing(src) if os.path.lexists(src) else None
+            if before != after:
+                raise Refused("the copy differs from the source in file list or sizes")
+            if copy is not None:
+                os.rename(copy, dest)
+                print(f"archive: copied to {dest}, verified")
+            elif before is not None:
+                print(f"archive: would copy to {dest}")
+            else:
+                print("archive: nothing to archive")
+    except (OSError, Refused) as exc:
+        print(f"archive: refused: {exc}")
+        return [str(exc)]
+    return []
+
+
+def target_paths(m: Manifest) -> Iterator[tuple[str, str]]:
+    yield "worktree", m.worktree
+    yield "branch", m.branch
+    for scratch in m.scratch:
+        yield "scratch", scratch
+
+
+def report_remaining(m: Manifest, caller: str) -> None:
+    print("remaining paths:")
+    branch = run("git", ["show-ref", "--exists", f"refs/heads/{m.branch}"], caller)
+    states: dict[int | None, str] = {0: "exists", 2: "absent"}
+    for kind, name in target_paths(m):
+        if kind == "branch":
+            state = states.get(branch.code, f"unknown ({branch.failure()})")
+        else:
+            state = "exists" if os.path.lexists(name) else "absent"
+        print(f"  {kind} {name}: {state}")
+
+
+def clean(m: Manifest, caller: str, trees: list[Tree], dry: bool) -> int:
+    try:
+        tree = check_relations(m, caller, trees)
+    except Refused:
+        report_remaining(m, caller)
+        raise
+    snapshot("before", m)
+    blockers = merged_reasons(m, caller) + live_blockers(m, tree, trees)
+    # GitHub may have merged a newer tip than the attached local branch.
+    # Retain this verified tip as the expected value for branch deletion.
+    tip = tree.head
+    if (
+        not HEX.fullmatch(tip)
+        or not run("git", ["merge-base", "--is-ancestor", tip, m.head], caller).ok
+    ):
+        blockers.append(f"worktree tip is not contained in the merged head of branch {m.branch}")
+    if blockers:
+        print("archive: not attempted")
+    else:
+        blockers = stage_archive(m, caller, trees, tip, dry)
     print("outcomes:")
-    for label, outcome in results:
-        print(f"  {label}: {outcome}")
+    blocked = bool(blockers)
+    steps = removal_steps(m, caller, tip, dry)
+    for kind, name in target_paths(m):
+        if blockers:
+            outcome = f"skipped: {'; '.join(blockers)}"
+        elif blocked:
+            outcome = "skipped: an earlier step did not succeed"
+        else:
+            try:
+                outcome = next(steps)
+            except (OSError, Refused) as exc:
+                outcome = f"skipped: {exc}"
+            blocked = outcome not in GONE
+        print(f"  {kind} {name}: {outcome}")
     snapshot("after", m)
-    return 0 if all(outcome in GONE for _, outcome in results) else 1
+    if not blocked:
+        return 0
+    report_remaining(m, caller)
+    return 1
 
 
 def execute(pr: int, manifest: str | None, dry: bool) -> int:
@@ -650,8 +622,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return execute(args.pr, args.manifest, args.dry_run)
-    except NoManifest as exc:
-        print(f"no manifest: nothing is removed ({exc})")
     except (OSError, Refused) as exc:
         print(f"refused: {exc}")
     return 2

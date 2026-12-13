@@ -174,21 +174,23 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
 - D628 (owner, 2026-12-12): after each merge the PR manager cleans up that PR's worktree, local
   branch and listed scratch directories with `tools/pr_cleanup.py`, from the manifest the
   coordinator writes at handoff (`<primary checkout>/.superpowers/pr-cleanup/<PR number>.json`;
-  paths absolute, used as written, never derived or guessed). D869 requires a merge on the fetched
-  main's first-parent history with the manifest head as a non-first parent. Squash, rebase and
-  fast-forward merges do not qualify. The local branch tip and worktree HEAD must be the manifest
-  head or ancestors of it. Branch deletion compares the current ref with the verified tip. The
-  worktree is clean apart from
+  paths absolute, used as written, never derived or guessed). D869 requires a first-parent merge
+  on `refs/remotes/origin/main` with the manifest head as a non-first parent. Refresh that ref with
+  `git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main`. Tags and `FETCH_HEAD`
+  supply no merge evidence. The worktree must be attached to the manifest branch. Its tip must
+  equal the manifest head or be its ancestor. After worktree removal, check that the branch is no
+  longer checked out and delete it with
+  `git update-ref -d --no-deref refs/heads/<branch> <verified-tip>`. The worktree is clean apart from
   ignored files, not locked, not the primary checkout and not the PR manager's own checkout; no
   process has its working directory inside it; no ledger attempt the manifest lists is unsettled.
-  Scratch paths that overlap a checkout, Git metadata or the archive, contain a repository, or
-  pass through a symbolic link block cleanup. An incomplete process scan also blocks cleanup.
+  Scratch paths inside or overlapping a checkout, Git metadata or the archive, containing a
+  repository, or passing through a symbolic link block cleanup. An incomplete process scan also blocks cleanup.
   A failed precondition is reported.
 - The script archives the worktree's `.superpowers/` to
-  `<primary checkout>/.superpowers/archive/pr-<number>-<head, 12 hex>/` and verifies the copy
-  before removing anything. A later invocation can continue with branch and scratch cleanup if the
-  worktree is absent and unregistered and that archive exists. The script never overwrites an
-  archive or forces a removal. The PR manager runs `--dry-run` first and shows the owner the report (df
+  `<primary checkout>/.superpowers/archive/pr-<number>-<head, 12 hex>/` after verifying a staged copy
+  and rechecking the live preconditions. A later invocation after complete or partial cleanup
+  refuses and reports which worktree, branch and scratch paths still exist for manual completion.
+  The script preserves any existing archive. The PR manager runs `--dry-run` first and shows the owner the report (df
   and du before and after, each path's outcome), then the real run. A PR with no manifest gets no
   cleanup and is reported. Session clean-up, the remote branch and messages between clients still
   go through the owner.

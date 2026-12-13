@@ -144,39 +144,35 @@ def assert_intact(fx: Fx, *, archive: bool = False) -> None:
     assert fx.archive.exists() is archive
 
 
-def test_clean_merged_worktree_is_archived_and_removed(fx: Fx) -> None:
-    manifest(fx, **make_attempt(fx, "settled"))
-    source = tree(fx.wt / ".superpowers")
-    assert source
-    done = go(fx)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert tree(fx.archive) == source
-    assert not fx.wt.exists()
-    assert str(fx.wt) not in git(fx.env, fx.primary, "worktree", "list", "--porcelain")
-    assert git(fx.env, fx.primary, "branch", "--list", "pr-branch") == ""
-    assert not fx.scratch.exists()
-    for header in SECTIONS[:2] + SECTIONS[-2:] + ("Filesystem",):
-        assert header in done.stdout
-    assert f"{fx.wt}: removed" in done.stdout
-    assert "absent" in done.stdout
+@pytest.fixture
+def run_clean(fx: Fx, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    # The sandbox can require tmp_path inside a checkout. Exclude only the host
+    # checkout markers above the fixture, leaving every test repository visible.
+    lexists = os.path.lexists
+    host_markers = {str(parent / ".git") for parent in fx.root.parents if lexists(parent / ".git")}
+
+    def run(*flags: str, cwd: Path | None = None, scan: bool = False):
+        with monkeypatch.context() as env:
+            env.chdir(cwd or fx.primary)
+            env.setattr(
+                os.path, "lexists", lambda p: os.fspath(p) not in host_markers and lexists(p)
+            )
+            for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"):
+                env.setenv(name, fx.env[name])
+            if not scan:
+                env.setattr(cleanup, "gather_procs", cleanup.Procs)
+            code = cleanup.main(["--pr", str(PR), *flags])
+        report = capsys.readouterr()
+        return subprocess.CompletedProcess([], code, report.out, report.err)
+
+    return run
 
 
-def make_dirty(fx: Fx) -> dict[str, object]:
+def make_dirty(fx: Fx) -> None:
     (fx.wt / "untracked.txt").write_text("x")
-    return {}
 
 
-def make_locked(fx: Fx) -> dict[str, object]:
-    git(fx.env, fx.primary, "worktree", "lock", str(fx.wt))
-    return {}
-
-
-def make_unmerged(fx: Fx) -> dict[str, object]:
-    git(fx.env, fx.wt, "commit", "--allow-empty", "-m", "never merged")
-    return {"head": git(fx.env, fx.wt, "rev-parse", "HEAD").strip()}
-
-
-def make_attempt(fx: Fx, state: str | None = "active") -> dict[str, object]:
+def make_attempt(fx: Fx, state: str | None) -> dict[str, object]:
     ledger = fx.root / "ledger.db"
     with sqlite3.connect(ledger) as db:
         db.execute("CREATE TABLE attempts (run TEXT, id TEXT, state TEXT)")
@@ -184,253 +180,184 @@ def make_attempt(fx: Fx, state: str | None = "active") -> dict[str, object]:
     return {"ledger": str(ledger), "attempts": [{"run": "r1", "id": "a1"}]}
 
 
-@pytest.mark.parametrize(
-    ("setup", "reason"),
-    [
-        (make_dirty, "uncommitted or untracked"),
-        (make_locked, "locked"),
-        (make_unmerged, "unmerged head"),
-        (make_attempt, "unsettled or unknown"),
-    ],
-)
-def test_blocker_removes_nothing_and_reports_reason(fx: Fx, setup, reason: str) -> None:  # type: ignore[no-untyped-def]
-    manifest(fx, **setup(fx))
-    done = go(fx)
-    assert done.returncode != 0
-    assert reason in done.stdout
-    assert "archive: not attempted" in done.stdout
+def test_clean_merged_worktree_is_archived_and_removed(fx, run_clean):
+    manifest(fx, **make_attempt(fx, "settled"))
+    source = tree(fx.wt / ".superpowers")
+    bystanders = tree(fx.other), tree(fx.unlisted)
+    dry = run_clean("--dry-run")
+    assert dry.returncode == 0 and "would remove" in dry.stdout, dry.stdout
     assert_intact(fx)
-
-
-def test_process_inside_worktree_blocks(fx: Fx) -> None:
-    manifest(fx)
-    child = subprocess.Popen(["sleep", "60"], cwd=fx.wt)
-    try:
-        done = go(fx)
-    finally:
-        child.kill()
-        child.wait()
-    assert done.returncode != 0
-    assert "working directory inside" in done.stdout
-    assert_intact(fx)
-
-
-def test_no_manifest_removes_nothing(fx: Fx) -> None:
-    done = go(fx)
-    assert done.returncode != 0
-    assert "no manifest" in done.stdout
-    assert_intact(fx)
-
-
-def test_bystanders_are_untouched(fx: Fx) -> None:
-    manifest(fx)
-    before = (tree(fx.other), tree(fx.unlisted))
-    assert go(fx).returncode == 0
-    assert (tree(fx.other), tree(fx.unlisted)) == before
-
-
-def test_primary_checkout_as_worktree_is_refused(fx: Fx) -> None:
-    manifest(fx, worktree=str(fx.primary))
-    done = go(fx)
-    assert done.returncode == 2
-    assert "refused" in done.stdout
-    assert_intact(fx)
-
-
-def test_callers_checkout_as_scratch_is_refused(fx: Fx) -> None:
-    caller = fx.root / "wt-caller"
-    git(fx.env, fx.primary, "worktree", "add", "-b", "caller-branch", str(caller))
-    manifest(fx, scratch=[str(fx.scratch), str(caller)])
-    done = go(fx, cwd=caller)
-    assert done.returncode == 2
-    assert "refused" in done.stdout
-    assert caller.is_dir()
-    assert_intact(fx)
-
-
-def test_existing_archive_is_refused_and_untouched(fx: Fx) -> None:
-    manifest(fx)
-    fx.archive.mkdir(parents=True)
-    (fx.archive / "keep.txt").write_text("keep")
-    done = go(fx)
-    assert done.returncode != 0
-    assert "already exists" in done.stdout
-    assert list(tree(fx.archive)) == ["keep.txt"]
-    assert (fx.archive / "keep.txt").read_text() == "keep"
-    assert_intact(fx, archive=True)
-
-
-def shape(text: str) -> list[str]:
-    keys = []
-    for line in text.splitlines():
-        keys += [k for k in SECTIONS if line.lstrip().startswith(k)][:1]
-    return keys
-
-
-def test_dry_run_changes_nothing_and_matches_real_shape(tmp_path: Path) -> None:
-    dry, real = build(tmp_path / "dry"), build(tmp_path / "real")
-    manifest(dry)
-    manifest(real)
-    dry_done = go(dry, "--dry-run")
-    real_done = go(real)
-    assert dry_done.returncode == 0, dry_done.stdout
-    assert real_done.returncode == 0
-    assert "would remove" in dry_done.stdout
-    assert_intact(dry)
-    assert shape(dry_done.stdout) == shape(real_done.stdout)
-    assert shape(real_done.stdout).count("scratch ") == 1
-
-
-def test_source_has_no_force_glob_or_wildcard_deletion() -> None:
-    source = SCRIPT.read_text()
-    for banned in ("--force", "-D", "glob", "fnmatch", "shell=True"):
-        assert banned not in source
-    for line in source.splitlines():
-        if any(word in line for word in ("rmtree", "remove", "unlink", "rmdir")):
-            assert "*" not in line
-
-
-@pytest.mark.parametrize(
-    "over",
-    [
-        {"worktree": "wt-pr"},
-        {"scratch": ["/tmp/scratch-*"]},
-        {"unknown_key": 1},
-    ],
-    ids=["relative", "wildcard", "unknown-key"],
-)
-def test_bad_manifest_is_refused(fx: Fx, over: dict[str, object]) -> None:
-    manifest(fx, **over)
-    done = go(fx)
-    assert done.returncode == 2
-    assert "refused" in done.stdout
-    assert_intact(fx)
-
-
-@pytest.mark.parametrize(("kind", "reason"), [("link", "symbolic link"), ("git", "git worktree")])
-def test_symlink_or_git_scratch_is_skipped(fx: Fx, kind: str, reason: str) -> None:
-    target = fx.root / "target"
-    (target / ".git").mkdir(parents=True)
-    (target / ".git" / "config").write_text("data")
-    entry = fx.root / "scratch-link"
-    if kind == "link":
-        entry.symlink_to(target)
-    else:
-        entry = target
-    manifest(fx, scratch=[str(entry)])
-    done = go(fx)
-    assert done.returncode == 1
-    assert reason in done.stdout
-    assert entry.exists()
-    assert (target / ".git" / "config").read_text() == "data"
-    assert_intact(fx)
-
-
-def test_branch_checked_out_elsewhere_blocks_dry_and_live_cleanup(fx: Fx) -> None:
-    git(fx.env, fx.wt, "checkout", "--detach")
-    git(fx.env, fx.primary, "worktree", "add", str(fx.root / "wt-holder"), "pr-branch")
-    manifest(fx)
-    trace = fx.root / "trace.log"
-    for flags in (("--dry-run",), ()):
-        done = go(fx, *flags, env={"GIT_TRACE": str(trace)})
-        assert done.returncode != 0 and "checked out" in done.stdout
-        assert_intact(fx)
-    assert "update-ref -d" not in trace.read_text()
-
-
-def test_detached_worktree_with_unmerged_branch_is_refused(fx: Fx) -> None:
-    tip = make_unmerged(fx)["head"]
-    git(fx.env, fx.wt, "push", "-u", "origin", "pr-branch")
-    git(fx.env, fx.wt, "switch", "--detach", fx.head)
-    manifest(fx)
-    done = go(fx)
-    assert done.returncode != 0 and "branch" in done.stdout
-    assert_intact(fx)
-    assert git(fx.env, fx.primary, "rev-parse", "pr-branch").strip() == tip
-
-
-def test_stale_caller_without_upstream_can_remove_branch(fx: Fx) -> None:
-    git(fx.env, fx.primary, "switch", "--detach", "main^1")
-    manifest(fx)
-    assert go(fx, "--dry-run").returncode == 0
-    done = go(fx)
-    assert done.returncode == 0, done.stdout
-    assert not any(path.exists() for path in (fx.wt, fx.scratch))
+    done = run_clean()
+    assert done.returncode == 0 and "verified" in done.stdout, done.stdout
+    assert source and tree(fx.archive) == source
+    assert (tree(fx.other), tree(fx.unlisted)) == bystanders
+    assert not fx.wt.exists() and not fx.scratch.exists()
+    assert str(fx.wt) not in git(fx.env, fx.primary, "worktree", "list", "--porcelain")
     assert not git(fx.env, fx.primary, "branch", "--list", "pr-branch")
+    for report in (dry.stdout, done.stdout):
+        lines = report.splitlines()
+        positions = [
+            next(i for i, line in enumerate(lines) if line.lstrip().startswith(key))
+            for key in SECTIONS
+        ]
+        assert positions == sorted(set(positions))
+        assert "Filesystem" in report
+    assert f"{fx.wt}: removed" in done.stdout and "absent" in done.stdout
 
 
 @pytest.mark.parametrize(
-    "kind",
+    ("case", "reason"),
     [
+        ("dirty", "uncommitted or untracked"),
+        ("locked", "locked"),
+        ("unmerged", "unmerged head"),
+        ("active", "unsettled or unknown"),
+        (None, "unsettled or unknown"),
+        ("unknown", "unsettled or unknown"),
+        ("detached", "attached"),
+        ("other-branch", "attached"),
+        ("elsewhere", "checked out"),
+        ("detached-advanced", "attached"),
+    ],
+)
+def test_blocker_removes_nothing_and_reports_reason(fx, run_clean, case, reason):
+    options = {}
+    if case == "dirty":
+        git(fx.env, fx.wt, "config", "status.showUntrackedFiles", "no")
+        make_dirty(fx)
+    elif case == "locked":
+        git(fx.env, fx.primary, "worktree", "lock", str(fx.wt))
+    elif case in {"unmerged", "detached-advanced"}:
+        git(fx.env, fx.wt, "commit", "--allow-empty", "-m", "never merged")
+        if case == "unmerged":
+            options["head"] = git(fx.env, fx.wt, "rev-parse", "HEAD").strip()
+        else:
+            git(fx.env, fx.wt, "switch", "--detach", fx.head)
+    elif case == "other-branch":
+        git(fx.env, fx.wt, "switch", "-c", "replacement")
+    elif case in {"detached", "elsewhere"}:
+        git(fx.env, fx.wt, "switch", "--detach")
+        if case == "elsewhere":
+            git(fx.env, fx.primary, "worktree", "add", str(fx.root / "holder"), "pr-branch")
+    else:
+        options = make_attempt(fx, case)
+    manifest(fx, **options)
+    for flags in (("--dry-run",), ()) if case == "elsewhere" else ((),):
+        done = run_clean(*flags)
+        assert done.returncode != 0 and reason in done.stdout, done.stdout
+        assert "archive: not attempted" in done.stdout
+        assert_intact(fx)
+
+
+@pytest.mark.parametrize("case", ["missing", "primary", "caller", "relative", "wildcard", "key"])
+def test_refused_manifest(fx, run_clean, case):
+    options = {
+        "primary": {"worktree": str(fx.primary)},
+        "caller": {"scratch": [str(fx.other)]},
+        "relative": {"worktree": "wt-pr"},
+        "wildcard": {"scratch": ["/tmp/scratch-*"]},
+        "key": {"unknown_key": 1},
+    }
+    if case != "missing":
+        manifest(fx, **options[case])
+    done = run_clean(cwd=fx.other if case == "caller" else fx.primary)
+    assert (
+        done.returncode == 2 and ("no manifest" if case == "missing" else "refused") in done.stdout
+    )
+    assert fx.other.is_dir()
+    assert_intact(fx)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "link",
+        "link-parent",
+        "git",
         "bystander",
+        "case-alias",
         "metadata",
         "bare-metadata",
         "archive",
         "nested",
         "bare",
-        "symlink-parent",
         "ancestor",
+        "independent",
     ],
 )
-def test_protected_scratch_blocks_every_removal(fx: Fx, kind: str) -> None:
-    entry = fx.scratch / "deep"
-    if kind in {"bystander", "metadata", "bare-metadata", "archive"}:
-        entry = {
-            "bystander": fx.other / ".superpowers",
-            "metadata": fx.primary / ".git",
-            "bare-metadata": fx.root / "origin.git" / "objects" / "pack",
-            "archive": fx.archive.parent,
-        }[kind]
-        entry.mkdir(exist_ok=True, parents=True)
-    elif kind == "symlink-parent":
+def test_unsafe_scratch_blocks_every_removal(fx, run_clean, case):
+    entry = {
+        "bystander": fx.other / ".superpowers",
+        "case-alias": fx.other / ".superpowers",
+        "metadata": fx.primary / ".git",
+        "bare-metadata": fx.root / "origin.git/objects/pack",
+        "archive": fx.archive.parent,
+        "ancestor": fx.root,
+    }.get(case, fx.scratch / "deep")
+    entry.mkdir(exist_ok=True, parents=True)
+    if case in {"link", "link-parent"}:
         link = fx.root / "alias"
         link.symlink_to(fx.scratch)
-        entry = link / "deep"
-    elif kind == "ancestor":
-        entry = fx.root
-    else:
-        git(
-            fx.env, fx.scratch, "init", *(["--bare"] if kind == "bare" else []), str(entry / "repo")
-        )
+        entry = link if case == "link" else link / "deep"
+    if case in {"nested", "bare", "git", "independent"}:
+        repo = entry / "repo" if case in {"nested", "bare"} else entry
+        git(fx.env, fx.root, "init", *(["--bare"] if case == "bare" else []), str(repo))
+        if case == "independent":
+            entry = repo / "docs"
+            entry.mkdir()
+    if case == "case-alias":
+        entry = fx.other.with_name(fx.other.name.upper()) / entry.name
+        if not entry.is_dir():
+            pytest.skip("requires a case-insensitive filesystem")
     manifest(fx, scratch=[str(entry)])
-    done = go(fx)
-    assert done.returncode != 0, done.stdout
-    assert entry.exists()
+    done = run_clean()
+    assert done.returncode != 0 and ("skipped:" in done.stdout or "refused:" in done.stdout)
+    if case == "independent":
+        assert f"is inside a Git checkout or metadata at {repo}" in done.stdout
+    assert entry.is_dir()
     assert_intact(fx)
 
 
-def test_untracked_files_are_checked_despite_git_config(fx: Fx) -> None:
-    git(fx.env, fx.wt, "config", "status.showUntrackedFiles", "no")
-    manifest(fx, **make_dirty(fx))
-    done = go(fx)
-    assert "uncommitted or untracked" in done.stdout
-    assert_intact(fx)
+def test_existing_archive_is_refused_and_untouched(fx, run_clean):
+    manifest(fx)
+    fx.archive.mkdir(parents=True)
+    keep = fx.archive / "keep.txt"
+    keep.write_text("keep")
+    done = run_clean()
+    assert done.returncode != 0 and "already exists" in done.stdout
+    assert list(fx.archive.iterdir()) == [keep] and keep.read_text() == "keep"
+    assert_intact(fx, archive=True)
 
 
-def test_scratch_case_alias_of_bystander_is_refused(fx: Fx) -> None:
-    records = fx.other / ".superpowers"
-    records.mkdir()
-    alias = fx.other.with_name(fx.other.name.upper()) / records.name
-    if not alias.is_dir():
-        pytest.skip("requires a case-insensitive filesystem")
-    manifest(fx, scratch=[str(alias)])
-    done = go(fx)
-    assert done.returncode != 0 and records.exists()
-    assert_intact(fx)
-
-
-@pytest.mark.parametrize("history", ["linear", "stale-tracking", "side-merge"])
-def test_only_fetched_first_parent_merges_authorize_cleanup(fx: Fx, history: str) -> None:
+@pytest.mark.parametrize("history", ["linear", "stale-tracking", "side-merge", "tag", "fetch-head"])
+def test_only_fetched_first_parent_merges_authorize_cleanup(fx, run_clean, monkeypatch, history):
     head = fx.head
-    if history == "stale-tracking":
+    if history == "tag":
+        git(fx.env, fx.primary, "tag", "main", "refs/heads/main")
+        git(fx.env, fx.primary, "push", "origin", "refs/tags/main")
+        git(fx.env, fx.root / "origin.git", "update-ref", "-d", "refs/heads/main")
+    elif history == "fetch-head":
+        git(fx.env, fx.primary, "push", "origin", "main:refs/heads/side")
+        git(fx.env, fx.primary, "push", "origin", "+main^1:refs/heads/main")
+        run = cleanup.run
+
+        def other_fetch(tool, args, cwd=None):
+            done = run(tool, args, cwd)
+            if tool == "git" and args[0] == "fetch":
+                git(fx.env, fx.primary, "fetch", "origin", "side")
+            return done
+
+        monkeypatch.setattr(cleanup, "run", other_fetch)
+    elif history == "stale-tracking":
         git(fx.env, fx.primary, "config", "--unset-all", "remote.origin.fetch")
         git(fx.env, fx.root, "init", "--bare", "-b", "main", "replacement.git")
-        git(fx.env, fx.primary, "push", str(fx.root / "replacement.git"), "main^1:refs/heads/main")
-        git(fx.env, fx.primary, "remote", "set-url", "origin", str(fx.root / "replacement.git"))
+        replacement = str(fx.root / "replacement.git")
+        git(fx.env, fx.primary, "push", replacement, "main^1:refs/heads/main")
+        git(fx.env, fx.primary, "remote", "set-url", "origin", replacement)
     else:
         if history == "linear":
             git(fx.env, fx.wt, "merge", "--ff-only", "main")
-        make_unmerged(fx)
+        git(fx.env, fx.wt, "commit", "--allow-empty", "-m", "later tip")
         head = git(fx.env, fx.wt, "rev-parse", "HEAD").strip()
         if history == "linear":
             git(fx.env, fx.primary, "merge", "--ff-only", "pr-branch")
@@ -440,44 +367,55 @@ def test_only_fetched_first_parent_merges_authorize_cleanup(fx: Fx, history: str
             git(fx.env, fx.primary, "merge", "--no-ff", "-m", "merge side", "other-branch")
         git(fx.env, fx.primary, "push", "origin", "main")
     manifest(fx, head=head)
-    done = go(fx)
-    assert done.returncode != 0 and "unmerged head" in done.stdout
+    done = run_clean()
+    reason = "fetch origin main" if history == "tag" else "unmerged head"
+    assert done.returncode != 0 and reason in done.stdout, done.stdout
     assert_intact(fx)
 
 
-@pytest.mark.parametrize("state", [None, "unknown"])
-def test_unknown_ledger_states_refuse_cleanup(fx: Fx, state: str | None) -> None:
-    manifest(fx, **make_attempt(fx, state))
-    done = go(fx)
-    assert done.returncode != 0 and "unsettled or unknown" in done.stdout
-    assert_intact(fx)
+def test_stale_caller_and_lagging_local_tip_can_remove_branch(fx, run_clean):
+    git(fx.env, fx.primary, "switch", "--detach", "main^1")
+    git(fx.env, fx.wt, "reset", "--hard", "HEAD^")
+    manifest(fx)
+    done = run_clean()
+    assert done.returncode == 0, done.stdout
+    assert not any(path.exists() for path in (fx.wt, fx.scratch))
+    assert not git(fx.env, fx.primary, "branch", "--list", "pr-branch")
 
 
-@pytest.fixture
-def local(fx: Fx, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(fx.primary)
-    for name, value in fx.env.items():
-        if name.startswith("GIT_"):
-            monkeypatch.setenv(name, value)
-
-
-@pytest.mark.parametrize("platform", ["darwin", "linux", "linux-missing"])
-def test_incomplete_process_scan_refuses_cleanup(
-    fx: Fx, local: None, monkeypatch: pytest.MonkeyPatch, platform: str
-) -> None:
+@pytest.mark.parametrize(
+    "platform",
+    [
+        "darwin-exit",
+        "darwin-warning",
+        "darwin-truncated",
+        "darwin-relative",
+        "darwin-empty",
+        "linux-denied",
+        "linux-missing",
+    ],
+)
+def test_incomplete_process_scan_refuses_cleanup(fx, run_clean, monkeypatch, platform):
     manifest(fx)
     monkeypatch.setattr(cleanup.sys, "platform", platform.split("-")[0])
-    if platform == "darwin":
+    if platform.startswith("darwin"):
         run = cleanup.run
+        scan = {
+            "darwin-exit": cleanup.Run(1, "p1\nn/\n", ""),
+            "darwin-warning": cleanup.Run(0, "p1\nn/\n", "lsof: WARNING: partial listing"),
+            "darwin-truncated": cleanup.Run(0, "p1\nn/\np2\n", ""),
+            "darwin-relative": cleanup.Run(0, "p1\nnrelative\n", ""),
+            "darwin-empty": cleanup.Run(0, "", ""),
+        }[platform]
 
-        def partial(tool, args, cwd=None):  # type: ignore[no-untyped-def]
-            return cleanup.Run(1, "p1\nn/\n", "") if tool == "lsof" else run(tool, args, cwd)
+        def partial(tool, args, cwd=None):
+            return scan if tool == "lsof" else run(tool, args, cwd)
 
         monkeypatch.setattr(cleanup, "run", partial)
     else:
         listdir, readlink = os.listdir, os.readlink
 
-        def unreadable(path):  # type: ignore[no-untyped-def]
+        def unreadable(path):
             if path == "/proc/1/cwd":
                 if platform == "linux-missing":
                     raise FileNotFoundError("cwd unavailable")
@@ -485,86 +423,129 @@ def test_incomplete_process_scan_refuses_cleanup(
             return readlink(path)
 
         monkeypatch.setattr(os, "listdir", lambda path: ["1"] if path == "/proc" else listdir(path))
-        monkeypatch.setattr(cleanup, "proc_exists", lambda pid: pid == "1", raising=False)
+        monkeypatch.setattr(cleanup, "proc_exists", lambda pid: pid == "1")
         monkeypatch.setattr(os, "readlink", unreadable)
-    assert cleanup.execute(PR, None, False) != 0
+    done = run_clean(scan=True)
+    assert done.returncode != 0 and "working directories unknown" in done.stdout, done.stdout
     assert_intact(fx)
 
 
-@pytest.mark.parametrize("target", ["wt", "scratch"])
-def test_process_entering_during_archive_blocks_removal(
-    fx: Fx, local: None, monkeypatch: pytest.MonkeyPatch, target: str
-) -> None:
-    manifest(fx)
-    archive = cleanup.archive
-    child = None
-
-    def enter(*args):  # type: ignore[no-untyped-def]
-        nonlocal child
-        result = archive(*args)
-        child = subprocess.Popen(["sleep", "30"], cwd=getattr(fx, target))
-        return result
-
-    monkeypatch.setattr(cleanup, "archive", enter)
-    try:
-        assert cleanup.execute(PR, None, False) != 0
-        assert getattr(fx, target).exists()
-    finally:
-        if child is not None:
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="requires a live cwd scan")
+def test_process_inside_worktree_blocks(fx, run_clean, monkeypatch):
+    # Keep the macOS subprocess unmocked even when tmp_path is inside the host checkout.
+    manifest(fx, scratch=[] if sys.platform == "darwin" else [str(fx.scratch)])
+    with subprocess.Popen(["sleep", "30"], cwd=fx.wt) as child:
+        try:
+            if sys.platform == "linux":
+                listdir = os.listdir
+                pids = [str(os.getpid()), str(child.pid)]
+                monkeypatch.setattr(os, "listdir", lambda p: pids if p == "/proc" else listdir(p))
+            done = go(fx) if sys.platform == "darwin" else run_clean(scan=True)
+            assert done.returncode != 0 and "working directory inside" in done.stdout, done.stdout
+            assert_intact(fx)
+        finally:
             child.terminate()
-            child.wait(timeout=5)
+    if sys.platform == "darwin":
+        done = go(fx)
+        assert done.returncode == 0, done.stdout
+        assert not fx.wt.exists() and fx.archive.is_dir() and fx.scratch.is_dir()
+        assert not git(fx.env, fx.primary, "branch", "--list", "pr-branch")
 
 
-def test_rerun_with_archived_removed_worktree_keeps_going(fx: Fx) -> None:
+@pytest.mark.parametrize("target", ["wt", "scratch"])
+def test_process_entering_during_archive_blocks_removal(fx, run_clean, monkeypatch, target):
     manifest(fx)
-    source = tree(fx.wt / ".superpowers")
-    shutil.copytree(fx.wt / ".superpowers", fx.archive)
-    git(fx.env, fx.primary, "worktree", "remove", str(fx.wt))
-    done = go(fx)
-    assert done.returncode == 0, done.stdout
-    assert tree(fx.archive) == source
-    assert not fx.scratch.exists()
-    assert not git(fx.env, fx.primary, "branch", "--list", "pr-branch")
+    scans = iter([cleanup.Procs(), cleanup.Procs(cwds=(str(getattr(fx, target)),))])
+    with monkeypatch.context() as patch:
+        patch.setattr(cleanup, "gather_procs", lambda: next(scans))
+        done = run_clean(scan=True)
+    assert done.returncode != 0 and "working directory inside" in done.stdout, done.stdout
+    assert_intact(fx)
+    assert not list(fx.archive.parent.iterdir())
+    assert run_clean().returncode == 0
 
 
-def test_archive_error_preserves_all_removal_targets(fx: Fx) -> None:
+def test_archive_source_changing_during_final_checks_blocks_removal(fx, run_clean, monkeypatch):
     manifest(fx)
-    os.mkfifo(fx.wt / ".superpowers" / "pipe")
-    done = go(fx)
-    assert done.returncode != 0 and "archive: refused: copy failed" in done.stdout
-    assert_intact(fx, archive=True)
+    late = fx.wt / ".superpowers" / "late.txt"
+    wrote = False
+
+    def scan():
+        nonlocal wrote
+        if not wrote and fx.archive.parent.exists():
+            late.write_text("keep")
+            wrote = True
+        return cleanup.Procs()
+
+    monkeypatch.setattr(cleanup, "gather_procs", scan)
+    done = run_clean(scan=True)
+    assert done.returncode != 0 and "differs from the source" in done.stdout, done.stdout
+    assert_intact(fx)
+    assert late.read_text() == "keep"
 
 
-def test_branch_moved_at_delete_keeps_new_tip(
-    fx: Fx, local: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.parametrize("state", ["full", "partial", "partial-no-archive"])
+def test_rerun_after_cleanup_refuses_and_preserves_reused_scratch(fx, run_clean, state):
     manifest(fx)
-    tip = git(fx.env, fx.primary, "rev-parse", "main").strip()
+    if state == "full":
+        assert run_clean().returncode == 0
+        fx.scratch.mkdir()
+    else:
+        if state == "partial":
+            shutil.copytree(fx.wt / ".superpowers", fx.archive)
+        git(fx.env, fx.primary, "worktree", "remove", str(fx.wt))
+    keep = fx.scratch / "new-session"
+    keep.write_text("keep")
+    done = run_clean()
+    assert done.returncode == 2 and keep.read_text() == "keep", done.stdout
+    assert f"worktree {fx.wt}: absent" in done.stdout
+    branch = "absent" if state == "full" else "exists"
+    assert f"branch pr-branch: {branch}" in done.stdout
+    assert f"scratch {fx.scratch}: exists" in done.stdout
+
+
+def test_archive_error_preserves_all_removal_targets(fx, run_clean):
+    manifest(fx)
+    pipe = fx.wt / ".superpowers" / "pipe"
+    os.mkfifo(pipe)
+    for flags in (("--dry-run",), ()):
+        done = run_clean(*flags)
+        assert done.returncode != 0 and "special file" in done.stdout, done.stdout
+        assert_intact(fx)
+    pipe.unlink()
+    assert run_clean().returncode == 0
+
+
+@pytest.mark.parametrize("race", ["commit", "checkout"])
+def test_branch_moved_at_delete_keeps_new_tip(fx, run_clean, monkeypatch, race):
+    manifest(fx)
     run = cleanup.run
 
-    def race(tool, args, cwd=None):  # type: ignore[no-untyped-def]
-        if tool == "git" and args[:2] in (["branch", "-d"], ["update-ref", "-d"]):
-            git(fx.env, fx.primary, "update-ref", "refs/heads/pr-branch", tip)
-        return run(tool, args, cwd)
-
-    monkeypatch.setattr(cleanup, "run", race)
-    assert cleanup.execute(PR, None, False) != 0
-    assert git(fx.env, fx.primary, "rev-parse", "pr-branch").strip() == tip
-    assert fx.scratch.exists()
-
-
-def test_branch_checked_out_again_after_worktree_removal_is_kept(
-    fx: Fx, local: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    manifest(fx)
-    git_step = cleanup.git_step
-
-    def reopen(args: list[str], caller: str, dry: bool) -> str:
-        outcome = git_step(args, caller, dry)
-        if args[:2] == ["worktree", "remove"]:
+    def interleave(tool, args, cwd=None):
+        removing = tool == "git" and args[:2] == ["worktree", "remove"]
+        if removing and race == "commit":
+            git(fx.env, fx.wt, "commit", "--allow-empty", "-m", "late commit")
+        outcome = run(tool, args, cwd)
+        if removing and race == "checkout":
             git(fx.env, fx.primary, "worktree", "add", str(fx.wt), "pr-branch")
         return outcome
 
-    monkeypatch.setattr(cleanup, "git_step", reopen)
-    assert cleanup.execute(PR, None, False) != 0
-    assert_intact(fx, archive=True)
+    monkeypatch.setattr(cleanup, "run", interleave)
+    done = run_clean()
+    assert done.returncode != 0 and fx.scratch.exists(), done.stdout
+    if race == "commit":
+        assert "branch pr-branch: failed: exit " in done.stdout
+        subject = git(fx.env, fx.primary, "log", "-1", "--format=%s", "pr-branch").strip()
+        assert subject == "late commit"
+    else:
+        assert "checked out" in done.stdout
+        assert_intact(fx, archive=True)
+
+
+def test_source_has_no_force_glob_or_wildcard_deletion():
+    source = SCRIPT.read_text()
+    for banned in ("--force", "-D", "glob", "fnmatch", "shell=True"):
+        assert banned not in source
+    for line in source.splitlines():
+        if any(word in line for word in ("rmtree", "remove", "unlink", "rmdir")):
+            assert "*" not in line
