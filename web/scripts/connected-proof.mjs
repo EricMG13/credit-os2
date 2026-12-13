@@ -11,6 +11,7 @@ import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -2495,46 +2496,48 @@ for (const [channel, brand, envName] of browserCases) {
       console.log(`${brand} ${record.version} completed run ${record.run}`);
     },
   );
-  test(`${brand} S3a expanding proof`, { timeout: 300000 }, async () => {
-    const resources = new AsyncDisposableStack();
-    try {
-      const workspace = await mkdtemp(
-        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
-      );
-      resources.defer(() => rm(workspace, { recursive: true, force: true }));
-      const service = await startService(workspace);
-      resources.defer(() => service.stop());
-      const proxy = await createOfflineProxy();
-      resources.defer(() => proxy.close());
-      const browser = await launchBrowser(channel, envName, proxy.settings);
-      resources.defer(() => browser.close());
-      const context = await browser.newContext({ serviceWorkers: "block" });
-      resources.defer(() => context.close());
-      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
-      const guard = await installOfflineGuard(context);
-      const page = await context.newPage();
-      page.setDefaultTimeout(15000);
-      await page.goto(service.endpoint);
-      const run = await submit(page, `${channel}-s3a`);
-      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s3a`, run);
-      await page.close();
-      const s3a = await checkS3aMotion({
-        context,
-        endpoint: service.endpoint,
-        run,
-        artifacts,
-        channel,
-      });
-      guard.assertOffline();
-      await writeFile(
-        path.join(artifacts, `${channel}-s3a.json`),
-        JSON.stringify({ run, s3a }, null, 2) + "\n",
-      );
-    } finally {
-      await resources.disposeAsync();
-    }
-  });
+  test(`${brand} S3a expanding proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "s3a", checkS3aMotion),
+  );
+  test(`${brand} S9a screener div-grid proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "s9a", checkMotionS9a),
+  );
   test(`${brand} S16a cross-fade proof`, { timeout: 300000 }, () =>
     checkSignalS16a(() => launchBrowser(channel, envName), artifacts, channel),
   );
+}
+
+async function checkMotionWithFinishedRun(channel, envName, slice, check) {
+  const resources = new AsyncDisposableStack();
+  try {
+    const workspace = await mkdtemp(
+      path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+    );
+    resources.defer(() => rm(workspace, { recursive: true, force: true }));
+    const service = await startService(workspace);
+    resources.defer(() => service.stop());
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    resources.defer(() => context.close());
+    await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+    const guard = await installOfflineGuard(context);
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(service.endpoint);
+    const label = `${channel}-${slice}`;
+    const run = await submit(page, label);
+    await waitForFinishedRun(page, service.endpoint, workspace, label, run);
+    await page.close();
+    const proof = await check({ context, endpoint: service.endpoint, run, artifacts, channel });
+    guard.assertOffline();
+    await writeFile(
+      path.join(artifacts, `${label}.json`),
+      JSON.stringify({ run, [slice]: proof }, null, 2) + "\n",
+    );
+  } finally {
+    await resources.disposeAsync();
+  }
 }
