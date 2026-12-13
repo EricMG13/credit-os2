@@ -494,8 +494,8 @@ def test_pair_slashes_inside_missing_figure_reasons(tmp_path, before, cell, expe
 
 def test_forecast_prompt_explains_when_the_shock_must_be_null():
     assert (
-        "When your first forecast year's cash interest is not calculable, or the shock does not "
-        "fit your downside, set `downside_shock` to null and state the whole downside in "
+        "When `rate_increase_base` is not calculable, or the shock does not fit your downside, "
+        "set `downside_shock` to null and state the downside in "
         "`downside_drivers`. The reader is shown the forecast this block defines, not your "
         "tables: every downside figure in a table or in prose must follow from it. "
     ) in FORECAST_BLOCK

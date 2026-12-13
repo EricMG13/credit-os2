@@ -478,7 +478,7 @@ DOWNSIDE_COPY_RULE = (
 FORECAST_ROWS_RULE = (
     f"\n\n{CP2G_FORECAST_ROWS_CONTRACT}. Every Base and Downside row of T2H.4, T2H.5 and T2H.6 "
     "(FCF, interest, closing debt and cash, leverage, coverage) must match the forecast your block "
-    "defines to one unit in the last place you state, or it is sent back."
+    "defines to one unit in the last place you state."
 )
 FACILITY_TREATMENT_RULE = (
     f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. Every `facilities` row states `treatment` "
@@ -566,12 +566,12 @@ FORECAST_BLOCK = (
     "`ebitda_decline` is copied from CP-2A's Downside row. `rate_increase_base` is your first "
     "forecast year's cash interest before the shock, in the block's unit. `rate_increase` is a "
     "proportional cash-interest increase, never a yield change: (1 + `rate_increase`) x "
-    "`rate_increase_base` equals CP-2A's stressed cash interest. The shock lowers EBITDA and "
-    "raises cash interest, applied to your downside drivers, or to the base drivers when you "
-    "set none. A driver you hold flat or at another level in the downside (cash interest, for "
-    "example) you state in `downside_drivers`, at its level before the shock. When your first "
-    "forecast year's cash interest is not calculable, or the shock does not fit your downside, "
-    "set `downside_shock` to null and state the whole downside in `downside_drivers`. The reader "
+    "`rate_increase_base` equals CP-2A's stressed cash interest. The shock is applied to your "
+    "downside drivers, or to the base drivers when you set none. A driver you hold flat or at "
+    "another level in the downside (such as cash interest) you state in `downside_drivers`, "
+    "at its level before the shock. When `rate_increase_base` is not calculable, or the shock "
+    "does not fit your downside, set `downside_shock` to null and state the downside in "
+    "`downside_drivers`. The reader "
     "is shown the forecast this block defines, not your tables: every downside figure in a "
     "table or in prose must follow from it. "
     "`upside_drivers` and `downside_drivers` are your own upside and downside cases: each holds "

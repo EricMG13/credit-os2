@@ -2019,9 +2019,10 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_678_121,
-    "covenant_refinancing": 1_174_834,
-    "distressed_restructuring": 1_209_914,
+    # 2026-12-13 QA S6b forecast rows contract (D-S6-13)
+    "credit_snapshot": 1_678_122,
+    "covenant_refinancing": 1_174_835,
+    "distressed_restructuring": 1_209_915,
     "earnings_update": 690_951,
     "portfolio_decision": 970_892,
     "relative_value": 1_113_058,
