@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MotionConfig, visualElementStore } from "motion/react";
 import { expect, it, vi } from "vitest";
@@ -29,3 +31,17 @@ it.each(["always", "user"] as const)(
     else expect(layoutId).toMatch(/\S/);
   },
 );
+
+it("shares the palette stacking context and keeps its highlight border distinct", () => {
+  const css = readFileSync(join(import.meta.dirname, "../styles/clean-sheet.css"), "utf8");
+  const list = css.match(/^\.cs-palette-list\s*\{([^}]+)\}/m)?.[1];
+  const option = css.match(/^\.cs-palette-option\s*\{([^}]+)\}/m)?.[1];
+  const highlight = css.match(/^\.cs-palette-highlight\s*\{([^}]+)\}/m)?.[1];
+
+  expect.soft(list).toMatch(/\bisolate\b/);
+  expect.soft(option).not.toMatch(/\bisolate\b/);
+  expect.soft(option).toContain("forced-colors:border-[Canvas]");
+  expect.soft(highlight).toContain("forced-colors:z-0");
+  expect.soft(highlight).toContain("forced-colors:border-[Highlight]");
+  expect.soft(highlight).toContain("print:z-0");
+});

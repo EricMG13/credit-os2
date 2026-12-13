@@ -227,8 +227,7 @@ export function NavigationRail({
       onPointerOver={(event) => {
         if (event.pointerType === "touch") return;
         const key = railItemKey(event.target, event.currentTarget);
-        // Keep the marker available to slide while crossing a gap between items.
-        if (!key || key === hoveredKey) return;
+        if (key === hoveredKey) return;
         flushSync(() => {
           setHoveredKey(key);
         });
