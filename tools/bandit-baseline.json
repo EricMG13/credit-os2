@@ -74,6 +74,7 @@
     "src/deploy_workflow/statement_lines.py": {"B105": 1},
     "tools/cp1_check_proof.py": {"B101": 1},
     "tools/dev_claude_activity.py": {"B404": 1},
+    "tools/dev_codespace.py": {"B404": 1, "B603": 1},
     "tools/dev_dashboard.py": {"B608": 1},
     "tools/dev_dispatch.py": {"B404": 1, "B603": 9, "B607": 8},
     "tools/dev_done_gate.py": {"B314": 1, "B404": 1, "B405": 1, "B603": 1},
