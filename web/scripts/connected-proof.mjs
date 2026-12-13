@@ -2029,6 +2029,7 @@ async function checkStartRoute(page, endpoint, scriptRequests, brand) {
     !scriptRequests.some((path) => /connected-assets\/ReportLibrary-[^/]+\.js$/u.test(path)),
   );
   assert.ok(!scriptRequests.some((path) => /\/assets\/index-[^/]+\.js$/u.test(path)));
+  const startMotion = await checkMotionProof(page);
   scriptRequests.length = 0;
   await page.goto(endpoint);
   const brands = await page.evaluate(() =>
@@ -2038,6 +2039,7 @@ async function checkStartRoute(page, endpoint, scriptRequests, brand) {
     (brands ?? []).includes(brand),
     `Expected branded ${brand}, received ${String(brands)}`,
   );
+  return startMotion;
 }
 
 async function waitForFinishedRun(page, endpoint, workspace, channel, run) {
@@ -2284,8 +2286,7 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   page.setDefaultTimeout(15000);
   const { errors, publicationRequests, scriptRequests, standingResponses } =
     recordBrowserRequests(page);
-  await checkStartRoute(page, service.endpoint, scriptRequests, brand);
-  const startMotion = await checkMotionProof(page);
+  const startMotion = await checkStartRoute(page, service.endpoint, scriptRequests, brand);
   await checkPaidConfirmation(context, service.endpoint, channel, standingResponses);
   const run = await submit(page, channel);
   const open = await waitForFinishedRun(page, service.endpoint, workspace, channel, run);

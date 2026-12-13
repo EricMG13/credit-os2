@@ -73,6 +73,8 @@ function checkJsx(node, motionName) {
     motionName(node.tagName.expression.getText()) !== "motion"
   )
     return;
+  if (node.attributes.properties.some(ts.isJsxSpreadAttribute))
+    return "D723: motion elements cannot spread props that may set initial; use explicit props";
   if (!attr("data-motion")) return `${tag} requires data-motion`;
   const initial = attr("initial");
   if (!initial) return;
@@ -123,6 +125,10 @@ function isTimingLiteral(value) {
 
 function checkNode(node, file, motionName) {
   if (ts.isIdentifier(node) && node.text === "AnimateView") return "AnimateView is forbidden";
+  if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
+    const name = motionName(node.getText());
+    if (name === "animateView" || name === "ViewTransitionBuilder") return `${name} is forbidden`;
+  }
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
     const specifier = node.moduleSpecifier;
     if (specifier && ts.isStringLiteralLike(specifier)) return checkImport(specifier.text, file);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { JSDOM } from "jsdom";
@@ -13,6 +14,22 @@ import {
 } from "./motion-probe.mjs";
 
 const animationRoot = JSDOM.fragment("<section></section>").firstElementChild;
+
+test("the connected proof samples Start after its form is ready and before leaving it", async () => {
+  const source = await readFile(new URL("./connected-proof.mjs", import.meta.url), "utf8");
+  const route = source.match(/async function checkStartRoute\([^\n]*\) \{([\s\S]*?)\n\}/u)?.[1];
+  assert.ok(route, "the Start route check is present");
+  const ready = route.indexOf('getByLabel("Issuer name", { exact: true }).waitFor()');
+  const sample = route.indexOf("await checkMotionProof(page)");
+  const leave = route.indexOf("await page.goto(endpoint)");
+  assert.ok(
+    ready >= 0 && ready < sample && sample < leave,
+    "the probe must run on the ready Start route",
+  );
+  assert.match(route, /return startMotion;/u);
+  assert.match(source, /const startMotion = await checkStartRoute\(/u);
+  assert.match(source, /motion: \{ start: startMotion,/u);
+});
 
 function animation(target, duration, activeDuration = duration) {
   return {

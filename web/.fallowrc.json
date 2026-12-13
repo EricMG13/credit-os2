@@ -5,6 +5,7 @@
     "src/connected-main.tsx",
     "vite.config.ts",
     "vite.connected.config.ts",
+    "scripts/*.test.mjs",
     "scripts/dev-dashboard-proof.mjs",
     "scripts/motion-probe.mjs",
     "scripts/motion-probe.vite.config.mjs",

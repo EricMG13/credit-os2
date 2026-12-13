@@ -32,6 +32,14 @@ test("rejects the review's Motion and Animate UI policy violations", async (t) =
       `import { motion as animated } ${react}; <animated.div data-motion initial={{ opacity: 0 }} />;`,
       /mountInitial/,
     ],
+    MotionSpread: [
+      `import { motion } ${react}; const fade = { initial: { opacity: 0 } }; <motion.div data-motion {...fade} />;`,
+      /D723.*spread/,
+    ],
+    MotionSpreadOverride: [
+      `import { motion } ${react}; const fade = { initial: { opacity: 0 } }; <motion.div data-motion initial={mountInitial({ opacity: 0 })} {...fade} />;`,
+      /D723.*spread/,
+    ],
     UnmarkedAlias: [`import { motion as animated } ${react}; <animated.div />;`, /data-motion/],
     SkipAlias: [
       `import { MotionGlobalConfig as G } ${react}; G.skipAnimations = false;`,
@@ -57,9 +65,19 @@ test("rejects the review's Motion and Animate UI policy violations", async (t) =
     ThemeToggler: ['import "@animate-ui/react/primitives/effects/theme-toggler";', /theme-toggler/],
     TagGroup: ['import "@animate-ui/react/primitives/react-aria/tag-group";', /tag-group/],
   };
+  for (const name of ["animateView", "ViewTransitionBuilder"]) {
+    const diagnostic = new RegExp(`${name} is forbidden`, "u");
+    fixtures[`${name}Named`] = [`import { ${name} } ${react};`, diagnostic];
+    fixtures[`${name}Renamed`] = [`import { ${name} as renamed } ${react};`, diagnostic];
+    fixtures[`${name}Namespace`] = [`import * as ns ${react}; ns.${name};`, diagnostic];
+  }
   for (const [name, [source]] of Object.entries(fixtures)) {
     await writeFile(path.join(root, "src", `${name}.tsx`), source);
   }
+  await writeFile(
+    path.join(root, "src", "GuardedMotion.tsx"),
+    `import { motion } ${react}; <motion.div data-motion initial={mountInitial({ opacity: 0 })} animate={{ opacity: 1 }} />;`,
+  );
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, ["--test", scanner], {
@@ -72,6 +90,10 @@ test("rejects the review's Motion and Animate UI policy violations", async (t) =
   const output = result.stdout + result.stderr;
   assert.equal(result.status, 1, output);
   for (const [name, [, diagnostic]] of Object.entries(fixtures)) {
-    assert.match(output, new RegExp(`${name}\\.tsx:1: [^\\n]*${diagnostic.source}`));
+    await t.test(name, () => {
+      const lines = output.split("\n").filter((line) => line.includes(`${name}.tsx:`));
+      assert.match(lines.join("\n"), new RegExp(`${name}\\.tsx:1: [^\\n]*${diagnostic.source}`));
+    });
   }
+  assert.doesNotMatch(output, /GuardedMotion\.tsx:\d+:/u);
 });
