@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkFadeTiming } from "./motion-proof-s16a.mjs";
+import * as proof from "./motion-proof-s16a.mjs";
+
+const { checkFadeTiming } = proof;
 
 // Each row is [frame timestamp, time its callback ran, incoming opacity, outgoing opacity].
 function trace(starts, rows, duration = 200) {
@@ -142,4 +144,174 @@ test("a failure reports the first, complete and intermediate frame times", () =>
     ({ message }) =>
       /"first":0,"complete":300,"difference":300,"sinceStart":\[300\],"frames":\[/u.test(message),
   );
+});
+
+// Fades read through the real extraction from small fake nodes and animations.
+const animation = ({
+  start = 0,
+  created = start,
+  duration = 200,
+  delay = 0,
+  endDelay = 0,
+  ...rest
+} = {}) => ({
+  created,
+  startTime: start,
+  playbackRate: 1,
+  effect: { getComputedTiming: () => ({ duration, delay, endDelay, iterations: 1, ...rest }) },
+  ...("playbackRate" in rest ? { playbackRate: rest.playbackRate } : {}),
+});
+const read = (incoming, outgoing = []) =>
+  proof.readLayerFades(
+    { incoming: { getAnimations: () => incoming }, outgoing: { getAnimations: () => outgoing } },
+    (item) => item.created ?? null,
+  );
+// The first frame's callback ran at 300 ms; fades exist on every frame but the complete one.
+function framed(fades, times = steady(200)) {
+  const last = times.length - 1;
+  return times.map((time, i) => ({
+    time,
+    now: i === 0 ? 300 : time + 5,
+    incoming: i === last ? 1 : i / times.length,
+    outgoing: null,
+    fades: i === last ? [] : fades,
+  }));
+}
+const long = /every fade is 200 ms long/u;
+const failing = (frames, pattern, why, layers = 1, before) =>
+  assert.throws(() => checkFadeTiming(frames, layers, before), pattern, why);
+
+test("installFadeClock stamps the time before the real animate, keeping this, arguments and result", () => {
+  let t = 100;
+  const made = { id: 1 };
+  const proto = {
+    animate(...args) {
+      t += 7;
+      this.seen = args;
+      return made;
+    },
+  };
+  const createdAt = proof.installFadeClock(proto, { now: () => t });
+  const el = Object.create(proto);
+  assert.equal(el.animate("a", "b"), made);
+  assert.deepEqual(el.seen, ["a", "b"]);
+  assert.equal(createdAt(made), 100);
+  assert.equal(createdAt({}), null);
+});
+
+test("readLayerFades keeps every raw field and turns an absent one into null", () => {
+  const raw = animation({ start: 5, created: 6, delay: 1, endDelay: 2, iterations: 3 });
+  assert.deepEqual(read([raw], [{ ...raw, effect: null, startTime: null, created: undefined }]), [
+    {
+      layer: "incoming",
+      createdAt: 6,
+      start: 5,
+      duration: 200,
+      delay: 1,
+      endDelay: 2,
+      iterations: 3,
+      playbackRate: 1,
+    },
+    {
+      layer: "outgoing",
+      createdAt: null,
+      start: null,
+      duration: null,
+      delay: null,
+      endDelay: null,
+      iterations: null,
+      playbackRate: 1,
+    },
+  ]);
+});
+
+test("a fade created 11 ms after the 8x commit anchor passes", () => {
+  const at = (start, created, fade) =>
+    firstLoad.map((frame, i, all) => ({
+      ...frame,
+      fades: i === all.length - 1 ? [] : fade(start, created),
+    }));
+  checkFadeTiming(
+    at(224.5, 235.7, (start, created) => read([animation({ start, created })])),
+    1,
+    -10,
+  );
+  failing(
+    at(124.5, 225, (start, created) => read([animation({ start, created })])),
+    commit,
+    "100 ms seek",
+    1,
+    -10,
+  );
+});
+
+test("the creation and start times must agree to 40 ms and sit between the commit and the first callback", () => {
+  const pass = (start, created) =>
+    checkFadeTiming(framed(read([animation({ start, created })])), 1);
+  pass(0, 40);
+  pass(40, 0);
+  for (const [start, created] of [
+    [0, 41],
+    [41, 0],
+    [0, -20],
+    [-20, -20],
+    [0, 301],
+    [301, 0],
+    [0, null],
+    [null, 0],
+  ])
+    failing(framed(read([animation({ start, created })])), commit, `${start} ${created}`);
+});
+
+test("a fade that is not one 200 ms iteration at normal speed fails", () => {
+  const cases = [
+    { delay: 50 },
+    { delay: -50 },
+    { endDelay: 300 },
+    { endDelay: -35 },
+    { duration: 100, iterations: 2 },
+    { iterations: 3 },
+    { iterations: 0 },
+    { iterations: Infinity },
+    { playbackRate: 0.25 },
+    { playbackRate: 0.5 },
+    { playbackRate: 2 },
+    { playbackRate: 0 },
+    { playbackRate: -1 },
+    { duration: 400, playbackRate: 2 },
+    { delay: 100, playbackRate: 2 },
+    ...[100, 199, 201, 400, Infinity, "auto"].map((duration) => ({ duration })),
+  ];
+  for (const fade of cases) failing(framed(read([animation(fade)])), long, JSON.stringify(fade));
+  failing(framed(read([{ ...animation(), effect: null }])), long, "no effect");
+});
+
+test("a recorded fade with any field null fails, and a missing optional field takes its default", () => {
+  const record = {
+    layer: "incoming",
+    createdAt: 0,
+    start: 0,
+    duration: 200,
+    delay: 0,
+    endDelay: 0,
+    iterations: 1,
+    playbackRate: 1,
+  };
+  checkFadeTiming(framed([record]), 1);
+  for (const field of [
+    "createdAt",
+    "start",
+    "duration",
+    "delay",
+    "endDelay",
+    "iterations",
+    "playbackRate",
+  ])
+    failing(
+      framed([{ ...record, [field]: null }]),
+      field === "createdAt" || field === "start" ? commit : long,
+      field,
+    );
+  checkFadeTiming(framed([{ start: 0, duration: 200 }]), 1);
+  failing(framed([{ start: 0, duration: 200, delay: 50 }]), long, "default delay");
 });

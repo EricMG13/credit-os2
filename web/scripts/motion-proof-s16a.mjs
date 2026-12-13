@@ -225,6 +225,39 @@ async function feedTarget(page, filtered) {
   };
 }
 
+// Injected as source text into every page: no reference to this module's scope.
+// Records when each animate() call began, before the browser sets the animation's start time.
+export function installFadeClock(proto = Element.prototype, clock = performance) {
+  const created = new WeakMap();
+  const animate = proto.animate;
+  proto.animate = function (...args) {
+    const at = clock.now();
+    const result = animate.apply(this, args);
+    created.set(result, at);
+    return result;
+  };
+  return (animation) => created.get(animation) ?? null;
+}
+
+// Raw timing of every animation on the layers; a value the browser does not report is null.
+export function readLayerFades(nodes, createdAt) {
+  return Object.entries(nodes).flatMap(([layer, node]) =>
+    (node?.getAnimations() ?? []).map((animation) => {
+      const timing = animation.effect?.getComputedTiming();
+      return {
+        layer,
+        createdAt: createdAt(animation) ?? null,
+        start: animation.startTime ?? null,
+        duration: timing?.duration ?? null,
+        delay: timing?.delay ?? null,
+        endDelay: timing?.endDelay ?? null,
+        iterations: timing?.iterations ?? null,
+        playbackRate: animation.playbackRate ?? null,
+      };
+    }),
+  );
+}
+
 async function armFeed(page, target) {
   await page.evaluate(
     async ({ grid, skeleton, layers, leaving }) => {
@@ -286,17 +319,7 @@ async function armFeed(page, target) {
               count: grid.querySelectorAll(`${layers} > ${leaving}`).length,
               skeletonMounted: skeleton.isConnected,
               now: performance.now(),
-              fades: Object.entries({ incoming, outgoing }).flatMap(([layer, node]) =>
-                (node?.getAnimations() ?? []).map(({ startTime, playbackRate, effect }) => {
-                  // The visible fade: after any delay, through every iteration, at its real speed.
-                  const { delay, activeDuration } = effect.getComputedTiming();
-                  return {
-                    layer,
-                    start: startTime === null ? null : startTime + delay / playbackRate,
-                    duration: activeDuration / playbackRate,
-                  };
-                }),
-              ),
+              fades: window.__s16aFade.read({ incoming, outgoing }, window.__s16aFade.createdAt),
               ...place(rect),
             });
           }
@@ -331,10 +354,23 @@ async function armFeed(page, target) {
   );
 }
 
-// Times the fade from its own start. A frame's timestamp is when the browser scheduled it, so a
-// slow commit can leave the first one hundreds of milliseconds older than the fade it contains.
-// `beforeCommit` is when the last frame without the stories ran: one 60 Hz frame earlier if unknown.
+// Times the fade from when its animate() call began. A frame's timestamp is when the browser
+// scheduled it, so a slow commit can leave the first one hundreds of milliseconds older than the
+// fade it contains. `beforeCommit` is when the last frame without the stories ran: one 60 Hz frame
+// earlier if unknown.
 export function checkFadeTiming(frames, layers, beforeCommit = frames[0].time - 1000 / 60) {
+  // Defaults apply to an undefined field only, for callers that pass just `{ start, duration }`.
+  const whole = ({
+    layer,
+    start,
+    createdAt = start,
+    duration,
+    delay = 0,
+    endDelay = 0,
+    iterations = 1,
+    playbackRate = 1,
+  }) => ({ layer, createdAt, start, duration, delay, endDelay, iterations, playbackRate });
+  frames = frames.map((frame) => ({ ...frame, fades: frame.fades.map(whole) }));
   const first = frames[0];
   const completeAt = frames.findIndex(
     ({ incoming, outgoing }) => incoming === 1 && outgoing === null,
@@ -342,6 +378,7 @@ export function checkFadeTiming(frames, layers, beforeCommit = frames[0].time - 
   assert.ok(completeAt > 0, "the incoming layer reaches full opacity on its own");
   const complete = frames[completeAt];
   const sinceStart = first.fades.map(({ start }) => complete.time - start);
+  const sinceCreated = first.fades.map(({ createdAt }) => complete.time - createdAt);
   const measured = `: ${JSON.stringify({
     beforeCommit,
     first: first.time,
@@ -349,22 +386,39 @@ export function checkFadeTiming(frames, layers, beforeCommit = frames[0].time - 
     difference: complete.time - first.time,
     sinceStart,
     frames: frames.slice(0, completeAt + 1).map(({ time, now, fades }) => ({ time, now, fades })),
+    sinceCreated,
   })}`;
   assert.ok(
     first.fades.length === layers &&
       new Set(first.fades.map(({ layer }) => layer)).size === layers &&
       first.fades.every(
-        ({ start }) => start !== null && start >= beforeCommit && start <= first.now,
+        ({ createdAt, start }) =>
+          Number.isFinite(createdAt) &&
+          Number.isFinite(start) &&
+          beforeCommit <= start &&
+          beforeCommit <= createdAt &&
+          createdAt <= first.now &&
+          start <= first.now &&
+          Math.abs(createdAt - start) <= 40,
       ),
     `each layer's only fade starts with the commit${measured}`,
   );
   assert.ok(
-    frames.every(({ fades }) => fades.every(({ duration }) => duration === 200)),
+    frames.every(({ fades }) =>
+      fades.every(
+        (fade) =>
+          fade.duration === 200 &&
+          fade.delay === 0 &&
+          fade.endDelay === 0 &&
+          fade.iterations === 1 &&
+          fade.playbackRate === 1,
+      ),
+    ),
     `every fade is 200 ms long${measured}`,
   );
   // The frozen 200 ms oracle allows for two display frames around commit and removal.
   assert.ok(
-    sinceStart.every((elapsed) => Math.abs(elapsed - 200) <= 40),
+    [...sinceStart, ...sinceCreated].every((elapsed) => Math.abs(elapsed - 200) <= 40),
     `one 200 ms effect within frame resolution${measured}`,
   );
 }
@@ -719,6 +773,9 @@ async function runScene(browser, artifacts, label, fixture) {
       try {
         const { nextSnapshot, nextFiltered, nextCompanions } = await serve(context, fixture);
         await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+        await context.addInitScript(
+          `window.__s16aFade = { createdAt: (${installFadeClock})(), read: ${readLayerFades} };`,
+        );
         await context.addInitScript(
           (theme) => localStorage.setItem("credit-os:theme", theme),
           theme,
