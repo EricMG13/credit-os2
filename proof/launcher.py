@@ -142,21 +142,20 @@ def _custom_selectors(module: str, findings: str) -> str:
 
 
 def _carry_basis(findings: str, context: dict[str, Any]) -> str:
-    """The Bottom line paragraph ends in one Basis line citing every handoff sent but CP-0's (the
-    carry contract); items are appended to a Basis line the paragraph already ends with."""
+    """Cite each handoff except CP-0 in the first Key findings paragraph, or in Bottom line
+    when Key findings is absent. Extend the paragraph's final Basis line if one exists."""
     names = module_names(context.get("run", {}).get("pathway"))
     items = "; ".join(f"{names[code]} ({code})" for code in context["handoffs"] if code != "CP-0")
-    found = re.search(r"(### Bottom line\n+)(.+?)(?=\n\n|\Z)", findings, re.DOTALL)
+    heading = "Key findings" if "### Key findings" in findings.splitlines() else "Bottom line"
+    found = re.search(rf"(?ms)^### {heading}\n+(.+?)(?=\n\n|\Z)", findings)
     if not items or found is None:
         return findings
-    paragraph = found[2]
-    last = paragraph.rpartition("\n")[2]
-    joined = (
-        f"{paragraph.removesuffix('.')}; {items}"
-        if last.startswith("Basis: ")
-        else f"{paragraph}\nBasis: {items}"
-    )
-    return findings[: found.start(2)] + joined + findings[found.end(2) :]
+    paragraph = found[1]
+    if paragraph.rpartition("\n")[2].lstrip().startswith("Basis: "):
+        joined = f"{paragraph.removesuffix('.')}; {items}"
+    else:
+        joined = f"{paragraph}\nBasis: {items}"
+    return findings[: found.start(1)] + joined + findings[found.end(1) :]
 
 
 def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -> str:
