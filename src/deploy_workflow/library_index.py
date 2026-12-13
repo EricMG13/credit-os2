@@ -42,6 +42,7 @@ from typing import Any
 from urllib.parse import quote
 
 from deploy_vii.contracts import Run
+from deploy_vii.registry import is_audit_id
 from deploy_workflow.credit_os_chips import PATHWAY_MODULE_NAMES
 from deploy_workflow.derived import derived
 from deploy_workflow.model.record import CallRecord
@@ -607,7 +608,7 @@ def assessment_scope(workflow: Mapping[str, Any], delivered: Mapping[str, Any]) 
     if not isinstance(instructions, dict) or not requested <= instructions.keys():
         return "unverified"
     selection = workflow.get("selection")
-    planned = set(instructions)
+    planned = {module for module in instructions if not is_audit_id(module)}
     required = planned - comparison
     if workflow["run"].get("pathway") == "custom":
         return _custom_scope(workflow, required, modules, planned)

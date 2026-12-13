@@ -1,11 +1,4 @@
-"""The check of a CP-5 per-module audit (D653, D-A11).
-
-An audit answers with a `### Audit findings` table `| # | Severity | Finding | Quoted text |`;
-`Critical` and `Major` are fault grades. A limitation the audited module declared in its
-`### Limitations` list is never a fault, so a fault-graded row whose quoted text lies inside one of
-those items is rejected, naming the limitation. The check runs only on a task whose instructions
-carry `MARKER`: no marker, no check.
-"""
+"""Validate marked CP-5 audit tables and reject fault grades on declared limitations (D653)."""
 
 from __future__ import annotations
 
@@ -18,7 +11,10 @@ FAULTS = frozenset({"critical", "major"})
 GRADES = FAULTS | {"minor"}
 _SECTION = re.compile(r"^###\s+(.+?)\s*$")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
+_NO_LIMITATION = re.compile(r"none|no (?:material )?limitations|none identified|not applicable|n/a")
+_WORD = re.compile(r"(?<!\S)\S*\w\S*")
 _CELL = re.compile(r"(?<!\\)\|")
+_RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
 
 def is_audit(task: HandoffTask) -> bool:
@@ -26,11 +22,10 @@ def is_audit(task: HandoffTask) -> bool:
     return MARKER in task.instructions.decode("utf-8", errors="replace")
 
 
-def _section(text: str, heading: str) -> list[str]:
-    """The lines under the first ``### heading`` up to the next ``##`` or ``###`` heading."""
+def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
     lines, found = [], False
     for line in text.splitlines():
-        if found and (line.startswith("## ") or _SECTION.match(line)):
+        if found and not to_end and (line.startswith("## ") or _SECTION.match(line)):
             break
         if found:
             lines.append(line)
@@ -41,31 +36,40 @@ def _section(text: str, heading: str) -> list[str]:
 
 
 def _flat(text: str) -> str:
-    return " ".join(text.replace("`", "").replace("*", "").split()).strip("\"'“”‘’ ").casefold()
+    text = _ITEM.sub(r"\1", text.strip("\"'“”‘’ ")).replace("`", "").replace("*", "")
+    return " ".join(text.split()).strip("\"'“”‘’ ").rstrip(".!?…").casefold()
 
 
 def limitations(handoff: str) -> list[str]:
-    """The items of the handoff's `### Limitations` list, each on one line."""
+    """The bullets and prose paragraphs of the handoff's `### Limitations` section."""
     items: list[str] = []
+    starts_item = True
     for line in _section(handoff, "Limitations"):
-        if match := _ITEM.match(line):
-            items.append(match.group(1))
-        elif items and line.strip():
-            items[-1] += " " + line.strip()  # a wrapped item
-    return items
+        line = line.strip()
+        if not line or line.casefold().startswith("basis:"):
+            starts_item = True
+        elif starts_item or _ITEM.match(line):
+            items.append(_ITEM.sub(r"\1", line))
+            starts_item = False
+        else:
+            items[-1] += " " + line
+    return [item for item in items if not _NO_LIMITATION.fullmatch(_flat(item))]
+
+
+def _cells(row: str) -> list[str]:
+    cells = _CELL.split(row)
+    return [] if cells[0] or cells[-1] else [cell.strip() for cell in cells[1:-1]]
 
 
 def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
     """The issues of ``audit``, an audit of the handoff ``audited``; empty when it is accepted."""
-    rows = [line for line in _section(audit, "Audit findings") if line.lstrip().startswith("|")]
-    if not rows:
-        return (
-            "Write `### Audit findings` as the table `| # | Severity | Finding | Quoted text |`.",
-        )
+    rows = [line.strip() for line in _section(audit, "Audit findings", to_end=True) if line.strip()]
+    if len(rows) < 2 or len(_cells(rows[0])) != 4 or not _RULE.fullmatch(rows[1]):
+        return ("Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`.",)
     declared = [(item, _flat(item)) for item in limitations(audited)]
     issues: list[str] = []
     for row in rows[2:]:  # the header and its rule
-        cells = [c.strip() for c in _CELL.split(row.strip())[1:-1]]
+        cells = _cells(row)
         if len(cells) != 4:
             issues.append(f"Audit finding row `{row.strip()[:60]}` needs four cells.")
             continue
@@ -77,22 +81,20 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
     return tuple(issues)
 
 
-def _fault_issues(
-    number: str, grade: str, quote: str, declared: list[tuple[str, str]]
-) -> list[str]:
-    if not _flat(quote):
+def _fault_issues(number: str, grade: str, quote: str, limits: list[tuple[str, str]]) -> list[str]:
+    quoted = _flat(quote)
+    if not quoted:
         return [f"Finding {number} is graded {grade} and must quote the text it faults."]
     return [
         f"Finding {number} is graded {grade} but quotes a limitation the audited module declared "
         f"({item[:120]}): a declared limitation is never a fault; grade it Minor or drop it."
-        for item, flat in declared
-        if _flat(quote) in flat
+        for item, flat in limits
+        if quoted in flat or (flat in quoted and len(_WORD.findall(flat)) >= 5)
     ]
 
 
 def judged(task: HandoffTask, response: bytes) -> tuple[str, ...]:
-    """The issues of ``response`` to the audit task ``task``, which is sent one handoff: the
-    audited module's."""
+    """Check the response against the task's one audited handoff."""
     try:
         text = response.decode("utf-8")
     except UnicodeDecodeError:
