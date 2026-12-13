@@ -100,6 +100,7 @@ async function serve(context, { files, html }) {
     ["/connected/signal/run-changes", { portfolios: [], runChanges: [], covenantQuickFilters: [] }],
   ]);
   let snapshot;
+  let companions;
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     assert.equal(url.origin, origin, "the fixture uses same-origin requests only");
@@ -130,6 +131,10 @@ async function serve(context, { files, html }) {
         json: { cards, total_matching: cards.length, lanes_status: { archive: "searched" } },
       });
     }
+    if (url.pathname === "/connected/signal/run-changes") {
+      await companions;
+      return route.fulfill({ json: reads.get(url.pathname) });
+    }
     if (reads.has(url.pathname)) return route.fulfill({ json: reads.get(url.pathname) });
     const file = files.get(url.pathname);
     if (file) {
@@ -147,6 +152,11 @@ async function serve(context, { files, html }) {
     nextSnapshot() {
       const pending = Promise.withResolvers();
       snapshot = pending.promise;
+      return pending.resolve;
+    },
+    nextCompanions() {
+      const pending = Promise.withResolvers();
+      companions = pending.promise;
       return pending.resolve;
     },
     nextFiltered(window) {
@@ -203,8 +213,21 @@ async function armFeed(page, grid) {
       const shifts = [];
       const observer = new PerformanceObserver((list) => shifts.push(...list.getEntries()));
       observer.observe({ type: "layout-shift" });
-      // Start the shared detector at the React commit, before the next animation frame.
+      // The filtered feed sits in a tab panel whose top is set by the controls above it.
+      const panel = grid.closest('[role="tabpanel"]');
+      const place = (rect) => {
+        if (!panel) return { offset: null, panelTop: null, aboveBottom: null };
+        const panelTop = panel.getBoundingClientRect().top;
+        const above = panel.previousElementSibling;
+        return {
+          offset: rect.top - panelTop,
+          panelTop,
+          aboveBottom: above ? above.getBoundingClientRect().bottom : null,
+        };
+      };
       const before = grid.getBoundingClientRect();
+      const beforePlace = place(before);
+      // Start the shared detector at the React commit, before the next animation frame.
       const enterLayer = () => grid.querySelector(':scope > [data-motion=""]');
       const committed = new MutationObserver(() => {
         if (!enterLayer()?.querySelector("article")) return;
@@ -231,12 +254,22 @@ async function armFeed(page, grid) {
               height: rect.height,
               top: rect.top,
               count: grid.querySelectorAll(`:scope > ${leaving}`).length,
+              ...place(rect),
             });
           }
+          const entries = [...shifts, ...observer.takeRecords()];
           return {
-            before: { height: before.height, top: before.top },
+            before: { height: before.height, top: before.top, ...beforePlace },
             frames,
-            shifts: [...shifts, ...observer.takeRecords()].map(({ value }) => value),
+            shifts: entries.map(({ value }) => value),
+            // A source detached by then (the removed leaving layer) has a null node.
+            sources: entries.flatMap((entry) =>
+              entry.sources.map(({ node, previousRect, currentRect }) => ({
+                inPanel: node && panel ? panel.contains(node) : null,
+                top: previousRect.y,
+                dy: currentRect.y - previousRect.y,
+              })),
+            ),
           };
         } finally {
           committed.disconnect();
@@ -249,7 +282,7 @@ async function armFeed(page, grid) {
 }
 
 async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
-  const { before, frames, shifts } = await page.evaluate(() => window.s16aTrace);
+  const { before, frames, shifts, sources } = await page.evaluate(() => window.s16aTrace);
   assert.equal(frames.length, 30, "sampled the feed commit and subsequent frames");
   assert.ok(
     frames.every(({ count }) => count <= 1),
@@ -266,7 +299,18 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       ),
       "the filtered feed reserves the taller layer for the overlap and then fits the results",
     );
-    assert.equal(first.top, before.top, "the filtered feed keeps its position across the commit");
+    // The base app's "N matching" status row mounts above the tab panel with the results, so the
+    // viewport top is not the swap's. The swap keeps the feed's place in its panel.
+    assert.notEqual(before.offset, null, "the filtered feed is measured inside its tab panel");
+    assert.ok(
+      frames.every(({ offset }) => offset === before.offset),
+      "the filtered feed keeps its position in the tab panel across the commit",
+    );
+    assert.equal(
+      first.panelTop - before.panelTop,
+      first.aboveBottom - before.aboveBottom,
+      "the tab panel moves only with the controls above it",
+    );
   }
   if (reduce) {
     assert.ok(
@@ -300,7 +344,21 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       "one 200 ms effect within frame resolution",
     );
   }
-  assert.deepEqual(shifts, [], "the loading swap has no layout-shift entries");
+  if (checkReservedSpace) {
+    // The controls above may move the whole panel, and content below the cell moves with the
+    // cell's height, which the reserved-space check above pins frame by frame. Nothing else in
+    // the panel, the cell's own layers included, may shift.
+    const panelShift = first.panelTop - before.panelTop;
+    const cellBottom = before.top + before.height;
+    assert.ok(
+      sources.every(
+        ({ inPanel, top, dy }) => inPanel === false || dy === panelShift || top >= cellBottom,
+      ),
+      "the filtered loading swap shifts nothing in its tab panel apart from the cell's growth",
+    );
+  } else {
+    assert.deepEqual(shifts, [], "the loading swap has no layout-shift entries");
+  }
   assert.equal(await page.getByRole("region", { name: "Stories" }).count(), 0);
   const probe = await page.evaluate(async () => ({
     ...(await window.s16aProbe),
@@ -310,7 +368,7 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
   assert.ok(probe.settled);
   assert.deepEqual(probe.atRest, []);
   if (reduce) assert.equal(reducedState(probe), "still");
-  return { before, frames, shifts, probeFrames: probe.frames, csp: probe.diagnostics.csp };
+  return { before, frames, shifts, sources, probeFrames: probe.frames, csp: probe.diagnostics.csp };
 }
 
 async function measureFeed(page, release, reduce, options) {
@@ -514,9 +572,14 @@ async function componentProof(page) {
   return trace;
 }
 
-export async function checkSignalS16a(browser, artifacts, label = "chromium") {
+export async function checkSignalS16a(launch, artifacts, label = "chromium") {
   const fixture = await fixtureBuild();
-  return runScene(browser, artifacts, label, fixture);
+  const browser = await launch();
+  try {
+    return await runScene(browser, artifacts, label, fixture);
+  } finally {
+    await browser.close();
+  }
 }
 
 async function runScene(browser, artifacts, label, fixture) {
@@ -534,7 +597,7 @@ async function runScene(browser, artifacts, label, fixture) {
         recordVideo: record ? { dir: artifacts } : undefined,
       });
       try {
-        const { nextSnapshot, nextFiltered } = await serve(context, fixture);
+        const { nextSnapshot, nextFiltered, nextCompanions } = await serve(context, fixture);
         await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
         await context.addInitScript(
           (theme) => localStorage.setItem("credit-os:theme", theme),
@@ -542,8 +605,15 @@ async function runScene(browser, artifacts, label, fixture) {
         );
         const page = await context.newPage();
         const release = nextSnapshot();
+        // The frame reads the run-changes rail only after it mounts. Hold that read until the
+        // first-load swap is measured, so the trace sees the swap alone, then require the rail.
+        const releaseCompanions = nextCompanions();
         await startFeed(page);
         const signal = await measureFeed(page, release, reduce);
+        const rail = page.getByRole("complementary", { name: "Recent run changes" });
+        assert.equal(await rail.count(), 0, "the held rail read lands after the measured swap");
+        releaseCompanions();
+        await rail.waitFor();
         const filtered = await measureFeed(
           page,
           await startFiltered(page, nextFiltered, "1Y"),
