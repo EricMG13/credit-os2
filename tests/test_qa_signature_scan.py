@@ -434,7 +434,8 @@ def test_newer_request_folder_wins_over_higher_attempt_in_stale_folder(run_copy:
     import os
 
     old = next(run_copy.glob("requests/CP-2/*"))
-    new = old.with_name("f" * 64)
+    new = old.with_name("0" * 64)
+    assert new < old
     shutil.copytree(old, new)
     for attempt in (2, 3):
         shutil.copyfile(old / "1.request.json", old / f"{attempt}.request.json")
