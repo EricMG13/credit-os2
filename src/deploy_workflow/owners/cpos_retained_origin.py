@@ -1,0 +1,87 @@
+"""Check replay sources against the pinned request that produced the retained answer."""
+
+import hashlib
+import json
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from pydantic import TypeAdapter
+
+from deploy_vii.contracts import Hash
+from deploy_workflow.changes import PACK_NAME, PRIOR_PREFIX
+from deploy_workflow.handoff_contract import SignalAuthorityRevoked
+from deploy_workflow.handoff_delivery import HandoffInput
+from deploy_workflow.intel.news_pack import NEWS_PACK_VIEW_NAME, module_sources
+
+if TYPE_CHECKING:
+    from deploy_workflow.owners.cpos import RetainedHandoff
+
+
+_SOURCE_HASHES = TypeAdapter(dict[str, Hash])
+
+
+def _origin_sources(
+    base: Path,
+    module_id: str,
+    pin: HandoffInput | None,
+    read_pin: Callable[[Path, HandoffInput, str], bytes],
+) -> dict[str, str]:
+    error = f"cpos_retained_origin: {module_id}"
+    if pin is None:
+        raise ValueError(error)
+    try:
+        record = json.loads(read_pin(base, pin, module_id))
+    except (OSError, ValueError, RecursionError, SignalAuthorityRevoked) as exc:
+        raise ValueError(f"{error}: invalid request pin or JSON") from exc
+    if not isinstance(record, dict) or record.get("module_id") != module_id:
+        raise ValueError(f"{error}: request module does not match")
+    try:
+        return _SOURCE_HASHES.validate_python(record.get("sources"), strict=True)
+    except ValueError as exc:
+        raise ValueError(f"{error}: sources must map names to SHA-256 hashes") from exc
+
+
+def _compare_sources(module_id: str, origin: Mapping[str, str], current: Mapping[str, str]) -> None:
+    if origin != current:
+        names = sorted(
+            name for name in origin.keys() | current.keys() if origin.get(name) != current.get(name)
+        )
+        raise ValueError(f"cpos_retained_sources: {module_id}: {', '.join(names)}")
+
+
+def verify_origins(
+    base: Path,
+    source_pins: Mapping[str, HandoffInput],
+    retained: Mapping[str, "RetainedHandoff"],
+    read_pin: Callable[[Path, HandoffInput, str], bytes],
+) -> dict[str, dict[str, str]]:
+    """Check the pinned sources before dispatch and keep each complete origin for dispatch."""
+    non_prior = {
+        name: pin.sha256 for name, pin in source_pins.items() if not name.startswith(PRIOR_PREFIX)
+    }
+    source_hashes = set(non_prior.values())
+    for module_id, answer in retained.items():
+        if answer.sha256 in source_hashes:
+            raise ValueError(f"cpos_retained_self_source: {module_id}")
+
+    origins = {}
+    for module_id, answer in retained.items():
+        origin = _origin_sources(base, module_id, answer.origin_request, read_pin)
+        static_origin = {
+            name: digest
+            for name, digest in origin.items()
+            if not name.startswith(PRIOR_PREFIX) and name not in {PACK_NAME, NEWS_PACK_VIEW_NAME}
+        }
+        _compare_sources(module_id, static_origin, module_sources(non_prior, module_id))
+        origins[module_id] = origin
+    return origins
+
+
+def verify_dispatch_sources(
+    module_id: str, origins: Mapping[str, Mapping[str, str]], sources: Mapping[str, bytes]
+) -> None:
+    """Include any comparison pack or News Pack view generated for this dispatch."""
+    if module_id in origins:
+        current = {name: hashlib.sha256(raw).hexdigest() for name, raw in sources.items()}
+        _compare_sources(module_id, origins[module_id], current)

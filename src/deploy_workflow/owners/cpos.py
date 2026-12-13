@@ -109,6 +109,7 @@ from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.owners import cpos_forecast, cpos_history, cpos_launch_methods
 from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
+from deploy_workflow.owners.cpos_retained_origin import verify_dispatch_sources, verify_origins
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
@@ -143,8 +144,9 @@ NOT_PRODUCED = "changes: not produced \u2014 "
 class RetainedHandoff(HandoffInput):
     """A prior checked answer and the exact source/upstream context it may be reused with."""
 
-    source_hashes: dict[str, Hash]
+    source_hashes: dict[str, Hash]  # Legacy manifest field. Replay uses the pinned request.
     upstream: dict[str, Hash]
+    origin_request: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
     review: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
     signal_authority: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
     provenance_schema: str | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -417,14 +419,31 @@ def _is_confined_child(parent: Path, child: Path) -> bool:
         return False
 
 
-def _read_verified_pin(base: Path, spec: HandoffInput, label: str) -> bytes:
-    path = base / spec.path
+def _read_verified_pin(
+    base: Path, spec: HandoffInput, label: str, *, no_symlink_walk: bool = False
+) -> bytes:
+    path = _check_no_symlink_walk(base, spec.path) if no_symlink_walk else base / spec.path
     if not _is_plain_file(path):
         raise ValueError(f"cpos_input_changed: {label}")
     raw = path.read_bytes()
     if _sha(raw) != spec.sha256:
         raise ValueError(f"cpos_input_changed: {label}")
     return raw
+
+
+def _retained_origins(
+    base: Path, request: HandoffPlan, directory: Path
+) -> dict[str, dict[str, str]]:
+    if not request.retained_handoffs or (
+        directory.exists() and _recorded_delivery(directory) is not None
+    ):
+        return {}
+    return verify_origins(
+        base,
+        request.sources,
+        request.retained_handoffs,
+        partial(_read_verified_pin, no_symlink_walk=True),
+    )
 
 
 def _has_key_recursive(obj: object, key: str) -> bool:
@@ -877,7 +896,7 @@ def _compaction_flag(response: Path) -> dict[str, str | int | bool]:
         return {}
     try:
         before = json.loads(note.read_bytes()).get("tokens_before")
-    except (OSError, ValueError, AttributeError) as error:
+    except (OSError, ValueError, AttributeError, RecursionError) as error:
         log.warning(
             "compaction note %s is unreadable (%s); the module is still flagged", note, error
         )
@@ -885,6 +904,18 @@ def _compaction_flag(response: Path) -> dict[str, str | int | bool]:
     if isinstance(before, int) and not isinstance(before, bool):
         return {"written_after_compaction": True, "compaction_tokens_before": before}
     return {"written_after_compaction": True}
+
+
+def _delivery_compaction(
+    directory: Path, selected: Mapping[str, str], modules: Sequence[str]
+) -> dict[str, int | None]:
+    records: dict[str, int | None] = {}
+    for module in modules:
+        flag = _compaction_flag(directory / selected[module])
+        if flag:
+            before = flag.get("compaction_tokens_before")
+            records[module] = before if isinstance(before, int) else None
+    return records
 
 
 def review_line(module: str, tokens_before: int | None) -> str:
@@ -1083,6 +1114,7 @@ class _ModuleLoop:
     on_handoff: Callable[[HandoffTask, bytes], None] | None
     events: Path | None
     manifest_dir: Path | None = None
+    retained_origins: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     signal_authority_verifier: SignalAuthorityVerifier | None = None
     legacy_signal_origins: Mapping[str, LegacySignalOrigin] = field(default_factory=dict)
     prior_workspace: Path | None = None
@@ -1292,6 +1324,7 @@ class _ModuleLoop:
             _put(self.directory / "inputs" / _sha(pack), pack)
             self.changes = HandoffInput(path="inputs/" + _sha(pack), sha256=_sha(pack))
             task_sources = {**module_sources(self.sources, module_id), PACK_NAME: pack}
+        verify_dispatch_sources(module_id, self.retained_origins, task_sources)
         admitted = upstream_sig.union(view_res.admitted_signal) if view_res else upstream_sig
         task_proceed = proceed
         if admitted.items:
@@ -1921,6 +1954,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         raise ValueError("cpos_instructions: exactly one pinned instruction per analytical module")
     if set(request.retained_handoffs) - set(ordered):
         raise ValueError("cpos_retained_inputs: handoff names must be selected analytical modules")
+    retained_origins = _retained_origins(manifest.parent, request, directory)
     sources = _pinned_inputs(manifest.parent, request.sources)
     instructions = _pinned_inputs(manifest.parent, request.instructions)
     retained = _pinned_inputs(manifest.parent, request.retained_handoffs)
@@ -1928,10 +1962,6 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     # Run tdg-all-001 (2026-11-10) sent every earlier handoff: CP-5's first request was 1 MB.
     producers = dependencies(ordered)
     _refuse_decided_stale(ordered, producers, request.retained_handoffs)
-    source_hashes = {name: _sha(raw) for name, raw in sources.items()}
-    for module_id, retained_spec in request.retained_handoffs.items():
-        if retained_spec.source_hashes != source_hashes:
-            raise ValueError(f"cpos_retained_sources: {module_id}")
     for raw in instructions.values():
         raw.decode("utf-8")
     model_inputs = {} if request.model is None else dict(request.model.extra_handoffs)
@@ -2001,6 +2031,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             on_handoff,
             events,
             manifest_dir=manifest.parent,
+            retained_origins=retained_origins,
             signal_authority_verifier=verifier,
             legacy_signal_origins=legacy_origins,
             prior_workspace=prior_workspace,
@@ -2055,12 +2086,14 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         if events is not None:
             append_event(events, "delivery_started")
         aggregate_admitted = modules.aggregate_admitted(ordered)
+        delivered_modules = ordered if layout is not None else ("CP-1", "CP-1A", "CP-2")
         delivery_request = DeliveryRequest(
             run=request.run,
             handoffs={
                 m: HandoffInput(path=selected[m], sha256=_sha(handoffs[m]))
-                for m in (ordered if request.layout is not None else ("CP-1", "CP-1A", "CP-2"))
+                for m in delivered_modules
             },
+            module_compaction=_delivery_compaction(directory, selected, delivered_modules),
             layout=layout,
             forecast=forecast,
             history=forecast,  # a new run publishes the history record with its forecast
@@ -2759,6 +2792,8 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     request = HandoffPlan.model_validate_json(manifest.read_bytes())
     if request.execution != "live-provider":
         raise ValueError("cpos_live_mode: manifest must explicitly declare live-provider")
+    # A live executor writes state during construction, before run_handoffs takes over.
+    _retained_origins(manifest.parent, request, directory)
     environment = dict(os.environ if environ is None else environ)
     raw_legacy_origins = environment.pop(LEGACY_RESUME_ORIGINS_VARIABLE, "{}")
     legacy_origins = TypeAdapter(dict[str, LegacySignalOrigin]).validate_json(raw_legacy_origins)
