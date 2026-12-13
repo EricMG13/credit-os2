@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Expanding } from "@/components/kit/Expanding";
 
 /**
  * Table parts that stack into labelled blocks on a phone. Explicit roles keep the table's
@@ -31,17 +32,18 @@ export function Disclosure({
   children: ReactNode;
 }) {
   return (
-    <details
-      id={id}
-      tabIndex={-1}
-      open={open}
-      className="motion-none min-w-0 outline-none lg:col-span-12"
-    >
-      <summary className="flex min-h-8 cursor-pointer flex-wrap items-baseline gap-x-3 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11">
-        {title}
-        <span className="text-small font-normal text-text-secondary">{hint}</span>
-      </summary>
-      <div className="mt-4 grid min-w-0 grid-cols-1 gap-4">{children}</div>
-    </details>
+    <div id={id} tabIndex={-1} className="min-w-0 outline-none lg:col-span-12">
+      <Expanding
+        defaultOpen={open}
+        triggerClassName="min-h-8 w-full flex-wrap items-baseline gap-x-3 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11"
+        summary={
+          <>
+            {title} <span className="text-small font-normal text-text-secondary">{hint}</span>
+          </>
+        }
+      >
+        <div className="mt-4 grid min-w-0 grid-cols-1 gap-4">{children}</div>
+      </Expanding>
+    </div>
   );
 }

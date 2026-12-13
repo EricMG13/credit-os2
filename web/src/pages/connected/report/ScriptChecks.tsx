@@ -1,4 +1,6 @@
+import { useId, useState } from "react";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
+import { ExpandingPanel } from "@/components/kit/Expanding";
 import { StatsStrip } from "@/components/kit/StatsStrip";
 import { ChevronDown, FileSearch02 } from "@untitledui/icons";
 import { moduleName } from "../api";
@@ -34,35 +36,48 @@ function OutcomeGroup({
   count: number;
   pathway?: string | null;
 }) {
-  const open = status === "not checked" ? false : status === "agreed" ? count <= OPEN_AGREED : true;
+  const open = status !== "not checked" && (status !== "agreed" || count <= OPEN_AGREED);
+  const [expanded, setExpanded] = useState(open);
+  const panelId = useId();
+  const hintId = status === "not checked" ? `${panelId}-hint` : undefined;
   const held = modules.flatMap(([id, outcomes]) => {
     const own = outcomes.filter((outcome) => outcome.status === status);
     return own.length > 0 ? [[id, own] as const] : [];
   });
   return (
-    <section className="min-w-0">
-      <details
-        className="motion-none cs-mod-well group rounded-ds-md border border-border-hairline"
-        open={open}
-      >
-        <summary className="flex min-h-8 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 max-[480px]:min-h-11">
-          <h4 className="cs-severity-ink text-h4 font-medium text-text-primary">
-            <CheckStatusMark status={status} glyphOnly />
-            <span>
-              {status} · {count}
+    <section className="cs-mod-well min-w-0 rounded-ds-md border border-border-hairline">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
+        <h4 className={hintId ? undefined : "w-full"}>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={panelId}
+            aria-describedby={hintId}
+            onClick={() => {
+              setExpanded((current) => !current);
+            }}
+            className="group flex min-h-8 w-full cursor-pointer items-center gap-3 rounded-ds-md text-left outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
+          >
+            <span className="cs-severity-ink text-h4 font-medium text-text-primary">
+              <CheckStatusMark status={status} glyphOnly />
+              <span>
+                {status} · {count}
+              </span>
             </span>
-          </h4>
-          {status === "not checked" && (
-            <span className="text-small text-text-secondary">
-              {count === 1 ? "1 item" : `${String(count)} items`} without a completed script check;
-              the reason for each is inside
-            </span>
-          )}
-          <ChevronDown
-            className="ml-auto size-4 shrink-0 text-text-tertiary group-open:rotate-180"
-            aria-hidden="true"
-          />
-        </summary>
+            <ChevronDown
+              className="ml-auto size-4 shrink-0 text-text-tertiary group-aria-expanded:rotate-180"
+              aria-hidden="true"
+            />
+          </button>
+        </h4>
+        {hintId && (
+          <p id={hintId} className="text-small text-text-secondary">
+            {count === 1 ? "1 item" : `${String(count)} items`} without a completed script check;
+            the reason for each is inside
+          </p>
+        )}
+      </div>
+      <ExpandingPanel id={panelId} open={expanded} onOpenChange={setExpanded}>
         <div className="grid gap-5 px-4 pb-4">
           {held.map(([id, own]) => (
             <div className="grid min-w-0 gap-1" key={id}>
@@ -75,7 +90,7 @@ function OutcomeGroup({
             </div>
           ))}
         </div>
-      </details>
+      </ExpandingPanel>
     </section>
   );
 }
