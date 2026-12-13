@@ -44,13 +44,7 @@ function show(record: ScriptCheckRecord, target = "checks/CP-1") {
   } as unknown as PublishedRun;
   const snapshot = { workspace: { runs: {} }, chips: {} } as unknown as Snapshot;
   render(
-    <ReportEvidence
-      snapshot={snapshot}
-      run={run}
-      entries={[]}
-      target={target}
-      mode="synthetic"
-    />,
+    <ReportEvidence snapshot={snapshot} run={run} entries={[]} target={target} mode="synthetic" />,
   );
 }
 

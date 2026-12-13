@@ -174,7 +174,9 @@ export function EvidenceTrust({
               label: "checks passed",
               value: ran.length
                 ? `${String(passed.length)} of ${String(ran.length)}`
-                : present ? "None recomputed" : "No checks run",
+                : present
+                  ? "None recomputed"
+                  : "No checks run",
             },
             ...(present ? [{ label: "columns present", value: String(present) }] : []),
           ]}

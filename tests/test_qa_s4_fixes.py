@@ -17,20 +17,28 @@ def test_only_a_blocked_producer_excuses_a_repeated_limitation(status: str, expe
 
 
 @pytest.mark.parametrize(
-    ("old", "new"),
+    ("old", "new", "expected"),
     [
-        ("47m EUR and 47m USD", "USD 47m"),
-        ("47m EUR", "47m USD"),
-        ("EUR 47m", "USD 47m"),
-        ("USD 47m", "USD (47m)"),
-        ("USD 47m", "USD 47bn"),
-        ("3.5%", "3.5x"),
-        ("5 March 2027", "5 March 2028"),
-        ("| 47 | x |", "| 47m | x |"),
+        ("47m EUR and 47m USD", "USD 47m", ["EUR 47m"]),
+        ("47m EUR", "47m USD", ["EUR 47m"]),
+        ("EUR 47m", "USD 47m", ["EUR 47m"]),
+        ("USD 47m", "USD (47m)", ["USD 47m"]),
+        ("USD 47m", "USD 47bn", ["USD 47m"]),
+        ("3.5%", "3.5x", ["3.5%"]),
+        ("5 March 2027", "5 March 2028", ["5 March 2027"]),
+        ("| 47 | x |", "| 47m | x |", ["47"]),
+        ("12.5 months and USD 47m", "USD 12.5m and USD 47m", ["12.5"]),
+        ("| USD 500m, EUR 1,000 |", "| USD 500m, EUR 1,000m |", ["EUR 1,000"]),
+        ("| USD 500m, USD 1,000 |", "| USD 500m, USD 1,000m |", ["USD 1,000"]),
+        ("| 60% EUR debt |", "| 60% of debt is in EUR |", []),
+        ("24.5% IRR", "24.5% on an internal rate of return basis", []),
+        ("| `196 - 150` |", "| 46 |", ["150"]),
+        ("| 3813, 4173, FY2024 USD million |", "| USD 3813m |", ["4173"]),
+        ("| USD 4m and 5m |", "| USD 4m and EUR 5m |", ["5m"]),
     ],
 )
-def test_changed_or_removed_value_is_reported(old: str, new: str) -> None:
-    assert len(lost_values(old, new)) == 1
+def test_repair_reports_exact_removed_values(old: str, new: str, expected: list[str]) -> None:
+    assert [entry["value"] for entry in lost_values(old, new)] == expected
 
 
 @pytest.mark.parametrize(
