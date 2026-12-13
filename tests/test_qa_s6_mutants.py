@@ -4,9 +4,10 @@ Spans are FY2026 to FY2028, April to March. Expected values are stated here, not
 """
 
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pytest
+from pydantic import ValidationError
 
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast
@@ -21,6 +22,7 @@ from tests.test_qa_s6_facilities import (
     _exact,
     _facilities,
     _old_facilities,
+    _reference,
     _task,
     _with,
 )
@@ -48,11 +50,29 @@ def _facility(**changes: object) -> Facility:
     return Facility(**{**terms, **changes})
 
 
-def test_an_expiring_facility_without_undrawn_is_refused_in_full_words() -> None:
-    with pytest.raises(
-        ValueError, match="expires but states no undrawn commitment; missing is not zero"
-    ):
-        _facility(treatment="expires", balance="0", undrawn=None)
+@pytest.mark.parametrize("undrawn", [None, "0"])
+def test_an_expiring_facility_requires_positive_undrawn_in_full_words(undrawn: str | None) -> None:
+    with pytest.raises(ValidationError) as error:
+        _facility(treatment="expires", balance="0", undrawn=undrawn)
+    (issue,) = error.value.errors()
+    assert issue["msg"] == (
+        "Value error, facility Notes expires and must state an undrawn commitment above 0"
+    )
+
+
+def test_an_expiring_facility_can_remove_one_unit_of_undrawn() -> None:
+    expiring = _facility(treatment="expires", balance="0", undrawn="1")
+    assert schedule([expiring], SPANS).removed_undrawn == (D(0), D(1), D(1))
+
+
+def test_a_treatment_without_a_maturity_says_where_the_debt_stays() -> None:
+    with pytest.raises(ValidationError) as error:
+        _facility(maturity=None)
+    (issue,) = error.value.errors()
+    assert issue["msg"] == (
+        "Value error, facility Notes states treatment repaid but no maturity. "
+        "Leave it out of `facilities` so its debt stays in base debt."
+    )
 
 
 def test_an_expiring_facility_with_a_drawn_balance_is_refused_in_full_words() -> None:
@@ -68,11 +88,25 @@ def test_a_treatment_without_spans_is_refused_naming_the_facility() -> None:
         schedule([_facility()])
 
 
-def test_a_repaid_maturity_before_the_forecast_is_refused_in_full_words() -> None:
-    with pytest.raises(
-        ValueError, match="before the first forecast year; it is not a repayment of the forecast"
-    ):
-        schedule([_facility(maturity="2026-03-31")], SPANS)
+@pytest.mark.parametrize(
+    ("balance", "undrawn", "affected"),
+    [
+        ("100", "0", "`base.debt`"),
+        ("1", "1", "`base.debt` or `base.undrawn`"),
+        ("0", "20", "`base.undrawn`"),
+        ("0", None, "`base.debt`"),
+    ],
+)
+def test_a_repaid_maturity_before_the_forecast_is_refused_in_full_words(
+    balance: str, undrawn: str | None, affected: str
+) -> None:
+    with pytest.raises(ValueError) as error:
+        schedule([_facility(maturity="2026-03-31", balance=balance, undrawn=undrawn)], SPANS)
+    assert str(error.value) == (
+        "facility Notes states `repaid` at maturity 2026-03-31, before the first forecast year. "
+        f"Leave it out of `facilities`; if {affected} still counts it, state that operand as "
+        "missing, with that reason."
+    )
 
 
 def test_year_index_places_the_last_day_of_a_span_in_that_span() -> None:
@@ -84,6 +118,14 @@ def test_year_index_places_the_last_day_of_a_span_in_that_span() -> None:
 def test_a_repaid_facility_maturing_on_a_year_end_is_repaid_in_that_year() -> None:
     years = schedule([_facility(maturity="2027-03-31")], SPANS).rows[0]
     assert [(y.repaid, y.closing) for y in years] == [(D(100), D(0)), (D(0), D(0)), (D(0), D(0))]
+
+
+def test_schedule_and_totals_keep_precision_under_a_low_precision_caller() -> None:
+    facility = _facility(balance="123.45", maturity="2027-03-31")
+    with localcontext() as caller:
+        caller.prec = 3
+        totals = schedule([facility], SPANS).totals()
+    assert totals == ((D("6.1725"), D("123.45")), (D(0), D(0)), (D(0), D(0)))
 
 
 def test_an_empty_schedule_has_decimal_zero_totals_and_removals() -> None:
@@ -160,7 +202,9 @@ def test_the_treatment_issue_names_every_facility_in_block_order_in_full_words(
     assert issues == [
         (
             "Forecast inputs: facilities without a `treatment`: Term Loan A, Senior Notes. "
-            "State `repaid`, `refinanced` or `expires` for each, with its date in `maturity`."
+            "State `repaid`, `refinanced` or `expires` for each, with its date in `maturity`. "
+            "Leave out a facility whose maturity date CP-1 does not print: its debt stays "
+            "in base debt."
         )
     ]
 
@@ -198,15 +242,43 @@ def test_an_undrawn_not_printed_in_cp1_is_refused_naming_it() -> None:
         _exact(_with(2, undrawn="70"))
 
 
-def test_an_undrawn_removal_above_the_base_names_its_amounts_at_each_scale() -> None:
-    head = "^CP-2G: expiring or repaid facilities remove undrawn 60, more than base undrawn 50"
-    with pytest.raises(ValueError, match=head + "$"):
-        _exact(_with(2, undrawn="60"), cp1=_cp1(extra=(60,)))
-    divided = head + ", in USD millions after dividing by scale 1000$"
-    with pytest.raises(ValueError, match=divided):
-        thousands = _facilities(1000)
-        thousands[2]["undrawn"] = "60000"
-        _exact(thousands, k=1000, cp1=_cp1(1000, extra=(60,)))
+@pytest.mark.parametrize(
+    ("scale", "divided"), [(1, ""), (1000, ", in USD millions after dividing by scale 1000")]
+)
+def test_total_facility_undrawn_above_the_base_names_its_amounts_at_each_scale(
+    scale: int, divided: str
+) -> None:
+    facilities = _facilities(scale)
+    facilities[1]["undrawn"] = "10000" if scale == 1000 else "10"
+    with pytest.raises(ValueError) as error:
+        _exact(facilities, k=scale, cp1=_cp1(scale, extra=(10,)))
+    assert str(error.value) == (
+        "CP-2G: stated facility undrawn amounts total 60, more than base undrawn 50"
+        f"{divided}. State each facility's own amount, or null for one that base undrawn "
+        "does not count."
+    )
+
+
+def test_no_undrawn_removal_keeps_a_legacy_negative_base() -> None:
+    cp1 = _cp1().replace("| undrawn | 50 |", "| undrawn | -10 |")
+    exact = _exact(
+        _old_facilities(),
+        cp1=cp1,
+        undrawn={"amount": "-10", "reason": None, "row": "undrawn", "period": "FY2025"},
+    )
+    assert _reference(exact, "undrawn") == [D(-10), D(-10), D(-10)]
+
+
+def test_facility_balance_cap_uses_exact_arithmetic_under_a_low_precision_caller() -> None:
+    facilities = _with(0, balance="450.01")
+    cp1 = _cp1().replace("| Term Loan A | 300 |", "| Term Loan A | 450.01 |")
+    with localcontext() as caller:
+        caller.prec = 3
+        with pytest.raises(ValueError) as error:
+            _exact(facilities, cp1=cp1)
+    assert str(error.value) == (
+        "CP-2G: facility balances total 750.01, more than 1.25 times base debt 600; check the unit"
+    )
 
 
 def _published(facilities: list[dict[str, object]], cp1: str) -> dict[str, object]:
@@ -233,6 +305,21 @@ def test_debt_outside_the_facilities_below_one_is_still_a_scope_limit() -> None:
         "Debt of 0.5 is not in a stated facility; it bears interest at the analyst's assumed rate "
         "and is not repaid in this forecast."
     ) in exact["scope_limits"]  # type: ignore[operator]
+
+
+def test_facility_detail_keeps_a_fractional_overhang_under_a_low_precision_caller() -> None:
+    cp1 = _cp1().replace("| Senior Notes | 300 |", "| Senior Notes | 300.0001 |")
+    inputs = cpos_forecast.parse(_block(_with(1, balance="300.0001")), cp1)
+    assert inputs.facilities is not None
+    plan = schedule(inputs.facilities, cpos_forecast._spans(inputs))
+    with localcontext() as caller:
+        caller.prec = 3
+        detail, limits = cpos_forecast._facility_detail(inputs, inputs.facilities, plan)
+    assert detail["unallocated_debt"] == {"amount": "-0.0001", "reason": None}
+    assert (
+        "Stated facility balances exceed base debt by 0.0001; interest is computed on "
+        "the stated balances."
+    ) in limits
 
 
 def test_published_facilities_carry_a_floating_reference_rate_as_a_list() -> None:
@@ -266,14 +353,51 @@ def test_a_refinanced_facility_limit_is_exact_inside_and_before_the_forecast() -
     ]
 
 
-def test_an_expiry_before_the_forecast_removes_undrawn_from_the_first_year() -> None:
-    expired = _with(2, maturity=BEFORE_FORECAST)
-    assert _limit(expired, "Revolving") == [
+@pytest.mark.parametrize(
+    ("undrawn", "suffix"),
+    [
         (
-            f"Revolving Credit Facility expires on {BEFORE_FORECAST}; its undrawn 50 is removed "
-            "from accessible liquidity from FY2026."
+            None,
+            (
+                " No undrawn commitment is stated for it, so none is removed from accessible "
+                "liquidity."
+            ),
+        ),
+        ("0", ""),
+        ("20", " Its undrawn 20 leaves accessible liquidity from the end of FY2027."),
+    ],
+)
+def test_a_repaid_facility_limit_states_interest_and_the_undrawn_treatment(
+    undrawn: str | None, suffix: str
+) -> None:
+    facilities = _with(0, undrawn=undrawn)
+    facilities[2].update(treatment="refinanced", undrawn="30")
+    limits = _exact(facilities, cp1=_cp1(extra=(20, 30)))["scope_limits"]
+    assert [limit for limit in limits if "Term Loan A" in limit] == [
+        (
+            "Term Loan A is repaid at maturity 2027-09-30 (FY2027), as the forward credit model "
+            f"states; that year bears a full year's interest.{suffix}"
         )
     ]
+
+
+def test_an_expiring_facility_limit_names_undrawn_and_year_end() -> None:
+    assert _limit(_facilities(), "Revolving") == [
+        (
+            "Revolving Credit Facility expires on 2027-09-30; its undrawn 50 leaves accessible "
+            "liquidity from the end of FY2027."
+        )
+    ]
+
+
+def test_an_expiry_before_the_forecast_is_refused_in_full_words() -> None:
+    with pytest.raises(ValueError) as error:
+        _exact(_with(2, maturity=BEFORE_FORECAST))
+    assert str(error.value) == (
+        "facility Revolving Credit Facility states `expires` at maturity 2026-03-31, "
+        "before the first forecast year. Leave it out of `facilities`; if `base.undrawn` "
+        "still counts it, state that operand as missing, with that reason."
+    )
 
 
 def test_a_facility_without_a_maturity_or_past_the_horizon_does_not_hide_the_next_limit() -> None:
