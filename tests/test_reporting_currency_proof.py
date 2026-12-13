@@ -102,6 +102,7 @@ FACILITY = {
     "reference_rate": None,
     "annual_amortisation": None,
     "maturity": "2030-06-30",
+    "treatment": "refinanced",
 }
 
 
@@ -147,8 +148,15 @@ def forecast_block(code: str) -> str:
     }
     base["debt"] = {"amount": "1400", "reason": None, "row": "debt", "period": "FY2025"}
     facility = {k: v.format(code=code) if isinstance(v, str) else v for k, v in FACILITY.items()}
+    # The dated term loan has no scheduled amortisation within the forecast.
+    drivers = launched.case_drivers({**launched.PATHS, "debt_repayment": ("0",) * 3})
     return launched.forecast_block(
-        currency=code, scale=1, base=base, years=launched.AFTER_FY2025, facilities=[facility]
+        currency=code,
+        scale=1,
+        base=base,
+        years=launched.AFTER_FY2025,
+        base_drivers=drivers,
+        facilities=[facility],
     )
 
 

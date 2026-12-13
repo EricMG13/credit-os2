@@ -11,6 +11,7 @@ import types
 import typing
 from collections import Counter
 from contextlib import closing
+from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -5192,7 +5193,7 @@ RATIOS = {"total_leverage", "net_leverage", "coverage", "fcf_to_debt"}
 
 def forecast_block(**changes) -> str:
     inputs = {
-        "schema_version": "cpos-forecast-inputs/1",
+        "schema_version": "cpos-forecast-inputs/2",
         "base": {k: {"amount": v, "reason": None} for k, v in BASE.items()},
         "base_drivers": {
             name: {
@@ -5211,7 +5212,23 @@ def forecast_block(**changes) -> str:
         "scope_limits": ["Synthetic; not analytical review."],
         **changes,
     }
+    if inputs["schema_version"] == "cpos-forecast-inputs/2" and inputs["downside_shock"]:
+        drivers = {**inputs["base_drivers"], **(inputs.get("downside_drivers") or {})}
+        rate = drivers.get("interest_rate", {}).get("values", [None])[0]
+        debt = inputs["base"].get("debt", {}).get("amount")
+        if rate is not None and debt is not None:
+            interest = forward_interest(Fraction(debt), Fraction(rate), fixed_forecast_debt(inputs))
+            places = 1 if inputs.get("scale") == 1000 else 2
+            inputs["downside_shock"] = {
+                "rate_increase_base": f"{interest:.{places}f}",
+                **inputs["downside_shock"],
+            }
     return f"### Forecast inputs (machine-readable)\n\n```json\n{json.dumps(inputs)}\n```\n"
+
+
+def legacy_forecast_block(**changes) -> str:
+    """Inputs-only fixture for layer 1 and tests of pre-rows-contract publication."""
+    return forecast_block(schema_version="cpos-forecast-inputs/1", **changes)
 
 
 def forecast_answer(
@@ -5234,28 +5251,79 @@ def forecast_answer(
             text = text.replace("## Calculations", f"{cp1_block}\n## Calculations", 1)
         return text
     if context["module_id"] == "CP-2G" and block is not None:
-        return text.replace("## Calculations", f"{block}\n## Calculations", 1)
+        return with_forecast(text, block, cp2a="CP-2A" in context["handoffs"])
     return text
 
 
-def key_case(shock: dict | None, paths: dict = PATHS) -> list[dict[str, Fraction]]:
+def fixed_forecast_debt(
+    inputs: dict, *, require_constant: bool = False
+) -> tuple[Fraction, Fraction] | None:
+    """Read opening principal and coupon. The raw block builder also feeds refusal tests."""
+    facilities = inputs.get("facilities")
+    if facilities is None:
+        return None
+    if require_constant:
+        assert len(facilities) == 1, "forecast tables require exactly one stated facility"
+        (facility,) = facilities
+        assert facility.get("fixed_rate_pct") is not None and all(
+            facility.get(term) is None for term in ("reference_rate", "spread_pct", "floor_pct")
+        ), "forecast tables require a fixed-rate facility"
+        assert Fraction(facility.get("annual_amortisation") or 0) == 0, (
+            "forecast tables require a facility with no amortisation"
+        )
+        maturity = facility.get("maturity")
+        if maturity is not None:
+            assert date.fromisoformat(maturity) > max(
+                date.fromisoformat(year["end"]) for year in inputs["years"]
+            ), "forecast tables require a facility carried through the forecast"
+        else:
+            assert facility.get("treatment") is None, "facility treatment requires a maturity"
+    fixed = [f for f in facilities if f.get("fixed_rate_pct") is not None]
+    return (
+        sum((Fraction(f["balance"]) for f in fixed), Fraction(0)),
+        sum(
+            (Fraction(f["balance"]) * Fraction(f["fixed_rate_pct"]) / 100 for f in fixed),
+            Fraction(0),
+        ),
+    )
+
+
+def forward_interest(
+    debt: Fraction, rate: Fraction, fixed: tuple[Fraction, Fraction] | None
+) -> Fraction:
+    if fixed is None:
+        return debt * rate
+    principal, interest = fixed
+    return max(debt - principal, Fraction(0)) * rate + interest
+
+
+def key_case(
+    shock: dict | None,
+    paths: dict = PATHS,
+    *,
+    base: dict = BASE,
+    fixed: tuple[Fraction, Fraction] | None = None,
+) -> list[dict[str, Fraction]]:
     """The three forecast years from the stated inputs, in exact fractions."""
     p = {name: [Fraction(v) for v in values] for name, values in paths.items()}
     s, k = (
         (Fraction(shock["ebitda_decline"]), Fraction(shock["rate_increase"])) if shock else (0, 0)
     )
-    revenue, debt, cash, undrawn = Fraction(1000), Fraction(600), Fraction(100), Fraction(50)
+    revenue, debt, cash, undrawn = (
+        Fraction(base[k]) for k in ("revenue", "debt", "cash", "undrawn")
+    )
     years = []
     for t in range(3):
         revenue *= 1 + p["revenue_growth"][t]
         ebitda = revenue * p["ebitda_margin"][t] * (1 - s)
-        interest = debt * p["interest_rate"][t] * (1 + k)
+        interest = forward_interest(debt, p["interest_rate"][t], fixed) * (1 + k)
         tax_wc = revenue * p["tax_wc_pct_revenue"][t]
         capex = revenue * p["capex_pct_revenue"][t]
         cfo = ebitda - interest - tax_wc
         fcf = cfo - capex
-        closing_debt = debt - p["debt_repayment"][t]
-        closing_cash = cash + fcf - p["dividends"][t] - p["debt_repayment"][t]
+        repayment = p["debt_repayment"][t] if fixed is None else Fraction(0)
+        closing_debt = debt - repayment
+        closing_cash = cash + fcf - p["dividends"][t] - repayment
         net_debt = closing_debt - closing_cash
         years.append(
             {
@@ -5267,7 +5335,7 @@ def key_case(shock: dict | None, paths: dict = PATHS) -> list[dict[str, Fraction
                 "cfo": cfo,
                 "fcf": fcf,
                 "opening_debt": debt,
-                "repayment": p["debt_repayment"][t],
+                "repayment": repayment,
                 "closing_debt": closing_debt,
                 "opening_cash": cash,
                 "dividends": p["dividends"][t],
@@ -5283,6 +5351,85 @@ def key_case(shock: dict | None, paths: dict = PATHS) -> list[dict[str, Fraction
         )
         debt, cash = closing_debt, closing_cash
     return years
+
+
+def forecast_tables(inputs: dict) -> dict[str, str]:
+    """Write the AK-28 table shapes from the independent Fraction key. Grow revenue and roll
+    debt and cash forward using the fixture's base and driver paths, overlay the written downside
+    overrides and shock, and round only the rendered cells. Money stays in the block's unit.
+    """
+    drivers = inputs["base_drivers"]
+    paths = {name: drivers.get(name, {}).get("values", ()) for name in PATHS}
+    base = {name: cell["amount"] for name, cell in inputs["base"].items()}
+    years = inputs["years"]
+    if len(years) != 3 or not all(isinstance(year, dict) for year in years):
+        return {}  # malformed inputs are passed to the checker as written
+    if any(len(values) != 3 or None in values for values in paths.values()):
+        return {}  # declined forecasts and driver-validation fixtures have no forecast rows
+    fixed = fixed_forecast_debt(inputs)
+    cases = {"Base": key_case(None, paths, base=base, fixed=fixed)}
+    shock = inputs["downside_shock"]
+    downside = inputs.get("downside_drivers")
+    if shock or downside:
+        overrides = {name: driver["values"] for name, driver in (downside or {}).items()}
+        cases["Downside"] = key_case(shock, paths | overrides, base=base, fixed=fixed)
+    unit = (
+        f"{inputs.get('currency') or 'USD'} {'thousands' if inputs.get('scale') == 1000 else 'm'}"
+    )
+    headers = {
+        "T2H.4": f"Revenue ({unit})|EBITDA ({unit})|margin|CFO ({unit})|Capex ({unit})|"
+        f"FCF ({unit})|evidence/assumption IDs",
+        "T2H.5": f"Opening debt / cash ({unit})|Issuance ({unit})|Repayment ({unit})|"
+        f"Interest ({unit})|Closing debt / cash ({unit})|Accessible liquidity ({unit})",
+        "T2H.6": "Gross / net leverage (x)|Coverage (EBITDA / cash interest, x)|FCF / debt|"
+        "Liquidity runway|definition IDs",
+    }
+    tables = {}
+    for ident, columns in headers.items():
+        names = ["period", "case", *columns.split("|")]
+        tables[ident] = (
+            f"### {ident} - Forecast\n\n<!-- table-id: {ident} -->\n\n"
+            + synthetic_table("| " + " | ".join(names) + " |")
+            + "\n"
+        )
+    for case, values in cases.items():
+        for year, row in zip(years, values, strict=True):
+            money = {name: f"{amount:.6f}" for name, amount in row.items()}
+            head = f"| FY{year['year']} | {case} |"
+            tables["T2H.4"] += (
+                f"{head} {money['revenue']} | {money['ebitda']} | "
+                f"{100 * row['ebitda'] / row['revenue']:.4f}% | {money['cfo']} | "
+                f"{money['capex']} | {money['fcf']} | Synthetic drivers |\n"
+            )
+            tables["T2H.5"] += (
+                f"{head} {money['opening_debt']} / {money['opening_cash']} | 0 | "
+                f"{money['repayment']} | {money['interest']} | {money['closing_debt']} / "
+                f"{money['closing_cash']} | {money['liquidity']} |\n"
+            )
+            tables["T2H.6"] += (
+                f"{head} {row['total_leverage']:.4f}x / {row['net_leverage']:.4f}x | "
+                f"{row['coverage']:.4f}x | {100 * row['fcf_to_debt']:.4f}% | "
+                "Not calculable: no dated liquidity uses | EBITDA / cash interest |\n"
+            )
+    return tables
+
+
+def with_forecast(text: str, block: str, *, cp2a: bool) -> str:
+    """Install the block and its tables in a canned CP-2G answer."""
+    _, _, fenced = block.partition("```json\n")
+    payload, _, supplied_tables = fenced.partition("\n```")
+    inputs = json.loads(payload) if payload else {}
+    if inputs.get("schema_version") == "cpos-forecast-inputs/2" and not supplied_tables.strip():
+        fixed_forecast_debt(inputs, require_constant=True)
+        scope = "The downside's interest was not checked against the stress case."
+        # cp2a assumes the canned CP-2A has no readable stressed cash interest in T2DS.3.
+        if cp2a and inputs["downside_shock"] and inputs["scope_limits"][:1] != [scope]:
+            inputs["scope_limits"].insert(0, scope)
+            block = block.replace(payload, json.dumps(inputs), 1)
+        for ident, table in forecast_tables(inputs).items():
+            text = _without_placeholders(text, (ident,))
+            block += f"\n{table}"
+    return text.replace("## Calculations", f"{block}\n## Calculations", 1)
 
 
 def forecast_run(  # noqa: PLR0913 - one keyword per scenario setting
@@ -5390,7 +5537,9 @@ def layer1_block(**changes) -> str:
     base = changes.pop("base", None) or {
         k: {"amount": v, "reason": None, "row": k, "period": "FY2025"} for k, v in BASE.items()
     }
-    return forecast_block(downside_shock=None, base=base, **{"years": AFTER_FY2025, **changes})
+    return legacy_forecast_block(
+        downside_shock=None, base=base, **{"years": AFTER_FY2025, **changes}
+    )
 
 
 def _operand(amount, row="revenue", period="FY2025"):
@@ -5764,7 +5913,7 @@ def test_cp2gs_block_wins_when_both_modules_state_one(tmp_path, provider, capsys
     [
         (layer1_block(years=[]), "CP-1: forecast inputs: years"),
         (None, "CP-1: needs exactly one `### Forecast inputs (machine-readable)` heading"),
-        (forecast_block(), "CP-1: a layer-1 forecast states no shock and no cases"),
+        (legacy_forecast_block(), "CP-1: a layer-1 forecast states no shock and no cases"),
         (
             layer1_block(
                 base={k: _operand("1234" if k == "revenue" else v, k) for k, v in BASE.items()}
@@ -11345,16 +11494,26 @@ def _replay():
 def test_the_forecast_instruction_says_the_reader_is_shown_pythons_downside():
     block = cpos_launch.FORECAST_BLOCK
     wanted = [
-        "The reader is shown Python's computation from this block, not your tables",
-        "every downside figure you write in a table or in prose must be the one Python computes",
+        "The reader is shown the forecast this block defines, not your tables",
+        "every downside figure in a table or in prose must follow from it",
         "you state in `downside_drivers`",
         (
-            "`revenue_growth`, `ebitda_margin`, `capex_pct_revenue`, `tax_wc_pct_revenue`, "
-            "`interest_rate`, `dividends` or `debt_repayment`"
+            "each holds only the drivers that differ from base, in the same driver form "
+            "(every other driver is inherited from base)"
         ),
     ]
     for words in wanted:
         assert words in block, words
+    for driver in (
+        "revenue_growth",
+        "ebitda_margin",
+        "capex_pct_revenue",
+        "tax_wc_pct_revenue",
+        "interest_rate",
+        "dividends",
+        "debt_repayment",
+    ):
+        assert driver in block, driver
 
 
 _DOWNSIDE_NAMES = ("T2H.4", "T2H.5", "T2H.6")
