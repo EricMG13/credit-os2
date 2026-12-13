@@ -16,14 +16,14 @@ from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow import handoff_schemas as _schemas
 from deploy_workflow.changes import same_period
 from deploy_workflow.credit_os.handoff_fields import reader_problems
-from deploy_workflow.credit_os.source import parse_source, source_table_cells
+from deploy_workflow.credit_os.source import parse_source, source_table_cells, table_row
 from deploy_workflow.credit_os_catalogue import (
     carries_date,
     chart_row,
     is_reported,
     period_order,
 )
-from deploy_workflow.handoff_delivery import MarkdownRoute
+from deploy_workflow.handoff_delivery import MarkdownRoute, hide_comments, physical_lines
 from deploy_workflow.markdown_delivery import STRIP_FIGURES
 from deploy_workflow.method_scripts import _plain, blocked, heading_table, register_table
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
@@ -101,6 +101,10 @@ DISTRESS_NOT_MET = re.compile(
 )
 CASH_BRIDGE_PIN = "Cash conversion contract G29 v1"
 CAPITAL_STRUCTURE_PIN = "Capital structure contract O9 v1"
+PERIOD_TABLE_HEADER = f"| {' | '.join(cp1_check.PERIOD_HEADER)} |"
+PERIOD_TABLE_REQUIRED = (
+    f"write one Period table in `## Findings` headed exactly `{PERIOD_TABLE_HEADER}`"
+)
 CAPITAL_BASES = ("book value", "market value")
 DEBT_STACK_HEADING = _schemas.DEBT_STACK_HEADING
 SHARE_OF_EV_PREFIX = "share of EV"
@@ -2116,11 +2120,34 @@ def _coverage_row_issue(row: list[str], fields: dict[str, str], money: str | Non
     return _coverage_value_issue(field, value, expected)
 
 
-def _coverage_periods(findings: str) -> dict[str, str]:
-    table = heading_table(findings, "Period table", raw_cells=True)
-    if isinstance(table, str) or table[0] != ["Period", "Start", "End"]:
+def _period_ends(rows: list[list[str]]) -> dict[str, str]:
+    return {period: end for period, _, end in rows if _iso_date(end)}
+
+
+def _coverage_periods(findings: str, *, capital_structure: bool) -> dict[str, str] | str:
+    """Prefer the named table. Only the capital structure contract allows a header search."""
+    preferred = heading_table(findings, "Period table", raw_cells=True)
+    if not isinstance(preferred, str) and preferred[0] == cp1_check.PERIOD_HEADER:
+        return _period_ends(preferred[1]) or (PERIOD_TABLE_REQUIRED if capital_structure else {})
+    if not capital_structure:
         return {}
-    return {period: end for period, _, end in table[1] if _iso_date(end)}
+
+    lines = findings.splitlines()
+    candidates = [
+        table[1]
+        for at, line in enumerate(lines)
+        if table_row(line) == PERIOD_TABLE_HEADER
+        and (at == 0 or table_row(lines[at - 1]) is None)
+        and not isinstance(
+            table := method_scripts._table_after(lines, at - 1, "Period table", raw_cells=True), str
+        )
+    ]
+    if len(candidates) > 1:
+        return (
+            f"found multiple Period tables in `## Findings` headed `{PERIOD_TABLE_HEADER}`. "
+            "Keep only one Period table"
+        )
+    return (_period_ends(candidates[0]) if candidates else {}) or PERIOD_TABLE_REQUIRED
 
 
 def _coverage_period_issues(
@@ -2710,9 +2737,22 @@ def _legal_basket_issues(text: str, findings: str, rows: list[list[str]]) -> lis
 
 
 def _typed_findings_table(
-    text: str, name: str, columns: tuple[str, ...], where: str
+    text: str,
+    name: str,
+    columns: tuple[str, ...],
+    where: str,
+    *,
+    strip_comments_first: bool = False,
 ) -> tuple[str, list[list[str]]] | str:
-    lines = _coverage_findings(text)
+    if strip_comments_first:
+        # A heading inside a comment must never open or close Findings.
+        try:
+            visible = hide_comments(physical_lines(text), where)
+        except ValueError as error:
+            return f"{error}."
+        lines = _findings("\n".join(visible))
+    else:
+        lines = _coverage_findings(text)
     if lines.count(f"### {name}") != 1:
         return f"{where}: write one table under this exact heading in Findings."
     findings = "\n".join(lines)
@@ -2935,16 +2975,41 @@ def coverage_issues(
         return ()
     heading = f"### {COVERAGE_HEADING}"
     where = f"{module} `{heading}`"
-    checked = _typed_findings_table(text, COVERAGE_HEADING, COVERAGE_COLUMNS, where)
+    checked = _typed_findings_table(
+        text,
+        COVERAGE_HEADING,
+        COVERAGE_COLUMNS,
+        where,
+        strip_comments_first=module == "CP-1" and capital_structure,
+    )
     if isinstance(checked, str):
         return (checked,)
     findings, rows = checked
-    capital_issues: list[str] = []
-    if module == "CP-1" and capital_structure:
-        rows, capital_issues = _split_capital_structure(findings, rows, money)
-    issues = _coverage_details(module, text, (findings, rows), money, cash_bridge)
-    issues += capital_issues
+    issues = (
+        _cp1_coverage_issues(findings, rows, money, cash_bridge, capital_structure)
+        if module == "CP-1"
+        else _coverage_details(module, text, (findings, rows), money)
+    )
     return tuple(f"{where}: {issue}." for issue in issues)
+
+
+def _cp1_coverage_issues(
+    findings: str,
+    rows: list[list[str]],
+    money: str | None,
+    cash_bridge: bool,
+    capital_structure: bool,
+) -> list[str]:
+    selection = _coverage_periods(findings, capital_structure=capital_structure)
+    periods = {} if isinstance(selection, str) else selection
+    capital_issues: list[str] = []
+    if capital_structure:
+        rows, capital_issues = _split_capital_structure(findings, rows, money, periods)
+        if isinstance(selection, str):
+            capital_issues.insert(0, selection)
+    fields = _coverage_fields("CP-1", cash_bridge=cash_bridge) or {}
+    by_period, issues = _coverage_rows(rows, fields, money)
+    return issues + _coverage_period_issues(periods, by_period) + capital_issues
 
 
 def _coverage_details(
@@ -2952,10 +3017,9 @@ def _coverage_details(
     text: str,
     checked: tuple[str, list[list[str]]],
     money: str | None,
-    cash_bridge: bool = False,
 ) -> list[str]:
     findings, rows = checked
-    fields = _coverage_fields(module, cash_bridge=cash_bridge) or {}
+    fields = _coverage_fields(module) or {}
     if module == "CP-2H":
         return _ratings_coverage_issues(findings, rows, fields, money)
     if module == "CP-3":
@@ -2968,8 +3032,6 @@ def _coverage_details(
     if module == "CP-2A":
         fields = _downside_coverage_fields(fields, tuple(label for label, _ in cases))
     by_period, issues = _coverage_rows(rows, fields, money)
-    if module == "CP-1":
-        issues += _coverage_period_issues(_coverage_periods(findings), by_period)
     if module == "CP-2G":
         period_issues = _forecast_coverage_period_issues(text, by_period)
         issues += period_issues or _forecast_coverage_ratio_issues(text, rows)
@@ -2994,7 +3056,7 @@ def _debt_stack_facilities(findings: str) -> list[str]:
 
 
 def _split_capital_structure(
-    findings: str, rows: list[list[str]], money: str | None
+    findings: str, rows: list[list[str]], money: str | None, periods: dict[str, str]
 ) -> tuple[list[list[str]], list[str]]:
     """Take the capital-structure rows out of the Coverage rows and check them as one set under
     the Period table's latest End date. Nothing is computed: each row is validated as written."""
@@ -3003,9 +3065,6 @@ def _split_capital_structure(
     taken = [row for row in rows if _is_capital_field(row[0])]
     rest = [row for row in rows if not _is_capital_field(row[0])]
     issues: list[str] = []
-    periods = _coverage_periods(findings)
-    if not periods:
-        issues.append("write a readable Period table to place the capital-structure rows")
     carrying = sorted({row[1] for row in taken})
     if len(carrying) > 1:
         issues.append(
