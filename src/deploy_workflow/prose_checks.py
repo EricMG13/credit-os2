@@ -772,14 +772,18 @@ ISO_4217 = frozenset(
 FIGURE = re.compile(
     r"(?<!\w)(?<!\d[,.])(?<![A-Za-z]-)(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?!\d|-[A-Za-z])"
 )
-_UNITS = (
+_MEASURE_UNITS = (
     r"basis points|percentage points|bps|bp|pp|times|notches|notch|days|day|weeks|week"
     r"|months|month|quarters|quarter|years|year|x"
-    r"|mwh|gwh|mw|gw|kw|tonnes?|tons?|bbls?|bpd|boepd|stores?|aircraft|theatres?|theaters?"
+    r"|mwh|gwh|mw|gw|kw|tonnes?|tons?|bbls?|bpd|boepd"
+)
+_COUNTED_NOUNS = (
+    r"stores?|aircraft|theatres?|theaters?"
     r"|screens?|rooms?|customers?|countries|country|hotels?|casinos?|facilities|facility"
     r"|plants?|locations?|sites?|employees?|subscribers?|dealerships?|branches|branch"
     r"|vessels?|clinics?|hospitals?|beds?"
 )
+_UNITS = rf"{_MEASURE_UNITS}|{_COUNTED_NOUNS}"
 _EIGHTH_DECIMALS = frozenset({".000", ".125", ".250", ".375", ".500", ".625", ".750", ".875"})
 AFTER = re.compile(
     rf"\s?(?:(?P<scale>(?i:thousand|million|billion|trillion|bn|mm)|[km])(?![A-Za-z])"
@@ -1130,21 +1134,27 @@ def _is_note_on(
 _GLUED_BEFORE = re.compile(r"(?<![^\W\d])")  # not directly after a letter or underscore
 _UNIT_SUFFIX = re.compile(r"(?i:x|mm|m|bn|b|bps|bp|pct|k)(?![A-Za-z])")
 _ORDINAL_SUFFIX = re.compile(r"(?i:st|nd|rd|th)(?![A-Za-z])")
+_SHORT_LABEL_BEFORE = re.compile(r"(?<![^\W_])[A-Z]\Z")
+_COUNTED_NOUN_AFTER = re.compile(rf"\s(?i:{_COUNTED_NOUNS})(?![A-Za-z])")
 
 
 def _is_label_number(found: re.Match[str], base: str) -> bool:
     """A number check 8 does not read as a figure: an integer with no unit that is an ordinal
-    (`2nd`), has a non-currency letter prefix even before a counted noun (`D5 customers`), or is
-    hyphen-joined to a letter either side (`B-1`, `10-K`, `12-month`). A decimal, a unit (`10.5x`,
-    `987mm`, `5%`) or a currency code or symbol right before it keeps it a figure (`USD1,250`)."""
+    (`2nd`), has a letter glued before it (`A2`, `2Q24`) or hyphen-joined to a letter either side
+    (`B-1`, `10-K`, `12-month`). A decimal, a unit (`10.5x`, `987mm`, `5%`) or a currency code or
+    symbol right before it keeps it a figure (`USD1,250`). A lone capital and one or two digits
+    also mark a label before a counted noun (`D5 customers`)."""
     start, end = found.start("n"), found.end("n")
     tail = base[end:]
-    # Read one extra character to distinguish a code like TRY from the end of a word.
-    prefix = base[max(start - 4, 0) : start]
-    label_prefix = prefix[-1:].isalpha() and (prefix[-3:] not in ISO_4217 or prefix[:-3].isalpha())
+    if (
+        re.fullmatch(r"[0-9]{1,2}", found["n"])
+        and _SHORT_LABEL_BEFORE.search(base, max(start - 1, 0), start)
+        and _COUNTED_NOUN_AFTER.match(tail)
+    ):
+        return True
     if (
         "." in found["n"]
-        or (AFTER.match(tail) and (not label_prefix or found["u1"] or found["u2"]))
+        or AFTER.match(tail)
         or _UNIT_SUFFIX.match(tail)
         or _ends_at(_CURRENCY_BEFORE, base, found.start("minus") if found["minus"] else start)
     ):

@@ -1,5 +1,7 @@
 """Glued label numbers stay out of reader-passage figure checks."""
 
+from itertools import product
+
 import pytest
 
 from deploy_workflow.prose_checks import _figures, figure_issues, lead_issues
@@ -58,6 +60,76 @@ def test_labels_alone_do_not_require_a_held_figure() -> None:
 def test_passage_figures(phrase: str, expected_numbers: tuple[str, ...]) -> None:
     numbers = tuple(figure.number for figure in _figures(phrase, passage=True))
     assert numbers == expected_numbers
+
+
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        ("D4 geography, D5 customers, D6 contracts", []),
+        ("_D5 customers_", []),
+        ("T4 facilities", []),
+        ("S2 stages", []),
+        ("5 customers", ["5"]),
+        ("CO₂5 tonnes", ["5"]),
+        ("¹5 customers", ["5"]),
+        ("Δ5 %", ["5"]),
+        ("D5 %", ["5"]),
+        ("D5 million customers", ["5"]),
+        ("TRY 5 times", ["5"]),
+        ("A5 bps", ["5"]),
+        ("D5 days", ["5"]),
+        ("widened by125 basis points", ["125"]),
+        ("The spread widened by _125 basis points_.", ["125"]),
+        ("Δ125 basis points", ["125"]),
+        ("EUR _1,250 million_", ["1250"]),
+        ("TRY1,250 facility", ["1250"]),
+        ("cad1,250 facility", ["1250"]),
+        ("RMB1,250 facility", ["1250"]),
+        ("c10 % of revenue", ["10"]),
+        ("TRY500 million¹", ["500"]),
+        ("RMB500 million¹", ["500"]),
+        ("D5.5 customers", ["5.5"]),
+        ("D100 customers", ["100"]),
+        ("C10 customers", []),
+        ("R50 facility", []),
+        ("DR5 customers", ["5"]),
+    ],
+)
+def test_round_two_passage_figures(phrase: str, expected: list[str]) -> None:
+    assert [figure.number for figure in _figures(phrase, passage=True)] == expected
+
+
+def test_only_short_single_capital_labels_drop_counted_nouns() -> None:
+    label_prefixes = ("A", "D", "R", "T", "_D", "(S")
+    figure_prefixes = ("", "d", "DR", "aD", "9D", "Δ", "ΔD", "¹", "¹D", "RMB")
+    label_numbers = ("0", "5", "10", "99")
+    figure_numbers = ("100", "500")
+    tails = (
+        " stores",
+        " aircraft",
+        " THEATRES",
+        " theaters",
+        " screens",
+        " room",
+        " customers",
+        " countries",
+        " facility",
+        " facilities",
+        " employees",
+        " beds",
+    )
+    expected_labels = {
+        f"{prefix}{number}{tail}"
+        for prefix, number, tail in product(label_prefixes, label_numbers, tails)
+    }
+    actual_labels = {
+        f"{prefix}{number}{tail}"
+        for prefix, number, tail in product(
+            (*label_prefixes, *figure_prefixes), (*label_numbers, *figure_numbers), tails
+        )
+        if not _figures(f"{prefix}{number}{tail}", passage=True)
+    }
+    assert actual_labels == expected_labels
 
 
 def test_spread_figure_requires_a_figure_in_the_lead() -> None:
