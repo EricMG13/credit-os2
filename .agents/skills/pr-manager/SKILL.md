@@ -11,7 +11,8 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Start
 
-- Tell the owner the client, the session model, and that you assume you are the only PR manager here.
+- Tell the owner: the client, the session model, and that you assume you are the only PR manager
+  in this repository.
 - Not a `/dev` coordinator: add no orchestration layer; a `/dev` run keeps its one coordinator.
 - Session model: Opus 5.5 on Claude, Astra 6.3 (`gpt-6.3-astra`) at medium on Codex, Gemini 4 Neon (High) on Antigravity.
   On Fable, stop and tell the owner.
@@ -31,7 +32,8 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 - Read the shared ledger (`.superpowers/dev.sqlite` in the primary checkout) with Python's
   `sqlite3` in `mode=ro`; you write no ledger record. Show the owner any event or decision naming
   the head branch or the PR number, and any `accept` candidate SHA on the branch.
-- An empty result means "no ledger evidence", never "no owner" or permission to push. An unreadable ledger is "ledger not read".
+- An empty result means "no ledger evidence". It never means "no owner" or permission to push.
+- If the ledger cannot be read, report "ledger not read". Do not report it as empty.
 
 ## Overlap and duplicates, across all open PRs
 
@@ -63,12 +65,14 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 
 ## Fixing
 
-- You decide the intent. `mx-feature` writes it on every client; `mx-scaffold` does mechanical work. You write no code.
+- You decide the intent. `mx-feature` writes it, on every client. `mx-scaffold` does mechanical
+  work. You write no code.
 - Push to a branch this session did not create only on the owner's word naming the branch and the
   head SHA. If the head has moved from that SHA, ask again. Without that word, give the fix to the
   owning session through the owner.
-- Update a branch by merge commit only. Never rebase. Never force-push. A rejected push means the head moved: start
-  that PR again. Where the client has the local `resolving-merge-conflicts` skill, use it in merge mode only.
+- Update a branch by merge commit only. Never rebase. Never force-push. A rejected push means the
+  head moved: start that PR again.
+- Where the client has the local `resolving-merge-conflicts` skill, use it in merge mode only.
 - A code fix starts with a test that fails for the reported cause. Read the task's ledger line
   first; rounds you cause count against its limit: two fix rounds, the second the root-cause round (`mx-autonomous` writes the root cause and smallest fix plan, then a fresh `mx-feature` executes it), no
   third: take the open findings to the owner.
@@ -80,7 +84,8 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   Targeted pytest runs use `-m "not live and not slow"`; required browser tests use `-m browser`.
   State this in every brief. No paid provider is called.
 - A check that does not run under `env -i` is a named gap, never re-run with the full environment.
-- Logins held in files under `HOME` stay readable to the run. Do not check for them; name this gap when presenting the PR.
+- Logins held in files under `HOME` stay readable to the run. Do not check for them. Name this gap
+  when presenting the PR.
 
 ## After any push, and when the base moves
 
@@ -88,7 +93,8 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   proof where the change is analyst-visible.
 - Read the resolution with `git range-diff --remerge-diff <old base>..<old head> <new base>..<new
   head>` or `git show --remerge-diff <merge>`. Fallback: `git diff <old head> <new head>`. Give it
-  a scoped re-review by a reviewer that did not write it. Reuse earlier evidence only for commits that view shows unchanged.
+  a scoped re-review by a reviewer that did not write it.
+- Reuse earlier evidence only for commits that view shows unchanged.
 
 ## Ledger lines
 

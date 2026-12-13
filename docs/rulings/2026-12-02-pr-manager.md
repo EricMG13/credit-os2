@@ -174,15 +174,21 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
 - D628 (owner, 2026-12-12): after each merge the PR manager cleans up that PR's worktree, local
   branch and listed scratch directories with `tools/pr_cleanup.py`, from the manifest the
   coordinator writes at handoff (`<primary checkout>/.superpowers/pr-cleanup/<PR number>.json`;
-  paths absolute, used as written, never derived or guessed). Preconditions: the PR's merge commit
-  is on `origin/main` with the manifest's head as a parent; the worktree is clean apart from
+  paths absolute, used as written, never derived or guessed). D869 requires a merge on the fetched
+  main's first-parent history with the manifest head as a non-first parent. Squash, rebase and
+  fast-forward merges do not qualify. The local branch tip and worktree HEAD must be the manifest
+  head or ancestors of it. Branch deletion compares the current ref with the verified tip. The
+  worktree is clean apart from
   ignored files, not locked, not the primary checkout and not the PR manager's own checkout; no
   process has its working directory inside it; no ledger attempt the manifest lists is unsettled.
-  A failed precondition skips that path and is reported.
+  Scratch paths that overlap a checkout, Git metadata or the archive, contain a repository, or
+  pass through a symbolic link block cleanup. An incomplete process scan also blocks cleanup.
+  A failed precondition is reported.
 - The script archives the worktree's `.superpowers/` to
   `<primary checkout>/.superpowers/archive/pr-<number>-<head, 12 hex>/` and verifies the copy
-  before removing anything. It never overwrites an archive, never forces a removal and never
-  retries a failed one. The PR manager runs `--dry-run` first and shows the owner the report (df
+  before removing anything. A later invocation can continue with branch and scratch cleanup if the
+  worktree is absent and unregistered and that archive exists. The script never overwrites an
+  archive or forces a removal. The PR manager runs `--dry-run` first and shows the owner the report (df
   and du before and after, each path's outcome), then the real run. A PR with no manifest gets no
   cleanup and is reported. Session clean-up, the remote branch and messages between clients still
   go through the owner.
