@@ -714,21 +714,20 @@ def _audit_script(script: str, audit: CommandAudit) -> None:
 def _audit_shell_segment(
     words: list[str], redirects: list[str], raw: str, opaque: bool, audit: CommandAudit
 ) -> None:
-    try:
-        if not opaque:
-            try:
-                for target in redirects:
-                    _audit_operand(_checked_word(target, audit), target, audit)
-                _audit_segment(words, audit)
-                return
-            except UnverifiableCommand:
-                pass  # The raw scan below records the unaudited segment.
-        audit.unaudited = True
-        _check_raw_command_paths(raw, audit.bundle)
-    except OutsideBundle as error:
-        if isinstance(error, UnverifiableCommand) or error.path is None:
-            raise
-        audit.suspects.add(error.path)
+    if not opaque:
+        try:
+            for target in redirects:
+                _audit_operand(_checked_word(target, audit), target, audit)
+            _audit_segment(words, audit)
+            return
+        except UnverifiableCommand:
+            pass  # The raw scan below records the unaudited segment.
+        except OutsideBundle as error:
+            if error.path is None:
+                raise
+            audit.suspects.add(error.path)
+    audit.unaudited = True
+    audit.suspects.update(_check_raw_command_paths(raw, audit.bundle))
 
 
 def _command_start(raw_words: list[str], audit: CommandAudit) -> list[str]:
@@ -1061,28 +1060,24 @@ def _output_path_pattern(bundle: Path) -> re.Pattern[str]:
     return re.compile(rf"{PATH_BOUNDARY}({exact_prefix}|{UNSPACED_PATH})")
 
 
-def _check_raw_command_paths(command: str, bundle: Path) -> None:
-    for match in UNQUOTED_TILDE.finditer(command):
-        if path := match["path"]:
-            raise _outside_operand(path)
+def _check_raw_command_paths(command: str, bundle: Path) -> set[str]:
+    paths = {match["path"] for match in UNQUOTED_TILDE.finditer(command) if match["path"]}
     first_word = len(command) - len(command.lstrip(" \t"))
     tool = RAW_TOOL_WORD.match(command, first_word)
     command = re.sub(r"\\(.)", r"\1", command, flags=re.DOTALL)
-    audit = CommandAudit(bundle, set(), set())
+    audit = CommandAudit(bundle, set(), paths)
     for match in _raw_absolute_pattern(bundle).finditer(command):
         path = match[1]
         glob = GLOB_CHAR.search(path)
         if glob and _absolute_glob_escapes(path, glob.start(), bundle):
-            raise _outside_operand(path)
-        if tool is None or match.span(1) != tool.span():
+            paths.add(path)
+        elif tool is None or match.span(1) != tool.span():
             _audit_absolute(path, audit)
-    if audit.outside:
-        path = min(audit.outside)
-        raise OutsideBundle(f"Codex event names a path outside the bundle: {path}", path=path)
     if RAW_CD.search(command):
-        raise _outside_operand("cd")
+        paths.add("cd")
     if RAW_PARENT.search(command):
-        raise _outside_operand("..")
+        paths.add("..")
+    return paths
 
 
 def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:

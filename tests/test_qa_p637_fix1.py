@@ -1019,6 +1019,39 @@ def test_d822_saved_literal_denial_is_still_a_blocked_read(tmp_path):
     assert not record.get("outside_path_suspects")
 
 
+def test_d822_interrupted_segment_rejects_denial(tmp_path):
+    command = 'cat ~/report.txt "$DOCUMENT"'
+    result = _check_saved_command(
+        tmp_path, command, "cat: /Users/x/report.txt: Operation not permitted"
+    )
+    assert result.returncode == 2, output(result)
+    assert "denied read" in output(result)
+
+
+def test_d822_interrupted_segment_is_logged_as_unaudited(tmp_path):
+    command = 'cat ~/report.txt "$DOCUMENT"'
+    result = _check_saved_command(tmp_path, command)
+    assert result.returncode == 0, output(result)
+    record = json.loads(result.stdout)
+    assert "~/report.txt" in record["outside_path_suspects"]
+    assert record.get("unaudited_commands") == [command]
+
+
+@pytest.mark.parametrize(
+    ("command", "suspects"),
+    [
+        ("cat /etc/a /etc/b", ["/etc/a", "/etc/b"]),
+        ('cat "$DOCUMENT" /etc/a /etc/b', ["/etc/a", "/etc/b"]),
+        ('cat ~/report.txt "$DOCUMENT" /etc/a /etc/b', ["/etc/a", "/etc/b", "~/report.txt"]),
+    ],
+    ids=["structured", "raw", "interrupted"],
+)
+def test_d822_reports_all_command_text_suspects(tmp_path, command, suspects):
+    result = _check_saved_command(tmp_path, command)
+    assert result.returncode == 0, output(result)
+    assert json.loads(result.stdout)["outside_path_suspects"] == suspects
+
+
 def test_d822_saved_function_declaration_remains_unaudited(tmp_path):
     command = "summarize () { cat REQUEST.md; }; summarize"
     result = _check_saved_command(tmp_path, command)
