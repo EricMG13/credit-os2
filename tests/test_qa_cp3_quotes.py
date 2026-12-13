@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from deploy_workflow.owners.cpos_launch_tables import split_cell_instructions, split_cell_issues
+from deploy_workflow.prose_checks import lost_values
 
 GAP = "Not supplied: quote identity unconfirmed"
 LOAN = "Synthetic term loan"
@@ -26,7 +27,7 @@ UNKNOWN_REPAIR = (
     f"{COPY} Keep a Δ vs reference only when both rows have 3Y DM and the source wrote that "
     "difference against this instrument's confirmed 3Y DM. Otherwise write a reasoned gap. "
     "Never compute a difference or reuse one measured against an unconfirmed or other quote. "
-    "Keep confirmed Peer and Benchmark quotes. List the unconfirmed quote and its written "
+    "Keep confirmed Peer and Benchmark quotes. List any unconfirmed quote and its written "
     "differences in an appendix table under the source's own name for it. Each Quote date must "
     "be on or before the reference instrument's Period, or be a reasoned gap."
 )
@@ -243,6 +244,55 @@ def test_repaired_reference_passes_with_confirmed_differences_in_the_same_table(
     assert split_cell_issues("CP-3", repaired_reference) == ()
 
 
+def test_listed_reference_reports_all_faults_on_a_misnamed_issuer(handoff):
+    lines = handoff.splitlines()
+    late = "2025-05-01"
+    idx = next(i for i, line in enumerate(lines) if line.startswith(f"| {LOAN} | Issuer |"))
+    issuer = lines.pop(idx)
+    lines.insert(
+        idx + 1,
+        issuer.replace(f"| {LOAN} | Issuer", "| Abbreviated name | Issuer")
+        .replace("| First lien |", "| Unsecured |")
+        .replace("| 6.08 |", "| 6.15 |")
+        .replace("| 2025-03-31 |", f"| {late} |"),
+    )
+    draft = "\n".join(lines)
+    label = f"{WHERE}Abbreviated name: "
+    issues = split_cell_issues("CP-3", draft)
+    assert issues == (
+        f"{label}write `{LOAN}` as Comparator on this Issuer row.",
+        f"{label}copy the reference instrument's Rank as `First lien`, replacing `Unsecured`.",
+        f"{label}copy the reference instrument's Quote date as `2025-03-31`, replacing `{late}`.",
+        f"{label}copy the reference instrument's YTM as `6.08`, replacing `6.15`.",
+        f"{label}use distinct rows with the Issuer first, then Peers, then Benchmarks.",
+        f"{label}Quote date is after the reference assessment Period.",
+    )
+    assert split_cell_issues("CP-3", handoff) == ()
+    assert lost_values(draft, handoff, issues) == []
+
+
+def test_refused_instrument_cells_must_be_corrected_before_copying(handoff):
+    draft = handoff.replace("| 260 | 3Y |", "| 260 bp | 3Y |", 1).replace(
+        "| 2025-03-31 | B1 | B+", "| 2025-05-01 | B1 | B+", 1
+    )
+    issues = split_cell_issues("CP-3", draft)
+    instrument = f"CP-3 `### Instrument data`: {LOAN}: "
+    assert issues == (
+        f"{instrument}DM needs one plain number or a reasoned gap.",
+        f"{instrument}Quote date is after Period.",
+        (
+            f"{WHERE}{LOAN}: correct Quote date `2025-05-01` in Instrument data, then copy the "
+            "corrected cell as Quote date."
+        ),
+        (
+            f"{WHERE}{LOAN}: correct DM `260 bp` in Instrument data, then copy the corrected cell "
+            "as 3Y DM."
+        ),
+    )
+    assert split_cell_issues("CP-3", handoff) == ()
+    assert lost_values(draft, handoff, issues) == []
+
+
 @pytest.fixture
 def mixed_quotes(unconfirmed):
     text = _copy_gaps(unconfirmed).replace(
@@ -269,6 +319,16 @@ def test_confirmed_quotes_and_differences_pass_alongside_an_unconfirmed_group(mi
     assert "| 7.0100 | 275 |" in mixed_quotes
     assert "| 5.91 | 243 | +32 |" in mixed_quotes
     assert split_cell_issues("CP-3", mixed_quotes) == ()
+    draft = mixed_quotes.replace(f"| Peer | {NOTES} |", "| Peer | Secured notes |", 1)
+    issues = split_cell_issues("CP-3", draft)
+    assert issues == (
+        (
+            f"{WHERE}Unknown References. Instrument data lists `{NOTES}`, `{LOAN}`, "
+            f"`Synthetic unsecured notes`. {UNKNOWN_REPAIR}"
+        ),
+        f"{WHERE}Reference `Secured notes` (1 row) is not an instrument in Instrument data.",
+    )
+    assert lost_values(draft, mixed_quotes, issues) == []
 
 
 def test_peer_under_two_references_gets_an_issue_naming_only_the_affected_reference(mixed_quotes):

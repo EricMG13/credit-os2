@@ -295,9 +295,10 @@ def _reference_issues(row: dict[str, str], origin: dict[str, str]) -> list[str]:
     if origin["DM tenor"] == "3Y":
         source["3Y DM"] = origin["DM"]
     issues = [
-        f"copy the reference instrument's {column} as `{source[column]}`"
-        for column in source
-        if row[column] != source[column]
+        _copy_issue(column, value, origin["Period"])
+        + (f", replacing `{row[column]}`" if row["Comparator"] != row["Reference"] else "")
+        for column, value in source.items()
+        if row[column] != value
     ]
     issues.extend(
         f"give a gap for {column} without the required quote basis "
@@ -306,6 +307,16 @@ def _reference_issues(row: dict[str, str], origin: dict[str, str]) -> list[str]:
         if column not in source and not STATED_GAP.match(row[column])
     )
     return issues
+
+
+def _copy_issue(column: str, value: str, period: str) -> str:
+    if column == "Quote date" and valid_date(value) and value > period:
+        field = "Quote date"
+    elif column == "3Y DM" and not (_reasoned_gap(value) or _plain_number("DM", value)):
+        field = "DM"
+    else:
+        return f"copy the reference instrument's {column} as `{value}`"
+    return f"correct {field} `{value}` in Instrument data, then copy the corrected cell as {column}"
 
 
 _DM_DIFFERENCE = "a 3Y DM difference needs written 3Y DM on both sides"
@@ -352,7 +363,7 @@ def _unbound_reference_issues(
             "the source wrote that difference against this instrument's confirmed 3Y DM. "
             "Otherwise write a reasoned gap. Never compute a difference or reuse one measured "
             "against an unconfirmed or other quote. Keep confirmed Peer and Benchmark quotes. "
-            "List the unconfirmed quote and its written differences in an appendix table under "
+            "List any unconfirmed quote and its written differences in an appendix table under "
             "the source's own name for it. Each Quote date must be on or before the reference "
             "instrument's Period, or be a reasoned gap"
         )
@@ -409,15 +420,21 @@ def _comparable_identity(
 ) -> list[str]:
     name, reference, kind = (row[column] for column in ("Comparator", "Reference", "Kind"))
     issues = []
-    if kind not in KINDS or _missing(name) or ((name == reference) != (kind == "Issuer")):
+    issuer = kind == "Issuer"
+    misnamed_issuer = issuer and name != reference
+    valid_identity = kind in KINDS and not _missing(name) and (name == reference) == issuer
+    if misnamed_issuer:
+        issues.append(f"write `{reference}` as Comparator on this Issuer row")
+    elif not valid_identity:
         issues.append("identify the Issuer reference, Peer or Benchmark")
-    else:
+    if valid_identity or misnamed_issuer:
         issues.extend(_reference_issues(row, origin))
-        key = (reference.casefold(), name.casefold())
+        key = (reference.casefold(), (reference if misnamed_issuer else name).casefold())
         if key in seen or KINDS[kind] < order.get(reference, 0):
             issues.append("use distinct rows with the Issuer first, then Peers, then Benchmarks")
-        seen.add(key)
-        order[reference] = KINDS[kind]
+        if valid_identity:
+            seen.add(key)
+            order[reference] = KINDS[kind]
     if not _missing(row["Δ vs reference"]):
         if _missing(row["3Y DM"]):
             issues.append(
