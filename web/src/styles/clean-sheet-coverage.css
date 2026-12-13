@@ -97,11 +97,11 @@
   }
 
   .cs-cov-div-grid-head {
-    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] text-caption font-semibold text-text-small-strong;
+    @apply sticky top-0 z-10 bg-[var(--cs-surface-muted)] text-caption font-semibold text-text-small-strong;
   }
 
   .cs-cov-div-grid-head [role="columnheader"] {
-    @apply px-3 py-1;
+    @apply border-b border-[var(--cs-border)] px-3 py-1;
     align-content: center;
   }
 
@@ -128,7 +128,7 @@
   }
 
   @media print, (forced-colors: active) {
-    .cs-cov-div-grid-head,
+    .cs-cov-div-grid-head [role="columnheader"],
     .cs-cov-div-grid-body [role="row"] {
       border-color: CanvasText;
     }
