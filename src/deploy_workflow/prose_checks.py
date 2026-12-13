@@ -39,6 +39,8 @@ from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, localconte
 from itertools import groupby
 from typing import NamedTuple
 
+from deploy_workflow.module_display_names import MODULE_NAMES, PATHWAY_MODULE_NAMES
+
 DATA_MODULES = frozenset({"CP-0", "CP-PARSE", "CP-1", "CP-1C"})
 READER_HEADINGS = (
     "Bottom line",
@@ -563,13 +565,23 @@ def _check_limitation_repeats(text: str, accepted: Mapping[str, str]) -> list[st
     from deploy_workflow.method_scripts import blocked  # method_scripts imports this module
 
     issues = []
-    names_blocked = {code for code, earlier in accepted.items() if blocked(earlier)}
+    # A producer is named by its code or, as check 2 requires in a reader sentence, its plain name
+    # (the pathway's variant included).
+    labels = {
+        _normalise(label)
+        for code, earlier in accepted.items()
+        if blocked(earlier)
+        for label in (
+            code,
+            MODULE_NAMES.get(code, code),
+            *(names[code] for names in PATHWAY_MODULE_NAMES.values() if code in names),
+        )
+    }
     for number, item in _limitation_entries(text):
         # The line naming a Blocked producer's status is the consumer's own required answer to the
         # upstream notice (D661), so a producer or an earlier consumer carrying it is no repeat.
         status_line = "blocked" in item.casefold() and any(
-            re.search(rf"(?<![a-z0-9]){c.replace('-', '').casefold()}(?![a-z0-9])", item)
-            for c in names_blocked
+            re.search(rf"(?<![a-z0-9]){re.escape(label)}(?![a-z0-9])", item) for label in labels
         )
         if item in seen and not status_line:
             issues.append(
