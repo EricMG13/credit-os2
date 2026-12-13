@@ -945,10 +945,7 @@ def prose_issues(text: str, accepted: Mapping[str, str] = {}) -> tuple[str, ...]
 # code is not compared with the passage's (old behaviour). In a table cell, a parenthesis with a
 # word after the cell's value is a note: its amounts hold nothing unless they restate that value
 # (`_stated_cell`, 2026-11-16).
-CODE = re.compile(
-    r"\bCP-[A-Z0-9]+\b|\bT\d+[A-Z]?\.\d+\b|\b[0-9A-Fa-f]{16,}\b"
-    r"|\bCP\d[A-Z]{0,2}-\d{1,3}\b(?!\.\d|,\d{3}(?!\d))"
-)
+CODE = re.compile(r"\bCP-[A-Z0-9]+\b|\bT\d+[A-Z]?\.\d+\b|\b[0-9A-Fa-f]{16,}\b")
 _NUMBER_UNIT = (
     r"%|x\b|\s?pp\b|\s?bps\b|\s?bp\b|\s?per ?cent\b"
     r"|(?:\s?(?:US\$|USD|\$|EUR|€|GBP|£))?\s?(?:thousands?|millions?|billions?|trillions?|bn|mm|k|m)\b"
@@ -1133,6 +1130,8 @@ def _is_note_on(
 _GLUED_BEFORE = re.compile(r"(?<![^\W\d])")  # not directly after a letter or underscore
 _UNIT_SUFFIX = re.compile(r"(?i:x|mm|m|bn|b|bps|bp|pct|k)(?![A-Za-z])")
 _ORDINAL_SUFFIX = re.compile(r"(?i:st|nd|rd|th)(?![A-Za-z])")
+# CP-5 writes issue IDs as CP5-NNN.
+_CP5_ISSUE_ID = re.compile(r"(?<![^\W_])CP5-[0-9]{3}\Z")
 
 
 def _is_label_number(found: re.Match[str], base: str) -> bool:
@@ -1153,6 +1152,7 @@ def _is_label_number(found: re.Match[str], base: str) -> bool:
         _ORDINAL_SUFFIX.match(tail)
         or _GLUED_BEFORE.match(base, start) is None
         or re.search(r"[A-Za-z]-\Z", base[max(start - 2, 0) : start])
+        or (_ends_at(_CP5_ISSUE_ID, base, end) and not (found["u1"] or found["u2"]))
         or tail.startswith("-")
         and tail[1:2].isalpha()
     )
