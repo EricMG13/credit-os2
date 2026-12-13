@@ -1810,6 +1810,7 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     quotes nothing counts only when the issue names a line, and then only on that line; the same
     when the issue quotes a number on the line of `new` of the same shape (a value corrected in
     place); a bare fraction `new` writes as a percentage on the line of the same shape.
+    A table figure stating no currency or scale may take the one its own cell states.
 
     Limits: a small bare table cell whose unit sits in the column header is tracked only as a
     bare number, so `| 47 |` is compared with a bare 47, not with `47 USD m`; a fraction is

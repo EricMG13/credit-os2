@@ -34,6 +34,7 @@ def test_only_a_blocked_producer_excuses_a_repeated_limitation(status: str, expe
         ("| `196 - 150` |", "| 46 |", ["150"]),
         ("| 3813, 4173, FY2024 USD million |", "| USD 3813m |", ["4173"]),
         ("| USD 4m and 5m |", "| USD 4m and EUR 5m |", ["5m"]),
+        ("47m EUR and 47m USD", "USD 47m", ["EUR 47m"]),
     ],
 )
 def test_repair_reports_exact_removed_values(old: str, new: str, expected: list[str]) -> None:
