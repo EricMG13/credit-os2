@@ -31,6 +31,21 @@ has_pinned_uv() {
     [[ "$(uv --version 2>/dev/null | awk '{print $1, $2}')" == "uv $UV_VERSION" ]]
 }
 
+expose_system_bins() {
+  local bin bin_path
+  hash -r
+  for bin in "$@"; do
+    if ! bin_path="$(type -P "$bin")" || [[ "$bin_path" != /* ]]; then
+      printf 'Error: expected %s on PATH before exposing in /usr/local/bin.\n' "$bin" >&2
+      return 1
+    fi
+    if [[ "$bin_path" != "/usr/local/bin/$bin" ]]; then
+      run_root ln -sf "$bin_path" "/usr/local/bin/$bin"
+    fi
+  done
+  hash -r
+}
+
 install_gitleaks() (
   dir="$(mktemp -d)"
   trap 'rm -rf "$dir"' EXIT
@@ -73,6 +88,9 @@ if (( $# > 1 )) || [[ $# -eq 1 && "$1" != --post-create ]]; then
 fi
 
 export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$CACHE_ROOT/uv}"
+export npm_config_cache="${npm_config_cache:-$CACHE_ROOT/npm}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$CACHE_ROOT/ms-playwright}"
 ensure_cache_ownership
 if [[ "${1:-}" == --post-create ]]; then
   install_agy || printf '%s\n' 'Warning: optional agy installation failed; continuing without Antigravity CLI.' >&2
@@ -87,7 +105,8 @@ fi
 
 if ! has_pinned_uv; then
   run_root mkdir -p /opt/credit-os2-uv
-  run_root "$(command -v python3)" -m pip install --no-cache-dir --upgrade --target /opt/credit-os2-uv "uv==$UV_VERSION"
+  run_root "$(command -v python3)" -m pip install --no-cache-dir --break-system-packages \
+    --only-binary=:all: --upgrade --target /opt/credit-os2-uv "uv==$UV_VERSION"
   run_root ln -sf /opt/credit-os2-uv/bin/uv /usr/local/bin/uv
   run_root ln -sf /opt/credit-os2-uv/bin/uvx /usr/local/bin/uvx
   hash -r
@@ -102,13 +121,14 @@ if [[ "$(gitleaks version 2>/dev/null | awk 'NR == 1 { sub(/^gitleaks version /,
 fi
 
 npm install --global fallow@3.51.0 @openai/codex @anthropic-ai/claude-code
+expose_system_bins python3.13 node npm npx fallow codex claude
 uv sync --locked --group dev --extra work-pc
 npm --prefix web ci
-if ! command -v google-chrome >/dev/null 2>&1; then
+if ! test -x /opt/google/chrome/chrome; then
   (cd web && node_modules/.bin/playwright install --with-deps chrome)
 fi
-if ! command -v microsoft-edge >/dev/null 2>&1; then
+if ! test -x /opt/microsoft/msedge/msedge; then
   (cd web && node_modules/.bin/playwright install --with-deps msedge)
 fi
-command -v google-chrome >/dev/null 2>&1
-command -v microsoft-edge >/dev/null 2>&1
+test -x /opt/google/chrome/chrome
+test -x /opt/microsoft/msedge/msedge
