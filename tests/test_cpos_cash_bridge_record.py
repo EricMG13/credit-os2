@@ -27,6 +27,7 @@ from cash_bridge_helper import NO_WC, A, B, C, E, G, handoff, plain
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos import (
@@ -141,16 +142,22 @@ class Launch:
         """This plan with CP-1 retained as the given answer, as a relaunch with a kept file."""
         done = self.run(fresh(), answer)
         (record,) = (done / "requests/CP-1").glob("*/1.request.json")
-        asked = json.loads(record.read_text())
+        req_bytes = record.read_bytes()
+        asked = json.loads(req_bytes)
         kept = self.manifest.parent / "retained" / "CP-1.md"
         kept.parent.mkdir(exist_ok=True)
         response = (record.parent / "1.response.md").read_bytes()
         kept.write_bytes(response)
+        req_path = "retained/CP-1.request.json"
+        (self.manifest.parent / req_path).write_bytes(req_bytes)
         pin = RetainedHandoff(
             path="retained/CP-1.md",
             sha256=hashlib.sha256(response).hexdigest(),
             source_hashes=asked["sources"],
             upstream=asked["handoffs"],
+            origin_request=HandoffInput(
+                path=req_path, sha256=hashlib.sha256(req_bytes).hexdigest()
+            ),
         )
         plan = HandoffPlan.model_validate_json(self.manifest.read_bytes())
         manifest = self.manifest.with_name("retained.json")

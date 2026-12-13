@@ -832,7 +832,7 @@ def test_a_plan_with_retained_handoffs_runs_one_at_a_time_whatever_width_is_aske
     for record in sorted((done / "requests").glob("*/*/1.request.json")):
         asked = json.loads(record.read_text())
         copies = {}
-        for suffix in ("response.md", "review.json", "signal_authority.json"):
+        for suffix in ("response.md", "request.json", "review.json", "signal_authority.json"):
             raw = record.with_name(f"1.{suffix}").read_bytes()
             kept = case.manifest.parent / "retained" / f"{asked['module_id']}.{suffix}"
             kept.parent.mkdir(exist_ok=True)
@@ -845,6 +845,7 @@ def test_a_plan_with_retained_handoffs_runs_one_at_a_time_whatever_width_is_aske
             sha256=copies["response.md"].sha256,
             source_hashes=asked["sources"],
             upstream=asked["handoffs"],
+            origin_request=copies["request.json"],
             review=copies["review.json"],
             signal_authority=copies["signal_authority.json"],
             provenance_schema="signal_authority/1",

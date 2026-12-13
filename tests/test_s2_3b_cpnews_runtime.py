@@ -538,6 +538,7 @@ def test_news_revocation_after_rendering_prevents_publication(tmp_path, monkeypa
         **pin(previous).model_dump(),
         source_hashes={name: spec.sha256 for name, spec in original.plan.sources.items()},
         upstream=request["handoffs"],
+        origin_request=pin(previous.with_name("1.request.json")),
         review=pin(previous.with_name("1.review.json")),
         signal_authority=pin(previous.with_name("1.signal_authority.json")),
     )

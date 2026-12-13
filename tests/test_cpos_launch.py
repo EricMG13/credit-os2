@@ -2203,17 +2203,20 @@ def test_answers_pinned_to_their_producers_are_replayed_unsent(tmp_path, provide
     out = tmp_path / "out"
     pins = {}
     for record in (out / "requests").glob("*/*/1.request.json"):
-        asked = json.loads(record.read_text())
+        req_bytes = record.read_bytes()
+        asked = json.loads(req_bytes)
         assert sorted(asked["handoffs"]) == COVENANT_PRODUCERS[asked["module_id"]]
         response = (record.parent / "1.response.md").read_bytes()
         rev_bytes = (record.parent / "1.review.json").read_bytes()
         auth_bytes = (record.parent / "1.signal_authority.json").read_bytes()
         mod_id = asked["module_id"]
         path = f"retained/{mod_id}.md"
+        req_path = f"retained/{mod_id}.request.json"
         rev_path = f"retained/{mod_id}.review.json"
         auth_path = f"retained/{mod_id}.signal_authority.json"
         (out / path).parent.mkdir(exist_ok=True)
         (out / path).write_bytes(response)
+        (out / req_path).write_bytes(req_bytes)
         (out / rev_path).write_bytes(rev_bytes)
         (out / auth_path).write_bytes(auth_bytes)
         pins[mod_id] = RetainedHandoff(
@@ -2221,6 +2224,9 @@ def test_answers_pinned_to_their_producers_are_replayed_unsent(tmp_path, provide
             sha256=hashlib.sha256(response).hexdigest(),
             source_hashes=asked["sources"],
             upstream=asked["handoffs"],
+            origin_request=HandoffInput(
+                path=req_path, sha256=hashlib.sha256(req_bytes).hexdigest()
+            ),
             review=HandoffInput(path=rev_path, sha256=hashlib.sha256(rev_bytes).hexdigest()),
             signal_authority=HandoffInput(
                 path=auth_path, sha256=hashlib.sha256(auth_bytes).hexdigest()
@@ -9607,6 +9613,7 @@ def retained_cpdr(tmp_path, provider, kind="public"):
 def resume_with(retained, response, again):
     request, asked, _, out = retained
     (orig_rev,) = out.glob("requests/CP-DR/*/1.review.json")
+    req_bytes = orig_rev.with_name("1.request.json").read_bytes()
     rev_obj = json.loads(orig_rev.read_text())
     auth_bytes = orig_rev.with_name("1.signal_authority.json").read_bytes()
     resp_bytes = response.encode()
@@ -9615,9 +9622,11 @@ def resume_with(retained, response, again):
         {**rev_obj, "response_sha256": resp_sha}, sort_keys=True, indent=2
     ).encode()
     path = "retained/CP-DR.md"
+    req_path = "retained/CP-DR.request.json"
     rev_path, auth_path = "retained/CP-DR.review.json", "retained/CP-DR.signal_authority.json"
     (out / path).parent.mkdir(exist_ok=True)
     (out / path).write_bytes(resp_bytes)
+    (out / req_path).write_bytes(req_bytes)
     (out / rev_path).write_bytes(rev_bytes)
     (out / auth_path).write_bytes(auth_bytes)
     pin = RetainedHandoff(
@@ -9625,6 +9634,7 @@ def resume_with(retained, response, again):
         sha256=resp_sha,
         source_hashes=asked["sources"],
         upstream=asked["handoffs"],
+        origin_request=HandoffInput(path=req_path, sha256=hashlib.sha256(req_bytes).hexdigest()),
         review=HandoffInput(path=rev_path, sha256=hashlib.sha256(rev_bytes).hexdigest()),
         signal_authority=HandoffInput(
             path=auth_path, sha256=hashlib.sha256(auth_bytes).hexdigest()
