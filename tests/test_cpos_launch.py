@@ -2011,7 +2011,7 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # Deep and custom retain their ceilings.
 # 2026-12-13 (QA root cause S6a, D659/D-S6-3, #660): measured totals after shortening the
 # CP-2G instructions are covenant_refinancing 1,174,834, credit_snapshot 1,678,121 and
-# distressed_restructuring 1,209,914, each down 345 characters.
+# distressed_restructuring 1,209,914, each 334 characters above the S5 base.
 INSTRUCTION_BUDGET = {
     "credit_screening": 364_395,
     "deep_credit_assessment": 1_903_059,

@@ -571,18 +571,16 @@ FORECAST_BLOCK = (
     "`upside_drivers` and `downside_drivers` are your own upside and downside cases: each holds "
     "only the drivers that differ from base, in the same driver form (every other driver is "
     "inherited from base), or null when you set no such case. "
-    "`facilities`: state it when CP-1 prints the debt facilities' balances and rate "
-    "terms, otherwise null. Each row is "
+    "`facilities`: null unless CP-1 prints balances and rate terms. Rows: "
     '`{"name", "balance", "fixed_rate_pct", "spread_pct", "floor_pct", "reference_rate", '
     '"annual_amortisation", "maturity", "treatment", "undrawn"}`. `balance` is in the block\'s '
-    "unit and `fixed_rate_pct`, "
-    "`spread_pct` and `floor_pct` are percents, each copied exactly as CP-1 prints it; CP-1 must "
-    'print each rate with its % sign (a 9.500% coupon is "9.500"). A fixed-rate facility states '
-    "`fixed_rate_pct` and null for the other rate fields; a floating-rate facility states "
-    "`spread_pct`, `floor_pct` or null, and `reference_rate`, your assumed rate for "
-    "each forecast year as three decimal fractions "
+    'unit. Copy rates with a % sign exactly as CP-1 prints them, omitting % (9.500% is "9.500"). '
+    'Write spreads or floors stated in bps as percents (325 bps is "3.25"). A fixed rate uses '
+    "`fixed_rate_pct` and null for the other rate fields. A floating rate uses "
+    "`spread_pct`, `floor_pct` or null, and `reference_rate`, three annual assumed rates "
+    "as decimal fractions "
     '(4% is "0.04"); that rate (or the floor, when higher) plus the spread must be between 0% '
-    "and 30%. Repayments over the three years must not exceed base debt. "
+    "and 30%. Three-year repayments cannot exceed base debt. "
     "`annual_amortisation` is in the block's unit, a year, or null when CP-1 states none; "
     "`maturity` is YYYY-MM-DD. A row's `balance` is its drawn principal. Leave out a facility "
     "with no CP-1 maturity, or whose balance CP-1 prints only in the other unit. Copy each "
@@ -591,8 +589,8 @@ FORECAST_BLOCK = (
     "`interest_rate` driver. At most 40 rows; names unique ignoring case; balances total at most "
     "1.25 times base debt; `fixed_rate_pct` at most 30, `spread_pct` 20, `floor_pct` 10; "
     "`reference_rate` at most four decimals. Python computes these facilities' interest and "
-    "repayment; debt not in a row bears your `interest_rate` driver and is not repaid; "
-    "`debt_repayment` is not used, so do not vary it. "
+    "repayment. Debt outside the rows bears your `interest_rate` driver and is not repaid. "
+    "When `facilities` is stated, Python ignores `debt_repayment`, so do not vary it. "
     "`years` is three consecutive fiscal years, each "
     '`{"year": <int>, "start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`. '
     "`scope_limits` is a list of text limits. Set `schema_version` to "

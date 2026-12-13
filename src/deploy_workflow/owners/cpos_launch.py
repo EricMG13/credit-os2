@@ -2815,6 +2815,7 @@ def _key_figure_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
 # is not one.
 _FACILITY_REFUSAL = re.compile(
     r"^[\w-]+: (?:facility |scheduled repayments total |\w+_drivers states debt_repayment"
+    r"|stated facility undrawn amounts total "
     r"|forecast inputs: (?:\d+ problems; first: )?"
     r"(?:facilities[.:]|\(root\): Value error, facility names must be unique))"
 )
