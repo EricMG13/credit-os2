@@ -2,7 +2,7 @@
 
 by: user (D5, D6, D7, D8, D10, D11 and the stated assumptions); the coordinator's rulings, D9 included, are marked as such
 date: 2026-12-02
-amended: 2026-12-12 (owner D600: fix rounds, docs review, ledger line format, Codex session model; owner D610: escalate a line above 2 fix rounds)
+amended: 2026-12-12 (owner D600: fix rounds, docs review, ledger line format, Codex session model; owner D610: escalate a line above 2 fix rounds; owner D626: the PR review set in required checks; owner D628: PR cleanup after merge)
 
 A decision record for how open pull requests are managed. It changes no product behaviour, no
 runtime code and no dependency. The procedure is the `pr-manager` skill
@@ -104,7 +104,15 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
   candidate revision and Impeccable on the rendered state.
 - Anything that is not docs, config or decision records only: the quality gate, targeted tests,
   confidence-review, rewrite-tournament, `/sweep refactoring discover changed-update`, the
-  pre-merge review, and `/code-review` on the PR.
+  pre-merge review, and the PR review set.
+- D626 (owner, 2026-12-12): the PR review set is `/code-review` on the PR plus combined pass 1 and
+  combined pass 2, each read-only on the PR diff with the fixed prompt
+  [`combined-review-prompt.md`](../../.agents/skills/dev/combined-review-prompt.md), next to the
+  pre-merge review's Claude seat. The two combined passes are that review's two non-Claude seats;
+  they run once per candidate, and again only when the candidate changes. A seat with no route left
+  is a named gap in the PR body, never filled by a second run of another seat's vendor. A sensitive
+  PR also gets `/security-review`. Routes:
+  [Model routes](../superpowers/specs/2026-11-27-dev-coordinator.md#model-routes).
 - Docs, config or decision records only: one batched review by the vendor that did not write the change.
 - Every PR: the scoped pre-merge checklist in its description, green CI, and the ledger lines.
 - CI deselects the pytest `browser` marker in both workflows; those tests run locally. CI runs
@@ -163,7 +171,35 @@ only in one Claude session's memory, which Codex and Antigravity sessions cannot
   PR, the candidate and the base. If either SHA moves, the PR is presented again.
 - A session's own report that the owner said to merge is not the owner's word.
 - Messages between clients go through the owner.
-- Clean-up of branches and sessions after a merge is on the owner's word.
+- D628 (owner, 2026-12-12): after each merge the PR manager cleans up that PR's worktree, local
+  branch and listed scratch directories with `uv run python tools/pr_cleanup.py` (D907), using
+  the handoff manifest at `<primary checkout>/.superpowers/pr-cleanup/<PR number>.json` and its
+  exact absolute paths. D869 requires a first-parent merge on `refs/remotes/origin/main` with the
+  manifest head as a non-first parent. Refresh that ref with
+  `git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main`. Tags and `FETCH_HEAD`
+  supply no merge evidence. D907 disables replacement objects and refuses grafted or shallow Git
+  history. The worktree must be attached to the manifest branch at the manifest head or an
+  ancestor. After removal, check that the branch is no longer checked out and delete it with
+  `git update-ref -d --no-deref refs/heads/<branch> <verified-tip>`. The worktree is clean apart from
+  ignored files, unlocked and separate from both the primary and PR manager checkouts. D907
+  refuses hidden index flags and nested repositories, including ignored ones outside `.superpowers/`.
+  Scratch paths inside or overlapping a checkout, Git metadata or the archive, containing a
+  repository, or passing through a symbolic link block cleanup. Under D907, absent scratch
+  directories are reported and skipped.
+- The script archives the worktree's `.superpowers/` to
+  `<primary checkout>/.superpowers/archive/pr-<number>-<head, 12 hex>/` after comparing file SHA-256
+  hashes and symbolic link targets in a staged copy. D907 completes repository walks and content
+  checks before checking Git status and index flags, ledger attempts and then process working
+  directories. An incomplete process scan blocks cleanup. Both modes then compare source paths,
+  types, sizes and nanosecond modification times using lstat, confirm the destination is absent
+  and check worktree registration before publication and removal.
+  A live run publishes an empty marker at the same path if there is no `.superpowers/` folder.
+  D901 accepts another session acting in the instant after the final checks, including a detach
+  and commit, a checkout elsewhere, a new untracked file, a repository around scratch or an empty
+  archive destination. A retry after full or partial cleanup refuses and lists paths for manual
+  completion. Run `--dry-run`, show the owner df, du and path outcomes before and after, then
+  run live. Report a missing manifest and skip cleanup. Session cleanup, the remote branch and
+  messages between clients go through the owner.
 
 ## What this replaces
 
