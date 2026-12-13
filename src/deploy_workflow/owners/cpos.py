@@ -106,7 +106,7 @@ from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStoppe
 from deploy_workflow.model.configs import CONFIGS, ModelConfig
 from deploy_workflow.model.pricing import ContextTooLong
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
-from deploy_workflow.owners import cpos_forecast, cpos_history
+from deploy_workflow.owners import cpos_forecast, cpos_history, cpos_launch_methods
 from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
@@ -367,14 +367,15 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
     (agreed, disagreed or not checked, with the reason), for the library's Evidence page; nothing
     for a module without one. Kept like a review: a recheck that differs is kept beside it."""
     pinned = period_columns_pinned(task.instructions)
-    if task.module_id in task.run.phase_selection:
-        record = method_scripts_completeness.scoped_record(
-            task.module_id, response, task.handoffs, task.run.phase_selection, fy_pairs=pinned
-        )
-    else:
-        record = method_scripts.record(
-            task.module_id, response, task.handoffs, task.run.pathway, fy_pairs=pinned
-        )
+    with cpos_launch_methods.judging_scope(task.instructions):
+        if task.module_id in task.run.phase_selection:
+            record = method_scripts_completeness.scoped_record(
+                task.module_id, response, task.handoffs, task.run.phase_selection, fy_pairs=pinned
+            )
+        else:
+            record = method_scripts.record(
+                task.module_id, response, task.handoffs, task.run.pathway, fy_pairs=pinned
+            )
     if record is not None:
         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
 
@@ -650,6 +651,10 @@ def _prepare_attempt_response(
         response = ctx.retained
     else:
         verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
+        if ctx.execution == "host-session" and ctx.module_id == "CP-NEWS":
+            # The host supplies the response after this process exits. Seal the authority now
+            # so the retained answer goes through the same provenance check on the next launch.
+            _put(authority_path, ctx.seeded_admitted.to_bytes())
         response = execute(current)
         if not isinstance(response, bytes):
             raise ValueError("cpos_response: executor must return bytes")
@@ -1131,9 +1136,19 @@ class _ModuleLoop:
                 )
             if base is not None:
                 try:
-                    acc = cpos_history.historical_signal_authority(
-                        base, prior, self.request.prior_runs
-                    )
+                    if (
+                        self.request.execution == "host-session"
+                        and self.prior_workspace is None
+                        and base == self.directory.parent
+                        and base.name != "runs"
+                    ):
+                        acc = cpos_history.run_signal_authority(
+                            base / prior.folder, prior.manifest_sha256
+                        )
+                    else:
+                        acc = cpos_history.historical_signal_authority(
+                            base, prior, self.request.prior_runs
+                        )
                 except Refused as exc:
                     raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
             elif (
@@ -1342,13 +1357,17 @@ class _ModuleLoop:
     def _unaccepted(self, module_id: str, error: BaseException) -> bool:
         """Whether the run goes on to deliver without this module, the reason kept.
 
-        Fail-open, by design and only for CP-8 (owner, 2026-11-12): the comparison is optional to
-        completion, so a CP-8 that is not accepted within its bounds, or whose call does not fit
+        Fail-open for non-host CP-8 (owner, 2026-11-12): the comparison is optional to completion,
+        so a CP-8 that is not accepted within its bounds, or whose call does not fit
         the cap, does not stop the run's delivery of everything the other modules produced. Any
         other module's failure, and any other fault of CP-8's call (a provider stop, an overrun,
         an interrupted call), still propagates. The reason is logged, recorded in the completion
         record, the delivery manifest and a run event, and printed to stderr."""
-        if module_id != "CP-8" or not _cp8_unaccepted(error):
+        if (
+            self.request.execution == "host-session"
+            or module_id != "CP-8"
+            or not _cp8_unaccepted(error)
+        ):
             return False
         self.not_produced = with_notes(error)
         return True
