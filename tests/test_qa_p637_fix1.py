@@ -115,7 +115,8 @@ def test_m1_invalid_derived_source_cannot_use_pin_as_fallback(tmp_path, monkeypa
     item = driver.BundleInput("Source", path, name, digest)
     block, _ = _request_fixture(root, module, item, sources=sources)
     # The derived path may already exist and appear in the pin list after a restart.
-    _assert_refused(root, monkeypatch, block, item, {path})
+    pins = set() if fault == "module" else {path}
+    _assert_refused(root, monkeypatch, block, item, pins)
 
 
 def test_h1_news_pack_requires_matching_pinned_bytes(tmp_path, monkeypatch):
@@ -330,3 +331,97 @@ def test_l1_failed_answer_save_is_logged(tmp_path, monkeypatch):
     assert "error" in record
     assert "File exists" in record["error"]
     assert answer.read_bytes() == b"retained answer"
+
+
+def test_distinct_short_rereads_clear_truncation():
+    rows = [f"{index:04d},value-12345678\n".encode() for index in range(550)]
+    pending = []
+    driver._watch_output(b"".join(rows), pending)
+    assert pending
+
+    for row in rows[204:346]:
+        driver._watch_output(row, pending)
+
+    assert not pending, "unique 20-byte rereads left the omitted rows hidden"
+
+
+def test_covered_head_match_does_not_hide_overhanging_tail():
+    repeated = b"".join(f"{index:063d}\n".encode() for index in range(72))
+    bridge = b"".join(f"{index:063d}\n".encode() for index in range(72, 88))
+    reread = repeated + bridge[:64]
+    pending = []
+    driver._watch_output(repeated + bridge + repeated, pending)
+    driver._watch_output(reread, pending)
+    driver._watch_output(bridge, pending)
+    assert pending
+
+    # The last command extends past the original output, repeating the earlier read.
+    driver._watch_output(reread, pending)
+
+    assert not pending, "the covered head match hid the reread of the omitted tail"
+
+
+def test_handoff_can_use_acceptance_of_identical_bytes_from_another_attempt(tmp_path):
+    run = tmp_path.resolve()
+    attempts = run / "requests" / "CP-0"
+    first = attempts / ("a" * 64)
+    second = attempts / ("b" * 64)
+    data = b"# CP-0\n\nIssuer evidence handoff.\n"
+    digest = hashlib.sha256(data).hexdigest()
+    for folder in (first, second):
+        folder.mkdir(parents=True)
+        (folder / "1.response.md").write_bytes(data)
+    (first / "1.review.json").write_text(
+        json.dumps({"response_sha256": digest, "issues": ["Missing Basis"]}), encoding="utf-8"
+    )
+    accepting = second / "1.review.json"
+    accepting.write_text(json.dumps({"response_sha256": digest, "issues": []}), encoding="utf-8")
+    item = driver.BundleInput("Handoff", first / "1.response.md", "CP-0", digest)
+    answer = run / "requests" / "CP-1" / ("c" * 64) / "1.response.md"
+    request = driver.Request("CP-1", 1, answer, [item], [], {"handoffs": {"CP-0": digest}})
+
+    pages = driver._bundle_file(item, set(), run / "bundle", request)
+    assert pages[0][0].read_bytes() == data
+
+    accepting.unlink()
+    with pytest.raises(ValueError, match="outside pinned files or run-local inputs"):
+        driver._bundle_file(item, set(), run / "refused", request)
+
+
+@pytest.mark.parametrize("name", ["changes.json", "news_pack_view.json"])
+def test_pinned_source_can_share_a_derived_name_in_another_module(tmp_path, name):
+    run = tmp_path.resolve()
+    path = run / name
+    data = b'{"period": "FY2025"}'
+    path.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    item = driver.BundleInput("Source", path, name, digest)
+    answer = run / "requests" / "CP-1" / ("a" * 64) / "1.response.md"
+    request = driver.Request("CP-1", 1, answer, [item], [], {"sources": {name: digest}})
+
+    pages = driver._bundle_file(item, {path}, run / "bundle", request)
+    assert pages[0][0].read_bytes() == data
+
+    with pytest.raises(ValueError, match="outside pinned files or run-local inputs"):
+        driver._bundle_file(item, set(), run / "refused", request)
+
+
+@pytest.mark.parametrize(
+    ("name", "module"), [("changes.json", "CP-8"), ("news_pack_view.json", "CP-NEWS")]
+)
+@pytest.mark.parametrize("invalid", ["path", "digest", "record"])
+def test_derived_source_does_not_fall_back_to_pins(tmp_path, name, module, invalid):
+    run = tmp_path.resolve()
+    data = b"{}"
+    digest = hashlib.sha256(data).hexdigest()
+    filename = digest if module == "CP-8" else name
+    path = run / "inputs" / (filename if invalid != "path" else "wrong.json")
+    path.parent.mkdir()
+    path.write_bytes(data)
+    item = driver.BundleInput("Source", path, name, digest)
+    sources = {} if invalid == "record" else {name: "0" * 64 if invalid == "digest" else digest}
+    answer = run / "requests" / module / ("a" * 64) / "1.response.md"
+    request = driver.Request(module, 1, answer, [item], [], {"sources": sources})
+
+    with pytest.raises(ValueError, match="outside pinned files or run-local inputs"):
+        driver._bundle_file(item, {path}, run / "refused", request)

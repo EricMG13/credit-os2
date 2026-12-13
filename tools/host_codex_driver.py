@@ -375,14 +375,43 @@ def _optional_record(path: Path) -> dict[str, object]:
         return {}
 
 
+def _optional_children(path: Path) -> Iterator[Path]:
+    try:
+        return path.iterdir()
+    except FileNotFoundError:
+        return iter(())
+
+
+def _review_accepts(path: Path, digest: str) -> bool:
+    review = _optional_record(path)
+    return review.get("response_sha256") == digest and review.get("issues") == []
+
+
 def _accepted_handoff(item: BundleInput, run: Path) -> bool:
     if not item.path.is_relative_to(run):
         return False
     match = HANDOFF_PATH.fullmatch(item.path.relative_to(run).as_posix())
     if match is None or match[1] != item.name:
         return False
-    review = _optional_record(item.path.with_name(f"{match[2]}.review.json"))
-    return review.get("response_sha256") == item.digest and review.get("issues") == []
+    review = item.path.with_name(f"{match[2]}.review.json")
+    if _review_accepts(review, item.digest):
+        return True
+    # The launcher locates handoffs by content digest across fingerprints.
+    for folder in _optional_children(item.path.parent.parent):
+        if (
+            not re.fullmatch(r"[0-9a-f]{64}", folder.name)
+            or folder.is_symlink()
+            or not folder.is_dir()
+        ):
+            continue
+        for candidate in _optional_children(folder):
+            if (
+                candidate != review
+                and re.fullmatch(r"[1-9][0-9]*\.review\.json", candidate.name)
+                and _review_accepts(candidate, item.digest)
+            ):
+                return True
+    return False
 
 
 def _pinned_news_pack(workflow: dict[str, object], pinned: set[Path]) -> bool:
@@ -420,18 +449,15 @@ def _named_prior(workflow: dict[str, object], request: Request) -> bool:
 def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Request) -> bool:
     if item.label == "Handoff":
         return _listed_input(request, "handoffs", item) and _accepted_handoff(item, run)
-    if item.label == "Source" and item.name in {PACK_NAME, NEWS_PACK_VIEW_NAME}:
-        module, filename = (
-            ("CP-8", item.digest) if item.name == PACK_NAME else ("CP-NEWS", NEWS_PACK_VIEW_NAME)
-        )
-        if not (
-            request.module == module
-            and item.path == run / "inputs" / filename
-            and _listed_input(request, "sources", item)
-        ):
+    if item.label == "Source" and (request.module, item.name) in {
+        ("CP-8", PACK_NAME),
+        ("CP-NEWS", NEWS_PACK_VIEW_NAME),
+    }:
+        filename = item.digest if request.module == "CP-8" else NEWS_PACK_VIEW_NAME
+        if item.path != run / "inputs" / filename or not _listed_input(request, "sources", item):
             return False
         workflow = _optional_record(run / "workflow.json")
-        if module == "CP-8":
+        if request.module == "CP-8":
             return _named_prior(workflow, request)
         return _pinned_news_pack(workflow, pinned)
     return item.path in pinned or (
@@ -935,7 +961,7 @@ class TruncatedOutput:
 
     def cover(self, output: bytes) -> None:
         needle = output.removesuffix(b"\n") or output
-        if len(needle) < MIN_COVER:
+        if len(needle) < MIN_COVER and self.data.count(needle) != 1:
             return
         window = self._whole_match(needle, len(needle) != len(output))
         if window is None:
@@ -950,7 +976,7 @@ class TruncatedOutput:
         size = len(self.uncovered)
         position = max(0, self.start - len(needle) + 1)
         best = None
-        most_new = -1
+        most_new = 0
         for _ in range(MAX_CANDIDATES):
             found = self.data.find(needle, position)
             if not 0 <= found < self.start + size:
