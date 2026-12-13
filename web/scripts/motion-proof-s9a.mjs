@@ -31,30 +31,29 @@ function coverageUrl(endpoint, issuer) {
   return url.href;
 }
 
+function installScreenerProbe(installProbe, animationCounts, motionState) {
+  if (!window.__motionProbe) installProbe(animationCounts, motionState);
+  const ready = new MutationObserver(() => {
+    const table = document.querySelector(':is(table, [role="table"])[aria-label="Screener table"]');
+    if (!table?.querySelector('input[aria-label="Select all visible rows"]:enabled')) return;
+    ready.disconnect();
+    window.__s9aMountAnimationCount = animationCounts(
+      document.getAnimations(),
+      table,
+    ).animationCount;
+    // Webfont swaps change text geometry. Check timed animations before waiting for fonts.
+    window.__s9aFirstPaint = document.fonts.ready.then(() => window.__motionProbe.sample(table));
+  });
+  ready.observe(document, { subtree: true, childList: true, attributes: true });
+}
+
 async function configure(page, theme, width, reduced) {
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
   await page.addInitScript((theme) => localStorage.setItem("credit-os:theme", theme), theme);
   await page.addInitScript(
-    "if (!window.__motionProbe) (" +
-      installProbe +
-      ")(" +
-      animationCounts +
-      ", " +
-      motionState +
-      ");",
+    `(${installScreenerProbe})(${installProbe}, ${animationCounts}, ${motionState});`,
   );
-  await page.addInitScript(() => {
-    const ready = new MutationObserver(() => {
-      const table = document.querySelector(
-        ':is(table, [role="table"])[aria-label="Screener table"]',
-      );
-      if (!table?.querySelector('input[aria-label="Select all visible rows"]:enabled')) return;
-      ready.disconnect();
-      window.__s9aFirstPaint = window.__motionProbe.sample(table);
-    });
-    ready.observe(document, { subtree: true, childList: true, attributes: true });
-  });
 }
 
 async function screener(page, theme) {
@@ -75,6 +74,11 @@ async function screener(page, theme) {
 
 async function noMotion(page, table) {
   await page.waitForFunction(() => Boolean(window.__s9aFirstPaint));
+  assert.equal(
+    await page.evaluate(() => window.__s9aMountAnimationCount),
+    0,
+    "table mount animation",
+  );
   const probe = await page.evaluate(() => window.__s9aFirstPaint);
   assert.ok(
     probe.frames >= 30 && probe.settled && !probe.overflow,
