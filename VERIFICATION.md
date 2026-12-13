@@ -662,25 +662,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
 - **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
 
-## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
-
-- **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
-  `_designated_column`, `DownsideScenario.designation`) and appended tests in `tests/test_coverage_risk_extractors.py`.
-  Owner ruling M6 (2026-12-06): with a `Designation` column in T2DS.1, `Control` is the base and the single `Downside`
-  row the downside; zero/several of either, a designated scenario without a T2DS.4 column, or Control and Downside on
-  one column is an explicit gap. Without the column the legacy name-regex path is unchanged. Owner 2026-12-06: a
-  missing or duplicated `Control` stays a gap (no s00 fallback). Candidate `57515c1d5` on base `10730439`; merged on
-  the owner's word naming PR, candidate and base.
-- **Evidence:** 13 new tests written from a fixed answer key, red on their base for the stated cause; legacy test on
-  `tests/fixtures/tdg_sol_high_2026_11_13/CP-2A-T2DS.1.md` green before and after. Four targeted files: 86 passed.
-  Quality gate: 0 findings. CI on `57515c1d5`: 16/16 success.
-- **Reviews:** `/advisor` on the plan; `mx-precise` (1 Medium, fixed); `mx-architect` pre-merge (manual, no
-  `adversarial-reviewer` skill: no High/Medium); `/code-review` (1 important, fixed). Deferred Lows are listed in #476.
-- **Ledger:** agent=mx-feature fix-rounds=2 gates-first-pass=n.
-- **Not verified:** a real CP-2A handoff carrying the column (producer PR not yet on the remote); agreement between
-  `cpos_launch.py`'s pinned downside shock (any T2DS.1 row) and the designated downside; browser check N/A (no page
-  reads these fields); `confidence-review`, `rewrite-tournament`, `/sweep` (absent in cloud); weekly full suite.
-
 ## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
 
 - **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
@@ -987,3 +968,11 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=motion-s16a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=5 gates-first-pass=n
 - Rounds above 2 were owner-approved: D842, D857/D859, D862/D863, D873.
 - Not verified: Safari and Firefox; real print-to-PDF; VoiceOver on the reserved status row; a live Signal service; viewports below 1024 px (desktop only); no fresh Impeccable recording of the D873 round.
+
+## 2026-12-13 — Motion S3a: ExpandingPanel kit on Calendar, Changes and Forecast (#648, merged `7846838d5`, head `4eb77b063`, base `559ea09a3`, D881)
+- **Scope:** `web/src/components/kit/Expanding.tsx` (ExpandingPanel; `[@media_screen]:overflow-clip! filter-none!`, D867) and its uses on Calendar, Changes and Forecast; `web/scripts/motion-proof-s3a.mjs` and its `proof:connected` test. Build 200 changed lines, key 882 (D836). Head `17321cfbc` merged main `559ea09a3` (S16a) by merge commit; `connected-proof.mjs` conflict resolved as a union of the S3a and S16a tests.
+- **Reviews:** task review Sol xhigh with mx-precise; pre-merge (D539) Fable, Astra and Gemini PASS; Impeccable motion review (v4) ship; `/code-review` three nits, parked.
+- **Gates (D849, merged candidate `4eb77b063`):** `proof:connected` 6/6 in Chrome and Edge (report, S3a, S16a); vitest on `src/components/kit`, `src/pages/signal`, `src/motion` 1,518/1,518; `tsc` 0; CI 20/20.
+- task=motion-s3a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=n
+- Round 3 was owner-approved (D844).
+- Not verified: Safari and Firefox; real print-to-PDF; viewports below 1024 px (desktop only); the S3a nits parked for the end batch.
