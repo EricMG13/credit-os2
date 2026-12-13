@@ -17,6 +17,7 @@ const matrix = [
   ["light", 1024],
 ];
 const between = (opacity) => opacity > 0 && opacity < 1;
+const filterPath = (window) => `/signal/api/feed?view=foryou&window=${window}`;
 
 // The in-memory fixture mounts real app components. It supplies the service's retained snapshot
 // and simple content of known height for the isolated interruption and empty-state comparisons.
@@ -90,6 +91,8 @@ async function fixtureBuild() {
 
 async function serve(context, { files, html }) {
   const sample = JSON.parse(await readFile(path.join(web, "fixtures/signal-live.json"), "utf8"));
+  const stories = sample.scenes[0].snapshot.feed.stories.filter(({ kind }) => kind === "news");
+  const requests = new Map();
   const reads = new Map([
     ["/connected/library", { catalogue: { real: [] }, workspace: { runs: {} } }],
     ["/connected/signal-linked", { linked: [] }],
@@ -105,6 +108,28 @@ async function serve(context, { files, html }) {
       await snapshot;
       return route.fulfill({ json: sample });
     }
+    if (url.pathname === "/signal/api/feed") {
+      const key = url.pathname + url.search;
+      const request = requests.get(key);
+      assert.equal(route.request().method(), "GET");
+      assert.ok(request, `expected a held filtered request for ${key}`);
+      requests.delete(key);
+      await request;
+      const cards = stories
+        .filter((story) => key === filterPath("1Y") || story.headline !== headline)
+        .map((story) => ({
+          id: story.id,
+          title: story.headline,
+          kind: story.kind,
+          source: story.source.name,
+          link: story.url,
+          summary: story.summary,
+          saved: story.saved,
+        }));
+      return route.fulfill({
+        json: { cards, total_matching: cards.length, lanes_status: { archive: "searched" } },
+      });
+    }
     if (reads.has(url.pathname)) return route.fulfill({ json: reads.get(url.pathname) });
     const file = files.get(url.pathname);
     if (file) {
@@ -118,75 +143,131 @@ async function serve(context, { files, html }) {
     }
     return route.fulfill({ path: path.join(web, "public", url.pathname) });
   });
-  return () => {
-    const pending = Promise.withResolvers();
-    snapshot = pending.promise;
-    return pending.resolve;
+  return {
+    nextSnapshot() {
+      const pending = Promise.withResolvers();
+      snapshot = pending.promise;
+      return pending.resolve;
+    },
+    nextFiltered(window) {
+      const key = filterPath(window);
+      assert.ok(!requests.has(key), `only one pending request for ${key}`);
+      const pending = Promise.withResolvers();
+      requests.set(key, pending.promise);
+      return pending.resolve;
+    },
   };
+}
+
+const loadingStories = (page) =>
+  page.getByRole("region", { name: "Stories" }).and(page.locator('[aria-busy="true"]'));
+
+async function waitForSkeleton(page) {
+  await loadingStories(page).getByText("Loading stories").waitFor();
 }
 
 async function startFeed(page, reload = false) {
   if (reload) await page.reload();
   else await page.goto(`${origin}/signal`);
-  await page
-    .getByRole("region", { name: "Stories", busy: true })
-    .getByText("Loading stories")
-    .waitFor();
+  await waitForSkeleton(page);
 }
 
-async function armFeed(page) {
-  await page.evaluate(async (leaving) => {
-    // Font swaps are independent of the loading transition being measured.
-    await Promise.all(Array.from(document.fonts, (face) => face.load()));
-    const shifts = [];
-    const observer = new PerformanceObserver((list) => shifts.push(...list.getEntries()));
-    observer.observe({ type: "layout-shift" });
-    // Start the shared detector at the React commit, before the next animation frame.
-    const root = document.getElementById("root");
-    const committed = new MutationObserver(() => {
-      if (!root.querySelector("#signal-content article")) return;
-      committed.disconnect();
-      window.s16aProbe = window.__motionProbe.sample(root, undefined, { markedOnly: true });
-    });
-    committed.observe(root, { childList: true, subtree: true });
-    window.s16aTrace = (async () => {
-      try {
-        const frames = [];
-        for (let i = 0; i < 120 && frames.length < 30; i += 1) {
-          const time = await new Promise(requestAnimationFrame);
-          const story = document.querySelector("#signal-content article");
-          if (!story) continue;
-          const incoming = story.closest("[data-motion]");
-          const outgoing = document.querySelector(leaving);
-          const opacity = (node) => (node ? Number(getComputedStyle(node).opacity) : null);
-          const rect = (incoming ?? story).parentElement.getBoundingClientRect();
-          frames.push({
-            time,
-            incoming: opacity(incoming ?? story),
-            marked: incoming !== null,
-            outgoing: opacity(outgoing),
-            height: rect.height,
-            top: rect.top,
-            count: document.querySelectorAll(leaving).length,
-          });
-        }
-        return { frames, shifts: [...shifts, ...observer.takeRecords()].map(({ value }) => value) };
-      } finally {
+const windowButton = (page, name) =>
+  page.getByRole("group", { name: "Time window" }).getByRole("button", { name, exact: true });
+
+async function startFiltered(page, nextFiltered, window) {
+  const release = nextFiltered(window);
+  const requested = page.waitForRequest((request) => request.url() === origin + filterPath(window));
+  await windowButton(page, window).click();
+  await requested;
+  await waitForSkeleton(page);
+  assert.equal(
+    await page.locator("#signal-content article").count(),
+    0,
+    "the held request replaces the old results with the loading skeleton",
+  );
+  return release;
+}
+
+function skeletonGrid(page) {
+  // SignalLive also wraps the page, so the nearest marked ancestor of a story may belong to
+  // another grid. Locate the pair by the actual loading skeleton before releasing the response.
+  return loadingStories(page).evaluateHandle((node) => node.closest("[data-motion]").parentElement);
+}
+
+async function armFeed(page, grid) {
+  await page.evaluate(
+    async ({ grid, leaving }) => {
+      // Font swaps are independent of the loading transition being measured.
+      await Promise.all(Array.from(document.fonts, (face) => face.load()));
+      const shifts = [];
+      const observer = new PerformanceObserver((list) => shifts.push(...list.getEntries()));
+      observer.observe({ type: "layout-shift" });
+      // Start the shared detector at the React commit, before the next animation frame.
+      const before = grid.getBoundingClientRect();
+      const enterLayer = () => grid.querySelector(':scope > [data-motion=""]');
+      const committed = new MutationObserver(() => {
+        if (!enterLayer()?.querySelector("article")) return;
         committed.disconnect();
-        observer.disconnect();
-      }
-    })();
-  }, leaving);
+        window.s16aProbe = window.__motionProbe.sample(grid, undefined, { markedOnly: true });
+      });
+      committed.observe(grid, { childList: true, subtree: true });
+      window.s16aTrace = (async () => {
+        try {
+          const frames = [];
+          for (let i = 0; i < 120 && frames.length < 30; i += 1) {
+            const time = await new Promise(requestAnimationFrame);
+            const incoming = enterLayer();
+            const story = incoming?.querySelector("article");
+            if (!story) continue;
+            const outgoing = grid.querySelector(`:scope > ${leaving}`);
+            const opacity = (node) => (node ? Number(getComputedStyle(node).opacity) : null);
+            const rect = grid.getBoundingClientRect();
+            frames.push({
+              time,
+              incoming: opacity(incoming ?? story),
+              marked: incoming !== null,
+              outgoing: opacity(outgoing),
+              height: rect.height,
+              top: rect.top,
+              count: grid.querySelectorAll(`:scope > ${leaving}`).length,
+            });
+          }
+          return {
+            before: { height: before.height, top: before.top },
+            frames,
+            shifts: [...shifts, ...observer.takeRecords()].map(({ value }) => value),
+          };
+        } finally {
+          committed.disconnect();
+          observer.disconnect();
+        }
+      })();
+    },
+    { grid, leaving },
+  );
 }
 
-async function feedProof(page, reduce) {
-  const { frames, shifts } = await page.evaluate(() => window.s16aTrace);
+async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
+  const { before, frames, shifts } = await page.evaluate(() => window.s16aTrace);
   assert.equal(frames.length, 30, "sampled the feed commit and subsequent frames");
   assert.ok(
     frames.every(({ count }) => count <= 1),
     "there is at most one leaving skeleton",
   );
   const first = frames[0];
+  if (checkReservedSpace) {
+    const finalHeight = frames.at(-1).height;
+    const reservedHeight = Math.max(before.height, finalHeight);
+    assert.ok(
+      frames.every(
+        ({ height, outgoing }) =>
+          height === (outgoing !== null && !reduce ? reservedHeight : finalHeight),
+      ),
+      "the filtered feed reserves the taller layer for the overlap and then fits the results",
+    );
+    assert.equal(first.top, before.top, "the filtered feed keeps its position across the commit");
+  }
   if (reduce) {
     assert.ok(
       frames.every(
@@ -229,28 +310,39 @@ async function feedProof(page, reduce) {
   assert.ok(probe.settled);
   assert.deepEqual(probe.atRest, []);
   if (reduce) assert.equal(reducedState(probe), "still");
-  return { frames, shifts, probeFrames: probe.frames, csp: probe.diagnostics.csp };
+  return { before, frames, shifts, probeFrames: probe.frames, csp: probe.diagnostics.csp };
+}
+
+async function measureFeed(page, release, reduce, options) {
+  const grid = await skeletonGrid(page);
+  await armFeed(page, grid);
+  release();
+  return feedProof(page, reduce, options);
 }
 
 async function printProof(page, release, capture) {
-  await startFeed(page, true);
+  const grid = await skeletonGrid(page);
   release();
-  await page.waitForFunction((leaving) => {
-    const outgoing = document.querySelector(leaving);
-    const incoming = document.querySelector("#signal-content article")?.closest("[data-motion]");
-    const between = (node) => {
-      const opacity = node && Number(getComputedStyle(node).opacity);
-      return opacity > 0 && opacity < 1;
-    };
-    if (!between(outgoing) || !between(incoming)) return false;
-    window.s16aPrintNodes = { outgoing, incoming };
-    // Hold an observed WAAPI frame while Playwright switches media. The connected-node check
-    // below also prevents a script-driven exit from disappearing early and passing vacuously.
-    for (const node of [incoming, outgoing]) {
-      for (const animation of node.getAnimations()) animation.pause();
-    }
-    return true;
-  }, leaving);
+  await page.waitForFunction(
+    ({ grid, leaving }) => {
+      const outgoing = grid.querySelector(`:scope > ${leaving}`);
+      const incoming = grid.querySelector(':scope > [data-motion=""]');
+      const between = (node) => {
+        const opacity = node && Number(getComputedStyle(node).opacity);
+        return opacity > 0 && opacity < 1;
+      };
+      if (!incoming?.querySelector("article") || !between(outgoing) || !between(incoming))
+        return false;
+      window.s16aPrintNodes = { outgoing, incoming };
+      // Hold an observed WAAPI frame while Playwright switches media. The connected-node check
+      // below also prevents a script-driven exit from disappearing early and passing vacuously.
+      for (const node of [incoming, outgoing]) {
+        for (const animation of node.getAnimations()) animation.pause();
+      }
+      return true;
+    },
+    { grid, leaving },
+  );
   await page.emulateMedia({ media: "print" });
   const print = await page.evaluate(() => {
     const { incoming, outgoing } = window.s16aPrintNodes;
@@ -293,6 +385,84 @@ async function readyProof(page) {
   assert.deepEqual(ready.diagnostics, { csp: [], styleElementsAdded: 0 });
   await page.getByRole("heading", { name: headline }).waitFor();
   return ready.frames;
+}
+
+async function rapidFilteredProof(page, nextFiltered) {
+  const releaseFirst = await startFiltered(page, nextFiltered, "6M");
+  const firstGrid = await skeletonGrid(page);
+  const button = await windowButton(page, "1Y").elementHandle();
+  const releaseSecond = nextFiltered("1Y");
+  const requested = page.waitForRequest((request) => request.url() === origin + filterPath("1Y"));
+  await page.evaluate(
+    ({ firstGrid, button, leaving, headline }) => {
+      const content = firstGrid.parentElement;
+      const layers = '[data-motion=""], [data-motion="leaving"]';
+      const between = (node) => {
+        const opacity = node && Number(getComputedStyle(node).opacity);
+        return opacity > 0 && opacity < 1;
+      };
+      window.s16aRapid = (async () => {
+        const frames = [];
+        let interrupted = false;
+        for (let i = 0; i < 120; i += 1) {
+          await new Promise(requestAnimationFrame);
+          const story = content.querySelector("article");
+          const skeleton = content.querySelector(
+            '[aria-label="Stories"][aria-busy="true"]:not([inert] *)',
+          );
+          const grid = (skeleton ?? story)?.closest(layers)?.parentElement;
+          const outgoing = content.querySelectorAll(leaving);
+          const hasFinalStory = Array.from(content.querySelectorAll("article h2")).some(
+            (heading) => heading.textContent === headline,
+          );
+          const entered = grid?.querySelector(':scope > [data-motion=""]');
+          frames.push({
+            layers: content.querySelectorAll(":scope > div > [data-motion]").length,
+            leaving: outgoing.length,
+            firstGridMounted: firstGrid.isConnected,
+            loading: Boolean(skeleton),
+            hasFinalStory,
+          });
+          if (
+            !interrupted &&
+            grid === firstGrid &&
+            story &&
+            between(entered) &&
+            between(outgoing[0])
+          ) {
+            interrupted = true;
+            // Start the next real request in the frame where both first-swap layers are fading.
+            button.click();
+          }
+          if (interrupted && hasFinalStory && outgoing.length === 0) break;
+        }
+        return { interrupted, frames };
+      })();
+    },
+    { firstGrid, button, leaving, headline },
+  );
+  releaseFirst();
+  await requested;
+  await waitForSkeleton(page);
+  // Let the frame trace observe the second skeleton before releasing the second response.
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  releaseSecond();
+  const trace = await page.evaluate(() => window.s16aRapid);
+  assert.ok(trace.interrupted, "the second request interrupts a measured in-flight fade");
+  assert.ok(
+    trace.frames.every(({ layers, leaving }) => layers <= 2 && leaving <= 1),
+    "neither filtered swap renders a third layer",
+  );
+  assert.ok(
+    trace.frames.some(({ loading, firstGridMounted }) => loading && !firstGridMounted),
+    "the second request drops the first pair and draws its skeleton",
+  );
+  const last = trace.frames.at(-1);
+  assert.ok(
+    last?.hasFinalStory && !last.firstGridMounted && last.layers === 1 && last.leaving === 0,
+  );
+  await page.getByRole("heading", { name: headline, exact: true }).waitFor();
+  return trace;
 }
 
 async function componentProof(page) {
@@ -351,6 +521,8 @@ export async function checkSignalS16a(browser, artifacts, label = "chromium") {
 
 async function runScene(browser, artifacts, label, fixture) {
   await mkdir(artifacts, { recursive: true });
+  // D741 captures opt in. The ordinary proof works with a system browser and no bundled FFmpeg.
+  const record = process.env.CREDIT_OS_RECORD_S16A === "1";
   const results = [];
   for (const [theme, width] of matrix) {
     for (const reduce of [false, true]) {
@@ -359,10 +531,10 @@ async function runScene(browser, artifacts, label, fixture) {
         viewport: { width, height: 900 },
         reducedMotion: reduce ? "reduce" : "no-preference",
         serviceWorkers: "block",
-        recordVideo: { dir: artifacts },
+        recordVideo: record ? { dir: artifacts } : undefined,
       });
       try {
-        const nextSnapshot = await serve(context, fixture);
+        const { nextSnapshot, nextFiltered } = await serve(context, fixture);
         await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
         await context.addInitScript(
           (theme) => localStorage.setItem("credit-os:theme", theme),
@@ -371,24 +543,54 @@ async function runScene(browser, artifacts, label, fixture) {
         const page = await context.newPage();
         const release = nextSnapshot();
         await startFeed(page);
-        await armFeed(page);
-        release();
-        const signal = await feedProof(page, reduce);
+        const signal = await measureFeed(page, release, reduce);
+        const filtered = await measureFeed(
+          page,
+          await startFiltered(page, nextFiltered, "1Y"),
+          reduce,
+          { checkReservedSpace: true },
+        );
+        await page.getByRole("heading", { name: headline, exact: true }).waitFor();
+        const rapidFiltered = reduce ? null : await rapidFilteredProof(page, nextFiltered);
+        const filteredPrintCapture = reduce
+          ? null
+          : path.join(artifacts, `${tag}-filtered-print.png`);
+        const filteredPrint = filteredPrintCapture
+          ? await printProof(
+              page,
+              await startFiltered(page, nextFiltered, "6M"),
+              filteredPrintCapture,
+            )
+          : null;
+        if (filteredPrintCapture) await page.emulateMedia({ media: "screen" });
         const printCapture = reduce ? null : path.join(artifacts, `${tag}-print.png`);
-        const print = printCapture ? await printProof(page, nextSnapshot(), printCapture) : null;
+        let print = null;
+        if (printCapture) {
+          const release = nextSnapshot();
+          await startFeed(page, true);
+          print = await printProof(page, release, printCapture);
+        }
         if (printCapture) await page.emulateMedia({ media: "screen" });
         const readyFrames = await readyProof(page);
         const component = reduce ? null : await componentProof(page);
-        const video = page.video();
+        const video = record ? page.video() : null;
         await page.close();
-        const recording = path.join(artifacts, `${tag}.webm`);
-        await video.saveAs(recording);
-        await video.delete();
+        let recording = null;
+        if (record) {
+          assert.ok(video, "D741 recording was requested");
+          recording = path.join(artifacts, `${tag}.webm`);
+          await video.saveAs(recording);
+          await video.delete();
+        }
         results.push({
           theme,
           width,
           reduce,
           signal,
+          filtered,
+          rapidFiltered,
+          filteredPrint,
+          filteredPrintCapture,
           print,
           printCapture,
           readyFrames,
