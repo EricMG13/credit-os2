@@ -391,6 +391,10 @@ def test_cp2_revocation_and_resume(tmp_path, store_root, recording, permission, 
         for key, suffix in (("response", "md"), ("review", "json"), ("signal_authority", "json")):
             file = response.with_name(f"1.{key}.{suffix}")
             pins[key] = _pin(out, f"resume/{file.name}", file.read_bytes()).model_dump()
+        origin = response.with_name("1.request.json")
+        pins["origin_request"] = _pin(
+            out, f"resume/{origin.name}", origin.read_bytes()
+        ).model_dump()
         source_hashes = {name: ref["sha256"] for name, ref in request["sources"].items()}
         upstream = {name: _sha(data) for name, data in task.handoffs.items()}
         pins.update(source_hashes=source_hashes, upstream=upstream)

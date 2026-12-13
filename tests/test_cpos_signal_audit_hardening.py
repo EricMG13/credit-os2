@@ -92,17 +92,19 @@ def test_h1_invocation_text_key_corrupt_calls_and_low_purge_guards(
     _run_live(tmp_path, "r1", sig_root, ("CP-0",), _dr_handler(None, lambda _m: "R1"))
     (fp0,) = (tmp_path / "r1" / "requests" / "CP-0").iterdir()
     ret0 = (fp0 / "1.response.md").read_bytes()
+    req0 = (fp0 / "1.request.json").read_bytes()
     rev0 = (fp0 / "1.review.json").read_bytes()
     auth0 = (fp0 / "1.signal_authority.json").read_bytes()
     in2 = tmp_path / "in2"
     in2.mkdir()
-    for n, b in (("r0.md", ret0), ("rev0.json", rev0), ("sa0.json", auth0)):
+    for n, b in (("r0.md", ret0), ("req0.json", req0), ("rev0.json", rev0), ("sa0.json", auth0)):
         (in2 / n).write_bytes(b)
     pin0 = cpos.RetainedHandoff(
         path="r0.md",
         sha256=_sha(ret0),
         source_hashes={"s.txt": _sha(b"Src.")},
         upstream={},
+        origin_request=HandoffInput(path="req0.json", sha256=_sha(req0)),
         review=HandoffInput(path="rev0.json", sha256=_sha(rev0)),
         signal_authority=HandoffInput(path="sa0.json", sha256=_sha(auth0)),
     )
