@@ -76,8 +76,12 @@ async function probe(t, markup, trigger) {
       </section>
     </main>`;
   const root = window.document.querySelector("[data-scene]");
+  function afterFrames(count, update) {
+    if (count === 0) update();
+    else window.requestAnimationFrame(() => afterFrames(count - 1, update));
+  }
   root.querySelector("button").addEventListener("click", () => {
-    trigger(root);
+    trigger(root, afterFrames);
     root.dataset.sceneState = "committed";
   });
   await window.__motionProbe.firstPaint;
@@ -416,12 +420,12 @@ test("default: a jump to the end state on the first frame is not movement (D724)
 });
 
 test("writes after the first post-trigger frame are counted apart from the instant change (D724)", async (t) => {
-  const result = await probe(t, '<p data-motion data-sample="card"></p>', (root) => {
+  const result = await probe(t, '<p data-motion data-sample="card"></p>', (root, afterFrames) => {
     const card = root.querySelector("p");
     card.style.opacity = "0.5";
-    root.ownerDocument.defaultView.setTimeout(() => {
+    afterFrames(4, () => {
       card.style.opacity = "0.8";
-    }, 10);
+    });
   });
   assert.equal(result.styleMutations, 2);
   assert.equal(result.afterFirst.styleMutations, 1);
@@ -432,7 +436,7 @@ test("layout from a marked child is not an unmarked element's own animation", as
   const result = await probe(
     t,
     '<div data-motion data-sample="panel"></div><div data-sample="own"></div>',
-    (root) => {
+    (root, afterFrames) => {
       const win = root.ownerDocument.defaultView;
       const getComputedStyle = win.getComputedStyle.bind(win);
       let layoutHeight = "0px";
@@ -441,17 +445,164 @@ test("layout from a marked child is not an unmarked element's own animation", as
         if (element === root) style.height = layoutHeight;
         return style;
       };
-      win.setTimeout(() => {
+      afterFrames(4, () => {
         root.querySelector("[data-sample=panel]").style.height = "80px";
         layoutHeight = "80px";
         root.querySelector("[data-sample=own]").style.width = "100px";
-      }, 10);
+      });
     },
   );
   const { afterFirst } = result;
   assert.ok(afterFirst.changed.root.includes("height"));
   assert.ok(afterFirst.changed.own.includes("width"));
   assert.deepEqual(afterFirst.unmarked, ["own"]);
+});
+
+test("D729 measures the first rendered frame after a commit between frames", async (t) => {
+  const { window } = new JSDOM(
+    "<style>* { opacity: 1; transform: none }</style>" +
+      '<section data-scene="bar" data-scene-state="idle"><button data-trigger>Move</button>' +
+      '<div data-motion data-sample="bar" style="width: 52px"></div></section>',
+    { runScripts: "outside-only" },
+  );
+  t.after(() => window.close());
+  window.document.getAnimations = () => [];
+  window.requestAnimationFrame = (callback) =>
+    window.setTimeout(() => callback(window.performance.now()), 5);
+  window.eval(`(${installProbe})(${animationCounts}, ${motionState});`);
+  const root = window.document.querySelector("section");
+  const bar = root.querySelector("[data-sample=bar]");
+  root.querySelector("button").onclick = () => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        root.dataset.sceneState = "committed";
+        window.requestAnimationFrame(() => {
+          bar.style.width = "132px";
+        });
+      }, 0);
+    });
+  };
+
+  const result = await window.__motionProbe.run("bar");
+  assert.equal(result.before.find(({ name }) => name === "bar").values.width, "52px");
+  assert.equal(result.first.find(({ name }) => name === "bar").values.width, "132px");
+  assert.equal(reducedState(result), "still");
+});
+
+test("a Disclosure child changing its own width through classes is flagged", async (t) => {
+  const result = await probe(
+    t,
+    `<style>.narrow { width: 20px } .wide { width: 60px }</style>
+     <div data-motion data-sample="panel"><p class="narrow" data-sample="child"></p></div>`,
+    (root, afterFrames) => {
+      afterFrames(4, () => {
+        root.querySelector("[data-sample=panel]").style.height = "100px";
+        root.querySelector("[data-sample=child]").className = "wide";
+      });
+    },
+  );
+  assert.ok(result.afterFirst.changed.child.includes("width"));
+  assert.ok(
+    sceneChecks("disclosure", result, false).some((issue) =>
+      issue.includes("Unmarked Disclosure elements changed: child"),
+    ),
+  );
+});
+
+test("a print capture after the matrix fade has settled reports the missed window", async (t) => {
+  const { window } = new JSDOM(
+    "<style>* { opacity: 1; transform: none; clip-path: none }</style>",
+    { runScripts: "outside-only", pretendToBeVisual: true },
+  );
+  t.after(() => window.close());
+  window.document.getAnimations = () => [];
+  let initialize;
+  let finish;
+  let mediaElapsed = 0;
+  const now = window.performance.now.bind(window.performance);
+  Object.defineProperty(window.performance, "now", { value: () => now() + mediaElapsed });
+  const page = {
+    addInitScript(script) {
+      initialize = script;
+    },
+    goto() {
+      window.eval(initialize);
+      window.document.body.innerHTML = `
+        <main data-motion-probe-page><p data-motion data-sample="mount">Ready</p>
+          <section data-scene="exit" data-scene-state="off"><button data-trigger>Swap</button>
+            <div data-motion data-sample="outgoing">Outgoing</div>
+          </section>
+        </main>`;
+      const root = window.document.querySelector("section");
+      root.querySelector("button").onclick = () => {
+        root.dataset.sceneState = "on";
+        const outgoing = root.querySelector("[data-sample=outgoing]");
+        outgoing.dataset.motion = "leaving";
+        root.insertAdjacentHTML(
+          "beforeend",
+          `
+          <div data-motion data-sample="incoming" style="opacity: .4; transform: translateX(20px); clip-path: inset(0 20% 0 0)">Incoming</div>
+          <span data-motion="mark" style="opacity: .4"></span>`,
+        );
+        finish = () => {
+          outgoing.remove();
+          root.querySelector("[data-sample=incoming]").removeAttribute("style");
+          root.querySelector('[data-motion="mark"]').style.display = "none";
+        };
+      };
+    },
+    locator() {
+      return { waitFor() {} };
+    },
+    evaluate(callback, argument) {
+      return window.eval(`(${callback})(${JSON.stringify(argument)})`);
+    },
+    emulateMedia() {
+      mediaElapsed += 220;
+      finish();
+    },
+    on() {},
+    close() {},
+  };
+
+  const result = await measure({ newPage: () => page }, "file:///fixture.html", false, true);
+  const opacity = (frame) => frame.find(({ name }) => name === "incoming").values.opacity;
+  assert.equal(opacity(result.print.before), "0.4");
+  assert.equal(opacity(result.print.after), "1");
+  assert.ok(result.print.issues.some((issue) => /mid-flight/.test(issue)));
+});
+
+test("a product print check reports when it evaluated zero marked elements", async (t) => {
+  let print;
+  await probe(t, "", (root) => {
+    print = root.ownerDocument.defaultView.__motionProbe.printIssues(root);
+  });
+  assert.equal(print.printChecked, 0);
+  assert.equal(print.issues.length, 0);
+});
+
+test("product sampling waits for marked elements to settle despite unrelated CSS animation", async (t) => {
+  let sampling;
+  await probe(
+    t,
+    '<div data-motion style="opacity: .4"></div><aside></aside>',
+    (root, afterFrames) => {
+      const win = root.ownerDocument.defaultView;
+      const target = root.querySelector("[data-motion]");
+      win.document.getAnimations = () => [animation(root.querySelector("aside"), Infinity)];
+      sampling = win.__motionProbe.sample(root, undefined, { markedOnly: true });
+      afterFrames(4, () => {
+        target.style.opacity = "1";
+        win.document.getAnimations = () => [];
+      });
+    },
+  );
+  const trace = await sampling;
+  assert.equal(trace.before.length, 1);
+  assert.equal(trace.before[0].values.opacity, "0.4");
+  assert.equal(trace.animationCount, 0);
+  assert.equal(trace.settled, true);
+  assert.equal(trace.atRest.length, 0);
 });
 
 test("reduce first paint: frames equal the committed DOM; first-frame writes are not movement (H9)", () => {

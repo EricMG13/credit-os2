@@ -2246,11 +2246,17 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
 }
 
 async function checkMotionProof(page) {
-  const screen = await page.evaluate(() => {
+  const screen = await page.evaluate(async () => {
     const probe = window.__motionProbe;
-    return { ...probe.diagnostics, atRest: probe.rest(document.body) };
+    const { atRest, settled, frames, last } = await probe.sample(document.body, undefined, {
+      markedOnly: true,
+    });
+    return { ...probe.diagnostics, atRest, settled, frames, marked: last.length };
   });
-  assert.deepEqual(screen, { csp: [], styleElementsAdded: 0, atRest: [] });
+  assert.deepEqual(screen.csp, []);
+  assert.equal(screen.styleElementsAdded, 0);
+  assert.ok(screen.settled, "Marked elements did not settle");
+  assert.deepEqual(screen.atRest, []);
   await page.emulateMedia({ media: "print" });
   try {
     const print = await page.evaluate(() => {
@@ -2262,9 +2268,11 @@ async function checkMotionProof(page) {
             Array.from(rule.cssRules).some((style) => style.selectorText === "[data-motion]"),
         ),
       );
-      return { resetRule, issues: window.__motionProbe.printIssues(document.body) };
+      return { resetRule, ...window.__motionProbe.printIssues(document.body) };
     });
-    assert.deepEqual(print, { resetRule: true, issues: [] });
+    assert.equal(print.resetRule, true);
+    assert.deepEqual(print.issues, []);
+    if (screen.marked) assert.ok(print.printChecked, "No marked elements were present in print");
     return { screen, print };
   } finally {
     await page.emulateMedia({ media: "screen" });

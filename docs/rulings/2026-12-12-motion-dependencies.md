@@ -94,7 +94,7 @@ the owner chose one library and one set of components over per-control CSS.
   read before any line is copied.
 - An empty search does not prove nothing exists.
 
-## Bundle impact (S0b, with both packages imported by `MotionRoot`)
+## Bundle impact (TO MEASURE in S0b, when `MotionRoot` first imports the packages; S0a ships nothing to the product)
 
 | File | Before raw / gzip-9 | After raw / gzip-9 |
 | :--- | :--- | :--- |

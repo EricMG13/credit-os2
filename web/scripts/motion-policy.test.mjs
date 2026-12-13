@@ -8,10 +8,15 @@ const web = path.resolve(import.meta.dirname, "..");
 const sources = path.join(web, "src");
 const probe = "motion/probe/";
 const allowedAnimateUI = /^(provider|primitives\/(react-aria\/.+|effects\/.+|scroll-progress))$/u;
-const timing = new Set(["duration", "delay", "ease"]);
+const timing = new Set(["duration", "delay", "ease", "delayChildren", "repeatDelay"]);
 
 function checkImport(value, file) {
-  if (/radix-ui|base-ui|primitives\/cursor|animate-view/u.test(value))
+  if (
+    /radix-ui|base-ui|primitives\/cursor|animate-view/u.test(value) ||
+    /^@animate-ui\/react\/primitives\/(effects\/theme-toggler|react-aria\/tag-group)(\/|$)/u.test(
+      value,
+    )
+  )
     return `Forbidden motion import: ${value}`;
   if (
     (value.startsWith("@animate-ui/react") &&
@@ -23,24 +28,44 @@ function checkImport(value, file) {
   }
   const target = value.startsWith(".")
     ? path.posix.normalize(path.posix.join(path.posix.dirname(file), value))
-    : value.replace(/^(?:@\/|(?:web\/)?src\/)/u, "");
+    : path.posix.normalize(value.replace(/^(?:@\/|\/?(?:web\/)?src\/)/u, ""));
   if (!file.startsWith(probe) && (target === "motion/probe" || target.startsWith(probe)))
     return `Product code cannot import motion/probe: ${value}`;
 }
 
-function checkJsx(node) {
+function motionNames(source) {
+  const aliases = new Map();
+  for (const node of source.statements) {
+    if (!ts.isImportDeclaration(node) || node.moduleSpecifier.text !== "motion/react") continue;
+    const bindings = node.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const { name, propertyName } of bindings.elements) {
+      aliases.set(name.text, propertyName?.text ?? name.text);
+    }
+  }
+  // Keep checking canonical names when a source snippet has no imports.
+  return (name) => aliases.get(name) ?? name;
+}
+
+function checkJsx(node, motionName) {
   const tag = node.tagName.getText();
   const attr = (name) =>
     node.attributes.properties.find(
       (prop) => ts.isJsxAttribute(prop) && prop.name.getText() === name,
     );
-  if (tag === "AnimatePresence") {
+  if (motionName(tag) === "AnimatePresence") {
+    if (node.attributes.properties.some(ts.isJsxSpreadAttribute))
+      return "AnimatePresence cannot spread props that may set mode; use explicit props";
     const mode = attr("mode")?.initializer;
     const value = mode && (ts.isJsxExpression(mode) ? mode.expression : mode);
     if (attr("mode") && !(value && ts.isStringLiteralLike(value) && value.text === "sync"))
       return `AnimatePresence mode ${value?.getText() ?? "(empty)"} is forbidden; use sync`;
   }
-  if (!tag.startsWith("motion.")) return;
+  if (
+    !ts.isPropertyAccessExpression(node.tagName) ||
+    motionName(node.tagName.expression.getText()) !== "motion"
+  )
+    return;
   if (!attr("data-motion")) return `${tag} requires data-motion`;
   const initial = attr("initial");
   if (!initial) return;
@@ -58,20 +83,38 @@ function checkJsx(node) {
   }
 }
 
-function isSkipFlag(node) {
+function isSkipFlag(node, motionName) {
   if (ts.isPropertyAccessExpression(node))
     return (
-      node.name.text === "skipAnimations" && node.expression.getText() === "MotionGlobalConfig"
+      node.name.text === "skipAnimations" &&
+      motionName(node.expression.getText()) === "MotionGlobalConfig"
     );
   return (
     ts.isElementAccessExpression(node) &&
     ts.isStringLiteralLike(node.argumentExpression) &&
     node.argumentExpression.text === "skipAnimations" &&
-    node.expression.getText() === "MotionGlobalConfig"
+    motionName(node.expression.getText()) === "MotionGlobalConfig"
   );
 }
 
-function checkNode(node, file) {
+function isTimingLiteral(value) {
+  while (
+    ts.isAsExpression(value) ||
+    ts.isTypeAssertionExpression(value) ||
+    ts.isSatisfiesExpression(value) ||
+    ts.isParenthesizedExpression(value)
+  ) {
+    value = value.expression;
+  }
+  return (
+    ts.isLiteralExpression(value) ||
+    ts.isArrayLiteralExpression(value) ||
+    ts.isTemplateExpression(value) ||
+    ts.isPrefixUnaryExpression(value)
+  );
+}
+
+function checkNode(node, file, motionName) {
   if (ts.isIdentifier(node) && node.text === "AnimateView") return "AnimateView is forbidden";
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
     const specifier = node.moduleSpecifier;
@@ -81,10 +124,11 @@ function checkNode(node, file) {
     const [specifier] = node.arguments;
     if (specifier && ts.isStringLiteralLike(specifier)) return checkImport(specifier.text, file);
   }
-  if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) return checkJsx(node);
+  if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))
+    return checkJsx(node, motionName);
   if (
     ts.isBinaryExpression(node) &&
-    isSkipFlag(node.left) &&
+    isSkipFlag(node.left, motionName) &&
     node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
     node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
     (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
@@ -97,10 +141,7 @@ function checkNode(node, file) {
     ts.isPropertyAssignment(node) &&
     (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) &&
     timing.has(node.name.text) &&
-    (ts.isLiteralExpression(node.initializer) ||
-      ts.isArrayLiteralExpression(node.initializer) ||
-      ts.isTemplateExpression(node.initializer) ||
-      ts.isPrefixUnaryExpression(node.initializer))
+    isTimingLiteral(node.initializer)
   ) {
     return `Put the ${node.name.text} literal in motion/tokens.ts`;
   }
@@ -123,8 +164,9 @@ test("application motion follows the CSP, print, reduced-motion and timing rules
       ts.ScriptTarget.Latest,
       true,
     );
+    const motionName = motionNames(source);
     function visit(node) {
-      const issue = checkNode(node, file);
+      const issue = checkNode(node, file, motionName);
       if (issue) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
         issues.push(`${file}:${line + 1}: ${issue}`);

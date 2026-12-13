@@ -81,6 +81,7 @@ export function installProbe(animationCounts, motionState, options = {}) {
   const diagnostics = { csp: [], styleElementsAdded: 0 };
   const ids = new WeakMap();
   let lastId = 0;
+  let printStartedAt;
   const nextFrame = () =>
     new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
@@ -117,6 +118,10 @@ export function installProbe(animationCounts, motionState, options = {}) {
     const style = getComputedStyle(element);
     const rect = element.getBoundingClientRect();
     const notRendered = notRenderedBecause(element, style, rect);
+    const motion = element.getAttribute("data-motion");
+    // Typed OM gives the computed size (for example "auto" or "100%"), before layout
+    // resolves it to pixels. Keep that separate from the used size reported by CSSOM.
+    const computed = !notRendered && motion === null ? element.computedStyleMap?.() : undefined;
     const values = {
       transform: style.transform,
       opacity: style.opacity,
@@ -138,12 +143,17 @@ export function installProbe(animationCounts, motionState, options = {}) {
       id: ids.get(element),
       parent: ids.get(element.parentElement),
       name: element.dataset.sample ?? (element.getAttribute("class") || element.localName),
-      motion: element.getAttribute("data-motion"),
+      motion,
       hidden: element.getAttribute("hidden"),
       rendered: !notRendered,
       notRenderedBecause: notRendered,
       display: style.display,
       inlineStyle: element.getAttribute("style"),
+      declaredSize: computed && {
+        width: computed.get("width")?.toString(),
+        height: computed.get("height")?.toString(),
+      },
+      className: element.getAttribute("class"),
       values,
     };
   }
@@ -202,8 +212,16 @@ export function installProbe(animationCounts, motionState, options = {}) {
             if (before.values[key] === value) continue;
             if (!values.has(name)) values.set(name, new Set());
             values.get(name).add(key);
-            // Reflow changes surrounding boxes without animating those elements.
-            if (sample.motion === null && !layoutValues.has(key)) unmarked.add(name);
+            // Used sizes can change through reflow alone. A changed computed size, or
+            // a class-driven size change where Typed OM is unavailable, belongs to the element.
+            const ownSize = key === "width" || key === "height";
+            const sizeChanged =
+              ownSize &&
+              (sample.declaredSize && before.declaredSize
+                ? sample.declaredSize[key] !== before.declaredSize[key]
+                : sample.className !== before.className);
+            if (sample.motion === null && (!layoutValues.has(key) || sizeChanged))
+              unmarked.add(name);
           }
         }
         for (const sample of baseline) {
@@ -236,7 +254,7 @@ export function installProbe(animationCounts, motionState, options = {}) {
     }
   }
 
-  async function sample(root, trigger) {
+  async function sample(root, trigger, { markedOnly = false } = {}) {
     const pending = [];
     const counts = { styleMutations: 0, svgMutations: 0, animationCount: 0, instantAnimations: 0 };
     const observer = new MutationObserver((records) => {
@@ -250,7 +268,10 @@ export function installProbe(animationCounts, motionState, options = {}) {
         attributeFilter: ["style", ...svgAttributes],
       });
 
-      const snapshot = frame(root);
+      const readFrame = markedOnly
+        ? () => ({ samples: markedSamples(root), overflow: false })
+        : () => frame(root);
+      const snapshot = readFrame();
       const before = snapshot.samples;
       let overflow = snapshot.overflow;
       const sinceTrigger = frameDiff(before);
@@ -260,12 +281,14 @@ export function installProbe(animationCounts, motionState, options = {}) {
       const started = performance.now();
       const capture = () => {
         const time = performance.now() - started;
-        const { samples: current, overflow: exceeded } = frame(root);
+        const { samples: current, overflow: exceeded } = readFrame();
         overflow ||= exceeded;
         for (const record of observer.takeRecords()) pending.push(record);
         countWrites(pending, counts);
         pending.length = 0;
-        const animations = document.getAnimations();
+        const animations = document
+          .getAnimations()
+          .filter(({ effect }) => !markedOnly || effect?.target?.hasAttribute("data-motion"));
         const { animationCount, instantAnimations } = animationCounts(animations, root);
         if (root.dataset.scene === "disclosure") {
           for (const animation of animations) {
@@ -303,16 +326,14 @@ export function installProbe(animationCounts, motionState, options = {}) {
       };
       const previousState = root.dataset.sceneState;
       trigger?.click();
-      do {
+      while (trigger && root.dataset.sceneState === previousState) {
         await nextFrame();
-        if (
-          trigger &&
-          root.dataset.sceneState === previousState &&
-          performance.now() - started >= timeCap
-        ) {
+        if (root.dataset.sceneState === previousState && performance.now() - started >= timeCap) {
           throw new Error(`Motion scene ${root.dataset.scene} did not commit a new state`);
         }
-      } while (trigger && root.dataset.sceneState === previousState);
+      }
+      // Observing the commit in a task does not mean that state has painted yet.
+      await nextFrame();
       const { current: first } = capture();
       // Writes taken by the first capture produced the first frame: the instant change (D724).
       const instant = { ...counts };
@@ -391,14 +412,15 @@ export function installProbe(animationCounts, motionState, options = {}) {
     diagnostics,
     firstPaint,
     sample,
-    rest: (root) => atRest(markedSamples(root)),
     printIssues(root) {
-      return markedSamples(root).filter(({ motion, display, rendered, values }) =>
+      const samples = markedSamples(root);
+      const issues = samples.filter(({ motion, display, rendered, values }) =>
         motion === "mark" || motion === "leaving"
           ? display !== "none"
           : rendered &&
             (values.opacity !== "1" || values.transform !== "none" || values.clipPath !== "none"),
       );
+      return { printChecked: samples.length, issues };
     },
     async run(name) {
       const { root, trigger } = scene(name);
@@ -413,6 +435,7 @@ export function installProbe(animationCounts, motionState, options = {}) {
     },
     async printStart() {
       const { root, trigger } = scene("exit");
+      printStartedAt = performance.now();
       trigger.click();
       for (let count = 0; count < 12; count += 1) {
         await nextFrame();
@@ -437,6 +460,9 @@ export function installProbe(animationCounts, motionState, options = {}) {
       );
     },
     printFrame: () => frame(scene("exit").root).samples,
+    get printElapsedMs() {
+      return performance.now() - printStartedAt;
+    },
   };
 }
 
@@ -619,9 +645,16 @@ export function firstPaintIssues(firstPaint, reduced) {
 async function printCheck(page) {
   const before = await page.evaluate(() => window.__motionProbe.printStart());
   await page.emulateMedia({ media: "print" });
-  const after = await page.evaluate(() => window.__motionProbe.printFrame());
+  const { after, elapsedMs } = await page.evaluate(() => {
+    const probe = window.__motionProbe;
+    return { after: probe.printFrame(), elapsedMs: probe.printElapsedMs };
+  });
   const incoming = after.find(({ name }) => name === "incoming");
   const issues = [];
+  // printStart observed the effects in flight. All use ENVELOPE and cannot naturally
+  // settle before one duration from the trigger. Measure on the page clock across CDP calls.
+  if (!Number.isFinite(elapsedMs) || elapsedMs >= ENVELOPE.duration * 1000)
+    issues.push("Print frame missed the verified mid-flight window");
   if (
     !incoming?.rendered ||
     incoming.values.opacity !== "1" ||
@@ -635,7 +668,7 @@ async function printCheck(page) {
     if (item && item.display !== "none")
       issues.push(`Print did not hide the mounted ${role} element`);
   }
-  return { before, after, issues };
+  return { before, after, elapsedMs, issues };
 }
 
 function classifyReduced(result) {
