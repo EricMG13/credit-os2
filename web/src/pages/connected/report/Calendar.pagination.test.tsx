@@ -59,13 +59,15 @@ afterEach(() => {
 });
 
 describe("Calendar pagination & D-06 props", () => {
-  it("C-11: paginates long Event lists to 25 rows per page and jumps pages when an EventAxis marker is selected", () => {
+  it("C-11: paginates long Event lists to 25 rows per page and jumps pages when an EventAxis marker is selected", async () => {
     render(<Calendar calendar={buildCalendar([handoff(makeRows(60))], "current")} />);
 
-    const disclosure = screen.getByText("Table of events").closest("details");
-    if (disclosure) disclosure.open = true;
+    // D646: open the table through its disclosure button if it starts closed.
+    const trigger = screen.getByRole("button", { name: "Table of events" });
+    if (trigger.getAttribute("aria-expanded") === "false") fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-    const table = screen.getByRole("table", { name: "Published events" });
+    const table = await screen.findByRole("table", { name: "Published events" });
     const bodyRows = () => within(table).getAllByRole("row").slice(1);
     expect(bodyRows()).toHaveLength(25);
     expect(screen.getByText("Showing 1–25 of 60 events")).toBeVisible();

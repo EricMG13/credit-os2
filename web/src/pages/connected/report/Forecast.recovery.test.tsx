@@ -864,17 +864,20 @@ it("ties same-labeled comparison trace values to the recorded period dates", () 
   expect(trace.statement).not.toContain("873.6");
 });
 
-it("shows recorded drivers and the downside shock with a separate facilities notice", () => {
+it("shows recorded drivers and the downside shock with a separate facilities notice", async () => {
   const { view } = fixture();
   render(<Forecast view={view} run={run} />);
   expect(screen.getByRole("region", { name: "Assumptions by case" })).toBeInTheDocument();
-  // The recorded drivers sit closed under the assumptions table, one press away.
-  const recorded = screen
-    .getByText("Recorded drivers, rationale and limitations")
-    .closest("details");
-  expect(recorded).not.toHaveAttribute("open");
-  if (recorded) recorded.open = true;
-  expect(screen.getByRole("table", { name: "Recorded forecast drivers" })).toBeInTheDocument();
+  // D646: the recorded drivers start closed and open with one press of the named button.
+  const recorded = screen.getByRole("button", {
+    name: "Recorded drivers, rationale and limitations",
+  });
+  expect(recorded).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(recorded);
+  expect(recorded).toHaveAttribute("aria-expanded", "true");
+  expect(
+    await screen.findByRole("table", { name: "Recorded forecast drivers" }),
+  ).toBeInTheDocument();
   expect(screen.getByText("Recorded growth.")).toBeInTheDocument();
   fireEvent.click(caseButton(/^Downside shock/u));
   // The planning grid draws the shock as a percent. The disclosure retains the written drivers.
