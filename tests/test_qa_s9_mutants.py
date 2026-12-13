@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from test_qa_s9_hybrid import ORDER, Hybrid
 
 from deploy_vii import registry
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, ModuleEstimate, Run
+from deploy_workflow.credit_os.evidence import run_hashes
 from deploy_workflow.handoff_contract import HEADINGS, HandoffTask
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cpos, cpos_cp5_audit, cpos_cp5_plan, cpos_custom, cpos_launch
@@ -28,6 +30,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 
 HEAD = "| # | Severity | Finding | Quoted text |\n| --- | --- | --- | --- |"
 LIMIT = "The margin view rests on group figures only, which changes the margin conclusion."
+TABLE_ISSUE = "Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`."
 
 
 def _table(*rows: str) -> str:
@@ -73,6 +76,21 @@ def test_hybrid_dependencies_gives_each_audit_its_module_and_cp5_every_audit():
     }
 
 
+def test_audit_id_predicate_requires_a_string_with_the_audit_prefix():
+    assert registry.is_audit_id("CP-5Q2A")
+    assert not registry.is_audit_id(None)
+    assert not registry.is_audit_id("CP-5")
+    assert not registry.is_audit_id("source-CP-5Q2A")
+
+
+def test_audit_prefix_in_a_source_name_does_not_hide_its_hash(tmp_path):
+    workflow = {
+        "sources": {"CP-5Q-source.txt": {"sha256": "a" * 64}},
+        "instructions": {"CP-5Q0": {"path": "audit.md", "sha256": "b" * 64}},
+    }
+    assert run_hashes(tmp_path, workflow, []) == [{"name": "CP-5Q-source.txt", "sha256": "a" * 64}]
+
+
 # ---------------------------------------------------------------- cpos.py
 
 
@@ -114,10 +132,15 @@ def test_judge_rechecks_as_never_judged_only_after_a_sent_back_review_comes_clea
 
 def test_judge_returns_the_feedback_of_a_recheck_that_still_finds_issues(tmp_path):
     response = _body()
-    got = cpos._judge(
-        _task("CP-0"), response, lambda t, r: ("still",), _review(tmp_path, response, ["old"])
-    )
+    seen: list[tuple[str, ...] | None] = []
+
+    def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
+        seen.append(task.prior_issues)
+        return ("still",) if task.prior_issues else ("rejudged",)
+
+    got = cpos._judge(_task("CP-0"), response, check, _review(tmp_path, response, ["old"]))
     assert got == ("still",)
+    assert seen == [("old",)]
 
 
 def test_judge_sends_an_audit_to_the_audit_check_alone(tmp_path):
@@ -166,10 +189,34 @@ def test_limitations_end_at_the_next_h2_or_h3_and_only_in_the_limitations_sectio
     assert cpos_cp5_audit.limitations("### Bottom line\n- x\n") == []
 
 
-def test_limitations_join_a_wrapped_item_and_tolerate_text_before_the_first_item():
-    text = "### Limitations\n\nIntro line.\n1. first\n   wrapped here\n   \n* second\n"
-    got = cpos_cp5_audit.limitations(text)
-    assert got == ["first wrapped here", "second"]  # no trailing blank, one space between lines
+def test_limitations_keep_prose_and_wrapped_items_without_absorbing_basis_lines():
+    text = _handoff(
+        "Intro line.\n1. first\n   wrapped here\n   \nSecond paragraph.\n"
+        "bAsIs: document\nThird paragraph.\n* last"
+    )
+    assert cpos_cp5_audit.limitations(text) == [
+        "Intro line.",
+        "first wrapped here",
+        "Second paragraph.",
+        "Third paragraph.",
+        "last",
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "- None.",
+        "No limitations.",
+        "No material limitations.",
+        "None identified.",
+        "Not applicable.",
+        "N/A.",
+    ],
+)
+def test_limitations_exclude_only_standalone_no_limitation_entries(entry):
+    audited = _handoff(f"{entry}\n\nNone of the forecasts disclose leverage.")
+    assert cpos_cp5_audit.limitations(audited) == ["None of the forecasts disclose leverage."]
 
 
 def test_flat_quotes_match_across_case_markup_and_edge_quotes():
@@ -178,17 +225,94 @@ def test_flat_quotes_match_across_case_markup_and_edge_quotes():
         "“rests on group figures only”",
         "'rests on group figures only'",
         "  THE MARGIN VIEW  ",
-        "rests on   group\nfigures",
+        "rests on   group\tfigures",
     ):
         issues = cpos_cp5_audit.audit_issues(audited, _table(f"| 1 | Major | A. | {quote} |"))
         assert len(issues) == 1, quote
+        assert "quotes a limitation the audited module declared" in issues[0], quote
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "- Group figures only",
+        "1. Group figures only",
+        "“Group figures only!”.",
+        "“Group figures only…”",
+        "“… 1. Group figures only”.",
+        "**Group figures only.**",
+    ],
+)
+def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
+    (issue,) = cpos_cp5_audit.audit_issues(
+        _handoff("Group figures only"), _table(f"| 1 | Critical | A. | {quote} |")
+    )
+    assert "quotes a limitation the audited module declared (Group figures only)" in issue
+
+
+@pytest.mark.parametrize(
+    ("limitation", "is_declared"),
+    [
+        ("Only group figures disclosed", False),
+        ("Only group figures disclosed -", False),
+        ("Only consolidated group figures disclosed", True),
+    ],
+)
+def test_a_longer_quote_must_contain_at_least_five_words_of_the_whole_limitation(
+    limitation, is_declared
+):
+    quote = f"{limitation} here."
+    issues = cpos_cp5_audit.audit_issues(
+        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+    )
+    if is_declared:
+        (issue,) = issues
+        assert f"quotes a limitation the audited module declared ({limitation})" in issue
+    else:
+        assert issues == ()
 
 
 def test_audit_issues_without_a_table_names_the_table():
-    (issue,) = cpos_cp5_audit.audit_issues("", "### Audit findings\n\nNone.\n")
-    assert issue == (
-        "Write `### Audit findings` as the table `| # | Severity | Finding | Quoted text |`."
+    assert cpos_cp5_audit.audit_issues("", "### Audit findings\n\nNone.\n") == (TABLE_ISSUE,)
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        HEAD.splitlines()[0],
+        HEAD.replace("| Finding ", ""),
+        HEAD.replace("| Finding", "| Extra | Finding"),
+        HEAD.replace("| --- | --- | --- | --- |", "| --- | --- | --- |"),
+        HEAD.replace("| --- | --- | --- | --- |", "| --- | --- | --- | --- | --- |"),
+        HEAD.replace("| --- | --- | --- | --- |", "| 1 | Critical | Fault. | Group figures |"),
+    ],
+)
+def test_audit_rejects_a_malformed_header_or_separator(head):
+    assert cpos_cp5_audit.audit_issues("", f"### Audit findings\n\n{head}\n") == (TABLE_ISSUE,)
+
+
+def test_empty_audit_table_accepts_an_aligned_separator_and_blank_lines():
+    header = HEAD.splitlines()[0]
+    audit = f"### Audit findings\n\n{header}\n\n| :--- | ---: | :---: | --- |\n\n"
+    assert cpos_cp5_audit.audit_issues("", audit) == ()
+
+
+@pytest.mark.parametrize(
+    "row",
+    ["prefix | 1 | Minor | A. | q |", "| 1 | Minor | A. | q | suffix", "## Sources", "### Aside"],
+)
+def test_audit_reports_non_table_lines_after_the_separator(row):
+    assert cpos_cp5_audit.audit_issues("", _table(row)) == (
+        f"Audit finding row `{row}` needs four cells.",
     )
+
+
+def test_escaped_pipe_stays_in_the_quoted_cell():
+    quote = r"cash \| equivalents"
+    (issue,) = cpos_cp5_audit.audit_issues(
+        _handoff(f"Reported only {quote}."), _table(f"| 1 | Major | A. | {quote} |")
+    )
+    assert "quotes a limitation the audited module declared" in issue
 
 
 def test_audit_issues_name_each_bad_row_and_go_on_to_the_next():
@@ -203,7 +327,8 @@ def test_audit_issues_name_each_bad_row_and_go_on_to_the_next():
 def test_audit_issues_read_cells_with_padding_and_any_case():
     audited = _handoff(f"- {LIMIT}")
     padded = f"|  1  |   MAJOR   |  A.  |   {LIMIT[:30]}   |"
-    assert len(cpos_cp5_audit.audit_issues(audited, _table(padded))) == 1
+    (issue,) = cpos_cp5_audit.audit_issues(audited, _table(padded))
+    assert "quotes a limitation the audited module declared" in issue
     assert cpos_cp5_audit.audit_issues(audited, _table(f"| 1 |  minor | A. | {LIMIT[:30]} |")) == ()
 
 
@@ -253,9 +378,7 @@ def run(tmp_path) -> Run:
     return prepared.plan.run
 
 
-def test_the_scope_note_is_the_first_line_of_the_upstream_note():
-    assert cpos_cp5_plan.SCOPE_NOTE == UPSTREAM_SCOPE_NOTE.splitlines()[0]
-    assert cpos_cp5_plan.SCOPE_NOTE.startswith("Register scope of the handoffs you audit")
+def test_cp5_plan_exports_its_planning_functions():
     assert set(cpos_cp5_plan.__all__) == {"audited_estimate", "planned", "with_audits"}
     assert all(hasattr(cpos_cp5_plan, n) for n in cpos_cp5_plan.__all__)
 
@@ -270,10 +393,9 @@ def _texts(head: str) -> dict[str, bytes]:
 
 @pytest.mark.parametrize("scoped", [True, False])
 def test_with_audits_layout(run, scoped):
-    tail = "\nrest of the head\n"
-    head = f"CP-5 head\n{cpos_cp5_plan.SCOPE_NOTE}{tail}" if scoped else "CP-5 head\n"
-    note = f"{cpos_cp5_plan.SCOPE_NOTE}{tail}" if scoped else ""
-    got = cpos_cp5_plan.with_audits(run, _texts(head), ("CP-0", "CP-1", "CP-5"))
+    head = "CP-5 head\n"
+    note = UPSTREAM_SCOPE_NOTE.format(lines="- CP-1: T1.4.") if scoped else ""
+    got = cpos_cp5_plan.with_audits(run, _texts(head), ("CP-0", "CP-1", "CP-5"), note)
     assert list(got) == ["CP-0", "CP-1", "CP-5", "CP-5Q0", "CP-5Q1"]
     assert got["CP-0"] == b"zero"
     assert got["CP-5"] == f"{head}{CP5_HYBRID_BLOCK}{METHOD_MARK}METHOD TEXT".encode()
@@ -291,14 +413,14 @@ def test_with_audits_layout(run, scoped):
 
 def test_with_audits_refuses_a_cp5_without_a_method(run):
     with pytest.raises(ValueError, match="cp5_hybrid: CP-5's instructions have no method"):
-        cpos_cp5_plan.with_audits(run, {"CP-5": b"no mark"}, ("CP-0", "CP-5"))
+        cpos_cp5_plan.with_audits(run, {"CP-5": b"no mark"}, ("CP-0", "CP-5"), "")
 
 
-@pytest.mark.parametrize(("held", "pathway", "on"), [(True, "x", True), (False, "x", False)])
+@pytest.mark.parametrize(("held", "pathway", "on"), [(True, "other", True), (False, "x", False)])
 def test_planned_follows_the_manifest_over_the_table(monkeypatch, held, pathway, on):
     monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"x"}))
     plan = cpos.HandoffPlan.model_construct(cp5_hybrid=held)
-    assert cpos_cp5_plan.planned("other", plan, ("CP-0", "CP-5")) is on
+    assert cpos_cp5_plan.planned(pathway, plan, ("CP-0", "CP-5")) is on
     assert cpos_cp5_plan.planned("x", None, ("CP-0", "CP-5")) is True
     assert cpos_cp5_plan.planned("other", None, ("CP-0", "CP-5")) is False
     assert cpos_cp5_plan.planned("x", None, ("CP-0",)) is False  # nothing to audit without CP-5
@@ -316,23 +438,21 @@ def _preset(run: Run) -> Run:
     return run.model_copy(update={"pathway": "lite"})
 
 
-def test_a_custom_estimate_gains_one_priced_row_per_audit(run, monkeypatch):
+def test_a_custom_estimate_adds_audit_cost_only_to_the_cp5_row(run, monkeypatch):
     _caps(monkeypatch, Decimal(50))
     ordered = ("CP-0", "CP-1", "CP-5")
     done = cpos_custom.Completion(ordered, {}, frozenset(), {}, {})
     base = cpos_custom.estimate(done, compared=False, high={"CP-1"}, hold=Decimal("1.20"))
+    zero, one, cp5 = base.rows
+    assert cp5.measured
     got = cpos_cp5_plan.audited_estimate(base, ordered, run, ({"CP-1"}, Decimal("1.20")), _Refused)
-    assert got is not None and got.rows[: len(base.rows)] == base.rows
-    zero, one = got.rows[len(base.rows) :]
-    assert zero == cpos_custom.EstimateRow(
-        "CP-5Q0", "CP-5 audit of CP-0", Decimal("2.26"), True, False, "CP-5 audit of CP-0.", False
-    )
-    assert one == cpos_custom.EstimateRow(
-        "CP-5Q1", "CP-5 audit of CP-1", Decimal("2.80"), True, True, "CP-5 audit of CP-1.", False
-    )
-    total = base.total + Decimal("2.26") + Decimal("2.80")
+    extra = Decimal("2.26") + Decimal("2.80")
+    assert got is not None
+    assert got.rows == (zero, one, replace(cp5, figure=cp5.figure + extra, measured=False))
+    total = base.total + extra
     assert got.total == total and got.hold == base.hold
-    assert got.cap == min(50, math.ceil(total + base.hold))  # whole dollars, rounded up
+    assert sum(row.figure for row in got.rows) == total
+    assert got.cap == math.ceil(total + base.hold)
 
 
 def test_a_preset_is_priced_like_a_custom_selection_then_only_checked(run, monkeypatch):
@@ -368,10 +488,12 @@ def test_the_audit_figure_is_rounded_half_up_to_the_cent(run, monkeypatch):
     ordered = ("CP-0", "CP-5")
     done = cpos_custom.Completion(ordered, {}, frozenset(), {}, {})
     base = cpos_custom.estimate(done, compared=False, high={"CP-0"}, hold=Decimal(1))
+    cp5 = base.rows[-1]
+    assert cp5.module == "CP-5"
     got = cpos_cp5_plan.audited_estimate(base, ordered, run, ({"CP-0"}, Decimal(1)), _Refused)
-    assert got is not None and got.rows[-1].figure == Decimal("2.81")
+    assert got is not None and got.rows[-1].figure - cp5.figure == Decimal("2.81")
     got = cpos_cp5_plan.audited_estimate(base, ordered, run, (set(), Decimal(1)), _Refused)
-    assert got is not None and got.rows[-1].figure == Decimal("2.26")
+    assert got is not None and got.rows[-1].figure - cp5.figure == Decimal("2.26")
 
 
 def test_the_marker_is_the_one_the_audit_instructions_carry():
