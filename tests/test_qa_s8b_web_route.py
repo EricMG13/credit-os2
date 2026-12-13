@@ -1,5 +1,5 @@
 """S8b web route: a delivered view.json's audit marker and compaction line reach `runs[key].modules`
-(library_index.module_notes via view_fields, then store.attach_module_notes). Synthetic text only."""
+(library_index.module_notes via view_fields, then store.attach_module_notes). Synthetic only."""
 
 from __future__ import annotations
 
