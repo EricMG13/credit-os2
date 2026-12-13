@@ -35,16 +35,23 @@ function checkImport(value, file) {
 
 function motionNames(source) {
   const aliases = new Map();
+  const namespaces = new Set();
   for (const node of source.statements) {
     if (!ts.isImportDeclaration(node) || node.moduleSpecifier.text !== "motion/react") continue;
     const bindings = node.importClause?.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
     if (!bindings || !ts.isNamedImports(bindings)) continue;
     for (const { name, propertyName } of bindings.elements) {
       aliases.set(name.text, propertyName?.text ?? name.text);
     }
   }
+  // `ns.X` from `import * as ns from "motion/react"` is X. Re-bound names are not followed.
   // Keep checking canonical names when a source snippet has no imports.
-  return (name) => aliases.get(name) ?? name;
+  return (name) => {
+    const [head, member, ...rest] = name.split(".");
+    if (member && !rest.length && namespaces.has(head)) return member;
+    return aliases.get(name) ?? name;
+  };
 }
 
 function checkJsx(node, motionName) {

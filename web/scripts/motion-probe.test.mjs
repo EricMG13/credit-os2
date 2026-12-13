@@ -489,6 +489,48 @@ test("D729 measures the first rendered frame after a commit between frames", asy
   assert.equal(reducedState(result), "still");
 });
 
+test("D729 measures the frame that paints a commit made inside a rendering frame", async (t) => {
+  const { window } = new JSDOM(
+    "<style>* { opacity: 1; transform: none }</style>" +
+      '<section data-scene="bar" data-scene-state="idle"><button data-trigger>Move</button>' +
+      '<div data-motion data-sample="bar" style="width: 52px"></div></section>',
+    { runScripts: "outside-only" },
+  );
+  t.after(() => window.close());
+  window.document.getAnimations = () => [];
+  // Run queued callbacks together, as in a browser rendering step.
+  let queue = [];
+  let now = 0;
+  Object.defineProperty(window.performance, "now", { value: () => now });
+  window.requestAnimationFrame = (callback) => {
+    if (!queue.length) {
+      window.setTimeout(() => {
+        now += 16;
+        const callbacks = queue;
+        queue = [];
+        for (const frame of callbacks) frame(now);
+      }, 5);
+    }
+    queue.push(callback);
+  };
+  window.eval(`(${installProbe})(${animationCounts}, ${motionState});`);
+  const root = window.document.querySelector("section");
+  const bar = root.querySelector("[data-sample=bar]");
+  root.querySelector("button").onclick = () => {
+    window.requestAnimationFrame(() => {
+      root.dataset.sceneState = "committed";
+      bar.style.width = "92px";
+      window.requestAnimationFrame(() => {
+        bar.style.width = "132px";
+      });
+    });
+  };
+
+  const result = await window.__motionProbe.run("bar");
+  assert.equal(result.first.find(({ name }) => name === "bar").values.width, "92px");
+  assert.equal(reducedState(result), "moved");
+});
+
 test("a Disclosure child changing its own width through classes is flagged", async (t) => {
   const result = await probe(
     t,
@@ -509,13 +551,14 @@ test("a Disclosure child changing its own width through classes is flagged", asy
   );
 });
 
-test("a print capture after the matrix fade has settled reports the missed window", async (t) => {
+async function settledPrint(t, shortEffect) {
   const { window } = new JSDOM(
     "<style>* { opacity: 1; transform: none; clip-path: none }</style>",
     { runScripts: "outside-only", pretendToBeVisual: true },
   );
   t.after(() => window.close());
-  window.document.getAnimations = () => [];
+  const effects = [];
+  window.document.getAnimations = () => effects;
   let initialize;
   let finish;
   let mediaElapsed = 0;
@@ -544,9 +587,12 @@ test("a print capture after the matrix fade has settled reports the missed windo
           <div data-motion data-sample="incoming" style="opacity: .4; transform: translateX(20px); clip-path: inset(0 20% 0 0)">Incoming</div>
           <span data-motion="mark" style="opacity: .4"></span>`,
         );
+        const incoming = root.querySelector("[data-sample=incoming]");
+        if (shortEffect) effects.push({ effect: { target: incoming }, playState: "running" });
         finish = () => {
+          for (const effect of effects) effect.playState = "finished";
           outgoing.remove();
-          root.querySelector("[data-sample=incoming]").removeAttribute("style");
+          incoming.removeAttribute("style");
           root.querySelector('[data-motion="mark"]').style.display = "none";
         };
       };
@@ -558,7 +604,7 @@ test("a print capture after the matrix fade has settled reports the missed windo
       return window.eval(`(${callback})(${JSON.stringify(argument)})`);
     },
     emulateMedia() {
-      mediaElapsed += 220;
+      mediaElapsed += shortEffect ? 80 : 220;
       finish();
     },
     on() {},
@@ -569,7 +615,18 @@ test("a print capture after the matrix fade has settled reports the missed windo
   const opacity = (frame) => frame.find(({ name }) => name === "incoming").values.opacity;
   assert.equal(opacity(result.print.before), "0.4");
   assert.equal(opacity(result.print.after), "1");
-  assert.ok(result.print.issues.some((issue) => /mid-flight/.test(issue)));
+  return result.print;
+}
+
+test("a print capture after the matrix fade has settled reports the missed window", async (t) => {
+  const print = await settledPrint(t, false);
+  assert.ok(print.issues.some((issue) => /mid-flight/.test(issue)));
+});
+
+test("print rejects a capture after the incoming Web Animation finished", async (t) => {
+  const print = await settledPrint(t, true);
+  assert.ok(print.elapsedMs < 200);
+  assert.ok(print.issues.some((issue) => /mid-flight/.test(issue)));
 });
 
 test("a product print check reports when it evaluated zero marked elements", async (t) => {

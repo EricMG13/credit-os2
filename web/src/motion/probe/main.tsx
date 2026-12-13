@@ -66,6 +66,8 @@ function LeavingCard() {
       className="tile"
       aria-hidden={!present}
       inert={!present}
+      initial={false}
+      animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={ENVELOPE}
     >

@@ -76,12 +76,35 @@ export function installProbe(animationCounts, motionState, options = {}) {
   const svgAttributes = ["d", "x", "y", "width", "height"];
   const svgNamespace = "http://www.w3.org/2000/svg";
   const layoutValues = new Set(["rect", "width", "height"]);
+  // Computed (not used) values of the properties that size an element's own box.
+  const sizeProperties = [
+    "width",
+    "height",
+    "min-width",
+    "min-height",
+    "max-width",
+    "max-height",
+    "flex-basis",
+    "flex-grow",
+    "flex-shrink",
+    "box-sizing",
+    "aspect-ratio",
+    "padding-top",
+    "padding-right",
+    "padding-bottom",
+    "padding-left",
+    "border-top-width",
+    "border-right-width",
+    "border-bottom-width",
+    "border-left-width",
+  ];
   const limit = 500;
   const timeCap = 2500;
   const diagnostics = { csp: [], styleElementsAdded: 0 };
   const ids = new WeakMap();
   let lastId = 0;
   let printStartedAt;
+  let printEffects = [];
   const nextFrame = () =>
     new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
@@ -149,10 +172,9 @@ export function installProbe(animationCounts, motionState, options = {}) {
       notRenderedBecause: notRendered,
       display: style.display,
       inlineStyle: element.getAttribute("style"),
-      declaredSize: computed && {
-        width: computed.get("width")?.toString(),
-        height: computed.get("height")?.toString(),
-      },
+      declaredSize:
+        computed &&
+        Object.fromEntries(sizeProperties.map((name) => [name, computed.get(name)?.toString()])),
       className: element.getAttribute("class"),
       values,
     };
@@ -218,7 +240,9 @@ export function installProbe(animationCounts, motionState, options = {}) {
             const sizeChanged =
               ownSize &&
               (sample.declaredSize && before.declaredSize
-                ? sample.declaredSize[key] !== before.declaredSize[key]
+                ? sizeProperties.some(
+                    (name) => sample.declaredSize[name] !== before.declaredSize[name],
+                  )
                 : sample.className !== before.className);
             if (sample.motion === null && (!layoutValues.has(key) || sizeChanged))
               unmarked.add(name);
@@ -326,14 +350,20 @@ export function installProbe(animationCounts, motionState, options = {}) {
       };
       const previousState = root.dataset.sceneState;
       trigger?.click();
-      while (trigger && root.dataset.sceneState === previousState) {
-        await nextFrame();
-        if (root.dataset.sceneState === previousState && performance.now() - started >= timeCap) {
+      // The first frame whose animation-frame callback sees the commit paints it: a commit in an
+      // earlier task or an earlier callback of that frame is drawn at the end of it. Capture in
+      // the task after that frame. A commit made by a callback queued after this one is not seen.
+      const committedFrame = () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => {
+            const seen = !trigger || root.dataset.sceneState !== previousState;
+            setTimeout(() => resolve(seen), 0);
+          }),
+        );
+      while (!(await committedFrame())) {
+        if (performance.now() - started >= timeCap)
           throw new Error(`Motion scene ${root.dataset.scene} did not commit a new state`);
-        }
       }
-      // Observing the commit in a task does not mean that state has painted yet.
-      await nextFrame();
       const { current: first } = capture();
       // Writes taken by the first capture produced the first frame: the instant change (D724).
       const instant = { ...counts };
@@ -452,14 +482,24 @@ export function installProbe(animationCounts, motionState, options = {}) {
               motion === "mark" && rendered && Number(values.opacity) < 1,
           ) &&
           samples.some(({ motion, rendered }) => motion === "leaving" && rendered)
-        )
+        ) {
+          const target = root.querySelector('[data-sample="incoming"]');
+          printEffects = document
+            .getAnimations()
+            .filter(
+              ({ effect, playState }) => effect?.target === target && playState === "running",
+            );
           return samples;
+        }
       }
       throw new Error(
         "Print scene did not show a fade, transform, clip, mark and leaving element in flight",
       );
     },
     printFrame: () => frame(scene("exit").root).samples,
+    // Web Animations seen on incoming at printStart: null when none (script-driven effects).
+    printInFlight: () =>
+      printEffects.length ? printEffects.every(({ playState }) => playState === "running") : null,
     get printElapsedMs() {
       return performance.now() - printStartedAt;
     },
@@ -571,7 +611,8 @@ export function sceneChecks(name, result, reduced) {
   }
   if (name === "exit") {
     if (reduced) {
-      // Motion completes a 0 ms exit on the first frame and unmounts at the next commit (D724).
+      // Motion applies a seeded exit value instantly under reduce. An exit-only value can
+      // instead use a 0 ms Web Animation timed from the trigger and miss this frame (D724).
       const outgoing = sampled(first, "outgoing");
       if (outgoing?.rendered && outgoing.values.opacity !== "0")
         issues.push("Outgoing card was visible on the first frame");
@@ -645,15 +686,19 @@ export function firstPaintIssues(firstPaint, reduced) {
 async function printCheck(page) {
   const before = await page.evaluate(() => window.__motionProbe.printStart());
   await page.emulateMedia({ media: "print" });
-  const { after, elapsedMs } = await page.evaluate(() => {
+  const { after, elapsedMs, inFlight } = await page.evaluate(() => {
     const probe = window.__motionProbe;
-    return { after: probe.printFrame(), elapsedMs: probe.printElapsedMs };
+    return {
+      after: probe.printFrame(),
+      elapsedMs: probe.printElapsedMs,
+      inFlight: probe.printInFlight(),
+    };
   });
   const incoming = after.find(({ name }) => name === "incoming");
   const issues = [];
-  // printStart observed the effects in flight. All use ENVELOPE and cannot naturally
-  // settle before one duration from the trigger. Measure on the page clock across CDP calls.
-  if (!Number.isFinite(elapsedMs) || elapsedMs >= ENVELOPE.duration * 1000)
+  // Check the Web Animations seen in flight still run. Script-driven effects use the
+  // ENVELOPE time bound on the page clock across the media emulation calls.
+  if (!Number.isFinite(elapsedMs) || elapsedMs >= ENVELOPE.duration * 1000 || inFlight === false)
     issues.push("Print frame missed the verified mid-flight window");
   if (
     !incoming?.rendered ||
@@ -668,7 +713,7 @@ async function printCheck(page) {
     if (item && item.display !== "none")
       issues.push(`Print did not hide the mounted ${role} element`);
   }
-  return { before, after, elapsedMs, issues };
+  return { before, after, elapsedMs, inFlight, issues };
 }
 
 function classifyReduced(result) {

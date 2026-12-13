@@ -37,6 +37,19 @@ test("rejects the review's Motion and Animate UI policy violations", async (t) =
       `import { MotionGlobalConfig as G } ${react}; G.skipAnimations = false;`,
       /skipAnimations/,
     ],
+    NamespacePresenceSpread: [
+      `import * as animation ${react}; const drawer = { mode: "wait" as const }; <animation.AnimatePresence {...drawer} />;`,
+      /spread/,
+    ],
+    NamespacePresenceMode: [
+      `import * as animation ${react}; <animation.AnimatePresence mode="wait" />;`,
+      /mode/,
+    ],
+    NamespaceMotion: [`import * as animation ${react}; <animation.motion.div />;`, /data-motion/],
+    NamespaceConfig: [
+      `import * as animation ${react}; animation.MotionGlobalConfig.skipAnimations = false;`,
+      /skipAnimations/,
+    ],
     ConstTiming: ["const transition = { duration: 0.6 as const };", /duration/],
     DelayChildren: ["const transition = { delayChildren: 0.3 };", /delayChildren/],
     RepeatDelay: ["const transition = { repeatDelay: 1 };", /repeatDelay/],
