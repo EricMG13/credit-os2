@@ -3,6 +3,9 @@
 import hashlib
 import json
 import shlex
+import subprocess
+import tomllib
+from pathlib import Path
 
 import pytest
 from library_fixtures import make_run
@@ -1273,3 +1276,85 @@ def test_rr8_loop_operands_keep_their_position(tmp_path, command):
 )
 def test_rr8_bundle_commands_remain_allowed(tmp_path, command):
     driver._check_command(command, "", tmp_path, tmp_path)
+
+
+def test_d820_codex_profile_writes_only_bundle_temp(tmp_path):
+    bundle = tmp_path / "bundle"
+    route = driver.CodexRoute("gpt-6.2-sol", "medium", "ultrafast", 5)
+    argv = driver._codex_argv(route, bundle, tmp_path / "answer.md")
+    settings = [argv[index + 1] for index, arg in enumerate(argv) if arg == "-c"]
+    profile = tomllib.loads("\n".join(settings[1:]))["permissions"]["bundle"]["filesystem"]
+
+    assert profile == {
+        ":root": "read",
+        "/Users": "deny",
+        "/Volumes": "deny",
+        "/private/tmp": "deny",
+        "/tmp": "deny",
+        "/private/var/folders": "deny",
+        "/var/folders": "deny",
+        str(bundle): "read",
+        str(bundle / ".tmp"): "write",
+    }
+
+
+def test_d820_codex_child_gets_fresh_bundle_temp_each_call(tmp_path, monkeypatch):
+    keys = ("TMPDIR", "TMP", "TEMP")
+    for key in keys:
+        monkeypatch.setenv(key, str(tmp_path / key))
+    calls = []
+
+    def fake_codex(argv, *, env, stdout, **kwargs):
+        bundle = Path(argv[argv.index("-C") + 1])
+        calls.append((bundle, tuple(env.get(key) for key in keys), (bundle / ".tmp").is_dir()))
+        Path(argv[argv.index("-o") + 1]).write_text("Synthetic reply\n", encoding="utf-8")
+        stdout.write((FIXTURES / "bundle-read.jsonl").read_bytes())
+        return subprocess.CompletedProcess(argv, 0, stderr=b"")
+
+    monkeypatch.setattr(driver.subprocess, "run", fake_codex)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    route = driver.CodexRoute("gpt-6.2-sol", "medium", "ultrafast", 5)
+    runner = driver.Driver(route, logs, set())
+    for module in ("CP-0", "CP-1"):
+        block, _ = _request_fixture(tmp_path, module, None)
+        runner.call(driver._request(block, tmp_path), retry=False)
+
+    assert len(calls) == 2
+    for bundle, env_paths, existed in calls:
+        temp = bundle / ".tmp"
+        assert env_paths == (str(temp),) * 3
+        assert existed, f"{temp} did not exist during the Codex call"
+        assert not temp.exists()
+    assert calls[0][1][0] != calls[1][1][0]
+
+
+HEREDOC_TEMP_DENIAL = "zsh:1: can't create temp file for here document: operation not permitted"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "denial"),
+    [
+        (HEREDOC_TEMP_DENIAL, None),
+        (HEREDOC_TEMP_DENIAL.replace("zsh:1:", "zsh:27:"), None),
+        (HEREDOC_TEMP_DENIAL + "\ncat: /Users/x/example.txt: Operation not permitted", "/Users/x"),
+        (HEREDOC_TEMP_DENIAL + ": /Users/x/example.txt", "/Users/x"),
+    ],
+)
+def test_d820_saved_heredoc_ignores_only_temp_diagnostic(tmp_path, stdout, denial):
+    command = "cat <<'EOF' > notes.txt\nx\nEOF"
+    event = command_output("d820", "", stdout)
+    event["item"]["command"] = f"/bin/zsh -lc {shlex.quote(command)}"
+    event["item"]["exit_code"] = 1
+    events = tmp_path / "events.jsonl"
+    events.write_text(json.dumps(event) + "\n", encoding="utf-8")
+
+    result = driver_cli("--check-events", str(events), "--bundle-root", str(tmp_path))
+
+    if denial is None:
+        assert result.returncode == 0, output(result)
+        assert json.loads(result.stdout)["unaudited_commands"] == [event["item"]["command"]]
+    else:
+        assert result.returncode == 2, output(result)
+        assert "unaudited command reports a denied read" in output(result)
+        assert denial in output(result)

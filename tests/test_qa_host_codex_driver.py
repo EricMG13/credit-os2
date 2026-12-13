@@ -435,6 +435,7 @@ def test_d680_codex_argv_environment_and_bundle_cleanup(case, monkeypatch, tier,
         "/private/var/folders": "deny",
         "/var/folders": "deny",
         str(bundle): "read",
+        str(bundle / ".tmp"): "write",
     }
     assert call["stdin"].strip()
     assert call["xloop_child"] == "1"

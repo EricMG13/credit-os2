@@ -172,6 +172,9 @@ PYTHON_CACHE_ERROR = re.compile(
     r"python(?:3(?:\.[0-9]+)?)?: error: couldn't create cache file "
     r"'/tmp/xcrun_db-[A-Za-z0-9]{8}' \(errno=Operation not permitted\)"
 )
+ZSH_HEREDOC_TEMP_ERROR = re.compile(
+    r"zsh:[0-9]+: can't create temp file for here document: operation not permitted"
+)
 SYSTEM_FILES = {Path("/dev") / name for name in ("null", "stdin", "stdout", "stderr")}
 SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library")))
 TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
@@ -1132,7 +1135,11 @@ def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: b
     denied: set[str] = set()
     pattern = _output_path_pattern(bundle)
     for line in output.splitlines():
-        if PYTHON_TEMP_WARNING.fullmatch(line) or PYTHON_CACHE_ERROR.fullmatch(line):
+        if (
+            PYTHON_TEMP_WARNING.fullmatch(line)
+            or PYTHON_CACHE_ERROR.fullmatch(line)
+            or ZSH_HEREDOC_TEMP_ERROR.fullmatch(line)
+        ):
             continue
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
         if unaudited and (match or DENIAL_LINE.search(line.strip())):
@@ -1396,6 +1403,7 @@ def _codex_argv(route: CodexRoute, bundle: Path, answer: Path) -> list[str]:
         "/private/var/folders": "deny",
         "/var/folders": "deny",
         str(bundle): "read",
+        str(bundle / ".tmp"): "write",
     }
     entries = [
         f"{json.dumps(path, ensure_ascii=False)} = {json.dumps(mode)}"
@@ -1488,8 +1496,11 @@ def call_codex(
     allow_truncated: bool = False,
 ) -> bytes:
     """Return a checked Codex answer and retain raw events for a caller-provided bundle."""
+    bundle_temp = bundle / ".tmp"
+    bundle_temp.mkdir(exist_ok=False)
+    temp_path = str(bundle_temp)
     env = {key: os.environ[key] for key in CODEX_ENV if key in os.environ}
-    env["XLOOP_CHILD"] = "1"
+    env.update(XLOOP_CHILD="1", TMPDIR=temp_path, TMP=temp_path, TEMP=temp_path)
     with tempfile.TemporaryDirectory(prefix="reply-", dir=events.parent) as temp:
         output_path = Path(temp) / "answer.md"
         with _call_logs(events) as (saved_events, stream, log):
