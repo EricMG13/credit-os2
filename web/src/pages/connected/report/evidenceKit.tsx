@@ -1,4 +1,12 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { flushSync } from "react-dom";
 import { Expanding } from "@/components/kit/Expanding";
 
 /**
@@ -12,6 +20,83 @@ export const STACK = {
   row: "border-t border-border-hairline align-top max-md:grid max-md:gap-1.5 max-md:p-4",
   cell: "px-4 py-3 wrap-anywhere max-md:p-0 max-md:before:mb-0.5 max-md:before:block max-md:before:text-caption max-md:before:text-text-tertiary max-md:before:content-[attr(data-label)]",
 } as const;
+
+function DisclosureBody({
+  rootRef,
+  title,
+  hint,
+  defaultOpen,
+  children,
+}: {
+  rootRef: RefObject<HTMLDivElement | null>;
+  title: string;
+  hint: string;
+  defaultOpen: boolean;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(defaultOpen);
+  const expandedRef = useRef(defaultOpen);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    expandedRef.current = expanded;
+  }, [expanded]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    const content = contentRef.current;
+    if (!root || !content) return;
+
+    // React Aria toggles on beforematch and schedules a frame that can restore hidden.
+    // Capture a redundant match on the open panel before either action runs.
+    const guardOpenMatch = (event: Event) => {
+      const target = event.target;
+      if (
+        expandedRef.current &&
+        target instanceof Node &&
+        target !== root &&
+        !content.contains(target)
+      ) {
+        event.stopPropagation();
+      }
+    };
+
+    // The inner panel removes hidden during beforematch, so Chromium can finish
+    // ancestor reveal without dispatching on the outer panel. Open it in this event.
+    const handleNestedMatch = (event: Event) => {
+      event.stopPropagation();
+      if (!expandedRef.current) {
+        flushSync(() => {
+          setExpanded(true);
+        });
+      }
+    };
+
+    root.addEventListener("beforematch", guardOpenMatch, { capture: true });
+    content.addEventListener("beforematch", handleNestedMatch);
+    return () => {
+      root.removeEventListener("beforematch", guardOpenMatch, { capture: true });
+      content.removeEventListener("beforematch", handleNestedMatch);
+    };
+  }, [rootRef]);
+
+  return (
+    <Expanding
+      open={expanded}
+      onOpenChange={setExpanded}
+      triggerClassName="min-h-8 w-full flex-wrap items-baseline gap-x-3 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11"
+      summary={
+        <>
+          {title} <span className="text-small font-normal text-text-secondary">{hint}</span>
+        </>
+      }
+    >
+      <div ref={contentRef} className="mt-4 grid min-w-0 grid-cols-1 gap-4">
+        {children}
+      </div>
+    </Expanding>
+  );
+}
 
 /**
  * A block a reviewer opens on purpose: a boxed summary row, and the records beneath it as the
@@ -31,36 +116,19 @@ export function Disclosure({
   open?: boolean;
   children: ReactNode;
 }) {
-  const contentRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const content = contentRef.current;
-    if (!content) return;
-    // A nested panel handles its own match before it can toggle this disclosure.
-    const stopNestedMatch = (event: Event) => {
-      event.stopPropagation();
-    };
-    content.addEventListener("beforematch", stopNestedMatch);
-    return () => {
-      content.removeEventListener("beforematch", stopNestedMatch);
-    };
-  }, [open]);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   return (
-    <div id={id} tabIndex={-1} className="min-w-0 outline-none lg:col-span-12">
-      <Expanding
+    <div id={id} ref={rootRef} tabIndex={-1} className="min-w-0 outline-none lg:col-span-12">
+      <DisclosureBody
         key={String(open)}
+        rootRef={rootRef}
+        title={title}
+        hint={hint}
         defaultOpen={open}
-        triggerClassName="min-h-8 w-full flex-wrap items-baseline gap-x-3 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11"
-        summary={
-          <>
-            {title} <span className="text-small font-normal text-text-secondary">{hint}</span>
-          </>
-        }
       >
-        <div ref={contentRef} className="mt-4 grid min-w-0 grid-cols-1 gap-4">
-          {children}
-        </div>
-      </Expanding>
+        {children}
+      </DisclosureBody>
     </div>
   );
 }

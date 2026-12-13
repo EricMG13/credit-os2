@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { Expanding } from "@/components/kit/Expanding";
 import { Disclosure } from "./evidenceKit";
@@ -21,10 +21,34 @@ function triggerFor(summary: string) {
   return trigger;
 }
 
-function beforeMatch(trigger: HTMLButtonElement) {
+function panelFor(trigger: HTMLButtonElement) {
   const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
   if (!panel) throw new Error(`Missing disclosure panel for ${trigger.textContent}`);
-  fireEvent(panel, new Event("beforematch", { bubbles: true }));
+  return panel;
+}
+
+function beforeMatch(trigger: HTMLButtonElement) {
+  fireEvent(panelFor(trigger), new Event("beforematch", { bubbles: true }));
+}
+
+function expectOpen(trigger: HTMLButtonElement) {
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  expect(panelFor(trigger)).not.toHaveAttribute("hidden");
+}
+
+function expectClosed(trigger: HTMLButtonElement) {
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(panelFor(trigger)).toHaveAttribute("hidden", "until-found");
+}
+
+async function flushAnimationFrame() {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        resolve();
+      });
+    });
+  });
 }
 
 it("reveals closed file hashes without closing the open run record", () => {
@@ -32,54 +56,109 @@ it("reveals closed file hashes without closing the open run record", () => {
   const outer = triggerFor("Show the run record");
   const inner = triggerFor("Recorded file hashes");
   fireEvent.click(outer);
-  expect(outer).toHaveAttribute("aria-expanded", "true");
-  expect(inner).toHaveAttribute("aria-expanded", "false");
+  expectOpen(outer);
+  expectClosed(inner);
 
   beforeMatch(inner);
 
-  expect(inner).toHaveAttribute("aria-expanded", "true");
-  expect(outer).toHaveAttribute("aria-expanded", "true");
+  expectOpen(inner);
+  expectOpen(outer);
 });
 
-it("reveals both closed disclosures when find-in-page reveals each hidden ancestor", () => {
+it("reveals both closed disclosures when find-in-page dispatches only on the inner panel", () => {
   render(runRecord());
   const outer = triggerFor("Show the run record");
   const inner = triggerFor("Recorded file hashes");
-  expect(outer).toHaveAttribute("aria-expanded", "false");
-  expect(inner).toHaveAttribute("aria-expanded", "false");
+  expectClosed(outer);
+  expectClosed(inner);
+
+  // Check before act can flush queued updates. Chromium checks hidden as dispatch returns.
+  act(() => {
+    panelFor(inner).dispatchEvent(new Event("beforematch", { bubbles: true }));
+    expectOpen(inner);
+    expectOpen(outer);
+  });
+});
+
+it("keeps both disclosures visible after a second beforematch on the outer panel", async () => {
+  render(runRecord());
+  const outer = triggerFor("Show the run record");
+  const inner = triggerFor("Recorded file hashes");
+  expectClosed(outer);
+  expectClosed(inner);
 
   beforeMatch(inner);
   beforeMatch(outer);
+  await flushAnimationFrame();
 
-  expect(inner).toHaveAttribute("aria-expanded", "true");
-  expect(outer).toHaveAttribute("aria-expanded", "true");
+  expectOpen(inner);
+  expectOpen(outer);
 });
 
 it("opens the run record for a beforematch on its own panel", () => {
   render(runRecord());
   const outer = triggerFor("Show the run record");
-  expect(outer).toHaveAttribute("aria-expanded", "false");
+  const inner = triggerFor("Recorded file hashes");
+  expectClosed(outer);
+  expectClosed(inner);
 
   beforeMatch(outer);
 
-  expect(outer).toHaveAttribute("aria-expanded", "true");
-  expect(triggerFor("Recorded file hashes")).toHaveAttribute("aria-expanded", "false");
+  expectOpen(outer);
+  expectClosed(inner);
+});
+
+it("keeps the run record visible after beforematch on its already-open panel", async () => {
+  render(runRecord());
+  const outer = triggerFor("Show the run record");
+  fireEvent.click(outer);
+  expectOpen(outer);
+
+  beforeMatch(outer);
+  await flushAnimationFrame();
+
+  expectOpen(outer);
+});
+
+it("allows manual closing and a second nested reveal", () => {
+  render(runRecord());
+  const outer = triggerFor("Show the run record");
+  const inner = triggerFor("Recorded file hashes");
+
+  beforeMatch(inner);
+  expectOpen(inner);
+  expectOpen(outer);
+
+  fireEvent.click(inner);
+  expectClosed(inner);
+  fireEvent.click(outer);
+  expectClosed(outer);
+
+  beforeMatch(inner);
+
+  expectOpen(inner);
+  expectOpen(outer);
 });
 
 it("resyncs the run record's open state while preserving its address anchor", () => {
   const { rerender } = render(runRecord());
   const anchor = document.getElementById("evidence-record-run");
   expect(anchor).toBeInTheDocument();
-  expect(triggerFor("Show the run record")).toHaveAttribute("aria-expanded", "false");
+  expectClosed(triggerFor("Show the run record"));
 
   rerender(runRecord(true));
 
   const outer = triggerFor("Show the run record");
-  expect(outer).toHaveAttribute("aria-expanded", "true");
+  const inner = triggerFor("Recorded file hashes");
+  expectOpen(outer);
+  expectClosed(inner);
   expect(document.getElementById("evidence-record-run")).toBe(anchor);
-  beforeMatch(triggerFor("Recorded file hashes"));
-  expect(outer).toHaveAttribute("aria-expanded", "true");
+  beforeMatch(inner);
+  expectOpen(inner);
+  expectOpen(outer);
 
   rerender(runRecord());
-  expect(triggerFor("Show the run record")).toHaveAttribute("aria-expanded", "false");
+  expectClosed(triggerFor("Show the run record"));
+  expectClosed(triggerFor("Recorded file hashes"));
+  expect(document.getElementById("evidence-record-run")).toBe(anchor);
 });
