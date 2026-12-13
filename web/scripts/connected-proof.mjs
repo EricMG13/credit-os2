@@ -2316,7 +2316,6 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   return {
     ...browserProofRecord({ channel, brand, browserVersion: context.browser().version(), run }),
     coverage,
-    s3a: await checkS3aMotion({ context, endpoint: service.endpoint, run, artifacts, channel }),
     motion: { start: startMotion, report: reportMotion, coverage: coverageMotion },
   };
 }
@@ -2495,4 +2494,43 @@ for (const [channel, brand, envName] of browserCases) {
       console.log(`${brand} ${record.version} completed run ${record.run}`);
     },
   );
+  test(`${brand} S3a expanding proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(service.endpoint);
+      const run = await submit(page, `${channel}-s3a`);
+      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s3a`, run);
+      await page.close();
+      const s3a = await checkS3aMotion({
+        context,
+        endpoint: service.endpoint,
+        run,
+        artifacts,
+        channel,
+      });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s3a.json`),
+        JSON.stringify({ run, s3a }, null, 2) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
 }

@@ -14,6 +14,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("clips the animated panel on screen without making it a scroll container", () => {
+  render(
+    <Expanding summary="Table of events" defaultOpen>
+      Events
+    </Expanding>,
+  );
+  const panelId = screen
+    .getByRole("button", { name: "Table of events" })
+    .getAttribute("aria-controls");
+  expect(document.getElementById(panelId ?? "")).toHaveClass("[@media_screen]:overflow-clip!");
+});
+
 it("leaves room for a 2px focus outline with a 2px offset at the open panel's edges", () => {
   render(
     <Expanding summary="Table of events" defaultOpen>
