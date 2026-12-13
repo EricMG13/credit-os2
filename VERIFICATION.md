@@ -13,10 +13,11 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - `/security-review` (`mx-adversary`) found nothing High or Medium at confidence 8 or above.
   - Rulings: D747 (finding F withdrawn), R-2 and D753 (no worktree listing or post-run status check; `_check_candidate` is the post-run check).
 - **Gates:**
-  - Each merged head was updated from `main` by a merge commit, and its gates re-ran there: pytest (dispatch, ledger and route) 291 or 297 passed, and `quality_gate.py` with and without `--checks security` found 0.
+  - #633 (`3c933a18`) and #639 (`51220534`) were updated from `main` by merge commits, and their gates re-ran there: pytest (dispatch, ledger and route) passed 291 and 297, and `quality_gate.py` with and without `--checks security` found 0.
+  - #632 merged at its reviewed head `bcbe9285` without that update. Its base was `4c94c372`, and `main` had gained only #630 (web) and #634 (VERIFICATION.md). Its gates ran on `bcbe9285`, not on the merge result.
   - Every Fable and Astra probe exits 0.
   - CI on #639 had one flaky web shard, which passed on re-run.
-- **Ledger:** fix rounds above 2. Round 3 was owner-directed (D732) and round 4 owner-authorised (D753).
+- **Ledger:** these coordinator lines replace the cloud session's lines in the #632 and #633 bodies (S2.2 and S2.3, written before rounds 2–4). Fix rounds are above 2. Round 3 was owner-directed (D732) and round 4 owner-authorised (D753).
   - task=S2.632 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
   - task=S2.633 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
   - task=S2.s2d agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
