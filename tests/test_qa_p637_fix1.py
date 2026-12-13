@@ -1299,7 +1299,7 @@ def test_d820_codex_profile_writes_only_bundle_temp(tmp_path):
 
 
 def test_d820_codex_child_gets_fresh_bundle_temp_each_call(tmp_path, monkeypatch):
-    keys = ("TMPDIR", "TMP", "TEMP")
+    keys = ("TMPDIR", "TMP", "TEMP", "TMPPREFIX")
     for key in keys:
         monkeypatch.setenv(key, str(tmp_path / key))
     calls = []
@@ -1323,10 +1323,42 @@ def test_d820_codex_child_gets_fresh_bundle_temp_each_call(tmp_path, monkeypatch
     assert len(calls) == 2
     for bundle, env_paths, existed in calls:
         temp = bundle / ".tmp"
-        assert env_paths == (str(temp),) * 3
+        assert env_paths[:3] == (str(temp),) * 3
+        assert env_paths[3] == str(temp / "zsh"), "child TMPPREFIX must use the bundle temp folder"
         assert existed, f"{temp} did not exist during the Codex call"
         assert not temp.exists()
     assert calls[0][1][0] != calls[1][1][0]
+
+
+@pytest.mark.skipif(not Path("/bin/zsh").exists(), reason="/bin/zsh is absent")
+def test_d820_real_zsh_heredoc_with_driver_environment(tmp_path, monkeypatch):
+    class ShellChecked(Exception):
+        pass
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    run_shell = subprocess.run
+
+    def check_heredoc(argv, *, env, **kwargs):
+        assert argv[0] == "codex"
+        result = run_shell(
+            ["/bin/zsh", "-f", "-c", "cat <<'EOF' >/dev/null\nx\nEOF"],
+            cwd=bundle,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert env.get("TMPDIR") == str(bundle / ".tmp")
+        assert env.get("TMPPREFIX") == str(bundle / ".tmp" / "zsh")
+        raise ShellChecked
+
+    monkeypatch.setattr(driver.subprocess, "run", check_heredoc)
+    route = driver.CodexRoute("gpt-6.2-sol", "medium", "ultrafast", 5)
+    with pytest.raises(ShellChecked):
+        driver.call_codex(route, bundle, tmp_path / "call.events.jsonl", driver.Telemetry())
 
 
 HEREDOC_TEMP_DENIAL = "zsh:1: can't create temp file for here document: operation not permitted"

@@ -1500,7 +1500,13 @@ def call_codex(
     bundle_temp.mkdir(exist_ok=False)
     temp_path = str(bundle_temp)
     env = {key: os.environ[key] for key in CODEX_ENV if key in os.environ}
-    env.update(XLOOP_CHILD="1", TMPDIR=temp_path, TMP=temp_path, TEMP=temp_path)
+    env.update(
+        XLOOP_CHILD="1",
+        TMPDIR=temp_path,
+        TMP=temp_path,
+        TEMP=temp_path,
+        TMPPREFIX=str(bundle_temp / "zsh"),
+    )
     with tempfile.TemporaryDirectory(prefix="reply-", dir=events.parent) as temp:
         output_path = Path(temp) / "answer.md"
         with _call_logs(events) as (saved_events, stream, log):
