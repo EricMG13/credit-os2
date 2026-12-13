@@ -354,3 +354,26 @@ def test_cp4_preserves_pre_s5_pinned_blank_maintenance_status():
     text = cp4({"Maintenance leverage": ("max-ratio", "5.00x", "4.20x", "0.80x", "")})
     with judging_scope(b"pre-S5"):
         assert method_scripts.issues("CP-4", text) == ()
+
+
+@pytest.mark.parametrize("scope", (None, CP4_STATUS_RULE.encode()), ids=("standalone", "s5-pinned"))
+@pytest.mark.parametrize("test", ("Stressed EBITDA Leverage", "Springing Leverage"))
+def test_cp4_sends_back_a_breach_when_only_the_test_name_mentions_a_state(scope, test):
+    cells = ("max-ratio", "5.00x", "5.60x", "-0.60x", "Not tested: no maintenance level stated")
+    with nullcontext() if scope is None else judging_scope(scope):
+        issues = method_scripts.issues("CP-4", cp4({test: cells}))
+    assert len(issues) == 1
+    assert f"Status: {test}" in issues[0]
+
+
+def test_cp4_allows_a_springing_covenant_to_state_why_it_was_not_tested():
+    cells = ("max-ratio", "5.00x", "4.20x", "0.80x", "Not tested: RCF undrawn")
+    with judging_scope(CP4_STATUS_RULE.encode()):
+        assert method_scripts.issues("CP-4", cp4({"Springing Leverage": cells})) == ()
+
+
+def test_cp4_blank_status_repair_names_the_non_maintenance_option():
+    text = cp4({"Springing Leverage": ("max-ratio", "5.00x", "4.20x", "0.80x", "")})
+    with judging_scope(CP4_STATUS_RULE.encode()):
+        (issue,) = method_scripts.issues("CP-4", text)
+    assert "Not tested: <reason>" in issue

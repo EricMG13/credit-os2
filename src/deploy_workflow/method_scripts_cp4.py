@@ -71,9 +71,12 @@ CP4_NOTE = (
 )
 _UNIT_SUFFIX = re.compile(r"(?i)\s*(?:x|%)(?=\)?$)")
 _COMPARATOR = re.compile(r"^(?:[≤≥<>=]|&[lg]t;)+\s*")
-_NON_MAINTENANCE = re.compile(
-    r"\b(?:incurrence|non[\s-]+maintenance|not\s+a\s+maintenance|springing|undrawn|"
-    r"not\s+drawn|not\s+triggered|untriggered|hypothetical|illustrative|stress(?:ed)?|"
+_STRUCTURAL = re.compile(
+    r"\b(?:incurrence|non[\s-]+maintenance|not\s+a\s+maintenance)\b", re.IGNORECASE
+)
+_STATE = re.compile(
+    r"\b(?:springing|undrawn|not\s+drawn|not\s+triggered|untriggered|"
+    r"hypothetical|illustrative|stress(?:ed)?|"
     r"sensitivity|waived|covenant\s+holiday)\b",
     re.IGNORECASE,
 )
@@ -167,7 +170,7 @@ def _status_required(stated: str, timing: str) -> bool:
     if pinned is False or (
         status == "not tested"
         and reason.strip()
-        and _NON_MAINTENANCE.search(f"{timing} | {reason}")
+        and (_STRUCTURAL.search(f"{timing} | {reason}") or _STATE.search(reason))
     ):
         return False
     if pinned:
@@ -191,7 +194,8 @@ def _status(where: _Where, cell: str, result: dict[str, Any], timing: str) -> Ou
                 "missing",
                 stated=cell,
                 reason=(
-                    f"T4C.4 row `{where.figure}` must state Compliant, At threshold or Breached."
+                    f"T4C.4 row `{where.figure}` must state Compliant, At threshold or Breached. "
+                    "Use `Not tested: <reason>` if this was not a tested maintenance covenant."
                 ),
             )
         why = f"Status `{cell}` is none of Compliant, At threshold, Breached"
