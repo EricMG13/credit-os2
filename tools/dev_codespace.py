@@ -633,7 +633,7 @@ async def _bounded_ssh_reply(
                 if len(buf) > limit:
                     raise ValueError("Codespace artifact reply exceeds wire limit")
             response = bytes(buf), await child.wait(), await stderr
-        completed = True
+        completed = response[1] == 0
         return response
     finally:
         try:
