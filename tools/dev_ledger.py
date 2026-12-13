@@ -309,6 +309,27 @@ def policy_allows_client(policy: Mapping[str, object], client: str) -> bool:
     return client in policy_clients(policy)
 
 
+def _validate_cloud_paths(root: object, prefix: object) -> None:
+    if not isinstance(root, str) or not re.fullmatch(r"/[A-Za-z0-9._/-]{1,255}", root):
+        raise ValueError("invalid cloud remote_root")
+    path = PurePosixPath(root)
+    if (
+        root.startswith("//")
+        or path.root != "/"
+        or len(path.parts) < 2
+        or root != str(path)
+        or ".." in path.parts
+    ):
+        raise ValueError("cloud remote_root must be normalized without parent segments")
+    if (
+        not isinstance(prefix, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}/", prefix)
+        or ".." in prefix
+        or prefix[:-1].endswith((".", ".lock"))
+    ):
+        raise ValueError("invalid cloud branch_prefix")
+
+
 def _validated_cloud(value: object) -> dict[str, Any]:
     fields = {"environments", "codespaces", "remote_root", "publish", "branch_prefix"}
     if not isinstance(value, dict) or value.keys() != fields:
@@ -324,20 +345,13 @@ def _validated_cloud(value: object) -> dict[str, Any]:
             isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name)
             for name in codespaces
         )
+        or len(set(codespaces)) != len(codespaces)
     ):
-        raise ValueError("cloud policy requires valid Codespace names")
-    root = value["remote_root"]
-    if not isinstance(root, str) or not re.fullmatch(r"/[A-Za-z0-9._/-]{1,255}", root):
-        raise ValueError("invalid cloud remote_root")
-    path = PurePosixPath(root)
-    if root != str(path) or ".." in path.parts:
-        raise ValueError("cloud remote_root must be normalized without parent segments")
+        raise ValueError("cloud policy requires valid, distinct Codespace names")
+    _validate_cloud_paths(value["remote_root"], value["branch_prefix"])
     publish = value["publish"]
     if not isinstance(publish, str) or publish not in ("bundle_only", "push_branch"):
         raise ValueError("invalid cloud publish mode")
-    prefix = value["branch_prefix"]
-    if not isinstance(prefix, str) or not re.fullmatch(r"[A-Za-z0-9._-]+/", prefix):
-        raise ValueError("invalid cloud branch_prefix")
     return value
 
 
@@ -349,16 +363,15 @@ def policy_allows_cloud(
     publish_mode: str | None,
 ) -> bool:
     """Check the approved execution location and publication authority."""
-    if environment == "local":
-        return codespace is None and remote_root is None and publish_mode is None
-    if environment != "gh-codespace":
-        return False
     try:
-        cloud = _validated_cloud(policy.get("cloud"))
+        cloud = _validated_cloud(policy["cloud"]) if "cloud" in policy else None
     except ValueError:
         return False
+    if environment == "local":
+        return codespace is None and remote_root is None and publish_mode is None
     return (
-        environment in cloud["environments"]
+        cloud is not None
+        and environment in cloud["environments"]
         and codespace in cloud["codespaces"]
         and remote_root == cloud["remote_root"]
         and (publish_mode in (None, "bundle_only") or publish_mode == cloud["publish"])
@@ -1052,11 +1065,34 @@ def metered_settlement_block(
     return None
 
 
-def _is_codespace_attempt(db: sqlite3.Connection, run: str, attempt: str) -> bool:
+def _parse_event_dict(raw: object) -> dict[str, Any] | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        result = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def _attempt_environment(db: sqlite3.Connection, run: str, attempt: str) -> str | None:
+    """A missing route is local. An unreadable recorded route has unknown placement."""
     route = db.execute(
         "SELECT result FROM events WHERE run=? AND id=?", (run, f"route:{attempt}")
     ).fetchone()
-    return route is not None and json.loads(route["result"]).get("environment") == "gh-codespace"
+    if route is None:
+        return "local"
+    parsed = _parse_event_dict(route["result"])
+    if parsed is None:
+        return None
+    if "environment" not in parsed:
+        return "local"
+    environment = parsed["environment"]
+    return environment if isinstance(environment, str) else None
+
+
+def _is_codespace_attempt(db: sqlite3.Connection, run: str, attempt: str) -> bool:
+    return _attempt_environment(db, run, attempt) == "gh-codespace"
 
 
 def _has_remote_exit_event(db: sqlite3.Connection, run: str, attempt: str) -> bool:
@@ -1069,14 +1105,17 @@ def _has_remote_exit_event(db: sqlite3.Connection, run: str, attempt: str) -> bo
 
 def remote_termination_block(db: sqlite3.Connection, run: str, attempt: str) -> str | None:
     """Keep a Codespace reservation until there is positive remote exit evidence."""
-    if not _is_codespace_attempt(db, run, attempt):
+    environment = _attempt_environment(db, run, attempt)
+    if environment is None:
+        return "attempt has invalid route evidence; cannot determine execution environment"
+    if environment != "gh-codespace" or _has_remote_exit_event(db, run, attempt):
         return None
     observed = db.execute(
-        "SELECT result FROM events WHERE run=? AND id=?", (run, f"observed:{attempt}")
+        "SELECT result FROM events WHERE run=? AND id=? AND kind='worker-result'",
+        (run, f"observed:{attempt}"),
     ).fetchone()
-    if observed is not None and json.loads(observed["result"]).get("remote_terminated") is True:
-        return None
-    if _has_remote_exit_event(db, run, attempt):
+    result = _parse_event_dict(observed["result"]) if observed is not None else None
+    if result is not None and result.get("remote_terminated") is True:
         return None
     return "remote gh-codespace attempt lacks confirmed termination; run confirm-remote-exit first"
 
@@ -1107,11 +1146,13 @@ def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 
 
 def confirm_remote_exit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        reason = args.reason.strip()
-        if not reason:
-            raise ValueError("confirm-remote-exit requires a reason")
+    reason = args.reason.strip()
+    if not reason:
+        raise ValueError("confirm-remote-exit requires a reason")
+    event_id = f"remote-terminated:{args.id}"
+    payload = {"reason": reason, "remote_exec_id": args.remote_exec_id}
+    db.execute("BEGIN IMMEDIATE")
+    try:
         row = db.execute(
             "SELECT state FROM attempts WHERE run=? AND id=?", (args.run, args.id)
         ).fetchone()
@@ -1119,13 +1160,21 @@ def confirm_remote_exit(db: sqlite3.Connection, args: argparse.Namespace) -> Non
             raise ValueError("unknown or not active attempt")
         if not _is_codespace_attempt(db, args.run, args.id):
             raise ValueError("confirm-remote-exit requires a gh-codespace attempt")
-        event(
-            db,
-            args.run,
-            f"remote-terminated:{args.id}",
-            "remote-terminated",
-            {"reason": reason, "remote_exec_id": args.remote_exec_id},
-        )
+        existing = db.execute(
+            "SELECT kind, result FROM events WHERE run=? AND id=?", (args.run, event_id)
+        ).fetchone()
+        if existing is None:
+            event(db, args.run, event_id, "remote-terminated", payload)
+        elif (
+            existing["kind"] != "remote-terminated"
+            or _parse_event_dict(existing["result"]) != payload
+        ):
+            raise ValueError("remote exit already recorded with conflicting evidence")
+        db.commit()
+    except BaseException:
+        if db.in_transaction:
+            db.rollback()
+        raise
     emit({"ok": True, "run": args.run, "attempt": args.id, "kind": "remote-terminated"})
 
 
@@ -1266,10 +1315,21 @@ def charge_held(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 def recover_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     """Reconcile interrupted settlement from recorded terminal evidence."""
     db.execute("BEGIN IMMEDIATE")
+    try:
+        settled, unresolved = _recover_attempts(db, args.run)
+        db.commit()
+    except BaseException:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    emit({"settled": settled, "awaiting_terminal_evidence": unresolved})
+
+
+def _recover_attempts(db: sqlite3.Connection, run_id: str) -> tuple[list[str], list[str]]:
     run = db.execute(
         """SELECT policy FROM runs LEFT JOIN dispatch_policies ON runs.id=dispatch_policies.run
            WHERE runs.id=?""",
-        (args.run,),
+        (run_id,),
     ).fetchone()
     if run is None:
         raise ValueError("unknown run")
@@ -1278,36 +1338,35 @@ def recover_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         """SELECT a.id,a.reserved,e.result FROM attempts a LEFT JOIN events e ON
            e.run=a.run AND e.id='observed:'||a.id AND e.kind='worker-result'
            WHERE a.run=? AND a.state='active' ORDER BY a.id""",
-        (args.run,),
+        (run_id,),
     ).fetchall()
     settled = []
     unresolved = []
     for row in rows:
         attempt = row["id"]
-        result = json.loads(row["result"]) if row["result"] is not None else {}
+        result = _parse_event_dict(row["result"]) or {}
         if (
             not unmetered
             or row["reserved"] != 0
-            or remote_termination_block(db, args.run, attempt)
+            or remote_termination_block(db, run_id, attempt)
             or (
                 type(result.get("returncode")) is not int
                 and not (
-                    _has_remote_exit_event(db, args.run, attempt)
-                    and _is_codespace_attempt(db, args.run, attempt)
+                    _has_remote_exit_event(db, run_id, attempt)
+                    and _is_codespace_attempt(db, run_id, attempt)
                 )
             )
-            or metered_settlement_block(db, args.run, attempt, None)
+            or metered_settlement_block(db, run_id, attempt, None)
         ):
             unresolved.append(attempt)
             continue
         db.execute(
             "UPDATE attempts SET state='settled',settled=0 WHERE run=? AND id=?",
-            (args.run, attempt),
+            (run_id, attempt),
         )
-        event(db, args.run, f"settle:{attempt}", "settle", {"actual": 0, "recovered": True})
+        event(db, run_id, f"settle:{attempt}", "settle", {"actual": 0, "recovered": True})
         settled.append(attempt)
-    db.commit()
-    emit({"settled": settled, "awaiting_terminal_evidence": unresolved})
+    return settled, unresolved
 
 
 DECISION_LABELS = {
