@@ -180,14 +180,17 @@ def _plain(cell: str) -> str:
 def is_gap_cell(cell: str, *, extra: tuple[str, ...] = ()) -> bool:
     """Whether a cell starts with a gap marker or consists only of dashes or whitespace."""
     text = re.sub(r"[*_`]", "", cell).strip()
-    if text[:1] + text[-1:] in ("[]", "()"):
-        text = text[1:-1].strip()
     words = (
         r"none|n/a|n\.a\.?+|not (?:applicable|supplied|stated|available|established)"
         r"|insufficient information"
     )
-    markers = "|".join((words, *map(re.escape, extra)))
-    return re.match(rf"(?:{markers})(?!\w)|[-–—]*$", text, re.IGNORECASE) is not None
+    marker = "(?:" + "|".join((words, *map(re.escape, extra))) + ")"
+    bracketed = re.match(rf"\[\s*{marker}\s*\]|\(\s*{marker}\s*\)", text, re.IGNORECASE)
+    if bracketed is not None:
+        return re.match(r"\w", text[bracketed.end() :]) is None
+    if text[:1] + text[-1:] in ("[]", "()"):
+        text = text[1:-1].strip()
+    return re.match(rf"{marker}(?!\w)|[-–—]*$", text, re.IGNORECASE) is not None
 
 
 def _cells(line: str, *, plain: bool = True) -> list[str]:

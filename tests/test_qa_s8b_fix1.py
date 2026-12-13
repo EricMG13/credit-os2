@@ -13,6 +13,7 @@ from deploy_workflow.credit_os import store
 from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.library_index import module_notes
 from deploy_workflow.markdown_delivery import literal_module
+from deploy_workflow.method_scripts import is_gap_cell
 
 ISSUE_TABLE = key.T59_HEAD.split("\n\n", 1)[1] + FINDING_ROW
 
@@ -216,11 +217,35 @@ def test_date_gap_leaves_room_for_later_module(tmp_path: Path, gap: str) -> None
         "FY2024",
         "Undisclosed effective date: 1 May 2024",
         "Not stated on the cover; filed 12 November 2024",
+        "[Not stated] on the cover; filed 12 November 2024",
     ],
 )
 def test_document_date_preserves_written_value(date: str) -> None:
     sections = store.sections_of(_sources_table(f"| filing.pdf | Filing | {date} | {SHA} | Debt |"))
     assert store.document_dates(sections) == {"filing.pdf": date}
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "[Insufficient Information].",
+        "[Insufficient Information] - no date shown",
+        "[Insufficient Information] — not in the file",
+        "(Not stated): cover page missing",
+        "**[Not supplied]** by the issuer",
+    ],
+)
+def test_bracketed_marker_with_suffix_is_a_gap(cell: str) -> None:
+    assert is_gap_cell(cell)
+    table = _sources_table(f"| f.pdf | Filing | {cell} | {SHA} | Debt |")
+    assert store.document_dates(store.sections_of(table)) == {}
+
+
+@pytest.mark.parametrize(
+    "cell", ["[Draft] 1 May 2024", "[Nonexempt] note", "(Notes) 12 November 2024", "Critical"]
+)
+def test_other_bracketed_text_is_not_a_gap(cell: str) -> None:
+    assert not is_gap_cell(cell)
 
 
 @pytest.mark.parametrize(
