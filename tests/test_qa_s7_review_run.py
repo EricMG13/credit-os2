@@ -87,7 +87,7 @@ def _total_wall(cells):
             "N/A: FY2027 facility replaced",
             "Not calculable: FY2027 allocation unavailable",
         )
-        for want, near in ((FOUR, "4,000.0"), (None, "1,000.0"))
+        for want, near in (("at least 4,000.0 GBP m", "4,000.0"), (None, "1,000.0"))
     ]
     + [
         _wall(None, "3,000.0", f"1000.0 | GBP | m | {EARLY}", ("Term Loan B", f"Term Loans {name}"))
@@ -101,7 +101,7 @@ def _total_wall(cells):
         _wall(want, wall=_total_wall(amounts))
         for amounts, want in (
             *((s, None) for s in ("1500.0;1500.0;3000.0", "3000.0;1500.0;1500.0")),
-            ("2000.0;2000.0;4000.0", FOUR),
+            ("2000.0;2000.0;4000.0", "at least 4,000.0 GBP m"),
             ("1000.0;1000.0;2000.0;1000.0", None),
             ("1500.0;1500.0;3000000 k", None),
             *((s, FOUR) for s in ("2000.0;2000.0", "2000.0;0.0;2000.0")),
