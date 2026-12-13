@@ -456,7 +456,7 @@ async function buildShiftFixture() {
   return outputFiles.find(({ path }) => path.endsWith(".js")).text;
 }
 
-export async function checkUnrelatedLayoutShift(context) {
+async function checkUnrelatedLayoutShift(context) {
   const bundle = await buildShiftFixture();
   const page = await context.newPage();
   try {
