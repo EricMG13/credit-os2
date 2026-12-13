@@ -324,36 +324,41 @@ def test_codespace_precheck_stall_leaves_sqlite_available(
         assert re.fullmatch(r"[a-f0-9]{64}", json.loads(route["result"])["pre_admission_digest"])
 
 
-@pytest.mark.parametrize("location", ["inside", "outside", "self-alias"])
-def test_classify_refuses_symlinks(repos: tuple[Path, Path, str], location: str) -> None:
+def test_classify_symlinks_and_checkout_roots(repos, monkeypatch) -> None:
     upstream, repo, base = repos
-    link, target = {
-        "inside": (repo / "link.md", upstream / DOC),
-        "outside": (repo.parent / "link.md", repo / DOC),
-        "self-alias": (repo / "alias", repo),
-    }[location]
-    link.symlink_to(target)
-    path = link / DOC if target == repo else link
-    with pytest.raises(ValueError):
-        cloud.classify_approved_documents(repo, base, {path: "a" * 64})
-
-
-def test_classify_recognizes_checkout_roots(repos: tuple[Path, Path, str]) -> None:
-    _, repo, base = repos
+    upper = repo.with_name(repo.name.upper())
+    (repo / "sub").mkdir()
+    (repo / "sub" / DOC).touch()
+    for link, target in (
+        (repo / "link.md", upstream / DOC),
+        (repo.parent / "link.md", repo / DOC),
+        (repo / "alias", repo),
+        (repo.parent / "dir-link", (upper if upper.exists() else repo) / "sub"),
+    ):
+        link.symlink_to(target)
+        path = link / DOC if target.is_dir() else link
+        with pytest.raises(ValueError):
+            cloud.classify_approved_documents(repo, base, {path: "a" * 64})
     linked = repo / "secondary"
     git(repo, "worktree", "add", "--detach", str(linked), base)
     with pytest.raises(ValueError, match="another worktree"):
         cloud.classify_approved_documents(repo, base, {linked / DOC: "a" * 64})
-    alias = repo.with_name(repo.name.upper()) / DOC
-    if alias.exists():
+    upstream_only = commit(upstream, "other.md", "Upstream only\n")
+    (repo / "other.md").touch()
+    monkeypatch.setenv("GIT_DIR", str(upstream / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(repo))
+    with pytest.raises(REFUSAL):
+        cloud.classify_approved_documents(repo, upstream_only, {repo / "other.md": "a" * 64})
+    if upper.exists():
         expected = ({DOC: "a" * 64}, {})
-        assert cloud.classify_approved_documents(repo, base, {alias: "A" * 64}) == expected
+        assert cloud.classify_approved_documents(repo, base, {upper / DOC: "A" * 64}) == expected
+        assert cloud.classify_approved_documents(upper, base, {repo / DOC: "A" * 64}) == expected
 
 
-@pytest.mark.parametrize("drift", ["url", "refmap", "info/grafts", "shallow", "blob"])
-def test_pre_admission_refuses_repository_drift(
-    remote_repos: tuple[Path, Path, str], drift: str
-) -> None:
+@pytest.mark.parametrize(
+    "drift", ["url", "refmap", "info/grafts", "shallow", "commondir", "git-config", "blob"]
+)
+def test_pre_admission_refuses_repository_drift(remote_repos, monkeypatch, drift: str) -> None:
     upstream, repo, base = remote_repos
     candidate = None
     if drift == "url":
@@ -364,30 +369,50 @@ def test_pre_admission_refuses_repository_drift(
     elif drift == "blob":
         candidate = commit(repo, DOC, "Candidate document\n")
         (repo / DOC).write_bytes(b"Approved document\n")
+    elif drift == "commondir":
+        common = shutil.copytree(repo / ".git", repo.parent / "common-git")
+        (common / "info/grafts").write_text(f"{base}\n")
+        (repo / ".git/commondir").write_text(f"{common}\n")
+    elif drift == "git-config":
+        clean = shutil.copyfile(repo / ".git/config", repo.parent / "clean.cfg")
+        git(repo, "config", "--add", "remote.origin.pushurl", f"{URL}\n{URL}")
+        monkeypatch.setenv("GIT_CONFIG", str(clean))
     else:
         (repo / ".git" / drift).write_text(f"{base}\n")
     with pytest.raises(REFUSAL):
         check_remote(repo, base, candidate=candidate)
 
 
-def test_pre_admission_normalizes_candidate(remote_repos: tuple[Path, Path, str]) -> None:
+def test_pre_admission_candidate_env_and_tokens(remote_repos, monkeypatch) -> None:
     _, repo, base = remote_repos
     candidate = commit(repo, "review.txt", "Review\n")
     git(repo, "tag", "origin/main", candidate)
     git(repo, "replace", candidate, base)
+    git(repo, "tag", "-am", "candidate tag", "review", candidate)
+    with pytest.raises(ValueError, match="must be a Git commit"):
+        check_remote(repo, base, candidate=git(repo, "rev-parse", "refs/tags/review"))
     expected = check_remote(repo, base, candidate=candidate)
+    for key in ("GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):
+        monkeypatch.setenv(key, os.devnull)
+    for key, value in {
+        "GIT_CONFIG_PARAMETERS": "invalid",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "remote.origin.pushurl",
+        "GIT_CONFIG_VALUE_0": "https://example.invalid/other",
+    }.items():
+        monkeypatch.setenv(key, value)
     assert check_remote(repo, base, candidate=candidate.upper()) == expected
-
-
-@pytest.mark.parametrize("token", ["a/b", "a..b", "a.", ".hidden", "-dash", "a.lock", ".."])
-def test_invalid_ref_and_worktree_components(
-    remote_repos: tuple[Path, Path, str], token: str
-) -> None:
-    _, repo, base = remote_repos
-    with pytest.raises(ValueError):
-        cloud.derive_remote_branch(f"{token}/", "r1", "a1")
-    with pytest.raises(ValueError):
-        cloud.derive_remote_worktree(str(repo), "r1", token)
-    if token in {"a/b", "a..b", "a."}:
-        with pytest.raises(ValueError, match="worktree"):
-            check_remote(repo, base, attempt=token)
+    for token in ("a/b", "a..b", "a.", ".hidden", "-dash", "a.lock", ".."):
+        with pytest.raises(ValueError):
+            cloud.derive_remote_branch(f"{token}/", "r1", "a1")
+        with pytest.raises(ValueError):
+            cloud.derive_remote_worktree(str(repo), "r1", token)
+        if token in {"a/b", "a..b", "a."}:
+            with pytest.raises(ValueError, match="worktree"):
+                check_remote(repo, base, attempt=token)
+    assert cloud.derive_remote_branch("cloud-dev/", "_run", "_a1") == "cloud-dev/_run/_a1"
+    tree = cloud.derive_remote_worktree(str(repo), "_run", "_a1")
+    evidence = cloud.collect_pre_admission_evidence(
+        HOST, str(repo), base, tree, role="builder", candidate=None, tracked_docs={}
+    )
+    assert evidence["worktree"] == str(repo / ".worktrees/_run-_a1")
