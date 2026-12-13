@@ -263,6 +263,15 @@ test("the creation and start times must agree to 40 ms and sit between the commi
     failing(framed(read([animation({ start, created })])), commit, `${start} ${created}`);
 });
 
+test("the 160 to 240 ms limit also runs from the animate() call", () => {
+  // Each is within the limit from the fade's start, and outside it from its creation.
+  for (const [start, created, end] of [
+    [30, 0, 250],
+    [0, 30, 180],
+  ])
+    failing(framed(read([animation({ start, created })]), steady(end)), within, `${end} ms`);
+});
+
 test("a fade that is not one 200 ms iteration at normal speed fails", () => {
   const cases = [
     { delay: 50 },
