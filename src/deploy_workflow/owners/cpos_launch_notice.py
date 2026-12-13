@@ -11,7 +11,7 @@ from deploy_workflow.owners.cpos_launch_prompts import H2_RULE
 from deploy_workflow.owners.cpos_launch_replacements import STOP_NEW
 
 
-def blocked_notice(consumer_instructions: str, blocked: Sequence[tuple[str, str]]) -> str:
+def blocked_notice(consumer_instructions: str, blocked_producers: Sequence[tuple[str, str]]) -> str:
     """Quote the consumer's transport gate when its instructions contain it."""
     gate = (
         f'for this case: "{STOP_NEW}"'
@@ -20,7 +20,7 @@ def blocked_notice(consumer_instructions: str, blocked: Sequence[tuple[str, str]
     )
     return "\n".join(
         f"Upstream notice: {title} ({code}) is Blocked. Your instructions {gate}"
-        for code, title in blocked
+        for code, title in blocked_producers
     )
 
 

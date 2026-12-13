@@ -13,8 +13,8 @@ when a test applies, not whether it is a ceiling or a floor, so reading one as m
 the guess the script exists to prevent.
 
 Threshold, Current Basis and Headroom must each be one figure in one unit: a ratio (`5.00x` or a
-bare figure), a percentage, or an amount with its currency and scale. Status is compared only when
-it states one of the script's words (Compliant, At threshold, Breached). Maximum additional debt
+bare figure), a percentage, or an amount with its currency and scale. A tested maintenance row
+owes a status (Compliant, At threshold, Breached). Maximum additional debt
 and T4C.5 basket capacity are not checked: their inputs are free text in `Formula` and `Current
 Input`, not columns.
 """
@@ -44,6 +44,7 @@ from deploy_workflow.method_scripts import (
     register_table,
     scale_of,
 )
+from deploy_workflow.owners.cpos_launch_methods import judged_instruction_contains
 
 COVENANT_HEADROOM = ARCHIVE + "skills/cp-2h-ratings-migration-trigger/scripts/covenant_headroom.py"
 HEADROOM_COLUMNS = ("Test", "Test Type", "Threshold", "Current Basis", "Headroom", "Status")
@@ -54,6 +55,11 @@ HEADROOM_FORMULA = (
     "Headroom = Threshold - Current Basis for a max-ratio test, Current Basis - Threshold for a "
     "min-ratio test (REF_CP-4A_04); positive is Compliant, zero At threshold, negative Breached"
 )
+CP4_STATUS_RULE = (
+    "A T4C.4 row that is not a tested maintenance covenant with a stated level may read "
+    "`Not tested: <reason>` in Status; a tested maintenance row still owes "
+    "Compliant, At threshold or Breached."
+)
 CP4_NOTE = (
     "Python checks T4C.4 after you answer, with the method's own `covenant_headroom.py` (you "
     "cannot run it): each test's Headroom (max-ratio: Threshold - Current Basis; min-ratio: "
@@ -61,12 +67,11 @@ CP4_NOTE = (
     "Test Type as `max-ratio` or `min-ratio` (it is never inferred: a row without one is not "
     "checked), and Threshold, Current Basis and Headroom each as one figure in one unit (`5.00x`). "
     "A figure that disagrees is sent back for repair; one whose input is missing is not checked, "
-    "never read as zero. A T4C.4 row that is not a tested maintenance covenant with a stated "
-    "level may read `Not tested: <reason>` in Status; a tested maintenance row still owes "
-    "Compliant, At threshold or Breached.\n\n"
+    "never read as zero. " + CP4_STATUS_RULE + "\n\n"
 )
 _UNIT_SUFFIX = re.compile(r"(?i)\s*(?:x|%)(?=\)?$)")
 _COMPARATOR = re.compile(r"^(?:[≤≥<>=]|&[lg]t;)+\s*")
+_NON_MAINTENANCE = re.compile(r"\b(?:incurrence|non[\s-]+maintenance)\b", re.IGNORECASE)
 
 
 def _where(figure_name: str, test: str) -> _Where:
@@ -124,7 +129,8 @@ def _row(row: list[str], cols: dict[str, int], loaded: Loaded) -> list[Outcome]:
             headroom, stated.text, result["headroom"], HEADROOM_STEP, stated.unit, HEADROOM_FORMULA
         )
         first = _judged(replace(claim, slack=result["slack"]), loaded.tables)
-    return [first, _status(status, row[cols["Status"]], result)]
+    timing = f"{test} {_plain(row[cols['Test Type']])}"
+    return [first, _status(status, row[cols["Status"]], result, timing)]
 
 
 def _headroom(row: list[str], cols: dict[str, int], loaded: Loaded) -> dict[str, Any]:
@@ -149,10 +155,32 @@ def _headroom(row: list[str], cols: dict[str, int], loaded: Loaded) -> dict[str,
     return {**loaded.script.headroom(test), "unit": units.pop(), "slack": slack}
 
 
-def _status(where: _Where, cell: str, result: dict[str, Any]) -> Outcome:
+def _status_required(stated: str, timing: str) -> bool:
+    pinned = judged_instruction_contains(CP4_STATUS_RULE.encode())
+    if pinned is False or _NON_MAINTENANCE.search(timing):
+        return False
+    if pinned:
+        return True
+    # Standalone script calls also catch omissions, but do not interpret free-form
+    # legacy status words such as "Pass" for a row whose test timing is unstated.
+    return (
+        not stated
+        or stated == "not tested"
+        or stated.startswith("not tested ")
+        or "maintenance" in _label(timing).split()
+    )
+
+
+def _status(where: _Where, cell: str, result: dict[str, Any], timing: str) -> Outcome:
     stated = _label(cell)
     word = next((s for s in STATUSES if stated == s or stated.startswith(s + " ")), None)
     if word is None:
+        if _status_required(stated, timing):
+            return where(
+                "missing",
+                stated=cell,
+                reason=f"T4C.4 row `{where.figure}` must state Compliant, At threshold or Breached.",
+            )
         why = f"Status `{cell}` is none of Compliant, At threshold, Breached"
         return where("not checked", stated=cell, reason=why)
     found = str(result["status"])

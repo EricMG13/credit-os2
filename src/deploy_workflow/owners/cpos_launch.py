@@ -2753,9 +2753,10 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
             issues.append(f"Include this line in ## Request: {label}")
     if cpos_launch_methods.method_check_enabled(task.module_id, task.run.phase_selection):
         upstream = method_scripts.upstream_texts(task.handoffs)
-        issues += method_scripts.issues(
-            task.module_id, text, upstream, fy_pairs=period_columns_pinned(task.instructions)
-        )
+        with cpos_launch_methods.judging_scope(task.instructions):
+            issues += method_scripts.issues(
+                task.module_id, text, upstream, fy_pairs=period_columns_pinned(task.instructions)
+            )
     if f"\n\n{READER_METADATA_PIN}.".encode() in instructions:
         issues += lead_issues(task.module_id, text)
         issues += gap_severity_issues(task.module_id, text)

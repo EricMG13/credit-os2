@@ -1,12 +1,19 @@
 """S5 task review regressions at the instruction preparation boundary."""
 
+import hashlib
 import re
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
-from test_cpos_launch import all_instructions, context_file, issuer_folder
+from test_cpos_launch import all_instructions, answer, context_file, issuer_folder
+from test_method_scripts import cp4
 
+from deploy_vii.registry import dependencies
+from deploy_workflow import method_scripts
 from deploy_workflow.handoff_contract import HandoffTask
-from deploy_workflow.owners import cpos_launch, cpos_launch_notice
+from deploy_workflow.owners import cpos, cpos_launch, cpos_launch_notice
+from deploy_workflow.run_start import submissions
 
 
 @pytest.mark.parametrize("pathway", ("deep_credit_assessment", "covenant_refinancing"))
@@ -26,11 +33,11 @@ def test_cp4_records_a_legal_source_gap_without_requesting_external_lookup(tmp_p
         assert instruction not in legal
 
 
-def test_cp2a_opens_findings_with_its_downside_and_catalyst_views(tmp_path):
+def test_cp2a_puts_its_downside_and_catalyst_views_after_reader_passages(tmp_path):
     _, instructions = all_instructions(tmp_path, "deep_credit_assessment")
     downside = instructions["CP-2A"]
     for view in ("Downside view", "Catalyst view"):
-        assert f"open `## Findings` with `### {view}`" in downside
+        assert f"in `## Findings`, after the reader passages, write `### {view}`" in downside
     assert "open `## Analysis` with" not in downside
 
 
@@ -81,3 +88,144 @@ def test_prepare_checks_replacement_counts_before_trimming(tmp_path, monkeypatch
             prior="none",
         )
     assert not out.exists() or not any(out.iterdir())
+
+
+def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
+    prepared, _ = all_instructions(tmp_path, "deep_credit_assessment", modules=("CP-2",))
+    sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
+    instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
+    producers = dependencies(prepared.ordered)
+    old_run = tmp_path / "old-run"
+    accepted = {}
+    check = cpos_launch.checker(prepared.layout)
+    for module in prepared.ordered:
+        supplied = {name: raw for name, raw in accepted.items() if name in producers[module]}
+        task_sources = submissions._module_task_sources(prepared, module, sources, supplied, None)
+        context = {
+            "run": {"pathway": "deep_credit_assessment"},
+            "module_id": module,
+            "sources": {
+                name: hashlib.sha256(raw).hexdigest() for name, raw in task_sources.items()
+            },
+            "handoffs": {
+                name: {"sha256": hashlib.sha256(raw).hexdigest()} for name, raw in supplied.items()
+            },
+        }
+        text = answer(context, list(prepared.plan.layout.routes))
+        if module == "CP-1":
+            text = "---\nmodule_id: CP-1\nmodule_status: Blocked\n---\n\n" + text
+        if module == "CP-2":
+            proof = Path(__file__).resolve().parents[1] / "proof/handoffs/CP-2.md"
+            coverage = proof.read_text().split("### Coverage data", 1)[1].split("\n## ", 1)[0]
+            for field, level in (
+                ("Regulatory exposure", 2),
+                ("Leverage", 4),
+                ("Maturity profile", 4),
+                ("Interest cover", 4),
+            ):
+                coverage = coverage.replace(
+                    f"{field} | 2025-04-30 | {level}", f"{field} | 2025-04-30 | 3"
+                )
+            coverage = coverage.replace(
+                "Financial policy | 2025-04-30 | 3",
+                "Financial policy | 2025-04-30 | Not supplied: no written score",
+            )
+            text = text.replace("## Calculations", f"### Coverage data{coverage}\n## Calculations")
+        task = HandoffTask(
+            prepared.plan.run,
+            module,
+            instructions[module],
+            task_sources,
+            supplied,
+            1,
+            (),
+            accepted=dict(accepted),
+        )
+        accepted[module], _ = cpos._handoff(
+            task, old_run, lambda _, raw=text.encode(): raw, check, 1
+        )
+    prefix = submissions._collect_accepted_prefix(old_run, prepared, False)
+    assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A", "CP-2"]
+    assert (
+        b"Upstream notice: Canonical data foundation (CP-1) is Blocked."
+        in (prefix[-1].folder / "1.request.json").read_bytes()
+    )
+
+    # Change the pinned CP-2 instructions while keeping the accepted producer bytes identical.
+    pin = prepared.plan.instructions["CP-2"]
+    changed = instructions["CP-2"] + b"\nUpdated scope.\n"
+    (prepared.manifest.parent / pin.path).write_bytes(changed)
+    plan = prepared.plan.model_copy(
+        update={
+            "instructions": {
+                **prepared.plan.instructions,
+                "CP-2": pin.model_copy(update={"sha256": hashlib.sha256(changed).hexdigest()}),
+            }
+        }
+    )
+    prefix = submissions._collect_accepted_prefix(old_run, replace(prepared, plan=plan), False)
+    assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A"]
+
+
+@pytest.mark.parametrize("status", ("", "Not tested: no maintenance level stated", "Pass"))
+def test_cp4_sends_back_noncanonical_status_for_tested_maintenance(status):
+    text = cp4({"Maintenance leverage": ("max-ratio", "5.00x", "4.20x", "0.80x", status)})
+    (issue,) = method_scripts.issues("CP-4", text)
+    assert "Status: Maintenance leverage" in issue
+    assert "Compliant" in issue
+
+
+def test_cp4_allows_an_incurrence_row_to_disclose_it_was_not_tested():
+    text = cp4(
+        {
+            "Incurrence leverage": (
+                "max-ratio",
+                "5.00x",
+                "4.20x",
+                "0.80x",
+                "Not tested: no maintenance level stated",
+            )
+        }
+    )
+    assert method_scripts.issues("CP-4", text) == ()
+
+
+def test_cp4_applies_the_status_requirement_only_when_pinned_for_a_run(tmp_path):
+    prepared, instructions = all_instructions(tmp_path, "deep_credit_assessment")
+    text = cp4({"Net leverage": ("max-ratio", "5.00x", "4.20x", "0.80x", "")})
+    task = HandoffTask(prepared.plan.run, "CP-4", instructions["CP-4"].encode(), {}, {}, 1, ())
+    assert any("Status: Net leverage" in issue for issue in cpos_launch._method_issues(task, text))
+    old = replace(task, instructions=b"CP-4 instructions prepared before S5.\n")
+    assert all("Status: Net leverage" not in issue for issue in cpos_launch._method_issues(old, text))
+
+
+def test_prepared_inputs_follow_routed_producers(tmp_path):
+    _, instructions = all_instructions(tmp_path, "deep_credit_assessment")
+    expected = {
+        "CP-1A": (
+            "CP-0 registry; business and ownership facts established in this module.</input>",
+            "Identify missing required inputs: ownership documents, sponsor materials, governance disclosures, financial policy evidence.",
+        ),
+        "CP-4C": (
+            "Use CP-4 for legal priority and security/guarantee reach.",
+            "Ordinary recovery assumptions from CP-3 are outside this route. State this limitation",
+        ),
+    }
+    for module, lines in expected.items():
+        for line in lines:
+            assert line in instructions[module]
+
+
+def test_research_search_rule_is_separate_from_invocation_card(tmp_path):
+    _, instructions = all_instructions(tmp_path, "deep_credit_assessment")
+    research = instructions["CP-DR"]
+    assert (
+        "Reuse inherited context; show only unresolved material deltas. Each stage: ≤3 fields, one question."
+        in research
+    )
+    assert research.index("Source and Search Policy") < research.index(
+        "Write unresolved only after the phrase search and the all-words search"
+    )
+    assert (
+        "Use the six canonical H2 headings exactly once and in order: Audit Summary" not in research
+    )

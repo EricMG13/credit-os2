@@ -537,12 +537,12 @@ def test_the_required_registers_derived_from_the_method_text_are_pinned(module):
 
 @pytest.mark.parametrize("module", list(REQUIRED))
 def test_no_required_register_is_a_cut_or_routing_register(module):
-    routing = {
-        "CP-0": ("T7", "T8"),
-        "CP-1A": ("T2D.10", "downstream_readiness"),
-        "CP-2A": ("T2B.8", "T5.6"),
+    stable_table_routing = {
+        "CP-2A": ("cp2b.cp_model_catalysts",),
+        "CP-2G": ("cp2g.cp_model_forecast_drivers",),
     }
-    named = set(CUT[module]) | set(routing.get(module, ()))
+    named = set(CUT[module]) | set(ROUTING_BY_MODULE.get(module, ()))
+    named.update(stable_table_routing.get(module, ()))
     assert not named & set(cpos_launch.required_registers(module))
 
 

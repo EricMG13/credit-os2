@@ -157,7 +157,8 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # byte. The preceding pins were from before the R06 metadata and Coverage contracts.
 # S5 (QA root cause, D861): Repin both after the shared transport and module text changes.
 LITE_INSTRUCTIONS_AT_BASE = {
-    "CP-0": (75508, "0383f6660a2b5641f4bb1ff73c1310b91f5db5ef6a8bf0928cb78ea1a0baba50"),
+    # S5 (QA root cause): CP-0 uses Findings for its analytical read-through.
+    "CP-0": (75537, "ebfab9ff52a6e5de6edd206b447a19a30070b5c10b0d1bd2c1c59ca14c88deac"),
     "CP-1": (
         66349,
         "9208447926542f2e1e0260bafc592d1f2eeb6cb5ac0ba64e8fbc126666f01dcf",

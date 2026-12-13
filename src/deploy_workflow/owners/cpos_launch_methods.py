@@ -69,6 +69,12 @@ def judging_scope(instructions: bytes) -> Iterator[None]:
         _JUDGED_INSTRUCTIONS.reset(token)
 
 
+def judged_instruction_contains(rule: bytes) -> bool | None:
+    """Whether the judged request carried a rule, or None for a standalone check."""
+    instructions = _JUDGED_INSTRUCTIONS.get()
+    return None if instructions is None else rule in instructions
+
+
 def require_host_register_scope(path: Path | None, *, host: bool) -> None:
     if path is not None and not host:
         raise ValueError("--register-scope requires --config host")

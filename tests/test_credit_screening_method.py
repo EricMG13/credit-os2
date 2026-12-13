@@ -302,7 +302,7 @@ def test_cp_l10_in_credit_screening_is_sent_main_trim_of_its_seventeen_sections(
     sections = cpos_launch.method_sections("CP-L10", PATHWAY)
     assert len(sections) == 17
     untrimmed = _l10_untrimmed()
-    # S5 (QA root cause, D861): Assembly rewrites the five screens to use the transport headings.
+    # S5 (QA root cause, D861): Put the five screens after the required reader passages.
     expected = (
         cpos_launch.trim_method(untrimmed)
         .replace(
@@ -312,7 +312,7 @@ def test_cp_l10_in_credit_screening_is_sent_main_trim_of_its_seventeen_sections(
             5,
         )
         .replace("exactly six canonical H2 sections", "the six H2 headings named above", 5)
-        .replace("Open `## Analysis` with", "Open `## Findings` with", 5)
+        .replace("Open `## Analysis` with", "After the reader passages in `## Findings`, write", 5)
     )
     assert cpos_launch.method_text("CP-L10", PATHWAY) == expected
     assert "CP-L10" in cpos_launch.TRIMMED_METHODS
@@ -322,7 +322,7 @@ def test_the_trim_cuts_the_eleven_pieces_and_nothing_else_by_size():
     untrimmed = _l10_untrimmed()
     sent = cpos_launch.method_text("CP-L10", PATHWAY)
     # S5 (QA root cause, D861): The transport heading rewrites shorten the sent block.
-    assert (len(untrimmed), len(sent)) == (104_782, 101_174)
+    assert (len(untrimmed), len(sent)) == (104_782, 101_304)
     # Three paragraphs that cannot apply in this transport are cut whole.
     for heading in ("## Invocation fields", "## Automated QA validation", "#### Worked example"):
         assert untrimmed.count(heading) == 1

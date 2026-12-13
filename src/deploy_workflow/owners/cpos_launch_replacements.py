@@ -281,14 +281,16 @@ REPLACEMENTS = (
         "`## Gaps`",
     ),
     Replacement(
-        frozenset(("CP-2D", "CP-4C")),
+        frozenset(
+            ("CP-0", "CP-1A", "CP-1C", "CP-2", "CP-2D", "CP-2G", "CP-2H", "CP-3D", "CP-4C", "CP-DR")
+        ),
         "open `## Analysis` with",
-        "open `## Findings` with",
+        "in `## Findings`, after the reader passages, write",
     ),
     Replacement(
-        frozenset(("CP-2A",)),
+        frozenset(("CP-2A", "CP-2E")),
         "open `## Analysis` with",
-        "open `## Findings` with",
+        "in `## Findings`, after the reader passages, write",
         count=2,
     ),
     Replacement(
@@ -309,7 +311,7 @@ REPLACEMENTS = (
     Replacement(
         frozenset(("CP-L10",)),
         "Open `## Analysis` with",
-        "Open `## Findings` with",
+        "After the reader passages in `## Findings`, write",
         count=5,
         first_section_suffix=SCREENING_SECTION,
     ),
@@ -617,11 +619,224 @@ REPLACEMENTS = (
             "capacity from it."
         ),
     ),
+    Replacement(
+        frozenset(("CP-1A",)),
+        "CP-0 registry; CP-1A, CP-2 outputs.</input>",
+        "CP-0 registry; business and ownership facts established in this module.</input>",
+    ),
+    Replacement(
+        frozenset(("CP-1A",)),
+        "governance disclosures, CP-4/CP-4A legal-capacity data, financial policy evidence.",
+        "governance disclosures, financial policy evidence. Use supplied legal documents for "
+        "capacity; state any unsupported capacity as a limitation.",
+    ),
+    Replacement(
+        frozenset(("CP-1A",)),
+        "#### UP: CP-0, CP-X |",
+        "#### UP: CP-0 |",
+    ),
+    Replacement(
+        frozenset(("CP-1A",)),
+        "CP-0 registry, CP-1A/CP-2 ownership, CP-3C sponsor-willingness, CP-4A capacity table, "
+        "internal note with references",
+        "CP-0 registry or an internal note with references",
+    ),
+    Replacement(
+        frozenset(("CP-1A",)),
+        "Legal-Capacity Link (CP-4 / CP-4A / document / Insufficient Information)",
+        "Legal-Capacity Link (supplied document or Insufficient Information)",
+    ),
+    Replacement(
+        frozenset(("CP-1A",)),
+        "Do not silently harmonize source-defined operating/financial metrics with CP-1.",
+        "Keep the supplied documents’ definitions of operating and financial metrics.",
+    ),
+    Replacement(
+        frozenset(("CP-2A",)),
+        "Step 1 outputs; CP-1A/CP-2 outputs; uploaded sources",
+        "Step 1 outputs; CP-2 output when supplied; uploaded sources",
+    ),
+    Replacement(
+        frozenset(("CP-2D",)),
+        "CP-1/CP-1B/CP-2/CP-2A/CP-2C/CP-2E/CP-3C/CP-4A outputs where available.",
+        "CP-1 and the CP-2 output when supplied.",
+    ),
+    Replacement(
+        frozenset(("CP-2E",)),
+        "CP-1/CP-1B/CP-2/CP-2A/CP-2D/CP-3C/CP-4A outputs where available.",
+        "CP-1 and the CP-2 output when supplied.",
+    ),
+    Replacement(
+        frozenset(("CP-2E",)),
+        "CP-DR research dossier or user-supplied ESG research criteria (optional).",
+        "user-supplied ESG research criteria (optional).",
+    ),
+    Replacement(
+        frozenset(("CP-2E",)),
+        "CP-3 market context where available.",
+        "supplied market evidence.",
+    ),
+    Replacement(
+        frozenset(("CP-2E",)),
+        "Optional linkage to sourced CP-DR sector ESG findings when explicitly supplied; no "
+        "auto-route or dependency",
+        "Link sector ESG findings to the supplied evidence.",
+    ),
+    Replacement(
+        frozenset(("CP-3",)),
+        "CP-2A downside, CP-2D liquidity",
+        "CP-2G downside when supplied, CP-2D liquidity",
+        phase_files=("REF_CP-3B_STEPS.md",),
+    ),
+    Replacement(
+        frozenset(("CP-3",)),
+        "<input>T3C.3 (sizing posture), T3C.5 (concentration); CP-2A downside pathways, "
+        "CP-2D liquidity bridge,",
+        "<input>T3C.3 (sizing posture), T3C.5 (concentration); CP-2G downside when supplied, "
+        "CP-2D liquidity bridge,",
+        phase_files=("REF_CP-3B_STEPS.md",),
+    ),
+    Replacement(
+        frozenset(("CP-3",)),
+        "downside support (CP-2A/CP-2D)",
+        "downside and liquidity support (CP-2G/CP-2D if supplied)",
+        phase_files=("REF_CP-3B_STEPS.md",),
+    ),
+    Replacement(
+        frozenset(("CP-3",)),
+        "CP-3A, CP-3C, CP-2A, CP-2D, CP-4/CP-4A outputs",
+        "this module’s recovery work and the supplied CP-3C, CP-2G, CP-2D and CP-4 handoffs",
+        phase_files=("REF_CP-3B_STEPS.md",),
+    ),
+    Replacement(
+        frozenset(("CP-3C",)),
+        "CP-2C sponsor evidence",
+        "sponsor evidence from CP-1A or supplied documents",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-3C",)),
+        "sponsor/governance (CP-2C)",
+        "sponsor/governance (CP-1A or supplied documents)",
+    ),
+    Replacement(
+        frozenset(("CP-3C",)),
+        "sponsor/governance evidence (CP-2C)",
+        "sponsor/governance evidence (CP-1A or supplied documents)",
+    ),
+    Replacement(
+        frozenset(("CP-3C",)),
+        "(legal), and CP-2C (sponsor) outputs.",
+        "(legal) outputs, with sponsor evidence from CP-1A or supplied documents.",
+    ),
+    Replacement(
+        frozenset(("CP-3C",)),
+        "CP-2C: sponsor evidence",
+        "CP-1A or supplied documents: sponsor evidence",
+    ),
+    Replacement(
+        frozenset(("CP-3D",)),
+        "Compare market-implied stress with CP-2/2H/2R evidence and retain disagreement.",
+        "Compare market-implied stress with CP-2H when supplied and retain disagreement.",
+    ),
+    Replacement(
+        frozenset(("CP-4C",)),
+        "Use CP-4/4D for legal priority and security/guarantee reach. Use CP-3A for ordinary "
+        "recovery assumptions but rebuild the waterfall when the restructuring scenario changes "
+        "claims or priority.",
+        "Use CP-4 for legal priority and security/guarantee reach. Ordinary recovery assumptions "
+        "from CP-3 are outside this route. State this limitation and build the scenario waterfall "
+        "from supplied evidence, including changes to claims or priority.",
+    ),
+    Replacement(
+        frozenset(("CP-4C",)),
+        "Re-anchor debt, cash, liquidity and forecast cases to CP-1/2H/2E; recovery assumptions "
+        "to CP-3A; legal/entity priority to CP-4/4D.",
+        "Re-anchor debt and cash to CP-1, liquidity and forecast cases to CP-2G when supplied, "
+        "and legal/entity priority to CP-4. State any recovery assumptions the evidence cannot support.",
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "All analytical modules the route runs before it (CP-1 through CP-4A), CP-5A QA output",
+        "The analytical handoffs supplied by the route",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "from those handoffs and from CP-5A QA output",
+        "from those handoffs",
+        archive_extra=1,
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "No substantive module outputs or CP-5A QA output available",
+        "No substantive module output supplied",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "CP-5A QA output, all substantive upstream module",
+        "all supplied substantive module",
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "CP-5A QA output or at least one substantive module output must be available",
+        "at least one substantive module output must be available",
+    ),
+    Replacement(
+        frozenset(("CP-5",)),
+        "CP-5A QA output, substantive upstream module",
+        "supplied substantive module",
+    ),
     # Check both supported source search modes before recording an unresolved item.
     Replacement(
         frozenset(("CP-DR",)),
-        "Reuse inherited context; show only unresolved material deltas.",
-        "Reuse inherited context; show only unresolved material deltas." + "\n\n" + UNRESOLVED,
+        "# CP-DR C — Source and Search Policy\n\n",
+        "# CP-DR C — Source and Search Policy\n\n" + UNRESOLVED + "\n\n",
+    ),
+    Replacement(
+        frozenset(("CP-DR",)),
+        "Use the six canonical H2 headings exactly once and in order: Audit Summary; Analysis; "
+        "Evidence Trace; Source Registry; Gaps & Conflicts; QA Validation. The Analysis section",
+        "Use the six H2 headings named above. The `## Findings` section",
+    ),
+    Replacement(
+        frozenset(("CP-0", "CP-2G", "CP-2H", "CP-3D", "CP-4C")),
+        "the six canonical H2 headings",
+        "the six H2 headings named above",
+    ),
+    Replacement(
+        frozenset(("CP-0",)),
+        "the only analytical file. Its `## Analysis` must include",
+        "the only analytical file. Its `## Findings` must include",
+    ),
+    Replacement(
+        frozenset(("CP-1B",)),
+        "the module summary closing the canonical `.md` `## Analysis`",
+        "the module summary in `## Findings` of the canonical Markdown handoff",
+    ),
+    Replacement(
+        frozenset(("CP-1C",)),
+        "Peer-interpretation narrative in `## Analysis`",
+        "Peer-interpretation narrative in `## Findings`",
+    ),
+    Replacement(
+        frozenset(("CP-2E",)),
+        "Narrative `### Credit implication` final view in `## Analysis`",
+        "Narrative `### Credit implication` final view in `## Findings`",
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        "EDGAR documents enter the existing Step-1/Step-2 authority hierarchy **after**\n"
+        "they are fetched and vaulted (§2):",
+        "Classify supplied EDGAR documents under the Step-1/Step-2 authority hierarchy:",
+        count=2,
+    ),
+    Replacement(
+        frozenset(("CP-4",)),
+        "| EDGAR document (vaulted) |",
+        "| Supplied EDGAR document |",
+        archive_extra=1,
     ),
     Replacement(
         frozenset(("CP-NEWS",)),
