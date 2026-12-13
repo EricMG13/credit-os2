@@ -39,9 +39,10 @@ NEWS_PACK_FILENAME = "_news_pack.json"
 NEWS_PACK_SEALED_NAME = "news_pack_sealed.json"
 NEWS_PACK_VIEW_NAME = "news_pack_view.json"
 CONVERTED_SUFFIXES = {".htm", ".html", ".docx", ".pptx"}
+SHELL_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 # Recognize operators before shlex removes quoting. A quoted "|" remains an operand.
 SHELL_LEXEME = re.compile(
-    r"""(?P<space>[ \t\r]+)|(?P<substitution>[<>=]\()|"""
+    rf"""(?P<space>[ \t\r]+)|(?P<opaque_open>[<>=]\(|(?:for|foreach)[ \t]+{SHELL_NAME}[ \t]*\()|"""
     r"""(?P<redirect>(?:\d+|&)?(?:<<<|<<-?|<>&?|<&|<|>>[!|]?|>[!|&]?))|"""
     r"""(?P<separator>\|[|&]?|&&?|[;\n()])|"""
     r"""(?P<word>(?:[^\s'"\\();<>|&]+|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S])+)"""
@@ -94,7 +95,6 @@ UNVERIFIABLE_COMMANDS = {
 }
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 SAFE_SET = re.compile(r"[-+][euxv]+|[-+][euxv]*o")
-SHELL_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 LOOP_VARIABLE = re.compile(rf'(?P<quote>"?)\$(?:({SHELL_NAME})|\{{({SHELL_NAME})\}})(?P=quote)')
 MACHINE_ROOTS = {
     "applications",
@@ -120,12 +120,18 @@ PATH_CHARS = r"""[^\s'"<>()\[\]{}|;,\x60:]"""
 UNSPACED_PATH = rf"/(?!/){PATH_CHARS}+"
 PATH_TOKEN = re.compile(rf"{PATH_BOUNDARY}({UNSPACED_PATH})")
 GLUED_OPTION = re.compile(r"^-[A-Za-z]+(?=/)")
+SEPARATOR_OPTIONS = {"-F", "-d", "-t", "--field-separator", "--delimiter", "--sep"}
+ATTACHED_SLASH_SEPARATORS = {
+    f"{option}{'=' if option.startswith('--') else ''}/" for option in SEPARATOR_OPTIONS
+}
 PARENT_COMPONENT = re.compile(r"(?:^|/)\.\.(?:/|$)")
 RAW_SEPARATOR = r"""[\s=:,;'"<>()\[\]{}|&\x60]"""
 RAW_BOUNDARY = rf"(?:^|(?<={RAW_SEPARATOR}))"
 RAW_PATH_CHAR = r"""[^\s=:,;'"<>(){}|&\x60]"""
 RAW_PATH_START = rf"{RAW_BOUNDARY}(?:-[A-Za-z]+)?"
-RAW_ABSOLUTE = re.compile(rf"{RAW_PATH_START}(/(?:{RAW_PATH_CHAR})*)")
+# A slash following a brace list continues the word that the list expands into.
+RAW_ABSOLUTE_START = r"""(?:^|(?<=[\s=:,;'"<>(){|&\x60]))(?:-[A-Za-z]+)?"""
+RAW_ABSOLUTE = re.compile(rf"{RAW_ABSOLUTE_START}(/(?:{RAW_PATH_CHAR})*)")
 RAW_PARENT = re.compile(rf"(?:{RAW_PATH_START}|(?<=/))\.\.(?=/|$|{RAW_SEPARATOR})")
 RAW_CD = re.compile(rf"{RAW_BOUNDARY}cd(?=$|{RAW_SEPARATOR})")
 GLOB_CHAR = re.compile(r"[*?\[]")
@@ -153,6 +159,7 @@ SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library"
 TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 TOOL_PATH = rf"(?:{'|'.join(TOOL_DIRS)})/[A-Za-z0-9][A-Za-z0-9._+-]*"
 TOOL_EXECUTABLE = re.compile(TOOL_PATH)
+RAW_TOOL_WORD = re.compile(rf"{TOOL_PATH}(?=[ \t\n;|&)]|$)")
 PYTHON_INTERPRETER = re.compile(r"(?:/usr/bin/)?python(?:3(?:\.[0-9]+)?)?")
 SUBPROCESS_CALLS = {"run", "call", "check_call", "check_output", "Popen"}
 SUBPROCESS_KEYWORDS = {"capture_output", "input", "text", "check"}
@@ -593,7 +600,7 @@ def _opaque_group_end(command: str, position: int) -> int:
     """Find a balanced group boundary without interpreting the group as commands."""
     depth = 1
     while match := SHELL_LEXEME.match(command, position):
-        if match.lastgroup == "substitution" or match[0] == "(":
+        if match.lastgroup == "opaque_open" or match[0] == "(":
             depth += 1
         elif match[0] == ")":
             depth -= 1
@@ -610,7 +617,7 @@ def _command_words(command: str) -> Iterator[tuple[str, str, int]]:
         if match is None:
             raise _unverifiable(command[position : position + 64])
         kind, raw = match.lastgroup, match[0]
-        if kind == "substitution" or (
+        if kind == "opaque_open" or (
             raw == "(" and position and command[position - 1] not in " \t\r\n;|&("
         ):
             end = _opaque_group_end(command, match.end())
@@ -817,7 +824,7 @@ def _audit_operands(
         is_tool = (
             audit.executable_context and index == executable and TOOL_EXECUTABLE.fullmatch(word)
         )
-        if index and not is_tool:
+        if index and not is_tool and not _slash_separator(words, index, executable):
             operand = (
                 _mask_python_tools(word) if python_script and index == executable + 2 else word
             )
@@ -841,6 +848,14 @@ def _audit_operands(
             if index == 0:
                 raise _unverifiable(f"{word} without a -c script")
         index += 1
+
+
+def _slash_separator(words: list[str], index: int, executable: int) -> bool:
+    word = words[index]
+    separator = word in ATTACHED_SLASH_SEPARATORS or (
+        word == "/" and index > executable + 1 and words[index - 1] in SEPARATOR_OPTIONS
+    )
+    return separator and index > executable and "--" not in words[executable + 1 : index]
 
 
 def _mask_python_tools(script: str) -> str:
@@ -891,7 +906,9 @@ def _subprocess_rebound(node: ast.AST) -> bool:
         case (
             ast.Name(id="subprocess", ctx=ast.Store() | ast.Del())
             | ast.Attribute(value=ast.Name(id="subprocess"), ctx=ast.Store() | ast.Del())
+            | ast.Attribute(attr="subprocess")
             | ast.alias(asname="subprocess")
+            | ast.alias(name="subprocess", asname=str())
             | ast.arg(arg="subprocess")
             | ast.ExceptHandler(name="subprocess")
             | ast.FunctionDef(name="subprocess")
@@ -902,8 +919,8 @@ def _subprocess_rebound(node: ast.AST) -> bool:
             | ast.MatchMapping(rest="subprocess")
         ):
             return True
-        case ast.ImportFrom(names=names):
-            return any(
+        case ast.ImportFrom(module=module, names=names):
+            return (module or "").partition(".")[0] == "subprocess" or any(
                 alias.asname is None and alias.name in {"subprocess", "*"} for alias in names
             )
         case _:
@@ -1031,15 +1048,16 @@ def _check_raw_command_paths(command: str, bundle: Path) -> None:
     for match in UNQUOTED_TILDE.finditer(command):
         if path := match["path"]:
             raise _outside_operand(path)
+    first_word = len(command) - len(command.lstrip(" \t"))
+    tool = RAW_TOOL_WORD.match(command, first_word)
     command = re.sub(r"\\(.)", r"\1", command, flags=re.DOTALL)
-    first_word = len(command) - len(command.lstrip())
     audit = CommandAudit(bundle, set(), set())
     for match in _raw_absolute_pattern(bundle).finditer(command):
         path = match[1]
         glob = GLOB_CHAR.search(path)
         if glob and _absolute_glob_escapes(path, glob.start(), bundle):
             raise _outside_operand(path)
-        if not (match.start(1) == first_word and TOOL_EXECUTABLE.fullmatch(path)):
+        if tool is None or match.span(1) != tool.span():
             _audit_absolute(path, audit)
     if audit.outside:
         raise OutsideBundle(f"Codex event names a path outside the bundle: {min(audit.outside)}")
@@ -1055,7 +1073,7 @@ def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:
         return RAW_ABSOLUTE
     suffix = rf"(?:{RAW_PATH_CHAR})*"
     exact_prefix = rf"{re.escape(root)}(?:/{suffix})?(?!{RAW_PATH_CHAR})"
-    return re.compile(rf"{RAW_PATH_START}({exact_prefix}|/{suffix})")
+    return re.compile(rf"{RAW_ABSOLUTE_START}({exact_prefix}|/{suffix})")
 
 
 def _check_output(output: str, bundle: Path, operands: set[str], *, unaudited: bool) -> set[str]:

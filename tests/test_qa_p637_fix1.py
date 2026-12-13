@@ -936,3 +936,131 @@ def test_rr5_unaudited_eperm_denial_fails(tmp_path):
             tmp_path,
             tmp_path,
         )
+
+
+LIVE_AWK_COMMAND = (
+    """/bin/zsh -lc "rg -N '"'^  "input-'"' REQUEST.md | awk -F/ '{print "'$1}'"' """
+    "| sort | uniq -c; command -v pdftotext; command -v python3; "
+    'head -c 1300 input-5/*.p01.jsonl"'
+)
+LIVE_BRACE_COMMAND = "/bin/zsh -lc 'wc -c input-{2,3,4}/*.txt | sort -nr | head -10'"
+
+
+def _check_saved_command(tmp_path, command):
+    event = command_output("live2", "", "")
+    event["item"]["command"] = command
+    events = tmp_path / "events.jsonl"
+    events.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    return driver_cli("--check-events", str(events), "--bundle-root", str(tmp_path))
+
+
+def test_live2_saved_awk_separator_is_not_a_path(tmp_path):
+    result = _check_saved_command(tmp_path, LIVE_AWK_COMMAND)
+    assert result.returncode == 0, output(result)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "awk -F / '{print $1}' REQUEST.md",
+        "cut -d/ -f1 REQUEST.md",
+        "cut -d / -f1 REQUEST.md",
+        "sort -t/ -k2 REQUEST.md",
+        "sort -t / -k2 REQUEST.md",
+        "tool --sep=/ REQUEST.md",
+        "tool --field-separator=/ REQUEST.md",
+        "tool --delimiter=/ REQUEST.md",
+        "tool --sep / REQUEST.md",
+        "tool --field-separator / REQUEST.md",
+        "tool --delimiter / REQUEST.md",
+    ],
+)
+def test_live2_slash_separator_operands_are_allowed(tmp_path, command):
+    driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("command", "path"),
+    [
+        ("ls /", "/"),
+        ("cat /etc/x", "/etc/x"),
+        ("ls //", "/"),
+        ("grep -f/Users/x/p", "/Users/x/p"),
+        ("cat -- /", "/"),
+        ("wc -c {input-1,/etc}/x", "/etc"),
+        ("cat {x,/Library/y}", "/Library/y"),
+    ],
+)
+def test_live2_absolute_operands_are_refused(tmp_path, command, path):
+    with pytest.raises(driver.OutsideBundle) as error:
+        driver._check_command(command, "", tmp_path, tmp_path)
+    assert str(error.value).endswith(f"outside the bundle: {path}")
+
+
+def test_live2_saved_relative_brace_list_is_unaudited(tmp_path):
+    result = _check_saved_command(tmp_path, LIVE_BRACE_COMMAND)
+    assert result.returncode == 0, output(result)
+    assert json.loads(result.stdout)["unaudited_commands"] == [LIVE_BRACE_COMMAND]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        '/opt/homebrew/bin/jq:/opt/other/x "$X"',
+        '/opt/homebrew/bin/jq=x "$X"',
+        r"' '() { cat $1; }; \  /opt/homebrew/bin/jq $X",
+        "for x (/opt/homebrew/bin/jq) cat $x",
+        "for x (/opt/homebrew/bin/jq $y) cat $x",
+        "foreach x (/opt/homebrew/bin/jq) cat $x; end",
+    ],
+    ids=[
+        "colon-suffix",
+        "equals-suffix",
+        "escaped-leading-space",
+        "short-for",
+        "short-for-opaque",
+        "foreach",
+    ],
+)
+def test_rr6_raw_tool_exemption_requires_the_complete_first_word(tmp_path, command):
+    with pytest.raises(driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/jq"):
+        driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ['/opt/homebrew/bin/jq . "$X"', 'f=(input-1/*.md); /usr/local/bin/pdftotext "$f[1]" -'],
+)
+def test_rr6_literal_tool_as_first_word_remains_allowed(tmp_path, command):
+    unaudited = []
+    driver._check_command(command, "", tmp_path, tmp_path, unaudited_commands=unaudited)
+    assert unaudited == [command]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        (
+            "import subprocess; import subprocess as s; s.run = f; "
+            'subprocess.run(["/opt/homebrew/bin/pdftotext"])'
+        ),
+        (
+            "import subprocess; from subprocess import Popen; Popen.__init__ = f; "
+            'subprocess.Popen(["/opt/homebrew/bin/pdftotext"])'
+        ),
+        (
+            "import subprocess; from subprocess.example import something; "
+            'subprocess.run(["/opt/homebrew/bin/pdftotext"])'
+        ),
+        (
+            "import subprocess; other.subprocess.run = f; "
+            'subprocess.run(["/opt/homebrew/bin/pdftotext"])'
+        ),
+    ],
+    ids=["alias", "from-import", "from-submodule", "attribute"],
+)
+def test_rr6_subprocess_aliasing_disables_masking(tmp_path, script):
+    with pytest.raises(
+        driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
+    ):
+        driver._check_command(_d803_python(script), "", tmp_path, tmp_path)
