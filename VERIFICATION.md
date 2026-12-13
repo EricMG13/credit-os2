@@ -928,13 +928,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Ledger:** `renderer-handoffs-H1`: agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y.
 - **Not verified:** Full weekly pytest suite; live LLM generation runs (offline retained fixtures only).
 
-## 2026-12-06 — Align Gemini / Antigravity `mx-*` agents and `GEMINI.md` (`chore/align-gemini-mx-agents`)
-
-- **Scope & base:** Base `origin/main` `b023b4623`. Aligned `GEMINI.md` (24 lines) and `.agents/agents/mx-*.md` with official Gemini 4 model names & target efforts in descriptions/rules, valid Antigravity YAML `model:` tiers (`mx-scaffold: flash`, `mx-feature`/`mx-precise: pro`, `mx-invariants`/`mx-autonomous`/`mx-adversary`/`mx-advisor`/`mx-architect: inherit`; no `effort:` key), unchanged `tools:` allowlists, `mx-advisor` `cross-task risks`, narrowed `mx-adversary` trust-boundary scope, `mx-architect` dev-leading-docs scope, and 2026-12-01 ledger/`21st.dev` rules. Overlap check across all 18 open PRs (`#438`–`#456`): 0 files overlapping `GEMINI.md`, `.agents/**`, or `VERIFICATION.md`.
-- **Gates & reviews:** Clean `env -i` `pytest tests/test_repo_rules.py tests/test_gemini_hooks.py -k "not test_hook_ignores_eslint_ignored_web_file"` (54 passed, 1 deselected, exit 0); `quality_gate.py --base origin/main` (0 findings, exit 0); `yaml.safe_load` schema/tool probe (exit 0); `mx-advisor` critique applied; `mx-precise` Spec PASS / Quality PASS (0H/0M/0L); `mx-adversary` trust-boundary audit PASS (0H/0M/0L/3I); `confidence-review` complete (`rewrite-tournament` and `/sweep` N/A for config/prose).
-- **Ledger:** `align-gemini-mx-agents`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
-- **Not verified:** GitHub CI and `mx-architect` whole-branch completion waived on owner's explicit `"no ci just merge"` / `"merge"` instruction; `/code-review` and `/security-review` (absent on Antigravity); `test_hook_ignores_eslint_ignored_web_file` (`web/node_modules` absent in fresh worktree); Antigravity runtime subagent YAML loader.
-
 ## 2026-12-06 — Credit Intelligence Slice 1 Milestone (`S1.0a`–`S1.6c`, `feat/ci-s1-6c-milestone-polish`, candidate `a5b0ee797`, base `origin/main` `f96681886`)
 
 - Scope: Offline synthetic verification (USD 0 live provider spend; `BAMLC0A0CM` OFF by default). Covers Signal v12 schema, vendor-email entitlement/revocation (`Vendor login`), 7-column `MarketTable`, server-backed feed window/market filters, watchlists/Coverage authz, Briefings (`Pulse`, `Focused Research`, withheld revocation), CP-OS provenance purge, and live `policyEpoch`/AI-on pagination reconciliation.
@@ -991,3 +984,10 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
 - task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
 - Not verified: the search and compaction contracts are proven offline only (spec Limits).
+
+## 2026-12-13 — Motion S0b: MotionRoot, policy scan, probe fixes, S0 docs (#644, head `683bde3e9`, base `1e3e63113`)
+- **Scope:** `web/src/motion/` (`MotionRoot`, tokens, setup), `web/scripts/motion-policy*.mjs` and `motion-probe*.mjs`, `connected-proof.mjs`, DESIGN.md and design-system.md S0 rows, the bundle table in `docs/rulings/2026-12-12-motion-dependencies.md`. No product screen animates yet. 2,298 changed lines without locks (799 frozen answer key `f4335882d`, 1,499 the rest): one PR under D799.
+- **Reviews:** task review Sol xhigh and `mx-precise`; fix round 1, then the root-cause round (`mx-autonomous`). D811 parked M3/M4; D539 pre-merge Fable FAIL (1 High), Astra FAIL (4 Mediums), Gemini PASS; D815 final pass for F1/W1/W2/W4; owner-directed pass for `/code-review` 4–7 (`683bde3e9`), `mx-precise` PASS. Impeccable: detector clean, reduce lands every scene at frame 1. Parked Lows in the Motion end batch.
+- **Gates:** CI 20 of 20 on `683bde3e9`; test:scripts, vitest, typecheck, lint, Fallow, duplication, prettier, quality gate and `--checks security` exit 0; answer key unchanged; `--reduce` probe 10/10 (D729) and 5/5 on the final head; default probe 14/15 (stagger one-frame tolerance, D823).
+- task=S0b agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (plus final pass D815 and an owner-directed pass; launched through `tools/dev_dispatch.py`, D770)
+- Not verified: D740/D741 theme and recording checks (nothing in the product animates yet); measured spring settle time (D819 open); stagger tolerance (D823 open).
