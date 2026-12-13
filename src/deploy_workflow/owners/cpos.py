@@ -39,7 +39,14 @@ from uuid import uuid4
 from pydantic import Field, TypeAdapter, model_validator
 
 from deploy_vii.contracts import Contract, Hash, Run, View
-from deploy_vii.registry import dependencies, plan
+from deploy_vii.registry import (
+    audit_id,
+    audited,
+    dependencies,
+    hybrid_dependencies,
+    hybrid_order,
+    plan,
+)
 from deploy_vii.render import render
 from deploy_workflow import (
     method_scripts,
@@ -106,7 +113,7 @@ from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStoppe
 from deploy_workflow.model.configs import CONFIGS, ModelConfig
 from deploy_workflow.model.pricing import ContextTooLong
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
-from deploy_workflow.owners import cpos_forecast, cpos_history, cpos_launch_methods
+from deploy_workflow.owners import cpos_cp5_audit, cpos_forecast, cpos_history, cpos_launch_methods
 from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_notice import request_notices
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
@@ -117,7 +124,13 @@ from deploy_workflow.owners.cpos_retained_origin import (
     verify_dispatch_sources,
     verify_origins,
 )
-from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
+from deploy_workflow.run_events import (
+    EVENTS,
+    ResponseRefused,
+    append_event,
+    read_events,
+    stop_fields,
+)
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
 from deploy_workflow.workflow import _put
@@ -213,6 +226,10 @@ class HandoffPlan(Contract):
         default=None, exclude_if=lambda v: v is None
     )
     direction_comparison: bool = Field(default=False, exclude_if=lambda v: not v)
+    # The CP-5 hybrid (D653): each audited module is followed by its audit (`registry.hybrid_order`)
+    # and CP-5 reads every audit. Recorded when the launch planned it; the run loop follows this,
+    # never the live table. Omitted when off, so a manifest without it is unchanged.
+    cp5_hybrid: bool = Field(default=False, exclude_if=lambda v: not v)
     # The launcher records the relevant revision of the default analytical scope at submission.
     preset_requested_modules: tuple[str, ...] | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -390,6 +407,18 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
 
 
+def _checked_task(
+    task: HandoffTask,
+    response: bytes,
+    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+) -> tuple[str, ...]:
+    """A module's response is checked as a handoff; a CP-5 audit (its instructions carry the
+    marker, D-A11) only by the audit check, which has no six-heading handoff shape."""
+    if cpos_cp5_audit.is_audit(task):
+        return cpos_cp5_audit.judged(task, response)
+    return _checked_handoff(task, response, check)
+
+
 def _judge(
     task: HandoffTask,
     response: bytes,
@@ -400,14 +429,14 @@ def _judge(
     One sent back then and clean on that recheck would be newly accepted, so it is checked as
     never judged."""
     if not review_path.exists():
-        return _checked_handoff(task, response, check)
+        return _checked_task(task, response, check)
     previous = json.loads(review_path.read_bytes())
     if previous["response_sha256"] != _sha(response):
         raise ValueError(f"cpos_response_changed: {task.module_id}")
     prior = tuple(previous["issues"])
-    feedback = _checked_handoff(replace(task, prior_issues=prior), response, check)
+    feedback = _checked_task(replace(task, prior_issues=prior), response, check)
     if prior and not feedback:
-        return _checked_handoff(task, response, check)
+        return _checked_task(task, response, check)
     return feedback
 
 
@@ -1187,6 +1216,7 @@ class _ModuleLoop:
     not_produced: str | None = None  # why CP-8 was planned and not produced
     flights: _Flights = field(default_factory=dict)  # each module started beside others
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
+    logged: set[str] = field(default_factory=set)  # hybrid run: accepted in an earlier launch
 
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
         with self._admitted_lock:
@@ -1306,6 +1336,13 @@ class _ModuleLoop:
             hist = self._historical_admitted()
             if hist.items:
                 verify_admitted_signal(hist, self.signal_authority_verifier)
+        if self.events is not None and self.request.cp5_hybrid and (self.events / EVENTS).exists():
+            # A resumed hybrid run does not announce an accepted module or audit a second time.
+            self.logged = {
+                e["module"]
+                for e in read_events(self.events / EVENTS)
+                if e["event"] == "module_accepted"
+            }
         if self.events is not None:
             # A launch boundary for the readers of the log (``run_events.progress``): what an
             # earlier, killed launch left running ended before this one started anything.
@@ -1467,7 +1504,7 @@ class _ModuleLoop:
 
     def _accept(self, task: HandoffTask, raw: bytes, path: str) -> None:
         self.selected[task.module_id] = path
-        if self.events is not None:
+        if self.events is not None and task.module_id not in self.logged:
             append_event(
                 self.events,
                 "module_accepted",
@@ -2005,6 +2042,12 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 "cpos_layout: route selected modules to unique blocks of the requested pathway"
             )
     ordered = tuple(m for m in planned if m != "CP-MODEL")
+    analysts = ordered
+    if request.cp5_hybrid:
+        ordered = hybrid_order(ordered)
+    audits = (
+        frozenset(audit_id(m) for m in audited(analysts)) if request.cp5_hybrid else frozenset()
+    )
     legacy_origins = legacy_signal_origins or {}
     if legacy_origins.keys() - set(ordered) or "CP-NEWS" in legacy_origins:
         raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
@@ -2020,7 +2063,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     retained = _pinned_inputs(manifest.parent, request.retained_handoffs)
     # Each module is sent only its declared producers' handoffs (CP-5 every analyst before it).
     # Run tdg-all-001 (2026-11-10) sent every earlier handoff: CP-5's first request was 1 MB.
-    producers = dependencies(ordered)
+    producers = dependencies(analysts)
+    if request.cp5_hybrid:
+        producers = hybrid_dependencies(producers)
     _refuse_decided_stale(ordered, producers, request.retained_handoffs)
     for raw in instructions.values():
         raw.decode("utf-8")
@@ -2103,11 +2148,15 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         try:
             # A retained module is refused before any call once an accepted module contradicts its
             # pin (``_refuse_pins_of_replayed``): that order holds one at a time.
-            modules.run(1 if request.retained_handoffs else width)
+            # One at a time with audits: an audit runs before the next module starts (D653).
+            modules.run(1 if request.retained_handoffs or audits else width)
         except SignalAuthorityRevoked:
             _purge_unpublished_on_revocation(modules, retained, sources, preserved_shas)
             raise
-        handoffs, selected = modules.handoffs, modules.selected
+        # Audits are the run's own checks: the delivery is built from the modules alone.
+        ordered = tuple(m for m in ordered if m not in audits)
+        handoffs = modules.handoffs
+        selected = {m: path for m, path in modules.selected.items() if m not in audits}
         changes, not_produced = modules.changes, modules.not_produced
         layout = request.layout
         if "CP-8" in ordered and "CP-8" not in handoffs:

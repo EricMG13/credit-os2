@@ -28,6 +28,9 @@ _NOT_CP5_FAN_IN = frozenset({"CP-5", "CP-6", "CP-8", "CP-MEMO", "CP-MODEL", "CP-
 # (owner, 2026-11-11). Neither it nor the exports and the OS is a producer for it; CP-MODEL makes no
 # handoff.
 _NOT_CP8_FAN_IN = frozenset({"CP-8", "CP-MEMO", "CP-MODEL", "CP-OS"})
+# The pathways whose runs plan the CP-5 hybrid (D653): a per-module audit directly after each module
+# CP-5 reads, then the cross-module CP-5. On nowhere; it becomes a default only by an owner ruling.
+CP5_HYBRID_PATHWAYS: frozenset[str] = frozenset()
 
 
 class Responsibility(Contract):
@@ -106,6 +109,35 @@ def dependencies(
         remaining["CP-8"] |= selected - _NOT_CP8_FAN_IN
 
     return remaining
+
+
+def audit_id(module_id: str) -> str:
+    """The task id of ``module_id``'s CP-5 audit: ``CP-2A`` is audited by ``CP-5Q2A``."""
+    return "CP-5Q" + module_id.removeprefix("CP-").replace("-", "")
+
+
+def audited(planned: Sequence[str]) -> tuple[str, ...]:
+    """The modules CP-5 audits one by one: its fan-in, in plan order; none without CP-5."""
+    if "CP-5" not in planned:
+        return ()
+    return tuple(m for m in planned if m not in _NOT_CP5_FAN_IN)
+
+
+def hybrid_order(planned: Sequence[str]) -> tuple[str, ...]:
+    """``planned`` with each audited module directly followed by its audit; CP-5 and the modules
+    after it keep their places, so CP-5 runs after every audit."""
+    checked = set(audited(planned))
+    return tuple(task for m in planned for task in ((m, audit_id(m)) if m in checked else (m,)))
+
+
+def hybrid_dependencies(producers: Mapping[str, set[str]]) -> dict[str, set[str]]:
+    """``producers`` (of the modules) with each audit's only producer its module, and every audit
+    among CP-5's producers."""
+    audits = {audit_id(m): {m} for m in audited(tuple(producers))}
+    return {
+        **{m: set(p) | (set(audits) if m == "CP-5" else set()) for m, p in producers.items()},
+        **audits,
+    }
 
 
 def edge_rule(consumer: str, producer: str) -> EdgeRule:
