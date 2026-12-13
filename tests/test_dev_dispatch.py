@@ -9,6 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -2015,8 +2016,6 @@ FAKE_AGY = "#!{python}\n" + (
     "    if ctl.get('run_child'):\n"
     "        child = subprocess.Popen(['sleep', '60'])\n"
     "        open(ctl['run_child'], 'w').write(str(child.pid))\n"
-    "    if ctl.get('run_write'):\n"
-    "        open(ctl['run_write'], 'w').write('x')\n"
     "    time.sleep(ctl.get('run_sleep', 0))\n"
     "sys.stdout.write(ctl.get(mode + '_stdout', ''))\n"
     "sys.stderr.write(ctl.get(mode + '_stderr', ''))\n"
@@ -2603,13 +2602,6 @@ def test_gemini_agy_runs_outside_every_checkout(gemini_case, monkeypatch, capsys
     assert all(hook is None for _, _, hook in seen) and not (worker / "PWNED").exists()
 
 
-def test_gemini_review_that_writes_the_worktree_fails(gemini_case, monkeypatch, capsys, tmp_path):
-    case = gemini_case()
-    rc, _ = agy_run(case, monkeypatch, capsys, run_write=str(tmp_path / "worker" / "WROTE"))
-    payload, state = worker_payload(case)
-    assert rc == 125 and payload["error"] == "agy-wrote-worktree" and state == "settled"
-
-
 @pytest.mark.parametrize(
     "usage",
     [json.dumps(GEMINI_USAGE).replace("0.5", value) for value in ("NaN", "-1", "2")]
@@ -2850,6 +2842,99 @@ def test_gemini_prompt_bound_is_zero_on_an_unknown_platform():
     assert dev_dispatch.GEMINI_ARGV_BOUNDS == {"linux": 120_000, "darwin": 900_000}
 
 
+def test_gemini_usage_auto_reaped_child_is_not_signalled(monkeypatch, tmp_path):
+    import signal
+
+    from tools import dev_dispatch
+
+    monkeypatch.setattr(dev_dispatch, "AGY_USAGE", ("/usr/bin/true",))
+    killpg = mock.Mock()
+    monkeypatch.setattr(dev_dispatch.os, "killpg", killpg)
+    previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    try:
+        with pytest.raises(ValueError, match="usage is not verified") as e:
+            dev_dispatch.verify_gemini_usage(tmp_path, 5)
+    finally:
+        signal.signal(signal.SIGCHLD, previous)
+    assert isinstance(e.value.__cause__, ChildProcessError)
+    killpg.assert_not_called()
+
+
+def test_gemini_review_auto_reaped_child_is_not_signalled(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    killpg = mock.Mock()
+    monkeypatch.setattr(dev_dispatch.os, "killpg", killpg)
+
+    def reaped(_wait):
+        raise ChildProcessError(10, "No child processes")
+
+    workers = hold_review_wait(monkeypatch, reaped)
+    case = gemini_case()
+    rc, _ = agy_run(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    assert (rc, payload["error"], state) == (125, "dispatch-error:ChildProcessError", "settled")
+    assert workers and all(call.args[0] != workers[0].pid for call in killpg.call_args_list)
+
+
+def test_gemini_untracked_file_written_by_another_process_is_not_blamed_on_agy(
+    gemini_case, monkeypatch, capsys, tmp_path
+):
+    case = gemini_case()
+    worker = tmp_path / "worker"
+
+    def another_reviewers_run(wait):  # not agy: a sibling slot writes in the worktree
+        (worker / "probe_slot_a.py").write_text("x = 1\n")
+        wait()
+
+    hold_review_wait(monkeypatch, another_reviewers_run)
+    rc, _ = agy_run(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    assert (rc, payload["error"], state) == (0, None, "settled")
+
+
+def test_kill_group_eperm_on_a_live_leader_is_raised(monkeypatch):
+    from tools import dev_dispatch
+
+    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    real = os.killpg
+    monkeypatch.setattr(dev_dispatch.os, "killpg", mock.Mock(side_effect=PermissionError(1, "x")))
+    try:
+        with pytest.raises(PermissionError):
+            dev_dispatch._kill_group(proc)
+    finally:
+        real(proc.pid, 9)
+        proc.wait()
+
+
+def test_kill_group_logs_when_the_group_is_already_gone(monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    proc = subprocess.Popen(["true"])
+    monkeypatch.setattr(dev_dispatch.os, "killpg", mock.Mock(side_effect=ProcessLookupError()))
+    dev_dispatch._kill_group(proc)
+    assert f"pid {proc.pid}" in capsys.readouterr().err
+
+
+def test_gemini_bucket_ids_keep_the_proving_id_past_the_bound():
+    from tools import dev_dispatch
+
+    buckets = [{"id": f"3p-{n}"} for n in range(32)]
+    buckets.append({"id": "gemini-5h", "remaining_fraction": 0.5})
+    reply = {"command": {"data": {"groups": [{"buckets": buckets}]}}}
+    assert "gemini-5h" in dev_dispatch._gemini_bucket_ids(reply)
+
+
+def test_gemini_usage_unwritable_temp_parent_is_the_refusal(monkeypatch, tmp_path):
+    from tools import dev_dispatch
+
+    boom = PermissionError(13, "denied")
+    monkeypatch.setattr(dev_dispatch.tempfile, "TemporaryDirectory", mock.Mock(side_effect=boom))
+    with pytest.raises(ValueError, match="usage is not verified") as e:
+        dev_dispatch._gemini_usage(SimpleNamespace(cwd=tmp_path), 5)
+    assert e.value.__cause__ is boom
+
+
 @pytest.mark.parametrize(
     ("target", "exc", "code", "reason"),
     [
@@ -2947,8 +3032,9 @@ def test_gemini_review_that_moves_head_fails(gemini_case, monkeypatch, capsys, t
         monkeypatch, lambda wait: (dispatch_commit(tmp_path / "worker", "moved"), wait())
     )
     case = gemini_case()
-    rc, _ = agy_run(case, monkeypatch, capsys)
+    rc, _ = agy_run(case, monkeypatch, capsys, {"model": "gemini-4-neon-xhigh"})
     payload, state = worker_payload(case)
     final_text = json.loads(case.stdout)["final_text"]
     assert (rc, state, final_text) == (125, "settled", "")
     assert payload["error"] == "reviewer worktree HEAD must equal --candidate"
+    assert (payload["route_verified"], payload["observed_model"]) == (False, None)
