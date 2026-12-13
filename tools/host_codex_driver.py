@@ -962,10 +962,7 @@ def _check_command(
 def _outside_output_path(token: str, bundle: Path) -> bool:
     return (
         token.startswith("/")
-        and (
-            _root(token).casefold() in OUTPUT_ROOTS
-            or any(token == folder or token.startswith(folder + "/") for folder in TOOL_DIRS)
-        )
+        and _root(token).casefold() in OUTPUT_ROOTS
         and not _allowed_absolute(token, bundle)
     )
 

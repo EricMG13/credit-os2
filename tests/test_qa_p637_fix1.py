@@ -615,6 +615,17 @@ def test_d803_saved_tool_execution_is_allowed(tmp_path, command):
     assert result.returncode == 0, output(result)
 
 
+def test_d803_command_v_can_report_a_tool_path(tmp_path):
+    driver._check_command(
+        "command -v pdftotext", "/opt/homebrew/bin/pdftotext\n", tmp_path, tmp_path
+    )
+
+
+def test_d803_saved_tool_path_in_output_is_allowed(tmp_path):
+    result = _d803_saved_event(tmp_path, "printf pdfinfo", "Read /usr/local/bin/pdfinfo\n")
+    assert result.returncode == 0, output(result)
+
+
 @pytest.mark.parametrize(
     ("command", "stdout", "path"),
     [
@@ -656,7 +667,7 @@ def test_d803_saved_tool_execution_is_allowed(tmp_path, command):
             "/usr/local/bin/pdfinfo",
         ),
         ("f=(input-7/*.pdf); cat /opt/homebrew/bin/pdftotext", "", "/opt/homebrew/bin/pdftotext"),
-        ("printf pdfinfo", "Read /usr/local/bin/pdfinfo\n", "/usr/local/bin/pdfinfo"),
+        ("f=(input-7/*.pdf); cat /usr/local/lib/x", "", "/usr/local/lib/x"),
     ],
 )
 def test_d803_saved_tool_data_paths_are_refused(tmp_path, command, stdout, path):
