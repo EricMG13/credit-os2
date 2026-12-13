@@ -1194,3 +1194,82 @@ def test_rr7_subprocess_class_pattern_disables_masking(tmp_path):
         driver.OutsideBundle, match="outside the bundle: /opt/homebrew/bin/pdftotext"
     ):
         driver._check_command(_d803_python(script), "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat .{.,x}/secret",
+        "cat ..{a,}/secret.txt",
+        "cat .{a,.}/secret.txt",
+        "cat .{a,}.{b,}/secret.txt",
+        "grep -f{x,..}/etc/passwd REQUEST.md",
+        "awk -{F1,f}/etc/passwd",
+        "grep -{e1,f}/etc/passwd REQUEST.md",
+        "cat if{a,=}/etc/passwd",
+        "cat {x,}/etc/passwd",
+        "cat ${u}/etc/passwd",
+        "cat $a[1]/etc/passwd",
+        "cat ..{x,}/etc/passwd",
+        "cat " + "/".join(["..{x,}"] * 10) + "/etc/passwd",
+        "cat " + "/".join([".{x,.}"] * 10) + "/etc/passwd",
+        "head -c 200 "
+        + "/".join(["..{x,}"] * 10)
+        + "/Library/Preferences/SystemConfiguration/preferences.plist",
+        "cat ?{.,x}/s",
+        "cat *{.,x}/s",
+    ],
+)
+def test_rr8_raw_brace_scan_refuses_outside_operands(tmp_path, command):
+    with pytest.raises(driver.OutsideBundle):
+        driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'sort() { ls -d "$@" }; sort -t /',
+        'cut() { ls -d "$@"; }; cut -d /',
+        'awk() { find "$2" -name "*.pem"; }; awk -F / x',
+        'sort() { ls -d "$@" }; sort -t /\n',
+        "hash sort=/bin/ls; sort -t /",
+        r'eval "sort(){ ls -d \"\$@\"; }"; sort -t /',
+        'function sort { ls -d "$@" }; sort -t /',
+        'awk() { ls -d "${1#-F}"; }; awk -F/ input-{2,3}',
+    ],
+)
+def test_rr8_rebinding_disables_separator_exemptions(tmp_path, command):
+    with pytest.raises(driver.OutsideBundle):
+        driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "for a \\\nb (/opt/homebrew/bin/jq) cat $a",
+        "for a \\\n(/opt/homebrew/bin/jq) cat $a",
+        "for x in (N) /opt/homebrew/bin/jq; do cat $x; done",
+        "for x in (N) /usr/local/bin/npm; do cat $x; done",
+        "foreach x in (N) /opt/homebrew/bin/jq; cat $x; end",
+    ],
+)
+def test_rr8_loop_operands_keep_their_position(tmp_path, command):
+    with pytest.raises(driver.OutsideBundle):
+        driver._check_command(command, "", tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "wc -c input-{2,3,4}/*.txt | sort -nr | head -10",
+        "awk -F/ '{print $1}' input-{2,3,4}/*.txt",
+        'for x (REQUEST.md) /opt/homebrew/bin/jq . "$x"',
+        "cut -d / -f1 REQUEST.md",
+        "cat {REQUEST,README}.md",
+        "cat REQUEST.{md,txt}",
+        "wc -c input-7/*.p{01,02}.pdf",
+        "head -c 100 input-5/*.p{01,02}.jsonl",
+    ],
+)
+def test_rr8_bundle_commands_remain_allowed(tmp_path, command):
+    driver._check_command(command, "", tmp_path, tmp_path)

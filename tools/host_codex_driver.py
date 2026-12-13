@@ -136,8 +136,13 @@ RAW_ATTACHED_SEPARATOR = re.compile(
     rf"(?<!\S)(?:{'|'.join(map(re.escape, sorted(ATTACHED_SLASH_SEPARATORS)))})(?=\s|$)"
 )
 NON_BRACE_BRANCH = r"""\s$/{}'"\x60\\;|&()<>"""
-RAW_RELATIVE_BRACE = re.compile(
-    rf"(?<=[A-Za-z0-9_.-])\{{([^{NON_BRACE_BRANCH},]*),[^{NON_BRACE_BRANCH}]*\}}"
+BRACE_HEAD_STOP = r"""\s=:,;'"<>()\[\]{}|&\x60/\\"""
+RAW_BRACE_LIST = re.compile(
+    rf"{SHELL_QUOTED_OR_ESCAPED.pattern}|(?:^|(?<=[{BRACE_HEAD_STOP}]))"
+    rf"(?P<head>[^{BRACE_HEAD_STOP}]*)\{{(?P<branches>[^{NON_BRACE_BRANCH}]*,[^{NON_BRACE_BRANCH}]*)\}}"
+)
+NAME_REBINDING = re.compile(
+    r"\(\s*\)|(?:^|(?<=[\s;&|(){}]))(?:function|hash|eval|autoload)(?=[\s;&|()]|$)"
 )
 PARENT_COMPONENT = re.compile(r"(?:^|/)\.\.(?:/|$)")
 RAW_SEPARATOR = r"""[\s=:,;'"<>()\[\]{}|&\x60]"""
@@ -665,12 +670,13 @@ def _segments(command: str) -> Iterator[tuple[list[str], list[str], str, bool]]:
     start = 0
     for kind, raw, offset in _command_words(command):
         if kind == "short_loop":
+            if "in" in raw.partition("(")[0].split()[1:]:
+                raise _unverifiable("for/foreach name list ending in in")
+            kind = "opaque"
             if not opaque and not target and all(word in RESERVED_WORDS for word in words):
                 # End the opaque header here so the body starts a new command.
                 kind, raw, offset = "separator", "", offset + len(raw)
                 opaque = True
-            else:
-                kind = "opaque"
         if kind == "opaque":
             opaque = True
             target = False
@@ -705,6 +711,10 @@ def _checked_word(raw: str, audit: CommandAudit) -> str:
 def _audit_script(script: str, audit: CommandAudit) -> None:
     seen_command = False
     script = _join_shell_lines(script)
+    if NAME_REBINDING.search(SHELL_QUOTED_OR_ESCAPED.sub(" ", script)):
+        _check_raw_command_paths(script, audit.bundle, separators=False)
+        audit.unaudited = True
+        return
     try:
         for words, redirects, raw, opaque in _segments(script):
             if not (words or redirects or opaque):
@@ -1069,14 +1079,29 @@ def _output_path_pattern(bundle: Path) -> re.Pattern[str]:
     return re.compile(rf"{PATH_BOUNDARY}({exact_prefix}|{UNSPACED_PATH})")
 
 
-def _check_raw_command_paths(command: str, bundle: Path) -> None:
+def _reduce_brace_list(match: re.Match[str]) -> str:
+    if match["branches"] is None:
+        return match[0]
+    head = match["head"]
+    branches = match["branches"].split(",")
+    if re.match(r"[A-Za-z0-9_*]", head) and all(
+        re.fullmatch(r"[A-Za-z0-9_]*", branch) for branch in branches
+    ):
+        return head + branches[0]
+    if "." in match[0]:
+        raise _outside_operand(match[0])
+    return match[0]
+
+
+def _check_raw_command_paths(command: str, bundle: Path, *, separators: bool = True) -> None:
     for match in UNQUOTED_TILDE.finditer(command):
         if path := match["path"]:
             raise _outside_operand(path)
     first_word = len(command) - len(command.lstrip(" \t"))
     tool = RAW_TOOL_WORD.match(command, first_word)
-    command = RAW_RELATIVE_BRACE.sub(r"\1", command)
-    command = RAW_ATTACHED_SEPARATOR.sub(" ", command)
+    command = RAW_BRACE_LIST.sub(_reduce_brace_list, command)
+    if separators:
+        command = RAW_ATTACHED_SEPARATOR.sub(" ", command)
     command = re.sub(r"\\(.)", r"\1", command, flags=re.DOTALL)
     audit = CommandAudit(bundle, set(), set())
     for match in _raw_absolute_pattern(bundle).finditer(command):
