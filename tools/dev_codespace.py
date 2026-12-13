@@ -2,19 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
+import io
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import tarfile
+import tempfile
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 SUPPORTED_ENVIRONMENTS: tuple[str, ...] = ("local", "gh-codespace")
+ALLOWED_ARTIFACT_EXTENSIONS: frozenset[str] = frozenset(
+    {".png", ".json", ".txt", ".md", ".sh", ".bundle"}
+)
+MAX_ARTIFACT_FILES: int = 200
+MAX_ARTIFACT_FILE_BYTES: int = 10 * 1024 * 1024
+MAX_ARTIFACT_TOTAL_BYTES: int = 50 * 1024 * 1024
+MAX_TAR_STREAM_BYTES: int = MAX_ARTIFACT_TOTAL_BYTES + (MAX_ARTIFACT_FILES + 4) * 4096
 RemotePath = str | PurePosixPath
 SshResult = subprocess.CompletedProcess[str]
 _ROOT_PATTERN = r"/[A-Za-z0-9._-][A-Za-z0-9._/-]{0,254}"
@@ -29,6 +43,20 @@ _GIT_ENV_KEYS = (
     "GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM "
     "GIT_CONFIG_NOSYSTEM GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM"
 )
+
+
+def _artifact_path(name: str) -> PurePosixPath:
+    path = PurePosixPath(name)
+    if (
+        not path.parts
+        or path.is_absolute()
+        or ".." in path.parts
+        or path.as_posix() != name
+        or "\\" in name
+        or "\0" in name
+    ):
+        raise ValueError("invalid relative artifact path")
+    return path
 
 
 def validate_codespace_name(name: str) -> str:
@@ -61,6 +89,25 @@ def derive_remote_branch(branch_prefix: str, run: str, attempt: str) -> str:
     return f"{branch_prefix}{_validate_token(run)}/{_validate_token(attempt)}"
 
 
+def _validate_branch_name(branch: str) -> str:
+    if "/" not in branch or any(
+        not re.fullmatch(_REF_COMPONENT, part) for part in branch.split("/")
+    ):
+        raise ValueError("invalid Codespace branch name")
+    return branch
+
+
+def _validate_worktree(root: PurePosixPath, worktree: RemotePath) -> PurePosixPath:
+    tree = PurePosixPath(worktree)
+    if (
+        str(tree) != str(worktree)
+        or tree.parent != root / ".worktrees"
+        or not re.fullmatch(_WORKTREE_LEAF, tree.name)
+    ):
+        raise ValueError("worktree must be a direct child of the remote .worktrees directory")
+    return tree
+
+
 def canonicalize_repo_url(url: str) -> str | None:
     return "ericmg13/credit-os2" if re.fullmatch(_REPO_PATTERN, url) else None
 
@@ -82,7 +129,10 @@ REMOTE_HELPER_SOURCE: str = (
     f"ROOT_PATTERN = {_ROOT_PATTERN!r}\nSHA_PATTERN = {_SHA_PATTERN!r}\n"
     f"REPO_PATTERN = {_REPO_PATTERN!r}\nDIGEST_PATTERN = {_DIGEST_PATTERN!r}\n"
     f"WORKTREE_LEAF = {_WORKTREE_LEAF!r}\nGIT_ENV_KEYS = {_GIT_ENV_KEYS!r}\n"
-    + r"""import hashlib, json, os, re, stat, subprocess, sys
+    f"EXTENSIONS = {tuple(sorted(ALLOWED_ARTIFACT_EXTENSIONS))!r}\n"
+    f"MAX_FILES = {MAX_ARTIFACT_FILES}\nMAX_FILE_BYTES = {MAX_ARTIFACT_FILE_BYTES}\n"
+    f"MAX_TOTAL_BYTES = {MAX_ARTIFACT_TOTAL_BYTES}\nMAX_TAR_BYTES = {MAX_TAR_STREAM_BYTES}\n"
+    + r"""import base64, hashlib, io, json, os, re, stat, subprocess, sys, tarfile
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath
@@ -106,15 +156,16 @@ def directory(parts: tuple[str, ...], root_fd: int | None = None) -> Iterator[in
         yield parent
     finally:
         os.close(parent)
-def pre_admission(payload: dict[str, Any]) -> dict[str, Any]:
-    raw = payload["remote_root"]
+def repository_paths(raw: str, worktree: str) -> tuple[Path, Path]:
     if str(root := Path(raw)) != raw or ".." in root.parts or not re.fullmatch(ROOT_PATTERN, raw):
         raise ValueError("invalid remote repository directory")
+    if (str(tree := Path(worktree)) != worktree or tree.parent != root / ".worktrees"
+            or not re.fullmatch(WORKTREE_LEAF, tree.name)):
+        raise ValueError("worktree must be a direct child of the remote .worktrees directory")
+    return root, tree
+def pre_admission(payload: dict[str, Any]) -> dict[str, Any]:
+    root, tree = repository_paths(payload["remote_root"], payload["worktree"])
     with directory(root.parts[1:]) as root_fd:
-        worktree = payload["worktree"]
-        if (str(tree := Path(worktree)) != worktree or tree.parent != root / ".worktrees"
-                or not re.fullmatch(WORKTREE_LEAF, tree.name)):
-            raise ValueError("worktree must be a direct child of the remote .worktrees directory")
         with suppress(FileNotFoundError), directory((".worktrees",), root_fd) as parent:
             os.lstat(tree.name, dir_fd=parent)
             raise ValueError("remote worktree already exists")
@@ -186,15 +237,81 @@ def inspect_repository(payload: dict[str, Any], root: Path, root_fd: int) -> dic
         verify_doc(root_fd, name, tracked_docs[name], candidate or origin_main)
     return dict(ok=True, fetch_url=fetch_urls[0], fetch_urls=fetch_urls, push_urls=push_urls,
                 origin_main=origin_main, candidate=candidate, tracked_docs=tracked_docs)
+def artifact_path(name: str) -> PurePosixPath:
+    path = PurePosixPath(name)
+    if (not path.parts or path.is_absolute() or ".." in path.parts
+            or path.as_posix() != name or "\\" in name or "\0" in name):
+        raise ValueError("invalid relative artifact path")
+    return path
+def read_artifact(parent: int, path: PurePosixPath, limit: int) -> bytes:
+    if path.suffix.lower() not in EXTENSIONS:
+        raise ValueError("disallowed artifact extension")
+    fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 <= info.st_size <= limit:
+            raise ValueError("invalid artifact file or size")
+        data = source.read(info.st_size + 1)
+        if len(data) != info.st_size:
+            raise ValueError("artifact size changed during read")
+        return data
+def pack_artifacts(
+    tree_fd: int, paths: list[PurePosixPath], archive: tarfile.TarFile
+) -> tuple[int, int]:
+    visited: set[PurePosixPath] = set()
+    count = total = 0
+    while paths:
+        path = paths.pop()
+        if path in visited:
+            continue
+        visited.add(path)
+        name = path.as_posix()
+        with directory(path.parts[:-1], tree_fd) as parent:
+            mode = os.lstat(path.name, dir_fd=parent).st_mode
+            if stat.S_ISDIR(mode):
+                with directory((path.name,), parent) as child, os.scandir(child) as entries:
+                    paths.extend(artifact_path(f"{name}/{entry.name}") for entry in entries)
+                continue
+            if not stat.S_ISREG(mode) or count >= MAX_FILES:
+                raise ValueError("invalid artifact file or count")
+            data = read_artifact(parent, path, min(MAX_FILE_BYTES, MAX_TOTAL_BYTES - total))
+        member = tarfile.TarInfo(name)
+        member.size = len(data)
+        archive.addfile(member, io.BytesIO(data))
+        if archive.offset > MAX_TAR_BYTES:
+            raise ValueError("artifact tar exceeds stream limit")
+        total += member.size
+        count += 1
+    return count, total
+def stream_artifacts(payload: dict[str, Any]) -> dict[str, Any]:
+    root, tree = repository_paths(payload["remote_root"], payload["worktree"])
+    subpaths = payload["subpaths"]
+    if not isinstance(subpaths, list) or any(not isinstance(name, str) for name in subpaths):
+        raise ValueError("expected a JSON list of artifact subpaths")
+    paths = [artifact_path(name) for name in subpaths]
+    output = io.BytesIO()
+    with (directory(root.parts[1:]) as root_fd,
+          directory((".worktrees", tree.name), root_fd) as tree_fd,
+          tarfile.open(fileobj=output, mode="w") as archive):
+        count, total = pack_artifacts(tree_fd, paths, archive)
+    if output.tell() > MAX_TAR_BYTES:
+        raise ValueError("artifact tar exceeds stream limit")
+    return dict(ok=True, tar_b64=base64.b64encode(output.getbuffer()).decode("ascii"),
+                file_count=count, total_bytes=total)
 try:
     if not isinstance(payload := json.load(sys.stdin), dict):
         raise ValueError("expected a JSON request object")
     action = payload.get("action")
-    if action not in ("echo", "pre_admission"):
+    if action == "pre_admission":
+        response = pre_admission(payload)
+    elif action == "stream_artifacts":
+        response = stream_artifacts(payload)
+    elif action == "echo":
+        response = dict(ok=True, echo=payload)
+    else:
         raise ValueError("unknown Codespace helper action")
-    response = pre_admission(payload) if action == "pre_admission" else dict(ok=True, echo=payload)
 except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError,
-        ValueError, KeyError, TypeError) as error:
+        ValueError, KeyError, TypeError, tarfile.TarError) as error:
     detail = (f"git {error.cmd[2]} exited {error.returncode}"
               if isinstance(error, subprocess.CalledProcessError) else str(error))
     print(json.dumps({"ok": False, "error": detail}))
@@ -253,21 +370,25 @@ def _normalize_digest(digest: str) -> str:
     return digest.lower()
 
 
+def _git_local(cwd: Path, *args: str, timeout: int = 30) -> str:
+    if (executable := shutil.which("git")) is None:
+        raise ValueError("git is required to classify approved documents")
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_KEYS.split()}
+    env.update(GIT_CONFIG_NOSYSTEM="0", LC_ALL="C")
+    argv = [executable, "--no-replace-objects", "--literal-pathspecs", "-C", str(cwd), *args]
+    raw = subprocess.check_output(argv, env=env, stderr=subprocess.PIPE, timeout=timeout)
+    return os.fsdecode(raw)
+
+
 def classify_approved_documents(
     coordinator: Path, approved_base: str, documents: Mapping[Path, str]
 ) -> tuple[dict[str, str], dict[Path, str]]:
     if not re.fullmatch(_SHA_PATTERN, approved_base):
         raise ValueError("approved base must be a full Git object ID")
-    if (executable := shutil.which("git")) is None:
-        raise ValueError("git is required to classify approved documents")
     root = coordinator.resolve()
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_KEYS.split()}
-    env.update(GIT_CONFIG_NOSYSTEM="0", LC_ALL="C")
 
     def git(*args: str, cwd: Path = root) -> str:
-        argv = [executable, "--no-replace-objects", "--literal-pathspecs", "-C", str(cwd)]
-        raw = subprocess.check_output([*argv, *args], env=env, stderr=subprocess.PIPE, timeout=10)
-        return os.fsdecode(raw)
+        return _git_local(cwd, *args, timeout=10)
 
     try:
         top = Path(git("rev-parse", "--show-toplevel").removesuffix("\n"))
@@ -342,10 +463,7 @@ def collect_pre_admission_evidence(  # noqa: PLR0913 - preserve the approved dis
     """Perform the SSH checks before the caller opens a ledger write transaction."""
     argv = build_ssh_helper_argv(codespace)
     root = validate_remote_root(remote_root)
-    raw, tree = str(worktree), PurePosixPath(worktree)
-    valid_leaf = re.fullmatch(_WORKTREE_LEAF, tree.name)
-    if str(tree) != raw or tree.parent != root / ".worktrees" or not valid_leaf:
-        raise ValueError("worktree must be a direct child of the remote .worktrees directory")
+    tree = _validate_worktree(root, worktree)
     if not re.fullmatch(_SHA_PATTERN, approved_base):
         raise ValueError("approved base must be a full Git object ID")
     if role not in {"builder", "reviewer"} or (candidate is not None) != (role == "reviewer"):
@@ -368,3 +486,225 @@ def collect_pre_admission_evidence(  # noqa: PLR0913 - preserve the approved dis
     evidence.update(_verified_response(result, request))
     digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode())
     return {**evidence, "pre_admission_digest": digest.hexdigest()}
+
+
+def _read_tar_members(payload: bytes) -> dict[PurePosixPath, bytes]:
+    files: dict[PurePosixPath, bytes] = {}
+    file_keys: set[PurePosixPath] = set()
+    directories: set[PurePosixPath] = set()
+    total = 0
+    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
+        for member in archive:
+            if not member.isfile() or member.sparse is not None:
+                raise ValueError("artifact archive must contain only regular files")
+            path = _artifact_path(member.name)
+            if path.suffix.lower() not in ALLOWED_ARTIFACT_EXTENSIONS:
+                raise ValueError("disallowed artifact extension")
+            total += member.size
+            if not 0 <= member.size <= MAX_ARTIFACT_FILE_BYTES or total > MAX_ARTIFACT_TOTAL_BYTES:
+                raise ValueError("artifact archive exceeds size limit")
+            if len(files) >= MAX_ARTIFACT_FILES:
+                raise ValueError("artifact archive exceeds file count limit")
+            # Staging may be on a case-insensitive, Unicode-normalizing filesystem.
+            key = PurePosixPath(unicodedata.normalize("NFD", member.name.casefold()))
+            if key in file_keys or key in directories or file_keys.intersection(key.parents):
+                raise ValueError("duplicate or colliding artifact path")
+            file_keys.add(key)
+            directories.update(key.parents)
+            source = archive.extractfile(member)
+            if source is None:
+                raise ValueError("missing artifact contents")
+            with source:
+                data = source.read(member.size)
+                if len(data) != member.size or source.read(1):
+                    raise ValueError("artifact size differs from its tar header")
+            files[path] = data
+        end = memoryview(payload)[archive.offset :]
+        if len(end) < 2 * tarfile.BLOCKSIZE or any(end):
+            raise ValueError("artifact archive is truncated or has trailing data")
+    return files
+
+
+def _write_artifact(destination: Path, path: PurePosixPath, data: bytes) -> None:
+    directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(destination, directory)
+    try:
+        for part in path.parts[:-1]:
+            with suppress(FileExistsError):
+                os.mkdir(part, mode=0o700, dir_fd=parent)
+            child = os.open(part, directory, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(path.name, flags, 0o600, dir_fd=parent)
+        with os.fdopen(fd, "wb") as target:
+            target.write(data)
+    finally:
+        os.close(parent)
+
+
+def extract_bounded_tar_bytes(payload: bytes, staging_parent: Path) -> Path:
+    """Validate the entire uncompressed archive before allocating a staging directory."""
+    if len(payload) > MAX_TAR_STREAM_BYTES:
+        raise ValueError("artifact tar exceeds stream limit")
+    files = _read_tar_members(payload)
+    if not staging_parent.is_dir(follow_symlinks=False):
+        raise ValueError("artifact staging parent must be a real directory")
+    destination = Path(tempfile.mkdtemp(dir=staging_parent))
+    try:
+        for path, data in files.items():
+            _write_artifact(destination, path, data)
+    except OSError:
+        shutil.rmtree(destination)
+        raise
+    return destination
+
+
+def _full_sha(sha: str) -> str:
+    if not re.fullmatch(_SHA_PATTERN, sha):
+        raise ValueError("expected a full Git object ID")
+    return sha.lower()
+
+
+def _candidate_ref(run: str, attempt: str) -> str:
+    return f"refs/dev-candidates/{_validate_token(run)}/{_validate_token(attempt)}"
+
+
+def _verify_import(coordinator: Path, ref: str, base: str, expected: str) -> str:
+    try:
+        if (
+            _git_local(coordinator, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+            != expected
+        ):
+            raise ValueError("imported ref differs from the expected candidate")
+        _git_local(coordinator, "merge-base", "--is-ancestor", base, expected)
+        _git_local(coordinator, "rev-parse", "--verify", f"{expected}^{{tree}}")
+    except (ValueError, subprocess.SubprocessError, OSError):
+        _git_local(coordinator, "update-ref", "-d", ref)
+        raise
+    return expected
+
+
+def import_staged_bundle(  # noqa: PLR0913 - preserve the approved dispatch interface
+    coordinator: Path,
+    bundle: Path,
+    *,
+    run: str,
+    attempt: str,
+    approved_base: str,
+    expected_candidate: str,
+    branch: str,
+) -> str:
+    base, expected = _full_sha(approved_base), _full_sha(expected_candidate)
+    ref = _candidate_ref(run, attempt)
+    source = f"refs/heads/{_validate_branch_name(branch)}"
+    if not bundle.is_file(follow_symlinks=False):
+        raise ValueError("candidate bundle must be a regular file")
+    location = str(bundle.absolute())
+    _git_local(coordinator, "bundle", "verify", location)
+    heads = _git_local(coordinator, "bundle", "list-heads", location).splitlines()
+    if f"{expected} {source}" not in heads:
+        raise ValueError("bundle branch differs from the expected candidate")
+    _git_local(coordinator, "fetch", "--no-tags", location, f"+{source}:{ref}")
+    return _verify_import(coordinator, ref, base, expected)
+
+
+def build_atomic_create_push_argv(candidate: str, branch: str) -> list[str]:
+    ref = f"refs/heads/{_validate_branch_name(branch)}"
+    return [
+        "git",
+        "push",
+        "--atomic",
+        f"--force-with-lease={ref}:",
+        "origin",
+        f"{_full_sha(candidate)}:{ref}",
+    ]
+
+
+def fetch_pushed_candidate(  # noqa: PLR0913 - preserve the approved dispatch interface
+    coordinator: Path,
+    *,
+    run: str,
+    attempt: str,
+    approved_base: str,
+    expected_candidate: str,
+    branch: str,
+) -> str:
+    base, expected = _full_sha(approved_base), _full_sha(expected_candidate)
+    ref = _candidate_ref(run, attempt)
+    source = f"refs/heads/{_validate_branch_name(branch)}"
+    _git_local(coordinator, "fetch", "--no-tags", "--refmap=", "origin", f"+{source}:{ref}")
+    return _verify_import(coordinator, ref, base, expected)
+
+
+async def _bounded_ssh_reply(
+    argv: list[str], body: str, limit: int, timeout: int
+) -> tuple[str, int]:
+    """Stop the SSH process group as soon as its reply exceeds the wire limit."""
+    child = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    if child.stdin is None or child.stdout is None:
+        raise RuntimeError("Codespace SSH pipes are unavailable")
+    try:
+        async with asyncio.timeout(timeout):
+            child.stdin.write(body.encode("ascii"))
+            child.stdin.close()
+            try:
+                await child.stdout.readexactly(limit + 1)
+            except asyncio.IncompleteReadError as eof:
+                return eof.partial.decode("ascii"), await child.wait()
+            raise ValueError("Codespace artifact reply exceeds wire limit")
+    finally:
+        if child.returncode is None or not child.stdout.at_eof():
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            await child.stdout.read()
+            await child.wait()
+
+
+def pull_remote_artifacts(  # noqa: PLR0913 - preserve the approved dispatch interface
+    codespace: str,
+    remote_root: RemotePath,
+    worktree: RemotePath,
+    subpaths: Sequence[str],
+    staging_parent: Path,
+    *,
+    runner: Callable[..., SshResult] = subprocess.run,
+    timeout: int = 120,
+) -> Path:
+    argv = build_ssh_helper_argv(codespace)
+    root = validate_remote_root(remote_root)
+    tree = _validate_worktree(root, worktree)
+    if isinstance(subpaths, str):
+        raise TypeError("artifact subpaths must be a sequence of paths")
+    paths = [_artifact_path(name).as_posix() for name in subpaths]
+    body = json.dumps(
+        {
+            "action": "stream_artifacts",
+            "remote_root": str(root),
+            "worktree": str(tree),
+            "subpaths": paths,
+        }
+    )
+    limit = MAX_TAR_STREAM_BYTES * 4 // 3 + 65536
+    if runner is subprocess.run:
+        stdout, code = asyncio.run(_bounded_ssh_reply(argv, body, limit, timeout))
+    else:
+        result = runner(
+            argv, input=body, text=True, capture_output=True, check=False, timeout=timeout
+        )
+        stdout, code = result.stdout, result.returncode
+    if len(stdout) > limit:
+        raise ValueError("Codespace artifact reply exceeds wire limit")
+    data = json.loads(stdout)
+    if code or not isinstance(data, dict) or data.get("ok") is not True:
+        detail = data.get("error", code) if isinstance(data, dict) else code
+        raise ValueError(f"Codespace artifact stream failed: {detail}")
+    if not isinstance(encoded := data.get("tar_b64"), str):
+        raise TypeError("Codespace artifact reply is missing its tar stream")
+    return extract_bounded_tar_bytes(base64.b64decode(encoded, validate=True), staging_parent)
