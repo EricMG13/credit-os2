@@ -354,9 +354,10 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
     );
   }
   if (checkReservedSpace) {
-    // The controls above may move the whole panel, and content below the cell moves with the
-    // cell's height, which the reserved-space check above pins frame by frame. Nothing else in
-    // the panel, the cell's own layers included, may shift.
+    // The controls above may move the whole panel. The panel's layout-shift rect includes
+    // painted overflow from the light theme's tile shadow, which reaches 16 px past the cell.
+    // Check the panel's box and both layers' x positions frame by frame instead. Content below
+    // the cell moves with its height and reports an empty current rect if pushed below the viewport.
     const panelShift = first.panelTop - before.panelTop;
     const cellBottom = before.top + before.height;
     assert.ok(
@@ -372,7 +373,8 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       sources.every(
         ({ inPanel, isPanel, gone, top, dx, dy }) =>
           inPanel === false ||
-          ((isPanel || gone || dx === 0) && (dy === panelShift || top >= cellBottom)),
+          ((dx === 0 || isPanel || (gone && top >= cellBottom)) &&
+            (dy === panelShift || top >= cellBottom)),
       ),
       "the filtered loading swap shifts nothing in its tab panel apart from the cell's growth",
     );
