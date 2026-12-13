@@ -749,14 +749,15 @@ def _catalogue_page(page: dict[str, Any]) -> dict[str, set[str]]:
 def read_service_tiers(
     cwd: Path, timeout: int, *, command: list[str] | None = None
 ) -> dict[str, set[str]]:
-    process = _open_app_server(command or list(CODEX_APP_SERVER), cwd)
-    deadline = time.monotonic() + timeout
+    process: subprocess.Popen[bytes] | None = None
     buffer = bytearray()
     catalogue: dict[str, set[str]] = {}
     cursors: set[str] = set()
     cursor = None
     catalogue_ready = False
     try:
+        process = _open_app_server(command or list(CODEX_APP_SERVER), cwd)
+        deadline = time.monotonic() + timeout
         _initialize(process, deadline, buffer)
         while True:
             rpc_send(
@@ -774,9 +775,12 @@ def read_service_tiers(
             cursors.add(cursor)
     except (OSError, RuntimeError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         error = str(exc) if command is None else _sanitize_remote_error("catalogue", exc)
+        if command is not None and process is None:
+            error = error.partition(" (")[0]
         raise ValueError(f"Codex service tier catalogue unavailable: {error}") from exc
     finally:
-        _cleanup_app_server(process, None if catalogue_ready else sys.exception())
+        if process is not None:
+            _cleanup_app_server(process, None if catalogue_ready else sys.exception())
 
 
 def run_codex(
@@ -1062,11 +1066,8 @@ def _load_docs(
     if not remote:
         return spec.read_bytes(), plan.read_bytes(), {}
     documents = {path: _read_doc_strict(path) for path in dict.fromkeys((spec, plan))}
-    return (
-        documents[spec][0],
-        documents[plan][0],
-        {p: identity for p, (_, identity) in documents.items()},
-    )
+    identities = {path: identity for path, (_, identity) in documents.items()}
+    return documents[spec][0], documents[plan][0], identities
 
 
 def _verify_remote_docs(context: DispatchContext) -> None:
@@ -1570,9 +1571,8 @@ _REMOTE_REASON_TAGS: tuple[tuple[str, str], ...] = (
 
 def _sanitize_remote_error(stage: str, exc: BaseException) -> str:
     raw = str(exc)
-    encoded = raw.encode(errors="replace")
+    encoded, low = raw.encode(errors="replace"), raw.lower()
     digest_hex = hashlib.sha256(encoded).hexdigest()[:12]
-    low = raw.lower()
     if isinstance(exc, (subprocess.TimeoutExpired, TimeoutError)):
         reason = "timeout"
     elif isinstance(exc, KeyboardInterrupt):
@@ -1582,13 +1582,10 @@ def _sanitize_remote_error(stage: str, exc: BaseException) -> str:
     elif isinstance(exc, TierMismatch):
         reason = "tier mismatch"
     else:
-        reason = next((tag for pat, tag in _REMOTE_REASON_TAGS if re.search(pat, low)), "")
-        if not reason:
-            reason = "cleanup failed" if stage == "cleanup" else "remote operation failed"
-    return (
-        f"Codespace {stage} failed ({type(exc).__name__}: {reason}; "
-        f"sha256={digest_hex}, bytes={len(encoded)})"
-    )
+        fallback = "cleanup failed" if stage == "cleanup" else "remote operation failed"
+        reason = next((tag for pat, tag in _REMOTE_REASON_TAGS if re.search(pat, low)), fallback)
+    fingerprint = f"sha256={digest_hex}, bytes={len(encoded)}"
+    return f"Codespace {stage} failed ({type(exc).__name__}: {reason}; {fingerprint})"
 
 
 _SAFE_SB = {"readOnly", "workspaceWrite", "dangerFullAccess"}
@@ -1648,12 +1645,15 @@ def _clear_remote_output(result: dict[str, Any], client: str) -> None:
     result["final_text"] = ""
     if client == "gemini" or "route_verified" in result:
         result["route_verified"] = False
-    if client == "gemini" and result.get("error") != "agy-model-mismatch":
+    if not (client == "gemini" and result.get("error") == "agy-model-mismatch"):
         result["model"] = None
     if "structured_output" in result:
         result["structured_output"] = None
     if "model_verified" in result:
         result["model_verified"] = False
+
+
+_REMOTE_UNCONFIRMED = "Codespace worker remote exit was not confirmed"
 
 
 @dataclass
@@ -1696,14 +1696,14 @@ def _publish_remote(
         raise ValueError("Codespace dispatch requires a remote target")
     args = context.args
     target, docs = (*context.remote, args.base), context.tracked_docs
-    has_staging = (branch and args.publish_mode == "bundle_only") or args.pull_artifacts
-    staging = _staging_dir(context) if has_staging else None
+    mode = args.publish_mode
+    bundle = branch is not None and mode == "bundle_only"
+    staging = _staging_dir(context) if bundle or args.pull_artifacts else None
     timeout = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
     if branch is None:
+        candidate = cast(str, args.candidate)
         with _remote_ssh_phase(state):
-            cloud.verify_remote_reviewer(
-                *target, cast(str, args.candidate), tracked_docs=docs, timeout=timeout
-            )
+            cloud.verify_remote_reviewer(*target, candidate, tracked_docs=docs, timeout=timeout)
         timeout = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
     if args.pull_artifacts and staging is not None:
         with _remote_ssh_phase(state):
@@ -1713,27 +1713,19 @@ def _publish_remote(
         timeout = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
     if branch is None:
         return
+    publish: cloud._Publication = {"publish_mode": mode, "tracked_docs": docs, "timeout": timeout}
+    if bundle:
+        publish["staging_parent"] = staging
     with _remote_ssh_phase(state):
-        pub = cloud.publish_remote_candidate(
-            *target,
-            branch,
-            publish_mode=args.publish_mode,
-            staging_parent=staging,
-            tracked_docs=docs,
-            timeout=timeout,
-        )
-    _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
-    options: dict[str, Any] = {
-        "run": args.run,
-        "attempt": args.attempt,
-        "approved_base": args.base,
-        "expected_candidate": pub["candidate"],
-        "branch": branch,
-    }
-    if args.publish_mode == "push_branch":
-        cloud.fetch_pushed_candidate(context.cwd, **options)
+        pub = cloud.publish_remote_candidate(*target, branch, **publish)
+    timeout = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+    options = {"run": args.run, "attempt": args.attempt, "approved_base": args.base}
+    options.update(expected_candidate=pub["candidate"], branch=branch)
+    if mode == "push_branch":
+        cloud.fetch_pushed_candidate(context.cwd, timeout=timeout, **options)
     else:
-        cloud.import_staged_bundle(context.cwd, pub["bundle"], **options)
+        cloud.import_staged_bundle(context.cwd, pub["bundle"], timeout=timeout, **options)
+    _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
 
 
 _REMOTE_ERRORS = (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, TarError)
@@ -1809,12 +1801,8 @@ def _execute_remote(
         raise ValueError("Codespace dispatch requires a remote target")
     args, started = context.args, time.time()
     attempt_deadline = time.monotonic() + args.timeout
-    target = (*context.remote, args.base)
-    worker: dict[str, Any] = {
-        "role": context.cohort.role,
-        "branch": branch,
-        "candidate": args.candidate,
-    }
+    target, docs = (*context.remote, args.base), context.tracked_docs
+    worker = {"role": context.cohort.role, "branch": branch, "candidate": args.candidate}
     result, code = _gemini_failure([], context.prompt, 125, "")
     state, stage = _RemoteState(deadline=attempt_deadline), "bootstrap"
     ssh_argv = cloud.build_ssh_codex_argv if args.client == "codex" else cloud.build_ssh_helper_argv
@@ -1826,9 +1814,7 @@ def _execute_remote(
         state.created, stage = True, "freshness"
         seconds = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
         with _remote_ssh_phase(state):
-            cloud.check_remote_freshness(
-                *target, **worker, tracked_docs=context.tracked_docs, timeout=seconds
-            )
+            cloud.check_remote_freshness(*target, **worker, tracked_docs=docs, timeout=seconds)
         seconds = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
         stage = args.client
         result, code = _run_remote_worker(db, context, selected, seconds, state)
@@ -1840,26 +1826,17 @@ def _execute_remote(
         result["error"] = _sanitize_remote_error(stage, exc)
         code = 125
     finally:
-        prune = not args.keep_worktree and (
-            not branch or not state.worker_started or state.published
-        )
-        if (
-            state.created
-            and state.terminated
-            and prune
-            and (cleanup_error := _prune_remote(db, context, branch, attempt_deadline))
-        ):
-            result["cleanup_error"] = cleanup_error
+        can_prune = not branch or not state.worker_started or state.published
+        if state.created and state.terminated and can_prune and not args.keep_worktree:
+            cleanup_error = _prune_remote(db, context, branch, attempt_deadline)
+            if cleanup_error:
+                result["cleanup_error"] = cleanup_error
     _sanitize_remote_result(result, state.tier, selected["route"]["model"])
-    result.update(
-        state.tier,
-        remote_terminated=state.terminated,
-        requested_service_tier=args.service_tier,
-        argv=state.argv,
-    )
+    result.update(state.tier, requested_service_tier=args.service_tier, argv=state.argv)
+    result["remote_terminated"] = state.terminated
     if not state.terminated or "cleanup_error" in result:
         result["remote_terminated"] = False
-        result.setdefault("cleanup_error", "Codespace worker remote exit was not confirmed")
+        result.setdefault("cleanup_error", _REMOTE_UNCONFIRMED)
         result["error"] = " | ".join(filter(None, (result.get("error"), result["cleanup_error"])))
         code = code or 125
     if code != 0:
@@ -2029,6 +2006,8 @@ def _launch_admitted_gemini(
     db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
 ) -> DispatchOutcome:
     """Launch budget from the run deadline as it stands after admission (R2)."""
+    if context.remote:
+        return _execute_remote(db, context, selected, None)
     args = context.args
     row = db.execute("SELECT expires FROM deadlines WHERE run=?", (args.run,)).fetchone()
     seconds = args.timeout if row is None else min(args.timeout, row["expires"] - int(time.time()))
@@ -2043,9 +2022,9 @@ def _record_gemini_abort(
     context: DispatchContext,
     selected: dict[str, Any],
     exc: BaseException,
+    outcome: DispatchOutcome | None = None,
 ) -> dict[str, Any] | None:
-    """Roll back a half-written record; write a failed worker-result and settle. None when a
-    worker-result was already committed (then only settle)."""
+    """Recover the worker result, returning None if it was already committed."""
     if db.in_transaction:
         db.rollback()
     args = context.args
@@ -2059,26 +2038,37 @@ def _record_gemini_abort(
     reason = (
         f"dispatch-error:{type(exc).__name__}" if isinstance(exc, Exception) else "agy-interrupted"
     )
-    failure, _ = _gemini_failure([], context.prompt, code, reason)
-    return finish_dispatch(db, context, selected, DispatchOutcome(failure, code, 0.0))
+    prev = outcome.result if outcome is not None else {}
+    settle = not context.remote or prev.get("remote_terminated") is True
+    extra: dict[str, Any] = {"remote_terminated": settle} if context.remote else {}
+    if context.remote and not settle:
+        extra["cleanup_error"] = prev.get("cleanup_error") or _REMOTE_UNCONFIRMED
+    argv = cloud.build_ssh_helper_argv(context.remote[0]) if context.remote else []
+    failure, _ = _gemini_failure(argv, context.prompt, code, reason, **extra)
+    return finish_dispatch(
+        db, context, selected, DispatchOutcome(failure, code, 0.0), settle=settle
+    )
 
 
 def _run_admitted_gemini(
     db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
 ) -> dict[str, Any]:
-    """Reservation to settlement in one envelope (R1): every exit leaves one terminal
-    worker-result and a settled attempt; an interrupt is re-raised after that record."""
+    """Record one Gemini outcome (R1) and settle when exit is confirmed."""
     response: dict[str, Any] | None = None
+    outcome: DispatchOutcome | None = None
     try:
         outcome = _launch_admitted_gemini(db, context, selected)
         response = finish_dispatch(db, context, selected, outcome, settle=False)
         _settle_attempt(db, context.args)
         return response
     except BaseException as exc:
-        finished = _record_gemini_abort(db, context, selected, exc)
-        if response is not None and isinstance(exc, Exception):
+        finished = _record_gemini_abort(db, context, selected, exc, outcome)
+        recoverable = isinstance(exc, Exception) or (
+            context.remote is not None and isinstance(exc, KeyboardInterrupt)
+        )
+        if response is not None and recoverable:
             return response  # worker-result committed; the abort path settled it
-        if finished is None or not isinstance(exc, Exception):
+        if finished is None or not recoverable:
             raise
         return finished
 
@@ -2106,6 +2096,8 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             selected = admit_dispatch(
                 db, context, policy, subscription=subscription, remaining=remaining_seconds
             )
+            if args.client == "gemini":
+                return _run_admitted_gemini(db, context, selected)
             outcome = _execute_remote(db, context, selected, branch)
             return finish_dispatch(
                 db, context, selected, outcome, settle=outcome.result["remote_terminated"]
