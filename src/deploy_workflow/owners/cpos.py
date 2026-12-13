@@ -2151,14 +2151,20 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         delivered_execution = _delivered_execution(
             directory, request, _module_execution(delivered_modules, retained, request)
         )
+        delivered_handoffs = {
+            m: HandoffInput(path=selected[m], sha256=_sha(handoffs[m])) for m in delivered_modules
+        }
         delivery_request = DeliveryRequest(
             run=request.run,
-            handoffs={
-                m: HandoffInput(path=selected[m], sha256=_sha(handoffs[m]))
-                for m in delivered_modules
-            },
+            handoffs=delivered_handoffs,
             module_compaction=_delivery_compaction(directory, selected, delivered_modules),
-            module_writer=module_writers(manifest.parent, directory, request, delivered_execution),
+            module_writer=module_writers(
+                (manifest.parent, request),
+                directory,
+                delivered_handoffs,
+                delivered_execution,
+                partial(_read_verified_pin, no_symlink_walk=True),
+            ),
             layout=layout,
             forecast=forecast,
             history=forecast,  # a new run publishes the history record with its forecast

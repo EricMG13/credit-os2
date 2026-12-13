@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ from test_qa_s8a_scope_writer import MODULE_ID, written_by
 from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.owners import cpos
 from deploy_workflow.owners.cpos_launch import checker, main, prepare, run_live_handoffs
+from deploy_workflow.run_start.submissions import _read_staged_handoff, _stage_accepted_handoffs
 
 SYNTHETIC = "synthetic test content (no model call)"
 
@@ -60,56 +63,125 @@ def test_scope_uses_the_effort_actually_sent(tmp_path, provider, flags):  # noqa
     assert "writer" not in json.loads((run / "workflow.json").read_text())
 
 
-def test_scope_follows_replayed_handoffs(tmp_path, provider):  # noqa: F811
+def _writer_case(tmp_path, adapter, origin):
     argv = live_argv(tmp_path, "--live", "--ruling", str(RULING))
+    argv[argv.index("--out") + 1] = str(origin)
     routes = prepare_routes(tmp_path, "sol-medium", modules=None)
-    provider.answer = lambda context: covenant_answer(context, routes)
+    adapter.answer = lambda context: covenant_answer(context, routes)
     assert main(argv) == 0
-    origin = previous = tmp_path / "out"
-    plan = cpos.HandoffPlan.model_validate_json((origin / "workflow.json").read_bytes())
-    for index in range(2):
-        replay = tmp_path / f"replay-{index}"
-        replay.mkdir()
+    return cpos.HandoffPlan.model_validate_json((origin / "workflow.json").read_bytes())
 
-        def pin(path, base=replay):
-            return {"path": os.path.relpath(path, base), "sha256": cpos._sha(path.read_bytes())}
 
-        completion = json.loads(next(previous.glob("completed-*.json")).read_text())
-        asked = next(previous.glob("requests/CP-0/*/1.request.json"))
-        request = json.loads(asked.read_text())
-        retained = cpos.RetainedHandoff(
-            **pin(previous / completion["modules"]["CP-0"]),
-            source_hashes=request["sources"],
-            upstream=request["handoffs"],
-            origin_request=pin(asked),
-            review=pin(asked.with_name("1.review.json")),
-            signal_authority=pin(asked.with_name("1.signal_authority.json")),
+def _pin(path, base):
+    return {"path": os.path.relpath(path, base), "sha256": cpos._sha(path.read_bytes())}
+
+
+def _continue_run(folder, origin, plan, **changes):
+    manifest = folder / "workflow.json"
+    manifest.write_text(
+        plan.model_copy(
+            update={
+                "instructions": {
+                    m: HandoffInput(**_pin(origin / item.path, folder))
+                    for m, item in plan.instructions.items()
+                },
+                **changes,
+            }
+        ).model_dump_json()
+    )
+    if changes.get("execution") == "synthetic":
+        modules = json.loads(next(origin.glob("completed-*.json")).read_text())["modules"]
+        cpos.run_handoffs(
+            manifest,
+            folder,
+            execute=lambda task: (origin / modules[task.module_id]).read_bytes(),
+            check=checker(plan.layout),
         )
-        manifest = replay / "workflow.json"
-        manifest.write_text(
-            plan.model_copy(
-                update={
-                    "instructions": {
-                        m: HandoffInput(**pin(origin / item.path))
-                        for m, item in plan.instructions.items()
-                    },
-                    "retained_handoffs": {"CP-0": retained},
-                }
-            ).model_dump_json()
-        )
+    else:
         run_live_handoffs(
             manifest,
-            replay,
+            folder,
             ruling=RULING,
             check=checker(plan.layout),
             max_turns=4,
             max_output_tokens=4096,
             effort_by_module={"CP-1": "high"},
         )
+    return {m: w for w, modules in written_by(receipt(folder)["scope"]) for m in modules}
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+def test_scope_follows_inbox_resume(tmp_path, provider, depth):  # noqa: F811
+    runs = tmp_path / "engine/runs"
+    state = runs.parent / "state"
+    state.mkdir(parents=True)
+    origin = previous = runs / "a"
+    plan = _writer_case(tmp_path, provider, origin)
+    (state / "a.json").write_text('{"id":"a"}')
+    for index in range(depth):
+        resumed = runs / f"resume-{index}"
+        modules = ("CP-0", "CP-1") if index else ("CP-0",)
+        accepted = tuple(_read_staged_handoff(previous / "requests", m)[0] for m in modules)
+        _stage_accepted_handoffs(resumed, accepted)
+        record = {"id": resumed.name, "resumed_from": previous.name}
+        (state / f"{resumed.name}.json").write_text(json.dumps(record))
+        writers = _continue_run(resumed, origin, plan)
+        previous = resumed
+    assert (writers["CP-0"], writers["CP-1"]) == (
+        "gpt-6.1-sol · medium",
+        "gpt-6.1-sol · high",
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("chain", "gpt-6.1-sol · medium (replayed)"),
+        ("hop-2-link", "writer not recorded (replayed)"),
+        ("local-copy", "gpt-6.1-sol · medium (replayed)"),
+        ("unrelated-parent", "writer not recorded (replayed)"),
+        ("synthetic", "gpt-6.1-sol · medium (replayed)"),
+    ],
+)
+def test_scope_follows_replayed_handoffs(tmp_path, provider, case, expected):  # noqa: F811
+    origin = previous = tmp_path / "out"
+    plan = _writer_case(tmp_path, provider, origin)
+    count = 1 if case in {"local-copy", "unrelated-parent"} else 2
+    for index in range(count):
+        replay = tmp_path / f"replay-{index}"
+        replay.mkdir()
+        completion = json.loads(next(previous.glob("completed-*.json")).read_text())
+        asked = next(previous.glob("requests/CP-0/*/1.request.json"))
+        request = json.loads(asked.read_text())
+        response = previous / completion["modules"]["CP-0"]
+        if case == "local-copy":
+            response = Path(shutil.copyfile(response, replay / "copied.md"))
+        if case == "unrelated-parent":
+            archive = previous / "archive"
+            shutil.copytree(asked.parent, archive)
+            asked, response = archive / asked.name, archive / response.name
+        retained = cpos.RetainedHandoff(
+            **_pin(response, replay),
+            source_hashes=request["sources"],
+            upstream=request["handoffs"],
+            origin_request=_pin(asked, replay),
+            review=_pin(asked.with_name("1.review.json"), replay),
+            signal_authority=_pin(asked.with_name("1.signal_authority.json"), replay),
+        )
+        changes = (
+            {"execution": "synthetic", "provider_cap_usd": Decimal(0)}
+            if (case == "synthetic" and not index)
+            else {}
+        )
+        if case == "hop-2-link" and index:
+            moved = origin.rename(tmp_path / "moved")
+            origin.symlink_to(moved, target_is_directory=True)
+        writers = _continue_run(
+            replay, origin, plan, retained_handoffs={"CP-0": retained}, **changes
+        )
         previous = replay
-        groups = written_by(receipt(previous)["scope"])
-        assert ("gpt-6.1-sol · medium (replayed)", ["CP-0"]) in groups
-        assert ("gpt-6.1-sol · high", ["CP-1"]) in groups
+        assert writers["CP-1"] == (SYNTHETIC if changes else "gpt-6.1-sol · high")
+    assert writers["CP-0"] == expected
 
 
 @pytest.mark.parametrize("declaration", [None, "Codex Sol"])
