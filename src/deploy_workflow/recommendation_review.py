@@ -171,9 +171,8 @@ def _maturities(
     pool = debts if len(debts) <= _MAX_TOTAL_PARTS + 1 else possible
     drawn = [row for row in possible if row.drawn]
     kept = [row for row in drawn if not _looks_like_total(row, pool)]
-    largest = max(drawn, key=lambda row: row.amount, default=None)
-    if largest is not None and (gap or sum(row.amount for row in kept) < largest.amount):
-        kept = [largest]  # A single drawn row can establish a breach even if it is a total.
+    if gap:  # The missing amount may be part of any remaining row.
+        kept = sorted(kept, key=lambda row: row.amount)[-1:]
     due = sum((row.amount for row in kept), Decimal("0E9"))  # Preserve written precision.
     adjustments = sum(row.amount for row in possible if row.amount < 0)
     if not kept or due + adjustments <= liquidity:

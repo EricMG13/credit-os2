@@ -131,6 +131,7 @@ def test_maturity(want, row, swap, options, caplog):
 
 
 _WALL_23 = "620;1240;1160;0;35;980|905;0;52;510;85;1230;1010;0;960;850;870;1090;515;705;480;555|40"
+_WALL_13 = "1500;3200|1700" + ";10000" * 10
 
 
 _RC4_CASES = {
@@ -146,6 +147,21 @@ _RC4_CASES = {
     "23-row-breach": (_WALL_23, "4,034", "USD", "4,035"),
     "23-row-uncertain": (_WALL_23, "4,035", "USD", None),
     "23-row-clean": (_WALL_23, "4,075", "USD", ""),
+    "total-includes-later": ("2000;Both=4000|2000", "3,550.1", "GBP", None),
+    "facility-includes-undrawn": (
+        "RCF drawn=1500;RCF undrawn=2500;RCF facility=4000",
+        "3,550.1",
+        "GBP",
+        None,
+    ),
+    "keep-drawn-below-total": ("3600;Both=4600|1000", "3,550.1", "GBP", "at least 3,600"),
+    "gap-prevents-summing": ("1500;Missing=;3000", "3,550.1", "GBP", None),
+    "gap-with-possible-total": ("2000;Missing=;Both=4000|2000", "3,550.1", "GBP", None),
+    "gap-keeps-single-drawn": ("4000;Missing=", "3,550.1", "GBP", "at least 4,000"),
+    "nested-possible-totals": ("500;1000;1500;1500;3000", "2,900", "GBP", None),
+    "unreadable-later-amount": ("4000|~60", "3,550.1", "GBP", "4,000"),
+    "13-rows-search-later": (_WALL_13, "3,000", "GBP", None),
+    "14-rows-ignore-later": (_WALL_13 + ";10000", "3,000", "GBP", "4,700"),
 }
 
 
@@ -154,7 +170,7 @@ _RC4_CASES = {
 )
 def test_rc4_maturity_bounds(schedule, liq, currency, want, caplog):
     wall = ["## T3D.2", "|Instrument|Amount|Currency|Scale|Maturity Date|", "|---|---|---|---|---|"]
-    for cells, when in zip(schedule.split("|"), (EARLY, "2031-06-15", "")):
+    for cells, when in zip(schedule.split("|"), (EARLY, OUT, "")):
         for cell in cells.split(";"):
             name, sep, amount = cell.partition("=")
             if not sep:
