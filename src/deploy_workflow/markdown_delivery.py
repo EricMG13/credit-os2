@@ -29,6 +29,7 @@ from deploy_vii.contracts import (
     TableRow,
     View,
 )
+from deploy_vii.cp6_committee import METHOD_ACTION_BIASES, SIZING_POSTURES
 from deploy_vii.display import UnitClass
 from deploy_vii.period_order import order_periods
 from deploy_vii.registry import modules
@@ -72,6 +73,7 @@ from deploy_workflow.handoff_delivery import (
     table_row,
     with_receipt,
 )
+from deploy_workflow.method_scripts import blocked
 from deploy_workflow.model_handoff_delivery import (
     TABLE_SEPARATOR,
     build_model,
@@ -387,7 +389,7 @@ def _literal_view(
             module_id=module_id,
             title=descriptor.title,
             aliases=descriptor.aliases,
-            status="candidate",
+            status="blocked" if blocked(raw.decode("utf-8")) else "candidate",
             artifact_sha256=digest,
             facts=tuple(facts),
             tables=tuple(tables),
@@ -415,53 +417,78 @@ def _names_section(meta: tuple[str, str] | None, heading: str) -> bool:
     )
 
 
+BLOCKED_REASON = (
+    "The call is withheld because the CP-6 handoff reports its module status as Blocked."
+)
+_POSTURE_SECTIONS = {
+    True: ("Final Sizing Posture", "Portfolio posture"),
+    False: ("Action Bias Determination",),
+}
+
+
+@dataclass(frozen=True)
+class _PostureOutcome:
+    """What CP-6's handoff says about the call: the item shown, or why the call is withheld."""
+
+    item: CallItem | None = None
+    withheld: str | None = None
+    reason: str | None = None
+
+
 def _portfolio_call(
     module: ModuleView | None,
     metadata: dict[str, tuple[str, str]],
     refs: dict[tuple[str, str], tuple[str, ...]],
     *,
     portfolio: bool = True,
-) -> CallItem | None:
-    """Copy CP-6's explicit terminal posture; never infer a decision or confidence."""
-    if module is None or module.module_id != "CP-6":
+) -> _PostureOutcome | None:
+    """Copy CP-6's explicit terminal posture; never infer a decision or confidence. The posture
+    paragraph starts `Final Sizing Posture:` (or `Final Action Bias:`), after the `Lead:` line the
+    launcher asks for when there is one, under `Portfolio posture` or the method's own heading.
+    A handoff with no such line or an unlisted value withholds the call with its reason; two
+    posture lines, or one with no citation, fail closed."""
+    if module is None or module.module_id != "CP-6" or module.status == "blocked":
         return None
-    heading = "Final Sizing Posture" if portfolio else "Action Bias Determination"
     prefix = "Final Sizing Posture:" if portfolio else "Final Action Bias:"
-    choices = (
-        r"Include|Avoid|Resize-Reduce|Resize-Increase|Maintain-Hold|Requires More Work"
-        if portfolio
-        else r"Avoid|Watchlist|Starter Position|Core Hold|Add / Increase|Reduce / Trim|Exit"
-        r"|Requires More Work"
-    )
+    choices = SIZING_POSTURES if portfolio else METHOD_ACTION_BIASES
+    start = re.compile(r"(?:Lead:\s.*?\s)?" + re.escape(prefix) + r"\s*", re.DOTALL)
     records = [
-        fact
+        (fact, found)
         for fact in module.facts
-        if _names_section(metadata.get(fact.table_id), heading)
-        and (fact.text or "").startswith(prefix)
+        if any(_names_section(metadata.get(fact.table_id), h) for h in _POSTURE_SECTIONS[portfolio])
+        and (found := start.match(fact.text or ""))
     ]
     if not records:
-        return None
-    match = re.match(
-        re.escape(prefix) + " (" + choices + r")(?:\.(?:\s|$)|$)",
-        records[0].text or "",
-    )
+        return _PostureOutcome(
+            withheld="no_posture",
+            reason=f'The call is withheld because the CP-6 handoff has no "{prefix}" line.',
+        )
+    fact, found = records[0]
+    written = re.match(r"(.*?)(?:\.(?:\s|$)|$)", (fact.text or "")[found.end() :], re.DOTALL)
+    value = written[1].strip() if written else ""
     source_ref = next(
-        (
-            ref
-            for ref in refs.get((module.module_id, records[0].fact_id), ())
-            if ref.startswith("C")
-        ),
+        (ref for ref in refs.get((module.module_id, fact.fact_id), ()) if ref.startswith("C")),
         None,
     )
-    if len(records) != 1 or match is None or source_ref is None:
+    if len(records) != 1 or source_ref is None:
         raise ValueError(
             "markdown_posture: one explicit terminal CP-6 posture with a citation required"
         )
-    return CallItem(
-        kind="fact",
-        label="Portfolio posture" if portfolio else "Action bias",
-        value_text=match[1],
-        ref_id=source_ref,
+    if value not in choices:
+        return _PostureOutcome(
+            withheld="unknown_posture",
+            reason=(
+                f'The call is withheld because the CP-6 handoff writes "{value[:80]}" after '
+                f'"{prefix}", which is not one of the method\'s values: {", ".join(choices)}.'
+            ),
+        )
+    return _PostureOutcome(
+        item=CallItem(
+            kind="fact",
+            label="Portfolio posture" if portfolio else "Action bias",
+            value_text=value,
+            ref_id=source_ref,
+        )
     )
 
 
@@ -1388,20 +1415,26 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
                 )
             )
     call, withheld = _call({m.module_id: m for m in module_views}, pathway)
+    cp6 = next((m for m in module_views if m.module_id == "CP-6"), None)
     posture = _portfolio_call(
-        next((m for m in module_views if m.module_id == "CP-6"), None),
-        metadata.get("CP-6", {}),
-        refs,
-        portfolio=pathway.id == "portfolio_decision",
+        cp6, metadata.get("CP-6", {}), refs, portfolio=pathway.id == "portfolio_decision"
     )
-    if posture is not None:
-        call, withheld = (posture,), None
+    reason: str | None = None
+    if posture is not None and posture.item is not None:
+        call, withheld = (posture.item,), None
+    elif posture is not None and withheld is None:
+        withheld, reason = posture.withheld, posture.reason
+    elif cp6 is not None and cp6.status == "blocked":
+        withheld, reason = "blocked", BLOCKED_REASON
+    if reason is not None:
+        call = (CallItem(kind="na", label="Assessment", value_text="Call withheld"),)
     if "CP-6" not in request.handoffs:
-        withheld = "not_requested"
+        withheld, reason = "not_requested", None
     report = ReportView(
         pathway=pathway,
         call=call,
         call_withheld=withheld,
+        call_withheld_reason=reason,
         blocks=tuple(blocks),
         passports=passports,
         index=index,

@@ -194,7 +194,11 @@ _COMMITTEE_HOLD = {
     "blocked": "The committee decision was withheld because its assessment was blocked.",
     "outside_pathway": "The committee decision is outside the published pathway.",
     "not_requested": "The committee decision was outside the requested assessment scope.",
+    "no_posture": "The committee decision was withheld because the handoff states no posture.",
+    "unknown_posture": "The committee decision was withheld because the handoff's posture is not a listed value.",
 }
+# The states whose reason the delivery wrote itself, naming the line or the value; shown as written.
+_WRITTEN_HOLD = frozenset({"no_posture", "unknown_posture"})
 _OWNER_HOLD = {
     "blocked": "The owner marked this output blocked.",
     "draft only": "The owner limited this output to draft use.",
@@ -224,6 +228,9 @@ def committee_hold(directory: Path, delivered: dict[str, Any]) -> str | None:
     withheld = report.get("call_withheld")
     if not isinstance(withheld, str) or withheld not in _COMMITTEE_HOLD:
         return None
+    reason = report.get("call_withheld_reason")
+    if withheld in _WRITTEN_HOLD and isinstance(reason, str) and reason:
+        return reason
     return _COMMITTEE_HOLD[withheld]
 
 
