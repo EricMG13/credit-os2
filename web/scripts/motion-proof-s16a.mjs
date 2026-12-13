@@ -281,6 +281,13 @@ async function armFeed(page, target) {
               outLeft: outgoing?.getBoundingClientRect().x ?? null,
               count: grid.querySelectorAll(`${layers} > ${leaving}`).length,
               skeletonMounted: skeleton.isConnected,
+              now: performance.now(),
+              fades: [incoming, outgoing].flatMap((node) =>
+                (node?.getAnimations() ?? []).map(({ startTime, effect }) => ({
+                  start: startTime,
+                  duration: effect.getComputedTiming().duration,
+                })),
+              ),
               ...place(rect),
             });
           }
@@ -311,6 +318,39 @@ async function armFeed(page, target) {
       })();
     },
     { ...target, leaving },
+  );
+}
+
+// Times the fade from its own start. A frame's timestamp is when the browser scheduled it, so a
+// slow commit can leave the first one hundreds of milliseconds older than the fade it contains.
+export function checkFadeTiming(frames, layers) {
+  const first = frames[0];
+  const completeAt = frames.findIndex(
+    ({ incoming, outgoing }) => incoming === 1 && outgoing === null,
+  );
+  assert.ok(completeAt > 0, "the incoming layer reaches full opacity on its own");
+  const complete = frames[completeAt];
+  const measured = `: ${JSON.stringify({
+    first: first.time,
+    complete: complete.time,
+    difference: complete.time - first.time,
+    frames: frames.slice(0, completeAt + 1).map(({ time, now, fades }) => ({ time, now, fades })),
+  })}`;
+  assert.ok(
+    first.fades.length === layers &&
+      first.fades.every(({ start }) => start !== null && start <= first.now),
+    `every layer's fade starts with the commit${measured}`,
+  );
+  assert.ok(
+    frames.every(({ fades }) => fades.every(({ duration }) => duration === 200)),
+    `every fade is 200 ms long${measured}`,
+  );
+  // If the machine drops frames just before the complete one, count one 60 Hz frame for the gap.
+  const end = Math.min(complete.time, frames[completeAt - 1].time + 1000 / 60);
+  // The frozen 200 ms oracle allows for two display frames around commit and removal.
+  assert.ok(
+    first.fades.every(({ start }) => Math.abs(end - start - 200) <= 40),
+    `one 200 ms effect within frame resolution${measured}`,
   );
 }
 
@@ -381,13 +421,7 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       ),
       "the cell keeps its height during overlap",
     );
-    const complete = frames.find(({ incoming, outgoing }) => incoming === 1 && outgoing === null);
-    assert.ok(complete, "the incoming layer reaches full opacity on its own");
-    // The frozen 200 ms oracle allows for two display frames around commit and removal.
-    assert.ok(
-      Math.abs(complete.time - first.time - 200) <= 40,
-      "one 200 ms effect within frame resolution",
-    );
+    checkFadeTiming(frames, checkReservedSpace ? 2 : 1);
   }
   if (checkReservedSpace) {
     // The controls above may move the whole panel. The panel's layout-shift rect includes
