@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import math
@@ -142,6 +143,13 @@ PYTHON_CACHE_ERROR = re.compile(
 )
 SYSTEM_FILES = {Path("/dev") / name for name in ("null", "stdin", "stdout", "stderr")}
 SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library")))
+TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
+TOOL_PATH = rf"(?:{'|'.join(TOOL_DIRS)})/[A-Za-z0-9][A-Za-z0-9._+-]*"
+TOOL_EXECUTABLE = re.compile(TOOL_PATH)
+PYTHON_INTERPRETER = re.compile(r"(?:/usr/bin/)?python(?:3(?:\.[0-9]+)?)?")
+PYTHON_TOOL_CALL = re.compile(
+    rf"""subprocess\.(?:run|call|check_call|check_output|Popen)\(\s*\[\s*(['"])({TOOL_PATH})\1""".encode()
+)
 CONFIG_WARNING = re.compile(
     r"ignored|falling back|cannot both be set|failed to load", re.IGNORECASE
 )
@@ -513,6 +521,7 @@ class CommandAudit:
     outside: set[str]
     loop_vars: list[str] = field(default_factory=list)
     compound: bool = False
+    executable_context: bool = True
 
 
 def _unverifiable(construct: str) -> UnverifiableCommand:
@@ -662,9 +671,16 @@ def _audit_segment(raw_words: list[str], audit: CommandAudit) -> None:
         return
     if LOOP_VARIABLE.fullmatch(raw_words[0]):
         raise _unverifiable(raw_words[0])
-    head, *args = [_checked_word(raw, audit) for raw in raw_words]
+    words = [_checked_word(raw, audit) for raw in raw_words]
+    head, *args = words
+    executable = _executable_index(words)
+    tool_execution = audit.executable_context and TOOL_EXECUTABLE.fullmatch(words[executable])
+    if not (executable == 0 and tool_execution):
+        _audit_operand(head, raw_words[0], audit)
     command = Path(head).name or head
-    if raw_words[0] == "for":
+    if tool_execution:
+        _audit_operands(words, raw_words, audit, executable)
+    elif raw_words[0] == "for":
         _audit_for(args, raw_words[1:], audit)
     elif command == "cd":
         _audit_cd(args, audit)
@@ -673,7 +689,19 @@ def _audit_segment(raw_words: list[str], audit: CommandAudit) -> None:
     elif command == "set":
         _audit_set(args)
     else:
-        _audit_operands([head, *args], raw_words, audit)
+        _audit_operands(words, raw_words, audit, executable)
+
+
+def _executable_index(words: list[str]) -> int:
+    """Find the executable of simple exec, nice and env invocations."""
+    head = words[0]
+    if head in {"exec", "nice", "/usr/bin/nice"} and len(words) > 1:
+        return 1
+    if head in {"env", "/usr/bin/env"}:
+        return next(
+            (index for index in range(1, len(words)) if not ASSIGNMENT.match(words[index])), 0
+        )
+    return 0
 
 
 def _audit_for(args: list[str], raw_args: list[str], audit: CommandAudit) -> None:
@@ -707,17 +735,37 @@ def _audit_cd(args: list[str], audit: CommandAudit) -> None:
     audit.cwds.update(targets)
 
 
-def _audit_operands(words: list[str], raw_words: list[str], audit: CommandAudit) -> None:
+def _audit_operands(
+    words: list[str], raw_words: list[str], audit: CommandAudit, executable: int
+) -> None:
+    interpreter = words[executable]
+    python_script = (
+        audit.executable_context
+        and words[executable + 1 : executable + 2] == ["-c"]
+        and PYTHON_INTERPRETER.fullmatch(interpreter)
+    )
     index = 0
     while index < len(words):
         word = words[index]
-        _audit_operand(word, raw_words[index], audit)
+        is_tool = (
+            audit.executable_context and index == executable and TOOL_EXECUTABLE.fullmatch(word)
+        )
+        if index and not is_tool:
+            operand = (
+                _mask_python_tools(word) if python_script and index == executable + 2 else word
+            )
+            _audit_operand(operand, raw_words[index], audit)
         if Path(word).name in SHELLS:
             flags, script = words[index + 1 : index + 2], words[index + 2 : index + 3]
             if flags and script and SHELL_SCRIPT_FLAG.fullmatch(flags[0]):
                 if index == 0 and len(words) != 3:
                     raise _unverifiable("arguments after a shell -c script")
-                nested = CommandAudit(audit.bundle, set(audit.cwds), audit.outside)
+                nested = CommandAudit(
+                    audit.bundle,
+                    set(audit.cwds),
+                    audit.outside,
+                    executable_context=audit.executable_context and index == executable,
+                )
                 _audit_script(script[0], nested)
                 audit.compound |= nested.compound
                 index += 3
@@ -725,6 +773,39 @@ def _audit_operands(words: list[str], raw_words: list[str], audit: CommandAudit)
             if index == 0:
                 raise _unverifiable(f"{word} without a -c script")
         index += 1
+
+
+def _mask_python_tools(script: str) -> str:
+    """Mask only an exact executable literal at the start of a subprocess call."""
+    source = script.encode()
+    if not PYTHON_TOOL_CALL.search(source):
+        return script
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return script
+    # AST column offsets count UTF-8 bytes, including for non-ASCII script text.
+    starts = [0, *(newline.end() for newline in re.finditer(rb"\r\n?|\n", source))]
+    calls = set()
+    literals = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            calls.add(starts[node.lineno - 1] + node.col_offset)
+        elif isinstance(node, ast.List) and node.elts:
+            first = node.elts[0]
+            if isinstance(first, ast.Constant) and first.end_lineno and first.end_col_offset:
+                literals.add(
+                    (
+                        starts[first.lineno - 1] + first.col_offset,
+                        starts[first.end_lineno - 1] + first.end_col_offset,
+                    )
+                )
+    masked = bytearray(source)
+    for match in PYTHON_TOOL_CALL.finditer(source):
+        if match.start() in calls and (match.start(1), match.end()) in literals:
+            start, end = match.span(2)
+            masked[start:end] = b" " * (end - start)
+    return masked.decode()
 
 
 def _absolute_tokens(text: str) -> Iterator[str]:
@@ -820,8 +901,12 @@ def _output_path_pattern(bundle: Path) -> re.Pattern[str]:
 
 def _check_raw_command_paths(command: str, bundle: Path) -> None:
     for token in _output_path_pattern(bundle).finditer(command):
-        if _outside_output_path(token[1], bundle):
-            raise OutsideBundle(f"Codex event names a path outside the bundle: {token[1]}")
+        path = token[1]
+        local_path = path.startswith(("/opt/", "/usr/local/"))
+        if _outside_output_path(path, bundle) or (
+            local_path and not _allowed_absolute(path, bundle)
+        ):
+            raise OutsideBundle(f"Codex event names a path outside the bundle: {path}")
     for match in UNQUOTED_TILDE.finditer(command):
         if path := match["path"]:
             raise _outside_operand(path)
@@ -877,7 +962,10 @@ def _check_command(
 def _outside_output_path(token: str, bundle: Path) -> bool:
     return (
         token.startswith("/")
-        and _root(token).casefold() in OUTPUT_ROOTS
+        and (
+            _root(token).casefold() in OUTPUT_ROOTS
+            or any(token == folder or token.startswith(folder + "/") for folder in TOOL_DIRS)
+        )
         and not _allowed_absolute(token, bundle)
     )
 

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shlex
 
 import pytest
 from library_fixtures import make_run
@@ -575,6 +576,93 @@ def test_d792_saved_python_cache_error_is_ignored_only_as_a_full_line(
     else:
         assert result.returncode == 2, output(result)
         assert f"Codex output names a path outside the bundle: {outside_path}" in output(result)
+
+
+def _d803_python(script):
+    return f"python3 -c {shlex.quote(script)}"
+
+
+def _d803_saved_event(tmp_path, command, stdout):
+    events = tmp_path / "events.jsonl"
+    event = command_output("d803", command.replace("'", r"'\''"), stdout)
+    events.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    return driver_cli("--check-events", str(events), "--bundle-root", str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/opt/homebrew/bin/pdftotext -f 1 -l 1 input-7/a.p01.pdf -",
+        "/usr/local/bin/pdftotext -f 1 -l 1 input-7/a.p01.pdf -",
+        "LANG=C command /opt/homebrew/bin/pdfinfo input-7/a.p01.pdf",
+        "exec /opt/homebrew/bin/pdfinfo input-7/a.p01.pdf",
+        "nice /opt/homebrew/bin/pdfinfo input-7/a.p01.pdf",
+        "env LANG=C /opt/homebrew/bin/pdfinfo input-7/a.p01.pdf",
+        _d803_python(
+            'import glob,subprocess\nfs=sorted(glob.glob("input-7/*.pdf"))\n'
+            'p=subprocess.run(["/opt/homebrew/bin/pdftotext","-f","1","-l","1",fs[0],"-"],'
+            "capture_output=True)\nprint(p.stdout[:200])"
+        ),
+        _d803_python(
+            "import subprocess\n"
+            "b=open('input-7/a.p01.pdf','rb').read()\n"
+            """p=subprocess.run(['/opt/homebrew/bin/pdfinfo'] + ["-"],input=b)"""
+        ),
+    ],
+)
+def test_d803_saved_tool_execution_is_allowed(tmp_path, command):
+    result = _d803_saved_event(tmp_path, command, "Synthetic PDF\n")
+    assert result.returncode == 0, output(result)
+
+
+@pytest.mark.parametrize(
+    ("command", "stdout", "path"),
+    [
+        ("cat /opt/homebrew/bin/pdftotext", "", "/opt/homebrew/bin/pdftotext"),
+        ("cat /opt/homebrew/etc/x", "", "/opt/homebrew/etc/x"),
+        ("/opt/other/bin/tool input-1/a.pdf", "", "/opt/other/bin/tool"),
+        ("/opt/homebrew/bin/../etc/x", "", "/opt/homebrew/etc/x"),
+        ("/opt/homebrew/bin/sub/tool", "", "/opt/homebrew/bin/sub/tool"),
+        ("cat /usr/local/lib/x", "", "/usr/local/lib/x"),
+        (_d803_python("subprocess.run(['/opt/homebrew/etc/x'])"), "", "/opt/homebrew/etc/x"),
+        (
+            _d803_python("open('/opt/homebrew/bin/pdftotext','rb')"),
+            "",
+            "/opt/homebrew/bin/pdftotext",
+        ),
+        (
+            _d803_python(
+                "subprocess.run(['/opt/homebrew/bin/pdftotext','/opt/homebrew/bin/pdftotext'])"
+            ),
+            "",
+            "/opt/homebrew/bin/pdftotext",
+        ),
+        (
+            _d803_python("""print('subprocess.run(["/opt/homebrew/bin/pdftotext"])')"""),
+            "",
+            "/opt/homebrew/bin/pdftotext",
+        ),
+        (
+            _d803_python("subprocess.run(['/usr/local/bin/pdfinfo' '.txt'])"),
+            "",
+            "/usr/local/bin/pdfinfo",
+        ),
+        ("cat sh -c '/usr/local/bin/pdfinfo -'", "", "/usr/local/bin/pdfinfo"),
+        ("env PDF=/opt/homebrew/bin/pdftotext cat", "", "/opt/homebrew/bin/pdftotext"),
+        ("nice cat /opt/homebrew/bin/pdftotext", "", "/opt/homebrew/bin/pdftotext"),
+        (
+            "echo python3 -c \"subprocess.run(['/usr/local/bin/pdfinfo'])\"",
+            "",
+            "/usr/local/bin/pdfinfo",
+        ),
+        ("f=(input-7/*.pdf); cat /opt/homebrew/bin/pdftotext", "", "/opt/homebrew/bin/pdftotext"),
+        ("printf pdfinfo", "Read /usr/local/bin/pdfinfo\n", "/usr/local/bin/pdfinfo"),
+    ],
+)
+def test_d803_saved_tool_data_paths_are_refused(tmp_path, command, stdout, path):
+    result = _d803_saved_event(tmp_path, command, stdout)
+    assert result.returncode == 2, output(result)
+    assert f"names a path outside the bundle: {path}" in output(result)
 
 
 def write_html(case):
