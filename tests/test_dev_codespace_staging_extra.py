@@ -1,9 +1,8 @@
-"""Artifact transport and candidate publication checks against local SSH and Git."""
-
-from __future__ import annotations
-
 import os
+import runpy
 import subprocess
+import time
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from tarfile import REGTYPE
@@ -19,119 +18,150 @@ repos = frozen.repos
 
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
-    tree = tmp_path.resolve() / "repo/.worktrees/r1-a1"
-    (tree / "proof/nested").mkdir(parents=True)
-    return tree
+    proof = tmp_path.resolve() / "repo/.worktrees/r1-a1/proof/nested"
+    proof.mkdir(parents=True)
+    return proof.parents[1]
 
 
-@pytest.mark.parametrize("case", ["valid", "symlink", "extension", "escape", "oversize", "scope"])
+@pytest.mark.parametrize("case", ["valid", "symlink", "hardlink", "ext", "escape", "size", "scope"])
 def test_pull_remote_artifacts(tmp_path: Path, tree: Path, case: str) -> None:
-    proof = tree / "proof/nested"
+    proof, outside = tree / "proof/nested", tmp_path / "private.txt"
     (proof / "progress.json").write_bytes(b"{}")
-    if case == "symlink":
-        outside = tmp_path / "private.txt"
-        outside.write_bytes(b"outside")
-        (proof / "leak.txt").symlink_to(outside)
-    elif case == "extension":
+    outside.write_bytes(b"outside")
+    if case in {"symlink", "hardlink"}:
+        (os.link if case == "hardlink" else os.symlink)(outside, proof / "leak.txt")
+    elif case == "ext":
         (proof / "command.exe").touch()
-    elif case == "oversize":
-        with (proof / "large.txt").open("wb") as target:
-            target.truncate(10 * 1024 * 1024 + 1)
+    elif case == "size":
+        (proof / "large.txt").write_bytes(bytes(10 * 1024 * 1024 + 1))
 
     def ssh(argv: list[str], *, check: bool, **kwargs: object) -> subprocess.CompletedProcess:
         assert argv[:-1] == ["gh", "codespace", "ssh", "-c", "test-cs", "--"]
         assert case != "escape"
         if case == "scope":
-            payload = archive([(name, REGTYPE, b"x") for name in ("proof/in.txt", "other/out.txt")])
-            return subprocess.CompletedProcess(argv, 0, payload, b"")
+            data = archive([(n, REGTYPE, b"x") for n in ("proof/in.txt", "other/out.txt")])
+            return subprocess.CompletedProcess(argv, 0, data, b"")
         result = subprocess.run(["/bin/sh", "-c", argv[-1]], check=check, **kwargs)
         if case != "valid":
             assert (result.returncode, result.stdout) == (1, b"")
             assert b'"ok": false' in result.stderr
         return result
 
-    staging = tmp_path.resolve() / "staging"
-    staging.mkdir()
     paths = ["../private.txt" if case == "escape" else "proof"]
-    args = ("test-cs", str(tree.parent.parent), str(tree), paths, staging)
+    staging = tree.parents[1] / "staging"
+    staging.mkdir()
+    pull = partial(cloud.pull_remote_artifacts, "test-cs", tree.parents[1], tree, paths, staging)
     if case == "valid":
-        result = cloud.pull_remote_artifacts(*args, runner=ssh)
-        assert (result / "proof/nested/progress.json").read_bytes() == b"{}"
+        assert (pull(runner=ssh) / "proof/nested/progress.json").read_bytes() == b"{}"
         return
     match = "outside requested subpaths" if case == "scope" else None
     with pytest.raises(ValueError, match=match):
-        cloud.pull_remote_artifacts(*args, runner=ssh)
+        pull(runner=ssh)
     assert not list(staging.iterdir())
 
 
-@pytest.mark.parametrize("case", ["large", "over-cap"])
-def test_default_ssh(
-    tmp_path: Path, tree: Path, monkeypatch: pytest.MonkeyPatch, case: str
-) -> None:
+@pytest.mark.parametrize("case", ["large", "over-cap", "descendant", "timeout"])
+def test_default_ssh(tree: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    root = tree.parents[1]
+    gh, pid = root / "gh", root / "ssh.pid"
     data = b"\x00\xff" * 110_000
     (tree / "proof/large.txt").write_bytes(data)
-    gh = tmp_path / "gh"
-    pid = tmp_path / "ssh.pid"
-    command = 'shift 5; exec /bin/sh -c "$1"'
-    if case == "over-cap":
+    overflow = "head -c 200000 /dev/zero; exec sleep 15"
+    commands = {
+        "large": 'shift 5; exec /bin/sh -c "$1"',
+        "over-cap": f'echo $$ > "{pid}"; {overflow}',
+        "descendant": f'(sleep .3; {overflow}) & echo $! > "{pid}"',
+        "timeout": f'echo $$ > "{pid}"; exec sleep 15',
+    }
+    if case in {"over-cap", "descendant"}:
         monkeypatch.setattr(cloud, "MAX_TAR_STREAM_BYTES", 180_000)
-        command = f'echo $$ > "{pid}"; head -c 200000 /dev/zero; exec sleep 15'
-    gh.write_text(f"#!/bin/sh\n{command}\n")
+    gh.write_text(f"#!/bin/sh\n{commands[case]}\n")
     gh.chmod(0o700)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    args = ("test-cs", str(tree.parent.parent), str(tree), ["proof"], tmp_path.resolve())
+    monkeypatch.setenv("PATH", str(root), prepend=os.pathsep)
+    pull = partial(cloud.pull_remote_artifacts, "test-cs", root, tree, ["proof"], root)
     if case == "large":
-        staging = cloud.pull_remote_artifacts(*args, timeout=3)
-        assert (staging / "proof/large.txt").read_bytes() == data
-    else:
-        with pytest.raises(ValueError, match="wire limit"):
-            cloud.pull_remote_artifacts(*args, timeout=3)
-        with pytest.raises(ProcessLookupError):
-            os.kill(int(pid.read_text()), 0)
+        assert (pull(timeout=3) / "proof/large.txt").read_bytes() == data
+        return
+    timed_out = case == "timeout"
+    error = subprocess.TimeoutExpired if timed_out else ValueError
+    with pytest.raises(error, match=None if timed_out else "wire limit"):
+        pull(timeout=1 if timed_out else 3)
+    child = int(pid.read_text())
+    with pytest.raises(ProcessLookupError):
+        for _ in range(50 if case == "descendant" else 1):
+            os.kill(child, 0)
+            with suppress(FileNotFoundError):  # Linux init can leave an orphaned zombie.
+                if Path(f"/proc/{child}/stat").read_text().partition(") ")[2].startswith("Z"):
+                    return
+            time.sleep(0.02)
+        os.kill(child, 9)
+        pytest.fail("SSH process survived cleanup")
 
 
-@pytest.mark.parametrize("mode", ["bundle", "fetch", "tag"])
-def test_candidate_refs(repos: tuple[Path, Path, str], tmp_path: Path, mode: str) -> None:
+@pytest.mark.parametrize("mode", ["bundle", "fetch", "tag", "symref", "lock-ok", "lock-error"])
+def test_candidate_refs(repos, mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
     upstream, coordinator, base = repos
-    candidate = commit(upstream, "candidate.txt", "Candidate")
-    source = f"refs/heads/{BRANCH}"
+    candidate, source = commit(upstream, "candidate.txt", "Candidate"), f"refs/heads/{BRANCH}"
     fetch_head = coordinator / ".git/FETCH_HEAD"
     fetch_head.write_text("preserve me\n")
     publish = partial(cloud.fetch_pushed_candidate, coordinator)
+    git(upstream, "update-ref", source, candidate)
     if mode == "tag":
         git(upstream, "tag", "-am", "Annotated", "annotated", candidate)
         git(upstream, "symbolic-ref", source, "refs/tags/annotated")
-    else:
-        git(upstream, "update-ref", source, candidate)
-        git(coordinator, "update-ref", REF, base)
+    existing = base if mode in {"bundle", "fetch"} else ""
+    if existing:
+        git(coordinator, "update-ref", REF, existing)
+    if mode == "symref":
+        git(coordinator, "symbolic-ref", REF, "refs/heads/hijacked")
     if mode == "bundle":
-        bundle = tmp_path / "candidate.bundle"
+        bundle = coordinator.parent / "candidate.bundle"
         git(upstream, "bundle", "create", str(bundle), source)
         publish = partial(cloud.import_staged_bundle, coordinator, bundle)
 
+    def lock_delete(cwd: Path, *args: str, git_local=cloud._git_local) -> str:
+        if args[:2] == ("update-ref", "-d"):
+            (cwd / ".git" / f"{args[-1]}.lock").touch()
+        return git_local(cwd, *args)
+
+    locked = mode.startswith("lock-")
+    if locked:
+        monkeypatch.setattr(cloud, "_git_local", lock_delete)
+    temporary = "refs/dev-candidates-tmp/"
     approved = {"run": "r1", "attempt": "a1", "branch": BRANCH, "approved_base": base}
-    for expected in (base, candidate):
-        with pytest.raises(REFUSAL):
+    for expected in {"lock-ok": (candidate,), "lock-error": (base,)}.get(mode, (base, candidate)):
+        match = "symbolic ref" if mode == "symref" and expected == candidate else None
+        error = {"lock-ok": (subprocess.CalledProcessError,), "lock-error": (ValueError,)}
+        if mode == "lock-error":
+            match = f"(?s)differs.*failed to delete {temporary}"
+        with pytest.raises(error.get(mode, REFUSAL), match=match):
             publish(expected_candidate=expected, **approved)
         current = git(coordinator, "for-each-ref", "--format=%(objectname)", REF)
-        assert current == ("" if mode == "tag" else base)
-        assert not git(coordinator, "for-each-ref", "refs/dev-candidates-tmp/")
+        assert current == (candidate if mode == "lock-ok" else existing)
+        assert bool(git(coordinator, "for-each-ref", temporary)) == locked
         assert fetch_head.read_text() == "preserve me\n"
+    if mode == "symref":
+        assert git(coordinator, "symbolic-ref", REF) == "refs/heads/hijacked"
+        assert not git(coordinator, "for-each-ref", "refs/heads/hijacked")
 
 
-def test_symlinked_staging_ancestor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = tmp_path.resolve()
-    (root / "real/staging").mkdir(parents=True)
-    (root / "alias").symlink_to(root / "real", target_is_directory=True)
-    staging = root / "alias/staging"
+def test_staging_and_path_limits(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tree.parents[1]
+    (root / "alias").symlink_to(tree / "proof", target_is_directory=True)
+    staging = root / "alias/nested"
 
     def unexpected(*args: object, **kwargs: object) -> None:
         pytest.fail("SSH and staging allocation must follow ancestor validation")
 
     monkeypatch.setattr(cloud.tempfile, "mkdtemp", unexpected)
     with pytest.raises(ValueError, match="symlinked ancestors"):
-        args = ("test-cs", "/workspaces/repo", "/workspaces/repo/.worktrees/r-a", ["proof"])
-        cloud.pull_remote_artifacts(*args, staging, runner=unexpected)
+        cloud.pull_remote_artifacts("test-cs", root, tree, ["proof"], staging, runner=unexpected)
     with pytest.raises(ValueError, match="symlinked ancestors"):
         cloud.extract_bounded_tar_bytes(archive([]), staging)
     assert not list(staging.iterdir())
+    helper = root / "helper.py"
+    helper.write_text(cloud.REMOTE_HELPER_SOURCE.split("\naction = None", 1)[0])
+    for validate in (cloud._artifact_path, runpy.run_path(str(helper))["artifact_path"]):
+        for name in ("d/" * 64 + "f.txt", ("d" * 205 + "/") * 5 + "f.txt"):
+            with pytest.raises(ValueError, match="invalid relative artifact path"):
+                validate(name)
