@@ -2144,11 +2144,14 @@ def _period_search_lines(text: str) -> list[str]:
 
 def _periods_by_header(text: str) -> dict[str, str] | str:
     lines = _period_search_lines(text)
+    header = cp1_check.PERIOD_HEADER
     candidates = [
         table[1]
-        for at, line in enumerate(lines)
-        if table_row(line) == PERIOD_TABLE_HEADER
+        for at, line in enumerate(lines[:-1])
+        if (row := table_row(line)) is not None
         and (at == 0 or table_row(lines[at - 1]) is None)
+        and method_scripts._cells(row, plain=False) == header
+        and len(method_scripts._cells(lines[at + 1], plain=False)) == len(header)
         and not isinstance(
             table := method_scripts._table_after(lines, at - 1, "Period table", raw_cells=True), str
         )
@@ -2159,9 +2162,7 @@ def _periods_by_header(text: str) -> dict[str, str] | str:
             "Keep only one Period table"
         )
     rows = candidates[0] if candidates else []
-    return {
-        period: end for period, start, end in rows if _iso_date(start) and _iso_date(end)
-    } or PERIOD_TABLE_REQUIRED
+    return {period: end for period, _, end in rows if _iso_date(end)} or PERIOD_TABLE_REQUIRED
 
 
 def _coverage_period_issues(

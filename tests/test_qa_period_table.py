@@ -7,6 +7,7 @@ from deploy_workflow.owners.cpos_launch_tables import coverage_issues
 
 HEADING = "### Period table\n\n"
 HEADER = "| Period | Start | End |"
+PADDED_HEADER = "| Period | Start      | End        |"
 OTHER_TABLE = f"{HEADER}\n| --- | --- | --- |\n| FY2025 | 2024-10-01 | 2025-09-30 |\n\n"
 AFTER_PARAGRAPH = "These figures are from the cash flow statement.\n\n"
 PREFIX = "CP-1 `### Coverage data`: "
@@ -23,6 +24,12 @@ def test_period_header_is_enough(heading):
     assert issues(_handoff().replace(HEADING, heading)) == ()
 
 
+@pytest.mark.parametrize("header", ["|Period|Start|End|", PADDED_HEADER], ids=["compact", "padded"])
+def test_header_search_compares_cells(header):
+    text = _handoff().replace(HEADING, "### Periods\n\n").replace(HEADER, header, 1)
+    assert issues(text) == ()
+
+
 def test_wrong_latest_period_is_refused_using_the_alternate_heading():
     text = _handoff("FY2023").replace(HEADING, "### Periods\n\n")
     assert issues(text) == (
@@ -31,14 +38,21 @@ def test_wrong_latest_period_is_refused_using_the_alternate_heading():
     )
 
 
-def test_two_unheaded_period_tables_are_ambiguous():
-    text = _handoff().replace(HEADING, AFTER_PARAGRAPH + OTHER_TABLE)
+@pytest.mark.parametrize("second_header", [HEADER, PADDED_HEADER], ids=["standard", "padded"])
+def test_two_unheaded_period_tables_are_ambiguous(second_header):
+    before, after = _handoff().split(HEADING, 1)
+    text = before + AFTER_PARAGRAPH + OTHER_TABLE + after.replace(HEADER, second_header, 1)
     assert issues(text) == (
         (
             f"{PREFIX}found multiple Period tables in `## Findings` headed `{HEADER}`. "
             "Keep only one Period table."
         ),
     )
+
+
+def test_bare_separator_does_not_make_a_second_period_table():
+    text = _handoff().replace(HEADING, f"{AFTER_PARAGRAPH}{HEADER}\n---\n\n")
+    assert issues(text) == ()
 
 
 def test_preferred_heading_wins_over_another_table():
@@ -54,7 +68,6 @@ def test_preferred_heading_wins_over_another_table():
         f"<!--\n{OTHER_TABLE}-->\n\n",
         f"```markdown\n## Note\n```\n\n<!--\n{OTHER_TABLE}-->\n\n",
         f"````\n```markdown\n{OTHER_TABLE}```\n````\n\n",
-        OTHER_TABLE.replace("2024-10-01", "unknown"),
         OTHER_TABLE.replace("| --- | --- | --- |\n", ""),
     ],
     ids=[
@@ -64,7 +77,6 @@ def test_preferred_heading_wins_over_another_table():
         "commented",
         "comment after fenced heading",
         "nested fence",
-        "undated start",
         "no separator",
     ],
 )
@@ -82,8 +94,10 @@ def test_period_table_outside_findings_does_not_count():
     assert issues(text[:start] + text[end:] + "\n" + OTHER_TABLE) == (MISSING,)
 
 
-def test_unclosed_comment_after_gaps_preserves_coverage_issues():
-    text = _handoff("FY2023") + "\n<!-- scratch\n"
+@pytest.mark.parametrize("heading", [HEADING, "### Periods\n\n"], ids=["named", "header search"])
+def test_unclosed_comment_after_gaps_preserves_coverage_issues(heading):
+    text = _handoff("FY2023").replace(HEADING, heading)
+    text = text.replace("## Next module", "<!-- scratch\n\n## Next module", 1)
     assert issues(text) == (
         PREFIX + "write the capital-structure rows under the Period with the Period table's latest "
         "End date `2024-09-30`, not `FY2023`.",
@@ -97,6 +111,17 @@ def test_header_found_period_must_match_coverage_end_date():
     )
     assert issues(text) == (
         PREFIX + "`FY2024` period end date must equal the Period table's `2024-09-29`.",
+    )
+
+
+def test_non_iso_start_does_not_hide_the_latest_end_date():
+    text = _handoff("FY2023").replace(HEADING, "### Periods\n\n")
+    text = text.replace(
+        "| FY2024 | 2023-10-01 | 2024-09-30 |", "| FY2024 | Oct 2023 | 2024-09-30 |"
+    )
+    assert issues(text) == (
+        PREFIX + "write the capital-structure rows under the Period with the Period table's latest "
+        "End date `2024-09-30`, not `FY2023`.",
     )
 
 
