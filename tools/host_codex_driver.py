@@ -33,8 +33,7 @@ NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
 HANDOFF_PATH = re.compile(
     rf"requests/({MODULE.pattern})/[0-9a-f]{{64}}/([1-9][0-9]*)\.response\.md"
 )
-PACK_NAME = "changes.json"
-PRIOR_PREFIX = "prior/"
+CP8_REFUSAL = "the host Codex driver does not run CP-8 (D780); start a new run with --prior none"
 NEWS_PACK_FILENAME = "_news_pack.json"
 NEWS_PACK_SEALED_NAME = "news_pack_sealed.json"
 NEWS_PACK_VIEW_NAME = "news_pack_view.json"
@@ -139,6 +138,7 @@ DISABLED_FEATURES = (
     "computer_use",
     "multi_agent",
     "image_generation",
+    "view_image",
     "goals",
     "in_app_browser",
     "in_app_local_automation",
@@ -294,6 +294,8 @@ def _request(output: str, directory: Path) -> Request:
     if len(starts) != 1 or (header := HEADER.fullmatch(lines[starts[0]])) is None:
         raise ValueError("expected one valid Answer needed: block")
     module, attempt, maximum = header.groups()
+    if module == "CP-8":
+        raise ValueError(CP8_REFUSAL)
     block = lines[starts[0] + 1 :]
     answer = _absolute(_one(block, "Answer:"))
     request = _absolute(_one(block, "Request:"))
@@ -427,38 +429,15 @@ def _pinned_news_pack(workflow: dict[str, object], pinned: set[Path]) -> bool:
     )
 
 
-def _named_prior(workflow: dict[str, object], request: Request) -> bool:
-    prior = workflow.get("prior")
-    folder = prior.get("folder") if isinstance(prior, dict) else None
-    if not isinstance(folder, str) or not folder:
-        return False
-    runs = workflow.get("prior_runs", [])
-    if not isinstance(runs, list) or not all(
-        isinstance(run, dict) and run.get("folder") == folder for run in runs
-    ):
-        return False
-    sources = workflow.get("sources")
-    request_sources = request.record.get("sources")
-    return (
-        isinstance(sources, dict)
-        and isinstance(request_sources, dict)
-        and all(name in request_sources for name in sources if name.startswith(PRIOR_PREFIX))
-    )
-
-
 def _admitted_input(item: BundleInput, pinned: set[Path], run: Path, request: Request) -> bool:
     if item.label == "Handoff":
         return _listed_input(request, "handoffs", item) and _accepted_handoff(item, run)
-    if item.label == "Source" and (request.module, item.name) in {
-        ("CP-8", PACK_NAME),
-        ("CP-NEWS", NEWS_PACK_VIEW_NAME),
-    }:
-        filename = item.digest if request.module == "CP-8" else NEWS_PACK_VIEW_NAME
-        if item.path != run / "inputs" / filename or not _listed_input(request, "sources", item):
+    if item.label == "Source" and (request.module, item.name) == ("CP-NEWS", NEWS_PACK_VIEW_NAME):
+        if item.path != run / "inputs" / NEWS_PACK_VIEW_NAME or not _listed_input(
+            request, "sources", item
+        ):
             return False
         workflow = _optional_record(run / "workflow.json")
-        if request.module == "CP-8":
-            return _named_prior(workflow, request)
         return _pinned_news_pack(workflow, pinned)
     return item.path in pinned or (
         item.label == "Method" and item.path == run / "instructions" / f"{request.module}.md"
@@ -1226,11 +1205,15 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--context")  # Disambiguate abbreviations of --config.
     parser.add_argument("--config", action="append")
+    parser.add_argument("--modules", nargs="+", default=[])
     parser.add_argument("--out")
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--prior", action="append", default=[])
     options, _ = parser.parse_known_args(command)
     if options.config != ["host"] or options.live:
         raise ValueError("the driver requires a --config host launcher and refuses --live")
+    if "CP-8" in options.modules or any(prior != "none" for prior in options.prior):
+        raise ValueError(CP8_REFUSAL)
     return options
 
 
@@ -1287,13 +1270,15 @@ def _drive(args: argparse.Namespace) -> int:
             print(launch.stdout, end="")
             return launch.returncode
         lines = launch.stdout.splitlines()
+        modules = _one(lines, "Modules:").split(", ")
+        if "CP-8" in modules:
+            raise ValueError(CP8_REFUSAL)
+        if not all(MODULE.fullmatch(module) for module in modules):
+            raise ValueError("invalid launcher Modules: line")
         directory = _absolute(_one(lines, "Manifest:")).parent.resolve()
         _separate_logs(logs, directory)
         logs.mkdir(parents=True, exist_ok=True)
         if limit is None:
-            modules = _one(lines, "Modules:").split(", ")
-            if not all(MODULE.fullmatch(module) for module in modules):
-                raise ValueError("invalid launcher Modules: line")
             limit = len(modules) * 3
         driver.answer(_request(launch.stdout, directory), limit)
 

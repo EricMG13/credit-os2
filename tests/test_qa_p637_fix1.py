@@ -10,33 +10,18 @@ from test_qa_host_codex_driver import FIXTURES, command_output, jsonl, output
 from test_qa_host_codex_driver import case as driver_case
 from test_qa_s1a_fix1 import _answer_prerequisites, _seal_news_pack
 
-from deploy_workflow import changes
 from deploy_workflow.intel import news_pack
 from tools import host_codex_driver as driver
 
 case = driver_case
 
 
-@pytest.mark.parametrize("module", ["CP-8", "CP-NEWS"])
+@pytest.mark.parametrize("module", ["CP-NEWS"])
 def test_m1_launcher_derived_source_reaches_codex(case, capsys, module):
     selection = case.argv.index("--modules") + 1
-    case.argv[selection : selection + 1] = ["CP-1"]
-    if module == "CP-8":
-        prior = make_run(
-            case.folder / "workspace",
-            "older",
-            issuer_id="example",
-            issuer_name="Example Synthetic Group",
-            as_of="2024-12-31",
-            case_kind="synthetic",
-        )
-        prior.rename(case.folder / "older")
-        case.argv[case.argv.index("--prior") + 1] = "older"
-        source = changes.PACK_NAME
-    else:
-        case.argv.insert(selection + 1, module)
-        _seal_news_pack(case.folder)
-        source = news_pack.NEWS_PACK_VIEW_NAME
+    case.argv[selection : selection + 1] = ["CP-1", module]
+    _seal_news_pack(case.folder)
+    source = news_pack.NEWS_PACK_VIEW_NAME
 
     _answer_prerequisites(case.argv, case.run, capsys)
     step = launch(case.argv, capsys)
@@ -47,17 +32,60 @@ def test_m1_launcher_derived_source_reaches_codex(case, capsys, module):
 
     # Only test the driver writing the printed answer. The real checker can reject it.
     reply = "## Request\n\nIncomplete answer.\n"
-    prior_sources = [path for name, _, path in ask.sources if name.startswith("prior/")]
-    result = case.drive(
-        "--max-calls", "1", replies=[{"answer": reply}], pinned_answers=prior_sources
-    )
+    result = case.drive("--max-calls", "1", replies=[{"answer": reply}])
     assert len(case.calls) == 1, output(result)
     assert ask.answer.read_text(encoding="utf-8") == reply
-    assert driver.PACK_NAME == changes.PACK_NAME
     assert driver.NEWS_PACK_VIEW_NAME == news_pack.NEWS_PACK_VIEW_NAME
     assert driver.NEWS_PACK_FILENAME == news_pack.NEWS_PACK_FILENAME
     assert driver.NEWS_PACK_SEALED_NAME == news_pack.NEWS_PACK_SEALED_NAME
-    assert driver.PRIOR_PREFIX == changes.PRIOR_PREFIX
+
+
+@pytest.mark.parametrize("prior_args", [("--prior", "older"), ("--prior=older", "--prior", "none")])
+def test_d780_named_prior_is_refused_before_launch(case, prior_args):
+    prior = case.argv.index("--prior")
+    case.argv[prior : prior + 2] = prior_args
+
+    result = case.drive("--max-calls", "1", replies=[{"answer": False}])
+
+    assert not case.run.exists(), "launcher ran despite a named prior"
+    assert not case.calls
+    assert result.returncode == 2, output(result)
+    assert "--prior none" in output(result)
+
+
+def test_d780_explicit_cp8_selection_is_refused_with_prior_guidance(case):
+    case.argv[case.argv.index("--modules") + 1] = "CP-8"
+
+    result = case.drive()
+
+    assert result.returncode == 2, output(result)
+    assert not case.calls
+    assert "--prior none" in output(result)
+
+
+@pytest.mark.parametrize("cap", [(), ("--max-calls", "1")])
+def test_d780_automatic_cp8_is_refused_before_any_codex_call(case, cap):
+    make_run(
+        case.folder,
+        "older",
+        issuer_id="example",
+        issuer_name="Example Synthetic Group",
+        as_of="2024-12-31",
+        case_kind="synthetic",
+    )
+    run = case.folder / "runs" / "out"
+    case.argv[case.argv.index("--out") + 1] = str(run)
+    case.argv[case.argv.index("--modules") + 1] = "CP-1"
+    prior = case.argv.index("--prior")
+    del case.argv[prior : prior + 2]
+
+    result = case.drive(*cap, replies=[{"answer": False}])
+
+    workflow = json.loads((run / "workflow.json").read_text(encoding="utf-8"))
+    assert "CP-8" in workflow["instructions"], output(result)
+    assert not case.calls, "Codex was called despite CP-8 in the launcher plan"
+    assert result.returncode == 2, output(result)
+    assert "--prior none" in output(result)
 
 
 def _request_fixture(root, module, item, *, sources=None, handoffs=None):
@@ -142,38 +170,12 @@ def test_h1_news_pack_requires_matching_pinned_bytes(tmp_path, monkeypatch):
     _assert_refused(root, monkeypatch, block, item, {pack})
 
 
-@pytest.mark.parametrize("fault", ["second-folder", "unlisted-source", "missing-workflow"])
-def test_h1b_changes_pack_requires_named_prior_inputs(tmp_path, monkeypatch, fault):
+def test_d780_request_refuses_cp8(tmp_path):
     root = tmp_path.resolve()
-    prior_source = "prior/CP-1.md"
-    prior_raw = b"# Fundamental credit\n"
-    prior_path = root / "older" / "CP-1.md"
-    prior_path.parent.mkdir()
-    prior_path.write_bytes(prior_raw)
-    prior_digest = hashlib.sha256(prior_raw).hexdigest()
-    workflow = {
-        "prior": {"folder": "older"},
-        "prior_runs": [{"folder": "older"}],
-        "sources": {prior_source: {"path": "older/CP-1.md", "sha256": prior_digest}},
-    }
-    if fault == "second-folder":
-        workflow["prior_runs"].append({"folder": "another"})
-    if fault != "missing-workflow":
-        (root / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+    block, _ = _request_fixture(root, "CP-8", None)
 
-    raw = b'{"changes": []}'
-    digest = hashlib.sha256(raw).hexdigest()
-    path = root / "inputs" / digest
-    path.parent.mkdir()
-    path.write_bytes(raw)
-    sources = {changes.PACK_NAME: digest}
-    if fault != "unlisted-source":
-        sources[prior_source] = prior_digest
-    item = driver.BundleInput("Source", path, changes.PACK_NAME, digest)
-    block, _ = _request_fixture(root, "CP-8", item, sources=sources)
-    if prior_source in sources:
-        block += f"Source: {prior_source} sha256 {prior_digest} at {prior_path}\n"
-    _assert_refused(root, monkeypatch, block, item, {prior_path})
+    with pytest.raises(ValueError, match="--prior none"):
+        driver._request(block, root)
 
 
 @pytest.mark.parametrize(
@@ -406,16 +408,13 @@ def test_pinned_source_can_share_a_derived_name_in_another_module(tmp_path, name
         driver._bundle_file(item, set(), run / "refused", request)
 
 
-@pytest.mark.parametrize(
-    ("name", "module"), [("changes.json", "CP-8"), ("news_pack_view.json", "CP-NEWS")]
-)
+@pytest.mark.parametrize(("name", "module"), [("news_pack_view.json", "CP-NEWS")])
 @pytest.mark.parametrize("invalid", ["path", "digest", "record"])
 def test_derived_source_does_not_fall_back_to_pins(tmp_path, name, module, invalid):
     run = tmp_path.resolve()
     data = b"{}"
     digest = hashlib.sha256(data).hexdigest()
-    filename = digest if module == "CP-8" else name
-    path = run / "inputs" / (filename if invalid != "path" else "wrong.json")
+    path = run / "inputs" / (name if invalid != "path" else "wrong.json")
     path.parent.mkdir()
     path.write_bytes(data)
     item = driver.BundleInput("Source", path, name, digest)
