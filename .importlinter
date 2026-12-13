@@ -67,4 +67,4 @@ containers =
     deploy_workflow.owners
 exhaustive = true
 layers =
-    cpos_reader_run : cpos_launch : cpos_launch_host : cpos_history : cpos_custom : cpos_launch_methods : cpos_reader : cpos_launch_prompts : cpos_launch_review : cpos_launch_tables : cpos_security_tables : cpos : cpos_cp1_check : cp0_attachments : cp1a : cp1b : cp1c : cp1d : cp2 : cp2a : cp2d : cp2e : cp2g : cp2h : cp3 : cp3c : cp3d : cp4 : cp4c : cp5 : cp6 : cp8 : cpdr : cpl10 : cpos_forecast : cpos_facilities : cpos_periods : blank : page_unit : valuation_basis : period_basis : pins : cpos_cp1_statements
+    cpos_reader_run : cpos_launch : cpos_launch_host : cpos_history : cpos_custom : cpos_launch_methods : cpos_reader : cpos_launch_prompts : cpos_launch_review : cpos_launch_tables : cpos_security_tables : cpos : cpos_retained_origin : cpos_cp1_check : cp0_attachments : cp1a : cp1b : cp1c : cp1d : cp2 : cp2a : cp2d : cp2e : cp2g : cp2h : cp3 : cp3c : cp3d : cp4 : cp4c : cp5 : cp6 : cp8 : cpdr : cpl10 : cpos_forecast : cpos_facilities : cpos_periods : blank : page_unit : valuation_basis : period_basis : pins : cpos_cp1_statements
