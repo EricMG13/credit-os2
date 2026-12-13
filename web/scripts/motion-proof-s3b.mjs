@@ -76,6 +76,7 @@ async function buildAssumptionsFixture() {
   const scriptPath = `${assumptionsPath}.js`;
   const cssPath = `/${css}`;
   const html = source
+    .replace('src="./', 'src="/')
     .replace(
       '<script type="module" src="/src/connected-main.tsx"></script>',
       `<script defer src="${scriptPath}"></script>`,
@@ -116,6 +117,10 @@ async function proofScenes(context, endpoint, run) {
   const checks = current.evidence.scriptChecks?.find(({ module }) => module === "CP-2E");
   const rateCheck = checks?.outcomes.find(({ figure }) => figure === "Unhedged floating-rate debt");
   assert.ok(rateCheck, "Northbridge must retain the CP-2E floating-rate debt check");
+  const filingHash = current.evidence.record.hashes.find(
+    ({ name }) => name === "northbridge-filing.txt",
+  );
+  assert.ok(filingHash?.sha256, "Northbridge must retain the filing SHA-256 hash");
 
   return [
     {
@@ -129,7 +134,7 @@ async function proofScenes(context, endpoint, run) {
       name: "file-hashes",
       section: record,
       label: /^Recorded file hashes$/u,
-      text: "northbridge-filing.txt",
+      text: filingHash.sha256,
       inRunRecord: true,
     },
     {
@@ -246,6 +251,9 @@ async function checkToggle(trigger, panel, id, open, reduced) {
 }
 
 async function checkFocus(page, trigger, panel) {
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
   await page.keyboard.press("Tab");
   await trigger.evaluate((button) => {
     button.scrollIntoView({ block: "center" });
@@ -323,6 +331,7 @@ async function checkPrint(page, trigger, panel, text, capture) {
   const id = await trigger.getAttribute("aria-controls");
   for (const open of [false, true]) {
     await trigger.evaluate((button) => {
+      window.__s3bPrintStart = 0;
       button.addEventListener(
         "click",
         () => {
@@ -628,8 +637,8 @@ export async function checkMotionS3b({ context, endpoint, run, artifacts, channe
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
       await page.addInitScript((theme) => localStorage.setItem("credit-os:theme", theme), theme);
+      await serveAssumptionsFixture(page, endpoint, fixture);
       for (const scene of scenes) {
-        if (scene.fixturePath) await serveAssumptionsFixture(page, endpoint, fixture);
         readings.push(
           await checkScene(page, scene, {
             endpoint,
