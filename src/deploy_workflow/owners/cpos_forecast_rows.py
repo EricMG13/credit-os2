@@ -57,36 +57,23 @@ _ANNUAL = re.compile(r"(?:fy\s*)?(\d{4})e?", re.IGNORECASE)
 # Keep these local: the other method scripts read their own units.
 _GLUED_UNIT = re.compile(r"(?<![A-Za-z])(?:[A-Z]{3}|US\$|[€£$])(?=(?i:mn|mm|bn|m|k)\b|['’]000s?\b)")
 _US_DOLLAR = re.compile(r"us\$", re.IGNORECASE)
-
-
-class _THOUSANDS:
-    """Replace thousands notation while retaining any attached currency code."""
-
-    _pattern = re.compile(
-        r"(?<![\w.,])(?:['’]000s?|000s)\b"
-        rf"|(?:(?<=[$€£])|(?<![A-Za-z])(?P<code>{'|'.join(sorted(ISO_4217))}))"
-        r"\s*000\b(?![.,]\d)"
-        # Bare 000 needs a heading before the note. A cell of (000) is zero.
-        r"|(?<=.\()\s*000(?=\s*\))|(?<=.\[)\s*000(?=\s*\])",
-        re.IGNORECASE,
-    )
-
-    @classmethod
-    def sub(cls, scale: str, text: str) -> str:
-        return cls._pattern.sub(
-            lambda mark: f"{mark['code'].upper()} {scale}" if mark["code"] else scale, text
-        )
-
-
+_THOUSANDS = re.compile(
+    r"(?<![\w.,])(?:['’]000s?|000s)\b"
+    rf"|(?:(?<=[$€£])|(?<![A-Za-z])(?P<code>{'|'.join(sorted(ISO_4217))}))"
+    r"\s*000\b(?![.,]\d)"
+    # Bare 000 needs a heading before the note. A cell of (000) is zero.
+    r"|(?<=.\()\s*000(?=\s*\))|(?<=.\[)\s*000(?=\s*\])",
+    re.IGNORECASE,
+)
 _UNIT_WORD = re.compile(r"\w+")
 _UNIT_PREFIX = re.compile(r"^([(+\-−–]?\s*)([a-z]+)\s+(?=[(+\-−–\d])", re.IGNORECASE)
-_COLUMN_NOTE = re.compile(r"\s*(?:\([^()]*\)|\[[^\[\]]*\])$")
-_PERCENT_NOTE = re.compile(
-    r"(?:(?P<paren>\()|\[)"
-    r"(?!(?(paren)[^()]*|[^\[\]]*)"
-    rf"(?:[$€£]|(?<![A-Za-z])(?:{'|'.join(sorted(ISO_4217))})"
-    r"(?:(?![A-Za-z])|(?=(?i:mn|mm|bn|m|k)\b))))"
-    r"(?(paren)[^()]*%[^()]*\)|[^\[\]]*%[^\[\]]*\])"
+_BRACKETED_NOTE = r"\([^()]*\)|\[[^\[\]]*\]"
+_COLUMN_NOTE = re.compile(rf"\s*(?:{_BRACKETED_NOTE})$")
+# The lookahead lets finditer see a square note nested in a round note, or vice versa.
+_PERCENT_NOTE = re.compile(rf"(?=({_BRACKETED_NOTE}))")
+_NOTE_CURRENCY = re.compile(
+    rf"[$€£]|(?<![A-Za-z])(?:{'|'.join(sorted(ISO_4217))})"
+    r"(?:(?![A-Za-z])|(?=(?i:mn|mm|bn|m|k)\b))"
 )
 # The slash in n/a and n/m belongs to the null word, even when used in a pair.
 _PAIR_MARK = re.compile(r"[()\[\]]|(?<!\bn)/|(?<=\bn)/(?![am]\b)", re.IGNORECASE)
@@ -115,7 +102,7 @@ def _normalise_unit(cell: str) -> str:
         lambda mark: mark[0] + " " if mark[0] in ISO_4217 or not mark[0].isalpha() else mark[0],
         _US_DOLLAR.sub("US$", plain(cell)),
     )
-    return _THOUSANDS.sub("k", text)
+    return _THOUSANDS.sub(lambda mark: f"{mark['code'].upper()} k" if mark["code"] else "k", text)
 
 
 def _money_figure(cell: str) -> str:
@@ -276,7 +263,10 @@ def _halves(cell: str, count: int) -> list[str]:
 
 
 def _column_name(header: str, *, metric: bool) -> str:
-    if metric and _PERCENT_NOTE.search(header):
+    if metric and any(
+        "%" in note[1] and not _NOTE_CURRENCY.search(note[1])
+        for note in _PERCENT_NOTE.finditer(header)
+    ):
         return ""
     while True:
         if note := _COLUMN_NOTE.search(header):
