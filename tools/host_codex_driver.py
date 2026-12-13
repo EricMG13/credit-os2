@@ -1041,6 +1041,8 @@ def _allowed_absolute(token: str, bundle: Path) -> bool:
     path = Path(token)
     if path in SYSTEM_FILES:
         return True
+    if path.is_relative_to("/dev/fd"):  # on Linux it resolves to this process's own open file
+        return False
     resolved = path.resolve()
     return resolved.is_relative_to(bundle) or (
         any(path.is_relative_to(root) for root in SYSTEM_DIRS)
