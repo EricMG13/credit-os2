@@ -27,7 +27,7 @@ import pytest
 from deploy_vii.registry import dependencies
 from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.budget import Budget, BudgetExhausted, RunStopped
-from deploy_workflow.model.handoff import HandoffExecutor
+from deploy_workflow.model.handoff import HandoffExecutor, LedgerStop
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.model.turn import Compaction, ToolCall, Turn, Usage
 from deploy_workflow.owners import cpos, cpos_launch
@@ -3287,6 +3287,53 @@ def test_ak12c_a_call_that_stopped_the_ledger_is_the_failure_raised(case, monkey
     _, _, error = _priced_run(case, name, width, hook, check=check)
     assert str(error).startswith(raised) and stop_reason(error) == reason
     assert error.__notes__[0].startswith(also)
+
+
+@pytest.mark.parametrize("width", [2, None])
+def test_ak12f_a_reported_ledger_stop_halts_every_module_in_flight_at_its_next_call(
+    case, monkeypatch, width
+):
+    """CP-1A's call has an unknown charge: its stop is certain the moment it is reported. While
+    CP-1A is held after that report and before its settle, CP-1, before it in the plan, asks to
+    make its next call: it is halted, and sends nothing (R6). The failure raised is CP-1A's own
+    stop, the run's reason the budget's."""
+    held, settling, ended = threading.Event(), threading.Event(), threading.Event()
+    outcome: list[str] = []
+
+    def hook(adapter: Priced, module: str, index: int, good: str):
+        budget = adapter.executor.budget
+        if module == "CP-1A":
+            settle, release = budget.settle, budget.release
+
+            def settle_later(call_id, actual):
+                if actual is None:  # CP-1A's call, reported but not yet settled
+                    settling.set()
+                    assert ended.wait(WAIT), "CP-1 was neither refused nor sent"
+                return settle(call_id, actual)
+
+            def release_noted(call_id):
+                outcome.append("refused")  # a refused call releases its hold (_last_look)
+                ended.set()
+                return release(call_id)
+
+            monkeypatch.setattr(budget, "settle", settle_later)
+            monkeypatch.setattr(budget, "release", release_noted)
+            held.set()
+            return AdapterReply("sent_unknown", None, None, None, "ConnectionLost", None, 1, 2)
+        if module == "CP-1" and index == 0:
+            assert held.wait(WAIT) and settling.wait(WAIT)
+            return Priced.reply(None)  # no tool call: the loop asks for its next call
+        if module == "CP-1" and index == 1:
+            outcome.append("sent")
+            ended.set()
+        return None
+
+    name = f"ak12f-{width}"
+    out, _, error = _priced_run(case, name, width, hook)
+    assert outcome == ["refused"], outcome  # CP-1 sent no second call
+    assert isinstance(error, LedgerStop) and str(error).startswith("cpos_live_stopped")
+    assert stop_reason(error) == "provider"  # the key's reason for an unknown charge (AK-12c1)
+    assert progress(read_events(out / EVENTS)).stop == stop_reason(error)
 
 
 # AK-14: a Signal revocation. A revoked item is simulated: the verifier refuses every set that
