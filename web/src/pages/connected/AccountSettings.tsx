@@ -10,7 +10,7 @@ const sectionTitle = "font-display text-h3 text-text-primary";
 const copy = "max-w-prose text-body text-text-secondary";
 const link = "min-h-11 items-center";
 const settingsCard =
-  "cs-standard-card grid min-w-0 content-start gap-3 rounded-ds-lg border border-border-hairline bg-surface-card";
+  "cs-standard-card grid min-w-0 content-start rounded-ds-lg border border-border-hairline bg-surface-card";
 const settingsGrid = "grid items-start gap-4 lg:auto-cols-fr lg:grid-flow-col";
 const linkRows = "grid divide-y divide-border-hairline";
 

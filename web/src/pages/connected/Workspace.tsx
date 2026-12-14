@@ -60,6 +60,7 @@ export function Workspace({ signal, admin }: { signal: boolean; admin: boolean }
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <Button href="/start">Start run</Button>
           <Button href="/runs" color="secondary">
             Run activity
           </Button>

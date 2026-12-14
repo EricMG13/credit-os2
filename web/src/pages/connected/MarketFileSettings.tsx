@@ -1105,7 +1105,7 @@ export function MarketFileSettings() {
   return (
     <section
       aria-labelledby="market-file"
-      className="cs-standard-card grid min-w-0 gap-4 rounded-ds-lg border border-border-hairline bg-surface-card"
+      className="grid min-w-0 gap-4 rounded-ds-lg border border-border-hairline bg-surface-card p-[var(--cs-pad-card)]"
     >
       <h2 id="market-file" className="scroll-mt-16 font-display text-h3 text-text-primary">
         Market file

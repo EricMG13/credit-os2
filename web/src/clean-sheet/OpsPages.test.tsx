@@ -128,12 +128,53 @@ it.each([
   const links = nav.getAllByRole("link").map((link) => link.getAttribute("href"));
   expect(links).toEqual(["/", "/coverage", "/start", ...extra]);
   expect(nav.getByRole("list")).toHaveClass("flex-wrap");
+  const items = nav.getAllByRole("listitem");
+  expect(items).toHaveLength(3 + extra.length);
+  for (const item of items) {
+    if (signal !== admin) {
+      expect(item).toHaveClass("@[74rem]:basis-1/5");
+      expect(item).not.toHaveClass("@[37rem]:first:basis-full");
+    } else {
+      expect(item).toHaveClass(
+        "@[37rem]:first:basis-full",
+        "@[56rem]:basis-[30%]",
+        "@[56rem]:first:basis-[30%]",
+      );
+      expect(item).not.toHaveClass("@[74rem]:basis-1/5");
+    }
+  }
 });
 
-it("spaces the account status card explicitly", () => {
+it("renders exactly one Start run link pointing to /start inside ConnectedApp on /workspace", async () => {
+  stubRoutes({
+    "/auth/me": () =>
+      Response.json({
+        account: { id: 7, display_name: "Ana Lyst", profile_type: "analyst", local: false },
+      }),
+    "/connected/library": () => Response.json({ catalogue: { real: [] } }),
+    "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+    "/connected/notifications": () => Response.json({ unread: 0, notifications: [] }),
+  });
+  render(<ConnectedApp path="/workspace" mode="live" signIn signal />);
+  await screen.findByRole("heading", { name: "Workspace" });
+  await screen.findByText(/^Updated /);
+  const startLinks = screen.getAllByRole("link", { name: "Start run" });
+  expect(startLinks).toHaveLength(1);
+  expect(startLinks[0]).toHaveAttribute("href", "/start");
+});
+
+it("uses cs-standard-card without an inert gap override on account cards and gap-4 without cs-standard-card on Market file", async () => {
   render(<AccountSettings readOnly signIn={false} signal={false} profileRevision={0} />);
-  const card = screen.getByRole("heading", { name: "Read-only preview" }).closest("section");
-  expect(card).toHaveClass("gap-3");
+  const accountCard = screen.getByRole("heading", { name: "Read-only preview" }).closest("section");
+  expect(accountCard).toHaveClass("cs-standard-card");
+  expect(accountCard?.className).not.toMatch(/\bgap-\S+/);
+
+  stubRoutes({ "/connected/admin/market": () => new Response(null, { status: 503 }) });
+  render(<MarketFileSettings />);
+  await screen.findByRole("alert");
+  const marketCard = screen.getByRole("heading", { name: "Market file" }).closest("section");
+  expect(marketCard).toHaveClass("gap-4", "p-[var(--cs-pad-card)]");
+  expect(marketCard).not.toHaveClass("cs-standard-card");
 });
 
 it("keeps the failed market settings read distinct from its retry action", async () => {
