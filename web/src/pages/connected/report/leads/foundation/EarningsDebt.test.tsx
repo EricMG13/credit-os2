@@ -297,7 +297,10 @@ describe("Earnings and debt: three or more periods, gaps and absences", () => {
         .querySelector('[data-gap-point="EBITDA (Reported) LTM Dec-2024"] [data-gap]')
         ?.getAttribute("data-gap"),
     ).toBe("LTM Dec-2024: not read");
-    expect(reasonsOf(tile)).toEqual(["LTM Dec-2024: not read", "LTM Dec-2024: not read"]);
+    expect(reasonsOf(tile)).toEqual([]);
+    expect(tile.querySelector("[data-unread-periods]")).toHaveTextContent(
+      "No figure read for LTM Dec-24 (EBITDA (Reported), Gross debt).",
+    );
     expect(tile.textContent).not.toContain("not stated in this table");
     noAnalysis(tile);
   });
