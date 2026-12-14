@@ -1,5 +1,5 @@
-// The post and the read the front page makes. Nothing here puts the passcode in a URL, a log or a
-// thrown message: it travels only in the JSON body of a POST.
+// The two posts and the one read the front page makes. Nothing here puts the passcode in a URL,
+// a log or a thrown message: it travels only in the JSON body of a POST.
 
 export type PostReply =
   { kind: "signed-in" } | { kind: "refused"; status: number; error: string } | { kind: "no-reply" };
@@ -14,13 +14,13 @@ async function errorText(response: Response): Promise<string> {
   return "";
 }
 
-export async function signIn(email: string, passcode: string): Promise<PostReply> {
+async function post(path: "/auth/sign-in" | "/auth/invite", fields: object): Promise<PostReply> {
   let response: Response;
   try {
-    response = await fetch("/auth/sign-in", {
+    response = await fetch(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, passcode }),
+      body: JSON.stringify(fields),
     });
   } catch {
     // No reply at all is a state the page words ("could not be reached"); the cause is not
@@ -29,6 +29,14 @@ export async function signIn(email: string, passcode: string): Promise<PostReply
   }
   if (response.ok) return { kind: "signed-in" };
   return { kind: "refused", status: response.status, error: await errorText(response) };
+}
+
+export function signIn(email: string, passcode: string): Promise<PostReply> {
+  return post("/auth/sign-in", { email, passcode });
+}
+
+export function redeemInvite(email: string, code: string, passcode: string): Promise<PostReply> {
+  return post("/auth/invite", { email, code, passcode });
 }
 
 // After a 200 the page asks who the browser now is. `account: null` means the cookie was not
