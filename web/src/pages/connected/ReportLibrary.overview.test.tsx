@@ -397,3 +397,17 @@ it("explains an empty Deliverables list and retains preview export gates", async
   expect(screen.queryByRole("link", { name: /Credit Snapshot/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /Open print dialog/ })).toBeNull();
 });
+
+it("plays the Overview tile entrance once for the loaded run, not on each return to the tab", async () => {
+  open("#overview");
+  const entering = await screen.findByRole("region", { name: "The call" });
+  expect(entering).toHaveAttribute("data-motion");
+
+  fireEvent.click(await screen.findByRole("link", { name: "Changes" }));
+  await screen.findByRole("link", { name: "Changes", current: "page" });
+  fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+  await screen.findByRole("link", { name: "Overview", current: "page" });
+
+  const returned = await screen.findByRole("region", { name: "The call" });
+  expect(returned).not.toHaveAttribute("data-motion");
+});
