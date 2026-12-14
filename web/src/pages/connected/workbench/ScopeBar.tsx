@@ -10,7 +10,7 @@ import { isCompletenessFlag, type FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
 import type { FilterNode, SavedViewV2 } from "./workbenchTypes";
 const LENS_BTN =
-  "relative min-h-8 min-w-8 rounded-ds-xs border border-transparent px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
+  "relative min-h-8 min-w-8 rounded-ds-xs border border-transparent forced-colors:border-[Canvas] px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 const LENS_OFF = "text-text-small-strong hover:text-text-primary";
 type Choice<T> = { label: string; selector: T };
 export type Selection = {
@@ -239,6 +239,7 @@ export function ScopeBar({
                   layoutId={instant ? undefined : markerId}
                   layoutDependency={lens}
                   initial={false}
+                  style={{ opacity: 1 }}
                   transition={SPRING}
                   className="pointer-events-none absolute -inset-px -z-10 rounded-ds-xs border border-border-hairline bg-surface-card print:border-text-primary print:[print-color-adjust:exact] forced-colors:z-0 forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none]"
                 />

@@ -95,9 +95,13 @@ async function coverageInputs(page, endpoint) {
 
 // Arm the shared sampler before a real Playwright action, and timestamp the same commit and
 // endpoint for the target and its neighbour. The probe samples script and CSS, including FLIP.
-async function measure(root, action, { target, neighbour, commit, exit = false, shifts = false }) {
+async function measure(
+  root,
+  action,
+  { target, neighbour, commit, also = null, exit = false, shifts = false },
+) {
   await root.evaluate(
-    (element, { target, neighbour, commit, exit, shifts }) => {
+    (element, { target, neighbour, commit, also, exit, shifts }) => {
       const find = (selector) => element.querySelector(selector);
       const active = (node) => node && !node.closest('[inert], [aria-hidden="true"], :disabled');
       const match = () => {
@@ -109,6 +113,7 @@ async function measure(root, action, { target, neighbour, commit, exit = false, 
       if (match()) throw new Error(`S6 action already committed: ${commit.selector}`);
       const original = find(target);
       const sibling = neighbour ? find(neighbour) : null;
+      const extras = also ? Array.from(element.querySelectorAll(also)) : [];
       const subject = () => find(target) ?? (exit ? original : null);
       const motionHost = (node) =>
         node?.closest("[data-motion]") ?? node?.querySelector("[data-motion]") ?? node;
@@ -154,7 +159,9 @@ async function measure(root, action, { target, neighbour, commit, exit = false, 
               local: Boolean(node && element.contains(node)),
               chip: Boolean(
                 node &&
-                [original, subject(), sibling].some((point) => motionHost(point)?.contains(node)),
+                [original, subject(), sibling, ...extras].some((point) =>
+                  motionHost(point)?.contains(node),
+                ),
               ),
               stays:
                 previousRect.width * previousRect.height > 0 &&
@@ -204,7 +211,7 @@ async function measure(root, action, { target, neighbour, commit, exit = false, 
           else element.setAttribute("data-scene-state", previous);
         });
     },
-    { target, neighbour, commit, exit, shifts },
+    { target, neighbour, commit, also, exit, shifts },
   );
   await action();
   const result = await root.page().evaluate(() => window.__s6Sample);
@@ -279,11 +286,12 @@ async function lenses(nav, reduced) {
   };
 }
 
-async function chipEffect(root, target, neighbour, action, exit, reduced) {
+async function chipEffect(root, target, neighbour, action, exit, reduced, also = null) {
   const result = await measure(root, action, {
     target,
     neighbour,
     commit: { selector: target },
+    also,
     exit,
     shifts: true,
   });
@@ -349,7 +357,16 @@ async function scopeChips(page, reduced) {
   assert.ok(initial.settled);
   assert.deepEqual(initial.atRest, []);
   const select = await option(page, "Scope", sector);
-  const add = await chipEffect(group, added, existing, () => select.click(), false, reduced);
+  const clearAll = ":scope > [data-motion]:last-child";
+  const add = await chipEffect(
+    group,
+    added,
+    existing,
+    () => select.click(),
+    false,
+    reduced,
+    clearAll,
+  );
   const scoped = group.locator(added);
   await scoped.focus();
   const remove = await chipEffect(
@@ -359,6 +376,7 @@ async function scopeChips(page, reduced) {
     () => scoped.press("Enter"),
     true,
     reduced,
+    clearAll,
   );
   assert.equal(
     await group.locator(existing).evaluate((node) => node === document.activeElement),
@@ -531,21 +549,21 @@ async function mediaProof(page, nav, name, artifacts, reduced) {
   const results = {};
   for (const medium of ["forced-colours", "print"]) {
     const printing = medium === "print";
-    if (printing && !reduced) {
-      await monitor.click();
-      const flight = await page.waitForFunction(
-        (selector) => {
-          const node = document.querySelector(selector);
-          const value = node && getComputedStyle(node).transform;
-          return value && value !== "none" && !new DOMMatrixReadOnly(value).isIdentity;
-        },
-        `${navSelector} ${marker}`,
-        { timeout: 1500 },
-      );
-      await flight.dispose();
-    }
-    await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
+    let flight = null;
     try {
+      if (printing && !reduced) {
+        await monitor.click();
+        flight = await page.waitForFunction(
+          (selector) => {
+            const node = document.querySelector(selector);
+            const value = node && getComputedStyle(node).transform;
+            return value && value !== "none" && !new DOMMatrixReadOnly(value).isIdentity;
+          },
+          `${navSelector} ${marker}`,
+          { timeout: 1500 },
+        );
+      }
+      await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
       const selected = current.locator("[data-motion]");
       const neighbour = printing && !reduced ? button(nav, "Screener") : monitor;
       if (printing) {
@@ -584,6 +602,7 @@ async function mediaProof(page, nav, name, artifacts, reduced) {
       results[medium] = { ratio, capture, midAnimation: printing && !reduced };
     } finally {
       await page.emulateMedia({ media: "screen", forcedColors: "none" });
+      if (flight) await flight.dispose();
     }
   }
   return results;
