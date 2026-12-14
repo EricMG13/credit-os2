@@ -405,7 +405,7 @@ def pathway_method(
     if not phases and selected(module, pathway) is None:
         return None
     sections = _scoped_sections(module, pathway, phases)
-    return method_text(module, pathway, phases), [
+    return method_text(module, pathway, phases, reduced=True), [
         (name, method_heading(name, body)) for name, body in sections
     ]
 
@@ -1072,7 +1072,7 @@ def current_method() -> tuple[MethodText, MethodHeadings]:
     )
 
     def text(module: str) -> str | None:
-        return method_text(module) if module in METHODS else None
+        return method_text(module, reduced=True) if module in METHODS else None
 
     def headings(module: str) -> list[tuple[str, str]]:
         sections = method_sections(module) if module in METHODS else []
