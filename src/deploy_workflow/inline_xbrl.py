@@ -224,13 +224,7 @@ def period_lines(document: Document) -> tuple[str, ...]:
     """Citable exact source dates, attached after the visible text without moving its lines."""
     return tuple(
         f"XBRL context {c.context_id}; entity {c.entity}; scheme {c.scheme}; "
-        + (
-            f"duration {c.start.isoformat()} through {c.end.isoformat()}"
-            if c.start and c.end
-            else f"instant {c.instant.isoformat()}"
-            if c.instant
-            else "period unspecified"
-        )
-        for c in document.contexts.values()
-        if not c.dimensional
+        + (f"duration {c.start.isoformat()} through {c.end.isoformat()}" if c.start and c.end
+           else f"instant {c.instant.isoformat()}" if c.instant else "period unspecified")
+        for c in document.contexts.values() if not c.dimensional
     )

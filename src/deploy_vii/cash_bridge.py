@@ -49,7 +49,9 @@ def cash_bridge_issues(book: FinancialBook) -> tuple[str, ...]:
                     f"Cash adjustment requires a source FX/perimeter detail: {bridge_id} {line_id}"
                 )
             elif statement_dimensions(book, line).kind != "monetary":
-                issues.append(f"Cash adjustment requires monetary quantity: {bridge_id} {line_id}")
+                issues.append(
+                    f"Cash adjustment requires monetary quantity: {bridge_id} {line_id}"
+                )
             elif statement_dimensions(book, line).scale != book.unit:
                 issues.append(
                     f"Cash adjustment quantity scale differs from book: {bridge_id} {line_id}"

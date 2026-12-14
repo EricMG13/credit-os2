@@ -189,9 +189,9 @@ def exact_period_issues(pack: PreparedPack, review: SourceContextReview) -> tupl
         if source is None:
             continue
         dates = {
-            ("historical_duration", m[2], m[3]) if m[1] else ("period_end", None, m[5])
-            for span in source.spans
-            for line in span.text.splitlines()
+            ("historical_duration", m[2], m[3]) if m[1]
+            else ("period_end", None, m[5])
+            for span in source.spans for line in span.text.splitlines()
             if (m := pattern.fullmatch(line)) is not None
         }
         if not dates:
@@ -199,15 +199,11 @@ def exact_period_issues(pack: PreparedPack, review: SourceContextReview) -> tupl
         for scope in assessment.scopes:
             if scope.period_kind not in STATED_KINDS:
                 continue
-            value = (
-                scope.period_kind,
-                scope.start_date.isoformat() if scope.start_date else None,
-                scope.end_date.isoformat() if scope.end_date else None,
-            )
+            value = (scope.period_kind,
+                     scope.start_date.isoformat() if scope.start_date else None,
+                     scope.end_date.isoformat() if scope.end_date else None)
             if value not in dates:
-                issues.append(
-                    f"Use exact source XBRL dates: {assessment.source_id} {scope.scope_id}"
-                )
+                issues.append(f"Use exact source XBRL dates: {assessment.source_id} {scope.scope_id}")
     return tuple(issues)
 
 

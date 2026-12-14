@@ -42,7 +42,9 @@ def statement_view(pack: PreparedPack, financial: FinancialReview, book_id: str)
         ("T4.6", "BS", "Balance sheet"),
     ):
         periods = tuple(
-            p for p in history.periods if statement == "BS" or p.period_type != "PERIOD_END"
+            p
+            for p in history.periods
+            if statement == "BS" or p.period_type != "PERIOD_END"
         )
         if not periods:
             # A genuinely empty source register still has an explicit value column.

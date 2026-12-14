@@ -196,7 +196,9 @@ def _cp1_retained_step_outcome(
     """
     prior_steps = attempt.steps[:index]
     prior_repairs = tuple(
-        repair for repair in attempt.step_repairs if chain_steps.index(repair.step_id) < index
+        repair
+        for repair in attempt.step_repairs
+        if chain_steps.index(repair.step_id) < index
     )
     prior_attempt = attempt.model_copy(
         update={

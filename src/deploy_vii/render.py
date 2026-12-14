@@ -207,7 +207,9 @@ def render(view: View, report: ReportView | None = None) -> str:
     data = json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(",", ":")).replace(
         "<", "\\u003c"
     )
-    logo = base64.b64encode(assets.joinpath("brand", "symbol.svg").read_bytes()).decode()
+    logo = base64.b64encode(
+        assets.joinpath("brand", "symbol.svg").read_bytes()
+    ).decode()
     css = (
         assets.joinpath("tokens.css").read_text()
         + font_css
