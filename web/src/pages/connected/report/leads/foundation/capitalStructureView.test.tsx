@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEntry } from "../../../publishedReport";
 import { CapitalStructureView, capitalStructureLines } from "../../CapitalStructureView";
@@ -169,4 +169,113 @@ describe("CapitalStructureView reconciling lines, omitted units, and Facility re
     const rankingCell = within(tlRow).getByText("Senior secured").closest("td");
     expect(rankingCell?.className).toContain("whitespace-nowrap");
   });
+});
+
+it("bounds coupon and long ranking cells while keeping short ranks on one line", () => {
+  const cols = "Instrument|Principal|Currency|Coupon or Margin|Maturity|Ranking";
+  const longRank = "Senior secured on the principal facilities and subordinated on other assets";
+  const rows = [
+    `Term Loan A|1194|USD|Term SOFR + 175|2031-03-13|${longRank}`,
+    "Term Loan B|800|USD|Term SOFR + 200|2032-03-13|Senior secured",
+  ].join("\n");
+  renderCapStructure(entry("CP-1", [], [sec("T4.18 Debt instruments", 10, cols, rows)]));
+
+  const table = within(screen.getByRole("region", { name: "Multi-basis capital structure table" }));
+  expect(table.getByRole("cell", { name: "Term SOFR + 175" })).toHaveClass(
+    "max-w-64",
+    "wrap-anywhere",
+  );
+  expect(table.getByRole("cell", { name: longRank })).toHaveClass(
+    "min-w-40",
+    "max-w-64",
+    "wrap-anywhere",
+  );
+  expect(table.getByRole("cell", { name: "Senior secured" })).toHaveClass("whitespace-nowrap");
+});
+
+it("renders Liquidity as one string with one trace button carrying Cash and Undrawn context when sourced from different lines", () => {
+  const base = entry(
+    "CP-1",
+    [],
+    [
+      sec(
+        "T4.18 Debt instruments",
+        10,
+        "Instrument|Principal|Currency|Coupon or Margin|Maturity|Ranking",
+        "Term Loan B|600|USD|SOFR + 325|2029-06-30|First lien",
+      ),
+      sec(
+        "Net debt data",
+        20,
+        "Period|Gross debt|Cash|Net debt|Reporting unit|Basis and limitation",
+        "FY2025|600|150|450|US$m|Balance sheet cash.",
+      ),
+      sec(
+        "Coverage data",
+        30,
+        "Field|Period|Value|Unit|Basis",
+        "undrawn committed facilities|FY2025|200|US$m|Revolving credit facility notes.",
+      ),
+    ],
+  );
+  const cp1: OutputEntry = { ...base, output: { ...base.output, sha256: "1".repeat(64) } };
+  renderCapStructure(cp1);
+
+  expect(screen.getByText("Cash $150m · Undrawn $200m")).toBeVisible();
+  const liquidityItem = screen.getByText("Liquidity").closest("div");
+  expect(liquidityItem).not.toBeNull();
+  const liqScope = within(liquidityItem as HTMLElement);
+  expect(liqScope.getAllByRole("button")).toHaveLength(1);
+  const liquidityButton = liqScope.getByRole("button", { name: "Show sources for Liquidity" });
+
+  const cashRow = screen.getByRole("row", { name: /^Cash/ });
+  expect(within(cashRow).getByRole("button", { name: "Show sources for Cash" })).toBeVisible();
+
+  fireEvent.click(liquidityButton);
+  const dialog = screen.getByRole("dialog", { name: "Sources for Liquidity" });
+  const pane = within(dialog);
+  expect(pane.getByText("Cash $150m · Undrawn $200m")).toBeVisible();
+  expect(pane.getByText("$150m")).toBeVisible();
+  expect(pane.getByText("$200m")).toBeVisible();
+  expect(pane.getByText("Revolving credit facility notes.")).toBeVisible();
+  expect(pane.getByText("Balance sheet cash.")).toBeVisible();
+  expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-33$/),
+  );
+});
+
+it("merges Cash basis and source references into Liquidity trace without duplicating identical strings", () => {
+  const base = entry(
+    "CP-1",
+    [],
+    [
+      sec(
+        "T4.18 Debt instruments",
+        10,
+        "Instrument|Principal|Currency|Coupon or Margin|Maturity|Ranking",
+        "Term Loan B|600|USD|SOFR + 325|2029-06-30|First lien",
+      ),
+      sec(
+        "Net debt data",
+        20,
+        "Period|Gross debt|Cash|Net debt|Reporting unit|Basis and limitation|Source|Evidence",
+        "FY2025|600|150|450|US$m|Balance sheet cash excludes restricted cash.|annual.pdf, p. 45|cash-note.pdf, p. 2",
+      ),
+      sec(
+        "Coverage data",
+        30,
+        "Field|Period|Value|Unit|Basis|Source",
+        "undrawn committed facilities|FY2025|200|US$m|Revolving credit facility notes.|annual.pdf, p. 45",
+      ),
+    ],
+  );
+  const cp1: OutputEntry = { ...base, output: { ...base.output, sha256: "1".repeat(64) } };
+  renderCapStructure(cp1);
+  fireEvent.click(screen.getByRole("button", { name: "Show sources for Liquidity" }));
+  const pane = within(screen.getByRole("dialog", { name: "Sources for Liquidity" }));
+  expect(pane.getByText("Balance sheet cash excludes restricted cash.")).toBeVisible();
+  expect(pane.getByText("Revolving credit facility notes.")).toBeVisible();
+  expect(pane.getAllByText("annual.pdf, p. 45")).toHaveLength(1);
+  expect(pane.getByText("cash-note.pdf, p. 2")).toBeVisible();
 });
