@@ -227,6 +227,9 @@ def _dpi(page: PageObject) -> int:
     return int(min(300, OCR_MAX_PIXELS * 72 / longest)) if longest > 0 else 300
 
 
+_PERCENT = re.compile(r"(?<![\d.,])(\d+(?:\.\d+)?) ?%")
+
+
 def _substantive(text: str) -> bool:
     """At least one line holds both an ASCII letter and a digit (a blank page does not)."""
     return any(
@@ -270,14 +273,18 @@ class _Ocr:
     def image_page(self, locator: str, number: int, page: PageObject) -> tuple[str | None, str]:
         """A page that is mostly an image: the OCR text to add (None when none) and the page's
         limitation, which it carries either way."""
-        text, detail = self._read(locator, number, page)
+        text, detail = self._read(locator, number, page, image=True)
         if text is None:
             return None, f"{IMAGE_PAGE}; {detail}"
         self.added_pages.append(locator)
         return text, f"{OCR_ADDED} {detail}"
 
-    def _read(self, locator: str, number: int, page: PageObject) -> tuple[str | None, str]:
-        """The OCR text and `(tesseract X); verify ...`, or None and why no text was kept."""
+    def _read(
+        self, locator: str, number: int, page: PageObject, *, image: bool = False
+    ) -> tuple[str | None, str]:
+        """The OCR text and `(tesseract X); verify ...`, or None and why no text was kept. On an
+        image page a percentage above 100 is also flagged: a chart's 100% has been read as 400%.
+        """
         if self._available is None:
             self._available = bool(shutil.which("pdftoppm") and shutil.which("tesseract"))
             if not self._available:
@@ -303,6 +310,8 @@ class _Ocr:
             return None, OCR_FOUND_NOTHING
         note = f"(tesseract {self.version}); verify against the original"
         warnings = ocr_numeric_warnings(text)
+        if image and any(float(found) > 100 for found in _PERCENT.findall(text)):
+            warnings = (*warnings, "percent-over-100")
         if warnings:
             LOGGER.warning(
                 "OCR numeric verification warning for %s: %s", locator, ", ".join(warnings)
@@ -351,38 +360,55 @@ def _has_form_xobject(page: PageObject) -> bool:
         return True
 
 
-def _largest_image(resources: Any, depth: int = 0) -> int:
-    """Pixels (/Width x /Height) of the largest image XObject in `resources`, looking into Form
-    XObjects up to 4 levels deep. Read from the image dictionaries; no image is decoded."""
+_DRAWN = re.compile(rb"/([^\s/\[\]()<>{}%]+)\s*Do\b")
+
+
+def _pixels(image: Mapping[str, Any]) -> int:
+    """/Width x /Height of an image XObject; 0 when either is not a number."""
+    width, height = _deref(image.get("/Width")), _deref(image.get("/Height"))
+    if isinstance(width, (int, float)) and isinstance(height, (int, float)):
+        return int(width) * int(height)
+    return 0
+
+
+def _largest_image(resources: Any, content: bytes, seen: set[int]) -> int:
+    """Pixels of the largest image XObject that `content` draws (`/Name Do`), looking into the
+    Form XObjects it draws; each form is searched once (`seen`). Read from the image
+    dictionaries: no image is decoded."""
     xobjects = _deref(resources.get("/XObject")) if isinstance(resources, Mapping) else None
     if not isinstance(xobjects, Mapping):
         return 0
     largest = 0
-    for value in xobjects.values():
-        entry = _deref(value)
-        if not isinstance(entry, Mapping):
+    for name in {match.decode("latin-1") for match in _DRAWN.findall(content)}:
+        entry = _deref(xobjects.get(f"/{name}"))
+        if not isinstance(entry, Mapping) or id(entry) in seen:
             continue
+        seen.add(id(entry))
         subtype = _deref(entry.get("/Subtype"))
         if subtype == "/Image":
-            pixels = int(_deref(entry.get("/Width", 0))) * int(_deref(entry.get("/Height", 0)))
-            largest = max(largest, pixels)
-        elif subtype == "/Form" and depth < 4:
-            largest = max(largest, _largest_image(_deref(entry.get("/Resources")), depth + 1))
+            largest = max(largest, _pixels(entry))
+        elif subtype == "/Form" and hasattr(entry, "get_data"):
+            # A form without its own resources uses those of the content that draws it.
+            inner = _deref(entry.get("/Resources")) or resources
+            largest = max(largest, _largest_image(inner, entry.get_data(), seen))
     return largest
 
 
 def _mostly_image(text: str, page: PageObject) -> bool:
-    """True when the page has fewer than `OCR_TEXT_LIMIT` visible characters of text and an image
-    of at least `OCR_IMAGE_PIXELS` pixels. A page whose images cannot be inspected is not one:
-    it keeps its text as before, and the failure is logged."""
+    """True when the page has fewer than `OCR_TEXT_LIMIT` visible characters of text and draws
+    an image of at least `OCR_IMAGE_PIXELS` pixels. A page whose images cannot be inspected is
+    not one: it keeps its text as before, and the failure is logged."""
     if sum(not char.isspace() for char in text) >= OCR_TEXT_LIMIT:
         return False
     try:
+        content = page.get_contents()
+        if content is None:
+            return False
         get_inherited = getattr(page, "get_inherited", None)
         resources = _deref(
             get_inherited("/Resources") if callable(get_inherited) else page.get("/Resources")
         )
-        return _largest_image(resources) >= OCR_IMAGE_PIXELS
+        return _largest_image(resources, content.get_data(), set()) >= OCR_IMAGE_PIXELS
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError, PyPdfError) as error:
         name = type(error).__name__
         LOGGER.warning("Image inspection failed; page not OCR'd: %s: %s", name, error)

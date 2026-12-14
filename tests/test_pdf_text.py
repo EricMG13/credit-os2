@@ -1362,6 +1362,133 @@ def test_image_inside_a_form_xobject_counts(monkeypatch: pytest.MonkeyPatch) -> 
     assert calls == [1]
 
 
+def test_image_page_flags_a_percentage_above_100_and_keeps_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A chart's 100% has been read as 400%: the figure stays, the limitation warns."""
+    raw = _blank_image_pdf(1000, 700)
+    misread = "Holdco Limited\nOpco GmbH 400%   Finco S.A. 100.0 %\n"
+    _mock_ocr(monkeypatch, misread)
+    result = preparation.pdf_content(raw)
+    assert result.spans[0].text.endswith(misread)
+    assert (result.coverage[0].limitation or "").endswith(
+        "verify against the original; numeric OCR warning (percent-over-100)"
+    )
+
+    _mock_ocr(monkeypatch, CHART_OCR)  # 100% and 75% only
+    assert "numeric OCR warning" not in (preparation.pdf_content(raw).coverage[0].limitation or "")
+
+
+def _form(draws: bytes, resources: DictionaryObject) -> DecodedStreamObject:
+    form = DecodedStreamObject()
+    form.set_data(draws)
+    form.update(
+        {
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Form"),
+            NameObject("/BBox"): ArrayObject([NumberObject(v) for v in (0, 0, 612, 792)]),
+            NameObject("/Resources"): resources,
+        }
+    )
+    return form
+
+
+def test_image_search_visits_each_form_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """12 forms, each drawing all 12 through one shared resources dictionary: the search must
+    not walk every path (about 12 ** 5 visits)."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(612, 792)
+    resources = DictionaryObject()
+    shared = writer._add_object(resources)
+    names = [f"/Fm{i}" for i in range(12)]
+    draws = " ".join(f"{name} Do" for name in names).encode("ascii")
+    forms = DictionaryObject(
+        {NameObject(name): writer._add_object(_form(draws, shared)) for name in names}
+    )
+    resources[NameObject("/XObject")] = forms
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    resources[NameObject("/Font")] = DictionaryObject({NameObject("/F1"): font})
+    page[NameObject("/Resources")] = shared
+    content = DecodedStreamObject()
+    content.set_data(draws + b" " + _text_stream(FOOTER))
+    page[NameObject("/Contents")] = writer._add_object(content)
+    out = io.BytesIO()
+    writer.write(out)
+
+    visits = 0
+    search = preparation._largest_image
+
+    def counting(*args: Any) -> int:
+        nonlocal visits
+        visits += 1
+        return search(*args)
+
+    monkeypatch.setattr(preparation, "_largest_image", counting)
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    preparation.pdf_content(out.getvalue())
+    assert calls == []
+    assert visits <= 13
+
+
+def test_large_image_the_page_does_not_draw_does_not_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Producers share one resources dictionary across pages: a divider page lists the chart
+    image of another page but draws only its footer."""
+    raw = _blank_image_pdf(1000, 700)
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
+    page = writer.pages[0]
+    page.replace_contents(
+        DecodedStreamObject.initialize_from_dictionary(
+            {"__streamdata__": _text_stream(FOOTER, y=30)}
+        )
+    )
+    out = io.BytesIO()
+    writer.write(out)
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    result = preparation.pdf_content(out.getvalue())
+    assert calls == []
+    assert result.coverage[0].limitation is None
+
+
+def test_malformed_image_size_does_not_hide_a_valid_large_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _blank_image_pdf(1000, 700)
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
+    page = writer.pages[0]
+    bad = DecodedStreamObject()
+    bad.set_data(b"\xff")
+    bad.update(
+        {
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Image"),
+            NameObject("/Width"): NameObject("/Wide"),
+            NameObject("/Height"): NumberObject(1),
+        }
+    )
+    xobjects = page["/Resources"]["/XObject"]
+    xobjects[NameObject("/Bad")] = writer._add_object(bad)
+    content = page.get_contents()
+    assert content is not None
+    page.replace_contents(
+        DecodedStreamObject.initialize_from_dictionary(
+            {"__streamdata__": b"q 1 0 0 1 0 0 cm /Bad Do Q " + content.get_data()}
+        )
+    )
+    out = io.BytesIO()
+    writer.write(out)
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    preparation.pdf_content(out.getvalue())
+    assert calls == [1]
+
+
 def _raster(tmp_path: Path, lines: list[str]) -> tuple[bytes, int, int]:
     """Words and numbers drawn as pixels: a text PDF rendered to an 8-bit grey PGM."""
     stream = b" ".join(

@@ -49,8 +49,9 @@ per document (`OCR_PAGE_CAP`):
     header or page number holds well under 100 (a chart page's footer measured 35); a page of
     running text holds thousands;
   - an image of at least 250,000 pixels, for example 500 × 500 (`OCR_IMAGE_PIXELS`), counted
-    from the image's own width and height and looked for inside Form XObjects too. Logos, icons
-    and signatures are smaller; a chart or scan drawn across most of a page is larger.
+    from the image's own width and height. Only images the page draws count, including those
+    inside the Form XObjects it draws, not every image its resources list. Logos, icons and
+    signatures are smaller; a chart or scan drawn across most of a page is larger.
 
   The page keeps its own text unchanged. OCR text is added after it under the line
   `[OCR text: read from the image on this page; verify against the original]`, and the
@@ -58,6 +59,10 @@ per document (`OCR_PAGE_CAP`):
   page cap, fails or finds nothing, the page keeps only its own text, and its limitation says
   the page is mostly an image, so a chart or diagram may be missing from the text and the
   original should be checked. OCR of a chart gives many of the names but few of the links or
-  ownership percentages, so check the original either way.
+  ownership percentages, and has read a chart's 100% as 400%, so check the original either
+  way. On these pages a percentage above 100 adds `percent-over-100` to the numeric OCR
+  warning; the figure itself is kept as read.
 
-Every other page gives the same text as before.
+Every other page gives the same text as before. Both cases share the 20-page cap, so in a
+document with many pages that are mostly an image, a later page with no text layer can now
+reach the cap where it was read before.
