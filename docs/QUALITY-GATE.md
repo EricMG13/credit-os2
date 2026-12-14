@@ -187,9 +187,11 @@ npm --prefix web test
   (`tests/test_signal_*.py`) run there with the web dependencies installed (`npm --prefix web ci`),
   because each snapshot they build is read by the real React reader; under `CI=true` a missing
   reader fails the test instead of skipping it. The connected
-  application's gates from `web/package.json` run in `web-checks` (lint, format, types, unused code,
-  duplication, the build, the script tests, the browser proof) and in four parallel `web-tests`
-  shards (the component tests). The `web` job, "connected application (lint, types, tests, build)",
+  application's gates from `web/package.json` run in `web-static` (lint, format, types, unused code,
+  duplication, the build, the script tests), in `web-browser` (the browser proofs, one job each for
+  Chrome and Edge, each building the application it proves) and in four parallel `web-tests`
+  shards (the component tests). "connected application checks (lint, types, build, browser)"
+  passes only when the static job and both browser jobs did. The `web` job, "connected application (lint, types, tests, build)",
   passes only when all of them did and the merged coverage meets the threshold. The pinned Fallow check verifies that
   the Coverage source is in its file list before running `dead-code --root web`.
   Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
@@ -205,6 +207,7 @@ npm --prefix web test
   fast tests, for the Signal reader check). A failure there that is not in
   `tests/known-failures.txt` is new.
 - `npm --prefix web run proof:connected` exercises the synthetic desktop workflow.
-  Pass `-- --include-mobile` to include the narrower diagnostic checks.
+  Pass `-- --include-mobile` to include the narrower diagnostic checks. It drives Chrome and Edge;
+  `CREDIT_OS_PROOF_BROWSER=chrome` or `msedge` names one, as each CI browser job does.
 - Paid provider runs are never part of CI. They are an explicit command with a ruling
   (`docs/COPILOT.md`, `README.md`).
