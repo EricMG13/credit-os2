@@ -3851,7 +3851,7 @@ class HandoffExecutor:
                 if notify_failed is not None:
                     failed.add_note(f"overrun notification failed: {type(notify_failed).__name__}")
             return noted, overrun, failed
-        self._known_failed(task, overrun, f"{reply.kind}; overrun=True")
+        self._known_failed(task, overrun, f"{reply.kind}; overrun=True", certain=True)
         return noted, overrun, None
 
     def _not_sent(self, task: HandoffTask, turn: int) -> tuple[str, ...]:
@@ -3886,12 +3886,16 @@ class HandoffExecutor:
         return self._not_sent(task, turn)
 
     @staticmethod
-    def _known_failed(task: HandoffTask, known: bool, what: str) -> None:
+    def _known_failed(task: HandoffTask, known: bool, what: str, *, certain: bool = False) -> None:
         """An exchange is known to end the module's run (``_turn`` raises at its end). CP-OS is
         told at once, before the reply is priced, settled and logged, so that no other module
-        starts or begins a call meanwhile; the failure CP-OS raises is the one ``_turn`` raises."""
+        starts or begins a call meanwhile; the failure CP-OS raises is the one ``_turn`` raises.
+        ``certain``: the call's stop of the ledger is certain (an overrun, or a charge that
+        cannot be known), so the report is a ``LedgerStop``, which halts every module in flight
+        at its next call before the ledger itself shows the stop; any other is a plain failure."""
         if known:
-            task.failed(RuntimeError(f"cpos_live_stopped: {what}"))
+            message = f"cpos_live_stopped: {what}"
+            task.failed(LedgerStop(message) if certain else RuntimeError(message))
 
     def _turn(
         self, task: HandoffTask, folder: Path, digest: str, index: int, request: TurnRequest
@@ -3945,7 +3949,9 @@ class HandoffExecutor:
                 time.time(),
                 message=self._fault_text(exc),
             )
-        self._known_failed(task, reply.kind != "ok", reply.kind)
+        self._known_failed(
+            task, reply.kind != "ok", reply.kind, certain=reply.kind == "sent_unknown"
+        )
         reply = self._fresh(reply)
         received, failure = _caught(partial(self._receive, reply))
         fault: str | None = None  # one line, for the stop message
@@ -3962,7 +3968,12 @@ class HandoffExecutor:
         actual = _charge(reply, priced, turn, search_hold)
         fault_class = reply.error_class if reply.kind != "ok" else "BadTurn"  # as loop.py
         # an ``ok`` reply that cannot be used ends the run too
-        self._known_failed(task, turn is None or actual is None, f"{reply.kind}; charge={actual}")
+        self._known_failed(
+            task,
+            turn is None or actual is None,
+            f"{reply.kind}; charge={actual}",
+            certain=actual is None and reply.kind != "not_sent",
+        )
         noted, overrun, authority_failure = self._settle_and_verify(
             task, (folder, index, call_id), reply, actual
         )

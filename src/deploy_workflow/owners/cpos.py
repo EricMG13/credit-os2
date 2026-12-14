@@ -1037,7 +1037,10 @@ class _Board:
     def report(self, module_id: str, error: Exception) -> None:
         """A module's thread says its run has failed, before it cleans up after itself. The
         scheduler, which reads the reports with the board held before each start, starts nothing;
-        a revocation also halts every module at its next call."""
+        a revocation, or a call that stopped the ledger, also halts every module at its next
+        call. A plain failure halts none (R5)."""
+        from deploy_workflow.model.handoff import LedgerStop  # handoff imports this module
+
         with self._changed:
             seen = self.failed.get(module_id)
             # a revocation replaces an earlier plain error of the module, never the reverse
@@ -1048,6 +1051,8 @@ class _Board:
                 self.failed[module_id] = error
             if isinstance(error, SignalAuthorityRevoked):
                 self.halt("a Signal authority revocation was reported")
+            elif isinstance(error, (LedgerStop, OverrunStop)):
+                self.halt("the run's budget was stopped")
             self._changed.notify_all()
 
     def halt(self, reason: str) -> None:

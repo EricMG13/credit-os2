@@ -3299,11 +3299,23 @@ def test_ak12f_a_reported_ledger_stop_halts_every_module_in_flight_at_its_next_c
     stop, the run's reason the budget's."""
     held, settling, ended = threading.Event(), threading.Event(), threading.Event()
     outcome: list[str] = []
+    proceed = cpos._Board.proceed
+
+    def proceed_noted(board, module_id):
+        try:
+            proceed(board, module_id)
+        except ModuleHalted:
+            if module_id == "CP-1":
+                outcome.append("refused")
+                ended.set()
+            raise
+
+    monkeypatch.setattr(cpos._Board, "proceed", proceed_noted)
 
     def hook(adapter: Priced, module: str, index: int, good: str):
         budget = adapter.executor.budget
         if module == "CP-1A":
-            settle, release = budget.settle, budget.release
+            settle = budget.settle
 
             def settle_later(call_id, actual):
                 if actual is None:  # CP-1A's call, reported but not yet settled
@@ -3311,13 +3323,7 @@ def test_ak12f_a_reported_ledger_stop_halts_every_module_in_flight_at_its_next_c
                     assert ended.wait(WAIT), "CP-1 was neither refused nor sent"
                 return settle(call_id, actual)
 
-            def release_noted(call_id):
-                outcome.append("refused")  # a refused call releases its hold (_last_look)
-                ended.set()
-                return release(call_id)
-
             monkeypatch.setattr(budget, "settle", settle_later)
-            monkeypatch.setattr(budget, "release", release_noted)
             held.set()
             return AdapterReply("sent_unknown", None, None, None, "ConnectionLost", None, 1, 2)
         if module == "CP-1" and index == 0:
