@@ -39,23 +39,24 @@ export interface BentoCardProps {
   /** Draws only on `chart`: widens the card to the full row. A `table` card spans it already, so
    * it takes no button (one would cover its top-right content). Not kept on reload. */
   expandable?: boolean;
-  /** Columns of 12, overriding `size`. For the Coverage layout only: 4, 8 or 12. */
-  span?: 4 | 8 | 12;
+  /** Columns of 12, overriding `size`. Six-column cards pair on desktop. */
+  span?: 4 | 6 | 8 | 12;
   /** Row units in the "terminal" density. */
   rows?: number;
   children: ReactNode;
 }
 
-/** One cell is 3 columns from 1280 px and 4 columns below it. */
+const HALF_ROW = "col-span-12 lg:col-span-6";
 const SIZE_CLASS: Record<BentoSize, string> = {
   metric: "col-span-4 min-[1280px]:col-span-3",
-  list: "col-span-8 min-[1280px]:col-span-6",
-  chart: "col-span-8 min-[1280px]:col-span-6",
+  list: HALF_ROW,
+  chart: HALF_ROW,
   table: "col-span-12",
   prose: "col-span-8 min-[1280px]:col-span-6 row-span-2",
 };
 const SPAN_CLASS = {
   4: "col-span-4",
+  6: HALF_ROW,
   8: "col-span-8",
   12: "col-span-12",
 } as const;
@@ -63,7 +64,7 @@ const EXPANDED = "col-span-12";
 const CARD =
   "relative min-w-0 rounded-ds-lg border border-border-hairline bg-surface-card p-4 shadow-card";
 const EXPAND_BUTTON =
-  "absolute top-2 right-2 inline-flex size-8 cursor-pointer items-center justify-center rounded-ds-xs text-text-secondary outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
+  "absolute top-4 right-4 z-10 inline-flex size-8 cursor-pointer items-center justify-center rounded-ds-xs text-text-secondary outline-focus-ring hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
 
 /** A card in the grid; empty content draws nothing (the empty rule). */
 export function BentoCard({
@@ -81,6 +82,8 @@ export function BentoCard({
   const Icon = expanded ? Minimize01 : Maximize01;
   return (
     <section
+      data-bento-card
+      data-bento-expandable={canExpand || undefined}
       aria-label={title}
       className={cx(CARD, width)}
       style={rows === undefined ? undefined : { gridRow: `span ${String(rows)}` }}

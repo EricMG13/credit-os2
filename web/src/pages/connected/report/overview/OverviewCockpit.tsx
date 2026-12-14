@@ -84,16 +84,16 @@ export function ResourcesRail({ workbookAvailable, options, recommendationReview
   };
   return (
     <nav
-      aria-label="Resources & Downloads"
+      aria-label="Resources & downloads"
       className="grid min-w-0 gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5"
     >
-      <h3 className="text-small font-medium text-text-primary">Resources &amp; Downloads</h3>
+      <h3 className="text-small font-medium text-text-primary">Resources &amp; downloads</h3>
       <ul className="grid min-w-0 divide-y divide-border-hairline">
         {items.map(({ id, name, tag }) => (
           <li key={id || "all"} className="py-1">
             <a href="#deliverables" onClick={onPick(id)} className={LINK}>
               <span>{name}</span>
-              <span className="text-caption text-text-secondary" aria-hidden={!id}>
+              <span className="text-caption text-text-small-strong" aria-hidden={!id}>
                 {tag}
               </span>
             </a>
