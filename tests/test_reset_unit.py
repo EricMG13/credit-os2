@@ -81,9 +81,14 @@ def test_a_states_at_without_a_zone_is_refused_by_all_five_before_anything_happe
     }
     before = snapshot_rows(db)
     for name, call in calls.items():
-        with pytest.raises(store.StoreError, match="timezone"):
-            call()
-        assert not db.in_transaction, name
+        issued: list[str] = []
+        db.set_trace_callback(issued.append)
+        try:
+            with pytest.raises(store.StoreError, match="timezone"):
+                call()
+        finally:
+            db.set_trace_callback(None)
+        assert issued == [], name  # refused before any query or transaction
     assert snapshot_rows(db) == before  # nothing was done before the refusal
 
 
@@ -203,3 +208,13 @@ def test_an_unauthorised_actor_is_refused_as_such_whatever_else_is_wrong(tmp_pat
         with pytest.raises(store.NotAdmin):
             invites.reset_as_admin(db, reader.id, target, now=LATER)
     assert snapshot_rows(db) == before
+
+
+def test_the_directory_shows_which_accounts_are_disabled(tmp_path: Path) -> None:
+    # Mistake caught: the `disabled` key is the same for every account.
+    db = open_store(tmp_path / "s")
+    make_active(db, "Ann Example", "ann@example.org")
+    dee = make_active(db, "Dee Disabled", "dee@example.org")
+    store.disable_account(db, dee.id)
+    shown = {r["display_name"]: r["disabled"] for r in store.account_directory(db)}
+    assert shown == {"Ann Example": False, "Dee Disabled": True}
