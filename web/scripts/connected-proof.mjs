@@ -14,6 +14,7 @@ import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkMotionS5b } from "./motion-proof-s5b.mjs";
 import { checkMotionS7b } from "./motion-proof-s7b.mjs";
 import { checkNoReview, checkS7Review } from "./proof-s7-review.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
@@ -1524,8 +1525,7 @@ async function checkPortfolioEvidence(report, modules, artifacts, channel, page)
   }
   assert.equal(await limits.getByText("2.40%", { exact: true }).count(), 0);
   await report
-    .locator("summary")
-    .filter({ hasText: /^Published exposures and proposals$/u })
+    .getByRole("button", { name: "Published exposures and proposals", exact: true })
     .click();
   const publishedLimits = report.getByRole("table", {
     name: "Published exposures and proposals",
@@ -2595,7 +2595,7 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
-  test(`${brand} S3a expanding proof`, { timeout: 300000 }, async () => {
+  async function expandingProof(slice, check) {
     const resources = new AsyncDisposableStack();
     try {
       const workspace = await mkdtemp(
@@ -2615,10 +2615,11 @@ for (const [channel, brand, envName] of browserCases) {
       const page = await context.newPage();
       page.setDefaultTimeout(15000);
       await page.goto(service.endpoint);
-      const run = await submit(page, `${channel}-s3a`);
-      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s3a`, run);
+      const setupChannel = `${channel}-${slice}`;
+      const run = await submit(page, setupChannel);
+      await waitForFinishedRun(page, service.endpoint, workspace, setupChannel, run);
       await page.close();
-      const s3a = await checkS3aMotion({
+      const result = await check({
         context,
         endpoint: service.endpoint,
         run,
@@ -2627,13 +2628,19 @@ for (const [channel, brand, envName] of browserCases) {
       });
       guard.assertOffline();
       await writeFile(
-        path.join(artifacts, `${channel}-s3a.json`),
-        JSON.stringify({ run, s3a }, null, 2) + "\n",
+        path.join(artifacts, `${setupChannel}.json`),
+        JSON.stringify({ run, [slice]: result }, null, 2) + "\n",
       );
     } finally {
       await resources.disposeAsync();
     }
-  });
+  }
+  test(`${brand} S3a expanding proof`, { timeout: 300000 }, () =>
+    expandingProof("s3a", checkS3aMotion),
+  );
+  test(`${brand} S5b visuals and workbench expanding proof`, { timeout: 300000 }, () =>
+    expandingProof("s5b", checkMotionS5b),
+  );
   test(`${brand} S7b toast and audit records exits proof`, { timeout: 300000 }, async () => {
     const resources = new AsyncDisposableStack();
     try {
