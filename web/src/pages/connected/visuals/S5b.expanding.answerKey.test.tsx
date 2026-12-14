@@ -22,7 +22,7 @@ it.each([
 });
 
 function disclosure(name: string | RegExp, initiallyOpen = false) {
-  const trigger = screen.getByRole("button", { name, exact: true });
+  const trigger = screen.getByRole("button", { name });
   expect(trigger.tagName).toBe("BUTTON");
   const panelId = trigger.getAttribute("aria-controls");
   expect(panelId).toBeTruthy();
@@ -89,8 +89,8 @@ it("keeps published exposures and proposals closed until requested, with the wri
   expect(section.content.queryByRole("table", { name })).toBeNull();
   await section.toggle(true);
   const table = within(section.content.getByRole("table", { name }));
-  expect(table.getByRole("cell", { name: "3.00", exact: true })).toBeVisible();
-  expect(table.getByRole("cell", { name: "Desk mandate", exact: true })).toBeVisible();
+  expect(table.getByRole("cell", { name: "3.00" })).toBeVisible();
+  expect(table.getByRole("cell", { name: "Desk mandate" })).toBeVisible();
   await section.toggle(false);
   expect(section.content.queryByRole("table", { name })).toBeNull();
 });
