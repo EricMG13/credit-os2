@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { latestReported, periodPlace } from "../pages/connected/reportView";
 import { comparePeriodKeys, orderPeriods, parsePeriod, periodKey } from "./periodOrder";
 
 // The hand-written table shared with tests/test_period_order.py. Expected values come from it
@@ -25,7 +26,7 @@ const self = (label: string) => label;
 it("reads every kind of case from the shared table", () => {
   expect(cases.labels).toHaveLength(83);
   expect(cases.unparseable).toHaveLength(52);
-  expect(cases.orders).toHaveLength(15);
+  expect(cases.orders).toHaveLength(18);
 });
 
 describe("parsePeriod", () => {
@@ -99,12 +100,22 @@ describe("parsePeriod", () => {
       end: null,
       span: null,
       priorYtd: true,
+      priorLtm: false,
     });
     expect(parsePeriod("FY2024")).toEqual({
       periodClass: "actual",
       end: [2024, 12, 31],
       span: "year",
       priorYtd: false,
+      priorLtm: false,
+    });
+  });
+
+  it("remembers a prior LTM label", () => {
+    expect(parsePeriod("Prior LTM")).toMatchObject({
+      periodClass: "ltm",
+      priorYtd: false,
+      priorLtm: true,
     });
   });
 });
@@ -164,4 +175,16 @@ describe("comparePeriodKeys", () => {
     expect(comparePeriodKeys(key("FY 2024"), key("FY2024"))).toBe(0);
     expect(comparePeriodKeys(key("Q4 2024"), key("FY2024"))).toBeLessThan(0);
   });
+
+  it("gives undated Prior LTM a distinct key before current LTM", () => {
+    expect(comparePeriodKeys(key("Prior LTM"), key("LTM FY2025"))).toBeLessThan(0);
+    expect(comparePeriodKeys(key("LTM FY2025"), key("LTM"))).toBeLessThan(0);
+  });
 });
+
+it.each(["LTM", "LTM FY2025"])(
+  "selects %s as latest reported with Prior LTM present",
+  (current) => {
+    expect(latestReported([current, "Prior LTM"], periodPlace)?.latest).toBe(current);
+  },
+);

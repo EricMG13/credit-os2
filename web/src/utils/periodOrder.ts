@@ -7,17 +7,18 @@ type PeriodSpan = "date" | "month" | "quarter" | "half" | "year";
 type PeriodEnd = readonly [year: number, month: number, day: number];
 
 /** `end` has a real day only for a label carrying its own date; the others are placed on day 31
- * of their last month. `priorYtd` marks a PYTD label of the ytd class. */
+ * of their last month. The prior flags mark PYTD and Prior LTM labels. */
 export type ParsedPeriod = {
   periodClass: PeriodClass;
   end: PeriodEnd | null;
   span: PeriodSpan | null;
   priorYtd: boolean;
+  priorLtm: boolean;
 };
 
 const CLASS_RANK: Record<PeriodClass, number> = { actual: 0, ytd: 1, ltm: 2, pf: 3, forecast: 4 };
 const SPAN_RANK: Record<PeriodSpan, number> = { date: 0, month: 0, quarter: 1, half: 2, year: 3 };
-// An undated label sorts after every dated one of its class; an undated PYTD before them.
+// Undated PYTD and Prior LTM sort first in their class. Other undated labels sort last.
 const UNDATED_YEAR = 10000;
 
 const PUNCTUATION = /['’(),.:]/g;
@@ -25,6 +26,7 @@ const SEPARATORS = /[ /\-–—_·|]+/g;
 
 const NEXT_TWELVE = /(?<![A-Z])NTM(?![A-Z])/;
 const PRIOR_YTD = /(?<![A-Z])PYTD(?![A-Z])/;
+const PRIOR_LTM = /(?<![A-Z])PRIOR[ -]+(?:LTM|TTM)(?![A-Z])/;
 // Highest class first. A word may touch digits (`LTM2025`), never another letter.
 const CLASS_WORDS: readonly (readonly [PeriodClass, RegExp])[] = [
   [
@@ -166,22 +168,23 @@ export function parsePeriod(label: string): ParsedPeriod | null {
   if (afterPart.replace(QUALIFIERS, " ").replace(SEPARATORS, "") !== "") return null;
   const periodClass = classOf(words, count, year);
   const priorYtd = periodClass === "ytd" && PRIOR_YTD.test(normal);
-  if (day) return { periodClass, end: day, span: "date", priorYtd };
+  const priorLtm = periodClass === "ltm" && PRIOR_LTM.test(normal);
+  if (day) return { periodClass, end: day, span: "date", priorYtd, priorLtm };
   if (year) {
     const [end, span] = endInYear(year.value, month, part, count);
-    return { periodClass, end, span, priorYtd };
+    return { periodClass, end, span, priorYtd, priorLtm };
   }
   // A forecast word alone (`Outlook`, `Target`, `Plan`) names no period; `NTM` is one of its own.
   if (periodClass === "actual" || (periodClass === "forecast" && !NEXT_TWELVE.test(normal)))
     return null;
-  return { periodClass, end: null, span: null, priorYtd };
+  return { periodClass, end: null, span: null, priorYtd, priorLtm };
 }
 
-/** (class, year, month, day, span, PYTD-first) of a label; null when it is unparseable. */
+/** (class, year, month, day, span, afterPrior) of a label; null when it is unparseable. */
 export function periodKey(label: string): readonly number[] | null {
   const parsed = parsePeriod(label);
   if (!parsed) return null;
-  const afterPrior = parsed.priorYtd ? 0 : 1;
+  const afterPrior = parsed.priorYtd || parsed.priorLtm ? 0 : 1;
   const rank = CLASS_RANK[parsed.periodClass];
   if (!parsed.end || !parsed.span) return [rank, UNDATED_YEAR * afterPrior, 0, 0, 0, afterPrior];
   return [rank, ...parsed.end, SPAN_RANK[parsed.span], afterPrior];

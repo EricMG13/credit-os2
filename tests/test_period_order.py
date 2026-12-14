@@ -31,7 +31,7 @@ CASES: dict[str, Any] = json.loads(
 def test_the_shared_table_has_every_kind_of_case() -> None:
     assert len(CASES["labels"]) == 83
     assert len(CASES["unparseable"]) == 52
-    assert len(CASES["orders"]) == 15
+    assert len(CASES["orders"]) == 18
 
 
 @pytest.mark.parametrize("case", CASES["labels"], ids=lambda case: repr(case["label"]))
@@ -146,6 +146,23 @@ def test_a_dated_pytd_sorts_before_a_dated_ytd_on_the_same_end() -> None:
 
     assert ordered == ("PYTD Sep 2025", "YTD Sep 2025")
     assert gaps == ()
+
+
+def test_parse_period_marks_prior_ltm() -> None:
+    parsed = parse_period("Prior LTM")
+
+    assert parsed is not None
+    assert parsed.prior_ltm is True
+    assert parsed.prior_ytd is False
+
+
+def test_undated_prior_ltm_has_a_distinct_key_before_current_ltm() -> None:
+    prior = period_key("Prior LTM")
+    dated = period_key("LTM FY2025")
+    undated = period_key("LTM")
+
+    assert prior is not None and dated is not None and undated is not None
+    assert prior < dated < undated
 
 
 def test_items_are_ordered_by_the_label_the_caller_reads_from_them() -> None:
