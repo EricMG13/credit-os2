@@ -96,20 +96,25 @@ relaunch stops with `cpos_interrupted: response not retained for <module>`:
 repair it the same way as the failed module (a changed instruction gives it a new
 request) or start a new run folder. Nothing is sent or charged twice. A call
 already with the provider is not cut off: it settles and its answer is kept for
-the relaunch, which reuses it without a call. The module that made the call that
-stopped the ledger keeps no answer and is stranded the same way. If that answer
-needs another call, the module is halted there and is stranded too. Under an
-observer stop that answer can also be accepted in this launch, but is not
-announced; after a revocation it is not accepted.
+the relaunch, which reuses it without a call. If that answer needs another call,
+the module is halted there and is stranded too. Under an observer stop that
+answer can also be accepted in this launch, but is not announced; after a
+budget stop it is accepted in this launch if complete; after a revocation it is
+not accepted. The module that made the call that stopped the ledger keeps no
+answer and is stranded the same way.
 
 The adapter serves every call from one loop thread and gives each module its own
 runtime client and session. A completed module's session can remain open while
 its context is being compacted or its runtime is shutting down in the background.
 
-Arithmetic, not a measurement, on the Copilot Sol hold of USD 7.17 per call: cap
-10 allows 1 call at the start and never two together; cap 20 allows 2 calls, two
-together while settled spend is at or below USD 5.66; cap 30 allows 4 calls, at
-or below USD 15.66; cap 50 allows 6 calls, at or below USD 35.66.
+Arithmetic, not a measurement, on the Copilot Sol hold of USD 7.17 per call:
+
+| Cap (USD) | Calls the cap holds at once | Two modules' calls together while settled spend is at or below (USD) |
+| --- | --- | --- |
+| 10 | 1 | never |
+| 20 | 2 | 5.66 |
+| 30 | 4 | 15.66 |
+| 50 | 6 | 35.66 |
 
 More than one module at a time has not been run against a live provider. Not
 checked: several sessions of one run on one seat, the seat's rate limits, and a
