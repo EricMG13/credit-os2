@@ -64,6 +64,7 @@ describe("the file boxes in Everything Submit sends", { timeout: 30000 }, () => 
     choose("Portfolio workbook", WORKBOOK.name);
     choose("Prior decision record", AGREEMENT.name);
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Everything Submit sends/u }));
     const inputs = await screen.findByRole("region", { name: "What will run" });
     const context = within(inputs).getByRole("group", { name: "Context" });
     expect(context).toHaveTextContent(`Management EBITDA bridge${FILING.name}`);

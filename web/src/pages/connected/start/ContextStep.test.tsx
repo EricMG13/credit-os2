@@ -67,26 +67,28 @@ async function toContext(pathway: string, level?: string) {
   await screen.findByRole("heading", { name: "More context" });
 }
 
-/** A section by its title: the disclosure whose summary holds that h3. */
-function section(title: string) {
-  const holder = screen.getByRole("heading", { level: 3, name: title }).closest("details");
-  if (!holder) throw new Error(`No section titled ${title}`);
-  return holder;
-}
-
 function header(title: string) {
-  const summary = section(title).querySelector(":scope > summary");
-  if (!(summary instanceof HTMLElement)) throw new Error(`No summary for ${title}`);
-  return summary;
+  return screen.getByRole("button", {
+    name: (name) => name === title || name.startsWith(title + " "),
+  });
 }
 
-/** The one line a closed section shows under its title. */
-const said = (title: string) => header(title).textContent.replace(title, "");
+function section(title: string) {
+  const panel = document.getElementById(header(title).getAttribute("aria-controls") ?? "");
+  if (!panel) throw new Error("Missing panel for " + title);
+  return panel;
+}
 
+function open(title: string) {
+  fireEvent.click(header(title));
+}
+
+const said = (title: string) => header(title).textContent.replace(title, "").trim();
+
+const titlesInOrder = () =>
+  screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
 const openTitles = () =>
-  [...document.querySelectorAll("details[name='context-section'][open] > summary h3")].map(
-    (node) => node.textContent,
-  );
+  titlesInOrder().filter((title) => header(title).getAttribute("aria-expanded") === "true");
 
 const BASIC_TITLES = [
   "For the research",
@@ -98,18 +100,18 @@ const BASIC_TITLES = [
 ];
 
 describe("the More context step sections", () => {
-  it("draws the sections in order, each closed, its title an h3 in its summary", async () => {
+  it("draws the sections in order, each closed, its title an h3", async () => {
     await toContext("Deep credit assessment");
-    const titles = [...document.querySelectorAll("details[name='context-section'] > summary h3")];
-    expect(titles.map((node) => node.textContent)).toEqual(BASIC_TITLES);
+    expect(titlesInOrder()).toEqual(BASIC_TITLES);
     expect(openTitles()).toEqual([]);
-    for (const title of BASIC_TITLES) expect(header(title).tagName).toBe("SUMMARY");
+    for (const title of BASIC_TITLES) expect(header(title).tagName).toBe("BUTTON");
     expect(screen.getByRole("heading", { level: 2, name: "More context" })).toBeInTheDocument();
     expect(document.querySelector("legend")).toBeNull();
   });
 
   it("puts each control in its section", async () => {
     await toContext("Deep credit assessment");
+    open("For the research");
     const research = within(section("For the research"));
     expect(research.getByLabelText("Anything the analysis should know")).toHaveAttribute(
       "aria-describedby",
@@ -128,10 +130,12 @@ describe("the More context step sections", () => {
       "data-field",
       "legal_documents",
     );
+    open("Ratings, quotes and facilities");
     const deal = within(section("Ratings, quotes and facilities"));
     for (const name of ["Ratings", "Observed quotes", "Facilities and deal terms"])
       expect(deal.getByRole("region", { name })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 4, name: "Ratings" })).toBeInTheDocument();
+    open("Issuer details");
     const issuer = within(section("Issuer details"));
     for (const name of [
       "Borrower (legal entity)",
@@ -148,19 +152,16 @@ describe("the More context step sections", () => {
     expect(issuer.queryByRole("checkbox", { name: "Listed equity" })).toBeNull();
   });
 
-  it("opens a section from its summary and closes it again; all share one accordion name", async () => {
+  it("opens and closes each section from its button with one section open at a time", async () => {
     await toContext("Deep credit assessment");
-    const holders = [...document.querySelectorAll("details")].filter(
-      (node) => node.querySelector(":scope > summary h3") !== null,
-    );
-    expect(holders).toHaveLength(BASIC_TITLES.length);
-    // The shared name is what makes the browser keep one open at a time (jsdom does not).
-    for (const node of holders) expect(node).toHaveAttribute("name", "context-section");
+    expect(titlesInOrder()).toHaveLength(BASIC_TITLES.length);
     expect(screen.getByLabelText("Anything the analysis should know")).not.toBeVisible();
     fireEvent.click(header("For the research"));
     expect(openTitles()).toEqual(["For the research"]);
     expect(screen.getByLabelText("Anything the analysis should know")).toBeVisible();
-    fireEvent.click(header("For the research"));
+    open("Dates and periods");
+    expect(openTitles()).toEqual(["Dates and periods"]);
+    fireEvent.click(header("Dates and periods"));
     expect(openTitles()).toEqual([]);
   });
 
@@ -178,6 +179,7 @@ describe("the More context step sections", () => {
     fireEvent.change(screen.getByLabelText("Anything the analysis should know"), {
       target: { value: "Check the 2028 maturities." },
     });
+    open("For the research");
     const questions = within(screen.getByRole("region", { name: "Research questions" }));
     fireEvent.click(questions.getByRole("button", { name: "Add research question" }));
     expect(said("For the research")).toBe("Note given · 1 question row, not filled");
@@ -199,6 +201,7 @@ describe("the More context step sections", () => {
     fireEvent.change(screen.getByLabelText("Portfolio workbook"), { target: { value: file.name } });
     expect(said("Files with a role")).toBe(`Portfolio workbook: ${file.name}`);
 
+    open("Ratings, quotes and facilities");
     const ratings = within(screen.getByRole("region", { name: "Ratings" }));
     fireEvent.click(ratings.getByRole("button", { name: "Add rating" }));
     fireEvent.change(ratings.getByLabelText(/^Agency/), { target: { value: "Moody's" } });
@@ -278,8 +281,7 @@ describe("the More context step sections", () => {
     const files = within(section("Files with a role"));
     for (const name of ["Management EBITDA bridge", "Portfolio workbook", "Prior decision record"])
       expect(files.getByLabelText(name)).toBeInTheDocument();
-    const titles = [...document.querySelectorAll("details[name='context-section'] > summary h3")];
-    expect(titles.map((node) => node.textContent)).toEqual([
+    expect(titlesInOrder()).toEqual([
       ...BASIC_TITLES,
       "Valuation and peers",
       "Module options",
@@ -298,6 +300,7 @@ describe("the More context step sections", () => {
       "Relative value mode: Let the module decide (default) · Deep Debate off",
     );
     expect(said("Scenario assumptions")).toBe("None pinned");
+    open("Model and modules");
     const model = within(section("Model and modules"));
     for (const name of ["Model", "Reasoning effort", "Turns per module"])
       expect(model.getByLabelText(name)).toBeInTheDocument();

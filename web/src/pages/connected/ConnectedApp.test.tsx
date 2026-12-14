@@ -17,10 +17,38 @@ import {
   advanceToContext,
   approve,
   confirmSynthetic,
-  reviewSheet,
   sentSummary,
   cascade,
 } from "./ConnectedApp.support";
+
+function openSection(name: RegExp) {
+  const closed = screen.queryByRole("button", { name, expanded: false });
+  if (closed) fireEvent.click(closed);
+}
+
+async function reviewSheet(
+  summary: Parameters<typeof testingFetch>[0],
+  mode: "live" | "synthetic" = "synthetic",
+) {
+  testingFetch(
+    summary,
+    undefined,
+    mode === "live"
+      ? {
+          "/connected/context": {
+            ...context,
+            run: { ...context.run, case_kind: "public" },
+            submission_caps_usd: submissionCaps,
+          },
+        }
+      : {},
+  );
+  render(<ConnectedApp path="/start" mode={mode} />);
+  await review();
+  await screen.findByRole("button", { name: /^Submit/ });
+  fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
+  return screen.getByRole("region", { name: "What will run" });
+}
 
 describe("connected run start", () => {
   it("has four steps and no approval before the review", async () => {
@@ -140,6 +168,7 @@ describe("connected run start", () => {
     expect(screen.getByText("21 base modules", { exact: true })).toBeVisible();
     chooseControl("Run form level", "advanced");
     advanceToContext();
+    openSection(/^Model and modules\b/u);
     expect(screen.queryByRole("checkbox", { name: "Cash flow model" })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Source readiness" }));
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
@@ -379,6 +408,7 @@ describe("connected run start", () => {
     approve();
     await confirmSynthetic(submit);
     expect(await screen.findByRole("alert")).toHaveTextContent("Submitting again is safe");
+    openSection(/^Everything Submit sends\b/u);
     expect(screen.getByRole("button", { name: "Edit issuer and documents" })).toBeDisabled();
     await confirmSynthetic(submit);
     await vi.waitFor(() => {
@@ -514,7 +544,9 @@ describe("connected run start", () => {
     // Below Advanced the fixed model, effort and turns are sent too, so the sheet shows them.
     expect(screen.getByText("Turns per module")).toBeInTheDocument();
     expect(screen.getByText("Model and effort")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     expect(screen.queryByRole("button", { name: "Edit inputs" })).toBeNull();
+    openSection(/^Everything Submit sends\b/u);
     fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
     expect(screen.getByRole("heading", { name: "Purpose" })).toHaveFocus();
   });
@@ -528,6 +560,7 @@ describe("connected run start", () => {
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const sheet = screen.getByRole("region", { name: "What will run" });
     expect(sheet).toHaveTextContent("Synthetic test case");
     expect(sheet).toHaveTextContent("GPT Sol · Balanced");
@@ -544,6 +577,7 @@ describe("connected run start", () => {
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const sheet = screen.getByRole("region", { name: "What will run" });
     expect(within(sheet).getByText("Form level")).toBeInTheDocument();
     expect(within(sheet).queryByText("Model and effort")).toBeNull();
@@ -778,6 +812,7 @@ describe("connected run start", () => {
     await advanceToPurpose();
     chooseControl("Market view", "primary");
     advanceToContext();
+    openSection(/^Ratings, quotes and facilities\b/u);
     fireEvent.click(screen.getByRole("button", { name: "Add facility" }));
     fireEvent.change(screen.getByLabelText("Facility ID"), { target: { value: "TL-B" } });
     fireEvent.change(screen.getByLabelText("Tenor (years)"), { target: { value: "7" } });
@@ -998,6 +1033,7 @@ describe("connected run start", () => {
     expect(screen.getByRole("checkbox", { name: /Approve:/ })).toBeDisabled();
     fireEvent.click(limit);
     expect(screen.getByRole("checkbox", { name: /Approve:/ })).toBeEnabled();
+    openSection(/^Everything Submit sends\b/u);
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-09-30" } });
     typeName();
@@ -1072,13 +1108,16 @@ describe("connected run start", () => {
     chooseControl("Run form level", "advanced");
     advanceToContext();
     fireEvent.change(screen.getByLabelText("Peer source"), { target: { value: "none" } });
+    openSection(/^Scenario assumptions\b/u);
     fireEvent.click(screen.getByRole("checkbox", { name: "Pin Downside" }));
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     await screen.findByRole("heading", { name: "Purpose" });
     chooseControl("Run form level", "basic");
     advanceToContext();
+    openSection(/^Ratings, quotes and facilities\b/u);
     expect(screen.getByRole("button", { name: "Add rating" })).toBeInTheDocument();
     expect(screen.getByLabelText("Peer source")).toHaveValue("none");
+    openSection(/^Scenario assumptions\b/u);
     expect(screen.getByRole("checkbox", { name: "Pin Downside" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Pin Liquidity" })).not.toBeChecked();
   });
@@ -1089,6 +1128,7 @@ describe("connected run start", () => {
     await fillInputs();
     await advanceToPurpose();
     advanceToContext();
+    openSection(/^Ratings, quotes and facilities\b/u);
     expect(screen.getByRole("button", { name: "Add rating" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Peer source")).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Pin Downside" })).toBeNull();
