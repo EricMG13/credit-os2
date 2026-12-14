@@ -4,7 +4,7 @@ import { STATED_GAP_EXACT } from "../statedGap";
 import type { Refuse, SourceTable } from "./visualData";
 
 const MAP = ["From", "Relationship", "Edge type", "To", "Evidence"];
-const STANDARD = { width: 176, height: 68, column: 332, row: 118, pad: 20 };
+const STANDARD = { width: 176, height: 68, column: 332, row: 118, pad: 24 };
 const COMPACT = { width: 132, height: 64, column: 186, row: 88, pad: 12 };
 const DASHES = [undefined, "7 4", "3 4", "10 4 2 4"];
 const STRESS_TYPES = new Map<string, number>([
@@ -51,12 +51,11 @@ function sized(edges: Edge[], box: Box): Box {
 
 /** Minimum horizontal box when `scrollWhenWide` is active so labels stay spacious. */
 function scrollableBox(edges: Edge[], base: Box): Box {
-  const wide = {
+  return sized(edges, {
     ...base,
-    width: Math.max(base.width, SCROLL_MIN_NODE),
-    column: Math.max(base.column, Math.max(base.width, SCROLL_MIN_NODE) + SCROLL_MIN_GAP),
-  };
-  return sized(edges, wide);
+    width: SCROLL_MIN_NODE,
+    column: SCROLL_MIN_NODE + SCROLL_MIN_GAP,
+  });
 }
 
 /** The box the map is drawn with in `avail` px: the standard one where it fits, else narrower. */
@@ -65,11 +64,6 @@ function fitted(edges: Edge[], base: Box, avail: number, scrollWhenWide?: boolea
   if (natural.width <= avail) return sized(edges, base);
   const columns = natural.columns;
   if (columns < 2) return null;
-  if (scrollWhenWide) {
-    const minScrollWidth =
-      base.pad * 2 + columns * SCROLL_MIN_NODE + (columns - 1) * SCROLL_MIN_GAP;
-    if (avail < minScrollWidth) return scrollableBox(edges, base);
-  }
   const width = Math.floor((avail - base.pad * 2 - (columns - 1) * MIN_GAP) / columns);
   if (width < MIN_NODE) return scrollWhenWide ? scrollableBox(edges, base) : null;
   const narrow = { ...base, width: Math.min(base.width, width) };
@@ -422,10 +416,12 @@ function EdgeFigure({
     routes.push({ edge, index, route: { path: spec.path, x: badge.x, y: badge.y } });
   }
 
+  const drawingHeight = Math.max(height + arcs * 30, maxBottom);
   const svg = !listed && (
     <svg
       width={width}
-      height={Math.max(height + arcs * 30, maxBottom)}
+      height={drawingHeight}
+      viewBox={`0 0 ${String(width)} ${String(drawingHeight)}`}
       className="block max-w-none"
       role="img"
       aria-label="Directed relationship graph. The connection key gives the exact wording."
@@ -491,7 +487,7 @@ function EdgeFigure({
 
   const needsScroll = Boolean(scrollWhenWide && svg && width > avail);
   return (
-    <div className="@container grid grid-cols-1 gap-4">
+    <div className="@container grid min-w-0 grid-cols-1 gap-4">
       {svg &&
         (needsScroll ? (
           <div
@@ -509,7 +505,7 @@ function EdgeFigure({
       {compactKey && !listed && (
         <ul
           aria-label="Edge types"
-          className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-secondary"
+          className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-small-strong"
         >
           {types.map((type, index) => (
             <li key={type} className="flex items-center gap-1.5">
@@ -528,7 +524,7 @@ function EdgeFigure({
       )}
       <ol
         aria-label="Connection key"
-        className={`grid list-decimal gap-x-8 gap-y-2 pl-5 text-small ${compactKey ? "@2xl:grid-cols-2" : ""}`}
+        className={`grid list-decimal gap-x-8 gap-y-2 pl-5 text-small wrap-anywhere ${compactKey ? "@2xl:grid-cols-2" : ""}`}
       >
         {edges.map(({ from, relationship, type, to, evidence }, index) => (
           <li key={index}>
@@ -537,9 +533,10 @@ function EdgeFigure({
                 <strong>{from}</strong> → <strong>{to}</strong> · {type}
               </p>
             )}
-            <p className="text-text-secondary">
+            <p className="text-text-small-strong">
               {relationship}
-              {compactKey ? ` · ${type}` : evidenceInDrawer ? "" : ` · ${evidence}`}
+              {compactKey && !listed && ` · ${type}`}
+              {!compactKey && !evidenceInDrawer && evidence && ` · ${evidence}`}
             </p>
           </li>
         ))}

@@ -21,6 +21,11 @@ import {
   latestRun,
 } from "./ConnectedApp.support";
 
+function openSection(name: RegExp) {
+  const closed = screen.queryByRole("button", { name, expanded: false });
+  if (closed) fireEvent.click(closed);
+}
+
 describe("connected run start: the analyst note's refusal", () => {
   const PIPE =
     "contains a pipe character, a line feed or a carriage return, which a dossier table cell cannot hold.";
@@ -33,6 +38,7 @@ describe("connected run start: the analyst note's refusal", () => {
     await advanceToPurpose();
     advanceToContext();
     if (rows) {
+      openSection(/^For the research\b/u);
       fireEvent.click(await screen.findByRole("button", { name: "Add research question" }));
       fireEvent.change(await screen.findByLabelText("Question"), {
         target: { value: "How is leverage trending" },
@@ -168,6 +174,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
     steps.more?.();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     return { sheet: screen.getByRole("region", { name: "What will run" }), fetchMock };
   }
 
@@ -176,6 +183,10 @@ describe("connected run start: the review sheet shows every input Submit sends",
   }
   const region = (name: string) => screen.getByRole("region", { name });
   function addRow(section: string, button: string, values: Record<string, string>) {
+    if (section === "Research questions") openSection(/^For the research\b/u);
+    if (["Facilities and deal terms", "Observed quotes", "Ratings"].includes(section))
+      openSection(/^Ratings, quotes and facilities\b/u);
+    if (section === "Peers") openSection(/^Valuation and peers\b/u);
     fireEvent.click(within(region(section)).getByRole("button", { name: button }));
     for (const [name, value] of Object.entries(values)) pick(name, value, region(section));
   }
@@ -239,9 +250,11 @@ describe("connected run start: the review sheet shows every input Submit sends",
   };
   const chooseModuleOptions = () => {
     pick("Relative value mode", "clo_screening");
+    openSection(/^Module options\b/u);
     fireEvent.click(screen.getByRole("checkbox", { name: "Deep Debate" }));
   };
   const pinDownsideAndRates = () => {
+    openSection(/^Scenario assumptions\b/u);
     fireEvent.click(screen.getByRole("checkbox", { name: "Pin Downside" }));
     pick("EBITDA decline (%)", "20", region("Downside"));
     pick("Interest increase (%)", "15", region("Downside"));
@@ -608,6 +621,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
       advanced: true,
       summary: { ...plan, modules: run },
       more: () => {
+        openSection(/^Model and modules\b/u);
         fireEvent.click(screen.getByRole("checkbox", { name: "Committee decision" }));
       },
     });

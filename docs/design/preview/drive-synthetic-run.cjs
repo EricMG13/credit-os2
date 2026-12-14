@@ -17,7 +17,7 @@ const ORIGIN = process.env.PREVIEW_ORIGIN || 'http://127.0.0.1:8765';
  await page.getByRole('radio',{name:'Full credit assessment',...x}).waitFor();
  await page.getByRole('button',{name:'Continue to context',...x}).click();
  // More context is an accordion of closed sections, one open at a time: open each before its fields.
- const openSection=(name)=>page.getByRole('heading',{level:3,name,...x}).click();
+ const openSection=(name)=>page.getByRole('button',{name:new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&')}(?:\\s|$)`,'u')}).click();
  await openSection('For the research');
  await page.getByLabel(/Anything the analysis should know/u).fill('Check the 2028 maturities.\nInclude refinancing risk.');
  await openSection('Files with a role');

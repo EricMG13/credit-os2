@@ -68,16 +68,16 @@ describe("CP-3 W-09: compact quote-empty rows and collapse shared missing-quote 
       expect(dl.querySelector("dd")?.textContent.trim()).toBe("–");
     }
 
-    // Strictly preserves BucketChip, ViewChips, and <details>Why</details> with chevron cue inside InstrumentMatrix.
+    // Keep BucketChip, ViewChips and the Why disclosure's chevron cue inside InstrumentMatrix.
     const matrixList = within(matrix).getByRole("list");
     expect(within(matrixList).getAllByText("Neutral")).toHaveLength(2);
     expect(within(matrixList).getAllByText("Requires More Work")).toHaveLength(1);
-    const whys = Array.from(matrix.querySelectorAll("summary")).filter((s) =>
+    const whys = Array.from(matrix.querySelectorAll("button[aria-expanded]")).filter((s) =>
       s.textContent.trim().startsWith("Why"),
     );
     expect(whys).toHaveLength(4);
-    for (const summary of whys) {
-      expect(summary.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    for (const trigger of whys) {
+      expect(trigger.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     }
   });
 

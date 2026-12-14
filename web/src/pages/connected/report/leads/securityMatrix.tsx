@@ -1,6 +1,7 @@
-import { ChevronDown, InfoCircle } from "@untitledui/icons";
+import { InfoCircle } from "@untitledui/icons";
 import { useContext } from "react";
 import { Badge } from "@/components/base/badges/badges";
+import { Expanding } from "@/components/kit/Expanding";
 import { StatusChip, recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
 import { TraceCitations } from "@/pages/library/parts/TraceCitations";
 import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
@@ -626,18 +627,20 @@ export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: nu
               )}
               <ViewChips views={views} />
               {rationale && (
-                <details className="group min-w-0">
-                  <summary className="inline-flex min-h-8 w-fit cursor-pointer list-none items-center gap-1 rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
-                    Why<span className="sr-only"> {name}</span>
-                    <ChevronDown
-                      aria-hidden="true"
-                      className="size-4 shrink-0 text-current motion-safe:transition-transform group-open:rotate-180"
-                    />
-                  </summary>
+                <Expanding
+                  className="min-w-0"
+                  summary={
+                    <>
+                      {"Why "}
+                      <span className="sr-only"> {name}</span>
+                    </>
+                  }
+                  triggerClassName="min-h-8 focus-visible:outline-focus"
+                >
                   <div className="pt-1">
                     <DecisionRationale text={rationale} />
                   </div>
-                </details>
+                </Expanding>
               )}
             </li>
           );
