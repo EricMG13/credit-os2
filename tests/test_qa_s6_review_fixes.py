@@ -32,6 +32,10 @@ REPAID_LIMIT = (
     "Term Loan A is repaid at maturity 2027-09-30 (FY2027), as the forward credit model "
     "states; that year bears a full year's interest."
 )
+EXPIRY_GAP = (
+    "Revolving Credit Facility: Financial foundation's debt table has no row of that name, "
+    "so its balance, undrawn amount and fixed rate were not checked."
+)
 MISSING_BASE_UNDRAWN = {"amount": None, "reason": "CP-1 states no base undrawn commitment."}
 
 
@@ -40,7 +44,7 @@ def test_expiry_before_forecast_is_refused(maturity: str) -> None:
     with pytest.raises(ValueError, match=rf"{REVOLVER}.*before the first forecast year") as error:
         _exact(_with(2, maturity=maturity))
     assert str(error.value) == (
-        f"facility Revolving Credit Facility states `expires` at maturity {maturity}, "
+        f"CP-2G: facility Revolving Credit Facility states `expires` at maturity {maturity}, "
         "before the first forecast year. Leave it out of `facilities`; if `base.undrawn` "
         "still counts it, state that operand as missing, with that reason."
     )
@@ -72,7 +76,7 @@ def test_repayment_before_forecast_names_the_affected_operands(
             _with(0, maturity="2026-03-31", balance=balance, undrawn=undrawn), cp1=_cp1(extra=(20,))
         )
     assert str(error.value) == (
-        "facility Term Loan A states `repaid` at maturity 2026-03-31, before the first "
+        "CP-2G: facility Term Loan A states `repaid` at maturity 2026-03-31, before the first "
         f"forecast year. Leave it out of `facilities`; if {affected} still counts it, "
         "state that operand as missing, with that reason."
     )
@@ -93,9 +97,11 @@ def test_legacy_negative_base_undrawn_is_carried() -> None:
     assert _reference(exact, "undrawn") == [-10, -10, -10]
 
 
-def test_expiry_requires_positive_undrawn() -> None:
-    with pytest.raises(ValueError, match=rf"{REVOLVER}.*undrawn"):
-        _exact(_with(2, undrawn="0"))
+def test_expiry_accepts_zero_undrawn_and_removes_none() -> None:
+    """D1010: `expires` no longer needs an amount above 0. A stated 0 removes nothing: the
+    revolver's undrawn 50 stays at base undrawn 50 in every year (hand: 50 - 0 = 50)."""
+    exact = _exact(_with(2, undrawn="0"))
+    assert _reference(exact, "undrawn") == [50, 50, 50]
 
 
 @pytest.mark.parametrize(
@@ -111,7 +117,16 @@ def test_expiry_requires_positive_undrawn() -> None:
             [50, 50, 50],
             [277, 104, 246],
         ),
-        ("0", "", False, [50, 50, 50], [277, 104, 246]),
+        (
+            "0",
+            (
+                " The forward credit model states nothing undrawn for it, "
+                "so none is removed from accessible liquidity."
+            ),
+            False,
+            [50, 50, 50],
+            [277, 104, 246],
+        ),
         (
             "20",
             " Its undrawn 20 leaves accessible liquidity from the end of FY2027.",
@@ -140,32 +155,42 @@ def test_repaid_facility_limits_and_liquidity(
     facilities[2]["undrawn"] = "30"
     base = {"undrawn": MISSING_BASE_UNDRAWN} if use_missing_base else {}
     exact = _exact(facilities, cp1=_cp1(extra=(20, 30)), **base)
-    assert _limits_naming(exact, TERM_LOAN) == [REPAID_LIMIT + limit_suffix]
+    terms = (
+        "balance and fixed rate" if undrawn is None else "balance, undrawn amount and fixed rate"
+    )
+    gap = (
+        "Term Loan A: Financial foundation's debt table has no row of that name, "
+        f"so its {terms} were not checked."
+    )
+    assert _limits_naming(exact, TERM_LOAN) == [REPAID_LIMIT + limit_suffix, gap]
     assert _reference(exact, "undrawn") == expected_undrawn
     assert _reference(exact, "liquidity") == expected_liquidity
 
 
-@pytest.mark.parametrize(
-    ("scale", "divided"), [(1, ""), (1000, ", in USD millions after dividing by scale 1000")]
-)
-def test_undrawn_cap_counts_surviving_facilities_when_a_commitment_leaves(
-    scale: int, divided: str
-) -> None:
+@pytest.mark.parametrize("scale", [1, 1000])
+def test_undrawn_total_counts_only_the_facilities_that_leave(scale: int) -> None:
+    """D1010: Revolver B stays (`refinanced`, 30) and is not totalled. The revolver that expires
+    states 55: 55 > 50 + 2 x 0.5 = 51, refused in the block's unit (55 and 50, times the scale,
+    no dividing words). Stated 50 it is accepted: 50 - 50 = 0 from the second year, and the
+    liquidity is the reference key's (cash 54 + 0, 196 + 0)."""
     facilities = _facilities(scale)
     facilities.append(
         _facility("Revolver B", 0, "4.000", "2029-09-30", scale, treatment="refinanced", undrawn=30)
     )
-    with pytest.raises(ValueError, match="stated facility undrawn") as error:
-        _exact(facilities, k=scale, cp1=_cp1(scale, extra=(20, 30)))
+    facilities[2]["undrawn"] = str(55 * scale)
+    with pytest.raises(ValueError) as error:
+        _exact(facilities, k=scale, cp1=_cp1(scale, extra=(55, 30)))
     assert str(error.value) == (
-        f"CP-2G: stated facility undrawn amounts total 80, more than base undrawn 50{divided}. "
-        "State each facility's own amount, or null for one that base undrawn does not count."
+        f"CP-2G: the facilities that leave have undrawn amounts totalling {55 * scale}, more "
+        f"than base undrawn {50 * scale}. Write the amount CP-1 gives as available for each, "
+        "after letters of credit and other limits, or null where it gives none or base undrawn "
+        "does not count the facility."
     )
 
-    facilities[2]["undrawn"] = str(20 * scale)
-    exact = _exact(facilities, k=scale, cp1=_cp1(scale, extra=(20, 30)))
-    assert _reference(exact, "undrawn") == [50, 30, 30]
-    assert _reference(exact, "liquidity") == [277, 84, 226]
+    facilities[2]["undrawn"] = str(50 * scale)
+    exact = _exact(facilities, k=scale, cp1=_cp1(scale, extra=(55, 30)))
+    assert _reference(exact, "undrawn") == [50, 0, 0]
+    assert _reference(exact, "liquidity") == [277, 54, 196]
 
 
 @pytest.mark.parametrize(
@@ -186,7 +211,8 @@ def test_expiry_limit_uses_undrawn_in_published_millions() -> None:
         (
             "Revolving Credit Facility expires on 2027-09-30; its undrawn 50 leaves accessible "
             "liquidity from the end of FY2027."
-        )
+        ),
+        EXPIRY_GAP,
     ]
 
 
@@ -196,7 +222,8 @@ def test_expiry_limit_when_base_undrawn_is_missing() -> None:
         (
             "Revolving Credit Facility expires on 2027-09-30. Its undrawn 50 is not deducted, "
             "because the base undrawn is not stated."
-        )
+        ),
+        EXPIRY_GAP,
     ]
 
 
@@ -221,13 +248,14 @@ def test_shortened_facility_instructions() -> None:
     assert FACILITY_TREATMENT_RULE == (
         "\n\nCP-2G facility treatment contract v1. Every `facilities` row states `treatment` "
         "at `maturity`: `repaid` (that year, full year's interest), `refinanced` "
-        "(carried) or `expires` (`balance` 0, `undrawn` > 0). `undrawn` is the row's own CP-1 "
-        "undrawn amount, never the total, in the block's unit, else null. A `repaid` or `expires` "
-        "row's leaves liquidity at that year-end; all rows' then sum to at most `base.undrawn`. "
+        "(carried) or `expires` (`balance` 0). `undrawn` is the amount CP-1 gives as available "
+        "for that facility, after letters of credit and other limits, in the block's unit; "
+        "null if CP-1 gives none or `base.undrawn` does not count it. A `repaid` or `expires` "
+        "row's leaves liquidity at that year-end; those rows' sum to at most `base.undrawn`. "
         "Omit such a row maturing before the forecast; if `base.debt` or `base.undrawn` still "
         "counts it, state that operand missing."
     )
-    assert len(FACILITY_TREATMENT_RULE) == 538
+    assert len(FACILITY_TREATMENT_RULE) == 614  # D1010: counted on the text above
     assert '"annual_amortisation", "maturity", "treatment", "undrawn"}' in FORECAST_BLOCK
     assert "`maturity` is YYYY-MM-DD. A row's `balance` is its drawn principal." in FORECAST_BLOCK
     assert "Leave out a facility with no CP-1 maturity" in FORECAST_BLOCK

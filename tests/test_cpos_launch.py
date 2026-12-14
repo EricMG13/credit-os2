@@ -2059,6 +2059,11 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # (all the added text in Lite); the pathways that send CP-2G grow by 1,710 in all.
 # lite_credit_assessment: 732,545 to 732,940; credit_snapshot: 1,690,793 to 1,692,503;
 # covenant_refinancing: 1,182,204 to 1,183,914; distressed_restructuring: 1,218,564 to 1,220,274.
+# 2026-12-14 (QA root cause S6d, #676): its reworded CP-2G sentence is 5 characters shorter, in all
+# three: credit_snapshot 1,690,788; covenant_refinancing 1,182,199;
+# distressed_restructuring 1,218,559.
+# 2026-12-14 (#662 with #676 and #661 below it), measured together: credit_snapshot
+# 1,692,498; covenant_refinancing 1,183,909; distressed_restructuring 1,220,269; Lite 732,940.
 INSTRUCTION_BUDGET = {
     "credit_screening": 366_643,
     "deep_credit_assessment": 1_903_059,
@@ -2066,9 +2071,9 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 732_940,
-    "credit_snapshot": 1_692_503,
-    "covenant_refinancing": 1_183_914,
-    "distressed_restructuring": 1_220_274,
+    "credit_snapshot": 1_692_498,
+    "covenant_refinancing": 1_183_909,
+    "distressed_restructuring": 1_220_269,
     "earnings_update": 694_918,
     "portfolio_decision": 977_692,
     "relative_value": 1_122_277,
