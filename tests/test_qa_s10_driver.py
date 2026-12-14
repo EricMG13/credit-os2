@@ -88,3 +88,22 @@ def test_approved_preset_with_cp8_is_refused_naming_prior_none(extra):
 
     with pytest.raises(ValueError, match="--prior none"):
         _launcher_options(["--config", "host", *extra])
+
+
+def test_s3_reads_the_scored_attempts_own_method_checks(tmp_path):
+    import importlib.util
+    import shutil
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "qa_signature_scan_s10", Path(__file__).parents[1] / "tools/qa_signature_scan.py"
+    )
+    scan = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scan)
+    run = tmp_path / "run"
+    shutil.copytree(Path(__file__).parent / "fixtures/qa_root_cause/scan/run", run)
+    before = scan.scan_run(run)["CP-2"]["S3_method_checks"]
+    own = next(run.glob("requests/CP-2/*/*.method-checks.json"))
+    stray = own.with_name("9.method-checks.json")
+    stray.write_text(json.dumps({"checks": [{"status": "not checked"}]}), encoding="utf-8")
+    assert scan.scan_run(run)["CP-2"]["S3_method_checks"] == before
