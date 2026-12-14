@@ -2039,32 +2039,30 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,115,274 to 1,116,133.
 # 2026-12-14 (QA root cause S4, D-S4-10: carry contract paragraph): measured on the merged code,
 # +245 for each module that carries it; Deep and custom retain their ceilings.
-# 2026-12-14 (S10 brackets and S10 wording), measured on the merge with main (PR 725): the voice
-# bullet is 250 characters in every module; the Coverage data list now prints Name: unit and adds
-# a one-sentence name rule, so a module with Coverage data grows by more. Limits are the totals:
-# credit_screening: 365,645 to 365,740 (+95).
-# credit_snapshot: 1,680,011 to 1,685,784 (+5,773).
-# covenant_refinancing: 1,174,500 to 1,178,596 (+4,096).
-# distressed_restructuring: 1,211,089 to 1,215,539 (+4,450).
-# earnings_update: 690,951 to 693,625 (+2,674).
-# lite_credit_assessment: 727,347 to 730,477 (+3,130).
-# portfolio_decision: 973,116 to 976,123 (+3,007).
-# relative_value: 1,115,274 to 1,119,251 (+3,977).
-# short_snapshot: 167,977 to 168,822 (+845).
+# 2026-12-14 (S10 brackets and wording), measured on the merge with the S4 follow-up (f079d0b65):
+# credit_screening: 365,130 to 366,475 (+1,345).
+# lite_credit_assessment: 729,062 to 732,192 (+3,130).
+# credit_snapshot: 1,684,055 to 1,689,824 (+5,769).
+# covenant_refinancing: 1,177,319 to 1,181,411 (+4,092).
+# distressed_restructuring: 1,213,294 to 1,217,740 (+4,446).
+# earnings_update: 691,931 to 694,605 (+2,674).
+# portfolio_decision: 974,341 to 977,348 (+3,007).
+# relative_value: 1,117,848 to 1,121,825 (+3,977).
+# short_snapshot: 168,222 to 169,067 (+845).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 365_130,
+    "credit_screening": 366_475,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 729_062,
-    "credit_snapshot": 1_684_055,
-    "covenant_refinancing": 1_177_319,
-    "distressed_restructuring": 1_213_294,
-    "earnings_update": 691_931,
-    "portfolio_decision": 974_341,
-    "relative_value": 1_117_848,
-    "short_snapshot": 168_222,
+    "lite_credit_assessment": 732_192,
+    "credit_snapshot": 1_689_824,
+    "covenant_refinancing": 1_181_411,
+    "distressed_restructuring": 1_217_740,
+    "earnings_update": 694_605,
+    "portfolio_decision": 977_348,
+    "relative_value": 1_121_825,
+    "short_snapshot": 169_067,
 }
 
 
@@ -2840,12 +2838,10 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # recomputed for both changes. The constant keeps its name.
 # S5 (QA root cause): instruction replacements, reader headings and scope guidance for CP-4.
 # S4 (QA root cause): carry contract paragraph (D-S4-10).
-# 2026-12-14 (S10 brackets): a bullet on negative and bracketed figures added to _VOICE_HEAD;
-# the digest was recomputed, and without that one bullet the text hashes to the previous value.
-# S10 wording: the Coverage data list prints Name: unit plus one sentence; without the bullet,
-# that sentence and the old `Name (unit)` list, the text hashes to the value before both changes.
+# 2026-12-14 (S10 brackets and wording): a voice bullet and a Coverage name rule, and CP-4's blocker
+# names lose their backticks; without those changes the text hashes to the S4 value 2c4240b0...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "2c4240b0255821b1269d219c848b13023ec097d97cc0db47c66b661cfe944963"
+    "f9fbccae00c451bd617b32bb5e700a5ab293751c4b4fbcc6b1fd72732218dc46"
 )
 
 
