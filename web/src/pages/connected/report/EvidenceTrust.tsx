@@ -180,7 +180,7 @@ export function EvidenceTrust({
                   ? "None recomputed"
                   : "No checks run",
             },
-            ...(present ? [{ label: "columns present", value: String(present) }] : []),
+            ...(present ? [{ label: "Columns present", value: String(present) }] : []),
           ]}
         />
         {unlocated > 0 && (

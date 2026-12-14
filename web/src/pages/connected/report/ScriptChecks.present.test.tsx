@@ -83,6 +83,6 @@ it.each([
 ])("separates column presence from check totals for %j", (statuses, passed) => {
   show(recordOf(statuses.map((status, i) => check(status, `T1.${String(i + 1)}`))), "trust/CP-1");
   const strip = within(screen.getByLabelText("Check totals"));
-  expect(strip.getByText("checks passed").parentElement?.textContent).toContain(passed);
-  expect(strip.getByText("columns present").nextElementSibling).toHaveTextContent(/^2$/);
+  expect(strip.getByText("Checks passed").parentElement?.textContent).toContain(passed);
+  expect(strip.getByText("Columns present").nextElementSibling).toHaveTextContent(/^2$/);
 });
