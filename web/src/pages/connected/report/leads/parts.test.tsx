@@ -295,15 +295,18 @@ it("puts the Figure / Table switch in the tile head and the table in a named, fo
 });
 
 it("keeps a disclosed table closed until asked, in the same named region", () => {
-  const { container } = render(
+  render(
     <Disclosure
       label="Hedge terms"
       table={{ head: ["Hedge", "Notional"], rows: [{ label: "Swap", cells: ["USD 300m"] }] }}
     />,
   );
-  const details = container.querySelector("details");
-  expect(details).not.toHaveAttribute("open");
-  expect(details?.querySelector("summary")).toHaveTextContent("Hedge terms");
+  const trigger = screen.getByRole("button", { name: "Hedge terms", exact: true });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(document.getElementById(trigger.getAttribute("aria-controls") ?? "")).toHaveAttribute(
+    "hidden",
+    "until-found",
+  );
   expect(screen.getByRole("region", { name: "Hedge terms table", hidden: true })).toBeTruthy();
 });
 
@@ -555,14 +558,15 @@ it("shows a long lane's first three dated rows and keeps the rest behind a discl
     relevance: "",
     line: 10 + at,
   }));
-  const { container } = render(<DatedList label="Hedge dates" events={events} />);
+  render(<DatedList label="Hedge dates" events={events} />);
   expect(
     within(screen.getByRole("list", { name: "Hedge dates" })).getAllByRole("listitem"),
   ).toHaveLength(3);
-  const more = container.querySelector("details");
-  expect(more).not.toHaveAttribute("open");
-  expect(within(more as HTMLElement).getByText("Show the other 2 dated rows")).toBeInTheDocument();
-  expect(within(more as HTMLElement).getByText("Event 5")).toBeInTheDocument();
+  const more = screen.getByRole("button", { name: "Show the other 2 dated rows", exact: true });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  const panel = document.getElementById(more.getAttribute("aria-controls") ?? "");
+  expect(panel).toHaveAttribute("hidden", "until-found");
+  expect(panel).toHaveTextContent("Event 5");
 });
 
 it("keeps a lane of four rows whole", () => {
@@ -580,6 +584,7 @@ it("keeps a lane of four rows whole", () => {
     within(screen.getByRole("list", { name: "Funding dates" })).getAllByRole("listitem"),
   ).toHaveLength(4);
   expect(container.querySelector("details")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Show the other \d+ dated rows$/ })).toBeNull();
 });
 
 // Review 4, Q6: a date never breaks, and the trace stays near its row's text.
@@ -686,7 +691,7 @@ it("opens the folded rows when an axis mark names one of them", () => {
       to: Date.parse("2026-09-30T00:00:00Z"),
     })),
   ];
-  const { container } = render(
+  render(
     <LaneTile
       lane={{ state: "ready", events, unplaced: [], line: 9 }}
       span={12}
@@ -695,18 +700,21 @@ it("opens the folded rows when an axis mark names one of them", () => {
       href={(line) => `#evidence/run/${String(line)}`}
     />,
   );
-  const more = container.querySelector("details");
-  expect(more).not.toHaveAttribute("open");
+  const more = screen.getByRole("button", { name: "Show the other 2 dated rows", exact: true });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  const panel = document.getElementById(more.getAttribute("aria-controls") ?? "");
+  expect(panel).toHaveAttribute("hidden", "until-found");
   fireEvent.click(
     within(screen.getByTestId("event-axis")).getByRole("button", { name: /^Event 5,/ }),
   );
-  expect(more).toHaveAttribute("open");
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(panel).not.toHaveAttribute("hidden");
   expect(
-    within(more as HTMLElement)
+    within(panel as HTMLElement)
       .getByText("Event 5")
       .closest("li"),
   ).toHaveFocus();
-  expect(more).toHaveClass("motion-none");
+  expect(panel).toHaveAttribute("data-motion", "");
 });
 
 it("lays named values key above value when asked, for long keys", () => {
