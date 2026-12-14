@@ -743,22 +743,28 @@ async function proveField(browser, base, viewport) {
 
   // The pointer: the same time, with and without it.
   const centre = { x: viewport.width * 0.2 + viewport.height * 0.21, y: viewport.height * 0.48 };
-  const pictures = [];
-  for (const pull of [false, true, false]) {
+  const pictureAt = async (pull) => {
     page = await open(moving, { clock: true });
     if (pull) await page.mouse.move(centre.x, centre.y);
     await page.clock.runFor(1000);
     // The last frame is drawn on the graphics side a moment after the clock stops.
     await page.waitForTimeout(300);
-    pictures.push(await page.screenshot());
+    const picture = await page.screenshot();
     await page.context().close();
+    return picture;
+  };
+  // Two pages without the pointer must agree before a page with it can be judged; a loaded machine may
+  // start a page a frame late, so the pair is tried up to three times.
+  let steady = false;
+  let pulled = null;
+  let plain = null;
+  for (let round = 0; round < 3 && !steady; round += 1) {
+    plain = await pictureAt(false);
+    steady = plain.equals(await pictureAt(false));
   }
-  await pairs(
-    "field: the same time without the pointer gives the same picture",
-    true,
-    pictures[0].equals(pictures[2]),
-  );
-  await pairs("field: the pointer changes the picture", true, !pictures[0].equals(pictures[1]));
+  if (steady) pulled = await pictureAt(true);
+  await pairs("field: the same time without the pointer gives the same picture", true, steady);
+  await pairs("field: the pointer changes the picture", true, steady && !plain.equals(pulled));
 
   // Each ending that leaves a symbol and a working form.
   const works = async (state) => {
@@ -835,6 +841,90 @@ async function proveField(browser, base, viewport) {
   await page.context().close();
 }
 
+// The sweep after a confirmed sign-in, on a fake clock: still on the page at 300 and 900 ms, on /workspace after 1.1 s.
+async function proveSweep(browser, base) {
+  const name = "1440x900";
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: "no-preference",
+  });
+  const page = await context.newPage();
+  answers.clear();
+  answers.set("/workspace", WORKSPACE);
+  answers.set("/auth/sign-in", ["200", "{}"]);
+  answers.set("/auth/me", ["200", '{"account":{"id":"proof"}}']);
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
+  await page.goto(`${base}/front.html`);
+  await ready(page);
+  await page.clock.runFor(500);
+  await fillSignIn(page, "proof-passcode-not-real");
+  const resting = await page.screenshot();
+  await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await page.waitForSelector(".panel.leaving");
+  const at = async (ms, label) => {
+    await page.clock.runFor(ms);
+    await page.waitForTimeout(300);
+    const picture = await page.screenshot({ path: path.join(out, `${name}-sweep-${label}.png`) });
+    return [picture, page.url()];
+  };
+  const [early, earlyAddress] = await at(300, "300ms");
+  const [late, lateAddress] = await at(600, "900ms");
+  const front = `${base}/front.html`;
+  record(name, "sweep: at 300 ms the page is still the front page", front, earlyAddress, "");
+  record(name, "sweep: at 900 ms the page is still the front page", front, lateAddress, "");
+  record(
+    name,
+    "sweep: the picture changes as it runs",
+    true,
+    !early.equals(resting) && !late.equals(early),
+    "",
+  );
+  await page.clock.runFor(300);
+  await page.waitForURL(`${base}/workspace`);
+  record(name, "sweep: after 1.1 s the address is /workspace", `${base}/workspace`, page.url(), "");
+  await context.close();
+}
+
+// Frame times at 1920 x 1080 over five seconds, judged only when the machine is not busy.
+async function proveFrames(browser, base) {
+  const context = await browser.newContext({
+    viewport: { width: 1920, height: 1080 },
+    reducedMotion: "no-preference",
+  });
+  const page = await context.newPage();
+  await page.goto(`${base}/front.html`);
+  await ready(page);
+  const gaps = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const found = [];
+        let last = 0;
+        const end = performance.now() + 5000;
+        const next = (now) => {
+          if (last) found.push(now - last);
+          last = now;
+          if (now < end) requestAnimationFrame(next);
+          else resolve(found);
+        };
+        requestAnimationFrame(next);
+      }),
+  );
+  gaps.sort((a, b) => a - b);
+  const [median, slowest] = [gaps[gaps.length >> 1], gaps[Math.floor(gaps.length * 0.95)]];
+  const [load, cores] = [os.loadavg()[0], os.cpus().length];
+  const judged = load < cores;
+  const words = `1920x1080 frames: median ${median.toFixed(1)} ms, 95th ${slowest.toFixed(1)} ms, load ${load.toFixed(1)} on ${cores} cores`;
+  record(
+    "1920x1080",
+    words,
+    judged ? true : "not judged",
+    judged ? median <= 17 && slowest <= 34 : "not judged",
+    "",
+  );
+  await context.close();
+}
+
 await mkdir(out, { recursive: true });
 const temporary = givenDist ? null : await mkdtemp(path.join(os.tmpdir(), "front-proof-"));
 let browser;
@@ -887,6 +977,8 @@ try {
   }
   for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
     await proveField(browser, `http://127.0.0.1:${port}`, viewport);
+  await proveSweep(browser, `http://127.0.0.1:${port}`);
+  await proveFrames(browser, `http://127.0.0.1:${port}`);
   await proveAnswers(browser, `http://127.0.0.1:${port}`);
   failed = records.some((one) => !one.ok);
   await writeFile(

@@ -77,8 +77,14 @@ body {
   pointer-events: none;
 }
 
+.dotfield.sweeping {
+  z-index: 2;
+}
+
 .panel {
   position: relative;
+  z-index: 1;
+  transition: opacity 250ms;
   width: 40%;
   display: grid;
   place-items: center;
@@ -221,6 +227,11 @@ button:disabled {
 
 .show[aria-pressed="true"] {
   color: var(--ink);
+}
+
+.panel.leaving {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .link,
