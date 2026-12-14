@@ -2154,7 +2154,15 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
   return report;
 }
 
-async function checkPublishedRun({ context, page, report, endpoint, run, publicationRequests }) {
+async function checkPublishedRun({
+  context,
+  page,
+  report,
+  endpoint,
+  run,
+  publicationRequests,
+  channel,
+}) {
   // Redo spec §5: the download link is in Audit's Handoffs table.
   await report
     .getByRole("navigation", { name: "Evidence sections" })
@@ -2343,6 +2351,7 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
     endpoint: service.endpoint,
     run,
     publicationRequests,
+    channel,
   });
   await page.screenshot({
     path: path.join(artifacts, `${channel}-evidence.png`),
