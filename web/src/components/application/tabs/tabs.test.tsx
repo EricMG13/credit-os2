@@ -22,13 +22,27 @@ const hover = (tab: HTMLElement) => {
   fireEvent.pointerEnter(tab, { pointerType: "mouse" });
 };
 
-describe.each(["horizontal", "vertical"] as const)("Tabs, %s", (orientation) => {
-  const line = orientation === "horizontal" ? "border-b-2" : "border-l-2";
+function expectSelectedUnderline(tab: HTMLElement) {
+  expect(tab).toHaveClass("border-b-2", "text-brand-secondary");
+  expect(tab).not.toHaveClass("border-fg-brand-primary_alt");
+  const markers = tab.querySelectorAll("[data-motion]");
+  expect(markers).toHaveLength(1);
+  expect(markers.item(0)).toHaveAttribute("aria-hidden", "true");
+}
 
+describe.each(["horizontal", "vertical"] as const)("Tabs, %s", (orientation) => {
   it("draws the selected tab in the action colour with its line", () => {
     renderTabs(orientation);
     const selected = screen.getByRole("tab", { name: "Overview" });
-    expect(selected).toHaveClass(line, "border-fg-brand-primary_alt", "text-brand-secondary");
+    if (orientation === "horizontal") {
+      expectSelectedUnderline(selected);
+    } else {
+      expect(selected).toHaveClass(
+        "border-l-2",
+        "border-fg-brand-primary_alt",
+        "text-brand-secondary",
+      );
+    }
   });
 
   it("changes only the text colour of a hovered, unselected tab: no line, not the selected colour", () => {
@@ -45,7 +59,11 @@ describe.each(["horizontal", "vertical"] as const)("Tabs, %s", (orientation) => 
     renderTabs(orientation);
     const selected = screen.getByRole("tab", { name: "Overview" });
     hover(selected);
-    expect(selected).toHaveClass("border-fg-brand-primary_alt", "text-brand-secondary");
+    if (orientation === "horizontal") {
+      expectSelectedUnderline(selected);
+    } else {
+      expect(selected).toHaveClass("border-fg-brand-primary_alt", "text-brand-secondary");
+    }
     expect(selected).not.toHaveClass("text-secondary");
   });
 });

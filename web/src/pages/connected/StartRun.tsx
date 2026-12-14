@@ -334,12 +334,14 @@ export function StartRun({
 
   return (
     <div className="cs-ops-page">
-      <Breadcrumb>Start a run</Breadcrumb>
-      <PageHeader
-        title="Start a run"
-        // The same name for the mode as the stepper and the review: "No-cost test".
-        badges={mode === "synthetic" ? <Badge color="brand">No-cost test</Badge> : undefined}
-      />
+      <div className="flex flex-col gap-3 [&_nav]:mb-0 [&_nav]:text-text-small-strong">
+        <Breadcrumb>Start a run</Breadcrumb>
+        <PageHeader
+          title="Start a run"
+          // The same name for the mode as the stepper and the review: "No-cost test".
+          badges={mode === "synthetic" ? <Badge color="brand">No-cost test</Badge> : undefined}
+        />
+      </div>
       {writerOptions ? (
         <>
           <div hidden={accessRefreshing}>

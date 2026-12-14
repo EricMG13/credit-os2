@@ -514,7 +514,7 @@ describe("unified CleanShell across connected routes", () => {
       const banner = within(screen.getByRole("banner"));
       expect(
         banner.getByRole("button", {
-          name: "Search issuers, watchlists, or metrics…, open command palette",
+          name: "Search, open command palette",
         }),
       ).toBeVisible();
       expect(banner.queryByRole("button", { name: "Compact" })).toBeNull();

@@ -377,6 +377,12 @@ function RunRecordSummary({
     <section className={`${card} cs-mod-card`}>
       <h3 className={heading}>Run record</h3>
       <p className="font-mono text-sm wrap-anywhere">{run.folder}</p>
+      {run.scope && (
+        <p className="text-sm wrap-anywhere">
+          <span className="text-text-tertiary">Scope: </span>
+          {run.scope}
+        </p>
+      )}
       {run.changes?.note && (
         <p className="text-sm wrap-anywhere">
           <span className="text-text-tertiary">Comparison note: </span>

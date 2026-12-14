@@ -89,6 +89,7 @@ from deploy_workflow.handoff_delivery import (
     section,
     table_faults,
 )
+from deploy_workflow.handoff_writers import held_writer, validate_host_writer
 from deploy_workflow.html_text import convert_html
 from deploy_workflow.intel.leak_guard import contains_portal_host
 from deploy_workflow.intel.news_pack import (
@@ -289,6 +290,8 @@ from deploy_workflow.owners.cpos_launch_tables import (
     RATE_GRID_PIN,
     RATE_GRID_RULE,
     SPLIT_CELLS_PIN,
+    UNCONFIRMED_QUOTE_MODULES,
+    UNCONFIRMED_QUOTE_RULE,
     OwnerTable,
     _chart_header,
     _chart_route,
@@ -1234,13 +1237,8 @@ def _has_register(text: str, ident: str) -> bool:
     whose last part is the id. Each id in the list is id-shaped (a dotted id, a bare `T1`/`P3`, a
     snake_case slug): a prose word before it makes the heading another register's (`Table T2.1:`
     stays refused). An id in a table cell or mid-heading is a citation, not the register."""
-    wrap = r"(?:\*\*|`)?"
-    identifier = r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"
-    lead = rf"{wrap}{identifier}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
-    heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
-    tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
     body = "\n".join(method_scripts._unfenced(text))
-    return any(re.search(p, body, re.MULTILINE) for p in (tag, heading))
+    return method_scripts.launcher_register_start(ident).search(body) is not None
 
 
 def _register_text(text: str, module: str) -> str:
@@ -1449,6 +1447,7 @@ def _instructions(
         + split_cell_instructions(module, phases)
         + (RATE_GRID_RULE if module == "CP-2E" else "")
         + (MARKET_YIELD_RULE if module == "CP-3D" else "")
+        + (UNCONFIRMED_QUOTE_RULE if module in UNCONFIRMED_QUOTE_MODULES else "")
         + (CHART_NOTE_RULE if "### Chart data:" in selectors else "")
         + (MAP_TEXT_RULE if "### Map:" in selectors else "")
         + (CONFIDENCE_RULE if _SCORE in methods else "")
@@ -1886,6 +1885,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     web_lookup: str = "default",
     signal_root: Path | None = None,
     register_scope_path: Path | None = None,
+    host_writer: str | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1918,6 +1918,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     ``config="host"`` plans a run a host session answers. It accepts named module sets and
     refuses provider settings."""
     cpos_launch_methods.require_host_register_scope(register_scope_path, host=config == HOST)
+    validate_host_writer(host_writer, host=config == HOST)
     if config == HOST:
         _refuse_provider_settings(
             {
@@ -1970,6 +1971,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             _rv_cache=rv_cache,
             web_lookup=web_lookup,
             signal_root=signal_root,
+            host_writer=host_writer,
             _write_stack=write_stack,
         )
 
@@ -2171,6 +2173,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     _rv_cache: list[srv.SectorRvCheck] | None = None,
     web_lookup: str = "default",
     signal_root: Path | None = None,
+    host_writer: str | None = None,
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2206,6 +2209,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         )
     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
     held = _held_manifest(directory)
+    host_writer = host_writer if held is None else held_writer(held.writer, host_writer)
     test_adaptations = cpos_launch_methods.register_scope_adaptations(
         test_adaptations, held.test_adaptations if host and held is not None else None
     )
@@ -2437,6 +2441,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         )
         if held is None
         else held.preset_requested_modules,
+        writer=host_writer,
         execution="host-session" if host else "live-provider",
         max_attempts=HOST_ATTEMPTS if host else 1,
         provider_cap_usd=provider_cap,
@@ -3739,6 +3744,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--out", type=Path, help="run folder; default runs/<run id>")
     parser.add_argument("--register-scope", type=Path, help="run-local register scope for host")
+    parser.add_argument(
+        "--host-writer", help="with --config host: the model and effort of the host session"
+    )
     parser.add_argument("--live", action="store_true", help="make paid provider calls")
     parser.add_argument(
         "--reading-notes",
@@ -3974,6 +3982,7 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
             approved_preset_modules=args.approved_preset_modules,
             prior=args.prior,
             register_scope_path=args.register_scope,
+            host_writer=args.host_writer,
         )
     except (SignalAuthorityRevoked, ValueError, OSError, LivePauseInForce) as error:
         print(error, file=sys.stderr)
@@ -4040,6 +4049,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     context: RunContext | None = None
     try:
         cpos_launch_methods.require_host_register_scope(args.register_scope, host=False)
+        validate_host_writer(args.host_writer, host=False)
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         max_turns = DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns

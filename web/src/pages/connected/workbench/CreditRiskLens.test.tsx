@@ -107,7 +107,7 @@ it("renders X-axis maturities, partial/computed badges, covenants, G-5 suppressi
     Promise.resolve(ok(u.endsWith("/meta") ? meta : u.includes("/issuer/") ? north : q)),
   );
   const { container } = render(<CoverageWorkbench />);
-  fireEvent.click(await screen.findByRole("button", { name: "Credit Risk" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Credit risk" }));
   const matCard = await screen.findByRole("region", { name: "Maturity & liquidity wall" });
   const chart = within(matCard).getByRole("region", { name: "Maturity wall chart" });
   expect([chart.className.includes("min-w-0"), chart.tabIndex]).toEqual([true, 0]);

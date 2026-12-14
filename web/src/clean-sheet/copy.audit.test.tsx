@@ -50,7 +50,7 @@ const SECTIONS = [
 function openPalette(query: string) {
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Search issuers, watchlists, or metrics…, open command palette",
+      name: "Search, open command palette",
     }),
   );
   const palette = screen.getByRole("dialog", { name: "Command palette" });

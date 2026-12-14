@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { motion } from "motion/react";
+import { useId, type ReactNode } from "react";
+import { SPRING } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 
 const ITEM =
-  "flex min-h-8 items-center rounded-ds-sm border px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11";
-const ON = "border-border-hairline bg-surface-card text-text-primary";
-const OFF = "border-transparent text-text-secondary hover:bg-surface-card hover:text-text-primary";
+  "relative flex min-h-8 items-center rounded-ds-sm border border-transparent px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 forced-colors:border-[Canvas] max-[480px]:min-h-11";
+const OFF = "text-text-secondary hover:bg-surface-card hover:text-text-primary";
 
 interface Segment {
   key: string;
@@ -31,13 +32,30 @@ export function Segmented({
   onSelect?: (key: string) => void;
   className?: string;
 }) {
+  const markerId = useId();
   const frame = cx(
-    "flex w-fit max-w-full flex-wrap gap-0.5 rounded-ds-md border border-border-hairline bg-surface-subtle p-1",
+    "isolate flex w-fit max-w-full flex-wrap gap-0.5 rounded-ds-md border border-border-hairline bg-surface-subtle p-1",
     className,
   );
   const items = segments.map((segment) => {
     const on = segment.key === current;
-    const classes = cx(ITEM, on ? ON : OFF);
+    const classes = cx(ITEM, on ? "text-text-primary" : OFF);
+    const content = (
+      <>
+        {on && (
+          <motion.span
+            aria-hidden="true"
+            data-motion
+            layoutId={markerId}
+            layoutDependency={current}
+            initial={false}
+            transition={SPRING}
+            className="pointer-events-none absolute -inset-px -z-10 rounded-ds-sm border border-border-hairline bg-surface-card print:border-text-primary print:[print-color-adjust:exact] forced-colors:z-0 forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none]"
+          />
+        )}
+        {segment.label}
+      </>
+    );
     return segment.href === undefined ? (
       <button
         key={segment.key}
@@ -47,7 +65,7 @@ export function Segmented({
         className={cx(classes, "cursor-pointer")}
         onClick={() => onSelect?.(segment.key)}
       >
-        {segment.label}
+        {content}
       </button>
     ) : (
       <a
@@ -57,7 +75,7 @@ export function Segmented({
         aria-current={on ? "page" : undefined}
         className={classes}
       >
-        {segment.label}
+        {content}
       </a>
     );
   });
