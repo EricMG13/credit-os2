@@ -1560,14 +1560,12 @@ def test_the_stated_lead_rule_example_passes_the_lead_check() -> None:
         ("- Lead: Free cash flow was -€12mm.\n", "", "separate `Lead:"),
         (
             "Free cash flow was -€12mm.",
-            "Free cash flow was -€12mm and a long tail of extra words here now again and again today.",
+            "Free cash flow was -€12mm and a long tail of extra words here again and again too.",
             "one to 15 words",
         ),
     ],
 )
-def test_each_break_of_the_lead_rule_example_is_refused(
-    old: str, new: str, complaint: str
-) -> None:
+def test_each_break_of_the_lead_rule_example_is_refused(old: str, new: str, complaint: str) -> None:
     assert old in LEAD_EXAMPLE
     broken = LEAD_EXAMPLE.replace(old, new, 1)
     issues = lead_issues("CP-1", _LEAD_DOC + broken)
