@@ -13,6 +13,7 @@ import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
+import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -2655,4 +2656,42 @@ for (const [channel, brand, envName] of browserCases) {
   test(`${brand} S16a cross-fade proof`, { timeout: 300000 }, () =>
     checkSignalS16a(() => launchBrowser(channel, envName), artifacts, channel),
   );
+  test(`${brand} S13 highlights proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(service.endpoint);
+      const run = await submit(page, `${channel}-s13`);
+      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s13`, run);
+      await page.close();
+      const s13 = await checkMotionS13({
+        context,
+        endpoint: service.endpoint,
+        run,
+        artifacts,
+        channel,
+      });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s13.json`),
+        JSON.stringify({ run, s13 }, null, 2) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
 }
