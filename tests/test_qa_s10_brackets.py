@@ -56,20 +56,30 @@ def test_a_ratio_after_a_ratio_is_still_a_note() -> None:
     assert check("Leverage rose to 5.2x (5.0x).", "5.2x", "5.0x") == ()
 
 
-def test_a_second_currency_in_brackets_is_a_note() -> None:
-    passage = "It held cash of USD 10 million (EUR 9 million)."
-    assert check(passage, "USD 10 million", "EUR 9 million") == ()
-    assert check(passage, "USD 10 million", "EUR 8 million") != ()
-    assert check("It held cash of A$10 million (AUD 9 million).", "AUD 10 million") != ()
-    assert (
-        check("It held cash of A$10 million (USD 9 million).", "AUD 10 million", "USD 9 million")
-        == ()
-    )
+def test_a_second_currency_in_brackets_is_as_on_main() -> None:
+    # No second-currency rule: a bracketed amount after another is read as it was before.
+    loss = "It reported a loss of USD 10 million (EUR 9 million)."
+    assert check(loss, "-USD 10 million", "(EUR 9 million)") == ()
+    assert check(loss, "-USD 10 million", "EUR 9 million") != ()
+    cash = "It reported a cash flow of USD 10 million (GBP 4 million)."
+    assert check(cash, "USD 10 million", "(GBP 4 million)") == ()
+    assert check(cash, "USD 10 million", "GBP 4 million") != ()
+    both = "It reported (USD 10 million) (EUR 9 million)."
+    assert check(both, "-USD 10 million", "EUR 9 million") != ()
 
 
-def test_a_second_currency_after_a_negative_is_not_a_note() -> None:
-    passage = "It reported a loss of -USD 10 million (EUR 9 million)."
-    assert check(passage, "-USD 10 million", "EUR 9 million") != ()
+def test_a_held_table_cell_with_a_bracketed_second_currency_is_as_on_main() -> None:
+    assert check("It reported EUR -9m.", "USD 10m (EUR 9m)") == ()
+    assert check("It reported -EUR 9m.", "USD 10m (EUR 9m)") == ()
+    assert check("It reported EUR 9m.", "USD 10m (EUR 9m)") != ()
+
+
+def test_a_bracketed_amount_in_another_currency_gets_the_general_message() -> None:
+    issue = one("Revenue from the top programme (EUR 486 million) grew.", "USD 486 million")
+    assert MINUS_NOTE not in issue
+    assert "Other figures using those digits include 486 million." in issue
+    issue = one("Revenue from the top programme (EUR 486 million) grew.", "USD 486.2 million")
+    assert MINUS_NOTE not in issue
 
 
 def test_a_refused_text_is_never_offered_back() -> None:
@@ -77,7 +87,8 @@ def test_a_refused_text_is_never_offered_back() -> None:
     assert "include (7.36%)" not in issue
     assert MINUS_NOTE in issue
     (issue,) = check("EBIT of USD 50 million (7.36%).", "(7.36%)", "USD 50 million")
-    assert '"7.36%"' in issue and "include (7.36%) (negative)" not in issue
+    offered = '"7.36%" does not match the handoff. Other figures using those digits include (7.36%)'
+    assert offered in issue
     assert '"(7.36%)" does not match' not in issue
 
 

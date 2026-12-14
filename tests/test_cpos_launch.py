@@ -2013,22 +2013,22 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # credit_snapshot: 1,677,787 to 1,678,502 (+715).
 # portfolio_decision: 970,892 to 971,607 (+715).
 # relative_value: 1,113,058 to 1,113,765 (+707).
-# 2026-12-14 (S10 brackets): measured instruction budgets. The new `_VOICE_HEAD` bullet is 222
-# characters, sent once in each module's instructions (+222 a module, so +666 for short_snapshot).
+# 2026-12-14 (S10 brackets): measured instruction budgets. The new `_VOICE_HEAD` bullet is 250
+# characters, sent once in each module's instructions (+250 a module, so +750 for short_snapshot).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 365_505,
+    "credit_screening": 365_645,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 729_567,
-    "credit_snapshot": 1_682_498,
-    "covenant_refinancing": 1_177_386,
-    "distressed_restructuring": 1_212_688,
-    "earnings_update": 692_949,
-    "portfolio_decision": 973_827,
-    "relative_value": 1_116_651,
-    "short_snapshot": 168_643,
+    "lite_credit_assessment": 729_847,
+    "credit_snapshot": 1_683_002,
+    "covenant_refinancing": 1_177_750,
+    "distressed_restructuring": 1_213_080,
+    "earnings_update": 693_201,
+    "portfolio_decision": 974_107,
+    "relative_value": 1_117_015,
+    "short_snapshot": 168_727,
 }
 
 
@@ -2789,7 +2789,7 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # 2026-12-14 (S10 brackets): a bullet on negative and bracketed figures added to _VOICE_HEAD;
 # the digest was recomputed, and without that one bullet the text hashes to the previous value.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "dc270edefea39bc544baff97beb8d90bcafb006c3fdbb01c676b3d3bb36d732a"
+    "281c06f6aaf6ce089da3f01973ea7c46459baad09372e2b8d4f3007f38f66044"
 )
 
 
