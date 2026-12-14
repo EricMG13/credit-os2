@@ -13,7 +13,7 @@ import { byAttention, CheckCard, CheckStatusMark, groupOutcomes, tally } from ".
 
 type ModuleOutcomes = readonly [string, readonly ScriptCheckOutcome[]];
 
-/** At most this many agreed checks are drawn open; more are a closed group. */
+/** At most this many agreed (or present) checks are drawn open; more are a closed group. */
 const OPEN_AGREED = 20;
 
 /** Each module holding a record, in record order, with all its outcomes. */
@@ -117,7 +117,9 @@ function Outcomes({
       {[...counts]
         .sort(([a], [b]) => byAttention(a, b))
         .map(([status, n]) => {
-          const defaultOpen = status !== "not checked" && (status !== "agreed" || n <= OPEN_AGREED);
+          const defaultOpen =
+            status !== "not checked" &&
+            ((status !== "agreed" && status !== "present") || n <= OPEN_AGREED);
           return (
             <OutcomeGroup
               key={`${status}:${String(defaultOpen)}`}
