@@ -898,6 +898,8 @@ def _handler(
             return may_see_costs(self.accounts, self.account)
 
         def send_reply(self, reply: http_base.Reply) -> None:
+            if self.renewed is not None and self.accounts is not None:
+                reply = with_renewal(self, reply, self.renewed, self.accounts)
             if isinstance(reply.body, bytes):
                 body, headers = reply.body, dict(reply.headers)
             else:
@@ -907,7 +909,7 @@ def _handler(
                     "Cache-Control": "no-store",
                     **reply.headers,
                 }
-            cookies = with_renewal(self, reply, self.renewed)
+            cookies = reply.cookies
             response = http_base.Reply(reply.status, body, headers, cookies=cookies)
             if _compressible(response, self.path):
                 _vary(headers)

@@ -87,13 +87,19 @@ def read_front_page(dist: Path) -> bytes | None:
 
 
 def with_renewal(
-    handler: http_base.Handler, reply: http_base.Reply, token: str | None
-) -> tuple[str, ...]:
-    """The reply's cookies, with the renewed session cookie added when ``token`` was renewed and the
-    reply does not itself set or clear that cookie. The token does not change."""
+    handler: http_base.Handler, reply: http_base.Reply, token: str | None, folder: Path
+) -> http_base.Reply:
+    """The reply to send: ``reply`` itself, or, when ``token`` was renewed, still names a live
+    session and the reply does not itself set or clear the session cookie, a copy with the renewed
+    cookie added and its ``Cache-Control`` (any letter case) replaced by ``no-store``, so that no
+    shared cache can store a reply that carries a session. The token does not change."""
     name = auth_gate.session_cookie_name(handler)
-    if token is None or auth_gate.sets_session_cookie(reply, name):
-        return reply.cookies
+    if (
+        token is None
+        or auth_gate.sets_session_cookie(reply, name)
+        or not auth_gate.still_live(handler, folder, token)
+    ):
+        return reply
     renewed = auth_routes._cookie(
         name=name,
         value=token,
@@ -101,7 +107,9 @@ def with_renewal(
         max_age=int(sessions.SESSION_LENGTH.total_seconds()),
         secure=auth_routes._is_secure(handler),
     )
-    return (*reply.cookies, renewed)
+    headers = {k: v for k, v in reply.headers.items() if k.lower() != "cache-control"}
+    headers["Cache-Control"] = "no-store"
+    return http_base.Reply(reply.status, reply.body, headers, cookies=(*reply.cookies, renewed))
 
 
 def _security_headers() -> dict[str, str]:

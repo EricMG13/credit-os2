@@ -21,6 +21,7 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions, store
 
 log = logging.getLogger(__name__)
+RENEWAL_WAIT_MS = 1000
 
 __all__ = [
     "COOKIE",
@@ -35,6 +36,7 @@ __all__ = [
     "session_cookie_name",
     "session_token",
     "sets_session_cookie",
+    "still_live",
 ]
 
 COOKIE = "credit_os_session"
@@ -123,32 +125,63 @@ KEEPS_SESSION = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
 DISABLE = re.compile(r"/auth/accounts/[1-9][0-9]{0,17}/disable", re.ASCII)
 
 
+def _quick_db(folder: Path) -> sqlite3.Connection:
+    """The store for the renewal: a lock is waited for at most ``RENEWAL_WAIT_MS``, not thirty
+    seconds, so a busy store delays a reply by a second at most."""
+    db = store.open_db(folder, create=False)
+    db.execute(f"PRAGMA busy_timeout={RENEWAL_WAIT_MS}")
+    return db
+
+
+def _failed(error: sqlite3.OperationalError) -> None:
+    """The one documented fail-open of the renewal: a locked store is logged (no token, no hash)
+    and the request goes on. The session is still valid by its stored expiry, and nothing is
+    granted that the store had not granted. Any other error is not caught."""
+    log.warning("session renewal failed (%s)", getattr(error, "sqlite_errorname", "unknown"))
+
+
 def renew(handler: http_base.Handler, folder: Path, account: store.Account | None) -> str | None:
     """Extend the request's session when it was last used an hour ago or more; return its token if
-    the store was written, else None. The last use comes with the account, so the store is not
-    opened for writing otherwise. A locked store is logged (no token) and the request goes on: the
-    session is still valid by its stored expiry (documented fail-open, spec section 5)."""
+    the store was written, else None. The store is read first and opened for writing only when a
+    refresh is due. ``sqlite3.OperationalError`` is the documented fail-open (``_failed``)."""
     path = urllib.parse.urlsplit(handler.path).path
-    if handler.command == "POST" and (path in KEEPS_SESSION or DISABLE.fullmatch(path)):
-        return None
-    now = datetime.now(UTC)
-    last_used = getattr(account, "last_used_at", None)
-    if last_used is None or now - last_used < sessions.REFRESH_AFTER:
+    if account is None or (
+        handler.command == "POST" and (path in KEEPS_SESSION or DISABLE.fullmatch(path))
+    ):
         return None
     token = session_token(
         handler.headers.get_all("Cookie") or [], name=session_cookie_name(handler)
     )
     if token is None:
         return None
+    now = datetime.now(UTC)
     try:
-        db = store.open_db(folder, create=False)
+        db = _quick_db(folder)
         try:
+            if not sessions.refresh_due(db, token, now=now):
+                return None
             return token if sessions.refresh(db, token, now=now) else None
         finally:
             db.close()
     except sqlite3.OperationalError as error:
-        log.warning("session renewal failed (%s)", type(error).__name__)
+        _failed(error)
         return None
+
+
+def still_live(handler: http_base.Handler, folder: Path, token: str) -> bool:
+    """Whether ``token`` still names a live session, read just before its renewed cookie is sent,
+    so a reply that finishes after a sign-out or a new sign-in does not put the old cookie back.
+    The gap between this read and the browser is accepted. A locked store counts as not live
+    (same fail-open as ``renew``): the cookie is skipped, the stored row is already extended."""
+    try:
+        db = _quick_db(folder)
+        try:
+            return sessions.session_account(db, token, now=datetime.now(UTC)) is not None
+        finally:
+            db.close()
+    except sqlite3.OperationalError as error:
+        _failed(error)
+        return False
 
 
 def check(
