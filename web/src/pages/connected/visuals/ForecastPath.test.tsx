@@ -128,6 +128,9 @@ it("keeps the highest year's label beside its own point when another case runs a
   );
   const label = container.querySelector('[data-label="Base case-FY2025E"]');
   const point = container.querySelector('[data-point="Base case FY2025E"]');
+  const leader = container.querySelector('[data-case-label-leader="Base case-FY2025E"]');
+  expect(leader).toHaveAttribute("x1", point?.getAttribute("cx"));
+  expect(leader).toHaveAttribute("y1", point?.getAttribute("cy"));
   expect(label).toHaveTextContent(/^1\.23x$/);
   const [labelY, pointY] = [Number(label?.getAttribute("y")), Number(point?.getAttribute("cy"))];
   // Level with its point (a baseline 4px under the centre), on the side the path leaves free.
@@ -557,11 +560,9 @@ it("draws a figure the period rule cannot place last, after the forecast years, 
     "Net leverage by period. Reported: FY2024 5.50x; Base case: FY2025E 4.60x, FY2026E 4.10x; Not placed in time order, shown last: Run rate 6.60x.",
   );
   expect(screen.getByText("Not placed in time order, shown last: Run rate.")).toBeVisible();
-  expect(
-    within(screen.getByRole("list", { name: "Chart key" })).getByText(
-      "Not placed in time order, shown last",
-    ),
-  ).toBeVisible();
+  const key = within(screen.getByRole("list", { name: "Chart key" }));
+  expect(key.getByText("Reported, before the forecast")).toBeVisible();
+  expect(key.getByText("Not placed in time order, shown last")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Table" }));
   const table = within(screen.getByRole("table", { name: /Net leverage by case/ }));
   expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
