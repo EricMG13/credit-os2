@@ -13,7 +13,7 @@ import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
-import { checkQaS8b, writeVariant } from "./qa-proof-s8b.mjs";
+import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -2664,7 +2664,7 @@ for (const [channel, brand, envName] of browserCases) {
         path.join(process.platform === "win32" ? artifacts : "/tmp", "coh-"),
       );
       resources.defer(() => rm(variant, { recursive: true, force: true }));
-      await writeVariant(project, variant);
+      await writeS8bVariant(project, variant);
       process.env.CREDIT_OS_PROOF_HANDOFFS = variant;
       resources.defer(() => delete process.env.CREDIT_OS_PROOF_HANDOFFS);
       const service = await startService(workspace);

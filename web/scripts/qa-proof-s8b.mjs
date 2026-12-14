@@ -1,8 +1,8 @@
 // QA root-cause S8b browser proof: the audit marker (AK-37), the compaction line (AK-63) and the
 // document date (AK-64). The marker and the dates come from the real launcher and delivery, run on
-// a handoff variant written for this proof (synthetic text only, see `writeVariant`). The no-cost
-// service cannot write a compaction line, so that one capture is a display proof on a patched
-// snapshot, carrying exactly the line tests/test_qa_s8b_marker_compaction_date.py asserts.
+// a handoff variant written for this proof (synthetic text only, see `writeS8bVariant`).
+// The no-cost service cannot write a compaction line, so that one capture is a display proof on a
+// patched snapshot, carrying exactly the line tests/test_qa_s8b_marker_compaction_date.py asserts.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cp, readFile, stat, writeFile } from "node:fs/promises";
@@ -38,7 +38,7 @@ const CLEAN = "CP-1";
 const COMPACTED = "CP-2";
 
 /** A copy of proof/handoffs with two T5.9 findings and a Sources table under CP-0's ## Sources. */
-export async function writeVariant(project, directory) {
+export async function writeS8bVariant(project, directory) {
   await cp(path.join(project, "proof", "handoffs"), directory, { recursive: true });
   const cp5 = path.join(directory, "CP-5.md");
   const register = await readFile(cp5, "utf8");
