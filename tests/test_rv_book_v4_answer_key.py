@@ -10,9 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from openpyxl import load_workbook
 from rv_book_workbook import (
     build_rv_book,
+    index_sheet,
     index_v4_sheet,
+    loan_row,
+    loans_sheet,
     loans_v4_sheet,
     v3_book,
     v4_book,
@@ -298,3 +302,25 @@ def test_a_read_loans_tab_carries_the_read_time_and_an_index_only_tab_none(
     assert book.read_at == READ_AT
     assert book.tab("Loans").rows_read_at == READ_AT
     assert book.tab("Index & Sector RV").rows_read_at is None
+
+
+def test_repeated_ignored_tab_notices_survive_the_one_currency_notice(tmp_path: Path) -> None:
+    """V8/V10: when no read sheet has a Currency column only the currency notices collapse; two
+    ignored tabs that clean to the same title keep one notice each."""
+    sheets = {
+        "Loans": loans_sheet([loan_row(i) for i in range(3)]),
+        "Index & Sector RV": index_sheet(),
+        "Notes 1": [["x"]],
+        "Notes\u00a01": [["x"]],
+    }
+    path = write_sheets(tmp_path / "ignored_twice.xlsx", sheets)
+    assert list(load_workbook(path).sheetnames) == list(sheets)
+    notices = read_rv_book(path, read_at=READ_AT).notices
+    assert notices.count("Ignored tab: Notes 1") == 2
+    assert (
+        notices.count(
+            "Currency: USD for every row (ruled for the whole book; "
+            "the sheet has no Currency column)"
+        )
+        == 1
+    )
