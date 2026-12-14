@@ -234,8 +234,8 @@ it("cross-filters severity and module, puts untitled rows on Audit, and keeps th
   missing.unmount();
 
   draw({ target: "audit", entries: [foundation, other], picked: northbridge });
-  const summary = screen.getByText("Audit records");
-  expect(summary.closest("details")).not.toHaveAttribute("open");
+  const summary = screen.getByRole("button", { name: "Audit records" });
+  expect(summary).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("heading", { name: "Script checks" })).toBeNull();
   fireEvent.click(summary);
   const issue = await screen.findByText(/Gap title missing/);

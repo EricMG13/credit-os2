@@ -54,12 +54,12 @@ describe("CommentaryGrid", () => {
     expect(c2.firstChild).toBeNull();
   });
 
-  it("renders a 2-column grid of preview cards with clamp={2}, count badge, and ProseTimeline expansion", () => {
+  it("renders a 2-column preview with one control to open the full commentary", () => {
     const single = makeCommentary("Working capital", [
       "**Inventory build:** Receivables and inventory rose modestly ahead of Q4 deliveries.",
     ]);
     const multi = makeCommentary("Segment commentary", [
-      "Lead: Defense end-markets drove margin expansion\nNorth America defense revenue grew 14% year over year while commercial fleet deliveries softened modestly.",
+      "Lead: Defense end-markets drove margin expansion\nNorth America defense revenue grew 14% year over year while commercial fleet deliveries softened modestly. Demand for fleet upgrades remained subdued over the period.",
       "Off-highway aftermarket service contracts lifted recurring gross profit across EMEA facilities.",
       "Capital expenditure remained concentrated in automated transmission assembly lines.",
     ]);
@@ -73,18 +73,19 @@ describe("CommentaryGrid", () => {
     expect(grid).not.toBeNull();
 
     const singleCard = within(screen.getByRole("region", { name: "Working capital" }));
-    expect(singleCard.getByText("1 paragraph")).toBeVisible();
+    expect(singleCard.queryByText("1 paragraph")).toBeNull();
     expect(singleCard.getByText("Inventory build:")).toBeVisible();
     expect(singleCard.queryByRole("button", { name: /Read all/i })).toBeNull();
 
     const multiCardEl = screen.getByRole("region", { name: "Segment commentary" });
     const multiCard = within(multiCardEl);
-    expect(multiCard.getByText("3 paragraphs")).toBeVisible();
+    expect(multiCard.queryByText("3 paragraphs", { exact: true })).toBeNull();
     expect(multiCard.getByText("Defense end-markets drove margin expansion")).toBeVisible();
     expect(multiCard.queryByText(/Off-highway aftermarket/)).toBeNull();
     expect(container.querySelector("ol[data-timeline]")).toBeNull();
 
     const expandBtn = multiCard.getByRole("button", { name: "Read all 3 paragraphs" });
+    expect(multiCard.queryByRole("button", { name: "More" })).toBeNull();
     expect(expandBtn).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(expandBtn);
 

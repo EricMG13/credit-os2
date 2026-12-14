@@ -12,7 +12,7 @@ export function FigureTile({
 }: {
   /** The tile ends under its own content instead of sharing the row's height. */
   fit?: boolean;
-  span: 3 | 4 | 5 | 8;
+  span: 3 | 4 | 5 | 8 | 12;
   title: string;
   basis: string;
   trace: ReactNode;
