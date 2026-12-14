@@ -15,7 +15,7 @@ test("buildFixture emits Node Buffers for Playwright route.fulfill", async () =>
 
 test("textFragmentHref keeps hashless URLs anchored at # and appends suffix context with ,-", () => {
   assert.equal(
-    proof.textFragmentHref(
+    proof.leadTextFragmentHref(
       "",
       "The maturity remains due in September.",
       "Evidence against this point",
@@ -23,11 +23,11 @@ test("textFragmentHref keeps hashless URLs anchored at # and appends suffix cont
     "#:~:text=The%20maturity%20remains%20due%20in%20September.,-Evidence%20against%20this%20point",
   );
   assert.equal(
-    proof.textFragmentHref("#modules/CP-3", "Recovery basis unavailable"),
+    proof.leadTextFragmentHref("#modules/CP-3", "Recovery basis unavailable"),
     "#modules/CP-3:~:text=Recovery%20basis%20unavailable",
   );
   assert.equal(
-    proof.textFragmentHref("", "The reserve release would defer the payment."),
+    proof.leadTextFragmentHref("", "The reserve release would defer the payment."),
     "#:~:text=The%20reserve%20release%20would%20defer%20the%20payment.",
   );
 });
