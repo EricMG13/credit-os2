@@ -155,7 +155,7 @@ export function MonitorLens({
       <MonitorKpiRow data={data} showRec={showRec} onTrace={onTrace} />
       {children}
       {(!noPairs || !noFactors) && (
-        <WorkbenchBentoRow>
+        <WorkbenchBentoRow stretch>
           {!noPairs && (
             <MonitorHeatmapCard
               rows={eligibleScope}

@@ -201,7 +201,7 @@ describe("Run progress batch findings", () => {
         .at(-1),
     ).toBe("Report delivery1");
     expect(within(pipeline).getByText("Report", { selector: "span" })).toBeVisible();
-    expect(screen.getByText("31 March 2026")).toBeVisible();
+    expect(screen.getByText("31 Mar 2026")).toBeVisible();
     await waitFor(() => {
       expect(document.title).toBe("Failed · Northbridge run — Credit OS");
     });

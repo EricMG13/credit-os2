@@ -124,6 +124,7 @@ from deploy_workflow.owners.cpos_retained_origin import (
     verify_dispatch_sources,
     verify_origins,
 )
+from deploy_workflow.owners.cpos_writers import module_writers
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
@@ -231,6 +232,8 @@ class HandoffPlan(Contract):
     # Test-only changes to the instructions (`cpos_launch --test-assume-distress`); recorded so a
     # run that carries one is never mistaken for a delivery. Omitted when empty.
     test_adaptations: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
+    # The host session's declaration. Live writers come from the call log.
+    writer: str | None = Field(default=None, exclude_if=lambda v: v is None)
     execution: Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]
     max_attempts: int = Field(default=2, ge=1, le=3)
     provider_cap_usd: Decimal = Field(default=Decimal(0), ge=0, allow_inf_nan=False)
@@ -2182,23 +2185,29 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             append_event(events, "delivery_started")
         aggregate_admitted = modules.aggregate_admitted(ordered)
         delivered_modules = ordered if layout is not None else ("CP-1", "CP-1A", "CP-2")
+        delivered_execution = _delivered_execution(
+            directory, request, _module_execution(delivered_modules, retained, request)
+        )
+        delivered_handoffs = {
+            m: HandoffInput(path=selected[m], sha256=_sha(handoffs[m])) for m in delivered_modules
+        }
         delivery_request = DeliveryRequest(
             run=request.run,
-            handoffs={
-                m: HandoffInput(path=selected[m], sha256=_sha(handoffs[m]))
-                for m in delivered_modules
-            },
+            handoffs=delivered_handoffs,
             module_compaction=_delivery_compaction(directory, selected, delivered_modules),
+            module_writer=module_writers(
+                (manifest.parent, request),
+                directory,
+                delivered_handoffs,
+                delivered_execution,
+                partial(_read_verified_pin, no_symlink_walk=True),
+            ),
             layout=layout,
             forecast=forecast,
             history=forecast,  # a new run publishes the history record with its forecast
             changes=changes,
             changes_note=changes_note if not_produced is not None else None,
-            module_execution=_delivered_execution(
-                directory, request, _module_execution(ordered, retained, request)
-            )
-            if request.layout is not None
-            else None,
+            module_execution=delivered_execution if request.layout is not None else None,
             signal_authority_schema="signal_authority/1",
             signal_authority=aggregate_admitted.to_dict(),
             legacy_signal_origins={
