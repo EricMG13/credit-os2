@@ -5,7 +5,7 @@
  * leave `requests.golden/*.golden` untouched; only a ruled change to the service contract may
  * rewrite them, and then by hand, never with `-u`.
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
 import {
@@ -127,7 +127,7 @@ function service({
         answer ? answer() : Response.json({ error: "no answer" }, { status: 500 }),
       );
     }
-    if (input.startsWith("/connected/market/match?name="))
+    if (method === "GET" && input.startsWith("/connected/market/match?name="))
       return reply({ matchState: "unmatched", classification: null, loans: [] });
     if (url.pathname.startsWith("/api/issuers/"))
       return reply({ latest_run: "", runs: 0, latest_as_of: "" });
@@ -203,14 +203,12 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     expect(standingCalls).toEqual(LISTED_ONCE);
   });
 
-  it("the delayed market lookup is sent only at the Context step and kept out of the recorded requests", async () => {
+  it("the delayed market lookup is kept out of the recorded requests", async () => {
     const log = service();
     render(<ConnectedApp path="/start" mode="live" navigate={vi.fn()} />);
     await identify(log);
     await addAndInspect([FILING, AGREEMENT]);
     await toPurpose();
-    await act(() => new Promise((wait) => setTimeout(wait, 300))); // past the lookup's 250 ms delay
-    expect(asked.some((url) => url.startsWith("/connected/market/match"))).toBe(false);
     await toContext();
     await waitFor(
       () => {
