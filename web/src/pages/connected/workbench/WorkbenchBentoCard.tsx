@@ -14,11 +14,17 @@ import { useWidth } from "../coverage/useWidth";
 
 const SingleRowContext = createContext(false);
 
-export function WorkbenchBentoRow({ children }: { children: ReactNode }) {
+export function WorkbenchBentoRow({
+  children,
+  stretch = false,
+}: {
+  children: ReactNode;
+  stretch?: boolean;
+}) {
   const single = Children.toArray(children).length <= 1;
   return (
     <div
-      className={`@container grid min-w-0 items-start gap-4 empty:hidden ${single ? "grid-cols-1 [&>*]:col-span-full" : "grid-cols-12"}`}
+      className={`@container grid min-w-0 gap-4 empty:hidden ${stretch ? "items-stretch" : "items-start"} ${single ? "grid-cols-1 [&>*]:col-span-full" : "grid-cols-12"}`}
     >
       <SingleRowContext.Provider value={single}>{children}</SingleRowContext.Provider>
     </div>

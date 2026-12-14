@@ -1001,9 +1001,10 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
         for m in prepared.ordered
         if m != "CP-8"
     )
-    # The shared ceiling is in characters. On this fixture its 1,678,502 characters
-    # occupy 1,684,316 UTF-8 bytes after the CP-3 unconfirmed-quote text (2026-12-13, D855).
-    assert total <= 1_684_316
+    # The shared ceiling is in characters. On this fixture its 1,680,011 characters
+    # occupy 1,685,825 UTF-8 bytes after the CP-6 unconfirmed-quote text (2026-12-14, D997).
+    # 1,686,684 once the CP-3C row kind rule (D954, +859) is merged with it, measured.
+    assert total <= 1_686_684
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

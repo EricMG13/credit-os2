@@ -83,7 +83,10 @@ it("preserves an alternate handoff's name and precise row address in the flat ga
 
 it("shows the four zero counts when no module wrote a gap", () => {
   render(<GapSummary run={run} entries={[]} />);
-  expect(within(screen.getByLabelText("Gaps by severity")).getAllByText("0")).toHaveLength(4);
+  const strip = within(screen.getByLabelText("Gaps by severity"));
+  expect(strip.getAllByText("0")).toHaveLength(4);
+  const crit = strip.getByText("Critical").closest("div")?.querySelector("dd > span");
+  expect(crit).not.toHaveClass("text-error-text");
   expect(screen.getByText("No gaps recorded.")).toBeVisible();
 });
 
@@ -154,4 +157,15 @@ it("counts a gap written with a word no rule names as Minor, in the totals and t
   expect(
     within(screen.getByRole("region", { name: "Gaps summary" })).getByRole("list"),
   ).toHaveTextContent("Odd word gap");
+});
+
+it("gives each severity a distinct mark", () => {
+  const sevs = ["Critical", "Material", "Minor", "Scope limit"];
+  const gapEntry = entry(
+    "CP-1",
+    sevs.map((s) => [`${s} gap`, s, "x"]),
+  );
+  render(<EvidenceGaps run={run} entries={[gapEntry]} />);
+  const t = within(screen.getByRole("table", { name: "Recorded gaps" }));
+  expect(new Set(sevs.map((s) => t.getByText(s).querySelector("span")?.className)).size).toBe(4);
 });

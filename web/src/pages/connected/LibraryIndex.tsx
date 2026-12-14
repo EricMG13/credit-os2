@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
-import { Skeleton } from "@/components/gap/Skeleton";
 import { Alert, Callout } from "@/components/alert/Alert";
+import { Skeleton } from "@/components/gap/Skeleton";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations";
 import { useCanStart } from "./startAction";
@@ -242,7 +242,15 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
   };
   return (
     <div className="grid min-w-0 gap-3">
-      {NO_DESK.has(libraryDesk(index)) && <Callout title="RV book">{DESK_NOTICE}</Callout>}
+      {NO_DESK.has(libraryDesk(index)) && (
+        <div
+          role="note"
+          className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-ds-sm border border-border-subtle bg-surface-subtle px-3 py-2 text-small text-text-small-strong"
+        >
+          <strong className="font-semibold text-text-primary">RV book</strong>
+          <span>{DESK_NOTICE}</span>
+        </div>
+      )}
       {error && !hideScopes && <Alert tone="error" title={error} />}
       <LibraryFilterBar
         choices={choices}

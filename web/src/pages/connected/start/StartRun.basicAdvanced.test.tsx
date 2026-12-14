@@ -141,14 +141,20 @@ async function switchToBasicContext() {
   await screen.findByRole("heading", { name: "More context" });
 }
 
+function openSection(name: RegExp) {
+  const closed = screen.queryByRole("button", { name, expanded: false });
+  if (closed) fireEvent.click(closed);
+}
+
 function recoveryCheckbox() {
+  openSection(/^Scenario assumptions\b/u);
   return within(screen.getByRole("region", { name: "Recovery & fulcrum" })).getByRole("checkbox", {
     name: "Pin Recovery & fulcrum",
   });
 }
 
 function assumptionsSummaryNode() {
-  return screen.getByRole("heading", { level: 3, name: "Scenario assumptions" }).closest("summary");
+  return screen.getByRole("button", { name: /^Scenario assumptions\b/u });
 }
 
 describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", () => {
@@ -162,6 +168,7 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
 
     expect(screen.getByLabelText("Peer source")).toHaveValue("none");
     expect(screen.getByLabelText("Relative value mode")).toHaveValue("clo_screening");
+    openSection(/^Module options\b/u);
     expect(screen.getByRole("checkbox", { name: "Deep Debate" })).toBeChecked();
     expect(recoveryCheckbox()).toBeChecked();
     expect(
@@ -171,6 +178,7 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
     ).toHaveValue("6.5");
 
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Everything Submit sends/u }));
     const sheet = await screen.findByRole("region", { name: "What will run" });
     expect(summaries).toHaveLength(1);
     for (const label of [
@@ -195,12 +203,15 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
     await openFreshAdvancedContext();
 
     fireEvent.change(screen.getByLabelText("Peer source"), { target: { value: "none" } });
+    openSection(/^Module options\b/u);
     fireEvent.click(screen.getByRole("checkbox", { name: "Deep Debate" }));
+    openSection(/^Scenario assumptions\b/u);
     fireEvent.click(screen.getByRole("checkbox", { name: "Pin Downside" }));
 
     await switchToBasicContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
 
+    fireEvent.click(await screen.findByRole("button", { name: /^Everything Submit sends/u }));
     const sheet = await screen.findByRole("region", { name: "What will run" });
     for (const label of [
       "Edit valuation and peers",
@@ -242,6 +253,7 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
       />,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const sheet = screen.getByRole("region", { name: "What will run" });
     expect(within(sheet).getAllByRole("button", { name: /^Edit / })).toHaveLength(5);
     for (const label of [
@@ -271,14 +283,18 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
     fireEvent.change(screen.getByLabelText("Peer source"), { target: { value: "none" } });
     fireEvent.change(screen.getByLabelText("Peer source"), { target: { value: "cp_dr_public" } });
     fireEvent.change(screen.getByLabelText("Valuation basis"), { target: { value: "auto" } });
+    openSection(/^Scenario assumptions\b/u);
     fireEvent.click(screen.getByRole("checkbox", { name: "Pin Downside" }));
+    openSection(/^Scenario assumptions\b/u);
     fireEvent.click(screen.getByRole("checkbox", { name: "Pin Downside" }));
 
     await switchToBasicContext();
     expect(screen.getByLabelText("Peer source")).toBeInTheDocument();
+    openSection(/^Scenario assumptions\b/u);
     expect(screen.getByRole("checkbox", { name: "Pin Downside" })).not.toBeChecked();
 
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Everything Submit sends/u }));
     const sheet = await screen.findByRole("region", { name: "What will run" });
     expect(
       within(sheet).getByRole("button", { name: "Edit valuation and peers" }),
@@ -290,9 +306,10 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
 
   it("keeps Edit scenario assumptions in ReviewSheet and checkbox mounted after unpinning carried cp4c", async () => {
     const summaries = await openCarriedContext(carriedContext("credit_snapshot"));
-    expect(assumptionsSummaryNode()?.textContent).toContain("1 pinned: Recovery & fulcrum");
+    expect(assumptionsSummaryNode().textContent).toContain("1 pinned: Recovery & fulcrum");
 
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Everything Submit sends/u }));
     const sheet1 = await screen.findByRole("region", { name: "What will run" });
     fireEvent.click(within(sheet1).getByRole("button", { name: "Edit scenario assumptions" }));
     await screen.findByRole("heading", { name: "More context" });
@@ -305,6 +322,7 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
       expect(summaries).toHaveLength(2);
     });
     expect((summaries[1]?.context.assumptions as Record<string, unknown>).cp4c).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /^Everything Submit sends/u }));
     const sheet2 = await screen.findByRole("region", { name: "What will run" });
     expect(
       within(sheet2).getByRole("button", { name: "Edit scenario assumptions" }),
@@ -313,11 +331,11 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
 
   it("shows carried outside-pathway pin in credit_screening summary and keeps its checkbox after uncheck", async () => {
     const summaries = await openCarriedContext(carriedContext("credit_screening"));
-    expect(assumptionsSummaryNode()?.textContent).toContain("1 pinned: Recovery & fulcrum");
+    expect(assumptionsSummaryNode().textContent).toContain("1 pinned: Recovery & fulcrum");
 
     fireEvent.click(recoveryCheckbox());
     expect(recoveryCheckbox()).not.toBeChecked();
-    expect(assumptionsSummaryNode()?.textContent).toContain("None pinned");
+    expect(assumptionsSummaryNode().textContent).toContain("None pinned");
 
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await waitFor(() => {

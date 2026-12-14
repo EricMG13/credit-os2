@@ -70,10 +70,10 @@ function showRecord(run: Partial<PublishedRun>, entries: OutputEntry[] = [], tar
     />,
     { wrapper: AdminCosts },
   );
-  // The run record is closed by default (screen map, Evidence · Record): open it to read it.
-  const record = screen.getByText("Show the run record", { selector: "summary" });
+  // D646: The run record is closed by default (screen map, Evidence · Record).
+  const record = screen.getByRole("button", { name: /^Show the run record/u });
   if (!run.changes?.problem) {
-    expect(record.closest("details")).not.toHaveAttribute("open");
+    expect(record).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(record);
   }
   return view;
@@ -118,19 +118,24 @@ describe("a module's record", () => {
       name: "Financial foundation: Synthetic adapter responses",
     });
     expect(within(calls).getByRole("columnheader", { name: "Adapter status" })).toBeVisible();
-    expect(calls.closest("details")).toHaveClass("motion-none");
+    const trigger = screen.getByRole("button", { name: /^Financial foundation/u });
+    const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    expect(panel).toContainElement(calls);
+    expect(panel).toHaveAttribute("data-motion");
   });
 
   it("gives two modules' call tables two names, not two regions called Table", () => {
     serve(null);
     showRecord(recorded);
     expect(screen.queryByRole("region", { name: "Table" })).toBeNull();
-    const record = within(
-      screen
-        .getByText("Show the run record", { selector: "summary" })
-        .closest("details") as HTMLElement,
-    );
-    expect(record.getAllByRole("region").map((node) => node.getAttribute("aria-label"))).toEqual([
+    const trigger = screen.getByRole("button", { name: /^Show the run record/u });
+    const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    if (!panel) throw new Error("Missing run record panel");
+    expect(
+      within(panel)
+        .getAllByRole("region", { hidden: true })
+        .map((node) => node.getAttribute("aria-label")),
+    ).toEqual([
       "Response provenance",
       "Financial foundation: Synthetic adapter responses",
       "Fundamental credit: Synthetic adapter responses",

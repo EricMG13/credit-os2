@@ -94,7 +94,10 @@ async function enterContext(name?: string, reenter = false, caseKind?: string) {
   if (caseKind) chooseControl("Case kind", caseKind);
   await toContext();
 }
-const openDetails = () => fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+const openDetails = () => {
+  const trigger = screen.getByRole("button", { name: /^Issuer details\b/u });
+  if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
+};
 const level1 = () => screen.getByLabelText("Sector level 1");
 const level2 = () => screen.getByLabelText("Sector level 2");
 const optionsOf = (select: HTMLElement) =>
@@ -121,7 +124,9 @@ it(
     expect(urls.summaries.at(-1)).toMatchObject({
       identity: { sector: telecom, sector_l1: "Communications", sector_l2: telecom },
     });
+    click(/^Everything Submit sends\b/u);
     click("Edit context");
+    openDetails();
     change("Sector level 1", "Technology");
     expect(level2()).toHaveValue("");
     change("Sector level 2", software);
@@ -300,6 +305,7 @@ it("D381: listed_equity follows the equity ticker, even from a context copied wi
   click("Review run");
   await screen.findByRole("checkbox", { name: /Approve:/ });
   expect(urls.summaries.at(-1)).toMatchObject({ identity: { listed_equity: false } });
+  click(/^Everything Submit sends\b/u);
   click("Edit context");
   openDetails();
   change("Equity ticker", "NBRG");
@@ -320,7 +326,9 @@ it("AK-L12: a Bloomberg ticker edited after approval clears the approval and cha
   click("Review run");
   fireEvent.click(await screen.findByRole("checkbox", { name: /Approve:/ }));
   expect(screen.getByRole("checkbox", { name: /Approve:/ })).toBeChecked();
+  click(/^Everything Submit sends\b/u);
   click("Edit context");
+  openDetails();
   change("Bloomberg ticker", "NBRG US Equity");
   click("Review run");
   expect(await screen.findByRole("checkbox", { name: /Approve:/ })).not.toBeChecked();
