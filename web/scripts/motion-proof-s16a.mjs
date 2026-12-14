@@ -225,6 +225,39 @@ async function feedTarget(page, filtered) {
   };
 }
 
+// Injected as source text into every page: no reference to this module's scope.
+// Records when each animate() call began, before the browser sets the animation's start time.
+export function installFadeClock(proto = Element.prototype, clock = performance) {
+  const created = new WeakMap();
+  const animate = proto.animate;
+  proto.animate = function (...args) {
+    const at = clock.now();
+    const result = animate.apply(this, args);
+    created.set(result, at);
+    return result;
+  };
+  return (animation) => created.get(animation) ?? null;
+}
+
+// Raw timing of every animation on the layers; a value the browser does not report is null.
+export function readLayerFades(nodes, createdAt) {
+  return Object.entries(nodes).flatMap(([layer, node]) =>
+    (node?.getAnimations() ?? []).map((animation) => {
+      const timing = animation.effect?.getComputedTiming();
+      return {
+        layer,
+        createdAt: createdAt(animation) ?? null,
+        start: animation.startTime ?? null,
+        duration: timing?.duration ?? null,
+        delay: timing?.delay ?? null,
+        endDelay: timing?.endDelay ?? null,
+        iterations: timing?.iterations ?? null,
+        playbackRate: animation.playbackRate ?? null,
+      };
+    }),
+  );
+}
+
 async function armFeed(page, target) {
   await page.evaluate(
     async ({ grid, skeleton, layers, leaving }) => {
@@ -262,11 +295,15 @@ async function armFeed(page, target) {
       window.s16aTrace = (async () => {
         try {
           const frames = [];
+          let beforeCommit = performance.now();
           for (let i = 0; i < 120 && frames.length < 30; i += 1) {
             const time = await new Promise(requestAnimationFrame);
             const incoming = enterLayer();
             const story = incoming?.querySelector("article");
-            if (!story) continue;
+            if (!story) {
+              if (!frames.length) beforeCommit = performance.now();
+              continue;
+            }
             const outgoing = grid.querySelector(`${layers} > ${leaving}`);
             const opacity = (node) => (node ? Number(getComputedStyle(node).opacity) : null);
             const rect = grid.getBoundingClientRect();
@@ -281,6 +318,8 @@ async function armFeed(page, target) {
               outLeft: outgoing?.getBoundingClientRect().x ?? null,
               count: grid.querySelectorAll(`${layers} > ${leaving}`).length,
               skeletonMounted: skeleton.isConnected,
+              now: performance.now(),
+              fades: window.__s16aFade.read({ incoming, outgoing }, window.__s16aFade.createdAt),
               ...place(rect),
             });
           }
@@ -288,6 +327,7 @@ async function armFeed(page, target) {
           return {
             before: { height: before.height, top: before.top, layerLeft, ...beforePlace },
             frames,
+            beforeCommit,
             skeletonAtCommit,
             shifts: entries.map(({ value }) => value),
             // A source detached by then (the removed leaving layer) has a null node.
@@ -314,8 +354,77 @@ async function armFeed(page, target) {
   );
 }
 
+// Times the fade from when its animate() call began. A frame's timestamp is when the browser
+// scheduled it, so a slow commit can leave the first one hundreds of milliseconds older than the
+// fade it contains. `beforeCommit` is when the last frame without the stories ran: one 60 Hz frame
+// earlier if unknown.
+export function checkFadeTiming(frames, layers, beforeCommit = frames[0].time - 1000 / 60) {
+  // Defaults apply to an undefined field only, for callers that pass just `{ start, duration }`.
+  const whole = ({
+    layer,
+    start,
+    createdAt = start,
+    duration,
+    delay = 0,
+    endDelay = 0,
+    iterations = 1,
+    playbackRate = 1,
+  }) => ({ layer, createdAt, start, duration, delay, endDelay, iterations, playbackRate });
+  frames = frames.map((frame) => ({ ...frame, fades: frame.fades.map(whole) }));
+  const first = frames[0];
+  const completeAt = frames.findIndex(
+    ({ incoming, outgoing }) => incoming === 1 && outgoing === null,
+  );
+  assert.ok(completeAt > 0, "the incoming layer reaches full opacity on its own");
+  const complete = frames[completeAt];
+  const sinceStart = first.fades.map(({ start }) => complete.time - start);
+  const sinceCreated = first.fades.map(({ createdAt }) => complete.time - createdAt);
+  const measured = `: ${JSON.stringify({
+    beforeCommit,
+    first: first.time,
+    complete: complete.time,
+    difference: complete.time - first.time,
+    sinceStart,
+    frames: frames.slice(0, completeAt + 1).map(({ time, now, fades }) => ({ time, now, fades })),
+    sinceCreated,
+  })}`;
+  assert.ok(
+    first.fades.length === layers &&
+      new Set(first.fades.map(({ layer }) => layer)).size === layers &&
+      first.fades.every(
+        ({ createdAt, start }) =>
+          Number.isFinite(createdAt) &&
+          Number.isFinite(start) &&
+          beforeCommit <= start &&
+          beforeCommit <= createdAt &&
+          createdAt <= first.now &&
+          start <= first.now &&
+          Math.abs(createdAt - start) <= 40,
+      ),
+    `each layer's only fade starts with the commit${measured}`,
+  );
+  assert.ok(
+    frames.every(({ fades }) =>
+      fades.every(
+        (fade) =>
+          fade.duration === 200 &&
+          fade.delay === 0 &&
+          fade.endDelay === 0 &&
+          fade.iterations === 1 &&
+          fade.playbackRate === 1,
+      ),
+    ),
+    `every fade is 200 ms long${measured}`,
+  );
+  // The frozen 200 ms oracle allows for two display frames around commit and removal.
+  assert.ok(
+    [...sinceStart, ...sinceCreated].every((elapsed) => Math.abs(elapsed - 200) <= 40),
+    `one 200 ms effect within frame resolution${measured}`,
+  );
+}
+
 async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
-  const { before, frames, skeletonAtCommit, shifts, sources } = await page.evaluate(
+  const { before, frames, beforeCommit, skeletonAtCommit, shifts, sources } = await page.evaluate(
     () => window.s16aTrace,
   );
   assert.equal(frames.length, 30, "sampled the feed commit and subsequent frames");
@@ -381,13 +490,7 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       ),
       "the cell keeps its height during overlap",
     );
-    const complete = frames.find(({ incoming, outgoing }) => incoming === 1 && outgoing === null);
-    assert.ok(complete, "the incoming layer reaches full opacity on its own");
-    // The frozen 200 ms oracle allows for two display frames around commit and removal.
-    assert.ok(
-      Math.abs(complete.time - first.time - 200) <= 40,
-      "one 200 ms effect within frame resolution",
-    );
+    checkFadeTiming(frames, checkReservedSpace ? 2 : 1, beforeCommit);
   }
   if (checkReservedSpace) {
     // The controls above may move the whole panel. The panel's layout-shift rect includes
@@ -670,6 +773,9 @@ async function runScene(browser, artifacts, label, fixture) {
       try {
         const { nextSnapshot, nextFiltered, nextCompanions } = await serve(context, fixture);
         await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+        await context.addInitScript(
+          `window.__s16aFade = { createdAt: (${installFadeClock})(), read: ${readLayerFades} };`,
+        );
         await context.addInitScript(
           (theme) => localStorage.setItem("credit-os:theme", theme),
           theme,

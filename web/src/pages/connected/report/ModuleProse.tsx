@@ -220,12 +220,11 @@ export function FixedSlot({
   filled: ModuleSlotContent | null;
 }) {
   if (!filled) return null;
-  const expandable = slot.size === "chart" || slot.size === "table";
   const own = filled.presentation === "tile";
-  const named = !own || expandable;
+  const expandable = slot.size === "chart";
+  const named = !own || expandable || slot.size === "table";
   return (
-    // A tile the slot draws names its own region; a card that cannot expand then takes no second
-    // name (a named card inside a named tile would be two regions of one name).
+    // Charts and tables take the slot title. A tile in another slot can supply its own region name.
     <BentoCard size={slot.size} title={named ? slot.title : ""} expandable={expandable}>
       <div
         id={ANCHOR.slot(slot.id)}

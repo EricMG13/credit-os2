@@ -37,8 +37,8 @@ GOLDEN = {
     ),
     "markdown": (
         _markdown,
-        # CP-NEWS joins the requested_modules roster in view.json and report-view.json.
-        "0c4500c691254e35e9c9a7e3d43d753bd23e581b582cf898c32b833cd791dc96",
+        # S4 adds a Basis line to the shared synthetic answer in test_cpos_launch.py.
+        "5c93168388250a732b211b9bd44cd7525b8b03b42c186dec8395791646b7cd8f",
         KEYS + " cp_model_published excel_output files",
     ),
 }

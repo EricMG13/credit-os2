@@ -33,6 +33,7 @@ from functools import cache, partial
 from pathlib import Path
 from typing import Any, Literal
 
+from deploy_workflow.owners.cpos_launch_methods import judged_instruction_contains
 from deploy_workflow.prose_checks import ISO_4217
 
 _LOG = logging.getLogger(__name__)
@@ -56,7 +57,9 @@ RECORD_SUFFIX = ".method-checks.json"  # beside a request folder's `<attempt>.re
 # `noted`: a finding recorded and not sent back (a placeholder in a column the method calls
 # critical, a register shorter than the method's minimum): in this transport an explicit gap is the
 # required answer for missing evidence, so such a cell classifies the run, it does not refuse it.
-Status = Literal["agreed", "disagreed", "not checked", "contradicted", "missing", "noted"]
+Status = Literal[
+    "agreed", "present", "disagreed", "not checked", "contradicted", "missing", "noted"
+]
 SENT_BACK = ("disagreed", "contradicted", "missing")
 # The handoffs a module was sent, by module id, as text: a check may read what it copied from.
 Upstream = Mapping[str, str]
@@ -177,6 +180,22 @@ def _plain(cell: str) -> str:
     return re.sub(r"[*`]", "", cell).strip()
 
 
+def is_gap_cell(cell: str, *, extra: tuple[str, ...] = ()) -> bool:
+    """Whether a cell starts with a gap marker or consists only of dashes or whitespace."""
+    text = re.sub(r"[*_`]", "", cell).strip()
+    words = (
+        r"none|n/a|n\.a\.?+|not (?:applicable|supplied|stated|available|established)"
+        r"|insufficient information"
+    )
+    marker = "(?:" + "|".join((words, *map(re.escape, extra))) + ")"
+    bracketed = re.match(rf"\[\s*{marker}\s*\]|\(\s*{marker}\s*\)", text, re.IGNORECASE)
+    if bracketed is not None:
+        return re.match(r"\w", text[bracketed.end() :]) is None
+    if text[:1] + text[-1:] in ("[]", "()"):
+        text = text[1:-1].strip()
+    return re.match(rf"{marker}(?!\w)|[-–—]*$", text, re.IGNORECASE) is not None
+
+
 def _cells(line: str, *, plain: bool = True) -> list[str]:
     body = line.strip().removeprefix("|").removesuffix("|")
     cells = [c.strip() for c in re.split(r"(?<!\\)\|", body)]
@@ -200,6 +219,16 @@ def _register_start(ident: str) -> re.Pattern[str]:
     heading = rf"#{{2,6}} (?:\d+[.)] )?{wrap}{re.escape(ident)}{wrap}(?!\w|\.\d)"
     tag = rf"<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
     return re.compile(rf"^(?:{heading}|{tag})")
+
+
+def launcher_register_start(ident: str) -> re.Pattern[str]:
+    """Match the launcher's register headings (including lists of ids) and table-id tags."""
+    wrap = r"(?:\*\*|`)?"
+    identifier = r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"
+    lead = rf"{wrap}{identifier}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
+    heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
+    tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
+    return re.compile(rf"{tag}|{heading}", re.MULTILINE)
 
 
 def _table_after(
@@ -246,16 +275,24 @@ def _one_start_each(lines: list[str], starts: list[int]) -> list[int]:
     return kept
 
 
-def register_table(text: str, ident: str, *, raw_cells: bool = False) -> Table | str:
+def register_table(
+    text: str, ident: str, *, raw_cells: bool = False, start_pattern: re.Pattern[str] | None = None
+) -> Table | str:
     """The table of the register ``ident`` (a method id such as `T2E.5`), or why it is not read."""
     lines = _unfenced(text)
-    pattern = _register_start(ident)
+    pattern = _register_start(ident) if start_pattern is None else start_pattern
     found = _one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
     if not found:
         return f"the handoff has no {ident} register"
     if len(found) > 1:
         return f"the handoff has {len(found)} {ident} registers"
-    return _table_after(lines, found[0], ident, raw_cells=raw_cells)
+    start = found[0]
+    if start_pattern is not None and lines[start].startswith("<!-- table-id: "):
+        # A tag directly above a heading can identify the register when the title omits its id.
+        following = next((i for i in range(start + 1, len(lines)) if lines[i].strip()), start)
+        if _HEADING.match(lines[following]):
+            start = following
+    return _table_after(lines, start, ident, raw_cells=raw_cells)
 
 
 def register_table_lines(text: str, ident: str) -> list[str]:
@@ -812,6 +849,15 @@ FUNDING_RESULTS: dict[str, tuple[str, str, str]] = {
         ),
     ),
 }
+# D954: the pin of the row kind rule sent to CP-3C; only an answer written to it is held to it.
+ROW_KIND_PIN = "T3D.2 row kind contract D954 v1"
+ROW_KINDS = ("drawn", "undrawn", "memo", "adjustment", "subtotal", "total")
+_KIND_WORDS = ", ".join(f"`{k}`" for k in ROW_KINDS)
+DRAWN_DUE_FORMULA = (
+    "Maturities due = the T3D.2 Amounts of `drawn` rows whose Years to Maturity are within the "
+    "Horizon (a row of any other Row kind is not read); an instrument without an amount or a "
+    "maturity makes the total not calculable"
+)
 CP3C_NOTE = (
     "Python checks the funding gap after you answer, with the method's own `funding_gap.py` (you "
     f"cannot run it). Write it in `## Findings` as a `### {FUNDING_HEADING}` register with the "
@@ -820,11 +866,21 @@ CP3C_NOTE = (
     "date); `Cash`; one `Facility: <name>` row per credit facility (Amount its commitment, Drawn "
     "its drawn amount, Years its years to expiry, Committed `Yes` or `No`); `Forecast free cash "
     "flow` over the window (or `Not supplied: <reason>`); then `Maturities due` (the T3D.2 "
-    "Amounts whose Years to Maturity are within the window), `Available liquidity` (cash plus "
-    "the undrawn amount of each committed facility that does not expire inside the window) and "
+    "Amounts of `drawn` rows whose Years to Maturity are within the window), `Available "
+    "liquidity` (cash plus the undrawn amount of each committed facility that does not expire "
+    "inside the window) and "
     "`Funding gap` (maturities due less available liquidity and forecast free cash flow, or 0 "
     "when they cover it). A cell that does not apply is `—`. Python recomputes the last three "
     "from this table and T3D.2; one that disagrees is sent back for repair.\n\n"
+    f"{ROW_KIND_PIN}. Give T3D.2 a `Row kind` column holding one of {_KIND_WORDS} on each row: "
+    "`drawn` is principal owed at the balance-sheet date; `undrawn` a commitment not borrowed; "
+    "`memo` a line shown for information and already counted in another row; `adjustment` fees, "
+    "discounts and similar; `subtotal` and `total` sums of other rows. A row has one kind. A loan "
+    "with an amount due earlier than the rest has a `drawn` row for each part with its own "
+    "maturity (30 this year and 270 later, not 300); the full amount, if shown too, is `memo`. A "
+    "part-drawn facility has one `drawn` row for the drawn amount and one `undrawn` row for what "
+    "is left, not the whole commitment. Python adds only `drawn` rows to `Maturities due`; a row "
+    "without a kind, or with another word, is sent back.\n\n"
 )
 
 
@@ -841,6 +897,7 @@ class _Funding:
     unit: str
     halves: dict[str, float]  # `cash`, `fcf`, `instrument:<name>`, `facility:<name>` rounding
     unread: tuple[str, ...] = ()  # a committed facility's cells the liquidity needs and lacks
+    by_kind: bool = False  # T3D.2 states each row's kind: only `drawn` rows are due (D954)
 
 
 def _no_figure(cell: str, tables: types.ModuleType) -> bool:
@@ -917,13 +974,62 @@ def _unread_cells(
     )
 
 
-def _instruments(text: str, scale: str, tables: types.ModuleType) -> list[dict[str, Any]]:
+class _KindSentBack(_NotChecked):
+    """T3D.2's `Row kind` is missing or wrong in an answer written to the pinned instruction."""
+
+
+_TOTAL_NAME = re.compile(
+    r"sub ?total.*|total( (drawn|gross|net))*( (debt|borrowings|indebtedness|principal))?"
+)
+_UNDRAWN_NAME = re.compile(r"undrawn|unused|unutili[sz]ed")
+
+
+def _wall_kinds(text: str, *, pinned: bool | None) -> list[str] | None:
+    """T3D.2's `Row kind` of each row (D954); None when it has no such column or the run's
+    instructions lacked the pin (pinned False: read exactly as before the rule). Pinned True: a
+    missing column, an unknown word or a `drawn` row named as a total or as undrawn is sent back;
+    None (a standalone check) reads the column if it is there."""
+    table = register_table(text, "T3D.2")
+    header = [] if isinstance(table, str) else [_label(c) for c in table[0]]
+    if pinned is False or isinstance(table, str) or "instrument" not in header:
+        return None  # no table of instruments: `_instruments` says so when it reads the columns
+    fail = _KindSentBack if pinned else _NotChecked
+    if "row kind" not in header:
+        if pinned:
+            raise fail(f"T3D.2 has no `Row kind` column: add it, each row one of {_KIND_WORDS}")
+        return None
+    at = header.index("row kind")
+    name_at = header.index("instrument")
+    kinds = [_label(row[at]).rstrip(". :") for row in table[1]]
+    for row, kind in zip(table[1], kinds, strict=True):
+        name = _plain(row[name_at])
+        if kind not in ROW_KINDS:
+            raise fail(f"T3D.2 row `{name}` has Row kind `{_plain(row[at])}`: use {_KIND_WORDS}")
+        label = _label(name).rstrip(". :")
+        if (
+            pinned
+            and kind == "drawn"
+            and (_TOTAL_NAME.fullmatch(label) or _UNDRAWN_NAME.search(label))
+        ):
+            raise fail(
+                f"T3D.2 row `{name}` is `drawn` but its name reads as a total or as undrawn: give "
+                f"the right kind ({_KIND_WORDS}), or, if the amount really is drawn principal, "
+                "name the row without that word"
+            )
+    return kinds
+
+
+def _instruments(
+    text: str, scale: str, tables: types.ModuleType, kinds: list[str] | None = None
+) -> list[dict[str, Any]]:
     table = register_table(text, "T3D.2")
     cols = table if isinstance(table, str) else _columns(table, WALL_COLUMNS, "T3D.2")
     if isinstance(table, str) or isinstance(cols, str):
         raise _NotChecked(str(cols))
     out: list[dict[str, Any]] = []
-    for row in table[1]:
+    for at, row in enumerate(table[1]):
+        if kinds is not None and kinds[at] != "drawn":
+            continue
         name = row[cols["Instrument"]]
         if scale_of(row[cols["Scale"]]) != scale:
             raise _NotChecked(
@@ -941,7 +1047,8 @@ def _instruments(text: str, scale: str, tables: types.ModuleType) -> list[dict[s
     return out
 
 
-def _read_funding(text: str, tables: types.ModuleType) -> _Funding:
+def _read_funding(text: str, tables: types.ModuleType, *, pinned: bool | None = None) -> _Funding:
+    kinds = _wall_kinds(text, pinned=pinned)  # first: a bad kind is told even if the rest is not
     table = heading_table(text, FUNDING_HEADING)
     cols = (
         table
@@ -972,14 +1079,14 @@ def _read_funding(text: str, tables: types.ModuleType) -> _Funding:
         "cash": single("Cash", "Amount"),
         "forecast_fcf": single("Forecast free cash flow", "Amount"),
         "facilities": facilities,
-        "instruments": _instruments(text, scale, tables),
+        "instruments": _instruments(text, scale, tables, kinds),
     }
     stated = {
         line: rows[_label(line)][cols["Amount"]] for line in FUNDING_RESULTS if _label(line) in rows
     }
-    halves = _funding_halves(text, rows, cols, tables)
+    halves = _funding_halves(text, rows, cols, tables, kinds)
     unread = _unread_cells(facilities, horizon)
-    return _Funding(payload, stated, f"{currency} {scale}", halves, unread)
+    return _Funding(payload, stated, f"{currency} {scale}", halves, unread, kinds is not None)
 
 
 def _cell_half(cell: str | None, tables: types.ModuleType) -> float:
@@ -988,8 +1095,17 @@ def _cell_half(cell: str | None, tables: types.ModuleType) -> float:
     return 0.0 if read is None or isinstance(read, str) else half(read[1])
 
 
+def _instrument_key(name: str, amount: float | None) -> str:
+    """The `halves` key of a maturity row: its name and amount, since a name may repeat."""
+    return f"instrument:{name}:{amount!r}"
+
+
 def _funding_halves(
-    text: str, rows: dict[str, list[str]], cols: dict[str, int], tables: types.ModuleType
+    text: str,
+    rows: dict[str, list[str]],
+    cols: dict[str, int],
+    tables: types.ModuleType,
+    kinds: list[str] | None = None,
 ) -> dict[str, float]:
     amount = cols["Amount"]
 
@@ -1005,9 +1121,14 @@ def _funding_halves(
     wall = register_table(text, "T3D.2")
     wall_cols = wall if isinstance(wall, str) else _columns(wall, WALL_COLUMNS, "T3D.2")
     if not isinstance(wall, str) and not isinstance(wall_cols, str):
-        for row in wall[1]:
-            name = row[wall_cols["Instrument"]]
-            out[f"instrument:{name}"] = _cell_half(row[wall_cols["Amount"]], tables)
+        for at, row in enumerate(wall[1]):
+            if kinds is not None and kinds[at] != "drawn":
+                continue
+            key = _instrument_key(
+                row[wall_cols["Instrument"]], _value(row[wall_cols["Amount"]], tables)
+            )
+            half_here = _cell_half(row[wall_cols["Amount"]], tables)
+            out[key] = max(out.get(key, 0.0), half_here)  # one name, one amount: the wider
     return out
 
 
@@ -1016,7 +1137,7 @@ def _funding_slack(line: str, funding: _Funding, view: dict[str, Any]) -> float:
     instruments due inside the horizon, the cash and the counted facilities, the forecast."""
     halves = funding.halves
     due = sum(
-        halves.get(f"instrument:{r['instrument']}", 0.0)
+        halves.get(_instrument_key(r["instrument"], r["amount"]), 0.0)
         for r in view["maturity_wall"].get("due_within_horizon", [])
     )
     counted = [r for r in view["liquidity"].get("facilities", []) if r.get("counted")]
@@ -1027,8 +1148,12 @@ def _funding_slack(line: str, funding: _Funding, view: dict[str, Any]) -> float:
 
 def _cp3c(text: str, loaded: Loaded, _upstream: Upstream) -> list[Outcome]:
     try:
-        funding = _read_funding(text, loaded.tables)
+        funding = _read_funding(
+            text, loaded.tables, pinned=judged_instruction_contains(ROW_KIND_PIN.encode())
+        )
         view = loaded.script.compute(funding.payload)["as_of_balance_sheet_date"]
+    except _KindSentBack as why:  # the rule was sent and the answer breaks it: sent back
+        return [_funding_where("Maturities due")("missing", reason=str(why))]
     except _NotChecked as why:
         return [_funding_where(line)("not checked", reason=str(why)) for line in FUNDING_RESULTS]
     except ValueError as error:  # the script refuses: no horizon, no three-letter currency
@@ -1051,6 +1176,8 @@ def _funding_line(
 ) -> Outcome:
     where = _funding_where(line)
     part, key, formula = FUNDING_RESULTS[line]
+    if funding.by_kind and line == "Maturities due":
+        formula = DRAWN_DUE_FORMULA
     stated = funding.stated.get(line)
     if stated is None or blank(stated, tables):
         return where("not checked", stated=stated, reason=f"the handoff states no {line} figure")

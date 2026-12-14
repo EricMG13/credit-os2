@@ -121,7 +121,10 @@ export function ChartTable({ caption, head, rows, endHeading }: ChartTableProps)
       {scrollable ? (
         <p className="text-small text-text-tertiary">Scroll horizontally to see every column.</p>
       ) : null}
-      <div ref={wrapper} className="relative overflow-x-auto">
+      <div
+        ref={wrapper}
+        className="relative overflow-x-auto [&_a]:scroll-mx-2 [&_button]:scroll-mx-2"
+      >
         <table className="w-full border-collapse text-body">
           <caption className="sr-only">{caption}</caption>
           <thead>
@@ -136,7 +139,7 @@ export function ChartTable({ caption, head, rows, endHeading }: ChartTableProps)
                 </th>
               ))}
               {hasEnd ? (
-                <th scope="col" className="w-9 py-2 pl-2 font-medium text-text-tertiary">
+                <th scope="col" className="w-11 px-2 py-2 font-medium text-text-tertiary">
                   <span className="sr-only">{endHeading}</span>
                 </th>
               ) : null}
@@ -164,7 +167,7 @@ export function ChartTable({ caption, head, rows, endHeading }: ChartTableProps)
                     <Cell cell={cell} />
                   </td>
                 ))}
-                {hasEnd ? <td className="w-9 py-2 pl-2">{row.end}</td> : null}
+                {hasEnd ? <td className="w-11 px-2 py-2">{row.end}</td> : null}
               </tr>
             ))}
           </tbody>

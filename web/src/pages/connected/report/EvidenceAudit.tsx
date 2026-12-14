@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
+import { Expanding } from "@/components/kit/Expanding";
 import { UnusedSectionsView, type AuditScope } from "./EvidenceUnusedView";
 
 const LazyEvidenceUnusedResolved = lazy(() =>
@@ -30,24 +31,23 @@ export function EvidenceAuditDetails({
   initiallyOpen: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(initiallyOpen);
+  const [opened, setOpened] = useState(initiallyOpen);
   return (
-    <details
-      open={open}
-      onToggle={(event) => {
-        setOpen(event.currentTarget.open);
+    <Expanding
+      summary="Audit records"
+      defaultOpen={initiallyOpen}
+      onOpenChange={(open) => {
+        if (open) setOpened(true);
       }}
-      className="motion-none min-w-0 lg:col-span-12"
+      className="min-w-0 lg:col-span-12"
+      triggerClassName="w-full rounded-ds-lg! border border-border-subtle bg-surface-card px-5 py-3 text-h4 text-text-primary focus-visible:outline-focus"
     >
-      <summary className="cursor-pointer rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-focus">
-        Audit records
-      </summary>
-      {open && (
+      {opened && (
         <div className="mt-4 grid min-w-0 gap-4">
           {children}
           <UnusedSections {...scope} />
         </div>
       )}
-    </details>
+    </Expanding>
   );
 }

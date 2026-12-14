@@ -220,7 +220,7 @@ function GroupRows({
         return (
           <div key={sec.key} className="grid min-w-0 gap-2 py-3 first:pt-0 last:pb-0">
             {sec.label && (
-              <h4 className="text-caption font-semibold text-text-secondary">{sec.label}</h4>
+              <h4 className="text-caption font-semibold text-text-small-strong">{sec.label}</h4>
             )}
             <Measured fallback={640}>
               {(width) => (
@@ -415,7 +415,7 @@ function PairTile({
                 className="flex min-w-0 flex-col gap-4 py-4 first:pt-0 last:pb-0"
               >
                 {sec.label && (
-                  <h4 className="text-caption font-semibold text-text-secondary">{sec.label}</h4>
+                  <h4 className="text-caption font-semibold text-text-small-strong">{sec.label}</h4>
                 )}
                 {subGroups.map((one, at) => (
                   <GroupRows

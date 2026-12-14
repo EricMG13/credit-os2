@@ -165,7 +165,7 @@ export function CleanShell(props: Props) {
           >
             <SearchLg aria-hidden className="size-4 shrink-0 text-[var(--cs-ink-muted)]" />
             <span className="truncate">
-              Search issuers, watchlists, or metrics…
+              Search
               <span className="sr-only">, open command palette</span>
             </span>
             <KeyCaps keys={[MOD_KEY_LABEL, "K"]} />
