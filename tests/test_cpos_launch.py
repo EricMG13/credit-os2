@@ -2062,7 +2062,7 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 2026-12-14 (QA root cause S6d, #676): its reworded CP-2G sentence is 5 characters shorter, in all
 # three: credit_snapshot 1,690,788; covenant_refinancing 1,182,199;
 # distressed_restructuring 1,218,559.
-# 2026-12-14 (QA root cause S6e, #680), measured with #662 and #676 together: credit_snapshot
+# 2026-12-14 (#662 with #676 and #661 below it), measured together: credit_snapshot
 # 1,692,498; covenant_refinancing 1,183,909; distressed_restructuring 1,220,269; Lite 732,940.
 INSTRUCTION_BUDGET = {
     "credit_screening": 366_643,
