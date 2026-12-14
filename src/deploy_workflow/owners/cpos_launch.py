@@ -2911,8 +2911,7 @@ def _forecast_issues(
             names = list(dict.fromkeys(_BOTH_KEY_OPERAND.findall(message)))
             who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
             advice = f"State either `period` or `column` for {who}, not both."
-            return (f"Forecast inputs: {stem}. {advice}",)
-        if _UNNAMED_AT_SCALE.match(message):
+        elif _UNNAMED_AT_SCALE.match(message):
             advice = _NAME_THE_CELLS
         elif _FACILITY_REFUSAL.match(message):
             fallback = "write `facilities` as null and keep the drivers."
