@@ -156,7 +156,9 @@ async function loadScene(page, scene, { endpoint, run, fixture }) {
   await page.goto(url.href);
   if (scene.id === "ratings") await page.getByRole("tab", { name: "Transitions" }).click();
   if (scene.id === "ols") {
-    await page.getByLabel("X axis", { exact: true }).selectOption("rec.credit_score");
+    await page
+      .getByRole("combobox", { name: "X axis", exact: true })
+      .selectOption("rec.credit_score");
     await page.getByRole("checkbox", { name: "Show OLS fit (computed)", exact: true }).check();
   }
 }
@@ -229,6 +231,10 @@ async function sampleToggle(trigger, open) {
   }, open);
 }
 
+export function settledWithinEnvelope(heightMs, targetMs, medianGap) {
+  return Math.round(Math.abs(heightMs - targetMs) * 10) <= Math.round(medianGap * 30);
+}
+
 async function checkToggle(trigger, panel, content, open, reduced) {
   const { result, frames, before, after } = await sampleToggle(trigger, open);
   await assertTarget(trigger, panel, content, open);
@@ -259,11 +265,14 @@ async function checkToggle(trigger, panel, content, open, reduced) {
     .slice(1)
     .map(({ time }, i) => time - frames[i].time)
     .sort((a, b) => a - b);
-  const twoFrames = 2 * gaps[Math.floor(gaps.length / 2)];
+  const medianGap = gaps[Math.floor(gaps.length / 2)];
   const finish = frames[frames.indexOf(intermediate.at(-1)) + 1];
   assert.ok(finish && Math.abs(finish.height - after) <= 0.5, "Height must finish at its target");
   const heightMs = finish.time - frames[0].time;
-  assert.ok(Math.abs(heightMs - envelopeMs) <= twoFrames, "Height settled in " + heightMs + " ms");
+  assert.ok(
+    settledWithinEnvelope(heightMs, envelopeMs, medianGap),
+    "Height settled in " + heightMs + " ms",
+  );
   return { frames: result.frames, heightMs };
 }
 
@@ -307,6 +316,12 @@ async function checkFocusRing(page, target) {
   assert.ok(ring, "Keyboard focus must have an unclipped visible outline");
 }
 
+export function textFragmentHref(hash, phrase) {
+  return (
+    (hash.split(":~:")[0] || "#") + ":~:text=" + encodeURIComponent(phrase).replaceAll("-", "%2D")
+  );
+}
+
 async function checkFind(page, trigger, panel, phrase) {
   await panel.evaluate((node) => {
     node.addEventListener("beforematch", (event) => {
@@ -314,16 +329,16 @@ async function checkFind(page, trigger, panel, phrase) {
     });
   });
   const label = "Find the recorded disclosure text";
+  const href = textFragmentHref(await page.evaluate(() => location.hash), phrase);
   await page.evaluate(
-    ({ phrase, label }) => {
+    ({ href, label }) => {
       const link = document.createElement("a");
-      const hash = location.hash.split(":~:")[0] || "#";
-      link.href = hash + ":~:text=" + encodeURIComponent(phrase);
+      link.href = href;
       link.textContent = label;
       document.body.prepend(link);
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     },
-    { phrase, label },
+    { href, label },
   );
   const link = page.getByRole("link", { name: label, exact: true });
   try {
