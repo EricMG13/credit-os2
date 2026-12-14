@@ -245,6 +245,7 @@ _PARSE_ERRORS = (
     TypeError,
     lzma.LZMAError,
 )
+_NOTICE_QUOTE = 20  # a Currency notice quotes this many characters of the cell, no more
 _MAX_HEADER_TEXT = 64  # no header form is longer, however its spaces are written
 _BLANK = workbook.Cell("")
 _NO_LIMIT = sys.maxsize
@@ -474,13 +475,16 @@ def _within_bounds(written: str, number: Decimal) -> RvValue:
     return RvValue(number) if number_in_bounds(number) else RvValue(written)
 
 
+_DESK_DM_NAMES = frozenset({"Mid 3Y DM", "Peer 3Y DM", "DM vs Peer"})
+
+
 def _value(name: str, cell: workbook.Cell) -> RvValue:
     if not cell.text:
         return RvValue(None)
     if is_error(cell.text):
         return RvValue(None, token=cell.text)
     if name in _NUMERIC:
-        if name == "Mid 3Y DM" and cell.percent_format:
+        if name in _DESK_DM_NAMES and cell.percent_format:
             return RvValue(None, token=_shown(cell))
         return _number(cell)
     if name in {"Maturity", "Next Call Date", "Quote Date", "Issue Date"}:
@@ -820,7 +824,7 @@ def _loans_tab(tab: TabRead) -> tuple[TabRead, list[str]]:
         if cell := values.get("Currency"):
             text = cell.value.strip() if isinstance(cell.value, str) else None
             if text and text.upper() != LOANS_CURRENCY:
-                other.append(f"{row.line} ({_notice_text(text)})")
+                other.append(f"{row.line} ({_notice_text(text[:_NOTICE_QUOTE])})")
             elif not text and cell.token in (None, "-"):
                 blank.append(str(row.line))
                 values["Currency"] = RvValue(LOANS_CURRENCY)
@@ -869,7 +873,8 @@ def _read_sheet(
     title: str, rows: workbook.Rows, read_at: datetime, *, is_loans: bool
 ) -> tuple[TabRead, list[str]]:
     """One read sheet and its notices, before the Currency decision (V8, V9)."""
-    headers = _limited(_headers(rows, loans=is_loans, known=_LOANS_NAMES))
+    known = _LOANS_NAMES if is_loans else _CANONICAL
+    headers = _limited(_headers(rows, loans=is_loans, known=known))
     if not is_loans:
         headers = _v2_headers(headers, explicit_index=True)
     tab = _tab(title, rows, read_at, headers)
