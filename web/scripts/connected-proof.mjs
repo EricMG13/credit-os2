@@ -1179,16 +1179,16 @@ async function checkRateMethod(workspace, run) {
       "+100 bps cash-interest impact": ["agreed", 5],
     },
   );
+  // D-A3: a presence-only columns check is `present`, counted apart from `agreed` (AK-16, D-S4-10
+  // supersedes the earlier `agreed` row).
+  const columns = checks.filter(
+    (check) => check.script.endsWith("/completeness_check.py") && check.figure === "columns",
+  );
+  assert.ok(columns.every((check) => check.status !== "agreed"));
   for (const register of ["T2F.1", "T2F.3", "T2F.4", "T2F.5"]) {
     assert.ok(
-      checks.some(
-        (check) =>
-          check.script.endsWith("/completeness_check.py") &&
-          check.figure === "columns" &&
-          check.register === register &&
-          check.status === "agreed",
-      ),
-      `Expected the native completeness check to accept ${register}`,
+      columns.some((check) => check.register === register && check.status === "present"),
+      `Expected the native completeness check to record ${register} as present`,
     );
   }
 }
