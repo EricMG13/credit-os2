@@ -1,0 +1,322 @@
+"""Offline parity and cache lifetime checks using the published Coverage proof handoffs."""
+
+import json
+import re
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
+
+import pytest
+
+from deploy_workflow.cp2_scorecard import Assessment, FactorScore
+from deploy_workflow.credit_os.source import sections_of
+from deploy_workflow.inbox import runs
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.run_start import reference_portfolio
+from react_frontend.coverage_engine import http_routes
+from react_frontend.coverage_engine import live_builder as live
+from react_frontend.coverage_engine.authz import Principal
+
+PROOF = Path(__file__).resolve().parents[1] / "proof/handoffs"
+NOW = datetime(2026, 12, 5, 12, tzinfo=UTC)
+LOCAL = Principal(None, "local_user")
+PREVIEW = Principal(None, "preview")
+PRECISE_AMOUNT = "1234567890.012345678901234567890"
+# Captured from the approved base (728a28f3e) using these same publication bytes.
+LIVE_WIRE = "8cc263a3b2ebac88e39b0f1dfde8a19b46e9d7431a1487cf76c2af442cdc7d2f"
+
+
+class _JsonCache:
+    def __init__(self):
+        self.payloads = {}
+        self.reads = self.writes = 0
+
+    def get_cached(self, *key):
+        self.reads += 1
+        return json.loads(self.payloads[key]) if key in self.payloads else None
+
+    def put_cached(self, folder, content_key, extractor_version, payload):
+        self.writes += 1
+        self.payloads[folder, content_key, extractor_version] = json.dumps(payload, allow_nan=False)
+        return True
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache():
+    live.clear_intrinsic_cache()
+    yield
+    live.clear_intrinsic_cache()
+
+
+def _publish(layout, snapshot):
+    path = layout.engine / "library" / "data.js"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = ("window.CREDIT_OS_DATA=" + json.dumps(snapshot) + ";\n").encode()
+    path.write_bytes(raw)
+    return path, sha256(raw).hexdigest()
+
+
+def _forecast(layout, *, amount=PRECISE_AMOUNT):
+    relative = "alpha/deliveries/" + "a" * 64 + "/forecast_exact.json"
+    path = layout.runs / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    year = {
+        "year": 2027,
+        "planning_end": "2027-12-31",
+        "revenue": {"amount": amount, "$type": "decimal", "value": "written annotation"},
+        "fcf": {"amount": "0.000"},
+    }
+    raw = json.dumps({"units": "USD millions", "outputs": {"REFERENCE": {"years": [year]}}})
+    path.write_text(raw, encoding="utf-8")
+    digest = sha256(raw.encode()).hexdigest()
+    path.with_name("delivery.json").write_text(json.dumps({"files": {path.name: digest}}))
+    return {"downloads": [{"href": f"../runs/{relative}"}]}, digest
+
+
+@pytest.fixture
+def published(tmp_path):
+    layout = Layout(tmp_path)
+    outputs, handoffs, modules = {}, {}, {}
+    for code in ("CP-1", "CP-2", "CP-4", "CP-4C", "CP-2A", "CP-2G"):
+        raw = (PROOF / f"{code}.md").read_text(encoding="utf-8")
+        digest = sha256(raw.encode()).hexdigest()
+        identifier = f"alpha/{code}"
+        outputs[identifier] = {"id": identifier, "module": code, "run": "alpha", "sha256": digest}
+        handoffs[digest] = sections_of(raw)
+        modules[code] = {"default": identifier, "outputs": [identifier]}
+    evidence, _ = _forecast(layout)
+    snapshot = {
+        "catalogue": {
+            "real": [
+                {"id": "alpha", "name": "Acme (AAA US)", "date": "2025-12-31"},
+                {"id": "beta", "name": "Acme (BBB US)", "date": "2025-12-31"},
+            ]
+        },
+        "workspace": {
+            "runs": {
+                "alpha": {
+                    "folder": "alpha",
+                    "issuerKey": "a",
+                    "publicationVerified": True,
+                    "assessmentScope": "standard",
+                    "pathway": "credit_snapshot",
+                    "evidence": evidence,
+                    "modules": modules,
+                },
+                "beta": {"folder": "beta", "issuerKey": "b"},
+            },
+            "outputs": outputs,
+            "handoffs": handoffs,
+            "models": [{"runFolder": "alpha", "source": "CP-2G"}],
+        },
+        "activity": {},
+        "chips": {},
+    }
+    _publish(layout, snapshot)
+    return layout, snapshot
+
+
+def _wire(data):
+    fields = ("universe", "traces", "_trace_meta")
+    return http_routes._encode_safe({key: data[key] for key in fields})
+
+
+def _assert_written_values(row, trace_meta):
+    assert row["factors"]["Scale"] == 3
+    assert row["assessments"]["Management"] == "Neutral"
+    assert row["covenants"]["tests"][0]["name"] == "Net leverage"
+    assert row["maturities"]["annual_bars"][1]["amount"] is None
+    assert row["recovery"]["scenarios"]["Downside"]["classes"][1]["recovery_pct"] == Decimal("0.00")
+    assert row["downside"]["dumbbells"][0]["downside_value"] == Decimal("-5.1250")
+    series = row["cp1"]["series"]
+    assert isinstance(row["ratingOutlookWatch"], tuple)
+    assert isinstance(row["covenants"]["tests"], tuple)
+    assert str(series["revenue"][-1]["value"]) == PRECISE_AMOUNT
+    assert str(series["fcf"][-1]["value"]) == "0.000"
+    assert series["gross_margin"][0]["value"] is None
+    assert trace_meta["revenue"]["FY:2027-Q4E"]["$type"] == "decimal"
+    assert trace_meta["ebitda"]["FY:2024-Q3"]["period_end"] == date(2024, 9, 30)
+
+
+def test_cache_reuses_extraction_across_hour_and_json_restart(published, monkeypatch):
+    layout, _ = published
+    clock = [NOW]
+    cache = _JsonCache()
+    deps = live.LiveDeps(layout, clock=lambda: clock[0], intrinsic_cache=cache)
+    with closing(live.SignalProjectionReader()) as reader:
+        first_key = live.build_snapshot_key(deps, LOCAL, reader)
+        cold = live.build_live_universe(deps, LOCAL, reader, snapshot_key=first_key)
+        alpha, beta = cold["universe"]
+        assert [alpha["name"], beta["name"]] == ["Acme", "Acme · 2"]
+        assert alpha["runState"] == "Delivered"
+        assert alpha["traceId"] == "issuer-ca978112ca1bbdca"
+        _assert_written_values(alpha, cold["_trace_meta"]["a"])
+        payloads = [live.RunIntrinsic.from_json(json.loads(raw)) for raw in cache.payloads.values()]
+        first, second = payloads
+        assert first.scorecard.factors[0] == FactorScore("Scale", 3, "Filing p.1; synthetic record")
+        assert first.scorecard.assessments[0] == Assessment(
+            "Management", "Neutral", "Filing p.1; synthetic record"
+        )
+        assert second.scorecard is None
+
+        def unexpected(*args, **kwargs):
+            pytest.fail("warm Coverage rebuilt a run-intrinsic projection")
+
+        for module, name in (
+            (live.statements, "extract_statements"),
+            (live.profiles, "extract_scorecard"),
+            (live.risk_extractors, "extract_covenants"),
+            (live.risk_extractors, "extract_maturities_and_liquidity"),
+            (live.risk_extractors, "extract_recovery"),
+            (live.risk_extractors, "extract_downside_stress"),
+            (live, "_forecast_points"),
+        ):
+            monkeypatch.setattr(module, name, unexpected)
+        clock[0] += timedelta(hours=1)
+        new_key = live.build_snapshot_key(deps, LOCAL, reader)
+        assert first_key.utc_hour != new_key.utc_hour
+        warm = live.build_live_universe(deps, LOCAL, reader, snapshot_key=new_key)
+        live.clear_intrinsic_cache()
+        restored = live.build_live_universe(deps, LOCAL, reader, snapshot_key=new_key)
+        assert cold == warm == restored
+        encoded = _wire(cold)
+        assert encoded is not None and sha256(encoded).hexdigest() == LIVE_WIRE
+        assert encoded == _wire(warm) == _wire(restored)
+        assert (cache.reads, cache.writes) == (4, 2)
+
+
+def test_assembly_rechecks_preview_models_and_display_collisions(published):
+    layout, snapshot = published
+    deps = live.LiveDeps(layout, clock=lambda: NOW)
+    with (
+        closing(live.SignalProjectionReader()) as reader,
+        patch.object(live, "extract_run_intrinsic", wraps=live.extract_run_intrinsic) as extract,
+        patch.object(live, "_forecast_points", wraps=live._forecast_points) as points,
+    ):
+        cold = live.build_live_universe(deps, LOCAL, reader)
+        snapshot["workspace"]["models"] = []
+        snapshot["catalogue"]["real"].reverse()
+        _publish(layout, snapshot)
+        beta, preview = live.build_live_universe(deps, PREVIEW, reader)["universe"]
+        assert [beta["name"], preview["name"]] == ["Acme", "Acme · 2"]
+        assert preview["runState"] == "Test preview"
+        assert not preview["completeness"]["forecast"]
+        assert len(cold["universe"][0]["cp1"]["series"]["revenue"]) == 3
+        assert len(preview["cp1"]["series"]["revenue"]) == 2
+        assert preview["qualitativeText"] == cold["universe"][0]["qualitativeText"]
+        assert preview["ratingOutlookWatch"] == cold["universe"][0]["ratingOutlookWatch"]
+        assert (extract.call_count, points.call_count) == (2, 1)
+
+        snapshot["workspace"]["models"] = [{"runFolder": "alpha", "source": "CP-2G"}]
+        _, digest = _forecast(layout, amount="2.00")
+        _publish(layout, snapshot)
+        updated = live.build_live_universe(deps, LOCAL, reader)
+        assert str(updated["universe"][1]["cp1"]["series"]["revenue"][-1]["value"]) == "2.00"
+        assert updated["_trace_meta"]["a"]["revenue"]["FY:2027-Q4E"]["source"] == digest
+        assert (extract.call_count, points.call_count) == (3, 2)
+
+
+def test_simultaneous_rebuilds_extract_once_and_return_independent_rows(published):
+    layout, _ = published
+    deps = live.LiveDeps(layout, clock=lambda: NOW)
+    barrier = Barrier(4, timeout=5)
+
+    def build(_):
+        with closing(live.SignalProjectionReader()) as reader:
+            barrier.wait()
+            return live.build_live_universe(deps, LOCAL, reader)
+
+    with (
+        patch.object(live, "extract_run_intrinsic", wraps=live.extract_run_intrinsic) as extract,
+        ThreadPoolExecutor(max_workers=4) as workers,
+    ):
+        first, *others = workers.map(build, range(4))
+    assert extract.call_count == 2
+    expected = _wire(first)
+    first["universe"][0]["cp1"]["series"]["revenue"].clear()
+    first["universe"][0]["covenants"]["tests"][0]["name"] = "changed"
+    assert all(_wire(item) == expected for item in others)
+    with closing(live.SignalProjectionReader()) as reader:
+        assert _wire(live.build_live_universe(deps, LOCAL, reader)) == expected
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_persistent_hook_is_disabled_for_preview_and_readonly(published, preview):
+    layout, _ = published
+    cache = _JsonCache()
+    deps = live.LiveDeps(layout, clock=lambda: NOW, read_only=not preview, intrinsic_cache=cache)
+    with closing(live.SignalProjectionReader()) as reader:
+        live.build_live_universe(deps, PREVIEW if preview else LOCAL, reader)
+        assert (cache.reads, cache.writes) == (0, 0)
+        live.build_live_universe(live.LiveDeps(layout, intrinsic_cache=cache), LOCAL, reader)
+        assert (cache.reads, cache.writes) == (0, 2)
+
+
+@pytest.mark.parametrize(
+    ("mode", "digest"),
+    [
+        ("preview", "274b3e8b799262b90ba2fa0770f55962951ecba4a120f1bb93b08a0ec5b61f4b"),
+        ("model-excluded", "08dd1ed7925e3a94febdb29c3032310e390cbe2332cd6307bc016dcbce8db2e4"),
+        ("withheld", "fd52fe1823fd2edb8e6d953d69bab4f5ef31e5901d2f77bb9643b3e97f0fce42"),
+    ],
+)
+def test_dynamic_modes_match_approved_base(published, mode, digest):
+    layout, snapshot = published
+    if mode == "model-excluded":
+        snapshot["workspace"]["models"] = []
+    if mode == "withheld":
+        snapshot["workspace"]["runs"]["alpha"]["forecastWithheld"] = "Forecast scale unavailable"
+    _publish(layout, snapshot)
+    with closing(live.SignalProjectionReader()) as reader:
+        principal = PREVIEW if mode == "preview" else LOCAL
+        data = live.build_live_universe(live.LiveDeps(layout), principal, reader)
+    encoded = _wire(data)
+    assert encoded is not None and sha256(encoded).hexdigest() == digest
+
+
+def test_snapshot_key_reads_publication_once_and_excludes_unfinished_portfolios(
+    published, monkeypatch
+):
+    layout, snapshot = published
+    layout.state.mkdir()
+    runs.save(layout, runs.Record("beta", "credit_snapshot", "Beta", "queued", NOW.isoformat()))
+    reads = Counter()
+    for folder in ("alpha", "beta", "unpublished"):
+        store = reference_portfolio.run_store(layout, folder)
+        store.root.mkdir(parents=True)
+        (store.root / "custom.json").write_text("{}")
+    path, digest = _publish(layout, snapshot)
+    regular_open = live.http_base.regular_open
+
+    def count_opens(path, *args, **kwargs):
+        reads[path] += 1
+        return regular_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(live.http_base, "regular_open", count_opens)
+    monkeypatch.setattr(live.admission, "regular_open", count_opens)
+    with closing(live.SignalProjectionReader()) as reader:
+        key = live.build_snapshot_key(live.LiveDeps(layout, clock=lambda: NOW), LOCAL, reader)
+    assert reads[path] == 1
+    assert key.library_revision == digest
+    assert key.run_portfolio_revisions == (("alpha", sha256(b"{}").hexdigest()),)
+
+
+def test_extractor_version_tracks_module_sources(tmp_path, monkeypatch):
+    baseline = live.extractor_version()
+    assert re.fullmatch(r"v1:[0-9a-f]{16}", baseline) and live.extractor_version() == baseline
+    module = live.risk_extractors
+    source = tmp_path / "risk_extractors.py"
+    source.write_bytes(Path(module.__file__).read_bytes() + b"\n# Source change\n")
+    monkeypatch.setattr(module, "__file__", str(source))
+    assert live.extractor_version() == baseline
+    live.extractor_version.cache_clear()
+    try:
+        assert live.extractor_version() != baseline
+    finally:
+        live.extractor_version.cache_clear()

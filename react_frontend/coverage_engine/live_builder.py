@@ -2,24 +2,40 @@
 
 import json
 import re
-from collections.abc import Callable
+import sys
+from collections import OrderedDict
+from collections.abc import Callable, Iterable
 from contextlib import suppress
-from dataclasses import asdict, dataclass
+from copy import deepcopy
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
-from decimal import localcontext
-from functools import partial
+from decimal import Decimal, localcontext
+from functools import cache, partial
 from hashlib import sha256
+from inspect import getsource
 from pathlib import Path
+from threading import Lock
 from time import monotonic
+from types import ModuleType
+from typing import Any, Protocol
 
-from deploy_workflow import http_base, recommendation
+from deploy_workflow import cp2_scorecard, http_base, recommendation
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.cp2_scorecard import Scorecard, ScorecardError
+from deploy_workflow.cp2_scorecard import Assessment, FactorScore, Scorecard, ScorecardError
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import admission, artifacts, coverage, coverage_market, library_cards, market
+from react_frontend import (
+    admission,
+    artifacts,
+    coverage,
+    coverage_market,
+    coverage_periods,
+    coverage_typed,
+    library_cards,
+    market,
+)
 
 from ..coverage_periods import NOT_GROUPED
 from . import live_market, profiles, risk_extractors, statements
@@ -32,8 +48,147 @@ from .signal_projection import ProjectionReadResult, SignalProjectionReader, pro
 from .snapshot_store import SnapshotExpired, SnapshotKey, SnapshotRing
 
 type StandingRead = tuple[str, tuple[ListedPortfolio, ...]]
+type _CacheKey = tuple[str, str, str]
 
 _PRO_FORMA = re.compile(r"(?<![A-Za-z])PF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
+_LIBRARY_LOCK = Lock()
+_decoded_library: tuple[str, Row] | None = None
+_INTRINSIC_LOCK = Lock()
+_INTRINSIC_LIMIT = 512
+# Single-flight extraction without holding the LRU lock during an adapter's disk I/O.
+_RUN_LOCKS = tuple(Lock() for _ in range(32))
+
+
+class IntrinsicCache(Protocol):
+    """Optional persistent storage scoped to the publishing workspace.
+
+    Implementations bind both operations to the corresponding publication row and
+    treat a payload for a different content key as a miss.
+    """
+
+    def get_cached(self, folder: str, content_key: str, extractor_version: str) -> Row | None: ...
+
+    def put_cached(
+        self, folder: str, content_key: str, extractor_version: str, payload: Row
+    ) -> bool: ...
+
+
+@dataclass(frozen=True)
+class RunIntrinsic:
+    fields: Row
+    trace: Row
+    trace_meta: Row
+    lead: Row | None
+    scorecard: Scorecard | None
+    forecast: tuple[Row, Row] | None = None
+
+    def to_json(self) -> Row:
+        return {
+            "fields": _encode_intrinsic(self.fields),
+            "trace": _encode_intrinsic(self.trace),
+            "trace_meta": _encode_intrinsic(self.trace_meta),
+            "lead": _encode_intrinsic(self.lead),
+            "scorecard": asdict(self.scorecard) if self.scorecard is not None else None,
+            "forecast": _encode_intrinsic(self.forecast),
+        }
+
+    @classmethod
+    def from_json(cls, payload: Row) -> "RunIntrinsic":
+        raw = payload["scorecard"]
+        scorecard = (
+            Scorecard(
+                tuple(FactorScore(**row) for row in raw["factors"]),
+                tuple(Assessment(**row) for row in raw["assessments"]),
+            )
+            if raw is not None
+            else None
+        )
+        return cls(
+            fields=_decode_intrinsic(payload["fields"]),
+            trace=_decode_intrinsic(payload["trace"]),
+            trace_meta=_decode_intrinsic(payload["trace_meta"]),
+            lead=_decode_intrinsic(payload["lead"]),
+            scorecard=scorecard,
+            forecast=_decode_intrinsic(payload["forecast"]),
+        )
+
+
+@dataclass(frozen=True)
+class _IntrinsicEntry:
+    value: RunIntrinsic
+    persisted_to: IntrinsicCache | None = None
+
+
+_intrinsic_cache: OrderedDict[_CacheKey, _IntrinsicEntry] = OrderedDict()
+
+
+def _encode_intrinsic(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return {"$type": "decimal", "value": str(value)}
+    if isinstance(value, date):
+        return {"$type": "date", "value": value.isoformat()}
+    if isinstance(value, tuple):
+        return {"$type": "tuple", "value": [_encode_intrinsic(item) for item in value]}
+    if isinstance(value, list):
+        return [_encode_intrinsic(item) for item in value]
+    if isinstance(value, dict):
+        encoded = {key: _encode_intrinsic(item) for key, item in value.items()}
+        return {"$type": "mapping", "value": encoded} if "$type" in encoded else encoded
+    return value
+
+
+def _decode_intrinsic(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_decode_intrinsic(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    match value.get("$type"):
+        case "decimal":
+            return Decimal(value["value"])
+        case "date":
+            return date.fromisoformat(value["value"])
+        case "tuple":
+            return tuple(_decode_intrinsic(item) for item in value["value"])
+        case "mapping":
+            value = value["value"]
+    return {key: _decode_intrinsic(item) for key, item in value.items()}
+
+
+def clear_intrinsic_cache() -> None:
+    with _INTRINSIC_LOCK:
+        _intrinsic_cache.clear()
+
+
+def _source_digest(module: ModuleType) -> str:
+    path = getattr(module, "__file__", None)
+    if path and Path(path).suffix == ".py":
+        with suppress(OSError):
+            return sha256(Path(path).read_bytes()).hexdigest()
+    try:
+        source = getsource(module)
+    except (OSError, TypeError):
+        spec = module.__spec__
+        source = repr(
+            (module.__name__, spec.origin if spec else None, sys.implementation.cache_tag)
+        )
+    return sha256(source.encode()).hexdigest()
+
+
+@cache
+def extractor_version() -> str:
+    modules = (
+        sys.modules[__name__],
+        statements,
+        profiles,
+        risk_extractors,
+        coverage,
+        coverage_market,
+        coverage_periods,
+        coverage_typed,
+        library_cards,
+        cp2_scorecard,
+    )
+    return f"v1:{_digest([_source_digest(module) for module in modules])[:16]}"
 
 
 @dataclass(frozen=True)
@@ -44,6 +199,8 @@ class LiveDeps:
     watchlist_store: WatchlistStore | None = None
     preview: bool = False
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    intrinsic_cache: IntrinsicCache | None = None
+    read_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,9 +248,28 @@ def _valid_output(output: object) -> bool:
     )
 
 
+def _decode_library(raw: bytes, revision: str) -> Row:
+    global _decoded_library
+    with _LIBRARY_LOCK:
+        if _decoded_library is None or _decoded_library[0] != revision:
+            _decoded_library = revision, admission._decoded(raw)
+        return _decoded_library[1]
+
+
+def _read_library(layout: Layout) -> tuple[bytes | None, str]:
+    path = _library_file(layout)
+    raw = http_base.read_regular(path) if path is not None else None
+    return raw, "none" if raw is None else sha256(raw).hexdigest()
+
+
 def _publication(layout: Layout) -> Row:
-    if _library_file(layout) is None or (published := admission.published(layout)) is None:
+    raw, revision = _read_library(layout)
+    if raw is None:
         return {"catalogue": {"real": []}, "workspace": {"runs": {}}, "publicationLoaded": False}
+    return _admitted_publication(layout, _decode_library(raw, revision))
+
+
+def _admitted_publication(layout: Layout, published: Row) -> Row:
     workspace = published["workspace"]
     outputs = {key: out for key, out in workspace.get("outputs", {}).items() if _valid_output(out)}
     workspace = dict(workspace, outputs=outputs, models=workspace.get("models") or ())
@@ -154,15 +330,25 @@ def read_portfolio_data(
     )
 
 
-def _run_portfolio_revisions(layout: Layout, preview: bool) -> tuple[tuple[str, str], ...]:
+def _run_portfolio_revisions(
+    layout: Layout, preview: bool, *, folders: Iterable[str] | None = None
+) -> tuple[tuple[str, str], ...]:
     if preview or _has_symlink(reference_portfolio.standing_root(layout), layout.root):
         return ()
+    if folders is None:
+        folders = (row["folder"] for row in _publication(layout)["workspace"]["runs"].values())
     filename = f"{reference_portfolio.KEY}.json"
     return tuple(
         (folder, sha256(raw).hexdigest())
-        for folder, store in live_market.run_stores(layout, _publication(layout)["workspace"])
+        for folder, store in live_market.run_stores_for_folders(layout, folders)
         if (raw := http_base.read_regular(store.root / filename)) is not None
     )
+
+
+def _admitted_folders(layout: Layout, raw: bytes | None, revision: str) -> Iterable[str]:
+    if raw is not None:
+        workspace = _admitted_publication(layout, _decode_library(raw, revision))["workspace"]
+        yield from (row["folder"] for row in workspace["runs"].values())
 
 
 def _band_fields(deps: LiveDeps, principal: Principal) -> dict[str, object]:
@@ -190,8 +376,7 @@ def build_snapshot_key(
         signal_inputs = _SignalInputs(signal, pins)
     else:
         signal_inputs = prepared.signal
-    path = _library_file(layout)
-    library = http_base.read_regular(path) if path is not None else None
+    library, library_revision = _read_library(layout)
     inputs = prepared.market if prepared is not None else live_market.market_inputs(desk)
     snap = inputs.snapshot
     signal_revision = _signal_revision(signal_inputs.read, signal_inputs.pins)
@@ -207,14 +392,16 @@ def build_snapshot_key(
         "creditBands"
     ]
     return SnapshotKey(
-        library_revision="none" if library is None else sha256(library).hexdigest(),
+        library_revision=library_revision,
         market_read_at=snap.read_at if snap else None,
         market_catalog_version=snap.catalog_version if snap else 0,
         market_history_revision=inputs.history_revision,
         market_history_state=inputs.history_state,
         market_book_version=inputs.book_version,
         standing_store_revision=standing_revision,
-        run_portfolio_revisions=_run_portfolio_revisions(layout, preview),
+        run_portfolio_revisions=_run_portfolio_revisions(
+            layout, preview, folders=_admitted_folders(layout, library, library_revision)
+        ),
         signal_store_revision=signal_revision,
         utc_hour=deps.clock().astimezone(UTC).strftime("%Y-%m-%dT%H"),
         caller_watchlist_revision=watchlist,
@@ -420,31 +607,7 @@ def _handoff_trace(sources: list[Row], data: statements.StatementExtraction, ris
     return trace
 
 
-def _issuer_row(
-    workspace: Row,
-    item: tuple[str, Row, Row],
-    names: tuple[str, str],
-    *,
-    preview: bool,
-    trace_meta: Row | None = None,
-) -> tuple[Row, Row, Scorecard | None]:
-    key, run, entry = item
-    issuer, name = names
-    handoffs, sources = _handoffs(workspace, run, key)
-    as_of = entry.get("date") or run.get("asOf")
-    data = statements.extract_statements(
-        issuer_key=issuer,
-        run_folder=run["folder"],
-        run_as_of=as_of or "",
-        sections=handoffs.get("CP-1"),
-    )
-    cp1 = _financials(data, trace_meta)
-    currencies = {cell.currency for cell in data.cells if cell.currency}
-    forecast = statements.check_forecast_eligibility(run_record=run, models=workspace["models"])
-    if forecast.suppress_handoff_tables:
-        handoffs.pop("CP-2G", None)
-    lead = run.get("lead") or coverage._published_lead(workspace, run, key)
-    eligibility = profiles.classify_run_state(dict(run, lead=lead), preview=preview)
+def _reader_fields(handoffs: dict[str, list[Row]]) -> Row:
     passages: list[str | None] = []
     events: list[dict[str, str]] = []
     withheld_events = 0
@@ -456,38 +619,95 @@ def _issuer_row(
         events.extend(map(dict, view.events))
         withheld_events += view.withheld_event_count
         excluded_sources += view.excluded_source_bearing_count
+    return {
+        "qualitativeText": "\n".join(text for text in passages if text),
+        "events": events,
+        "withheldEventCount": withheld_events,
+        "excludedSourceBearingCount": excluded_sources,
+    }
+
+
+def extract_run_intrinsic(workspace: Row, item: live_market.IssuerRun, issuer: str) -> RunIntrinsic:
+    """Extract fields owned by one run from its published handoffs."""
+    key, run, entry = item
+    handoffs, sources = _handoffs(workspace, run, key)
+    as_of = entry.get("date") or run.get("asOf")
+    data = statements.extract_statements(
+        issuer_key=issuer,
+        run_folder=run["folder"],
+        run_as_of=as_of or "",
+        sections=handoffs.get("CP-1"),
+    )
+    trace_meta: Row = {}
+    cp1 = _financials(data, trace_meta)
+    currencies = {cell.currency for cell in data.cells if cell.currency}
+    # An explicit withholding is part of the run record. Ineligibility due to the
+    # cross-run model budget alone leaves the CP-2G reader passages visible.
+    if run.get("forecastWithheld"):
+        handoffs.pop("CP-2G", None)
     scorecard_fields, scorecard = _scorecard(handoffs.get("CP-2"))
     risk = _risks(handoffs, as_of)
     trace = _handoff_trace(sources, data, risk)
-    row = dict(
-        key=issuer,
-        name=name,
+    fields = dict(
         runFolder=run["folder"],
         _monitorSources={source["module"]: source["output"] for source in sources},
         runAsOf=as_of,
         pathway=run.get("pathway"),
-        runState=eligibility.state,
         runSector=None if run.get("sector") == "Unclassified" else run.get("sector"),
         currency=run.get("currency") or (next(iter(currencies)) if len(currencies) == 1 else None),
-        completeness={
-            "report": bool(handoffs),
-            "forecast": forecast.eligible,
-            "creditAssessment": "CP-2" in handoffs,
-        },
+        completeness={"report": bool(handoffs), "creditAssessment": "CP-2" in handoffs},
         cp1=cp1,
-        ratios=cp1["ratios"],
         **scorecard_fields,
         **_run_ratings(entry),
         clearanceStatus=profiles.extract_clearance(sections=handoffs.get("CP-5")),
         postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
         runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
-        qualitativeText="\n".join(text for text in passages if text),
-        events=events,
-        withheldEventCount=withheld_events,
-        excludedSourceBearingCount=excluded_sources,
+        **_reader_fields(handoffs),
         **risk,
     )
-    return row, trace, scorecard
+    lead = run.get("lead") or coverage._published_lead(workspace, run, key)
+    return RunIntrinsic(fields, trace, trace_meta, lead, scorecard)
+
+
+def _issuer_row(
+    workspace: Row,
+    item: live_market.IssuerRun,
+    names: tuple[str, str],
+    *,
+    preview: bool,
+    intrinsic: RunIntrinsic | None = None,
+) -> tuple[Row, Row, Scorecard | None]:
+    issuer, name = names
+    _, run, _ = item
+    if intrinsic is None:
+        intrinsic = extract_run_intrinsic(workspace, item, issuer)
+    fields = intrinsic.fields.copy()
+    forecast = statements.check_forecast_eligibility(run_record=run, models=workspace["models"])
+    run_state = profiles.classify_run_state(dict(run, lead=intrinsic.lead), preview=preview)
+    completeness = fields.pop("completeness")
+    cp1 = fields.pop("cp1")
+    row = dict(
+        key=issuer,
+        name=name,
+        runFolder=fields.pop("runFolder"),
+        _monitorSources=fields.pop("_monitorSources"),
+        runAsOf=fields.pop("runAsOf"),
+        pathway=fields.pop("pathway"),
+        runState=run_state.state,
+        runSector=fields.pop("runSector"),
+        currency=fields.pop("currency"),
+        completeness={
+            "report": completeness["report"],
+            "forecast": forecast.eligible,
+            "creditAssessment": completeness["creditAssessment"],
+        },
+        cp1=cp1,
+        ratios=cp1["ratios"],
+        **fields,
+    )
+    if forecast.eligible and intrinsic.forecast is not None:
+        _append_forecast(row, intrinsic.trace_meta, intrinsic.forecast)
+    return row, intrinsic.trace, intrinsic.scorecard
 
 
 def _live_market_payload(
@@ -548,19 +768,122 @@ def _forecast_points(model: Row, currency: str, series: Row, trace_meta: Row, di
             trace_meta.setdefault(metric, {})[period] = dict(cell, source=digest)
 
 
-def _forecast_series(layout: Layout, run: Row, row: Row, trace_meta: Row) -> None:
-    if not row["completeness"]["forecast"]:
-        return
+def _verified_forecast(layout: Layout, run: Row) -> tuple[bytes, str] | None:
+    if run.get("forecastWithheld") or not run.get("evidence", {}).get("downloads"):
+        return None
     for (_, name), file in artifacts.artifacts(run, layout.runs, run["folder"]).items():
         if name != "forecast_exact.json" or (raw := http_base.read_regular(file)) is None:
             continue
         digest = sha256(raw).hexdigest()
         if digest != artifacts.published_hash(file, name):
             continue
-        _forecast_points(
-            json.loads(raw), row.get("currency") or "", row["cp1"]["series"], trace_meta, digest
-        )
-        break
+        return raw, digest
+    return None
+
+
+def _extract_forecast(raw: bytes, digest: str, currency: str) -> tuple[Row, Row]:
+    series: Row = {}
+    metadata: Row = {}
+    _forecast_points(json.loads(raw), currency, series, metadata, digest)
+    return series, metadata
+
+
+def _append_forecast(row: Row, trace_meta: Row, forecast: tuple[Row, Row]) -> None:
+    series, metadata = forecast
+    for metric, points in series.items():
+        row["cp1"]["series"].setdefault(metric, []).extend(points)
+        trace_meta.setdefault(metric, {}).update(metadata[metric])
+
+
+def _forecast_series(layout: Layout, run: Row, row: Row, trace_meta: Row) -> None:
+    if row["completeness"]["forecast"] and (published := _verified_forecast(layout, run)):
+        raw, digest = published
+        _append_forecast(row, trace_meta, _extract_forecast(raw, digest, row.get("currency") or ""))
+
+
+def _run_content_key(workspace: Row, item: live_market.IssuerRun, issuer: str, digest: str) -> str:
+    key, run, entry = item
+    handoffs = workspace.get("handoffs", {})
+    outputs = []
+    # The publication binds the section trees to their verified handoff byte digests. Capture
+    # designated output order and status too, since both affect reader text and trace operands.
+    for code in run.get("modules", {}):
+        output = library_cards._designated_output(workspace, run, key, code)
+        if output is not None:
+            sha = output.get("sha256")
+            outputs.append(
+                (
+                    code,
+                    output.get("id"),
+                    sha,
+                    output.get("state"),
+                    output.get("parseError"),
+                    bool(handoffs.get(sha)),
+                )
+            )
+    fields = ("pathway", "sector", "currency", "lead", "publicationVerified", "requested")
+    inputs = (
+        issuer,
+        entry.get("date") or run.get("asOf"),
+        entry.get("ratings"),
+        [run.get(field) for field in fields],
+        bool(run.get("forecastWithheld")),
+        tuple(run.get("modules", {})),
+        outputs,
+        digest,
+    )
+    return _digest(inputs)
+
+
+def _run_intrinsic(
+    layout: Layout,
+    workspace: Row,
+    item: live_market.IssuerRun,
+    issuer: str,
+    persistent: IntrinsicCache | None,
+) -> RunIntrinsic:
+    run = item[1]
+    verified = _verified_forecast(layout, run)
+    content_key = _run_content_key(workspace, item, issuer, verified[1] if verified else "")
+    with _INTRINSIC_LOCK:
+        key = run["folder"], content_key, extractor_version()
+    with _RUN_LOCKS[hash(key) % len(_RUN_LOCKS)]:
+        with _INTRINSIC_LOCK:
+            entry = _intrinsic_cache.get(key)
+        if entry is None:
+            payload = persistent.get_cached(*key) if persistent is not None else None
+            entry = (
+                _IntrinsicEntry(RunIntrinsic.from_json(payload), persistent)
+                if payload is not None
+                else _IntrinsicEntry(extract_run_intrinsic(workspace, item, issuer))
+            )
+        value = entry.value
+        # Defer reading the model schema until eligibility permits using it. This
+        # preserves the old error behavior for a malformed but budget-excluded model.
+        if (
+            verified
+            and value.forecast is None
+            and statements.check_forecast_eligibility(
+                run_record=run, models=workspace["models"]
+            ).eligible
+        ):
+            raw, digest = verified
+            points = _extract_forecast(raw, digest, value.fields.get("currency") or "")
+            value = replace(value, forecast=points)
+            entry = _IntrinsicEntry(value)
+        if (
+            persistent is not None
+            and entry.persisted_to is not persistent
+            and persistent.put_cached(*key, value.to_json())
+        ):
+            entry = _IntrinsicEntry(value, persistent)
+        with _INTRINSIC_LOCK:
+            _intrinsic_cache[key] = entry
+            _intrinsic_cache.move_to_end(key)
+            if len(_intrinsic_cache) > _INTRINSIC_LIMIT:
+                _intrinsic_cache.popitem(last=False)
+    # Snapshot assembly and callers can mutate these trees.
+    return deepcopy(value)
 
 
 def build_live_universe(
@@ -608,15 +931,16 @@ def build_live_universe(
     rows, traces, trace_meta = [], {}, {}
     scorecards = {}
     preview = deps.preview or principal.mode == "preview"
+    persistent = None if preview or deps.read_only else deps.intrinsic_cache
     for key, item in newest.items():
         name = raw[key]
-        metadata: Row = {}
+        intrinsic = _run_intrinsic(deps.layout, workspace, item, key, persistent)
         row, trace, scorecard = _issuer_row(
             workspace,
             item,
             (key, drawn[name] if name is not None else key),
             preview=preview,
-            trace_meta=metadata,
+            intrinsic=intrinsic,
         )
         scorecards[key] = scorecard
         row["completeness"].update(
@@ -630,8 +954,7 @@ def build_live_universe(
         watches = market_row.get("ratingOutlookWatch", ())
         row.update(traceId=trace_id, **market_row)
         row["ratingOutlookWatch"] = tuple(dict.fromkeys((*outlooks, *watches)))
-        _forecast_series(deps.layout, item[1], row, metadata)
-        trace_meta[key] = metadata
+        trace_meta[key] = intrinsic.trace_meta
         traces[trace_id] = trace
         rows.append(row)
     portfolio_data = {}
