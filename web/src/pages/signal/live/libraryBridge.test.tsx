@@ -376,7 +376,7 @@ describe("Signal <-> Library bridge", () => {
     await screen.findByRole("heading", { level: 1, name: "Latest" });
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Search issuers, watchlists, or metrics…, open command palette",
+        name: "Search, open command palette",
       }),
     );
     const dialog = within(screen.getByRole("dialog", { name: "Command palette" }));

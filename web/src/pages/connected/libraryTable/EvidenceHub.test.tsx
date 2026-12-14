@@ -166,6 +166,10 @@ it("mounts Evidence Hub at /?tab=evidence, supports truncated refetch and error/
   expect(tab("Evidence Hub")).toHaveAttribute("aria-selected", "true");
   const link = table.getByRole("link", { name: /Ridge_10Q\.pdf/ });
   expect(link).toHaveAttribute("href", "/report/run-ridge#evidence");
+  expect(link).toHaveClass("text-secondary", "min-h-8");
+  for (const name of ["Document name", "Document type", "Run as of"]) {
+    expect(table.getByRole("columnheader", { name })).toBeVisible();
+  }
   expect(screen.getByRole("searchbox")).toHaveAttribute("maxlength", "200");
   chg("pptx");
   expect(table.getByText("WhDeck.pptx")).toBeVisible();
@@ -236,7 +240,7 @@ it("left-aligns text columns and renders human-readable HTML extract labels whil
   expect(table.getByText("HTML (extracted)")).toBeVisible();
   expect(table.queryByText("htm.jsonl")).toBeNull();
 
-  await pick(/Document Type/, "HTML (extracted)");
+  await pick(/Document type/, "HTML (extracted)");
   expect(fn).toHaveBeenCalledWith(
     expect.stringContaining("documentType=htm.jsonl"),
     expect.anything(),
