@@ -502,14 +502,16 @@ def test_p3_delivery_and_the_library_carry_and_draw_the_not_calculable_total_the
     # 2026-11-30-redo-redesign.md section 1.2, D-18), so these labelled rows now match `partial`
     # though none is the contractual-principal total: Debt repayment and the change in closing
     # debt is `£0m` (FY2028E 1400 less FY2026E 1400), the LTM net debt is 1,400 less 100 cash =
-    # 1,300, and the cash bridge's Debt repayment is `£0m`. Only these exact rows are exempt;
-    # every other text on every page is still scanned.
+    # 1,300, the cash bridge's Debt repayment is `£0m`, and the recorded-driver row `Debt repayment
+    # (£m) £0m £0m £0m` is the stated debt repayment driver, 0 in every year, not a principal
+    # total. Only these exact rows are exempt; every other text on every page is still scanned.
     compact_rows = (
         (
             "Computed · FY2028E 1400 less FY2026E 1400. £0m Net debt (all modelled cash deducted) "
             "£1,300m £1,236m £1,154m £1,056m"
         ),
         "Debt repayment £0m Closing cash £344m",
+        "Debt repayment (£m) £0m £0m £0m",
     )
 
     def without_compact_rows(text):

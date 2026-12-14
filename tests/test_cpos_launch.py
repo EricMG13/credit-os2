@@ -2023,11 +2023,14 @@ INSTRUCTION_BUDGET = {
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 727_347,
+    # 2026-12-14 QA S6 interest stress, scheduled part (D995, D999, D1038), measured: lite 727,742.
+    "lite_credit_assessment": 727_742,
     # 2026-12-13 QA S6b forecast rows contract (D-S6-13)
-    "credit_snapshot": 1_678_837,
-    "covenant_refinancing": 1_174_835,
-    "distressed_restructuring": 1_209_915,
+    # 2026-12-14 QA S6 interest stress, scheduled part (D995, D999, D1038, D1043), measured:
+    # +1,549 each, then +160 each (D1043).
+    "credit_snapshot": 1_679_831,
+    "covenant_refinancing": 1_176_544,
+    "distressed_restructuring": 1_211_624,
     "earnings_update": 690_951,
     "portfolio_decision": 971_607,
     "relative_value": 1_113_765,
@@ -5426,7 +5429,7 @@ def with_forecast(text: str, block: str, *, cp2a: bool) -> str:
     if inputs.get("schema_version") == "cpos-forecast-inputs/2" and not supplied_tables.strip():
         fixed_forecast_debt(inputs, require_constant=True)
         scope = "The downside's interest was not checked against the stress case."
-        # cp2a assumes the canned CP-2A has no readable stressed cash interest in T2DS.3.
+        # cp2a assumes the canned CP-2A has no readable Downside row in T2DS.1.
         if cp2a and inputs["downside_shock"] and inputs["scope_limits"][:1] != [scope]:
             inputs["scope_limits"].insert(0, scope)
             block = block.replace(payload, json.dumps(inputs), 1)

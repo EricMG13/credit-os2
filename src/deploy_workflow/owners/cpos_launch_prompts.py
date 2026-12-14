@@ -21,6 +21,11 @@ from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
 from deploy_workflow.owners.cpos_launch_forecast_check import (
     CP2G_FACILITY_TREATMENT_CONTRACT,
     CP2G_FORECAST_ROWS_CONTRACT,
+    FIRST_LINE_NONE,
+    FIRST_LINE_SOME,
+    FIRST_LINE_TOO_LOW,
+    FIRST_LINE_UNCHECKED,
+    FIRST_LINE_UNSTATED,
 )
 from deploy_workflow.owners.cpos_launch_methods import active_scope_cuts
 from deploy_workflow.owners.cpos_launch_tables import (
@@ -325,6 +330,7 @@ UPSTREAM_SCOPE_NOTE = (
 # carry this marker. Source: `docs/rulings/2026-12-06-cp2a-downside-designation.md`; the
 # stress design revision `5c6e61b` stays the selected method.
 CP2A_DESIGNATION_CONTRACT = "CP-2A downside designation contract v1"
+CP2A_SCHEDULED_PART_CONTRACT = "CP-2A scheduled part contract v1"
 STRESS_BLOCK = (
     "Stress design: where the method sections below differ on stress magnitudes, "
     "`CP-2A_STRESS_DESIGN_CPOS.md` governs. You choose the base period, the scenarios, the "
@@ -341,6 +347,11 @@ STRESS_BLOCK = (
     "break-point reading rest on, chosen as a labelled analyst judgement. Every other scenario "
     "is `Sensitivity`. The cell holds only that one word; write any analyst-judgement label in "
     "the row's `Category` column. Write the control row's two shocks as `0`.\n\n"
+    f"{CP2A_SCHEDULED_PART_CONTRACT}. The last column of T2DS.1, `Scheduled Part g`, is how "
+    "much of the cash-interest increase (k) the present debt terms already fix "
+    "(a coupon reset, a maturity at a signed rate), as a fraction of the same base interest "
+    "with at most four decimal places: 0 when none, never above k. The `Anchor` column gives "
+    "the reason for g and the source of the scheduled change.\n\n"
 )
 # CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
 # compares T2DS.1 with the pins only where the instructions carry this marker.
@@ -371,10 +382,12 @@ def cp2a_pinned_block(context: RunContext) -> str:
         "`T2DS.1 Scenarios` with `<!-- table-id: T2DS.1 -->`, and exactly these columns, in this "
         "order: "
         "`Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | "
-        "Anchor | What the assumption leaves out | Category | Confidence`. Write one row per "
+        "Anchor | What the assumption leaves out | Category | Confidence | Scheduled Part g`. "
+        "Write one row per "
         "pinned scenario in the order above (the control row, both shocks 0, may come first), "
-        "each shock cell holding the fraction as listed. The analyst pinned the shocks, not the "
-        "designation: you designate exactly one pinned scenario `Downside`, as the designation "
+        "each shock cell holding the fraction as listed. The analyst pinned the shocks, not g "
+        "or the designation: you state g, as the scheduled part paragraph above says, and you "
+        "designate exactly one pinned scenario `Downside`, as the designation "
         "paragraph above says. A handoff whose T2DS.1 shocks differ from these is "
         "rejected.\n\n"
     )
@@ -566,11 +579,23 @@ FORECAST_BLOCK = (
     '"rate_increase_base": "<amount>"}`, or null when no shock was supplied. '
     "`ebitda_decline` is copied from CP-2A's Downside row. `rate_increase_base` is your first "
     "forecast year's cash interest before the shock, in the block's unit. `rate_increase` is a "
-    "proportional cash-interest increase, never a yield change: (1 + `rate_increase`) x "
-    "`rate_increase_base` equals CP-2A's stressed cash interest. The shock is applied to your "
+    "proportional cash-interest increase, never a yield change. It is (1 + k) / (1 + g) - 1 to "
+    "six decimals, applied to your own first-year cash interest, where k and g are the "
+    "cash-interest increase and the `Scheduled Part g` of CP-2A's Downside row; where g is not "
+    "stated or not readable, `rate_increase` is k. Where the row is read and k is above 0, "
+    "the first line of "
+    f'`scope_limits` is, word for word, "{FIRST_LINE_SOME}" where g is below k, '
+    f'"{FIRST_LINE_NONE}" where g equals k, and "{FIRST_LINE_UNSTATED}" where g is not stated '
+    "or not readable; when k is 0, write no such line. Instead of the others, "
+    f'"{FIRST_LINE_TOO_LOW}" where g is above 0 and `rate_increase_base` is below '
+    "`base.interest` x (1 + g) by more than 0.0001 x `base.interest`. "
+    f'"{FIRST_LINE_UNCHECKED}" where CP-2A\'s Downside row cannot be read, whatever '
+    "`rate_increase` is. The shock is applied to your "
     "downside drivers, or to the base drivers when you set none. A driver you hold flat or at "
     "another level in the downside (such as cash interest) you state in `downside_drivers`, "
-    "at its level before the shock. When `rate_increase_base` is not calculable, or the shock "
+    "at its level before the shock; so is `ebitda_margin`, because the shock lowers EBITDA by "
+    "`ebitda_decline` and a margin already lowered would lower it twice. "
+    "When `rate_increase_base` is not calculable, or the shock "
     "does not fit your downside, set `downside_shock` to null and state the downside in "
     "`downside_drivers`. The reader "
     "is shown the forecast this block defines, not your tables: every downside figure in a "
