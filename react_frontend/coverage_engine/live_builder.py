@@ -12,14 +12,16 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 from functools import cache, partial
 from hashlib import sha256
+from importlib import import_module
 from inspect import getsource
+from math import isfinite
 from pathlib import Path
 from threading import Lock
 from time import monotonic
 from types import ModuleType
 from typing import Any, Protocol
 
-from deploy_workflow import cp2_scorecard, http_base, recommendation
+from deploy_workflow import http_base, recommendation
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import Assessment, FactorScore, Scorecard, ScorecardError
 from deploy_workflow.inbox import runs
@@ -31,14 +33,12 @@ from react_frontend import (
     artifacts,
     coverage,
     coverage_market,
-    coverage_periods,
-    coverage_typed,
     library_cards,
     market,
 )
 
 from ..coverage_periods import NOT_GROUPED
-from . import analytics, live_market, profiles, query_engine, risk_extractors, statements
+from . import live_market, profiles, query_engine, risk_extractors, statements
 from .authz import CoverageAuthorizer, Principal
 from .live_market import ListedPortfolio, Row, _has_symlink
 from .service import CoverageService, SnapshotBuild
@@ -122,19 +122,25 @@ class _IntrinsicEntry:
 
 
 _intrinsic_cache: OrderedDict[_CacheKey, _IntrinsicEntry] = OrderedDict()
+_DECODE_SCALARS: dict[str, Callable[[str], Any]] = {
+    "decimal": Decimal,
+    "date": date.fromisoformat,
+    "float": float,
+}
 
 
 def _encode_intrinsic(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return {"$type": "decimal", "value": str(value)}
     if isinstance(value, datetime):
         raise TypeError("datetime is unsupported in run-intrinsic cache payloads")
+    if isinstance(value, Decimal):
+        return {"$type": "decimal", "value": str(value)}
     if isinstance(value, date):
         return {"$type": "date", "value": value.isoformat()}
-    if isinstance(value, tuple):
-        return {"$type": "tuple", "value": [_encode_intrinsic(item) for item in value]}
-    if isinstance(value, list):
-        return [_encode_intrinsic(item) for item in value]
+    if isinstance(value, float) and not isfinite(value):
+        return {"$type": "float", "value": repr(float(value))}
+    if isinstance(value, (tuple, list)):
+        items = [_encode_intrinsic(item) for item in value]
+        return {"$type": "tuple", "value": items} if isinstance(value, tuple) else items
     if isinstance(value, dict):
         encoded = {key: _encode_intrinsic(item) for key, item in value.items()}
         return {"$type": "mapping", "value": encoded} if "$type" in encoded else encoded
@@ -146,11 +152,10 @@ def _decode_intrinsic(value: Any) -> Any:
         return [_decode_intrinsic(item) for item in value]
     if not isinstance(value, dict):
         return value
-    match value.get("$type"):
-        case "decimal":
-            return Decimal(value["value"])
-        case "date":
-            return date.fromisoformat(value["value"])
+    tag = value.get("$type")
+    if isinstance(tag, str) and (decode := _DECODE_SCALARS.get(tag)) is not None:
+        return decode(value["value"])
+    match tag:
         case "tuple":
             return tuple(_decode_intrinsic(item) for item in value["value"])
         case "mapping":
@@ -178,25 +183,59 @@ def _source_digest(module: ModuleType) -> str:
     return sha256(source.encode()).hexdigest()
 
 
+_EXTRACTOR_PACKAGES = ("deploy_vii", "deploy_workflow", "react_frontend")
+
+
+def _file_digest(path: Path, module_name: str) -> str:
+    try:
+        source = path.read_bytes()
+    except OSError:
+        source = repr((module_name, str(path), sys.implementation.cache_tag)).encode()
+    return sha256(source).hexdigest()
+
+
+def _loaded_package_digests(package_name: str) -> dict[str, str]:
+    prefix = f"{package_name}."
+    return {
+        name: _source_digest(module)
+        for name, module in sys.modules.copy().items()
+        if (name == package_name or name.startswith(prefix))
+        and isinstance(module, ModuleType)
+        and getattr(module, "__name__", None) == name
+    }
+
+
+def _package_digests(package_name: str) -> dict[str, str]:
+    package = sys.modules.get(package_name) or import_module(package_name)
+    digests: dict[str, str] = {}
+    for location in getattr(package, "__path__", ()):
+        root = Path(location)
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            parts = path.relative_to(root).with_suffix("").parts
+            if any(part == "__pycache__" or part.startswith(".") for part in parts):
+                continue
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            module_name = ".".join((package_name, *parts))
+            loaded = sys.modules.get(module_name)
+            # Compatibility shims may point to a different module in sys.modules.
+            if isinstance(loaded, ModuleType) and getattr(loaded, "__name__", None) == module_name:
+                digests[module_name] = _source_digest(loaded)
+            else:
+                digests[module_name] = _file_digest(path, module_name)
+    return digests or _loaded_package_digests(package_name)
+
+
 @cache
 def extractor_version() -> str:
-    modules = (
-        sys.modules[__name__],
-        statements,
-        profiles,
-        risk_extractors,
-        coverage,
-        coverage_market,
-        coverage_periods,
-        coverage_typed,
-        library_cards,
-        cp2_scorecard,
-        recommendation,
-        live_market,
-        query_engine,
-        analytics,
-    )
-    return f"v1:{_digest([_source_digest(module) for module in modules])[:16]}"
+    digests = {
+        name: digest
+        for package in _EXTRACTOR_PACKAGES
+        for name, digest in _package_digests(package).items()
+    }
+    return f"v1:{_digest(sorted(digests.items()))[:16]}"
 
 
 @dataclass(frozen=True)

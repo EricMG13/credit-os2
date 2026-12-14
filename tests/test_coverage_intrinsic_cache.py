@@ -2,6 +2,8 @@
 
 import json
 import re
+import subprocess
+import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -19,6 +21,7 @@ from deploy_workflow.cp2_scorecard import Assessment, FactorScore
 from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.owners import cp2h
 from deploy_workflow.run_start import reference_portfolio
 from react_frontend.coverage_engine import http_routes
 from react_frontend.coverage_engine import live_builder as live
@@ -253,6 +256,55 @@ def test_persisted_forecast_survives_a_model_budget_change(published):
 
 
 @pytest.mark.parametrize(
+    ("literal", "expected"),
+    [
+        ("1e400", "inf"),
+        ("-1e400", "-inf"),
+        ("Infinity", "inf"),
+        ("-Infinity", "-inf"),
+        ("NaN", "nan"),
+    ],
+)
+def test_persisted_forecast_preserves_nonfinite_trace_annotation(published, literal, expected):
+    layout, snapshot = published
+    workspace = snapshot["workspace"]
+    href = workspace["runs"]["alpha"]["evidence"]["downloads"][0]["href"]
+    artifact = layout.runs / href.removeprefix("../runs/")
+    raw = artifact.read_bytes().replace(b'"written annotation"', literal.encode())
+    artifact.write_bytes(raw)
+    artifact.with_name("delivery.json").write_text(
+        json.dumps({"files": {artifact.name: sha256(raw).hexdigest()}})
+    )
+    models = workspace["models"]
+    workspace["models"] = []
+    _publish(layout, snapshot)
+    cache = _JsonCache()
+    deps = live.LiveDeps(layout, clock=lambda: NOW, intrinsic_cache=cache)
+    period = "FY:2027-Q4E"
+    with closing(live.SignalProjectionReader()) as reader:
+        excluded = live.build_live_universe(deps, LOCAL, reader)
+        assert excluded["universe"][0]["completeness"]["forecast"] is False
+        assert period not in excluded["_trace_meta"]["a"]["revenue"]
+
+        live.clear_intrinsic_cache()
+        workspace["models"] = models
+        _publish(layout, snapshot)
+        restored = live.build_live_universe(deps, LOCAL, reader)
+        row = restored["universe"][0]
+        assert row["completeness"]["forecast"] is True
+        amount = row["cp1"]["series"]["revenue"][-1]["value"]
+        assert isinstance(amount, Decimal) and str(amount) == PRECISE_AMOUNT
+        annotation = restored["_trace_meta"]["a"]["revenue"][period]["value"]
+        assert isinstance(annotation, float) and repr(annotation) == expected
+        assert (cache.reads, cache.writes) == (4, 2)
+
+        live.clear_intrinsic_cache()
+        cold = live.build_live_universe(live.LiveDeps(layout, clock=lambda: NOW), LOCAL, reader)
+    wire = _wire(cold)
+    assert wire is not None and _wire(restored) == wire
+
+
+@pytest.mark.parametrize(
     ("raw", "error"), [(b"{", json.JSONDecodeError), (b'{"written_forecast":null}', AttributeError)]
 )
 def test_malformed_forecast_error_is_deferred_until_eligible(published, raw, error):
@@ -310,6 +362,12 @@ def test_run_content_key_accepts_unhashable_handoff_sha(published):
 def test_intrinsic_codec_rejects_datetime_instead_of_encoding_it_as_date():
     with pytest.raises(TypeError, match="datetime"):
         live._encode_intrinsic({"instant": NOW})
+
+
+def test_intrinsic_codec_preserves_literal_float_tag():
+    literal = {"$type": "float", "value": "not-a-float"}
+    encoded = json.dumps(live._encode_intrinsic(literal), allow_nan=False)
+    assert live._decode_intrinsic(json.loads(encoded)) == literal
 
 
 def test_simultaneous_rebuilds_extract_once_and_return_independent_rows(published):
@@ -405,6 +463,11 @@ def test_snapshot_key_reads_publication_once_and_excludes_unfinished_portfolios(
         "react_frontend.coverage_engine.live_market",
         "react_frontend.coverage_engine.query_engine",
         "react_frontend.coverage_engine.analytics",
+        "deploy_workflow.owners.cp2h",
+        "deploy_vii.period_order",
+        "deploy_workflow.credit_os.source",
+        "deploy_workflow.credit_os_catalogue",
+        "react_frontend.artifacts",
     ],
 )
 def test_extractor_version_tracks_module_sources(tmp_path, monkeypatch, module_name):
@@ -420,3 +483,61 @@ def test_extractor_version_tracks_module_sources(tmp_path, monkeypatch, module_n
         assert live.extractor_version() != baseline
     finally:
         live.extractor_version.cache_clear()
+
+
+def test_rating_source_change_invalidates_persisted_intrinsic(published, tmp_path, monkeypatch):
+    layout, snapshot = published
+    label = "Baa2 (confirmed)"
+    snapshot["catalogue"]["real"][0]["ratings"] = [
+        {"agency": "Moody's", "scope": "issuer", "label": label}
+    ]
+    _publish(layout, snapshot)
+    cache = _JsonCache()
+    deps = live.LiveDeps(layout, clock=lambda: NOW, intrinsic_cache=cache)
+    try:
+        with closing(live.SignalProjectionReader()) as reader:
+            first = live.build_live_universe(deps, LOCAL, reader)
+            assert first["universe"][0]["composite"] == "NR"
+
+            source = tmp_path / "cp2h.py"
+            source.write_bytes(
+                Path(cp2h.__file__).read_bytes()
+                + f'\nCOMBINED_SCALE["Moody\'s"][{label!r}] = 9\n'.encode()
+            )
+            monkeypatch.setattr(cp2h, "__file__", str(source))
+            monkeypatch.setitem(cp2h.COMBINED_SCALE["Moody's"], label, 9)
+            live.extractor_version.cache_clear()
+            live.clear_intrinsic_cache()
+
+            updated = live.build_live_universe(deps, LOCAL, reader)
+            assert updated["universe"][0]["composite"] == "BBB"
+            assert (cache.reads, cache.writes) == (4, 4)
+    finally:
+        live.extractor_version.cache_clear()
+
+
+def test_extractor_version_is_independent_of_import_state():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from importlib import import_module
+from react_frontend.coverage_engine import live_builder as live
+
+shim = "deploy_workflow.trailing_period"
+names = (shim, "deploy_vii.register_view", "react_frontend.preview")
+sys.modules.pop(shim, None)
+assert all(name not in sys.modules for name in names)
+baseline = live.extractor_version()
+assert import_module(shim).__name__ == "deploy_vii.trailing_period"
+for name in names[1:]:
+    import_module(name)
+live.extractor_version.cache_clear()
+assert live.extractor_version() == baseline
+""",
+        ],
+        check=True,
+        timeout=30,
+    )
