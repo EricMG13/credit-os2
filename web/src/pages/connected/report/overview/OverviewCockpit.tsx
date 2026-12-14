@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CreditSnapshotReview, type Review } from "../../export/recommendationReview";
 import type { QueryPayload } from "../../workbench/workbenchTypes";
 
 type SignalSnapshot = Pick<QueryPayload, "signalState" | "signalStories">;
@@ -66,9 +67,13 @@ export function useIssuerSignal(issuerKey: string | null | undefined): SignalSna
   return issuerKey && fetched?.key === issuerKey ? fetched.data : EMPTY;
 }
 
-type RailProps = { workbookAvailable: boolean; options: readonly { id: string; name: string }[] };
+type RailProps = {
+  workbookAvailable: boolean;
+  options: readonly { id: string; name: string }[];
+  recommendationReview?: Review;
+};
 
-export function ResourcesRail({ workbookAvailable, options }: RailProps) {
+export function ResourcesRail({ workbookAvailable, options, recommendationReview }: RailProps) {
   const items = [
     ...(workbookAvailable ? [{ id: "credit-snapshot", name: "Credit Snapshot", tag: "XLSX" }] : []),
     ...options.map((o) => ({ ...o, tag: "Print" })),
@@ -92,6 +97,7 @@ export function ResourcesRail({ workbookAvailable, options }: RailProps) {
                 {tag}
               </span>
             </a>
+            {id === "credit-snapshot" && <CreditSnapshotReview review={recommendationReview} />}
           </li>
         ))}
       </ul>
