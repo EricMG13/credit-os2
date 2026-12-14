@@ -254,7 +254,15 @@ def run_downloads(
 
 # A write's script-check record sits beside its `<attempt>.review.json` (the writer's own suffix is
 # deploy_workflow.method_scripts.RECORD_SUFFIX).
-CHECK_STATUS_ORDER = ("agreed", "disagreed", "contradicted", "missing", "noted", "not checked")
+CHECK_STATUS_ORDER = (
+    "agreed",
+    "present",
+    "disagreed",
+    "contradicted",
+    "missing",
+    "noted",
+    "not checked",
+)
 CHECK_TEXT_FIELDS = ("figure", "register", "row", "status", "reason", "script", "stated", "unit")
 
 
