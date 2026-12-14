@@ -449,6 +449,32 @@ function selection(
   };
 }
 
+const CCY =
+  /\b(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|SEK|NOK|DKK|HKD|SGD|CNY|RMB|INR|BRL|MXN|ZAR|PLN|KRW|TWD)\b|US\$|[$€£¥]/u;
+const sc = (re: RegExp, s: string) => re.exec(s)?.[1]?.[0]?.toLowerCase().replace("t", "k") ?? "";
+
+function fundingUnitInfo(header: string, text: string, unit: string | null, shown: string | null) {
+  const m = /^(?:Amount|Value)(?:\s*\(([^()]*)\))?$/iu.exec(header.trim());
+  const [b, u] = [m?.[1]?.trim() ?? "", unit?.trim() ?? ""];
+  const su = sc(/\b(k|thousands?|m[mn]?|millions?|bn?|billions?)\b/iu, u);
+  const st = sc(/\d\s*(k|thousands?|m[mn]?|millions?|bn?|billions?)\b/iu, text);
+  const facets: [boolean, boolean][] = [
+    [CCY.test(u), CCY.test(text)],
+    [Boolean(su), Boolean(st)],
+    [/%|percent/iu.test(u), /%|percent/iu.test(text)],
+    [/\b(?:x|times|bps?)\b/iu.test(u), /\d\s*(?:(?:x|times)\b(?!\s*\d)|bps?\b)/iu.test(text)],
+  ];
+  const isUnit = Boolean(u && facets.some(([nu]) => nu));
+  const colQualifier = !m ? header.trim() : isUnit && b.toLowerCase() === u.toLowerCase() ? "" : b;
+  const noUnit = shown !== null && !facets.some(([, ht]) => ht) ? "Unit not stated" : null;
+  if (!unit) return { colQualifier, unitMark: noUnit };
+  if (shown !== text || colQualifier.toLowerCase().includes(u.toLowerCase()))
+    return { colQualifier, unitMark: null };
+  const ok = isUnit && facets.every(([nu, ht]) => !nu || ht);
+  const ccy = CCY.test(u) && !CCY.test(text) && st && su && st !== su ? CCY.exec(u)?.[0] : null;
+  return { colQualifier, unitMark: ok ? null : (ccy ?? unitLabel(unit)) };
+}
+
 function fundingStat(view: ReportView, folder: string): Stat {
   const { gaps } = fundingGap(view);
   const label = "Funding gap";
@@ -483,24 +509,12 @@ function fundingStat(view: ReportView, folder: string): Stat {
       ? `${count}-${span.toLowerCase()} horizon`
       : periodLabel(horizon, { kind: "event" });
   const rawQual = gap.label.trim().replace(/^CP-[A-Z0-9-]+\s+/iu, "");
-  const own = `${gap.name.toLowerCase()} `;
-  const cleaned = rawQual.toLowerCase().startsWith(own)
-    ? rawQual.slice(own.length).trim()
+  const pre = `${gap.name.toLowerCase()} `;
+  const cleaned = rawQual.toLowerCase().startsWith(pre)
+    ? rawQual.slice(pre.length).trim()
     : rawQual;
   const rowQualifier = !/^Funding gap$/iu.test(cleaned) && cleaned;
-  const colQualifier = figure.header.replace(/^(?:Amount|Value)(?:\s*\([^)]*\))?$/iu, "");
-  const textHasUnit =
-    /[$€£¥]|\d\s*(?:%|(?:x|bps?|m[mn]?|bn?|k|thousands?|millions?|billions?|percent(?:age)?|times)\b)/iu.test(
-      figure.text,
-    ) ||
-    /\b(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|SEK|NOK|DKK|HKD|SGD|CNY|RMB|INR|BRL|MXN|ZAR|PLN|KRW|TWD)\b/u.test(
-      figure.text,
-    );
-  const unitMark =
-    !textHasUnit &&
-    (gap.unit
-      ? shown === figure.text && !colQualifier.includes(gap.unit) && unitLabel(gap.unit)
-      : shown !== null && "Unit not stated");
+  const { colQualifier, unitMark } = fundingUnitInfo(figure.header, figure.text, gap.unit, shown);
   return {
     label,
     // A figure as written, plain or not; only a row that states none is the gap state.

@@ -178,7 +178,6 @@ _PERIOD_PUNCT = re.compile(r"['’(),.:]")
 _PERIOD_ISO_DATE = re.compile(r"(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
 _PERIOD_CLASS_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PF", re.compile(r"(?<![A-Z])(?:PF|PRO[ -]?FORMA)(?![A-Z])")),
-    ("PRIOR_LTM", re.compile(r"(?<![A-Z])PRIOR[ -]+(?:LTM|TTM)(?![A-Z])")),
     ("LTM", re.compile(r"(?<![A-Z])(?:LTM|TTM)(?![A-Z])")),
     ("PYTD", re.compile(r"(?<![A-Z])PYTD(?![A-Z])")),
     ("YTD", re.compile(r"(?<![A-Z])YTD(?![A-Z])")),
@@ -217,7 +216,6 @@ _PERIOD_BASIS_QUALIFIERS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 type _PeriodSignature = tuple[
     PeriodClass,
-    bool,
     bool,
     tuple[str, ...],
     str | None,
@@ -327,7 +325,6 @@ def _period_kind_signature(label: str, parsed: ParsedPeriod) -> _PeriodSignature
     return (
         parsed.period_class,
         parsed.prior_ytd,
-        parsed.prior_ltm,
         markers,
         "YEAR" if bare_year else fiscal,
         part,

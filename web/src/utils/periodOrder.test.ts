@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { latestReported, periodPlace } from "../pages/connected/reportView";
+import { periodPlace } from "../pages/connected/reportView";
 import { comparePeriodKeys, orderPeriods, parsePeriod, periodKey } from "./periodOrder";
 
 // The hand-written table shared with tests/test_period_order.py. Expected values come from it
@@ -24,7 +24,7 @@ const cases = JSON.parse(
 const self = (label: string) => label;
 
 it("reads every kind of case from the shared table", () => {
-  expect(cases.labels).toHaveLength(83);
+  expect(cases.labels).toHaveLength(82);
   expect(cases.unparseable).toHaveLength(52);
   expect(cases.orders).toHaveLength(18);
 });
@@ -100,17 +100,15 @@ describe("parsePeriod", () => {
       end: null,
       span: null,
       priorYtd: true,
-      priorLtm: false,
     });
     expect(parsePeriod("FY2024")).toEqual({
       periodClass: "actual",
       end: [2024, 12, 31],
       span: "year",
       priorYtd: false,
-      priorLtm: false,
     });
-    const priorLtm = { periodClass: "ltm", priorYtd: false, priorLtm: true };
-    expect(parsePeriod("Prior LTM")).toMatchObject(priorLtm);
+    expect(parsePeriod("Prior LTM")).toBeNull();
+    expect(periodPlace("Prior LTM")).toBeUndefined();
   });
 });
 
@@ -170,10 +168,9 @@ describe("comparePeriodKeys", () => {
     expect(comparePeriodKeys(key("Q4 2024"), key("FY2024"))).toBeLessThan(0);
   });
 
-  it("orders undated Prior LTM before current LTM and never selects it as latest", () => {
+  it("orders Prior LTM before LTM and forecasts", () => {
     expect(comparePeriodKeys(key("Prior LTM"), key("LTM FY2025"))).toBeLessThan(0);
     expect(comparePeriodKeys(key("LTM FY2025"), key("LTM"))).toBeLessThan(0);
-    for (const current of ["LTM", "LTM FY2025"])
-      expect(latestReported([current, "Prior LTM"], periodPlace)?.latest).toBe(current);
+    expect(comparePeriodKeys(key("Prior LTM Sep 2025"), key("LTM Sep 2025"))).toBeLessThan(0);
   });
 });

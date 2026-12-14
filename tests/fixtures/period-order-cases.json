@@ -31,7 +31,6 @@
     {"label": "YTD", "class": "ytd", "end": null, "span": null},
     {"label": "PYTD", "class": "ytd", "end": null, "span": null},
     {"label": "LTM", "class": "ltm", "end": null, "span": null},
-    {"label": "Prior LTM", "class": "ltm", "end": null, "span": null},
     {"label": "LTM Jun 2025", "class": "ltm", "end": [2025, 6, 31], "span": "month"},
     {"label": "LTM Jun-25", "class": "ltm", "end": [2025, 6, 31], "span": "month"},
     {"label": "LTM Q2 2025", "class": "ltm", "end": [2025, 6, 31], "span": "quarter"},

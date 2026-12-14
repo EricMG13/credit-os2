@@ -42,10 +42,7 @@ const comparableActuals: Readonly<Record<string, string>> = {
 export function writtenHistory(main: Grid) {
   const candidates = main.columns
     .map((column, index) => ({ column, index }))
-    .filter(({ column }) => {
-      const parsed = parsePeriod(column.label);
-      return parsed?.periodClass === "ltm" && !parsed.priorLtm;
-    });
+    .filter(({ column }) => parsePeriod(column.label)?.periodClass === "ltm");
   return latestReported(candidates, ({ column }) => periodPlace(column.label))?.latest;
 }
 

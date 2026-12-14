@@ -553,7 +553,7 @@ function fundingStats(entry: OutputEntry) {
   return within(screen.getByLabelText("Forecast figures"));
 }
 
-it.each([
+it.each<[string, string | string[], string, string, string?]>([
   ["Funding gap subject to draw limits", "Amount (USD millions)", "120 to 150", " · $m"],
   ["CP-2D Funding gap subject to draw limits", "Amount (USD millions)", "120 to 150", " · $m"],
   ["CP-2D Funding gap", "Amount (USD millions)", "120 to 150", " · $m"],
@@ -561,18 +561,28 @@ it.each([
   ["Funding gap", "Amount (USD millions)", "Up to 150", " · $m"],
   ["Funding gap", "Amount (USD millions)", "$120m", ""],
   ["Funding gap", "Amount (USD millions)", "USD 120 million", ""],
-  ["Funding gap", "Amount (USD millions)", "120m", ""],
+  ["Funding gap", "Amount (USD millions)", "120m", " · $m"],
+  ["Funding gap", "Amount (USD millions)", "1.2bn", " · USD"],
+  ["Funding gap", "Amount (USD millions)", "$120", " · $m"],
+  ["Funding gap", "Amount (EUR millions)", "120 to 150m", " · €m"],
+  ["Funding gap", "Value (USD millions)", "2 x 60", " · $m"],
+  ["Funding gap", ["Amount", "Unit"], "120m", " · £m", "GBP millions"],
+  ["Funding gap", "Amount (after revolver draw)", "120m", ""],
   ["Funding gap", "Amount (EUR millions)", "€50m", ""],
   ["Funding gap", "Amount (%)", "120%", ""],
   ["Funding gap", "Amount (x)", "2.5x", ""],
-])("shows reporting unit only when %s (%s: %s) lacks one", (row, header, text, unit) => {
-  const horizon = ["Horizon", "2026-03-31"];
-  const figures = table(42, ["Line", header], [horizon, [row, text]]);
-  const stats = fundingStats(entryOf("CP-2D", [{ ...bottom(""), blocks: [figures] }]));
-  const clean = row.replace(/^CP-2D\s+/, "");
-  const qual = clean === "Funding gap" ? "" : ` · ${clean}`;
+])("shows reporting unit only when %s (%j: %s) lacks one", (row, header, text, unit, unitCol) => {
+  const hdr = ["Line", ...(Array.isArray(header) ? header : [header])];
+  const r0 = ["Horizon", "2026-03-31", ...(unitCol ? [""] : [])];
+  const r1 = [row, text, ...(unitCol ? [unitCol] : [])];
+  const stats = fundingStats(
+    entryOf("CP-2D", [{ ...bottom(""), blocks: [table(42, hdr, [r0, r1])] }]),
+  );
+  const q = header.includes("revolver")
+    ? "after revolver draw"
+    : row.replace(/^(?:CP-2D\s+)?(?:Funding gap$)?/, "");
   expect(stats.getByText(text)).toBeVisible();
-  expect(stats.getByText(`Liquidity${qual} · 31 Mar 2026${unit}`)).toBeVisible();
+  expect(stats.getByText(`Liquidity${q ? ` · ${q}` : ""} · 31 Mar 2026${unit}`)).toBeVisible();
   expect(stats.queryByText(/CP-2D/)).toBeNull();
 });
 

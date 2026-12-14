@@ -35,10 +35,10 @@ export {
 const SEVERITIES = ["Critical", "Material", "Minor", "Scope limit"] as const;
 type Severity = GapReaderSeverity;
 const SEVERITY_STYLE = {
-  Critical: { ink: "text-pastel-red-ink", mark: "bg-pastel-red-ink" },
+  Critical: { ink: "text-error-text", mark: "bg-error-mark" },
   Material: { ink: "text-pastel-amber-ink", mark: "bg-pastel-amber-ink" },
   Minor: { ink: "text-pastel-grey-ink", mark: "bg-pastel-grey-ink" },
-  "Scope limit": { ink: "text-text-primary", mark: "bg-pastel-grey-ink" },
+  "Scope limit": { ink: "text-pastel-blue-ink", mark: "bg-pastel-blue-ink" },
 } as const;
 
 const rowsOf = (entries: OutputEntry[], module?: string) =>
@@ -57,7 +57,7 @@ export function GapCounts({ items }: { items: RegisterGapRow[] }) {
       stats={SEVERITIES.map((label) => ({
         label,
         value: String(counts[label]),
-        valueClassName: SEVERITY_STYLE[label].ink,
+        valueClassName: counts[label] > 0 ? SEVERITY_STYLE[label].ink : "text-text-small-strong",
       }))}
     />
   );

@@ -7,18 +7,17 @@ type PeriodSpan = "date" | "month" | "quarter" | "half" | "year";
 type PeriodEnd = readonly [year: number, month: number, day: number];
 
 /** `end` has a real day only for a label carrying its own date; the others are placed on day 31
- * of their last month. The prior flags mark PYTD and Prior LTM labels. */
+ * of their last month. `priorYtd` marks a PYTD label of the ytd class. */
 export type ParsedPeriod = {
   periodClass: PeriodClass;
   end: PeriodEnd | null;
   span: PeriodSpan | null;
   priorYtd: boolean;
-  priorLtm: boolean;
 };
 
 const CLASS_RANK: Record<PeriodClass, number> = { actual: 0, ytd: 1, ltm: 2, pf: 3, forecast: 4 };
 const SPAN_RANK: Record<PeriodSpan, number> = { date: 0, month: 0, quarter: 1, half: 2, year: 3 };
-// Undated PYTD and Prior LTM sort first in their class. Other undated labels sort last.
+// An undated label sorts after every dated one of its class; an undated PYTD before them.
 const UNDATED_YEAR = 10000;
 
 const PUNCTUATION = /['’(),.:]/g;
@@ -26,7 +25,7 @@ const SEPARATORS = /[ /\-–—_·|]+/g;
 
 const NEXT_TWELVE = /(?<![A-Z])NTM(?![A-Z])/;
 const PRIOR_YTD = /(?<![A-Z])PYTD(?![A-Z])/;
-const PRIOR_LTM = /(?<![A-Z])PRIOR[ -]+(?:LTM|TTM)(?![A-Z])/;
+const PRIOR_LTM = /(?<![A-Z])PRIOR[ -]+(?=(?:LTM|TTM)(?![A-Z]))/;
 // Highest class first. A word may touch digits (`LTM2025`), never another letter.
 const CLASS_WORDS: readonly (readonly [PeriodClass, RegExp])[] = [
   [
@@ -34,7 +33,7 @@ const CLASS_WORDS: readonly (readonly [PeriodClass, RegExp])[] = [
     /(?<![A-Z])(?:NTM|FORECAST|PROJECTED|PROJECTION|PROJ|BUDGET|GUIDANCE|OUTLOOK|ESTIMATED|ESTIMATE|EST|PLAN|TARGET)(?![A-Z])/g,
   ],
   ["pf", /(?<![A-Z])(?:PF|PRO[ -]?FORMA)(?![A-Z])/g],
-  ["ltm", /(?<![A-Z])(?:PRIOR[ -]+)?(?:LTM|TTM)(?![A-Z])/g],
+  ["ltm", /(?<![A-Z])(?:LTM|TTM)(?![A-Z])/g],
   ["ytd", /(?<![A-Z])(?:PYTD|YTD)(?![A-Z])/g],
 ];
 const COUNT = /(?<![0-9A-Z])([369])M(?![A-Z])/;
@@ -168,26 +167,29 @@ export function parsePeriod(label: string): ParsedPeriod | null {
   if (afterPart.replace(QUALIFIERS, " ").replace(SEPARATORS, "") !== "") return null;
   const periodClass = classOf(words, count, year);
   const priorYtd = periodClass === "ytd" && PRIOR_YTD.test(normal);
-  const priorLtm = periodClass === "ltm" && PRIOR_LTM.test(normal);
-  if (day) return { periodClass, end: day, span: "date", priorYtd, priorLtm };
+  if (day) return { periodClass, end: day, span: "date", priorYtd };
   if (year) {
     const [end, span] = endInYear(year.value, month, part, count);
-    return { periodClass, end, span, priorYtd, priorLtm };
+    return { periodClass, end, span, priorYtd };
   }
   // A forecast word alone (`Outlook`, `Target`, `Plan`) names no period; `NTM` is one of its own.
   if (periodClass === "actual" || (periodClass === "forecast" && !NEXT_TWELVE.test(normal)))
     return null;
-  return { periodClass, end: null, span: null, priorYtd, priorLtm };
+  return { periodClass, end: null, span: null, priorYtd };
 }
 
-/** (class, year, month, day, span, afterPrior) of a label; null when it is unparseable. */
+/** (class, year, month, day, span, PYTD-first) of a label; null when it is unparseable. */
 export function periodKey(label: string): readonly number[] | null {
   const parsed = parsePeriod(label);
-  if (!parsed) return null;
-  const afterPrior = parsed.priorYtd || parsed.priorLtm ? 0 : 1;
-  const rank = CLASS_RANK[parsed.periodClass];
-  if (!parsed.end || !parsed.span) return [rank, UNDATED_YEAR * afterPrior, 0, 0, 0, afterPrior];
-  return [rank, ...parsed.end, SPAN_RANK[parsed.span], afterPrior];
+  const normal = parsed ? "" : normalise(label);
+  const inner =
+    !parsed && PRIOR_LTM.test(normal) ? parsePeriod(normal.replace(PRIOR_LTM, " ")) : null;
+  const use = parsed ?? (inner?.periodClass === "ltm" ? inner : null);
+  if (!use) return null;
+  const afterPrior = use.priorYtd || !parsed ? 0 : 1;
+  const rank = CLASS_RANK[use.periodClass];
+  if (!use.end || !use.span) return [rank, UNDATED_YEAR * afterPrior, 0, 0, 0, afterPrior];
+  return [rank, ...use.end, SPAN_RANK[use.span], afterPrior];
 }
 
 /** Negative, zero or positive as key `a` sorts before, with or after key `b`. */

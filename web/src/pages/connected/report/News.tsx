@@ -129,9 +129,9 @@ function CoverageList({
                   <span className="text-caption text-text-small-strong">
                     {!item.admitted ? (
                       "Admitted count not stated"
-                    ) : /^\d+$/u.test(item.admitted) ? (
+                    ) : /^\d{1,3}(?:,\d{3})*$|^\d+$/u.test(item.admitted.trim()) ? (
                       <>
-                        <Figure>{item.admitted}</Figure> admitted
+                        <Figure>{item.admitted.trim()}</Figure> admitted
                       </>
                     ) : (
                       item.admitted

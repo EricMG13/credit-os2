@@ -29,13 +29,12 @@ class PeriodClass(IntEnum):
 @dataclass(frozen=True, slots=True)
 class ParsedPeriod:
     """`end` is (year, month, day); only a label carrying its own date has a real day, the others
-    are placed on day 31 of their last month. The prior flags mark PYTD and Prior LTM labels."""
+    are placed on day 31 of their last month. `prior_ytd` marks a PYTD label of the ytd class."""
 
     period_class: PeriodClass
     end: PeriodEnd | None
     span: PeriodSpan | None
     prior_ytd: bool = False
-    prior_ltm: bool = False
 
 
 # The characters JavaScript's \s matches, spelled out so both implementations agree on them.
@@ -45,7 +44,7 @@ _PUNCTUATION = re.compile(r"['’(),.:]")
 _SEPARATORS = re.compile(r"[ /\-–—_·|]+")
 
 _PRIOR_YTD = re.compile(r"(?<![A-Z])PYTD(?![A-Z])")
-_PRIOR_LTM = re.compile(r"(?<![A-Z])PRIOR[ -]+(?:LTM|TTM)(?![A-Z])")
+_PRIOR_LTM = re.compile(r"(?<![A-Z])PRIOR[ -]+(?=(?:LTM|TTM)(?![A-Z]))")
 # Highest class first. A word may touch digits (`LTM2025`), never another letter.
 _CLASS_WORDS: tuple[tuple[PeriodClass, re.Pattern[str]], ...] = (
     (
@@ -56,7 +55,7 @@ _CLASS_WORDS: tuple[tuple[PeriodClass, re.Pattern[str]], ...] = (
         ),
     ),
     (PeriodClass.PF, re.compile(r"(?<![A-Z])(?:PF|PRO[ -]?FORMA)(?![A-Z])")),
-    (PeriodClass.LTM, re.compile(r"(?<![A-Z])(?:PRIOR[ -]+)?(?:LTM|TTM)(?![A-Z])")),
+    (PeriodClass.LTM, re.compile(r"(?<![A-Z])(?:LTM|TTM)(?![A-Z])")),
     (PeriodClass.YTD, re.compile(r"(?<![A-Z])(?:PYTD|YTD)(?![A-Z])")),
 )
 _NEXT_TWELVE = re.compile(r"(?<![A-Z])NTM(?![A-Z])")
@@ -103,7 +102,7 @@ _QUALIFIERS = re.compile(
 )
 
 _SPAN_RANK: dict[PeriodSpan, int] = {"date": 0, "month": 0, "quarter": 1, "half": 2, "year": 3}
-# Undated PYTD and Prior LTM sort first in their class. Other undated labels sort last.
+# An undated label sorts after every dated one of its class; an undated PYTD before them.
 _UNDATED_YEAR = 10000
 _STRUCTURED: dict[str, tuple[PeriodClass, PeriodSpan]] = {
     "QUARTER": (PeriodClass.ACTUAL, "quarter"),
@@ -219,7 +218,7 @@ def parse_period(label: str) -> ParsedPeriod | None:
     period_class, text = _class_words(text)
     count, text = _take(_COUNT, text)
     month, text = _take(_MONTH, text)
-    year = _year(text, named=any((period_class, count, month)))
+    year = _year(text, named=bool(period_class or count or month))
     if year == "invalid" or (iso and day is None):
         return None
     part, text = _take(_PART, year.rest if year else text)
@@ -230,37 +229,38 @@ def parse_period(label: str) -> ParsedPeriod | None:
     if year and year.forecast:
         period_class = PeriodClass.FORECAST
     prior_ytd = prior and period_class is PeriodClass.YTD
-    prior_ltm = _PRIOR_LTM.search(text_before) is not None and period_class is PeriodClass.LTM
     if day:
-        return ParsedPeriod(period_class, day, "date", prior_ytd, prior_ltm)
+        return ParsedPeriod(period_class, day, "date", prior_ytd)
     if year:
-        return ParsedPeriod(
-            period_class, *_end_in_year(year.value, month, part, count), prior_ytd, prior_ltm
-        )
+        return ParsedPeriod(period_class, *_end_in_year(year.value, month, part, count), prior_ytd)
     if period_class is PeriodClass.ACTUAL or _wordy_forecast(period_class, text_before):
         return None
-    return ParsedPeriod(period_class, None, None, prior_ytd, prior_ltm)
+    return ParsedPeriod(period_class, None, None, prior_ytd)
 
 
 def _key(
-    period_class: PeriodClass,
-    end: PeriodEnd | None,
-    span: PeriodSpan | None,
-    prior_ytd: bool,
-    prior_ltm: bool = False,
+    period_class: PeriodClass, end: PeriodEnd | None, span: PeriodSpan | None, prior_ytd: bool
 ) -> tuple[int, ...]:
-    after_prior = 0 if prior_ytd or prior_ltm else 1
+    after_prior = 0 if prior_ytd else 1
     if end is None or span is None:
         return (period_class, _UNDATED_YEAR * after_prior, 0, 0, 0, after_prior)
     return (period_class, *end, _SPAN_RANK[span], after_prior)
 
 
 def period_key(label: str) -> tuple[int, ...] | None:
-    """(class, year, month, day, span, after_prior) of a label; None when it is unparseable."""
+    """(class, year, month, day, span, PYTD-first) of a label; None when it is unparseable."""
     parsed = parse_period(label)
-    if parsed is None:
-        return None
-    return _key(parsed.period_class, parsed.end, parsed.span, parsed.prior_ytd, parsed.prior_ltm)
+    if parsed is not None:
+        return _key(parsed.period_class, parsed.end, parsed.span, parsed.prior_ytd)
+    # Prior LTM/TTM orders inside LTM ahead of current LTM without changing parse_period's contract.
+    stripped, count = _PRIOR_LTM.subn(" ", _normalise(label), count=1)
+    if (
+        count
+        and (inner := parse_period(stripped)) is not None
+        and inner.period_class is PeriodClass.LTM
+    ):
+        return _key(PeriodClass.LTM, inner.end, inner.span, True)
+    return None
 
 
 def structured_period_key(period_type: str, end: date | None) -> tuple[int, ...]:
