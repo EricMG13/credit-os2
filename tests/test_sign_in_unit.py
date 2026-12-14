@@ -10,7 +10,7 @@ import pytest
 from test_invites import NOW, make_active, open_store, prepared, rows_of, snapshot_rows
 from test_reset_unit import NAIVE, blocked
 
-from deploy_workflow.accounts import credentials, invites, store
+from deploy_workflow.accounts import attempts, credentials, invites, store
 
 EMAIL = "ann@example.org"
 DEVICE = "A" * 43  # well formed, belongs to no one
@@ -136,3 +136,46 @@ def test_judging_goes_through_the_hash_helper_and_the_constant_time_compare(
     )
     assert credentials.judge_sign_in(pending, prepared()[0])
     assert hashed == [1] and compared == [1]
+
+
+@pytest.mark.parametrize("column", ["passcode_hash", "passcode_salt"])
+def test_a_change_to_either_the_hash_or_the_salt_alone_is_refused(
+    tmp_path: Path, column: str
+) -> None:
+    # Mistake caught: the finish refuses only when both the hash and the salt differ.
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    assert pending is not None and credentials.judge_sign_in(pending, prepared()[0])
+    with store.write_transaction(db):
+        db.execute(f"UPDATE accounts SET {column}=x'01' WHERE id=?", (ann.id,))
+    assert credentials.finish_sign_in(db, pending, now=NOW) is None
+    assert rows_of(db, "sessions", ann.id) == 0
+
+
+def test_a_passcode_of_exactly_the_longest_length_opens_and_one_more_does_not(
+    tmp_path: Path,
+) -> None:
+    # Mistake caught: the upper limit of the rule is off by one in the judging step.
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    longest = "a" * credentials.MAX_LENGTH
+    credentials.set_passcode(db, ann.id, longest, now=NOW)
+    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    assert pending is not None
+    assert credentials.judge_sign_in(pending, longest)
+    assert not credentials.judge_sign_in(pending, longest + "a")
+
+
+def test_an_unknown_email_is_counted_as_a_new_browser_even_for_another_accounts_device(
+    tmp_path: Path,
+) -> None:
+    # Mistake caught: the stand-in account id of an unknown email is a real account's id.
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    with store.write_transaction(db):
+        token = attempts.mint_device_in(db, ann.id, now=NOW)
+    other = "nobody@example.org"
+    pending = credentials.begin_sign_in(db, other, device=token, now=NOW)
+    assert pending is not None and pending.account_id is None
+    assert pending.receipt.bucket == attempts.new_bucket(other)
