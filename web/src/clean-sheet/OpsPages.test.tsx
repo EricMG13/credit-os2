@@ -306,7 +306,7 @@ describe("AdminConsole", () => {
     expect(within(caps).getByText("USD 30.00")).toBeVisible();
     expect(within(caps).getByText("USD 50.00")).toBeVisible();
     expect(within(caps).getByText("USD 10.00")).toBeVisible();
-    expect(within(caps).getByText("<= USD 50.00")).toBeVisible();
+    expect(within(caps).getByText("≤ USD 50.00")).toBeVisible();
     expect(screen.getByText("balanced, thorough")).toBeVisible();
     expect(screen.getByText("Allowed (Eric G)")).toBeVisible();
   });
@@ -323,7 +323,7 @@ describe("AdminConsole", () => {
     expect(screen.queryByText(/Default service model routing/)).toBeNull();
   });
 
-  it("renders /connected/context as code without literal Markdown backticks when no overrides exist", async () => {
+  it("describes default routing in plain English when no overrides exist", async () => {
     stubRoutes({
       "/connected/context": () =>
         Response.json({
@@ -336,7 +336,12 @@ describe("AdminConsole", () => {
     });
     render(<ConnectedApp path="/admin" mode="synthetic" signIn signal={false} />);
     const models = await screen.findByRole("region", { name: "Configured providers and models" });
-    expect(await within(models).findByText("/connected/context")).toBeVisible();
+    expect(
+      await within(models).findByText(
+        "Default service model routing is active; no custom model overrides are configured.",
+      ),
+    ).toBeVisible();
+    expect(models.textContent).not.toContain("/connected/context");
     expect(models.textContent).not.toContain("`");
     expect(screen.getByText("Open (local mode)")).toBeVisible();
   });

@@ -216,11 +216,11 @@ function useAdminAction(sync: Sync) {
 function Feedback({ message, error }: { message: string; error: string }) {
   return (
     <>
-      <span role="status" className="text-small text-text-secondary">
+      <span role="status" className="text-small text-text-small-strong">
         {message}
       </span>
       {error && (
-        <p role="alert" className="text-small text-error-text">
+        <p role="alert" className="text-small font-medium text-text-primary">
           {error}
         </p>
       )}
@@ -233,19 +233,21 @@ function MarketReadStatus({ status }: { status: Status }) {
     <div className="grid min-w-0 gap-3">
       <dl className="grid grid-cols-2 gap-3 border-t border-border-hairline pt-3 text-small">
         <div>
-          <dt className="text-text-tertiary">Last successful read (UTC)</dt>
+          <dt className="text-text-small-strong">Last successful read (UTC)</dt>
           <dd className="font-medium text-text-primary">
             {when(status.last_read)}
-            {status.stale && <span className="ml-2 text-warning-text">Stale</span>}
+            {status.stale && <span className="ml-2 text-text-small-strong">Stale</span>}
           </dd>
         </div>
         <div>
-          <dt className="text-text-tertiary">Instrument rows</dt>
+          <dt className="text-text-small-strong">Instrument rows</dt>
           <dd className="font-medium tabular-nums">{status.row_count ?? "–"}</dd>
         </div>
       </dl>
       {status.last_error && (
-        <p className="text-small text-error-text">Last read failed. {status.last_error}</p>
+        <p className="text-small font-medium text-text-primary">
+          Last read failed. {status.last_error}
+        </p>
       )}
       {status.history.length > 0 && (
         <details className={LIST_GROUP}>
@@ -254,7 +256,7 @@ function MarketReadStatus({ status }: { status: Status }) {
             {status.history.map((item, index) => (
               <li className="grid gap-1 py-2 text-small" key={item.read_at + String(index)}>
                 <span>{when(item.read_at)} UTC</span>
-                <span className={item.error ? "text-error-text" : "text-text-secondary"}>
+                <span className="text-text-small-strong">
                   {item.error ??
                     `${String(item.row_count)} instrument ${item.row_count === 1 ? "row" : "rows"}`}
                 </span>
@@ -385,7 +387,7 @@ function MappingTable({
           {!row.l1 && (
             // The kit select has no placeholder prop and shows "Select" when disabled and empty.
             // PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner.
-            <span className="text-small text-text-secondary">Choose an L1 sector first</span>
+            <span className="text-small text-text-small-strong">Choose an L1 sector first</span>
           )}
         </div>
       ),
@@ -430,14 +432,14 @@ function MappingTable({
           {pending === "mapping" ? "Saving…" : "Save mapping"}
         </Button>
         {kept.length > 0 && (
-          <span className="text-small text-text-secondary">
+          <span className="text-small text-text-small-strong">
             {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
             {kept.length === 1 ? "Keeps its saved sector" : "Keep their saved sectors"} until both
             an L1 sector and an L2 group are chosen: {kept.map((row) => row.tab).join(", ")}.
           </span>
         )}
         {unsaved.length > 0 && (
-          <span className="text-small text-text-secondary">
+          <span className="text-small text-text-small-strong">
             {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
             Not saved until both an L1 sector and an L2 group are chosen:{" "}
             {unsaved.map((row) => row.tab).join(", ")}.
@@ -549,7 +551,7 @@ function AliasEditor({
           </Button>
         )}
         {hasBlank && (
-          <span className="text-small text-text-secondary">
+          <span className="text-small text-text-small-strong">
             {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
             Enter both names in every row to save.
           </span>
@@ -652,15 +654,15 @@ function FlagDetail({ flag }: { flag: Flag }) {
   return (
     <dl className="grid grid-cols-3 gap-3 py-2 text-small">
       <div>
-        <dt className="text-text-tertiary">Issuer</dt>
+        <dt className="text-text-small-strong">Issuer</dt>
         <dd className="wrap-anywhere">{flag.issuer ?? "No issuer match"}</dd>
       </div>
       <div>
-        <dt className="text-text-tertiary">Market sector</dt>
+        <dt className="text-text-small-strong">Market sector</dt>
         <dd>{flag.market_sector ?? "–"}</dd>
       </div>
       <div>
-        <dt className="text-text-tertiary">Security type</dt>
+        <dt className="text-text-small-strong">Security type</dt>
         <dd>{flag.security_type ?? "–"}</dd>
       </div>
     </dl>
@@ -726,24 +728,24 @@ function OpenFigiSection({
           Run check
         </Button>
         {check.state === "running" && (
-          <span className="text-small text-text-secondary">Check running…</span>
+          <span className="text-small text-text-small-strong">Check running…</span>
         )}
         <Feedback message={message} error={error || pollError} />
       </div>
       {stopped && (
-        <p role="status" className="text-small text-warning-text">
+        <p role="status" className="text-small font-medium text-text-primary">
           {/* PROPOSED copy: not yet ruled by the owner. */}
           This page has stopped re-reading the check. Use Refresh status to read it again.
         </p>
       )}
-      <p className="text-small text-text-secondary">
+      <p className="text-small text-text-small-strong">
         Last run {check.last_run ? `${when(check.last_run)} UTC` : "never"}
         {check.checked_read_at ? `, on the read of ${when(check.checked_read_at)} UTC.` : "."}
       </p>
       {check.failures.length > 0 && (
         <ul className="grid divide-y divide-border-hairline">
           {check.failures.map((text) => (
-            <li key={text} className="py-2 text-small text-error-text wrap-anywhere">
+            <li key={text} className="py-2 text-small wrap-anywhere text-text-primary">
               {text}
             </li>
           ))}
@@ -893,7 +895,7 @@ function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
             setDraft({ ...draft, path: event.currentTarget.value });
           }}
         />
-        <span className="text-caption font-normal text-text-tertiary">
+        <span className="text-caption font-normal text-text-small-strong">
           {/* PROPOSED copy (coordinator, L-S4b2): XLSX only, because the server refuses .csv. */}
           Absolute path to the RV book (.xlsx).
         </span>
@@ -973,7 +975,7 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
   return (
     <section className={GROUP} aria-label="RV history">
       <h3 className={HEADING}>RV history</h3>
-      <p className="text-small text-text-secondary">
+      <p className="text-small text-text-small-strong">
         {count
           ? `${String(count)} stored ${count === 1 ? "snapshot" : "snapshots"} · ${dates}`
           : "No stored RV history yet"}
@@ -982,7 +984,12 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
         <Button size="sm" color="secondary" isDisabled={!!pending} onPress={toggle}>
           Retain RV history: {retain ? "On" : "Off"}
         </Button>
-        <Button color="link-destructive" isDisabled={!!pending || !count} onPress={open}>
+        <Button
+          color="link-destructive"
+          className="min-h-8"
+          isDisabled={!!pending || !count}
+          onPress={open}
+        >
           Purge stored RV history
         </Button>
       </div>
@@ -1009,8 +1016,8 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
           role={status.compactionFailed ? "alert" : "status"}
           className={
             status.compactionFailed
-              ? "text-small text-error-text"
-              : "text-small text-text-secondary"
+              ? "text-small font-medium text-text-primary"
+              : "text-small text-text-small-strong"
           }
         >
           {status.compactionNote}
@@ -1100,7 +1107,7 @@ export function MarketFileSettings() {
   return (
     <section
       aria-labelledby="market-file"
-      className="grid min-w-0 gap-4 border-t border-border-hairline pt-5"
+      className="cs-standard-card grid min-w-0 gap-4 rounded-ds-lg border border-border-hairline bg-surface-card"
     >
       <h2 id="market-file" className="scroll-mt-16 font-display text-h3 text-text-primary">
         Market file
@@ -1108,14 +1115,14 @@ export function MarketFileSettings() {
       {value ? (
         <MarketForm initial={value} />
       ) : !error ? (
-        <p role="status" className="text-small text-text-secondary">
+        <p role="status" className="text-small text-text-small-strong">
           Loading market file settings…
         </p>
       ) : null}
       {error && (
-        <p role="alert" className="text-small text-error-text">
+        <p role="alert" className="text-small font-medium text-text-primary">
           {error}{" "}
-          <Button color="link-gray" onPress={retry}>
+          <Button color="link-gray" className="min-h-8" onPress={retry}>
             Try again
           </Button>
         </p>

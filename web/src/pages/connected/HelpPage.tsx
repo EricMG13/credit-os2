@@ -7,7 +7,7 @@ import { field, heading } from "./layout";
 const walkthrough =
   "grid items-start gap-3 border-b border-secondary py-6 sm:grid-cols-[minmax(12rem,1fr)_2fr] sm:gap-8";
 const steps =
-  "max-w-prose list-decimal space-y-2 pl-5 text-body text-text-secondary marker:text-text-tertiary";
+  "max-w-prose list-decimal space-y-2 pl-5 text-body text-text-secondary marker:text-text-small-strong";
 
 const GLOSSARY = [
   {
@@ -209,62 +209,60 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     : sections;
 
   return (
-    <>
+    <div className="w-full max-w-5xl">
       <PageHeader title="Help" />
-      <div className="max-w-5xl">
-        <div className="border-b border-secondary py-4">
-          <label htmlFor="help-search" className="sr-only">
-            Filter help topics
-          </label>
-          <div className="flex max-w-md items-center gap-2">
-            <input
-              id="help-search"
-              type="search"
-              aria-label="Filter help topics"
-              placeholder="Filter help topics and glossary terms…"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
+      <div className="border-b border-secondary py-4">
+        <label htmlFor="help-search" className="sr-only">
+          Filter help topics
+        </label>
+        <div className="flex max-w-md items-center gap-2">
+          <input
+            id="help-search"
+            type="search"
+            aria-label="Filter help topics"
+            placeholder="Filter topics and glossary"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && query !== "") {
+                event.preventDefault();
+                setQuery("");
+              }
+            }}
+            className={`${field} min-h-8`}
+          />
+          {query !== "" && (
+            <Button
+              type="button"
+              size="sm"
+              color="secondary"
+              onPress={() => {
+                setQuery("");
               }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && query !== "") {
-                  event.preventDefault();
-                  setQuery("");
-                }
-              }}
-              className={`${field} min-h-8`}
-            />
-            {query !== "" && (
-              <Button
-                type="button"
-                size="sm"
-                color="secondary"
-                onPress={() => {
-                  setQuery("");
-                }}
-              >
-                Clear search
-              </Button>
-            )}
-          </div>
+            >
+              Clear search
+            </Button>
+          )}
         </div>
-        {visible.length === 0 ? (
-          <div className="py-8">
-            <p className="max-w-prose text-body text-text-secondary">
-              {`No help topics match "${query.trim()}".`}
-            </p>
-          </div>
-        ) : (
-          visible.map((section) => (
-            <section key={section.id} className={walkthrough} aria-labelledby={section.id}>
-              <h2 id={section.id} className={heading}>
-                {section.title}
-              </h2>
-              {section.render()}
-            </section>
-          ))
-        )}
       </div>
-    </>
+      {visible.length === 0 ? (
+        <div className="py-8">
+          <p className="max-w-prose text-body text-text-secondary">
+            {`No help topics match "${query.trim()}".`}
+          </p>
+        </div>
+      ) : (
+        visible.map((section) => (
+          <section key={section.id} className={walkthrough} aria-labelledby={section.id}>
+            <h2 id={section.id} className={heading}>
+              {section.title}
+            </h2>
+            {section.render()}
+          </section>
+        ))
+      )}
+    </div>
   );
 }
