@@ -28,6 +28,7 @@ WILDCARDS = "*?["
 DROPPED_ENV = frozenset(
     {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"}
 )
+UV_CACHE_DIR = re.compile(r"sdists-v[0-9]+")
 HEX = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 GONE = frozenset({"removed", "would remove", "absent"})
 Metadata = dict[str, tuple[int, int, int]]
@@ -462,10 +463,26 @@ def has_git_metadata(path: Path) -> bool:
     )
 
 
+def uv_cache_marker(worktree: str, here: str) -> bool:
+    """True for uv's empty `.git` file in an `sdists-v<N>` folder under the ignored top `.venv`."""
+    parts = Path(here).relative_to(worktree).parts
+    if len(parts) < 2 or parts[0] != ".venv" or not UV_CACHE_DIR.fullmatch(parts[-1]):
+        return False
+    info = os.lstat(os.path.join(here, ".git"))
+    if not stat.S_ISREG(info.st_mode) or info.st_size:
+        return False
+    ignored = run("git", ["check-ignore", "-q", "--", ".venv"], cwd=worktree)
+    if ignored.code not in (0, 1):
+        raise Refused(f"git check-ignore failed: {ignored.failure()}")
+    return ignored.ok
+
+
 def nested_repo_reason(path: str, *, worktree: bool = False) -> str | None:
     for here, dirs, files in os.walk(path, onerror=scan_error):
         if worktree and here == path:
             dirs[:] = [name for name in dirs if name not in {".git", ".superpowers"}]
+            files = [name for name in files if name != ".git"]
+        elif worktree and ".git" in files and uv_cache_marker(path, here):
             files = [name for name in files if name != ".git"]
         names = {name.casefold() for name in dirs + files}
         if ".git" in names or ("head" in names and has_git_metadata(Path(here))):

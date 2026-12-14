@@ -75,20 +75,26 @@ afterEach(() => {
 it("keeps holdings and rated counts separate, controls selection, and opens inspector", async () => {
   mount();
   expect(await screen.findByText("Rated: 1 of 2")).toBeVisible();
-  for (const t of [
-    "2 Covered",
-    "1 Uncovered",
-    "% Priced MV",
-    "2 compliant · 1 watch · 1 breached · 1 unknown (of 5)",
-  ])
-    expect(screen.getByText(t)).toBeVisible();
+  expect(screen.getByText("% Priced MV")).toBeVisible();
+  const scopeParagraph = screen
+    .getByRole("heading", { name: "Scope coverage" })
+    .parentElement?.querySelector("p");
+  expect(scopeParagraph).toHaveTextContent(/^2 Covered · 1 Uncovered$/);
+  expect(scopeParagraph).toBeVisible();
+  const mandateParagraph = screen
+    .getByRole("heading", { name: "Mandate pulse" })
+    .parentElement?.querySelector("p");
+  expect(mandateParagraph).toHaveTextContent(
+    /^2 compliant · 1 watch · 1 breached · 1 unknown \(of 5\)$/,
+  );
+  expect(mandateParagraph).toBeVisible();
   expect(screen.getByRole("link", { name: "Start run →" })).toHaveAttribute(
     "href",
     "/start?issuer=New%20borrower",
   );
   const table = within(screen.getByRole("table", { name: "Monitor Summary Table" }));
   expect(screen.queryByRole("button", { name: /^Expand/ })).toBeNull();
-  expect(screen.getByRole("button", { name: "Open full Screener →" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open full screener →" })).toBeVisible();
   for (const t of ["350bps", "(2.5 pts)"]) expect(table.getByText(t)).toBeVisible();
   expect(table.getByLabelText("warm: 5.5x to 7.0x band")).toBeVisible();
   const check = table.getByRole("checkbox", { name: "Select Acme" });
@@ -164,12 +170,12 @@ it("handles missing Signal date, unavailable pluralization, and 100%-covered por
 
 it("uses h2 headings across Monitor KPIs, Bento cards, Scope summary, and Mandate compliance without h1->h3 skips", async () => {
   mount();
-  expect(await screen.findByRole("heading", { level: 2, name: "Scope Coverage" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 2, name: "Scope coverage" })).toBeVisible();
   expect(screen.getByRole("heading", { level: 1, name: "Coverage" })).toBeVisible();
   for (const name of [
-    "Composite Rating & Outlook",
-    "Proposed Rec Mix",
-    "Mandate Pulse",
+    "Composite rating & outlook",
+    "Proposed rec mix",
+    "Mandate pulse",
     "2 issuers in scope",
     "Credit Score × Valuation",
     "Mandate compliance",
