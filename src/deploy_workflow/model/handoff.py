@@ -31,7 +31,7 @@ from itertools import groupby
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypedDict, Unpack
-from urllib.parse import unquote, unquote_plus, urlsplit
+from urllib.parse import quote, unquote, unquote_plus, urlsplit
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
@@ -144,6 +144,7 @@ from deploy_workflow.research.weblookup import (
 )
 from deploy_workflow.research.websearch import WebSearchClient, format_search_frame
 from deploy_workflow.run_events import ModuleNotAccepted, append_event, listed_reason, reason_field
+from deploy_workflow.rv_run_text import Omission, omitted_cells, shown
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)
@@ -720,8 +721,15 @@ def _comment_sheets(raw: bytes, budget: WorkbookBudget) -> dict[str, str]:
     return found
 
 
-def _comment_lines(raw: bytes, spans: Sequence[Span], budget: WorkbookBudget) -> list[str]:
-    """One line per cell comment, led by its sheet (else its comments part)."""
+def _comment_lines(
+    raw: bytes,
+    spans: Sequence[Span],
+    budget: WorkbookBudget,
+    omissions: Mapping[str, Omission] = MappingProxyType({}),
+) -> list[str]:
+    """One line per cell comment, led by its sheet (else its comments part). In a `Loans` book
+    (`omissions` not empty) a comment on a cell the page leaves out, or of a sheet that cannot be
+    resolved, is left out."""
     notes = [span for span in spans if span.locator.startswith("part:") and span.text]
     if not notes:
         return []
@@ -730,6 +738,12 @@ def _comment_lines(raw: bytes, spans: Sequence[Span], budget: WorkbookBudget) ->
     for span in notes:
         part, _, ref = span.locator.partition("!")
         part = unquote(part.removeprefix("part:"))
+        if omissions:
+            if part not in sheets:
+                continue
+            omission = omissions.get("sheet:" + quote(sheets[part], safe=""))
+            if omission is not None and omission.leaves_out(ref):
+                continue
         lines.append(
             f"{sheets.get(part, part)} {ref} by {span.note or 'unknown author'}: {span.text!r}"
         )
@@ -742,20 +756,24 @@ def _workbook_pages(raw: bytes) -> list[str]:
     budget = WorkbookBudget()
     extraction = xlsx_content(raw, budget)
     sheets = [item.locator for item in extraction.coverage]
+    omissions = omitted_cells(extraction.coverage, extraction.spans)
     rows: dict[str, dict[str, list[str]]] = {sheet: {} for sheet in sheets}
     for span in extraction.spans:
         sheet, _, address = span.locator.partition("!")
-        if sheet not in rows or span.data_type == "metadata" or not (span.text or span.formula):
+        if sheet not in rows or not shown(span):
+            continue
+        if sheet in omissions and omissions[sheet].leaves_out(address):
             continue
         row = address.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
         rows[sheet].setdefault(row, []).append(_cell_label(span))
     notes = "\n".join(extraction.limitations)
     pages = [
         f"Sheet {unquote(sheet.removeprefix('sheet:'))}\n{notes}\n"
+        + (f"{omissions[sheet].line}\n" if sheet in omissions and omissions[sheet].line else "")
         + "\n".join(" | ".join(cells) for cells in rows[sheet].values())
         for sheet in sheets
     ]
-    comments = _comment_lines(raw, extraction.spans, budget)
+    comments = _comment_lines(raw, extraction.spans, budget, omissions)
     return [*pages, "Cell comments\n" + "\n".join(comments)] if comments else pages
 
 
