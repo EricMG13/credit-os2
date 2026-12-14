@@ -19,7 +19,7 @@ import warnings
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
@@ -344,23 +344,33 @@ def test_a_check_reads_its_upstream_chain_at_every_width(case):
 
     for width in (1, 2, 4):
         recorded[width] = {}
+        answered: dict[str, str] = {}  # each module's answer in this run, as the run accepts it
+        read: dict[str, dict[str, str]] = {}  # the sha256 of each handoff a check was handed
 
-        def execute(task: HandoffTask) -> bytes:
+        def execute(task: HandoffTask, answered=answered) -> bytes:
             time.sleep(0.01 * (len(case.ordered) - case.ordered.index(task.module_id)))
-            return case.answer(task)
+            raw = case.answer(task)
+            with lock:
+                answered[task.module_id] = hashlib.sha256(raw).hexdigest()
+            return raw
 
-        def check(task: HandoffTask, raw: bytes, width=width) -> tuple[str, ...]:
+        def check(task: HandoffTask, raw: bytes, width=width, read=read) -> tuple[str, ...]:
             assert (
                 type(task.accepted).__name__ == "mappingproxy"
             )  # a snapshot, never a waiting view
             with lock:
                 recorded[width][task.module_id] = tuple(task.accepted)
+                read[task.module_id] = {
+                    m: hashlib.sha256(handed).hexdigest() for m, handed in task.accepted.items()
+                }
             return case.check(task, raw)
 
         case.run(f"chain-{width}", execute, width, check)
         assert case.events(f"chain-{width}", "module_accepted") == list(case.ordered)
         for module_id, keys in UPSTREAM_CHAIN.items():
             assert recorded[width][module_id] == keys, (width, module_id)
+        for module_id, shas in read.items():  # the bytes are the accepted handoff of that module
+            assert shas == {m: answered[m] for m in recorded[width][module_id]}, (width, module_id)
     assert set(recorded[1]) == set(case.ordered)
     assert recorded[1] == recorded[2] == recorded[4]
 
@@ -584,31 +594,41 @@ def test_a_run_an_observer_stopped_is_resumable(case, monkeypatch, width):
     assert case.events(name, "module_accepted")[2:] == list(case.ordered)
 
 
-def test_a_folder_written_before_the_change_resumes_without_a_call(case):
+def test_a_folder_written_before_the_change_resumes_without_a_call(case, monkeypatch):
     """R3 changes what a check reads, not what a run folder holds: a finished folder and a
-    part-finished one, each written by the launcher before the relaunch, resume with no call for
-    a module already accepted (the finished one is refused: it holds its delivery, and its bytes
-    stay as they were).
-    The folders are built here, at the start of the test, from the retained layout the launcher
-    writes (requests, responses, checks, event log), which no part of R3 reads or writes."""
+    part-finished one resume with no call for a module already accepted (the finished one is
+    refused: it holds its delivery, and its bytes stay as they were; the part one ends with the
+    same delivery bytes). Both folders are built here under the EARLIER rule, patched in for the
+    build only: every earlier module's handoff in plan order is what a check reads, so a retained
+    file or fingerprint that came to depend on ``task.accepted`` would not resume under the real
+    ``check_reads`` used for the relaunch."""
+    seen: dict[str, tuple[str, ...]] = {}
+
+    def earlier_rule(ordered, producers, handoffs, module_id):
+        before = ordered[: ordered.index(module_id)]
+        seen[module_id] = tuple(before)
+        return MappingProxyType({m: handoffs[m] for m in before})
+
     first_calls: list[str] = []
 
     def record(task: HandoffTask) -> bytes:
         first_calls.append(task.module_id)
         return case.answer(task)
 
-    assert case.run("old-finished", record, 1).is_file()
-    before = _tree(case.root / "old-finished")
-    del before[EVENTS]
-    assert first_calls == list(case.ordered)
-
     def stop_at_cp1a(task: HandoffTask, raw: bytes) -> None:
         if task.module_id == "CP-1A":
             raise RuntimeError("evidence review")
 
-    with pytest.raises(RuntimeError, match="evidence review"):
-        case.run("old-part", record, 1, on_handoff=stop_at_cp1a)
+    with monkeypatch.context() as m:
+        m.setattr(cpos, "check_reads", earlier_rule)
+        assert case.run("old-finished", record, 1).is_file()
+        with pytest.raises(RuntimeError, match="evidence review"):
+            case.run("old-part", record, 1, on_handoff=stop_at_cp1a)
+    assert seen.get("CP-1A") == ("CP-0", "CP-1")  # the earlier rule was the one in force
+    assert first_calls[: len(case.ordered)] == list(case.ordered)
     assert case.events("old-part", "module_accepted") == ["CP-0", "CP-1", "CP-1A"]
+    before = _tree(case.root / "old-finished")
+    del before[EVENTS]
 
     resumed: list[str] = []
 
@@ -625,6 +645,13 @@ def test_a_folder_written_before_the_change_resumes_without_a_call(case):
 
     case.run("old-part", again, 1)
     assert resumed == [m for m in case.ordered if m not in ("CP-0", "CP-1", "CP-1A")]
+
+    def deliveries(name: str) -> dict[str, str]:
+        return {k: v for k, v in _tree(case.root / name).items() if k.startswith("deliveries/")}
+
+    delivered = deliveries("old-finished")
+    resumed_delivery = deliveries("old-part")
+    assert delivered and resumed_delivery == delivered  # the resumed run's delivery, byte for byte
     assert case.events("old-part", "module_accepted")[3:] == list(case.ordered)  # each replayed
 
 

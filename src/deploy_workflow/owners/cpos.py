@@ -1008,7 +1008,7 @@ class _Board:
 
     def __init__(self, ordered: Sequence[str], handoffs: dict[str, bytes]) -> None:
         self._index = {module_id: place for place, module_id in enumerate(ordered)}
-        self._ordered, self._handoffs = tuple(ordered), handoffs
+        self._handoffs = handoffs
         self._changed = threading.Condition()  # re-entrant
         self._stopped = len(ordered)  # no module after this place is accepted in this launch
         self._refused = len(ordered)  # the place of the earliest module failed or not accepted
@@ -1472,8 +1472,8 @@ class _ModuleLoop:
         failed, nothing more starts: its thread reports the failure as it happens
         (``HandoffTask.failed``), before it drains its session. Modules already in flight end on
         their own: the ones before the failed module are accepted as usual, the ones after it
-        halt at their next call or check (``ModuleHalted``). Then one failure is raised
-        (``_cause``).
+        halt at their next call (``ModuleHalted``) and are never accepted. Then one failure is
+        raised (``_cause``).
 
         An interrupt stops new work and joins the workers. A second interrupt ends the join
         and propagates to the caller. A paid Copilot launch still runs bounded adapter cleanup.
@@ -1485,8 +1485,8 @@ class _ModuleLoop:
             while True:
                 # Taken before landing: a module that finishes after this is still waited for,
                 # the wait returns at once and the next round lands it. Reading it after would
-                # leave it unlanded while the modules that wait for it at their checks are
-                # waited for.
+                # leave it unlanded while the modules in flight are waited for (a check never
+                # waits: it reads its upstream chain, R3).
                 flying = [future for _, future in self.flights.values() if not future.done()]
                 self._land(board)
                 started = set(self.flights)
@@ -1629,7 +1629,7 @@ class _ModuleLoop:
         review) is a failure that leaves that module accepted. Nothing more starts and nothing
         more is announced. A module still in flight sends no new call (``_Board.hold_after``),
         but it is not cut off from the call it has out: when that call's answer is accepted, the
-        answer is retained and put on the board for the checks of the others in flight, so the
+        answer is retained and put on the board, so the
         relaunch reuses it, as it resumes one at a time. A module that needed another call is
         halted, and waits for the relaunch like a module halted by a failure."""
         self._note_failures(board)
@@ -1644,7 +1644,8 @@ class _ModuleLoop:
             task, future = flight
             if future.exception() is not None:
                 # It ended without an answer (failed, or halted for a review): it will not be
-                # accepted in this launch, so no module after it waits at its check for it.
+                # accepted in this launch, so no module after it is accepted (it halts at its
+                # next call; a check never waits, it reads its upstream chain).
                 board.stop_after(module_id)
                 break
             raw, path = future.result()
