@@ -1,5 +1,6 @@
-import { ChevronDown } from "@untitledui/icons";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { Expanding } from "@/components/kit/Expanding";
 import { cx } from "@/utils/cx";
 import { readParagraph, type Table } from "../../publishedReport";
 import { PortfolioLimitsVisual } from "../../visuals/LimitsVisual";
@@ -45,22 +46,52 @@ function More({
   className?: string;
   children: ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const content = contentRef.current;
+    if (!root || !content) return;
+
+    // A redundant match on this open panel must not reach React Aria's toggle.
+    const guardOpenMatch = (event: Event) => {
+      if (open && event.target instanceof Node && event.target.contains(content)) {
+        event.stopPropagation();
+      }
+    };
+
+    // React Aria reveals the inner panel synchronously. Chromium can then stop its
+    // ancestor walk, so reveal this panel in the same event and bypass its toggle.
+    const revealAncestor = (event: Event) => {
+      event.stopPropagation();
+      if (!open) {
+        flushSync(() => {
+          setOpen(true);
+        });
+      }
+    };
+
+    root.addEventListener("beforematch", guardOpenMatch, true);
+    content.addEventListener("beforematch", revealAncestor);
+    return () => {
+      root.removeEventListener("beforematch", guardOpenMatch, true);
+      content.removeEventListener("beforematch", revealAncestor);
+    };
+  }, [open]);
+
   return (
-    <details className={cx("group min-w-0", className)}>
-      <summary
-        className={cx(
-          TARGET,
-          "flex w-fit cursor-pointer list-none items-center gap-1 rounded-ds-xs text-caption font-medium text-text-link [&::-webkit-details-marker]:hidden",
-        )}
+    <div ref={rootRef} className={cx("min-w-0", className)}>
+      <Expanding
+        summary={label}
+        triggerClassName={cx(TARGET, "text-caption")}
+        open={open}
+        onOpenChange={setOpen}
       >
-        {label}
-        <ChevronDown
-          aria-hidden="true"
-          className="size-4 transition-transform group-open:rotate-180"
-        />
-      </summary>
-      {children}
-    </details>
+        <div ref={contentRef}>{children}</div>
+      </Expanding>
+    </div>
   );
 }
 
@@ -338,7 +369,6 @@ function LedgerTile({
         {rest.length > 0 && (
           <More
             label={`Show ${String(rest.length)} more ${rest.length === 1 ? "point" : "points"}`}
-            className="motion-none"
           >
             <ol
               start={VISIBLE_ROWS + 1}
