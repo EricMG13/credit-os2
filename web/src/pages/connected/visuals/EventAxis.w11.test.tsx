@@ -56,17 +56,18 @@ function labelExtent(button: HTMLElement, plotPx: number) {
   return { side, left, right: left + maxWidth };
 }
 
-it.each<[number, EventRecord[]]>([
-  [340, [mark(0, "2024-07-12", "Receivables facility capacity increased from USD 450 million")]],
+it.each<[number, ...string[]]>([
+  [340, "2024-07-12 Receivables facility capacity increased from USD 450 million"],
   [
     360,
-    [
-      mark(0, "2023-03-31", "Live year-end swaps and cap became effective"),
-      mark(1, "2026-09-30", "USD 2,000m swaps mature"),
-    ],
+    "2023-03-31 Live year-end swaps and cap became effective",
+    "2026-09-30 USD 2,000m swaps mature",
   ],
-])("keeps day labels readable and clear of As of at %ipx", (plotPx, events) => {
+  [360, "2023-03-31 Swaps entered", "2026-09-30 USD 2,000m swaps mature"],
+  [360, "2023-03-31 First event", "2024-09-30 As-of day update", "2026-03-31 Final maturity"],
+])("keeps day labels readable and clear of As of at %ipx", (plotPx, ...specs) => {
   setupPlot(plotPx);
+  const events = specs.map((s, i) => mark(i, s.slice(0, 10), s.slice(11)));
   const asOf = { time: at("2024-09-30"), text: "2024-09-30" };
   const props = { events, asOf, minPlotPx: 0, rowId: String, onSelect: () => undefined };
   const { container } = render(<EventAxis {...props} />);

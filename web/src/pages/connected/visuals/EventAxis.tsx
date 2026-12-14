@@ -203,18 +203,19 @@ function belowChoice(frame: Frame, wanted: number, plotPx: number, rule: number 
   const after = rule === null ? home : Math.ceil(rule + RULE_CLEAR_PX);
   const before = rule === null ? home : Math.floor(rule - RULE_CLEAR_PX) - label;
   const anchor = frame.period ? end : frame.startPx;
-  const sides = anchor >= (rule ?? anchor) ? [after, before] : [before, after];
+  const goRight = rule !== null && (frame.period ? anchor >= rule : anchor > rule);
+  if (!frame.period && !clear) {
+    const own: [number, number] = goRight ? [plotPx - after, after] : [before + label, 0];
+    const other: [number, number] = goRight ? [before + label, 0] : [plotPx - after, after];
+    const [room, edge] = own[0] >= MIN_LABEL_PX ? own : other;
+    const size = Math.min(label, room);
+    const shift = Math.max(edge, Math.min(edge + room - size, home)) - frame.startPx;
+    if (room >= MIN_LABEL_PX) return { side: "below", label: size, max: size, shift };
+  }
+  const sides = goRight ? [after, before] : [before, after];
   const moved = sides.find((at) => at >= 0 && at + label <= plotPx);
   const left = clear ? home : (moved ?? home);
   const crossed = !clear && moved === undefined;
-  if (!frame.period && crossed) {
-    const onLeft = frame.startPx <= rule;
-    const own: [number, number] = onLeft ? [before + label, 0] : [plotPx - after, after];
-    const other: [number, number] = onLeft ? [plotPx - after, after] : [before + label, 0];
-    const [fitRoom, fitLeft] = own[0] >= MIN_LABEL_PX ? own : other;
-    if (fitRoom >= MIN_LABEL_PX)
-      return { side: "below", label: fitRoom, max: fitRoom, shift: fitLeft - frame.startPx };
-  }
   const shift = frame.period ? Math.round(left - frame.startPx) : left - frame.startPx;
   return { side: "below", label, max: label, shift, crossed };
 }
