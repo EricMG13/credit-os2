@@ -154,4 +154,32 @@ describe("ChartTable", () => {
     expect(screen.getAllByRole("rowheader", { name: "Base case" })).toHaveLength(2);
     expect(screen.getByRole("cell", { name: "4" })).toBeInTheDocument();
   });
+
+  it("pads the end column and adds scroll margins so keyboard focus rings are never clipped", () => {
+    render(
+      <ChartTable
+        caption="Portfolio limits"
+        head={["Issuer", "Spread"]}
+        endHeading="Source"
+        rows={[
+          {
+            label: "Single issuer",
+            cells: ["2.50%"],
+            end: <button type="button">Trace</button>,
+          },
+        ]}
+      />,
+    );
+    const wrapper = screen.getByRole("table").parentElement;
+    expect(wrapper).toHaveClass(
+      "relative",
+      "overflow-x-auto",
+      "[&_a]:scroll-mx-2",
+      "[&_button]:scroll-mx-2",
+    );
+    const endHeader = screen.getByRole("columnheader", { name: "Source" });
+    expect(endHeader).toHaveClass("w-11", "px-2", "py-2");
+    const endCell = screen.getByRole("button", { name: "Trace" }).parentElement;
+    expect(endCell).toHaveClass("w-11", "px-2", "py-2");
+  });
 });

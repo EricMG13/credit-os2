@@ -105,7 +105,7 @@ it.each([
     expect(plot.getByText("Requires at least 5 issuers")).toBeVisible();
     expect(plot.queryByLabelText("OLS fitted line")).toBeNull();
   } else {
-    expect(plot.getByText("OLS fit Trace").closest("summary")).toHaveTextContent(
+    expect(plot.getByRole("button", { name: /OLS fit Trace$/u })).toHaveTextContent(
       `R²: ${r2} · n = 5`,
     );
     const fit = plot.getByLabelText("OLS fitted line");

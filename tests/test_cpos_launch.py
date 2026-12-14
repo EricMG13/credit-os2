@@ -2019,6 +2019,15 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # distressed_restructuring: 1,209,580 to 1,211,089 (+1,509).
 # portfolio_decision: 971,607 to 973,116 (+1,509).
 # relative_value: 1,113,765 to 1,115,274 (+1,509).
+# 2026-12-14 (CP-3C row kind, D954): measured, +603 each for the three pathways that send CP-3C.
+# credit_snapshot: 1,678,502 to 1,679,105; covenant_refinancing: 1,174,500 to 1,175,103;
+# relative_value: 1,113,765 to 1,114,368.
+# 2026-12-14 (CP-3C row kind, D954, fix round 1: split loans and part-drawn facilities): +256 each.
+# credit_snapshot: 1,679,105 to 1,679,361; covenant_refinancing: 1,175,103 to 1,175,359;
+# relative_value: 1,114,368 to 1,114,624.
+# 2026-12-14 (merged with D997): measured after both rules, +859 over main for the CP-3C pathways.
+# credit_snapshot: 1,680,011 to 1,680,870; covenant_refinancing: 1,174,500 to 1,175,359;
+# relative_value: 1,115,274 to 1,116,133.
 INSTRUCTION_BUDGET = {
     "credit_screening": 364_395,
     "deep_credit_assessment": 1_903_059,
@@ -2026,12 +2035,12 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_680_011,
-    "covenant_refinancing": 1_174_500,
+    "credit_snapshot": 1_680_870,
+    "covenant_refinancing": 1_175_359,
     "distressed_restructuring": 1_211_089,
     "earnings_update": 690_951,
     "portfolio_decision": 973_116,
-    "relative_value": 1_115_274,
+    "relative_value": 1_116_133,
     "short_snapshot": 167_977,
 }
 

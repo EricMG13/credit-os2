@@ -234,7 +234,7 @@ describe("CommitteeLead", () => {
     expect(tile.querySelectorAll('[data-cell="verdict"]')).toHaveLength(0);
     expect(tile.textContent).not.toMatch(/verdict for this claim/);
   });
-  it("caps the ledger at eight rows and holds the rest in a details", () => {
+  it("caps the ledger at eight rows and holds the rest in a disclosure", () => {
     const many = cp6(
       bias("Neutral", "x", "Low"),
       tbl("T6A.4", LEDGER_HEADERS, ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => claim(n))),
@@ -243,9 +243,12 @@ describe("CommitteeLead", () => {
     const tile = screen.getByRole("region", { name: "Challenged points" });
     const lists = tile.querySelectorAll("ol");
     expect(lists[0]?.children).toHaveLength(8);
-    const more = tile.querySelector("details");
-    expect(more?.querySelector("summary")?.textContent).toBe("Show 2 more points");
-    expect(more?.querySelectorAll("li")).toHaveLength(2);
+    const more = within(tile).getByRole("button", { name: "Show 2 more points" });
+    expect(more.textContent).toBe("Show 2 more points");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    const panel = document.getElementById(more.getAttribute("aria-controls") ?? "");
+    expect(panel).toHaveAttribute("hidden", "until-found");
+    expect(panel?.querySelectorAll("li")).toHaveLength(2);
     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Challenged points");
   });
   it("trims a long case to two lines with Show more, and draws a stated gap and a citation as such", () => {
@@ -406,7 +409,7 @@ describe("layout, titles and what the lead draws", () => {
 });
 
 describe("disclosures", () => {
-  it("makes every Show more summary a real target with a marker and the token focus ring", () => {
+  it("makes every Show more trigger a real target with a marker and the token focus ring", () => {
     const long = "A long statement about the credit case. ".repeat(8).trim();
     const { container } = renderLead(
       cp6(
@@ -414,13 +417,13 @@ describe("disclosures", () => {
         tbl("T6A.4", LEDGER_HEADERS, claim(1, { for: long })),
       ),
     );
-    const summaries = [...container.querySelectorAll("details > summary")];
-    expect(summaries.map((summary) => summary.textContent)).toEqual(["Show more"]);
-    for (const summary of summaries) {
-      expect(summary.className).toContain("min-h-8");
-      expect(summary.className).toContain("max-[480px]:min-h-11");
-      expect(summary.className).toContain("focus-visible:outline-2");
-      expect(summary.querySelector("svg")).not.toBeNull();
+    const triggers = [...container.querySelectorAll("button[aria-expanded][aria-controls]")];
+    expect(triggers.map((trigger) => trigger.textContent)).toEqual(["Show more"]);
+    for (const trigger of triggers) {
+      expect(trigger.className).toContain("min-h-8");
+      expect(trigger.className).toContain("max-[480px]:min-h-11");
+      expect(trigger.className).toContain("focus-visible:outline-2");
+      expect(trigger.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     }
   });
 });

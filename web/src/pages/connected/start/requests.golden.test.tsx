@@ -1,6 +1,6 @@
 /**
- * Every request the Start run page sends, in order, for five fixed drives: paths, methods,
- * headers, bodies. Recorded from the form as it stood before the 2026-11-24 redesign (S9) and held
+ * Every request the Start run page sends, in order, for five fixed drives (the delayed market
+ * lookup apart): paths, methods, headers, bodies. Recorded from the form as it stood before the 2026-11-24 redesign (S9) and held
  * here as files, so a change to what the form sends fails this test. A presentation change must
  * leave `requests.golden/*.golden` untouched; only a ruled change to the service contract may
  * rewrite them, and then by hand, never with `-u`.
@@ -41,7 +41,8 @@ let asked: string[] = [];
 const LISTED_ONCE: Recorded[] = [{ method: "GET", path: "/api/reference-portfolios" }];
 
 /**
- * A fetch that answers as the synthetic service would and records every call. `submits` answers
+ * A fetch that answers as the synthetic service would and records every call but the market
+ * lookup (kept in `asked`). `submits` answers
  * Submit in turn; a path the service would not know is answered 404, as it would be. The standing
  * portfolios' routes are answered apart (`standingApart`) and recorded in `standingCalls`.
  */
@@ -70,16 +71,18 @@ function service({
   extra?: Record<string, unknown>;
 } = {}) {
   const log: Recorded[] = [];
+  const seen: string[] = []; // this service's own list: a late call of an older one cannot reach it
+  asked = seen;
   const stored = new Set<string>();
   let submitAt = 0;
   const fetchMock = vi.fn((input: string, init?: RequestInit) => {
     const entry = recorded(input, init, FILES);
-    asked.push(input);
+    seen.push(input);
     const method = entry.method;
     const url = new URL(input, "http://service.test");
     // The page's read-only market lookup fires 250 ms after the issuer name settles, and a fast
     // run moves on first and clears it; recording it would make the golden files timing-dependent.
-    if (!(method === "GET" && url.pathname === "/connected/market/match")) log.push(entry);
+    if (!(method === "GET" && input.startsWith("/connected/market/match?name="))) log.push(entry);
     const name = url.searchParams.get("name") ?? "";
     const reply = (value: unknown, status = 200) =>
       Promise.resolve(Response.json(value, { status }));
@@ -124,12 +127,13 @@ function service({
         answer ? answer() : Response.json({ error: "no answer" }, { status: 500 }),
       );
     }
+    if (method === "GET" && input.startsWith("/connected/market/match?name="))
+      return reply({ matchState: "unmatched", classification: null, loans: [] });
     if (url.pathname.startsWith("/api/issuers/"))
       return reply({ latest_run: "", runs: 0, latest_as_of: "" });
     return reply({ error: `unknown path ${input}` }, 404);
   });
   standingCalls = [];
-  asked = [];
   vi.stubGlobal("fetch", standingApart(fetchMock, standingCalls));
   return log;
 }
@@ -210,7 +214,7 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     expect(standingCalls).toEqual(LISTED_ONCE);
   });
 
-  it("the delayed market lookup is answered but kept out of the recorded requests", async () => {
+  it("the delayed market lookup is kept out of the recorded requests", async () => {
     const log = service();
     render(<ConnectedApp path="/start" mode="live" navigate={vi.fn()} />);
     await identify(log);
