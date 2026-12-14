@@ -346,10 +346,14 @@ def _request_input(line: str) -> BundleInput | None:
     return None
 
 
+def _feedback_text(line: str) -> str:
+    """A Feedback: line's text; the launcher writes a tab as the escaped text ``\\t``."""
+    return line.removeprefix("Feedback:").replace("\\t", "").strip()
+
+
 def _read_regular(path: Path, label: str, *, single_link: bool = False) -> bytes:
     try:
-        mode = path.lstat().st_mode
-        if stat.S_ISLNK(mode) or path.parent.resolve() != path.parent:
+        if path.parent.resolve() != path.parent or stat.S_ISLNK(mode := path.lstat().st_mode):
             raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
         if not stat.S_ISREG(mode):
             raise ValueError(f"{label} is not a regular file: {path}")
@@ -416,7 +420,7 @@ def _request(output: str, directory: Path) -> Request:
     _one(block, "Method:")
     inputs = [item for line in block if (item := _request_input(line)) is not None]
     feedback = [line for line in block if line.startswith("Feedback:")]
-    if number > 1 and not any(line.removeprefix("Feedback:").strip() for line in feedback):
+    if number > 1 and not any(_feedback_text(line) for line in feedback):
         raise ValueError(f"Retry requires a launcher Feedback: line: {request}")
     return Request(
         module, number, answer, inputs, feedback, record, _previous_answer(answer, number)
@@ -1043,7 +1047,8 @@ def _allowed_absolute(token: str, bundle: Path) -> bool:
     path = Path(token)
     if path in SYSTEM_FILES:
         return True
-    if path.is_relative_to("/dev/fd"):  # on Linux it resolves to this process's own open file
+    if path.is_relative_to("/dev/fd") or path.is_relative_to("/proc"):
+        # on Linux each resolves to this process's own open file
         return False
     resolved = path.resolve()
     return resolved.is_relative_to(bundle) or (

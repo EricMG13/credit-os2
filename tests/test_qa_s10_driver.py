@@ -41,3 +41,36 @@ def test_host_guidance_follows_the_path_the_request_names():
 
     assert "at the request's Answer path" not in HOST_READING
     assert "path your request names for the answer" in HOST_READING
+
+
+def test_read_regular_refuses_a_missing_file_under_a_symlinked_parent(tmp_path):
+    from tools.host_codex_driver import _read_regular
+
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    with pytest.raises(ValueError, match="cannot use symlinks"):
+        _read_regular(tmp_path / "link" / "absent.md", "Answer")
+
+
+@pytest.mark.parametrize("line", ["Feedback:", "Feedback:  ", "Feedback: \\t", "Feedback:\\t \\t"])
+def test_escaped_tab_only_feedback_is_blank(tmp_path, line):
+    from tools.host_codex_driver import _feedback_text
+
+    assert not _feedback_text(line)
+
+
+def test_text_feedback_is_not_blank():
+    from tools.host_codex_driver import _feedback_text
+
+    assert _feedback_text("Feedback: \\tfix the table")
+
+
+def test_proc_descriptor_is_refused(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from tools.host_codex_driver import _allowed_absolute
+
+    # On Linux /proc/self/fd/3 resolves to the open file inside the bundle.
+    monkeypatch.setattr(Path, "resolve", lambda self: tmp_path / "a.md")
+    assert not _allowed_absolute("/proc/self/fd/3", tmp_path)
