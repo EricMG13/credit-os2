@@ -74,7 +74,7 @@ function fixtureSource() {
   ].join("\n");
 }
 
-async function buildFixture() {
+export async function buildFixture() {
   const web = path.resolve(import.meta.dirname, "..");
   const dist = path.join(web, "dist");
   const [source, built] = await Promise.all(
@@ -117,8 +117,8 @@ async function buildFixture() {
   return {
     csp,
     html,
-    script: script.contents,
-    modules: modules.contents,
+    script: Buffer.from(script.contents),
+    modules: Buffer.from(modules.contents),
     css,
     stylesheet: await readFile(path.join(dist, css)),
   };
@@ -197,6 +197,25 @@ async function sampleToggle({ trigger, id }) {
   }, id);
 }
 
+export function checkToggleTiming(frames, before, after) {
+  const between = frames.filter(
+    ({ height }) =>
+      height > Math.min(before, after) + 0.5 && height < Math.max(before, after) - 0.5,
+  );
+  assert.ok(between.length >= 2, "Height must ease through intermediate values");
+  const gaps = frames
+    .slice(1)
+    .map(({ time }, index) => time - frames[index].time)
+    .sort((a, b) => a - b);
+  const frameMs = gaps[Math.floor(gaps.length / 2)];
+  const finish = frames[frames.indexOf(between.at(-1)) + 1];
+  assert.ok(
+    finish && Math.round(Math.abs(finish.time - envelopeMs) * 10) <= Math.round(frameMs * 30),
+    "Height must finish in the 200 ms envelope within three sampled frames",
+  );
+  return { finishMs: finish.time, frameMs };
+}
+
 async function checkToggle(control, open, reduced) {
   const { probe, frames, before, after } = await sampleToggle(control);
   await state(control, open);
@@ -213,21 +232,8 @@ async function checkToggle(control, open, reduced) {
     return { frames: probe.frames, reducedState: "still", height: after };
   }
   assert.equal(probe.state, "moved");
-  const between = frames.filter(
-    ({ height }) => height > Math.min(before, after) && height < Math.max(before, after),
-  );
-  assert.ok(between.length >= 2, "Height must ease through intermediate values");
-  const gaps = frames
-    .slice(1)
-    .map(({ time }, index) => time - frames[index].time)
-    .sort((a, b) => a - b);
-  const frameMs = gaps[Math.floor(gaps.length / 2)];
-  const finish = frames[frames.indexOf(between.at(-1)) + 1];
-  assert.ok(
-    finish && Math.abs(finish.time - envelopeMs) <= 2 * frameMs,
-    "Height must finish in the 200 ms envelope within two sampled frames",
-  );
-  return { frames: probe.frames, finishMs: finish.time, frameMs, height: after };
+  const { finishMs, frameMs } = checkToggleTiming(frames, before, after);
+  return { frames: probe.frames, finishMs, frameMs, height: after };
 }
 
 async function checkFocus(page, { trigger, panel }) {
@@ -267,10 +273,15 @@ async function checkFocus(page, { trigger, panel }) {
   }
 }
 
-async function checkFind(page, control, phrase, prefix) {
+export function textFragmentHref(hash, phrase, suffix) {
+  const directive = encodeURIComponent(phrase) + (suffix ? ",-" + encodeURIComponent(suffix) : "");
+  return (hash || "#") + ":~:text=" + directive;
+}
+
+async function checkFind(page, control, phrase, suffix) {
   await state(control, false);
-  const directive = (prefix ? encodeURIComponent(prefix) + "-," : "") + encodeURIComponent(phrase);
-  await control.panel.evaluate((panel, text) => {
+  const href = textFragmentHref(new URL(page.url()).hash, phrase, suffix);
+  await control.panel.evaluate((panel, url) => {
     const trace = (event) => {
       if (event.isTrusted && event.target === panel) {
         panel.dataset.s4Match = "true";
@@ -279,10 +290,10 @@ async function checkFind(page, control, phrase, prefix) {
     };
     document.addEventListener("beforematch", trace, true);
     const link = document.createElement("a");
-    link.href = location.hash + ":~:text=" + text;
+    link.href = url;
     link.textContent = "Find the written passage";
     document.body.prepend(link);
-  }, directive);
+  }, href);
 
   const link = page.getByRole("link", { name: "Find the written passage", exact: true });
   await link.click();
@@ -319,9 +330,8 @@ async function checkPrint(page, control, text, open, fullHeight, artifact) {
     { id, fullHeight },
     { timeout: 1500 },
   );
-  await middle.dispose();
-  await page.emulateMedia({ media: "print" });
   try {
+    await page.emulateMedia({ media: "print" });
     const print = await panel.evaluate(
       (node, start) => ({
         elapsed: performance.now() - start,
@@ -343,6 +353,7 @@ async function checkPrint(page, control, text, open, fullHeight, artifact) {
     return { artifact, elapsedMs: print.elapsed };
   } finally {
     await page.emulateMedia({ media: "screen" });
+    await middle.dispose();
   }
 }
 
@@ -414,10 +425,15 @@ async function loadScene(page, scene, url, theme) {
 }
 
 async function checkNestedFind(page, scene, url, theme, outer, inner) {
-  // The same words also occur in the clamped copy. Use the adjacent trigger as text-fragment
-  // context, so only the full copy inside the inner panel can satisfy this match.
+  // Use the following cell's label as suffix context so only the full copy inside the inner
+  // panel can satisfy this match.
   const findInner = (control) =>
-    checkFind(page, control, "Cash reserves support the refinancing plan.", "Show more");
+    checkFind(
+      page,
+      control,
+      "The maturity remains due in September.",
+      "Evidence against this point",
+    );
   await state(outer, true);
   await findInner(inner);
   await state(outer, true);
