@@ -21,6 +21,7 @@ Input`, not columns.
 
 import re
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any
 
 from deploy_workflow import method_scripts as core
@@ -68,7 +69,9 @@ _NOT_TESTED_GUIDANCE = (
     "For reasons other than "
     "incurrence or non-maintenance, you may add `by` with lenders, agent, majority lenders or "
     "required lenders, or `for`, `through`, `until` or `at` with a quarter, year, fiscal year, "
-    "month or ISO date. If using both endings, put `by` first."
+    "month or ISO date (a real calendar date). If using both endings, put `by` first. "
+    "For any other reason state Compliant, At threshold "
+    "or Breached."
 )
 CP4_NOTE = (
     "Python checks T4C.4 after you answer, with the method's own `covenant_headroom.py` (you "
@@ -81,11 +84,12 @@ CP4_NOTE = (
 )
 _UNIT_SUFFIX = re.compile(r"(?i)\s*(?:x|%)(?=\)?$)")
 _COMPARATOR = re.compile(r"^(?:[≤≥<>=]|&[lg]t;)+\s*")
-_INCURRENCE_MENTION = re.compile(r"\b(?:(?:no|not)[^\w|]+)?incurrence\b")
+_INCURRENCE_MENTION = re.compile(r"\b(?:(?:non|no|not)[^\w|]+(?:an?[^\w|]+)?)?incurrence\b")
 _STRUCTURAL_REASON = re.compile(
     r"(?:(?:this is )?an? )?(?:incurrence(?: covenant| test)?(?: only)?|"
     r"non maintenance(?: covenant| test)?|not a maintenance (?:covenant|test))"
 )
+_ISO_DATE = re.compile(r"\b([0-9]{4}) ([0-9]{2}) ([0-9]{2})\b")
 _YEAR = r"[0-9]{4}"
 _FISCAL_YEAR = r"fy[0-9]{2}(?:[0-9]{2})?"
 _MONTH = r"january|february|march|april|may|june|july|august|september|october|november|december"
@@ -187,6 +191,11 @@ def _headroom(row: list[str], cols: dict[str, int], loaded: Loaded) -> dict[str,
 
 def _matches_not_tested_reason(reason: str) -> bool:
     normalized = " ".join(reason.casefold().replace("-", " ").split()).removesuffix(".").rstrip()
+    try:  # a date that does not exist (2026-02-31) exempts nothing
+        for year, month, day in _ISO_DATE.findall(normalized):
+            date.fromisoformat(f"{year}-{month}-{day}")
+    except ValueError:
+        return False
     return bool(
         _STRUCTURAL_REASON.fullmatch(normalized) or _NOT_TESTED_REASON.fullmatch(normalized)
     )
@@ -208,6 +217,7 @@ def _status_required(cell: str, timing: str) -> bool:
     if (
         not_tested
         and _label(reason) == "no maintenance level stated"
+        and "maintenance" not in timing_label.split()
         and any(match[0] == "incurrence" for match in _INCURRENCE_MENTION.finditer(timing_label))
     ):
         return False
