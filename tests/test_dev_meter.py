@@ -407,3 +407,32 @@ def test_unapproved_route_is_refused_before_upstream(tmp_path: Path) -> None:
             policy=policy,
         )
     assert calls == []
+
+
+def test_cloud_meter_settlement_keeps_reservation_until_remote_exit(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from tools.dev_ledger import event
+
+    db = make_db(tmp_path, cap=2_000, workers=1)
+    add_metered_policy(db)
+    add_attempt(db, reserved=2_000)
+    with closing(connect(db)) as conn:
+        with conn:
+            event(conn, "run-a", "route:a", "route-resolved", {"environment": "gh-codespace"})
+            event(conn, "run-a", "observed:a", "worker-result", {"returncode": 125})
+        reserve(conn, "run-a", "a", "request", max_cost=2_000)
+        settle_request(conn, "run-a", "a", "request", 600)
+
+        with pytest.raises(ValueError):
+            settle_attempt(conn, "run-a", "a")
+        assert not conn.in_transaction
+        row = conn.execute("SELECT state, reserved, settled FROM attempts").fetchone()
+        assert tuple(row) == ("active", 2_000, None)
+        assert conn.execute("SELECT count(*) FROM attempt_settlements").fetchone()[0] == 0
+
+        with conn:
+            event(conn, "run-a", "remote-terminated:a", "remote-terminated", {"reason": "Exited"})
+        assert settle_attempt(conn, "run-a", "a") == 600
+        row = conn.execute("SELECT state, settled FROM attempts").fetchone()
+        assert tuple(row) == ("settled", 600)
