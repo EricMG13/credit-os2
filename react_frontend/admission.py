@@ -6,14 +6,17 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import stat
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, get_args
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.platform_io import flags as flag_bits
@@ -235,6 +238,58 @@ def admitted_filter(layout: Layout) -> AdmissionFilter:
         if len(_admission_cache) > _ADMISSION_CACHE_SIZE:
             _admission_cache.popitem(last=False)
         return _admission_result(current)
+
+
+def has_library_db(layout: Layout) -> bool:
+    """Select SQLite even for a linked database, which the store will refuse."""
+    return os.path.lexists(library_store.db_path(layout.engine / "library"))
+
+
+def open_library_ro(layout: Layout) -> sqlite3.Connection:
+    """Open the local library publication for reading. The caller closes it."""
+    return library_store.open_db(layout.engine / "library", read_only=True)
+
+
+def publication_digest(layout: Layout) -> str | None:
+    """Read the committed publication digest, or hash the legacy export if absent."""
+    if has_library_db(layout):
+        with closing(open_library_ro(layout)) as db:
+            return library_store.get_publication_state(db).digest
+    reader = _open_regular_reader(layout.engine / "library" / "data.js")
+    if reader is None:
+        return None
+    with reader:
+        return _stream_digest(reader, None)
+
+
+def admitted_run_folders(layout: Layout) -> list[str] | None:
+    """Read the admitted SQLite folder IDs, or report that SQLite is absent."""
+    if not has_library_db(layout):
+        return None
+    flt = admitted_filter(layout)
+    if flt.state_blocked:
+        return []
+    with closing(open_library_ro(layout)) as db:
+        return library_store.list_run_folders(
+            db, exclude_folders=flt.unfinished, exclude_unreadable_stems=flt.unreadable_stems
+        )
+
+
+def list_admitted_run_rows(layout: Layout) -> tuple[list[dict[str, Any]], dict[str, str]] | None:
+    """Read admitted SQLite summaries and metadata from one committed revision."""
+    if not has_library_db(layout):
+        return None
+    flt = admitted_filter(layout)
+    with closing(open_library_ro(layout)) as db:
+        db.execute("BEGIN")
+        rows = (
+            []
+            if flt.state_blocked
+            else library_store.list_runs(
+                db, exclude_folders=flt.unfinished, exclude_unreadable_stems=flt.unreadable_stems
+            )
+        )
+        return rows, library_store.read_meta(db)
 
 
 def _invalid_json(constant: str) -> None:
