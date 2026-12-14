@@ -80,7 +80,13 @@ from .library_cards import (
     not_assessable_modules,
     run_secured_leverage,
 )
-from .passcode_routes import PasscodeRoutes, check_switch, front_assets, read_front_page
+from .passcode_routes import (
+    PasscodeRoutes,
+    check_switch,
+    front_assets,
+    read_front_page,
+    with_renewal,
+)
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -505,6 +511,11 @@ class _SignalReplies(service.Handler):
     auth_routes: auth_routes.AuthRoutes | PasscodeRoutes | None = None
     front: PasscodeRoutes | None = None  # set only under the test-only front page switch
     local_user_id: int | None = None
+    renewed: str | None = None  # the session token the gate extended in this request, if any
+
+    def parse_request(self) -> bool:
+        self.renewed = None  # one request's state: a kept-alive connection starts the next clean
+        return super().parse_request()
 
     def draft_actor(self) -> DraftActor | None:
         preparer = _draft_preparer(self.accounts, self.account)
@@ -537,6 +548,8 @@ class _SignalReplies(service.Handler):
                 configured=self.auth_config is not None,
                 is_open=None if self.front is None else self.front.is_open,
             )
+            if self.front is not None:
+                self.renewed = auth_gate.renew(self, self.accounts, self.account)
             if (
                 self.auth_config is not None
                 and self.command == "POST"
@@ -894,7 +907,7 @@ def _handler(
                     "Cache-Control": "no-store",
                     **reply.headers,
                 }
-            cookies = reply.cookies
+            cookies = with_renewal(self, reply, self.renewed)
             response = http_base.Reply(reply.status, body, headers, cookies=cookies)
             if _compressible(response, self.path):
                 _vary(headers)

@@ -6,6 +6,7 @@ import hashlib
 import re
 import secrets
 import sqlite3
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 
 from deploy_workflow.accounts.store import (
@@ -21,6 +22,13 @@ from deploy_workflow.accounts.store import (
 SESSION_LENGTH = timedelta(hours=12)
 REFRESH_AFTER = timedelta(hours=1)  # a session in use is extended at most once in this time
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}", re.ASCII)  # 32 random bytes, URL-safe base64
+
+
+@dataclass(frozen=True)
+class SessionAccount(Account):
+    """The account a live session names, with when that session was last used."""
+
+    last_used_at: datetime | None = None
 
 
 def _hash(token: str) -> str:
@@ -61,13 +69,18 @@ def session_account(db: sqlite3.Connection, token: str, *, now: datetime) -> Acc
         return None
     # Read the account and session from the same snapshot of the store.
     row = db.execute(
-        "SELECT a.*, s.expires_at FROM sessions AS s JOIN accounts AS a ON a.id=s.account_id "
+        "SELECT a.*, s.expires_at, s.last_used_at FROM sessions AS s "
+        "JOIN accounts AS a ON a.id=s.account_id "
         "WHERE s.token_hash=? AND a.disabled=0 AND s.expires_at != s.created_at",
         (_hash(token),),
     ).fetchone()
     if row is None or now >= datetime.fromisoformat(str(row["expires_at"])):
         return None
-    return _account(row)
+    account = _account(row)
+    return SessionAccount(
+        **{f.name: getattr(account, f.name) for f in fields(Account)},
+        last_used_at=datetime.fromisoformat(str(row["last_used_at"])),
+    )
 
 
 def refresh(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:

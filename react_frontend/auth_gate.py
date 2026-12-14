@@ -8,6 +8,9 @@ path. Nothing here logs, prints or replies with a cookie, a token or a hash.
 
 from __future__ import annotations
 
+import logging
+import re
+import sqlite3
 import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -17,6 +20,8 @@ from pathlib import Path
 from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions, store
 
+log = logging.getLogger(__name__)
+
 __all__ = [
     "COOKIE",
     "HOST_COOKIE",
@@ -25,6 +30,7 @@ __all__ = [
     "OPEN_PAIRS",
     "SIGN_IN_ASSETS",
     "check",
+    "renew",
     "session_account",
     "session_cookie_name",
     "session_token",
@@ -110,6 +116,39 @@ def session_account(
         return sessions.session_account(db, token, now=datetime.now(UTC))
     finally:
         db.close()
+
+
+# The posts that replace or may end the session they were sent with are never renewed.
+KEEPS_SESSION = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
+DISABLE = re.compile(r"/auth/accounts/[1-9][0-9]{0,17}/disable", re.ASCII)
+
+
+def renew(handler: http_base.Handler, folder: Path, account: store.Account | None) -> str | None:
+    """Extend the request's session when it was last used an hour ago or more; return its token if
+    the store was written, else None. The last use comes with the account, so the store is not
+    opened for writing otherwise. A locked store is logged (no token) and the request goes on: the
+    session is still valid by its stored expiry (documented fail-open, spec section 5)."""
+    path = urllib.parse.urlsplit(handler.path).path
+    if handler.command == "POST" and (path in KEEPS_SESSION or DISABLE.fullmatch(path)):
+        return None
+    now = datetime.now(UTC)
+    last_used = getattr(account, "last_used_at", None)
+    if last_used is None or now - last_used < sessions.REFRESH_AFTER:
+        return None
+    token = session_token(
+        handler.headers.get_all("Cookie") or [], name=session_cookie_name(handler)
+    )
+    if token is None:
+        return None
+    try:
+        db = store.open_db(folder, create=False)
+        try:
+            return token if sessions.refresh(db, token, now=now) else None
+        finally:
+            db.close()
+    except sqlite3.OperationalError as error:
+        log.warning("session renewal failed (%s)", type(error).__name__)
+        return None
 
 
 def check(

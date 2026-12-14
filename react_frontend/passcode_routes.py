@@ -26,6 +26,7 @@ __all__ = [
     "check_switch",
     "front_assets",
     "read_front_page",
+    "with_renewal",
 ]
 
 log = logging.getLogger(__name__)
@@ -83,6 +84,24 @@ def check_switch(local_user: str | None, provider_factory: object | None) -> Non
 def read_front_page(dist: Path) -> bytes | None:
     """The bytes of ``dist/front.html``, or None where there is none."""
     return http_base.read_regular(dist / "front.html", log)
+
+
+def with_renewal(
+    handler: http_base.Handler, reply: http_base.Reply, token: str | None
+) -> tuple[str, ...]:
+    """The reply's cookies, with the renewed session cookie added when ``token`` was renewed and the
+    reply does not itself set or clear that cookie. The token does not change."""
+    name = auth_gate.session_cookie_name(handler)
+    if token is None or auth_gate.sets_session_cookie(reply, name):
+        return reply.cookies
+    renewed = auth_routes._cookie(
+        name=name,
+        value=token,
+        path="/",
+        max_age=int(sessions.SESSION_LENGTH.total_seconds()),
+        secure=auth_routes._is_secure(handler),
+    )
+    return (*reply.cookies, renewed)
 
 
 def _security_headers() -> dict[str, str]:
