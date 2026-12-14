@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertHeightEnvelope } from "./motion-proof-s3b.mjs";
+import { assertReportHeightEnvelope } from "./motion-proof-s3b.mjs";
 
 function makeFrames(rows) {
   return rows.map(([time, height, styleHeight]) => ({ time, height, styleHeight }));
@@ -51,18 +51,18 @@ const historyModulesOpen = makeFrames([
 ]);
 
 test("passes on the reconstructed Edge 159 run-record L589 trace when clocked from transition start", () => {
-  assertHeightEnvelope(runRecordL589, 4171, 0, "auto");
+  assertReportHeightEnvelope(runRecordL589, 4171, 0, "auto");
 });
 
 test("detects transition start from inline styleHeight when layout height rounds to before", () => {
   const subpixelStart = runRecordL589.map((frame, index) =>
     index === 1 ? { ...frame, height: 4171, styleHeight: "4170.95px" } : frame,
   );
-  assertHeightEnvelope(subpixelStart, 4171, 0, "auto");
+  assertReportHeightEnvelope(subpixelStart, 4171, 0, "auto");
 });
 
 test("passes on a 52 px history-modules opening trace", () => {
-  assertHeightEnvelope(historyModulesOpen, 0, 52, "0px");
+  assertReportHeightEnvelope(historyModulesOpen, 0, 52, "0px");
 });
 
 test("rejects a fast 100 ms ease", () => {
@@ -77,7 +77,7 @@ test("rejects a fast 100 ms ease", () => {
     [133.6, 100, "auto"],
     [150.3, 100, "auto"],
   ]);
-  assert.throws(() => assertHeightEnvelope(fast, 0, 100, "0px"), /200 ms envelope/u);
+  assert.throws(() => assertReportHeightEnvelope(fast, 0, 100, "0px"), /200 ms envelope/u);
 });
 
 test("rejects a slow 320 ms ease", () => {
@@ -88,7 +88,10 @@ test("rejects a slow 320 ms ease", () => {
     rows.push([Number(time.toFixed(1)), height, `${height}px`]);
   }
   rows.push([353.4, 100, "auto"], [370.1, 100, "auto"]);
-  assert.throws(() => assertHeightEnvelope(makeFrames(rows), 0, 100, "0px"), /200 ms envelope/u);
+  assert.throws(
+    () => assertReportHeightEnvelope(makeFrames(rows), 0, 100, "0px"),
+    /200 ms envelope/u,
+  );
 });
 
 test("rejects an instant jump with no intermediate frames", () => {
@@ -98,12 +101,12 @@ test("rejects an instant jump with no intermediate frames", () => {
     [50.1, 200, "auto"],
   ]);
   assert.throws(
-    () => assertHeightEnvelope(instant, 0, 200, "0px"),
+    () => assertReportHeightEnvelope(instant, 0, 200, "0px"),
     /Height must ease through intermediate values/u,
   );
 });
 
 test("rejects a trace that never settles to after", () => {
   const unsettled = runRecordL589.slice(0, 14);
-  assert.throws(() => assertHeightEnvelope(unsettled, 4171, 0, "auto"), /200 ms envelope/u);
+  assert.throws(() => assertReportHeightEnvelope(unsettled, 4171, 0, "auto"), /200 ms envelope/u);
 });
