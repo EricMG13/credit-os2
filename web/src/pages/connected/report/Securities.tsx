@@ -505,7 +505,7 @@ export function InstrumentTable({ data, href }: { data: Instruments; href: Evide
 }
 
 /** A written decimal at two places, half-up, with `suffix`; any other text as `displayNumber` reads it. */
-function twoPlaces(written: string | null, suffix = "") {
+export function twoPlaces(written: string | null, suffix = "") {
   const value = written === null ? null : readDecimal(written.replace(/\s*%$/u, ""));
   if (!value) return displayNumber(written, null, "table");
   const cut = value.places - 2;
@@ -518,14 +518,22 @@ function twoPlaces(written: string | null, suffix = "") {
 }
 
 /** A status word as a chip. */
-function WordCell({
+export function InstrumentStatus({
   word,
   role,
 }: {
   word: string;
   role: (word: string) => ReturnType<typeof recommendationRole>;
 }) {
-  return <StatusChip role={role(word)}>{reader(word)}</StatusChip>;
+  const text = reader(word);
+  const tone = role(text);
+  if (tone === null && !/^(?:Neutral|Not supplied|Not stated)$/i.test(text))
+    return <span className="text-small wrap-anywhere text-text-primary">{text}</span>;
+  return (
+    <span className="inline-block max-w-full [&_[data-role]]:h-auto [&_[data-role]]:rounded-ds-xs [&_[data-role]]:px-1.5 [&_[data-role]]:whitespace-normal">
+      <StatusChip role={tone}>{text}</StatusChip>
+    </span>
+  );
 }
 
 /** The date every row writes; with rows that disagree or a row without one, no caption. */
@@ -590,14 +598,15 @@ export function InstrumentDecisions({
     {
       key: "rv",
       header: "RV",
-      cell: (row) => (row.rv === null ? null : <WordCell word={row.rv} role={relativeValueRole} />),
+      cell: (row) =>
+        row.rv === null ? null : <InstrumentStatus word={row.rv} role={relativeValueRole} />,
     },
     {
       key: "recommendation",
       header: "Recommendation",
       cell: (row) =>
         row.recommendation === null ? null : (
-          <WordCell word={row.recommendation} role={recommendationRole} />
+          <InstrumentStatus word={row.recommendation} role={recommendationRole} />
         ),
     },
     {

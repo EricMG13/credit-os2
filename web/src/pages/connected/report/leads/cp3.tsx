@@ -13,7 +13,7 @@ import {
 import { withDraws } from "./draws";
 import { SECURITY_COMPARABLES_TITLE, SECURITY_MATRIX_TITLE } from "./cp3Slots";
 import { slotSections } from "./foundation/financialSlots";
-import { LeadGap, Trace } from "./parts";
+import { LeadGap, statedGap, Trace } from "./parts";
 import { leadHref, drawsNothing } from "./read";
 import { instrumentRows } from "./instrumentRows";
 import { Comparables, securityComparables } from "./securityComparables";
@@ -22,6 +22,47 @@ import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 
 const COMPARABLES = SECURITY_COMPARABLES_TITLE;
 const MATRIX = SECURITY_MATRIX_TITLE;
+
+type Comparison = NonNullable<ReturnType<typeof securityComparables>>;
+type ComparisonRow = Comparison["unbound"][number];
+const JOIN_FIELDS = new Set(["Comparator", "Kind", "Reference", "Source", "Size unit"]);
+
+/** Compact the presentation after the reference scopes are resolved; the trace reads the handoff. */
+function compactComparison({ scopes, unbound, ...data }: Comparison): Comparison {
+  const compact = (row: ComparisonRow) => {
+    const fields = { ...row.fields };
+    for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+      const value = fields[key] ?? "";
+      if (
+        !JOIN_FIELDS.has(key) &&
+        (statedGap(value)?.word === "Not supplied" || /^#N\/A(?:\s+N\/A)?$/i.test(value))
+      ) {
+        fields[key] = "";
+      }
+    }
+    return { ...row, fields };
+  };
+  return {
+    ...data,
+    scopes: scopes.map((scope) => {
+      const rows = scope.rows.map(compact);
+      const issuer = rows[scope.rows.findIndex(({ fields }) => fields === scope.issuer)]?.fields;
+      return { ...scope, rows, issuer: issuer ?? scope.issuer };
+    }),
+    unbound: unbound.map(compact),
+  };
+}
+
+function ComparableTable({ data, href }: { data: Comparison; href: (line: number) => string }) {
+  return (
+    <div className="min-w-0 [&_.cs-mod-table-wrap_table]:table-fixed [&_.cs-mod-table-wrap_th]:wrap-anywhere [&_.cs-mod-table-wrap_td]:wrap-anywhere [&_.cs-mod-table-wrap_:is(th,td)]:px-1.5 [&_.cs-mod-table-wrap_thead_th:first-child]:w-[18%] [&_.cs-mod-table-wrap_thead_th:nth-last-child(2)]:w-[12%] [&_.cs-mod-table-wrap_thead_th:last-child]:w-11 [&_.cs-mod-table-wrap]:text-text-primary [&_.cs-mod-table-wrap_.text-text-secondary]:text-text-small-strong [&_label.text-small]:text-text-small-strong [&_select]:border-border-control">
+      <p className="mb-2 text-caption text-text-small-strong">
+        A dash indicates an unavailable value. Open the row source for details.
+      </p>
+      <Comparables data={compactComparison(data)} href={href} />
+    </div>
+  );
+}
 
 function comparisons(lead: LeadProps): ModuleSlotContent {
   const { entry, run } = lead;
@@ -44,7 +85,7 @@ function comparisons(lead: LeadProps): ModuleSlotContent {
           <SecurityBasis notes={typed.notes} href={href} label="Comparison basis" />
         </LeadGap>
       ) : (
-        <Comparables data={typed} href={href} />
+        <ComparableTable data={typed} href={href} />
       ),
     };
   }

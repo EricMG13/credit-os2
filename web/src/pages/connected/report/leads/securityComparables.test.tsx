@@ -72,7 +72,9 @@ it("pins the explicit issuer and separates peer and benchmark rows with exact si
   // Spec 1.2: a percentage is drawn at one place, half-up (5.91 is 5.9%).
   expect(within(table).getByText("5.9%", { exact: true })).toBeInTheDocument();
   expect(within(table).getByRole("columnheader", { name: "Fitch" })).toBeInTheDocument();
-  expect(within(table).getByText("No Fitch rating")).toBeInTheDocument();
+  const peer = within(table).getByRole("row", { name: /Peer loan/ });
+  expect(within(peer).getByLabelText("Not stated")).toBeInTheDocument();
+  expect(within(peer).getByRole("link", { name: "Source for Peer loan" })).toBeInTheDocument();
   expect(table.textContent).not.toContain("Test quote");
 });
 

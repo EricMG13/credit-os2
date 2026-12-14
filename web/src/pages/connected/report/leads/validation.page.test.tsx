@@ -36,6 +36,19 @@ const navLabels = () =>
     .getAllByRole("button")
     .map((button) => button.textContent.trim());
 
+it("gives the evidence map a full row and pairs clearance with remediation on wide desks", () => {
+  renderValidationPage(replay());
+  expect(document.getElementById("module-slot-clearance")?.parentElement).toHaveClass(
+    "min-[1280px]:col-span-6",
+  );
+  expect(document.getElementById("module-slot-remediation")?.parentElement).toHaveClass(
+    "min-[1280px]:col-span-6",
+  );
+  expect(document.getElementById("module-slot-support-map")?.parentElement).toHaveClass(
+    "col-span-12",
+  );
+});
+
 it.each([
   [
     "TransDigm replay",

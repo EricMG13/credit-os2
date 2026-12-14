@@ -262,10 +262,30 @@ function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: s
     if (!datesDiffer || !v.period) return "";
     return ` (${/^FY\d{4}$/i.test(v.period) ? periodLabel(v.period) : v.period})`;
   };
-  const liq =
-    [cash && `Cash ${cash.text}${tag(cash)}`, undrawn && `Undrawn ${undrawn.text}${tag(undrawn)}`]
-      .filter(Boolean)
-      .join(" · ") || "–";
+  const liquidity = [
+    ...(cash
+      ? [{ name: "Liquidity cash", value: `Cash ${cash.text}${tag(cash)}`, line: cash.line }]
+      : []),
+    ...(undrawn
+      ? [
+          {
+            name: "Undrawn committed facilities",
+            value: `Undrawn ${undrawn.text}${tag(undrawn)}`,
+            line: undrawn.line,
+          },
+        ]
+      : []),
+  ];
+  const commonLine = liquidity[0]?.line;
+  const liquidityValues = liquidity.every(({ line }) => line === commonLine)
+    ? [
+        {
+          name: "Liquidity",
+          value: liquidity.map(({ value }) => value).join(" · ") || "–",
+          line: commonLine,
+        },
+      ]
+    : liquidity;
   const cp1dRaw =
     entries.find((e) => e.output.module === "CP-1D" && e.selected) ??
     entries.find((e) => e.output.module === "CP-1D");
@@ -275,16 +295,20 @@ function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: s
     cash: cash?.text ?? "–",
     cashLine: cash?.line,
     metrics: [
-      { label: "Interest Coverage", value: ic?.text ?? "–", entry, line: ic?.line },
       {
-        label: "Liquidity",
-        value: liq,
+        label: "Interest Coverage",
         entry,
-        line: cash?.line ?? undrawn?.line,
-        extraLine: cash && undrawn?.line !== cash.line ? undrawn?.line : undefined,
+        values: [{ name: "Interest Coverage", value: ic?.text ?? "–", line: ic?.line }],
       },
+      { label: "Liquidity", entry, values: liquidityValues },
       ...(qa && cp1d
-        ? [{ label: "Quality-adjusted leverage", value: qa.text, entry: cp1d, line: qa.line }]
+        ? [
+            {
+              label: "Quality-adjusted leverage",
+              entry: cp1d,
+              values: [{ name: "Quality-adjusted leverage", value: qa.text, line: qa.line }],
+            },
+          ]
         : []),
     ],
   };
@@ -363,9 +387,9 @@ function reconciliationData(entry: OutputEntry, pw?: string | null): Reconciliat
 }
 
 const thC = (i: number) =>
-  `py-1.5 font-medium whitespace-nowrap ${i ? "px-2" : "pr-3"} ${[1, 5, 6, 7].includes(i) ? "text-right" : ""}`;
+  `py-1.5 font-medium ${i ? "px-2" : "pr-3"} ${[1, 5, 6, 7].includes(i) ? "text-right" : ""}`;
 const tdC = (c: boolean, i: number, value = "") => {
-  const wrap = value.length > 40 ? "min-w-40 max-w-64 wrap-anywhere" : "whitespace-nowrap";
+  const wrap = i === 1 || i === 3 || value.length > 40 ? "wrap-anywhere" : "whitespace-nowrap";
   if (c && i) return `px-2 py-1.5 text-text-small-strong ${wrap}`;
   if ([0, 4, 5, 6].includes(i)) return `px-2 py-1.5 text-right font-mono tabular-nums ${wrap}`;
   return `px-2 py-1.5 text-text-small-strong ${i === 2 ? "font-mono tabular-nums" : ""} ${wrap}`;
@@ -468,7 +492,11 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
   const headers = [...HEADERS, ...(showAmount ? ["Amount and basis"] : []), "Source"];
   const src = (e: OutputEntry, line: number | undefined, name: string) =>
     line !== undefined && (
-      <PublishedSource href={evidencePath(lead.run.folder, e, line)} name={name}>
+      <PublishedSource
+        href={evidencePath(lead.run.folder, e, line)}
+        name={name}
+        linkLabel={`Source for ${name}`}
+      >
         Source
       </PublishedSource>
     );
@@ -479,7 +507,7 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
         className="cs-cov-table-wrap w-full max-w-full min-w-0 overflow-x-auto"
         {...scrollRegion(true, "Multi-basis capital structure table")}
       >
-        <table className="w-full min-w-max border-collapse text-small">
+        <table className="w-full border-collapse text-small text-text-primary">
           <thead>
             <tr className="border-b border-border-hairline text-left text-caption text-text-small-strong">
               {headers.map((h, i) => (
@@ -568,11 +596,16 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
       </div>
       <dl className="flex flex-wrap gap-x-6 gap-y-2 text-small">
         {metrics.map((m) => (
-          <div key={m.label} className="flex items-center gap-2">
+          <div key={m.label} className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <dt className="text-text-small-strong">{m.label}</dt>
-            <dd className="font-mono font-medium text-text-primary tabular-nums">{m.value}</dd>
-            {src(m.entry, m.line, m.label)}
-            {"extraLine" in m && src(m.entry, m.extraLine, "Undrawn committed facilities")}
+            <dd className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono font-medium text-text-primary tabular-nums">
+              {m.values.map(({ name, line, value }) => (
+                <span key={name} className="inline-flex items-center gap-1">
+                  {value}
+                  {src(m.entry, line, name)}
+                </span>
+              ))}
+            </dd>
           </div>
         ))}
       </dl>

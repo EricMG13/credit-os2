@@ -487,9 +487,18 @@ it("gives spread and quote date in the table view, as written", () => {
 });
 
 it("draws the market-implied default as written with its model and horizon", () => {
-  render(marketPage(market()));
+  const markdown = MARKET.replace(
+    "| Synthetic subordinated notes 2027 | Credit triangle",
+    "| Synthetic subordinated notes 2027, BL466719 Corp | Credit triangle",
+  );
+  render(marketPage(market(markdown)));
   const tile = regionNamed("Market-implied default"); // G-6
-  expect(within(tile).getByText("Synthetic subordinated notes 2027")).toBeVisible();
+  expect(document.getElementById("module-slot-market-implied-default")?.parentElement).toHaveClass(
+    "col-span-12",
+  );
+  expect(tile).not.toHaveTextContent("BL466719");
+  expect(within(tile).getByText("Implied default/loss/break-even")).toBeVisible();
+  expect(within(tile).getByText("Synthetic subordinated notes 2027 · 2")).toBeVisible();
   expect(within(tile).getByText("Credit triangle")).toBeVisible();
   expect(within(tile).getByText("3 years")).toBeVisible();
   expect(within(tile).getByText("4.2% a year break-even default")).toBeVisible();
@@ -501,6 +510,7 @@ it("draws the market-implied default as written with its model and horizon", () 
   fireEvent.click(source);
   const trace = screen.getByRole("dialog");
   for (const detail of [
+    "BL466719 Corp",
     "Credit triangle",
     "3 years",
     "40%",
@@ -607,7 +617,7 @@ it("names an implied-risk row without a security by its place", () => {
 it("puts the implied default's long keys above their values, in a full row under the yields", () => {
   render(marketPage(market()));
   const tile = tileNamed("Market-implied default"); // G-6 one region per card
-  const key = within(tile).getByText("implied default/loss/break-even");
+  const key = within(tile).getByText("Implied default/loss/break-even");
   expect(key.closest("dl")).toHaveClass("grid-cols-1");
   expect(tile).toHaveClass("lg:col-span-12");
   expect(tileNamed("Yield against maturity")).toHaveClass(
@@ -616,6 +626,6 @@ it("puts the implied default's long keys above their values, in a full row under
   );
   // Filled columns use the available row; a single estimate leaves no empty columns.
   expect(within(tile).getByRole("list", { name: "Market-implied default" })).toHaveClass(
-    "grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))]",
+    "grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))]",
   );
 });

@@ -326,3 +326,19 @@ it("does not split an older comparison table without explicitly labelled facts",
     0,
   );
 });
+
+it("leaves unavailable comparable ratings in the source row", () => {
+  const markdown = `### Descriptive peer and benchmark evidence
+
+| Comparator | Kind | Reference | Rank | Moody's | S&P | Fitch | Mat | Size | Size unit | YTM | 3Y DM | Δ vs reference | Quote date | Source |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Karman B | Peer | Tranche J | First lien | Not supplied: #N/A N/A | B+ | Not supplied: no Fitch label | 2032-04-01 | 768 | USD million | 6.4 | 270 | Not supplied: no confirmed reference DM | 2024-09-30 | Test quote |
+`;
+  render(securityPage(handoff(markdown), undefined, true));
+  const peers = within(regionNamed("Comparables"));
+  expect(peers.queryByText(/#N\/A N\/A/)).toBeNull();
+  const row = within(peers.getByRole("row", { name: /Karman B/ }));
+  expect(row.getAllByLabelText("Not stated")).toHaveLength(3);
+  fireEvent.click(row.getByRole("button", { name: /Show sources for Karman B/ }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("#N/A N/A");
+});

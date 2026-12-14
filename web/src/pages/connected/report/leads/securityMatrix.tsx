@@ -1,7 +1,6 @@
 import { ChevronDown, InfoCircle } from "@untitledui/icons";
 import { useContext } from "react";
-import { Badge } from "@/components/base/badges/badges";
-import { StatusChip, recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
+import { recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
 import { TraceCitations } from "@/pages/library/parts/TraceCitations";
 import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
 import {
@@ -11,6 +10,7 @@ import {
   type WrittenGap,
 } from "@/pages/library/parts/TraceParts";
 import { periodLabel } from "@/utils/periodLabel";
+import { readDecimal } from "@/utils/decimalText";
 import {
   containsReference,
   displayColumns,
@@ -20,7 +20,7 @@ import {
 import { namedTable } from "../../reportView";
 import { withoutInstrumentCode } from "../../drawnNames";
 import { readerTrace } from "../PublishedTrace";
-import { SecurityBasis } from "../Securities";
+import { InstrumentStatus, SecurityBasis, twoPlaces } from "../Securities";
 import { GapCell, LeadGap, LeadTile, Trace, statedGap } from "./parts";
 import {
   CELL_IN_EVIDENCE,
@@ -83,12 +83,13 @@ function quote(
   const amount = fields[measure] ?? "";
   const written = fields[basis] ?? "";
   const qualifier = present(written) ? readerCell(written) : "";
+  const shown = measure === "Price" && readDecimal(amount) ? twoPlaces(amount, " points") : amount;
   return {
     label:
       present(amount) && qualifier && qualifier !== CELL_IN_EVIDENCE
         ? joined(qualifier, heading)
         : heading || measure,
-    text: unit === "%" ? percentFigure(amount) : withStatedUnit(amount, unit),
+    text: unit === "%" ? percentFigure(shown) : withStatedUnit(shown, unit),
   };
 }
 
@@ -210,7 +211,7 @@ function Facts({ label, data }: { label: string; data: Fact[] }) {
     return (
       <dl aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1 text-small">
         <div className="flex min-w-0 items-baseline gap-1.5">
-          <dt className="shrink-0 text-text-secondary">{label}</dt>
+          <dt className="shrink-0 text-text-small-strong">{label}</dt>
           <dd className="min-w-0 wrap-anywhere text-text-primary tabular-nums">
             <span aria-label={compactGapReason(data)}>–</span>
           </dd>
@@ -222,7 +223,7 @@ function Facts({ label, data }: { label: string; data: Fact[] }) {
     <dl aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1 text-small">
       {data.map(({ label, text }) => (
         <div className="flex min-w-0 items-baseline gap-1.5" key={label}>
-          <dt className="shrink-0 text-text-secondary">{label}</dt>
+          <dt className="shrink-0 text-text-small-strong">{label}</dt>
           <dd className="min-w-0 wrap-anywhere text-text-primary tabular-nums">
             {present(text) ? (
               readerCell(text)
@@ -242,41 +243,26 @@ function chipWord(word: string) {
 }
 
 function BucketChip({ bucket }: { bucket: string }) {
-  const text = chipWord(bucket);
-  return <StatusChip role={recommendationRole(text)}>{text}</StatusChip>;
+  return <InstrumentStatus role={recommendationRole} word={chipWord(bucket)} />;
 }
 
 const VIEWS = ["Fundamental", "RV", "Structural"];
-const SUPPORTS = /^(?:Supportive|Strong|Positive|Favourable|Favorable|Cheap)$/i;
-const PRESSURES = /^(?:Under pressure|Weak|Negative|Unfavourable|Unfavorable|Expensive|Rich)$/i;
 
-function ViewChips({ views }: { views: string[] }) {
+function InstrumentViews({ views }: { views: string[] }) {
   return (
-    <dl className="grid gap-2 sm:grid-cols-3">
-      {views.map((word, index) => {
-        const text = chipWord(word);
-        if (index === 1) {
-          return (
-            <div key={index} className="min-w-0">
-              <dt className="mb-1 text-caption font-medium text-text-secondary">{VIEWS[index]}</dt>
-              <dd>
-                <StatusChip role={relativeValueRole(text)}>{text}</StatusChip>
-              </dd>
-            </div>
-          );
-        }
-        const tone = SUPPORTS.test(word) ? "brand" : PRESSURES.test(word) ? "error" : "gray";
-        return (
-          <div key={index} className="min-w-0">
-            <dt className="mb-1 text-caption font-medium text-text-secondary">{VIEWS[index]}</dt>
-            <dd>
-              <Badge color={tone} className="max-w-full whitespace-normal text-left wrap-anywhere">
-                {text}
-              </Badge>
-            </dd>
-          </div>
-        );
-      })}
+    <dl className="grid gap-x-5 gap-y-2 text-small text-text-primary sm:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1fr)]">
+      {views.map((word, index) => (
+        <div key={index} className="min-w-0">
+          <dt className="text-caption font-medium text-text-small-strong">{VIEWS[index]}</dt>
+          <dd className="wrap-anywhere">
+            {index === 1 ? (
+              <InstrumentStatus role={relativeValueRole} word={chipWord(word)} />
+            ) : (
+              chipWord(word)
+            )}
+          </dd>
+        </div>
+      ))}
     </dl>
   );
 }
@@ -532,7 +518,7 @@ function SharedMatrixNotice({ shared }: { shared: SharedMatrixGaps }) {
   return (
     <div
       role="note"
-      className="flex items-start gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-small text-text-secondary"
+      className="flex items-start gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-small text-text-small-strong"
     >
       <InfoCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-text-tertiary" />
       <div className="grid min-w-0 gap-0.5">
@@ -624,7 +610,7 @@ export function InstrumentMatrix({ data, href }: { data: Matrix; href: (line: nu
                   )}
                 </div>
               )}
-              <ViewChips views={views} />
+              <InstrumentViews views={views} />
               {rationale && (
                 <details className="group min-w-0">
                   <summary className="inline-flex min-h-8 w-fit cursor-pointer list-none items-center gap-1 rounded-ds-xs text-small font-medium text-text-link focus-visible:outline-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
