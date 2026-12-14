@@ -94,6 +94,7 @@ class TestCodespaceOps:
 
     @mark.parametrize("case", ["moved", "renamed", "metadata"])
     def test_rollback_ownership_and_metadata_errors(self, remote, case, request, monkeypatch):
+        monkeypatch.chdir(Path.cwd())  # the helper changes folder in this process; undo it after
         tree, root = worktree(args := remote[1], "-b", BRANCH), Path(args[1])
         (script := root.parent / "helper.py").write_text(HELPER)
         helper = runpy.run_path(str(script))
