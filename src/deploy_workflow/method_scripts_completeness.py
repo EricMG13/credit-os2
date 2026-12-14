@@ -194,6 +194,21 @@ def _gap_row(row: list[str]) -> bool:
     return bool(said) and len(gaps) * 2 > len(said)
 
 
+def _padded_gap_rows(lines: list[str], at: int) -> list[str]:
+    """``lines`` with each gap row of the table headed at ``at`` that is written short padded to the
+    header's width, so a gap written as `| Bond 5 | Not calculable: no quote |` voids its own row
+    and not the table; a short row that states no gap stays short (and so unreadable)."""
+    width = len(core._cells(lines[at]))
+    out = list(lines)
+    for j in range(at + 2, len(lines)):
+        if not lines[j].lstrip().startswith("|"):
+            break
+        cells = core._cells(lines[j])
+        if len(cells) < width and _gap_row(cells):
+            out[j] = lines[j].rstrip() + " |" * (width - len(cells))
+    return out
+
+
 def tables(text: str, ident: str) -> list[Table] | str:
     """Every table between the register's heading and the next heading of its level or above
     (a register may be written as more than one table, under `####` sub-headings), or why none
@@ -218,7 +233,7 @@ def _scan(text: str, ident: str) -> tuple[list[Table], list[str]]:
         if heading and len(lines[i]) - len(lines[i].lstrip("#")) <= level:
             break
         if lines[i].lstrip().startswith("|") and not lines[i - 1].lstrip().startswith("|"):
-            table = core._table_after(lines, i - 1, ident)
+            table = core._table_after(_padded_gap_rows(lines, i), i - 1, ident)
             if isinstance(table, str):
                 unread.append(table)
             else:
@@ -280,7 +295,7 @@ def _columns(
         if templated:
             why = f"{ident} has no period column beside its declared columns"
             return _where(module, ident, "columns", "noted", why)
-        return _where(module, ident, "columns", "agreed", "every declared column is present")
+        return _where(module, ident, "columns", "present", "every declared column is present")
     if unread:
         why = (
             f"{ident} has a table that could not be read ({unread[0]}); its columns are not judged"
