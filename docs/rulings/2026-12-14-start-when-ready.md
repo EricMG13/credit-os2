@@ -1,0 +1,56 @@
+# A module starts when its upstream is accepted
+
+by: user
+date: 2026-12-14
+
+This is a decision record. It does not lift the paid-run pause and carries no `lifts:` or `configs:`
+line; paid execution still needs its own explicit action. No run has been made with this change, and
+the build made no provider call.
+
+The owner asked for modules to run together by default (D1034): "run them in parallel by default to
+save time". Asked what that meant, the owner said: "i just mean the run order, modules with the same
+upstream running at the same time etc." and "if upstream handoff is ready and passes, the module
+should not be waiting". The scope below is what the build gives those words (approved as D1046).
+
+## Rules
+
+- R1 A module starts when every module it reads from is accepted. Plan order decides among the
+  modules that are ready. There is no limit by default. `--parallel-modules N` on the launcher, or
+  `CREDIT_OS_PARALLEL_MODULES=N` in the launching environment, asks for fewer; `N` is 1 to 4, and 1 is
+  the rollback (one at a time). `MODULE_WIDTH` and `MAX_MODULE_WIDTH` in
+  `src/deploy_workflow/owners/cpos.py`.
+- R2 A module is accepted when its own checks pass, not in plan order.
+- R3 Its check reads its upstream chain only, at every setting, so unrelated modules may state the
+  same limitation. The reuse re-check follows the same rule.
+- R4 The cost gate (the full cost bound checked before overlapping) is gone. Caps and holds are
+  unchanged; a call that would pass the cap only because another call is open waits for it.
+- R5 After a failure nothing new starts. Modules already running finish and are accepted.
+- R6 An interrupt, an observer stop, a budget stop and a Signal authority revocation halt everything
+  in flight at its next call. On revocation each module verifies its own admitted set before asking
+  about the halt, the purge covers every started module, and nothing more is accepted.
+- R7 The reported failure, in order of precedence: a revocation, then the module whose call stopped
+  the ledger, then the earliest plain failure.
+- R8 Unchanged: CP-8 runs last and alone; retained plans and host mode run one at a time.
+
+## Supersedes
+
+In `2026-11-18-parallel-modules.md` this replaces: the opt-in default; start and acceptance in plan
+order; the acceptance check reading every earlier handoff; the cost bound before overlap; "a cap stop
+therefore preserves the modules that a serial run would accept"; and the listing of modules left
+stranded after a failure.
+
+Still holding from it: a plan with retained handoffs runs serially, and more than one module at a
+time has not been confirmed live.
+
+## Owner's choices (approved as D1046)
+
+- The default-on change is held (not merged) until one paid trial run.
+- Unrelated modules may repeat a limitation.
+- A revocation halts every running module.
+- A part-finished host-mode folder from before the change may be refused on relaunch with
+  `cpos_feedback_changed`. Remedy: a new run folder.
+- A cap that is too small can end with fewer modules accepted.
+
+## The build's choice, accepted by the owner
+
+Running modules spend to their end after a failure (R5).

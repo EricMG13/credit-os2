@@ -66,40 +66,54 @@ uv run python -m deploy_workflow.owners.cpos_launch --context ... --sources ... 
   --config copilot-luna-xhigh --cap 25 --out runs/example
 ```
 
-A run keeps one module in flight at a time. `--parallel-modules N`, or
+By default CP-OS starts a module as soon as every module it reads from is
+accepted, with no limit; plan order decides among modules that are ready
+(`docs/rulings/2026-12-14-start-when-ready.md`). `--parallel-modules N`, or
 `CREDIT_OS_PARALLEL_MODULES=N` in the launching environment (the run start
-service passes no flag), lets CP-OS keep up to `N` independent modules in flight
-at once, `N` from 2 to 4 (`docs/rulings/2026-11-18-parallel-modules.md`). Modules
-still start and are accepted in plan order. Before starting a second or later
-module, CP-OS checks whether the remaining budget covers every permitted turn
-and attempt of all modules that would be in flight, including hosted search
-fees when offered. If the bound exceeds the available budget, CP-OS waits and
-runs one module at a time as needed. A module running alone still reserves one
-call at a time. Copilot Opus runs serially because its call hold depends on
-request size. At the launcher's default 32 turns, Copilot Sol also runs serially
-within the pathway caps. The adapter serves every call from one loop thread and
-gives each module its own runtime client and session. Width `N` permits up to
-`N` active module exchanges. A completed module's session can remain open while
+service passes no flag), asks for fewer, `N` from 1 to 4. `--parallel-modules 1`
+or `CREDIT_OS_PARALLEL_MODULES=1` is the rollback: one module at a time.
+
+A module is accepted when its own checks pass, not in plan order. Its check reads
+its upstream chain only, so unrelated modules may state the same limitation. The
+cost bound checked before overlapping is gone; caps and per-call holds are
+unchanged, and a call that would pass the cap only because another call is open
+waits for it. After a failure nothing new starts; modules already running finish
+and are accepted. An interrupt, an observer stop, a budget stop or a Signal
+authority revocation halts everything in flight at its next call. After a
+revocation each module checks its own admitted set, the purge covers every
+module that started, and nothing more is accepted. The reported failure is a
+revocation first, then the module whose call stopped the ledger, then the
+earliest plain failure. CP-8 runs last and alone, and a plan with
+retained handoffs or host mode runs one module at a time. A cap that is too
+small can end with fewer modules accepted.
+
+The adapter serves every call from one loop thread and gives each module its own
+runtime client and session. A completed module's session can remain open while
 its context is being compacted or its runtime is shutting down in the background.
 
-A width above 1 has not been run against a live provider. Not checked: several
-sessions of one run on one seat, the seat's rate limits, and a tool result that
-waits for an earlier module (a handler the runtime drops ends as an unknown
-charge, which stops the run). Leave the setting unset until a separately
-authorized paid run has checked them.
+Arithmetic, not a measurement, on the Copilot Sol hold of USD 7.17 per call: cap
+10 allows 1 call at the start and never two together; cap 20 allows 2 calls, two
+together while settled spend is below USD 5.66; cap 30 allows 4 calls, below USD
+15.66; cap 50 allows 6 calls, below USD 35.66.
 
-At a width above 1 a stopped run can need more repair than one at a time. When a
-module fails, a later module already in flight is halted with its request sent and
-no answer kept. After the failed module is repaired, the relaunch stops with
-`cpos_interrupted: response not retained for <module>` at each such module:
-repair it the same way (a changed instruction gives it a new request) or start a
-new run folder. Nothing is sent or charged twice.
+More than one module at a time has not been run against a live provider. Not
+checked: several sessions of one run on one seat, the seat's rate limits, and a
+tool result that waits for an earlier module (a handler the runtime drops ends
+as an unknown charge, which stops the run). The first such run is a separately
+authorized paid run. Until then, `--parallel-modules 1` keeps the earlier
+behaviour.
 
-At a width above 1, Ctrl-C stops new work and waits for the active module
-workers to finish. A second Ctrl-C ends that wait. A paid Copilot launch still
-runs its bounded adapter shutdown. An outstanding call can settle during
-shutdown or leave an open hold. On relaunch, CP-OS reads the saved reservation
-and settlement records and stops on any open hold or unanswered request.
+When a module fails, modules already in flight finish and are accepted, so
+repair is only the failed module. A part-finished host-mode folder from before
+this change may be refused on relaunch with `cpos_feedback_changed`; start a new
+run folder.
+
+When more than one module is in flight, Ctrl-C stops new work and waits for the
+active module workers to finish. A second Ctrl-C ends that wait. A paid Copilot
+launch still runs its bounded adapter shutdown. An outstanding call can settle
+during shutdown or leave an open hold. On relaunch, CP-OS reads the saved
+reservation and settlement records and stops on any open hold or unanswered
+request.
 
 Add `--live --ruling docs/rulings/<file>.md` only for a separately authorized
 paid CLI run. The ruling must name the configuration. In the connected app,

@@ -3,6 +3,8 @@
 by: user
 date: 2026-11-18
 
+Superseded in part by `2026-12-14-start-when-ready.md` (start when ready, no limit by default).
+
 This is a decision record. It does not lift the paid-run pause and carries no `lifts:` or `configs:`
 line; paid execution still needs its own explicit action. No run has been made with this change, and
 the build made no provider call.
