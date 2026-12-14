@@ -1,4 +1,14 @@
-import { createContext, useContext, useEffect, useId, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { RequestError } from "../api";
 import { readAccount } from "../account";
 import { field, label } from "../layout";
@@ -128,22 +138,78 @@ export function FieldMessage({ problem, field }: { problem?: ShownProblem; field
   );
 }
 
-/** Opens every closed disclosure that holds `element`: a row inside a section opens both. */
+const OPEN_DISCLOSURE = "cs-disclosure-open";
+const CLOSED_PANEL = '[hidden="until-found"], [data-expanding-panel][aria-hidden="true"]';
+
+/** Attach to the body inside an Expanding panel in either motion mode. */
+export function useDisclosureReveal(onOpenChange: (open: boolean) => void) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const open = useEffectEvent(() => {
+    onOpenChange(true);
+  });
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const panel = body?.closest("[data-motion]");
+    if (!body || !panel) return;
+
+    const reveal = () => {
+      if (!panel.matches(CLOSED_PANEL)) return;
+      flushSync(() => {
+        open();
+      });
+    };
+    const guardOpenMatch = (event: Event) => {
+      // React Aria toggles on beforematch, even when the panel is already open.
+      if (event.target === panel && !panel.matches(CLOSED_PANEL)) event.stopImmediatePropagation();
+    };
+    function revealNestedMatch(event: Event) {
+      // The inner panel can remove its hidden attribute before Chromium visits the outer one.
+      // Open this panel here and keep the nested event away from React Aria's toggle.
+      event.stopPropagation();
+      reveal();
+    }
+
+    panel.addEventListener(OPEN_DISCLOSURE, reveal);
+    panel.addEventListener("beforematch", guardOpenMatch, true);
+    body.addEventListener("beforematch", revealNestedMatch);
+    return () => {
+      panel.removeEventListener(OPEN_DISCLOSURE, reveal);
+      panel.removeEventListener("beforematch", guardOpenMatch, true);
+      body.removeEventListener("beforematch", revealNestedMatch);
+    };
+  }, []);
+  return bodyRef;
+}
+
+/** Opens every closed disclosure that holds `element`, outermost first. */
 export function openHolders(element: Element) {
+  const holders: Element[] = [];
   for (
-    let holder = element.closest("details");
+    let holder = element.closest(CLOSED_PANEL);
     holder;
-    holder = holder.parentElement?.closest("details") ?? null
+    holder = holder.parentElement?.closest(CLOSED_PANEL) ?? null
   )
-    holder.open = true;
+    holders.push(holder);
+  for (const holder of holders.reverse())
+    holder.dispatchEvent(new CustomEvent(OPEN_DISCLOSURE, { bubbles: false }));
 }
 
 /** Opens what holds the control, then focuses and scrolls to it. */
 export function focusField(field: FieldKey) {
   const control = document.querySelector<HTMLElement>(`[data-field="${field}"]`);
-  if (control) openHolders(control);
-  control?.focus();
-  control?.scrollIntoView({ block: "center" });
+  if (!control) return;
+  const focus = () => {
+    control.focus();
+    control.scrollIntoView({ block: "center" });
+  };
+  if (control.closest(CLOSED_PANEL)) {
+    // This can run in a useEffect. Reveal after React finishes that commit so flushSync can run.
+    queueMicrotask(() => {
+      if (!control.isConnected) return;
+      openHolders(control);
+      focus();
+    });
+  } else focus();
 }
 
 export function SelectField({

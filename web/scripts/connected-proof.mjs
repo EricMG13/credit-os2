@@ -12,6 +12,7 @@ import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkMotionS5a } from "./motion-proof-s5a.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
@@ -231,7 +232,7 @@ async function checkStandingNoFetch(page) {
   // The answer key is src/deploy_workflow/reference_portfolios.py: the two funds have a holdings
   // address; the CLO portfolio has none, so it has no fetch button.
   const fetchable = ["High-yield bond fund (JNK)", "Loan index fund (LVLN)"];
-  const portfolios = page.locator("summary").filter({ hasText: "Optional portfolios" });
+  const portfolios = page.getByRole("button", { name: /^Optional portfolios\b/u });
   await portfolios.focus();
   await portfolios.press("Enter");
   const panel = page.getByRole("region", { name: "Standing portfolios", exact: true });
@@ -2655,4 +2656,35 @@ for (const [channel, brand, envName] of browserCases) {
   test(`${brand} S16a cross-fade proof`, { timeout: 300000 }, () =>
     checkSignalS16a(() => launchBrowser(channel, envName), artifacts, channel),
   );
+  test(`${brand} S5a settings and start expanding proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const s5a = await checkMotionS5a({ context, endpoint: service.endpoint });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s5a.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), s5a },
+          null,
+          2,
+        ) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
 }
