@@ -211,3 +211,73 @@ def test_ak_v16_a_dash_figi_and_bloomberg_id_are_no_identifiers(tmp_path: Path) 
     assert snap._present(both_dashes) == {}
     assert snap._present(first) == {"Bloomberg ID": "BL99001"}
     assert snap._rv_loan(first)  # a Loan Type of `-` still makes the row a loan, as before
+
+
+def _snapshot(tmp_path: Path, **options: Any) -> Any:
+    with closing(_desk_on(tmp_path / "root", v4_book(tmp_path / "rv.xlsx", **options))) as desk:
+        return desk.snapshot()
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        (("#N/A N/A", "#N/A N/A"), ("B2", "B"), {"indexRating": "B2 / B"}),
+        (("#N/A N/A", "#N/A N/A"), None, {}),
+        (("-", "#N/A N/A"), None, {}),
+        (("#N/A N/A", "B"), None, {"indexRating": "#N/A N/A / B"}),
+        (("B2", "-"), None, {"indexRating": "B2 / -"}),
+    ],
+)
+def test_an_unreadable_rating_pair_supplies_no_index_rating(
+    tmp_path: Path,
+    first: tuple[str, str],
+    second: tuple[str, str] | None,
+    expected: dict[str, str],
+) -> None:
+    halves = ("Moody's Rating", "S&P Rating")
+    edits: dict[int, dict[str, Any]] = {1: dict(zip(halves, first, strict=True))}
+    if second:  # loan 2 is a second loan of the same borrower
+        edits[2] = {"Borrower Name": "Syn 1 Holdco LLC", **dict(zip(halves, second, strict=True))}
+    snapshot = _snapshot(tmp_path, edits=edits)
+    found = coverage_market.issuer_index_ratings(
+        snapshot, (MarketIssuer("syn1", "Syn 1 Holdco LLC"),)
+    )
+    assert found == {"syn1": expected}
+
+
+def test_the_older_reply_leaves_the_four_desk_fields_out_and_the_workbench_keeps_them(
+    tmp_path: Path,
+) -> None:
+    book = v4_book(tmp_path / "rv.xlsx")
+    row = read_rv_book(book, read_at=NOW).tab("Loans").rows[0]
+    assert {name: row.values[name].value for name in DESK} == {
+        "Peer 3Y DM": Decimal(460),
+        "Peer Basis": "Sector+Rtg (11)",
+        "DM vs Peer": Decimal(-120),
+        "RV Signal": "RICH",
+    }
+    snapshot = _snapshot(tmp_path)
+    issuers = (MarketIssuer("syn1", "Syn 1 Holdco LLC"),)
+    reply = coverage_market.market_reply(snapshot, dict(DEFAULT_BANDS), issuers, {})
+    assert reply["instruments"]
+    for instrument in reply["instruments"]:
+        assert not set(DESK) & instrument["rv"].keys() and "Loan Name" in instrument["rv"]
+    fields, _ = live_market.market_fields(_publication(1), snapshot, ())
+    legs = [leg for issuer in fields.values() for leg in issuer["tranches"]]
+    assert legs and all(set(DESK) <= leg["rv"].keys() for leg in legs)
+
+
+def test_two_sibling_loans_with_refused_names_rank_under_their_own_loan_names(
+    tmp_path: Path,
+) -> None:
+    """`**` and `****` draw no display name, so both fall to the borrower; ranking keeps them."""
+    edits = {
+        1: {"Loan Name": "**", "Loan Type": "-"},
+        2: {"Loan Name": "****", "Loan Type": "-", "Borrower Name": "Syn 1 Holdco LLC"},
+    }
+    snapshot = _snapshot(tmp_path, edits=edits, count=2)
+    fields, _ = live_market.market_fields(_publication(1), snapshot, ())
+    legs = [leg for issuer in fields.values() for leg in issuer["tranches"]]
+    found = [live_market._recommendation_instrument(leg) for leg in legs]
+    assert [i.name for i in found if i] == ["Syn 1 Holdco LLC"] * 2
+    assert [i.ranking_name for i in found if i] == ["**", "****"]

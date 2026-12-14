@@ -23,6 +23,7 @@ from rv_book_workbook import (
     write_sheets,
 )
 
+from deploy_workflow import rv_book
 from deploy_workflow.market_file import MarketFileError
 from deploy_workflow.rv_book import (
     RvBookRead,
@@ -324,3 +325,52 @@ def test_repeated_ignored_tab_notices_survive_the_one_currency_notice(tmp_path: 
         )
         == 1
     )
+
+
+@pytest.mark.parametrize("name", ["Mid 3Y DM", "Peer 3Y DM", "DM vs Peer"])
+def test_a_percent_formatted_desk_figure_is_refused_with_its_text_as_shown(
+    tmp_path: Path, name: str
+) -> None:
+    """V1/C9: the three desk figure columns refuse a percent format as `Mid 3Y DM` does."""
+    path = v4_book(tmp_path / "rv_v4_pct.xlsx")
+    workbook = load_workbook(path)
+    sheet = workbook["Loans"]
+    written = "DM vs Peer (bp)" if name == "DM vs Peer" else name
+    column = next(c.column for c in sheet[5] if c.value == written)
+    cell = sheet.cell(row=6, column=column, value=-0.012)
+    cell.number_format = "0.0%"
+    workbook.save(path)
+    first = read_rv_book(path, read_at=READ_AT).tab("Loans").rows[0]
+    assert first.values[name] == RvValue(None, token="-1.2%")
+
+
+def test_the_index_sheet_has_no_rating_half_columns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V1 shows only in the headers `_v2_headers` receives: no code reads a half there."""
+    index = index_v4_sheet()
+    index[5] += ["Moody's Rating", "S&P Rating"]
+    index[6] += ["B2", "B"]
+    seen: list[set[str]] = []
+    real = rv_book._v2_headers
+
+    def spy(headers: list[Any], *, explicit_index: bool) -> list[Any]:
+        seen.extend({name for _, name, _ in h.columns} for h in headers)
+        return real(headers, explicit_index=explicit_index)  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(rv_book, "_v2_headers", spy)
+    _read_index(tmp_path, index)
+    assert seen and all("Index" in names for names in seen)
+    found = {"Moody's Rating", "S&P Rating"} & set().union(*seen)
+    assert found == set()
+
+
+@pytest.mark.parametrize("length", [32000, 20])
+def test_a_currency_notice_quotes_the_first_20_characters_and_the_value_is_whole(
+    tmp_path: Path, length: int
+) -> None:
+    text = ("ABCDEFGHIJ" * 3200)[:length]
+    book = _read(tmp_path, edits={1: {"Currency": text}})
+    assert book.tab("Loans").rows[0].values["Currency"] == RvValue(text)
+    quoted = "ABCDEFGHIJABCDEFGHIJ"
+    assert f"Currency other than USD: Loans rows 6 ({quoted}), 10 (EUR)" in book.notices
