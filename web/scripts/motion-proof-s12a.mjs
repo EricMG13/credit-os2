@@ -113,7 +113,7 @@ async function installRoutes(page, url, refusal) {
 
 function pinControl(cell, issuer, pressed) {
   return cell
-    .getByRole("button", { name: `${pressed ? "Unpin" : "Pin"} ${issuer}`, exact: true })
+    .getByRole("button", { name: `Pin ${issuer}`, exact: true, pressed })
     .and(cell.locator(`button[type="button"][aria-pressed="${String(pressed)}"]`));
 }
 
@@ -202,11 +202,7 @@ async function checkScene(page, url, issuer, key, theme, width, reducedMotion) {
     await page.reload();
     if (current === "preview") await page.getByText(previewReason, { exact: true }).waitFor();
     await cell.waitFor({ state: "visible" });
-    assert.equal(
-      await cell.locator('button[aria-label^="Pin "], button[aria-label^="Unpin "]').count(),
-      0,
-      current,
-    );
+    assert.equal(await cell.locator('button[aria-label^="Pin "]').count(), 0, current);
     restricted[current] = await diagnostics(page);
   }
   return {

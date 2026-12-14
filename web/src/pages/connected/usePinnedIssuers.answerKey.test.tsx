@@ -136,6 +136,7 @@ describe("S12a watchlist persistence", () => {
 
   it("creates a private issuer list, prepends the next pin and uses the saved revision for each update", async () => {
     const calls = serve(
+      list(),
       Response.json(stored(["alpha"], 1), { status: 201 }),
       Response.json(stored(["beta", "alpha"], 2)),
       Response.json(stored(["alpha"], 3)),
@@ -149,6 +150,7 @@ describe("S12a watchlist persistence", () => {
     expect(await mutate(pins, "unpin")).toBe(true);
     expect(pins.current.pinnedKeys).toEqual(["alpha"]);
     expect(calls()).toEqual([
+      ["GET", endpoint],
       ["POST", endpoint, body(["alpha"])],
       ["PUT", route, body(["beta", "alpha"], 1)],
       ["PUT", route, body(["alpha"], 2)],
@@ -352,6 +354,7 @@ const library = (extras: Partial<LibraryReply> = {}) => {
 it("pins in the issuer name cell without expanding and makes the new list immediately usable in the Library filter", async () => {
   const calls = serve(
     Response.json(library()),
+    list(),
     Response.json(stored(["alpha"], 1), { status: 201 }),
     Response.json(stored([], 2)),
   );
@@ -367,7 +370,7 @@ it("pins in the issuer name cell without expanding and makes the new list immedi
   expect(pin).toHaveAttribute("aria-pressed", "false");
   expect(pin.textContent).toBe("");
   fireEvent.click(pin);
-  const unpin = await within(cell).findByRole("button", { name: `Unpin ${alpha}` });
+  const unpin = await within(cell).findByRole("button", { name: `Pin ${alpha}`, pressed: true });
   expect(unpin).toHaveAttribute("aria-pressed", "true");
   expect(unpin.textContent).toBe("");
   expect(cell.textContent).toBe(originalWords);
@@ -377,10 +380,11 @@ it("pins in the issuer name cell without expanding and makes the new list immedi
   fireEvent.click(await screen.findByRole("option", { name }));
   expect(screen.getByRole("rowheader", { name: /Alpha Foods/ })).toBeVisible();
   expect(screen.queryByRole("rowheader", { name: /Beta Rail/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: `Unpin ${alpha}` }));
+  fireEvent.click(screen.getByRole("button", { name: `Pin ${alpha}`, pressed: true }));
   await waitFor(() => expect(screen.getByText("No issuers match these filters.")).toBeVisible());
   expect(calls()).toEqual([
     ["GET", "/connected/library"],
+    ["GET", endpoint],
     ["POST", endpoint, body(["alpha"])],
     ["PUT", route, body([], 1)],
   ]);
@@ -397,6 +401,6 @@ it.each(["read-only", "preview"])("suppresses row pin controls in the %s Library
   );
   render(<ReportLibrary readOnly={mode === "read-only"} />);
   const cell = await screen.findByRole("rowheader", { name: /Alpha Foods/ });
-  expect(cell.querySelector('button[aria-label^="Pin "], button[aria-label^="Unpin "]')).toBeNull();
+  expect(cell.querySelector('button[aria-label^="Pin "]')).toBeNull();
   expect(calls()).toEqual([["GET", "/connected/library"]]);
 });
