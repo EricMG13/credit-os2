@@ -17,7 +17,7 @@ import {
 const NO_FILTERS = { query: "", issuer: null, documentType: null, source: null };
 const EVIDENCE_FIELDS = [
   { field: "issuer", label: "Issuer" },
-  { field: "documentType", label: "Document Type" },
+  { field: "documentType", label: "Document type" },
   { field: "source", label: "Source" },
 ] as const;
 const SEARCH = {
@@ -25,7 +25,7 @@ const SEARCH = {
   placeholder: "Search filenames, issuers, types, sources",
   maxLength: 200,
 };
-const HEADINGS = ["Date", "Document Name", "Issuer", "Document Type", "Run As-Of", "Source"];
+const HEADINGS = ["Date", "Document name", "Issuer", "Document type", "Run as of", "Source"];
 const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   "htm.jsonl": "HTML (extracted)",
   "html.jsonl": "HTML (extracted)",
@@ -55,7 +55,7 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
   const status = `Showing ${String(docs.length)} of ${String(reply.totalCount)} document${reply.totalCount === 1 ? "" : "s"}`;
   return (
     <>
-      <p role="status" className="m-0 text-small text-text-secondary tabular-nums">
+      <p role="status" className="m-0 text-small text-text-small-strong tabular-nums">
         {status}
       </p>
       {docs.length === 0 ? (
@@ -80,12 +80,12 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
                     <th
                       key={heading}
                       scope="col"
-                      className={`px-3 py-2 font-medium whitespace-nowrap text-text-tertiary ${index === 0 ? "sticky left-0 bg-surface-card text-left" : "text-left"}`}
+                      className={`px-3 py-2 text-caption font-medium whitespace-nowrap text-text-small-strong ${index === 0 ? "sticky left-0 bg-surface-card text-left" : "text-left"}`}
                     >
                       {heading}
                     </th>
                   ))}
-                  <th scope="col" className="w-9 py-2 pl-2 font-medium text-text-tertiary">
+                  <th scope="col" className="w-9 py-2 pl-2">
                     <span className="sr-only">Evidence</span>
                   </th>
                 </tr>
@@ -108,17 +108,18 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
                       </span>
                     </td>
                     <td className="px-3 py-2 text-left whitespace-nowrap">{doc.issuerName}</td>
-                    <td className="px-3 py-2 text-left whitespace-nowrap">
+                    <td className="px-3 py-2 text-left font-mono text-caption whitespace-nowrap text-text-small-strong">
                       {documentTypeLabel(doc.documentType)}
                     </td>
                     <td className="px-3 py-2 text-left whitespace-nowrap tabular-nums">
                       {doc.runAsOf ?? "–"}
                     </td>
                     <td className="px-3 py-2 text-left whitespace-nowrap">{doc.source}</td>
-                    <td className="w-9 py-2 pl-2">
+                    <td className="w-9 px-3 py-1">
                       <Button
-                        color="link-gray"
+                        color="link-color"
                         size="sm"
+                        className="min-h-8 whitespace-nowrap"
                         href={doc.evidenceUrl}
                         aria-label={labelFor(doc)}
                       >

@@ -156,7 +156,7 @@ function NotificationRunSection({
   if (items.length === 0) return null;
   return (
     <section aria-label={label} className="flex flex-col gap-2">
-      <h3 className="text-caption font-semibold text-[var(--cs-ink-muted)] uppercase">
+      <h3 className="text-caption font-medium text-text-small-strong">
         {title} ({String(items.length)})
       </h3>
       <ul className="cs-ops-card flex flex-col divide-y divide-[var(--cs-border)] p-4">
@@ -165,7 +165,7 @@ function NotificationRunSection({
             <div className="flex items-center justify-between gap-2">
               <a
                 href={`/run/${encodeURIComponent(item.id)}`}
-                className="text-small font-semibold text-[var(--cs-ink)] no-underline hover:text-[var(--cs-accent)]"
+                className="inline-flex min-h-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
               >
                 {item.issuerName || "Issuer not named"}
               </a>
@@ -174,12 +174,12 @@ function NotificationRunSection({
                 <StatusBadge set="Run states" state={item.state} live={item.live} />
               </div>
             </div>
-            <p className="text-caption text-[var(--cs-ink-secondary)]">
+            <p className="text-caption text-text-small-strong">
               {pathwayName(item.pathway)}
               {item.timestampLabel ? ` · ${item.timestampLabel}` : ""}
             </p>
             {item.reason && (
-              <p className="text-small text-[var(--cs-ink-secondary)]">
+              <p className="text-small text-text-small-strong">
                 {serviceText(item.reason, item.pathway)}
               </p>
             )}
@@ -208,7 +208,7 @@ function ScreenNotificationSection({
   if (items.length === 0) return null;
   return (
     <section aria-label="Screen notifications" className="flex flex-col gap-2">
-      <h3 className="text-caption font-semibold text-[var(--cs-ink-muted)] uppercase">
+      <h3 className="text-caption font-medium text-text-small-strong">
         Saved screens ({String(items.length)})
       </h3>
       <ul className="cs-ops-card flex flex-col divide-y divide-[var(--cs-border)] p-4">
@@ -220,14 +220,14 @@ function ScreenNotificationSection({
                 onClick={() => {
                   onFollow(item);
                 }}
-                className="text-small font-semibold text-[var(--cs-ink)] no-underline hover:text-[var(--cs-accent)]"
+                className="inline-flex min-h-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
               >
                 {screenTitle(item)}
               </a>
               {!item.read && <span aria-label="Unread" className="cs-ops-bell-dot shrink-0" />}
             </div>
             {item.at ? (
-              <p className="text-caption text-[var(--cs-ink-secondary)]">{stamp(item.at)}</p>
+              <p className="text-caption text-text-small-strong">{stamp(item.at)}</p>
             ) : null}
           </li>
         ))}
