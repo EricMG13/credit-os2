@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 
 from deploy_vii import registry
 from deploy_workflow.handoff_contract import HandoffTask
@@ -13,12 +12,16 @@ FAULTS = frozenset({"critical", "major"})
 GRADES = FAULTS | {"minor"}
 _SECTION = re.compile(r"^###\s+(.+?)\s*$")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
-_NO_LIMITATION = re.compile(r"none|no(?:material)?limitations|noneidentified|notapplicable|n/?a")
+_NO_LIMITATION = re.compile(
+    r"none|no (?:material )?limitations|none identified|not applicable|n/?a"
+)
 # Copying a passage may change its spacing, Markdown, quotation marks and dash style; no more.
-_LOOSE = re.compile(r"""[\s*_`|\\'"‘’“”]+""")
-_DASHES = str.maketrans(dict.fromkeys("‐‑–—−", "-"))
+_DROPPED = re.compile(r"[*_`\\]|(?<=\w)['’](?=\w)")
+_SPACE = re.compile(r"""(?:[\s|—'"‘’“”]|--)+""")
+_DASHES = str.maketrans(dict.fromkeys("‐‑–−", "-"))
+_LONE = re.compile(r" (?:- )+|^- | -$")
 _GAP = re.compile(r"…|\.{3}")
-_EDGE = ".,;:!?()[]"
+_EDGE = " .,;:!?"
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
@@ -43,21 +46,28 @@ def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
 
 
 def _flat(text: str) -> str:
-    return _LOOSE.sub("", unicodedata.normalize("NFKC", text)).translate(_DASHES).casefold()
+    text = _SPACE.sub(" ", _DROPPED.sub("", text)).translate(_DASHES)
+    return _LONE.sub(" ", text).casefold()
+
+
+def _stands(part: str, text: str) -> bool:
+    """Whether the passage stands in the text as whole words and figures, signs and units too."""
+    before = r"(?<![^\s\0(\[])" if part[0].isalpha() else r"(?<![^\s\0])"
+    return bool(re.search(rf"{before}{re.escape(part)}(?=[.,;:!?)\]]*(?:[\s\0]|$))", text))
 
 
 def _parts(quote: str) -> list[str]:
     """The passages a quote copies, without the list marker or the marks around them."""
     bare = (_ITEM.sub(r"\1", raw.strip("\"'“”‘’ ")) for raw in _GAP.split(quote))
-    return [part for raw in bare if (part := _flat(raw).strip(_EDGE))]
+    return [part for raw in bare if any(map(str.isalnum, part := _flat(raw).strip(_EDGE)))]
 
 
 def _outside(handoff: str) -> str:
-    """The handoff without its declared limitations; `Basis:` lines and "None" stay."""
+    """The handoff without its declared limitations; their `Basis:` lines stay."""
+    if not limitations(handoff):
+        return _flat(handoff)
     section = _section(handoff, "Limitations")
     kept = [x for x in section if x.strip().casefold().startswith("basis:")]
-    if not limitations(handoff):
-        kept = section
     lines = handoff.splitlines()
     heads = (i for i, x in enumerate(lines, 1) if re.match(r"(?i)###\s+limitations\s*$", x))
     start = next(heads, len(lines))
@@ -73,7 +83,7 @@ def limitations(handoff: str) -> list[str]:
         line = line.strip()
         if not line or line.casefold().startswith("basis:"):
             starts_item = True
-        elif starts_item or _ITEM.match(line):
+        elif starts_item or _ITEM.match(line) or line.startswith("|"):
             items.append(_ITEM.sub(r"\1", line))
             starts_item = False
         else:
@@ -99,50 +109,58 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
     ):
         return ("Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`.",)
     declared = [(item, _flat(item).strip(_EDGE)) for item in limitations(audited)]
-    whole, outside = _flat(audited), _outside(audited)
+    outside = _outside(audited)
     issues: list[str] = []
-    inexact: list[str] = []
+    inexact: dict[str, str] = {}
     for row in rows[2:]:  # the header and its rule
         if len(cells := _cells(row)) != 4:
-            issues.append(f"Audit finding row `{row.strip()[:60]}` needs four cells.")
+            issues.append(
+                f"Audit finding row `{row[:60]}` needs four cells: write a `|` inside a cell as "
+                "`\\|`, and write nothing but rows after the header."
+            )
             continue
         number, grade, _, quote = cells
         if grade.casefold() not in GRADES:
             issues.append(f"Finding {number}: severity `{grade}` is not Critical, Major or Minor.")
-        elif grade.casefold() in FAULTS:
+        if grade.casefold() != "minor":  # an unknown grade too: its row's faults come at once
             parts = _parts(quote)
             if not parts:
                 issues.append(
-                    f"Finding {number} is graded {grade} and must quote the text it faults."
+                    f"Finding {number} is graded {grade} and must quote the text it faults: "
+                    "copy the passage from the handoff into Quoted text."
                 )
-            elif any(part not in whole for part in parts):
-                inexact.append(number)
-            else:
-                issues.extend(_limit_issues(number, grade, parts, declared, outside))
+            elif limit := _limit_quoted(parts, declared, outside):
+                issues.append(
+                    f"Finding {number} is graded {grade} but quotes a limitation the audited "
+                    f"module declared ({limit[:120]}): a declared limitation is never a fault; "
+                    "grade it Minor or drop it."
+                )
+            elif missing := next((part for part in parts if not _stands(part, outside)), ""):
+                inexact[f"{number} (`{missing[:80]}`)"] = number
     if inexact:
         issues.append(
-            f"Findings {', '.join(inexact)}: the Quoted text is not in the audited handoff word "
-            "for word. Copy each passage exactly, and mark a gap inside it with `...`."
+            f"Findings {', '.join(inexact.values())}: the Quoted text is not in the audited "
+            "handoff word for word. Copy whole words and figures as they stand there, with "
+            "their signs, units and brackets, and mark anything left out between them with `...`. "
+            f"Not found: {'; '.join(inexact)}."
         )
     return tuple(issues)
 
 
-def _limit_issues(
-    number: str, grade: str, parts: list[str], declared: list[tuple[str, str]], outside: str
-) -> list[str]:
-    """Where the passage stands decides: a fault needs text outside the declared limitations."""
+def _limit_quoted(parts: list[str], declared: list[tuple[str, str]], outside: str) -> str:
+    """The declared limitation a quote copies, or "". A passage that also stands outside the
+    limitations may be faulted, unless it is a whole limitation."""
     limits = {flat for _, flat in declared}
-    limited = next((part for part in parts if part in limits or part not in outside), None)
-    if limited is None:
-        return []
-    item = next((i for i, flat in declared if limited in flat or flat in limited), limited)
-    return [
+    inside = [part for part in parts if part in limits or not _stands(part, outside)]
+    return next(
         (
-            f"Finding {number} is graded {grade} but quotes a limitation the audited module "
-            f"declared ({item[:120]}): a declared limitation is never a fault; grade it Minor or "
-            "drop it."
-        )
-    ]
+            i
+            for i, flat in declared
+            for p in inside
+            if p in flat or (any(map(str.isalnum, flat)) and flat in p)
+        ),
+        "",
+    )
 
 
 def judged(task: HandoffTask, response: bytes) -> tuple[str, ...]:

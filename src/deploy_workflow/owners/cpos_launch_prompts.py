@@ -335,7 +335,8 @@ CP5_AUDIT_TEXT = (
     "severity the method gives it; the method's Material is `Major` here. Answer with the one "
     "section `### Audit findings`, a table `| # | Severity | Finding | Quoted text |`. Severity is "
     "`Critical`, `Major` or `Minor`; Critical and Major are faults. Quoted text is the exact "
-    "passage of the handoff the finding is about, copied character for character and never empty: "
+    "passage of the handoff the finding is about, copied character for character in whole words "
+    "and figures, with their signs, units and brackets, and never empty: "
     "write a `|` inside it as `\\|`, and mark a gap inside it with `...`. With no finding write "
     "no row under the header. " + DECLARED_LIMITATION_RULE
 )

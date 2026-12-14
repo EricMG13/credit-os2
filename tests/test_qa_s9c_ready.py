@@ -32,8 +32,8 @@ OUTPUT_RULE = (
 )
 QUOTE_RULE = (
     "Quoted text is the exact passage of the handoff the finding is about, copied character for "
-    "character and never empty: write a `|` inside it as `\\|`, and mark a gap inside it with "
-    "`...`."
+    "character in whole words and figures, with their signs, units and brackets, and never empty: "
+    "write a `|` inside it as `\\|`, and mark a gap inside it with `...`."
 )
 
 
