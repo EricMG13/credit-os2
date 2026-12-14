@@ -715,7 +715,7 @@ def test_nothing_starts_once_a_module_in_flight_has_failed(case, monkeypatch):
         return case.events(name, "module_started")
 
     one, two = started(1), started(2)
-    assert two == one
+    assert sorted(two) == sorted(one)  # R1: the same modules start; their order at width 2 is not fixed
     assert one[-2:] == ["CP-2A", "CP-2E"] and "CP-2D" not in two
 
 
@@ -1723,21 +1723,28 @@ def _status(case: Case, name: str) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize("width", [1, 2])
-def test_an_overrun_is_reported_as_the_stop_whichever_module_meets_it_first(case, width):
+def test_an_overrun_is_reported_as_the_stop_whichever_module_meets_it_first(
+    case, monkeypatch, width
+):
     """CP-1A's call overruns its hold. At width 2 CP-1, before it in the plan, is between two
-    calls then, and its next reserve is refused because the run is stopped. The run's reason is
-    the overrun (`budget`, status `capped`) at both widths, never the refusal that followed it.
+    calls when the overrun is reported, and is halted at its next call (R6): it has not failed,
+    and the budget's refusal of its reserve is never met. The run's reason is the overrun
+    (`budget`, status `capped`) at both widths.
 
     The accepted sets differ, unavoidably: one at a time CP-1 had finished before CP-1A started;
-    at width 2 CP-1 still needed a call the stopped budget may not hold for."""
+    at width 2 CP-1 still needed a call the halted run does not make."""
     name = f"overrun-{width}"
+    reported, cp1_out = _failed_once_reported(monkeypatch), threading.Event()
 
     def hook(adapter: Priced, module: str, index: int, good: str):
         if module == "CP-1A":
+            if width > 1:  # CP-1's first call is out before the stop, so only its second can meet it
+                assert cp1_out.wait(WAIT)
             return Priced.reply(good, usd="8.00")  # above the USD 7.17 hold
         if module == "CP-1" and index == 0:
-            if width > 1:
-                _until(lambda: adapter.executor.budget.stop_kind == "overrun", "CP-1A's overrun")
+            if width > 1:  # the board's halt, not the ledger's stop, decides CP-1's next call
+                cp1_out.set()
+                assert reported.wait(WAIT)
             return Priced.reply(None)  # no tool call: the loop asks again, a second call follows
         return None
 
@@ -1747,12 +1754,8 @@ def test_an_overrun_is_reported_as_the_stop_whichever_module_meets_it_first(case
     assert progress(read_events(out / EVENTS)).stop == "budget"
     assert _status(case, name) == ("capped", "stopped at the cap")
     accepted = case.events(name, "module_accepted")
-    if width == 1:
-        assert accepted == ["CP-0", "CP-1"] and not getattr(error, "__notes__", [])
-    else:
-        assert accepted == ["CP-0"]
-        (note,) = error.__notes__
-        assert note.startswith("CP-1 also stopped: the run is stopped:") and "overran" in note
+    assert accepted == (["CP-0", "CP-1"] if width == 1 else ["CP-0"])
+    assert not getattr(error, "__notes__", [])
 
 
 @pytest.mark.parametrize(
@@ -3430,6 +3433,78 @@ def test_ak14d2_a_revocation_reported_while_the_observer_runs_stops_the_next_acc
         case.run("ak14d2", execute, None, check=check, on_handoff=observer)
     assert case.events("ak14d2", A) == ["CP-0", "CP-1", "CP-1A"]
     assert observed == ["CP-0", "CP-1", "CP-1A"]
+
+
+def test_a_revocation_reported_between_the_check_and_the_acceptance_leaves_the_module_unaccepted(
+    case, monkeypatch
+):
+    """CP-1 is in flight when CP-1A is landed. The revocation is reported on the scheduler's
+    own thread at the one point the acceptance can still be stopped, as the answer is read: the
+    failures are read, the revocation looked for and the module accepted in one hold of the
+    board, so a report there is seen by that look. CP-1A is neither accepted nor announced."""
+    submit, observed = cpos._Threads.submit, []
+
+    def submitted(self, work, board, task):
+        future = submit(self, work, board, task)
+        if task.module_id == "CP-1A":
+            result = future.result
+
+            def reporting(*args, **more):
+                board.report("CP-1", REVOKED)
+                held.open()  # CP-1 is halted at its next call, not left waiting
+                return result(*args, **more)
+
+            future.result = reporting
+        return future
+
+    monkeypatch.setattr(cpos._Threads, "submit", submitted)
+    with pytest.raises(cpos.SignalAuthorityRevoked), _Held(case, "CP-1", proceed=True) as held:
+        case.run(
+            "between-check-and-accept",
+            held,
+            None,
+            on_handoff=lambda t, _raw: observed.append(t.module_id),
+        )
+    assert "CP-1A" not in case.events("between-check-and-accept", A)
+    assert "CP-1A" not in observed
+
+
+def test_a_module_that_reports_a_plain_error_and_then_the_stop_of_the_ledger_is_the_stop(case):
+    """CP-1A reports a plain error, then a call that stopped the ledger, and its teardown then
+    raises another fault: the stop is the failure raised (R7), with CP-1's plain failure noted."""
+    both = threading.Barrier(2, timeout=WAIT)
+
+    def execute(task: HandoffTask) -> bytes:
+        if task.module_id == "CP-1":
+            both.wait()
+            raise RuntimeError("cpos_live_stopped: the provider refused CP-1")
+        if task.module_id == "CP-1A":
+            both.wait()
+            task.failed(RuntimeError("a plain error of CP-1A"))
+            task.failed(LedgerStop("cpos_live_stopped: CP-1A's call left a stop on the ledger"))
+            raise OSError("teardown of CP-1A")
+        return case.answer(task)
+
+    with pytest.raises(LedgerStop) as raised:
+        case.run("plain-then-stop", execute, None)
+    assert any("CP-1 also stopped" in note for note in raised.value.__notes__)
+
+
+def test_a_revocation_re_raised_with_a_note_keeps_the_note(case):
+    """CP-1A reports the revocation, and its teardown raises it again with a note (a hold whose
+    release failed): the launch raises that one, the note on it."""
+
+    def execute(task: HandoffTask) -> bytes:
+        if task.module_id == "CP-1A":
+            task.failed(cpos.SignalAuthorityRevoked("signal_ai_revoked"))
+            again = cpos.SignalAuthorityRevoked("signal_ai_revoked")
+            again.add_note("its hold was not released: OSError: disk")
+            raise again
+        return case.answer(task)
+
+    with pytest.raises(cpos.SignalAuthorityRevoked) as raised:
+        case.run("revoked-with-a-note", execute, None)
+    assert "its hold was not released: OSError: disk" in getattr(raised.value, "__notes__", [])
 
 
 def test_ak14e_a_revocation_reported_after_a_plain_error_still_stops_acceptance(case, monkeypatch):

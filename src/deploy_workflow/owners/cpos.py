@@ -1041,25 +1041,20 @@ class _Board:
         scheduler, which reads the reports with the board held before each start, starts nothing;
         a revocation, or a call that stopped the ledger, also halts every module at its next
         call. A plain failure halts none (R5)."""
-        from deploy_workflow.model.handoff import LedgerStop  # handoff imports this module
-
         with self._changed:
             seen = self.failed.get(module_id)
-            # a revocation replaces an earlier plain error of the module, never the reverse
-            if seen is None or (
-                isinstance(error, SignalAuthorityRevoked)
-                and not isinstance(seen, SignalAuthorityRevoked)
-            ):
+            # a graver failure replaces an earlier one of the module, never the reverse
+            if seen is None or _failure_rank(error) > _failure_rank(seen):
                 self.failed[module_id] = error
             if isinstance(error, SignalAuthorityRevoked):
                 self.halt("a Signal authority revocation was reported")
-            elif isinstance(error, (LedgerStop, OverrunStop)):
+            elif _failure_rank(error) == _RANK_STOP:
                 self.halt("the run's budget was stopped")
             self._changed.notify_all()
 
     def halt(self, reason: str) -> None:
         """Every module in flight is refused its next call: the launch's end or an interrupt, an
-        observer's stop, or a revocation. The first reason is kept."""
+        observer's stop, a budget stop or a revocation. The first reason is kept."""
         with self._changed:
             if self._halt is None:
                 self._halt = reason
@@ -1530,24 +1525,20 @@ class _ModuleLoop:
         run records as the stop itself, at any width; else the earliest failed module in the
         plan, as the serial loop would have met it first, leaving out a module the budget refused
         only because the run was already stopped by another's call. The earliest of each group."""
-        from deploy_workflow.model.handoff import LedgerStop
-
         for module_id, (_, future) in self.flights.items():
-            # what the module's run raised in the end, not what it reported on the way
+            # what the module's run raised in the end, not what it reported on the way: it
+            # carries the notes of its teardown, and never makes the failure less grave
             raised = future.exception() if future.done() else None
             if (
                 module_id in self.failures
                 and isinstance(raised, Exception)
-                and not isinstance(self.failures[module_id], SignalAuthorityRevoked)
+                and not isinstance(raised, ModuleHalted)
+                and _failure_rank(raised) >= _failure_rank(self.failures[module_id])
             ):
-                self.failures[module_id] = (
-                    self.failures[module_id] if isinstance(raised, ModuleHalted) else raised
-                )
+                self.failures[module_id] = raised
         failed = [m for m in self.ordered if m in self.failures]
-        revoked = [m for m in failed if isinstance(self.failures[m], SignalAuthorityRevoked)]
-        stopped = [m for m in failed if isinstance(self.failures[m], (LedgerStop, OverrunStop))]
-        own = [m for m in failed if not _stopped_by_another(self.failures[m])]
-        causes = revoked or stopped or own or failed
+        gravest = max((_failure_rank(self.failures[m]) for m in failed), default=0)
+        causes = [m for m in failed if _failure_rank(self.failures[m]) == gravest]
         cause = self.failures[causes[0]]
         for module_id in failed:
             if module_id != causes[0]:
@@ -1635,16 +1626,12 @@ class _ModuleLoop:
         (``_unaccepted``)."""
         for module_id, (_, future) in self.flights.items():
             seen = self.failures.get(module_id)
-            if module_id in self.handoffs or isinstance(seen, SignalAuthorityRevoked):
+            if module_id in self.handoffs:
                 continue
             reported = [board.failed.get(module_id), self._failure(module_id, future)]
             found = [e for e in reported if e is not None]
-            pick: Exception | None = next(
-                (e for e in found if isinstance(e, SignalAuthorityRevoked)), None
-            )
-            if pick is None and found and seen is None:
-                pick = found[0]
-            if pick is not None:
+            pick = max(found, key=_failure_rank, default=None)  # the first of the gravest
+            if pick is not None and (seen is None or _failure_rank(pick) > _failure_rank(seen)):
                 self.failures[module_id] = pick
 
     def _failure(self, module_id: str, future: Future[tuple[bytes, str]]) -> Exception | None:
@@ -1668,7 +1655,8 @@ class _ModuleLoop:
         when that call's answer comes, it is put on the board and retained, so the relaunch reuses
         it, as it resumes one at a time. A module that needed another call is halted, and waits
         for the relaunch."""
-        self._note_failures(board)
+        with board:
+            self._note_failures(board)
         for module_id in self.ordered:
             flight = self.flights.get(module_id)
             if module_id in self.handoffs or flight is None or not flight[1].done():
@@ -1676,11 +1664,12 @@ class _ModuleLoop:
             task, future = flight
             if future.exception() is not None:
                 continue
-            self._note_failures(board)
-            if any(isinstance(e, SignalAuthorityRevoked) for e in self.failures.values()):
-                return
             raw, path = future.result()
-            board.accept(module_id, raw)
+            with board:  # no report between the look at the failures and the acceptance
+                self._note_failures(board)
+                if any(isinstance(e, SignalAuthorityRevoked) for e in self.failures.values()):
+                    return
+                board.accept(module_id, raw)
             if not self.observer_stopped:
                 self._announced(board, task, raw, path)
 
@@ -1694,6 +1683,22 @@ class _ModuleLoop:
             self.failures[task.module_id] = error
             self.observer_stopped = True
             board.halt("the run was stopped for review before its next call")
+
+
+_RANK_REVOKED, _RANK_STOP = 3, 2
+
+
+def _failure_rank(error: Exception) -> int:
+    """How grave a module's failure is for the one the launch raises (R7): a revocation, then a
+    call that stopped the ledger, then any other failure, then a refusal that only followed
+    another module's stop."""
+    from deploy_workflow.model.handoff import LedgerStop  # handoff imports this module
+
+    if isinstance(error, SignalAuthorityRevoked):
+        return _RANK_REVOKED
+    if isinstance(error, (LedgerStop, OverrunStop)):
+        return _RANK_STOP
+    return 0 if _stopped_by_another(error) else 1
 
 
 def _stopped_by_another(error: Exception) -> bool:
