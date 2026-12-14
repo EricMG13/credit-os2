@@ -32,6 +32,9 @@ should not be waiting". The scope below is what the build gives those words (app
 - R7 The reported failure, in order of precedence: a revocation, then the module whose call stopped
   the ledger, then the plain failure earliest in plan order.
 - R8 Unchanged: CP-8 runs last and alone; retained plans and host mode run one at a time.
+- R9 Resume reuses every accepted module of the stopped run whose own upstream is also reused, and
+  runs the rest (D1085). With modules overlapping, accepted modules can come after the one that
+  failed. A withdrawn Signal item in any reused answer still refuses the Resume.
 
 ## Supersedes
 
