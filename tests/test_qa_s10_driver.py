@@ -103,7 +103,66 @@ def test_s3_reads_the_scored_attempts_own_method_checks(tmp_path):
     run = tmp_path / "run"
     shutil.copytree(Path(__file__).parent / "fixtures/qa_root_cause/scan/run", run)
     before = scan.scan_run(run)["CP-2"]["S3_method_checks"]
+    # the scored attempt's own file really was read (four checks), not nothing
+    assert before == {
+        "agreed_by_value": 1,
+        "agreed_presence_only": 1,
+        "not_calculable": 1,
+        "not_checked": 1,
+    }
     own = next(run.glob("requests/CP-2/*/*.method-checks.json"))
     stray = own.with_name("9.method-checks.json")
     stray.write_text(json.dumps({"checks": [{"status": "not checked"}]}), encoding="utf-8")
     assert scan.scan_run(run)["CP-2"]["S3_method_checks"] == before
+
+
+@pytest.mark.parametrize(
+    ("shell", "notice"),
+    [
+        ("cp - .tmp/out; cat input-11/a.p{01,02}.md", "cp: -: Operation not permitted"),
+        ("ls -; cat input-11/a.p{01,02}.md", "ls: -: Operation not permitted"),
+        ("cat input-11/a.p{01,02}.md | ls -", "cat: -: Operation not permitted"),
+        ("cat input-11/a.p{01,02}.md | diff -u a b", "diff: -: Operation not permitted"),
+        (
+            "diff -u - .tmp/answer.md; cat input-11/a.p{01,02}.md",
+            "diff: -: Operation not permitted",
+        ),
+        ("cat input-11/a.p{01,02}.md | cat '-'", "cat: -: Operation not permitted"),
+        ("cat input-11/a.p{01,02}.md | cat > -", "cat: -: Operation not permitted"),
+    ],
+)
+def test_dash_notice_without_a_pipe_into_that_tool_still_fails(tmp_path, shell, notice):
+    result, _ = _run(tmp_path, notice + "\n", shell)
+    assert result.returncode == 2, output(result)
+
+
+def test_dash_notice_accepted_for_a_later_pipe_stage(tmp_path):
+    shell = "cat input-11/a.p{01,02}.md | sort | diff -u - .tmp/answer.md"
+    result, _ = _run(tmp_path, "diff: -: Operation not permitted\n", shell)
+    assert result.returncode == 0, output(result)
+
+
+@pytest.mark.parametrize("token", ["//proc/self/fd/3", "/tmp/../proc/self/fd/3", "//dev/fd/3"])
+def test_proc_and_dev_fd_are_refused_after_normalising(tmp_path, monkeypatch, token):
+    from pathlib import Path
+
+    from tools.host_codex_driver import _allowed_absolute
+
+    monkeypatch.setattr(Path, "resolve", lambda self: tmp_path / "a.md")
+    assert not _allowed_absolute(token, tmp_path)
+
+
+def test_a_repeated_approved_preset_modules_still_names_the_earlier_cp8():
+    from tools.host_codex_driver import _launcher_options
+
+    with pytest.raises(ValueError, match="--prior none"):
+        _launcher_options(
+            [
+                "--config",
+                "host",
+                "--approved-preset-modules",
+                "CP-8",
+                "--approved-preset-modules",
+                "CP-1",
+            ]
+        )

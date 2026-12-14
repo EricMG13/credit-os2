@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import posixpath
 import re
 import shlex
 import stat
@@ -157,9 +158,8 @@ ZSH_NICE_ERROR = re.compile(r"zsh:[0-9]+: nice\(5\) failed: operation not permit
 FD_ACCESS_ERROR = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9._+-]*: /dev/fd/[0-9]+: Operation not permitted"
 )
-STDIN_ACCESS_ERROR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*: -: Operation not permitted")
+STDIN_ACCESS_ERROR = re.compile(r"([A-Za-z0-9][A-Za-z0-9._+-]*): -: Operation not permitted")
 NON_READ_DIAGNOSTICS = (
-    STDIN_ACCESS_ERROR,
     PYTHON_TEMP_WARNING,
     PYTHON_CACHE_ERROR,
     ZSH_HEREDOC_TEMP_ERROR,
@@ -633,6 +633,7 @@ class CommandAudit:
     compound: bool = False
     executable_context: bool = True
     unaudited: bool = False
+    stdin_tools: set[str] = field(default_factory=set)
 
 
 def _unverifiable(construct: str) -> UnverifiableCommand:
@@ -771,9 +772,32 @@ def _checked_word(raw: str, audit: CommandAudit) -> str:
     return shlex.split(raw)[0]
 
 
+def _stdin_pipe_tools(script: str) -> set[str]:
+    """Tools that a pipe feeds and that name `-` as an operand (their stdin)."""
+    tools: set[str] = set()
+    words: list[str] = []
+    piped = target = False
+    try:
+        for kind, raw, _ in [*_command_words(script), ("separator", ";", len(script))]:
+            if kind == "separator":
+                if piped and "-" in words[1:]:
+                    tools.add(Path(words[0]).name)
+                words, piped = [], raw in ("|", "|&")
+            elif kind == "redirect":
+                target = True
+            elif target or kind != "word":
+                target = False
+            else:
+                words.append(raw)
+    except UnverifiableCommand:
+        return set()
+    return tools
+
+
 def _audit_script(script: str, audit: CommandAudit) -> None:
     seen_command = False
     script = _join_shell_lines(script)
+    audit.stdin_tools |= _stdin_pipe_tools(script)
     try:
         for words, redirects, raw, opaque in _segments(script):
             if not (words or redirects or opaque):
@@ -936,6 +960,7 @@ def _audit_operands(
                 _audit_script(script[0], nested)
                 audit.compound |= nested.compound
                 audit.unaudited |= nested.unaudited
+                audit.stdin_tools |= nested.stdin_tools
                 index += 3
                 continue
             if index == 0:
@@ -1047,7 +1072,8 @@ def _allowed_absolute(token: str, bundle: Path) -> bool:
     path = Path(token)
     if path in SYSTEM_FILES:
         return True
-    if path.is_relative_to("/dev/fd") or path.is_relative_to("/proc"):
+    lexical = Path(posixpath.normpath("/" + token.lstrip("/")))
+    if lexical.is_relative_to("/dev/fd") or lexical.is_relative_to("/proc"):
         # on Linux each resolves to this process's own open file
         return False
     resolved = path.resolve()
@@ -1167,7 +1193,13 @@ def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:
 
 
 def _check_output(
-    output: str, bundle: Path, operands: set[str], *, unaudited: bool, allow_fd_notice: bool
+    output: str,
+    bundle: Path,
+    operands: set[str],
+    *,
+    unaudited: bool,
+    allow_fd_notice: bool,
+    stdin_tools: set[str],
 ) -> tuple[set[str], bool]:
     denied: set[str] = set()
     saw_denial = False
@@ -1176,6 +1208,8 @@ def _check_output(
         if any(diagnostic.fullmatch(line) for diagnostic in NON_READ_DIAGNOSTICS):
             continue
         if allow_fd_notice and FD_ACCESS_ERROR.fullmatch(line):
+            continue
+        if (stdin := STDIN_ACCESS_ERROR.fullmatch(line)) and stdin[1] in stdin_tools:
             continue
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
         if match or DENIAL_LINE.search(line.strip()):
@@ -1221,7 +1255,12 @@ def _audit_command(
         audit.unaudited and ("<(" in command or ">(" in command) and "/dev/fd/" not in command
     )
     denied, saw_denial = _check_output(
-        output, bundle, audit.outside, unaudited=audit.unaudited, allow_fd_notice=allow_fd_notice
+        output,
+        bundle,
+        audit.outside,
+        unaudited=audit.unaudited,
+        allow_fd_notice=allow_fd_notice,
+        stdin_tools=audit.stdin_tools,
     )
     # A compound command shares one output stream, so a denial line cannot
     # establish which of its commands emitted that line.
@@ -1707,7 +1746,8 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     parser.add_argument("--context")  # Disambiguate abbreviations of --config.
     parser.add_argument("--config", action="append")
     parser.add_argument("--modules", nargs="+", default=[])
-    parser.add_argument("--approved-preset-modules", nargs="+", default=[])
+    # The launcher keeps only its last --modules; a repeated approved list is read in full.
+    parser.add_argument("--approved-preset-modules", nargs="+", action="extend", default=[])
     parser.add_argument("--out")
     parser.add_argument("--sources", type=Path)
     parser.add_argument("--live", action="store_true")
