@@ -2,6 +2,7 @@
 
 import pytest
 
+from deploy_workflow.owners import cpos_forecast
 from tests.test_qa_s6_facilities import MATURITY, _block, _cp1, _facility
 from tests.test_qa_s6_facility_rows import (
     DEBT_HEADER,
@@ -91,25 +92,34 @@ def test_rate_with_five_significant_decimal_places_cannot_settle_the_rate():
     )
 
 
-def test_balance_and_undrawn_refusals_give_the_basis_only_for_undrawn():
+def test_balance_correction_gives_no_undrawn_figure_to_copy():
+    """D1010: the row's 30 (commitment 50 less drawn 20) is never offered as the undrawn to
+    write. Undrawn 5 is below it and CP-1 does not print 5 here, so the answer is asked for the
+    amount CP-1 gives (null allowed), after the balance's own correction."""
     cp1 = _cp1() + _register(LATEST)
+    assert not cpos_forecast._printed(cp1, "5")
     with pytest.raises(ValueError) as refused:
         _files(_answer(balance=45, undrawn=5), cp1)
     assert str(refused.value) == (
         "CP-2G: facility North Revolver balance 45 disagrees with its CP-1 debt row: "
         "write balance as 20; "
-        "facility North Revolver undrawn 5 disagrees with its CP-1 debt row: "
-        "write undrawn as 30 (commitment less drawn, before letters of credit)"
+        "facility North Revolver undrawn 5 is not printed in CP-1. Write the amount CP-1 gives "
+        "as available for this facility, after letters of credit and other limits, or null if "
+        "it gives none or base undrawn does not count the facility."
     )
 
 
-def test_undrawn_expiring_revolver_gets_its_stated_commitment_as_the_correction():
+def test_undrawn_expiring_revolver_below_its_row_must_be_printed():
+    """D1010: row 40 (commitment 40, nothing drawn); the stated 30 is lower and CP-1 prints no 30,
+    so it is refused as not printed, with no 'write undrawn as 40' correction."""
     cp1 = _cp1() + _register("| North Revolver | USD | 0 | 0 | 40 | 4.00% | - | - |")
+    assert not cpos_forecast._printed(cp1, "30")
     with pytest.raises(ValueError) as refused:
         _files(_answer(balance=0, undrawn=30, treatment="expires"), cp1)
     assert str(refused.value) == (
-        "CP-2G: facility North Revolver undrawn 30 disagrees with its CP-1 debt row: "
-        "write undrawn as 40 (commitment less drawn, before letters of credit)"
+        "CP-2G: facility North Revolver undrawn 30 is not printed in CP-1. Write the amount CP-1 "
+        "gives as available for this facility, after letters of credit and other limits, or "
+        "null if it gives none or base undrawn does not count the facility."
     )
 
 

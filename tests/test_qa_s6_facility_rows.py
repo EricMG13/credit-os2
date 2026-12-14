@@ -85,7 +85,9 @@ def _row_limits(exact):
 @pytest.mark.parametrize(
     ("text", "terms"),
     [
-        (_answer(45, 5), (("balance", "45", "20"), ("undrawn", "5", "30"))),
+        # D1010: undrawn 5 is below the row's 30 but CP-1 prints 5 (the FY2024 row), so only the
+        # balance is refused.
+        (_answer(45, 5), (("balance", "45", "20"),)),
         (_answer(45, 30), (("balance", "45", "20"),)),
         (_answer(rate="7.00"), (("fixed_rate_pct", "7.00", "4.00"),)),
     ],
@@ -106,8 +108,7 @@ def test_prior_year_and_other_instrument_terms_are_refused(tmp_path: Path, text,
                 f"{field} {written}{suffix} disagrees with its CP-1 debt row: "
                 f"write {field} as {expected}{suffix}"
             ) in message
-        if len(terms) == 2:
-            assert "commitment less drawn" in message and "before letters of credit" in message
+        assert "undrawn" not in message
 
 
 @pytest.mark.parametrize(
@@ -140,16 +141,20 @@ def test_undrawn_is_derived_even_when_not_printed(treatment, closing, undrawn):
             1,
             "0 | 0 | 0",
             (
-                "undrawn 30 is unsupported because its CP-1 debt row shows nothing undrawn: "
-                "leave the facility out"
+                # D1010: the stated 30 is above a row with nothing undrawn: the above-the-row
+                # refusal covers it; "shows nothing undrawn: leave the facility out" is gone.
+                "undrawn 30 is more than its commitment less drawn, 0, in CP-1's debt table. "
+                "Write the amount CP-1 gives as available for this facility, after letters of "
+                "credit and other limits, or null if it gives none or base undrawn does not "
+                "count the facility."
             ),
         ),
         (
             1,
             "20 | 20 | 20",
-            (
-                "balance 0 disagrees with its CP-1 debt row: write balance as 20, "
-                "undrawn as 0 and state `repaid` or `refinanced`"
+            (  # D1010: the balance is asked for; the undrawn part of the correction is gone
+                "balance 0 disagrees with its CP-1 debt row: write balance as 20 and state "
+                "`repaid` or `refinanced`: `expires` is only for a facility with nothing drawn"
             ),
         ),
         (
@@ -514,7 +519,6 @@ def test_rate_type_without_a_row_rate_leaves_a_gap(rate_type):
     ("terms", "text", "gap"),
     [
         ("-20 | 50 | 4% | - | -", _answer(), "balance and undrawn amount"),
-        ("20 | 10 | 4% | - | -", _answer(), "undrawn amount"),
         ("20 | 50 | -5.00% | - | -", _answer(), "fixed rate"),
         ("20 | 50 | Prime - 0.25% | -25 | 50", _floating(), "spread"),
         ("20 | 50 | SOFR + 3.25% | -25 | 50", _floating(), "spread"),
@@ -523,7 +527,6 @@ def test_rate_type_without_a_row_rate_leaves_a_gap(rate_type):
     ],
     ids=[
         "negative-drawn",
-        "overdrawn",
         "negative-fixed",
         "negative-spread",
         "negative-bps-beats-coupon",
@@ -539,6 +542,22 @@ def test_unusable_debt_row_figures_are_gaps(terms, text, gap):
     )
     (line,) = _row_limits(_exact(text, cp1))
     assert f"its {gap} could not be checked against" in line
+
+
+def test_overdrawn_row_has_a_floor_of_zero_not_a_gap():
+    """D1010: drawn 20 on commitment 10 gives commitment less drawn -10, floored at 0.
+    Undrawn 30 is above it (refused); 0 and null are accepted with no undrawn gap."""
+    cp1 = _cp1(extra=(20, 30)) + _register(f"| {NAME} | USD | 90 | 20 | 10 | 4% | - | - |")
+    with pytest.raises(ValueError) as refused:
+        _files(_answer(), cp1)
+    assert str(refused.value) == (
+        "CP-2G: facility North Revolver undrawn 30 is more than its commitment less drawn, 0, "
+        "in CP-1's debt table. Write the amount CP-1 gives as available for this facility, "
+        "after letters of credit and other limits, or null if it gives none or base undrawn "
+        "does not count the facility."
+    )
+    for undrawn in (0, None):
+        assert _row_limits(_exact(_answer(undrawn=undrawn), cp1)) == []
 
 
 @pytest.mark.parametrize(
@@ -647,7 +666,11 @@ def test_amounts_compared_before_scaling():
         (
             _answer(undrawn=60),
             _cp1(extra=(60,)) + PRINTED_RATE,
-            "stated facility undrawn amounts total 60",
+            # D1010: the total message's new opening still gets the facility advice
+            (
+                "the facilities that leave have undrawn amounts totalling 60, more than base "
+                "undrawn 50"
+            ),
         ),
     ],
 )
