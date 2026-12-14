@@ -86,7 +86,7 @@ def limitations(handoff: str) -> list[str]:
         if not line or line.casefold().startswith("basis:"):
             starts_item, in_table = True, False
             continue
-        in_table = in_table or bool(_DIVIDER.fullmatch(line))
+        in_table = not _ITEM.match(line) and (in_table or bool(_DIVIDER.fullmatch(line)))
         row = line.startswith("|") or (in_table and bool(_CELL.search(line)))
         if starts_item or _ITEM.match(line) or row:
             items.append(_ITEM.sub(r"\1", line))

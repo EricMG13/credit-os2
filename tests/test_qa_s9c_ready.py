@@ -304,6 +304,16 @@ def test_a_limitations_table_row_is_a_limitation_with_or_without_outer_pipes(tab
     assert _major("Cash was flat.", "Cash was flat", table) == ()
 
 
+def test_a_bullet_right_after_a_limitations_table_ends_the_table():
+    bullet = "The debt figures are unverified:\n  Net debt | $2,000m | $2,100m"
+    table = f"| Area | Gap |\n| --- | --- |\n| Leases | Not disclosed. |\n- {bullet}"
+    row = r"Net debt \| $2,000m \| $2,100m"
+    assert _major("| Net debt | $2,000m | $2,100m |", row, table) == ()
+    whole = f"The debt figures are unverified: {row}"
+    (issue,) = _major(bullet, whole, table)
+    assert "quotes a limitation the audited module declared" in issue
+
+
 def test_rows_that_share_a_number_and_a_wrong_quote_are_each_named():
     row = "| 1 | Major | A fault. | Cash fell |"
     head = "| # | Severity | Finding | Quoted text |\n| --- | --- | --- | --- |"
