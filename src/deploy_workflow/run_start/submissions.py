@@ -2566,7 +2566,7 @@ def _collect_accepted_prefix(
             MappingProxyType(supplied),
             1,
             (),
-            accepted=MappingProxyType(dict(accepted_bytes)),
+            accepted=cpos.check_reads(prepared.ordered, producers, accepted_bytes, module_id),
             prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
         )
         if cpos._checked_handoff(
