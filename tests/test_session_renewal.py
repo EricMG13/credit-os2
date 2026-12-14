@@ -234,8 +234,16 @@ def test_a_post_that_is_not_one_of_the_four_is_renewed(server: Server, accounts_
     "path", ["/auth/sign-out", "/auth/sign-in", "/auth/invite", "/auth/accounts/999/disable"]
 )
 def test_a_post_that_replaces_or_ends_the_session_is_never_extended_or_renewed(
-    server: Server, accounts_dir: Path, path: str
+    server: Server, accounts_dir: Path, path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    calls: list[str] = []
+    real = sessions.refresh
+
+    def watched(*args: Any, **kwargs: Any) -> bool:
+        calls.append(path)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sessions, "refresh", watched)
     token = stale(accounts_dir, "admin" if path.endswith("/disable") else "reader")
     before = row_of(accounts_dir, token)
     status, headers, _ = ask(server, token, path, "POST", extra={"Sec-Fetch-Site": "same-origin"})
@@ -243,6 +251,7 @@ def test_a_post_that_replaces_or_ends_the_session_is_never_extended_or_renewed(
     assert not [c for c in session_cookies(headers) if c.startswith(f"{NAME}={token}")]
     after = row_of(accounts_dir, token)
     assert after is None or after == before  # a real sign-out deletes the row; none extends it
+    assert calls == []  # the gate did not even try: sign-out would delete the row first
 
 
 @pytest.mark.parametrize("header", ["Set-Cookie", "set-cookie"])
