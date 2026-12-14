@@ -1,5 +1,6 @@
 import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
+import { Expanding } from "@/components/kit/Expanding";
 import { GapPanel } from "@/components/gap/GapPanel";
 import { sourceCitationNote, sourceFileLinks } from "./sourceFiles";
 import { Fragment, type ReactNode } from "react";
@@ -1330,13 +1331,12 @@ function BottomLineContinuation({
   }
   if (section.blocks.length < 2) return null;
   return (
-    <details className="motion-none rounded-lg border border-border-hairline bg-surface-card px-5 py-3">
-      <summary className="cursor-pointer font-medium">
-        {overviewLabel ?? (entry.output.module === "CP-1B" ? "Earnings view" : "Credit view")},
-        continued
-      </summary>
+    <Expanding
+      className="rounded-lg border border-border-hairline bg-surface-card px-5 py-3"
+      summary={`${overviewLabel ?? (entry.output.module === "CP-1B" ? "Earnings view" : "Credit view")}, continued`}
+    >
       <div className="mt-3 grid gap-3">{followingParagraphs(section, entry, folder, pathway)}</div>
-    </details>
+    </Expanding>
   );
 }
 
@@ -1459,14 +1459,12 @@ function FindingsTraceHost({
   return (
     <RunContext.Provider value={run}>
       <FindingsTraceOpener.Provider value={openerId}>{children}</FindingsTraceOpener.Provider>
-      {trace && (
-        <TraceDrawer
-          trace={trace}
-          evidenceHref={evidenceHref(folder, trace.evidenceItem)}
-          isOpen
-          onClose={close}
-        />
-      )}
+      <TraceDrawer
+        trace={trace ?? null}
+        evidenceHref={trace ? evidenceHref(folder, trace.evidenceItem) : undefined}
+        isOpen={Boolean(trace)}
+        onClose={close}
+      />
     </RunContext.Provider>
   );
 }

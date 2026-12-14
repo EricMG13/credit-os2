@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { Expanding } from "@/components/kit/Expanding";
 import { temperatureMark, type CreditBands } from "@/utils/creditColour";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
@@ -155,7 +156,7 @@ export function MonitorLens({
       <MonitorKpiRow data={data} showRec={showRec} onTrace={onTrace} />
       {children}
       {(!noPairs || !noFactors) && (
-        <WorkbenchBentoRow>
+        <WorkbenchBentoRow stretch>
           {!noPairs && (
             <MonitorHeatmapCard
               rows={eligibleScope}
@@ -253,12 +254,13 @@ export function MonitorLens({
         />
       </WorkbenchBentoRow>
       {missing.length > 0 && (
-        <details className="justify-self-start text-small text-text-small-strong">
-          <summary className="cs-cov-flag inline-flex min-h-8 cursor-pointer items-center">
-            What's missing · {missing.length}
-          </summary>
+        <Expanding
+          className="justify-self-start text-small text-text-small-strong"
+          summary={`What's missing · ${String(missing.length)}`}
+          triggerClassName="cs-cov-flag inline-flex min-h-8 items-center rounded-[var(--cs-radius-chip)] px-1.5 text-caption text-text-small-strong"
+        >
           <p className="px-3 py-1">{missing.join(" · ")}</p>
-        </details>
+        </Expanding>
       )}
     </>
   );

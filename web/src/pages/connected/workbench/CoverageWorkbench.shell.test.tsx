@@ -117,7 +117,7 @@ it("takes the preloaded metadata, highlights the linked issuer and draws reader-
   expect(row).toHaveAttribute("aria-current", "true");
   expect(screen.getByText("1 issuer in scope")).toBeVisible();
   expect(screen.getByText(/2 unverified.*1 missing/)).toBeVisible();
-  expect(screen.getByText("RV Book loaded")).toBeVisible();
+  expect(screen.getByText("RV book loaded")).toBeVisible();
   expect(screen.getByText("Fundamental credit data is incomplete.")).toBeVisible();
   expect(container.textContent).not.toMatch(/\bCP-2\b|rev-1/);
   expect(fetcher.mock.calls[0]).toEqual([COVERAGE_META_ADDRESS, { cache: "no-store" }]);
@@ -317,7 +317,7 @@ it("refreshes tranche names before pinning and traces exact deltas", async () =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   render(<Coverage />);
   await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
-  click("Charts & Compare");
+  click("Charts & compare");
   fireEvent.click(screen.getByRole("tab", { name: "Side-by-Side Compare" }));
   set("Entity type", "instruments");
   for (const { key } of tranches) set("Add entity", key);

@@ -79,11 +79,11 @@ export function CapBandKey() {
   return (
     <p
       aria-hidden="true"
-      className="flex flex-wrap gap-x-3 gap-y-1 text-caption text-text-secondary"
+      className="flex flex-wrap gap-x-3 gap-y-1 text-caption font-normal text-text-small-strong"
     >
       {BAND_WORDS.map((words, index) => (
         <span key={words} className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-1.5 w-5 overflow-hidden rounded-ds-full border border-border-container bg-surface-subtle">
+          <span className="inline-block h-1 w-4 overflow-hidden rounded-ds-full bg-border-hairline">
             <span className={cx("block h-full w-3/4", BAND_FILL[(index + 1) as CapBandNumber])} />
           </span>
           {words}

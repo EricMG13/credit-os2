@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { periodPlace } from "../pages/connected/reportView";
 import { comparePeriodKeys, orderPeriods, parsePeriod, periodKey } from "./periodOrder";
 
 // The hand-written table shared with tests/test_period_order.py. Expected values come from it
@@ -25,7 +26,7 @@ const self = (label: string) => label;
 it("reads every kind of case from the shared table", () => {
   expect(cases.labels).toHaveLength(82);
   expect(cases.unparseable).toHaveLength(52);
-  expect(cases.orders).toHaveLength(14);
+  expect(cases.orders).toHaveLength(18);
 });
 
 describe("parsePeriod", () => {
@@ -106,6 +107,8 @@ describe("parsePeriod", () => {
       span: "year",
       priorYtd: false,
     });
+    expect(parsePeriod("Prior LTM")).toBeNull();
+    expect(periodPlace("Prior LTM")).toBeUndefined();
   });
 });
 
@@ -163,5 +166,11 @@ describe("comparePeriodKeys", () => {
     expect(comparePeriodKeys(key("FY2025E"), key("LTM"))).toBeGreaterThan(0);
     expect(comparePeriodKeys(key("FY 2024"), key("FY2024"))).toBe(0);
     expect(comparePeriodKeys(key("Q4 2024"), key("FY2024"))).toBeLessThan(0);
+  });
+
+  it("orders Prior LTM before LTM and forecasts", () => {
+    expect(comparePeriodKeys(key("Prior LTM"), key("LTM FY2025"))).toBeLessThan(0);
+    expect(comparePeriodKeys(key("LTM FY2025"), key("LTM"))).toBeLessThan(0);
+    expect(comparePeriodKeys(key("Prior LTM Sep 2025"), key("LTM Sep 2025"))).toBeLessThan(0);
   });
 });

@@ -21,12 +21,12 @@ const SOURCE_NOTE: Record<ReadinessSource, string> = {
  */
 function MetMark({ met }: { met: boolean }) {
   return (
-    <span className="inline-flex min-w-19 items-center gap-1.5 text-small font-medium text-text-secondary">
+    <span className="inline-flex items-center gap-1.5 text-small font-medium text-text-small-strong">
       <span
         aria-hidden="true"
         className={cx(
           "flex size-2.5 [&>svg]:size-full",
-          met ? "text-success-mark" : "text-text-tertiary",
+          met ? "text-success-mark" : "text-text-small-strong",
         )}
       >
         <StatusShape shape={met ? "filled circle" : "hollow square"} />
@@ -106,34 +106,39 @@ export function ReadinessRail({
         <h2 className="text-h4 font-medium text-text-primary">Readiness</h2>
         {showCap && (
           <div className="flex flex-col gap-1">
-            <p className="text-caption text-text-tertiary">{capTitle}</p>
+            <p className="text-caption text-text-small-strong">{capTitle}</p>
             {cap ? (
               <>
                 {/* On the review the sheet's own cost figure is the page's one metric. */}
                 <Figure className={cx(stagesInReview ? "text-h4" : "text-metric", "font-medium")}>
                   {cap}
                 </Figure>
-                <p className="text-small text-text-secondary">{`Cap · ${pathway}`}</p>
+                <p className="text-small text-text-small-strong">{`Cap · ${pathway}`}</p>
               </>
             ) : (
-              <p className="text-small text-text-secondary">Unavailable</p>
+              <p className="text-small text-text-small-strong">Unavailable</p>
             )}
           </div>
         )}
         <div className="flex flex-col gap-1">
-          <p id={needsId} className="text-caption text-text-tertiary">
+          <p id={needsId} className="text-caption text-text-small-strong">
             Before Submit
           </p>
           <ul aria-labelledby={needsId} className="flex flex-col divide-y divide-border-hairline">
             {rows.map((row) => (
-              <li key={row.label} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+              <li
+                key={row.label}
+                className="grid grid-cols-[5rem_minmax(0,1fr)] items-start gap-3 py-1.5"
+              >
                 <MetMark met={row.met} />
-                <span className="text-small font-medium text-text-primary">{row.label}</span>
-                {row.detail ? (
-                  <span className="ml-auto font-mono text-small text-text-secondary tabular-nums">
-                    {row.detail}
-                  </span>
-                ) : null}
+                <div className="flex min-w-0 flex-col wrap-anywhere">
+                  <span className="text-small font-medium text-text-primary">{row.label}</span>
+                  {row.detail && (
+                    <span className="text-caption text-text-small-strong tabular-nums">
+                      {row.detail}
+                    </span>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
@@ -146,7 +151,7 @@ export function ReadinessRail({
         title="Modules"
         className={cx("cs-ops-card gap-3 p-4 sm:p-5", stagesInReview && "max-xl:hidden")}
       >
-        <p className="text-caption text-text-secondary">{SOURCE_NOTE[source]}</p>
+        <p className="text-caption text-text-small-strong">{SOURCE_NOTE[source]}</p>
         <StagePipeline readiness={modules} label="Stages" />
       </Tile>
     </aside>

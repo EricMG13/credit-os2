@@ -11,7 +11,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -19,7 +19,13 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
-from deploy_workflow import credit_snapshot, credit_snapshot_workbook, http_base, library_index
+from deploy_workflow import (
+    credit_snapshot,
+    credit_snapshot_workbook,
+    http_base,
+    library_index,
+    recommendation_review,
+)
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio
@@ -28,6 +34,7 @@ from deploy_workflow.run_start.submissions import Refused as NoRunStore
 from . import artifacts
 
 SNAPSHOT = re.compile(r"/connected/deliverables/([^/]+)/credit-snapshot\.xlsx")
+REVIEW = re.compile(r"/connected/deliverables/([^/]+)/recommendation-review\.json")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _LOG = logging.getLogger(__name__)
 
@@ -308,3 +315,27 @@ def reply(
             "Cache-Control": "no-store",
         },
     )
+
+
+def review_reply(
+    match: re.Match[str],
+    layout: Layout,
+    folder_pattern: re.Pattern[str],
+    snapshot: dict[str, Any] | None,
+) -> http_base.Reply:
+    """The D666 cross-check; the reason it did not run names files, so it is logged, not sent."""
+    folder, _ = artifacts.admitted(match[1], folder_pattern, snapshot)
+    path = layout.engine / "runs" / folder
+    if not _plain_folder(path):
+        _LOG.warning("recommendation review refused for run %r: not a plain folder", folder)
+        raise http_base.refuse(404, "recommendation review unavailable")
+    result = recommendation_review.review_run(path)
+    body = {
+        "label": result.label,
+        "ran": result.ran,
+        "not_run": list(result.not_run),
+        "contradictions": [
+            {**asdict(c), "figures": list(c.figures)} for c in result.contradictions
+        ],
+    }
+    return http_base.Reply(200, body, {"Cache-Control": "no-store"})

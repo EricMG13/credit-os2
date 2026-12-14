@@ -697,7 +697,7 @@ focus row 3):
 
 ## Motion
 
-Four rules (ruling 6, amended 2026-12-11 and 2026-12-12: D598, D639, D643): only live run state and an in-flight data load (the Coverage updating bar, D706) loop; a layout or exit animation (a marker sliding to a new selection, an element leaving, rows changing order) may use Motion's default spring, with its slight overshoot, settled within 500 ms; anything else is a one-off transition of at most 200 ms on `cubic-bezier(.2,0,0,1)`, a staggered group included, start of the first to end of the last; numerals never animate. A numeral is a digit's own text: it never rolls, counts, scales or changes colour. A container holding figures (a row, tile or card) may move or fade as a whole. A value drawn as a shape (a bar's length) may change on Motion's default spring, settled within 500 ms (D703). A scroll-linked indicator moves only as the reader scrolls. All of it is off under `prefers-reduced-motion`: the stylesheet turns CSS animation and transition off, and the Motion provider (`web/src/motion/`) skips every script animation, fades included; a scroll-linked indicator is then not drawn or is static. In print every animated element is at rest and change marks are not drawn. Animation is CSS in the stylesheet, or script through `motion` and `@animate-ui/react` ([ruling](../rulings/2026-12-12-motion-dependencies.md)); no other animation library, and nothing that adds a style element to the page (`AnimatePresence mode="popLayout"`, view transitions, Animate UI Cursor).
+Four rules (ruling 6, amended 2026-12-11 and 2026-12-12: D598, D639, D643): only live run state and an in-flight data load (the Coverage updating bar, D706) loop; a layout or exit animation (a marker sliding to a new selection, an element leaving, rows changing order) may use a spring bounded at 0.5 s (D819), with its slight overshoot, settled within 500 ms; anything else is a one-off transition of at most 200 ms on `cubic-bezier(.2,0,0,1)`, a staggered group included, start of the first to end of the last; numerals never animate. A numeral is a digit's own text: it never rolls, counts, scales or changes colour. A container holding figures (a row, tile or card) may move or fade as a whole. A value drawn as a shape (a bar's length) may change on a spring bounded at 0.5 s (D703, D819), settled within 500 ms. A scroll-linked indicator moves only as the reader scrolls. All of it is off under `prefers-reduced-motion`: the stylesheet turns CSS animation and transition off, and the Motion provider (`web/src/motion/`) skips every script animation, fades included; a scroll-linked indicator is then not drawn or is static. In print every animated element is at rest and change marks are not drawn. Animation is CSS in the stylesheet, or script through `motion` and `@animate-ui/react` ([ruling](../rulings/2026-12-12-motion-dependencies.md)); no other animation library, and nothing that adds a style element to the page (`AnimatePresence mode="popLayout"`, view transitions, Animate UI Cursor).
 
 | Kind | Where | What moves | Timing |
 | :--- | :--- | :--- | :--- |
@@ -707,7 +707,9 @@ Four rules (ruling 6, amended 2026-12-11 and 2026-12-12: D598, D639, D643): only
 | One-off | Run progress bar | The fill eases to each new value | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Activity feed | A new entry rises 8px and fades in | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Pipeline node, run step marker | Fill, border and ring ease to the new state when it changes on an open page; hover and focus take effect at once; leaving them eases | 200ms, `cubic-bezier(.2,0,0,1)` |
-| One-off | Drawer, tabs, accordion | Opens, switches or expands; on the report, one tab underline slides to the new tab | Up to 200ms, `cubic-bezier(.2,0,0,1)` |
+| One-off | Drawer, tabs, accordion | Opens, switches or expands | Up to 200ms, `cubic-bezier(.2,0,0,1)` |
+| Layout | Selection marker: report tabs, underline tabs, segmented controls | One marker slides from the previous selection to the new one | Spring bounded at 0.5 s (D819), settled within 500ms |
+| One-off | Loading skeleton: Signal feed | Cross-fades to the content in the same space | Up to 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Expanding section | The content's height eases open and closed | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Shell rail | The overlay's width eases between 56 and 240px; the pinned slot snaps | 200ms, `cubic-bezier(.2,0,0,1)` |
 | One-off | Traced paragraph, row or figure | A quiet tint eases in while its sources drawer is open, and clears when it closes | 200ms, `cubic-bezier(.2,0,0,1)` |
@@ -718,6 +720,10 @@ and focus change state at once, with two exceptions: the shell rail, whose width
 (owner, 2026-12-12, D618), and a moving highlight, where one highlight may slide to the hovered or
 focused item within 200ms (screener and summary rows, command palette, shell rail items; owner,
 2026-12-12, "strong fits").
+
+`kit/Expanding.tsx` provides `ExpandingPanel` for expanding sections (S3a).
+`web/src/motion/CrossFade.tsx` handles view swaps (S16a).
+Motion PR size gates count non-key build lines separately from answer keys (D836).
 
 ## Rulings
 
@@ -731,7 +737,7 @@ The owner ruled on this system at review 1; [decision 0003](../decisions/0003-de
 - **One primitive library:** React Aria. No Radix, no Base UI. Animate UI is imported only as its React Aria variants and its library-free effects.
 - **React Bits:** nothing is taken from it; count-up is removed and no numeral animates.
 - **Icons** come through the npm package only.
-- **Motion:** loops for live run state only; Motion's default spring for layout and exit; one-off transitions up to 200 ms for the rest; all off under reduced motion (§Motion).
+- **Motion:** loops for live run state only; a spring bounded at 0.5 s (D819) for layout and exit; one-off transitions up to 200 ms for the rest; all off under reduced motion (§Motion).
 - **Logo:** the predecessor's symbol file is committed at D2a.
 - **Source look:** source components copy their source page's design.
 

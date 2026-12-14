@@ -254,21 +254,33 @@ it("lists this issuer’s runs and compares the pinned prior on the current repo
     sameName: { ...prior, folder: "different-issuer", issuerKey: "other", asOf: "2025-09-30" },
   });
   open("#overview", snap);
+  const toggle = await screen.findByRole("navigation", { name: "Runs of this issuer" });
+  const runLinks = within(toggle).getAllByRole("link");
+  expect(runLinks.map((link) => link.getAttribute("href"))).toEqual([
+    "/report/acme#overview",
+    "/report/acme-old#overview",
+    "/report/history-run#overview",
+  ]);
+  expect(runLinks[0]).toHaveAccessibleName(
+    "Full credit assessment, 31 Mar 2026, Finished · This run",
+  );
+  expect(runLinks[0]).toHaveTextContent(/Full.*(?:Mar-26|31 Mar 2026)/u);
+  expect(runLinks[0]).toHaveAttribute("aria-current", "page");
+  expect(runLinks[1]).toHaveAccessibleName("Lite credit assessment, 31 Mar 2025, Finished");
+  expect(runLinks[1]).toHaveTextContent(/Lite.*(?:Mar-25|31 Mar 2025)/u);
+  expect(runLinks[2]).toHaveAccessibleName("Lite credit assessment, 31 Mar 2024, Finished");
+  expect(runLinks[2]).toHaveTextContent(/Lite.*(?:Mar-24|31 Mar 2024)/u);
   const trigger = await screen.findByRole("button", { name: "Switch run: Full · Mar-26" });
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
-  const runItems = within(menu).getAllByRole("menuitem", { name: /credit assessment/ });
-  expect(runItems.map((item) => [item.getAttribute("href"), item.textContent])).toEqual([
-    ["/report/acme#overview", "Full credit assessment31 Mar 2026Finished · This run"],
-    ["/report/acme-old#overview", "Lite credit assessment31 Mar 2025Finished"],
-    ["/report/history-run#overview", "Lite credit assessment31 Mar 2024Finished"],
-  ]);
-  expect(within(menu).getByRole("menuitem", { name: "All runs of this issuer" })).toHaveAttribute(
-    "href",
-    "#history",
-  );
-  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Compare with…" }), {
+  expect(within(menu).queryByText("Published runs")).toBeNull();
+  const actions = within(menu).getByRole("group", { name: "Run actions" });
+  expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+  expect(
+    within(actions).getByRole("menuitem", { name: "All runs of this issuer" }),
+  ).toHaveAttribute("href", "#history");
+  fireEvent.keyDown(within(actions).getByRole("menuitem", { name: "Compare with…" }), {
     key: "ArrowRight",
   });
   const compare = await screen.findByRole("menu", { name: /Compare with/ });
@@ -282,11 +294,15 @@ it("lists this issuer’s runs and compares the pinned prior on the current repo
 
 it("keeps run navigation available when no comparison was published", async () => {
   open("#overview");
+  const toggle = await screen.findByRole("navigation", { name: "Runs of this issuer" });
+  expect(within(toggle).getAllByRole("link", { name: /Full credit assessment/ })).toHaveLength(2);
   const trigger = await screen.findByRole("button", { name: "Switch run: Full · Mar-26" });
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
   expect(within(menu).queryByRole("menuitem", { name: "Compare with…" })).toBeNull();
-  expect(within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ })).toHaveLength(2);
+  expect(within(menu).getAllByRole("menuitem")).toEqual([
+    within(menu).getByRole("menuitem", { name: "All runs of this issuer" }),
+  ]);
 });
 
 it("draws the sections as page tabs, Calendar included and current where open", async () => {

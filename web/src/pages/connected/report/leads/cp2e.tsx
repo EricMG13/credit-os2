@@ -424,7 +424,7 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "currency-strengthening",
-    size: "chart",
+    size: "table",
     title: "Foreign-currency strengthening",
     label: "Currency shocks",
     read: (lead) => {
@@ -445,7 +445,7 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "currency-share",
-    size: "chart",
+    size: "table",
     title: "Foreign-currency share",
     label: "Currency share",
     read: (lead) => {
@@ -490,14 +490,14 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "hedge-dates",
-    size: "list",
+    size: "table",
     title: "Hedge dates",
     label: "Hedge dates",
-    read: (lead) => datedSlot(lead, "Hedges", "Hedge dates"),
+    read: (lead) => datedSlot(lead, "Hedges", "Hedge dates", true),
   },
   {
     id: "macro-and-hedging-view",
-    size: "prose",
+    size: "table",
     title: "Macro and hedging view",
     label: "Macro and hedging view",
     read: (lead) =>

@@ -47,7 +47,7 @@ function drawingProse(lead: LeadProps, headings: string[]) {
 const businessSlots: readonly ModuleSlot[] = [
   {
     id: "revenue-mix",
-    size: "chart",
+    size: "table",
     title: "Revenue mix",
     label: "Revenue mix",
     read: (lead) => {
@@ -63,7 +63,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "corporate-structure",
-    size: "chart",
+    size: "table",
     title: "Corporate and debt structure",
     label: "Structure",
     read: (lead) => {
@@ -84,7 +84,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "capital-allocation",
-    size: "chart",
+    size: "table",
     title: "Capital allocation",
     label: "Capital allocation",
     read: (lead) => {
@@ -108,7 +108,7 @@ const businessSlots: readonly ModuleSlot[] = [
   },
   {
     id: "operating-model",
-    size: "chart",
+    size: "table",
     title: "Operating model to credit",
     label: "Operating model",
     read: (lead) => {

@@ -47,7 +47,7 @@ const FALLEN = {
 } as const;
 const fallInk = (tone: MarkTone) => (tone === "worse" || tone === "better" ? tone : "neutral");
 
-const TICK = "fill-text-tertiary font-mono";
+const TICK = "fill-text-small-strong font-mono";
 const GRID = "stroke-border-hairline";
 const PRIOR_RING = "fill-surface-card stroke-chart-3";
 const GAP_RING = "fill-none stroke-border-gap";
@@ -250,7 +250,7 @@ export function Slope({
         />
       ))}
       {layout.periods.map((period) => (
-        <Label key={period.text} label={period} size={TEXT} className="fill-text-tertiary" />
+        <Label key={period.text} label={period} size={TEXT} className="fill-text-small-strong" />
       ))}
     </svg>
   );

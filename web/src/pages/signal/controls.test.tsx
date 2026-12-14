@@ -3,8 +3,10 @@
 // lists (main For you: top corvane, tessaly, halvorsen, brightwell; latest corvane, tessaly,
 // brightwell, halvorsen; waiting oakhaven, pellant, brightwell-clearance, oakhaven-affirm; older
 // lenmark, karsten).
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
+import { FeedControls } from "./FeedControls";
+import { RunChangesRail } from "./RunChangesRail";
 import { show } from "./test-helpers";
 
 /** A copy of the fixture slice with scene `id`'s freshness replaced. */
@@ -49,6 +51,191 @@ const tab = (name: string) => screen.getByRole("tab", { name });
 const search = () => screen.getByRole("textbox", { name: "Search stories" });
 const type = (value: string) => fireEvent.change(search(), { target: { value } });
 
+describe("Signal selection indicators", () => {
+  const pressedFilterClasses = [
+    "border-pastel-blue-ink",
+    "bg-surface-selected",
+    "text-text-primary",
+    "inset-ring-1",
+    "inset-ring-pastel-blue-ink",
+    "forced-colors:border-dashed",
+  ];
+
+  it("moves the persistent market filter indicator with the pressed market", () => {
+    show("/signal/main/feed/for-you");
+    const group = within(screen.getByRole("group", { name: "Market filter" }));
+    const all = group.getByRole("button", { name: "All markets", pressed: true });
+    const clos = group.getByRole("button", { name: "CLOs", pressed: false });
+    expect.soft(all).toHaveClass(...pressedFilterClasses);
+    expect.soft(all).not.toHaveClass("border-border-control");
+    expect(clos).toHaveClass("border-border-control", "bg-surface-card", "text-text-small-strong");
+    expect(clos).not.toHaveClass("border-pastel-blue-ink");
+    expect(clos).not.toHaveClass("inset-ring-pastel-blue-ink");
+    fireEvent.click(clos);
+    expect(clos).toHaveAttribute("aria-pressed", "true");
+    expect.soft(clos).toHaveClass(...pressedFilterClasses);
+    expect.soft(clos).not.toHaveClass("border-border-control");
+    expect(all).toHaveAttribute("aria-pressed", "false");
+    expect(all).toHaveClass("border-border-control");
+    expect.soft(all).not.toHaveClass("border-pastel-blue-ink");
+  });
+
+  it("gives the selected story order a thicker border in every color mode", () => {
+    show("/signal/main/feed/for-you");
+    const order = within(screen.getByRole("radiogroup", { name: "Order of stories" }));
+    const top = order.getByRole("radio", { name: "Top" });
+    const latest = order.getByRole("radio", { name: "Latest" });
+    for (const radio of [top, latest]) {
+      expect
+        .soft(radio)
+        .toHaveClass(
+          "selected:z-1",
+          "selected:bg-surface-selected",
+          "selected:text-text-primary",
+          "selected:before:border-2",
+          "not-forced-colors:selected:before:border-pastel-blue-ink",
+          "forced-colors:selected:before:border-[Highlight]",
+          "forced-colors:selected:before:[forced-color-adjust:none]",
+        );
+      expect.soft(radio).not.toHaveClass("selected:bg-primary_hover");
+    }
+    expect(top).toHaveAttribute("data-selected", "true");
+    fireEvent.click(latest);
+    expect(top).not.toHaveAttribute("data-selected");
+    expect(latest).toHaveAttribute("data-selected", "true");
+  });
+
+  it("uses the selected story kind's brand text and moves the motion marker", () => {
+    show("/signal/main/feed/for-you");
+    const all = screen.getByRole("tab", { name: "All", selected: true });
+    const news = screen.getByRole("tab", { name: "News", selected: false });
+    expect.soft(all).toHaveClass("text-brand-secondary");
+    expect.soft(all).not.toHaveClass("text-text-small-strong");
+    expect(all.querySelector("[data-motion]")).not.toBeNull();
+    expect(news).toHaveClass("text-text-small-strong");
+    expect(news).not.toHaveClass("text-brand-secondary");
+    fireEvent.click(news);
+    expect(news).toHaveAttribute("aria-selected", "true");
+    expect.soft(news).toHaveClass("text-brand-secondary");
+    expect.soft(news).not.toHaveClass("text-text-small-strong");
+    expect(news.querySelector("[data-motion]")).not.toBeNull();
+    expect(all).toHaveClass("text-text-small-strong");
+    expect(all).not.toHaveClass("text-brand-secondary");
+  });
+
+  it("marks pressed reading controls and moves the leading edge with the selected story", () => {
+    show("/signal/main/feed/for-you");
+    const split = screen.getByRole("button", { name: "Split pane", pressed: false });
+    expect(split).toHaveClass("border-border-control");
+    expect(split).not.toHaveClass(
+      "border-pastel-blue-ink",
+      "inset-ring-1",
+      "inset-ring-pastel-blue-ink",
+    );
+    fireEvent.click(split);
+    expect(split).toHaveAttribute("aria-pressed", "true");
+    expect.soft(split).toHaveClass(...pressedFilterClasses);
+    expect.soft(split).not.toHaveClass("border-border-control");
+
+    const previews = screen.getByRole("button", { name: "Show article previews", pressed: false });
+    expect(previews).toHaveClass("border-border-control");
+    expect(previews).not.toHaveClass(
+      "border-pastel-blue-ink",
+      "inset-ring-1",
+      "inset-ring-pastel-blue-ink",
+    );
+    fireEvent.click(previews);
+    expect(previews).toHaveAttribute("aria-pressed", "true");
+    expect.soft(previews).toHaveClass(...pressedFilterClasses);
+    expect.soft(previews).not.toHaveClass("border-border-control");
+
+    const list = within(screen.getByRole("region", { name: "Updates list" }));
+    const first = list.getByRole("button", { name: new RegExp(CORVANE), pressed: true });
+    const next = list.getByRole("button", { name: new RegExp(TESSALY), pressed: false });
+    expect.soft(first).toHaveClass("bg-surface-selected", "border-s-2", "border-s-pastel-blue-ink");
+    expect(next).not.toHaveClass("border-s-pastel-blue-ink");
+    fireEvent.click(next);
+    expect(first).toHaveAttribute("aria-pressed", "false");
+    expect(first).not.toHaveClass("border-s-pastel-blue-ink");
+    expect(next).toHaveAttribute("aria-pressed", "true");
+    expect(next).toHaveClass("bg-surface-selected", "border-s-pastel-blue-ink");
+  });
+
+  it("shows a persistent indicator on the pressed covenant quick filter", () => {
+    render(
+      <RunChangesRail
+        items={[]}
+        filters={[{ id: "tight_headroom", label: "Tight headroom", issuerKeys: ["halvorsen"] }]}
+        selected="tight_headroom"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const tight = screen.getByRole("button", { name: "Tight headroom", pressed: true });
+    expect.soft(tight).toHaveClass(...pressedFilterClasses);
+    expect.soft(tight).not.toHaveClass("border-border-control");
+    const all = screen.getByRole("button", { name: "All issuers", pressed: false });
+    expect(all).toHaveClass("border-border-control");
+    expect(all).not.toHaveClass(
+      "border-pastel-blue-ink",
+      "inset-ring-1",
+      "inset-ring-pastel-blue-ink",
+    );
+  });
+
+  it("gives the enabled time window a control border and strong labels while moving its marker", () => {
+    show("/signal/main/feed/for-you");
+    const track = screen.getByRole("group", { name: "Time window" });
+    const current = within(track).getByRole("button", { name: "All", pressed: true });
+    const next = within(track).getByRole("button", { name: "1Y", pressed: false });
+    expect(next).toBeEnabled();
+    expect.soft(track).toHaveClass("border-border-control");
+    expect.soft(track).not.toHaveClass("border-border-hairline");
+    expect.soft(track).toHaveClass("[&>button[aria-pressed=false]]:text-text-small-strong");
+    expect(current.querySelector("[data-motion]")).not.toBeNull();
+    fireEvent.click(next);
+    expect(next).toHaveAttribute("aria-pressed", "true");
+    expect(next.querySelector("[data-motion]")).not.toBeNull();
+  });
+
+  it("aligns both collapsed active filter clears with the 36px toolbar controls", () => {
+    const onWindowFilter = vi.fn();
+    const onMarketFilter = vi.fn();
+    render(
+      <FeedControls
+        kind="all"
+        onKind={vi.fn()}
+        query=""
+        onQuery={vi.fn()}
+        windowFilter="1Y"
+        onWindowFilter={onWindowFilter}
+        marketFilter="CLOs"
+        onMarketFilter={onMarketFilter}
+        collapseEmptyFilters
+        above={null}
+      >
+        <p>Stories</p>
+      </FeedControls>,
+    );
+
+    const window = screen.getByRole("button", { name: "1Y ×", pressed: true });
+    const market = screen.getByRole("button", { name: "CLOs ×", pressed: true });
+    expect.soft(window).toHaveClass("min-h-9");
+    expect.soft(market).toHaveClass("min-h-9");
+    for (const filter of [window, market]) {
+      expect.soft(filter).toHaveClass(...pressedFilterClasses);
+      expect.soft(filter).not.toHaveClass("border-border-control");
+    }
+    const showFilters = screen.getByRole("button", { name: "Show empty filters" });
+    expect(showFilters).toHaveClass("border-border-control");
+    expect(showFilters).not.toHaveClass("border-pastel-blue-ink");
+    fireEvent.click(window);
+    fireEvent.click(market);
+    expect(onWindowFilter).toHaveBeenCalledWith(null);
+    expect(onMarketFilter).toHaveBeenCalledWith(null);
+  });
+});
+
 describe("the freshness line", () => {
   it("says Sources checked with the delivered time, with a filled circle", () => {
     const { container } = show("/signal/reader/feed/for-you");
@@ -62,13 +249,13 @@ describe("the freshness line", () => {
     expect(container.querySelector("[data-shape='triangle']")).not.toBeNull();
   });
 
-  it("draws the title row as the title, then the freshness, then the order buttons", () => {
+  it("keeps freshness beside the title and puts order with the story search", () => {
     show("/signal/main/feed/for-you");
     const title = screen.getByRole("heading", { level: 1, name: "For you" });
     const row = title.parentElement;
-    expect(row?.textContent).toMatch(
-      /^For youSources checked 6 min ago · 1 source failingTopLatest$/,
-    );
+    expect(row?.textContent).toBe("For youSources checked 6 min ago · 1 source failing");
+    const order = screen.getByRole("radiogroup", { name: "Order of stories" });
+    expect(order.parentElement).toContainElement(search());
   });
 
   it("says Checking sources with a ring while the first check runs", () => {
