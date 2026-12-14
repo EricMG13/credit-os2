@@ -87,10 +87,10 @@ function MixFigures({ data, href }: { data: Mix; href: Href }) {
   return (
     <div
       className={cx(
-        "grid min-w-0 gap-5",
-        !markets &&
-          !segments.length &&
-          "gap-3 rounded-ds-sm border border-border-hairline bg-surface-subtle p-3",
+        "grid min-w-0",
+        !markets && !segments.length
+          ? "gap-3 rounded-ds-sm border border-border-hairline bg-surface-subtle p-3"
+          : "gap-5",
       )}
     >
       <div className="grid min-w-0 gap-5 min-[1280px]:grid-cols-2">

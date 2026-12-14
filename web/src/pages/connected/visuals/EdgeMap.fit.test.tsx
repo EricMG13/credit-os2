@@ -2,8 +2,12 @@
 // sideways scroll, no name clamped (2026-12-01 browser check: CP-2 and CP-2A cut nodes off at
 // 1024 to 1440). The node names are the ones that check saw cut off, laid out by hand in four
 // columns as those two maps are.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { tableSection } from "../report/leads/lead.fixture";
+import { modulePage } from "../report/leads/lead.page";
+import { entry, table } from "../report/overview/rows.fixture";
+import { regionNamed } from "../report/regionQueries";
 import { edgeMap } from "./EdgeMap";
 
 afterEach(() => {
@@ -102,4 +106,65 @@ it("fits a diagram in the card before using the scroll fallback", () => {
   const graph = screen.getByRole("img", { name: /Directed relationship graph/ });
   expect(Number(graph.getAttribute("width"))).toBeLessThanOrEqual(646);
   expect(screen.queryByRole("region", { name: "Scrollable relationship graph" })).toBeNull();
+});
+
+const TRANSMISSION = [
+  ["Replacement shipments", "pressure", "Margin and absorption"],
+  ["Margin and absorption", "reduce", "EBITDA"],
+  ["EBITDA", "raises", "Net leverage"],
+  ["Net leverage", "tightens", "Refinancing capacity"],
+  ["Replacement shipments", "slow", "Cash conversion"],
+  ["Cash conversion", "reduces", "Free cash flow"],
+  ["Free cash flow", "weakens", "Liquidity"],
+  ["Liquidity", "limits", "Refinancing capacity"],
+  ["EBITDA", "affects", "Cash interest coverage"],
+] as const;
+
+function drawTransmission(width: number) {
+  boxOf(width);
+  const map = table(
+    40,
+    ["From", "Relationship", "Edge type", "To", "Evidence"],
+    TRANSMISSION.map(([from, relationship, to]) => [
+      from,
+      relationship,
+      "Transmission",
+      to,
+      "Filing",
+    ]),
+  );
+  const made = entry("CP-2", [], [tableSection("Map: credit-risk transmission", map)]);
+  made.output.maps = [{ name: "credit-risk transmission", table: 40, gap: null }];
+  render(modulePage(made, "CP-2", "Fundamental credit"));
+  return within(regionNamed("Credit-risk transmission"));
+}
+
+it("lists all nine transmission edges at 646px and keeps every row source in Table view", () => {
+  const panel = drawTransmission(646);
+  expect(panel.queryByRole("img", { name: /Directed relationship graph/ })).toBeNull();
+  expect(panel.queryByRole("region", { name: "Scrollable relationship graph" })).toBeNull();
+  const rows = within(panel.getByRole("list", { name: "Connection key" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(9);
+  TRANSMISSION.forEach(([from, relationship, to], index) => {
+    expect(rows[index]).toHaveTextContent(`${from} → ${to} · Transmission`);
+    expect(rows[index]).toHaveTextContent(relationship);
+  });
+  expect(panel.getByRole("link", { name: "Source for Credit-risk transmission" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-40$/),
+  );
+  fireEvent.click(panel.getByRole("button", { name: "Table" }));
+  TRANSMISSION.forEach(([from, , to], index) => {
+    expect(panel.getByRole("link", { name: `Source for ${from} to ${to}` })).toHaveAttribute(
+      "href",
+      expect.stringMatching(new RegExp(`-${String(index + 42)}$`)),
+    );
+  });
+});
+
+it("draws all nine transmission edges in the SVG once the columns fit", () => {
+  const panel = drawTransmission(768);
+  const graph = panel.getByRole("img", { name: /Directed relationship graph/ });
+  expect(Number(graph.getAttribute("width"))).toBeLessThanOrEqual(768);
+  expect(graph.querySelectorAll("[data-map-edge]")).toHaveLength(9);
 });

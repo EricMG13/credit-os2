@@ -329,6 +329,91 @@ describe("no computed sentence", () => {
 });
 
 describe("EarningsQualityLead", () => {
+  it("uses semantic pastel tones for the written add-back assessments", () => {
+    const assessments = [
+      ["Supported", "green"],
+      ["Partly supported", "amber"],
+      ["Challenged", "red"],
+      ["Not supported", "red"],
+      ["Rejected", "red"],
+      ["Insufficient evidence", "grey"],
+    ] as const;
+    const made = entry(
+      "CP-1D",
+      [],
+      [
+        section(
+          "T1D.1 Add-Back Register",
+          20,
+          table(
+            21,
+            ["Add-Back ID", "Description", "Amount"],
+            assessments.map((_, at) => [
+              `AB-${String(at + 1)}`,
+              `Adjustment ${String(at + 1)}`,
+              "10 US$m",
+            ]),
+          ),
+        ),
+        section(
+          "T1D.2 Achievability Assessment",
+          40,
+          table(
+            41,
+            ["Add-Back ID", "Assessment"],
+            assessments.map(([word], at) => [`AB-${String(at + 1)}`, word]),
+          ),
+        ),
+      ],
+    );
+    render(modulePage(made, "CP-1D", "Earnings quality"));
+    const support = within(regionNamed("Add-backs by support"));
+    for (const [word, tone] of assessments) {
+      expect(support.getByText(word).closest("[data-role]")).toHaveClass(
+        `bg-pastel-${tone}-fill`,
+        `text-pastel-${tone}-ink`,
+      );
+    }
+  });
+
+  it("omits wholly empty leverage columns and keeps them when a row states a value, including zero", () => {
+    const page = (ebitda: string, delta: string) =>
+      modulePage(
+        entry(
+          "CP-1D",
+          [],
+          [
+            section(
+              "T1D.6 Leverage Sensitivity",
+              10,
+              table(
+                11,
+                ["Basis", "EBITDA", "Total leverage", "vs reported"],
+                [
+                  ["Statements", "", "5.50x", ""],
+                  ["Supported earnings", ebitda, "5.20x", delta],
+                ],
+              ),
+            ),
+          ],
+        ),
+        "CP-1D",
+        "Earnings quality",
+      );
+    const { rerender } = render(page("–", "—"));
+    let ladder = within(regionNamed("Leverage ladder"));
+    expect(ladder.getByRole("columnheader", { name: "Leverage" })).toBeVisible();
+    expect(ladder.queryByRole("columnheader", { name: "EBITDA" })).toBeNull();
+    expect(ladder.queryByRole("columnheader", { name: "vs reported" })).toBeNull();
+
+    rerender(page("885", "0.00x"));
+    ladder = within(regionNamed("Leverage ladder"));
+    expect(ladder.getByRole("columnheader", { name: "EBITDA" })).toBeVisible();
+    expect(ladder.getByRole("columnheader", { name: "vs reported" })).toBeVisible();
+    expect(ladder.getByRole("cell", { name: "885" })).toBeVisible();
+    expect(ladder.getByRole("cell", { name: "0.00x" })).toBeVisible();
+  });
+
   it("draws every bar in proportion on one cut axis, the two totals cut, as one figure", () => {
     render(<EarningsQualityLead {...leadProps(quality())} />);
     expect(width("Run-rate savings") / width("Integration costs")).toBeCloseTo(2, 6);

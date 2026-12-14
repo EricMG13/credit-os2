@@ -5,6 +5,7 @@ import { entry, table } from "../overview/rows.fixture";
 import { CreditLead } from "./cp2";
 import { sectionsOf } from "./markdown.fixture";
 import { bottomLine, leadProps, tableSection } from "./lead.fixture";
+import { modulePage } from "./lead.page";
 
 afterEach(cleanup);
 
@@ -61,6 +62,52 @@ function credit(sections: OutputEntry["sections"], map = true) {
 }
 
 const ledger = (rows: string[][]) => tableSection("Credit view", table(10, LEDGER, rows));
+
+it("omits Credit effect when the ranked findings carry only blank cells and dash marks", () => {
+  const made = credit([
+    tableSection(
+      "cp2.cp_model_strengths_weaknesses",
+      table(
+        10,
+        [...LEDGER, "Credit effect"],
+        [
+          [...row("STRENGTH", "1", "Stable demand", "Repeat orders"), "–"],
+          [...row("STRENGTH", "2", "Diverse customers", "Limited concentration"), "—"],
+          [...row("WEAKNESS", "1", "High debt", "Debt-funded investment"), "-"],
+          [...row("WEAKNESS", "2", "Lumpy capex", "Periodic overhauls"), ""],
+        ],
+      ),
+    ),
+  ]);
+  render(modulePage(made, "CP-2", "Fundamental credit"));
+  for (const side of ["Strengths", "Weaknesses"]) {
+    const ranks = within(screen.getByRole("list", { name: side }));
+    expect(ranks.getAllByText("Why")).toHaveLength(2);
+    expect(ranks.queryByText("Credit effect")).toBeNull();
+  }
+});
+
+it("keeps a written Credit effect and the shared field on both sides of ranked findings", () => {
+  const made = credit([
+    tableSection(
+      "cp2.cp_model_strengths_weaknesses",
+      table(
+        10,
+        [...LEDGER, "Credit effect"],
+        [
+          [...row("STRENGTH", "1", "Stable demand", "Repeat orders"), "Protects debt service"],
+          [...row("WEAKNESS", "1", "High debt", "Debt-funded investment"), "—"],
+        ],
+      ),
+    ),
+  ]);
+  render(modulePage(made, "CP-2", "Fundamental credit"));
+  const strengths = within(screen.getByRole("list", { name: "Strengths" }));
+  const weaknesses = within(screen.getByRole("list", { name: "Weaknesses" }));
+  expect(strengths.getByText("Credit effect")).toBeVisible();
+  expect(strengths.getByText("Protects debt service")).toBeVisible();
+  expect(weaknesses.getByText("Credit effect")).toBeVisible();
+});
 
 const cp1 = () =>
   entry(

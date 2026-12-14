@@ -366,9 +366,10 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
     ),
   );
   const amount = (value: string) => displayNumber(value, model.unit, "table");
-  const deltaOf = (value: string) => financialCell(polishQualityLabel(value) || value);
+  const deltaOf = (value: string) =>
+    /^[–—-]?$/.test(value.trim()) ? "–" : financialCell(polishQualityLabel(value) || value);
   const showEbitda = selected.rows.some(({ ebitda }) => amount(ebitda) !== "–");
-  const showDelta = selected.rows.some(({ delta }) => delta && deltaOf(delta) !== "–");
+  const showDelta = selected.rows.some(({ delta }) => deltaOf(delta) !== "–");
   const sameDebt = Boolean(selected.isBase) || /^same debt\b/i.test(selected.label);
   const debt = sameDebt ? model.debt : "";
   // Each basis in a metric-shaped table shares the row's source, so the tile uses one
@@ -464,9 +465,7 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
                     valueWidth="w-12"
                   />
                 </td>
-                {showDelta && (
-                  <td className="py-2 text-right tabular-nums">{delta ? deltaOf(delta) : "–"}</td>
-                )}
+                {showDelta && <td className="py-2 text-right tabular-nums">{deltaOf(delta)}</td>}
               </tr>
             );
           })}

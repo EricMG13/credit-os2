@@ -184,6 +184,8 @@ it("keeps an explicit whole-lane gap and an unplaced event distinct", () => {
     ),
   );
   const { rerender } = render(page(made));
+  const card = document.getElementById("module-slot-research-catalysts")?.parentElement;
+  expect(card).toHaveClass("col-span-12");
   let region = within(screen.getByRole("region", { name: NAMES[2] })); // G-6
   expect(region.getByText("No dated catalyst was established")).toBeVisible();
   expect(region.queryByRole("list", { name: /rows not placed/ })).toBeNull();

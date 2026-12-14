@@ -382,7 +382,7 @@ export function BarRow({
   );
 }
 
-/** A gap in place of a figure, sized to its words: no stretch, no hatch. */
+/** A full-width gap well with a solid hairline border and a short explanation. */
 export function CompactGap({ children }: { children: ReactNode }) {
   return (
     <p className="rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-small wrap-anywhere text-text-small-strong">

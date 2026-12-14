@@ -390,7 +390,9 @@ function PlanTreatment({
               className="flex items-start justify-between gap-3 border-t border-border-hairline py-2.5 first:border-t-0 first:pt-0"
             >
               {noTreatment ? (
-                <CompactGap>{name}</CompactGap>
+                <div className="min-w-0 flex-1">
+                  <CompactGap>{name}</CompactGap>
+                </div>
               ) : (
                 <span className="flex min-w-0 flex-col gap-1">
                   <span className="text-small font-medium wrap-anywhere text-text-primary">

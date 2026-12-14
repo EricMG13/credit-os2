@@ -887,7 +887,8 @@ function rankedSlot(lead: LeadProps) {
   const weaknesses = placesOf(ledger?.weaknesses ?? []);
   const places = [...strengths, ...weaknesses];
   const showEffects = places.some(
-    ({ item }) => item && ((item.effect && item.effect !== "–") || item.effectLine !== undefined),
+    ({ item }) =>
+      item && ((item.effect && !/^[–—-]$/.test(item.effect)) || item.effectLine !== undefined),
   );
   const selected = places.flatMap(({ item }) => item?.line ?? []);
   const unshown = ledger?.table.rows.filter(({ line }) => !selected.includes(line)) ?? [];
@@ -1073,21 +1074,18 @@ function Transmission({
   const href = leadHref(lead);
   const graph =
     map.state === "ready" && map.edges.length > 1 && !map.gaps.length
-      ? edgeMap(
-          {
-            line: map.line,
-            headers: ["From", "Relationship", "Edge type", "To", "Evidence"],
-            rows: map.edges.map(({ from, relationship, type, to }) => [
-              from,
-              relationship,
-              type,
-              to,
-              "",
-            ]),
-            evidenceInDrawer: true,
-          },
-          { scrollWhenWide: true },
-        )
+      ? edgeMap({
+          line: map.line,
+          headers: ["From", "Relationship", "Edge type", "To", "Evidence"],
+          rows: map.edges.map(({ from, relationship, type, to }) => [
+            from,
+            relationship,
+            type,
+            to,
+            "",
+          ]),
+          evidenceInDrawer: true,
+        })
       : null;
   if (graph && map.state === "ready") {
     return (

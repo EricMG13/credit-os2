@@ -8,7 +8,7 @@ import { Bullets, leadTests, type LeadTest } from "./bullet";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
 import { datedSlot, slotPassages } from "./kit/slotContent";
-import { CompactGap, LeadFigure, LeadTile, statedGap, Trace } from "./parts";
+import { CompactGap, LeadFigure, LeadGap, statedGap, Trace } from "./parts";
 import { RatingRegister, REGISTER } from "./ratingRegister";
 import {
   CELL_IN_EVIDENCE,
@@ -149,20 +149,18 @@ function triggerSlot(lead: LeadProps): ModuleSlotContent | null {
       indicator: "gap",
       presentation: "tile",
       content: (
-        <LeadTile
+        <LeadGap
           span={12}
           label={TRIGGERS}
           title={TRIGGERS}
-          className="w-full self-start"
+          reason="Value not available"
           trace={
             <LocalTrace
               trace={localTrace(TRIGGERS, { gaps: [chart.reason] })}
               evidenceHref={href(line)}
             />
           }
-        >
-          <CompactGap>Value not available</CompactGap>
-        </LeadTile>
+        />
       ),
     };
   }

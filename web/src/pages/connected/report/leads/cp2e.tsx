@@ -493,7 +493,7 @@ const slots: readonly ModuleSlot[] = [
     size: "table",
     title: "Hedge dates",
     label: "Hedge dates",
-    read: (lead) => datedSlot(lead, "Hedges", "Hedge dates"),
+    read: (lead) => datedSlot(lead, "Hedges", "Hedge dates", true),
   },
   {
     id: "macro-and-hedging-view",
