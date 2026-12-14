@@ -60,8 +60,8 @@ install_uv() (
   echo "$UV_SHA256  $dir/uv.tar.gz" | sha256sum -c -
   tar -xzf "$dir/uv.tar.gz" -C "$dir" \
     uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
-  run_root install -m 0755 "$dir/uv-x86_64-unknown-linux-gnu/uv" /usr/local/bin/uv
-  run_root install -m 0755 "$dir/uv-x86_64-unknown-linux-gnu/uvx" /usr/local/bin/uvx
+  run_root install -T -m 0755 "$dir/uv-x86_64-unknown-linux-gnu/uv" /usr/local/bin/uv
+  run_root install -T -m 0755 "$dir/uv-x86_64-unknown-linux-gnu/uvx" /usr/local/bin/uvx
 )
 
 install_gitleaks() (

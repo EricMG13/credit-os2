@@ -248,7 +248,7 @@ uname() { printf '%s\\n' "${TEST_UNAME_M:-x86_64}"; }
 sudo() {
     printf '%s\\n' "$*" >> root-calls
     if [[ "$1" == install && "${@: -1}" == /usr/local/bin/uv ]] \
-        && [[ "${TEST_UV_INSTALL_OK:-1}" == 1 && -f "$4" ]]; then
+        && [[ "${TEST_UV_INSTALL_OK:-1}" == 1 && -f "${@: -2:1}" ]]; then
         touch uv-installed
     fi
     [[ "${TEST_FAIL_AGY_SYMLINK:-0}:$1:${@: -1}" != '1:ln:/usr/local/bin/agy' ]]
@@ -512,11 +512,11 @@ def _assert_verified_uv_tarball_install(root_calls: str, download: str) -> None:
     assert CURL_TLS_FLAGS in download
     assert download.split()[-1] == UV_ARCHIVE_URL
     assert re.search(
-        r"(?m)^install -m 0755 .+/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv$",
+        r"(?m)^install -T -m 0755 .+/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv$",
         root_calls,
     )
     assert re.search(
-        r"(?m)^install -m 0755 .+/uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/uvx$",
+        r"(?m)^install -T -m 0755 .+/uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/uvx$",
         root_calls,
     )
     assert "pip install" not in root_calls
