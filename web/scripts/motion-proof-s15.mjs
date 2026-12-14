@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
+import { readConnectedAsset } from "./connected-static.mjs";
 import { motionState, reducedState } from "./motion-probe.mjs";
 
 const web = path.resolve(import.meta.dirname, "..");
+const fontsRoot = path.join(web, "public", "fonts");
 const fixturePath = "/__proof-s15/";
+const evaluateTimeoutMs = 15_000;
 const mark = 'main [data-motion="mark"]';
 const cue = "Scroll horizontally to see every column.";
 const tableNames = ["EBITDA by period", "Income statement"];
@@ -69,7 +72,7 @@ createRoot(document.getElementById("root")).render(
 );
 `;
 
-async function fixtureBuild() {
+export async function fixtureBuild() {
   const input = path.join(web, "src", "__motion-proof-s15.tsx");
   const { output } = await build({
     root: web,
@@ -95,23 +98,68 @@ async function fixtureBuild() {
   return { output, html };
 }
 
-async function serveFixture(page, endpoint, { output, html }) {
+export async function serveFixture(page, endpoint, { output, html }) {
   const url = new URL(fixturePath, endpoint).href;
+  const { origin } = new URL(url);
   const files = new Map(output.map((file) => [new URL(file.fileName, url).href, file]));
+  const routeErrors = [];
+  const fontPrefix = `${fixturePath}fonts/`;
   await page.route(`${url}**`, async (route) => {
-    const address = route.request().url();
-    if (address === url) return route.fulfill({ contentType: "text/html", body: html });
-    const file = files.get(address);
-    assert.ok(file, `Wide-table fixture did not emit ${address}`);
-    if (file.type === "chunk")
-      return route.fulfill({ contentType: "text/javascript", body: file.code });
-    const contentType = file.fileName.endsWith(".css") ? "text/css" : "font/woff2";
-    return route.fulfill({
-      contentType,
-      body: typeof file.source === "string" ? file.source : Buffer.from(file.source),
-    });
+    try {
+      const address = route.request().url();
+      if (address === url) return await route.fulfill({ contentType: "text/html", body: html });
+      const file = files.get(address);
+      if (file) {
+        if (file.type === "chunk") {
+          return await route.fulfill({ contentType: "text/javascript", body: file.code });
+        }
+        const contentType = file.fileName.endsWith(".css") ? "text/css" : "font/woff2";
+        return await route.fulfill({
+          contentType,
+          body: typeof file.source === "string" ? file.source : Buffer.from(file.source),
+        });
+      }
+      const requested = new URL(address);
+      if (requested.origin === origin && requested.pathname.startsWith(fontPrefix)) {
+        const asset = readConnectedAsset(fontsRoot, requested.pathname.slice(fontPrefix.length));
+        if (asset.status === 200 && asset.extension === ".woff2") {
+          return await route.fulfill({ contentType: "font/woff2", body: asset.body });
+        }
+      }
+      throw new Error(`Wide-table fixture did not emit ${address}`);
+    } catch (error) {
+      routeErrors.push(error instanceof Error ? error : new Error(String(error)));
+      try {
+        await route.abort("failed");
+      } catch (abortError) {
+        // The page or route may already be closed when aborting a failed fixture request.
+        console.error("Failed to abort unserved S15 fixture route", abortError);
+      }
+    }
   });
-  return url;
+  return {
+    url,
+    assertServed() {
+      if (routeErrors.length === 0) return;
+      if (routeErrors.length === 1) throw routeErrors[0];
+      throw new AggregateError(routeErrors, routeErrors.map((error) => error.message).join("; "));
+    },
+  };
+}
+
+async function awaitFontsReady(page) {
+  await page.evaluate((ms) => {
+    let timer;
+    return Promise.race([
+      document.fonts.ready.then(() => true),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`document.fonts.ready timed out after ${ms}ms`)),
+          ms,
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }, evaluateTimeoutMs);
 }
 
 function assertStill(sample, label, reduced) {
@@ -248,10 +296,21 @@ async function checkReport(page, url, scene, reduced) {
       ? main.getByRole("heading", { name: scene.heading, exact: true }).first()
       : main.getByRole("navigation", { name: scene.navigation })
   ).waitFor();
-  const { barMounted, sample } = await page.evaluate(() => window.__s15ReportMount);
+  const { barMounted, sample } = await page.evaluate((ms) => {
+    let timer;
+    return Promise.race([
+      window.__s15ReportMount,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`window.__s15ReportMount timed out after ${ms}ms`)),
+          ms,
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }, evaluateTimeoutMs);
   assert.equal(barMounted, !reduced, `${scene.hash}: bar at page mount`);
   const frames = assertStill(sample, `${scene.hash}: first load`, reduced);
-  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await awaitFontsReady(page);
   const bar = page.locator(mark);
   assert.equal(await bar.count(), reduced ? 0 : 1);
   if (!reduced) assert.equal(await bar.getAttribute("aria-hidden"), "true");
@@ -328,10 +387,12 @@ async function checkEdge(table, reduced, hasCue) {
   );
 }
 
-async function checkTables(page, url, reduced) {
+async function checkTables(page, url, reduced, assertServed) {
   await page.goto(url);
+  assertServed();
   await page.getByText(cue, { exact: true }).waitFor();
-  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await awaitFontsReady(page);
+  assertServed();
   assert.deepEqual(await page.evaluate(() => window.__s15TableMount()), []);
   const readings = [];
   for (const [index, name] of tableNames.entries()) {
@@ -398,17 +459,23 @@ export async function checkMotionS15(context, { endpoint, run }) {
         await page.addInitScript((theme) => localStorage.setItem("credit-os:theme", theme), theme);
         await page.addInitScript(observeReportMount, mark);
         await page.addInitScript(observeTableMount, fixturePath);
-        const fixtureUrl = await serveFixture(page, endpoint, fixture);
-        const reportUrl = new URL(`/report/${run}`, endpoint);
-        const reports = [];
-        for (const scene of scenes) {
-          reports.push(await checkReport(page, reportUrl, scene, reduced));
+        const { url: fixtureUrl, assertServed } = await serveFixture(page, endpoint, fixture);
+        try {
+          const reportUrl = new URL(`/report/${run}`, endpoint);
+          const reports = [];
+          for (const scene of scenes) {
+            reports.push(await checkReport(page, reportUrl, scene, reduced));
+            assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+          }
+          const tables = await checkTables(page, fixtureUrl, reduced, assertServed);
+          assertServed();
           assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+          assert.deepEqual(errors, []);
+          results.push({ theme, width, reduced, reports, tables });
+        } catch (error) {
+          assertServed();
+          throw error;
         }
-        const tables = await checkTables(page, fixtureUrl, reduced);
-        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-        assert.deepEqual(errors, []);
-        results.push({ theme, width, reduced, reports, tables });
       } finally {
         await page.close();
       }

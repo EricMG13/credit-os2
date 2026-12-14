@@ -2398,6 +2398,18 @@ function launchBrowser(channel, envName, proxy) {
   });
 }
 
+export async function withProofResources(t, fn) {
+  const resources = new AsyncDisposableStack();
+  let disposal;
+  const dispose = () => (disposal ??= resources.disposeAsync());
+  t.after(dispose);
+  try {
+    return await fn(resources);
+  } finally {
+    await dispose();
+  }
+}
+
 const browserCases = runAsScript
   ? [
       ["chrome", "Google Chrome", "CHROME_PATH"],
@@ -2592,9 +2604,8 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
-  test(`${brand} S15 reading progress and edge fade proof`, { timeout: 300000 }, async () => {
-    const resources = new AsyncDisposableStack();
-    try {
+  test(`${brand} S15 reading progress and edge fade proof`, { timeout: 300000 }, (t) =>
+    withProofResources(t, async (resources) => {
       const workspace = await mkdtemp(
         path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
       );
@@ -2624,10 +2635,8 @@ for (const [channel, brand, envName] of browserCases) {
         path.join(artifacts, `${channel}-s15.json`),
         JSON.stringify(record, null, 2) + "\n",
       );
-    } finally {
-      await resources.disposeAsync();
-    }
-  });
+    }),
+  );
   test(`${brand} QA S8a status and call proof`, { timeout: 300000 }, async () => {
     const resources = new AsyncDisposableStack();
     try {
