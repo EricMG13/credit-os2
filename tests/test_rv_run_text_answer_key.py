@@ -464,3 +464,18 @@ def test_ak_t5_a_comment_on_row_0_is_left_out(tmp_path: Path) -> None:
     assert b'ref="AS0"' in zipfile.ZipFile(io.BytesIO(raw)).read("xl/comments/comment1.xml")
     text = comment_text(handoff._workbook_pages(raw))
     assert "kept note" in text and "desk note" not in text
+
+
+def test_ak_t3_a_zero_padded_desk_cell_reference_is_still_a_desk_column(tmp_path: Path) -> None:
+    def pad(text: str) -> str:
+        return text.replace('r="AP5"', 'r="AP05"').replace('r="AP6"', 'r="AP06"')
+
+    raw = rezip(build(tmp_path), "xl/worksheets/sheet1.xml", pad)
+    sheet = zipfile.ZipFile(io.BytesIO(raw)).read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert 'r="AP05"' in sheet and 'r="AP06"' in sheet
+    assert 'r="AP5"' not in sheet and 'r="AP6"' not in sheet
+    page = handoff._workbook_pages(raw)[0]
+    shown = page_cells(page)
+    assert page.split("\n").count(DESK_LINE) == 1
+    assert [a for a in shown if split(a)[0] >= AP and split(a)[1] >= 5] == []
+    assert "AO6" in shown
