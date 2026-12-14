@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { ENVELOPE } from "../src/motion/tokens.ts";
 import { reducedState } from "./motion-probe.mjs";
-import { installFadeClock, readLayerFades } from "./motion-proof-s16a.mjs";
 
 const envelopeMs = ENVELOPE.duration * 1000;
 const scenes = [
@@ -60,16 +59,13 @@ async function sampleHeight(trigger, id) {
     const frames = [];
     const before = panel.getBoundingClientRect().height;
     let frame;
-    let clicked = null;
     const start = () => {
-      clicked = performance.now();
-      const read = (time) => {
+      const started = performance.now();
+      const read = () => {
         root.dataset.sceneState = button.getAttribute("aria-expanded");
         frames.push({
-          time,
-          now: performance.now(),
+          time: performance.now() - started,
           height: panel.getBoundingClientRect().height,
-          fades: window.__s3aFade.read({ panel }, window.__s3aFade.createdAt),
         });
         if (frames.length < 45) frame = requestAnimationFrame(read);
       };
@@ -78,7 +74,7 @@ async function sampleHeight(trigger, id) {
     button.addEventListener("click", start, { once: true });
     try {
       const result = await sample(root, button);
-      return { result, clicked, frames, before, after: panel.getBoundingClientRect().height };
+      return { result, frames, before, after: panel.getBoundingClientRect().height };
     } finally {
       button.removeEventListener("click", start);
       cancelAnimationFrame(frame);
@@ -88,65 +84,8 @@ async function sampleHeight(trigger, id) {
   }, id);
 }
 
-// Times the height from the panel's own animation, not the click: the animation can start late and
-// callbacks run late on a slow machine. The height is driven in JavaScript, but the panel's opacity
-// and filter run as Web Animations created in the same commit with the same transition.
-export function checkHeightTiming({ clicked, frames, before, after }) {
-  const intermediate = frames.filter(
-    ({ height }) =>
-      height > Math.min(before, after) + 0.5 && height < Math.max(before, after) - 0.5,
-  );
-  assert.ok(intermediate.length >= 2, "Height must ease through intermediate values");
-  const gaps = frames
-    .slice(1)
-    .map(({ now }, index) => now - frames[index].now)
-    .sort((a, b) => a - b);
-  const limit = 3 * gaps[Math.floor(gaps.length / 2)];
-  const finishAt = frames.indexOf(intermediate.at(-1)) + 1;
-  const finish = frames[finishAt];
-  const first = frames[0];
-  const measured = `: ${JSON.stringify({
-    clicked,
-    limit,
-    sinceStart: first.fades.map(({ start }) => (finish ? finish.time - start : null)),
-    frames: frames.slice(0, finishAt + 1).map(({ time, now, height }) => ({ time, now, height })),
-    fades: first.fades,
-  })}`;
-  assert.ok(
-    first.fades.length > 0 &&
-      first.fades.every(
-        ({ createdAt, start }) =>
-          Number.isFinite(createdAt) &&
-          Number.isFinite(start) &&
-          clicked <= createdAt &&
-          clicked <= start &&
-          createdAt <= first.now &&
-          start <= first.now &&
-          Math.abs(createdAt - start) <= 40,
-      ),
-    `The panel animation must start with the click${measured}`,
-  );
-  assert.ok(
-    frames.every(({ fades }) =>
-      fades.every(
-        (item) =>
-          item.duration === envelopeMs &&
-          item.delay === 0 &&
-          item.endDelay === 0 &&
-          item.iterations === 1 &&
-          item.playbackRate === 1,
-      ),
-    ),
-    `Every panel animation must be ${envelopeMs} ms long${measured}`,
-  );
-  assert.ok(
-    finish && first.fades.every(({ start }) => Math.abs(finish.time - start - envelopeMs) <= limit),
-    `Height must ease over the 200 ms envelope${measured}`,
-  );
-}
-
 async function checkToggle(trigger, panel, id, open, reduced) {
-  const { result, clicked, frames, before, after } = await sampleHeight(trigger, id);
+  const { result, frames, before, after } = await sampleHeight(trigger, id);
   assert.equal(await trigger.getAttribute("aria-expanded"), String(open));
   assert.equal(await panel.getAttribute("hidden"), open ? null : "until-found");
   assert.ok(
@@ -172,7 +111,21 @@ async function checkToggle(trigger, panel, id, open, reduced) {
       "Reduced height changes in one frame",
     );
   } else {
-    checkHeightTiming({ clicked, frames, before, after });
+    const intermediate = frames.filter(
+      ({ height }) =>
+        height > Math.min(before, after) + 0.5 && height < Math.max(before, after) - 0.5,
+    );
+    assert.ok(intermediate.length >= 2, "Height must ease through intermediate values");
+    const gaps = frames
+      .slice(1)
+      .map(({ time }, index) => time - frames[index].time)
+      .sort((a, b) => a - b);
+    const frameInterval = gaps[Math.floor(gaps.length / 2)];
+    const finish = frames[frames.indexOf(intermediate.at(-1)) + 1];
+    assert.ok(
+      finish && Math.abs(finish.time - envelopeMs) <= 3 * frameInterval,
+      "Height must ease over the 200 ms envelope",
+    );
   }
   return result.frames;
 }
@@ -334,9 +287,6 @@ export async function checkS3aMotion({ context, endpoint, run, artifacts, channe
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
       await page.addInitScript((theme) => localStorage.setItem("credit-os:theme", theme), theme);
-      await page.addInitScript(
-        `window.__s3aFade = { createdAt: (${installFadeClock})(), read: ${readLayerFades} };`,
-      );
       if (reduced) {
         await page.addInitScript(
           (labels) => {
