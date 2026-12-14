@@ -3279,6 +3279,8 @@ class HandoffExecutor:
         )
         try:
             self.admitted_signal_set = initial or AdmittedSignalSet()
+            if self.admitted_signal_set.items:
+                task.on_admitted_signal(self.admitted_signal_set)
             return self._run_module(task)
         except Exception as error:
             # Told now, before the session is drained below (the drain may take seconds): CP-OS
@@ -3378,13 +3380,18 @@ class HandoffExecutor:
             depth_tracker=depth_tracker,
             admitted_signal=self.admitted_signal_set,
             signal_authority_verifier=self.signal_authority_verifier,
-            on_admitted_signal=lambda admitted: setattr(self, "admitted_signal_set", admitted),
+            on_admitted_signal=partial(self._admitted_signal, task),
             allow_signal_search=None,
             extra_protected_prose=_for_module_strings(self._extra_protected_prose, task.module_id),
             extra_protected_files=_for_module_strings(self._extra_protected_files, task.module_id),
             issuer_aliases=self._issuer_aliases,
             run_budget=self._run_budget if looking else None,
         )
+
+    def _admitted_signal(self, task: HandoffTask, admitted: AdmittedSignalSet) -> None:
+        """This module's set grew: kept, and told to the launch before the content is used."""
+        self.admitted_signal_set = admitted
+        task.on_admitted_signal(admitted)
 
     def _verify_signal_authority(
         self, task: HandoffTask, admitted: AdmittedSignalSet | None = None

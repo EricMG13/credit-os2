@@ -141,6 +141,10 @@ def _unheard(error: Exception) -> None:
     """Nobody waits to hear of the failure of a module that runs alone: it is raised."""
 
 
+def _admitted_unheard(admitted: AdmittedSignalSet) -> None:
+    """Nobody keeps the Signal set a module admits as it runs: its own checks read it."""
+
+
 @dataclass(frozen=True)
 class HandoffTask:
     """Exact local model inputs; bytes and mapping proxies prevent in-place edits."""
@@ -166,6 +170,12 @@ class HandoffTask:
     # failure raised, before the session is drained. With modules in flight at once, nothing
     # starts after it and no module after this one sends another call.
     failed: Callable[[Exception], None] = _unheard
+    # Called with the module's whole admitted set each time the run admits Signal items, before the
+    # content is used: the launch must know the set of a module that is halted before acceptance.
+    # Runtime only, never fingerprinted.
+    on_admitted_signal: Callable[[AdmittedSignalSet], None] = field(
+        default=_admitted_unheard, repr=False, compare=False
+    )
     # CP-8 reserves room for the assembled longitudinal pack before sending its first turn.
     first_turn_source: str | None = None
     # The issues an earlier check gave the response under check (empty: it accepted it), None

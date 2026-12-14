@@ -811,6 +811,8 @@ def _handoff(  # noqa: PLR0913 - existing signature
             ),
             raw_request,
         )
+        if module_admitted.items:  # an attempt that fails its checks is covered too
+            task.on_admitted_signal(module_admitted)
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
         feedback = _judge(current, response, check, review_path)
@@ -1175,7 +1177,10 @@ class _ModuleLoop:
     signal_root: Path | None = None
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
-    admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)
+    admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)  # accepted only
+    # what each module has admitted while it ran, accepted or not, only ever grown
+    in_flight_admitted: dict[str, AdmittedSignalSet] = field(default_factory=dict)
+    # a leaf lock: nothing else is taken while it is held
     _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     changes: HandoffInput | None = None  # CP-8's comparison pack, once built
     not_produced: str | None = None  # why CP-8 was planned and not produced
@@ -1186,6 +1191,16 @@ class _ModuleLoop:
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
         with self._admitted_lock:
             self.admitted_by_module[module_id] = admitted
+
+    def _record_in_flight(self, module_id: str, admitted: AdmittedSignalSet) -> None:
+        with self._admitted_lock:
+            self.in_flight_admitted[module_id] = self.in_flight_admitted.get(
+                module_id, AdmittedSignalSet()
+            ).union(admitted)
+
+    def _admitted_while_running(self, module_id: str) -> AdmittedSignalSet:
+        with self._admitted_lock:
+            return self.in_flight_admitted.get(module_id, AdmittedSignalSet())
 
     def _transitive_producers(self, module_id: str) -> set[str]:
         return transitive_producers(self.producers, module_id)
@@ -1271,10 +1286,12 @@ class _ModuleLoop:
     def affected_modules_on_revocation(self) -> set[str]:
         with self._admitted_lock:
             snap = dict(self.admitted_by_module)
+            running = dict(self.in_flight_admitted)
         direct = {m for m, e in self.failures.items() if isinstance(e, SignalAuthorityRevoked)}
-        # what each accepted module recorded, and what every started module was sent
+        # what each accepted module recorded, what every started module was sent, and what each
+        # admitted while it ran
         sent = [(m, task.admitted_signal) for m, (task, _) in self.flights.items()]
-        for mod, admitted in [*snap.items(), *sent]:
+        for mod, admitted in [*snap.items(), *sent, *running.items()]:
             if admitted.items:
                 try:
                     verify_admitted_signal(admitted, self.signal_authority_verifier)
@@ -1282,7 +1299,7 @@ class _ModuleLoop:
                     direct.add(mod)
         self._check_historical_revocation(direct)
         if not direct:
-            direct = {mod for mod, admitted in snap.items() if admitted.items}
+            direct = {mod for mod, admitted in [*snap.items(), *running.items()] if admitted.items}
         return {
             mod
             for mod in self.ordered
@@ -1380,19 +1397,14 @@ class _ModuleLoop:
             self.changes = HandoffInput(path="inputs/" + _sha(pack), sha256=_sha(pack))
             task_sources = {**module_sources(self.sources, module_id), PACK_NAME: pack}
         admitted = upstream_sig.union(view_res.admitted_signal) if view_res else upstream_sig
-        task_proceed = proceed
-        if admitted.items:
 
-            def _checked_proceed(
-                base: Callable[[], None] = proceed,
-                admitted: AdmittedSignalSet = admitted,
-            ) -> None:
-                # the module's own admitted set first: a revoked module fails with the
-                # revocation, not with the halt it caused
-                verify_admitted_signal(admitted, self.signal_authority_verifier)
-                base()
+        def _checked_proceed() -> None:
+            # the module's own admitted set first, what it admitted while running included: a
+            # revoked module fails with the revocation, not with the halt it caused
+            own = admitted.union(self._admitted_while_running(module_id))
+            verify_admitted_signal(own, self.signal_authority_verifier)
+            proceed()
 
-            task_proceed = _checked_proceed
         task = HandoffTask(
             request.run,
             module_id,
@@ -1402,7 +1414,8 @@ class _ModuleLoop:
             1,
             (),
             accepted=accepted,
-            proceed=task_proceed,
+            proceed=_checked_proceed,
+            on_admitted_signal=partial(self._record_in_flight, module_id),
             admitted_signal=admitted,
             signal_authority_verifier=self.signal_authority_verifier,
             protected_prose=view_res.protected_prose if view_res else (),
