@@ -444,14 +444,16 @@ def published(layout: Layout, *, limit: int | None = None) -> dict[str, Any] | N
             return snapshot
 
 
-def admitted(snapshot: dict[str, Any], layout: Layout) -> dict[str, Any]:
+def admitted(
+    snapshot: dict[str, Any], layout: Layout, *, state: AdmissionFilter | None = None
+) -> dict[str, Any]:
     """Retain historical publications; hide managed runs until scheduler acceptance.
 
     Delivery writes the library before the scheduler decides the run's final status.
     A publication alone therefore cannot establish completion for a managed run.
     Historical library folders without a scheduler record retain native admission.
     """
-    state = admitted_filter(layout)
+    state = admitted_filter(layout) if state is None else state
     if not state.state_blocked and not state.unfinished and not state.unreadable_stems:
         return snapshot
     hidden = state.is_hidden

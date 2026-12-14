@@ -624,3 +624,101 @@ def test_v1_saved_screen_preserves_baseline_with_production_sources_when_state_b
         assert alerts == 0
         assert saved.notifications(owner.id) == []
         assert saved.to_evaluate()[0]["baseline"]["members"] == ["a", "b"]
+
+
+@pytest.mark.parametrize("sqlite_mode", [False, True])
+def test_single_scan_admission_prevents_torn_publication_and_scope(
+    publication, tmp_path, monkeypatch, sqlite_mode
+):
+    layout, snapshot, _, writes = publication
+    if not sqlite_mode:
+        with patch.object(
+            admission,
+            "admitted_filter",
+            side_effect=[admission._EMPTY_ADMISSION, admission._BLOCKED_ADMISSION],
+        ) as flt_mock:
+            pub = live._admitted_publication(layout, snapshot)
+        assert flt_mock.call_count == 1
+        assert pub["publicationLoaded"] is True
+        assert set(pub["workspace"]["runs"]) == set(snapshot["workspace"]["runs"])
+
+        with patch.object(
+            admission,
+            "admitted_filter",
+            side_effect=[admission._EMPTY_ADMISSION, admission._BLOCKED_ADMISSION],
+        ) as flt_mock:
+            pub = live._publication(layout)
+        assert flt_mock.call_count == 1
+        assert pub["publicationLoaded"] is True
+        assert set(pub["workspace"]["runs"]) == set(snapshot["workspace"]["runs"])
+    else:
+        full_writes = [replace(w, payload={**w.payload, "inputs": {}, "chips": {}}) for w in writes]
+        _install((layout, snapshot, publication[2], full_writes))
+        _poison_legacy(monkeypatch)
+
+    accounts = tmp_path / "accounts"
+    owner, _ = _make_accounts(accounts)
+    saved = screen_store.Store(accounts)
+    captured: list[screens.Sources] = []
+
+    @contextmanager
+    def capture_sources(_store, sources, **_options):
+        captured.append(sources)
+        yield
+
+    monkeypatch.setattr(screens, "notifications", capture_sources)
+    desk = _desk(tmp_path / "desk", read=True)
+    with (
+        closing(desk),
+        react_frontend._screen_notifications(
+            saved,
+            layout,
+            desk,
+            None,
+            account_lookup={owner.id: owner}.get,
+            local_user_id=owner.id,
+        ),
+    ):
+        (sources,) = captured
+        with patch.object(
+            admission,
+            "admitted_filter",
+            side_effect=[admission._EMPTY_ADMISSION, admission._BLOCKED_ADMISSION],
+        ) as flt_mock:
+            scoped = sources.scope()
+        assert flt_mock.call_count == 1
+        assert scoped is not None
+        assert set(scoped["workspace"]["runs"]) == set(snapshot["workspace"]["runs"])
+
+        with patch.object(
+            admission,
+            "admitted_filter",
+            side_effect=[admission._BLOCKED_ADMISSION, admission._EMPTY_ADMISSION],
+        ) as flt_mock:
+            assert sources.scope() is None
+        assert flt_mock.call_count == 1
+
+
+def test_legacy_service_expires_snapshot_on_admission_race_instead_of_poisoning_ring(
+    publication,
+):
+    layout, _, _, _ = publication
+    service, reader = live.make_coverage_service(live.LiveDeps(layout, clock=lambda: NOW))
+    with closing(reader):
+        with (
+            patch.object(
+                admission,
+                "admitted_filter",
+                side_effect=[admission._EMPTY_ADMISSION, admission._BLOCKED_ADMISSION],
+            ) as flt_mock,
+            pytest.raises(live.SnapshotExpired),
+        ):
+            service.meta(LOCAL)
+        assert flt_mock.call_count == 2
+        assert service.ring.latest_revision() == ""
+
+        meta = service.meta(LOCAL)
+        query = service.query(LOCAL, {"columns": ["issuer.name"]})
+        assert service.ring.get(meta["snapshotRevision"]).payload["publicationLoaded"] is True
+        assert meta["data"]["totalCount"] == 2
+        assert [row["key"] for row in query["data"]["rows"]] == ["a", "b"]

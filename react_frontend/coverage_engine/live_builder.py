@@ -324,22 +324,34 @@ def _empty_publication() -> Row:
     }
 
 
-def _publication(layout: Layout) -> Row:
-    if admission.admitted_filter(layout).state_blocked:
+def _legacy_publication(
+    layout: Layout, raw: bytes | None, revision: str, flt: admission.AdmissionFilter
+) -> Row:
+    if flt.state_blocked or raw is None:
+        return _empty_publication()
+    return _admitted_publication(layout, _decode_library(raw, revision), state=flt)
+
+
+def _publication(layout: Layout, *, state: admission.AdmissionFilter | None = None) -> Row:
+    flt = admission.admitted_filter(layout) if state is None else state
+    if flt.state_blocked:
         return _empty_publication()
     raw, revision = _read_library(layout)
-    if raw is None:
-        return _empty_publication()
-    return _admitted_publication(layout, _decode_library(raw, revision))
+    return _legacy_publication(layout, raw, revision, flt)
 
 
-def _admitted_publication(layout: Layout, published: Row) -> Row:
-    if admission.admitted_filter(layout).state_blocked:
+def _admitted_publication(
+    layout: Layout, snapshot: Row, *, state: admission.AdmissionFilter | None = None
+) -> Row:
+    flt = admission.admitted_filter(layout) if state is None else state
+    if flt.state_blocked:
         return _empty_publication()
-    workspace = published["workspace"]
+    workspace = snapshot["workspace"]
     outputs = {key: out for key, out in workspace.get("outputs", {}).items() if _valid_output(out)}
     workspace = dict(workspace, outputs=outputs, models=workspace.get("models") or ())
-    return admission.admitted(dict(published, workspace=workspace, publicationLoaded=True), layout)
+    return admission.admitted(
+        dict(snapshot, workspace=workspace, publicationLoaded=True), layout, state=flt
+    )
 
 
 def _digest(value: object) -> str:
@@ -431,9 +443,17 @@ def _current_run_folders(layout: Layout) -> Iterable[str]:
     return (row["folder"] for row in _publication(layout)["workspace"]["runs"].values())
 
 
-def _admitted_folders(layout: Layout, raw: bytes | None, revision: str) -> Iterable[str]:
+def _admitted_folders(
+    layout: Layout,
+    raw: bytes | None,
+    revision: str,
+    *,
+    state: admission.AdmissionFilter | None = None,
+) -> Iterable[str]:
     if raw is not None:
-        workspace = _admitted_publication(layout, _decode_library(raw, revision))["workspace"]
+        workspace = _admitted_publication(layout, _decode_library(raw, revision), state=state)[
+            "workspace"
+        ]
         yield from (row["folder"] for row in workspace["runs"].values())
 
 
@@ -453,10 +473,11 @@ def _publication_key_inputs(layout: Layout, preview: bool) -> tuple[str, Iterabl
         )
         with coverage._open_publication(directory) as db:
             return _db_revision(db, flt), _db_folders(db, flt) if have_portfolios else ()
-    if admission.admitted_filter(layout).state_blocked:
+    flt = admission.admitted_filter(layout)
+    if flt.state_blocked:
         return "state-blocked", ()
     raw, revision = _read_library(layout)
-    return revision, _admitted_folders(layout, raw, revision)
+    return revision, _admitted_folders(layout, raw, revision, state=flt)
 
 
 def _band_fields(deps: LiveDeps, principal: Principal) -> dict[str, object]:
@@ -1231,7 +1252,13 @@ def _coverage_publication(
     if (directory := coverage._library_db_dir(layout)) is None:
         if snapshot_key is not None and snapshot_key.library_revision.startswith("sqlite:"):
             raise SnapshotExpired("", snapshot_key.revision_id())
-        pub = _publication(layout)
+        flt = admission.admitted_filter(layout)
+        raw, effective_revision = (
+            (None, "state-blocked") if flt.state_blocked else _read_library(layout)
+        )
+        if snapshot_key is not None and effective_revision != snapshot_key.library_revision:
+            raise SnapshotExpired("", snapshot_key.revision_id())
+        pub = _legacy_publication(layout, raw, effective_revision, flt)
         persistent = None if preview or deps.read_only else deps.intrinsic_cache
         extract = partial(_run_intrinsic, layout, pub["workspace"], persistent=persistent)
         yield _CoveragePublication(pub, extract)

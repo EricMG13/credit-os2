@@ -160,15 +160,19 @@ def _publication_db(library_dir: Path) -> Iterator[sqlite3.Connection]:
         yield db
 
 
-def _legacy_scope(layout: Layout) -> dict[str, Any] | None:
+def _legacy_scope(
+    layout: Layout, *, state: admission.AdmissionFilter | None = None
+) -> dict[str, Any] | None:
     snapshot = admission.published(layout)
-    return None if snapshot is None else admission.admitted(snapshot, layout)
+    return None if snapshot is None else admission.admitted(snapshot, layout, state=state)
 
 
-def _admitted_scope(layout: Layout, folder: str | None) -> dict[str, Any] | None:
+def _admitted_scope(
+    layout: Layout, folder: str | None, *, state: admission.AdmissionFilter | None = None
+) -> dict[str, Any] | None:
     library_dir = _library_db_dir(layout)
     if library_dir is not None:
-        flt = admission.admitted_filter(layout)
+        flt = admission.admitted_filter(layout) if state is None else state
         if folder is not None and (not _valid_report_folder(folder) or flt.is_hidden(folder)):
             raise http_base.refuse(404, "unknown report")
         with _publication_db(library_dir) as db:
@@ -178,7 +182,7 @@ def _admitted_scope(layout: Layout, folder: str | None) -> dict[str, Any] | None
                 else sources.db_scoped(db, flt, folder)
             )
     else:
-        admitted = _legacy_scope(layout)
+        admitted = _legacy_scope(layout, state=state)
         if folder is not None and admitted is not None:
             admitted = sources.scoped(admitted, folder)
     if folder is not None and admitted is None:
@@ -1241,12 +1245,13 @@ def _screen_notifications(
         return
     signal_root = hosted.loop.root if hosted is not None else None
     service = options.get("v2_service")
+
+    def _scope() -> dict[str, Any] | None:
+        flt = admission.admitted_filter(layout)
+        return None if flt.state_blocked else _admitted_scope(layout, None, state=flt)
+
     sources = screens.Sources(
-        scope=lambda: (
-            None
-            if admission.admitted_filter(layout).state_blocked
-            else _admitted_scope(layout, None)
-        ),
+        scope=_scope,
         library=lambda: _library_issuers(layout),
         coverage=coverage.coverage,
         desk=desk,
