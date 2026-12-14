@@ -7,6 +7,7 @@ the instants and pruning is one `DELETE`.
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import sqlite3
 import threading
@@ -20,6 +21,7 @@ LOCK_AFTER = 5
 WINDOW = timedelta(hours=1)
 LOCK_FOR = timedelta(hours=1)
 KEPT_DEVICES = 10
+_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 @dataclass(frozen=True)
@@ -132,6 +134,7 @@ def mint_device_in(db: sqlite3.Connection, account_id: int, *, now: datetime) ->
     Only the token's SHA-256 is stored. The account keeps this device and the nine newest others
     by instant; an evicted device's `p:dev` row is left to pruning.
     """
+    _need_transaction(db, "remembering a browser")
     created = utc_text(now)
     token = secrets.token_urlsafe(32)
     db.execute(
@@ -152,6 +155,8 @@ def mint_device_in(db: sqlite3.Connection, account_id: int, *, now: datetime) ->
 
 
 def known_device(db: sqlite3.Connection, account_id: int, token: str) -> bool:
+    if _TOKEN_SHAPE.fullmatch(token) is None:
+        return False
     found = db.execute(
         "SELECT 1 FROM devices WHERE token_hash=? AND account_id=?", (_key(token), account_id)
     ).fetchone()
@@ -160,6 +165,7 @@ def known_device(db: sqlite3.Connection, account_id: int, token: str) -> bool:
 
 def forget_in(db: sqlite3.Connection, account_id: int) -> None:
     """Drop the account's devices and their `p:dev` rows, inside the caller's transaction."""
+    _need_transaction(db, "forgetting browsers")
     hashes = [
         r[0] for r in db.execute("SELECT token_hash FROM devices WHERE account_id=?", (account_id,))
     ]
@@ -177,10 +183,11 @@ class MinuteLimit:
         self._lock = threading.Lock()
 
     def admit(self, now: datetime) -> bool:
+        moment = _utc(now)
         with self._lock:
-            while self._seen and now - self._seen[0] >= timedelta(minutes=1):
+            while self._seen and moment - self._seen[0] >= timedelta(minutes=1):
                 self._seen.popleft()
             if len(self._seen) >= self._limit:
                 return False
-            self._seen.append(now)
+            self._seen.append(moment)
             return True
