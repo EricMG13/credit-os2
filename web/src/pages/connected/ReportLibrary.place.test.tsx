@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shell } from "../../shell/Shell";
 import { ConnectedApp } from "./ConnectedApp";
@@ -277,6 +278,32 @@ describe("report page changes", () => {
     await waitFor(() => {
       expect(main.scrollTop).toBe(1500);
     }, SETTLE);
+  });
+
+  it("opens a new address at the top when it changes as the report first appears", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(snapshot()))),
+    );
+    window.history.replaceState(null, "", "/report/northbridge-2026#modules/CP-1");
+    const leaveFirstPage = () => {
+      if (window.location.hash !== "#modules/CP-1") return;
+      const main = screen.getByRole("main");
+      if (!main.querySelector('[data-report-tab="modules"]')) return;
+      main.scrollTop = 1500;
+      main.dispatchEvent(new Event("scroll"));
+      window.location.hash = "#changes";
+    };
+    render(
+      <Shell current="library">
+        {/* onRender runs after the reader's layout effects, before its passive effects. */}
+        <Profiler id="report" onRender={leaveFirstPage}>
+          <ReportReader id="northbridge-2026" mode="synthetic" />
+        </Profiler>
+      </Shell>,
+    );
+    await screen.findByRole("link", { name: "Changes", current: "page" });
+    expect(screen.getByRole("main").scrollTop).toBe(0);
   });
 });
 

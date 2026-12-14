@@ -283,7 +283,7 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
   const onTabClearSuspend = useCallback(() => {
     suspendedRef.current = false;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const main = root.current?.closest("main");
     if (!main) return;
     const mainScrolls = mainIsScrollContainer(main);
@@ -296,7 +296,7 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
       target.removeEventListener("scroll", follow);
     };
   }, [root]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready) return;
     const id = historyEntry();
     const previous = shown.current;
