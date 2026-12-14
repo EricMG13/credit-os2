@@ -1031,6 +1031,14 @@ def _currency(found: re.Match[str], base: str) -> str | None:
     return _CURRENCY_CODES.get(key, key.upper())
 
 
+def _currency_code(written: str | None) -> str | None:
+    """A written currency as its ISO code: `A$` and `AUD` are one currency."""
+    code = _DOLLAR_CODES.get(written or "", written)
+    if code == written and written and len(written) == 4 and written.endswith("$"):
+        code = written[:3] if written[:3].isalpha() else code  # `CAD$` is CAD.
+    return code
+
+
 def _unit(written: str | None) -> str | None:
     """The unit or scale of a figure, spelled one way: `%`, `x`, `k`, `m`, `b`, ..."""
     if not written:
@@ -1110,15 +1118,23 @@ def _is_real_figure(found: re.Match[str], base: str, labels: list[tuple[int, int
 
 
 def _is_note_on(
-    found: re.Match[str], before: re.Match[str], *, before_negative: bool = False
+    found: re.Match[str],
+    before: re.Match[str],
+    *,
+    before_negative: bool = False,
+    currencies: tuple[str | None, str | None] = (None, None),
 ) -> bool:
-    """A bracketed figure that is a ratio (`%` or `x`), or, with no unit change, either the figure
+    """A bracketed figure that is a ratio (`%` or `x`), or the same amount in a different stated
+    currency (`USD 10 million (EUR 9 million)`, `currencies` the codes of the two figures, unless
+    the figure before it is negative), or, with no unit change, either the figure
     before it rounded to FEWER decimal places, or the same number to the same places with
     thousands separators the figure before it lacks (`9432.72 (9,432.72)`). `100 (100)` is
     neither."""
     unit = _unit(found["u1"] or found["u2"])
     if unit in ("%", "x"):
         return True
+    if None not in currencies and currencies[0] != currencies[1]:
+        return not (before["minus"] or before_negative)
     if unit not in (None, _unit(before["u1"] or before["u2"])):
         return False
     if before["minus"] or before_negative:  # `-1,291.272 (1,291.27)` or `-$29,544.52 (29,544.5)`
@@ -1298,7 +1314,15 @@ def _figures_with_spans(
                 (
                     between.strip(" \t") == ""
                     and _is_real_figure(before, base, spans)
-                    and _is_note_on(found, before, before_negative=before_minus_curr)
+                    and _is_note_on(
+                        found,
+                        before,
+                        before_negative=before_minus_curr,
+                        currencies=(
+                            _currency_code(_currency(found, base)),
+                            _currency_code(_currency(before, base)),
+                        ),
+                    )
                 )
                 or (passage and _prose_ratio_annotation(found, before, between_end, base, spans))
             )
@@ -1326,6 +1350,8 @@ def _figures_with_spans(
             shown = base[shown_start : found.end()].strip()
         else:
             shown = found[0].strip()
+        if annotation:
+            shown = re.sub(r"[()]", "", shown).strip()  # a note is no longer written as a minus
         fig = _Figure(
             number.rstrip("0").rstrip(".") if "." in number else number,
             bool(found["minus"] or minus_curr or (bracketed and not annotation)),
@@ -1672,6 +1698,16 @@ def _fidelity_problem(
         return None
     if allow_rounding and _rounding_match(figure, held):
         return None
+    if figure.bracketed:
+        bare = figure._replace(negative=False, bracketed=False)
+        if _exact_match(bare, same) or (allow_rounding and _rounding_match(bare, held)):
+            text = re.sub(r"[()]", "", figure.shown).strip()
+            return (
+                f'"{figure.shown}" does not match the handoff: alone in brackets, it is read as a '
+                "minus. If it is positive, write it without the brackets, or with words inside "
+                f"them, for example (of {text}). If it is negative, write it with a minus sign "
+                "and hold that negative figure in a table."
+            )
     if not same:
         return (
             f'"{figure.shown}" does not appear {where}, with the same sign, unit and scale: add '
@@ -1687,11 +1723,7 @@ def _fidelity_problem(
 
 
 def _figure_key(figure: _Figure) -> tuple[str, bool, str | None, str | None]:
-    written = figure.currency or ""
-    code = _DOLLAR_CODES.get(written, figure.currency)
-    if code == written and len(written) == 4 and written.endswith("$") and written[:3].isalpha():
-        code = written[:3]  # An ISO code before the dollar sign (`CAD$`) is that code.
-    return figure.number, figure.negative, figure.unit, code
+    return figure.number, figure.negative, figure.unit, _currency_code(figure.currency)
 
 
 def _is_percent_of(figure: _Figure, held: list[_Figure]) -> bool:
