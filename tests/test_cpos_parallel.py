@@ -403,6 +403,19 @@ def test_ak7_a_check_reads_its_upstream_chain_at_every_width(case):
     assert recorded[1] == recorded[2] == recorded[4] == recorded[None]
 
 
+def test_check_reads_raises_when_a_chain_member_has_no_accepted_handoff():
+    """A chain member with no accepted handoff is a scheduler fault: it raises, never skipped."""
+    ordered = ("A", "B", "C")
+    producers = {"A": set(), "B": {"A"}, "C": {"B"}}
+    with pytest.raises(KeyError):
+        cpos.check_reads(ordered, producers, {"B": b"b"}, "C")
+    complete = cpos.check_reads(ordered, producers, {"A": b"a", "B": b"b"}, "C")
+    assert tuple(complete) == ("A", "B")
+    assert dict(complete) == {"A": b"a", "B": b"b"}
+    with pytest.raises(TypeError):
+        complete["A"] = b"x"  # type: ignore[index]
+
+
 SHARED_LIMITATION = (
     "### Limitations\n\n- Lead: The evidence is one synthetic filing\n"
     "  Only one filing was supplied, so no view rests on a second source.\n"
@@ -914,6 +927,7 @@ def test_a_second_interrupt_exits_without_waiting_for_the_calls_still_out(tmp_pa
     import os
     import signal
     import subprocess
+    import threading
 
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(("src", "apps/issuer-library", ".")))
     child = subprocess.Popen(
@@ -923,8 +937,14 @@ def test_a_second_interrupt_exits_without_waiting_for_the_calls_still_out(tmp_pa
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        # pytest may itself have been started with SIGINT ignored, which the child would inherit
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),  # noqa: PLW1509
     )
+    # a read that never returns fails (the pipe closes when the child is killed) instead of hanging
+    watchdog = threading.Timer(RUN, child.kill)
+    watchdog.daemon = True
     try:
+        watchdog.start()
         assert [child.stdout.readline().strip() for _ in range(2)] == ["INFLIGHT", "INFLIGHT"]
         child.send_signal(signal.SIGINT)
         assert child.stdout.readline().strip() == "HALTED"  # the first interrupt was taken
@@ -934,6 +954,7 @@ def test_a_second_interrupt_exits_without_waiting_for_the_calls_still_out(tmp_pa
         assert child.wait(20) == -signal.SIGINT
         assert "KeyboardInterrupt" in child.stderr.read()
     finally:
+        watchdog.cancel()
         child.kill()
         child.wait()
 

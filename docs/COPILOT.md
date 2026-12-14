@@ -82,9 +82,10 @@ gives each module its own runtime client and session. Width `N` permits up to
 its context is being compacted or its runtime is shutting down in the background.
 
 A width above 1 has not been run against a live provider. Not checked: several
-sessions of one run on one seat and the seat's rate limits; a session that sits idle while its call
-waits for the cap. Leave the setting unset until a separately
-authorized paid run has checked them.
+sessions of one run on one seat, the seat's rate limits, and a session left idle
+while its next call waits for another module's call to settle under the cap (a
+handler the runtime drops ends as an unknown charge, which stops the run). Leave
+the setting unset until a separately authorized paid run has checked them.
 
 At a width above 1 a stopped run can need more repair than one at a time. After a plain
 module failure nothing new starts, and the modules already in flight finish and are accepted:

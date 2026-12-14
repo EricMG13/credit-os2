@@ -29,6 +29,11 @@ try {
     });
     await page.goto(address);
     await page.locator(ready).waitFor({ timeout: 10_000 });
+    // A section is loaded on demand; its title is up before its content is.
+    await page.locator('[role="status"][aria-label="Loading this page"]').waitFor({
+      state: "detached",
+      timeout: 10_000,
+    });
     pages[name] = await page.content();
     // A trace control opened by its label: the drawer it shows is read as `<name> drawer`.
     if (opens[name]) {
