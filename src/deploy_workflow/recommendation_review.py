@@ -28,6 +28,7 @@ _MEMO = re.compile(
 )
 _POWERS = {"units": 0, "k": 3, "m": 6, "bn": 9}
 _MAX_TOTAL_PARTS = 12
+_READ_KINDS = ("drawn", "adjustment")
 _Window = Literal["inside", "uncertain", "later"]
 
 
@@ -94,6 +95,7 @@ class _Debt:
     scale: str
     window: _Window
     drawn: bool
+    debt: bool = True  # False: the row's stated kind is an adjustment, not debt
 
     @property
     def half_place(self) -> Decimal:
@@ -113,12 +115,15 @@ def _window(text: str, start: date, end: date) -> _Window:
 
 
 def _read_debt(row: tuple[str, ...], currency: str, window: _Window) -> _Debt | None:
-    name, cell, row_currency, row_scale, _ = row
+    name, cell, row_currency, row_scale, _, kind = row
     code, unit = ms.currency_of(row_currency), ms.scale_of(row_scale)
     if code == currency and unit and (amount := _amount(cell, currency, unit)) is not None:
         # A zero cannot turn one matching facility into a sum of two.
-        drawn = window == "inside" and amount > 0 and not _MEMO.search(name)
-        return _Debt(amount.scaleb(_POWERS[unit]), unit, window, drawn) if amount else None
+        # D954: a stated kind replaces the reading of the name.
+        named = kind == "drawn" if kind else not _MEMO.search(name)
+        drawn = window == "inside" and amount > 0 and named
+        debt = kind in ("", "drawn")
+        return _Debt(amount.scaleb(_POWERS[unit]), unit, window, drawn, debt) if amount else None
     if window == "later":
         return None
     if code and code != currency:
@@ -145,33 +150,57 @@ def _read_wall(rows: list[tuple[str, ...]], as_of: date, currency: str) -> tuple
     debts: list[_Debt] = []
     gap = ""
     for row in rows:
-        name, cell, _, _, when = row
+        name, cell, _, _, when, kind = row
         window = _window(when, as_of, end)
         text = ms._plain(cell).casefold()
         blank = text.startswith(ms.GAP_WORDS) or ms._NULL_EXPLAINED.match(text)
         if blank or ms.said_none(cell) or not re.search(r"\d", cell):
             if window != "later":
                 gap = f"{name or 'Unnamed instrument'}: amount is not supplied"
+                if kind == "adjustment":  # its size could take the debt below liquidity
+                    raise _Unread(gap)
         elif debt := _read_debt(row, currency, window):
             debts.append(debt)
     return debts, gap
 
 
-def _maturities(
-    handoff: str, as_of: date, currency: str, scale: str, liquidity: Decimal
-) -> str | None:
+def _kinds(handoff: str) -> list[str] | None:
+    """T3D.2's `Row kind` of each row (D954), or None for a table without the column."""
+    table = ms.register_table(handoff, "T3D.2")
+    header = [] if isinstance(table, str) else [ms._label(cell) for cell in table[0]]
+    if isinstance(table, str) or "row kind" not in header:
+        return None
+    kinds = [ms._label(row[header.index("row kind")]) for row in table[1]]
+    for row, kind in zip(table[1], kinds, strict=True):
+        if kind not in ms.ROW_KINDS:
+            raise _Unread(f"T3D.2 `{row[0]}` has Row kind `{kind}`, not one of the six")
+    return kinds
+
+
+def _wall_rows(handoff: str) -> tuple[list[tuple[str, ...]], bool]:
+    """The T3D.2 rows to read, each with its kind (empty without the column), and whether the
+    table states kinds. Only drawn principal and adjustments are read: no other kind is due."""
     rows = _rows(handoff, "T3D.2", "Instrument", "Amount", "Currency", "Scale", "Maturity Date")
     if not rows:
         raise _Unread("T3D.2 has no maturity rows")
+    if (kinds := _kinds(handoff)) is None:
+        return [(*row, "") for row in rows], False
+    return [(*r, k) for r, k in zip(rows, kinds, strict=True) if k in _READ_KINDS], True
+
+
+def _maturities(
+    handoff: str, as_of: date, currency: str, scale: str, liquidity: Decimal
+) -> str | None:
+    rows, stated = _wall_rows(handoff)
     debts, gap = _read_wall(rows, as_of, currency)
     possible = [row for row in debts if row.window != "later"]
-    if not gap and sum(row.amount for row in possible if row.amount > 0) <= liquidity:
+    if not gap and sum(row.amount for row in possible if row.amount > 0 and row.debt) <= liquidity:
         return None
     # Above 13 rows, later maturities make chance matches for near-term debt too likely.
     pool = debts if len(debts) <= _MAX_TOTAL_PARTS + 1 else possible
     drawn = [row for row in possible if row.drawn]
-    kept = [row for row in drawn if not _looks_like_total(row, pool)]
-    if gap:  # The missing amount may be part of any remaining row.
+    kept = drawn if stated else [row for row in drawn if not _looks_like_total(row, pool)]
+    if gap and not stated:  # The missing amount may be part of any remaining row.
         kept = sorted(kept, key=lambda row: row.amount)[-1:]
     due = sum((row.amount for row in kept), Decimal("0E9"))  # Preserve written precision.
     adjustments = sum(row.amount for row in possible if row.amount < 0)
@@ -181,7 +210,9 @@ def _maturities(
         )
     scales = {row.scale for row in kept}
     shown = next(iter(scales)) if len(scales) == 1 else scale
-    lower_bound = "at least " if gap or len(kept) < len(drawn) else ""
+    # Stated kinds: a drawn row with an unclear date may be due too, so the figure is a floor.
+    undated = stated and any(row.debt and row.amount > 0 and not row.drawn for row in possible)
+    lower_bound = "at least " if gap or len(kept) < len(drawn) or undated else ""
     return f"{lower_bound}{due.scaleb(-_POWERS[shown]):,f} {currency} {shown}"
 
 
