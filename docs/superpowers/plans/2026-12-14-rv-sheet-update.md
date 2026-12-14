@@ -2,7 +2,7 @@
 
 Date: 2026-12-14. Revision 3: revision 2 as approved (D1077), then the owner's two instructions of the same day ("open all slices at once using gemeni and claude cloudspace"; "root cause after 2 fixes") and invented figures in place of those copied from the desk's sheet. No rule, scope or test changed.
 Spec: [`docs/superpowers/specs/2026-12-14-rv-sheet-update.md`](../specs/2026-12-14-rv-sheet-update.md). Ruling: [`docs/rulings/2026-12-14-rv-sheet-update.md`](../../rulings/2026-12-14-rv-sheet-update.md).
-Base: `origin/main` at `30b52c18f`. Four slices, one branch and one PR each. Briefs and reports live in `.superpowers/sdd/rv-sheet-v4/` (never committed). Probes: `.superpowers/sdd/rv-sheet-v4/probes/` (`uv run python <probe> <tmpdir> <probes dir>`).
+Base: `origin/main` at `774ac1a27` (D1087; the spec's line numbers are from `30b52c18f`, and only `IssuerInspector.tsx` moved). Four slices, one branch and one PR each. Briefs and reports live in `.superpowers/sdd/rv-sheet-v4/` (never committed). Probes: `.superpowers/sdd/rv-sheet-v4/probes/` (`uv run python <probe> <tmpdir> <probes dir>`).
 Deadline proposed: 2026-12-16 18:00 UK. At most 4 workers at once. Subscription only, USD 0 metered. No xloop (D1062). The PR manager merges, on the owner's word.
 
 ## 0. Rules for every brief and review
@@ -39,7 +39,7 @@ Deadline proposed: 2026-12-16 18:00 UK. At most 4 workers at once. Subscription 
 
 All four start at once (owner). S0, S1 and S3 share no file. S2 is stacked: it writes its answer key and web work first, merges `rv/s1-reader` when S1 pushes it, and its PR targets that branch until S1 is on `main`. Merge order: S1 before S2; S0 and S3 in any order.
 
-Launch (owner, "cloud sub-sessions"): this run's own GitHub Codespace `credit-os2-rv-sheet` (4 cores, 16 GB, stops after 30 idle minutes, at most 20 machine hours). One headless `claude` sub-session per slice over `gh codespace ssh`, each in its own worktree with `XLOOP_CHILD=1`, dispatching `mx-feature` and `mx-scaffold` and committing only to its own `rv/` branch. `agy` reviews run in the same Codespace; if it is not signed in there, they run from this Mac on the fetched candidate. The owner does both sign-ins; no credential is copied. The local coordinator keeps the ledger, pushes the branches, opens the PRs and speaks to the owner.
+Launch (owner, "cloud sub-sessions"): the existing GitHub Codespace `credit-os2-start-when-ready` (D1087; 4 cores, 16 GB, stops after 30 idle minutes, at most 20 machine hours for this run), shared with the run it was made for, whose worktrees are not touched. One headless `claude` sub-session per slice over `gh codespace ssh`, each in its own worktree with `XLOOP_CHILD=1`, dispatching `mx-feature` and `mx-scaffold` and committing only to its own `rv/` branch. `agy` reviews run from this Mac on the fetched candidate. No credential is copied. The local coordinator keeps the ledger, pushes the branches, opens the PRs and speaks to the owner.
 
 The repository is public: no issuer, loan, identifier or figure from the desk's sheet goes into a commit, branch, PR or cloud brief.
 
