@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from deploy_vii.inputs.portfolio_export import Cell, read_date
+from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
 from deploy_workflow.rv_book import Block, RvRow, RvValue, TabRead
@@ -343,12 +344,15 @@ def _supplied_rating(row: RvRow) -> str | None:
     """The trimmed Rating text a row supplies, else None. The reader (`rv_book._value`) always
     reads a Rating cell as its shown text, so a typed number or date arrives as text and becomes
     the `indexRating` as written. The non-text branch is defensive only, for an `RvValue` built in
-    code. A blank or all-spaces cell and an error token supply nothing."""
+    code. A blank or all-spaces cell, an error token, and a text whose every " / " half is `-` or an
+    error token supply nothing; one real half supplies the text unchanged."""
     cell = row.values.get("Rating")
     if cell is None or not isinstance(cell.value, str):
         return None
     text = cell.value.strip()
-    return None if is_error_text(text) else text
+    halves = [half.strip() for half in text.split(" / ")]  # rv_dimensions' separator is private
+    unreadable = all(half == "-" or is_error_text(half) for half in halves)
+    return None if unreadable else text
 
 
 def issuer_index_ratings(
@@ -492,6 +496,8 @@ def market_reply(
             owner = owners.get((row.tab, row.line))
             if owner is not None:
                 made = _instrument(owner, row, tabs[row.tab], snapshot, names)
+                for field in vocab.DESK_RV_FIELDS:  # Instruments mode only; _instrument keeps them
+                    made[0]["rv"].pop(field[3:], None)
                 held.setdefault(owner, []).append(made)
                 flat.append(made[0])
     return {
