@@ -991,14 +991,14 @@ def _run_intrinsic(
     return deepcopy(value)
 
 
-def _db_publication(rows: list[Row], models: list[Row]) -> Row:
+def _db_publication(rows: list[Row], models: list[Row], *, loaded: bool = True) -> Row:
     return {
         "catalogue": {"real": [json.loads(row["catalogue_json"]) for row in rows]},
         "workspace": {
             "runs": {row["run_key"]: json.loads(row["run_summary_json"]) for row in rows},
             "models": models,
         },
-        "publicationLoaded": True,
+        "publicationLoaded": loaded,
     }
 
 
@@ -1020,8 +1020,10 @@ def _db_forecast(
     # A publisher can change model links without changing any of the four run hashes.
     # Native models carry the file links. Older compact metadata uses the run's links.
     if published_models:
-        # The index falls back to the folder for ungrouped runs, whose model links use null.
-        issuer = run["issuerKey"] if run["issuerKey"] != run["folder"] else None
+        issuer = run.get("issuerKey")
+        # The publisher stores a folder fallback with a null heading for ungrouped runs.
+        if issuer == run["folder"] and "issuerHeading" in run and run["issuerHeading"] is None:
+            issuer = None
         downloads = run_downloads(dict(run, issuerKey=issuer), key, published_models)
     return _verified_forecast(layout, dict(run, evidence={"downloads": downloads}))
 
@@ -1114,7 +1116,7 @@ class _DbIntrinsics:
                     extractor_version=version,
                     keys=keys,
                     payload=dict(value.to_json(), downloads=downloads, forecast_digest=digest),
-                    read_only=self.deps.preview,
+                    read_only=not self.cache_enabled,
                 )
         else:
             value, downloads, digest = stored
@@ -1237,7 +1239,9 @@ def _coverage_publication(
             [model for model in all_models if _MODEL_LINK_FIELDS <= model.keys()],
             preview,
         )
-        yield _CoveragePublication(_db_publication(rows, models), intrinsics.load)
+        yield _CoveragePublication(
+            _db_publication(rows, models, loaded=not flt.state_blocked), intrinsics.load
+        )
 
 
 def build_live_universe(

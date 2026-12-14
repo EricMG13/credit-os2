@@ -11,13 +11,16 @@ import pytest
 from test_coverage_intrinsic_cache import LOCAL, NOW, PREVIEW, _publish
 from test_coverage_intrinsic_cache import published as proof_publication
 from test_coverage_service import KESTREL, _desk
+from test_screens_v2_evaluator_answer_key import _make_accounts, _v2_screen
 
 from deploy_workflow import reference_portfolios as portfolios
+from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.credit_os import library_store as store
 from deploy_workflow.inbox import runs
 from deploy_workflow.run_start import reference_portfolio
-from react_frontend import admission, coverage
+from react_frontend import admission, coverage, screens
 from react_frontend.coverage_engine import live_builder as live
+from react_frontend.coverage_engine import screens_v2_eval
 
 CACHE_KIND = "coverage_v2_issuer"
 published = proof_publication
@@ -31,7 +34,14 @@ def _write(key, run, entry, workspace):
     digest = sha256(folder.encode()).hexdigest()
     summary = {
         name: run[name]
-        for name in ("folder", "runId", "pathway", "assessmentScope", "forecastWithheld")
+        for name in (
+            "folder",
+            "runId",
+            "pathway",
+            "assessmentScope",
+            "forecastWithheld",
+            "issuerHeading",
+        )
         if name in run
     }
     summary.update(
@@ -325,15 +335,16 @@ def test_concurrent_publication_never_caches_an_old_run_under_new_keys(publicati
     assert _cache_folders(directory) == ["alpha", "beta"]
 
 
-@pytest.mark.parametrize("grouped", [True, False])
-def test_restored_forecast_uses_current_model_link_and_surfaces_parse_error(publication, grouped):
+@pytest.mark.parametrize("issuer", ["a", "alpha", None])
+def test_restored_forecast_uses_current_model_link_and_surfaces_parse_error(publication, issuer):
     layout, snapshot, _, writes = publication
-    issuer = "a" if grouped else None
     workspace = snapshot["workspace"]
-    if not grouped:
-        workspace["runs"]["alpha"]["issuerKey"] = None
-        entry = snapshot["catalogue"]["real"][0]
-        writes[0] = _write("alpha", workspace["runs"]["alpha"], entry, workspace)
+    run = workspace["runs"]["alpha"]
+    run["issuerKey"] = issuer
+    if issuer is None:
+        run["issuerHeading"] = None
+    entry = snapshot["catalogue"]["real"][0]
+    writes[0] = _write("alpha", run, entry, workspace)
     _, directory = _install(publication)
     previous = _universe(layout)
     assert previous["universe"][0]["completeness"]["forecast"]
@@ -432,5 +443,48 @@ def test_snapshot_key_tracks_sqlite_identity_and_admission(publication, monkeypa
 
         (layout.state / "linked.json").symlink_to(layout.state / "hidden.json")
         assert live._run_portfolio_revisions(layout, False) == ()
-        assert live.build_live_universe(deps, LOCAL, reader)["universe"] == []
+        blocked = live.build_live_universe(deps, LOCAL, reader)
+        assert blocked["universe"] == []
+        assert blocked["publicationLoaded"] is False
         assert coverage.coverage_for_layout(layout)["issuers"] == []
+
+
+def test_symlink_in_state_preserves_saved_screen_baseline(publication, tmp_path):
+    layout, _ = _install(publication)
+    accounts = tmp_path / "accounts"
+    owner, _ = _make_accounts(accounts)
+    saved = screen_store.Store(accounts)
+    screen = saved.create(
+        owner.id,
+        admin=False,
+        schema=2,
+        now=NOW,
+        record=_v2_screen(
+            {"kind": "all"}, notify={"membership": True, "levels": [], "news": False}
+        ),
+    )
+    service, reader = live.make_coverage_service(live.LiveDeps(layout, clock=lambda: NOW))
+    with closing(reader):
+        evaluator = screens.Evaluator(
+            saved,
+            probe=lambda: admission.admitted_filter(layout).digest,
+            build=lambda: (None, None),
+            clock=lambda: NOW,
+            v2_service=service,
+            account_lookup={owner.id: owner}.get,
+            local_user_id=owner.id,
+        )
+        assert evaluator.tick() == 0
+        baseline = saved.to_evaluate()[0]["baseline"]
+        assert baseline["members"] == ["a"]
+
+        (layout.state / "linked.json").symlink_to(layout.state / "hidden.json")
+        assert admission.admitted_filter(layout).state_blocked
+        alerts = evaluator.tick()
+        assert saved.notifications(owner.id) == []
+        assert alerts == 0
+        assert saved.to_evaluate()[0]["baseline"] == baseline
+        assert (
+            screens_v2_eval._outage(screen, {"run.state"}, _universe(layout), None)
+            == "publication unavailable"
+        )
