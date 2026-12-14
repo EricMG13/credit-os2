@@ -201,7 +201,7 @@ export function assertHeightEnvelope(frames, before, after, initialStyleHeight, 
       Math.abs(end.height - after) <= 0.02 &&
       lastMoving >= startIdx &&
       tick > 0 &&
-      Math.round(Math.abs(duration - envelopeMs) * 10) <= Math.round(tick * 30),
+      Math.round(Math.abs(duration - envelopeMs) * 10) <= Math.round(tick * 20),
     label +
       " must ease over the 200 ms envelope (got " +
       (duration === undefined ? "missing" : duration.toFixed(1)) +

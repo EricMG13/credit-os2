@@ -80,7 +80,7 @@ test("passes on causal Edge S5a opening trace clocked from transition start", ()
   assertHeightEnvelope(edgeS5aOpen, 0, 450, "0px", "Optional portfolios");
 });
 
-test("detects closing subpixel styleHeight start and enforces 0.1 ms rounded 3*tick boundary", () => {
+test("detects closing subpixel styleHeight start and enforces 0.1 ms rounded 2*tick boundary", () => {
   const closingRows = [
     [20.5, 450, "auto"],
     [37.2, 450, "449.95px"],
@@ -96,24 +96,24 @@ test("detects closing subpixel styleHeight start and enforces 0.1 ms rounded 3*t
     [20.5, 0, "0px"],
     [37.2, 30, "30px"],
   ];
-  for (let i = 1; i <= 14; i++) {
-    const height = Number((30 + (450 - 30) * easeProgress(i, 15)).toFixed(2));
+  for (let i = 1; i <= 10; i++) {
+    const height = Number((30 + (450 - 30) * easeProgress(i, 11)).toFixed(2));
     boundaryRows.push([37.2 + i * TICK_60HZ, height, `${height}px`]);
   }
   const atLimit = makeFrames([
     ...boundaryRows,
-    [37.2 + 250.1, 450, "auto"],
-    [37.2 + 250.1 + TICK_60HZ, 450, "auto"],
+    [37.2 + 233.4, 450, "auto"],
+    [37.2 + 233.4 + TICK_60HZ, 450, "auto"],
   ]);
-  assertHeightEnvelope(atLimit, 0, 450, "0px", "Boundary 250.1ms");
+  assertHeightEnvelope(atLimit, 0, 450, "0px", "Boundary 233.4ms");
 
   const pastLimit = makeFrames([
     ...boundaryRows,
-    [37.2 + 250.2, 450, "auto"],
-    [37.2 + 250.2 + TICK_60HZ, 450, "auto"],
+    [37.2 + 233.5, 450, "auto"],
+    [37.2 + 233.5 + TICK_60HZ, 450, "auto"],
   ]);
   assert.throws(
-    () => assertHeightEnvelope(pastLimit, 0, 450, "0px", "Boundary 250.2ms"),
+    () => assertHeightEnvelope(pastLimit, 0, 450, "0px", "Boundary 233.5ms"),
     /200 ms envelope/u,
   );
 });
