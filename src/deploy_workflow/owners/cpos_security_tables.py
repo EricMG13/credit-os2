@@ -300,15 +300,15 @@ def _reference_issues(row: dict[str, str], origin: dict[str, str]) -> list[str]:
         if row[column] != value
     ]
     issues.extend(
-        f"{column} needs a {basis} in Instrument data and must then match it; "
-        "otherwise write a reasoned gap"
-        for column, basis in (("YTM", "YTM yield basis"), ("3Y DM", "3Y DM tenor"))
+        f"give a gap for {column} without the required quote basis "
+        f"(Instrument data has no {column} for `{origin['Instrument']}`)"
+        for column in ("YTM", "3Y DM")
         if column not in source and not STATED_GAP.match(row[column])
     )
     return issues
 
 
-_DM_DIFFERENCE = "Δ vs reference needs numeric 3Y DM on both sides, else a reasoned gap"
+_DM_DIFFERENCE = "a 3Y DM difference needs written 3Y DM on both sides"
 _COPY_ISSUER = (
     "Copy Rank, ratings, Size, Size unit, Quote date and Maturity (as Mat) from Instrument data, "
     "gaps included. Copy Yield as YTM only with a YTM yield basis and DM as 3Y DM only with a "
@@ -393,7 +393,8 @@ def comparable_issues(rows: list[dict[str, str]], instruments: list[dict[str, st
         issues.extend(f"{name}: {message}" for message in problems)
     issues.extend(_unbound_reference_issues(unbound, instruments))
     issues.extend(
-        f"{_reference_label(reference, count)}: {_DM_DIFFERENCE}"
+        f"{_reference_label(reference, count)}: {_DM_DIFFERENCE}. "
+        "Instrument data has no 3Y DM for the Issuer. Write a reasoned gap for each Δ vs reference"
         for reference, count in issuer_dm_gaps.items()
     )
     return issues
@@ -427,13 +428,12 @@ def _comparable_identity(
         if valid_identity:
             order[reference] = KINDS[kind]
     if not _missing(row["Δ vs reference"]):
-        if not _plain_number("3Y DM", row["3Y DM"]):
+        if _missing(row["3Y DM"]):
             issues.append(
-                "a 3Y DM difference needs written 3Y DM on both sides. "
-                f"Since this row has no 3Y DM for Reference `{reference}`, "
+                f"{_DM_DIFFERENCE}. Since this row has no 3Y DM for Reference `{reference}`, "
                 "write a reasoned gap for Δ vs reference"
             )
-        if not _plain_number("DM", origin["DM"]) or origin["DM tenor"] != "3Y":
+        if _missing(origin["DM"]) or origin["DM tenor"] != "3Y":
             issuer_dm_gaps[reference] += 1
     if valid_date(row["Quote date"]) and row["Quote date"] > origin["Period"]:
         issues.append("Quote date is after the reference assessment Period")

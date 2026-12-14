@@ -31,18 +31,22 @@ UNKNOWN_REPAIR = (
     "differences in an appendix table under the source's own name for it. Each Quote date must "
     "be on or before the reference instrument's Period, or be a reasoned gap."
 )
-DM_ISSUE = "Δ vs reference needs numeric 3Y DM on both sides, else a reasoned gap."
+DM_DIFFERENCE = "a 3Y DM difference needs written 3Y DM on both sides."
+DM_ISSUE = (
+    f"{DM_DIFFERENCE} Instrument data has no 3Y DM for the Issuer. "
+    "Write a reasoned gap for each Δ vs reference."
+)
 YTM_BASIS_REPAIR = (
-    "YTM needs a YTM yield basis in Instrument data and must then match it; "
-    "otherwise write a reasoned gap."
+    "give a gap for YTM without the required quote basis "
+    f"(Instrument data has no YTM for `{LOAN}`)."
 )
 DM_BASIS_REPAIR = (
-    "3Y DM needs a 3Y DM tenor in Instrument data and must then match it; "
-    "otherwise write a reasoned gap."
+    "give a gap for 3Y DM without the required quote basis "
+    "(Instrument data has no 3Y DM for `{reference}`)."
 )
 ISSUER_DM_ISSUE = f"{WHERE}Reference `{LOAN}` (3 rows): {DM_ISSUE}"
 LOAN_PEER_DM_ISSUE = (
-    f"{WHERE}{PEER}: a 3Y DM difference needs written 3Y DM on both sides. "
+    f"{WHERE}{PEER}: {DM_DIFFERENCE} "
     f"Since this row has no 3Y DM for Reference `{LOAN}`, "
     "write a reasoned gap for Δ vs reference."
 )
@@ -116,7 +120,7 @@ def test_listed_reference_gets_the_cells_and_one_issuer_dm_issue(unconfirmed):
         f"{WHERE}{LOAN}: Fitch must match Instrument data.",
         f"{WHERE}{LOAN}: Quote date must match Instrument data.",
         f"{WHERE}{LOAN}: {YTM_BASIS_REPAIR}",
-        f"{WHERE}{LOAN}: {DM_BASIS_REPAIR}",
+        f"{WHERE}{LOAN}: {DM_BASIS_REPAIR.format(reference=LOAN)}",
         ISSUER_DM_ISSUE,
     )
 
@@ -298,16 +302,16 @@ def test_misnamed_issuer_above_its_correct_twin_reports_both(handoff):
     assert split_cell_issues("CP-3", draft.replace(f"{misnamed}\n", "", 1)) == ()
 
 
-def test_refused_instrument_dm_cannot_support_a_difference(handoff):
-    draft = handoff.replace("| 260 | 3Y |", "| 260 / 270 | 3Y |", 1)
+@pytest.mark.parametrize("dm", ["260 / 270", "260 bp"])
+def test_refused_instrument_dm_gets_only_cell_issues(handoff, dm):
+    draft = handoff.replace("| 260 | 3Y |", f"| {dm} | 3Y |", 1)
     instrument = f"CP-3 `### Instrument data`: {LOAN}: "
     assert split_cell_issues("CP-3", draft) == (
         f"{instrument}DM needs one plain number or a reasoned gap.",
         f"{WHERE}{LOAN}: 3Y DM must match Instrument data.",
-        f"{WHERE}Reference `{LOAN}` (2 rows): {DM_ISSUE}",
     )
     repaired = (
-        draft.replace("| 260 / 270 | 3Y |", f"| {GAP} | 3Y |", 1)
+        draft.replace(f"| {dm} | 3Y |", f"| {GAP} | 3Y |", 1)
         .replace("| 6.08 | 260 |", f"| 6.08 | {GAP} |", 1)
         .replace("| +17 |", f"| {GAP} |", 1)
         .replace("| -10 |", f"| {GAP} |", 1)
@@ -315,11 +319,11 @@ def test_refused_instrument_dm_cannot_support_a_difference(handoff):
     assert split_cell_issues("CP-3", repaired) == ()
 
 
-def test_refused_peer_dm_cannot_support_a_difference(handoff):
-    draft = handoff.replace("| 243 | +17 |", "| 243 / 250 | +17 |", 1)
+@pytest.mark.parametrize("dm", ["243 / 250", "243 bp"])
+def test_refused_peer_dm_gets_only_the_plain_number_issue(handoff, dm):
+    draft = handoff.replace("| 243 | +17 |", f"| {dm} | +17 |", 1)
     assert split_cell_issues("CP-3", draft) == (
         f"{WHERE}{PEER}: 3Y DM needs one plain number or a reasoned gap.",
-        LOAN_PEER_DM_ISSUE,
     )
 
 
@@ -375,7 +379,7 @@ def test_peer_under_two_references_gets_an_issue_naming_only_the_affected_refere
 def test_other_dm_tenor_cannot_supply_3y_dm_or_a_difference(mixed_quotes):
     draft = mixed_quotes.replace("| 275 | 3Y |", "| 275 | 4Y |", 1)
     assert split_cell_issues("CP-3", draft) == (
-        f"{WHERE}{NOTES}: {DM_BASIS_REPAIR}",
+        f"{WHERE}{NOTES}: {DM_BASIS_REPAIR.format(reference=NOTES)}",
         f"{WHERE}Reference `{NOTES}` (1 row): {DM_ISSUE}",
     )
 

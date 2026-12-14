@@ -59,11 +59,21 @@ def test_coverage_copies_the_values_units_and_period(handoff, before, after, mes
     [
         ("99.25 | Bid |", "99.25/99.50 | Bid |", "Price needs one plain number"),
         ("99.25 | Bid |", "99.25 | Not supplied: no basis |", "Price needs its quoted price basis"),
-        ("| 260 | 3Y |", "| 260 | 4Y |", "3Y DM needs a 3Y DM tenor in Instrument data"),
+        (
+            "| 260 | 3Y |",
+            "| 260 | 4Y |",
+            (
+                "give a gap for 3Y DM without the required quote basis "
+                "(Instrument data has no 3Y DM for `Synthetic term loan`)."
+            ),
+        ),
         (
             "| 6.08 | YTM | 260",
             "| 6.08 | YTW | 260",
-            "YTM needs a YTM yield basis in Instrument data",
+            (
+                "give a gap for YTM without the required quote basis "
+                "(Instrument data has no YTM for `Synthetic term loan`)."
+            ),
         ),
         ("| +17 |", "| +-17 |", "one plain number"),
         ("| +17 |", "| 17 bp |", "one plain number"),
