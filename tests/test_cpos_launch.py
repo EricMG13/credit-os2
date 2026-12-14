@@ -2054,7 +2054,8 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # credit_snapshot: 1,690,459 to 1,690,793; covenant_refinancing: 1,181,870 to 1,182,204;
 # distressed_restructuring: 1,218,230 to 1,218,564. Deep and custom retain their ceilings.
 # 2026-12-14 (QA root cause S6d, #676): its reworded CP-2G sentence is 5 characters shorter, in all
-# three: credit_snapshot 1,690,788; covenant_refinancing 1,182,199; distressed_restructuring 1,218,559.
+# three: credit_snapshot 1,690,788; covenant_refinancing 1,182,199;
+# distressed_restructuring 1,218,559.
 INSTRUCTION_BUDGET = {
     "credit_screening": 366_643,
     "deep_credit_assessment": 1_903_059,
