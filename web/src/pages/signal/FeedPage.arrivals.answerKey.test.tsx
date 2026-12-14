@@ -13,8 +13,8 @@ const oakhaven = "Notice of initial review: Oakhaven Lines and Pellant Terminals
 const digestId = "week-13-nov-card";
 const digestTitle = "Leveraged credit: the week to 13 November";
 
-const heading = (name: string) => screen.getByRole("heading", { name, level: 2, exact: true });
-const press = (name: string) => fireEvent.click(screen.getByRole("button", { name, exact: true }));
+const heading = (name: string) => screen.getByRole("heading", { name, level: 2 });
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 function activate(button: HTMLElement) {
   act(() => {
     button.focus();
@@ -71,7 +71,7 @@ it("reveals only the waiting story and digest, keeping the same list and announc
   show(feedRoute, digestArrival());
   const before = expectList([corvane, tessaly]);
   expect(marked(before)).toEqual([]);
-  const showButton = screen.getByRole("button", { name: "Show 2 new stories", exact: true });
+  const showButton = screen.getByRole("button", { name: "Show 2 new stories" });
   const liveRegion = showButton.closest('[aria-live="polite"]');
   assert.ok(liveRegion, "the waiting pill is announced by its own live region");
   expect(
