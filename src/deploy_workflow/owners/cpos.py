@@ -1173,7 +1173,8 @@ class _ModuleLoop:
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
     admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)  # accepted only
-    # what each module has admitted while it ran, accepted or not, only ever grown
+    # what each module has admitted while it ran, accepted or not, only ever grown; filled one
+    # admission at a time, and kept for the accepted modules as well
     in_flight_admitted: dict[str, AdmittedSignalSet] = field(default_factory=dict)
     # a leaf lock: nothing else is taken while it is held
     _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -1530,15 +1531,21 @@ class _ModuleLoop:
         only because the run was already stopped by another's call. The earliest of each group."""
         for module_id, (_, future) in self.flights.items():
             # what the module's run raised in the end, not what it reported on the way: it
-            # carries the notes of its teardown, and never makes the failure less grave
+            # carries the notes of its teardown, and never makes the failure less grave. A
+            # lower-ranked end stays out of the cause but is noted on the one kept.
             raised = future.exception() if future.done() else None
             if (
                 module_id in self.failures
                 and isinstance(raised, Exception)
                 and not isinstance(raised, ModuleHalted)
-                and _failure_rank(raised) >= _failure_rank(self.failures[module_id])
+                and raised is not self.failures[module_id]
             ):
-                self.failures[module_id] = raised
+                if _failure_rank(raised) >= _failure_rank(self.failures[module_id]):
+                    self.failures[module_id] = raised
+                else:
+                    self.failures[module_id].add_note(
+                        f"{module_id} then ended: {with_notes(raised)}"
+                    )
         failed = [m for m in self.ordered if m in self.failures]
         gravest = max((_failure_rank(self.failures[m]) for m in failed), default=0)
         causes = [m for m in failed if _failure_rank(self.failures[m]) == gravest]

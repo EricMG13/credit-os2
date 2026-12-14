@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-14 — Start when ready, PR 2 (#737, #738, #731): the scheduler rule
+
+- **Scope:** rules R1, R2 and R5 to R8 of D1046, in three parts that merge together (D1090). The default stays one module at a time.
+- **Reviews:** task reviews A and B, invariant and sensitive reviews, combined pass 2 (Gemini; the model that answered is not confirmed by the client), `/code-review`, a security review by hand and the `mx-architect` pre-merge review, on `8cc4529c3` merged with `774ac1a27`. No High or Medium open. Combined pass 1 (Codex) did not run: named gap (D1046).
+- **Ledger** (above 2 fix rounds, reported to the owner; the last round ran a root-cause plan; the first gate run is not shown to have passed, so `n`):
+  - task=SWR-T3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=3 gates-first-pass=n
+- **Not verified:** any live run above one module at a time.
+
 ## 2026-12-14 — Start when ready, PR 1 (#730): checks read the upstream chain, cost gate removed
 
 - **Scope:** rules R3 and R4 of D1046. The default stays one module at a time.
