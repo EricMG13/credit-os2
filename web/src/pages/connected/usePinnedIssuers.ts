@@ -11,15 +11,20 @@ type Options = {
 type Intent = "pin" | "unpin";
 
 const NAME = "Pinned issuers";
+const DUPLICATE_ERROR = "Pinned issuers were saved, but duplicate watchlists could not be removed.";
 const findPinnedWatchlists = (watchlists: Options["watchlists"]) =>
   (watchlists ?? []).filter(
     ({ name, kind, shared, deskDefault, preset }) =>
       name === NAME && kind === "issuers" && !shared && !deskDefault && !preset,
   );
 
+class PinRuleError extends Error {}
+
 const orderedKeys = (matches: PinList[]) => [...new Set(matches.flatMap(({ items }) => items))];
 const isConflict = (error: unknown) =>
   error instanceof CoverageHttpError && error.status === 409 && error.code === "revision_conflict";
+const isNotFound = (error: unknown) =>
+  error instanceof CoverageHttpError && error.status === 404 && error.code === "not_found";
 
 async function reloadPins() {
   const watchlists = await watchlistsApi.list();
@@ -27,6 +32,23 @@ async function reloadPins() {
     throw new CoverageHttpError(404, "not_available", "Watchlists are unavailable here.");
   }
   return findPinnedWatchlists(watchlists);
+}
+
+function buildWatchlistBody(items: string[], primary?: PinList) {
+  if (items.length > 2000) throw new PinRuleError("Watchlists hold at most 2,000 items.");
+  if (items.some((item) => Array.from(item).length > 120)) {
+    throw new PinRuleError("Each item must be at most 120 characters.");
+  }
+  const body = watchlistBody(
+    { name: NAME, kind: "issuers", items, shared: false },
+    primary?.revision,
+  );
+  if (new TextEncoder().encode(body).byteLength > 65_536) {
+    throw new PinRuleError(
+      "Watchlist request exceeds the 65,536-byte limit. Remove some items and retry.",
+    );
+  }
+  return body;
 }
 
 function savePins(
@@ -42,19 +64,7 @@ function savePins(
   if (primary && primary.revision === undefined) {
     throw new Error("Watchlist revision could not be read.");
   }
-  if (items.length > 2000) throw new Error("Watchlists hold at most 2,000 items.");
-  if (items.some((item) => Array.from(item).length > 120)) {
-    throw new Error("Each item must be at most 120 characters.");
-  }
-  const body = watchlistBody(
-    { name: NAME, kind: "issuers", items, shared: false },
-    primary?.revision,
-  );
-  if (new TextEncoder().encode(body).byteLength > 65_536) {
-    throw new Error(
-      "Watchlist request exceeds the 65,536-byte limit. Remove some items and retry.",
-    );
-  }
+  const body = buildWatchlistBody(items, primary);
   showOptimistic(items);
   return watchlistsApi.save(body, primary?.id);
 }
@@ -65,11 +75,70 @@ async function removeDuplicates(duplicates: PinList[]) {
     try {
       await watchlistsApi.remove(id);
     } catch (cause) {
-      if (cause instanceof CoverageHttpError && cause.status === 404) continue;
-      error = "Pinned issuers were saved, but duplicate watchlists could not be removed.";
+      if (isNotFound(cause)) continue;
+      error = DUPLICATE_ERROR;
     }
   }
   return error;
+}
+
+function collectAdditions(currentPrimary: PinList, extras: PinList[], before: PinList[]) {
+  const seen = new Set(currentPrimary.items);
+  const additions: string[] = [];
+  for (const dup of extras) {
+    const prev = before.find((l) => l.id === dup.id);
+    for (const item of dup.items) {
+      if (!seen.has(item) && (!prev || !prev.items.includes(item))) {
+        seen.add(item);
+        additions.push(item);
+      }
+    }
+  }
+  return additions;
+}
+
+async function reconcileDuplicates(
+  written: PinList,
+  before: PinList[],
+): Promise<{ saved: PinList[]; error: string | null }> {
+  let latest: PinList[];
+  try {
+    latest = await reloadPins();
+  } catch {
+    // Primary write succeeded; preserve it and report cleanup error without deleting duplicates.
+    return { saved: [written], error: DUPLICATE_ERROR };
+  }
+  const currentPrimary = latest.find((l) => l.id === written.id);
+  if (!currentPrimary) {
+    return { saved: latest, error: latest.length ? DUPLICATE_ERROR : null };
+  }
+  const extras = latest.filter((l) => l.id !== currentPrimary.id);
+  const additions = collectAdditions(currentPrimary, extras, before);
+  let targetPrimary = currentPrimary;
+  if (additions.length > 0) {
+    try {
+      const body = buildWatchlistBody([...currentPrimary.items, ...additions], currentPrimary);
+      targetPrimary = await watchlistsApi.save(body, currentPrimary.id);
+    } catch {
+      // Abort DELETEs if concurrent additions could not be merged into the primary list.
+      return { saved: [currentPrimary, ...extras], error: DUPLICATE_ERROR };
+    }
+  }
+  const error = await removeDuplicates(extras);
+  return { saved: [targetPrimary], error };
+}
+
+function formatSaveError(error: unknown): string {
+  if (error instanceof PinRuleError) return error.message;
+  if (error instanceof CoverageHttpError) {
+    if (error.code === "not_found") {
+      return "Pinned issuers could not be saved because the list no longer exists.";
+    }
+    return error.code
+      ? error.message
+      : "Pinned issuers could not be saved; previous order restored.";
+  }
+  return "Pinned issuers could not be saved; previous order restored.";
 }
 
 type WriteState = {
@@ -126,8 +195,14 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
         update({ optimistic: items });
       };
       try {
-        const [primary] = matches;
-        if (primary && primary.revision === undefined) {
+        const [initialPrimary] = matches;
+        if (!initialPrimary || initialPrimary.revision === undefined) {
+          if (intent === "pin") {
+            if (Array.from(key).length > 120) {
+              throw new PinRuleError("Each item must be at most 120 characters.");
+            }
+            if (!initialPrimary) showOptimistic([key]);
+          }
           matches = await reloadPins();
           update({ saved: matches });
         }
@@ -135,22 +210,36 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
         try {
           written = await savePins(matches, key, intent, showOptimistic);
         } catch (error) {
-          if (!isConflict(error)) throw error;
+          if (!isConflict(error) && !isNotFound(error)) throw error;
           matches = await reloadPins();
           update({ saved: matches, optimistic: undefined });
           written = await savePins(matches, key, intent, showOptimistic);
         }
-        update({ saved: written ? [written] : [], optimistic: undefined });
-        const error = matches.length > 1 ? await removeDuplicates(matches.slice(1)) : null;
-        update({ status: "idle", error });
+        if (written && matches.length > 1) {
+          const reconciled = await reconcileDuplicates(written, matches);
+          update({
+            saved: reconciled.saved,
+            optimistic: undefined,
+            status: "idle",
+            error: reconciled.error,
+          });
+        } else {
+          update({
+            saved: written ? [written] : [],
+            optimistic: undefined,
+            status: "idle",
+            error: null,
+          });
+        }
         return true;
       } catch (error) {
         const unavailable =
-          error instanceof CoverageHttpError && (error.status === 401 || error.status === 404);
+          error instanceof CoverageHttpError &&
+          (error.status === 401 || (error.status === 404 && error.code !== "not_found"));
         update({
           optimistic: undefined,
           status: unavailable ? "unavailable" : "idle",
-          error: error instanceof Error ? error.message : "Pinned issuers could not be saved.",
+          error: formatSaveError(error),
         });
         return false;
       }

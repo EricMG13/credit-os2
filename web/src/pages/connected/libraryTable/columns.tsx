@@ -57,7 +57,7 @@ export function IssuerPinButton({
   return (
     <button
       type="button"
-      aria-label={`${pinned ? "Unpin" : "Pin"} ${name}`}
+      aria-label={`Pin ${name}`}
       aria-pressed={pinned}
       aria-disabled={pending}
       className="inline-grid size-8 shrink-0 cursor-pointer place-items-center rounded-ds-xs border border-transparent text-text-secondary outline-focus-ring hover:bg-surface-subtle focus-visible:outline-2 aria-disabled:cursor-wait aria-pressed:border-current aria-pressed:bg-action-subtle aria-pressed:text-text-link print:hidden"
