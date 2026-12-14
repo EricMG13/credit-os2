@@ -224,6 +224,36 @@ function unsecuredObservation(input: string, before: string, after: string) {
   );
 }
 
+it("keeps yield figures and trace badges on one line within their rows", () => {
+  const input = R07.replace("260 bp three-year DM", "Not supplied: no comparable spread");
+  render(marketPage(market(input)));
+  const tile = within(regionNamed("Yield against maturity"));
+  const unplaced = within(tile.getByRole("list", { name: "Instruments not placed" })).getByRole(
+    "listitem",
+  );
+  const curve = within(tile.getByRole("list", { name: "Issuer curve gaps" })).getByRole("listitem");
+  const unplacedTrace = within(unplaced).getByRole("button", {
+    name: "Show sources for Synthetic term loan",
+  });
+  expect(unplacedTrace).toHaveAttribute("data-trace-state", "gap");
+  expect(unplacedTrace.querySelector("[data-count]")).toHaveAttribute("data-count", "2");
+
+  const placed = within(tile.getByRole("list", { name: "Instruments by maturity" }));
+  const implied = within(regionNamed("Market-implied default"));
+  for (const row of [unplaced, curve]) expect(row).not.toHaveClass("flex-wrap");
+  for (const yieldValue of ["7.0%", "8.9%"]) {
+    expect(placed.getByText(yieldValue)).toHaveClass("whitespace-nowrap");
+  }
+  for (const trace of [
+    unplacedTrace,
+    within(curve).getByRole("button", { name: "Show sources for Issuer curve" }),
+    ...placed.getAllByRole("button", { name: /Show sources for/ }),
+    implied.getByRole("button", { name: "Show sources for Synthetic secured notes" }),
+  ]) {
+    expect(trace.closest("span.inline-flex")).toHaveClass("shrink-0", "whitespace-nowrap");
+  }
+});
+
 const distinctCitation = unsecuredObservation(
   R07,
   "northbridge-filing.txt, line 5",

@@ -389,7 +389,12 @@ function reconciliationData(entry: OutputEntry, pw?: string | null): Reconciliat
 const thC = (i: number) =>
   `py-1.5 font-medium whitespace-nowrap ${i ? "px-2" : "pr-3"} ${[1, 5, 6, 7].includes(i) ? "text-right" : ""}`;
 const tdC = (c: boolean, i: number, value = "") => {
-  const wrap = i !== 3 && (i === 1 || value.length > 40) ? "wrap-anywhere" : "whitespace-nowrap";
+  const wrap =
+    value.length > 40
+      ? "min-w-40 max-w-64 wrap-anywhere"
+      : i === 1
+        ? "max-w-64 wrap-anywhere"
+        : "whitespace-nowrap";
   if (c && i) return `px-2 py-1.5 text-text-small-strong ${wrap}`;
   if ([0, 4, 5, 6].includes(i)) return `px-2 py-1.5 text-right font-mono tabular-nums ${wrap}`;
   return `px-2 py-1.5 text-text-small-strong ${i === 2 ? "font-mono tabular-nums" : ""} ${wrap}`;

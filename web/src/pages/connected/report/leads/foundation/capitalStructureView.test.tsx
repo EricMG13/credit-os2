@@ -170,3 +170,25 @@ describe("CapitalStructureView reconciling lines, omitted units, and Facility re
     expect(rankingCell?.className).toContain("whitespace-nowrap");
   });
 });
+
+it("bounds coupon and long ranking cells while keeping short ranks on one line", () => {
+  const cols = "Instrument|Principal|Currency|Coupon or Margin|Maturity|Ranking";
+  const longRank = "Senior secured on the principal facilities and subordinated on other assets";
+  const rows = [
+    `Term Loan A|1194|USD|Term SOFR + 175|2031-03-13|${longRank}`,
+    "Term Loan B|800|USD|Term SOFR + 200|2032-03-13|Senior secured",
+  ].join("\n");
+  renderCapStructure(entry("CP-1", [], [sec("T4.18 Debt instruments", 10, cols, rows)]));
+
+  const table = within(screen.getByRole("region", { name: "Multi-basis capital structure table" }));
+  expect(table.getByRole("cell", { name: "Term SOFR + 175" })).toHaveClass(
+    "max-w-64",
+    "wrap-anywhere",
+  );
+  expect(table.getByRole("cell", { name: longRank })).toHaveClass(
+    "min-w-40",
+    "max-w-64",
+    "wrap-anywhere",
+  );
+  expect(table.getByRole("cell", { name: "Senior secured" })).toHaveClass("whitespace-nowrap");
+});

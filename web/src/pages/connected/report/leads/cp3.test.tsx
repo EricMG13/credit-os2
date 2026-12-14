@@ -4,6 +4,8 @@ import type { OutputEntry } from "../../publishedReport";
 import { securityPage } from "./security.fixture";
 import { sectionsOf } from "./markdown.fixture";
 import { regionNamed } from "../regionQueries";
+import { compactComparison } from "./cp3";
+import { securityComparables } from "./securityComparables";
 
 afterEach(cleanup);
 
@@ -341,4 +343,41 @@ it("leaves unavailable comparable ratings in the source row", () => {
   expect(row.getAllByLabelText("Not stated")).toHaveLength(3);
   fireEvent.click(row.getByRole("button", { name: /Show sources for Karman B/ }));
   expect(screen.getByRole("dialog")).toHaveTextContent("#N/A N/A");
+});
+
+const COMPARABLE_SCOPE = `### Descriptive peer and benchmark evidence
+
+| Comparator | Kind | Reference | Rank | Moody's | S&P | Fitch | Mat | Size | Size unit | YTM | 3Y DM | Δ vs reference | Quote date | Source |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Tranche J | Issuer | Tranche J | First lien | B1 | B+ | – | 2031-02-28 | 3641 | USD million | 6.2 | 247 | – | 2024-09-30 | Test quote |
+`;
+
+it("gives the comparables table a width floor and wraps at word boundaries", () => {
+  render(securityPage(handoff(COMPARABLE_SCOPE)));
+  const table = within(regionNamed("Comparables table")).getByRole("table");
+  const [layout] = document.getElementsByClassName("[&_.cs-mod-table-wrap_table]:table-fixed");
+  expect(layout).toContainElement(table);
+  expect(layout).toHaveClass(
+    "[&_.cs-mod-table-wrap_table]:min-w-[58rem]",
+    "[&_.cs-mod-table-wrap_th]:wrap-break-word",
+    "[&_.cs-mod-table-wrap_td]:wrap-break-word",
+  );
+  expect(layout).not.toHaveClass("[&_.cs-mod-table-wrap_th]:wrap-anywhere");
+  expect(layout).not.toHaveClass("[&_.cs-mod-table-wrap_td]:wrap-anywhere");
+});
+
+it.each([
+  ["shared issuer fields", false],
+  ["cloned issuer fields", true],
+])("compacts a padded rating gap with %s", (_label, cloned) => {
+  const data = securityComparables(handoff(COMPARABLE_SCOPE), "2024-09-30");
+  const scope = data?.scopes[0];
+  if (!data || !scope) throw new Error("Issuer comparison scope missing");
+  scope.issuer.Fitch = "  #N/A N/A  ";
+  if (cloned) scope.issuer = { ...scope.issuer };
+  const compacted = compactComparison(data).scopes[0];
+  expect(compacted?.issuer.Fitch).toBe("");
+  expect(compacted?.rows[0]?.fields.Fitch).toBe("");
+  expect(scope.issuer.Fitch).toBe("  #N/A N/A  ");
+  if (!cloned) expect(compacted?.issuer).toBe(compacted?.rows[0]?.fields);
 });

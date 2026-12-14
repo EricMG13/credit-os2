@@ -10,7 +10,8 @@ import {
   type WrittenGap,
 } from "@/pages/library/parts/TraceParts";
 import { periodLabel } from "@/utils/periodLabel";
-import { readDecimal } from "@/utils/decimalText";
+import { decimalMagnitude, decimalText, halfUp, readDecimal, tenTo } from "@/utils/decimalText";
+import { displayMinus } from "@/utils/displayNumber";
 import {
   containsReference,
   displayColumns,
@@ -20,7 +21,7 @@ import {
 import { namedTable } from "../../reportView";
 import { withoutInstrumentCode } from "../../drawnNames";
 import { readerTrace } from "../PublishedTrace";
-import { InstrumentStatus, SecurityBasis, twoPlaces } from "../Securities";
+import { InstrumentStatus, SecurityBasis } from "../Securities";
 import { GapCell, LeadGap, LeadTile, Trace, statedGap } from "./parts";
 import {
   CELL_IN_EVIDENCE,
@@ -73,6 +74,25 @@ const cell = (cells: string[], index: number | undefined) => cells[index ?? -1]?
 const present = (text: string) => text.length > 0 && !statedGap(text);
 const joined = (...parts: string[]) => parts.filter(Boolean).join(" ");
 
+function priceFigure(written: string, unit: string): string {
+  const trimmed = written.trim();
+  const stripped = trimmed.replace(/\s*%(\)?)$/u, "$1");
+  const hasPercent = stripped !== trimmed;
+  const value = readDecimal(stripped);
+  if (!value) {
+    return unit === "%" ? percentFigure(written) : withStatedUnit(written, unit);
+  }
+  const magnitude = decimalMagnitude(value.n);
+  const cut = value.places - 2;
+  const scaled = cut > 0 ? halfUp(magnitude, tenTo(cut)) : magnitude * tenTo(-cut);
+  const tiny = scaled === 0n && magnitude !== 0n;
+  const digits = decimalText(tiny ? 1n : scaled, 2, true);
+  const suffix = hasPercent || unit === "%" ? "%" : unit ? ` ${unit}` : "";
+  const figure = `${tiny ? "<" : ""}${digits}${suffix}`;
+  if (value.n < 0n) return displayMinus(figure, "table");
+  return value.n > 0n && trimmed.startsWith("+") ? `+${figure}` : figure;
+}
+
 function quote(
   fields: Record<string, string>,
   heading: string,
@@ -83,13 +103,18 @@ function quote(
   const amount = fields[measure] ?? "";
   const written = fields[basis] ?? "";
   const qualifier = present(written) ? readerCell(written) : "";
-  const shown = measure === "Price" && readDecimal(amount) ? twoPlaces(amount, " points") : amount;
+  const text =
+    measure === "Price"
+      ? priceFigure(amount, unit)
+      : unit === "%"
+        ? percentFigure(amount)
+        : withStatedUnit(amount, unit);
   return {
     label:
       present(amount) && qualifier && qualifier !== CELL_IN_EVIDENCE
         ? joined(qualifier, heading)
         : heading || measure,
-    text: unit === "%" ? percentFigure(shown) : withStatedUnit(shown, unit),
+    text,
   };
 }
 

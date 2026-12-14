@@ -359,10 +359,12 @@ function Points({ points, href }: { points: readonly Placed[]; href: Href }) {
             </time>
             <QuoteDetails details={point.details} />
           </span>
-          <span className="font-mono text-small font-medium text-text-primary tabular-nums">
+          <span className="font-mono text-small font-medium whitespace-nowrap text-text-primary tabular-nums">
             {yieldLabel(point)}
           </span>
-          <Trace href={href(point.line)} name={point.name} />
+          <span className="inline-flex shrink-0 whitespace-nowrap">
+            <Trace href={href(point.line)} name={point.name} />
+          </span>
         </li>
       ))}
     </ol>
@@ -520,9 +522,13 @@ function yieldSlot(lead: LeadProps): ModuleSlotContent | null {
             (curve.length ? (
               <ul aria-label="Issuer curve gaps" className="flex flex-col gap-1.5">
                 {curve.map(({ line: rowLine, reason }) => (
-                  <li key={rowLine} className="flex flex-wrap items-center gap-2">
-                    <CompactGap>{reason}</CompactGap>
-                    <Trace href={href(rowLine)} name="Issuer curve" />
+                  <li key={rowLine} className="flex min-w-0 items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <CompactGap>{reason}</CompactGap>
+                    </div>
+                    <span className="inline-flex shrink-0 whitespace-nowrap">
+                      <Trace href={href(rowLine)} name="Issuer curve" />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -532,13 +538,17 @@ function yieldSlot(lead: LeadProps): ModuleSlotContent | null {
           {unplaced.length > 0 && (
             <ul aria-label="Instruments not placed" className="flex flex-col gap-1.5">
               {unplaced.map((row) => (
-                <li key={row.index} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="text-caption wrap-anywhere text-text-small-strong">
-                    {row.name}
+                <li key={row.index} className="flex min-w-0 items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="text-caption wrap-anywhere text-text-small-strong">
+                      {row.name}
+                    </span>
+                    <Unplaced row={row} />
+                    <QuoteDetails details={row.details} />
+                  </div>
+                  <span className="inline-flex shrink-0 whitespace-nowrap">
+                    <Trace href={href(row.line)} name={row.name} />
                   </span>
-                  <Unplaced row={row} />
-                  <QuoteDetails details={row.details} />
-                  <Trace href={href(row.line)} name={row.name} />
                 </li>
               ))}
             </ul>
@@ -633,7 +643,9 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
                   })}
                 />
               </span>
-              <Trace href={href(line)} name={name} />
+              <span className="inline-flex shrink-0 whitespace-nowrap">
+                <Trace href={href(line)} name={name} />
+              </span>
             </li>
           );
         })}

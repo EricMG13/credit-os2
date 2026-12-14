@@ -505,7 +505,7 @@ export function InstrumentTable({ data, href }: { data: Instruments; href: Evide
 }
 
 /** A written decimal at two places, half-up, with `suffix`; any other text as `displayNumber` reads it. */
-export function twoPlaces(written: string | null, suffix = "") {
+function twoPlaces(written: string | null, suffix = "") {
   const value = written === null ? null : readDecimal(written.replace(/\s*%$/u, ""));
   if (!value) return displayNumber(written, null, "table");
   const cut = value.places - 2;
