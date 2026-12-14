@@ -135,6 +135,7 @@ async function proofScenes(context, endpoint, run) {
       section: record,
       label: /^Recorded file hashes$/u,
       text: filingHash.sha256,
+      findText: filingHash.sha256,
       inRunRecord: true,
     },
     {
@@ -178,6 +179,7 @@ async function sampleHeight(trigger, id) {
     root.dataset.sceneState = button.getAttribute("aria-expanded");
     const frames = [];
     const before = panel.getBoundingClientRect().height;
+    const initialStyleHeight = panel.style.height;
     let frame;
     const start = () => {
       const started = performance.now();
@@ -186,6 +188,7 @@ async function sampleHeight(trigger, id) {
         frames.push({
           time: performance.now() - started,
           height: panel.getBoundingClientRect().height,
+          styleHeight: panel.style.height,
         });
         if (frames.length < 45) frame = requestAnimationFrame(read);
       };
@@ -194,7 +197,13 @@ async function sampleHeight(trigger, id) {
     button.addEventListener("click", start, { once: true });
     try {
       const result = await sample(root, button, { markedOnly: true });
-      return { result, frames, before, after: panel.getBoundingClientRect().height };
+      return {
+        result,
+        frames,
+        before,
+        after: panel.getBoundingClientRect().height,
+        initialStyleHeight,
+      };
     } finally {
       button.removeEventListener("click", start);
       cancelAnimationFrame(frame);
@@ -204,10 +213,53 @@ async function sampleHeight(trigger, id) {
   }, id);
 }
 
-async function checkToggle(trigger, panel, id, open, reduced) {
-  const { result, frames, before, after } = await sampleHeight(trigger, id);
+export function assertHeightEnvelope(frames, before, after, initialStyleHeight) {
+  const intermediate = frames.filter(
+    ({ height }) =>
+      height > Math.min(before, after) + 0.5 && height < Math.max(before, after) - 0.5,
+  );
+  assert.ok(intermediate.length >= 2, "Height must ease through intermediate values");
+  const gaps = frames
+    .slice(1)
+    .map(({ time }, index) => time - frames[index].time)
+    .sort((a, b) => a - b);
+  const frameInterval = gaps[Math.floor(gaps.length / 2)];
+  const startIdx = frames.findIndex(({ height, styleHeight }) => {
+    if (Math.abs(height - before) > 0.02) return true;
+    const parsedStyle = Number.parseFloat(styleHeight);
+    return (
+      styleHeight !== initialStyleHeight &&
+      Number.isFinite(parsedStyle) &&
+      Math.abs(parsedStyle - before) > 0.001
+    );
+  });
+  const start = startIdx >= 0 ? frames[startIdx] : undefined;
+  const lastMoving = frames.findLastIndex(({ height }) => Math.abs(height - after) > 0.02);
+  const finish = lastMoving >= 0 ? frames[lastMoving + 1] : undefined;
+  const duration = start && finish ? finish.time - start.time : undefined;
+  assert.ok(
+    start &&
+      finish &&
+      lastMoving >= startIdx &&
+      Math.abs(duration - envelopeMs) <= 3 * frameInterval,
+    `Height must ease over the 200 ms envelope (got ${duration === undefined ? "missing" : duration.toFixed(1)} ms)`,
+  );
+}
+
+async function panelFor(page, trigger, message) {
+  const id = await trigger.getAttribute("aria-controls");
+  assert.ok(id, message);
+  return { id, panel: page.locator("[id=" + JSON.stringify(id) + "]") };
+}
+
+async function assertDisclosureState(trigger, panel, open) {
   assert.equal(await trigger.getAttribute("aria-expanded"), String(open));
   assert.equal(await panel.getAttribute("hidden"), open ? null : "until-found");
+}
+
+async function checkToggle(trigger, panel, id, open, reduced) {
+  const { result, frames, before, after, initialStyleHeight } = await sampleHeight(trigger, id);
+  await assertDisclosureState(trigger, panel, open);
   assert.ok(
     result.settled && !result.overflow,
     "The disclosure probe must finish within its bounds",
@@ -231,21 +283,7 @@ async function checkToggle(trigger, panel, id, open, reduced) {
       "Reduced height changes in one frame",
     );
   } else {
-    const intermediate = frames.filter(
-      ({ height }) =>
-        height > Math.min(before, after) + 0.5 && height < Math.max(before, after) - 0.5,
-    );
-    assert.ok(intermediate.length >= 2, "Height must ease through intermediate values");
-    const gaps = frames
-      .slice(1)
-      .map(({ time }, index) => time - frames[index].time)
-      .sort((a, b) => a - b);
-    const frameInterval = gaps[Math.floor(gaps.length / 2)];
-    const finish = frames[frames.indexOf(intermediate.at(-1)) + 1];
-    assert.ok(
-      finish && Math.abs(finish.time - envelopeMs) <= 3 * frameInterval,
-      "Height must ease over the 200 ms envelope",
-    );
+    assertHeightEnvelope(frames, before, after, initialStyleHeight);
   }
   return result.frames;
 }
@@ -369,6 +407,7 @@ async function checkFind(page, trigger, panel, phrase) {
   // A synthetic beforematch event would pass even if CSS prevented the browser finding the text.
   assert.equal(await panel.getAttribute("hidden"), "until-found");
   await panel.evaluate((node) => {
+    delete node.dataset.s3bFound;
     node.addEventListener(
       "beforematch",
       (event) => {
@@ -379,7 +418,7 @@ async function checkFind(page, trigger, panel, phrase) {
   });
   await page.evaluate((phrase) => {
     const link = document.createElement("a");
-    link.href = `${location.hash}:~:text=${encodeURIComponent(phrase)}`;
+    link.href = `${location.hash}:~:text=${encodeURIComponent(phrase).replaceAll("-", "%2D")}`;
     link.textContent = "Find the recorded text";
     document.body.prepend(link);
   }, phrase);
@@ -500,6 +539,66 @@ async function watchFirstPaint(page, scene) {
   );
 }
 
+async function waitForRunRecordReady(page, scope) {
+  await page.evaluate(() => document.fonts.ready);
+  await scope
+    .getByText("Loading the approved summary limits…", { exact: true })
+    .waitFor({ state: "detached" });
+}
+
+async function assertCleanDiagnostics(page) {
+  const { csp, styleElementsAdded } = await page.evaluate(() => window.__motionProbe.diagnostics);
+  assert.deepEqual(csp, []);
+  assert.equal(styleElementsAdded, 0);
+  return { csp, styleElementsAdded };
+}
+
+async function checkScenarioA(page, scene, trigger, panel) {
+  let outerTrigger;
+  let outerPanel;
+  if (scene.inRunRecord) {
+    outerTrigger = page.locator("main").getByRole("button", { name: runRecordLabel });
+    ({ panel: outerPanel } = await panelFor(
+      page,
+      outerTrigger,
+      "Run record must control its mounted panel",
+    ));
+    assert.equal(await outerTrigger.getAttribute("aria-expanded"), "true");
+  }
+  await checkFind(page, trigger, panel, scene.findText);
+  if (scene.inRunRecord) {
+    await assertDisclosureState(outerTrigger, outerPanel, true);
+  }
+}
+
+async function checkScenarioB(page, scene, url, theme) {
+  await assertCleanDiagnostics(page);
+  const nestedUrl = new URL(url.href);
+  nestedUrl.searchParams.set("s3b", `${scene.name}-nested`);
+  await page.goto(nestedUrl.href);
+  await page.locator("html[data-theme=" + theme + "]").waitFor();
+  const main = page.locator("main");
+  const outer = main.getByRole("button", { name: runRecordLabel });
+  await outer.waitFor();
+  await waitForRunRecordReady(page, main);
+  const { panel: outerPanel } = await panelFor(
+    page,
+    outer,
+    "Run record must control its mounted panel",
+  );
+  const nestedTrigger = main.getByRole("button", { name: scene.label, includeHidden: true });
+  const { panel: nestedPanel } = await panelFor(
+    page,
+    nestedTrigger,
+    scene.name + ": disclosure button must control its panel",
+  );
+  await assertDisclosureState(outer, outerPanel, false);
+  await assertDisclosureState(nestedTrigger, nestedPanel, false);
+  await checkFind(page, nestedTrigger, nestedPanel, scene.findText);
+  await assertDisclosureState(outer, outerPanel, true);
+  await assertDisclosureState(nestedTrigger, nestedPanel, true);
+}
+
 async function sceneScope(page, scene) {
   const main = page.locator("main");
   if (scene.marker) {
@@ -518,14 +617,11 @@ async function sceneScope(page, scene) {
   if (scene.inRunRecord) {
     const outer = main.getByRole("button", { name: runRecordLabel });
     await outer.waitFor();
-    const id = await outer.getAttribute("aria-controls");
-    assert.ok(id, "Run record must control its mounted panel");
+    const { id } = await panelFor(page, outer, "Run record must control its mounted panel");
     if ((await outer.getAttribute("aria-expanded")) === "false") await outer.click();
     const scope = main.locator("[id=" + JSON.stringify(id) + "]");
     await scope.getByRole("heading", { name: "Run record", exact: true }).waitFor();
-    await scope
-      .getByText("Loading the approved summary limits…", { exact: true })
-      .waitFor({ state: "hidden" });
+    await waitForRunRecordReady(page, scope);
     await scope
       .getByRole("definition")
       .filter({ hasText: /^Synthetic test$/u })
@@ -542,6 +638,10 @@ async function sceneScope(page, scene) {
       .getByRole("list", { name: "Runs, newest first" })
       .getByRole("listitem")
       .filter({ has: page.getByText("This run", { exact: true }) });
+  }
+  if (scene.name === "run-record") {
+    await main.getByRole("button", { name: runRecordLabel }).waitFor();
+    await waitForRunRecordReady(page, main);
   }
   return main;
 }
@@ -570,12 +670,13 @@ async function checkScene(
     "D646 " + scene.name + ": native summary must become a button",
   );
   assert.equal(await trigger.evaluate((element) => element.tagName), "BUTTON");
-  const id = await trigger.getAttribute("aria-controls");
-  assert.ok(id, scene.name + ": disclosure button must control its panel");
-  const panel = page.locator("[id=" + JSON.stringify(id) + "]");
+  const { id, panel } = await panelFor(
+    page,
+    trigger,
+    scene.name + ": disclosure button must control its panel",
+  );
   const open = Boolean(scene.initiallyOpen);
-  assert.equal(await trigger.getAttribute("aria-expanded"), String(open));
-  assert.equal(await panel.getAttribute("hidden"), open ? null : "until-found");
+  await assertDisclosureState(trigger, panel, open);
   if (reduced) {
     await page.waitForFunction(() => Boolean(window.__s3bFirstPaint));
     const initial = await page.evaluate(() => window.__s3bFirstPaint);
@@ -590,21 +691,24 @@ async function checkScene(
   if (open) await checkToggle(trigger, panel, id, false, reduced);
   await checkFocus(page, trigger, panel);
   let forcedColors;
-  if (!reduced && theme === "light" && width === 1440) {
-    if (scene.findText) await checkFind(page, trigger, panel, scene.findText);
-    await checkPrint(page, trigger, panel, scene.text, (open) =>
-      path.join(
-        artifacts,
-        [channel, "s3b", theme, width, scene.name, "print", open ? "open" : "closed"].join("-") +
-          ".png",
-      ),
-    );
-    forcedColors = await checkForcedColors(page, trigger, panel);
+  if (theme === "light" && width === 1440) {
+    if (scene.findText) await checkScenarioA(page, scene, trigger, panel);
+    if (!reduced) {
+      await checkPrint(page, trigger, panel, scene.text, (open) =>
+        path.join(
+          artifacts,
+          [channel, "s3b", theme, width, scene.name, "print", open ? "open" : "closed"].join("-") +
+            ".png",
+        ),
+      );
+      forcedColors = await checkForcedColors(page, trigger, panel);
+    }
+    if (scene.inRunRecord && scene.findText) {
+      await checkScenarioB(page, scene, url, theme);
+    }
   }
 
-  const { csp, styleElementsAdded } = await page.evaluate(() => window.__motionProbe.diagnostics);
-  assert.deepEqual(csp, []);
-  assert.equal(styleElementsAdded, 0);
+  const { csp, styleElementsAdded } = await assertCleanDiagnostics(page);
   return {
     section: scene.section,
     scene: scene.name,
