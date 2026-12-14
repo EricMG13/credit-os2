@@ -608,7 +608,7 @@ def test_ak21_a_delivered_run_in_a_runs_folder_refreshes_the_library(tmp_path, c
         ask.answer.write_text(canned(ask), encoding="utf-8")
     assert ran.last.code == 0, ran.last.err
     assert "Library:" in ran.last.out
-    assert (tmp_path / "library" / "data.js").is_file()
+    assert (tmp_path / "library" / "library.db").is_file()
 
 
 def test_ak22_a_model_launch_into_a_host_folder_is_refused(tmp_path, capsys):

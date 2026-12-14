@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import threading
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,8 +28,9 @@ import pytest
 import test_cpos_launch as launched
 from browser_helper import chrome
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs as inbox_runs
-from react_frontend import make_server
+from react_frontend import admission, make_server, sources
 
 provider = launched.provider  # the fake provider fixture, reused as it is
 RUN = launched.RUN_ID
@@ -167,8 +169,8 @@ class Built:
         return (self.delivery / name).read_text(encoding="utf-8")
 
     def data(self) -> dict:
-        text = (self.workspace / "library/data.js").read_text(encoding="utf-8")
-        return json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+        with closing(library_store.open_db(self.workspace / "library", immutable=True)) as db:
+            return sources.db_publication(db, admission._EMPTY_ADMISSION)
 
 
 def plain(dom: str) -> str:
@@ -300,7 +302,7 @@ def gbp_no_rate(provider, tmp_path_factory, capsys) -> Built:
 # What the pages must show, each worked by hand from the synthetic text above. Under
 # `docs/rulings/2026-11-26-money-unit-symbols.md`, reader pages draw GBP as `£` (`£2,250m`, `£m`)
 # and CHF (no single-character symbol) with its ISO code (`CHF 2,250m`, `CHFm`), while stored
-# values (`forecast_exact.json`, `data.js`, static library) keep `GBP millions`/`GBPm`; none may
+# values (`forecast_exact.json` and the SQLite publication) keep `GBP millions`/`GBPm`; none may
 # show a dollar sign.
 SHOWN = {
     "GBP": {
@@ -569,7 +571,7 @@ def us_dollar_hits(built: Built) -> list[str]:
     )
     data = built.data()
     del data["workspace"]["visuals"]
-    texts["library data.js"] = json.dumps(data, ensure_ascii=False)
+    texts["library publication"] = json.dumps(data, ensure_ascii=False)
     texts.update({f"connected page {name}": text for name, text in built.pages.items()})
     return [
         f"{name}: ...{text[max(0, m.start() - 60) : m.end() + 40]}..."

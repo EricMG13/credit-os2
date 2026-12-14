@@ -21,6 +21,7 @@ from deploy_vii.registry import plan
 from deploy_vii.report_view import ReportView
 from deploy_workflow import method_scripts
 from deploy_workflow.context import Cp3Mode
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.handoff_delivery import (
     HEADINGS,
     DeliveryRequest,
@@ -5132,7 +5133,7 @@ def test_refresh_library_loads_the_checkout_update_library(tmp_path, capsys):
     """The real file-location loader, no stand-in: an empty workspace gets its publication."""
     (tmp_path / "runs" / "x").mkdir(parents=True)
     cpos_launch._refresh_library(tmp_path / "runs" / "x")
-    assert (tmp_path / "library" / "data.js").is_file()
+    assert (tmp_path / "library" / "library.db").is_file()
     assert not (tmp_path / "library" / "index.html").exists()
     printed = capsys.readouterr().out
     assert "Library:" in printed and "(0 run(s))" in printed
@@ -6084,19 +6085,22 @@ def test_the_library_lists_the_published_forecast_as_a_model(tmp_path, provider,
     CP-2G instructions and the Forecast data carries the published figures."""
     code, _, seen = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0 and "Library not updated" not in seen.err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    data = published_models(tmp_path)
     (model,) = (m for m in data["workspace"]["models"] if m["cashflow"] is not None)
     grid = model["cashflow"]
     assert [c["label"] for c in grid["columns"]][-6:] == ["FY2026E", "FY2027E", "FY2028E"] * 2
     assert [c["group"] for c in grid["columns"]][-6::3] == ["Base case", "Downside case"]
 
 
+def published_models(workspace: Path) -> dict:
+    with closing(library_store.open_db(workspace / "library", immutable=True)) as db:
+        return {"workspace": {"models": json.loads(library_store.read_meta(db)["models_json"])}}
+
+
 def test_the_library_shows_every_computed_case_in_order(tmp_path, provider, capsys):
     code, _, seen = forecast_run(tmp_path, provider, capsys, cased_block())
     assert code == 0 and "Library not updated" not in seen.err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    data = published_models(tmp_path)
     (model,) = (m for m in data["workspace"]["models"] if m["cashflow"] is not None)
     grid = model["cashflow"]
     assert [c["group"] for c in grid["columns"]][-6::3] == ["Base case", "Downside case"]
@@ -6117,8 +6121,7 @@ def test_the_library_shows_every_computed_case_in_order(tmp_path, provider, caps
 def test_a_run_without_cp2g_lists_no_model(tmp_path, provider, capsys):
     code, _, seen = forecast_run(tmp_path, provider, capsys, None, modules=("CP-2A",))
     assert code == 0 and "Library not updated" not in seen.err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    data = published_models(tmp_path)
     assert data["workspace"]["models"] == []
 
 
@@ -6148,8 +6151,10 @@ def _deep_run_in_the_library(tmp_path, provider, capsys) -> dict:
     provider.answer = lambda context: forecast_answer(context, routes, named_forecast_block())
     assert main(argv) == 0
     assert "Library not updated" not in capsys.readouterr().err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    return json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    with closing(library_store.open_db(tmp_path / "library", immutable=True)) as db:
+        payload = library_store.get_run_payload(db, RUN_ID)
+    assert payload is not None
+    return {"run": payload["run"], "models": published_models(tmp_path)["workspace"]["models"]}
 
 
 def test_a_deep_run_is_delivered_and_listed_by_the_library_with_every_module(
@@ -6160,13 +6165,13 @@ def test_a_deep_run_is_delivered_and_listed_by_the_library_with_every_module(
     data = _deep_run_in_the_library(tmp_path, provider, capsys)
     deep = PATHWAY_MODULES["deep_credit_assessment"]
     assert_called(provider, deep)
-    run = data["workspace"]["runs"][RUN_ID]
+    run = data["run"]
     assert run["pathway"] == "deep_credit_assessment"
     assert run["assessmentScope"] == "standard"
     assert run["publishedAt"].endswith("+00:00")
     held = {code for code, entry in run["modules"].items() if entry.get("outputs")}
     assert held == set(deep)  # all twenty handoffs reach the Modules pages
-    (model,) = data["workspace"]["models"]  # the forecast is published: CP-1 and CP-2G ran
+    (model,) = data["models"]  # the forecast is published: CP-1 and CP-2G ran
     assert model["cashflow"] is not None
     receipt = next((tmp_path / "runs" / RUN_ID / "deliveries").glob("*/delivery.json"))
     delivered = json.loads(receipt.read_text())

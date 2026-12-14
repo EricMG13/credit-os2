@@ -167,7 +167,7 @@ def test_revision_link_changes_without_staging_the_existing_run(tmp_path):
 def test_failed_commit_restores_downloads_and_preserves_old_publication(tmp_path, monkeypatch):
     run = make_run(tmp_path, "a")
     make_run(tmp_path, "b")
-    update_library.publish(tmp_path)
+    update_library.publish(tmp_path, write_legacy_data_js=True)
     root = tmp_path / "library"
     before = contents(tmp_path)
     archive = root / "downloads/a/handoffs.zip"
@@ -234,7 +234,7 @@ def test_a_damaged_payload_is_rebuilt_when_legacy_export_needs_it(tmp_path):
     before = contents(tmp_path)
     with closing(sqlite3.connect(file)) as db, db:
         db.execute("UPDATE run_payloads SET payload_zlib=? WHERE folder='a'", (b"damaged",))
-    update_library.publish(tmp_path)
+    update_library.publish(tmp_path, write_legacy_data_js=True)
     assert file.stat().st_ino == inode
     assert contents(tmp_path) == before
 
@@ -316,7 +316,7 @@ def test_export_matches_the_standalone_legacy_builder(tmp_path, monkeypatch):
     monkeypatch.setattr(cat, "datetime", FixedClock)
     make_run(tmp_path, "a")
     make_run(tmp_path, "b", issuer_id="elm", issuer_name="Elmstead")
-    update_library.publish(tmp_path)
+    update_library.publish(tmp_path, write_legacy_data_js=True)
     target = tmp_path / "library"
     legacy = tmp_path / "legacy"
     legacy.mkdir()
@@ -371,7 +371,7 @@ def _download_tree(root):
 def test_download_replace_permission_error_rolls_back_db_and_downloads(tmp_path, monkeypatch):
     run = make_run(tmp_path, "a", supplied=("a.pdf",))
     make_run(tmp_path, "b", supplied=("b.pdf",))
-    update_library.publish(tmp_path)
+    update_library.publish(tmp_path, write_legacy_data_js=True)
     root = tmp_path / "library"
     with database(tmp_path) as db:
         rows = library_store.list_runs(db)
@@ -425,7 +425,7 @@ def test_rebuild_and_initial_download_replace_permission_error_stay_consistent(
     tmp_path, monkeypatch, state
 ):
     run = make_run(tmp_path, "a", supplied=("a.pdf",))
-    update_library.publish(tmp_path)
+    update_library.publish(tmp_path, write_legacy_data_js=True)
     root = tmp_path / "library"
     path = library_store.db_path(root)
     if state == "initial":  # The old publication consists of downloads and data.js only.
@@ -462,7 +462,7 @@ def test_rebuild_and_initial_download_replace_permission_error_stay_consistent(
 @pytest.mark.parametrize("name", ["CP-1.md", "handoffs.zip", "stray.md", "instructions/CP-0.md"])
 def test_tampered_staged_download_is_refused_before_commit(tmp_path, monkeypatch, name):
     run = make_run(tmp_path, "a")
-    update_library.publish(tmp_path)
+    update_library.publish(tmp_path, write_legacy_data_js=True)
     root = tmp_path / "library"
     before, downloads = _raw_publication(tmp_path), _download_tree(root)
     legacy = (root / "data.js").read_bytes()
@@ -492,7 +492,7 @@ def test_tampered_staged_download_is_refused_before_commit(tmp_path, monkeypatch
 def test_data_js_replace_permission_error_rolls_back_db_and_downloads(tmp_path, monkeypatch):
     run = make_run(tmp_path, "a", supplied=("a.pdf",))
     make_run(tmp_path, "b", supplied=("b.pdf",), as_of="2025-09-30")
-    update_library.publish(tmp_path)
+    update_library.publish(tmp_path, write_legacy_data_js=True)
     root = tmp_path / "library"
     obsolete = root / "downloads/a/obsolete"
     (obsolete / "empty").mkdir(parents=True)
@@ -517,7 +517,7 @@ def test_data_js_replace_permission_error_rolls_back_db_and_downloads(tmp_path, 
 
     monkeypatch.setattr(update_library.os, "replace", blocked)
     with pytest.raises(PermissionError, match="data.js is locked"):
-        update_library.publish(tmp_path)
+        update_library.publish(tmp_path, write_legacy_data_js=True)
     assert _raw_publication(tmp_path) == before
     assert _download_tree(root) == downloads
     assert (root / "data.js").read_bytes() == legacy
@@ -529,7 +529,7 @@ def test_initial_database_replace_failure_restores_legacy_and_downloads(
     tmp_path, monkeypatch, write_legacy
 ):
     run = make_run(tmp_path, "a")
-    update_library.publish(tmp_path)
+    update_library.publish(tmp_path, write_legacy_data_js=True)
     root = tmp_path / "library"
     db_path = library_store.db_path(root)
     db_path.unlink()

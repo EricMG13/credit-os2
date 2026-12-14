@@ -30,7 +30,7 @@ def test_chip_reason_names_no_path(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     source.chmod(0)
     try:
         assert not os.access(source, os.R_OK), "this user ignores file permissions"
-        update_library.update_library(workspace)
+        update_library.update_library(workspace, write_legacy_data_js=True)
     finally:
         source.chmod(0o644)
 

@@ -1116,7 +1116,7 @@ def remove_folder(folder: Path) -> None:
 
 
 def update_library(
-    workspace: Path, *, rebuild: bool = False, write_legacy_data_js: bool = True
+    workspace: Path, *, rebuild: bool = False, write_legacy_data_js: bool = False
 ) -> Library:
     """Publish checked runs incrementally, or reverify every byte when rebuilding."""
     with reuse():
@@ -1141,7 +1141,7 @@ def _open_windows_publication_lock(workspace: Path) -> int:
 
 
 def publish(
-    workspace: Path, *, rebuild: bool = False, write_legacy_data_js: bool = True
+    workspace: Path, *, rebuild: bool = False, write_legacy_data_js: bool = False
 ) -> Library:
     try:
         target = library_store.validate_local_library_dir(workspace / "library")
@@ -2145,7 +2145,12 @@ def main(argv: list[str] | None = None) -> int:
         "--workspace", type=Path, default=None if PACKAGED else ROOT, help="folder holding runs/"
     )
     parser.add_argument("--rebuild", action="store_true", help="verify every run again")
-    parser.add_argument("--legacy-data-js", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument(
+        "--legacy-data-js",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="also write the legacy data.js export",
+    )
     args = parser.parse_args(argv)
     if args.workspace is None:
         parser.error("give --workspace: the folder holding runs/")
