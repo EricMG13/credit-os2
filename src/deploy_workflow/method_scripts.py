@@ -177,6 +177,22 @@ def _plain(cell: str) -> str:
     return re.sub(r"[*`]", "", cell).strip()
 
 
+def is_gap_cell(cell: str, *, extra: tuple[str, ...] = ()) -> bool:
+    """Whether a cell starts with a gap marker or consists only of dashes or whitespace."""
+    text = re.sub(r"[*_`]", "", cell).strip()
+    words = (
+        r"none|n/a|n\.a\.?+|not (?:applicable|supplied|stated|available|established)"
+        r"|insufficient information"
+    )
+    marker = "(?:" + "|".join((words, *map(re.escape, extra))) + ")"
+    bracketed = re.match(rf"\[\s*{marker}\s*\]|\(\s*{marker}\s*\)", text, re.IGNORECASE)
+    if bracketed is not None:
+        return re.match(r"\w", text[bracketed.end() :]) is None
+    if text[:1] + text[-1:] in ("[]", "()"):
+        text = text[1:-1].strip()
+    return re.match(rf"{marker}(?!\w)|[-–—]*$", text, re.IGNORECASE) is not None
+
+
 def _cells(line: str, *, plain: bool = True) -> list[str]:
     body = line.strip().removeprefix("|").removesuffix("|")
     cells = [c.strip() for c in re.split(r"(?<!\\)\|", body)]
@@ -200,6 +216,16 @@ def _register_start(ident: str) -> re.Pattern[str]:
     heading = rf"#{{2,6}} (?:\d+[.)] )?{wrap}{re.escape(ident)}{wrap}(?!\w|\.\d)"
     tag = rf"<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
     return re.compile(rf"^(?:{heading}|{tag})")
+
+
+def launcher_register_start(ident: str) -> re.Pattern[str]:
+    """Match the launcher's register headings (including lists of ids) and table-id tags."""
+    wrap = r"(?:\*\*|`)?"
+    identifier = r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"
+    lead = rf"{wrap}{identifier}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
+    heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
+    tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
+    return re.compile(rf"{tag}|{heading}", re.MULTILINE)
 
 
 def _table_after(
@@ -246,16 +272,24 @@ def _one_start_each(lines: list[str], starts: list[int]) -> list[int]:
     return kept
 
 
-def register_table(text: str, ident: str, *, raw_cells: bool = False) -> Table | str:
+def register_table(
+    text: str, ident: str, *, raw_cells: bool = False, start_pattern: re.Pattern[str] | None = None
+) -> Table | str:
     """The table of the register ``ident`` (a method id such as `T2E.5`), or why it is not read."""
     lines = _unfenced(text)
-    pattern = _register_start(ident)
+    pattern = _register_start(ident) if start_pattern is None else start_pattern
     found = _one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
     if not found:
         return f"the handoff has no {ident} register"
     if len(found) > 1:
         return f"the handoff has {len(found)} {ident} registers"
-    return _table_after(lines, found[0], ident, raw_cells=raw_cells)
+    start = found[0]
+    if start_pattern is not None and lines[start].startswith("<!-- table-id: "):
+        # A tag directly above a heading can identify the register when the title omits its id.
+        following = next((i for i in range(start + 1, len(lines)) if lines[i].strip()), start)
+        if _HEADING.match(lines[following]):
+            start = following
+    return _table_after(lines, start, ident, raw_cells=raw_cells)
 
 
 def register_table_lines(text: str, ident: str) -> list[str]:
