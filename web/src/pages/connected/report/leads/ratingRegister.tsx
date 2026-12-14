@@ -1,4 +1,5 @@
 import { MissingValue } from "@/components/gap/MissingValue";
+import { Expanding } from "@/components/kit/Expanding";
 import { periodLabel } from "@/utils/periodLabel";
 import type { Table } from "../../publishedReport";
 import { LeadFigure, statedGap, Trace } from "./parts";
@@ -142,10 +143,10 @@ export function RatingRegister({ table, href }: { table: Table; href: Href }) {
             ))}
           </div>
           {other.length > 0 && (
-            <details className="motion-none rounded-ds-sm border border-border-hairline p-3">
-              <summary className="cursor-pointer text-small font-medium text-text-link">
-                Other rating records
-              </summary>
+            <Expanding
+              className="rounded-ds-sm border border-border-hairline p-3"
+              summary="Other rating records"
+            >
               <ul className="grid min-w-0 gap-2 pt-2">
                 {other.map((row) => (
                   <li key={row.line} className="min-w-0 border-t border-border-hairline pt-2">
@@ -156,7 +157,7 @@ export function RatingRegister({ table, href }: { table: Table; href: Href }) {
                   </li>
                 ))}
               </ul>
-            </details>
+            </Expanding>
           )}
         </div>
       }

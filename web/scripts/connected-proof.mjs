@@ -12,6 +12,7 @@ import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkMotionS4 } from "./motion-proof-s4.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
@@ -1227,7 +1228,7 @@ async function checkSecurities(report, modules, artifacts, channel, page) {
   );
   await matrix.screenshot({ path: path.join(artifacts, `${channel}-instrument-quotes.png`) });
   const why = card("Synthetic unsecured notes");
-  await why.locator("summary").filter({ hasText: "Why" }).click();
+  await why.getByRole("button", { name: "Why Synthetic unsecured notes", exact: true }).click();
   await why.getByText("Recovery basis unavailable", { exact: true }).waitFor();
   await checkSecurityRecords(report, page);
 }
@@ -2586,6 +2587,44 @@ for (const [channel, brand, envName] of browserCases) {
       await writeFile(
         path.join(artifacts, `${channel}-s3a.json`),
         JSON.stringify({ run, s3a }, null, 2) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} S4 leads and overview expanding proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const { endpoint } = service;
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(endpoint);
+      const run = await submit(page, `${channel}-s4`);
+      await waitForFinishedRun(page, endpoint, workspace, `${channel}-s4`, run);
+      await page.close();
+      const s4 = await checkMotionS4({ context, endpoint, run, artifacts, channel });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s4.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), run, s4 },
+          null,
+          2,
+        ) + "\n",
       );
     } finally {
       await resources.disposeAsync();

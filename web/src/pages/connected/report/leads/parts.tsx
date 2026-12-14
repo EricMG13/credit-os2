@@ -1,4 +1,3 @@
-import { ChevronRight } from "@untitledui/icons";
 import {
   createContext,
   useContext,
@@ -13,6 +12,7 @@ import { evidencePath } from "../../publishedReport";
 import { traceKey } from "../../reportView";
 import { ChartTable, type TableRowData } from "@/components/chart/ChartTable";
 import { Missing } from "@/components/gap/Missing";
+import { Expanding } from "@/components/kit/Expanding";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { EventAxis } from "../../visuals/EventAxis";
@@ -187,23 +187,18 @@ export function Disclosure({
   table: LeadTable;
 }) {
   return (
-    <details className="motion-none group min-w-0 rounded-ds-sm border border-border-hairline">
-      <summary
-        className={cx(
-          "flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-ds-sm px-3 text-small font-medium text-text-primary",
-          FOCUS,
-        )}
-      >
-        <span className="min-w-0 wrap-anywhere">{summary ?? label}</span>
-        <ChevronRight
-          aria-hidden="true"
-          className="size-4 flex-none text-text-tertiary transition-transform group-open:rotate-90 motion-reduce:transition-none"
-        />
-      </summary>
+    <Expanding
+      className="min-w-0 rounded-ds-sm border border-border-hairline"
+      summary={<span className="min-w-0 wrap-anywhere">{summary ?? label}</span>}
+      triggerClassName={cx(
+        "min-h-11 w-full justify-between gap-3 rounded-ds-sm px-3 text-text-primary [&>svg]:order-last [&>svg]:size-4 [&>svg]:text-text-tertiary",
+        FOCUS,
+      )}
+    >
       <div className="border-t border-border-hairline p-3">
         <TableRegion label={label} table={table} />
       </div>
-    </details>
+    </Expanding>
   );
 }
 
@@ -1004,6 +999,7 @@ function Published({ text = "" }: { text?: string }) {
 
 /** How many dated rows a lane shows before the rest go behind a disclosure. */
 const FOLD_AFTER = 3;
+const FOLD_FROM = FOLD_AFTER + 2;
 
 /** The row grid: its number, its date (never broken), its text. */
 // In a narrow column the text goes under the date, so a long caption never pushes past the tile.
@@ -1022,17 +1018,21 @@ export function DatedList({
   unplaced = [],
   href,
   rowId,
+  open,
+  onOpenChange,
 }: {
   label: string;
   events: readonly DatedItem[];
   unplaced?: readonly UnplacedEvent[];
   href?: (line: number) => string;
   rowId?: (index: number) => string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const total = events.length + unplaced.length;
   // A long lane shows its first dated rows and keeps the rest one click away, so a P3 list does
   // not outgrow the figures above it.
-  const folded = events.length > FOLD_AFTER + 1;
+  const folded = events.length >= FOLD_FROM;
   const first = folded ? events.slice(0, FOLD_AFTER) : events;
   const rest = folded ? events.slice(FOLD_AFTER) : [];
   const row = (item: DatedItem, index: number) => {
@@ -1084,14 +1084,17 @@ export function DatedList({
         </ol>
       )}
       {rest.length > 0 && (
-        <details className="motion-none group min-w-0 border-t border-border-hairline">
-          <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-ds-xs text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2 sm:min-h-8">
-            {`Show the other ${String(rest.length)} dated rows`}
-          </summary>
+        <Expanding
+          className="min-w-0 border-t border-border-hairline"
+          summary={`Show the other ${String(rest.length)} dated rows`}
+          triggerClassName="min-h-11 gap-2 sm:min-h-8"
+          open={open}
+          onOpenChange={onOpenChange}
+        >
           <ol aria-label={`${label}, the other dated rows`} className="flex flex-col">
             {rest.map((item, at) => row(item, at + FOLD_AFTER))}
           </ol>
-        </details>
+        </Expanding>
       )}
       {unplaced.length > 0 && (
         <div className="flex min-w-0 flex-col gap-1 border-t border-border-hairline pt-2">
@@ -1159,12 +1162,8 @@ export function Prose({
 /** The fewest placed events drawn on a time axis. */
 const AXIS_FROM = 3;
 
-/** Focus a row an axis mark names, opening the folded rows when it is among them. */
 function focusRow(id: string) {
-  const row = document.getElementById(id);
-  const fold = row?.closest("details");
-  if (fold && !fold.open) fold.open = true;
-  row?.focus();
+  document.getElementById(id)?.focus();
 }
 
 /**
@@ -1185,8 +1184,18 @@ function LaneFigure({
   asOf: string | null;
 }) {
   const prefix = useId();
+  const [datesOpen, setDatesOpen] = useState(false);
+  const pendingFocus = useRef<string | null>(null);
   const rowId = (index: number) => `${prefix}-row-${String(index)}`;
   const axis = lane.events.length >= AXIS_FROM;
+
+  useLayoutEffect(() => {
+    const id = pendingFocus.current;
+    if (!datesOpen || id === null) return;
+    pendingFocus.current = null;
+    focusRow(id);
+  }, [datesOpen]);
+
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {axis && (
@@ -1196,7 +1205,13 @@ function LaneFigure({
           minPlotPx={0}
           rowId={rowId}
           onSelect={(index) => {
-            focusRow(rowId(index));
+            const id = rowId(index);
+            if (!datesOpen && lane.events.length >= FOLD_FROM && index >= FOLD_AFTER) {
+              pendingFocus.current = id;
+              setDatesOpen(true);
+              return;
+            }
+            focusRow(id);
           }}
         />
       )}
@@ -1206,6 +1221,8 @@ function LaneFigure({
         unplaced={lane.unplaced}
         href={href}
         rowId={rowId}
+        open={datesOpen}
+        onOpenChange={setDatesOpen}
       />
     </div>
   );
