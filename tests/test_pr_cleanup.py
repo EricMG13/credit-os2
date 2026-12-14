@@ -801,16 +801,27 @@ def test_uv_marker_fifo_still_refuses(fx, run_clean):
     assert_intact(fx)
 
 
-def test_uv_marker_refuses_when_check_ignore_errors(fx, monkeypatch):
+@pytest.mark.parametrize(
+    "result",
+    [cleanup.Run(128, "", "fatal: simulated"), cleanup.Run(None, "", "could not run git: boom")],
+    ids=["exit-128", "no-exit-code"],
+)
+def test_uv_marker_refuses_when_check_ignore_errors(fx, run_clean, monkeypatch, result):
     root = ignored_venv_dir(fx)
     real_run = cleanup.run
 
     def failing(tool, args, cwd=None):
-        if "check-ignore" in args:
-            return cleanup.Run(128, "", "fatal: simulated failure")
-        return real_run(tool, args, cwd)
+        return result if "check-ignore" in args else real_run(tool, args, cwd)
 
     assert cleanup.nested_repo_reason(str(root), worktree=True) is None
     monkeypatch.setattr(cleanup, "run", failing)
-    reason = cleanup.nested_repo_reason(str(root), worktree=True)
-    assert reason is not None and "contains a git worktree or repository" in reason
+    with pytest.raises(cleanup.Refused, match=result.failure()):
+        cleanup.nested_repo_reason(str(root), worktree=True)
+    manifest(fx)
+    marker = fx.wt / ".venv/uv-cache/sdists-v9/.git"
+    empty_file(marker)
+    done = run_clean()
+    assert done.returncode == 1 and result.failure() in done.stdout, done.stdout
+    assert "Traceback" not in done.stdout + done.stderr
+    assert marker.exists()
+    assert_intact(fx)

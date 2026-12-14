@@ -471,7 +471,10 @@ def uv_cache_marker(worktree: str, here: str) -> bool:
     info = os.lstat(os.path.join(here, ".git"))
     if not stat.S_ISREG(info.st_mode) or info.st_size:
         return False
-    return run("git", ["check-ignore", "-q", "--", ".venv"], cwd=worktree).ok
+    ignored = run("git", ["check-ignore", "-q", "--", ".venv"], cwd=worktree)
+    if ignored.code not in (0, 1):
+        raise Refused(f"git check-ignore failed: {ignored.failure()}")
+    return ignored.ok
 
 
 def nested_repo_reason(path: str, *, worktree: bool = False) -> str | None:
