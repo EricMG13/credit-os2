@@ -84,10 +84,13 @@ NO_FORWARD_INTEREST = (
     "and state the downside in `downside_drivers`"
 )
 NULL_SHOCK_ADVICE = (
-    "If you set `downside_shock` to null, also remove its `DOWNSIDE` entries from "
-    "`forecast_lines`; if you state `downside_drivers`, give `forecast_lines` one "
-    "`DOWNSIDE_DRIVERS` entry per forecast year and restate the Downside rows of T2H.4, T2H.5 "
-    "and T2H.6 to follow those drivers without the shock; if you do not, remove those rows."
+    "If you set `downside_shock` to null, do one of two things. Either state `downside_drivers`, "
+    "restate the Downside rows of T2H.4, T2H.5 and T2H.6 and the Downside ratios in the Coverage "
+    "table from those drivers without the shock, and give `forecast_lines` one "
+    "`DOWNSIDE_DRIVERS` entry per forecast year; or set `downside_drivers` to null too, remove "
+    "those rows and any `DOWNSIDE_DRIVERS` entries, and write those ratios as "
+    "`Not supplied: <reason>`. Either way remove the `DOWNSIDE` entries. "
+    "If the block has no `forecast_lines`, do not add it."
 )
 
 

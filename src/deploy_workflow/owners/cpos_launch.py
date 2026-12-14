@@ -2836,9 +2836,17 @@ _BOTH_KEY_OPERAND = re.compile(
 _UNNAMED_AT_SCALE = re.compile(r"^[\w-]+: a block at scale 1000 must name the row and period")
 
 
-_NAME_THE_CELLS = (
-    "Name the row and the period or column of each base operand; if you cannot, set every "
-    "driver's values to [null, null, null], omit `forecast_lines` and say why in scope_limits."
+_DECLINE_ADVICE = (
+    "if you cannot, write the block again as one valid fenced json block with each key once, "
+    "set every driver's values to [null, null, null], omit `forecast_lines`, say why in "
+    "scope_limits, and write every forecast ratio in the Coverage table as "
+    "`Not supplied: <reason>`."
+)
+_NAME_THE_CELLS = f"Name the row and the period or column of each base operand; {_DECLINE_ADVICE}"
+_RESTATE_FORECAST_ADVICE = (
+    "Then restate the rows of T2H.4, T2H.5 and T2H.6 and the ratios in the Coverage table to "
+    "follow the block; a figure it no longer gives is `Not calculable: <reason>` in T2H and "
+    "`Not supplied: <reason>` in the Coverage table."
 )
 
 
@@ -2877,7 +2885,7 @@ def _base_operand_issue(message: str, name: str) -> str:
     return (
         f"Forecast inputs: {message.removesuffix('.')}. Correct the row, period, column or "
         f"amount of {name}; if you cannot, state {name} as missing: amount null, no row, "
-        "period or column, and the reason."
+        f"period or column, and the reason. {_RESTATE_FORECAST_ADVICE}"
     )
 
 
@@ -2915,11 +2923,13 @@ def _forecast_issues(
         elif _UNNAMED_AT_SCALE.match(message):
             advice = _NAME_THE_CELLS
         elif _FACILITY_REFUSAL.match(message):
-            fallback = "write `facilities` as null and keep the drivers."
-            advice = f"Correct the facilities; if you cannot, {fallback}"
+            advice = (
+                "Correct the facilities; if you cannot, write `facilities` as null, keep the "
+                "drivers and set any `rate_increase_base` to your first forecast year's cash "
+                f"interest before the shock. {_RESTATE_FORECAST_ADVICE}"
+            )
         else:
-            fix = "Correct the block; if you cannot, set every driver's values to "
-            advice = f"{fix}[null, null, null], omit `forecast_lines` and say why in scope_limits."
+            advice = f"Correct the block; {_DECLINE_ADVICE}"
         return (f"Forecast inputs: {stem}. {advice}",)
     return (
         _unnamed_flow_issues(inputs)
