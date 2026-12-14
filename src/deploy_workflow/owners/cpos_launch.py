@@ -3800,8 +3800,8 @@ def _parser() -> argparse.ArgumentParser:
         "--parallel-modules",
         type=int,
         choices=range(1, MAX_MODULE_WIDTH + 1),
-        help="most independent modules in flight at once, each one provider session: default "
-        "no limit (every module starts when its upstream is accepted), or "
+        help="at most N independent modules in flight at once, each one provider session: "
+        "default no limit (every module starts when its upstream is accepted), or "
         f"{PARALLEL_VARIABLE} when set; more than one at a time has not been run against a "
         "live provider",
     )

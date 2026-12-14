@@ -2735,6 +2735,10 @@ def test_the_default_is_no_limit_and_fewer_is_asked_for():
         assert "no limit" in text
     assert "None" not in cpos_launch.parallel_line(None, False)
     assert "None" not in cpos_launch.parallel_line(None, True)
+    [action] = [a for a in parser._actions if "--parallel-modules" in a.option_strings]
+    assert "no limit" in (action.help or "")
+    assert "None" not in (action.help or "")
+    assert list(action.choices or ()) == [1, 2, 3, 4]
 
 
 # ---------------------------------------------------------------- end to end, synthetic
@@ -2908,6 +2912,10 @@ def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_pa
         for run in ("serial", "two")
     }
     assert [widths[run]["modules_at_once"] for run in ("serial", "two")] == [1, 2]
+    # no limit: the first event states every module of the plan (the scheduler counts its `ordered`)
+    first = read_events(tmp_path / "default" / "runs" / "example-run" / EVENTS)[0]
+    assert first["event"] == "launch_started"
+    assert first["modules_at_once"] == len(order)
     # the default run has no limit: CP-1A started before CP-1 was accepted, as in the width-2 run
     default_names = named("default")
     assert default_names.index(("module_started", "CP-1A")) < default_names.index(
