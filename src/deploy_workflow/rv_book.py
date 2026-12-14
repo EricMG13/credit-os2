@@ -137,6 +137,19 @@ TAB_NOT_FOUND = "tab not found"
 HEADER_CHANGED = "header changed: "
 
 _SPANS = ("1D", "1W", "1M", "3M", "6M", "1YR", "YTD")
+# Read only on a book with a `Loans` sheet (both of its sheets); a legacy tab never sees them.
+_V4_ALIASES: Mapping[str, str] = {
+    "Base Rate Index": "Base Rate",
+    "Private / Public": "Public/Private",
+    "Issue Px": "OID",
+    "Bucket / Filter": "Bucket",
+    "DM vs Peer (bp)": "DM vs Peer",
+}
+_V4_COLUMNS = (
+    *("Loan Name", "Sponsor", "Domiciled", "Peer Basis", "RV Signal"),
+    *("Issue Date", "Peer 3Y DM", "DM vs Peer"),
+)
+_RATING_HALVES = ("Moody's Rating", "S&P Rating")
 _ALIASES: Mapping[str, str] = {
     **dict.fromkeys(sector_rv_refresh.BLOOMBERG_HEADERS, "Bloomberg"),
     "Ratings": "Rating",
@@ -144,6 +157,7 @@ _ALIASES: Mapping[str, str] = {
     **{f"Δ {span}": f"Δ{span}" for span in _SPANS},
     "Desk Sector": "Desk Group",
     "Market Value $bn": "Market Value ($Bn)",
+    **_V4_ALIASES,
 }
 _TABLE_NAMES = (*ISSUER_HEADERS, *BICS_HEADERS, *INDEX_EXTRA_COLUMNS, "Composite Rating", "Mid")
 _DESK_COLUMNS = ("Group", "Industry", "Sector", "Desk Group", "Asset Class")
@@ -156,14 +170,22 @@ _OTHER_COLUMNS = (
     "BBG Key",
     "OID",
 )
-_INDEX_ONLY = ("Bucket",)
-_ROW_COLUMNS = (*_TABLE_NAMES, *_DESK_COLUMNS, *_OTHER_COLUMNS)
+_INDEX_ONLY = ("Bucket", "Members")
+_ROW_COLUMNS = (*_TABLE_NAMES, *_DESK_COLUMNS, *_OTHER_COLUMNS, *_V4_COLUMNS)
+_READ_COLUMNS = (*_ROW_COLUMNS, *_RATING_HALVES)  # the halves become Rating after the read
 _CANONICAL: Mapping[str, str] = {
     **{
         workbook.folded(name): name
         for name in (*_ROW_COLUMNS, *SECTOR_AVERAGE_COLUMNS, *INDEX_COLUMNS, *_INDEX_ONLY)
     },
     **{workbook.folded(form): name for form, name in _ALIASES.items()},
+}
+_V4_FORMS = {workbook.folded(form) for form in (*_V4_ALIASES, *_V4_COLUMNS, "Members")}
+_LEGACY_NAMES: Mapping[str, str] = {k: n for k, n in _CANONICAL.items() if k not in _V4_FORMS}
+_LOANS_NAMES: Mapping[str, str] = {
+    **_CANONICAL,
+    **{workbook.folded(half): half for half in _RATING_HALVES},
+    "moody\u2019s rating": _RATING_HALVES[0],
 }
 _MIN_TABLE_HEADERS = 6
 _NUMERIC = frozenset(
@@ -173,6 +195,9 @@ _NUMERIC = frozenset(
         "Coupon",
         "OID",
         "Mid",
+        "Members",
+        "Peer 3Y DM",
+        "DM vs Peer",
         *PRICING_HEADERS,
         "# Issuers",
         "Market Value ($Bn)",
@@ -458,7 +483,7 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
         if name == "Mid 3Y DM" and cell.percent_format:
             return RvValue(None, token=_shown(cell))
         return _number(cell)
-    if name in {"Maturity", "Next Call Date", "Quote Date"}:
+    if name in {"Maturity", "Next Call Date", "Quote Date", "Issue Date"}:
         bounded = len(cell.text) <= _MAX_LEXEME and (not cell.date_format or _bounded(cell.text))
         day = workbook.read_date(cell) if bounded else None
         return RvValue(None, token=cell.text) if day is None else RvValue(day)
@@ -485,12 +510,18 @@ def _fold(text: str) -> str:
 
 
 def _classify(
-    number: int, cells: Sequence[workbook.Cell], start: int, stop: int, *, loans: bool = False
+    number: int,
+    cells: Sequence[workbook.Cell],
+    span: tuple[int, int],
+    known: Mapping[str, str],
+    *,
+    loans: bool = False,
 ) -> _Header | None:
+    start, stop = span
     columns = tuple(
-        (position, _CANONICAL[key], cells[position].text)
+        (position, known[key], cells[position].text)
         for position in range(start, stop)
-        if (key := _fold(cells[position].text)) in _CANONICAL
+        if (key := _fold(cells[position].text)) in known
     )
     names = {name for _, name, _ in columns}
     row_table = len(names.intersection(_ROW_COLUMNS)) >= _MIN_TABLE_HEADERS
@@ -509,11 +540,13 @@ def _classify(
     return _Header(kind, number, start, stop, columns)
 
 
-def _headers(rows: workbook.Rows, *, loans: bool) -> list[_Header]:
+def _headers(
+    rows: workbook.Rows, *, loans: bool, known: Mapping[str, str] = _LEGACY_NAMES
+) -> list[_Header]:
     found: list[_Header] = []
     for number, cells in rows:
         for start, stop in _spans(cells):
-            header = _classify(number, cells, start, stop, loans=loans)
+            header = _classify(number, cells, (start, stop), known, loans=loans)
             if header is not None:
                 found.append(header)
     return found
@@ -622,6 +655,11 @@ def _header_problem(header: _Header) -> str | None:
         TAB_KIND_LEGACY_PEER: PEER_REQUIRED_HEADERS,
         TAB_KIND_LOANS: LOANS_REQUIRED_HEADERS,
     }[header.kind]
+    if names.keys() & set(_RATING_HALVES):
+        if "Rating" in names:
+            beside = " or ".join(_RATING_HALVES)
+            return f"{HEADER_CHANGED}repeated Rating (a combined column beside {beside})"
+        required = tuple(h for r in required for h in (_RATING_HALVES if r == "Rating" else (r,)))
     missing = [name for name in required if name not in names]
     if missing:
         return f"{HEADER_CHANGED}missing {', '.join(missing)}"
@@ -631,7 +669,7 @@ def _header_problem(header: _Header) -> str | None:
 
 
 def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRow, ...]:
-    names = _TABLE_NAMES if header.kind == TAB_KIND_LEGACY_ISSUER else _ROW_COLUMNS
+    names = _TABLE_NAMES if header.kind == TAB_KIND_LEGACY_ISSUER else _READ_COLUMNS
     columns = _first_columns(header, names)
     found = []
     for number, cells in _body(rows, header):
@@ -664,7 +702,7 @@ def _tab(
         kind = first.kind
         result = _header_problem(first) or READ
         if result == READ:
-            names = _TABLE_NAMES if kind == TAB_KIND_LEGACY_ISSUER else _ROW_COLUMNS
+            names = _TABLE_NAMES if kind == TAB_KIND_LEGACY_ISSUER else _READ_COLUMNS
             found = _issuer_rows(title, rows, first)
             if (unread := _unread_note(rows, first)) is not None:
                 notes = (unread, *notes)
@@ -735,37 +773,142 @@ def _label_notice(rows: workbook.Rows, header: int) -> list[str]:
     return [f"Sheet label (Loans!B2): {shown}"] if header > 2 and cell.text.strip() else []
 
 
+def _text(cell: RvValue) -> str | None:
+    """The cell's text: its value, or its token for an error token or unreadable text."""
+    return cell.value if isinstance(cell.value, str) else cell.token
+
+
+def _dashed(values: Mapping[str, RvValue]) -> dict[str, RvValue]:
+    """V4: a cell whose whole trimmed text is `-` is `RvValue(None, token="-")`."""
+    return {
+        name: RvValue(None, "-") if (text := _text(cell)) and text.strip() == "-" else cell
+        for name, cell in values.items()
+    }
+
+
+def _rated(values: dict[str, RvValue]) -> dict[str, RvValue]:
+    """V2: `Rating` from the two halves' trimmed text (a blank half as `-`), then V4."""
+    texts = [(_text(values.pop(half, RvValue(None))) or "").strip() for half in _RATING_HALVES]
+    if "Rating" not in values:
+        text = " / ".join(t or "-" for t in texts)
+        dashes = RvValue(None, "-" if any(texts) else None)
+        values["Rating"] = RvValue(text) if any(t not in ("", "-") for t in texts) else dashes
+    return _dashed(values)
+
+
+def _listed(lead: str, items: list[str]) -> list[str]:
+    """V9: one notice naming the first 5 rows in sheet order, then how many more."""
+    more = f" and {len(items) - 5} more" if len(items) > 5 else ""
+    return (
+        [f"{lead}: Loans row{'s' * (len(items) > 1)} {', '.join(items[:5])}{more}"] if items else []
+    )
+
+
+def _loans_tab(tab: TabRead) -> tuple[TabRead, list[str]]:
+    """V2, V4 and V9 on a `Loans` tab: the halves leave `values` and `headers` and `Rating` takes
+    over. A row with no supplied Currency (blank or `-`) is read as USD and named; a Currency
+    other than USD is kept as written and named; an error token is left as read, not named."""
+    shown = dict(tab.headers)
+    pair = [shown.pop(half, None) for half in _RATING_HALVES]
+    if None not in pair:
+        shown["Rating"] = " / ".join(str(written) for written in pair)
+    other: list[str] = []
+    blank: list[str] = []
+    rows: list[RvRow] = []
+    for row in tab.rows:
+        values = _rated(dict(row.values))
+        if cell := values.get("Currency"):
+            text = cell.value.strip() if isinstance(cell.value, str) else None
+            if text and text.upper() != LOANS_CURRENCY:
+                other.append(f"{row.line} ({_notice_text(text)})")
+            elif not text and cell.token in (None, "-"):
+                blank.append(str(row.line))
+                values["Currency"] = RvValue(LOANS_CURRENCY)
+        rows.append(replace(row, values=MappingProxyType(values)))
+    notices = _listed("Currency other than USD", other) + _listed(
+        "Currency blank, read as USD", blank
+    )
+    return replace(tab, rows=tuple(rows), headers=MappingProxyType(shown)), notices
+
+
+def _index_tab(
+    rows: workbook.Rows, headers: list[_Header], tab: TabRead
+) -> tuple[TabRead, list[str]]:
+    """V4 and V7 on the index blocks (the body rows are those `_block` read, in the same order),
+    and the sheet's notices."""
+    zero: list[str] = []
+    blocks: list[Block] = []
+    for header, block in zip(
+        (h for h in headers if h.kind == TAB_KIND_INDEX), tab.index_statistics, strict=True
+    ):
+        at = {name: pos for pos, name, _ in reversed(header.columns)}
+        kept = []
+        for (_, cells), values in zip(_body(rows, header), block.rows, strict=True):
+            cut = at["Index"]
+            rest = [
+                _at(cells, i).text.strip() for i in range(header.start, header.stop) if i != cut
+            ]
+            if all(text in ("", "-") for text in rest):
+                continue
+            if values.get("Members", RvValue(None)).value == 0:
+                zero.append(_notice_text(_shown(_at(cells, cut))))
+            else:
+                kept.append(MappingProxyType(_dashed(values)))
+        blocks.append(replace(block, rows=tuple(kept)))
+    lost = [f"Index rows not read (Members 0): {', '.join(zero)}"] if zero else []
+    return replace(tab, index_statistics=tuple(blocks)), [GROUP_NOTICE, *lost]
+
+
+def _lacks_currency(tab: TabRead) -> bool:
+    if tab.tab_kind == TAB_KIND_LOANS:
+        return "Currency" not in tab.headers
+    return any("Currency" not in b.columns for b in tab.index_statistics)
+
+
+def _read_sheet(
+    title: str, rows: workbook.Rows, read_at: datetime, *, is_loans: bool
+) -> tuple[TabRead, list[str]]:
+    """One read sheet and its notices, before the Currency decision (V8, V9)."""
+    headers = _limited(_headers(rows, loans=is_loans, known=_LOANS_NAMES))
+    if not is_loans:
+        headers = _v2_headers(headers, explicit_index=True)
+    tab = _tab(title, rows, read_at, headers)
+    if not is_loans:
+        return _index_tab(rows, headers, tab)
+    if tab.tab_kind != TAB_KIND_LOANS or tab.result != READ:
+        raise MarketFileError(f"RV book Loans: {tab.result}.")
+    tab, found = _loans_tab(tab)
+    return tab, [
+        *_label_notice(rows, next(h.number for h in headers if h.kind == TAB_KIND_LOANS)),
+        *found,
+    ]
+
+
 def _parse_loans(
     sheets: Sequence[tuple[str, workbook.Rows]], loans: str, read_at: datetime
 ) -> RvBookRead:
-    """R1-R6, R10: the `Loans` rows and the Index Statistics of `Index & Sector RV`; every other
-    sheet is ignored with a notice. The book states no date (R4, D400)."""
+    """R1-R6, R10, V1-V9: the `Loans` rows and the Index Statistics of `Index & Sector RV`; every
+    other sheet is ignored with a notice. The book states no date (R4, D400)."""
     index_sheet = _titled(sheets, INDEX_SHEET)
     tabs: list[TabRead] = []
     notices: list[str] = []
+    named: list[str] = []  # the notice of each sheet that lacks a Currency header
     for title, rows in sheets:
-        if title == loans:
-            headers = _limited(_headers(rows, loans=True))
-            tab = _tab(title, rows, read_at, headers)
-            if tab.tab_kind != TAB_KIND_LOANS or tab.result != READ:
-                raise MarketFileError(f"RV book Loans: {tab.result}.")
-            notices.extend(
-                _label_notice(rows, next(h.number for h in headers if h.kind == TAB_KIND_LOANS))
-            )
-            no_currency = "Currency" not in tab.headers
-            tab = _with_usd(tab, rows=True) if no_currency else tab
-        elif title == index_sheet:
-            headers = _v2_headers(_limited(_headers(rows, loans=False)), explicit_index=True)
-            tab = _tab(title, rows, read_at, headers)
-            notices.append(GROUP_NOTICE)
-            no_currency = any("Currency" not in b.columns for b in tab.index_statistics)
-            tab = _with_usd(tab, rows=False) if no_currency else tab
-        else:
+        if title not in (loans, index_sheet):
             notices.append(f"Ignored tab: {_notice_text(title)}")
             continue
-        if no_currency and CURRENCY_NOTICE not in notices:
-            notices.append(CURRENCY_NOTICE)
+        tab, base = _read_sheet(title, rows, read_at, is_loans=title == loans)
+        notices.extend(base)
+        if _lacks_currency(tab):
+            named.append(
+                f"Currency: USD for every row of {_notice_text(title)} "
+                "(ruled for the whole book; that sheet has no Currency column)"
+            )
+            notices.append(named[-1])
+            tab = _with_usd(tab, rows=tab.tab_kind == TAB_KIND_LOANS)
         tabs.append(tab)
+    if len(named) == len(tabs):  # V8: every read sheet lacks Currency, so today's one notice
+        notices = list(dict.fromkeys(CURRENCY_NOTICE if n in named else n for n in notices))
     return RvBookRead(
         read_at, tuple(tabs), SCHEMA_LOANS_V3, None, DATE_SOURCE_READ_TIME, tuple(notices)
     )
