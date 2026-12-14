@@ -156,6 +156,8 @@ function build({
   filter = {},
   extra = [],
   painted,
+  foreign = [],
+  styles,
 } = {}) {
   const before = open ? 0 : size;
   const after = open ? size : 0;
@@ -175,11 +177,18 @@ function build({
       : []),
   ]);
   const fractions = painted ?? [0, ...list.map(({ p }) => Math.min(1, Math.max(0, p))), 1, 1];
+  const named = styles?.map((value) =>
+    value === "INITIAL" ? (open ? "0px" : "auto") : value === "TARGET" ? target : value,
+  );
+  const shown =
+    named ?? fractions.map((p, i) => (i >= fractions.length - 2 ? target : `${at(p)}px`));
   return {
     clicked,
     open,
     before,
     after,
+    foreign,
+    styles: shown,
     animations: [
       opacity === null ? null : opacityAt(base, opacity),
       filter === null ? null : fade("filter", base, filter),
@@ -207,6 +216,12 @@ function fromRecorded([, open, before, after, clicked, timeline, tokens], reshap
     open,
     before,
     after,
+    foreign: [],
+    styles: [
+      open ? "0px" : "auto",
+      ...shown.map((px) => `${px}px`),
+      ...Array(2).fill(open ? "auto" : "0px"),
+    ],
     animations: [
       opacityAt(start, {
         events: [finish(start, { timelineTime: start + timeline }), cancel(start)],
@@ -234,6 +249,9 @@ const eases = /Height must ease through intermediate values/u;
 const fellBack = /Painted height must not fall back/u;
 const bounded = /Painted height must stay between its start and end/u;
 const settles = /Painted height must settle at its end/u;
+const foreignFound = /The panel must have no CSS transition or animation/u;
+const stranded = /Painted height must be at its end once the target is written/u;
+const slow = /opacity fade must finish within 250 ms/u;
 const repeats = /must not repeat a property/u;
 const oneFade = /exactly one opacity fade/u;
 const timed = /must have a start and a creation time/u;
@@ -275,6 +293,9 @@ const passes = {
   "a finish 199.5 ms in": {
     opacity: { events: [finish(50, { timelineTime: 249.5 }), cancel(50)] },
   },
+  "a finish 250 ms in": {
+    opacity: { events: [finish(50, { timelineTime: 300 }), cancel(50)] },
+  },
 };
 for (const [name, input] of Object.entries(passes))
   for (const open of [true, false])
@@ -295,6 +316,29 @@ const guards = [
   ["painted height falls back", fellBack, { painted: [0, 0.3, 0.6, 0.45, 0.8, 1, 1] }],
   ["painted height starts beyond its start", bounded, { painted: [-0.03, 0.2, 0.5, 0.8, 1, 1] }],
   ["painted height ends mid-way", settles, { painted: [0, 0.3, 0.6, 0.8] }],
+  [
+    "a CSS transition listed, painted heights normal",
+    foreignFound,
+    { foreign: [{ type: "CSSTransition", property: "height" }] },
+  ],
+  [
+    "a CSS animation listed, painted heights normal",
+    foreignFound,
+    { foreign: [{ type: "CSSAnimation", property: null }] },
+  ],
+  [
+    "painted height lagging after the target is written",
+    stranded,
+    {
+      painted: [0, 0.2, 0.4, 0.6, 0.8, 0.9, 1],
+      styles: ["INITIAL", "10px", "TARGET", "TARGET", "TARGET", "TARGET", "TARGET"],
+    },
+  ],
+  [
+    "a finish 250.1 ms in",
+    slow,
+    { opacity: { events: [finish(50, { timelineTime: 300.1 }), cancel(50)] } },
+  ],
   ["a second filter", repeats, { extra: [fade("filter", 50)] }],
   ["a second opacity fade", oneFade, { extra: [fade("opacity", 50)], filter: null }],
   ["only a filter", oneFade, { opacity: null }],
@@ -622,3 +666,55 @@ test("the recorder records a height once, observes style attributes only and sto
   const { writes } = stop();
   assert.deepEqual(plain(writes.map(({ value }) => value)), ["4px"]);
 });
+
+// A browser-made animation: a CSSTransition or CSSAnimation, which the animate wrapper never sees.
+test("the recorder lists animations on an element that its animate wrapper did not make", () => {
+  const { sandbox, clock } = pageWith();
+  class CSSTransition {
+    transitionProperty = "height";
+  }
+  class CSSAnimation {
+    animationName = "grow";
+  }
+  const panel = new sandbox.Element();
+  const made = { effect: { getKeyframes: () => keyframes, getTiming: () => ({}) } };
+  made.ready = new Promise(() => {});
+  made.addEventListener = () => {};
+  sandbox.make = () => made;
+  panel.animate({ opacity: [0, 1] }, 200);
+  const transition = new CSSTransition();
+  const animation = new CSSAnimation();
+  panel.getAnimations = () => [made];
+  assert.deepEqual(plain(clock.foreign(panel)), [], "the wrapper's own animation is not foreign");
+  panel.getAnimations = () => [made, transition, animation];
+  assert.deepEqual(plain(clock.foreign(panel)), [
+    { type: "CSSTransition", property: "height" },
+    { type: "CSSAnimation", property: "grow" },
+  ]);
+});
+
+// Callers can only change the rate after animate() returns, so it is read again at each latch.
+for (const moment of ["ready", "finish", "cancel"])
+  test(`the recorder records a playbackRate set after animate returns, read at ${moment}`, async () => {
+    const { sandbox, clock } = pageWith();
+    const panel = new sandbox.Element();
+    const listeners = {};
+    let release;
+    const animation = {
+      effect: { getKeyframes: () => keyframes, getTiming: () => ({ duration: 200 }) },
+      startTime: 5,
+      playbackRate: 1,
+      ready: new Promise((resolve) => {
+        release = resolve;
+      }),
+      addEventListener: (type, listener) => (listeners[type] = listener),
+    };
+    sandbox.make = () => animation;
+    const stop = clock.begin(panel);
+    panel.animate({ opacity: [0, 1] }, { duration: 200 });
+    animation.playbackRate = 0.5;
+    if (moment === "ready") release();
+    else listeners[moment]({ currentTime: 200, timelineTime: 300 });
+    await settle();
+    assert.equal(stop().animations[0].playbackRate, 0.5);
+  });

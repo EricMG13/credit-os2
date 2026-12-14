@@ -13,6 +13,7 @@ const envelopeMs = ENVELOPE.duration * 1000;
 export function installMotionClock() {
   const skipped = ["offset", "easing", "composite", "computedOffset"];
   const byElement = new WeakMap();
+  const made = new WeakSet();
   let frameAt = null;
   const nativeFrame = window.requestAnimationFrame;
   window.requestAnimationFrame = function (callback) {
@@ -31,6 +32,7 @@ export function installMotionClock() {
   Element.prototype.animate = function (...args) {
     const createdAt = performance.now();
     const animation = nativeAnimate.apply(this, args);
+    made.add(animation);
     const timing = animation.effect.getTiming();
     const keyframes = animation.effect.getKeyframes();
     const names = keyframes.flatMap((keyframe) =>
@@ -50,6 +52,7 @@ export function installMotionClock() {
       events: [],
     };
     const latch = () => {
+      record.playbackRate = animation.playbackRate ?? null;
       if (record.start === null) record.start = animation.startTime ?? null;
     };
     // Motion cancels the animation after it finishes, which clears startTime; read it once ready. A
@@ -69,6 +72,16 @@ export function installMotionClock() {
     return animation;
   };
   return {
+    // Animations on the element itself that the animate wrapper did not make: CSS transitions and animations.
+    foreign(element) {
+      return element
+        .getAnimations()
+        .filter((animation) => !made.has(animation))
+        .map((animation) => ({
+          type: animation.constructor.name,
+          property: animation.transitionProperty ?? animation.animationName ?? null,
+        }));
+    },
     begin(panel) {
       const first = (byElement.get(panel) ?? []).length;
       const writes = [];
@@ -142,6 +155,8 @@ async function sampleHeight(trigger, id) {
     const priorState = root.getAttribute("data-scene-state");
     root.dataset.sceneState = button.getAttribute("aria-expanded");
     const heights = [];
+    const styles = [];
+    const foreign = [];
     const before = panel.getBoundingClientRect().height;
     const stop = window.__s3aClock.begin(panel);
     let frame;
@@ -151,6 +166,8 @@ async function sampleHeight(trigger, id) {
       const read = () => {
         root.dataset.sceneState = button.getAttribute("aria-expanded");
         heights.push(panel.getBoundingClientRect().height);
+        styles.push(panel.style.height);
+        foreign.push(...window.__s3aClock.foreign(panel));
         if (heights.length < 45) frame = requestAnimationFrame(read);
       };
       frame = requestAnimationFrame(read);
@@ -164,6 +181,8 @@ async function sampleHeight(trigger, id) {
         result,
         clicked,
         heights,
+        styles,
+        foreign,
         writes,
         animations,
         before,
@@ -207,7 +226,7 @@ const easingText = `cubic-bezier(${ENVELOPE.ease.join(", ")})`;
 // time. The panel's opacity and filter are Web Animations created in the same commit. Frames only
 // show that the written heights were painted, with no times.
 export function checkHeightTiming(trace) {
-  const { clicked, open, before, after, animations, writes, heights } = trace;
+  const { clicked, open, before, after, animations, writes, heights, styles, foreign } = trace;
   const opacities = animations.filter(({ property }) => property === "opacity");
   const [opacity] = opacities;
   const start = opacity?.start ?? Number.NaN;
@@ -236,7 +255,16 @@ export function checkHeightTiming(trace) {
   const check = (message, ok, offending = []) =>
     assert.ok(
       ok,
-      `${message}: ${JSON.stringify({ clicked, opacity, writes: moving, terminal: terminalAt, heights, offending })}`,
+      `${message}: ${JSON.stringify({
+        clicked,
+        opacity,
+        writes: moving,
+        terminal: terminalAt,
+        heights,
+        styles,
+        foreign,
+        offending,
+      })}`,
     );
 
   check(
@@ -251,6 +279,13 @@ export function checkHeightTiming(trace) {
     "Painted height must settle at its end",
     Math.abs(painted.at(-1) - 1) <= e,
     painted.slice(-1),
+  );
+  check("The panel must have no CSS transition or animation", foreign.length === 0, foreign);
+  const stranded = painted.filter((p, i) => styles[i] === target && Math.abs(p - 1) > e);
+  check(
+    "Painted height must be at its end once the target is written",
+    stranded.length === 0,
+    stranded,
   );
 
   check("The panel must have exactly one opacity fade", opacities.length === 1, opacities);
@@ -303,6 +338,11 @@ export function checkHeightTiming(trace) {
     done.timelineTime - start >= envelopeMs - 0.5,
     [done],
   );
+  check(
+    "The opacity fade must finish within 250 ms of its start",
+    done.timelineTime - start <= 250,
+    [done],
+  );
   const cancelled = opacity.events.slice(0, opacity.events.indexOf(done));
   check(
     "The opacity fade must not be cancelled before it finishes",
@@ -338,10 +378,8 @@ export function checkHeightTiming(trace) {
 }
 
 async function checkToggle(trigger, panel, id, open, reduced) {
-  const { result, clicked, heights, writes, animations, before, after } = await sampleHeight(
-    trigger,
-    id,
-  );
+  const { result, clicked, heights, styles, foreign, writes, animations, before, after } =
+    await sampleHeight(trigger, id);
   assert.equal(await trigger.getAttribute("aria-expanded"), String(open));
   assert.equal(await panel.getAttribute("hidden"), open ? null : "until-found");
   assert.ok(
@@ -367,7 +405,17 @@ async function checkToggle(trigger, panel, id, open, reduced) {
       "Reduced height changes in one frame",
     );
   } else {
-    checkHeightTiming({ clicked, open, before, after, animations, writes, heights });
+    checkHeightTiming({
+      clicked,
+      open,
+      before,
+      after,
+      animations,
+      writes,
+      heights,
+      styles,
+      foreign,
+    });
   }
   return result.frames;
 }
