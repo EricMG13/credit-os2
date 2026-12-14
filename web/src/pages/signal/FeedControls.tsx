@@ -49,6 +49,9 @@ const ORDERS: [FeedOrder, string][] = [
   ["top", "Top"],
   ["latest", "Latest"],
 ];
+const ACTIVE_FILTER_PILL =
+  "border-pastel-blue-ink bg-surface-selected text-text-primary inset-ring-1 inset-ring-pastel-blue-ink forced-colors:border-dashed";
+
 const KINDS: [FeedKind, string][] = [
   ["all", "All"],
   ["regulator", "Regulatory cases"],
@@ -93,7 +96,7 @@ export function OrderToggle({
         <ButtonGroupItem
           key={id}
           id={id}
-          className="text-text-small-strong hover:text-text-primary selected:text-text-primary"
+          className="text-text-small-strong hover:text-text-primary selected:z-1 selected:bg-surface-selected selected:text-text-primary selected:before:border-2 not-forced-colors:selected:before:border-pastel-blue-ink forced-colors:selected:before:border-[Highlight] forced-colors:selected:before:[forced-color-adjust:none]"
         >
           {label}
         </ButtonGroupItem>
@@ -172,7 +175,13 @@ export function FeedControls({
     >
       <TabList aria-label="Kind of story" size="sm" className="mt-4 w-full flex-wrap gap-y-2">
         {KINDS.map(([id, label]) => (
-          <Tab key={id} id={id} className="min-h-8 min-w-8 text-text-small-strong">
+          <Tab
+            key={id}
+            id={id}
+            className={({ isSelected }) =>
+              cx("min-h-8 min-w-8", !isSelected && "text-text-small-strong")
+            }
+          >
             {label}
           </Tab>
         ))}
@@ -208,7 +217,8 @@ export function FeedControls({
                 className={cx(
                   TARGET,
                   FOCUS,
-                  "min-h-9 cursor-pointer rounded-ds-sm border border-border-control bg-surface-selected px-2.5 text-caption font-medium text-text-primary",
+                  "min-h-9 cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium",
+                  ACTIVE_FILTER_PILL,
                 )}
               >
                 {windowFilter} ×
@@ -224,7 +234,8 @@ export function FeedControls({
                 className={cx(
                   TARGET,
                   FOCUS,
-                  "min-h-9 cursor-pointer rounded-ds-sm border border-border-control bg-surface-selected px-2.5 text-caption font-medium text-text-primary",
+                  "min-h-9 cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium",
+                  ACTIVE_FILTER_PILL,
                 )}
               >
                 {marketFilter} ×
@@ -316,7 +327,7 @@ export function FeedControls({
                       TARGET,
                       FOCUS,
                       active
-                        ? "border-border-control bg-surface-selected text-text-primary"
+                        ? ACTIVE_FILTER_PILL
                         : "border-border-control bg-surface-card text-text-small-strong hover:bg-surface-subtle",
                     )}
                   >

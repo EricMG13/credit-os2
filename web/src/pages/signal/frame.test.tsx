@@ -268,6 +268,15 @@ describe("the Signal frame", () => {
     expect(row("For you")).not.toHaveClass("border-action");
     expect(row("Latest").className).toContain("border-transparent");
     expect(row("Latest").className).not.toContain("bg-surface-selected");
+    const mark = row("For you").querySelector("[data-current-mark]");
+    expect(mark).not.toBeNull();
+    expect(mark).toHaveClass(
+      "bg-pastel-blue-ink",
+      "forced-colors:bg-[Highlight]",
+      "forced-colors:[forced-color-adjust:none]",
+    );
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(row("Latest").querySelector("[data-current-mark]")).toBeNull();
   });
 
   it("draws a count in the mono face with tabular numerals", () => {

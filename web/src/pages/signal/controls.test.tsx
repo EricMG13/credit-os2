@@ -52,6 +52,77 @@ const search = () => screen.getByRole("textbox", { name: "Search stories" });
 const type = (value: string) => fireEvent.change(search(), { target: { value } });
 
 describe("Signal selection indicators", () => {
+  const pressedFilterClasses = [
+    "border-pastel-blue-ink",
+    "bg-surface-selected",
+    "text-text-primary",
+    "inset-ring-1",
+    "inset-ring-pastel-blue-ink",
+    "forced-colors:border-dashed",
+  ];
+
+  it("moves the persistent market filter indicator with the pressed market", () => {
+    show("/signal/main/feed/for-you");
+    const group = within(screen.getByRole("group", { name: "Market filter" }));
+    const all = group.getByRole("button", { name: "All markets", pressed: true });
+    const clos = group.getByRole("button", { name: "CLOs", pressed: false });
+    expect.soft(all).toHaveClass(...pressedFilterClasses);
+    expect.soft(all).not.toHaveClass("border-border-control");
+    expect(clos).toHaveClass("border-border-control", "bg-surface-card", "text-text-small-strong");
+    expect(clos).not.toHaveClass("border-pastel-blue-ink");
+    expect(clos).not.toHaveClass("inset-ring-pastel-blue-ink");
+    fireEvent.click(clos);
+    expect(clos).toHaveAttribute("aria-pressed", "true");
+    expect.soft(clos).toHaveClass(...pressedFilterClasses);
+    expect.soft(clos).not.toHaveClass("border-border-control");
+    expect(all).toHaveAttribute("aria-pressed", "false");
+    expect(all).toHaveClass("border-border-control");
+    expect.soft(all).not.toHaveClass("border-pastel-blue-ink");
+  });
+
+  it("gives the selected story order a thicker border in every color mode", () => {
+    show("/signal/main/feed/for-you");
+    const order = within(screen.getByRole("radiogroup", { name: "Order of stories" }));
+    const top = order.getByRole("radio", { name: "Top" });
+    const latest = order.getByRole("radio", { name: "Latest" });
+    for (const radio of [top, latest]) {
+      expect
+        .soft(radio)
+        .toHaveClass(
+          "selected:z-1",
+          "selected:bg-surface-selected",
+          "selected:text-text-primary",
+          "selected:before:border-2",
+          "not-forced-colors:selected:before:border-pastel-blue-ink",
+          "forced-colors:selected:before:border-[Highlight]",
+          "forced-colors:selected:before:[forced-color-adjust:none]",
+        );
+      expect.soft(radio).not.toHaveClass("selected:bg-primary_hover");
+    }
+    expect(top).toHaveAttribute("data-selected", "true");
+    fireEvent.click(latest);
+    expect(top).not.toHaveAttribute("data-selected");
+    expect(latest).toHaveAttribute("data-selected", "true");
+  });
+
+  it("uses the selected story kind's brand text and moves the motion marker", () => {
+    show("/signal/main/feed/for-you");
+    const all = screen.getByRole("tab", { name: "All", selected: true });
+    const news = screen.getByRole("tab", { name: "News", selected: false });
+    expect.soft(all).toHaveClass("text-brand-secondary");
+    expect.soft(all).not.toHaveClass("text-text-small-strong");
+    expect(all.querySelector("[data-motion]")).not.toBeNull();
+    expect(news).toHaveClass("text-text-small-strong");
+    expect(news).not.toHaveClass("text-brand-secondary");
+    fireEvent.click(news);
+    expect(news).toHaveAttribute("aria-selected", "true");
+    expect.soft(news).toHaveClass("text-brand-secondary");
+    expect.soft(news).not.toHaveClass("text-text-small-strong");
+    expect(news.querySelector("[data-motion]")).not.toBeNull();
+    expect(all).toHaveClass("text-text-small-strong");
+    expect(all).not.toHaveClass("text-brand-secondary");
+  });
+
   it("marks pressed reading controls and moves the leading edge with the selected story", () => {
     show("/signal/main/feed/for-you");
     const split = screen.getByRole("button", { name: "Split pane", pressed: false });
@@ -138,6 +209,13 @@ describe("Signal selection indicators", () => {
     const market = screen.getByRole("button", { name: "CLOs ×", pressed: true });
     expect.soft(window).toHaveClass("min-h-9");
     expect.soft(market).toHaveClass("min-h-9");
+    for (const filter of [window, market]) {
+      expect.soft(filter).toHaveClass(...pressedFilterClasses);
+      expect.soft(filter).not.toHaveClass("border-border-control");
+    }
+    const showFilters = screen.getByRole("button", { name: "Show empty filters" });
+    expect(showFilters).toHaveClass("border-border-control");
+    expect(showFilters).not.toHaveClass("border-pastel-blue-ink");
     fireEvent.click(window);
     fireEvent.click(market);
     expect(onWindowFilter).toHaveBeenCalledWith(null);

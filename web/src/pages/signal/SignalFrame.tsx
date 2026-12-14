@@ -82,12 +82,19 @@ function Row({
   return (
     <li
       className={cx(
-        "flex items-center rounded-ds-md border px-2 text-small font-medium",
+        "relative flex items-center rounded-ds-md border px-2 text-small font-medium",
         on
           ? "border-action-subtle-hover bg-surface-selected text-text-primary"
           : "border-transparent text-text-small-strong hover:bg-surface-subtle",
       )}
     >
+      {on ? (
+        <span
+          aria-hidden="true"
+          data-current-mark
+          className="pointer-events-none absolute inset-y-1.5 start-0.5 w-0.5 rounded-ds-full bg-pastel-blue-ink forced-colors:bg-[Highlight] forced-colors:[forced-color-adjust:none]"
+        />
+      ) : null}
       {/* The link is as tall as its row, so the whole row takes a press: 44px in the panel. */}
       <a
         href={href}
