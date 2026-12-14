@@ -14,7 +14,7 @@ import deploy_workflow.credit_os_catalogue as catalogue_module
 import deploy_workflow.credit_os_chips as chips_module
 import deploy_workflow.library_index as index
 from deploy_workflow import update_library
-from deploy_workflow.credit_os import cashflow, store
+from deploy_workflow.credit_os import cashflow, library_store, store
 from deploy_workflow.derived import STORE, Derived, derived, reuse
 
 SOURCE_SHA = hashlib.sha256(SOURCE_PAGES).hexdigest()
@@ -89,14 +89,14 @@ def counted(monkeypatch) -> dict[str, int]:
 DERIVED = ("parsed", "chips", "views", "grids")
 
 
-def test_only_a_rebuild_rechecks_the_bytes_of_an_unchanged_run(tmp_path, monkeypatch):
+def test_only_a_rebuild_rechecks_the_pinned_source_files_of_an_unchanged_run(tmp_path, monkeypatch):
     cited_run(tmp_path, "run-a")
     counts = counted(monkeypatch)
     update_library.update_library(tmp_path)
     first = dict(counts)
     assert first["parsed"] == 2 and first["chips"] == 2 and first["views"] == 2
     update_library.update_library(tmp_path)
-    assert counts == first  # Matching publication pins bypass both parsing and byte reads.
+    assert counts == first  # Matching publication pins bypass parsing and source reads.
     update_library.update_library(tmp_path, rebuild=True)
     # A rebuild still verifies every byte. Text parsed from a verified hash can be reused.
     assert {name: counts[name] - first[name] for name in DERIVED} == dict.fromkeys(DERIVED, 0)
@@ -117,6 +117,49 @@ def test_a_new_run_is_parsed_and_the_runs_already_published_are_not(tmp_path, mo
         "views": 2,
         "grids": 0,
     }
+
+
+def test_sqlite_only_publish_leaves_unchanged_run_payloads_compressed(tmp_path, monkeypatch):
+    cited_run(tmp_path, "run-a")
+    update_library.publish(tmp_path, write_legacy_data_js=False)
+    cited_run(tmp_path, "run-b", issuer_id="oak", issuer_name="Oakfield Synthetic plc")
+
+    def unexpected_payload(*args):
+        pytest.fail("Adding an independent issuer needs no retained payload")
+
+    monkeypatch.setattr(library_store, "get_run_payload", unexpected_payload)
+    library = update_library.publish(tmp_path, write_legacy_data_js=False)
+    assert [run["id"] for run in library.runs] == ["run-a", "run-b"]
+
+
+def test_retained_model_rechecks_the_cell_budget_without_reopening_inputs(tmp_path, monkeypatch):
+    from test_credit_os_store import cases
+
+    files = cases("REFERENCE", "UPSIDE", "DOWNSIDE", years=3)
+    full, _ = store.read_cashflow(files, None)
+    assert full is not None
+    cells = sum(
+        len(grid["rows"]) * len(grid["columns"])
+        for grid in (full, full["other"])
+        if grid is not None
+    )
+    folder = "runs/run-a/deliveries/d1"
+    manifest = ({"files": dict.fromkeys(files, "pin")}, {"run": {"run_id": "run-a"}})
+    artifact = {"folder": folder, "href": "/files/annual.md?sha256=pin"}
+    reads = store.ModelReads(tmp_path, {}, lambda *_: ([], []))
+    cache = {}
+    monkeypatch.setattr(store, "listed_bytes", lambda _path, _manifest, name: files[name])
+    withheld, issues = store._read_cached_model(reads, artifact, manifest, cells - 1, cache)
+    assert withheld["cashflow"] is None and "250,000 cells" in issues[-1]
+
+    def unexpected_read(*args):
+        pytest.fail("A different budget needs no additional file reads")
+
+    monkeypatch.setattr(store, "listed_bytes", unexpected_read)
+    shown, issues = store._read_cached_model(reads, artifact, manifest, cells, cache)
+    assert shown["cashflow"] == full and issues == []
+    repeated, issues = store._read_cached_model(reads, artifact, manifest, cells - 1, cache)
+    assert repeated == withheld and "250,000 cells" in issues[-1]
 
 
 def test_later_publications_write_the_bytes_a_first_one_writes(tmp_path, monkeypatch):
