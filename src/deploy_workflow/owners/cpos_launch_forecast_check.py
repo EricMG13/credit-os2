@@ -152,7 +152,8 @@ def stressed_interest_issue(
             f"{shown(product, places)}, but CP-2A's stressed cash interest is "
             f"{shown(stated, places)}. Restate `rate_increase` over your own "
             "`rate_increase_base` so that the product is CP-2A's figure. "
-            "If that needs an increase below 0 or above 1, set `downside_shock` to null."
+            "If that needs an increase below 0 or above 1, set `downside_shock` to null and "
+            "state the downside in `downside_drivers`."
         ),
     )
 
@@ -208,11 +209,7 @@ def _base_issues(
         shock_stated=inputs.downside_shock is not None,
     )
     if problem == NO_FORWARD_INTEREST:
-        advice = (
-            "Forecast inputs: the first forecast year's cash interest is not calculable: "
-            "set `downside_shock` to null."
-        )
-        return (advice,)
+        return (f"Forecast inputs: {problem}.",)
     if problem is not None:
         advice = "State your first forecast year's cash interest before the shock."
         return (f"Forecast inputs: {problem}. {advice}",)

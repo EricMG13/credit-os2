@@ -9,7 +9,7 @@ from fractions import Fraction
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from test_cpos_launch import DECLINE_ADVICE, FACILITY_ADVICE, PATHS
+from test_cpos_launch import PATHS
 from test_cpos_launch import legacy_forecast_block as forecast_block
 from test_cpos_periods import BASE, CP1, NAMED, OPERANDS, cell
 
@@ -267,8 +267,9 @@ def test_the_unnamed_scale_1000_refusal_gets_its_own_repair_line():
     task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": CP1_K.encode()})
     (issue,) = cpos_launch._forecast_issues(task, block_k(base=base))
     assert issue == (
-        f"Forecast inputs: {UNNAMED}. Name the row and the period or column of each base "
-        f"operand; {DECLINE_ADVICE}"
+        f"Forecast inputs: {UNNAMED}. Name the row and the period or column of each base operand; "
+        "if you cannot, set every driver's values to [null, null, null] and say why in "
+        "scope_limits."
     )
 
 
@@ -703,7 +704,9 @@ def test_a_schema_refusal_inside_facilities_keeps_the_facilities_line_at_scale_1
     task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": CP1_K2.encode()})
     (issue,) = cpos_launch._forecast_issues(task, block_k2(facilities=FACILITY_FAULTS[name]()))
     assert "forecast inputs: " in issue, issue
-    assert issue.endswith(FACILITY_ADVICE)
+    assert issue.endswith(
+        "Correct the facilities; if you cannot, write `facilities` as null and keep the drivers."
+    )
 
 
 @pytest.mark.parametrize("stated", ["-0", "-0.0"])
@@ -1135,7 +1138,8 @@ def test_the_acceptance_hint_ends_one_sentence_with_one_full_stop():  # L5
     (issue,) = cpos_launch._forecast_issues(_task(_headed("GBP millions")), _currency_block("USD"))
     assert issue == (
         "Forecast inputs: CP-1 nowhere names `USD`: state `currency` as the three-letter code of "
-        f"the currency CP-1 reports its figures in. Correct the block; {DECLINE_ADVICE}"
+        "the currency CP-1 reports its figures in. Correct the block; if you cannot, set every "
+        "driver's values to [null, null, null] and say why in scope_limits."
     )
 
 

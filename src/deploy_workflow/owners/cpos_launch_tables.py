@@ -9,7 +9,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, localcontext
-from typing import Any, TypedDict, Unpack, cast
+from typing import Any, cast
 
 from deploy_workflow import confidence, method_scripts, method_scripts_cp2e
 from deploy_workflow import cp2_scorecard as scorecard
@@ -2963,14 +2963,13 @@ def _security_coverage_issues(findings: str, rows: list[list[str]]) -> list[str]
     return issues
 
 
-class _CoverageOptions(TypedDict, total=False):
-    cash_bridge: bool
-    capital_structure: bool
-    forecast_refused: bool
-
-
 def coverage_issues(
-    module: str, text: str, *, money: str | None, **options: Unpack[_CoverageOptions]
+    module: str,
+    text: str,
+    *,
+    money: str | None,
+    cash_bridge: bool = False,
+    capital_structure: bool = False,
 ) -> tuple[str, ...]:
     if _coverage_fields(module) is None:
         return ()
@@ -2981,10 +2980,11 @@ def coverage_issues(
         return (checked,)
     findings, rows = checked
     capital_issues: list[str] = []
-    if module == "CP-1" and options.get("capital_structure"):
+    if module == "CP-1" and capital_structure:
         rows, capital_issues = _split_capital_structure(findings, rows, money)
-    issues = _coverage_details(module, text, (findings, rows), money, **options)
-    return tuple(f"{where}: {issue}." for issue in (*issues, *capital_issues))
+    issues = _coverage_details(module, text, (findings, rows), money, cash_bridge)
+    issues += capital_issues
+    return tuple(f"{where}: {issue}." for issue in issues)
 
 
 def _coverage_details(
@@ -2992,10 +2992,10 @@ def _coverage_details(
     text: str,
     checked: tuple[str, list[list[str]]],
     money: str | None,
-    **options: Unpack[_CoverageOptions],
+    cash_bridge: bool = False,
 ) -> list[str]:
     findings, rows = checked
-    fields = _coverage_fields(module, cash_bridge=options.get("cash_bridge", False)) or {}
+    fields = _coverage_fields(module, cash_bridge=cash_bridge) or {}
     if module == "CP-2H":
         return _ratings_coverage_issues(findings, rows, fields, money)
     if module == "CP-3":
@@ -3012,15 +3012,7 @@ def _coverage_details(
         issues += _coverage_period_issues(_coverage_periods(findings), by_period)
     if module == "CP-2G":
         period_issues = _forecast_coverage_period_issues(text, by_period)
-        forecast_issues = period_issues or _forecast_coverage_ratio_issues(text, rows)
-        if forecast_issues and options.get("forecast_refused"):
-            forecast_issues = [
-                (
-                    "the forecast periods and ratios were not checked because the inputs block "
-                    "is refused: align them with the corrected block"
-                )
-            ]
-        issues += forecast_issues
+        issues += period_issues or _forecast_coverage_ratio_issues(text, rows)
     if module == "CP-2":
         issues += _scorecard_coverage_issues(text, by_period)
     if module == "CP-2A":

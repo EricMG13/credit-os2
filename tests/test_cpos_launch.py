@@ -5812,11 +5812,11 @@ def test_a_named_cp2g_operand_that_is_not_its_cell_is_sent_back_for_repair():
     assert issue == (
         "Forecast inputs: CP-2G: base capex: no table cell of CP-1 is at row `Capex`, period "
         "`FY2025`. Correct the row, period, column or amount of capex; if you cannot, state "
-        "capex " + OPERAND_END
+        "capex as missing: amount null, no row, period or column, and the reason."
     )
 
 
-def test_a_non_operand_refusal_offers_declining():
+def test_a_refusal_that_is_not_about_a_base_operand_keeps_the_null_every_driver_line():
     cp1 = "| Base | FY2025 |\n| --- | --- |\n" + "\n".join(
         f"| {k} | {printed(k, v)} |" for k, v in BASE.items()
     )
@@ -5824,7 +5824,10 @@ def test_a_non_operand_refusal_offers_declining():
     base = {k: _operand(v, k) for k, v in BASE.items()}
     (issue,) = cpos_launch._forecast_issues(task, forecast_block(base=base, years=[1]))
     assert issue.startswith("Forecast inputs: CP-2G: ") and "base " not in issue.split(". ")[0]
-    assert issue.endswith(". Correct the block; " + DECLINE_ADVICE)
+    assert issue.endswith(
+        ". Correct the block; if you cannot, set every driver's values to "
+        "[null, null, null] and say why in scope_limits."
+    )
 
 
 def test_a_cp2g_block_that_names_its_rows_publishes_their_history(tmp_path, provider, capsys):
@@ -6041,11 +6044,13 @@ def test_an_invalid_or_missing_inputs_block_is_sent_back_for_repair_naming_why(
     """Live run tdg-forecast-004 (2026-11-10): a block delivery cannot parse used to be dropped
     after payment. The in-loop check now asks for a repair, or a declined block."""
     issues = cp2g_check(tmp_path, block)
-    ending = OPERAND_END if "base " in reason else DECLINE_ADVICE
-    assert any(
-        i.startswith(f"Forecast inputs: CP-2G: {reason}") and i.endswith(ending) for i in issues
-    ), issues
-    assert issues[-1] == FORECAST_FOLLOW_ON
+    assert any(f"Forecast inputs: CP-2G: {reason}" in i for i in issues), issues
+    ending = (
+        "as missing: amount null, no row, period or column, and the reason."
+        if "base " in reason
+        else ("[null, null, null] and say why in scope_limits.")
+    )
+    assert all(i.endswith(ending) for i in issues if i.startswith("Forecast inputs")), issues
 
 
 def test_without_a_shock_only_the_reference_case_is_published(tmp_path, provider, capsys):
@@ -6455,10 +6460,10 @@ FACILITY_ROW = {
 def test_a_facility_refusal_is_told_it_may_write_facilities_as_null(tmp_path):
     """A row that cannot be corrected must not cost the whole forecast: the repair line offers
     dropping `facilities`, not only nulling every driver."""
-    assert cp2g_check(tmp_path, forecast_block(facilities=[FACILITY_ROW])) == (
+    (issue,) = cp2g_check(tmp_path, forecast_block(facilities=[FACILITY_ROW]))
+    assert issue == (
         "Forecast inputs: CP-2G: facility Notes balance 400 is not printed in CP-1. "
-        + FACILITY_ADVICE,
-        FORECAST_FOLLOW_ON,
+        "Correct the facilities; if you cannot, write `facilities` as null and keep the drivers."
     )
 
 
@@ -6469,18 +6474,21 @@ def test_a_scheduled_repayment_refusal_is_told_the_same():
     (issue,) = cpos_launch._forecast_issues(task, forecast_block(facilities=[row]))
     assert issue == (
         "Forecast inputs: CP-2G: scheduled repayments total 700, more than base debt 600. "
-        + FACILITY_ADVICE
+        "Correct the facilities; if you cannot, write `facilities` as null and keep the drivers."
     )
 
 
-def test_a_schema_refusal_naming_a_facility_key_offers_declining():
+def test_a_schema_refusal_naming_a_facility_key_is_told_to_null_the_drivers():
     """The facilities line is for the refusals `_check_facilities` raises, not for any refusal whose
     path holds a model-written key containing `facilit`."""
     cp1 = " ".join(BASE.values()).encode()
     task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": cp1})
     (issue,) = cpos_launch._forecast_issues(task, forecast_block(facility_note="x"))
     assert issue.startswith("Forecast inputs: CP-2G: forecast inputs: facility_note")
-    assert issue.endswith("Correct the block; " + DECLINE_ADVICE)
+    assert issue.endswith(
+        "Correct the block; if you cannot, set every driver's values to "
+        "[null, null, null] and say why in scope_limits."
+    )
 
 
 def test_checker_accepts_a_valid_or_declined_forecast_block(tmp_path):
@@ -8207,31 +8215,8 @@ def test_a_row_or_period_that_is_blank_once_plain_is_refused_as_unnamed(name, wh
 
 # --- the whole-branch review's fixes: the repair line, bounded cell lists, the surviving mutants --
 OPERAND_END = "as missing: amount null, no row, period or column, and the reason."
-FACILITY_ADVICE = (
-    "Correct the facilities; if you cannot, write `facilities` as null and keep the drivers."
-)
-DECLINE_ADVICE = "if you cannot, decline to forecast."
-
-FORECAST_FOLLOW_ON = (
-    "Forecast inputs: after any edit to the inputs block, do each step that applies. "
-    "(1) If `downside_shock` is not null and the block states or must state `rate_increase_base`, "
-    "set it to your first forecast year's cash interest before the shock, and where CP-2A states "
-    "a stressed cash interest set `rate_increase` so that `rate_increase_base` x "
-    "(1 + `rate_increase`) equals it. If that cash interest is not calculable, or `rate_increase` "
-    "would be below 0 or above 1, set `downside_shock` to null; that settles every message about "
-    "its values. (2) If `downside_shock` is null, either state `downside_drivers`, or set it to "
-    "null too and remove the Downside rows of T2H.4, T2H.5 and T2H.6. (3) If you decline to "
-    "forecast, write the block again as one valid fenced json block with each key once, set "
-    "every driver's values to [null, null, null], set `downside_shock` to null, omit "
-    "`forecast_lines`, say why in `scope_limits`, and write every forecast ratio in the "
-    "Coverage table as `Not supplied: <reason>` (with no forecast years, once each with "
-    "`Not supplied` as its Period). (4) Otherwise, if the block has or must have "
-    "`forecast_lines`, give it one entry per forecast year for each case the block states "
-    "(`REFERENCE`, `UPSIDE`, `DOWNSIDE_DRIVERS`, `DOWNSIDE`) and none for any other; then restate "
-    "the rows of T2H.4, T2H.5 and T2H.6 and the periods and ratios of the Coverage table to "
-    "follow the block. A figure the block does not give is `Not calculable: <reason>` in T2H "
-    "and `Not supplied: <reason>` in the Coverage table."
-)
+FACILITY_END = "write `facilities` as null and keep the drivers."
+BLOCK_END = "[null, null, null] and say why in scope_limits."
 
 
 def _repair_issues(block: str, cp1: str) -> tuple[str, ...]:
@@ -8290,7 +8275,7 @@ def test_a_facilities_refusal_keeps_the_facilities_line():
     ]  # fmt: skip
     block = forecast_block(base=_named_base(), years=AFTER_FY2025, facilities=notes)
     (issue,) = _repair_issues(block, _cp1_with_rows({}))
-    assert issue.endswith(FACILITY_ADVICE) and issue.count("Correct the facilities;") == 1
+    assert issue.endswith(FACILITY_END) and issue.count("Correct the facilities;") == 1
 
 
 def _facility_row(name="Notes", **changes):
@@ -8313,7 +8298,9 @@ def test_a_schema_refusal_inside_facilities_keeps_the_facilities_line(name):
     block = forecast_block(base=_named_base(), facilities=SCHEMA_FACILITY_FAULTS[name])
     (issue,) = _repair_issues(block, _cp1_with_rows({}))
     assert "forecast inputs: " in issue, issue
-    assert issue.endswith(FACILITY_ADVICE)
+    assert issue.endswith(
+        "Correct the facilities; if you cannot, write `facilities` as null and keep the drivers."
+    )
 
 
 def test_a_facility_fault_behind_another_schema_fault_keeps_the_block_line():
@@ -8321,12 +8308,12 @@ def test_a_facility_fault_behind_another_schema_fault_keeps_the_block_line():
         base=_named_base(), years=[1], facilities=[_facility_row(balance="-400")]
     )
     (issue,) = _repair_issues(block, _cp1_with_rows({}))
-    assert issue.endswith(DECLINE_ADVICE)
+    assert issue.endswith(BLOCK_END)
 
 
-def test_a_schema_fault_offers_declining():
+def test_a_block_refused_for_another_reason_keeps_the_null_every_driver_line():
     (issue,) = _repair_issues(forecast_block(base=_named_base(), years=[1]), _cp1_with_rows({}))
-    assert issue.endswith(DECLINE_ADVICE)
+    assert issue.endswith(BLOCK_END)
 
 
 def test_a_declined_block_is_accepted_without_an_issue():
@@ -8423,7 +8410,7 @@ def test_a_cell_of_more_than_38_digits_is_refused_with_a_value_error_and_sent_ba
 def test_a_refusal_that_mentions_base_later_in_its_text_is_not_an_operand_refusal():
     base = {k: v for k, v in _named_base().items() if k != "fcf"}
     (issue,) = _repair_issues(forecast_block(base=base), _cp1_with_rows({}))
-    assert issue.endswith(DECLINE_ADVICE)
+    assert issue.endswith(BLOCK_END)
 
 
 def test_both_forecast_instructions_ask_for_the_scale():
@@ -8893,7 +8880,7 @@ def test_a_column_refusal_gets_the_row_period_column_or_amount_repair_line():
     (issue,) = _repair_issues(forecast_block(base=base), COLUMN_CP1)
     assert "column `Cash`" in issue
     assert "Correct the row, period, column or amount of cash; if you cannot, state cash " in issue
-    assert issue.endswith(OPERAND_END)
+    assert issue.endswith("as missing: amount null, no row, period or column, and the reason.")
 
 
 def test_an_operand_naming_both_period_and_column_gets_its_own_repair_line():
@@ -11720,7 +11707,7 @@ def test_an_unnamed_cp2g_flow_block_is_sent_back_at_acceptance():
     task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": cp1.encode()})
     (issue,) = cpos_launch._forecast_issues(task, forecast_block(base=base))
     assert cpos_forecast.UNNAMED_FLOW in issue
-    assert issue.endswith(DECLINE_ADVICE)
+    assert issue.endswith("and say why in scope_limits.")
     named = base | {
         "revenue": {"amount": "1000", "reason": None, "row": "Net sales", "period": "FY2024"}
     }

@@ -408,7 +408,7 @@ def _stress_refusal(product: str, stated: str) -> tuple[str, ...]:
         f"interest gives {product}, but CP-2A's stressed cash interest is {stated}. "
         "Restate `rate_increase` over your own `rate_increase_base` so that the product "
         "is CP-2A's figure. If that needs an increase below 0 or above 1, set "
-        "`downside_shock` to null."
+        "`downside_shock` to null and state the downside in `downside_drivers`."
     )
     return (issue,)
 

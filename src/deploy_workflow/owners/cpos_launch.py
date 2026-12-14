@@ -2658,28 +2658,6 @@ def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     )
 
 
-FORECAST_FOLLOW_ON = (
-    "Forecast inputs: after any edit to the inputs block, do each step that applies. "
-    "(1) If `downside_shock` is not null and the block states or must state `rate_increase_base`, "
-    "set it to your first forecast year's cash interest before the shock, and where CP-2A states "
-    "a stressed cash interest set `rate_increase` so that `rate_increase_base` x "
-    "(1 + `rate_increase`) equals it. If that cash interest is not calculable, or `rate_increase` "
-    "would be below 0 or above 1, set `downside_shock` to null; that settles every message about "
-    "its values. (2) If `downside_shock` is null, either state `downside_drivers`, or set it to "
-    "null too and remove the Downside rows of T2H.4, T2H.5 and T2H.6. (3) If you decline to "
-    "forecast, write the block again as one valid fenced json block with each key once, set "
-    "every driver's values to [null, null, null], set `downside_shock` to null, omit "
-    "`forecast_lines`, say why in `scope_limits`, and write every forecast ratio in the "
-    "Coverage table as `Not supplied: <reason>` (with no forecast years, once each with "
-    "`Not supplied` as its Period). (4) Otherwise, if the block has or must have "
-    "`forecast_lines`, give it one entry per forecast year for each case the block states "
-    "(`REFERENCE`, `UPSIDE`, `DOWNSIDE_DRIVERS`, `DOWNSIDE`) and none for any other; then restate "
-    "the rows of T2H.4, T2H.5 and T2H.6 and the periods and ratios of the Coverage table to "
-    "follow the block. A figure the block does not give is `Not calculable: <reason>` in T2H "
-    "and `Not supplied: <reason>` in the Coverage table."
-)
-
-
 def checker(layout: MarkdownLayout) -> Check:
     """Anchors and report selectors for one module's answer, so a defect is repaired inside the
     module's loop rather than found at delivery after every module was paid for."""
@@ -2739,11 +2717,6 @@ def checker(layout: MarkdownLayout) -> Check:
             if not listed:
                 refused = True
                 issues.append(f"The report adapter refused this handoff: {error}")
-        pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
-        require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
-        forecast = _forecast_issues(
-            task, text, require_lines=require_lines, prior=task.prior_issues
-        )
         issues += [
             *faults,
             *[
@@ -2756,22 +2729,23 @@ def checker(layout: MarkdownLayout) -> Check:
             *posture_issues(task.module_id, text),
             *screen_issues(task.module_id, text, task.run.pathway),
             *scorecard_issues(task.module_id, text),
-            *_method_issues(task, text, forecast_refused=bool(forecast)),
+            *_method_issues(task, text),
             *_pinned_scenario_issues(task, text),
             *_designation_issues(task, text),
         ]
         if not (_blocked_at_gate(text) or refused):
             issues += parser_parity_issues(text, faults, issues)
-        if forecast:
-            issues.extend((*forecast, FORECAST_FOLLOW_ON))
-        return tuple(issues)
+        pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
+        require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
+        forecast = _forecast_issues(
+            task, text, require_lines=require_lines, prior=task.prior_issues
+        )
+        return (*issues, *forecast)
 
     return check
 
 
-def _method_issues(
-    task: HandoffTask, text: str, *, forecast_refused: bool = False
-) -> tuple[str, ...]:
+def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     instructions = task.instructions.partition(METHOD_MARK.encode())[0]
     phases = task.run.phase_selection.get(task.module_id, ())
     issues = list(
@@ -2800,7 +2774,6 @@ def _method_issues(
             money=money_unit(source),
             cash_bridge=f"\n\n{CASH_BRIDGE_PIN}.".encode() in instructions,
             capital_structure=f"\n\n{CAPITAL_STRUCTURE_PIN}.".encode() in instructions,
-            forecast_refused=forecast_refused,
         )
     if f"\n\n{SPLIT_CELLS_PIN}.".encode() in instructions:
         issues += split_cell_issues(task.module_id, text, as_of=task.run.as_of.isoformat())
@@ -2863,8 +2836,8 @@ _UNNAMED_AT_SCALE = re.compile(r"^[\w-]+: a block at scale 1000 must name the ro
 
 
 _NAME_THE_CELLS = (
-    "Name the row and the period or column of each base operand; "
-    "if you cannot, decline to forecast."
+    "Name the row and the period or column of each base operand; if you cannot, set every "
+    "driver's values to [null, null, null] and say why in scope_limits."
 )
 
 
@@ -2938,15 +2911,15 @@ def _forecast_issues(
             names = list(dict.fromkeys(_BOTH_KEY_OPERAND.findall(message)))
             who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
             advice = f"State either `period` or `column` for {who}, not both."
-        elif _UNNAMED_AT_SCALE.match(message):
+            return (f"Forecast inputs: {stem}. {advice}",)
+        if _UNNAMED_AT_SCALE.match(message):
             advice = _NAME_THE_CELLS
         elif _FACILITY_REFUSAL.match(message):
-            advice = (
-                "Correct the facilities; if you cannot, "
-                "write `facilities` as null and keep the drivers."
-            )
+            fallback = "write `facilities` as null and keep the drivers."
+            advice = f"Correct the facilities; if you cannot, {fallback}"
         else:
-            advice = "Correct the block; if you cannot, decline to forecast."
+            fix = "Correct the block; if you cannot, set every driver's values to "
+            advice = f"{fix}[null, null, null] and say why in scope_limits."
         return (f"Forecast inputs: {stem}. {advice}",)
     return (
         _unnamed_flow_issues(inputs)
