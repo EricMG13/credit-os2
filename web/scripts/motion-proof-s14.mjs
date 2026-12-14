@@ -61,7 +61,7 @@ function Scene() {
 createRoot(document.getElementById("root")).render(<Scene />);
 `;
 
-export async function buildFixture() {
+export async function buildChartFixture() {
   const input = path.join(web, "src", "__motion-proof-s14.tsx");
   const { output } = await build({
     root: web,
@@ -593,7 +593,7 @@ async function fixtureScene(context, options, { endpoint, fixture, capture, reve
 export async function checkMotionS14(context, { endpoint, run, artifacts, channel }) {
   const reveal = Reflect.get(tokens, "REVEAL");
   assert.ok(reveal && Number.isFinite(reveal.duration), "S14 REVEAL timing token is missing");
-  const fixture = await buildFixture();
+  const fixture = await buildChartFixture();
   const report = new URL(`/report/${run}`, endpoint);
   const results = {};
   for (const [theme, width] of matrix) {
