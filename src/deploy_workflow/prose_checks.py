@@ -572,7 +572,9 @@ def _check_register_ids(text: str, lines: list[_Line]) -> list[str]:
     ]
 
 
-def _check_limitation_repeats(text: str, accepted: Mapping[str, str]) -> list[str]:
+def _check_limitation_repeats(
+    text: str, accepted: Mapping[str, str], *, exempt_blocked_repeats: bool = True
+) -> list[str]:
     seen = {item for earlier in accepted.values() for item in limitation_items(earlier)}
     from deploy_workflow.method_scripts import blocked  # method_scripts imports this module
 
@@ -582,7 +584,7 @@ def _check_limitation_repeats(text: str, accepted: Mapping[str, str]) -> list[st
     labels = {
         _normalise(label)
         for code, earlier in accepted.items()
-        if blocked(earlier)
+        if exempt_blocked_repeats and blocked(earlier)
         for label in (
             code,
             MODULE_NAMES.get(code, code),
@@ -944,7 +946,9 @@ def _check_legacy_headings(text: str) -> list[str]:
     return issues
 
 
-def prose_issues(text: str, accepted: Mapping[str, str] = {}) -> tuple[str, ...]:
+def prose_issues(
+    text: str, accepted: Mapping[str, str] = {}, *, exempt_blocked_repeats: bool = True
+) -> tuple[str, ...]:
     """Every H6 failure in this handoff; `accepted` (module -> Markdown) feeds check 7 only.
     Checks 2-5 and 10 read the sentence text of every section the Modules page shows (decision 7
     of 2026-11-12); checks 6 and 8 stay on the reader passages."""
@@ -963,7 +967,7 @@ def prose_issues(text: str, accepted: Mapping[str, str] = {}) -> tuple[str, ...]
         _check_bottom_line(sections)
         + _check_simple(shown)
         + _check_register_ids(text, passages)
-        + _check_limitation_repeats(text, accepted)
+        + _check_limitation_repeats(text, accepted, exempt_blocked_repeats=exempt_blocked_repeats)
         + _check_figures(passages)
         + _check_provider_markers(text)
         + _check_pipeline_wording(shown)

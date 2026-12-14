@@ -19,33 +19,72 @@ CARRY_RULE = (
     "Blocked` or name it and its Blocked status in `### Limitations`.\n\n"
 )
 _BASIS_LINE = re.compile(r"(?im)^[^\w\n]*(?:\d+\.[^\w\n]+)?Basis\*{0,2}:.*$")
+_AMP_ENTITY = re.compile(r"&amp;", re.IGNORECASE)
+_PAST_RUN = re.compile(r"\b(?:earlier|prior|previous) run\b", re.IGNORECASE)
+
+
+def has_carry_marker(task: HandoffTask) -> bool:
+    head = task.instructions.decode("utf-8").partition(METHOD_MARK)[0]
+    return f"\n\n{CARRY_PIN}." in f"\n\n{head}"
+
+
+def _match_text(text: str) -> str:
+    text = _AMP_ENTITY.sub("&", text).replace("&", " and ")
+    return " ".join(re.sub(r"[*_`]", "", text).split())
+
+
+def _cites(basis: list[str], name: str, code: str) -> bool:
+    name_pattern = re.escape(_match_text(name))
+    citation = re.compile(
+        rf"(?i:(?<!\w){name_pattern}(?: handoff| module)?) *\( *{re.escape(code)} *\)"
+    )
+    return any(citation.search(item) for item in basis)
+
+
+def _acknowledges_blocked(items: tuple[str, ...], name: str, code: str, notice_count: int) -> bool:
+    """With multiple notices, other wording is refused by design. The refusal gives the words."""
+    if notice_count < 2:
+        code_pattern = rf"(?<![\w-]){re.escape(code.casefold())}(?![\w-])"
+        return any(
+            "blocked" in item and (name.casefold() in item or re.search(code_pattern, item))
+            for item in map(str.casefold, items)
+        )
+    name_pattern = re.escape(_match_text(name))
+    status = re.compile(
+        rf"(?<![\w-]){name_pattern}(?: *\( *{re.escape(code)} *\))? is Blocked(?![\w-])",
+        re.IGNORECASE,
+    )
+    return any(status.search(_match_text(item)) for item in items)
 
 
 def carry_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     """Require carry on marked instructions unless the consumer itself is Blocked."""
-    head = task.instructions.decode("utf-8").partition(METHOD_MARK)[0]
-    if f"\n\n{CARRY_PIN}." not in f"\n\n{head}" or blocked(text):
+    if not has_carry_marker(task) or blocked(text):
         return ()
     required = next((m.required for m in modules() if m.module_id == task.module_id), ())
     names = module_names(task.run.pathway)
-    told = bool(request_notices(task))
-    items = [item.casefold() for item in limitation_texts(text) if "blocked" in item.casefold()]
-    basis = " ".join(m[0] for m in _BASIS_LINE.finditer(text)).replace("( ", "(").replace(" )", ")")
+    notices = request_notices(task)
+    items = limitation_texts(text)
+    basis = [
+        item
+        for line in _BASIS_LINE.finditer(text)
+        for item in _match_text(line[0]).split(";")
+        if not _PAST_RUN.search(item)
+    ]
     issues: list[str] = []
     for code in required:
         if code == "CP-0" or code not in task.handoffs:
             continue
         name = names.get(code, code)
         label = f"{name} ({code})"
-        if told and blocked(task.handoffs[code].decode("utf-8")):
-            code_pattern = rf"(?<![\w-]){re.escape(code.casefold())}(?![\w-])"
-            if any(name.casefold() in item or re.search(code_pattern, item) for item in items):
+        if notices and blocked(task.handoffs[code].decode("utf-8")):
+            if _acknowledges_blocked(items, name, code, len(notices)):
                 continue
             issues.append(
                 f"{label} is Blocked: declare `module_status: Blocked`, or write "
                 f'"{name} is Blocked" without its code in `### Limitations`.'
             )
-        elif f"({code})" not in basis:
+        elif not _cites(basis, name, code):
             issues.append(f"Cite {label} in at least one Basis line as `{label}`.")
     return tuple(issues)
 
