@@ -53,3 +53,43 @@ def test_standalone_disclosure_still_allowed_for_an_incurrence_row():
         _issues("Incurrence leverage", "Not tested: no maintenance level stated", pinned=False)
         == ()
     )
+
+
+def test_guidance_does_not_tell_an_untested_covenant_to_state_a_status():
+    from deploy_workflow.method_scripts_cp4 import _NOT_TESTED_GUIDANCE as guidance
+
+    assert "For any other reason" not in guidance
+    assert "tested maintenance covenant states Compliant, At threshold or Breached" in guidance
+    assert "genuinely not tested" in guidance
+    assert "reword" in guidance
+
+
+@pytest.mark.parametrize(
+    "test",
+    (
+        "Incurrence leverage (no maintenance level stated)",
+        "Incurrence leverage (non-maintenance)",
+        "Incurrence leverage (not a maintenance test)",
+        "Incurrence leverage (no maintenance, level stated)",
+        "Incurrence leverage: not maintenance.",
+    ),
+)
+def test_standalone_disclosure_allowed_when_maintenance_is_only_negated(test):
+    status = "Not tested: no maintenance level stated"
+    assert _issues(test, status, pinned=False, test_type="max-ratio (incurrence)") == ()
+
+
+@pytest.mark.parametrize(
+    "test",
+    (
+        "Maintenance leverage (no incurrence)",
+        "Incurrence and maintenance leverage",
+        "Incurrence leverage (maintenance), no maintenance level stated",
+        "Leverage (maintenance,incurrence)",
+        "Leverage (non-incurrence)",
+        "Leverage (not an incurrence test)",
+    ),
+)
+def test_standalone_disclosure_refused_for_a_maintenance_or_negated_incurrence_row(test):
+    (issue,) = _issues(test, "Not tested: no maintenance level stated", pinned=False)
+    assert f"Status: {test}" in issue

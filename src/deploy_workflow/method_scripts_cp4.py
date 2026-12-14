@@ -70,8 +70,8 @@ _NOT_TESTED_GUIDANCE = (
     "incurrence or non-maintenance, you may add `by` with lenders, agent, majority lenders or "
     "required lenders, or `for`, `through`, `until` or `at` with a quarter, year, fiscal year, "
     "month or ISO date (a real calendar date). If using both endings, put `by` first. "
-    "For any other reason state Compliant, At threshold "
-    "or Breached."
+    "A tested maintenance covenant states Compliant, At threshold or Breached; one that is "
+    "genuinely not tested rewords its reason to one of the forms listed above."
 )
 CP4_NOTE = (
     "Python checks T4C.4 after you answer, with the method's own `covenant_headroom.py` (you "
@@ -85,6 +85,7 @@ CP4_NOTE = (
 _UNIT_SUFFIX = re.compile(r"(?i)\s*(?:x|%)(?=\)?$)")
 _COMPARATOR = re.compile(r"^(?:[≤≥<>=]|&[lg]t;)+\s*")
 _INCURRENCE_MENTION = re.compile(r"\b(?:(?:non|no|not)[^\w|]+(?:an?[^\w|]+)?)?incurrence\b")
+_MAINTENANCE_MENTION = re.compile(r"\b(?:(?:non|no|not)[^\w|]+(?:an?[^\w|]+)?)?maintenance\b")
 _STRUCTURAL_REASON = re.compile(
     r"(?:(?:this is )?an? )?(?:incurrence(?: covenant| test)?(?: only)?|"
     r"non maintenance(?: covenant| test)?|not a maintenance (?:covenant|test))"
@@ -217,7 +218,7 @@ def _status_required(cell: str, timing: str) -> bool:
     if (
         not_tested
         and _label(reason) == "no maintenance level stated"
-        and "maintenance" not in timing_label.split()
+        and not any(m[0] == "maintenance" for m in _MAINTENANCE_MENTION.finditer(timing_label))
         and any(match[0] == "incurrence" for match in _INCURRENCE_MENTION.finditer(timing_label))
     ):
         return False
