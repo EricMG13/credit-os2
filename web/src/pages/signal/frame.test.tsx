@@ -278,6 +278,18 @@ describe("the Signal frame", () => {
     );
   });
 
+  it("styles rail headings with the caption utilities alone", () => {
+    show("/signal/main/feed/for-you");
+    const headings = within(channels()).getAllByRole("heading", {
+      level: 2,
+      name: /^(Topics|Issuers|Groups|Digests)$/u,
+    });
+    for (const heading of headings) {
+      expect(heading).toHaveClass("text-caption", "text-text-small-strong");
+      expect(heading).not.toHaveClass("cs-sig-rail-kicker");
+    }
+  });
+
   it("makes every control in the frame a 44px target on a phone", () => {
     show("/signal/main/feed/for-you");
     const frame = channels().parentElement as HTMLElement;

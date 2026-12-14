@@ -206,9 +206,9 @@ export function FeedControls({
                   onWindowFilter(null);
                 }}
                 className={cx(
-                  "min-h-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-selected px-2.5 text-caption font-medium text-text-primary",
                   TARGET,
                   FOCUS,
+                  "min-h-9 cursor-pointer rounded-ds-sm border border-border-control bg-surface-selected px-2.5 text-caption font-medium text-text-primary",
                 )}
               >
                 {windowFilter} ×
@@ -222,9 +222,9 @@ export function FeedControls({
                   onMarketFilter(null);
                 }}
                 className={cx(
-                  "min-h-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-selected px-2.5 text-caption font-medium text-text-primary",
                   TARGET,
                   FOCUS,
+                  "min-h-9 cursor-pointer rounded-ds-sm border border-border-control bg-surface-selected px-2.5 text-caption font-medium text-text-primary",
                 )}
               >
                 {marketFilter} ×
@@ -280,6 +280,7 @@ export function FeedControls({
             ) : (
               <Segmented
                 label="Time window"
+                className="border-border-control [&>button[aria-pressed=false]]:text-text-small-strong not-forced-colors:[&_[data-motion]]:border-pastel-blue-ink"
                 current={windowFilter ?? "all"}
                 onSelect={(selected) => {
                   onWindowFilter(selected === "all" ? null : (selected as SignalWindow));

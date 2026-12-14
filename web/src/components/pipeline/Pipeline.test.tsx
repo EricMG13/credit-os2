@@ -1,6 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { Pipeline, type PipelineNode, type PipelineStage } from "./Pipeline";
+import { STATUS_SETS } from "@/components/status/sets";
+import { Pipeline, PipelineKey, type PipelineNode, type PipelineStage } from "./Pipeline";
 
 afterEach(cleanup);
 
@@ -315,6 +316,37 @@ it("uses one key mark for delivered modules and finished delivery without changi
   expect(key).toHaveTextContent("Delivered or finished");
   expect(nodeOf("Source readiness")).toHaveTextContent("Delivered");
   expect(nodeOf("Report")).toHaveTextContent("Finished");
+});
+
+it.each([
+  { shape: "ring", tone: "success" },
+  { shape: "filled circle", tone: "neutral" },
+] as const)("keeps Finished separate when its mark is $shape / $tone", ({ shape, tone }) => {
+  const runStates = STATUS_SETS["Run states"];
+  const original = runStates.Finished;
+  runStates.Finished = { ...original, shape, tone };
+  try {
+    render(
+      <PipelineKey
+        stages={[
+          {
+            name: "Delivery",
+            nodes: [
+              { id: "source", name: "Source readiness", state: "delivered" },
+              { id: "delivery", name: "Report", state: "delivered", word: "Finished" },
+            ],
+          },
+        ]}
+      />,
+    );
+    const key = within(screen.getByRole("list", { name: "Pipeline key" }));
+    expect(key.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Delivered",
+      "Finished",
+    ]);
+  } finally {
+    runStates.Finished = original;
+  }
 });
 
 it("leaves the key out when its caller draws its own", () => {

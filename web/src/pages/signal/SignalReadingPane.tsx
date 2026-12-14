@@ -12,12 +12,13 @@ export const entryKey = (entry: FeedEntry) =>
 const TARGET = `min-h-8 min-w-8 ${FOCUS}`;
 const listRegion = { role: "region", "aria-label": "Updates list", tabIndex: 0 };
 const timeClass = cx(FIGURE, "max-w-24 shrink-0 text-text-small-strong");
-const selected = "bg-surface-selected";
 export const toggleClass = (on: boolean) =>
   cx(
     TARGET,
-    "cursor-pointer rounded-ds-sm border border-border-control px-3 text-small font-medium text-text-small-strong",
-    on ? selected : "bg-surface-card hover:bg-surface-subtle",
+    "cursor-pointer rounded-ds-sm border border-border-control px-3 text-small font-medium",
+    on
+      ? "bg-surface-selected text-text-primary inset-ring-2 inset-ring-pastel-blue-ink forced-colors:border-dashed"
+      : "bg-surface-card text-text-small-strong hover:bg-surface-subtle",
   );
 export function UpdateList({
   entries,
@@ -53,15 +54,17 @@ export function UpdateList({
             onClick={onSelect.bind(null, entry)}
             className={cx(
               TARGET,
-              "block w-full cursor-pointer px-3 py-2 text-left focus-visible:-outline-offset-2",
-              active === entry ? selected : "hover:bg-surface-subtle",
+              "block w-full cursor-pointer border-s-2 px-3 py-2 text-left text-text-primary focus-visible:-outline-offset-2",
+              active === entry
+                ? "border-s-pastel-blue-ink bg-surface-selected forced-colors:border-s-[Highlight]"
+                : "border-s-transparent hover:bg-surface-subtle",
             )}
           >
             <span className="flex items-center gap-2">
               <span title={time} className={cx(timeClass, "truncate")}>
                 {time}
               </span>
-              <span title={name} className="max-w-1/4 truncate text-caption text-text-secondary">
+              <span title={name} className="max-w-1/4 truncate text-caption text-text-small-strong">
                 {name}
               </span>
               <Badge size="sm" className="shrink-0" icon={story && <KindDot kind={story.kind} />}>
@@ -72,7 +75,10 @@ export function UpdateList({
               </span>
             </span>
             {previews && summary && (
-              <span title={summary} className="mt-1 line-clamp-2 text-caption text-text-secondary">
+              <span
+                title={summary}
+                className="mt-1 line-clamp-2 text-caption text-text-small-strong"
+              >
                 {summary}
               </span>
             )}

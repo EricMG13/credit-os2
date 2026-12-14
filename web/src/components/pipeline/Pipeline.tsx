@@ -434,7 +434,14 @@ export function PipelineKey({
     stages.flatMap((stage) => stage.nodes.map(stateOf)).map((state) => [state.word, state]),
   );
   const completion = map.get("Delivered");
-  if (completion && map.delete("Finished")) {
+  const finished = map.get("Finished");
+  if (
+    completion &&
+    finished &&
+    finished.shape === completion.shape &&
+    finished.tone === completion.tone
+  ) {
+    map.delete("Finished");
     map.set("Delivered", { ...completion, word: "Delivered or finished" });
   }
   if (stages.some((stage) => stage.nodes.some((node) => node.resumed && !showsWord(node)))) {

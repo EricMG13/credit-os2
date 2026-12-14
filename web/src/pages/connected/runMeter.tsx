@@ -83,7 +83,7 @@ export function CapBandKey() {
     >
       {BAND_WORDS.map((words, index) => (
         <span key={words} className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-1 w-4 overflow-hidden rounded-ds-full bg-surface-selected">
+          <span className="inline-block h-1 w-4 overflow-hidden rounded-ds-full bg-border-hairline">
             <span className={cx("block h-full w-3/4", BAND_FILL[(index + 1) as CapBandNumber])} />
           </span>
           {words}

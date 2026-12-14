@@ -3,8 +3,10 @@
 // lists (main For you: top corvane, tessaly, halvorsen, brightwell; latest corvane, tessaly,
 // brightwell, halvorsen; waiting oakhaven, pellant, brightwell-clearance, oakhaven-affirm; older
 // lenmark, karsten).
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
+import { FeedControls } from "./FeedControls";
+import { RunChangesRail } from "./RunChangesRail";
 import { show } from "./test-helpers";
 
 /** A copy of the fixture slice with scene `id`'s freshness replaced. */
@@ -48,6 +50,100 @@ const noArticles = () => expect(screen.queryByRole("article")).not.toBeInTheDocu
 const tab = (name: string) => screen.getByRole("tab", { name });
 const search = () => screen.getByRole("textbox", { name: "Search stories" });
 const type = (value: string) => fireEvent.change(search(), { target: { value } });
+
+describe("Signal selection indicators", () => {
+  it("marks pressed reading controls and moves the leading edge with the selected story", () => {
+    show("/signal/main/feed/for-you");
+    const split = screen.getByRole("button", { name: "Split pane", pressed: false });
+    expect(split).not.toHaveClass("inset-ring-pastel-blue-ink");
+    fireEvent.click(split);
+    expect(split).toHaveAttribute("aria-pressed", "true");
+    expect
+      .soft(split)
+      .toHaveClass("bg-surface-selected", "inset-ring-pastel-blue-ink", "text-text-primary");
+
+    const previews = screen.getByRole("button", { name: "Show article previews", pressed: false });
+    fireEvent.click(previews);
+    expect(previews).toHaveAttribute("aria-pressed", "true");
+    expect.soft(previews).toHaveClass("inset-ring-pastel-blue-ink", "text-text-primary");
+
+    const list = within(screen.getByRole("region", { name: "Updates list" }));
+    const first = list.getByRole("button", { name: new RegExp(CORVANE), pressed: true });
+    const next = list.getByRole("button", { name: new RegExp(TESSALY), pressed: false });
+    expect.soft(first).toHaveClass("bg-surface-selected", "border-s-2", "border-s-pastel-blue-ink");
+    expect(next).not.toHaveClass("border-s-pastel-blue-ink");
+    fireEvent.click(next);
+    expect(first).toHaveAttribute("aria-pressed", "false");
+    expect(first).not.toHaveClass("border-s-pastel-blue-ink");
+    expect(next).toHaveAttribute("aria-pressed", "true");
+    expect(next).toHaveClass("bg-surface-selected", "border-s-pastel-blue-ink");
+  });
+
+  it("shows a persistent indicator on the pressed covenant quick filter", () => {
+    render(
+      <RunChangesRail
+        items={[]}
+        filters={[{ id: "tight_headroom", label: "Tight headroom", issuerKeys: ["halvorsen"] }]}
+        selected="tight_headroom"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Tight headroom", pressed: true })).toHaveClass(
+      "bg-surface-selected",
+      "inset-ring-pastel-blue-ink",
+      "text-text-primary",
+    );
+    expect(screen.getByRole("button", { name: "All issuers", pressed: false })).not.toHaveClass(
+      "inset-ring-pastel-blue-ink",
+    );
+  });
+
+  it("gives the enabled time window a control border and strong labels while moving its marker", () => {
+    show("/signal/main/feed/for-you");
+    const track = screen.getByRole("group", { name: "Time window" });
+    const current = within(track).getByRole("button", { name: "All", pressed: true });
+    const next = within(track).getByRole("button", { name: "1Y", pressed: false });
+    expect(next).toBeEnabled();
+    expect.soft(track).toHaveClass("border-border-control");
+    expect.soft(track).not.toHaveClass("border-border-hairline");
+    expect.soft(track).toHaveClass("[&>button[aria-pressed=false]]:text-text-small-strong");
+    expect(current.querySelector("[data-motion]")).not.toBeNull();
+    fireEvent.click(next);
+    expect(next).toHaveAttribute("aria-pressed", "true");
+    expect(next.querySelector("[data-motion]")).not.toBeNull();
+  });
+
+  it("aligns both collapsed active filter clears with the 36px toolbar controls", () => {
+    const onWindowFilter = vi.fn();
+    const onMarketFilter = vi.fn();
+    render(
+      <FeedControls
+        kind="all"
+        onKind={vi.fn()}
+        query=""
+        onQuery={vi.fn()}
+        windowFilter="1Y"
+        onWindowFilter={onWindowFilter}
+        marketFilter="CLOs"
+        onMarketFilter={onMarketFilter}
+        collapseEmptyFilters
+        above={null}
+      >
+        <p>Stories</p>
+      </FeedControls>,
+    );
+
+    const window = screen.getByRole("button", { name: "1Y ×", pressed: true });
+    const market = screen.getByRole("button", { name: "CLOs ×", pressed: true });
+    expect.soft(window).toHaveClass("min-h-9");
+    expect.soft(market).toHaveClass("min-h-9");
+    fireEvent.click(window);
+    fireEvent.click(market);
+    expect(onWindowFilter).toHaveBeenCalledWith(null);
+    expect(onMarketFilter).toHaveBeenCalledWith(null);
+  });
+});
 
 describe("the freshness line", () => {
   it("says Sources checked with the delivered time, with a filled circle", () => {

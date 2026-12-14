@@ -117,8 +117,7 @@ const Count = ({ unread = false, children }: { unread?: boolean; children: React
   </span>
 );
 
-const RAIL_LABEL =
-  "cs-sig-rail-kicker px-2 pt-6 pb-2 text-caption font-medium text-text-small-strong";
+const RAIL_LABEL = "px-2 pt-6 pb-2 text-caption font-medium text-text-small-strong";
 
 function Heading({ children }: { children: string }) {
   return <h2 className={RAIL_LABEL}>{children}</h2>;
