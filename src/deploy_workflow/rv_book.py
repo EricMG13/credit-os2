@@ -184,11 +184,8 @@ _V4_FORMS = {workbook.folded(form) for form in (*_V4_ALIASES, *_V4_COLUMNS, "Mem
 _LEGACY_NAMES: Mapping[str, str] = {k: n for k, n in _CANONICAL.items() if k not in _V4_FORMS}
 _LOANS_NAMES: Mapping[str, str] = {
     **_CANONICAL,
-    **{
-        workbook.folded(half.replace("'", quote)): half
-        for half in _RATING_HALVES
-        for quote in ("'", "\u2019")
-    },
+    **{workbook.folded(half): half for half in _RATING_HALVES},
+    "moody\u2019s rating": _RATING_HALVES[0],
 }
 _MIN_TABLE_HEADERS = 6
 _NUMERIC = frozenset(
@@ -784,7 +781,7 @@ def _text(cell: RvValue) -> str | None:
 def _dashed(values: Mapping[str, RvValue]) -> dict[str, RvValue]:
     """V4: a cell whose whole trimmed text is `-` is `RvValue(None, token="-")`."""
     return {
-        name: RvValue(None, token="-") if (text := _text(cell)) and text.strip() == "-" else cell
+        name: RvValue(None, "-") if (text := _text(cell)) and text.strip() == "-" else cell
         for name, cell in values.items()
     }
 
@@ -794,7 +791,7 @@ def _rated(values: dict[str, RvValue]) -> dict[str, RvValue]:
     texts = [(_text(values.pop(half, RvValue(None))) or "").strip() for half in _RATING_HALVES]
     if "Rating" not in values:
         text = " / ".join(t or "-" for t in texts)
-        dashes = RvValue(None, token="-" if any(texts) else None)
+        dashes = RvValue(None, "-" if any(texts) else None)
         values["Rating"] = RvValue(text) if any(t not in ("", "-") for t in texts) else dashes
     return _dashed(values)
 
