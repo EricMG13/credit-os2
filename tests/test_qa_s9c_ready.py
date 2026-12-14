@@ -53,7 +53,11 @@ def test_swapped_audit_columns_cannot_hide_a_critical_on_a_limitation():
     audit = _audit(f"| 1 | Critical | {LIMIT} | Margin view is faulty. |")
     swapped = audit.replace("| Finding | Quoted text |", "| Quoted text | Finding |")
     assert audit_issues(AUDITED, swapped) == (
-        "Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`.",
+        (
+            "Write `### Audit findings` as a table: the header "
+            "`| # | Severity | Finding | Quoted text |`, then the divider line "
+            "`| --- | --- | --- | --- |`, both with their outer pipes."
+        ),
     )
 
 
@@ -278,3 +282,50 @@ def test_resume_advice_skips_an_over_cap_balanced_choice(tmp_path, monkeypatch):
     message = str(refused.value)
     assert "started at a cap of USD 48" in message
     assert "not USD 47; resume it with the --high-modules it was started with)" in message
+
+
+def _major(stated: str, quote: str, limits: str = "- No lease data was given.") -> tuple[str, ...]:
+    handoff = f"### Key findings\n\n{stated}\n\n### Limitations\n\n{limits}\n"
+    head = "| # | Severity | Finding | Quoted text |\n| --- | --- | --- | --- |"
+    row = f"| 1 | Major | A fault. | {quote} |"
+    return audit_issues(handoff, f"### Audit findings\n\n{head}\n{row}")
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "Area | Gap\n--- | ---\nLeases | Not disclosed.\nTax | No split.",
+        "| Area | Gap |\n| --- | --- |\n| Leases | Not disclosed. |\n| Tax | No split. |",
+    ],
+)
+def test_a_limitations_table_row_is_a_limitation_with_or_without_outer_pipes(table):
+    (issue,) = _major("| Leases | Not disclosed. |", r"Leases \| Not disclosed.", table)
+    assert "quotes a limitation the audited module declared" in issue
+    assert _major("Cash was flat.", "Cash was flat", table) == ()
+
+
+@pytest.mark.parametrize(
+    ("stated", "quote", "accepted"),
+    [
+        ("| FCF | (US$50m) |", "US$50m", False),
+        ("| FCF | (US$50m) |", "(US$50m)", True),
+        ("| FCF | (EUR 50 million) |", "EUR 50 million", False),
+        ("| FCF | ($50 million) |", "$50 million", False),
+        ("| FCF | (1,250) |", "1,250", False),
+        ("Debt was $125m (5.1x reported; 4.8x adjusted).", "5.1x reported", True),
+        ("Debt was $125m (5.1x reported; 4.8x adjusted).", "5.1x", False),
+        ("Cash rose in the year (FY2025).", "FY2025", True),
+    ],
+)
+def test_an_amount_alone_after_a_bracket_is_quoted_with_it(stated, quote, accepted):
+    assert (_major(stated, quote) == ()) is accepted
+
+
+def test_rows_that_share_a_number_and_a_wrong_quote_are_each_named():
+    row = "| 1 | Major | A fault. | Cash fell |"
+    head = "| # | Severity | Finding | Quoted text |\n| --- | --- | --- | --- |"
+    (issue,) = audit_issues(
+        "### Key findings\n\nCash was flat.\n", f"### Audit findings\n\n{head}\n{row}\n{row}"
+    )
+    assert issue.startswith("Findings 1, 1: ")
+    assert issue.endswith("Not found: 1 (`cash fell`); 1 (`cash fell`).")

@@ -23,6 +23,12 @@ _LONE = re.compile(r" (?:- )+|^- | -$")
 _GAP = re.compile(r"…|\.{3}")
 _EDGE = re.compile(r"^(?:[ ,;:!?]|\.(?!\d))+|[ .,;:!?]+$")  # `.5x` keeps its point
 _CELL = re.compile(r"(?<!\\)\|")
+_DIVIDER = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
+# An amount alone in brackets is negative, so it is quoted with its bracket.
+_AMOUNT = re.compile(
+    r"[-+~<>]?(?:[a-z]{0,3}[$€£¥]|usd|eur|gbp|chf|jpy|cad|aud)? ?"
+    r"\d[\d.,]*(?: ?(?:k|m|mn|bn|thousand|million|billion))?"
+)
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
 
@@ -52,7 +58,8 @@ def _flat(text: str) -> str:
 
 def _stands(part: str, text: str) -> bool:
     """Whether the passage stands in the text as whole words and figures, signs and units too."""
-    before = r"(?<![^\s\0(\[])" if part[0].isalpha() else r"(?<![^\s\0])"
+    in_bracket = (part[0].isalpha() or " " in part) and not _AMOUNT.fullmatch(part)
+    before = r"(?<![^\s\0(\[])" if in_bracket else r"(?<![^\s\0])"
     return bool(re.search(rf"{before}{re.escape(part)}(?=[.,;:!?)\]]*(?:[\s\0]|$))", text))
 
 
@@ -76,14 +83,18 @@ def _outside(handoff: str) -> str:
 
 
 def limitations(handoff: str) -> list[str]:
-    """The bullets and prose paragraphs of the handoff's `### Limitations` section."""
+    """The bullets, table rows and prose paragraphs of the handoff's `### Limitations` section."""
     items: list[str] = []
     starts_item = True
+    in_table = False
     for line in _section(handoff, "Limitations"):
         line = line.strip()
         if not line or line.casefold().startswith("basis:"):
-            starts_item = True
-        elif starts_item or _ITEM.match(line) or line.startswith("|"):
+            starts_item, in_table = True, False
+            continue
+        in_table = in_table or bool(_DIVIDER.fullmatch(line))
+        row = line.startswith("|") or (in_table and bool(_CELL.search(line)))
+        if starts_item or _ITEM.match(line) or row:
             items.append(_ITEM.sub(r"\1", line))
             starts_item = False
         else:
@@ -107,11 +118,16 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
         != ["#", "severity", "finding", "quoted text"]
         or not _RULE.fullmatch(rows[1])
     ):
-        return ("Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`.",)
+        issue = (
+            "Write `### Audit findings` as a table: the header "
+            "`| # | Severity | Finding | Quoted text |`, then the divider line "
+            "`| --- | --- | --- | --- |`, both with their outer pipes."
+        )
+        return (issue,)
     declared = [(item, _EDGE.sub("", _flat(item))) for item in limitations(audited)]
     outside = _outside(audited)
     issues: list[str] = []
-    inexact: dict[str, str] = {}
+    inexact: list[tuple[str, str]] = []
     for row in rows[2:]:  # the header and its rule
         if len(cells := _cells(row)) != 4:
             issues.append(
@@ -136,13 +152,14 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
                     "grade it Minor or drop it."
                 )
             elif missing := next((part for part in parts if not _stands(part, outside)), ""):
-                inexact[f"{number} (`{missing[:80]}`)"] = number
+                inexact.append((number, missing[:80]))
     if inexact:
         issues.append(
-            f"Findings {', '.join(inexact.values())}: the Quoted text is not in the audited "
-            "handoff word for word. Copy whole words and figures as they stand there, with "
-            "their signs, units and brackets, and mark anything left out between them with `...`. "
-            f"Not found: {'; '.join(inexact)}."
+            f"Findings {', '.join(number for number, _ in inexact)}: the Quoted text is not in "
+            "the audited handoff word for word. Copy whole words and figures as they stand there, "
+            "with their signs, units and brackets, and mark anything left out between them with "
+            "`...`. "
+            f"Not found: {'; '.join(f'{number} (`{part}`)' for number, part in inexact)}."
         )
     return tuple(issues)
 

@@ -30,7 +30,10 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 
 HEAD = "| # | Severity | Finding | Quoted text |\n| --- | --- | --- | --- |"
 LIMIT = "The margin view rests on group figures only, which changes the margin conclusion."
-TABLE_ISSUE = "Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`."
+TABLE_ISSUE = (
+    "Write `### Audit findings` as a table: the header `| # | Severity | Finding | Quoted text |`, "
+    "then the divider line `| --- | --- | --- | --- |`, both with their outer pipes."
+)
 
 
 def _table(*rows: str) -> str:
