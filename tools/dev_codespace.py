@@ -7,6 +7,7 @@ import ctypes
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -33,6 +34,8 @@ MAX_ARTIFACT_FILES: int = 200
 MAX_ARTIFACT_FILE_BYTES: int = 10 * 1024 * 1024
 MAX_ARTIFACT_TOTAL_BYTES: int = 50 * 1024 * 1024
 MAX_TAR_STREAM_BYTES: int = MAX_ARTIFACT_TOTAL_BYTES + (MAX_ARTIFACT_FILES + 4) * 4096
+_GEMINI_PROMPT_LIMIT = 120_000
+_GEMINI_MODEL = r"gemini-[A-Za-z0-9._-]+"
 RemotePath = str | PurePosixPath
 SshResult = subprocess.CompletedProcess[str]
 _ROOT_PATTERN = r"/[A-Za-z0-9._-][A-Za-z0-9._/-]{0,254}"
@@ -118,7 +121,8 @@ REMOTE_HELPER_SOURCE: str = (
     f"MAX_FILES = {MAX_ARTIFACT_FILES}\nMAX_FILE_BYTES = {MAX_ARTIFACT_FILE_BYTES}\n"
     f"MAX_TOTAL_BYTES = {MAX_ARTIFACT_TOTAL_BYTES}\nMAX_TAR_BYTES = {MAX_TAR_STREAM_BYTES}\n"
     f"REF_COMPONENT = {_REF_COMPONENT!r}\n"
-    + r"""import fcntl, hashlib, io, json, os, re, shutil, signal, stat, subprocess, sys
+    f"GEMINI_PROMPT_LIMIT = {_GEMINI_PROMPT_LIMIT}\nGEMINI_MODEL = {_GEMINI_MODEL!r}\n"
+    + r"""import base64, fcntl, hashlib, io, json, os, re, shutil, signal, stat, subprocess, sys
 import tarfile, tempfile, time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
@@ -193,10 +197,13 @@ def directory(parts: tuple[str, ...], root_fd: int | None = None) -> Iterator[in
         yield parent
     finally:
         os.close(parent)
-def repository_paths(payload: dict[str, Any]) -> tuple[Path, Path]:
+def repository_root(payload: dict[str, Any]) -> Path:
     raw = payload["remote_root"]
     if str(root := Path(raw)) != raw or ".." in root.parts or not re.fullmatch(ROOT_PATTERN, raw):
         raise ValueError("invalid remote repository directory")
+    return root
+def repository_paths(payload: dict[str, Any]) -> tuple[Path, Path]:
+    root = repository_root(payload)
     if (str(tree := Path(wt := payload["worktree"])) != wt or tree.parent != root / ".worktrees"
             or not re.fullmatch(WORKTREE_LEAF, tree.name)):
         raise ValueError("worktree must be a direct child of the remote .worktrees directory")
@@ -255,15 +262,24 @@ def verify_repository(root: Path, root_fd: int) -> None:
     if (paths[3:] != [str(git_dir / "info/grafts"), str(git_dir / "shallow")]
             or any(os.path.lexists(path) for path in paths[3:])):
         raise ValueError("remote repository must have full, ungrafted history")
-def origin_urls() -> tuple[list[str], list[str]]:
+def origin_urls(*extra: str) -> tuple[list[str], list[str]]:
+    for p in map(Path, git("rev-parse", "--path-format=absolute",
+                           "--git-path", "remotes", "--git-path", "branches").split("\n")):
+        if os.path.lexists(p) and (p.is_symlink() or not p.is_dir() or any(p.iterdir())):
+            raise ValueError("legacy Git remotes and branches must be absent or empty")
     url_keys = r"^(remote\.origin\.(push)?url|url\..*\.(push)?insteadof)$"
-    origin_config = git("config", "--null", "--get-regexp", url_keys)
+    origin_config = git(*extra, "config", "--null", "--get-regexp", url_keys)
     if any(record.count("\n") != 1 for record in origin_config.rstrip("\0").split("\0")):
         raise ValueError("ambiguous newline in origin URL configuration")
-    fetch_urls = git("remote", "get-url", "--all", "origin").split("\n")
-    push_urls = git("remote", "get-url", "--push", "--all", "origin").split("\n")
+    fetch_urls = git(*extra, "remote", "get-url", "--all", "origin").split("\n")
+    push_urls = git(*extra, "remote", "get-url", "--push", "--all", "origin").split("\n")
     if any(not re.fullmatch(REPO_PATTERN, url) for url in [*fetch_urls, *push_urls]):
         raise ValueError("origin fetch and push URLs must point to EricMG13/credit-os2")
+    for key, prefix in (r.split("\n", 1) for r in origin_config.rstrip("\0").split("\0")):
+        base = key.removeprefix("url.").rpartition(".")[0]
+        if key.startswith("url.") and any(u.startswith(prefix) and not re.fullmatch(
+                REPO_PATTERN, base + u[len(prefix):]) for u in [*fetch_urls, *push_urls]):
+            raise ValueError("origin URL rewrite must point to EricMG13/credit-os2")
     return fetch_urls, push_urls
 def inspect_repository(payload: dict[str, Any], root: Path, root_fd: int) -> dict[str, Any]:
     base = full_sha(payload["approved_base"]); verify_repository(root, root_fd)
@@ -518,6 +534,62 @@ def verify_checkout(payload: dict[str, Any]) -> dict[str, Any]:
         target, ref = checkout_target(payload, base)
         require_clean_head(target, ref); verify_docs(payload, fd, target)
     return dict(head=target, upstream_main=base) if fresh else dict(head=target)
+def stream_bundle(base: str, candidate: str, ref: str) -> None:
+    with tempfile.TemporaryDirectory() as name:
+        location = Path(name) / "candidate.bundle"
+        git("bundle", "create", str(location), f"{base}..{ref}")
+        if git("bundle", "list-heads", str(location)) != f"{candidate} {ref}":
+            raise ValueError("bundle branch moved during publication")
+        if not 0 < location.stat().st_size <= MAX_FILE_BYTES:
+            raise ValueError("invalid candidate bundle size")
+        with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+            archive.add(location, arcname=location.name)
+def require_commit(base: str) -> str:
+    if git("rev-parse", "--verify", f"{base}^{{commit}}", check=False) != base:
+        raise ValueError("approved base must be a Git commit")
+    return base
+def push_target_config(target: str) -> tuple[str, tuple[str, ...]]:
+    nonce = f"publish-{os.urandom(12).hex()}"
+    cfg = ("-c", f"remote.{nonce}.url={target}", "-c", f"remote.{nonce}.pushurl={target}")
+    if origin_urls(*cfg)[1] != [target]:
+        raise ValueError("origin push URL changed under publication config")
+    remotes = git(*cfg, "config", "--null", "--get-regexp", r"^remote\.").rstrip("\0").split("\0")
+    if any(sep and name.casefold() == target.casefold() for name, sep, _ in (
+           r.split("\n", 1)[0].removeprefix("remote.").rpartition(".") for r in remotes)):
+        raise ValueError("push URL must not shadow a configured Git remote")
+    resolved = [line.split("\t", 1)[1].removesuffix(" (push)")
+                for line in git(*cfg, "remote", "-v").splitlines()
+                if line.startswith(f"{nonce}\t") and line.endswith(" (push)")]
+    if len(resolved) != 1 or not re.fullmatch(REPO_PATTERN, resolved[0]):
+        raise ValueError("resolved push URL must point to EricMG13/credit-os2")
+    return nonce, cfg
+def publish_candidate(payload: dict[str, Any]) -> dict[str, Any]:
+    base = full_sha(payload["approved_base"])
+    branch = payload["branch"]
+    ref = branch_ref(branch)
+    with checked_worktree(payload) as fd:
+        _, push_urls = origin_urls()
+        base = require_commit(base)
+        candidate = full_sha(git("rev-parse", "--verify", "HEAD^{commit}"))
+        require_clean_head(candidate, ref)
+        git("merge-base", "--is-ancestor", base, candidate)
+        if candidate == base:
+            raise ValueError("candidate has no commits beyond approved base")
+        verify_docs(payload, fd, candidate)
+        if payload["action"] == "stream_bundle":
+            stream_bundle(base, candidate, ref)
+        else:
+            if len(push_urls) != 1:
+                raise ValueError("branch push requires exactly one approved origin push URL")
+            nonce, push_cfg = push_target_config(push_urls[0])
+            refspec = f"{candidate}:{ref}"
+            result = git(*push_cfg, "push", "--porcelain", "--atomic", "--no-follow-tags",
+                         "--recurse-submodules=no", "--no-verify",
+                         f"--force-with-lease={ref}:", nonce, refspec)
+            pushes = [line for line in result.splitlines() if line[1:2] == "\t"]
+            if len(pushes) != 1 or not pushes[0].startswith(f"*\t{refspec}\t"):
+                raise ValueError("remote push did not create the expected candidate branch")
+    return dict(candidate=candidate, branch=branch)
 def registered_worktree(tree: Path, ref: str | None) -> tuple[bool, str | None]:
     found, head = False, None
     for fields in worktrees():
@@ -549,14 +621,57 @@ def prune_worktree(payload: dict[str, Any]) -> dict[str, Any]:
         if find_worktree(tree) is not None or (ref is not None and ref_exists(ref)):
             raise ValueError("remote worktree is still registered after prune")
     return {}
+def _checkout_root(path: Path) -> Path | None:
+    return next((p for p in (*reversed(path.parents), path) if os.path.lexists(p / ".git")), None)
 def worker_env(cwd: Path) -> dict[str, str]:
     return dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
                 XLOOP_CHILD="1", PWD=str(cwd))
+def gemini_command(payload: dict[str, Any], scratch: Path) -> list[str]:
+    if payload["action"] == "gemini_usage":
+        return ["agy", "usage", "--json"]
+    prompt, model = payload["prompt"], payload["model"]
+    if not isinstance(prompt, str) or "\0" in prompt or len(prompt.encode()) > GEMINI_PROMPT_LIMIT:
+        raise ValueError("invalid Gemini review prompt or Linux argv bound exceeded")
+    if not isinstance(model, str) or not re.fullmatch(GEMINI_MODEL, model):
+        raise ValueError("invalid Gemini model")
+    if type(timeout := payload["timeout"]) is not int or timeout < 1:
+        raise ValueError("Gemini timeout must be a positive integer")
+    schema = scratch / "schema.json"
+    schema.write_text(json.dumps(payload["schema"]), encoding="utf-8")
+    return ["agy", "-p", prompt, "--output-format", "json", "--json-schema", str(schema),
+            "--mode", "plan", "--sandbox", "--print-timeout", f"{timeout}s", "--model", model]
+def gemini(payload: dict[str, Any]) -> dict[str, Any]:
+    root = repository_root(payload).resolve()
+    parent = Path(tempfile.gettempdir()).resolve()
+    checkout = _checkout_root(parent)
+    if checkout is not None:
+        parent = checkout.parent
+    if parent.is_relative_to(root):
+        parent = root.parent
+    with tempfile.TemporaryDirectory(dir=parent) as name:
+        scratch = Path(name)
+        if scratch.is_relative_to(root) or _checkout_root(scratch) is not None:
+            raise ValueError("Gemini must run outside every Git checkout")
+        empty = scratch / "empty"
+        empty.mkdir()
+        os.chdir(empty)
+        reply = run(gemini_command(payload, scratch), worker_env(empty), payload["timeout"])
+        if payload["action"] == "gemini_review":
+            return dict(stdout=base64.b64encode(reply.stdout).decode("ascii"),
+                        stderr=base64.b64encode(reply.stderr).decode("ascii"),
+                        returncode=reply.returncode)
+        reply.check_returncode()
+        usage = json.loads(reply.stdout)
+        if not isinstance(usage, dict):
+            raise ValueError("Gemini usage must return a JSON object")
+        return dict(usage=usage)
 def interrupt(signum: int, frame: Any) -> None:
     raise HelperInterrupted(f"Codespace helper interrupted by signal {signum}")
 handlers: dict[str, Any] = {"echo": lambda p: dict(echo=p), "pre_admission": pre_admission,
     "bootstrap_worktree": bootstrap_worktree, "freshness_check": verify_checkout,
-    "verify_reviewer": verify_checkout, "prune_worktree": prune_worktree}
+    "verify_reviewer": verify_checkout, "prune_worktree": prune_worktree,
+    "publish_builder": publish_candidate, "stream_bundle": publish_candidate,
+    "gemini_usage": gemini, "gemini_review": gemini}
 action = None
 for signum in SIGNALS: signal.signal(signum, interrupt)
 try:
@@ -571,13 +686,15 @@ try:
         sys.exit(0)
     if action not in handlers: raise ValueError("unknown Codespace helper action")
     response = handlers[action](payload)
+    if action == "stream_bundle":
+        sys.exit(0)
 except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError,
         ValueError, KeyError, TypeError, tarfile.TarError) as error:
     detail = (f"{error.cmd[0]} exited {error.returncode}"
               if isinstance(error, subprocess.CalledProcessError)
               else f"{error.cmd[0]} exceeded its timeout"
               if isinstance(error, subprocess.TimeoutExpired) else str(error))
-    output = sys.stderr if action == "stream_artifacts" else sys.stdout
+    output = sys.stderr if action in ("stream_artifacts", "stream_bundle") else sys.stdout
     print(json.dumps({"ok": False, "error": detail}), file=output)
     sys.exit(1)
 print(json.dumps({**response, "ok": True}))
@@ -801,8 +918,12 @@ def extract_bounded_tar_bytes(
 ) -> Path:
     if len(payload) > MAX_TAR_STREAM_BYTES:
         raise ValueError("artifact tar exceeds stream limit")
-    _validate_staging_parent(staging_parent)
     files = _read_tar_members(payload, allowed_subpaths=allowed_subpaths)
+    return _stage_tar_files(files, staging_parent)
+
+
+def _stage_tar_files(files: Mapping[PurePosixPath, memoryview], staging_parent: Path) -> Path:
+    _validate_staging_parent(staging_parent)
     destination = Path(tempfile.mkdtemp(dir=staging_parent))
     directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
@@ -838,9 +959,35 @@ class _CandidateRequest(typing.TypedDict):
     branch: str
 
 
-def _fetch_candidate(repo: Path, request: _CandidateRequest, bundle: Path | None = None) -> str:
+def _local_git_runner(repo: Path, timeout: int | None) -> Callable[..., str]:
+    if timeout is None:
+        return lambda *args, cleanup=False: _git_local(repo, *args)
+    if type(timeout) is not int:
+        raise TypeError("invalid Codespace timeout")
+    if timeout < 1:
+        raise ValueError("invalid Codespace timeout")
+    stop = time.monotonic() + timeout
+
+    def run(*args: str, cleanup: bool = False) -> str:
+        if cleanup:
+            return _git_local(repo, *args, timeout=min(timeout, 5))
+        if (left := stop - time.monotonic()) <= 0:
+            raise subprocess.TimeoutExpired(["git", *args], timeout)
+        return _git_local(repo, *args, timeout=max(1, math.ceil(left)))
+
+    return run
+
+
+def _fetch_candidate(
+    repo: Path,
+    request: _CandidateRequest,
+    bundle: Path | None = None,
+    *,
+    timeout: int | None = None,
+) -> str:
     if request.keys() != _CandidateRequest.__required_keys__:
         raise TypeError("candidate request must contain the approved fields")
+    git = _local_git_runner(repo, timeout)
     source_ref = _branch_ref(request["branch"])
     base, expected = map(_full_sha, (request["approved_base"], request["expected_candidate"]))
     run, attempt = request["run"], request["attempt"]
@@ -849,42 +996,46 @@ def _fetch_candidate(repo: Path, request: _CandidateRequest, bundle: Path | None
     if bundle is not None:
         if not bundle.is_file(follow_symlinks=False):
             raise ValueError("candidate bundle must be a regular file")
-        _git_local(repo, "bundle", "verify", location)
-        heads = _git_local(repo, "bundle", "list-heads", location).splitlines()
+        git("bundle", "verify", location)
+        heads = git("bundle", "list-heads", location).splitlines()
         if f"{expected} {source_ref}" not in heads:
             raise ValueError("bundle branch differs from the expected candidate")
     tmp_ref = f"refs/dev-candidates-tmp/{secrets.token_hex(16)}"
     flags = ("--no-tags", "--no-write-fetch-head", "--refmap=")
     try:
-        _git_local(repo, "fetch", *flags, location, f"{source_ref}:{tmp_ref}")
-        if _git_local(repo, "rev-parse", "--verify", tmp_ref).strip() != expected:
+        git("fetch", *flags, location, f"{source_ref}:{tmp_ref}")
+        if git("rev-parse", "--verify", tmp_ref).strip() != expected:
             raise ValueError("imported ref differs from the expected candidate")
-        if _git_local(repo, "cat-file", "-t", expected).strip() != "commit":
+        if git("cat-file", "-t", expected).strip() != "commit":
             raise ValueError("candidate object must be a Git commit")
-        _git_local(repo, "merge-base", "--is-ancestor", base, expected)
-        _git_local(repo, "rev-parse", "--verify", f"{expected}^{{tree}}")
+        git("merge-base", "--is-ancestor", base, expected)
+        git("rev-parse", "--verify", f"{expected}^{{tree}}")
         try:
-            _git_local(repo, "symbolic-ref", "-q", ref)
+            git("symbolic-ref", "-q", ref)
         except subprocess.CalledProcessError as probe:
             if probe.returncode != 1:
                 raise
         else:
             raise ValueError("candidate ref already exists as a symbolic ref")
-        _git_local(repo, "update-ref", "--no-deref", ref, expected, "")
+        git("update-ref", "--no-deref", ref, expected, "")
     except BaseException as primary:
         try:
-            _git_local(repo, "update-ref", "-d", tmp_ref)
+            git("update-ref", "-d", tmp_ref, cleanup=True)
         except (subprocess.SubprocessError, OSError, ValueError, RuntimeError) as cleanup:
             primary.add_note(f"failed to delete {tmp_ref}: {cleanup}")
         raise
-    _git_local(repo, "update-ref", "-d", tmp_ref)
+    git("update-ref", "-d", tmp_ref, cleanup=True)
     return expected
 
 
 def import_staged_bundle(
-    coordinator: Path, bundle: Path, **request: typing.Unpack[_CandidateRequest]
+    coordinator: Path,
+    bundle: Path,
+    *,
+    timeout: int | None = None,
+    **request: typing.Unpack[_CandidateRequest],
 ) -> str:
-    return _fetch_candidate(coordinator, request, Path(bundle))
+    return _fetch_candidate(coordinator, request, Path(bundle), timeout=timeout)
 
 
 def build_atomic_create_push_argv(candidate: str, branch: str) -> list[str]:
@@ -893,8 +1044,10 @@ def build_atomic_create_push_argv(candidate: str, branch: str) -> list[str]:
     return ["git", "push", "--atomic", lease, "origin", f"{_full_sha(candidate)}:{ref}"]
 
 
-def fetch_pushed_candidate(coordinator: Path, **request: typing.Unpack[_CandidateRequest]) -> str:
-    return _fetch_candidate(coordinator, request)
+def fetch_pushed_candidate(
+    coordinator: Path, *, timeout: int | None = None, **request: typing.Unpack[_CandidateRequest]
+) -> str:
+    return _fetch_candidate(coordinator, request, timeout=timeout)
 
 
 _WAIT = os.WEXITED | os.WNOHANG | os.WNOWAIT
@@ -1033,7 +1186,8 @@ def _helper_reply(
 ) -> tuple[bytes, int, bytes]:
     if type(timeout) is not int or timeout < 1:
         raise (TypeError if type(timeout) is not int else ValueError)("invalid Codespace timeout")
-    wire = timeout + (15 if request["action"] == "bootstrap_worktree" else 5)
+    grace = {"bootstrap_worktree": 15, "gemini_review": 10, "gemini_usage": 10}
+    wire = timeout + grace.get(request["action"], 5)
     body = json.dumps({**request, "timeout": timeout})
     return _bounded_ssh_reply(build_ssh_helper_argv(codespace), body, limit, wire)
 
@@ -1063,6 +1217,20 @@ def _worktree_request(action: str, remote_root: RemotePath, worktree: RemotePath
     if not re.fullmatch(f"{re.escape(str(root / '.worktrees'))}/{_WORKTREE_LEAF}", tree):
         raise ValueError("worktree must be a direct child of the remote .worktrees directory")
     return {"action": action, "remote_root": str(root), "worktree": tree}
+
+
+class _Publication(typing.TypedDict):
+    tracked_docs: Mapping[str, str]
+    timeout: typing.NotRequired[int]
+    publish_mode: str
+    staging_parent: typing.NotRequired[Path | None]
+
+
+class _GeminiReview(typing.TypedDict):
+    prompt: str
+    schema: Mapping[str, Any]
+    model: str
+    timeout: int
 
 
 def _remote_checkout(
@@ -1109,6 +1277,93 @@ check_remote_freshness = partial(_remote_checkout, "freshness_check")
 verify_remote_reviewer = partial(_remote_checkout, "verify_reviewer", role="reviewer")
 
 
+def _bundle_stream_error(code: int, stderr: bytes) -> ValueError:
+    if code == 1:
+        with suppress(ValueError):
+            lines = [line for line in stderr.decode("utf-8").splitlines() if line.strip()]
+            if lines:
+                data = json.loads(lines[-1])
+                if (
+                    isinstance(data, dict)
+                    and data.get("ok") is False
+                    and isinstance(detail := data.get("error"), str)
+                ):
+                    return RemoteHelperError(f"Codespace bundle stream failed: {detail}")
+    raw = stderr.decode(errors="replace").strip() or code
+    return ValueError(f"Codespace bundle stream failed: {raw}")
+
+
+def _published_bundle(
+    codespace: str, request: Mapping[str, Any], timeout: int, staging_parent: Path, ref: str
+) -> dict[str, Any]:
+    _validate_staging_parent(staging_parent)
+    limit = MAX_ARTIFACT_FILE_BYTES + tarfile.RECORDSIZE
+    stdout, code, stderr = _helper_reply(codespace, request, timeout, limit)
+    if code:
+        raise _bundle_stream_error(code, stderr)
+    path = PurePosixPath("candidate.bundle")
+    try:
+        files = _read_tar_members(stdout, allowed_subpaths=(path,))
+    except tarfile.TarError as error:
+        raise ValueError("invalid candidate bundle archive") from error
+    if files.keys() != {path} or not files[path]:
+        raise ValueError("Codespace stream must contain exactly one nonempty candidate bundle")
+    bundle = _stage_tar_files(files, staging_parent).absolute() / path
+    try:
+        heads = _git_local(bundle.parent, "bundle", "list-heads", str(bundle))
+        sha, _, actual_ref = heads.removesuffix("\n").partition(" ")
+        if actual_ref != ref:
+            raise ValueError("bundle must contain exactly the expected candidate branch")
+        candidate = _full_sha(sha)
+        if candidate == request["approved_base"]:
+            raise ValueError("candidate has no commits beyond approved base")
+    except subprocess.CalledProcessError as error:
+        shutil.rmtree(bundle.parent)
+        raise ValueError("invalid candidate bundle") from error
+    except BaseException:
+        shutil.rmtree(bundle.parent)
+        raise
+    return {"candidate": candidate, "branch": request["branch"], "bundle": bundle}
+
+
+def publish_remote_candidate(
+    codespace: str,
+    remote_root: RemotePath,
+    worktree: RemotePath,
+    approved_base: str,
+    branch: str,
+    **options: typing.Unpack[_Publication],
+) -> dict[str, Any]:
+    mode = options.get("publish_mode")
+    extra = ("staging_parent",) if mode != "push_branch" else ()
+    allowed = {"publish_mode", "tracked_docs", "timeout", *extra}
+    if set(options) - allowed or not {"publish_mode", "tracked_docs"} <= set(options):
+        raise TypeError("invalid Codespace publication arguments")
+    if not isinstance(docs := options["tracked_docs"], Mapping):
+        raise TypeError("tracked_docs mapping is required")
+    if mode not in ("bundle_only", "push_branch"):
+        raise ValueError("invalid Codespace publication mode")
+    ref, timeout = _branch_ref(branch), options.get("timeout", 120)
+    action = "stream_bundle" if mode == "bundle_only" else "publish_builder"
+    request = _worktree_request(action, remote_root, worktree)
+    request.update(
+        approved_base=_full_sha(approved_base),
+        branch=branch,
+        tracked_docs=dict(docs),
+    )
+    if mode == "bundle_only":
+        if (parent := options.get("staging_parent")) is None:
+            raise ValueError("bundle publication requires a staging parent")
+        return _published_bundle(codespace, request, timeout, parent, ref)
+    result = _operation(codespace, request, timeout)
+    if result.get("branch") != branch or not isinstance(sha := result.get("candidate"), str):
+        raise ValueError("Codespace publication returned invalid candidate evidence")
+    candidate = _full_sha(sha)
+    if candidate == request["approved_base"]:
+        raise ValueError("candidate has no commits beyond approved base")
+    return {"candidate": candidate, "branch": branch}
+
+
 def prune_remote_worktree(
     codespace: str,
     remote_root: RemotePath,
@@ -1121,6 +1376,51 @@ def prune_remote_worktree(
         _branch_ref(branch)
     request = _worktree_request("prune_worktree", remote_root, worktree)
     _operation(codespace, dict(request, branch=branch), timeout)
+
+
+def run_remote_gemini_usage(
+    codespace: str, remote_root: RemotePath, *, timeout: int = 30
+) -> dict[str, Any]:
+    request = {"action": "gemini_usage", "remote_root": str(validate_remote_root(remote_root))}
+    result = _operation(codespace, request, timeout).get("usage")
+    if isinstance(result, dict):
+        return result
+    raise ValueError("Codespace helper returned invalid Gemini usage")
+
+
+def run_remote_gemini_review(
+    codespace: str,
+    remote_root: RemotePath,
+    **options: typing.Unpack[_GeminiReview],
+) -> tuple[bytes, bytes, int]:
+    if options.keys() != _GeminiReview.__required_keys__:
+        raise TypeError("invalid Codespace Gemini review arguments")
+    prompt, schema = options["prompt"], options["schema"]
+    model, timeout = options["model"], options["timeout"]
+    if not (isinstance(prompt, str) and isinstance(schema, Mapping) and isinstance(model, str)):
+        raise TypeError("invalid Codespace Gemini review argument types")
+    if type(timeout) is not int:
+        raise TypeError("Codespace timeout must be an integer")
+    if "\0" in prompt or len(prompt.encode()) > _GEMINI_PROMPT_LIMIT:
+        raise ValueError(
+            f"Gemini prompt exceeds the {_GEMINI_PROMPT_LIMIT}-byte argv bound or contains NUL"
+        )
+    if not re.fullmatch(_GEMINI_MODEL, model):
+        raise ValueError("invalid Gemini model")
+    if timeout < 1:
+        raise ValueError("Codespace timeout must be positive")
+    request = {
+        "action": "gemini_review",
+        "remote_root": str(validate_remote_root(remote_root)),
+        "prompt": prompt,
+        "schema": dict(schema),
+        "model": model,
+    }
+    result = _operation(codespace, request, timeout)
+    stdout, stderr, code = (result.get(key) for key in ("stdout", "stderr", "returncode"))
+    if not isinstance(stdout, str) or not isinstance(stderr, str) or type(code) is not int:
+        raise ValueError("Codespace helper returned invalid Gemini review output")
+    return base64.b64decode(stdout, validate=True), base64.b64decode(stderr, validate=True), code
 
 
 def pull_remote_artifacts(  # noqa: PLR0913 - preserve the approved dispatch interface
