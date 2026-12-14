@@ -323,7 +323,6 @@ function BackToFeed({ scene }: { scene: SignalScene }) {
 function groupFor(
   scene: SignalScene,
   params: Record<string, string>,
-  kind: SignalPageKind,
   save: SignalSave,
   writer: boolean,
 ): PageContent {
@@ -334,22 +333,9 @@ function groupFor(
       "This group does not exist or is not open to you.",
       <BackToFeed scene={scene} />,
     );
-  const threadId = kind === "thread" ? param(params, "thread") : null;
-  const thread =
-    threadId === null
-      ? undefined
-      : (scene.snapshot.threads.find((item) => item.groupId === id && item.id === threadId) ??
-        null);
   return {
     current: { kind: "group", id },
-    body: (
-      <>
-        <GroupPage key={group.id} scene={scene} group={group} writer={writer} save={save} />
-        {thread === undefined ? null : (
-          <ThreadPanel scene={scene} group={group} thread={thread} writer={writer} />
-        )}
-      </>
-    ),
+    body: <GroupPage key={group.id} scene={scene} group={group} writer={writer} save={save} />,
   };
 }
 
@@ -395,7 +381,7 @@ function pageFor({ scene, kind, params, follows, save, live }: PageFor): PageCon
       return issuerFor({ scene, params, follow: follows.issuers, save, writer }, live);
     case "group":
     case "thread":
-      return groupFor(scene, params, kind, save, writer);
+      return groupFor(scene, params, save, writer);
     case "digest":
       return digestFor(scene, params, writer, live);
     case "settings":
@@ -558,7 +544,7 @@ function SceneView({
   if (origin && hash !== origin.thread && hash !== origin.href) setOrigin(null);
   const group =
     kind === "thread"
-      ? scene.snapshot.groups.find((item) => item.id === params["group"])
+      ? scene.snapshot.groups.find((item) => item.id === param(params, "group"))
       : undefined;
   const behind = group && origin?.thread === hash ? origin : null;
   const backgroundKind = behind?.kind ?? kind;
@@ -576,20 +562,19 @@ function SceneView({
     save,
     live: actions !== null,
   });
-  const overlay =
-    behind && group ? (
-      <ThreadPanel
-        scene={scene}
-        group={group}
-        thread={
+  const threadId = group ? param(params, "thread") : null;
+  const threadPanel = group
+    ? {
+        scene,
+        group,
+        thread:
           scene.snapshot.threads.find(
-            (item) => item.groupId === group.id && item.id === params["thread"],
-          ) ?? null
-        }
-        writer={scene.snapshot.viewer.role === "writer"}
-        origin={behind}
-      />
-    ) : null;
+            (item) => item.groupId === group.id && item.id === threadId,
+          ) ?? null,
+        writer: scene.snapshot.viewer.role === "writer",
+        origin: behind ?? undefined,
+      }
+    : null;
   const remember = (thread: string, opener: HTMLElement) => {
     setOrigin({ kind, params, href: hash, thread, opener });
   };
@@ -614,7 +599,7 @@ function SceneView({
               </div>
             )}
             <RememberFeedThread value={remember}>{body}</RememberFeedThread>
-            {overlay}
+            <ThreadPanel selection={threadPanel} />
           </SignalFrame>
         </SignalPageWriteContext>
       </SignalLogosContext>

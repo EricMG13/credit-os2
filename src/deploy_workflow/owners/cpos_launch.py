@@ -289,6 +289,8 @@ from deploy_workflow.owners.cpos_launch_tables import (
     RATE_GRID_PIN,
     RATE_GRID_RULE,
     SPLIT_CELLS_PIN,
+    UNCONFIRMED_QUOTE_MODULES,
+    UNCONFIRMED_QUOTE_RULE,
     OwnerTable,
     _chart_header,
     _chart_route,
@@ -1444,6 +1446,7 @@ def _instructions(
         + split_cell_instructions(module, phases)
         + (RATE_GRID_RULE if module == "CP-2E" else "")
         + (MARKET_YIELD_RULE if module == "CP-3D" else "")
+        + (UNCONFIRMED_QUOTE_RULE if module in UNCONFIRMED_QUOTE_MODULES else "")
         + (CHART_NOTE_RULE if "### Chart data:" in selectors else "")
         + (MAP_TEXT_RULE if "### Map:" in selectors else "")
         + (CONFIDENCE_RULE if _SCORE in methods else "")

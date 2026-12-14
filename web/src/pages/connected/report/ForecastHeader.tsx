@@ -2,6 +2,7 @@ import { Button } from "@/components/base/buttons/button";
 import { StatsStrip, type Stat } from "@/components/kit/StatsStrip";
 import { ToggleChips } from "@/components/kit/ToggleChips";
 import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
 import { ArrowRight } from "@untitledui/icons";
 import type { ReactNode } from "react";
 import { moduleName } from "../api";
@@ -28,7 +29,6 @@ import {
   type MeasureRead,
   drawnGapReason,
 } from "./forecastData";
-import { gapLine } from "./gapLine";
 import { caseRationale } from "./caseRationale";
 import { ModuleGap } from "./ForecastGaps";
 import { blockedReason, moduleSource } from "./overview/figureData";
@@ -121,15 +121,15 @@ export function CaseFigure({
         aria-describedby="forecast-case-measure"
         className="flex flex-wrap items-baseline gap-x-3 gap-y-1"
       >
-        <dt id="forecast-case-measure" className="text-caption text-text-tertiary">
-          {`Cash proxy, ${name} · ${unitLabel(units)}`}
+        <dt id="forecast-case-measure" className="text-caption text-text-small-strong">
+          {[`Cash proxy, ${name}`, unitLabel(units)].filter(Boolean).join(" · ")}
         </dt>
         <dd className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="font-mono text-small font-medium text-text-primary tabular-nums">
             {display || "n.a."}
           </span>
           {period && (
-            <span className="text-caption text-text-secondary">
+            <span className="text-caption text-text-small-strong">
               {period}
               {periodStart && periodEnd ? ` · ${periodStart} to ${periodEnd}` : ""}
             </span>
@@ -146,23 +146,25 @@ export function CaseFigure({
         </dd>
       </dl>
       {showDescription && (
-        <p className="max-w-prose text-caption text-text-secondary">
+        <p className="max-w-prose text-caption text-text-small-strong">
           {described || "Case description not recorded."}
         </p>
       )}
       {why && (
-        <p className="max-w-prose text-caption text-text-secondary">
+        <p className="max-w-prose text-caption text-text-small-strong">
           {cites(why) ? CASE_NOTE_IN_EVIDENCE : why}
         </p>
       )}
       {notice && (
-        <p role="status" className="max-w-prose text-caption text-text-secondary">
+        <p role="status" className="max-w-prose text-caption text-text-small-strong">
           {notice}
         </p>
       )}
     </div>
   );
 }
+
+const READING_COPY = "reading-copy max-w-[68ch] text-body [--cs-measure:68ch]";
 
 function BottomLine({
   view,
@@ -203,10 +205,10 @@ function BottomLine({
     <div className="grid min-w-0 gap-2">
       <div data-trace-item className="flex items-start justify-between gap-3">
         <div className="grid min-w-0 gap-2">
-          <p className="max-w-prose text-h3 font-medium text-pretty text-text-primary lg:text-h1">
+          <p className="max-w-[68ch] text-h3 font-medium text-pretty text-text-primary lg:text-h1">
             {headline}
           </p>
-          {body && <p className="reading-copy max-w-prose text-body text-text-secondary">{body}</p>}
+          {body && <p className={READING_COPY}>{body}</p>}
         </div>
         <PublishedSource
           href={evidencePath(folder, found.entry, first.line)}
@@ -221,10 +223,7 @@ function BottomLine({
         const line = [passage.lead, text].filter(Boolean).join(" ");
         return (
           line && (
-            <p
-              key={passage.line}
-              className="reading-copy max-w-prose text-body text-text-secondary"
-            >
+            <p key={passage.line} className={READING_COPY}>
               {line}
             </p>
           )
@@ -244,7 +243,7 @@ const PARTS = [
 ] as const;
 
 const PART_LINK =
-  "min-h-8 cursor-pointer rounded-ds-sm px-2 text-small font-medium text-text-secondary outline-focus-ring transition-colors duration-100 ease-linear hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
+  "min-h-8 cursor-pointer rounded-ds-sm px-2 text-small font-medium text-text-small-strong outline-focus-ring transition-colors duration-100 ease-linear hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
 
 /** Brings a tile to the top and puts the keyboard inside it: its first control takes focus. */
 function showPart(region: string) {
@@ -318,7 +317,7 @@ export function ForecastHeader({
         <div className="flex min-w-0 flex-col gap-1">
           {/* One step above the tile titles under it, so the page title reads as the page's. */}
           <h2 className="text-h3 font-medium text-balance text-text-primary">Forecast</h2>
-          <p className="max-w-prose text-small text-text-secondary">
+          <p className="max-w-prose text-small text-text-small-strong">
             {run.issuerHeading || run.issuer}
             {preview && " · Test preview"}
             {hasModel
@@ -329,7 +328,6 @@ export function ForecastHeader({
                   ? " · No published forward model"
                   : " · No forward model in this run"}
           </p>
-          {hasModel && <PageIndex />}
         </div>
         <div className="flex min-w-0 flex-col items-start gap-3 lg:max-w-[60%] lg:items-end">
           {(cases.length >= 2 || state !== undefined) && (
@@ -368,6 +366,7 @@ export function ForecastHeader({
         withheld={!hasModel && Boolean(run.forecastWithheld)}
       />
       {children}
+      {hasModel && <PageIndex />}
       {/* The basis, stated once: each fact on the line with its label, so the row is one line
           where the facts fit and the lead chart sits higher on the first screen. */}
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
@@ -377,7 +376,7 @@ export function ForecastHeader({
             ...(state ? [{ label: "Module", value: `${module}, ${state.toLowerCase()}` }] : []),
           ].map((item) => (
             <div key={item.label} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <dt className="text-caption text-text-tertiary">{item.label}</dt>
+              <dt className="text-caption text-text-small-strong">{item.label}</dt>
               <dd className="text-small wrap-anywhere text-text-primary">{item.value}</dd>
             </div>
           ))}
@@ -440,7 +439,7 @@ function selection(
     value: statMultiple(first),
     trace: trace(first),
     mark: (
-      <span className="grid gap-0.5 text-caption text-text-secondary">
+      <span className="grid gap-0.5 text-caption text-text-small-strong">
         <span>{periodList(picked.cells.map(({ period }) => period))}</span>
         {missing.map((words) => (
           <span key={words}>{words}</span>
@@ -448,6 +447,32 @@ function selection(
       </span>
     ),
   };
+}
+
+const CCY =
+  /\b(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|SEK|NOK|DKK|HKD|SGD|CNY|RMB|INR|BRL|MXN|ZAR|PLN|KRW|TWD)\b|US\$|[$€£¥]/u;
+const sc = (re: RegExp, s: string) => re.exec(s)?.[1]?.[0]?.toLowerCase().replace("t", "k") ?? "";
+
+function fundingUnitInfo(header: string, text: string, unit: string | null, shown: string | null) {
+  const m = /^(?:Amount|Value)(?:\s*\(([^()]*)\))?$/iu.exec(header.trim());
+  const [b, u] = [m?.[1]?.trim() ?? "", unit?.trim() ?? ""];
+  const su = sc(/\b(k|thousands?|m[mn]?|millions?|bn?|billions?)\b/iu, u);
+  const st = sc(/\d\s*(k|thousands?|m[mn]?|millions?|bn?|billions?)\b/iu, text);
+  const facets: [boolean, boolean][] = [
+    [CCY.test(u), CCY.test(text)],
+    [Boolean(su), Boolean(st)],
+    [/%|percent/iu.test(u), /%|percent/iu.test(text)],
+    [/\b(?:x|times|bps?)\b/iu.test(u), /\d\s*(?:(?:x|times)\b(?!\s*\d)|bps?\b)/iu.test(text)],
+  ];
+  const isUnit = Boolean(u && facets.some(([nu]) => nu));
+  const colQualifier = !m ? header.trim() : isUnit && b.toLowerCase() === u.toLowerCase() ? "" : b;
+  const noUnit = shown !== null && !facets.some(([, ht]) => ht) ? "Unit not stated" : null;
+  if (!unit) return { colQualifier, unitMark: noUnit };
+  if (shown !== text || colQualifier.toLowerCase().includes(u.toLowerCase()))
+    return { colQualifier, unitMark: null };
+  const ok = isUnit && facets.every(([nu, ht]) => !nu || ht);
+  const ccy = CCY.test(u) && !CCY.test(text) && st && su && st !== su ? CCY.exec(u)?.[0] : null;
+  return { colQualifier, unitMark: ok ? null : (ccy ?? unitLabel(unit)) };
 }
 
 function fundingStat(view: ReportView, folder: string): Stat {
@@ -477,6 +502,19 @@ function fundingStat(view: ReportView, folder: string): Stat {
         figure.text.trim(),
       ));
   const shown = missingMarker ? null : displayNumber(figure.text, gap.unit);
+  const horizon = gap.horizon || "Horizon not stated";
+  const [, span, count] = /^(year|month|quarter)s?:\s*(\d+(?:\.\d+)?)$/iu.exec(horizon) ?? [];
+  const horizonLabel =
+    span && count
+      ? `${count}-${span.toLowerCase()} horizon`
+      : periodLabel(horizon, { kind: "event" });
+  const rawQual = gap.label.trim().replace(/^CP-[A-Z0-9-]+\s+/iu, "");
+  const pre = `${gap.name.toLowerCase()} `;
+  const cleaned = rawQual.toLowerCase().startsWith(pre)
+    ? rawQual.slice(pre.length).trim()
+    : rawQual;
+  const rowQualifier = !/^Funding gap$/iu.test(cleaned) && cleaned;
+  const { colQualifier, unitMark } = fundingUnitInfo(figure.header, figure.text, gap.unit, shown);
   return {
     label,
     // A figure as written, plain or not; only a row that states none is the gap state.
@@ -492,8 +530,8 @@ function fundingStat(view: ReportView, folder: string): Stat {
       </PublishedSource>
     ),
     mark: (
-      <span className="text-caption text-text-secondary">
-        {[gapLine(gap), figure.header].filter(Boolean).join(" · ")}
+      <span className="text-caption text-text-small-strong">
+        {[gap.name, rowQualifier, colQualifier, horizonLabel, unitMark].filter(Boolean).join(" · ")}
       </span>
     ),
   };
@@ -576,7 +614,7 @@ export function ForecastStats({
     // The basis line sits inside the strip's tile: the strip's own frame is the tile's.
     <div className="flex min-w-0 flex-col overflow-hidden rounded-ds-lg border border-border-subtle bg-surface-card lg:col-span-12 [&>dl]:rounded-none [&>dl]:border-0">
       <StatsStrip label="Forecast figures" stats={stats} />
-      <p className="max-w-prose border-t border-border-hairline px-4 py-2 text-caption text-text-secondary sm:px-5">
+      <p className="border-t border-border-hairline px-4 py-2 text-caption text-text-small-strong sm:px-5">
         {basis}
       </p>
     </div>

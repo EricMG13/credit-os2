@@ -6,7 +6,10 @@
 // recomputed (the delivered string stays) and nothing is written.
 import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Alert } from "@/components/alert/Alert";
-import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
+import {
+  SlideoutMenu,
+  useDrawerSnapshot,
+} from "@/components/application/slideout-menus/slideout-menu";
 import { Badge } from "@/components/base/badges/badges";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Button } from "@/components/base/buttons/button";
@@ -472,20 +475,45 @@ function Conversation({
   );
 }
 
-export function ThreadPanel({
-  scene,
-  group,
-  thread,
-  writer,
-  origin,
-}: {
+type ThreadSelection = {
   scene: SignalScene;
   group: SignalGroup;
   /** Null when the address names no thread of this group. */
   thread: SignalThread | null;
   writer: boolean;
   origin?: { href: string; opener: HTMLElement };
-}) {
+};
+
+export function ThreadPanel({ selection }: { selection: ThreadSelection | null }) {
+  const { snapshot, clear } = useDrawerSnapshot(selection);
+  if (!snapshot) return null;
+  const { scene, group, origin } = snapshot;
+  const close = () => {
+    if (origin) {
+      window.history.back();
+      return;
+    }
+    window.location.hash = sceneHref(scene, `group/${encodeURIComponent(group.id)}`);
+  };
+  return (
+    <SlideoutMenu
+      isOpen={selection !== null}
+      isDismissable
+      aria-labelledby={TITLE_ID}
+      // Ruling 20: keep the feed readable. The panel sits above Channels and below its dialogs.
+      className="z-40 bg-overlay/30"
+      dialogClassName={`cs-sig-thread-panel text-body ${PHONE_TARGETS}`}
+      onDismissed={clear}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <ThreadContents {...snapshot} />
+    </SlideoutMenu>
+  );
+}
+
+function ThreadContents({ scene, group, thread, writer, origin }: ThreadSelection) {
   const actions = useSignalActions();
   const viewer = useContext(SignalViewerContext);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -500,13 +528,6 @@ export function ThreadPanel({
         : openLinkTarget(thread === null ? null : thread.id),
     );
   });
-  const close = () => {
-    if (origin) {
-      window.history.back();
-      return;
-    }
-    window.location.hash = sceneHref(scene, `group/${encodeURIComponent(group.id)}`);
-  };
   const story =
     thread === null || thread.storyId === null
       ? null
@@ -515,18 +536,7 @@ export function ThreadPanel({
     throw new Error(`the slice reader let through an unknown story "${thread.storyId}"`);
   }
   return (
-    <SlideoutMenu
-      isOpen
-      isDismissable
-      aria-labelledby={TITLE_ID}
-      // Ruling 20: the feed stays readable, so the kit's overlay token is drawn lighter. z-40, as
-      // the channel panel: above the Channels strip (z-30) and under a dialog opened from here (z-50).
-      className="z-40 bg-overlay/30"
-      dialogClassName={`cs-sig-thread-panel text-body ${PHONE_TARGETS}`}
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
+    <>
       <header className="relative w-full px-6 pt-6">
         <h2 id={TITLE_ID} className="pr-10 font-display text-h3 text-text-primary">
           {thread === null ? "Thread not found" : thread.title}
@@ -583,6 +593,6 @@ export function ThreadPanel({
           onGone={adminOpener.restore}
         />
       ) : null}
-    </SlideoutMenu>
+    </>
   );
 }

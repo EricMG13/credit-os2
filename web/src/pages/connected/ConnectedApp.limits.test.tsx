@@ -20,6 +20,11 @@ import {
   cascade,
 } from "./ConnectedApp.support";
 
+function openModelAndModules() {
+  const closed = screen.queryByRole("button", { name: /^Model and modules\b/u, expanded: false });
+  if (closed) fireEvent.click(closed);
+}
+
 describe("connected run start: what an acceptance carries to", () => {
   const limitBox = () =>
     screen.findByRole("checkbox", { name: "I accept this limit and its 2 consequences" });
@@ -29,6 +34,7 @@ describe("connected run start: what an acceptance carries to", () => {
   async function acceptThenEdit(edit: string) {
     await review();
     fireEvent.click(await limitBox());
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: edit }));
   }
 
@@ -150,6 +156,7 @@ describe("connected run start: what an acceptance carries to", () => {
     await review();
     fireEvent.click(await limitBox());
     fireEvent.click(screen.getByRole("checkbox", { name: "I accept this limit" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit context" }));
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     expect(await limitBox()).not.toBeChecked();
@@ -184,6 +191,7 @@ describe("connected run start: what an acceptance carries to", () => {
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     fireEvent.click(await limitBox());
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
     await screen.findByRole("button", { name: "This is a different issuer" });
@@ -242,6 +250,7 @@ describe("connected run start: leave out modules that would refuse", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Distressed & Restructuring/ }));
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "How to lift it" }));
     const leave = await screen.findByRole("button", {
       name: "Leave out Legal & covenants and Recovery & fulcrum",
     });
@@ -257,6 +266,7 @@ describe("connected run start: leave out modules that would refuse", () => {
     expect(summaryBodies(fetchMock)[1]?.modules).toEqual(
       everyModule.filter((code) => code !== "CP-4" && code !== "CP-4C"),
     );
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Put back" }));
     fireEvent.click(await screen.findByRole("button", { name: "Review run" }));
     await vi.waitFor(() => {
@@ -348,6 +358,7 @@ describe("connected run start: the Basic run sends what it sent before", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Distressed & Restructuring/ }));
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "How to lift it" }));
     fireEvent.click(
       await screen.findByRole("button", {
         name: "Leave out Legal & covenants and Recovery & fulcrum",
@@ -441,6 +452,7 @@ describe("connected run start: readiness after going back, and repeated announce
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
     expect(screen.getByText(/of 4 ready · Paid-run cap USD 50\.00$/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     await screen.findByRole("heading", { name: "Documents" });
     expect(rowOf("Purpose chosen")).not.toHaveTextContent("Not met");
@@ -626,11 +638,12 @@ describe("connected run start: one mechanism for a refusal that names a control"
     expect(
       screen.getByRole("heading", { name: stepHeading(stepOfField("assumptions")) }),
     ).toBeInTheDocument();
-    const section = screen.getByText("Scenario assumptions").closest("details");
-    await waitFor(() => expect(section).toHaveAttribute("open"));
+    const section = screen.getByRole("button", { name: /^Scenario assumptions\b/u });
+    await waitFor(() => expect(section).toHaveAttribute("aria-expanded", "true"));
+    const panel = document.getElementById(section.getAttribute("aria-controls") ?? "");
     const control = document.querySelector<HTMLElement>('[data-field="assumptions"]');
     expect(control).not.toBeNull();
-    expect(section).toContainElement(control);
+    expect(panel).toContainElement(control);
     await waitFor(() => expect(control).toHaveFocus());
     expect(control).toHaveAttribute("aria-invalid", "true");
     expect(control).toHaveAccessibleDescription(P1_LINE);
@@ -706,7 +719,10 @@ describe("connected run start: a refusal goes to a control only when it is drawn
     expect(control).toHaveAccessibleDescription(
       expect.stringContaining("Module options · Relative value mode: is required."),
     );
-    expect(screen.getByText("Module options").closest("details")).toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: /^Module options\b/u })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
   });
 
   it("keeps an assumptions refusal in the notice when the pathway runs none of the pinned modules", async () => {
@@ -730,7 +746,10 @@ describe("connected run start: a refusal goes to a control only when it is drawn
         "Valuation and peers · Your own multiple · Multiple (x): is required.",
       ),
     );
-    expect(screen.getByText("Valuation and peers").closest("details")).toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: /^Valuation and peers\b/u })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
   });
 
   it("shows a legal documents refusal on the Legal documents select", async () => {
@@ -806,6 +825,7 @@ describe("connected run start: module choices sent", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Relative Value/ }));
     chooseControl("Run form level", "advanced");
     advanceToContext();
+    openModelAndModules();
     fireEvent.click(await screen.findByRole("checkbox", { name: moduleName("CP-3D") }));
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     await screen.findByRole("heading", { name: "Purpose" });
@@ -849,6 +869,7 @@ describe("connected run start: module choices sent", () => {
     advanceToContext();
     if (left === "CP-1D") earningsPeriods();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "How to lift it" }));
     fireEvent.click(await screen.findByRole("button", { name: `Leave out ${moduleName(left)}` }));
     fireEvent.click(await screen.findByRole("button", { name: "Review run" }));
     await screen.findByText(`Left out: ${moduleName(left)}`);
@@ -910,6 +931,7 @@ describe("connected run start: module choices sent", () => {
     chooseControl("Run form level", "advanced");
     advanceToContext();
     earningsPeriods();
+    openModelAndModules();
     fireEvent.click(await screen.findByRole("checkbox", { name: moduleName("CP-1D") }));
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
@@ -940,8 +962,10 @@ describe("connected run start: module choices sent", () => {
     chooseControl("Run form level", "advanced");
     advanceToContext();
     earningsPeriods();
+    openModelAndModules();
     fireEvent.click(await screen.findByRole("checkbox", { name: moduleName("CP-2E") }));
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "How to lift it" }));
     const leave = await screen.findByRole("button", { name: /^Leave out / });
     expect(leave).toHaveAccessibleName("Leave out Earnings quality");
     expect(screen.queryByText(/Cash flow model/)).toBeNull();
@@ -1044,10 +1068,12 @@ describe("connected run start: module choices sent", () => {
     chooseControl("Run form level", "advanced");
     advanceToContext();
     if (name === "Earnings Update") earningsPeriods();
+    openModelAndModules();
     expect(screen.queryByRole("checkbox", { name: "Cash flow model" })).toBeNull();
     if (name === "Relative Value" || name === "Portfolio Decision") {
       expect(screen.queryByRole("checkbox", { name: "Business & governance" })).toBeNull();
     }
+    fireEvent.click(screen.getByRole("button", { name: /^For the research\b/u, expanded: false }));
     fireEvent.click(await screen.findByRole("button", { name: "Add research question" }));
     const focus = await screen.findByLabelText("Focus module");
     expect(within(focus).queryByText("Cash flow model")).toBeNull();
@@ -1082,6 +1108,7 @@ describe("connected run start: module choices sent", () => {
     chooseControl("Run form level", "advanced");
     advanceToContext();
     earningsPeriods();
+    openModelAndModules();
     const drawn = pathwayModules("earnings_update").filter((code) => code !== "CP-MODEL");
     for (const code of drawn.slice(1)) {
       fireEvent.click(await screen.findByRole("checkbox", { name: moduleName(code) }));

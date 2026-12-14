@@ -329,6 +329,53 @@ describe("no computed sentence", () => {
 });
 
 describe("EarningsQualityLead", () => {
+  it("uses semantic pastel tones for ruled add-back verdicts and wrapping outline chips for unrecognised ones", () => {
+    const red = ["Challenged", "Not supported", "Rejected"];
+    const extra = ["Insufficient evidence", "Pending independent audit verification"];
+    const words = ["Supported", "Partly supported", ...red, ...extra];
+    const r1 = words.map((_, i) => [`AB-${String(i + 1)}`, `Adj ${String(i + 1)}`, "10 US$m"]);
+    const r2 = words.map((w, i) => [`AB-${String(i + 1)}`, w]);
+    const c1 = ["Add-Back ID", "Description", "Amount"];
+    const c2 = ["Add-Back ID", "Assessment"];
+    const s1 = section("T1D.1 Add-Back Register", 20, table(21, c1, r1));
+    const s2 = section("T1D.2 Achievability Assessment", 40, table(41, c2, r2));
+    render(modulePage(entry("CP-1D", [], [s1, s2]), "CP-1D", "Earnings quality"));
+    const support = within(regionNamed("Add-backs by support"));
+    const chip = (w: string) => support.getByText(w).closest("[data-role]");
+    expect(chip("Supported")).toHaveClass("bg-pastel-green-fill", "text-pastel-green-ink");
+    expect(chip("Partly supported")).toHaveClass("bg-pastel-amber-fill", "text-pastel-amber-ink");
+    for (const w of red) expect(chip(w)).toHaveClass("bg-pastel-red-fill", "text-pastel-red-ink");
+    for (const w of extra) {
+      expect(chip(w)).toHaveAttribute("data-role", "outline");
+      expect(chip(w)).toHaveClass("border-border-control");
+      expect(chip(w)?.className ?? "").not.toMatch(/bg-pastel-/);
+    }
+    for (const w of words) expect(chip(w)).toHaveClass("whitespace-normal");
+    for (const w of words) expect(chip(w)).not.toHaveClass("whitespace-nowrap");
+  });
+
+  it("omits wholly empty leverage columns and keeps them when a row states a value, including zero", () => {
+    const hdr = ["Basis", "EBITDA", "Total leverage", "vs reported"];
+    const s0 = ["Statements", "", "5.50x", ""];
+    const page = (e: string, d: string) => {
+      const tbl = table(11, hdr, [s0, ["Supported earnings", e, "5.20x", d]]);
+      const s = section("T1D.6 Leverage Sensitivity", 10, tbl);
+      return modulePage(entry("CP-1D", [], [s]), "CP-1D", "Earnings quality");
+    };
+    const { rerender } = render(page("–", "—"));
+    let ladder = within(regionNamed("Leverage ladder"));
+    const col = (name: string) => ladder.queryByRole("columnheader", { name });
+    expect(col("Leverage")).toBeVisible();
+    expect(col("EBITDA")).toBeNull();
+    expect(col("vs reported")).toBeNull();
+    rerender(page("885", "0.00x"));
+    ladder = within(regionNamed("Leverage ladder"));
+    expect(col("EBITDA")).toBeVisible();
+    expect(col("vs reported")).toBeVisible();
+    expect(ladder.getByRole("cell", { name: "885" })).toBeVisible();
+    expect(ladder.getByRole("cell", { name: "0.00x" })).toBeVisible();
+  });
+
   it("draws every bar in proportion on one cut axis, the two totals cut, as one figure", () => {
     render(<EarningsQualityLead {...leadProps(quality())} />);
     expect(width("Run-rate savings") / width("Integration costs")).toBeCloseTo(2, 6);

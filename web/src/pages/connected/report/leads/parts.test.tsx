@@ -75,9 +75,7 @@ it("draws the figure first and its table behind a pressed Figure / Table switch"
   expect(within(tile).getByRole("cell", { name: "900" })).toBeVisible();
 });
 
-// Screen review F4: one tile-level gap for every lead, the screen map's: the titled tile holding
-// the hatched gap note in the figure's place (the kit's `GapTile` draws the same).
-it("draws a gap in place of the figure as the gap note, with the reason only", () => {
+it("draws a single solid gap note with the reason in place of the figure", () => {
   render(
     <LeadGap
       span={4}
@@ -89,7 +87,8 @@ it("draws a gap in place of the figure as the gap note, with the reason only", (
   const tile = screen.getByRole("region", { name: "Revenue mix" });
   const reason = within(tile).getByText("The handoff states the mix only in words.");
   expect(reason).toBeVisible();
-  expect(reason.parentElement).toHaveClass("gap-hatch", "border-dashed");
+  expect(reason).toHaveClass("bg-surface-subtle", "border-border-hairline");
+  expect(tile.querySelector(".gap-hatch, .border-dashed")).toBeNull();
   expect(within(tile).getByRole("heading", { level: 3, name: "Revenue mix" })).toBeVisible();
   // No way on is drawn where the page gives none (the module page provides it).
   expect(within(tile).queryByRole("link")).toBeNull();
@@ -295,15 +294,18 @@ it("puts the Figure / Table switch in the tile head and the table in a named, fo
 });
 
 it("keeps a disclosed table closed until asked, in the same named region", () => {
-  const { container } = render(
+  render(
     <Disclosure
       label="Hedge terms"
       table={{ head: ["Hedge", "Notional"], rows: [{ label: "Swap", cells: ["USD 300m"] }] }}
     />,
   );
-  const details = container.querySelector("details");
-  expect(details).not.toHaveAttribute("open");
-  expect(details?.querySelector("summary")).toHaveTextContent("Hedge terms");
+  const trigger = screen.getByRole("button", { name: "Hedge terms" });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(document.getElementById(trigger.getAttribute("aria-controls") ?? "")).toHaveAttribute(
+    "hidden",
+    "until-found",
+  );
   expect(screen.getByRole("region", { name: "Hedge terms table", hidden: true })).toBeTruthy();
 });
 
@@ -407,11 +409,11 @@ it("puts a table in a named, focusable region whose long cells wrap", () => {
   expect(region.className).toMatch(/\[&_td\]:max-w-\[28ch\]/);
 });
 
-it("draws a compact gap: dashed, sized to its words, no hatch", () => {
+it("draws a compact gap with a solid hairline and without hatching", () => {
   render(<CompactGap>The handoff states no runway figure.</CompactGap>);
   const gap = screen.getByText("The handoff states no runway figure.");
-  expect(gap).toHaveClass("border-dashed", "w-fit");
-  expect(gap).not.toHaveClass("gap-hatch");
+  expect(gap).toHaveClass("bg-surface-subtle", "border-border-hairline");
+  expect(gap).not.toHaveClass("gap-hatch", "border-dashed");
 });
 
 // Review 4, Q1: the layout follows the tile's measured width, never the viewport's.
@@ -555,14 +557,15 @@ it("shows a long lane's first three dated rows and keeps the rest behind a discl
     relevance: "",
     line: 10 + at,
   }));
-  const { container } = render(<DatedList label="Hedge dates" events={events} />);
+  render(<DatedList label="Hedge dates" events={events} />);
   expect(
     within(screen.getByRole("list", { name: "Hedge dates" })).getAllByRole("listitem"),
   ).toHaveLength(3);
-  const more = container.querySelector("details");
-  expect(more).not.toHaveAttribute("open");
-  expect(within(more as HTMLElement).getByText("Show the other 2 dated rows")).toBeInTheDocument();
-  expect(within(more as HTMLElement).getByText("Event 5")).toBeInTheDocument();
+  const more = screen.getByRole("button", { name: "Show the other 2 dated rows" });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  const panel = document.getElementById(more.getAttribute("aria-controls") ?? "");
+  expect(panel).toHaveAttribute("hidden", "until-found");
+  expect(panel).toHaveTextContent("Event 5");
 });
 
 it("keeps a lane of four rows whole", () => {
@@ -580,6 +583,7 @@ it("keeps a lane of four rows whole", () => {
     within(screen.getByRole("list", { name: "Funding dates" })).getAllByRole("listitem"),
   ).toHaveLength(4);
   expect(container.querySelector("details")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Show the other \d+ dated rows$/ })).toBeNull();
 });
 
 // Review 4, Q6: a date never breaks, and the trace stays near its row's text.
@@ -686,7 +690,7 @@ it("opens the folded rows when an axis mark names one of them", () => {
       to: Date.parse("2026-09-30T00:00:00Z"),
     })),
   ];
-  const { container } = render(
+  render(
     <LaneTile
       lane={{ state: "ready", events, unplaced: [], line: 9 }}
       span={12}
@@ -695,18 +699,21 @@ it("opens the folded rows when an axis mark names one of them", () => {
       href={(line) => `#evidence/run/${String(line)}`}
     />,
   );
-  const more = container.querySelector("details");
-  expect(more).not.toHaveAttribute("open");
+  const more = screen.getByRole("button", { name: "Show the other 2 dated rows" });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  const panel = document.getElementById(more.getAttribute("aria-controls") ?? "");
+  expect(panel).toHaveAttribute("hidden", "until-found");
   fireEvent.click(
     within(screen.getByTestId("event-axis")).getByRole("button", { name: /^Event 5,/ }),
   );
-  expect(more).toHaveAttribute("open");
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(panel).not.toHaveAttribute("hidden");
   expect(
-    within(more as HTMLElement)
+    within(panel as HTMLElement)
       .getByText("Event 5")
       .closest("li"),
   ).toHaveFocus();
-  expect(more).toHaveClass("motion-none");
+  expect(panel).toHaveAttribute("data-motion", "");
 });
 
 it("lays named values key above value when asked, for long keys", () => {
@@ -773,17 +780,17 @@ it("colours each edge type in columns: 2 px connector, its own arrowhead, a line
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(BOX);
   const { container } = render(mapTile(TYPED, true));
   const paths = [...container.querySelectorAll("[data-map-columns] svg > path")];
-  // Debt, Guarantee, Ownership by name: slots 3, 4, 5.
+  // Debt, Guarantee, Ownership by name: slots 3, 4, 8.
   expect(paths.map((path) => path.getAttribute("class"))).toEqual([
-    "stroke-category-5",
-    "stroke-category-5",
+    "stroke-category-8",
+    "stroke-category-8",
     "stroke-category-3",
     "stroke-category-4",
   ]);
   expect(paths.every((path) => path.getAttribute("stroke-width") === "2")).toBe(true);
   expect(
     paths.map((path) => /-(category-\d)\)$/.exec(path.getAttribute("marker-end") ?? "")?.[1]),
-  ).toEqual(["category-5", "category-5", "category-3", "category-4"]);
+  ).toEqual(["category-8", "category-8", "category-3", "category-4"]);
   const chips = [...container.querySelectorAll("[data-route] svg line")];
   expect(chips).toHaveLength(4);
   expect(container.querySelectorAll("marker")).toHaveLength(4);
@@ -808,9 +815,9 @@ it("orders the type colours by the type's name, not by the order the rows were w
   expect(backward).toEqual([
     ["Debt", "stroke-category-3"],
     ["Guarantee", "stroke-category-4"],
-    ["Ownership", "stroke-category-5"],
+    ["Ownership", "stroke-category-8"],
   ]);
-  expect(forward).toEqual(["stroke-category-3", "stroke-category-4", "stroke-category-5"]);
+  expect(forward).toEqual(["stroke-category-3", "stroke-category-4", "stroke-category-8"]);
 });
 
 it("gives one type's spellings one colour and one legend word, the first as written", () => {
@@ -838,6 +845,29 @@ it("gives one type's spellings one colour and one legend word, the first as writ
   ]);
 });
 
+it.each([false, true])(
+  "keeps support blue, contradiction red, and neutral types clear of red/amber (reversed: %s)",
+  (reverse) => {
+    measured(1200);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(BOX);
+    const types = ["Supports", "Contradicts", "Qualifies", "Refines", "Unresolved", "Weakens"];
+    const edges = types.map((t, i) => edge(`E${String(i)}`, "Claim", i + 1, "Bears on", t));
+    const { container } = render(mapTile(reverse ? edges.reverse() : edges, true));
+    const legend = [...container.querySelectorAll('[data-part="legend"] li')].map((item) => [
+      item.textContent,
+      item.querySelector("[data-swatch]")?.getAttribute("class"),
+    ]);
+    expect(legend).toEqual([
+      ["Contradicts", "stroke-pastel-red-ink"],
+      ["Qualifies", "stroke-category-3"],
+      ["Refines", "stroke-category-4"],
+      ["Supports", "stroke-pastel-blue-ink"],
+      ["Unresolved", "stroke-category-8"],
+      ["Weakens", "stroke-category-8"],
+    ]);
+  },
+);
+
 it("colours the flow's left rule and the one-edge arrows by edge type", () => {
   measured(300);
   const flow = render(mapTile(TYPED.slice(0, 1).concat(TYPED.slice(2, 3)), true));
@@ -854,5 +884,44 @@ it("colours the flow's left rule and the one-edge arrows by edge type", () => {
   expect(inline.container.querySelector('[data-part="legend"]')).toBeNull();
   expect(inline.container.querySelector("ul[data-map] svg [data-swatch=line]")).toHaveClass(
     "stroke-category-3",
+  );
+});
+
+const manyPlaced = (count: number) =>
+  Array.from({ length: count }, (_, at) => {
+    const date = `2026-0${String(at + 1)}-15`;
+    return {
+      date,
+      precision: "day",
+      published: "",
+      event: `Event ${String(at + 1)}`,
+      status: "Scheduled — maturity",
+      relevance: "",
+      category: "Scheduled" as const,
+      from: Date.parse(`${date}T00:00:00Z`),
+      to: Date.parse(`${date}T00:00:00Z`),
+      line: 10 + at,
+    };
+  });
+
+it("brings the dated-rows fold back closed after the lane reloads below the fold and again above it", () => {
+  measured(1100);
+  const lane = (count: number) => (
+    <LaneTile
+      lane={{ state: "ready", events: manyPlaced(count), unplaced: [], line: 9 }}
+      span={12}
+      label="Refinancing dates"
+      title="Refinancing dates"
+      href={(line) => `#evidence/run/${String(line)}`}
+    />
+  );
+  const { rerender } = render(lane(5));
+  fireEvent.click(screen.getByRole("button", { name: "Show the other 2 dated rows" }));
+  rerender(lane(4));
+  expect(screen.queryByRole("button", { name: /dated rows$/ })).toBeNull();
+  rerender(lane(6));
+  expect(screen.getByRole("button", { name: "Show the other 3 dated rows" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
 });

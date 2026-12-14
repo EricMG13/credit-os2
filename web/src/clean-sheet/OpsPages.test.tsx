@@ -2,7 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AccountSettings } from "../pages/connected/AccountSettings";
 import { ConnectedApp } from "../pages/connected/ConnectedApp";
+import { MarketFileSettings } from "../pages/connected/MarketFileSettings";
+import { Workspace } from "../pages/connected/Workspace";
 import { AdminConsole } from "./AdminConsole";
 import { LandingPage } from "./LandingPage";
 import { NotificationsBell } from "./NotificationsDrawer";
@@ -71,6 +74,9 @@ describe("LandingPage", () => {
       screen.getByRole("heading", { level: 1, name: /Governed credit analysis/ }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
+    const overview = screen.getByRole("region", { name: "Platform overview" });
+    const browse = within(overview).getByRole("link", { name: "Browse reports" });
+    expect(browse).toHaveAttribute("href", "/");
     expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
     // E-SH-06: a viewer with a session is never offered "Sign in" (`/auth/start` is 404 in local mode).
     expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
@@ -104,6 +110,80 @@ describe("LandingPage", () => {
     render(<ConnectedApp path="/landing" mode="synthetic" signIn />);
     expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
   });
+});
+
+it.each([
+  [false, false, []],
+  [true, false, ["/signal"]],
+  [false, true, ["/admin"]],
+  [true, true, ["/signal", "/admin"]],
+])("wraps Workspace destinations with Signal=%s and Admin=%s", async (signal, admin, extra) => {
+  stubRoutes({
+    "/connected/library": () => Response.json({ catalogue: { real: [] } }),
+    "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+  });
+  render(<Workspace signal={signal} admin={admin} />);
+  await screen.findByText(/^Updated /);
+  const nav = within(screen.getByRole("navigation", { name: "Workspace destinations" }));
+  const links = nav.getAllByRole("link").map((link) => link.getAttribute("href"));
+  expect(links).toEqual(["/", "/coverage", "/start", ...extra]);
+  expect(nav.getByRole("list")).toHaveClass("flex-wrap");
+  const items = nav.getAllByRole("listitem");
+  expect(items).toHaveLength(3 + extra.length);
+  for (const item of items) {
+    if (signal !== admin) {
+      expect(item).toHaveClass("@[74rem]:basis-1/5");
+      expect(item).not.toHaveClass("@[37rem]:first:basis-full");
+    } else {
+      expect(item).toHaveClass(
+        "@[37rem]:first:basis-full",
+        "@[56rem]:basis-[30%]",
+        "@[56rem]:first:basis-[30%]",
+      );
+      expect(item).not.toHaveClass("@[74rem]:basis-1/5");
+    }
+  }
+});
+
+it("renders exactly one Start run link pointing to /start inside ConnectedApp on /workspace", async () => {
+  stubRoutes({
+    "/auth/me": () =>
+      Response.json({
+        account: { id: 7, display_name: "Ana Lyst", profile_type: "analyst", local: false },
+      }),
+    "/connected/library": () => Response.json({ catalogue: { real: [] } }),
+    "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+    "/connected/notifications": () => Response.json({ unread: 0, notifications: [] }),
+  });
+  render(<ConnectedApp path="/workspace" mode="live" signIn signal />);
+  await screen.findByRole("heading", { name: "Workspace" });
+  await screen.findByText(/^Updated /);
+  const startLinks = screen.getAllByRole("link", { name: "Start run" });
+  expect(startLinks).toHaveLength(1);
+  expect(startLinks[0]).toHaveAttribute("href", "/start");
+});
+
+it("uses cs-standard-card without an inert gap override on account cards and gap-4 without cs-standard-card on Market file", async () => {
+  render(<AccountSettings readOnly signIn={false} signal={false} profileRevision={0} />);
+  const accountCard = screen.getByRole("heading", { name: "Read-only preview" }).closest("section");
+  expect(accountCard).toHaveClass("cs-standard-card");
+  expect(accountCard?.className).not.toMatch(/\bgap-\S+/);
+
+  stubRoutes({ "/connected/admin/market": () => new Response(null, { status: 503 }) });
+  render(<MarketFileSettings />);
+  await screen.findByRole("alert");
+  const marketCard = screen.getByRole("heading", { name: "Market file" }).closest("section");
+  expect(marketCard).toHaveClass("gap-4", "p-[var(--cs-pad-card)]");
+  expect(marketCard).not.toHaveClass("cs-standard-card");
+});
+
+it("keeps the failed market settings read distinct from its retry action", async () => {
+  stubRoutes({ "/connected/admin/market": () => new Response(null, { status: 503 }) });
+  render(<MarketFileSettings />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveClass("text-error-text");
+  const retry = within(alert).getByRole("button", { name: "Try again" });
+  expect(retry).toHaveClass("min-h-8 text-text-small-strong");
 });
 
 describe("NotificationsBell", () => {
@@ -301,12 +381,14 @@ describe("AdminConsole", () => {
     });
     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
+    const shortcut = await screen.findByRole("link", { name: "RV book settings" });
+    expect(shortcut).toHaveClass("min-h-8 text-text-link");
     const caps = screen.getByRole("region", { name: "Pathway spending caps" });
     expect(await within(caps).findByText("USD 20.00")).toBeVisible();
     expect(within(caps).getByText("USD 30.00")).toBeVisible();
     expect(within(caps).getByText("USD 50.00")).toBeVisible();
     expect(within(caps).getByText("USD 10.00")).toBeVisible();
-    expect(within(caps).getByText("<= USD 50.00")).toBeVisible();
+    expect(within(caps).getByText("≤ USD 50.00")).toBeVisible();
     expect(screen.getByText("balanced, thorough")).toBeVisible();
     expect(screen.getByText("Allowed (Eric G)")).toBeVisible();
   });
@@ -323,7 +405,7 @@ describe("AdminConsole", () => {
     expect(screen.queryByText(/Default service model routing/)).toBeNull();
   });
 
-  it("renders /connected/context as code without literal Markdown backticks when no overrides exist", async () => {
+  it("describes default routing in plain English when no overrides exist", async () => {
     stubRoutes({
       "/connected/context": () =>
         Response.json({
@@ -336,9 +418,24 @@ describe("AdminConsole", () => {
     });
     render(<ConnectedApp path="/admin" mode="synthetic" signIn signal={false} />);
     const models = await screen.findByRole("region", { name: "Configured providers and models" });
-    expect(await within(models).findByText("/connected/context")).toBeVisible();
+    expect(
+      await within(models).findByText(
+        "Default service model routing is active; no custom model overrides are configured.",
+      ),
+    ).toBeVisible();
+    expect(models.textContent).not.toContain("/connected/context");
     expect(models.textContent).not.toContain("`");
     expect(screen.getByText("Open (local mode)")).toBeVisible();
+  });
+
+  it("renders the account sentence at body size (> 14 px) with secondary-ink class (G-18)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubRoutes({ "/connected/context": () => new Response("{}", { status: 500 }) });
+    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
+    const line = await screen.findByText(/Use the Account menu in the left rail/);
+    expect(line).toHaveClass("text-body", "text-[var(--cs-ink-secondary)]");
+    expect(line).not.toHaveClass("text-small");
+    expect(line.className).not.toContain("text-[var(--cs-ink)]");
   });
 });
 
