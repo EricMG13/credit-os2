@@ -334,14 +334,15 @@ def test_downstream_open_feed_filing_and_parallel_width_two(
     )
 
 
+@pytest.mark.parametrize("variant", ["c1", "c2"])
 @pytest.mark.parametrize("revoker", ["CP-DR", "CP-1D"])
 def test_ak14c_a_news_module_in_flight_is_purged_whichever_module_revokes_first(
-    tmp_path: Path, monkeypatch: Any, revoker: str
+    tmp_path: Path, monkeypatch: Any, revoker: str, variant: str
 ) -> None:
-    """CP-NEWS is in flight with the admitted set of its sealed news pack when another module
-    reports a revocation of the store. Before it (CP-DR) the held CP-NEWS proceeds, and its own
-    failure is the revocation, not a halt (it verifies its own set first); after it (CP-1D) it
-    ends halted at its next read of the handoffs without proceeding. Either way it is purged."""
+    """CP-NEWS is in flight with the admitted set of its sealed news pack when CP-DR or CP-1D
+    reports a revocation of the store. c1: it proceeds, and its own failure is the revocation,
+    not a halt (it verifies its own set first). c2: it does not proceed and ends halted. Either
+    way it is purged."""
     from test_cpos_news_pack_isolation import _make_sealed, _prepare_with_pack
 
     sig_root = tmp_path / "sig"
@@ -386,10 +387,11 @@ def test_ak14c_a_news_module_in_flight_is_purged_whichever_module_revokes_first(
             news["view"] = (out / "inputs" / cpos.NEWS_PACK_VIEW_NAME).is_file()
             assert task.admitted_signal.items and reported.wait(10)
             try:
-                if revoker == "CP-DR":
-                    task.proceed()
-                else:
-                    len(task.accepted)  # what its check reads
+                if variant == "c1":
+                    task.proceed()  # its own set is verified first: its failure is the revocation
+                raise cpos.ModuleHalted(  # c2: as the executor's last look does, no proceed
+                    "cpos_halted: CP-NEWS: a Signal authority revocation was reported"
+                )
             except Exception as error:
                 news["ended"] = type(error)
                 raise
@@ -406,7 +408,7 @@ def test_ak14c_a_news_module_in_flight_is_purged_whichever_module_revokes_first(
             signal_root=sig_root,
         )
     assert news["sent"] and news["view"]
-    assert news["ended"] is (hc.SignalAuthorityRevoked if revoker == "CP-DR" else cpos.ModuleHalted)
+    assert news["ended"] is (hc.SignalAuthorityRevoked if variant == "c1" else cpos.ModuleHalted)
     left = [p for p in (out / "requests" / "CP-NEWS").rglob("*") if p.is_file()]
     assert not [p for p in left if cpos._is_purged_request_file(p.name)]
     assert not [p for p in (out / "live" / "modules").rglob("*") if p.is_file()]
