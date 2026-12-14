@@ -16,7 +16,7 @@ export const EVENT_HEADERS = [
   "Credit relevance",
 ];
 
-export const EVENT_LANES = ["Historical", "Scheduled", "Scenario", "User reminder"] as const;
+export const EVENT_LANES = ["Scheduled", "Historical", "Scenario", "User reminder"] as const;
 const DAY = 86_400_000;
 
 /** A day event is a point; one that only records a period keeps the period's width. */
@@ -55,7 +55,7 @@ export function recordedRange(events: { date: string; from: number; to: number }
 /** How a span is drawn, by recorded status category. */
 export const SPAN_STYLE: Record<(typeof EVENT_LANES)[number], string> = {
   Historical: "border-text-tertiary bg-surface-subtle",
-  Scheduled: "border-action bg-chart-1/50",
+  Scheduled: "border-action bg-pastel-blue-fill text-pastel-blue-ink",
   Scenario: "border-dashed border-action bg-surface-card",
   "User reminder": "border-action bg-surface-card",
 };
@@ -288,8 +288,8 @@ export function Legend({
             aria-pressed={!off}
             aria-label={`${lane}, ${String(count)} ${count === 1 ? "event" : "events"}`}
             className={cx(
-              "flex min-h-8 min-w-8 cursor-pointer items-center gap-1.5 rounded-ds-sm px-2 focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11 max-[480px]:min-w-11",
-              off ? "text-text-tertiary" : "text-text-secondary",
+              "flex min-h-8 min-w-8 cursor-pointer items-center gap-1.5 rounded-ds-xs border border-border-control px-2 text-text-small-strong focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11 max-[480px]:min-w-11",
+              off ? "bg-surface-card" : "bg-surface-selected",
             )}
             onClick={() => {
               onToggle(lane);
@@ -363,7 +363,7 @@ function YearStrip({
                     />
                   ))}
                 </div>
-                <span className="text-small tabular-nums text-text-secondary">{year}</span>
+                <span className="text-small tabular-nums text-text-small-strong">{year}</span>
               </div>
             </div>
           );
@@ -410,16 +410,18 @@ function EventRow({
       {...activeHandlers(onActive)}
     >
       <div className="flex items-center gap-2 @3xl:contents">
-        <span className="tabular-nums text-text-secondary">
+        <span className="tabular-nums text-text-small-strong">
           {eventDateLabel(event.date)} · {event.precision}
         </span>
-        <span className="flex items-center gap-1 self-center text-text-secondary @3xl:h-[22px] @3xl:self-start">
+        <span className="flex items-center gap-1 self-center text-text-small-strong @3xl:h-[22px] @3xl:self-start">
           <Mark category={event.category} />
           <span>{event.category}</span>
         </span>
       </div>
       <span className={cx("min-w-0 font-medium break-words", wide)}>{event.event}</span>
-      <span className={cx("min-w-0 break-words text-text-secondary", wide)}>{event.relevance}</span>
+      <span className={cx("min-w-0 wrap-anywhere text-text-small-strong", wide)}>
+        {event.relevance}
+      </span>
       <div
         className={cx(
           "flex flex-wrap items-center gap-5 @3xl:contents",
@@ -441,7 +443,10 @@ function EventRow({
       <div
         id={panelId}
         hidden={!open}
-        className={cx("grid gap-0.5 text-text-secondary @3xl:col-start-3 @3xl:col-end-[-1]", wide)}
+        className={cx(
+          "grid gap-0.5 text-text-small-strong @3xl:col-start-3 @3xl:col-end-[-1]",
+          wide,
+        )}
       >
         <p>{event.status}</p>
         <p>Published {eventDateLabel(event.published)}</p>
@@ -499,7 +504,7 @@ function EventDrawing({ events, evidenceInDrawer, rowDetail }: Drawing) {
           </Button>
         </div>
         {groups.length ? null : (
-          <p role="status" className="text-small text-text-secondary">
+          <p role="status" className="text-small text-text-small-strong">
             No categories are selected.
           </p>
         )}
