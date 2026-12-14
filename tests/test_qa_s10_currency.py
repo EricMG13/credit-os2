@@ -86,6 +86,7 @@ def test_a_bracketed_figure_gets_the_currency_message_not_the_brackets_one() -> 
         ("Revenue was $486 million.", column("US$m", "486")),
         ("Revenue was $486 million.", column("USD millions", "486")),
         ("Revenue was USD 486 million.", column("$m", "486")),
+        ("Revenue was $486 million.", column("CLP millions", "486")),
         ("Revenue was A$486 million.", column("Value", "AUD 486 million")),
         ("Revenue was 486 million.", column("USD millions", "486")),
         (REVENUE, column("Value", "486")),
@@ -142,3 +143,8 @@ def test_a_key_figure_in_another_currency_is_refused() -> None:
     assert key_figures("USD 486 million", cp1) == ()
     assert key_figures("$486 million", cp1) == ()
     assert key_figures("486 million", cp1) == ()
+
+
+def test_a_dollar_figure_is_refused_against_a_peso_header() -> None:
+    (issue,) = issues("Revenue was USD 486 million.", column("CLP millions", "486"))
+    assert "it holds that amount in CLP." in issue

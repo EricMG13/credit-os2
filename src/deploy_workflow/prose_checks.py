@@ -1677,8 +1677,9 @@ def _effective_unit(figure: _Figure) -> str | None:
     return figure.inferred_scale or figure.inferred_unit or figure.duration
 
 
-_DOLLARS = frozenset(
+_DOLLAR_SIGN = frozenset(
     {"USD", "AUD", "CAD", "HKD", "NZD", "SGD", "MXN", "BBD", "BMD", "BSD", "BZD", "BND"}
+    | {"ARS", "CLP", "COP", "CUP", "DOP", "UYU"}  # pesos are written with `$` too
     | {"FJD", "GYD", "JMD", "KYD", "LRD", "NAD", "SBD", "SRD", "TTD", "TWD", "XCD"}
 )
 
@@ -1687,7 +1688,7 @@ def _ccy_agree(written: str | None, held: str | None) -> bool:
     """Whether two currencies can be one: either unknown, the same, or a bare `$` and a dollar."""
     if written is None or held is None or written == held:
         return True
-    return (written == "$" and held in _DOLLARS) or (held == "$" and written in _DOLLARS)
+    return (written == "$" and held in _DOLLAR_SIGN) or (held == "$" and written in _DOLLAR_SIGN)
 
 
 def _exact_match(figure: _Figure, same: list[_Figure]) -> bool:
@@ -1792,16 +1793,17 @@ def _is_held(figure: _Figure, held: list[_Figure], allow_rounding: bool) -> bool
 
 def _currency_problem(figure: _Figure, apart: list[_Figure], allow_rounding: bool) -> str | None:
     """The refusal for a figure that the held figures of another currency would hold. A figure
-    alone in brackets counts as held without them when the brackets-message would be offered
-    (its currency is written outside them: `EUR (486) million`)."""
+    alone in brackets counts as held without them (`EUR (486) million`)."""
     bare = figure._replace(negative=False, bracketed=False)
-    unbracket = figure.bracketed and figure.currency is None
-    codes = dict.fromkeys(
-        h.ccy
-        for h in apart
-        if _is_held(figure, [h], allow_rounding)
-        or (unbracket and _is_held(bare, [h], allow_rounding))
-    )
+    by_currency: dict[str | None, list[_Figure]] = {}
+    for h in apart:
+        by_currency.setdefault(h.ccy, []).append(h)
+    codes = [
+        code
+        for code, group in by_currency.items()
+        if _is_held(figure, group, allow_rounding)
+        or (figure.bracketed and _is_held(bare, group, allow_rounding))
+    ]
     if not codes or figure.ccy is None:
         return None
     text = _example_amount(figure, [])
@@ -1843,14 +1845,15 @@ def _fidelity_problem(
     not 4.1%, 250 thousand is not 250 million; when `allow_rounding` is True, coarser display
     rounding and scale-equivalent currency shorthand match. A held figure of another known
     currency holds nothing (a bare `$` agrees with any dollar)."""
-    usable = [h for h in held if _ccy_agree(figure.ccy, h.ccy)]
+    known = figure.ccy is not None  # a figure with no currency agrees with every held figure
+    usable = [h for h in held if _ccy_agree(figure.ccy, h.ccy)] if known else held
     same = [h for h in held if h.number == figure.number]
     where = "elsewhere in the handoff (tables, calculations or other findings)"
     if _is_held(figure, usable, allow_rounding):
         return None
     if problem := _bracket_problem(figure, usable, allow_rounding):
         return problem
-    apart = [h for h in held if h not in usable]
+    apart = [h for h in held if not _ccy_agree(figure.ccy, h.ccy)] if known else []
     if apart and (problem := _currency_problem(figure, apart, allow_rounding)):
         return problem
     if not same:

@@ -76,12 +76,11 @@ def test_a_held_table_cell_with_a_bracketed_second_currency_is_as_on_main() -> N
     assert check("It reported EUR 9m.", "USD 10m (EUR 9m)") != ()
 
 
-def test_a_bracketed_amount_in_another_currency_gets_the_general_message() -> None:
-    issue = one("Revenue from the top programme (EUR 486 million) grew.", "USD 486 million")
-    assert MINUS_NOTE not in issue
-    assert "Other figures using those digits include 486 million." in issue
-    issue = one("Revenue from the top programme (EUR 486 million) grew.", "USD 486.2 million")
-    assert MINUS_NOTE not in issue
+def test_a_bracketed_amount_in_another_currency_gets_the_currency_message() -> None:
+    for cell in ("USD 486 million", "USD 486.2 million"):
+        issue = one("Revenue from the top programme (EUR 486 million) grew.", cell)
+        assert MINUS_NOTE not in issue
+        assert '"EUR 486 million" does not match the handoff: it holds that amount in USD.' in issue
 
 
 def test_a_refused_text_is_never_offered_back() -> None:
