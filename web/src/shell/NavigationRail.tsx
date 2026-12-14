@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import {
   BarChartSquare02,
   BookOpen01,
@@ -9,6 +10,7 @@ import {
   Signal01,
   UserCircle,
 } from "@untitledui/icons";
+import { motion, useReducedMotionConfig } from "motion/react";
 import {
   Button,
   Dialog,
@@ -18,6 +20,7 @@ import {
   RadioField,
   RadioGroup,
 } from "react-aria-components";
+import { ENVELOPE } from "@/motion/tokens";
 import { safeHref } from "../clean-sheet/CommandPalette";
 import type { Area } from "./Shell";
 import type { ThemeChoice } from "./theme";
@@ -53,17 +56,27 @@ export function railLinks(sections?: readonly Section[]) {
   };
 }
 
-function RailLinks({ items, current }: { items: readonly RailLink[]; current: Area | null }) {
+function RailLinks({
+  items,
+  current,
+  highlight,
+}: {
+  items: readonly RailLink[];
+  current: Area | null;
+  highlight: (key: string) => ReactNode;
+}) {
   return (
     <ul className="cs-rail-list">
       {items.map(({ area, label, href, icon: Icon }) => (
         <li key={area}>
           <a
             className="cs-rail-item"
+            data-rail-key={area}
             href={safeHref(href)}
             aria-label={label}
             aria-current={area === current ? "page" : undefined}
           >
+            {highlight(area)}
             <Icon aria-hidden className="size-5 shrink-0" />
             <span className="cs-rail-label">{label}</span>
           </a>
@@ -88,6 +101,7 @@ function AccountMenu({
   toggleDensity,
   theme,
   setTheme,
+  highlight,
 }: {
   account: ReactNode;
   open: boolean;
@@ -96,10 +110,12 @@ function AccountMenu({
   toggleDensity: () => void;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
+  highlight: ReactNode;
 }) {
   return (
     <DialogTrigger isOpen={open} onOpenChange={setOpen}>
-      <Button className="cs-rail-item" aria-label="Account menu">
+      <Button className="cs-rail-item" aria-label="Account menu" data-rail-key="account">
+        {highlight}
         <UserCircle aria-hidden className="size-5 shrink-0" />
         <span className="cs-rail-label">Account menu</span>
       </Button>
@@ -144,6 +160,11 @@ function AccountMenu({
   );
 }
 
+function railItemKey(target: EventTarget, rail: HTMLElement) {
+  const item = target instanceof Element ? target.closest<HTMLElement>("[data-rail-key]") : null;
+  return item && rail.contains(item) ? item.dataset.railKey : undefined;
+}
+
 export function NavigationRail({
   links,
   current,
@@ -168,10 +189,28 @@ export function NavigationRail({
   symbol: string;
 }) {
   const railId = useId();
+  const highlightId = useId();
+  const reduceMotion = useReducedMotionConfig();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [hoveredKey, setHoveredKey] = useState<string>();
+  const [focusedKey, setFocusedKey] = useState<string>();
   const [accountOpen, setAccountOpen] = useState(false);
   const expanded = pinned || hovered || focused || accountOpen;
+  const highlightedKey = hoveredKey ?? focusedKey;
+  const highlight = (key: string) =>
+    highlightedKey === key && (
+      <motion.span
+        aria-hidden="true"
+        data-motion
+        className="cs-rail-highlight"
+        layoutId={reduceMotion ? undefined : highlightId}
+        layoutDependency={highlightedKey}
+        initial={false}
+        transition={ENVELOPE}
+      />
+    );
+
   return (
     <nav
       aria-label="Areas"
@@ -179,30 +218,55 @@ export function NavigationRail({
       data-expanded={expanded}
       data-pinned={String(pinned)}
       onPointerEnter={(event) => {
-        if (event.pointerType !== "touch") setHovered(true);
+        if (event.pointerType === "touch" || hovered) return;
+        // Commit pointer changes before the browser paints the new :hover state.
+        flushSync(() => {
+          setHovered(true);
+        });
+      }}
+      onPointerOver={(event) => {
+        if (event.pointerType === "touch") return;
+        const key = railItemKey(event.target, event.currentTarget);
+        if (key === hoveredKey) return;
+        flushSync(() => {
+          setHoveredKey(key);
+        });
       }}
       onPointerLeave={() => {
-        setHovered(false);
+        if (!hovered && hoveredKey === undefined) return;
+        flushSync(() => {
+          setHovered(false);
+          setHoveredKey(undefined);
+        });
       }}
       onFocus={(event) => {
-        setFocused(event.target.matches(":focus-visible"));
+        const visible = event.target.matches(":focus-visible");
+        setFocused(visible);
+        setFocusedKey(visible ? railItemKey(event.target, event.currentTarget) : undefined);
+        // Keyboard focus takes over even if the pointer is still resting in the rail.
+        if (visible) setHoveredKey(undefined);
       }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setFocused(false);
+          setFocusedKey(undefined);
+        }
       }}
     >
       <div id={railId} className="cs-rail-content">
         <a
           className="cs-rail-item cs-rail-logo"
+          data-rail-key="home"
           href={safeHref("/coverage")}
           aria-label="Credit OS home"
         >
+          {highlight("home")}
           <img src={symbol} alt="" className="size-6 shrink-0" />
           <span className="cs-rail-label">Credit OS</span>
         </a>
-        <RailLinks items={links.primary} current={current} />
+        <RailLinks items={links.primary} current={current} highlight={highlight} />
         <div className="cs-rail-footer">
-          <RailLinks items={links.utilities} current={current} />
+          <RailLinks items={links.utilities} current={current} highlight={highlight} />
           <AccountMenu
             account={account}
             open={accountOpen}
@@ -211,17 +275,22 @@ export function NavigationRail({
             toggleDensity={toggleDensity}
             theme={theme}
             setTheme={setTheme}
+            highlight={highlight("account")}
           />
-          {links.admin.length > 0 && <RailLinks items={links.admin} current={current} />}
+          {links.admin.length > 0 && (
+            <RailLinks items={links.admin} current={current} highlight={highlight} />
+          )}
           <button
             type="button"
             className="cs-rail-item"
+            data-rail-key="pin"
             aria-label="Pin navigation"
             aria-controls={railId}
             aria-expanded={expanded}
             aria-pressed={pinned}
             onClick={togglePinned}
           >
+            {highlight("pin")}
             <Pin01 aria-hidden className="size-5 shrink-0" />
             <span className="cs-rail-label">Pin navigation</span>
           </button>
