@@ -317,7 +317,7 @@ export type QueryPayload = {
 export type CoverageApiError = { error: string; message: string; currentRevision?: string | null };
 
 type IssuerText = "runSector" | "composite" | "traceId";
-type RvText = "Loan Type" | "Asset Class" | "mid_3y_dm" | "mid_ytm";
+type RvText = "Loan Type" | "Loan Name" | "Asset Class" | "mid_3y_dm" | "mid_ytm";
 export type IssuerDetail = Omit<QueryRow, "tranches"> &
   Partial<Record<IssuerText, string | null>> & {
     taxonomy?: Partial<Record<"l1" | "l2" | "l3" | "sub_group" | "desk_group", string | null>>;

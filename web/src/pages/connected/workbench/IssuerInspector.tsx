@@ -48,7 +48,11 @@ const RATIOS: [string, string, string?][] = [
 ];
 type Tranche = NonNullable<IssuerDetail["tranches"]>[number];
 const tName = (r: Tranche) =>
-  w([r.rv?.["Loan Type"], r.assetClass, r.rv?.["Asset Class"]].map(s).find((v) => v.trim()));
+  w(
+    [r.rv?.["Loan Name"], r.rv?.["Loan Type"], r.assetClass, r.rv?.["Asset Class"]]
+      .map(s)
+      .find((v) => v.trim()),
+  );
 const cols: DataTableColumn<Tranche>[] = [
   { key: "assetClass", header: "Tranche", cell: tName },
   {
