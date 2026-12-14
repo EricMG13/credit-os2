@@ -606,7 +606,7 @@ function UnavailableHandoff({
           label="Statements and records"
           title="Statements and records"
         >
-          <p className="text-caption text-text-tertiary">No records in this run</p>
+          <p className="text-caption text-text-small-strong">No records in this run</p>
         </Tile>
       )}
       <NextModule next={next} href={moduleHref} wide={Boolean(slots)} />

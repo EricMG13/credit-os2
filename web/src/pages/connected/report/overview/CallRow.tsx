@@ -1,5 +1,5 @@
-import { ArrowRight, ClockRewind } from "@untitledui/icons";
-import type { ReactNode } from "react";
+import { ArrowRight, ChevronDown, ClockRewind } from "@untitledui/icons";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { ConfidenceGauge } from "@/components/kit/ConfidenceGauge";
 import { StatusBadge } from "@/components/status/StatusBadge";
@@ -52,7 +52,7 @@ type Said = Passage | PassageTable;
 
 function EvidenceLink({ href, children }: { href: string; children: string }) {
   return (
-    <Button className={LINK} href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
+    <Button className={LINK} href={href} color="link-color" size="sm" iconTrailing={ArrowRight}>
       {children}
     </Button>
   );
@@ -155,22 +155,61 @@ function pipelineModules(run: RowProps["run"], view: ReportView) {
 const stateWord = (entry: OutputEntry) =>
   entry.output.parseError ? "could not be read" : moduleState(entry).toLowerCase();
 
-/** How many modules ran, by the pipeline's count, and by name each one that was not delivered. */
-function moduleCount(run: RowProps["run"], view: ReportView) {
-  const all = pipelineModules(run, view);
-  if (all.length === 0) return "No module ran";
+function ModuleSummary({ run, view }: Pick<RowProps, "run" | "view">) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const modules = pipelineModules(run, view);
   const groups = new Map<string, string[]>();
-  for (const { name, entry } of all) {
+  for (const { name, entry } of modules) {
     const word = stateWord(entry);
-    groups.set(word, [...(groups.get(word) ?? []), name]);
+    const names = groups.get(word);
+    if (names) names.push(name);
+    else groups.set(word, [name]);
   }
-  const delivered = groups.get("delivered")?.length ?? 0;
-  const total = String(all.length);
-  if (delivered === all.length) return `${total} · all delivered`;
-  const others = [...groups]
-    .filter(([word]) => word !== "delivered")
-    .map(([word, names]) => `${word}: ${names.join(", ")}`);
-  return `${total} · ${[`${String(delivered)} delivered`, ...others].join("; ")}`;
+  const others = [...groups].filter(([word]) => word !== "delivered");
+  const total = String(modules.length);
+  if (others.length === 0) {
+    return (
+      <dl className="flex flex-wrap items-baseline gap-x-2">
+        <dt className="text-caption text-text-small-strong">Modules</dt>
+        <dd className="text-small text-text-primary">
+          {modules.length === 0 ? "No module ran" : `${total} · all delivered`}
+        </dd>
+      </dl>
+    );
+  }
+  const counts = [
+    total,
+    `${String(groups.get("delivered")?.length ?? 0)} delivered`,
+    ...others.map(
+      ([word, names]) => `${String(names.length)} ${word.replace("delivered with", "with")}`,
+    ),
+  ].join(" · ");
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        aria-controls={listId}
+        aria-expanded={expanded}
+        className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-xs text-left text-small text-text-link outline-focus-ring hover:underline focus-visible:outline-2 max-[480px]:min-h-11"
+        onClick={() => {
+          setExpanded((open) => !open);
+        }}
+      >
+        <span className="font-medium">Modules</span>
+        <span className="tabular-nums">{counts}</span>
+        <ChevronDown
+          aria-hidden="true"
+          className={cx("size-4 shrink-0", expanded && "rotate-180")}
+        />
+      </button>
+      <ul id={listId} hidden={!expanded} className="space-y-1 text-small text-text-small-strong">
+        {others.map(([word, names]) => (
+          <li key={word} className="first-letter:uppercase">{`${word}: ${names.join(", ")}`}</li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 const LINK_CLASS = "inline-flex min-h-8 items-center max-[480px]:min-h-11";
@@ -182,12 +221,7 @@ const LINK_CLASS = "inline-flex min-h-8 items-center max-[480px]:min-h-11";
 function RunFacts({ run, view }: Pick<RowProps, "run" | "view">) {
   return (
     <div className="mt-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-border-hairline pt-4">
-      <dl>
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <dt className="text-caption text-text-small-strong">Modules</dt>
-          <dd className="text-small wrap-anywhere text-text-primary">{moduleCount(run, view)}</dd>
-        </div>
-      </dl>
+      <ModuleSummary run={run} view={view} />
       <nav aria-label="On this page" className="flex flex-wrap gap-x-5 text-small">
         <LimitationsLink run={run} view={view} />
         <TextLink className={LINK_CLASS} href="#overview/dates">
@@ -199,7 +233,7 @@ function RunFacts({ run, view }: Pick<RowProps, "run" | "view">) {
 }
 
 /** A target-sized link inside a tile: 32 px, 44 px on a phone. */
-const LINK = "min-h-8 max-[480px]:min-h-11";
+const LINK = LINK_CLASS;
 
 /** A pointer row of the trust column: what this page leaves to another page, and the way there. */
 const POINTER = "flex min-w-0 flex-col gap-2 px-5 py-4 sm:px-6";
@@ -225,9 +259,13 @@ function Decisions({ run, decisions }: { run: RowProps["run"]; decisions: Action
   return (
     <dl aria-label="Decisions" className="flex flex-col gap-2 border-t border-border-hairline pt-3">
       {decisions.map(({ module, label, status, reason, owner }) => (
-        <div data-trace-item key={module} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div
+          data-trace-item
+          key={module}
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 sm:grid-cols-[11rem_minmax(0,1fr)_auto]"
+        >
           <dt className="text-small font-medium text-text-primary">{label}</dt>
-          <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <dd className="col-start-1 row-start-2 flex min-w-0 flex-col items-start sm:col-start-2 sm:row-start-1">
             {status === "withheld" ? (
               <span className="text-small text-text-small-strong">{`Withheld: ${reason}`}</span>
             ) : status === "not shown" ? (
@@ -242,7 +280,7 @@ function Decisions({ run, decisions }: { run: RowProps["run"]; decisions: Action
             )}
           </dd>
           {owner && (
-            <dd>
+            <dd className="col-start-2 row-start-1 sm:col-start-3">
               <PublishedSource
                 href={evidenceHref(run.folder, evidenceToken({ output: owner }))}
                 name={label.toLowerCase()}
@@ -517,7 +555,7 @@ function ClearanceTile({ view }: Pick<RowProps, "view">) {
       <div>
         <Button
           className={LINK}
-          color="link-gray"
+          color="link-color"
           size="sm"
           href="#modules/CP-5"
           iconTrailing={ArrowRight}
@@ -563,7 +601,7 @@ function ChangesTile(props: RowProps) {
       <div>
         <Button
           className={LINK}
-          color="link-gray"
+          color="link-color"
           size="sm"
           href="#changes"
           iconTrailing={ArrowRight}

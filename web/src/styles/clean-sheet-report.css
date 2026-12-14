@@ -184,11 +184,35 @@
   gap: var(--cs-gap-card);
 }
 
+/* Five gauges fit as one row or as three above two equal-width tiles. */
+@container (width >= 34rem) and (width < 56rem) {
+  .cs-credit-gauges:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .cs-credit-gauges:has(> :nth-child(5):last-child) > * {
+    grid-column: span 2;
+  }
+
+  .cs-credit-gauges:has(> :nth-child(5):last-child) > :nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
+@container (width >= 56rem) {
+  .cs-credit-gauges:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
 @layer utilities {
   .cs-root .cs-report-chip {
-    border-color: var(--cs-border);
-    background-color: var(--cs-surface-muted);
     color: var(--color-text-small-strong);
+  }
+
+  .cs-root li + .cs-report-chip::before {
+    margin-inline-end: 0.5rem;
+    content: "·" / "";
   }
 
   .cs-root .cs-report-tile {
@@ -211,7 +235,10 @@
   .cs-root .cs-report-tile[data-tone="counter"] {
     background-color: var(--cs-surface-well);
     border-color: var(--cs-border);
-    border-left: 3px solid var(--cs-ink-secondary);
+    background-image: linear-gradient(var(--cs-ink-secondary), var(--cs-ink-secondary));
+    background-repeat: no-repeat;
+    background-position: left center;
+    background-size: 3px calc(100% - var(--cs-radius-card) * 2);
   }
 
   .cs-root .cs-report-tile[data-tone="gap"] {

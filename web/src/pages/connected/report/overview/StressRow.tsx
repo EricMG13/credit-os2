@@ -1,4 +1,6 @@
-import { Fragment, useId } from "react";
+import { ChevronDown } from "@untitledui/icons";
+import { Fragment, useId, useState } from "react";
+import { cx } from "@/utils/cx";
 import {
   FORECAST_INPUTS,
   evidencePath,
@@ -176,7 +178,7 @@ function PanelAxis({ layout, bottom }: { layout: PanelLayout & { x: number }; bo
           y={bottom + 16}
           textAnchor="middle"
           fontSize={TEXT}
-          className="fill-text-tertiary font-mono"
+          className="fill-text-small-strong font-mono"
         >
           {tick.label}
         </text>
@@ -202,7 +204,7 @@ function PanelBars({
   const bottom = head + panel.cells.length * height;
   return (
     <g data-panel={panel.measure}>
-      <Lines lines={layout.head} x={x} y={14} className="fill-text-tertiary font-body" />
+      <Lines lines={layout.head} x={x} y={14} className="fill-text-small-strong font-body" />
       <PanelAxis layout={layout} bottom={bottom} />
       <line x1={x + zero} y1={head} x2={x + zero} y2={bottom} className="stroke-connector" />
       {panel.cells.map((cell, row) => {
@@ -382,7 +384,12 @@ function PathChart({ path }: { path: Path }) {
                 y2={tick.y}
                 className="stroke-border-hairline"
               />
-              <text x="0" y={tick.y + 4} fontSize={TEXT} className="fill-text-tertiary font-mono">
+              <text
+                x="0"
+                y={tick.y + 4}
+                fontSize={TEXT}
+                className="fill-text-small-strong font-mono"
+              >
                 {tick.label}x
               </text>
             </Fragment>
@@ -479,7 +486,7 @@ function PathChart({ path }: { path: Path }) {
               y={PATH.height - 10}
               textAnchor="middle"
               fontSize={TEXT}
-              className="fill-text-tertiary font-body"
+              className="fill-text-small-strong font-body"
             >
               {period}
             </text>
@@ -496,15 +503,40 @@ function PathHeadline({ path }: { path: Path }) {
   const last = [...(base?.points ?? [])].reverse().find((point) => point.value !== null);
   if (!base || !last)
     return path.unbased ? (
-      <span className="text-small text-text-secondary">{path.unbased}</span>
+      <span className="text-small text-text-small-strong">{path.unbased}</span>
     ) : null;
   return (
     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
       {/* A supporting figure: two steps under the headline figures, three under the call. */}
       <Figure className="text-h2">{last.display}</Figure>
-      <span className="text-small text-text-secondary">
+      <span className="text-small text-text-small-strong">
         {base.group}, by {last.period}
       </span>
+    </div>
+  );
+}
+
+function ForwardNotes({ notes, href }: { notes: Note[]; href: NoteHref }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!notes.length) return null;
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-xs text-caption font-medium text-text-link outline-focus-ring hover:underline focus-visible:outline-2"
+        onClick={() => {
+          setOpen((expanded) => !expanded);
+        }}
+      >
+        Model limitations
+        <ChevronDown aria-hidden="true" className={cx("size-4", open && "rotate-180")} />
+      </button>
+      <div id={id} hidden={!open}>
+        <ReasonNotes notes={notes} href={href} />
+      </div>
     </div>
   );
 }
@@ -543,7 +575,8 @@ function ForwardPath({ path, href }: { path: Path; href: NoteHref }) {
           </Key>
         ))}
       </div>
-      <ReasonNotes notes={[...gaps, ...unplotted, ...plainNotes(path.limits)]} href={href} />
+      <ReasonNotes notes={[...gaps, ...unplotted]} href={href} />
+      <ForwardNotes notes={plainNotes(path.limits)} href={href} />
     </>
   );
 }
