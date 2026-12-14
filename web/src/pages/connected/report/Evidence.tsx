@@ -1,5 +1,6 @@
 import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
+import { ReadingProgress } from "@/components/kit/ReadingProgress";
 import { Segmented } from "@/components/kit/Segmented";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
@@ -848,6 +849,7 @@ export function ReportEvidence(props: EvidenceProps) {
 
   return (
     <div className="cs-mod-frame grid min-w-0 gap-5">
+      <ReadingProgress />
       <EvidenceNavigation
         modules={modules}
         tab={tab}
