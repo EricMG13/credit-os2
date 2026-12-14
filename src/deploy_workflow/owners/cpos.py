@@ -1557,17 +1557,12 @@ class _ModuleLoop:
         with board:
             self._start(board, pool, width)
 
-    def _has_slot(self, module_id: str, width: int | None) -> bool:
-        from deploy_workflow.model.handoff import HandoffExecutor
-
-        running = [m for m, (_, future) in self.flights.items() if not future.done()]
-        if width is not None and len(running) >= width:
-            return False
-        if running and isinstance(self.execute, HandoffExecutor):
-            return self.execute.can_overlap(
-                [*running, module_id], self.request.run.case_kind, self.request.max_attempts
-            )
-        return True  # the first module uses ordinary per-call reservation
+    def _has_slot(self, width: int | None) -> bool:
+        """Room for one more module: the unfinished ones stay under the width (None: no limit).
+        Cost does not decide it; each call reserves under the cap on its own."""
+        return (
+            width is None or sum(not future.done() for _, future in self.flights.values()) < width
+        )
 
     def _start(self, board: _Board, pool: _Threads, width: int | None) -> None:
         """``_take_off`` with the board held."""
@@ -1579,7 +1574,7 @@ class _ModuleLoop:
                 return
             if not self.producers[module_id] <= self.handoffs.keys():
                 continue
-            if not self._has_slot(module_id, width):
+            if not self._has_slot(width):
                 return
             try:
                 task = self._dispatch(

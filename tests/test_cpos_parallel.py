@@ -17,7 +17,7 @@ import threading
 import time
 import warnings
 from datetime import datetime
-from decimal import Decimal, localcontext
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Self
@@ -1780,23 +1780,30 @@ def test_a_stopped_budget_releases_a_reserved_unsent_call(
 def test_a_cap_stop_is_capped_at_every_width_with_the_same_modules_accepted(case, width):
     """Each call is billed 0.10 and holds 7.17 against a cap of 7.40: CP-0, CP-1 and CP-1A fit
     (0.20 spent + 7.17), CP-DR does not (0.30 + 7.17). At width 2 there is room
-    for one module at a time. Both runs stop at the same module, as `capped`."""
+    for one module at a time. Both runs stop as `capped`. CP-0, CP-1 and CP-1A are the modules
+    accepted at width 1 only: with the cost gate gone, which modules are accepted before the cap
+    depends on how the two modules' reservations interleave."""
     name = f"capped-{width}"
     out, executor, error = _priced_run(case, name, width, None, cap="7.40")
     assert isinstance(error, BudgetExhausted) and stop_reason(error) == "budget"
     assert _status(case, name) == ("capped", "stopped at the cap")
-    assert case.events(name, "module_accepted") == ["CP-0", "CP-1", "CP-1A"]
+    if width == 1:
+        assert case.events(name, "module_accepted") == ["CP-0", "CP-1", "CP-1A"]
     assert executor.budget.spent == Decimal("0.30") and executor.budget.reserved == 0
     assert len((out / "live" / "calls.jsonl").read_text().splitlines()) == 3  # none past the cap
 
 
 @pytest.mark.parametrize("width", [1, 2])
-def test_a_later_module_cannot_consume_an_earlier_modules_second_turn(case, monkeypatch, width):
+def test_a_second_turn_that_no_longer_fits_stops_the_run_at_the_cap(case, monkeypatch, width):
+    """Width 1 runs CP-1's two turns before CP-1A, so all three modules are accepted. At width 2
+    CP-1A settles first and CP-1's second turn no longer fits, so the run stops at the cap with
+    fewer modules accepted, as D1046 (SW-8) accepts; the cap is never passed."""
     from deploy_workflow.owners import cpos
 
     name = f"second-turn-{width}"
     decided = threading.Event()
     overlapping = False
+    committed = []
     take_off = cpos._ModuleLoop._take_off
 
     def after_starts(loop, board, pool, count):
@@ -1809,19 +1816,29 @@ def test_a_later_module_cannot_consume_an_earlier_modules_second_turn(case, monk
     monkeypatch.setattr(cpos._ModuleLoop, "_take_off", after_starts)
 
     def hook(adapter, module, index, good):
+        budget = adapter.executor.budget
+        committed.append(budget.spent + budget.reserved)
         if module == "CP-1" and index == 0:
             if width == 2:
                 assert decided.wait(WAIT)
-                if overlapping:
-                    _until(lambda: adapter.executor.budget.spent >= 7, "CP-1A's settlement")
+                assert overlapping  # the cost gate is gone: CP-1A flies beside CP-1
+                _until(lambda: adapter.executor.budget.spent >= 7, "CP-1A's settlement")
             return Priced.reply(None, "1.00")
         return Priced.reply(good, "7.00" if module == "CP-1A" else "0.10")
 
     _, executor, error = _priced_run(case, name, width, hook, cap="15")
     assert isinstance(error, BudgetExhausted)
-    assert case.events(name, "module_accepted") == ["CP-0", "CP-1", "CP-1A"]
-    assert executor.budget.spent == Decimal("8.20")
-    assert executor.adapter.calls == [("CP-0", 0), ("CP-1", 0), ("CP-1", 1), ("CP-1A", 0)]
+    assert all(amount <= 15 for amount in committed)
+    assert executor.budget.spent + executor.budget.reserved <= 15
+    if width == 1:
+        assert case.events(name, "module_accepted") == ["CP-0", "CP-1", "CP-1A"]
+        assert executor.budget.spent == Decimal("8.20")
+        assert executor.adapter.calls == [("CP-0", 0), ("CP-1", 0), ("CP-1", 1), ("CP-1A", 0)]
+    else:
+        assert stop_reason(error) == "budget"
+        assert case.events(name, "module_accepted") == ["CP-0"]
+        assert executor.budget.spent == Decimal("8.10") and executor.budget.reserved == 0
+        assert sorted(executor.adapter.calls) == [("CP-0", 0), ("CP-1", 0), ("CP-1A", 0)]
 
 
 def test_admission_and_every_worker_share_the_budget_reloaded_before_dispatch(case, monkeypatch):
@@ -1851,59 +1868,38 @@ def test_admission_and_every_worker_share_the_budget_reloaded_before_dispatch(ca
     case.run(name, executor, 2)
     assert first == [(executor.budget, Decimal(12))]
     events = [(e["event"], e.get("module")) for e in read_events(case.root / name / EVENTS)]
-    assert events.index(("module_accepted", "CP-1")) < events.index(("module_started", "CP-1A"))
+    assert ("module_started", "CP-1A") in events  # the cost gate no longer holds it back
 
 
-@pytest.mark.parametrize(
-    ("config", "case_kind", "cap", "funded"),
-    [
-        ("sol-medium", "public", "44.55999999999999999999999999999", False),
-        ("sol-medium", "private", "44.56", True),
-        ("sol-medium", "synthetic", "43.92", True),
-        ("copilot-opus-medium", "private", "1000000000", False),
-    ],
-)
-def test_overlap_prices_all_attempts_and_searches_and_requires_a_context_ceiling(
-    tmp_path, config, case_kind, cap, funded
-):
-    adapter = Priced(None)
+@pytest.mark.parametrize("config", ["copilot-sol-medium", "copilot-opus-medium"])
+def test_a_second_module_starts_whatever_the_route_would_cost(case, config):
+    """AK-4, rule R4: the cost gate is gone. Under a cap of USD 25 and 32 turns a module's whole
+    bound exceeds the cap on Sol and has no context ceiling on Opus, and CP-1A still starts
+    while CP-1 is unfinished: each call reserves under the cap on its own."""
+    assert not hasattr(HandoffExecutor, "can_overlap")
+    name = f"no-cost-gate-{config}"
+    started = threading.Event()
+
+    def hook(adapter, module, index, good):
+        if module == "CP-1A":
+            started.set()
+        elif module == "CP-1" and index == 0:
+            assert started.wait(WAIT), "CP-1A did not start while CP-1 was unfinished"
+
+    adapter = Priced(case, hook)
     adapter.config_id = config
-    executor = HandoffExecutor(
-        tmp_path,
+    out = case.root / name
+    executor = adapter.executor = HandoffExecutor(
+        out / "live",
         adapter=adapter,
-        cap_usd=Decimal(cap),
-        check=lambda *_: (),
-        max_turns=2,
-        web_search=config == "sol-medium",
+        cap_usd=Decimal(25),
+        check=case.check,
+        events=out,
+        max_turns=32,
     )
-    # Two turns in each of two attempts per module, at 5.49 each on Sol.
-    # Public/private CP-DR can also use 16 hosted searches per turn at 0.01 each.
-    with executor.shared_budget():
-        assert executor.can_overlap(("CP-1", "CP-DR"), case_kind, 2) is funded
-
-
-def test_overlap_defers_when_money_would_round(tmp_path):
-    adapter = Priced(None)
-    adapter.config_id = "sol-medium"
-    executor = HandoffExecutor(
-        tmp_path,
-        adapter=adapter,
-        cap_usd=Decimal("44.20"),
-        check=lambda *_: (),
-        max_turns=2,
-        web_search=True,
-    )
-    with executor.shared_budget():
-        with localcontext(prec=2):
-            # Full exposure is 44.56. An ambient two-digit price calculation admits both.
-            assert not executor.can_overlap(("CP-1", "CP-DR"), "public", 2)
-        executor.budget.reserve("prior", Decimal(1), config_id=adapter.config_id)
-        executor.budget.settle("prior", Decimal("1e-119"))
-        # The combined bound needs 121 significant digits with settled spend. A serial
-        # reservation fits at the ledger's 120-digit precision.
-        assert not executor.can_overlap(("CP-1", "CP-DR"), "public", 1)
-        executor.budget.reserve("one-call", Decimal("5.49"), config_id=adapter.config_id)
-        executor.budget.release("one-call")
+    case.run(name, executor, 2)
+    events = [(e["event"], e.get("module")) for e in read_events(out / EVENTS)]
+    assert events.index(("module_started", "CP-1A")) < events.index(("module_accepted", "CP-1"))
 
 
 NOT_SENT = AdapterReply("not_sent", None, None, None, "RateLimited", None, 1, 2, message="429")

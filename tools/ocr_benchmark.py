@@ -538,7 +538,7 @@ def _run_p2_variant(
     config_id: str,
     width: int,
     barrier: threading.Barrier | None = None,
-) -> tuple[Path, bool, dict[str, bytes]]:
+) -> tuple[Path, dict[str, bytes]]:
     context_path = ws_root / "context.json"
     sources_dir = ws_root / "sources"
     run_dir = ws_root / name
@@ -568,7 +568,6 @@ def _run_p2_variant(
         max_turns=32,
         events=run_dir,
     )
-    overlap_allowed = executor.can_overlap(["CP-1", "CP-1A"], "synthetic", 1)
     cpos.run_handoffs(
         synth_manifest,
         run_dir,
@@ -581,7 +580,7 @@ def _run_p2_variant(
     for mod in _P2_MODULES:
         files = sorted((run_dir / "requests" / mod).glob("*/*.response.md"))
         accepted[mod] = files[-1].read_bytes()
-    return run_dir, overlap_allowed, accepted
+    return run_dir, accepted
 
 
 def verify_priority2_parallel(out_dir: Path) -> dict[str, Any]:
@@ -591,24 +590,9 @@ def verify_priority2_parallel(out_dir: Path) -> dict[str, Any]:
         shutil.rmtree(p2_root)
     _write_p2_workspace(p2_root)
 
-    sol_dir, sol_overlap, _ = _run_p2_variant(p2_root, "sol-w2", "copilot-sol-medium", 2)
-    if sol_overlap:
-        raise AssertionError("copilot-sol-medium under $25 cap must return can_overlap=False")
-    sol_events = [(e["event"], e.get("module")) for e in read_events(sol_dir / EVENTS)]
-    if sol_events.index(("module_accepted", "CP-1")) >= sol_events.index(
-        ("module_started", "CP-1A")
-    ):
-        raise AssertionError("copilot-sol-medium width=2 did not fall back to serial order")
-
-    luna1_dir, luna1_overlap, luna1_bytes = _run_p2_variant(
-        p2_root, "luna-w1", "copilot-luna-xhigh", 1
-    )
+    luna1_dir, luna1_bytes = _run_p2_variant(p2_root, "luna-w1", "copilot-luna-xhigh", 1)
     barrier = threading.Barrier(2, timeout=15)
-    luna2_dir, luna2_overlap, luna2_bytes = _run_p2_variant(
-        p2_root, "luna-w2", "copilot-luna-xhigh", 2, barrier
-    )
-    if not luna1_overlap or not luna2_overlap:
-        raise AssertionError("copilot-luna-xhigh under $25 cap must return can_overlap=True")
+    luna2_dir, luna2_bytes = _run_p2_variant(p2_root, "luna-w2", "copilot-luna-xhigh", 2, barrier)
     if luna1_bytes != luna2_bytes:
         raise AssertionError("width=1 and width=2 produced differing accepted handoff bytes")
 
@@ -638,9 +622,6 @@ def verify_priority2_parallel(out_dir: Path) -> dict[str, Any]:
         else None
     )
     return {
-        "sol_medium_can_overlap": sol_overlap,
-        "sol_medium_serial_verified": True,
-        "luna_xhigh_can_overlap": luna2_overlap,
         "luna_xhigh_modules_at_once": launch_evt.get("modules_at_once"),
         "luna_xhigh_overlap_verified": True,
         "width1_vs_width2_byte_identical": True,

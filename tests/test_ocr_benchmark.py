@@ -695,9 +695,6 @@ def test_priority1_and_option1_staging_and_priority2_offline(tmp_path: Path) -> 
 
     # 3. Priority 2 offline verification
     p2 = verify_priority2_parallel(tmp_path / "p2_out")
-    assert p2["sol_medium_can_overlap"] is False
-    assert p2["sol_medium_serial_verified"] is True
-    assert p2["luna_xhigh_can_overlap"] is True
     assert p2["luna_xhigh_modules_at_once"] == 2
     assert p2["luna_xhigh_overlap_verified"] is True
     assert p2["width1_vs_width2_byte_identical"] is True

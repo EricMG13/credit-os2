@@ -74,7 +74,7 @@ from deploy_workflow.intel.leak_guard import (
     contains_protected_prose,
 )
 from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
-from deploy_workflow.model.budget import Budget, BudgetError, OverrunStop, exact_multiply, exact_sum
+from deploy_workflow.model.budget import Budget, OverrunStop, exact_sum
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.copilot import prompt_bytes_within, prompt_tokens_estimate
 from deploy_workflow.model.handoff_transport import compact_index, read_handoff
@@ -3240,29 +3240,6 @@ class HandoffExecutor:
             yield
         finally:
             self._leave()
-
-    def can_overlap(self, modules: Sequence[str], case_kind: str, max_attempts: int) -> bool:
-        """Whether settled spend leaves room for every turn of every listed module.
-        Call under shared_budget, with unfinished modules and the proposed start included."""
-        config = self.adapter.config_id
-        if price_of(config).reservation_context_tokens is None:
-            return False
-        # Every supported request on this route holds the whole context, including its framing.
-        # Count full module bounds even for workers that have already settled some turns.
-        turns = self.max_turns * max_attempts
-        searching = sum(
-            web_search_offered(self.web_search, module, case_kind) for module in modules
-        )
-        try:
-            with localcontext() as context:
-                context.traps[Inexact] = True
-                hold = handoff_reservation_usd(config, 0, self.max_output_tokens)
-                searches = web_search_usd(searching * turns * WEB_SEARCH_CALLS_PER_TURN)
-            tokens = exact_multiply(hold, Decimal(turns * len(modules)))
-            return exact_sum((self.budget.spent, tokens, searches)) <= self.budget.cap_usd
-        except (BudgetError, DecimalException):
-            # No exact combined bound. Each serial reservation still decides on its own merits.
-            return False
 
     def _enter(self) -> None:
         """Acquire the writer lock and reload on first entry. Overlapping users share both."""
