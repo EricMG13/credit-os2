@@ -66,7 +66,7 @@ async function openPalette(query: string) {
   await screen.findByRole("navigation", { name: "Report sections" });
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Search issuers, watchlists, or metrics…, open command palette",
+      name: "Search, open command palette",
     }),
   );
   const palette = screen.getByRole("dialog", { name: "Command palette" });

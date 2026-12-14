@@ -112,7 +112,7 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full Screener →</LinkBtn>}
+          {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full screener →</LinkBtn>}
           <Button
             size="sm"
             color="tertiary"
@@ -133,7 +133,10 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
         {...scrollRegion(true, "Scope summary table")}
         hidden={collapsed}
       >
-        <table className="cs-cov-table tabular-nums" aria-label="Monitor Summary Table">
+        <table
+          className="cs-cov-table cs-cov-summary tabular-nums"
+          aria-label="Monitor Summary Table"
+        >
           <thead>
             <tr>
               {SUMMARY_GROUPS.map(([t, s]) => (
@@ -159,13 +162,15 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
                 aria-current={row.key === issuer || undefined}
               >
                 <td>
-                  <input
-                    aria-label={`Select ${written(row.name)}`}
-                    type="checkbox"
-                    className="size-4 accent-current"
-                    checked={selected.has(row.key)}
-                    onChange={toggleRow.bind(null, row.key)}
-                  />
+                  <label className="inline-flex size-8 cursor-pointer items-center justify-center">
+                    <span className="sr-only">Select {written(row.name)}</span>
+                    <input
+                      type="checkbox"
+                      className="size-4 cursor-pointer accent-current"
+                      checked={selected.has(row.key)}
+                      onChange={toggleRow.bind(null, row.key)}
+                    />
+                  </label>
                 </td>
                 <th scope="row" className="wrap-anywhere whitespace-normal">
                   <span className="inline-flex flex-wrap items-center gap-1">
@@ -198,7 +203,9 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
                 <th scope="row" colSpan={4}>
                   Cohort median · computed · n = {stats.count}
                 </th>
-                <td>{serviceText(displayNumber(stats.median, "x", "grid"))}</td>
+                <td className="px-3 text-right">
+                  {serviceText(displayNumber(stats.median, "x", "grid"))}
+                </td>
                 <td colSpan={showRec ? 4 : 3} />
               </tr>
             </tfoot>

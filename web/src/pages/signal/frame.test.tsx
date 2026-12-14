@@ -260,15 +260,23 @@ describe("the Signal frame", () => {
     expect(channels().className).not.toMatch(/border-r|shadow/);
   });
 
-  it("marks the current item with the accent tint and edge, and no other", () => {
+  it("marks only the current item with a soft selection tint and edge", () => {
     show("/signal/main/feed/for-you");
     const row = (name: string) =>
       within(channels()).getByRole("link", { name }).closest("li") as HTMLElement;
-    expect(row("For you").className.split(" ")).toEqual(
-      expect.arrayContaining(["border-action", "bg-surface-selected", "text-text-link"]),
-    );
+    expect(row("For you")).toHaveClass("border-action-subtle-hover", "bg-surface-selected");
+    expect(row("For you")).not.toHaveClass("border-action");
     expect(row("Latest").className).toContain("border-transparent");
     expect(row("Latest").className).not.toContain("bg-surface-selected");
+    const mark = row("For you").querySelector("[data-current-mark]");
+    expect(mark).not.toBeNull();
+    expect(mark).toHaveClass(
+      "bg-pastel-blue-ink",
+      "forced-colors:bg-[Highlight]",
+      "forced-colors:[forced-color-adjust:none]",
+    );
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(row("Latest").querySelector("[data-current-mark]")).toBeNull();
   });
 
   it("draws a count in the mono face with tabular numerals", () => {
@@ -277,6 +285,18 @@ describe("the Signal frame", () => {
     expect(count.className.split(" ")).toEqual(
       expect.arrayContaining(["font-mono", "tabular-nums", "text-caption"]),
     );
+  });
+
+  it("styles rail headings with the caption utilities alone", () => {
+    show("/signal/main/feed/for-you");
+    const headings = within(channels()).getAllByRole("heading", {
+      level: 2,
+      name: /^(Topics|Issuers|Groups|Digests)$/u,
+    });
+    for (const heading of headings) {
+      expect(heading).toHaveClass("text-caption", "text-text-small-strong");
+      expect(heading).not.toHaveClass("cs-sig-rail-kicker");
+    }
   });
 
   it("makes every control in the frame a 44px target on a phone", () => {

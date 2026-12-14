@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { StatusShape } from "@/components/status/shapes";
-import { TextLink } from "../run/TextLink";
+import { cx } from "@/utils/cx";
+import { TextLink, textLinkClass } from "../run/TextLink";
 import {
   moduleName,
   pathwayName,
@@ -310,9 +311,9 @@ export function CompletedRow({ report }: { report: CompletedReport }) {
   return (
     <li
       data-run-path={runPath(report)}
-      className={`${ROW} md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.6fr)_auto] md:items-center`}
+      className={`${ROW} grid-cols-2 items-start md:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto]`}
     >
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="col-span-2 flex min-w-0 flex-col gap-1 md:col-span-1">
         <TextLink
           href={`/report/${encodeURIComponent(report.id)}`}
           className="min-h-8 items-center whitespace-normal wrap-break-word max-[480px]:min-h-11"
@@ -320,28 +321,41 @@ export function CompletedRow({ report }: { report: CompletedReport }) {
           {report.issuer || "Issuer not named"}
         </TextLink>
         {summaryNotes.length > 0 && (
-          <p className="reading-copy max-w-prose text-caption text-text-secondary">
+          <p className="reading-copy max-w-prose text-caption text-text-small-strong">
             {`${summaryNotes.join("; ")}.`}
           </p>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <StatusBadge set="Module state" state={hasGaps ? "Delivered with gaps" : "Delivered"} />
-        <Badge color="gray">{pathwayName(report.pathway)}</Badge>
+      <div className="flex min-h-8 min-w-0 items-center">
+        <StatusBadge
+          set="Module state"
+          state={hasGaps ? "Delivered with gaps" : "Delivered"}
+          className="max-w-full whitespace-normal"
+        />
+      </div>
+      <span className="flex min-h-8 min-w-0 items-center text-small wrap-anywhere text-text-small-strong">
+        {pathwayName(report.pathway)}
+      </span>
+      <div className="flex min-h-8 min-w-0 items-center">
         {report.asOf && (
-          <span className="text-caption text-text-tertiary">
-            As of <time className="tabular-nums">{shortAsOfDate(report.asOf)}</time>
+          <span className="text-caption wrap-anywhere text-text-small-strong">
+            As of{" "}
+            <time className="tabular-nums" dateTime={report.asOf}>
+              {shortAsOfDate(report.asOf)}
+            </time>
           </span>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 md:justify-end">
-        <TextLink
-          href={runPath(report)}
-          className="min-h-8 items-center font-normal text-text-secondary max-[480px]:min-h-11"
-        >
-          Run details
-        </TextLink>
-      </div>
+      <a
+        href={runPath(report)}
+        className={cx(
+          textLinkClass(),
+          "min-h-8 items-center gap-1.5 justify-self-start font-medium text-pastel-blue-ink whitespace-nowrap max-[480px]:min-h-11 md:justify-self-end",
+        )}
+      >
+        <span data-text>Run details</span>
+        <span aria-hidden="true">→</span>
+      </a>
     </li>
   );
 }

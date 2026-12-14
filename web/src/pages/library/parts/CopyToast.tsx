@@ -1,5 +1,14 @@
+import {
+  AnimatePresence,
+  MotionConfigContext,
+  MotionGlobalConfig,
+  motion,
+  useIsPresent,
+} from "motion/react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { StatusShape } from "@/components/status/shapes";
+import { mountInitial } from "@/motion/mountInitial";
+import { ENVELOPE, SPRING } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 
 /** How long the toast stays: one timer, started by the copy and cleared when the page leaves. */
@@ -22,14 +31,21 @@ export function useCopy(): Copy {
   return copy;
 }
 
-/** The toast: success in the status form, a failure in the error form; static, nothing moves. */
 function Toast({ outcome }: { outcome: Outcome }) {
+  const present = useIsPresent();
   const tone = outcome.ok
     ? "border-success-edge bg-success-fill text-success-text"
     : "border-error-edge bg-error-fill text-error-text";
   return (
-    <div
-      role={outcome.ok ? "status" : "alert"}
+    <motion.div
+      role={present ? (outcome.ok ? "status" : "alert") : undefined}
+      aria-hidden={!present || undefined}
+      inert={!present}
+      data-motion={present ? "" : "leaving"}
+      initial={mountInitial({ opacity: 0 })}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, transition: SPRING }}
+      transition={ENVELOPE}
       className={cx(
         "fixed right-4 bottom-20 left-4 z-50 flex max-w-md items-start gap-4 rounded-md border p-4 shadow-md min-[768px]:right-8 min-[768px]:bottom-8 min-[768px]:left-auto",
         tone,
@@ -44,13 +60,18 @@ function Toast({ outcome }: { outcome: Outcome }) {
         <strong className="block text-md font-medium">{outcome.title}</strong>
         <p className="mt-0.5 text-sm">{outcome.text}</p>
       </div>
-    </div>
+    </motion.div>
   );
 }
 
 /** Holds the one toast of a page and the one timer that removes it. */
 export function CopyProvider({ children }: { children: ReactNode }) {
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [{ id, outcome }, setToast] = useState<{ id: number; outcome: Outcome | null }>({
+    id: 0,
+    outcome: null,
+  });
+  const { reducedMotion } = useContext(MotionConfigContext);
+  const instant = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
   const timer = useRef<number | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => {
@@ -64,9 +85,9 @@ export function CopyProvider({ children }: { children: ReactNode }) {
     // A copy can settle after the page has gone; nothing is drawn and no timer starts then.
     if (!mounted.current) return;
     window.clearTimeout(timer.current);
-    setOutcome(next);
+    setToast(({ id }) => ({ id: id + 1, outcome: next }));
     timer.current = window.setTimeout(() => {
-      setOutcome(null);
+      setToast(({ id }) => ({ id, outcome: null }));
     }, TOAST_MS);
   };
   const copy: Copy = async (text, what) => {
@@ -86,7 +107,12 @@ export function CopyProvider({ children }: { children: ReactNode }) {
   return (
     <CopyContext.Provider value={copy}>
       {children}
-      {outcome === null ? null : <Toast outcome={outcome} />}
+      {/* A new copy replaces the presence boundary, including any toast still exiting. */}
+      {(outcome !== null || !instant) && (
+        <AnimatePresence key={id}>
+          {outcome !== null && <Toast outcome={outcome} />}
+        </AnimatePresence>
+      )}
     </CopyContext.Provider>
   );
 }
