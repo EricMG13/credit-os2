@@ -3786,8 +3786,9 @@ class HandoffExecutor:
     def _last_look(self, task: HandoffTask, call_id: str) -> None:
         """Recheck the shared ledger, then the module, after reserving and just before dispatch.
         The ledger's check takes its lock, which another module may hold across a marker write
-        and its fsyncs; the module's (``HandoffTask.proceed``) takes none, so it comes last and a
-        halt CP-OS takes while the ledger check waits still refuses the call.
+        and its fsyncs; the module's (``HandoffTask.proceed``) takes the admitted-Signal leaf
+        lock and runs the verifier before the halt is read, so it comes last and a halt CP-OS
+        takes while the ledger check waits still refuses the call.
         A refused call releases its hold. A call already authorized settles when it returns.
         A release that fails is noted on the refusal and never replaces it: the hold stays open,
         left as a crash leaves one when the module ends (``_run``)."""
