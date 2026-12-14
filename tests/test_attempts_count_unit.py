@@ -36,21 +36,38 @@ def rows(db: sqlite3.Connection) -> list[tuple[str, int, str | None]]:
     ]
 
 
-def test_five_failures_after_the_spring_change_lock(db: sqlite3.Connection) -> None:
+def count_once(
+    db: sqlite3.Connection, route: str, bucket: str, now: datetime
+) -> attempts.Receipt | None:
+    """Count through `count`, or through `count_in` inside the caller's own transaction."""
+    if route == "count":
+        return attempts.count(db, bucket, now=now)
+    with write_transaction(db):
+        return attempts.count_in(db, bucket, now=now)
+
+
+ROUTES = pytest.mark.parametrize("route", ["count", "count_in"])
+
+
+@ROUTES
+def test_five_failures_after_the_spring_change_lock(db: sqlite3.Connection, route: str) -> None:
     start = datetime(2026, 3, 29, 2, 30, 0, tzinfo=LONDON)  # 01:30 UTC, just after the change
     for i in range(5):
-        assert attempts.count(db, "b", now=start + timedelta(seconds=10 * i)) is not None
-    assert attempts.count(db, "b", now=start + timedelta(seconds=50)) is None
+        assert count_once(db, route, "b", start + timedelta(seconds=10 * i)) is not None
+    assert count_once(db, route, "b", start + timedelta(seconds=50)) is None
 
 
-def test_a_lock_in_the_repeated_autumn_hour_lasts_one_real_hour(db: sqlite3.Connection) -> None:
+@ROUTES
+def test_a_lock_in_the_repeated_autumn_hour_lasts_one_real_hour(
+    db: sqlite3.Connection, route: str
+) -> None:
     start = datetime(2026, 10, 25, 1, 30, 0, tzinfo=LONDON)  # first 01:30, which is 00:30 UTC
     for i in range(5):
-        assert attempts.count(db, "b", now=start + timedelta(seconds=i)) is not None
+        assert count_once(db, route, "b", start + timedelta(seconds=i)) is not None
     stored = db.execute("SELECT locked_until FROM sign_in_attempts").fetchone()[0]
     assert stored == "2026-10-25T01:30:04.000000+00:00"
     after = datetime(2026, 10, 25, 1, 30, 5, tzinfo=UTC)
-    assert attempts.count(db, "b", now=after) is not None
+    assert count_once(db, route, "b", after) is not None
 
 
 def test_a_clock_without_a_zone_leaves_no_row(db: sqlite3.Connection) -> None:
