@@ -153,6 +153,16 @@ PYTHON_CACHE_ERROR = re.compile(
 ZSH_HEREDOC_TEMP_ERROR = re.compile(
     r"zsh:[0-9]+: can't create temp file for here document: operation not permitted"
 )
+ZSH_NICE_ERROR = re.compile(r"zsh:[0-9]+: nice\(5\) failed: operation not permitted")
+FD_ACCESS_ERROR = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._+-]*: /dev/fd/[0-9]+: Operation not permitted"
+)
+NON_READ_DIAGNOSTICS = (
+    PYTHON_TEMP_WARNING,
+    PYTHON_CACHE_ERROR,
+    ZSH_HEREDOC_TEMP_ERROR,
+    ZSH_NICE_ERROR,
+)
 SYSTEM_FILES = {Path("/dev") / name for name in ("null", "stdin", "stdout", "stderr")}
 SYSTEM_DIRS = tuple(map(Path, ("/bin", "/usr/bin", "/usr/lib", "/System/Library")))
 TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
@@ -1031,6 +1041,8 @@ def _allowed_absolute(token: str, bundle: Path) -> bool:
     path = Path(token)
     if path in SYSTEM_FILES:
         return True
+    if path.is_relative_to("/dev/fd"):  # on Linux it resolves to this process's own open file
+        return False
     resolved = path.resolve()
     return resolved.is_relative_to(bundle) or (
         any(path.is_relative_to(root) for root in SYSTEM_DIRS)
@@ -1148,17 +1160,15 @@ def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:
 
 
 def _check_output(
-    output: str, bundle: Path, operands: set[str], *, unaudited: bool
+    output: str, bundle: Path, operands: set[str], *, unaudited: bool, allow_fd_notice: bool
 ) -> tuple[set[str], bool]:
     denied: set[str] = set()
     saw_denial = False
     pattern = _output_path_pattern(bundle)
     for line in output.splitlines():
-        if (
-            PYTHON_TEMP_WARNING.fullmatch(line)
-            or PYTHON_CACHE_ERROR.fullmatch(line)
-            or ZSH_HEREDOC_TEMP_ERROR.fullmatch(line)
-        ):
+        if any(diagnostic.fullmatch(line) for diagnostic in NON_READ_DIAGNOSTICS):
+            continue
+        if allow_fd_notice and FD_ACCESS_ERROR.fullmatch(line):
             continue
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
         if match or DENIAL_LINE.search(line.strip()):
@@ -1199,7 +1209,13 @@ def _audit_command(
     _audit_script(command, audit)
     if audit.unaudited:
         result.unaudited_commands.append(command)
-    denied, saw_denial = _check_output(output, bundle, audit.outside, unaudited=audit.unaudited)
+    # A descriptor named by the command can refer to a regular file.
+    allow_fd_notice = (
+        audit.unaudited and ("<(" in command or ">(" in command) and "/dev/fd/" not in command
+    )
+    denied, saw_denial = _check_output(
+        output, bundle, audit.outside, unaudited=audit.unaudited, allow_fd_notice=allow_fd_notice
+    )
     # A compound command shares one output stream, so a denial line cannot
     # establish which of its commands emitted that line.
     unaccounted = audit.outside if audit.compound else audit.outside - denied
