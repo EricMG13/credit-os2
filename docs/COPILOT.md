@@ -105,8 +105,10 @@ chain.
 
 When a module fails, modules already in flight finish and are accepted, so
 repair is only the failed module. A part-finished host-mode folder from before
-this change may be refused on relaunch with `cpos_feedback_changed`; start a new
-run folder.
+this change may be refused on relaunch with `cpos_feedback_changed`, or an
+earlier answer once sent back only for a repeated limitation may be accepted and
+the modules that read the later answer asked again, quietly and at no cost.
+Finish such runs before the change, or use a new run folder.
 
 When the module limit is not 1, Ctrl-C halts every module in flight at its next
 call and waits for their workers to end; a call already out settles and its

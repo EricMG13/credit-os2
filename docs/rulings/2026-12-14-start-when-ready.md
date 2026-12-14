@@ -40,6 +40,9 @@ order; the acceptance check reading every earlier handoff; the cost bound before
 of later modules after a plain failure; "a cap stop therefore preserves the modules that a serial
 run would accept"; and the listing of modules left stranded after a failure.
 
+It also narrows prose check 7 of `2026-11-11-reader-and-issuer-report.md` to the module's upstream
+chain.
+
 Still holding from it: a plan with retained handoffs runs serially, and more than one module at a
 time has not been confirmed live.
 
@@ -48,8 +51,11 @@ time has not been confirmed live.
 - The default-on change is held (not merged) until one paid trial run.
 - Unrelated modules may repeat a limitation.
 - A revocation halts every running module.
-- A part-finished host-mode folder from before the change may be refused on relaunch with
-  `cpos_feedback_changed`. Remedy: a new run folder.
+- A part-finished host-mode folder from before the change has two possible outcomes on relaunch:
+  it is refused with `cpos_feedback_changed`, or an earlier answer that was sent back only for a
+  repeated limitation (prose check 7) is accepted and the modules that had read the later answer
+  are asked again, quietly (no refusal, no message) and at no cost. Remedy: finish such runs
+  before the change, or use a new run folder.
 - A cap that is too small can end with fewer modules accepted.
 
 ## The build's choice, accepted by the owner
