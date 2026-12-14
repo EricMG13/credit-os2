@@ -157,7 +157,9 @@ ZSH_NICE_ERROR = re.compile(r"zsh:[0-9]+: nice\(5\) failed: operation not permit
 FD_ACCESS_ERROR = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9._+-]*: /dev/fd/[0-9]+: Operation not permitted"
 )
+STDIN_ACCESS_ERROR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*: -: Operation not permitted")
 NON_READ_DIAGNOSTICS = (
+    STDIN_ACCESS_ERROR,
     PYTHON_TEMP_WARNING,
     PYTHON_CACHE_ERROR,
     ZSH_HEREDOC_TEMP_ERROR,
