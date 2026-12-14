@@ -452,3 +452,10 @@ def test_the_review_names_the_instrument_cell_not_the_first_cell():
     )
     with pytest.raises(rr._Unread, match="T3D.2 `Notes` has Row kind `bond`"):
         rr._maturities(handoff, AS_OF, "GBP", "m", Decimal(100) * 10**6)
+
+
+def test_a_placeholder_t3d2_without_an_instrument_column_is_not_asked_for_kinds():
+    # A stub table (`Item | Value`) holds no instruments: the columns check reports it as before.
+    stub = "### T3D.2 - Register\n\n| Item | Value |\n| --- | --- |\n| Observed | Not supplied |\n"
+    with judging_scope(PINNED):
+        assert not [i for i in ms.issues("CP-3C", stub) if "Row kind" in i]

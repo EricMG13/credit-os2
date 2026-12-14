@@ -989,15 +989,15 @@ def _wall_kinds(text: str, *, pinned: bool | None) -> list[str] | None:
     None (a standalone check) reads the column if it is there."""
     table = register_table(text, "T3D.2")
     header = [] if isinstance(table, str) else [_label(c) for c in table[0]]
-    if pinned is False or isinstance(table, str):
-        return None
+    if pinned is False or isinstance(table, str) or "instrument" not in header:
+        return None  # no table of instruments: `_instruments` says so when it reads the columns
     fail = _KindSentBack if pinned else _NotChecked
     if "row kind" not in header:
         if pinned:
             raise fail(f"T3D.2 has no `Row kind` column: add it, each row one of {_KIND_WORDS}")
         return None
     at = header.index("row kind")
-    name_at = header.index("instrument") if "instrument" in header else 0
+    name_at = header.index("instrument")
     kinds = [_label(row[at]).removesuffix(".") for row in table[1]]
     for row, kind in zip(table[1], kinds, strict=True):
         name = _plain(row[name_at])
