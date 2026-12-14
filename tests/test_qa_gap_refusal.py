@@ -29,11 +29,15 @@ SEARCH = (
     "| --- | --- | --- |\n"
     "| Filing | Notes | Locate the schedule |\n"
 )
-HEADER_REPAIR = (
-    "If this table lists gaps, rename its headers to exactly one `Severity` and one `Gap`. "
+HEADER_REPAIR_TAIL = (
     "Allowed severities are Critical, Material, Minor, Scope limit. If it is another register, "
     "move it unchanged under `#### Supporting register` within `### Analytical appendix` "
     "of `## Findings`."
+)
+HEADER_REPAIR = (
+    "If this table lists gaps, it needs exactly one `Severity` and one `Gap` column: "
+    "rename a header that already means that, or add the missing column and keep the others. "
+    + HEADER_REPAIR_TAIL
 )
 APPENDIX = "### Analytical appendix\n\n#### Supporting register"
 
@@ -94,7 +98,8 @@ def test_relocated_search_table_passes_prose_checks():
             (
                 (
                     "CP-4 `Gaps`: table “Reference | Gap | Severity | Severity”: "
-                    f"`Severity` is repeated. {HEADER_REPAIR}"
+                    "`Severity` is repeated. If this table lists gaps, rename its headers to "
+                    f"exactly one `Severity` and one `Gap`. {HEADER_REPAIR_TAIL}"
                 ),
             ),
         ),
@@ -115,6 +120,18 @@ def test_missing_and_repeated_headers_get_one_issue_per_table(table, expected):
     assert issues == expected
     assert gap_severity_issues("CP-4", fixed) == ()
     assert lost_values(draft, fixed, issues) == []
+
+
+def test_missing_severity_can_be_added_while_keeping_source():
+    draft = "## Gaps\n\n| Gap | Source |\n| --- | --- |\n| Missing schedule | Filing |\n"
+    assert gap_severity_issues("CP-4", draft) == (
+        f"CP-4 `Gaps`: table “Gap | Source”: `Severity` is missing. {HEADER_REPAIR}",
+    )
+    fixed = draft.replace("| Gap | Source |", "| Gap | Source | Severity |").replace(
+        "| --- | --- |\n| Missing schedule | Filing |",
+        "| --- | --- | --- |\n| Missing schedule | Filing | Material |",
+    )
+    assert gap_severity_issues("CP-4", fixed) == ()
 
 
 @pytest.mark.parametrize("severity", ["Severity level", "Priority"])

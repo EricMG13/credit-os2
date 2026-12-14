@@ -300,8 +300,9 @@ def _reference_issues(row: dict[str, str], origin: dict[str, str]) -> list[str]:
         if row[column] != value
     ]
     issues.extend(
-        f"{column} needs its quote basis or a reasoned gap"
-        for column in ("YTM", "3Y DM")
+        f"{column} needs a {basis} in Instrument data and must then match it; "
+        "otherwise write a reasoned gap"
+        for column, basis in (("YTM", "YTM yield basis"), ("3Y DM", "3Y DM tenor"))
         if column not in source and not STATED_GAP.match(row[column])
     )
     return issues
@@ -427,7 +428,11 @@ def _comparable_identity(
             order[reference] = KINDS[kind]
     if not _missing(row["Δ vs reference"]):
         if not _plain_number("3Y DM", row["3Y DM"]):
-            issues.append(_DM_DIFFERENCE)
+            issues.append(
+                "a 3Y DM difference needs written 3Y DM on both sides. "
+                f"Since this row has no 3Y DM for Reference `{reference}`, "
+                "write a reasoned gap for Δ vs reference"
+            )
         if not _plain_number("DM", origin["DM"]) or origin["DM tenor"] != "3Y":
             issuer_dm_gaps[reference] += 1
     if valid_date(row["Quote date"]) and row["Quote date"] > origin["Period"]:

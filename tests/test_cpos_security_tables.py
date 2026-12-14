@@ -59,8 +59,12 @@ def test_coverage_copies_the_values_units_and_period(handoff, before, after, mes
     [
         ("99.25 | Bid |", "99.25/99.50 | Bid |", "Price needs one plain number"),
         ("99.25 | Bid |", "99.25 | Not supplied: no basis |", "Price needs its quoted price basis"),
-        ("| 260 | 3Y |", "| 260 | 4Y |", "3Y DM needs its quote basis or a reasoned gap"),
-        ("| 6.08 | YTM | 260", "| 6.08 | YTW | 260", "YTM needs its quote basis or a reasoned gap"),
+        ("| 260 | 3Y |", "| 260 | 4Y |", "3Y DM needs a 3Y DM tenor in Instrument data"),
+        (
+            "| 6.08 | YTM | 260",
+            "| 6.08 | YTW | 260",
+            "YTM needs a YTM yield basis in Instrument data",
+        ),
         ("| +17 |", "| +-17 |", "one plain number"),
         ("| +17 |", "| 17 bp |", "one plain number"),
         ("| USD million | 93.80", "| GBP | 93.80", "ISO currency and scale"),
@@ -79,7 +83,11 @@ def test_coverage_copies_the_values_units_and_period(handoff, before, after, mes
         ),
         ("| 2025-03-31 | Ba3 | B+", "| 2025-05-01 | Ba3 | B+", "after Period"),
         ("| 2030-06-30 | 550 |", "| 2020-06-30 | 550 |", "after maturity"),
-        ("| 243 | +17 |", "| Not supplied: DM not quoted | +17 |", "needs numeric 3Y DM"),
+        (
+            "| 243 | +17 |",
+            "| Not supplied: DM not quoted | +17 |",
+            "for Reference `Synthetic term loan`",
+        ),
     ],
 )
 def test_security_split_refuses_packed_unbound_or_incompatible_values(
