@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import re
+import sqlite3
 import sys
 import threading
 from collections.abc import Iterator, Mapping
@@ -36,6 +37,7 @@ from deploy_workflow.accounts.entra import (
     microsoft_provider,
 )
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
@@ -120,6 +122,9 @@ def _visible_scope(
     if folder is not None:
         visible["reportFolder"] = folder
     workspace = visible["workspace"]
+    if folder is None and "inputs" in workspace:
+        # The legacy publication can retain inputs for runs removed by admission.
+        workspace["inputs"] = sources.inputs_for_runs(workspace, workspace["runs"])
     for key, record in workspace["runs"].items():
         record.update(_report_metadata(workspace, record, key))
         if not record["publicationVerified"]:
@@ -135,19 +140,62 @@ def _without_workspace(catalogue: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in catalogue.items() if key != "workspace"}
 
 
-def _admitted_scope(layout: Layout, folder: str | None) -> dict[str, Any] | None:
+def _library_db_dir(layout: Layout) -> Path | None:
+    library_dir = layout.engine / "library"
+    return library_dir if os.path.lexists(library_store.db_path(library_dir)) else None
+
+
+@contextmanager
+def _publication_db(library_dir: Path) -> Iterator[sqlite3.Connection]:
+    with closing(library_store.open_db(library_dir, read_only=True)) as db:
+        # Pin all rows, blobs and metadata to the same publication during a writer commit.
+        db.execute("BEGIN")
+        yield db
+
+
+def _legacy_scope(layout: Layout) -> dict[str, Any] | None:
     snapshot = admission.published(layout)
-    if snapshot is None:
-        if folder is not None:
+    return None if snapshot is None else admission.admitted(snapshot, layout)
+
+
+def _admitted_scope(layout: Layout, folder: str | None) -> dict[str, Any] | None:
+    library_dir = _library_db_dir(layout)
+    if library_dir is not None:
+        flt = admission.admitted_filter(layout)
+        if folder is not None and (not _valid_report_folder(folder) or flt.is_hidden(folder)):
             raise http_base.refuse(404, "unknown report")
-        return None
-    admitted = admission.admitted(snapshot, layout)
-    if folder is not None:
-        scoped = sources.scoped(admitted, folder)
-        if scoped is None:
-            raise http_base.refuse(404, "unknown report")
-        admitted = scoped
+        with _publication_db(library_dir) as db:
+            admitted = (
+                sources.db_publication(db, flt)
+                if folder is None
+                else sources.db_scoped(db, flt, folder)
+            )
+    else:
+        admitted = _legacy_scope(layout)
+        if folder is not None and admitted is not None:
+            admitted = sources.scoped(admitted, folder)
+    if folder is not None and admitted is None:
+        raise http_base.refuse(404, "unknown report")
     return admitted
+
+
+def _run_publication(
+    layout: Layout, encoded_folder: str, *, missing: str | None = "unknown report"
+) -> dict[str, Any] | None:
+    library_dir = _library_db_dir(layout)
+    if library_dir is None:
+        return _legacy_scope(layout)
+    flt = admission.admitted_filter(layout)
+    folder = unquote(encoded_folder)
+    if not _valid_report_folder(folder) or flt.is_hidden(folder):
+        if missing is not None:
+            raise http_base.refuse(404, missing)
+        return None
+    with _publication_db(library_dir) as db:
+        snapshot = sources.db_run(db, folder)
+    if snapshot is None and missing is not None:
+        raise http_base.refuse(404, missing)
+    return snapshot
 
 
 def _report_metadata(workspace: dict[str, Any], record: dict[str, Any], key: str) -> dict[str, Any]:
@@ -376,13 +424,68 @@ def _report_request(path: str) -> tuple[bool, str]:
 
 
 def _report_response(
-    entries: dict[str, dict[str, str]], listing: bool, run_id: str
+    entries: dict[str, dict[str, Any]], listing: bool, run_id: str
 ) -> http_base.Reply:
     if listing:
         return http_base.Reply(200, {"reports": list(entries.values())})
     if run_id not in entries:
         return http_base.refuse(404, "unknown report")
     return http_base.Reply(200, entries[run_id])
+
+
+def _db_report_entry(row: Mapping[str, Any]) -> dict[str, Any]:
+    catalogue = json.loads(row["catalogue_json"])
+    entry = {
+        "id": row["folder"],
+        "issuer": catalogue["name"],
+        "asOf": catalogue["date"] or "",
+        "pathway": row["pathway"] or "",
+    }
+    for field in ("not_assessable", "delivered_with_gaps"):
+        if modules := json.loads(row[f"{field}_json"]):
+            entry[field] = modules
+    return entry
+
+
+def _db_report_entries(
+    db: sqlite3.Connection, flt: admission.AdmissionFilter, listing: bool, run_id: str
+) -> dict[str, dict[str, Any]]:
+    if flt.state_blocked:
+        return {}
+    if not listing:
+        row = None if flt.is_hidden(run_id) else library_store.get_run_row(db, run_id)
+        return {run_id: _db_report_entry(row)} if row is not None else {}
+    rows = db.execute(
+        """SELECT folder, issuer_name, as_of, pathway, catalogue_json,
+                  not_assessable_json, delivered_with_gaps_json FROM runs
+           ORDER BY coalesce(json_extract(catalogue_json, '$.name'), ''),
+                    coalesce(json_extract(catalogue_json, '$.date'), '') DESC, folder"""
+    )
+    return {
+        row["folder"]: _db_report_entry(row)
+        for row in rows
+        if _valid_report_folder(row["folder"]) and not flt.is_hidden(row["folder"])
+    }
+
+
+def _reports_reply(layout: Layout, path: str) -> http_base.Reply:
+    listing, run_id = _report_request(path)
+    library_dir = _library_db_dir(layout)
+    if library_dir is None:
+        entries = _report_entries(_legacy_scope(layout))
+    else:
+        flt = admission.admitted_filter(layout)
+        with _publication_db(library_dir) as db:
+            entries = _db_report_entries(db, flt, listing, run_id)
+    return _report_response(entries, listing, run_id)
+
+
+def _source_reply(layout: Layout, url: SplitResult) -> http_base.Reply:
+    match = sources.ADDRESS.fullmatch(url.path)
+    if match is None:
+        raise http_base.refuse(404, "source unavailable")
+    snapshot = _run_publication(layout, match[1], missing="source unavailable")
+    return sources.reply(url, layout.runs, snapshot)
 
 
 def _require_writable(read_only: bool) -> None:
@@ -436,7 +539,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
             200, payload, {"Content-Type": http_base.JSON, "Cache-Control": "no-store"}
         )
     if path.startswith(sources.PREFIX):
-        return sources.reply(url, layout.runs, _admitted_scope(layout, None))
+        return _source_reply(layout, url)
     return _connected_report_reply(
         layout, path, url, market_desk=market_desk, signal_root=signal_root
     )
@@ -456,21 +559,17 @@ def _connected_report_reply(
         )
         return http_base.Reply(200, body, {"Cache-Control": "no-store"})
     if match := artifacts.GRAPH.fullmatch(path):
-        snapshot = _admitted_scope(layout, None)
+        snapshot = _run_publication(layout, match[1])
         return artifacts.reply(match, layout.engine / "runs", REPORT_FOLDER, snapshot)
     if match := deliverables.SNAPSHOT.fullmatch(path):
-        snapshot = _admitted_scope(layout, None)
+        snapshot = _run_publication(layout, match[1])
         return deliverables.reply(match, layout, REPORT_FOLDER, snapshot)
     if match := portfolio.PORTFOLIO.fullmatch(path):
-        snapshot = _admitted_scope(layout, None)
+        snapshot = _run_publication(layout, match[1], missing=None)
         basis = portfolio.attested(layout.runs, match[1], snapshot)
         return http_base.Reply(200, {"basis": basis}, {"Cache-Control": "no-store"})
     if path == "/connected/reports" or path.startswith(REPORT_PREFIX):
-        listing, run_id = _report_request(path)
-        snapshot = admission.published(layout)
-        if snapshot is not None:
-            snapshot = admission.admitted(snapshot, layout)
-        return _report_response(_report_entries(snapshot), listing, run_id)
+        return _reports_reply(layout, path)
     return None
 
 
@@ -646,8 +745,29 @@ class _AppRoutes(NamedTuple):
     signal_reader: SignalProjectionReader | None = None
 
 
+def _db_issuer_scope(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> dict[str, Any]:
+    catalogue, records = [], {}
+    for row in db.execute("SELECT folder, run_key, catalogue_json, run_summary_json FROM runs"):
+        if not flt.is_hidden(row["folder"]):
+            catalogue.append(json.loads(row["catalogue_json"]))
+            records[row["run_key"]] = json.loads(row["run_summary_json"])
+    sources.order_catalogue(catalogue)
+    return {
+        "catalogue": {"real": catalogue},
+        "workspace": {"runs": records},
+    }
+
+
 def _library_issuers(layout: Layout) -> list[Any]:
-    scope = _admitted_scope(layout, None)
+    library_dir = _library_db_dir(layout)
+    if library_dir is None:
+        scope = _legacy_scope(layout)
+    else:
+        flt = admission.admitted_filter(layout)
+        if flt.state_blocked:
+            return []
+        with _publication_db(library_dir) as db:
+            scope = _db_issuer_scope(db, flt)
     # signal_root is None on purpose: these are the Library's own identities, the target Signal's
     # automatic link (issuers.link_key) matches against, never matched with the RV book. Adding
     # Signal-linked names would make a link justify itself and break _unlink's "would an automatic

@@ -7,8 +7,9 @@ import hashlib
 import json
 import logging
 import re
+import sqlite3
 import zlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +24,7 @@ from pypdf.errors import PyPdfError
 from deploy_workflow import credit_os_chips as native
 from deploy_workflow import http_base
 from deploy_workflow.changes import HISTORY_SCHEMA
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.library_index import Refused, read_inside
 from deploy_workflow.model.handoff import _pages
 from react_frontend import admission
@@ -274,6 +276,39 @@ def _matches_published_comparison(
     )
 
 
+def _comparison_prior(current: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    change = current.get("changes")
+    pack = change.get("pack") if isinstance(change, dict) and not change.get("problem") else None
+    prior = pack.get("prior") if isinstance(pack, dict) else None
+    if isinstance(pack, dict) and isinstance(prior, dict) and isinstance(prior.get("run"), str):
+        return prior["run"], pack
+    return None
+
+
+def _summary(
+    workspace: dict[str, Any], run_key: str, run: dict[str, Any], issuer: str | None
+) -> dict[str, Any]:
+    metadata: dict[str, Any] = {
+        field: run[field]
+        for field in (
+            "folder",
+            "issuerKey",
+            "pathway",
+            "asOf",
+            "period",
+            "publicationVerified",
+            "assessmentScope",
+            "publishedAt",
+        )
+        if field in run
+    }
+    if issuer and run.get("issuerKey") == issuer:
+        metadata["history"] = (
+            run["history"] if "history" in run else _history_details(workspace, run_key, run)
+        )
+    return metadata
+
+
 def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
     """Keep report history metadata and the selected run's validated Changes dependency."""
     workspace = snapshot["workspace"]
@@ -289,12 +324,10 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
         if run_key == key or (issuer and run.get("issuerKey") == issuer)
     }
     full_keys = {key}
-    change = current.get("changes")
-    pack = change.get("pack") if isinstance(change, dict) and not change.get("problem") else None
-    prior = pack.get("prior") if isinstance(pack, dict) else None
-    if isinstance(pack, dict) and isinstance(prior, dict) and isinstance(prior.get("run"), str):
+    if comparison := _comparison_prior(current):
+        prior_folder, pack = comparison
         matches = [
-            (run_key, run) for run_key, run in records.items() if run.get("folder") == prior["run"]
+            (run_key, run) for run_key, run in records.items() if run.get("folder") == prior_folder
         ]
         if len(matches) != 1:
             # Keep duplicate-folder metadata so the React comparison retains its ambiguity guard.
@@ -305,25 +338,24 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
                 related[prior_key] = earlier
                 full_keys.add(prior_key)
 
-    def summary(run_key: str, run: dict[str, Any]) -> dict[str, Any]:
-        metadata: dict[str, Any] = {
-            field: run[field]
-            for field in (
-                "folder",
-                "issuerKey",
-                "pathway",
-                "asOf",
-                "period",
-                "publicationVerified",
-                "assessmentScope",
-                "publishedAt",
-            )
-            if field in run
-        }
-        if issuer and run.get("issuerKey") == issuer:
-            metadata["history"] = _history_details(workspace, run_key, run)
-        return metadata
+    return _scoped_snapshot(snapshot, related, full_keys, issuer)
 
+
+def inputs_for_runs(workspace: dict[str, Any], run_keys: Collection[str]) -> dict[str, Any]:
+    return {
+        key: record
+        for key, record in workspace.get("inputs", {}).items()
+        if record.get("run") in run_keys
+    }
+
+
+def _scoped_snapshot(
+    snapshot: dict[str, Any],
+    related: dict[str, Any],
+    full_keys: set[str],
+    issuer: str | None,
+) -> dict[str, Any]:
+    workspace = snapshot["workspace"]
     output_ids = {
         output_id
         for run_key in full_keys
@@ -336,10 +368,10 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
         if output_id in output_ids and (not output.get("run") or output["run"] in full_keys)
     }
     hashes = {output["sha256"] for output in outputs.values()}
+    folders = {run.get("folder") for run in related.values()}
+    full_folders = {related[run_key].get("folder") for run_key in full_keys}
     catalogue = [
-        entry
-        for entry in snapshot["catalogue"].get("real", [])
-        if entry.get("id") in {run.get("folder") for run in related.values()}
+        entry for entry in snapshot["catalogue"].get("real", []) if entry.get("id") in folders
     ]
     return {
         **snapshot,
@@ -347,10 +379,11 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
         "workspace": {
             **workspace,
             "runs": {
-                run_key: run if run_key in full_keys else summary(run_key, run)
+                run_key: run if run_key in full_keys else _summary(workspace, run_key, run, issuer)
                 for run_key, run in related.items()
             },
             "outputs": outputs,
+            "inputs": inputs_for_runs(workspace, full_keys),
             "handoffs": {
                 digest: value
                 for digest, value in workspace.get("handoffs", {}).items()
@@ -359,15 +392,178 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
             "models": [
                 model
                 for model in workspace.get("models", [])
-                if model.get("runId") in {related[run_key].get("folder") for run_key in full_keys}
-                or model.get("runFolder")
-                in {related[run_key].get("folder") for run_key in full_keys}
+                if model.get("runId") in full_folders
+                or model.get("runFolder") in full_folders
                 or any(source.get("run") in full_keys for source in model.get("sources", []))
             ],
         },
         "activity": {},
         "chips": _scoped_chips(snapshot.get("chips", {}), outputs),
     }
+
+
+def order_catalogue(entries: list[dict[str, Any]]) -> None:
+    """Native publication order: issuer name, newest date, then folder."""
+    entries.sort(key=lambda entry: entry["id"])
+    entries.sort(key=lambda entry: entry.get("date") or "", reverse=True)
+    entries.sort(key=lambda entry: entry.get("name") or "")
+
+
+def _db_payload(db: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any] | None:
+    payload = library_store.get_run_payload(db, row["folder"])
+    if payload is not None:
+        summary = json.loads(row["run_summary_json"])
+        run = payload["run"]
+        # The index uses the folder as a key for ungrouped issuers. Keep the payload's
+        # original representation for that case.
+        if "issuerKey" in summary and summary["issuerKey"] != row["folder"]:
+            run["issuerKey"] = summary["issuerKey"]
+        for field in ("issuerHeading", "issuerTerms", "revisions"):
+            if field in summary:
+                run[field] = summary[field]
+    return payload
+
+
+def db_run(db: sqlite3.Connection, folder: str) -> dict[str, Any] | None:
+    """The one record and its evidence for a source, artifact, workbook or portfolio request."""
+    row = library_store.get_run_row(db, folder)
+    if row is None or (payload := _db_payload(db, row)) is None:
+        return None
+    return {
+        "catalogue": {"real": [json.loads(row["catalogue_json"])]},
+        "workspace": {
+            "runs": {row["run_key"]: payload["run"]},
+            "outputs": payload["outputs"],
+            "handoffs": payload["handoffs"],
+        },
+    }
+
+
+def _db_snapshot(
+    meta: dict[str, str],
+    flt: admission.AdmissionFilter,
+    catalogue: list[dict[str, Any]],
+    records: dict[str, Any],
+    payloads: list[dict[str, Any]],
+) -> dict[str, Any]:
+    issues = json.loads(meta["issues_json"])
+    catalogue_meta = json.loads(meta.get("catalogue_meta_json", meta.get("catalogue_json", "{}")))
+    if (built_at := meta.get("catalogue_built_at")) is not None:
+        catalogue_meta.setdefault("built_at", built_at)
+    order_catalogue(catalogue)
+    snapshot = {
+        "catalogue": {
+            "illustrative": [],
+            "issues": [],
+            "live": False,
+            "policy_locked": False,
+            **catalogue_meta,
+            "real": catalogue,
+            "sources": json.loads(meta["catalogue_sources_json"]),
+        },
+        "workspace": {
+            "runs": records,
+            "outputs": {key: value for item in payloads for key, value in item["outputs"].items()},
+            "handoffs": {
+                key: value for item in payloads for key, value in item["handoffs"].items()
+            },
+            "inputs": {key: value for item in payloads for key, value in item["inputs"].items()},
+            "pins": json.loads(meta["pins_json"]),
+            "models": [
+                model
+                for model in json.loads(meta["models_json"])
+                if not flt.is_hidden(model.get("runId"))
+                and not flt.is_hidden(model.get("runFolder"))
+            ],
+            "visuals": json.loads(meta["visuals_json"]),
+            "issues": json.loads(meta.get("workspace_issues_json", meta["issues_json"])),
+        },
+        "activity": {"excluded": json.loads(meta["excluded_json"]), "issues": issues},
+        "chips": {key: value for item in payloads for key, value in item["chips"].items()},
+    }
+    if (preview := json.loads(meta["preview_json"])) is not None:
+        snapshot["preview"] = preview
+    return snapshot
+
+
+def db_publication(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> dict[str, Any]:
+    meta = library_store.read_meta(db)
+    rows = [] if flt.state_blocked else library_store.list_runs(db)
+    catalogue = [
+        entry
+        for entry in json.loads(meta.get("unshown_catalogue_json", "[]"))
+        if not flt.is_hidden(entry["id"])
+    ]
+    payloads, records = [], {}
+    for row in rows:
+        if flt.is_hidden(row["folder"]):
+            continue
+        payload = _db_payload(db, row)
+        if payload is None:
+            raise library_store.LibraryStoreError("A listed library run has no payload")
+        catalogue.append(json.loads(row["catalogue_json"]))
+        records[row["run_key"]] = payload["run"]
+        payloads.append(payload)
+    return _db_snapshot(meta, flt, catalogue, records, payloads)
+
+
+def _db_history(db: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = json.loads(row["run_summary_json"])
+    if "history" not in summary:
+        payload = _db_payload(db, row)
+        if payload is None:
+            raise library_store.LibraryStoreError("A listed library history run has no payload")
+        summary = {**payload["run"], **summary}
+        summary["history"] = _history_details(payload, row["run_key"], summary)
+    return summary
+
+
+def _db_prior(
+    db: sqlite3.Connection, flt: admission.AdmissionFilter, current: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    if comparison := _comparison_prior(current):
+        folder, pack = comparison
+        prior = None if flt.is_hidden(folder) else library_store.get_run_row(db, folder)
+        if prior is not None and _matches_published_comparison(
+            json.loads(prior["run_summary_json"]), current, pack
+        ):
+            if (payload := _db_payload(db, prior)) is not None:
+                return prior, payload
+            raise library_store.LibraryStoreError("A listed comparison run has no payload")
+    return None
+
+
+def db_scoped(
+    db: sqlite3.Connection, flt: admission.AdmissionFilter, folder: str
+) -> dict[str, Any] | None:
+    row = library_store.get_run_row(db, folder)
+    if row is None or (payload := _db_payload(db, row)) is None:
+        return None
+    current = payload["run"]
+    issuer = current.get("issuerKey")
+    payloads = [payload]
+    records = {row["run_key"]: current}
+    full_keys = set(records)
+    catalogue = [json.loads(row["catalogue_json"])]
+    if comparison := _db_prior(db, flt, current):
+        prior, earlier = comparison
+        records[prior["run_key"]] = earlier["run"]
+        full_keys.add(prior["run_key"])
+        payloads.append(earlier)
+    if issuer:
+        related = db.execute(
+            """SELECT folder, run_key, catalogue_json, run_summary_json FROM runs
+               WHERE issuer_key = ? AND folder <> ?""",
+            (row["issuer_key"], folder),
+        )
+        for other in related:
+            if flt.is_hidden(other["folder"]):
+                continue
+            catalogue.append(json.loads(other["catalogue_json"]))
+            if other["run_key"] not in full_keys:
+                records[other["run_key"]] = _db_history(db, dict(other))
+    snapshot = _db_snapshot(library_store.read_meta(db), flt, catalogue, records, payloads)
+    return _scoped_snapshot(snapshot, records, full_keys, issuer)
 
 
 def _problem(error: OSError | ValueError, relative: str) -> str:
@@ -515,7 +711,8 @@ def enrich(snapshot: dict[str, Any], root: Path) -> dict[str, Any]:
                 chip.pop("href", None)
                 chip.pop("pageHref", None)
     for key, record in result["workspace"]["runs"].items():
-        _refresh(result, key, record, root)
+        if "modules" in record or "evidence" in record:
+            _refresh(result, key, record, root)
     return result
 
 
