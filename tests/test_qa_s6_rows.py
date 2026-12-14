@@ -5,7 +5,6 @@ production code. The fixtures ak28_cp2g.md and ak29_cp2g.md are read and changed
 each edit listed in the docstring of the test that makes it."""
 
 import json
-import logging
 import re
 import tempfile
 from decimal import Decimal
@@ -34,14 +33,48 @@ UNMARKED = f"intro\n\n{METHOD_MARK}m"
 DOWNSIDE_ROWS = ("interest", "coverage", "FCF", "closing cash", "net leverage")
 CP2A = (
     "## Findings\n\n<!-- table-id: T2DS.1 -->\n"
-    "| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k |\n"
-    "|---|---|---|---|---|\n"
-    "| s00 | Control | Control | 0 | 0 |\n"
-    "| s02 | Severe | Downside | 0.2000 | 0.3420 |\n"
+    "| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | "
+    "Scheduled Part g |\n"
+    "|---|---|---|---|---|---|\n"
+    "| s00 | Control | Control | 0 | 0 | 0 |\n"
+    "| s02 | Severe | Downside | 0.2000 | 0.3420 | 0.3170 |\n"
 )
-T2DS3 = (
-    "\n<!-- table-id: T2DS.3 -->\n| Item | s00 | s02 |\n|---|---|---|\n"
-    "| Stressed cash interest | 1,525.1 | 1,554.0 |\n"
+
+
+def _cp2a(decline: str, k: str, g: str | None = None) -> str:
+    """A CP-2A T2DS.1 holding a control row and a Downside row s02; `g` None writes the older
+    table with no `Scheduled Part g` column."""
+    column = "" if g is None else " Scheduled Part g |"
+    divider = "" if g is None else "---|"
+    zero = "" if g is None else " 0 |"
+    cell = "" if g is None else f" {g} |"
+    return (
+        "## Findings\n\n<!-- table-id: T2DS.1 -->\n"
+        "| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k |"
+        f"{column}\n"
+        f"|---|---|---|---|---|{divider}\n"
+        f"| s00 | Control | Control | 0 | 0 |{zero}\n"
+        f"| s02 | Severe | Downside | {decline} | {k} |{cell}\n"
+    )
+
+
+# The fixed first lines of `scope_limits` (D999, B2 of S6-D995-OPTION-B.md), written out here and
+# never read back from production code.
+L1 = (
+    "The downside raises this forecast's own interest by the part of the stress case's "
+    "increase that is not already scheduled."
+)
+L2 = (
+    "The downside adds no interest stress, because the stress case's increase is already in "
+    "this forecast."
+)
+L3 = (
+    "The stress case does not say how much of its interest increase is already scheduled, so "
+    "the downside's interest may be too high."
+)
+L4 = (
+    "The stress case counts part of its interest increase as already scheduled, but this "
+    "forecast's own interest rises by less than that, so the downside's interest may be too low."
 )
 BRACKETED = ("interest", "taxes", "wc", "capex")  # CP-1 prints these outflows in brackets
 
@@ -57,13 +90,20 @@ def _join(head: str, inputs: dict[str, Any]) -> str:
     return f"## Findings\n{head}{HEADING}\n\n```json\n{json.dumps(inputs)}\n```\n"
 
 
-def _ak28(base: str | None = "1525.1", rate: str = "0.01895", schema: str = V2) -> str:
+def _ak28(
+    base: str | None = "1525.1",
+    rate: str = "0.01895",
+    schema: str = V2,
+    limit: str | None = None,
+) -> str:
     """ak28_cp2g.md with `schema_version` and, in `downside_shock`, `rate_increase` and
-    `rate_increase_base` set as named; `base` None leaves the key out. Wrapped under
-    `## Findings` with its first heading line dropped."""
+    `rate_increase_base` set as named; `base` None leaves the key out; a `limit` becomes the first
+    line of `scope_limits`. Wrapped under `## Findings` with its first heading line dropped."""
     head, inputs = _split("ak28_cp2g.md")
     inputs["schema_version"] = schema
     inputs["downside_shock"]["rate_increase"] = rate
+    if limit is not None:
+        inputs["scope_limits"].insert(0, limit)
     if base is not None:
         inputs["downside_shock"]["rate_increase_base"] = base
     return _join(head, inputs)
@@ -130,17 +170,20 @@ def test_ak28a_verbatim_block_is_sent_back_naming_the_base_and_the_fy2025_downsi
     tmp_path: Path,
 ) -> None:
     """ak28_cp2g.md as retained (schema /1, 0.3420, no base) except wrapped under `## Findings`."""
-    issues = _issues(tmp_path, _ak28(None, "0.3420", "cpos-forecast-inputs/1"), cp2a=CP2A + T2DS3)
+    issues = _issues(tmp_path, _ak28(None, "0.3420", "cpos-forecast-inputs/1"), cp2a=CP2A)
     assert any("rate_increase_base" in issue for issue in issues)
     (rows,) = [issue for issue in issues if "FY2025" in issue]
     for label in DOWNSIDE_ROWS:
         assert f"FY2025 Downside {label}" in rows
 
 
-def test_ak28b_rate_increase_over_its_base_gives_the_spec_downside_and_no_issue(
+def test_r1_ak28b_rate_increase_over_its_base_gives_the_spec_downside_and_no_issue(
     tmp_path: Path,
 ) -> None:
-    """Use _ak28's schema /2, rate 0.01895 and base 1525.1. Correct these Downside cells:
+    """R1. CP-2A's Downside row has k 0.3420 and g 0.3170 (CP2A), so the rate is
+    1.3420 / 1.3170 - 1 = 0.018983, and the stated 0.01895 is within 0.0001 of it. Interest is
+    1,525.144 x 1.01895 = 1,554.0, as the fixture prints it; the first line of `scope_limits` is
+    L1. Use _ak28's schema /2, rate 0.01895 and base 1525.1. Correct these Downside cells:
 
     Row               Column         FY2026 old -> new     FY2027 old -> new
     T2H.4 Downside    CFO            1,046.4 -> 1,052.2     1,202.4 -> 1,214.0
@@ -164,7 +207,7 @@ def test_ak28b_rate_increase_over_its_base_gives_the_spec_downside_and_no_issue(
     FY2025 Base 1481.9722 / 3301.9722, FY2026 Base 1698.1712 / 4908.1434,
     FY2027 Base 1896.8677 / 6713.0111, FY2025 Downside 614.2574 / 2434.2574.
     """
-    text = _ak28()
+    text = _ak28(limit=L1)
     for prefix, old, new in (
         (
             "| FY2026 | Downside | 9,345.4 | 3,590.1 | 38.42% |",
@@ -207,29 +250,35 @@ def test_ak28b_rate_increase_over_its_base_gives_the_spec_downside_and_no_issue(
         ("net_leverage", "6.66", "0.01"),
     ):
         assert abs(Decimal(downside[key]["amount"]) - Decimal(want)) <= Decimal(tolerance), key
-    issues = _issues(tmp_path, text, cp2a=CP2A + T2DS3)
+    issues = _issues(tmp_path, text, cp2a=CP2A)
     assert not [i for i in issues if any(table in i for table in ("T2H.4", "T2H.5", "T2H.6"))]
     assert not [i for i in issues if "rate_increase_base" in i or "FY2025" in i]
-    assert not [i for i in issues if "tressed" in i]
+    assert not [i for i in issues if "`rate_increase`" in i or "scope_limits" in i]
 
 
 def test_ak28b_flat_downside_interest_is_sent_back_for_both_later_years(tmp_path: Path) -> None:
-    """Set the rate and base as in AK-28b, leaving the retained tables unchanged."""
-    issues = _issues(tmp_path, _ak28(), cp2a=CP2A + T2DS3)
+    """Set the rate and base as in AK-28b (with L1), leaving the retained tables unchanged."""
+    issues = _issues(tmp_path, _ak28(limit=L1), cp2a=CP2A)
     assert any("FY2026 Downside interest 1,554.0" in issue for issue in issues)
     assert any("FY2027 Downside interest 1,554.0" in issue for issue in issues)
 
 
-def test_ak28c_i_a_base_unlike_pythons_forward_interest_names_both(tmp_path: Path) -> None:
-    """rate_increase_base "1158" (rate_increase "0.01895", schema /2)."""
-    issues = _issues(tmp_path, _ak28("1158"))
+def test_r15_ak28c_i_a_base_unlike_pythons_forward_interest_names_both(tmp_path: Path) -> None:
+    """R15. rate_increase_base "1158" (rate_increase "0.01895", schema /2, L1)."""
+    issues = _issues(tmp_path, _ak28("1158", limit=L1))
     assert any(re.search(r"1,?158", i) and re.search(r"1,?525\.1", i) for i in issues)
 
 
-def test_ak28c_ii_a_product_unlike_cp2as_stressed_interest_names_both(tmp_path: Path) -> None:
-    """rate_increase "0.05" with rate_increase_base "1525.1" (schema /2)."""
-    issues = _issues(tmp_path, _ak28("1525.1", "0.05"), cp2a=CP2A + T2DS3)
-    assert any(re.search(r"1,?554\.0", i) and re.search(r"1,?601\.4", i) for i in issues)
+def test_r2_ak28c_ii_a_rate_unlike_the_unscheduled_part_of_the_stress_names_the_right_one(
+    tmp_path: Path,
+) -> None:
+    """R2's shape. k 0.3420 and g 0.3170 give 1.3420 / 1.3170 - 1 = 0.018983 (to six decimals).
+    rate_increase "0.05" with rate_increase_base "1525.1" and L1 is refused; the message names
+    the rate the rule gives. Message words the code writer must produce: `rate_increase` and
+    `rate_increase` should be 0.018983."""
+    issues = _issues(tmp_path, _ak28("1525.1", "0.05", limit=L1), cp2a=CP2A)
+    (issue,) = [i for i in issues if "`rate_increase`" in i]
+    assert "`rate_increase` should be 0.018983" in issue
 
 
 def _row_issue_words(issue: str) -> None:
@@ -283,17 +332,6 @@ def test_d917_closing_cash_uses_the_larger_tolerance(
         assert expected_issue in issue
 
 
-def test_e3c_cp2a_without_t2ds3_logs_a_warning_and_runs_no_stressed_interest_check(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The control answer of the row above, CP-2A holding T2DS.1 only."""
-    text, cp1 = _ak29()
-    with caplog.at_level(logging.WARNING):
-        issues = _forecast_issues(_task(tmp_path, MARKED, cp1, CP2A), text)
-    assert not [i for i in issues if "tressed" in i]
-    assert any(r.levelno == logging.WARNING and "T2DS.3" in r.getMessage() for r in caplog.records)
-
-
 def test_e5_a_v2_block_whose_row_differs_is_withheld_and_a_v1_block_is_not() -> None:
     """The edited answer of row ak30 and, for v1, the same text with schema /1 and no base."""
     text, cp1 = _ak29(cell="24793")
@@ -322,7 +360,7 @@ def test_d_a11_unmarked_instructions_run_no_base_check(tmp_path: Path) -> None:
     """The verbatim block (schema /1, no base) and the same block as /2 with base "1158"."""
     verbatim = _ak28(None, "0.3420", "cpos-forecast-inputs/1")
     for text in (verbatim, _ak28("1158")):
-        issues = _issues(tmp_path, text, UNMARKED, CP2A + T2DS3)
+        issues = _issues(tmp_path, text, UNMARKED, CP2A)
         assert not [i for i in issues if "rate_increase_base" in i]
 
 

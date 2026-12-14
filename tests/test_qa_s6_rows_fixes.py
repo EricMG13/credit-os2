@@ -1,17 +1,16 @@
 """S6b fix-round regressions, with literal thresholds and expected values."""
 
 import json
-import logging
 from decimal import Decimal
 
 import pytest
-from test_qa_s6_rows import CP2A, MARKED, T2DS3, _ak28, _ak29, _issues, _join, _task
+from test_qa_s6_rows import CP2A, L1, L3, MARKED, _ak28, _ak29, _cp2a, _issues, _join, _task
 
 from deploy_workflow.credit_os import store
 from deploy_workflow.owners import cpos_forecast
 from deploy_workflow.owners.cpos_forecast_rows import Unit, figure, row_findings
 from deploy_workflow.owners.cpos_launch import _forecast_issues
-from deploy_workflow.owners.cpos_launch_forecast_check import _cp2a_stressed_interest, rows_issues
+from deploy_workflow.owners.cpos_launch_forecast_check import rows_issues
 from deploy_workflow.owners.cpos_launch_prompts import FORECAST_BLOCK
 
 LIMIT = "The downside's interest was not checked against the stress case."
@@ -117,70 +116,6 @@ def test_multiple_signs(tmp_path, cell, want):
     assert issues == () if want is None else any(want in issue for issue in issues)
 
 
-@pytest.mark.parametrize(
-    ("cell", "header", "label"),
-    [
-        ("1,554,000", "s02", "Stressed cash interest"),
-        ("USD 1,554,000 thousand", "s02 (Severe)", "**Stressed cash interest**"),
-        ("1,554,000", "s02 (Severe)", "**Stressed cash interest (USD thousands)**"),
-        ("1,554,000", "s02 (USD thousands)", "**Stressed cash interest**"),
-    ],
-)
-def test_stress_compares_units_and_exact_labels(tmp_path, cell, header, label, caplog):
-    scale = 1000 if header == "s02" else 1
-    text = _ak28()
-
-    def set_unit_and_interest(block):
-        # 30,502 debt at 5% gives exactly 1,525.1 million before the shock.
-        block["base"]["debt"]["amount"] = "30502"
-        block["base_drivers"]["interest_rate"]["values"][0] = "0.05"
-        if scale == 1000:
-            block.update(scale=1000, currency="USD")
-            for operand in block["base"].values():
-                operand["amount"] = str(int(operand["amount"]) * 1000)
-            for case in ("base_drivers", "upside_drivers", "downside_drivers"):
-                for driver in ("dividends", "debt_repayment"):
-                    if block.get(case) and driver in block[case]:
-                        values = block[case][driver]["values"]
-                        values[:] = [None if x is None else str(int(x) * 1000) for x in values]
-            block["downside_shock"]["rate_increase_base"] = "1525100"
-
-    text = _edit(text, set_unit_and_interest)
-    coverage = "" if scale == 1000 else "| Stressed cash interest coverage | 1.2x | 2.3x |\n"
-    cp2a = CP2A + T2DS3.replace("| s00 | s02 |", f"| s00 | {header} |").replace(
-        "| Stressed cash interest | 1,525.1 | 1,554.0 |",
-        f"{coverage}| {label} | 1,525.1 | {cell} |",
-    )
-    inputs = cpos_forecast._stated_block(text, "CP-2G", False)[0]
-    with caplog.at_level(logging.WARNING):
-        issues = rows_issues(_task(tmp_path, MARKED, "", cp2a), text, inputs)
-    assert not any("T2DS.3" in r.message for r in caplog.records)
-    assert not any(
-        word in issue
-        for issue in issues
-        for word in ("tressed", "scope_limits", "rate_increase_base")
-    )
-
-
-@pytest.mark.parametrize(
-    ("base", "rate", "wrong"),
-    [
-        ("1545", "0.0259", True),
-        ("1545.1", "0.025792", False),
-    ],
-)
-def test_stress_uses_published_forward_interest(tmp_path, base, rate, wrong):
-    text, cp1 = _ak29(base=base)
-    text = _edit(text, lambda block: block["downside_shock"].update(rate_increase=rate))
-    cp2a = CP2A.replace("0.2000", "0.1000") + T2DS3.replace("1,554.0", "1,585.0")
-    stress = [i for i in _check(tmp_path, text, cp1, cp2a) if "tressed" in i]
-    if wrong:
-        (issue,) = stress
-        assert "1,585.2" in issue and "1,585.0" in issue and "below 0 or above 1" in issue
-    else:
-        assert stress == []
-
-
 def test_cp1_cannot_publish_schema_two():
     text, cp1 = _ak29()
     layer1 = _edit(
@@ -212,18 +147,18 @@ def test_decline_is_compared_when_no_downside_is_designated(tmp_path):
     assert "0.3" in issue and "0.2000" in issue
 
 
-@pytest.mark.parametrize("cp2a", [CP2A, CP2A + T2DS3.replace("1,554.0", "EUR 1,554.0")])
-def test_d918_requires_first_scope_limit_for_unread_stress(tmp_path, cp2a, caplog):
+def test_d918_requires_first_scope_limit_when_the_scheduled_part_is_not_stated(tmp_path):
+    """CP-2A's Downside row (decline 0.1000, k 0.0259) has no `Scheduled Part g` column, so
+    `rate_increase` is k itself, which AK-29 states (0.0259), and the block's first `scope_limits`
+    line must be L3. The same text with L3 later in the list is refused; L3 in capitals with
+    doubled spaces is accepted."""
     text, cp1 = _ak29()
-    cp2a = cp2a.replace("0.2000", "0.1000")
-    with caplog.at_level(logging.WARNING):
-        (issue,) = _check(tmp_path, text, cp1, cp2a)
-    assert LIMIT in issue and "first line" in issue and "scope_limits" in issue
-    assert "tressed" not in issue
-    assert any(r.levelno == logging.WARNING and "T2DS.3" in r.message for r in caplog.records)
-    late = _edit(text, lambda block: block.update(scope_limits=["Other limit.", LIMIT]))
-    assert any(LIMIT in i for i in _check(tmp_path, late, cp1, cp2a))
-    first = _edit(text, lambda block: block.update(scope_limits=[LIMIT.upper().replace(" ", "  ")]))
+    cp2a = _cp2a("0.1000", "0.0259")
+    (issue,) = _check(tmp_path, text, cp1, cp2a)
+    assert L3 in issue and "first line" in issue and "scope_limits" in issue
+    late = _edit(text, lambda block: block.update(scope_limits=["Other limit.", L3]))
+    assert any(L3 in i for i in _check(tmp_path, late, cp1, cp2a))
+    first = _edit(text, lambda block: block.update(scope_limits=[L3.upper().replace(" ", "  ")]))
     assert _check(tmp_path, first, cp1, cp2a) == ()
 
 
@@ -253,8 +188,8 @@ def test_d917_cash_tolerance_does_not_apply_to_debt(tmp_path, before, after, wan
 
 @pytest.mark.parametrize(("cell", "wrong"), [("614.8", False), ("614.9", True)])
 def test_d904_fcf_tolerance(tmp_path, cell, wrong):
-    text = _ak28().replace("| 614.4 |", f"| {cell} |", 1)
-    issues = _issues(tmp_path, text, cp2a=CP2A + T2DS3)
+    text = _ak28(limit=L1).replace("| 614.4 |", f"| {cell} |", 1)
+    issues = _issues(tmp_path, text, cp2a=CP2A)
     assert any(f"FY2025 Downside FCF {cell} against 614.3" in i for i in issues) is wrong
 
 
@@ -270,7 +205,7 @@ def test_d904_negative_fcf_uses_absolute_tolerance(tmp_path):
 
 
 def test_base_issue_uses_same_precision_and_bounds_model_text(tmp_path):
-    issues = _issues(tmp_path, _ak28("1158.000"))
+    issues = _issues(tmp_path, _ak28("1158.000", limit=L1))
     assert any("1,158.000" in issue and "1,525.144" in issue for issue in issues)
     text, cp1 = _ak29()
     noise = "garbage" * 150
@@ -333,46 +268,6 @@ def test_interest_unit_on_thousands_block(header):
 def test_cell_unit_allows_the_cells_own_figure(tmp_path, cell):
     text, cp1 = _ak29()
     assert _check(tmp_path, text.replace("1545.146500", cell, 1), cp1) == ()
-
-
-@pytest.mark.parametrize(
-    ("header", "label", "cell", "expected"),
-    [
-        ("s02 (USD '000)", "Stressed cash interest", "1,554,000", (1, "1554.0")),
-        ("s02 ($000)", "Stressed cash interest", "1,554,000", (1, "1554.0")),
-        ("s02 (Severe)", "Stressed cash interest", "1,554.0", (1, "1554.0")),
-        ("s02 (Severe, USD m)", "Stressed cash interest", "1,554.0", (1, "1554.0")),
-        ("s02", "Stressed cash interest (USDm)", "1,554.0", (1000, "1554000")),
-    ],
-)
-def test_t2ds3_units_and_scenario_names(tmp_path, header, label, cell, expected):
-    cp2a = CP2A + T2DS3.replace("| s02 |", f"| {header} |").replace(
-        "| Stressed cash interest | 1,525.1 | 1,554.0 |", f"| {label} | 1,525.1 | {cell} |"
-    )
-    scale, want = expected
-    assert _cp2a_stressed_interest(cp2a, Unit("USD", scale))[0] == Decimal(want)
-
-    def exact_ak28_basis(block):
-        # 30,502 × 5% is exactly AK-28b's stated 1,525.1. The retained block's
-        # unrounded basis is 1,525.144 and the new cell has a tighter tolerance.
-        block["base"]["debt"]["amount"] = "30502"
-        block["base_drivers"]["interest_rate"]["values"][0] = "0.05"
-
-    if scale == 1:
-        text = _edit(_ak28(), exact_ak28_basis)
-        inputs = cpos_forecast._stated_block(text, "CP-2G", False)[0]
-        issues = rows_issues(_task(tmp_path, MARKED, "", cp2a), text, inputs)
-        assert not any(
-            "scope_limits" in issue or "stressed cash interest" in issue for issue in issues
-        )
-
-
-@pytest.mark.parametrize("header", ["s02 (USD mio)", "s02 (USD m / EUR m)"])
-def test_unread_t2ds3_unit_requires_d918_disclosure(tmp_path, caplog, header):
-    cp2a = CP2A + T2DS3.replace("| s02 |", f"| {header} |")
-    issues = _issues(tmp_path, _ak28(), cp2a=cp2a)
-    assert any(LIMIT in issue for issue in issues)
-    assert any(header in record.message for record in caplog.records)
 
 
 @pytest.mark.parametrize(
