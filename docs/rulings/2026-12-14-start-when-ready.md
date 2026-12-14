@@ -27,17 +27,18 @@ should not be waiting". The scope below is what the build gives those words (app
 - R5 After a failure nothing new starts. Modules already running finish and are accepted.
 - R6 An interrupt, an observer stop, a budget stop and a Signal authority revocation halt everything
   in flight at its next call. On revocation each module verifies its own admitted set before asking
-  about the halt, the purge covers every started module, and nothing more is accepted.
+  about the halt, the purge checks every started module, not only accepted ones, and nothing more is
+  accepted.
 - R7 The reported failure, in order of precedence: a revocation, then the module whose call stopped
-  the ledger, then the earliest plain failure.
+  the ledger, then the plain failure earliest in plan order.
 - R8 Unchanged: CP-8 runs last and alone; retained plans and host mode run one at a time.
 
 ## Supersedes
 
 In `2026-11-18-parallel-modules.md` this replaces: the opt-in default; start and acceptance in plan
-order; the acceptance check reading every earlier handoff; the cost bound before overlap; "a cap stop
-therefore preserves the modules that a serial run would accept"; and the listing of modules left
-stranded after a failure.
+order; the acceptance check reading every earlier handoff; the cost bound before overlap; the halt
+of later modules after a plain failure; "a cap stop therefore preserves the modules that a serial
+run would accept"; and the listing of modules left stranded after a failure.
 
 Still holding from it: a plan with retained handoffs runs serially, and more than one module at a
 time has not been confirmed live.

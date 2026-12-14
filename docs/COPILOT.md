@@ -80,10 +80,10 @@ unchanged, and a call that would pass the cap only because another call is open
 waits for it. After a failure nothing new starts; modules already running finish
 and are accepted. An interrupt, an observer stop, a budget stop or a Signal
 authority revocation halts everything in flight at its next call. After a
-revocation each module checks its own admitted set, the purge covers every
-module that started, and nothing more is accepted. The reported failure is a
-revocation first, then the module whose call stopped the ledger, then the
-earliest plain failure. CP-8 runs last and alone, and a plan with
+revocation each module checks its own admitted set, the purge checks every
+module that started, not only accepted ones, and nothing more is accepted. The
+reported failure is a revocation first, then the module whose call stopped the
+ledger, then the plain failure earliest in plan order. CP-8 runs last and alone, and a plan with
 retained handoffs or host mode runs one module at a time. A cap that is too
 small can end with fewer modules accepted.
 
@@ -93,23 +93,25 @@ its context is being compacted or its runtime is shutting down in the background
 
 Arithmetic, not a measurement, on the Copilot Sol hold of USD 7.17 per call: cap
 10 allows 1 call at the start and never two together; cap 20 allows 2 calls, two
-together while settled spend is below USD 5.66; cap 30 allows 4 calls, below USD
-15.66; cap 50 allows 6 calls, below USD 35.66.
+together while settled spend is at or below USD 5.66; cap 30 allows 4 calls, at
+or below USD 15.66; cap 50 allows 6 calls, at or below USD 35.66.
 
 More than one module at a time has not been run against a live provider. Not
 checked: several sessions of one run on one seat, the seat's rate limits, and a
-tool result that waits for an earlier module (a handler the runtime drops ends
-as an unknown charge, which stops the run). The first such run is a separately
-authorized paid run. Until then, `--parallel-modules 1` keeps the earlier
-behaviour.
+call that waits under the cap for another module's open hold. The first such run
+is a separately authorized paid run. Until then, `--parallel-modules 1` runs one
+module at a time as before; its check still reads only the module's upstream
+chain.
 
 When a module fails, modules already in flight finish and are accepted, so
 repair is only the failed module. A part-finished host-mode folder from before
 this change may be refused on relaunch with `cpos_feedback_changed`; start a new
 run folder.
 
-When more than one module is in flight, Ctrl-C stops new work and waits for the
-active module workers to finish. A second Ctrl-C ends that wait. A paid Copilot
+When the module limit is not 1, Ctrl-C halts every module in flight at its next
+call and waits for their workers to end; a call already out settles and its
+answer is kept for the relaunch, but nothing more is accepted in this launch. A
+second Ctrl-C ends that wait. A paid Copilot
 launch still runs its bounded adapter shutdown. An outstanding call can settle
 during shutdown or leave an open hold. On relaunch, CP-OS reads the saved
 reservation and settlement records and stops on any open hold or unanswered
