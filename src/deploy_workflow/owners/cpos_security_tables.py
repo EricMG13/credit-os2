@@ -300,14 +300,15 @@ def _reference_issues(row: dict[str, str], origin: dict[str, str]) -> list[str]:
         if row[column] != value
     ]
     issues.extend(
-        f"{column} needs its quote basis or a reasoned gap"
+        f"give a gap for {column} without the required quote basis "
+        f"(Instrument data has no {column} for `{origin['Instrument']}`)"
         for column in ("YTM", "3Y DM")
         if column not in source and not STATED_GAP.match(row[column])
     )
     return issues
 
 
-_DM_DIFFERENCE = "Δ vs reference needs numeric 3Y DM on both sides, else a reasoned gap"
+_DM_DIFFERENCE = "a 3Y DM difference needs written 3Y DM on both sides"
 _COPY_ISSUER = (
     "Copy Rank, ratings, Size, Size unit, Quote date and Maturity (as Mat) from Instrument data, "
     "gaps included. Copy Yield as YTM only with a YTM yield basis and DM as 3Y DM only with a "
@@ -392,7 +393,8 @@ def comparable_issues(rows: list[dict[str, str]], instruments: list[dict[str, st
         issues.extend(f"{name}: {message}" for message in problems)
     issues.extend(_unbound_reference_issues(unbound, instruments))
     issues.extend(
-        f"{_reference_label(reference, count)}: {_DM_DIFFERENCE}"
+        f"{_reference_label(reference, count)}: {_DM_DIFFERENCE}. "
+        "Instrument data has no 3Y DM for the Issuer. Write a reasoned gap for each Δ vs reference"
         for reference, count in issuer_dm_gaps.items()
     )
     return issues
@@ -407,28 +409,22 @@ def _comparable_identity(
 ) -> list[str]:
     name, reference, kind = (row[column] for column in ("Comparator", "Reference", "Kind"))
     issues = []
-    issuer = kind == "Issuer"
-    misnamed_issuer = issuer and name != reference
-    valid_identity = kind in KINDS and not _missing(name) and (name == reference) == issuer
-    if misnamed_issuer:
-        issues.append(
-            f"Issuer Comparator must be `{reference}`; rename this row, "
-            "or remove it if that Issuer row already exists"
-        )
-    elif not valid_identity:
+    if kind not in KINDS or _missing(name) or ((name == reference) != (kind == "Issuer")):
         issues.append("identify the Issuer reference, Peer or Benchmark")
-    if valid_identity or misnamed_issuer:
+    else:
         issues.extend(_reference_issues(row, origin))
-        key = (reference.casefold(), (reference if misnamed_issuer else name).casefold())
+        key = (reference.casefold(), name.casefold())
         if key in seen or KINDS[kind] < order.get(reference, 0):
             issues.append("use distinct rows with the Issuer first, then Peers, then Benchmarks")
         seen.add(key)
-        if valid_identity:
-            order[reference] = KINDS[kind]
+        order[reference] = KINDS[kind]
     if not _missing(row["Δ vs reference"]):
-        if not _plain_number("3Y DM", row["3Y DM"]):
-            issues.append(_DM_DIFFERENCE)
-        if not _plain_number("DM", origin["DM"]) or origin["DM tenor"] != "3Y":
+        if _missing(row["3Y DM"]):
+            issues.append(
+                f"{_DM_DIFFERENCE}. Since this row has no 3Y DM for Reference `{reference}`, "
+                "write a reasoned gap for Δ vs reference"
+            )
+        if _missing(origin["DM"]) or origin["DM tenor"] != "3Y":
             issuer_dm_gaps[reference] += 1
     if valid_date(row["Quote date"]) and row["Quote date"] > origin["Period"]:
         issues.append("Quote date is after the reference assessment Period")

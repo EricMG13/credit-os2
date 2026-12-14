@@ -2724,28 +2724,20 @@ def _legal_basket_issues(text: str, findings: str, rows: list[list[str]]) -> lis
     ]
     if len(names) != len(set(names)):
         issues.append("give each basket a distinct name")
-    no_basket = len(rows) == 1 and rows[0][0] == NO_ASSESSED_BASKET
     if gaps_only:
+        no_basket = len(rows) == 1 and rows[0][0] == NO_ASSESSED_BASKET
         if not no_basket or not all(_stated_gap(cell) for cell in rows[0][1:]):
             issues.append(f"use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps")
-    else:
-        labels = _legal_basket_names(findings)
-        offered = {label for label in labels if label and not label.startswith(NOT_SUPPLIED)}
-        for at, name in enumerate(stated):
-            if name in labels and rows[at][0] and not rows[at][0].startswith(NOT_SUPPLIED):
-                continue
-            used = {*names[:at], *names[at + 1 :], NO_ASSESSED_BASKET.casefold()}
-            choices = ", ".join(
-                label for label in sorted(offered) if " ".join(label.casefold().split()) not in used
-            )
-            if choices:
-                advice = f"Copy the exact supported `Basket / Test` label from T4C.5: {choices}"
-            elif len(rows) == 1:
-                advice = f"Use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps"
-            else:
-                advice = "Remove the row or first state its `Basket / Test` in T4C.5"
-            shown = f'"{name}"' if name else "unnamed basket"
-            issues.append(f"row {at + 1} ({shown}): `Basket` is absent from T4C.5. {advice}")
+        return issues
+    labels = _legal_basket_names(findings)
+    for at, (name, row) in enumerate(zip(stated, rows, strict=True), 1):
+        if name in labels and row[0] and not row[0].startswith(NOT_SUPPLIED):
+            continue
+        if not name or name == "Not supplied" or name.startswith(NOT_SUPPLIED):
+            issues.append(f"row {at} (unnamed basket): name the basket")
+            issues.append(f"row {at} (unnamed basket): use basket names from T4C.5")
+        else:
+            issues.append(f'row {at} ("{name}"): use basket names from T4C.5')
     return issues
 
 

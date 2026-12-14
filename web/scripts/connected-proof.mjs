@@ -12,6 +12,7 @@ import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -2586,6 +2587,67 @@ for (const [channel, brand, envName] of browserCases) {
         path.join(artifacts, `${channel}-s3a.json`),
         JSON.stringify({ run, s3a }, null, 2) + "\n",
       );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} QA S8a status and call proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const variant = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coh-"),
+      );
+      resources.defer(() => rm(variant, { recursive: true, force: true }));
+      await writeS8aVariant(project, variant);
+      const previous = process.env.CREDIT_OS_PROOF_HANDOFFS;
+      resources.defer(() => {
+        if (previous === undefined) delete process.env.CREDIT_OS_PROOF_HANDOFFS;
+        else process.env.CREDIT_OS_PROOF_HANDOFFS = previous;
+      });
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const result = [];
+      for (const withheld of [false, true]) {
+        const workspace = await mkdtemp(
+          path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+        );
+        resources.defer(() => rm(workspace, { recursive: true, force: true }));
+        if (withheld) process.env.CREDIT_OS_PROOF_HANDOFFS = variant;
+        else delete process.env.CREDIT_OS_PROOF_HANDOFFS;
+        const service = await startService(workspace);
+        resources.defer(() => service.stop());
+        const context = await browser.newContext({ serviceWorkers: "block", deviceScaleFactor: 2 });
+        resources.defer(() => context.close());
+        const guard = await installOfflineGuard(context);
+        const page = await context.newPage();
+        page.setDefaultTimeout(15000);
+        await page.goto(service.endpoint);
+        const label = `${channel}-qa-s8a-${withheld ? "withheld" : "written"}`;
+        const run = await submit(page, label);
+        await waitForFinishedRun(page, service.endpoint, workspace, label, run);
+        await page.close();
+        result.push(
+          await checkCall({
+            context,
+            endpoint: service.endpoint,
+            workspace,
+            run,
+            artifacts,
+            channel,
+            variant: withheld,
+          }),
+        );
+        guard.assertOffline();
+      }
+      await writeRecord({
+        artifacts,
+        channel,
+        base: process.env.QA_PROOF_BASE ?? "",
+        browser,
+        result,
+      });
     } finally {
       await resources.disposeAsync();
     }
