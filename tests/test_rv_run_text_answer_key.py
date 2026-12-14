@@ -5,8 +5,10 @@ invented. Implementer MUST NOT edit expected values."""
 
 from __future__ import annotations
 
+import io
 import re
 import zipfile
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -199,17 +201,25 @@ def comment_text(pages: list[str]) -> str:
     return "\n".join(page for page in pages if page.startswith("Cell comments"))
 
 
-def damaged(raw: bytes, tmp: Path) -> bytes:
-    """The same book with each sheet's comments relationship removed."""
-    path = tmp / "damaged.xlsx"
-    with zipfile.ZipFile(path, "w") as out, zipfile.ZipFile(tmp / "rv_v4_min.xlsx") as source:
+def rezip(raw: bytes, prefix: str, edit: Callable[[str], str]) -> bytes:
+    """The same book with `edit` applied to the text of every part whose name starts `prefix`."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as target, zipfile.ZipFile(io.BytesIO(raw)) as source:
         for item in source.infolist():
             data = source.read(item.filename)
-            if item.filename.startswith("xl/worksheets/_rels/"):
-                text = re.sub(r'<Relationship\b[^>]*/comments"[^>]*/>', "", data.decode("utf-8"))
-                data = text.encode("utf-8")
-            out.writestr(item, data)
-    return path.read_bytes()
+            if item.filename.startswith(prefix):
+                data = edit(data.decode("utf-8")).encode("utf-8")
+            target.writestr(item, data)
+    return out.getvalue()
+
+
+def damaged(raw: bytes) -> bytes:
+    """The same book with each sheet's comments relationship removed."""
+    return rezip(
+        raw,
+        "xl/worksheets/_rels/",
+        lambda t: re.sub(r'<Relationship\b[^>]*/comments"[^>]*/>', "", t),
+    )
 
 
 @pytest.fixture
@@ -334,13 +344,13 @@ def test_ak_t5_a_comment_on_a_left_out_cell_without_a_value_is_left_out(tmp_path
 
 
 def test_ak_t5_a_loans_book_shows_no_comment_of_an_unresolvable_sheet(tmp_path: Path) -> None:
-    loans_pages = handoff._workbook_pages(damaged(build(tmp_path), tmp_path))
+    loans_pages = handoff._workbook_pages(damaged(build(tmp_path)))
     assert comment_text(loans_pages) == ""
 
 
 def test_ak_t5_another_book_shows_unresolvable_comments_by_part_name(tmp_path: Path) -> None:
     plain = build(tmp_path, titles=("Loans (old)", "Index & Sector RV"))
-    lines = comment_text(handoff._workbook_pages(damaged(plain, tmp_path))).split("\n")
+    lines = comment_text(handoff._workbook_pages(damaged(plain))).split("\n")
     for text in ("desk note", "kept note", "screener note"):
         assert any(line.endswith(f"by Desk: '{text}'") for line in lines)
     assert not [line for line in lines if line.startswith(("Loans", "Index"))]
@@ -360,3 +370,97 @@ def test_ak_t1_wrapped_desk_headers_give_one_exact_line(tmp_path: Path) -> None:
     assert page.split("\n").count(DESK_LINE) == 1
     assert page.count("Not shown here") == 1
     assert [a for a in page_cells(page) if split(a)[0] >= AP and split(a)[1] >= 5] == []
+
+
+LOANS_ONLY = [c for c in COMMENTS if c[0] == "L"]
+
+
+def desk_header(row: int) -> Cells:
+    """A desk header row at `row` (AP to AS) and one data row under it, with invented values."""
+    cells: Cells = {"B1": "Date", "B2": date(2026, 12, 14), f"B{row}": "Desk Sector"}
+    cells |= {f"AO{row}": "Px vs Issue", f"B{row + 1}": "Chemicals", f"AO{row + 1}": 0.5}
+    for column, header in enumerate(HEADERS[-4:], AP):
+        cells[_address(column, row)] = header
+        cells[_address(column, row + 1)] = f"v{column}"
+    return cells
+
+
+def index_table(row: int) -> Cells:
+    """An index table whose header is on `row`, two data rows, and a note two rows below."""
+    cells: Cells = {"B1": "Date", "B2": date(2026, 12, 14)}
+    for column, header in enumerate(INDEX_HEADERS, 2):
+        cells[_address(column, row)] = header
+    cells |= {f"B{row + 1}": "Global Leveraged Loan Index", f"D{row + 1}": "GLOAN"}
+    cells |= {f"B{row + 2}": "USD Leveraged Loan Index", f"D{row + 2}": "LOAN"}
+    cells[f"B{row + 4}"] = "Source: below the table"
+    return cells
+
+
+def test_ak_t2_no_index_table_in_the_first_50_sheet_rows_leaves_the_sheet_out(
+    tmp_path: Path,
+) -> None:
+    moved = {
+        _address(column_index_from_string(coordinate_from_string(a)[0]), split(a)[1] - 15): v
+        for a, v in index_cells().items()
+        if 16 <= split(a)[1] <= 22
+    }
+    late = {_address(column, 60): header for column, header in enumerate(INDEX_HEADERS, 2)}
+    cells = {**moved, **late}
+    page = handoff._workbook_pages(
+        build(tmp_path, cells=(loans_cells(), cells), comments=LOANS_ONLY)
+    )[1]
+    assert [line for line in page.split("\n") if line] == [
+        "Sheet Index & Sector RV", *NOTES, NO_TABLE_LINE,
+    ]  # fmt: skip
+
+
+def test_ak_t3_a_desk_header_beyond_sheet_row_50_is_not_found(tmp_path: Path) -> None:
+    cells = {a: v for a, v in loans_cells().items() if split(a)[0] < AP}
+    cells |= {"AS55": "RV Signal", "AS56": "RICH"}
+    page = handoff._workbook_pages(
+        build(tmp_path, cells=(cells, index_cells()), comments=LOANS_ONLY)
+    )[0]
+    assert "Not shown here" not in page
+    assert [a for a in cells if a not in page_cells(page)] == []
+
+
+def test_ak_t3_a_desk_header_on_sheet_row_50_is_found(tmp_path: Path) -> None:
+    page = handoff._workbook_pages(
+        build(tmp_path, cells=(desk_header(50), index_cells()), comments=LOANS_ONLY)
+    )[0]
+    assert "Not shown here: the desk sheet's own relative-value columns (" in page
+    assert [a for a in page_cells(page) if split(a)[0] >= AP and split(a)[1] >= 50] == []
+    assert "AO51" in page_cells(page)
+
+
+def test_ak_t3_a_desk_header_on_sheet_row_51_is_not_found(tmp_path: Path) -> None:
+    page = handoff._workbook_pages(
+        build(tmp_path, cells=(desk_header(51), index_cells()), comments=LOANS_ONLY)
+    )[0]
+    assert "Not shown here" not in page
+    assert "AS51" in page_cells(page) and "AS52" in page_cells(page)
+
+
+def test_ak_t3_an_index_header_on_sheet_row_50_is_found(tmp_path: Path) -> None:
+    page = handoff._workbook_pages(
+        build(tmp_path, cells=(loans_cells(), index_table(50)), comments=LOANS_ONLY)
+    )[1]
+    shown = page_cells(page)
+    assert {"B50", "B51", "B52"} <= set(shown) and "B54" not in shown
+    assert "Not shown here: every row below row 52 (below the Index Statistics table)." in page
+
+
+def test_ak_t3_an_index_header_on_sheet_row_51_is_not_found(tmp_path: Path) -> None:
+    page = handoff._workbook_pages(
+        build(tmp_path, cells=(loans_cells(), index_table(51)), comments=LOANS_ONLY)
+    )[1]
+    assert [line for line in page.split("\n") if line] == [
+        "Sheet Index & Sector RV", *NOTES, NO_TABLE_LINE,
+    ]  # fmt: skip
+
+
+def test_ak_t5_a_comment_on_row_0_is_left_out(tmp_path: Path) -> None:
+    raw = rezip(build(tmp_path), "xl/comments", lambda t: t.replace('ref="AS6"', 'ref="AS0"'))
+    assert b'ref="AS0"' in zipfile.ZipFile(io.BytesIO(raw)).read("xl/comments/comment1.xml")
+    text = comment_text(handoff._workbook_pages(raw))
+    assert "kept note" in text and "desk note" not in text
