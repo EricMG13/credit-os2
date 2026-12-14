@@ -316,14 +316,26 @@ def _read_library(layout: Layout) -> tuple[bytes | None, str]:
     return raw, "none" if raw is None else sha256(raw).hexdigest()
 
 
+def _empty_publication() -> Row:
+    return {
+        "catalogue": {"real": []},
+        "workspace": {"runs": {}, "outputs": {}, "handoffs": {}, "models": []},
+        "publicationLoaded": False,
+    }
+
+
 def _publication(layout: Layout) -> Row:
+    if admission.admitted_filter(layout).state_blocked:
+        return _empty_publication()
     raw, revision = _read_library(layout)
     if raw is None:
-        return {"catalogue": {"real": []}, "workspace": {"runs": {}}, "publicationLoaded": False}
+        return _empty_publication()
     return _admitted_publication(layout, _decode_library(raw, revision))
 
 
 def _admitted_publication(layout: Layout, published: Row) -> Row:
+    if admission.admitted_filter(layout).state_blocked:
+        return _empty_publication()
     workspace = published["workspace"]
     outputs = {key: out for key, out in workspace.get("outputs", {}).items() if _valid_output(out)}
     workspace = dict(workspace, outputs=outputs, models=workspace.get("models") or ())
@@ -441,6 +453,8 @@ def _publication_key_inputs(layout: Layout, preview: bool) -> tuple[str, Iterabl
         )
         with coverage._open_publication(directory) as db:
             return _db_revision(db, flt), _db_folders(db, flt) if have_portfolios else ()
+    if admission.admitted_filter(layout).state_blocked:
+        return "state-blocked", ()
     raw, revision = _read_library(layout)
     return revision, _admitted_folders(layout, raw, revision)
 

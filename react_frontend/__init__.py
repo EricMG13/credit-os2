@@ -721,16 +721,21 @@ def _db_issuer_scope(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> 
     }
 
 
-def _library_issuers(layout: Layout) -> list[Any]:
+def _issuer_scope(layout: Layout) -> dict[str, Any] | None:
     library_dir = _library_db_dir(layout)
     if library_dir is None:
-        scope = _legacy_scope(layout)
-    else:
-        flt = admission.admitted_filter(layout)
-        if flt.state_blocked:
-            return []
-        with _publication_db(library_dir) as db:
-            scope = _db_issuer_scope(db, flt)
+        return _legacy_scope(layout)
+    flt = admission.admitted_filter(layout)
+    if flt.state_blocked:
+        return None
+    with _publication_db(library_dir) as db:
+        return _db_issuer_scope(db, flt)
+
+
+def _library_issuers(layout: Layout) -> list[Any]:
+    scope = _issuer_scope(layout)
+    if scope is None:
+        return []
     # signal_root is None on purpose: these are the Library's own identities, the target Signal's
     # automatic link (issuers.link_key) matches against, never matched with the RV book. Adding
     # Signal-linked names would make a link justify itself and break _unlink's "would an automatic
@@ -765,7 +770,7 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
         routes.market_desk,
         handler.account,
         lambda: market.issuer_identities(
-            _admitted_scope(handler._layout, None),
+            _issuer_scope(handler._layout),
             routes.signal.loop.root if routes.signal is not None else None,
         ),
     )
@@ -1237,7 +1242,11 @@ def _screen_notifications(
     signal_root = hosted.loop.root if hosted is not None else None
     service = options.get("v2_service")
     sources = screens.Sources(
-        scope=lambda: _admitted_scope(layout, None),
+        scope=lambda: (
+            None
+            if admission.admitted_filter(layout).state_blocked
+            else _admitted_scope(layout, None)
+        ),
         library=lambda: _library_issuers(layout),
         coverage=coverage.coverage,
         desk=desk,

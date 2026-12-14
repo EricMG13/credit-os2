@@ -15,6 +15,7 @@ from urllib.parse import SplitResult, parse_qsl, quote
 from deploy_vii.report_view import pathways
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.http_base import Handler, Reply
 from deploy_workflow.inbox.layout import Layout
@@ -367,6 +368,8 @@ def reply(h: Handler, url: SplitResult, principal: Principal, deps: CompanionDep
         payload = build_signal_companions(principal, deps, params=params)
     except AuthzDenied as e:
         return _err(e.status, "forbidden" if e.status == 403 else "not_found", e.message)
+    except library_store.LibraryStoreError:
+        raise
     except (UnicodeDecodeError, ValueError) as e:
         return _err(400, "invalid_request", str(e))
     return Reply(200, payload, {"Cache-Control": "no-store"})

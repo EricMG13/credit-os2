@@ -302,7 +302,7 @@ def build_library_extension(
     rv_reply, priced, tranches = library_rv_with_pricing(
         opts.market_desk, visible, rv_sig, pinned=pinned
     )
-    reps, prev = _representative_runs(visible, run_meta), eff.mode == "preview"
+    reps, prev = _representative_runs(visible, run_meta), opts.preview or eff.mode == "preview"
     store = None if prev else opts.watchlist_store
     own = None if prev else admission.run_owner_lookup(layout)
     authz = authz_mod.CoverageAuthorizer(store, own)
@@ -313,8 +313,10 @@ def build_library_extension(
         for w in wls
     ]
     return rv_reply, {
-        "completeness": _completeness_map(visible, run_meta, reps, (priced, sig), opts.preview),
-        "portfolios": _authorized_portfolios(layout, visible, reps, tranches, (eff, authz)),
+        "completeness": _completeness_map(visible, run_meta, reps, (priced, sig), prev),
+        "portfolios": (
+            [] if prev else _authorized_portfolios(layout, visible, reps, tranches, (eff, authz))
+        ),
         "watchlists": watchlists,
         "signalState": sig.state if sig.state in {"ok", "empty"} else "unavailable",
     }

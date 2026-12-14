@@ -536,6 +536,8 @@ def _db_prior(
 def db_scoped(
     db: sqlite3.Connection, flt: admission.AdmissionFilter, folder: str
 ) -> dict[str, Any] | None:
+    if flt.is_hidden(folder):
+        return None
     row = library_store.get_run_row(db, folder)
     if row is None or (payload := _db_payload(db, row)) is None:
         return None

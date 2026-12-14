@@ -1129,13 +1129,34 @@ def _publication_inputs(sources: Sources) -> tuple[str | None, list[str] | None]
         return (None if raw is None else hashlib.sha256(raw).hexdigest()), published
     try:
         with closing(library_store.open_db(library_dir, read_only=True)) as db:
-            digest = library_store.get_publication_state(db).digest
+            db.execute("BEGIN")
+            pub_digest = library_store.get_publication_state(db).digest
+            extra = dict(
+                db.execute(
+                    "SELECT key, value FROM meta"
+                    " WHERE key IN ('models_json', 'publisher_code_digest')"
+                )
+            )
+        digest = hashlib.sha256(
+            json.dumps(
+                [pub_digest, extra.get("models_json", ""), extra.get("publisher_code_digest", "")]
+            ).encode()
+        ).hexdigest()
         folders = sources.admitted_folders
         return digest, folders() if folders is not None else _scope_folders(sources)
     except (library_store.LibraryStoreError, sqlite3.Error, OSError) as error:
         # Let the rest of the probe run and change its fingerprint again on recovery.
         _LOGGER.debug("The library publication could not be read for the fingerprint: %r", error)
         return LIBRARY_UNREADABLE, None
+
+
+def _library_links(sources: Sources) -> list[Any]:
+    try:
+        return [dataclasses.astuple(one) for one in sources.library()]
+    except (library_store.LibraryStoreError, sqlite3.Error, OSError) as error:
+        # Documented fail-open: outage is reflected via LIBRARY_UNREADABLE and recovery changes it.
+        _LOGGER.debug("The library issuers could not be read for the fingerprint: %r", error)
+        return []
 
 
 def probe(sources: Sources) -> str:
@@ -1155,7 +1176,7 @@ def probe(sources: Sources) -> str:
             # recovery changes it. The pass's own read logs the failure once per streak.
             _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
             stories, links = SIGNAL_UNREADABLE, []
-    library = [dataclasses.astuple(one) for one in sources.library()]
+    library = _library_links(sources)
     projection: str | tuple[int, int, int] = "missing"
     if (path := sources.signal_projection_path) is not None:
         try:

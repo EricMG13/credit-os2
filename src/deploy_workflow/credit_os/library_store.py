@@ -33,6 +33,7 @@ _LOG = logging.getLogger(__name__)
 _IS_WINDOWS = sys.platform == "win32"
 _BUSY_SECONDS = 30
 _DB_NAME = "library.db"
+_MAX_UNPACK_BYTES = 128 * 1024 * 1024
 _DIGEST_META = ("method_specs_digest", "visuals_sha256", "excluded_json", "issues_json")
 _SYSTEM_META = frozenset(
     {"made_by", "schema_version", "publication_revision", "publication_digest"}
@@ -255,7 +256,7 @@ def validate_local_library_dir(library_dir: Path, *, check_existing_files: bool 
             _check_local(resolved)
         if check_existing_files:
             _check_path(resolved / "downloads", directory=True)
-            for name in (_DB_NAME, f"{_DB_NAME}-wal", f"{_DB_NAME}-shm"):
+            for name in (_DB_NAME, f"{_DB_NAME}-wal", f"{_DB_NAME}-shm", f"{_DB_NAME}-journal"):
                 _check_path(resolved / name)
     except (OSError, RuntimeError) as exc:
         raise LibraryStoreError(f"Could not validate the library directory: {library_dir}") from exc
@@ -347,6 +348,12 @@ def _prepare_shared_db(path: Path) -> None:
 
 
 def _read_only_query(path: Path, *, immutable: bool) -> str:
+    """Choose the SQLite read-only URI query.
+
+    SQLite WAL cannot create ``-shm`` in a non-writable (``0o555``) directory without sidecars,
+    so ``mode=ro&immutable=1`` is used strictly for non-writable checkpointed directories; live
+    concurrent publishing requires a writable directory or active WAL sidecars.
+    """
     if not immutable and os.access(path.parent, os.W_OK):
         return "mode=ro"
     if any(
@@ -362,7 +369,12 @@ def _read_only_query(path: Path, *, immutable: bool) -> str:
 def open_db(
     library_dir: Path, *, create: bool = False, read_only: bool = False, immutable: bool = False
 ) -> sqlite3.Connection:
-    """Open a checked store. Use immutable only for a checkpointed, fixed publication."""
+    """Open a checked store. Use immutable only for a checkpointed, fixed publication.
+
+    SQLite WAL cannot create ``-shm`` in a non-writable (``0o555``) directory without sidecars,
+    so ``mode=ro&immutable=1`` is selected strictly for non-writable checkpointed directories; live
+    concurrent publishing requires a writable directory or active WAL sidecars.
+    """
     library_dir = validate_local_library_dir(library_dir)
     path = db_path(library_dir)
     read_only = read_only or immutable
@@ -478,10 +490,21 @@ def _pack(payload: object) -> bytes:
     return zlib.compress(_json(payload).encode("utf-8"))
 
 
-def _unpack(payload: bytes) -> Any:
+def _unpack(payload: object) -> Any:
+    if not isinstance(payload, (bytes, bytearray, memoryview)):
+        raise LibraryStoreError("Invalid compressed library payload")
+    decompressor = zlib.decompressobj()
     try:
-        return json.loads(zlib.decompress(payload))
-    except (ValueError, zlib.error) as exc:
+        raw = decompressor.decompress(payload, _MAX_UNPACK_BYTES + 1)
+        too_large = len(raw) > _MAX_UNPACK_BYTES or bool(decompressor.unconsumed_tail)
+        incomplete = not decompressor.eof or bool(not too_large and decompressor.flush())
+    except zlib.error as exc:
+        raise LibraryStoreError("Invalid compressed library payload") from exc
+    if too_large or incomplete:
+        raise LibraryStoreError("Invalid compressed library payload")
+    try:
+        return json.loads(raw)
+    except (RecursionError, ValueError) as exc:
         raise LibraryStoreError("Invalid compressed library payload") from exc
 
 

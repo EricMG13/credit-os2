@@ -4,6 +4,7 @@ import json
 import shutil
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 from library_fixtures import make_run, method
@@ -575,3 +576,38 @@ def test_malformed_download_hashes_rebuild_the_publication(tmp_path, bad_hashes)
     with database(tmp_path) as db:
         summary = json.loads(db.execute("SELECT run_summary_json FROM runs").fetchone()[0])
         assert summary["_publisher"]["download_hashes"] == expected
+
+
+def test_extended_sqlite_corrupt_errorcode_triggers_rebuild(tmp_path, monkeypatch):
+    make_run(tmp_path, "a")
+    update_library.publish(tmp_path)
+    before = contents(tmp_path)
+    real_open = library_store.open_db
+    target = tmp_path / "library"
+    triggered = False
+
+    def corrupt_index_open(directory, *args, **kwargs):
+        nonlocal triggered
+        if not triggered and directory == target:
+            triggered = True
+            err = sqlite3.DatabaseError("database disk image is malformed")
+            err.sqlite_errorcode = 779  # SQLITE_CORRUPT_INDEX (extended code for SQLITE_CORRUPT)
+            raise library_store.LibraryStoreError("Could not open the library publication") from err
+        return real_open(directory, *args, **kwargs)
+
+    monkeypatch.setattr(library_store, "open_db", corrupt_index_open)
+    update_library.publish(tmp_path)
+    assert triggered
+    assert contents(tmp_path) == before
+
+
+def test_publisher_digest_tracks_methodology_json(tmp_path, monkeypatch):
+    import deploy_vii
+
+    pkg = tmp_path / "deploy_vii"
+    shutil.copytree(Path(deploy_vii.__file__).parent, pkg)
+    monkeypatch.setattr(update_library.deploy_vii, "__file__", str(pkg / "__init__.py"))
+    before = update_library._publisher_digest()
+    method_file = pkg / "methodology.json"
+    method_file.write_bytes(method_file.read_bytes() + b"\n")
+    assert update_library._publisher_digest() != before

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
 import stat
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -16,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from deploy_workflow.credit_os import library_store as store
+from react_frontend import library as react_library
 from react_frontend.library_evidence import _matches_evidence
 
 KEYS = store.RunCacheKeys("d" * 64, "a" * 64, "b" * 64, "c" * 64)
@@ -234,7 +237,8 @@ def test_windows_refuses_nonlocal_drive(
 
 
 @pytest.mark.parametrize(
-    "child", ["", "library.db", "library.db-wal", "library.db-shm", "downloads"]
+    "child",
+    ["", "library.db", "library.db-wal", "library.db-shm", "library.db-journal", "downloads"],
 )
 def test_refuses_links_even_when_dangling(tmp_path: Path, child: str) -> None:
     library = tmp_path / "library"
@@ -244,6 +248,8 @@ def test_refuses_links_even_when_dangling(tmp_path: Path, child: str) -> None:
     path.symlink_to(tmp_path / "missing", target_is_directory=child in {"", "downloads"})
     with pytest.raises(store.LibraryStoreError, match="Invalid library publication path"):
         store.open_db(library, create=True)
+    with pytest.raises(store.LibraryStoreError, match="Invalid library publication path"):
+        store.open_db(library, read_only=True)
     assert not (tmp_path / "missing").exists()
 
 
@@ -596,3 +602,34 @@ def test_optional_cache_failure_is_logged(
         tmp_path, "folder", "v2", extractor_version="v", keys=KEYS, payload=[]
     )
     assert f"Could not store library run cache: {error.__name__}" in caplog.text
+
+
+def test_unpack_rejects_non_bytes_and_oversized_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "library"
+    with closing(store.open_db(target, create=True)) as db:
+        store.rebuild_atomic(db, runs=[_run("folder")], meta_updates={})
+        assert store.put_cached(
+            target, "folder", "library_meta", extractor_version="v1", keys=KEYS, payload={"ok": 1}
+        )
+        db.execute("UPDATE run_cache SET payload_zlib = 'not-bytes' WHERE folder = 'folder'")
+        with pytest.raises(store.LibraryStoreError, match="Invalid compressed"):
+            store.get_cached(
+                db, "folder", "library_meta", extractor_version="v1", expected_keys=KEYS
+            )
+        assert react_library._read_run_cache(db, "folder", KEYS, "v1") is None
+
+    assert store._MAX_UNPACK_BYTES == 128 * 1024 * 1024
+    monkeypatch.setattr(store, "_MAX_UNPACK_BYTES", 64)
+    exact_raw = json.dumps("a" * 62).encode("utf-8")
+    assert len(exact_raw) == 64
+    exact_blob = zlib.compress(exact_raw)
+    assert store._unpack(exact_blob) == "a" * 62
+
+    oversized_raw = json.dumps("a" * 63).encode("utf-8")
+    assert len(oversized_raw) == 65
+    with pytest.raises(store.LibraryStoreError, match="Invalid compressed"):
+        store._unpack(zlib.compress(oversized_raw))
+    with pytest.raises(store.LibraryStoreError, match="Invalid compressed"):
+        store._unpack(exact_blob[:-2])

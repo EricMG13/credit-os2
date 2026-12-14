@@ -27,6 +27,7 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio
 from react_frontend import (
     _library_index,
+    _library_issuers,
     admission,
     coverage_typed,
     library,
@@ -661,3 +662,77 @@ def test_corrupt_db_is_unknown_and_changes_probe(evidence_workspace, monkeypatch
         assert screens.probe(sources) != healthy
     assert "admission unknown" in caplog.text
     assert "library publication could not be read for the fingerprint" in caplog.text
+
+
+def test_probe_fails_open_with_live_library_issuers_when_db_corrupt(evidence_workspace, caplog):
+    layout, _, writes = evidence_workspace
+    _publish(layout, *writes)
+    db_file = store.db_path(_directory(layout))
+    with closing(store.open_db(_directory(layout))) as db:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    saved = db_file.read_bytes()
+    sources = replace(
+        _sources(layout),
+        library=lambda: _library_issuers(layout),
+        admitted_folders=lambda: admission.admitted_run_folders(layout),
+    )
+    healthy = screens.probe(sources)
+    db_file.write_bytes(b"not a database")
+    with caplog.at_level(logging.DEBUG):
+        down = screens.probe(sources)
+    assert isinstance(down, str) and down != healthy
+    assert "library issuers could not be read for the fingerprint" in caplog.text
+    db_file.write_bytes(saved)
+    assert screens.probe(sources) == healthy
+
+
+def test_probe_changes_when_models_json_or_publisher_code_digest_changes(evidence_workspace):
+    layout, _, writes = evidence_workspace
+    first_pub = _publish(layout, *writes)
+    sources = replace(
+        _sources(layout),
+        library=lambda: _library_issuers(layout),
+        admitted_folders=lambda: admission.admitted_run_folders(layout),
+    )
+    initial = screens.probe(sources)
+    with closing(store.open_db(_directory(layout))) as db:
+        changed_models = store.upsert_runs_atomic(
+            db, upserts=[], remove_folders=[], meta_updates={"models_json": '[{"id":"m1"}]'}
+        )
+    assert changed_models.digest == first_pub.digest
+    after_models = screens.probe(sources)
+    assert after_models != initial
+    with closing(store.open_db(_directory(layout))) as db:
+        changed_code = store.upsert_runs_atomic(
+            db,
+            upserts=[],
+            remove_folders=[],
+            meta_updates={"publisher_code_digest": "f" * 64},
+        )
+    assert changed_code.digest == first_pub.digest
+    after_code = screens.probe(sources)
+    assert after_code != after_models and after_code != initial
+
+
+def test_build_library_extension_preview_flag_overrides_account_principal(card_workspace):
+    layout, writes, models = card_workspace
+    accounts = layout.root / "accounts"
+    _, analyst, _ = _mint(accounts)
+    watches = WatchlistStore(accounts)
+    watches.create(
+        analyst,
+        {"name": "Desk", "kind": "instruments", "items": ["SYN01884PBNZ"], "shared": True},
+        now=NOW,
+    )
+    _portfolios(layout)
+    _publish(layout, *writes, models_json=models)
+    visible, run_meta = library._sqlite_library(layout, read_only=True)
+    ctx = library.LibraryContext(
+        watchlist_store=watches,
+        principal=Principal(analyst, "account"),
+        preview=True,
+    )
+    _, extended = library.build_library_extension(layout, visible, run_meta, ctx)
+    assert extended["watchlists"] == []
+    assert extended["portfolios"] == []
+    assert extended["completeness"]["ridge-key"]["R"]["state"] == "Test preview"

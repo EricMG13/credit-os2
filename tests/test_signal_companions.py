@@ -13,7 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+from urllib.parse import urlsplit
 
+import pytest
 from rv_book_workbook import build_rv_book
 
 from deploy_workflow import reference_portfolios as portfolios
@@ -420,3 +422,38 @@ def test_signal_companions_uses_sqlite_and_cached_owner_lookup_and_fails_closed_
     blocked = build_signal_companions(LOCAL, deps)
     assert blocked["runChanges"] == []
     assert blocked["covenantFlaggedIssuers"] == []
+
+
+def test_symlinked_library_db_raises_library_store_error_not_400(tmp_path: Path) -> None:
+    web, accts = tmp_path / "web", tmp_path / "accounts"
+    (web / "assets").mkdir(parents=True)
+    (web / "index.html").write_text(PAGE, encoding="utf-8")
+    user_a, tok_a = _account(accts, "user-a")
+    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root_name:
+        root = Path(root_name).resolve()
+        layout = Layout(root)
+        lib = layout.engine / "library"
+        lib.mkdir(parents=True)
+        (tmp_path / "outside.db").write_bytes(b"outside")
+        library_store.db_path(lib).symlink_to(tmp_path / "outside.db")
+
+        class _Headers:
+            def get_all(self, _name: str) -> None:
+                return None
+
+        class _DummyHandler:
+            command = "GET"
+            headers = _Headers()
+
+        with pytest.raises(library_store.LibraryStoreError):
+            signal_companions.reply(
+                _DummyHandler(),  # type: ignore[arg-type]
+                urlsplit("/connected/signal/run-changes"),
+                Principal(user_a, "account"),
+                CompanionDeps(layout),
+            )
+        with _serving(root, web, accts) as srv:
+            status, _, body = _http(srv, ("GET", "/connected/signal/run-changes"), token=tok_a)
+            assert status == 500
+            assert str(root) not in json.dumps(body)
+            assert "library.db" not in json.dumps(body)

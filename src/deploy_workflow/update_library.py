@@ -714,6 +714,10 @@ def _publisher_digest() -> str:
     files.append(
         ("catalog.json", hashlib.sha256((STORE_ROOT / "catalog.json").read_bytes()).hexdigest())
     )
+    methodology = Path(deploy_vii.__file__).parent / "methodology.json"
+    files.append(
+        ("deploy_vii/methodology.json", hashlib.sha256(methodology.read_bytes()).hexdigest())
+    )
     # Include the bound rules as well as the files: an in-process caller can reload or supply
     # the forecast policy independently of the publisher module.
     rules = (
@@ -1538,7 +1542,8 @@ def _open_publication(target: Path) -> sqlite3.Connection | None:
     except LibraryStoreError as error:
         cause = error.__cause__
         corrupt = isinstance(cause, sqlite3.DatabaseError) and (
-            getattr(cause, "sqlite_errorcode", 0) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+            (getattr(cause, "sqlite_errorcode", 0) & 0xFF)
+            in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
             or str(cause) == "no such table: meta"
         )
         if corrupt or str(error) == "Unsupported library publication maker or schema version":

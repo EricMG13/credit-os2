@@ -1,7 +1,7 @@
 """SQLite Coverage compared with the same publication served through data.js."""
 
 import json
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
@@ -13,6 +13,7 @@ from test_coverage_intrinsic_cache import published as proof_publication
 from test_coverage_service import KESTREL, _desk
 from test_screens_v2_evaluator_answer_key import _make_accounts, _v2_screen
 
+import react_frontend
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.credit_os import library_store as store
@@ -488,3 +489,138 @@ def test_symlink_in_state_preserves_saved_screen_baseline(publication, tmp_path)
             screens_v2_eval._outage(screen, {"run.state"}, _universe(layout), None)
             == "publication unavailable"
         )
+
+
+def test_legacy_publication_returns_unloaded_when_state_blocked(publication, tmp_path):
+    layout, _, _, _ = publication
+    assert live._publication(layout)["publicationLoaded"] is True
+
+    accounts = tmp_path / "accounts"
+    owner, _ = _make_accounts(accounts)
+    saved = screen_store.Store(accounts)
+    screen = saved.create(
+        owner.id,
+        admin=False,
+        schema=2,
+        now=NOW,
+        record=_v2_screen(
+            {"kind": "all"}, notify={"membership": True, "levels": [], "news": False}
+        ),
+    )
+    service, reader = live.make_coverage_service(live.LiveDeps(layout, clock=lambda: NOW))
+    with closing(reader):
+        evaluator = screens.Evaluator(
+            saved,
+            probe=lambda: admission.admitted_filter(layout).digest,
+            build=lambda: (None, None),
+            clock=lambda: NOW,
+            v2_service=service,
+            account_lookup={owner.id: owner}.get,
+            local_user_id=owner.id,
+        )
+        assert evaluator.tick() == 0
+        baseline = saved.to_evaluate()[0]["baseline"]
+        assert baseline["members"] == ["a"]
+
+        # Replace state with a plain file so _library_file symlink checks alone do not catch it.
+        displaced = layout.engine / "moved-state"
+        layout.state.rename(displaced)
+        layout.state.write_text("not a directory", encoding="utf-8")
+        assert admission.admitted_filter(layout).state_blocked
+
+        blocked_pub = live._publication(layout)
+        assert blocked_pub["publicationLoaded"] is False
+        assert blocked_pub["catalogue"]["real"] == []
+        assert blocked_pub["workspace"]["runs"] == {}
+
+        assert evaluator.tick() == 0
+        assert saved.notifications(owner.id) == []
+        assert saved.to_evaluate()[0]["baseline"] == baseline
+        assert (
+            screens_v2_eval._outage(screen, {"run.state"}, _universe(layout), None)
+            == "publication unavailable"
+        )
+
+
+@pytest.mark.parametrize("use_v2_service", [True, False])
+@pytest.mark.parametrize("sqlite_mode", [False, True])
+def test_v1_saved_screen_preserves_baseline_with_production_sources_when_state_blocked(
+    publication, tmp_path, monkeypatch, sqlite_mode, use_v2_service
+):
+    layout, snapshot, data_js, writes = publication
+    if sqlite_mode:
+        full_writes = [replace(w, payload={**w.payload, "inputs": {}, "chips": {}}) for w in writes]
+        _install((layout, snapshot, data_js, full_writes))
+        _poison_legacy(monkeypatch)
+    accounts = tmp_path / "accounts"
+    owner, _ = _make_accounts(accounts)
+    saved = screen_store.Store(accounts)
+    saved.create(
+        owner.id,
+        admin=False,
+        now=NOW,
+        record={
+            "name": "All v1",
+            "view": "grid",
+            "columns": ["cp-1/coverage-data/net-leverage"],
+            "sort": None,
+            "shared": False,
+            "filters": {
+                "rating": None,
+                "sector": [],
+                "tenor": [],
+                "ranges": {},
+                "trend": None,
+                "pathway": [],
+                "state": [],
+                "news7d": False,
+            },
+            "notify": {"membership": True, "levels": [], "news": False},
+        },
+    )
+    captured: list[screens.Sources] = []
+
+    @contextmanager
+    def capture_sources(_store, sources, **_options):
+        captured.append(sources)
+        yield
+
+    monkeypatch.setattr(screens, "notifications", capture_sources)
+    desk = _desk(tmp_path / "desk", read=True)
+    service, reader = live.make_coverage_service(
+        live.LiveDeps(layout, market_desk=desk, clock=lambda: NOW)
+    )
+    with (
+        closing(desk),
+        closing(reader),
+        react_frontend._screen_notifications(
+            saved,
+            layout,
+            desk,
+            None,
+            v2_service=service if use_v2_service else None,
+            account_lookup={owner.id: owner}.get,
+            local_user_id=owner.id,
+        ),
+    ):
+        (sources,) = captured
+        evaluator = screens.Evaluator(
+            saved,
+            probe=lambda: screens.probe(sources),
+            build=lambda: screens.inputs(sources),
+            clock=lambda: NOW,
+            v2_service=service if use_v2_service else None,
+            account_lookup={owner.id: owner}.get if use_v2_service else None,
+            local_user_id=owner.id if use_v2_service else None,
+        )
+        assert evaluator.tick() == 0
+        baseline = saved.to_evaluate()[0]["baseline"]
+        assert baseline["members"] == ["a", "b"]
+
+        (layout.state / "linked.json").symlink_to(layout.state / "hidden.json")
+        assert admission.admitted_filter(layout).state_blocked
+        assert sources.scope() is None
+        alerts = evaluator.tick()
+        assert alerts == 0
+        assert saved.notifications(owner.id) == []
+        assert saved.to_evaluate()[0]["baseline"]["members"] == ["a", "b"]

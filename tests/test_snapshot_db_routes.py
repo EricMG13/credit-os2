@@ -8,7 +8,9 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -17,10 +19,18 @@ import pytest
 from openpyxl import load_workbook
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
-from react_frontend import _connected_reply, _library_issuers, admission, sources
+from react_frontend import (
+    _connected_reply,
+    _library_issuers,
+    _market_request,
+    admission,
+    market,
+    sources,
+)
 
 CASE = replace(cs.CASES["full"], model_history=True)
 CURRENT = CASE.run_id
@@ -490,3 +500,39 @@ def test_malformed_and_missing_routes_keep_legacy_errors(
     assert _get(published.layout, path) == expected
     published.publish_db()
     assert _get(published.layout, path) == expected
+
+
+def test_db_scoped_returns_none_for_hidden_or_blocked_filter(published: Publication) -> None:
+    published.publish_db()
+    with closing(library_store.open_db(published.library, read_only=True)) as db:
+        assert sources.db_scoped(db, admission._BLOCKED_ADMISSION, CURRENT) is None
+        flt_unfinished = admission.AdmissionFilter(frozenset({CURRENT}), frozenset(), "hidden")
+        assert sources.db_scoped(db, flt_unfinished, CURRENT) is None
+        flt_unreadable = admission.AdmissionFilter(
+            frozenset(), frozenset({CURRENT.casefold()}), "unreadable"
+        )
+        assert sources.db_scoped(db, flt_unreadable, CURRENT) is None
+
+
+def test_market_request_uses_lightweight_db_issuer_scope(
+    published: Publication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    desk = market.Desk(tmp_path / "desk", lambda: now)
+    admin = account_store.Account(1, "t", "oid", "Admin", "a@b.c", None, None, "admin", now, False)
+    handler = SimpleNamespace(_layout=published.layout, account=admin, command="GET", headers={})
+    routes = SimpleNamespace(market_desk=desk, signal=None, accounts=None)
+    with closing(desk):
+        with pytest.raises(http_base.Reply) as legacy_reply:
+            _market_request(handler, urlsplit(market.ADMIN_PATH), routes)  # type: ignore[arg-type]
+        assert legacy_reply.value.status == 200
+        published.publish_db()
+        (published.library / "data.js").unlink()
+        monkeypatch.setattr(admission, "published", _forbid_legacy)
+        monkeypatch.setattr(library_store, "get_run_payload", _forbid_legacy)
+        with pytest.raises(http_base.Reply) as sqlite_reply:
+            _market_request(handler, urlsplit(market.ADMIN_PATH), routes)  # type: ignore[arg-type]
+        assert sqlite_reply.value.status == 200
+        assert sqlite_reply.value.body == legacy_reply.value.body
+        expected_keys = {"northbridge", "north", "alpha", "beta", "gamma"}
+        assert {row["issuer"] for row in sqlite_reply.value.body["unmatched"]} == expected_keys
