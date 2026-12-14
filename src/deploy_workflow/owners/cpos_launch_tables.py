@@ -97,7 +97,8 @@ UNCONFIRMED_QUOTE_RULE = (
     "`Unconfirmed quotes` of the same level as the registers' headings, with the source's own "
     "names, their written figures and why each is unconfirmed. Confirmed quotes stay, and so do "
     "the peers', indices' and benchmarks' own quotes, audited fair values, contractual terms, "
-    "and ratings sourced from an agency or a filing.\n\n"
+    "and ratings sourced from an agency or a filing, other than one printed only with an "
+    "unconfirmed quote.\n\n"
 )
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
