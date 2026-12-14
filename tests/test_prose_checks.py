@@ -612,7 +612,7 @@ def test_a_figure_held_only_in_a_note_is_told_so() -> None:
     assert fidelity("Leverage rose 0.39x.", cell) == (expected,)
     # A number the handoff also holds in brackets is told both reasons.
     (issue,) = fidelity("Leverage rose 0.39x.", cell + "\n| C-2 | (0.39x) |")
-    assert "only in brackets, as (0.39x)" in issue and "only in a note" in issue
+    assert "only in brackets, as (0.39x), and in a note" in issue
 
 
 FORECAST_BLOCK_DOC = (

@@ -33,6 +33,7 @@ PASSAGE = "Interest takes 27.08% of the cash flow."
 BRACKET_CELL = "ratio (27.08%)"
 NOTE_CELL = "58.994 US$m (27.08% of Adjusted EBITDA)"
 BRACKET_WHY = "only in brackets, as (27.08%), and alone in brackets a figure reads as a minus"
+BOTH_WHY = "only in brackets, as (27.08%), and in a note beside a different table value"
 NOTE_WHY = "only in a note beside a different table value, and a note states no value"
 PASSING_FORM = "table cell of its own, without brackets, for example `27.08%`"
 
@@ -42,7 +43,7 @@ PASSING_FORM = "table cell of its own, without brackets, for example `27.08%`"
     [
         ((BRACKET_CELL,), (BRACKET_WHY,), (NOTE_WHY,)),
         ((NOTE_CELL,), (NOTE_WHY,), ("brackets, as",)),
-        ((BRACKET_CELL, NOTE_CELL), (BRACKET_WHY, NOTE_WHY), ()),
+        ((BRACKET_CELL, NOTE_CELL), (BOTH_WHY,), ("only in a note",)),
     ],
     ids=["bracket-only", "note-only", "both"],
 )
@@ -166,12 +167,15 @@ def test_only_cp8_carries_the_money_style_exception(tmp_path) -> None:
 GRID_PASSAGE = [
     "USD 486 million", "(USD 486 million)", "-USD 486 million", "EUR 486mm", "(486)", "486mm",
     "USD 1,534 million", "$1.53bn", "(58.8%)", "58.8%", "58.9%", "3.1x", "(3.1x)", "18 months",
-    "USD 3.2 billion", "$3.2bn", "-12.3", "USD 0.4 million",
+    "USD 3.2 billion", "$3.2bn", "-12.3", "USD 0.4 million", "\u20ac250mm", "3.8 years", "50 bp",
+    "-27.08%", "(USD 100,000,000,000,000,000,000,000,000,000 million)",
 ]  # fmt: skip
 GRID_HELD = [
     "USD 486 million", "-USD 486 million", "(USD 486 million)", "EUR 486.2 million", "486 million",
     "USD 1,534 million", "USD 1,534.6 million", "USD 3,200 million", "58.8%", "(58.8%)", "3.1x",
-    "18 months", "-12.3 USD millions", "USD 0.4 million", "486 thousand", "",
+    "18 months", "-12.3 USD millions", "USD 0.4 million", "486 thousand", "", "(\u20ac250mm)",
+    "3.8 years", "50 bp", "USD 50", "(27.08%)", "-27.08%",
+    "USD 100,000,000,000,000,000,000,000,000,000 million",
 ]  # fmt: skip
 
 
@@ -211,3 +215,57 @@ def test_a_note_only_figure_keeps_the_single_form() -> None:
         handoff("Revenue was USD 486 million.", "12.5 US$m (USD 486 million of it)")
     )
     assert "if it is negative" not in issue and "for example `$486mm`" in issue
+
+
+@pytest.mark.parametrize(
+    ("passage", "cell", "offered"),
+    [
+        ("Revenue was \u20ac250mm.", "ratio (\u20ac250mm)", "\u20ac250mm"),
+        ("Revenue was $3.2bn.", "58.9 US$m ($3.2bn of it)", "$3.2bn"),
+        ("Revenue was CHF 250mm.", "ratio (CHF 250mm)", "CHF 250mm"),
+        ("Tenor was 3.8 years.", "12.5 US$m (3.8 years of tenor)", "3.8 years"),
+        ("Free cash flow was -$40mm.", "12.5 US$m (-$40mm of it)", "-$40mm"),
+    ],
+)
+def test_the_offered_form_keeps_the_currency_and_the_duration_word(
+    passage: str, cell: str, offered: str
+) -> None:
+    (issue,) = figure_issues(handoff(passage, cell))
+    assert f"for example `{offered}`" in issue
+
+
+def test_a_minus_signed_figure_held_only_in_a_note_is_told_so() -> None:
+    (issue,) = figure_issues(handoff("Cover was -27.08%.", "58.994 US$m (-27.08% of EBITDA)"))
+    assert "only in a note beside a different table value" in issue
+    assert "does not appear" not in issue
+
+
+def test_an_example_is_never_one_the_same_call_refuses() -> None:
+    (figure,) = _figures("(USD 1,534 million)", passage=True)
+    held = _held_figures([_stated("| R | USD 1,534 million |")])
+    assert _example_amount(figure, held, allow_rounding=False) == "$1,534mm"
+    assert _example_amount(figure, held) == "$1.53bn"
+    problem = _fidelity_problem(figure, held)
+    assert problem is not None and "for example `$1,534mm`" in problem
+
+
+def test_the_billions_reading_falls_back_to_millions_when_it_is_not_held() -> None:
+    (figure,) = _figures("(USD 1,535 million)", passage=True)
+    held = _held_figures([_stated("| R | USD 1,534.6 million |")])
+    assert _example_amount(figure, held) == "$1,535mm"
+    assert figure_issues(handoff("Revenue was $1,535mm.", "USD 1,534.6 million")) == ()
+
+
+def test_a_unit_that_is_not_a_scale_is_never_written_as_millions() -> None:
+    (figure,) = _figures("(USD 50 bp)", passage=True)
+    held = _held_figures([_stated("| R | 50 bp |"), _stated("| R | USD 50 |")])
+    assert "mm" not in _example_amount(figure, held)
+    (figure,) = _figures("(50 bp)", passage=True)
+    assert "mm" not in _example_amount(figure, held)
+
+
+def test_a_thirty_digit_figure_is_refused_not_raised() -> None:
+    big = "100,000,000,000,000,000,000,000,000,000"
+    issues = figure_issues(handoff(f"Revenue was (USD {big} million).", f"USD {big} million"))
+    assert len(issues) == 1 and "alone in brackets" in issues[0]
+    assert "bn" in issues[0] or "mm" in issues[0]
