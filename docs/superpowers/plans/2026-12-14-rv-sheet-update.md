@@ -39,7 +39,7 @@ Deadline proposed: 2026-12-16 18:00 UK. At most 4 workers at once. Subscription 
 
 All four start at once (owner). S0, S1 and S3 share no file. S2 is stacked: it writes its answer key and web work first, merges `rv/s1-reader` when S1 pushes it, and its PR targets that branch until S1 is on `main`. Merge order: S1 before S2; S0 and S3 in any order.
 
-Launch: one Claude cloud session per slice, acting as a controller that dispatches `mx-feature` and `mx-scaffold` and pushes only its own `rv/` branch. Gemini reviews run from this Mac on the fetched candidate, because `agy` is not installed or signed in on a Codespace. The local coordinator keeps the ledger, opens the PRs and speaks to the owner. If a cloud session cannot start, that slice runs as native agents here and the owner is told.
+Launch (owner, "cloud sub-sessions"): this run's own GitHub Codespace `credit-os2-rv-sheet` (4 cores, 16 GB, stops after 30 idle minutes, at most 20 machine hours). One headless `claude` sub-session per slice over `gh codespace ssh`, each in its own worktree with `XLOOP_CHILD=1`, dispatching `mx-feature` and `mx-scaffold` and committing only to its own `rv/` branch. `agy` reviews run in the same Codespace; if it is not signed in there, they run from this Mac on the fetched candidate. The owner does both sign-ins; no credential is copied. The local coordinator keeps the ledger, pushes the branches, opens the PRs and speaks to the owner.
 
 The repository is public: no issuer, loan, identifier or figure from the desk's sheet goes into a commit, branch, PR or cloud brief.
 
