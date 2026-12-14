@@ -170,7 +170,7 @@ def _kinds(handoff: str) -> list[str] | None:
     header = [] if isinstance(table, str) else [ms._label(cell) for cell in table[0]]
     if isinstance(table, str) or "row kind" not in header:
         return None
-    kinds = [ms._label(row[header.index("row kind")]).removesuffix(".") for row in table[1]]
+    kinds = [ms._label(row[header.index("row kind")]).rstrip(". :") for row in table[1]]
     name_at = header.index("instrument") if "instrument" in header else 0
     for row, kind in zip(table[1], kinds, strict=True):
         if kind not in ms.ROW_KINDS:

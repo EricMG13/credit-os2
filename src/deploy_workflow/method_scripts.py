@@ -977,7 +977,7 @@ class _KindSentBack(_NotChecked):
 
 
 _TOTAL_NAME = re.compile(
-    r"(sub ?)?total( (drawn|gross|net))*( (debt|borrowings|indebtedness|principal))?"
+    r"sub ?total.*|total( (drawn|gross|net))*( (debt|borrowings|indebtedness|principal))?"
 )
 _UNDRAWN_NAME = re.compile(r"undrawn|unused|unutili[sz]ed")
 
@@ -998,12 +998,12 @@ def _wall_kinds(text: str, *, pinned: bool | None) -> list[str] | None:
         return None
     at = header.index("row kind")
     name_at = header.index("instrument")
-    kinds = [_label(row[at]).removesuffix(".") for row in table[1]]
+    kinds = [_label(row[at]).rstrip(". :") for row in table[1]]
     for row, kind in zip(table[1], kinds, strict=True):
         name = _plain(row[name_at])
         if kind not in ROW_KINDS:
             raise fail(f"T3D.2 row `{name}` has Row kind `{_plain(row[at])}`: use {_KIND_WORDS}")
-        label = _label(name).removesuffix(".")
+        label = _label(name).rstrip(". :")
         if (
             pinned
             and kind == "drawn"

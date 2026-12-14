@@ -377,6 +377,11 @@ def test_a_bad_kind_is_told_before_a_missing_funding_register_and_names_the_inst
         "Sub-total",
         "Total debt",
         "Total drawn debt",
+        "Total net debt",
+        "Total gross debt",
+        "Total indebtedness",
+        "Total.",
+        "Total :",
         "RCF undrawn",
         "Unused line",
         "Unutilised RCF",
@@ -459,3 +464,63 @@ def test_a_placeholder_t3d2_without_an_instrument_column_is_not_asked_for_kinds(
     stub = "### T3D.2 - Register\n\n| Item | Value |\n| --- | --- |\n| Observed | Not supplied |\n"
     with judging_scope(PINNED):
         assert not [i for i in ms.issues("CP-3C", stub) if "Row kind" in i]
+
+
+@pytest.mark.parametrize("written", ("drawn:", "drawn.", "drawn:.", "drawn.:", "Drawn :"))
+def test_a_kind_with_a_trailing_colon_or_full_stop_is_read_in_both_readers(written):
+    text = with_kinds(cp3c(), {name: written for name in KINDS})
+    with judging_scope(PINNED):
+        assert ms.issues("CP-3C", text) == ()
+    assert maturities([("Term loan", "3,000", IN, written)], "2500") == "3,000 GBP m"
+
+
+@pytest.mark.parametrize("name", ("Subtotal of term debt", "Sub-total, senior", "Subtotal: drawn"))
+def test_a_drawn_row_whose_name_starts_with_subtotal_is_sent_back(name):
+    text = with_kinds(cp3c(wall=[*WALL, (name, "5", "EUR", "m", "1.0")]), {**KINDS, name: "drawn"})
+    with judging_scope(PINNED):
+        (issue,) = [i for i in ms.issues("CP-3C", text) if "give the right kind" in i]
+    assert f"`{name}`" in issue
+
+
+def test_equal_rows_of_one_name_and_amount_use_the_wider_rounding_not_the_sum_or_the_last():
+    # 30 (rounding 0.5) and 30.0 (rounding 0.05), same name and amount: due 60.0, each row
+    # allowed the wider 0.5, so 1.0 in all, and 0.1 for the stated cell's own rounding and the sum: a stated 60.4 is inside it
+    # and 61.2 (1.2 away) is not.
+    wall = [("Term loan", "30", "EUR", "m", "1.0"), ("Term loan", "30.0", "EUR", "m", "1.0")]
+
+    def answer(stated: str) -> str:
+        funding = cash_only("20", stated, "20", "40")
+        text = with_kinds(cp3c(wall=wall, funding=funding), {"Term loan": "drawn"})
+        with judging_scope(PINNED):
+            return statuses(ms.run("CP-3C", text))["Maturities due"]
+
+    assert answer("60.4") == "agreed"
+    assert answer("61.2") == "disagreed"
+
+
+def test_the_rounding_of_a_row_that_is_not_drawn_does_not_widen_a_drawn_one():
+    # Drawn 30.0 (rounding 0.05) beside a memo 30 of the same name (0.5): due 30.0, slack 0.05.
+    wall = [("Term loan", "30.0", "EUR", "m", "1.0"), ("Term loan", "30", "EUR", "m", "1.0")]
+    kinds_of = {"Term loan": "drawn"}
+    text = with_kinds(cp3c(wall=wall, funding=cash_only("20", "30.4", "20", "10")), kinds_of)
+    lines = text.split("\n")
+    at = max(i for i, line in enumerate(lines) if line.startswith("| Term loan |"))
+    lines[at] = lines[at].replace("| drawn |", "| memo |")
+    with judging_scope(PINNED):
+        assert statuses(ms.run("CP-3C", "\n".join(lines)))["Maturities due"] == "disagreed"
+
+
+def test_a_standalone_check_reads_the_kind_column_when_it_is_there():
+    # No judged instructions at all: the column is read, so only the drawn rows are due (750).
+    text = with_kinds(cp3c(wall=[*WALL, *EXTRA]), {**KINDS, **EXTRA_KINDS})
+    assert ms.run("CP-3C", text)[0].recomputed == 750.0
+
+
+def test_a_memo_row_without_an_amount_does_not_make_the_figure_a_floor():
+    rows = [("Term loan", "3,000", IN, "drawn"), ("Note", "Not supplied: not stated", IN, "memo")]
+    assert maturities(rows, "2500") == "3,000 GBP m"
+
+
+def test_a_positive_adjustment_does_not_make_the_figure_a_floor():
+    rows = [("Term loan", "3,000", IN, "drawn"), ("Costs", "100", IN, "adjustment")]
+    assert maturities(rows, "2500") == "3,000 GBP m"
