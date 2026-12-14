@@ -156,6 +156,9 @@ QUOTED = r"Leases \| Lease balances were not disclosed."
         ("Cash (excluding leases) rose.", LIMIT, "excluding leases", False),
         ("Moody’s cut it.", LIMIT, "Moody's cut it", False),
         ("Flat.", "None.", "Flat. ### Limitations None.", False),
+        ("Leverage was 5x.", LIMIT, ".5x", EXACT),
+        ("Leverage fell to .5x.", LIMIT, ".5x", False),
+        ("Cover is .5x now.", "- .5x", ".5x", True),
     ],
 )
 def test_where_the_passage_stands_decides(stated, limitation, quote, refused):
