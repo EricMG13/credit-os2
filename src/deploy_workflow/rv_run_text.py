@@ -4,13 +4,14 @@ In a workbook with a `Loans` sheet, the run text leaves out three things the des
 itself (D1055, D1071, docs/rulings/2026-12-14-rv-sheet-update.md): the `Loans` sheet's own
 relative-value columns and every column to their right, the rows of the `Index & Sector RV`
 sheet below its Index Statistics table, and any cell comment on a cell left out. When the rule
-cannot find where to cut, it leaves more out, never less: a `Loans` sheet is cut only where its
-desk header row is found, but an index sheet with no table header is left out whole.
+cannot find where to cut: a `Loans` sheet with no desk header row has nothing left out, and an
+index sheet with no index table header is left out whole.
 
 Pure: the input is what `xlsx_content` returned; nothing is read, logged or written. A workbook
 with no `Loans` sheet gets an empty mapping and its text is unchanged. In a `Loans` book every
 `Loans` and index sheet has an entry, so the mapping itself says the book is one; an entry
-with no line and nothing left out is a sheet the rule found nothing to cut on.
+with no line is a sheet whose page has nothing to say, though it may still leave out cells
+(rows below an index table with nothing under it, so comments there stay out).
 """
 
 from __future__ import annotations
@@ -36,13 +37,12 @@ class Omission:
     everything: bool = False
     rows_from: int | None = None
     columns: frozenset[int] = frozenset()
-    columns_after: int | None = None
     rows_after: int | None = None
 
     def leaves_out(self, address: str) -> bool:
         """Whether the cell at `address` is left out; an address that is not one cell is."""
         cell = _ADDRESS.fullmatch(address)
-        if self == Omission(line=self.line):
+        if not (self.everything or self.rows_from is not None or self.rows_after is not None):
             return False
         if cell is None or self.everything:
             return True
@@ -52,7 +52,7 @@ class Omission:
         return (
             self.rows_from is not None
             and row >= self.rows_from
-            and (column in self.columns or column > (self.columns_after or 0))
+            and (column in self.columns or column > max(self.columns))
         )
 
 
@@ -94,7 +94,7 @@ def _rows(spans: Iterable[Span]) -> dict[int, list[tuple[int, Span]]]:
 def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     for row in list(rows)[:HEADER_SEARCH_ROWS]:
         found = [
-            (column, str(_heading(span)))
+            (column, " ".join(str(_heading(span)).split()))
             for column, span in rows[row]
             if _fold(_heading(span)) in DESK_HEADERS
         ]
@@ -107,7 +107,6 @@ def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
                 ),
                 rows_from=row,
                 columns=frozenset(column for column, _ in found),
-                columns_after=max(column for column, _ in found),
             )
     return Omission()
 
@@ -119,12 +118,13 @@ def _index(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
             last = row
             while last + 1 in rows:
                 last += 1
-            if not any(number > last for number in numbers):
-                return Omission()
+            below = any(number > last for number in numbers)
             return Omission(
                 line=(
                     f"Not shown here: every row below row {last} "
                     "(below the Index Statistics table)."
+                    if below
+                    else None
                 ),
                 rows_after=last,
             )

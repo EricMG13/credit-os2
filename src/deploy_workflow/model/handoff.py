@@ -725,7 +725,7 @@ def _comment_lines(
     raw: bytes,
     spans: Sequence[Span],
     budget: WorkbookBudget,
-    omissions: Mapping[str, Omission] = MappingProxyType({}),
+    omissions: Mapping[str, Omission],
 ) -> list[str]:
     """One line per cell comment, led by its sheet (else its comments part). In a `Loans` book
     (`omissions` not empty) a comment on a cell the page leaves out, or of a sheet that cannot be
