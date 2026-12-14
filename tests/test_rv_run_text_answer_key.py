@@ -5,6 +5,7 @@ invented. Implementer MUST NOT edit expected values."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 import zipfile
@@ -522,3 +523,78 @@ def test_ak_t3_a_sheet_before_loans_does_not_stop_the_later_pages(tmp_path: Path
     assert [a for a in page_cells(pages[1]) if split(a)[0] >= AP and split(a)[1] >= 5] == []
     assert TABLE_LINE in pages[2].split("\n")
     assert [a for a in page_cells(pages[2]) if split(a)[1] > 14] == []
+
+
+def desk_line(*names: str) -> str:
+    return (
+        "Not shown here: the desk sheet's own relative-value columns ("
+        + ", ".join(names)
+        + ") and every column to their right."
+    )
+
+
+def loans_page(tmp: Path, cells: Cells) -> str:
+    return handoff._workbook_pages(build(tmp, cells=(cells, index_cells())))[0]
+
+
+def cut_from(page: str, address: str) -> list[str]:
+    column, row = split(address)
+    return [a for a in page_cells(page) if split(a)[0] >= column and split(a)[1] >= row]
+
+
+@pytest.mark.parametrize("key", ["C2", "AS4", "AX2"])
+def test_ak_t2_a_key_cell_above_the_header_does_not_move_the_cut(tmp_path: Path, key: str) -> None:
+    page = loans_page(tmp_path, {**loans_cells(), key: "RV Signal"})
+    shown = page_cells(page)
+    assert [a for a in shown if split(a)[0] >= AP and split(a)[1] >= 5] == []
+    assert page.split("\n").count(DESK_LINE) == 1 and page.count("Not shown here") == 1
+    assert key in shown and "B2" in shown and "C6" in shown and "AO6" in shown
+
+
+@pytest.mark.parametrize(
+    ("key", "names"),
+    [("RV Signal", "RV Signal"), ("DM vs Peer (bps)", "DM vs Peer (bps), RV Signal")],
+)
+def test_ak_t2_a_tie_cuts_from_the_first_row_and_leftmost_header(
+    tmp_path: Path, key: str, names: str
+) -> None:
+    cells = {a: v for a, v in loans_cells().items() if a not in {"AP5", "AQ5", "AR5"}}
+    page = loans_page(tmp_path, {**cells, "AX2": key})
+    assert desk_line(names) in page.split("\n") and page.count("Not shown here") == 1
+    shown = page_cells(page)
+    assert cut_from(page, "AS2") == []
+    assert "AP4" in shown and "AP6" in shown
+
+
+@pytest.mark.parametrize(
+    ("address", "header", "names"),
+    [
+        ("AR5", "DM vs Peer (bps)", "Peer 3Y DM, Peer Basis, DM vs Peer (bps), RV Signal"),
+        ("AP5", "Peer 3Y DM (bp)", "Peer 3Y DM (bp), Peer Basis, DM vs Peer (bp), RV Signal"),
+        ("AP5", "Peer 3Y DM bps", "Peer 3Y DM bps, Peer Basis, DM vs Peer (bp), RV Signal"),
+        ("AQ5", "Basis", "Peer 3Y DM, DM vs Peer (bp), RV Signal"),
+    ],
+)
+def test_ak_t1_a_unit_word_or_a_renamed_header_still_cuts(
+    tmp_path: Path, address: str, header: str, names: str
+) -> None:
+    page = loans_page(tmp_path, {**loans_cells(), address: header})
+    assert page.split("\n").count(desk_line(names)) == 1 and page.count("Not shown here") == 1
+    assert cut_from(page, "AP5") == [] and "AO6" in page_cells(page)
+
+
+def test_ak_t1_a_near_miss_text_is_not_a_desk_header(tmp_path: Path) -> None:
+    cells = {a: v for a, v in loans_cells().items() if split(a)[0] < AP}
+    cells["C2"] = "RV Signal notes for desk"
+    page = loans_page(tmp_path, cells)
+    assert "Not shown here" not in page
+    assert [a for a in cells if a not in page_cells(page)] == []
+
+
+# sha256 of the ordinary v4 Loans page text, taken from 876c4fdcf before the rule was tightened
+LOANS_PAGE_SHA256 = "259336ef4fce83274aad9b0562b45fc8036d8379b580a0502d24751cdb484e4a"
+
+
+def test_ak_t1_the_ordinary_loans_page_text_is_unchanged(raw: bytes) -> None:
+    digest = hashlib.sha256(handoff._workbook_pages(raw)[0].encode()).hexdigest()
+    assert digest == LOANS_PAGE_SHA256
