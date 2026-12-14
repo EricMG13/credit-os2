@@ -375,6 +375,19 @@ def test_a_check_reads_its_upstream_chain_at_every_width(case):
     assert recorded[1] == recorded[2] == recorded[4]
 
 
+def test_check_reads_raises_when_a_chain_member_has_no_accepted_handoff():
+    """A chain member with no accepted handoff is a scheduler fault: it raises, never skipped."""
+    ordered = ("A", "B", "C")
+    producers = {"A": set(), "B": {"A"}, "C": {"B"}}
+    with pytest.raises(KeyError):
+        cpos.check_reads(ordered, producers, {"B": b"b"}, "C")
+    complete = cpos.check_reads(ordered, producers, {"A": b"a", "B": b"b"}, "C")
+    assert tuple(complete) == ("A", "B")
+    assert dict(complete) == {"A": b"a", "B": b"b"}
+    with pytest.raises(TypeError):
+        complete["A"] = b"x"  # type: ignore[index]
+
+
 SHARED_LIMITATION = (
     "### Limitations\n\n- Lead: The evidence is one synthetic filing\n"
     "  Only one filing was supplied, so no view rests on a second source.\n"

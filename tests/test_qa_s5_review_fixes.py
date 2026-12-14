@@ -253,6 +253,7 @@ def test_a_reuse_recheck_reads_the_upstream_chain(tmp_path, monkeypatch):
     tables this fixture does not write, so a repeated limitation cannot show it)."""
     assert _reused(tmp_path / "a", ("CP-1", "CP-1A")) == ["CP-0", "CP-1", "CP-1A", "CP-2"]
     assert _reused(tmp_path / "b", ("CP-1", "CP-2")) == ["CP-0", "CP-1", "CP-1A"]
+    assert _reused(tmp_path / "b_solo", ("CP-2",)) == ["CP-0", "CP-1", "CP-1A", "CP-2"]
 
     handed: dict[str, tuple[str, ...]] = {}
     checked = cpos._checked_handoff

@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-14 — Start when ready, PR 1 (#730): checks read the upstream chain, cost gate removed
+
+- **Scope:** rules R3 and R4 of D1046. The default stays one module at a time.
+- **Reviews:** task reviews A and B, invariant and sensitive reviews, combined pass 2 (Gemini, requested `gemini-4-carbon-high` and `gemini-4-neon-xhigh`; the model that answered is not confirmed by the client), `/code-review`, a security review done by hand because the skill compared the wrong branch, and the `mx-architect` pre-merge review. No High or Medium open. Combined pass 1 (Codex) did not run: named gap, only Claude and Gemini were available (D1046).
+- **Ledger:**
+  - task=SWR-T1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
+  - task=SWR-T2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
+- **Not verified:** any live run above one module at a time; part-finished host-mode folders from before this change, which can be refused or have accepted readers asked again (no money).
+
 ## 2026-12-13 — /dev routing v2: S2 Gemini reviewer stack (#632 `e1244231e`, #633 `fd42ae798`, #639 `60ba1a784`)
 
 - **Scope:** `tools/dev_dispatch.py`, `tools/dev_ledger.py` and their tests. Covers Gemini (`agy`) reviewer admission and the usage proof, the launch running outside every checkout, process-group cleanup, and the ledger's overrun refusal. The stack was split three ways because of the 800-line cap (D755).

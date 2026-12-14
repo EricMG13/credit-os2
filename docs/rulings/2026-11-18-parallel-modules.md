@@ -2,7 +2,7 @@
 
 by: user
 date: 2026-11-18
-amended: 2026-12-14 (D1046): a module's check reads its upstream chain only, and the cost bound before overlapping is removed.
+amended: 2026-12-14 (D1046): a module's check reads its upstream chain only, no longer every earlier handoff, so the write_handoff result no longer waits for earlier modules; the cost bound before overlapping is removed, and with it the serial Copilot Opus and Copilot Sol routes it caused and the promise that a cap stop keeps the modules a serial run would accept.
 
 This is a decision record. It does not lift the paid-run pause and carries no `lifts:` or `configs:`
 line; paid execution still needs its own explicit action. No run has been made with this change, and
