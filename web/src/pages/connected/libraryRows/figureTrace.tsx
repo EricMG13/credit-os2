@@ -113,6 +113,7 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
   const request = useCallback(
     async (key: string, name: string, direct?: DirectSource) => {
       controller.current?.abort();
+      cancelAnimationFrame(focusRaf.current);
       const own = new AbortController();
       controller.current = own;
       setLookup({ scope, key, name });

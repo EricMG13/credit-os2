@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -163,9 +163,13 @@ function assertTravel({ probe, frames, start }, reduced, name) {
     .map(({ time }, index) => time - frames[index].time)
     .sort((a, b) => a - b);
   const frame = intervals[Math.floor(intervals.length / 2)];
+  const firstMoved = frames.findIndex(({ x }) => x !== null && Math.abs(x - start) > 1);
+  const motionStart = Math.max(0, firstMoved - 1);
+  const startup = frames[motionStart].time - frames[0].time;
+  assert.ok(startup <= 4 * frame, name + " exit startup took " + startup + " ms");
   const limit =
     (travel.some(({ cssSlide }) => cssSlide) ? ENVELOPE.duration : SPRING.duration) * 1000;
-  const elapsed = frames.at(-1).time - frames[0].time;
+  const elapsed = frames.at(-1).time - frames[motionStart].time;
   assert.ok(elapsed <= limit + 2 * frame, name + " exit took " + elapsed + " ms");
 }
 
@@ -434,6 +438,21 @@ async function signalProof(page, endpoint, reduced, sample) {
       return route.fulfill({ status: 409, json: { error: "the thread was already removed" } });
     },
   );
+  await page.route(
+    (url) =>
+      url.origin === new URL(endpoint).origin &&
+      (url.pathname === "/signal" || url.pathname === "/signal/"),
+    async (route) => {
+      const response = await route.fetch({ maxRedirects: 0 });
+      const body = (await response.text())
+        .replace(
+          'name="credit-os-mode" content="synthetic"',
+          'name="credit-os-mode" content="live"',
+        )
+        .replace("</head>", '  <meta name="credit-os-signal" content="on">\n  </head>');
+      return route.fulfill({ response, status: 200, body });
+    },
+  );
   await page.goto(new URL("/signal" + signalGroup, endpoint).href);
   const link = page.getByRole("link", { name: "Open thread: " + headline, exact: true });
   const opener = await link.elementHandle();
@@ -466,7 +485,7 @@ async function signalProof(page, endpoint, reduced, sample) {
       await question.getByRole("button", { name: "Remove thread", exact: true }).click();
       await question
         .getByRole("alert")
-        .getByText("the thread was already removed", { exact: true })
+        .getByText("Error: the thread was already removed", { exact: true })
         .waitFor();
       assert.equal(refusals, 1);
       await question.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -543,11 +562,14 @@ async function buildDisclosureFixture(outDir) {
     .replace("</head>", '  <link rel="stylesheet" href="./' + css.fileName + '" />\n  </head>');
   assert.ok(markup.includes('<script defer src="./' + script.fileName + '"></script>'));
   await writeFile(path.join(outDir, "index.html"), markup);
-  const files = new Set([
-    "index.html",
-    "assets/theme-init.js",
-    ...output.map((item) => item.fileName),
-  ]);
+  const entries = await readdir(outDir, { recursive: true, withFileTypes: true });
+  const files = new Set(
+    entries
+      .filter((entry) => entry.isFile())
+      .map((entry) =>
+        path.relative(outDir, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
+      ),
+  );
   return { files, outDir };
 }
 

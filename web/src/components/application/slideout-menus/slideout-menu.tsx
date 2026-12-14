@@ -86,12 +86,10 @@ Modal.displayName = "Modal";
 export function useDrawerSnapshot<T>(current: T | null) {
   const [retained, setRetained] = useState(() => current);
   if (current !== null && current !== retained) setRetained(() => current);
-  return {
-    snapshot: current ?? retained,
-    clear: () => {
-      setRetained(null);
-    },
+  const clear = () => {
+    setRetained(null);
   };
+  return { snapshot: current ?? retained, clear };
 }
 
 const outsideOpener = (active: Element | null, dialog: HTMLElement | null) =>
@@ -105,9 +103,10 @@ function Lifecycle({ open, onDismissed }: { open: boolean; onDismissed?: () => v
     dialog: HTMLElement | null;
     initial: HTMLElement | null;
     reopened: HTMLElement | null;
-  }>({ dialog: null, initial: null, reopened: null });
+    open: boolean;
+  }>({ dialog: null, initial: null, reopened: null, open });
   const prevLayout = useRef(open);
-  const prevEffect = useRef(open);
+  const prevEffect = useRef(false);
   const dismiss = useEffectEvent(() => {
     if (open) return;
     onDismissed?.();
@@ -128,11 +127,10 @@ function Lifecycle({ open, onDismissed }: { open: boolean; onDismissed?: () => v
     const dialog = anchorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
     refs.current.dialog = dialog;
     refs.current.initial = outsideOpener(document.activeElement, dialog);
-    return () => {
-      dismiss();
-    };
+    return dismiss;
   }, []);
   useLayoutEffect(() => {
+    refs.current.open = open;
     if (!prevLayout.current && open)
       refs.current.reopened =
         outsideOpener(document.activeElement, refs.current.dialog) ?? refs.current.reopened;
@@ -143,6 +141,20 @@ function Lifecycle({ open, onDismissed }: { open: boolean; onDismissed?: () => v
     if (!prevEffect.current && open && dialog && !dialog.contains(document.activeElement))
       dialog.focus({ preventScroll: true });
     prevEffect.current = open;
+    if (!open || !dialog) return;
+    const keepFocus = (e: FocusEvent) => {
+      if (e.relatedTarget instanceof Node && dialog.contains(e.relatedTarget)) return;
+      queueMicrotask(() => {
+        const hidden = dialog.closest('[data-exiting], [inert], [aria-hidden="true"]');
+        const active = document.activeElement;
+        const stay = refs.current.open && dialog.isConnected && !hidden;
+        if (stay && (!active || active === document.body)) dialog.focus({ preventScroll: true });
+      });
+    };
+    dialog.addEventListener("focusout", keepFocus);
+    return () => {
+      dialog.removeEventListener("focusout", keepFocus);
+    };
   }, [open]);
   return <span ref={anchorRef} hidden aria-hidden="true" />;
 }

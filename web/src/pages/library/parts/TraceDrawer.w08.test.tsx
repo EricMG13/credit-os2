@@ -469,9 +469,8 @@ describe("W-08 TraceDrawer derived/calculated figures without direct passage cit
 });
 
 describe("useFigureTrace exit focus timing", () => {
-  it("waits until TraceDrawer onDismissed after exit instead of focusing trigger at exit start", async () => {
-    const folder = "run-fig";
-    const sha = "b".repeat(64);
+  function figureFixture(folder: string, shaChar: string) {
+    const sha = shaChar.repeat(64);
     const entry: OutputEntry = {
       selected: true,
       output: {
@@ -529,7 +528,31 @@ describe("useFigureTrace exit focus timing", () => {
       },
       chips: {},
     };
-    const href = evidenceHref(folder, evidenceToken(entry, 4));
+    return { catalogue, snapshot, href: evidenceHref(folder, evidenceToken(entry, 4)) };
+  }
+
+  function holdExit(dialog: HTMLElement) {
+    const modal = dialog.parentElement;
+    const overlay = modal?.parentElement;
+    if (!modal || !overlay) throw new Error("Expected modal and overlay");
+    let finish!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    for (const el of [modal, overlay]) {
+      Object.defineProperty(el, "getAnimations", {
+        value: () => [{ playState: "running", finished: promise }],
+      });
+    }
+    return () =>
+      act(async () => {
+        finish();
+        await promise;
+      });
+  }
+
+  it("waits until TraceDrawer onDismissed after exit instead of focusing trigger at exit start", async () => {
+    const { catalogue, snapshot, href } = figureFixture("run-fig", "b");
     const load = vi.fn(() => Promise.resolve(snapshot));
     function RowFigure() {
       const { notes, request, triggerRef } = useFigureTrace(catalogue, load);
@@ -556,18 +579,7 @@ describe("useFigureTrace exit focus timing", () => {
     });
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: "Sources for Findings" });
-    const modal = dialog.parentElement;
-    const overlay = modal?.parentElement;
-    if (!modal || !overlay) throw new Error("Expected modal and overlay");
-    let finish!: () => void;
-    const promise = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    for (const el of [modal, overlay]) {
-      Object.defineProperty(el, "getAnimations", {
-        value: () => [{ playState: "running", finished: promise }],
-      });
-    }
+    const release = holdExit(dialog);
     focusSpy.mockClear();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     // Flush effects at exit start: trigger must NOT regain focus while the drawer is still sliding out.
@@ -577,11 +589,76 @@ describe("useFigureTrace exit focus timing", () => {
     expect(dialog).toBeInTheDocument();
     expect(focusSpy).not.toHaveBeenCalled();
 
-    await act(async () => {
-      finish();
-      await promise;
-    });
+    await release();
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("cancels pending onDismissed focusRaf when request() starts a new trace lookup", async () => {
+    const { catalogue, snapshot, href } = figureFixture("run-fig-cancel", "c");
+    let resolvePending!: (value: Snapshot) => void;
+    const load = vi
+      .fn<() => Promise<Snapshot>>()
+      .mockResolvedValueOnce(snapshot)
+      .mockImplementationOnce(
+        () =>
+          new Promise<Snapshot>((resolve) => {
+            resolvePending = resolve;
+          }),
+      );
+    function RowFigure() {
+      const { notes, request, triggerRef } = useFigureTrace(catalogue, load);
+      return (
+        <>
+          <button
+            type="button"
+            ref={triggerRef}
+            onClick={() => {
+              void request("net_leverage", "Net leverage", { href });
+            }}
+          >
+            Figure A
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void request("ebitda", "EBITDA");
+            }}
+          >
+            Figure B
+          </button>
+          {notes}
+        </>
+      );
+    }
+    render(<RowFigure />);
+    const triggerA = screen.getByRole("button", { name: "Figure A" });
+    const triggerB = screen.getByRole("button", { name: "Figure B" });
+    const focusSpyA = vi.spyOn(triggerA, "focus");
+    fireEvent.click(triggerA);
+    const dialog = await screen.findByRole("dialog", { name: "Sources for Findings" });
+    const release = holdExit(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await release();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    focusSpyA.mockClear();
+    fireEvent.click(triggerB);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading sources for EBITDA…");
+    await act(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              resolve();
+            });
+          });
+        }),
+    );
+    expect(focusSpyA).not.toHaveBeenCalled();
+    await act(async () => {
+      resolvePending(snapshot);
+      await Promise.resolve();
+    });
   });
 });
