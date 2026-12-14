@@ -555,6 +555,8 @@ function fundingStats(entry: OutputEntry) {
 
 it.each([
   ["Funding gap subject to draw limits", "Amount (USD millions)", "120 to 150", " · $m"],
+  ["CP-2D Funding gap subject to draw limits", "Amount (USD millions)", "120 to 150", " · $m"],
+  ["CP-2D Funding gap", "Amount (USD millions)", "120 to 150", " · $m"],
   ["Funding gap", "Amount (USD millions)", "120 to 150 (subject to the draw cap)", " · $m"],
   ["Funding gap", "Amount (USD millions)", "Up to 150", " · $m"],
   ["Funding gap", "Amount (USD millions)", "$120m", ""],
@@ -567,9 +569,11 @@ it.each([
   const horizon = ["Horizon", "2026-03-31"];
   const figures = table(42, ["Line", header], [horizon, [row, text]]);
   const stats = fundingStats(entryOf("CP-2D", [{ ...bottom(""), blocks: [figures] }]));
-  const qual = row === "Funding gap" ? "" : ` · ${row}`;
+  const clean = row.replace(/^CP-2D\s+/, "");
+  const qual = clean === "Funding gap" ? "" : ` · ${clean}`;
   expect(stats.getByText(text)).toBeVisible();
   expect(stats.getByText(`Liquidity${qual} · 31 Mar 2026${unit}`)).toBeVisible();
+  expect(stats.queryByText(/CP-2D/)).toBeNull();
 });
 
 // Verbatim rows of the replayed TDG refinancing handoff's "Funding gap" table: the Horizon row states a

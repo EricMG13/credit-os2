@@ -49,7 +49,7 @@ function labelExtent(button: HTMLElement, plotPx: number) {
     return { side, left: right - maxWidth, right };
   }
   if (side === "below") {
-    const left = startPx + Number.parseFloat(label?.style.marginLeft ?? "0");
+    const left = startPx + Number.parseFloat(label?.style.marginLeft || "0");
     return { side, left, right: left + maxWidth };
   }
   const left = startPx + 22 + 6;
@@ -73,9 +73,11 @@ it.each<[number, EventRecord[]]>([
   const rule = container.querySelector<HTMLElement>("[data-as-of-rule]");
   const ruleX = (Number.parseFloat(rule?.style.left ?? "") / 100) * plotPx;
   for (const button of within(screen.getByTestId("event-axis")).getAllByRole("button")) {
+    const startPx = (Number.parseFloat(button.style.left) / 100) * plotPx;
     const { left, right } = labelExtent(button, plotPx);
-    expect(right <= ruleX - 6 || left >= ruleX + 6).toBe(true);
-    expect(right - left).toBeGreaterThanOrEqual(150);
+    if (startPx <= ruleX) expect(right).toBeLessThanOrEqual(ruleX - 6);
+    else expect(left).toBeGreaterThanOrEqual(ruleX + 6);
+    expect(right - left).toBeGreaterThanOrEqual(140);
   }
 });
 

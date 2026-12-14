@@ -482,7 +482,12 @@ function fundingStat(view: ReportView, folder: string): Stat {
     span && count
       ? `${count}-${span.toLowerCase()} horizon`
       : periodLabel(horizon, { kind: "event" });
-  const rowQualifier = !/^(?:CP-2D\s+)?Funding gap$/iu.test(gap.label.trim()) && gap.label;
+  const rawQual = gap.label.trim().replace(/^CP-[A-Z0-9-]+\s+/iu, "");
+  const own = `${gap.name.toLowerCase()} `;
+  const cleaned = rawQual.toLowerCase().startsWith(own)
+    ? rawQual.slice(own.length).trim()
+    : rawQual;
+  const rowQualifier = !/^Funding gap$/iu.test(cleaned) && cleaned;
   const colQualifier = figure.header.replace(/^(?:Amount|Value)(?:\s*\([^)]*\))?$/iu, "");
   const textHasUnit =
     /[$€£¥]|\d\s*(?:%|(?:x|bps?|m[mn]?|bn?|k|thousands?|millions?|billions?|percent(?:age)?|times)\b)/iu.test(

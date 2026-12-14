@@ -208,8 +208,10 @@ function belowChoice(frame: Frame, wanted: number, plotPx: number, rule: number 
   const left = clear ? home : (moved ?? home);
   const crossed = !clear && moved === undefined;
   if (!frame.period && crossed) {
-    const [fitRoom, fitLeft] =
-      before + label >= plotPx - after ? [before + label, 0] : [plotPx - after, after];
+    const onLeft = frame.startPx <= rule;
+    const own: [number, number] = onLeft ? [before + label, 0] : [plotPx - after, after];
+    const other: [number, number] = onLeft ? [plotPx - after, after] : [before + label, 0];
+    const [fitRoom, fitLeft] = own[0] >= MIN_LABEL_PX ? own : other;
     if (fitRoom >= MIN_LABEL_PX)
       return { side: "below", label: fitRoom, max: fitRoom, shift: fitLeft - frame.startPx };
   }
@@ -1047,7 +1049,7 @@ function HorizontalAxis({
                 type="button"
                 aria-expanded={historicalExpanded}
                 aria-controls={historicalLaneId}
-                className="sticky left-0 min-h-8 cursor-pointer bg-surface-card px-2 text-small text-text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
+                className="sticky left-0 min-h-8 cursor-pointer bg-surface-card px-2 text-small text-text-link underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-focus-ring max-[480px]:min-h-11"
                 onClick={() => {
                   setHistoricalExpanded((open) => !open);
                 }}
