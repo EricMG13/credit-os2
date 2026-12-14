@@ -27,8 +27,8 @@ __all__ = [
     "check",
     "session_account",
     "session_cookie_name",
-    "sets_session_cookie",
     "session_token",
+    "sets_session_cookie",
 ]
 
 COOKIE = "credit_os_session"
