@@ -127,11 +127,23 @@ A located finding.
 | MATERIAL | 0 |
 | MINOR | 1 |
 
+### T3.1 - Source Register + Module Status + Execution Mode
+
+| Source document ID | Source document name | Source quality | Period | Entity covered | Data supplied | Limitation | Downstream use | Module status | Execution mode |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Northbridge filing | northbridge-filing.txt | Synthetic instrument and quote evidence | 2025-03-31 | Northbridge Synthetic Group | Terms, ratings and secondary quotes | No executable loan price or quantified recovery | Descriptive instrument comparisons | Ready with Limitations | Capital-Structure RV |
+
 ### T3.3 - Register
 
 | Item | Value |
 | --- | --- |
 | Observed | Not supplied: nothing to report |
+
+### T3.4 - Override Log + revised composite
+
+| Item | Result |
+| --- | --- |
+| Composite override | Not supplied: the synthetic assessment does not assign a numeric composite score. |
 
 ### T3.6 — Fundamental value matrix
 
@@ -146,6 +158,20 @@ A located finding.
 | Item | Value |
 | --- | --- |
 | Observed | Not supplied: nothing to report |
+
+### T3B.2 - Capital Structure Dashboard
+
+| Instrument | Type | Amount | Currency | Maturity | Seniority / Lien | Collateral | Guarantors | Coupon / Margin | Fixed / Floating | Source Trace |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic secured notes | Notes | 550 million face | USD | 2030-06-30 | First lien | Not supplied: collateral detail absent | Not supplied: guarantors absent | 6.25% | Fixed | northbridge-filing.txt, line 2 |
+| Synthetic unsecured notes | Notes | 400 million face | USD | 2032-12-31 | Senior unsecured | Unsecured | Not supplied: guarantors absent | 7.50% | Fixed | northbridge-filing.txt, line 3 |
+| Synthetic term loan | Term loan | 850 million face | EUR | 2031-09-30 | First lien | Not supplied: collateral detail absent | Not supplied: guarantors absent | EURIBOR +250 bp | Floating | northbridge-filing.txt, line 4 |
+
+### T3B.5 - Legal/Covenant/LME Overlay
+
+| Item | Result |
+| --- | --- |
+| Instrument-specific overlay | Not supplied: the synthetic filing identifies each instrument's rank but gives no instrument-specific covenant, collateral or liability-management terms. |
 
 ### T3C.4 - Register
 

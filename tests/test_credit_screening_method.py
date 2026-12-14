@@ -302,14 +302,39 @@ def test_cp_l10_in_credit_screening_is_sent_main_trim_of_its_seventeen_sections(
     sections = cpos_launch.method_sections("CP-L10", PATHWAY)
     assert len(sections) == 17
     untrimmed = _l10_untrimmed()
-    assert cpos_launch.method_text("CP-L10", PATHWAY) == cpos_launch.trim_method(untrimmed)
+    # S5 (QA root cause, D861): Put the five screens after the required reader passages.
+    # The three shared reader rules also use the transport's Findings heading.
+    expected = (
+        cpos_launch.trim_method(untrimmed)
+        .replace(
+            "## Audit Summary; ## Analysis; ## Evidence Trace; ## Source Registry; "
+            "## Gaps & Conflicts; ## QA Validation",
+            "## Request; ## Sources; ## Findings; ## Calculations; ## Gaps; ## Next module",
+            5,
+        )
+        .replace("exactly six canonical H2 sections", "the six H2 headings named above", 5)
+        .replace("Open `## Analysis` with", "After the reader passages in `## Findings`, write", 5)
+        .replace("The front of `## Analysis`", "The front of `## Findings`", 1)
+        .replace(
+            "The reader-facing portion of `## Analysis`",
+            "The reader-facing portion of `## Findings`",
+            1,
+        )
+        .replace(
+            "`### Analytical appendix — complete canonical registers` inside\n`## Analysis`.",
+            "`### Analytical appendix — complete canonical registers` inside\n`## Findings`.",
+            1,
+        )
+    )
+    assert cpos_launch.method_text("CP-L10", PATHWAY) == expected
     assert "CP-L10" in cpos_launch.TRIMMED_METHODS
 
 
 def test_the_trim_cuts_the_eleven_pieces_and_nothing_else_by_size():
     untrimmed = _l10_untrimmed()
     sent = cpos_launch.method_text("CP-L10", PATHWAY)
-    assert (len(untrimmed), len(sent)) == (104_782, 101_334)
+    # S5 (QA root cause, D861): The transport heading rewrites shorten the sent block.
+    assert (len(untrimmed), len(sent)) == (104_782, 101_304)
     # Three paragraphs that cannot apply in this transport are cut whole.
     for heading in ("## Invocation fields", "## Automated QA validation", "#### Worked example"):
         assert untrimmed.count(heading) == 1

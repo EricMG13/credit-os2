@@ -526,7 +526,8 @@
     });
     if (front.call_words) {
       const withheld = node("p", null, "call-note");
-      withheld.append(chip(front.call_words.glyph, front.call_words.word), document.createTextNode(front.call_state === "blocked"
+      if (front.call_state === "withheld") withheld.append(chip(front.call_words.glyph, "Call withheld"), document.createTextNode(" " + front.call_words.word));
+      else withheld.append(chip(front.call_words.glyph, front.call_words.word), document.createTextNode(front.call_state === "blocked"
         ? " The call is withheld; the blocking reason is listed under Limitations."
         : front.call_state === "not-requested"
           ? ` ${moduleTitle(moduleFor("CP-6")?.title, "CP-6")} was not requested in this run.`
