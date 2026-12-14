@@ -301,7 +301,7 @@ it("keeps a disclosed table closed until asked, in the same named region", () =>
       table={{ head: ["Hedge", "Notional"], rows: [{ label: "Swap", cells: ["USD 300m"] }] }}
     />,
   );
-  const trigger = screen.getByRole("button", { name: "Hedge terms", exact: true });
+  const trigger = screen.getByRole("button", { name: "Hedge terms" });
   expect(trigger).toHaveAttribute("aria-expanded", "false");
   expect(document.getElementById(trigger.getAttribute("aria-controls") ?? "")).toHaveAttribute(
     "hidden",
@@ -562,7 +562,7 @@ it("shows a long lane's first three dated rows and keeps the rest behind a discl
   expect(
     within(screen.getByRole("list", { name: "Hedge dates" })).getAllByRole("listitem"),
   ).toHaveLength(3);
-  const more = screen.getByRole("button", { name: "Show the other 2 dated rows", exact: true });
+  const more = screen.getByRole("button", { name: "Show the other 2 dated rows" });
   expect(more).toHaveAttribute("aria-expanded", "false");
   const panel = document.getElementById(more.getAttribute("aria-controls") ?? "");
   expect(panel).toHaveAttribute("hidden", "until-found");
@@ -700,7 +700,7 @@ it("opens the folded rows when an axis mark names one of them", () => {
       href={(line) => `#evidence/run/${String(line)}`}
     />,
   );
-  const more = screen.getByRole("button", { name: "Show the other 2 dated rows", exact: true });
+  const more = screen.getByRole("button", { name: "Show the other 2 dated rows" });
   expect(more).toHaveAttribute("aria-expanded", "false");
   const panel = document.getElementById(more.getAttribute("aria-controls") ?? "");
   expect(panel).toHaveAttribute("hidden", "until-found");

@@ -243,7 +243,7 @@ describe("CommitteeLead", () => {
     const tile = screen.getByRole("region", { name: "Challenged points" });
     const lists = tile.querySelectorAll("ol");
     expect(lists[0]?.children).toHaveLength(8);
-    const more = within(tile).getByRole("button", { name: "Show 2 more points", exact: true });
+    const more = within(tile).getByRole("button", { name: "Show 2 more points" });
     expect(more.textContent).toBe("Show 2 more points");
     expect(more).toHaveAttribute("aria-expanded", "false");
     const panel = document.getElementById(more.getAttribute("aria-controls") ?? "");

@@ -73,7 +73,7 @@ it("opens each research question while retaining its full wrapping label", () =>
     tableSection("Executive answer", table(20, ["Question", "Answer"], [[question, answer]])),
   );
   render(modulePage(handoff, "CP-DR", "Research questions"));
-  const trigger = screen.getByRole("button", { name: question, exact: true });
+  const trigger = screen.getByRole("button", { name: question });
   const label = within(trigger).getByText(question, { exact: true });
   expect(label.closest(".wrap-anywhere")).toBeTruthy();
   expect(trigger.closest("li")?.contains(trigger.closest(".flex-1"))).toBe(true);
@@ -116,7 +116,7 @@ function committee() {
   );
   render(<CommitteeLead {...leadProps(entry)} />);
   const tile = within(screen.getByRole("region", { name: "Challenged points" }));
-  const outer = tile.getByRole("button", { name: "Show 1 more point", exact: true });
+  const outer = tile.getByRole("button", { name: "Show 1 more point" });
   const outerPanel = panelOf(outer);
   // The inner button remains in the DOM when the outer disclosure is closed.
   const inner = outerPanel.querySelector<HTMLButtonElement>("button[aria-controls][aria-expanded]");
@@ -155,10 +155,7 @@ it.each([true, false])(
 
 it("keeps the rationale button's visible cue and instrument-specific accessible name", () => {
   render(securityPage(proofHandoff("CP-3")));
-  const trigger = screen.getByRole("button", {
-    name: "Why Synthetic unsecured notes",
-    exact: true,
-  });
+  const trigger = screen.getByRole("button", { name: "Why Synthetic unsecured notes" });
   expect(trigger.querySelector(".sr-only")).toHaveTextContent(/^Synthetic unsecured notes$/u);
   expectDisclosure(trigger, "Recovery basis unavailable", "min-h-8");
 });
@@ -174,7 +171,7 @@ it("keeps historical ratings in their bordered disclosure card", () => {
       href={(line) => "#evidence/run/rating-" + String(line)}
     />,
   );
-  const trigger = screen.getByRole("button", { name: "Other rating records", exact: true });
+  const trigger = screen.getByRole("button", { name: "Other rating records" });
   expect(trigger.closest(".rounded-ds-sm.border.border-border-hairline.p-3")).toBeTruthy();
   expectDisclosure(trigger, "Superseded");
 });
@@ -216,7 +213,7 @@ it.each([
   );
   render(modulePage(handoff, "CP-3D", "Market analysis"));
   const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
-  const trigger = tile.getByRole("button", { name: "The table as written", exact: true });
+  const trigger = tile.getByRole("button", { name: "The table as written" });
   expectDisclosure(trigger, "Callable 2029 notes", "min-h-11");
 });
 
@@ -248,7 +245,7 @@ it("opens the folded dated rows and gives focus to the row named by the axis", (
       href={(line) => "#evidence/run/maturity-" + String(line)}
     />,
   );
-  const trigger = screen.getByRole("button", { name: "Show the other 2 dated rows", exact: true });
+  const trigger = screen.getByRole("button", { name: "Show the other 2 dated rows" });
   expect(trigger).toHaveClass("sm:min-h-8");
   expectDisclosure(trigger, "Maturity 5", "min-h-11");
   const panel = panelOf(trigger);
@@ -269,6 +266,6 @@ it("keeps the overview judgement table under its named disclosure", () => {
   );
   const { snapshot, run, view, entry } = leadProps(handoff);
   render(<JudgementRow snapshot={snapshot} run={run} view={{ ...view, lead: entry }} />);
-  const trigger = screen.getByRole("button", { name: "Read the module's text", exact: true });
+  const trigger = screen.getByRole("button", { name: "Read the module's text" });
   expectDisclosure(trigger, "Senior leverage", "min-h-8");
 });

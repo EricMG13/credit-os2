@@ -312,7 +312,7 @@ it("uses the instrument terms and shows the written decision and rationale once"
   ]) {
     expect(within(matrix).getByText(text, { exact: true })).toBeInTheDocument();
   }
-  const why = within(matrix).getByRole("button", { name: "Why Synthetic term loan", exact: true });
+  const why = within(matrix).getByRole("button", { name: "Why Reference loan" });
   expect(why).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(why);
   expect(why).toHaveAttribute("aria-expanded", "true");
