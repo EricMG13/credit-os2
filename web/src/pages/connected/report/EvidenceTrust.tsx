@@ -37,7 +37,7 @@ function CoveragePeriods({
       {label && (
         <tbody>
           <tr className="border-t border-border-hairline bg-surface-subtle">
-            <th colSpan={3} className="px-4 py-2 font-medium text-text-secondary">
+            <th colSpan={3} className="px-4 py-2 font-medium text-text-small-strong">
               {label}
             </th>
           </tr>
@@ -74,11 +74,13 @@ function CoveragePeriods({
               </th>
               <td className="px-4 pb-3 pt-1 text-right align-top font-mono tabular-nums">
                 {supplied ?? (
-                  <span className="font-sans text-text-secondary">Supply not recorded</span>
+                  <span className="font-sans text-text-small-strong">Supply not recorded</span>
                 )}
               </td>
               <td className="px-4 pb-3 pt-1 text-right align-top">
-                {required ?? <span className="text-text-secondary">Requirement not recorded</span>}
+                {required ?? (
+                  <span className="text-text-small-strong">Requirement not recorded</span>
+                )}
               </td>
             </tr>
           ))}
@@ -161,7 +163,7 @@ export function EvidenceTrust({
             </table>
           </div>
         ) : (
-          <p className="text-small text-text-secondary">
+          <p className="text-small text-text-small-strong">
             No document coverage recorded for this selection.
           </p>
         )}
@@ -171,7 +173,7 @@ export function EvidenceTrust({
           label="Check totals"
           stats={[
             {
-              label: "checks passed",
+              label: "Checks passed",
               value: ran.length
                 ? `${String(passed.length)} of ${String(ran.length)}`
                 : present
@@ -182,7 +184,7 @@ export function EvidenceTrust({
           ]}
         />
         {unlocated > 0 && (
-          <p className="text-small text-text-secondary">
+          <p className="text-small text-text-small-strong">
             {unlocated}{" "}
             {unlocated === 1
               ? "handoff with an unlocated Basis"

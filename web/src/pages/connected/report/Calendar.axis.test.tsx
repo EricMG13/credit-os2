@@ -108,15 +108,15 @@ it.each([undefined, null, "2027-02-30", "15/01/2027", "2027-1-5"])(
   },
 );
 
-it("orders the lanes Historical, Scheduled, Scenario, User reminder", () => {
+it("puts Scheduled first, followed by Historical, Scenario and User reminder", () => {
   draw();
   const lanes = screen
     .getAllByRole("group")
     .map((group) => group.getAttribute("aria-label") ?? "")
     .filter((name) => name.endsWith(" lane"));
   expect(lanes).toEqual([
-    "Historical lane",
     "Scheduled lane",
+    "Historical lane",
     "Scenario lane",
     "User reminder lane",
   ]);
@@ -347,6 +347,8 @@ it("C-11: puts an ancient historical outlier (>25y gap) into an Earlier pre-brea
 
   // The ancient event is rendered in the Earlier column as an interactive traceable button.
   const founded = axis.getByRole("button", { name: /^Business founded,/ });
+  expect(axis.getByRole("button", { name: /^2027 Notes maturity,/ }).tabIndex).toBe(0);
+  expect(founded.tabIndex).toBe(-1);
   expect(founded).toHaveAttribute("data-earlier-event");
   expect(document.querySelector("[data-earlier-lane='Historical']")?.contains(founded)).toBe(true);
   expect(founded).toHaveTextContent("1915");
@@ -378,6 +380,33 @@ it("C-11: puts an ancient historical outlier (>25y gap) into an Earlier pre-brea
   // Legend toggle for Historical hides the Earlier chip too.
   fireEvent.click(screen.getByRole("button", { name: "Historical, 3 events" }));
   expect(axis.queryByRole("button", { name: /^Business founded,/ })).toBeNull();
+});
+
+it("bounds a dense Historical lane until all 53 events are requested", () => {
+  const hist = Array.from({ length: 53 }, (_, i) =>
+    row(`${String(2022 + (i % 3))}-01-01`, "day", `Historical ${String(i)}`, "Historical"),
+  );
+  const axis = draw("2025-01-01", [...hist, row("2026-01-01", "day", "Maturity", "Scheduled")]);
+  const lane = axis.getByRole("group", { name: "Historical lane" });
+  const btn = axis.getByRole("button", { name: /^Show all 53 historical events/ });
+  const height = () => Number.parseFloat(lane.style.height);
+  expect(btn).toHaveAttribute("aria-controls", lane.id);
+  for (const open of [false, true, false]) {
+    expect(btn).toHaveAttribute("aria-expanded", String(open));
+    expect(open ? height() > 600 : height() <= 320).toBe(true);
+    fireEvent.click(btn);
+  }
+});
+
+it("stacks Earlier date above a full-width title inside w-36", () => {
+  const axis = draw("2026-09-30", [
+    row("1915-07-13", "day", "Business founded", "Historical"),
+    row("2016-09-23", "day", "Refinancing closed", "Historical"),
+  ]);
+  const founded = axis.getByRole("button", { name: /^Business founded, 13 Jul 1915,/ });
+  expect(founded).toHaveClass("flex-col");
+  expect(within(founded).getByText("13 Jul 1915")).toBeVisible();
+  expect(within(founded).getByText("Business founded")).toHaveClass("w-full", "truncate");
 });
 
 it("C-11: keeps single-cluster calendars spanning 15+ years (no >25y gap) 100% free of an Earlier break", () => {

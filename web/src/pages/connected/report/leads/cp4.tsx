@@ -125,7 +125,7 @@ function Part({
 function Relationship({ value }: { value: Said }) {
   if (value.kind === "gap" || value.kind === "empty")
     return (
-      <span className="inline-flex min-w-0 items-center gap-1 text-text-tertiary tabular-nums">
+      <span className="inline-flex min-w-0 items-center gap-1 text-text-small-strong tabular-nums">
         <MissingMark />
         <span className="sr-only">{value.kind === "gap" ? saidText(value) : "not stated"}</span>
       </span>

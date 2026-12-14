@@ -1085,7 +1085,7 @@ def test_a_store_that_cannot_be_opened_stops_start_up_with_one_message(
     with pytest.raises(OSError) as refused:
         react_frontend.serve(root, web=web, port=0, environ={})
     message = str(refused.value)
-    assert message.startswith(f"cannot open the store under {root}: ")
+    assert message.startswith(f"cannot open the store under {root.resolve()}: ")
     assert "exists" in message  # the cause, as the system words it
     assert reached == [] and passes.events == []  # no scheduler loop, no recovery, no pass
     capsys.readouterr()
@@ -1146,7 +1146,7 @@ def test_a_store_made_by_another_build_stops_start_up(
     with pytest.raises(OSError) as refused:
         react_frontend.serve(root, web=web, port=0, environ={})
     assert str(refused.value) == (
-        f"cannot open the store under {root}: the store was made by a newer build"
+        f"cannot open the store under {root.resolve()}: the store was made by a newer build"
     )
     assert passes.events == []
 

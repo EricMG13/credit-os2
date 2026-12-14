@@ -31,7 +31,7 @@ CASES: dict[str, Any] = json.loads(
 def test_the_shared_table_has_every_kind_of_case() -> None:
     assert len(CASES["labels"]) == 82
     assert len(CASES["unparseable"]) == 52
-    assert len(CASES["orders"]) == 14
+    assert len(CASES["orders"]) == 18
 
 
 @pytest.mark.parametrize("case", CASES["labels"], ids=lambda case: repr(case["label"]))
@@ -146,6 +146,21 @@ def test_a_dated_pytd_sorts_before_a_dated_ytd_on_the_same_end() -> None:
 
     assert ordered == ("PYTD Sep 2025", "YTD Sep 2025")
     assert gaps == ()
+
+
+def test_prior_ltm_refused_by_parse_and_forecast_but_ordered_before_ltm() -> None:
+    from tests.test_cpos_forecast_review import _parse
+
+    for header in ("Prior LTM", "Prior LTM 2024-06-30", "Prior TTM"):
+        assert parse_period(header) is None
+        for periods in ("none", "twelve"):
+            with pytest.raises(ValueError, match="not a period the Forecast page can read"):
+                _parse(header, periods)
+    assert parse_period("Prior LTM Sep 2025") is None
+    a, b, c = "Prior LTM", "LTM FY2025", "LTM"
+    assert order_periods([c, a, b], str) == ((a, b, c), ())
+    p, l = "Prior LTM Sep 2025", "LTM Sep 2025"
+    assert order_periods([l, p], str) == ((p, l), ())
 
 
 def test_items_are_ordered_by_the_label_the_caller_reads_from_them() -> None:
