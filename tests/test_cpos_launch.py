@@ -2019,9 +2019,6 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,108,520 to 1,113,058 (+4,538).
 # short_snapshot: 166,592 to 167,977 (+1,385).
 # Deep and custom retain their ceilings.
-# 2026-12-13 (QA root cause S6a, D659/D-S6-3, #660): measured totals after shortening the
-# CP-2G instructions are covenant_refinancing 1,174,834, credit_snapshot 1,678,121 and
-# distressed_restructuring 1,209,914, each down 345 characters.
 # 2026-12-13 (CP-3 unconfirmed quotes, D855): measured instruction budgets.
 # credit_snapshot: 1,677,787 to 1,678,502 (+715).
 # portfolio_decision: 970,892 to 971,607 (+715).
@@ -2052,6 +2049,10 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 974,341 to 977,692 (+3,351).
 # relative_value: 1,117,848 to 1,122,277 (+4,429).
 # short_snapshot: 168,222 to 169,167 (+945).
+# 2026-12-14 (QA root cause S6a, D659/D-S6-3, #660): measured on the merge with main and S10.
+# CP-2G's forecast check text adds 334 characters to each pathway that sends CP-2G:
+# credit_snapshot: 1,690,459 to 1,690,793; covenant_refinancing: 1,181,870 to 1,182,204;
+# distressed_restructuring: 1,218,230 to 1,218,564. Deep and custom retain their ceilings.
 INSTRUCTION_BUDGET = {
     "credit_screening": 366_643,
     "deep_credit_assessment": 1_903_059,
@@ -2059,9 +2060,9 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 732_545,
-    "credit_snapshot": 1_690_459,
-    "covenant_refinancing": 1_181_870,
-    "distressed_restructuring": 1_218_230,
+    "credit_snapshot": 1_690_793,
+    "covenant_refinancing": 1_182_204,
+    "distressed_restructuring": 1_218_564,
     "earnings_update": 694_918,
     "portfolio_decision": 977_692,
     "relative_value": 1_122_277,
