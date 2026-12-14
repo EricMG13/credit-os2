@@ -27,7 +27,7 @@ def one(passage: str, *cells: str) -> str:
 def test_a_positive_amount_alone_in_brackets_is_told_why() -> None:
     issue = one("Revenue from the top programme (USD 486 million) grew.", "USD 486 million")
     assert '"(USD 486 million)" does not match the handoff: ' + MINUS_NOTE in issue
-    assert "for example (of USD 486 million)" in issue
+    assert "for example `$486mm`" in issue
 
 
 def test_words_inside_the_brackets_are_accepted() -> None:
@@ -89,8 +89,7 @@ def test_a_refused_text_is_never_offered_back() -> None:
     assert "include (7.36%)" not in issue
     assert MINUS_NOTE in issue
     (issue,) = check("EBIT of USD 50 million (7.36%).", "(7.36%)", "USD 50 million")
-    offered = '"7.36%" does not match the handoff. Other figures using those digits include (7.36%)'
-    assert offered in issue
+    assert '"7.36%" does not match the handoff: the handoff holds it only in brackets' in issue
     assert '"(7.36%)" does not match' not in issue
 
 
@@ -103,11 +102,14 @@ def test_a_table_cell_in_brackets_is_still_a_minus() -> None:
     assert check("Free cash flow was -40 USD million.", "(40) USD million") == ()
 
 
+EXAMPLES = {"USD 486 million": "$486mm", "58.8%": "58.8%"}
+
+
 @pytest.mark.parametrize("text", ["(USD 486 million)", "(58.8%)"])
 def test_the_message_names_the_bare_figure(text: str) -> None:
     bare = text.strip("()")
     issue = one(f"The share was {text}.", bare)
-    assert f"(of {bare})" in issue
+    assert f"for example `{EXAMPLES[bare]}`" in issue
 
 
 def test_a_minus_inside_the_brackets_does_not_get_the_new_message() -> None:
@@ -193,9 +195,9 @@ def test_the_example_keeps_the_currency_and_passes_every_prose_check(
 
     issue = one(passage, "USD 486 million")
     assert MINUS_NOTE in issue
-    example = re.search(r"for example \((of [^)]*)\)", issue)
+    example = re.search(r"for example `([^`]*)`", issue)
     assert example is not None
-    fixed = passage.replace(shown, f"({example[1]})")
+    fixed = passage.replace(shown, example[1])
     text = _handoff(fixed, "USD 486 million")
     issues = [*figure_issues(text), *[i for i in prose_issues(text) if "line 11" in i]]
     assert issues == [], (fixed, issues)
@@ -203,4 +205,4 @@ def test_the_example_keeps_the_currency_and_passes_every_prose_check(
 
 def test_the_example_keeps_the_currency_when_the_held_figure_is_only_rounded() -> None:
     issue = one("Revenue of $(486)m grew.", "USD 486.2 million")
-    assert "for example (of USD 486m)" in issue
+    assert "for example `$486mm`" in issue

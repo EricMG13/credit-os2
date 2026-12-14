@@ -604,14 +604,15 @@ def test_a_note_in_a_table_cell_holds_no_reader_figure(
 def test_a_figure_held_only_in_a_note_is_told_so() -> None:
     cell = "| ID | Result |\n| --- | --- |\n| C-1 | 0.3150 (about 0.39x on another basis) |"
     expected = (
-        'Fidelity check, line 11: "0.39x" appears only in a note beside a different table value, '
-        "and a note states no value: state the sourced figure for this metric as a table value "
-        "with its sign, unit and scale, or correct the passage against that metric's evidence."
+        'Fidelity check, line 11: "0.39x" does not match the handoff: the handoff holds it only '
+        "in a note beside a different table value, and a note states no value. Hold the figure "
+        "in a table cell of its own, without brackets, for example `0.39x`, or correct the "
+        "passage against that metric's evidence."
     )
     assert fidelity("Leverage rose 0.39x.", cell) == (expected,)
-    # A number the handoff also states as a value is not "only in a note": its sign is named.
+    # A number the handoff also holds in brackets is told both reasons.
     (issue,) = fidelity("Leverage rose 0.39x.", cell + "\n| C-2 | (0.39x) |")
-    assert "does not match the handoff. Other figures using those digits include (0.39x)." in issue
+    assert "only in brackets, as (0.39x)" in issue and "only in a note" in issue
 
 
 FORECAST_BLOCK_DOC = (
