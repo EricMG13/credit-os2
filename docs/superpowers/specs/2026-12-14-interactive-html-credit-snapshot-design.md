@@ -154,7 +154,7 @@ All periods from `credit_snapshot_model.project(...)` are grouped chronologicall
 | `Historic` | Fiscal years (oldest → newest) | Visible | Reported + CS-R7 single-column ratios. |
 | `LTM` | Latest Twelve Months | Visible (subtle `#EFF6FF` accent tint) | Bridge period & headline KPI anchor. |
 | `PF` | Pro Forma LTM (when present) | Visible (`#F4F4F5` subtle tint) | Pro forma interest/cover per G2; non-PF cells `–`. |
-| `Base case` | Forecast Y1..Yn (e.g. FY25E–FY27E) | Visible (`#F5F8FF` light-blue tint) | Initialized verbatim from `forecast_exact.json` / `model_files`; live-driven by Base scrubbers & cell overrides. |
+| `Base case` | Forecast Y1..Yn (e.g. FY25E–FY27E) | Visible (subtle `surface-selected` light-blue tint) | Initialized verbatim from `forecast_exact.json` / `model_files`; live-driven by Base scrubbers & cell overrides. |
 | `Downside case` | Forecast Y1..Yn (e.g. FY25D–FY27D) | Visible (or toggle `Base + Downside` / `Base only` / `Downside only` via view pills; default `Base + Downside` side by side) | Initialized verbatim from Downside run forecast; live-driven by Downside scrubbers & cell overrides. |
 
 #### 4.3.2 Statement Sections & Row Behaviour
@@ -254,7 +254,7 @@ Snapshot + recommendation_review.review_run()                   [EXISTING, UNCHA
   │
   ▼  credit_snapshot_html.render_html(payload, assets_dir=...)  [NEW, PURE PYTHON]
      ├── reads pre-built web/dist/snapshot-assets/snapshot.{js,css}
-     ├── base64-inlines web/public/fonts/*.woff2 (7 font files, ~330 KB raw)
+     ├── strips theme.css url("/fonts/...") rules; base64-inlines 6 used .woff2 fonts (no 700 Bold)
      ├── embeds inline Symbol B SVG path + favicon
      ├── safely escapes JSON into <script id="credit-snapshot-data">
      └── injects empty <script id="credit-snapshot-analyst">{}</script>
@@ -288,8 +288,8 @@ Snapshot + recommendation_review.review_run()                   [EXISTING, UNCHA
 - **Dedicated Vite Config (`web/vite.snapshot.config.ts`) & HTML Entry (`web/snapshot.html`):**
   - Builds a classic IIFE single JS (`web/dist/snapshot-assets/snapshot.js`) and single CSS (`web/dist/snapshot-assets/snapshot.css`), `assetsInlineLimit: 0`, `cssCodeSplit: false`, `modulePreload: false`.
   - Runs as the third build step inside `web/scripts/build.mjs` (never touching `web/dist/connected-assets/` or `web/dist/assets/`, preserving `web/scripts/bundle-split.test.mjs` untouched).
-  - Registered in `web/knip.json` (`entry`), `web/scripts/source-provenance.mjs` (`sourceFiles`), and `web/scripts/classes.test.mjs` (`snapshot-assets` added to built CSS class coverage folders so every Tailwind utility class used under `web/src/snapshot/` is verified in `snapshot.css`).
-  - Validated in `tools/package_react_windows.py` (`build_web` checks `snapshot-assets/snapshot.js` and `snapshot-assets/snapshot.css` exist).
+  - Registered in `web/knip.json` (`entry`), `web/.fallowrc.json` (`entry`), `web/tsconfig.json` (`include`), `web/scripts/source-provenance.mjs` (`sourceFiles`), `web/scripts/classes.test.mjs`, and `web/scripts/open-from-disk.mjs` (`snapshot-assets/snapshot.css` checked strictly against `web/src/snapshot/`). All `web/src/snapshot/**` files use strictly `theme.css` CSS custom properties / Tailwind utilities with zero hex literals or raw `rgb()`/`rgba()` colour functions (`web/src/styles/theme.test.ts`).
+  - Validated in `tools/package_react_windows.py` (`build_web` checks `snapshot-assets/snapshot.js` and `snapshot-assets/snapshot.css` exist) and `tests/test_package_react_windows.py`.
 - **Zero New Dependencies:** Uses only already-installed `react` 19, `react-dom` 19, `recharts` 3.10, `@untitledui/icons`, `tailwindcss` 4, `tailwind-merge`.
 - **Module Breakdown (`web/src/snapshot/`):**
   - `types.ts` — strict TypeScript types for `SnapshotPayload`, `AnalystState`, `ModelState`, `TraceEntry`.
@@ -328,9 +328,10 @@ Snapshot + recommendation_review.review_run()                   [EXISTING, UNCHA
    - Keep singleflight build cache (`MAX_CACHED_REPORTS = 16`, `MAX_CONCURRENT_BUILDS = 2`, `_run_fingerprint`), admission checks (`artifacts.admitted`), and plain-folder checks unchanged; swap `_build_and_store` to call `credit_snapshot_html.html_bytes(credit_snapshot_payload.build_payload(credit_snapshot.gather(run), review))`.
    - Support `?download=1` query parameter to switch `Content-Disposition` from `inline` to `attachment` (sanitized filename `credit-snapshot-<issuer_id>-<as_of>.html` or `credit-snapshot.html`).
    - Old `/connected/deliverables/<folder>/credit-snapshot.xlsx` route is retired (returns 404).
-2. **`web/src/pages/connected/ReportLibrary.tsx` (Deliverables Tab):**
+2. **`web/src/pages/connected/ReportLibrary.tsx` (Deliverables Tab) & `OverviewCockpit.tsx`:**
    - Preserve the tiles-only rule and `<CreditSnapshotReview review={review} />` badge.
    - Update the `data-deliverable-id="credit-snapshot"` tile `href` to `/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.html` with `target="_blank" rel="noopener noreferrer"`, caption `"Interactive credit report and cash-flow model filled from this run"`, action label `"Open interactive report"` with quiet mono badge `HTML`.
+   - Update `web/src/pages/connected/report/overview/OverviewCockpit.tsx` `ResourcesRail` Credit Snapshot tag from `"XLSX"` to `"HTML"`.
 3. **Full `.xlsx` Retirement & Repo Rules Cleanup:**
    - Delete `src/deploy_workflow/credit_snapshot_workbook.py` and `src/deploy_workflow/credit_snapshot_formulas.py`.
    - Preserve `_DEBT_RECONCILIATION_NOTE` and `_DEBT_FIXED_RATE_NOTE` in `credit_snapshot_payload.py` and update the cross-reference comment in `web/src/pages/connected/report/CapitalStructureView.tsx`.
