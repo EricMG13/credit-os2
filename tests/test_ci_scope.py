@@ -375,7 +375,8 @@ def _jobs() -> dict:
     [
         ("fast-tests-shard", "python"),
         ("fast-tests-narrow", "python"),
-        ("web-checks", "web"),
+        ("web-static", "web"),
+        ("web-browser", "web"),
         ("web-tests", "web"),
         ("web", "web"),
     ],
@@ -401,3 +402,43 @@ def test_the_aggregator_requires_success_of_both_jobs():
     assert job["if"] == "${{ always() }}"
     (step,) = job["steps"]
     assert step["run"].rstrip().endswith('[[ "$SHARDS" == "success" && "$NARROW" == "success" ]]')
+
+
+def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
+    job = _jobs()["web-browser"]
+    assert job["name"] == "connected browser proof (${{ matrix.browser }})"
+    assert job["timeout-minutes"] == 45
+    assert job["strategy"]["fail-fast"] is False
+    assert [leg["browser"] for leg in job["strategy"]["matrix"]["include"]] == ["chrome", "msedge"]
+    assert "continue-on-error" not in job
+    commands = ("run proof:connected", "node web/scripts/dev-dashboard-proof.mjs")
+    proofs = [s for s in job["steps"] if any(c in s.get("run", "") for c in commands)]
+    assert len(proofs) == 2  # the connected application and the development dashboard
+    for step in proofs:
+        assert step["env"]["CREDIT_OS_PROOF_BROWSER"] == "${{ matrix.browser }}"
+    (upload,) = [s for s in job["steps"] if "actions/upload-artifact@" in s.get("uses", "")]
+    assert (
+        upload["with"]["name"] == "connected-browser-proof-${{ matrix.browser }}-${{ github.sha }}"
+    )
+
+
+def test_a_browser_job_that_does_not_succeed_fails_the_connected_application_checks():
+    """`result` is failure, cancelled or skipped for anything but success, a timeout included."""
+    jobs = _jobs()
+    checks = jobs["web-checks"]
+    assert checks["name"] == "connected application checks (lint, types, build, browser)"
+    assert checks["needs"] == ["web-static", "web-browser"]
+    assert checks["if"] == "${{ always() }}"
+    (step,) = checks["steps"]
+    assert step["env"] == {
+        "STATIC": "${{ needs.web-static.result }}",
+        "BROWSERS": "${{ needs.web-browser.result }}",
+    }
+    assert step["run"].rstrip().endswith('[[ "$STATIC" == "success" && "$BROWSERS" == "success" ]]')
+    aggregator = jobs["web"]
+    assert aggregator["name"] == "connected application (lint, types, tests, build)"
+    assert aggregator["needs"] == ["web-checks", "web-tests"]
+    assert aggregator["if"] == "${{ always() }}"
+    gate = aggregator["steps"][0]
+    assert "if" not in gate and "continue-on-error" not in gate
+    assert gate["run"].rstrip().endswith('[[ "$CHECKS" == "success" && "$SHARDS" == "success" ]]')
