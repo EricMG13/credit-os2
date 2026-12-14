@@ -236,6 +236,18 @@ def findings_sentences(text: str, title: str) -> list[str] | None:
     return [line.text for body in bodies for line in _sentence_lines(body) if line.text.strip()]
 
 
+def findings_sentence_lines(text: str) -> list[tuple[str, int, str]]:
+    """Each non-blank sentence line under a Findings H3, with its title and physical line number."""
+    raw = _physical_lines(text)
+    # Include the heading so a comment opening there still hides the lines that follow it.
+    return [
+        (section.title, line.number, line.text)
+        for section in _findings_sections(text) or []
+        for line in _sentence_lines([(section.line, raw[section.line - 1]), *section.body])
+        if line.text.strip()
+    ]
+
+
 def _limitation_items(text: str) -> list[tuple[int, str]]:
     """(first line number, text) of every item of `### Limitations`, its Basis line dropped."""
     items: list[tuple[int, list[str]]] = []
@@ -1134,6 +1146,8 @@ def _is_note_on(
 _GLUED_BEFORE = re.compile(r"(?<![^\W\d])")  # not directly after a letter or underscore
 _UNIT_SUFFIX = re.compile(r"(?i:x|mm|m|bn|b|bps|bp|pct|k)(?![A-Za-z])")
 _ORDINAL_SUFFIX = re.compile(r"(?i:st|nd|rd|th)(?![A-Za-z])")
+# CP-5 writes issue IDs as CP5-NNN.
+_CP5_ISSUE_ID = re.compile(r"(?<![^\W_])CP5-[0-9]{3}\Z")
 _SHORT_LABEL_BEFORE = re.compile(r"(?<![^\W_])[A-Z]\Z")
 _COUNTED_NOUN_AFTER = re.compile(rf"\s(?i:{_COUNTED_NOUNS})(?![A-Za-z])")
 
@@ -1163,6 +1177,7 @@ def _is_label_number(found: re.Match[str], base: str) -> bool:
         _ORDINAL_SUFFIX.match(tail)
         or _GLUED_BEFORE.match(base, start) is None
         or re.search(r"[A-Za-z]-\Z", base[max(start - 2, 0) : start])
+        or (_ends_at(_CP5_ISSUE_ID, base, end) and not (found["u1"] or found["u2"]))
         or tail.startswith("-")
         and tail[1:2].isalpha()
     )

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import cast, get_args
 
 from deploy_vii.business_context import Category
+from deploy_vii.cp6_committee import SIZING_POSTURES
 from deploy_workflow import confidence
 from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow.context import RunContext
@@ -114,6 +115,18 @@ APPENDIX_HEADING_NOTE = (
     "Where the canon's Analytical appendix section says `## Analysis`, this handoff's section is "
     "`## Findings`: write the appendix heading as a `###` heading there, after `### Limitations`; "
     "the other required `###` headings stay `###` and are not nested under it.\n\n"
+)
+H2_RULE = (
+    "H2 headings: this handoff's H2 headings are exactly `## Request`, `## Sources`, "
+    "`## Findings`, `## Calculations`, `## Gaps` and `## Next module`, once each and in that "
+    "order; every other heading is `###` or deeper. Where the method below names other H2 "
+    "sections, such as `## Analysis` or `## Audit Summary`, write that content as `###` "
+    "subsections of these six.\n\n"
+)
+BASIS = (
+    "Basis rule: every ratio or threshold names its EBITDA basis (reported, issuer-defined, or "
+    "the agreement's defined term), gross or net, and its date basis; a comparison with a "
+    "covenant level uses the agreement's basis or states that it cannot.\n\n"
 )
 DATA_PASSAGE = (
     "Reader passage. The reader is a portfolio manager or credit committee member who has not "
@@ -283,7 +296,8 @@ PRESENCE_RULE = (
     "Write every other register the method requires under a heading that starts with its id or a "
     "`<!-- table-id: -->` tag that carries it; one with nothing to report has one row "
     "`Not supplied: <reason>`, never left out; a module that stops at its gate states "
-    "`module_status: Blocked` in the front matter and writes the gate register only.\n\n"
+    "`module_status: Blocked` in the front matter and writes the gate register only, even if the "
+    "register scope below cuts it.\n\n"
 )
 # CP-5 only: it audits the other modules' handoffs. The first line is the marker the tests look for;
 # `{lines}` is one `- <module>: <registers>` line per upstream module that has a scope section.
@@ -940,10 +954,7 @@ CP3_DESK_VIEW_BLOCK = (
 # CP-6 on every pathway that runs it (owner, 2026-11-15: "module cp-6A within cp-6 should be fully
 # functional"; ruling 2026-11-15-full-assessment-cp3c-cp6a.md). Where the absorbed CP-6A phase's
 # decision goes; `posture_issues` refuses a handoff without it. The method itself is unchanged.
-POSTURES = (
-    *("Include", "Avoid", "Resize-Reduce", "Resize-Increase", "Maintain-Hold"),
-    "Requires More Work",
-)
+POSTURES = SIZING_POSTURES
 POSTURE_HEADING = "Portfolio posture"
 CP6A_BLOCK = (
     "Portfolio debate: the method's absorbed CP-6A phase is part of this run. Write its "

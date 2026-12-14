@@ -212,6 +212,7 @@ from deploy_workflow.owners.cpos_launch_methods import (
 )
 from deploy_workflow.owners.cpos_launch_prompts import (
     APPENDIX_HEADING_NOTE,
+    BASIS,
     CHART_NOTE_RULE,
     CONFIDENCE_RULE,
     CP0_BLOCK,
@@ -232,6 +233,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     DATA_PASSAGE,
     DEEP_DEBATE_BLOCK,
     FORECAST_BLOCK,
+    H2_RULE,
     LAYER1_FORECAST_BLOCK,
     MAP_TEXT_RULE,
     PEER_PACK_BLOCK,
@@ -1456,6 +1458,8 @@ def _instructions(
             if selectors
             else ""
         )
+        + H2_RULE
+        + (BASIS if module in {"CP-2", "CP-2A", "CP-2D", "CP-3C", "CP-6"} else "")
         + f"{METHOD_MARK}{method}\n"
     ).encode()
 
@@ -2749,9 +2753,10 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
             issues.append(f"Include this line in ## Request: {label}")
     if cpos_launch_methods.method_check_enabled(task.module_id, task.run.phase_selection):
         upstream = method_scripts.upstream_texts(task.handoffs)
-        issues += method_scripts.issues(
-            task.module_id, text, upstream, fy_pairs=period_columns_pinned(task.instructions)
-        )
+        with cpos_launch_methods.judging_scope(task.instructions):
+            issues += method_scripts.issues(
+                task.module_id, text, upstream, fy_pairs=period_columns_pinned(task.instructions)
+            )
     if f"\n\n{READER_METADATA_PIN}.".encode() in instructions:
         issues += lead_issues(task.module_id, text)
         issues += gap_severity_issues(task.module_id, text)
