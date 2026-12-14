@@ -48,36 +48,49 @@ def device_bucket(token: str) -> str:
     return _device_bucket(_key(token))
 
 
+def _utc(at: datetime) -> datetime:
+    """The instant in UTC; a clock without a time zone is refused."""
+    utc_text(at)
+    return at.astimezone(UTC)
+
+
 def _stamp(at: datetime) -> str:
-    utc_text(at)  # refuses a clock without a time zone
-    return at.astimezone(UTC).isoformat(timespec="microseconds")
+    """Stored text of a UTC instant, so comparing the text compares the instants."""
+    return at.isoformat(timespec="microseconds")
+
+
+def _need_transaction(db: sqlite3.Connection, what: str) -> None:
+    if not db.in_transaction:
+        raise StoreError(f"{what} needs an open write transaction")
 
 
 def count(db: sqlite3.Connection, bucket: str, *, now: datetime) -> Receipt | None:
     """Count one attempt in its own transaction; None when the bucket is locked."""
-    _stamp(now)
+    moment = _utc(now)
     with write_transaction(db):
-        return count_in(db, bucket, now=now)
+        return count_in(db, bucket, now=moment)
 
 
 def count_in(db: sqlite3.Connection, bucket: str, *, now: datetime) -> Receipt | None:
     """Count one attempt inside the caller's write transaction; None when locked."""
-    if not db.in_transaction:
-        raise StoreError("counting an attempt needs an open write transaction")
-    at = _stamp(now)
+    _need_transaction(db, "counting an attempt")
+    moment = _utc(now)
+    at = _stamp(moment)
     # A row is dead once its window and any lock are over; two windows leaves a margin.
     db.execute(
         "DELETE FROM sign_in_attempts WHERE first_failure_at <= ?"
         " AND (locked_until IS NULL OR locked_until <= ?)",
-        (_stamp(now - 2 * WINDOW), at),
+        (_stamp(moment - 2 * WINDOW), at),
     )
     found = db.execute(
         "SELECT failed_count, first_failure_at, locked_until FROM sign_in_attempts WHERE bucket=?",
         (bucket,),
     ).fetchone()
-    if found is not None and found["locked_until"] is not None and found["locked_until"] > at:
-        return None
-    if found is None or found["first_failure_at"] <= _stamp(now - WINDOW):
+    if found is not None and found["locked_until"] is not None:
+        if found["locked_until"] > at:
+            return None
+        found = None  # the lock has ended: a new window
+    if found is None or found["first_failure_at"] <= _stamp(moment - WINDOW):
         db.execute(
             "INSERT OR REPLACE INTO sign_in_attempts(bucket, failed_count, first_failure_at,"
             " locked_until) VALUES (?, 1, ?, NULL)",
@@ -85,7 +98,7 @@ def count_in(db: sqlite3.Connection, bucket: str, *, now: datetime) -> Receipt |
         )
         return Receipt(bucket, at)
     failed = int(found["failed_count"]) + 1
-    locked = _stamp(now + LOCK_FOR) if failed >= LOCK_AFTER else None
+    locked = _stamp(moment + LOCK_FOR) if failed >= LOCK_AFTER else None
     db.execute(
         "UPDATE sign_in_attempts SET failed_count=?, locked_until=? WHERE bucket=?",
         (failed, locked, bucket),
@@ -95,6 +108,7 @@ def count_in(db: sqlite3.Connection, bucket: str, *, now: datetime) -> Receipt |
 
 def take_back_in(db: sqlite3.Connection, receipt: Receipt) -> None:
     """Give back one counted attempt, in the caller's transaction, if its window still stands."""
+    _need_transaction(db, "taking back an attempt")
     found = db.execute(
         "SELECT failed_count FROM sign_in_attempts WHERE bucket=? AND first_failure_at=?",
         (receipt.bucket, receipt.first_failure_at),
