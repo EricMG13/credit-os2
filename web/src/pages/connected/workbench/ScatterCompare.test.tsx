@@ -28,9 +28,9 @@ it("requires five comparable issuers for an opt-in clipped fit and exposes exact
   fireEvent.click(screen.getByRole("checkbox"));
   expect(screen.getByText("Requires at least 5 issuers")).toBeVisible();
   rerender(view(rows));
-  const summary = screen.getByText("OLS fit Trace").closest("summary");
-  expect(summary).toHaveTextContent(/computed.*R²: 0.50 · n = 5/);
-  fireEvent.click(screen.getByText("OLS fit Trace"));
+  const trigger = button(/OLS fit Trace$/u);
+  expect(trigger).toHaveTextContent(/computed.*R²: 0.50 · n = 5/);
+  fireEvent.click(trigger);
   expect(screen.getByText("Slope -1/5 · Intercept 4/5")).toBeVisible();
   expect(screen.getByText(/Issuer 1.*2\/5 bps above line/)).toBeVisible();
   expect(fit()).toHaveAttribute("clip-path");

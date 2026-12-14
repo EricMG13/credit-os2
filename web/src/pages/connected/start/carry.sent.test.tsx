@@ -137,6 +137,11 @@ it("B3 a file box the form level no longer draws is not sent as chosen", async (
   });
 });
 
+function openSection(name: RegExp) {
+  const closed = screen.queryByRole("button", { name, expanded: false });
+  if (closed) fireEvent.click(closed);
+}
+
 /** A Custom run on the Portfolio Fit modules with one research question added; the page is at More context. */
 async function runWithQuestion(custom: boolean, portfolioFit = custom) {
   vi.stubGlobal("crypto", webcrypto);
@@ -177,12 +182,14 @@ async function runWithQuestion(custom: boolean, portfolioFit = custom) {
   fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
   await screen.findByRole("heading", { name: "More context" });
   if (portfolioFit) {
+    openSection(/^Model and modules\b/u);
     fireEvent.click(
       within(screen.getByRole("group", { name: "Start from" })).getByRole("button", {
         name: "Portfolio Fit",
       }),
     );
   }
+  openSection(/^For the research\b/u);
   fireEvent.click(screen.getByRole("button", { name: "Add research question" }));
   fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Run-rate savings?" } });
 }
@@ -208,11 +215,23 @@ it("B20 a preset pathway offers the focus modules it requests, in the service's 
 
 it("B21 a focus whose module is no longer requested is refused at Review, naming the question", async () => {
   await runWithQuestion(true, false);
+  openSection(/^Model and modules\b/u);
   const picker = within(screen.getByRole("group", { name: "Modules for this run" }));
   fireEvent.click(picker.getByRole("checkbox", { name: "Fundamental credit" }));
+  openSection(/^For the research\b/u);
   fireEvent.change(screen.getByLabelText("Focus module"), { target: { value: "CP-2" } });
-  fireEvent.click(picker.getByRole("checkbox", { name: "Fundamental credit" }));
-  expect(picker.getByRole("checkbox", { name: "Fundamental credit" })).not.toBeChecked();
+  openSection(/^Model and modules\b/u);
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Modules for this run" })).getByRole("checkbox", {
+      name: "Fundamental credit",
+    }),
+  );
+  expect(
+    within(screen.getByRole("group", { name: "Modules for this run" })).getByRole("checkbox", {
+      name: "Fundamental credit",
+    }),
+  ).not.toBeChecked();
+  openSection(/^For the research\b/u);
   // The stale value stays shown, as the page shows any held value that is not offered.
   expect(focusOptions()).toEqual([
     ["", "Any"],
@@ -228,9 +247,11 @@ it("B21 a focus whose module is no longer requested is refused at Review, naming
 it("B26 a preset run's focus is offered and checked against the modules kept, not the whole preset", async () => {
   await runWithQuestion(false);
   fireEvent.change(screen.getByLabelText("Focus module"), { target: { value: "CP-1C" } });
+  openSection(/^Model and modules\b/u);
   const kept = within(screen.getByRole("group", { name: "Requested modules" }));
   fireEvent.click(kept.getByRole("checkbox", { name: "Peer benchmark" }));
   expect(kept.getByRole("checkbox", { name: "Peer benchmark" })).not.toBeChecked();
+  openSection(/^For the research\b/u);
   expect(focusOptions().map(([value]) => value)).toEqual(["", "CP-2", "CP-DR", "CP-1C"]);
   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
   expect((await screen.findByRole("alert")).textContent).toContain(
@@ -247,7 +268,7 @@ async function sentFromLegacy(match?: unknown, rename = "") {
   await openContext(rename);
   fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
   await screen.findByRole("heading", { name: "More context" });
-  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+  openSection(/^Issuer details\b/u);
   const l1 = screen.getByLabelText("Sector level 1");
   if (match) await waitFor(() => expect(l1).toHaveValue("Communications"));
   else expect(l1).toHaveValue("");
@@ -299,7 +320,7 @@ it("D429 loans a copied run carried stay as carried through a name change; the m
   await openContext("Northbridge Holdings");
   fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
   await screen.findByRole("heading", { name: "More context" });
-  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+  openSection(/^Issuer details\b/u);
   const row = await screen.findByRole("checkbox", { name: /BL4471234/ });
   expect(row).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
