@@ -42,6 +42,7 @@ from typing import Any
 from urllib.parse import quote
 
 from deploy_vii.contracts import Run
+from deploy_workflow.audit_marker import AUDIT_HREF, COMPACTION_START, SEVERITY_ORDER
 from deploy_workflow.credit_os_chips import PATHWAY_MODULE_NAMES
 from deploy_workflow.derived import derived
 from deploy_workflow.model.record import CallRecord
@@ -198,9 +199,60 @@ def delivery_folder(
 VIEW_FIELDS = ("run", "mode", "analytical_qualification")
 
 
+def _marker_of(module_id: str, marker: object) -> dict[str, Any] | None:
+    """The delivered audit marker, or None (logged) when it is not counts by severity and a link."""
+    counts = marker.get("counts") if isinstance(marker, dict) else None
+    href = marker.get("href") if isinstance(marker, dict) else None
+    if (
+        isinstance(counts, list)
+        and href == AUDIT_HREF
+        and all(
+            isinstance(c, list)
+            and len(c) == 2
+            and c[0] in SEVERITY_ORDER
+            and type(c[1]) is int
+            and c[1] > 0
+            for c in counts
+        )
+    ):
+        return {"counts": counts, "href": href}
+    # Documented fail-open: the page draws no marker rather than a guessed one.
+    _LOG.warning("view.json: %s audit_marker is not counts and href", module_id)
+    return None
+
+
+def module_notes(view: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """What a delivered view.json's modules state for their pages: ``auditMarker`` (the counts by
+    severity and link CP-5's findings give the module) and ``compactionLine`` (the line delivery
+    wrote when the module was written after its context was summarised), per module id, each only
+    when stated. A view delivered before these fields existed states none."""
+    modules = view.get("modules")
+    notes: dict[str, dict[str, Any]] = {}
+    for module in modules if isinstance(modules, list) else []:
+        module_id = module.get("module_id") if isinstance(module, dict) else None
+        if not isinstance(module_id, str):
+            continue
+        found: dict[str, Any] = {}
+        if module.get("audit_marker") is not None and (
+            marker := _marker_of(module_id, module["audit_marker"])
+        ):
+            found["auditMarker"] = marker
+        limitations = module.get("limitations")
+        for text in limitations if isinstance(limitations, list) else []:
+            if isinstance(text, str) and text.startswith(COMPACTION_START):
+                found["compactionLine"] = text
+                break
+        if found:
+            notes[module_id] = found
+    return notes
+
+
 def view_fields(view: dict[str, Any]) -> dict[str, Any]:
-    """The ``VIEW_FIELDS`` a parsed view.json states."""
-    return {key: view[key] for key in VIEW_FIELDS if key in view}
+    """The ``VIEW_FIELDS`` a parsed view.json states, and its `moduleNotes` when it states any."""
+    fields = {key: view[key] for key in VIEW_FIELDS if key in view}
+    if notes := module_notes(view):
+        fields["moduleNotes"] = notes
+    return fields
 
 
 def run_identity(run: Mapping[str, Any]) -> dict[str, str]:
@@ -353,7 +405,7 @@ def pathway_method(
     if not phases and selected(module, pathway) is None:
         return None
     sections = _scoped_sections(module, pathway, phases)
-    return method_text(module, pathway, phases), [
+    return method_text(module, pathway, phases, reduced=True), [
         (name, method_heading(name, body)) for name, body in sections
     ]
 
@@ -1020,7 +1072,7 @@ def current_method() -> tuple[MethodText, MethodHeadings]:
     )
 
     def text(module: str) -> str | None:
-        return method_text(module) if module in METHODS else None
+        return method_text(module, reduced=True) if module in METHODS else None
 
     def headings(module: str) -> list[tuple[str, str]]:
         sections = method_sections(module) if module in METHODS else []

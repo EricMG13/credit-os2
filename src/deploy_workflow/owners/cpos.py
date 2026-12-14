@@ -108,6 +108,7 @@ from deploy_workflow.model.pricing import ContextTooLong
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.owners import cpos_forecast, cpos_history, cpos_launch_methods
 from deploy_workflow.owners.cpos_history import comparison_builder
+from deploy_workflow.owners.cpos_launch_notice import request_notices
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
 from deploy_workflow.owners.cpos_retained_origin import (
     pin_location,
@@ -772,12 +773,13 @@ def _handoff(  # noqa: PLR0913 - existing signature
         inputs["repair_draft_sha256"] = _sha(task.draft)
     fingerprint = request_fingerprint(inputs)
     folder = directory / "requests" / task.module_id / fingerprint
+    notices = request_notices(task)
     feedback: tuple[str, ...] = ()
     for attempt in range(1, max_attempts + 1):
-        current = replace(task, attempt=attempt, feedback=feedback)
+        current = replace(task, attempt=attempt, feedback=(*notices, *feedback))
         response_path = folder / f"{attempt}.response.md"
         review_path = folder / f"{attempt}.review.json"
-        request = {**inputs, "attempt": attempt, "feedback": feedback}
+        request = {**inputs, "attempt": attempt, "feedback": current.feedback}
         raw_request = json.dumps(request, sort_keys=True, indent=2).encode()
         response, module_admitted, auth_bytes = _prepare_attempt_response(
             current,

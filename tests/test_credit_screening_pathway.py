@@ -155,11 +155,13 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # recaptured both after `_VOICE_HEAD` added the `\|` escaping and `table-id`
 # placement sentence. Each method block matches the immediate R07 base byte for
 # byte. The preceding pins were from before the R06 metadata and Coverage contracts.
+# S5 (QA root cause, D861): Repin both after the shared transport and module text changes.
 LITE_INSTRUCTIONS_AT_BASE = {
-    "CP-0": (75063, "5cdf403c58eeb9bb942d875a4125de8be52122baa6e486f6dbef6704f40f9662"),
+    # S5 (QA root cause): CP-0 uses Findings for its analytical read-through.
+    "CP-0": (75537, "ebfab9ff52a6e5de6edd206b447a19a30070b5c10b0d1bd2c1c59ca14c88deac"),
     "CP-1": (
-        65801,
-        "d459093a79c8e2510226e22c11183e8c96359d78d568129f35d2dbaab866a3b1",
+        66349,
+        "9208447926542f2e1e0260bafc592d1f2eeb6cb5ac0ba64e8fbc126666f01dcf",
     ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12); D-03 (H5)
 }
 

@@ -236,6 +236,18 @@ def findings_sentences(text: str, title: str) -> list[str] | None:
     return [line.text for body in bodies for line in _sentence_lines(body) if line.text.strip()]
 
 
+def findings_sentence_lines(text: str) -> list[tuple[str, int, str]]:
+    """Each non-blank sentence line under a Findings H3, with its title and physical line number."""
+    raw = _physical_lines(text)
+    # Include the heading so a comment opening there still hides the lines that follow it.
+    return [
+        (section.title, line.number, line.text)
+        for section in _findings_sections(text) or []
+        for line in _sentence_lines([(section.line, raw[section.line - 1]), *section.body])
+        if line.text.strip()
+    ]
+
+
 def _limitation_items(text: str) -> list[tuple[int, str]]:
     """(first line number, text) of every item of `### Limitations`, its Basis line dropped."""
     items: list[tuple[int, list[str]]] = []
@@ -772,14 +784,18 @@ ISO_4217 = frozenset(
 FIGURE = re.compile(
     r"(?<!\w)(?<!\d[,.])(?<![A-Za-z]-)(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?!\d|-[A-Za-z])"
 )
-_UNITS = (
+_MEASURE_UNITS = (
     r"basis points|percentage points|bps|bp|pp|times|notches|notch|days|day|weeks|week"
     r"|months|month|quarters|quarter|years|year|x"
-    r"|mwh|gwh|mw|gw|kw|tonnes?|tons?|bbls?|bpd|boepd|stores?|aircraft|theatres?|theaters?"
+    r"|mwh|gwh|mw|gw|kw|tonnes?|tons?|bbls?|bpd|boepd"
+)
+_COUNTED_NOUNS = (
+    r"stores?|aircraft|theatres?|theaters?"
     r"|screens?|rooms?|customers?|countries|country|hotels?|casinos?|facilities|facility"
     r"|plants?|locations?|sites?|employees?|subscribers?|dealerships?|branches|branch"
     r"|vessels?|clinics?|hospitals?|beds?"
 )
+_UNITS = rf"{_MEASURE_UNITS}|{_COUNTED_NOUNS}"
 _EIGHTH_DECIMALS = frozenset({".000", ".125", ".250", ".375", ".500", ".625", ".750", ".875"})
 AFTER = re.compile(
     rf"\s?(?:(?P<scale>(?i:thousand|million|billion|trillion|bn|mm)|[km])(?![A-Za-z])"
@@ -1130,15 +1146,26 @@ def _is_note_on(
 _GLUED_BEFORE = re.compile(r"(?<![^\W\d])")  # not directly after a letter or underscore
 _UNIT_SUFFIX = re.compile(r"(?i:x|mm|m|bn|b|bps|bp|pct|k)(?![A-Za-z])")
 _ORDINAL_SUFFIX = re.compile(r"(?i:st|nd|rd|th)(?![A-Za-z])")
+# CP-5 writes issue IDs as CP5-NNN.
+_CP5_ISSUE_ID = re.compile(r"(?<![^\W_])CP5-[0-9]{3}\Z")
+_SHORT_LABEL_BEFORE = re.compile(r"(?<![^\W_])[A-Z]\Z")
+_COUNTED_NOUN_AFTER = re.compile(rf"\s(?i:{_COUNTED_NOUNS})(?![A-Za-z])")
 
 
 def _is_label_number(found: re.Match[str], base: str) -> bool:
     """A number check 8 does not read as a figure: an integer with no unit that is an ordinal
     (`2nd`), has a letter glued before it (`A2`, `2Q24`) or hyphen-joined to a letter either side
     (`B-1`, `10-K`, `12-month`). A decimal, a unit (`10.5x`, `987mm`, `5%`) or a currency code or
-    symbol right before it keeps it a figure (`USD1,250`)."""
+    symbol right before it keeps it a figure (`USD1,250`). A lone capital and one or two digits
+    also mark a label before a counted noun (`D5 customers`)."""
     start, end = found.start("n"), found.end("n")
     tail = base[end:]
+    if (
+        re.fullmatch(r"[0-9]{1,2}", found["n"])
+        and _SHORT_LABEL_BEFORE.search(base, max(start - 1, 0), start)
+        and _COUNTED_NOUN_AFTER.match(tail)
+    ):
+        return True
     if (
         "." in found["n"]
         or AFTER.match(tail)
@@ -1150,6 +1177,7 @@ def _is_label_number(found: re.Match[str], base: str) -> bool:
         _ORDINAL_SUFFIX.match(tail)
         or _GLUED_BEFORE.match(base, start) is None
         or re.search(r"[A-Za-z]-\Z", base[max(start - 2, 0) : start])
+        or (_ends_at(_CP5_ISSUE_ID, base, end) and not (found["u1"] or found["u2"]))
         or tail.startswith("-")
         and tail[1:2].isalpha()
     )
