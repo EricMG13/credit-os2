@@ -21,7 +21,7 @@ _SPACE = re.compile(r"""(?:[\s|—'"‘’“”]|--)+""")
 _DASHES = str.maketrans(dict.fromkeys("‐‑–−", "-"))
 _LONE = re.compile(r" (?:- )+|^- | -$")
 _GAP = re.compile(r"…|\.{3}")
-_EDGE = " .,;:!?"
+_EDGE = re.compile(r"^(?:[ ,;:!?]|\.(?!\d))+|[ .,;:!?]+$")  # `.5x` keeps its point
 _CELL = re.compile(r"(?<!\\)\|")
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
@@ -59,7 +59,7 @@ def _stands(part: str, text: str) -> bool:
 def _parts(quote: str) -> list[str]:
     """The passages a quote copies, without the list marker or the marks around them."""
     bare = (_ITEM.sub(r"\1", raw.strip("\"'“”‘’ ")) for raw in _GAP.split(quote))
-    return [part for raw in bare if any(map(str.isalnum, part := _flat(raw).strip(_EDGE)))]
+    return [part for raw in bare if any(map(str.isalnum, part := _EDGE.sub("", _flat(raw))))]
 
 
 def _outside(handoff: str) -> str:
@@ -88,7 +88,7 @@ def limitations(handoff: str) -> list[str]:
             starts_item = False
         else:
             items[-1] += " " + line
-    return [item for item in items if not _NO_LIMITATION.fullmatch(_flat(item).strip(_EDGE + "-"))]
+    return [item for item in items if not _NO_LIMITATION.fullmatch(_flat(item).strip(" .,;:!?-"))]
 
 
 def _cells(row: str) -> list[str]:
@@ -108,7 +108,7 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
         or not _RULE.fullmatch(rows[1])
     ):
         return ("Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`.",)
-    declared = [(item, _flat(item).strip(_EDGE)) for item in limitations(audited)]
+    declared = [(item, _EDGE.sub("", _flat(item))) for item in limitations(audited)]
     outside = _outside(audited)
     issues: list[str] = []
     inexact: dict[str, str] = {}
