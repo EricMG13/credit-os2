@@ -400,6 +400,7 @@ def test_a_busy_vacuum_does_not_stall_new_readers_and_stays_owed(
         db.execute("UPDATE store_compaction SET pending = 1")
     results: list[Any] = []
     statements: list[str] = []
+    elapsed: list[float] = []
     real = sqlite3.connect
 
     class Recording(sqlite3.Connection):
@@ -409,32 +410,36 @@ def test_a_busy_vacuum_does_not_stall_new_readers_and_stays_owed(
             return super().execute(sql, *args)
 
     def compact() -> None:
-        with monkeypatch.context() as patch:
-            patch.setattr(
-                market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=Recording)
-            )
-            results.append(desk._compact())
+        started = time.monotonic()
+        results.append(desk._compact())
+        elapsed.append(time.monotonic() - started)
 
     with closing(sqlite3.connect(path, isolation_level=None)) as reader:
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM store_compaction").fetchall()
         worker = threading.Thread(target=compact)
-        worker.start()
-        time.sleep(0.15)  # the VACUUM is now waiting for the reader
-        with closing(sqlite3.connect(path, isolation_level=None, timeout=0.2)) as newcomer:
-            newcomer.execute("BEGIN")  # not refused behind a VACUUM that has not started
-            newcomer.execute("SELECT count(*) FROM store_compaction").fetchall()
-            newcomer.execute("COMMIT")
-        worker.join(10)
+        with monkeypatch.context() as patch:  # patched here, in the main thread, and undone after
+            patch.setattr(
+                market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=Recording)
+            )
+            worker.start()
+            time.sleep(0.15)  # the VACUUM is now waiting for the reader
+            with closing(real(path, isolation_level=None, timeout=0.2)) as newcomer:
+                newcomer.execute("BEGIN")  # not refused behind a VACUUM that has not started
+                newcomer.execute("SELECT count(*) FROM store_compaction").fetchall()
+                newcomer.execute("COMMIT")
+            worker.join(10)
         reader.execute("COMMIT")
     assert results == [market._Compaction.OWED]
     # The busy loop gives up within about a second: the VACUUM waits only the short busy time,
-    # for a bounded number of tries (not the 5 s of the bookkeeping transactions), counted
-    # rather than timed so the proof does not depend on how fast the machine is.
+    # for a bounded number of tries (not the 5 s of the bookkeeping transactions). The counts
+    # prove the bound, so it does not depend on how fast the machine is; the elapsed time, with
+    # a wide margin, only catches a stall the counts cannot see (a longer pause, a wait outside).
     vacuums = [s for s in statements if s.upper() == "VACUUM"]
     assert len(vacuums) == market._VACUUM_ATTEMPTS
     worst = market._VACUUM_ATTEMPTS * (market._VACUUM_BUSY_MS / 1000 + market._VACUUM_PAUSE_S)
     assert worst <= 1.2
+    assert elapsed[0] <= worst + 2
     assert f"PRAGMA busy_timeout = {market._VACUUM_BUSY_MS}" in statements
     assert statements.index(f"PRAGMA busy_timeout = {market._VACUUM_BUSY_MS}") < statements.index(
         "VACUUM"
