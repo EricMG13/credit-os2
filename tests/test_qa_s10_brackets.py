@@ -123,8 +123,8 @@ def test_no_stated_currency_on_one_side_gets_the_new_message_both_ways() -> None
 
 def _problem(passage_figure: str, *held: str, rounding: bool) -> str:
     from deploy_workflow.prose_checks import (
-        _figures,
         _fidelity_problem,
+        _figures,
         _held_figures,
         _stated,
     )

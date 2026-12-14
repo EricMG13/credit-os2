@@ -2019,22 +2019,32 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # distressed_restructuring: 1,209,580 to 1,211,089 (+1,509).
 # portfolio_decision: 971,607 to 973,116 (+1,509).
 # relative_value: 1,113,765 to 1,115,274 (+1,509).
-# 2026-12-14 (S10 brackets): measured instruction budgets. The new `_VOICE_HEAD` bullet is 250
-# characters, sent once in each module's instructions (+250 a module, so +750 for short_snapshot).
+# 2026-12-14 (S10 brackets and S10 wording), measured on the merge with main (PR 725): the voice
+# bullet is 250 characters in every module; the Coverage data list now prints `Name`: unit and adds
+# a 108-character sentence, so a module with Coverage data grows by more. Limits are the totals:
+# credit_screening: 365,645 to 365,771 (+126).
+# credit_snapshot: 1,680,011 to 1,685,828 (+5,817).
+# covenant_refinancing: 1,174,500 to 1,178,672 (+4,172).
+# distressed_restructuring: 1,211,089 to 1,215,566 (+4,477).
+# earnings_update: 690,951 to 693,661 (+2,710).
+# lite_credit_assessment: 727,347 to 730,543 (+3,196).
+# portfolio_decision: 973,116 to 976,152 (+3,036).
+# relative_value: 1,115,274 to 1,119,282 (+4,008).
+# short_snapshot: 167,977 to 168,853 (+876).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 365_645,
+    "credit_screening": 365_771,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_680_011,
-    "covenant_refinancing": 1_174_500,
-    "distressed_restructuring": 1_211_089,
-    "earnings_update": 690_951,
-    "portfolio_decision": 973_116,
-    "relative_value": 1_115_274,
-    "short_snapshot": 167_977,
+    "lite_credit_assessment": 730_543,
+    "credit_snapshot": 1_685_828,
+    "covenant_refinancing": 1_178_672,
+    "distressed_restructuring": 1_215_566,
+    "earnings_update": 693_661,
+    "portfolio_decision": 976_152,
+    "relative_value": 1_119_282,
+    "short_snapshot": 168_853,
 }
 
 
@@ -2794,8 +2804,10 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # S5 (QA root cause): instruction replacements, reader headings and scope guidance for CP-4.
 # 2026-12-14 (S10 brackets): a bullet on negative and bracketed figures added to _VOICE_HEAD;
 # the digest was recomputed, and without that one bullet the text hashes to the previous value.
+# S10 wording: the Coverage data list prints `Name`: unit plus one sentence; without the bullet,
+# that sentence and the old `Name (unit)` list, the text hashes to the value before both changes.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "281c06f6aaf6ce089da3f01973ea7c46459baad09372e2b8d4f3007f38f66044"
+    "ef2c8e9054d833f3f07de4bba9727cd70f7f1b2e434b74558d7cb9d831ce64e0"
 )
 
 
