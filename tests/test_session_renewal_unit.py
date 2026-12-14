@@ -27,14 +27,14 @@ TEXT = {"Content-Type": "text/plain"}
 
 
 @contextmanager
-def front_server(base: Path) -> Iterator[Server]:
+def front_server(base: Path, environ: dict[str, str] | None = None) -> Iterator[Server]:
     web = front_folder(base / "web")
     with (
         TemporaryDirectory(dir="/tmp") as root,
         make_server(
             Path(root),
             web=web,
-            environ={},
+            environ=environ or {},
             sign_in=True,
             accounts_dir=base / "accounts",
             passcode_routes=True,
@@ -294,3 +294,15 @@ def test_the_second_request_on_one_connection_does_not_inherit_the_renewal(
         assert session_cookies(second.msg.items()) == []
     finally:
         connection.close()
+
+
+def test_sign_out_over_https_clears_the_host_bound_cookie(tmp_path: Path) -> None:
+    origin = "https://credit.example"
+    with front_server(tmp_path, {"CREDIT_OS_HTTPS_ORIGIN": origin}) as server:
+        token = new_session(tmp_path / "accounts", datetime.now(UTC))
+        status, headers, _ = ask(server, token, "/auth/sign-out", "POST")
+        assert status == 204
+        assert session_cookies(headers) == [
+            "__Host-credit_os_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure"
+        ]
+        assert row_of(tmp_path / "accounts", token) is None
