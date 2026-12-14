@@ -87,7 +87,9 @@ function Drawer(p: DP) {
   } = p;
   const dialog = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const dismissRaf = useRef(0);
   useLayoutEffect(() => {
+    if (isOpen) cancelAnimationFrame(dismissRaf.current);
     const active = document.activeElement;
     if (isOpen && active instanceof HTMLElement && !dialog.current?.contains(active)) {
       opener.current = active;
@@ -96,8 +98,16 @@ function Drawer(p: DP) {
   const dismissed = () => {
     const target = opener.current;
     onDismissed?.();
-    requestAnimationFrame(() => {
-      if (!dialog.current && target?.isConnected) target.focus(fOpt);
+    cancelAnimationFrame(dismissRaf.current);
+    dismissRaf.current = requestAnimationFrame(() => {
+      if (
+        !dialog.current &&
+        target?.isConnected &&
+        !target.closest('[inert], [aria-hidden="true"]')
+      ) {
+        const openDialog = document.querySelector('[role="dialog"]');
+        if (!openDialog || openDialog.contains(target)) target.focus(fOpt);
+      }
     });
   };
   useLayoutEffect(() => {
@@ -233,7 +243,14 @@ export function TraceDrawer({
   localTrace,
   issuerInHeading = false,
 }: TP) {
-  const [offset, setOffset] = useState(0);
+  const traceKey = `${snapshotRevision}:${traceId}`;
+  const [prevKey, setPrevKey] = useState(traceKey);
+  const [rawOffset, setOffset] = useState(0);
+  if (prevKey !== traceKey) {
+    setPrevKey(traceKey);
+    setOffset(0);
+  }
+  const offset = prevKey !== traceKey ? 0 : rawOffset;
   const load = useCallback(
     (sig: AbortSignal) => {
       if (!localTrace) return fetchCoverageTracePage(traceId, snapshotRevision, offset, sig);

@@ -20,16 +20,17 @@ import {
   type SourcedTrace,
 } from "./TraceParts";
 
-let framedDrawers = 0;
+const framedDrawers = new Set<symbol>();
 
 function CleanSheetFrame() {
   useLayoutEffect(() => {
+    const token = Symbol();
     const { dataset } = document.documentElement;
-    framedDrawers += 1;
+    framedDrawers.add(token);
     dataset.csDrawer = "true";
     return () => {
-      framedDrawers -= 1;
-      if (framedDrawers === 0) delete dataset.csDrawer;
+      framedDrawers.delete(token);
+      if (framedDrawers.size === 0) delete dataset.csDrawer;
     };
   }, []);
   return null;
@@ -43,6 +44,7 @@ export function TraceDrawer({
   evidenceHref: givenHref,
   isOpen,
   onClose,
+  onDismissed,
   cleanSheet = false,
   frameCleanSheet = false,
 }: {
@@ -50,6 +52,7 @@ export function TraceDrawer({
   evidenceHref?: string;
   isOpen: boolean;
   onClose: () => void;
+  onDismissed?: () => void;
   cleanSheet?: boolean;
   frameCleanSheet?: boolean;
 }) {
@@ -84,7 +87,10 @@ export function TraceDrawer({
         className="max-[480px]:pl-0"
         overlayClassName={cleanSheet ? "bg-overlay/36 backdrop-blur-[2px]" : undefined}
         isOpen={current !== null}
-        onDismissed={clear}
+        onDismissed={() => {
+          clear();
+          onDismissed?.();
+        }}
         onOpenChange={(open) => {
           if (!open) onClose();
         }}

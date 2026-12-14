@@ -734,7 +734,6 @@ export function OverlaidTrendsView(p: Props) {
         {shownTrace && (
           <TraceDrawer
             {...shownTrace}
-            key={`${shownTrace.snapshotRevision}:${shownTrace.traceId}`}
             peers={p.rows}
             isOpen={detail !== null}
             onClose={close}

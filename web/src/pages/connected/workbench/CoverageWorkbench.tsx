@@ -499,7 +499,6 @@ function useMonitorInspector({
   };
   const drawer = shownTrace && (
     <TraceDrawer
-      key={`${shownTrace.revision}:${shownTrace.id}`}
       isOpen={trace !== null}
       traceId={shownTrace.id}
       snapshotRevision={shownTrace.revision}

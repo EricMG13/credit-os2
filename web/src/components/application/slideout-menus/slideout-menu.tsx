@@ -1,6 +1,9 @@
 import {
+  useContext,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useRef,
   useState,
   type ComponentPropsWithRef,
   type ReactNode,
@@ -16,6 +19,7 @@ import {
   DialogTrigger as AriaDialogTrigger,
   Modal as AriaModal,
   ModalOverlay as AriaModalOverlay,
+  OverlayTriggerStateContext,
 } from "react-aria-components";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { cx } from "@/utils/cx";
@@ -28,10 +32,12 @@ interface ModalOverlayProps extends AriaModalOverlayProps, RefAttributes<HTMLDiv
 }
 
 const ModalOverlay = ({ side, ...props }: ModalOverlayProps) => {
+  const triggerState = useContext(OverlayTriggerStateContext);
+  const isOpen = props.isOpen ?? triggerState?.isOpen;
   return (
     <AriaModalOverlay
       {...props}
-      data-motion={props.isOpen === false ? "leaving" : ""}
+      data-motion={isOpen === false ? "leaving" : ""}
       className={(state) =>
         cx(
           "fixed inset-0 z-50 flex min-h-dvh w-full items-center bg-overlay/70 outline-hidden ease-[cubic-bezier(.2,0,0,1)]",
@@ -88,17 +94,57 @@ export function useDrawerSnapshot<T>(current: T | null) {
   };
 }
 
-function Dismissal({ open, onDismissed }: { open: boolean; onDismissed: () => void }) {
+const outsideOpener = (active: Element | null, dialog: HTMLElement | null) =>
+  active instanceof HTMLElement && active !== document.body && !dialog?.contains(active)
+    ? active
+    : null;
+
+function Lifecycle({ open, onDismissed }: { open: boolean; onDismissed?: () => void }) {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const refs = useRef<{
+    dialog: HTMLElement | null;
+    initial: HTMLElement | null;
+    reopened: HTMLElement | null;
+  }>({ dialog: null, initial: null, reopened: null });
+  const prevLayout = useRef(open);
+  const prevEffect = useRef(open);
   const dismiss = useEffectEvent(() => {
-    if (!open) onDismissed();
+    if (open) return;
+    onDismissed?.();
+    const { dialog, initial, reopened: target } = refs.current;
+    if (!target) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (
+        !dialog?.isConnected &&
+        target.isConnected &&
+        !target.closest('[inert], [aria-hidden="true"]') &&
+        (!active || active === document.body || active === initial)
+      )
+        target.focus({ preventScroll: true });
+    });
   });
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    const dialog = anchorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
+    refs.current.dialog = dialog;
+    refs.current.initial = outsideOpener(document.activeElement, dialog);
+    return () => {
       dismiss();
-    },
-    [],
-  );
-  return null;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!prevLayout.current && open)
+      refs.current.reopened =
+        outsideOpener(document.activeElement, refs.current.dialog) ?? refs.current.reopened;
+    prevLayout.current = open;
+  }, [open]);
+  useEffect(() => {
+    const dialog = refs.current.dialog;
+    if (!prevEffect.current && open && dialog && !dialog.contains(document.activeElement))
+      dialog.focus({ preventScroll: true });
+    prevEffect.current = open;
+  }, [open]);
+  return <span ref={anchorRef} hidden aria-hidden="true" />;
 }
 
 interface DialogProps extends AriaDialogProps, RefAttributes<HTMLElement> {}
@@ -172,7 +218,7 @@ const Menu = ({
             {({ close }) => (
               <>
                 {typeof children === "function" ? children({ ...state, close }) : children}
-                {onDismissed && <Dismissal open={state.state.isOpen} onDismissed={onDismissed} />}
+                <Lifecycle open={state.state.isOpen} onDismissed={onDismissed} />
               </>
             )}
           </Dialog>

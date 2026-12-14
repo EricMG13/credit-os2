@@ -1,5 +1,13 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useFigureTrace } from "@/pages/connected/libraryRows/figureTrace";
+import {
+  evidenceHref,
+  evidenceToken,
+  type CatalogueRun,
+  type OutputEntry,
+  type Snapshot,
+} from "@/pages/connected/publishedReport";
 import type { Trace } from "../slice";
 import { TraceCitations } from "./TraceCitations";
 import { TraceDrawer } from "./TraceDrawer";
@@ -457,5 +465,123 @@ describe("W-08 TraceDrawer derived/calculated figures without direct passage cit
         "Derived figure — formula steps follow the calculation basis recorded above.",
       ),
     ).toBeVisible();
+  });
+});
+
+describe("useFigureTrace exit focus timing", () => {
+  it("waits until TraceDrawer onDismissed after exit instead of focusing trigger at exit start", async () => {
+    const folder = "run-fig";
+    const sha = "b".repeat(64);
+    const entry: OutputEntry = {
+      selected: true,
+      output: {
+        id: `${folder}/CP-1.md`,
+        module: "CP-1",
+        label: "Foundation",
+        href: "CP-1.md",
+        sha256: sha,
+      },
+      sections: [
+        {
+          heading: "Findings",
+          level: 2,
+          line: 1,
+          blocks: [{ type: "text", line: 4, end: 4, text: "Net leverage is 3.25x." }],
+        },
+      ],
+    };
+    const catalogue: CatalogueRun = {
+      id: folder,
+      name: "Acme",
+      issuer: "Acme",
+      title: "Full credit assessment",
+      date: "2025-03-31",
+      period: "FY24",
+      metrics: { net_leverage: { value: "3.25", unit: "x", period: "FY24" } },
+    };
+    const snapshot: Snapshot = {
+      catalogue: { real: [catalogue] },
+      workspace: {
+        runs: {
+          acme: {
+            folder,
+            issuer: "Acme",
+            title: "Full credit assessment",
+            period: "FY24",
+            asOf: null,
+            pathway: null,
+            modules: { "CP-1": { outputs: [entry.output.id], default: entry.output.id } },
+            evidence: {
+              sources: [],
+              unused: [],
+              unrecorded: [],
+              noSourcesModules: [],
+              handoffs: [],
+              zip: null,
+              downloads: [],
+              record: { hashes: [], instructions: [], calls: [], cap: null },
+            },
+          },
+        },
+        outputs: { [entry.output.id]: entry.output },
+        handoffs: { [sha]: entry.sections },
+        models: [],
+      },
+      chips: {},
+    };
+    const href = evidenceHref(folder, evidenceToken(entry, 4));
+    const load = vi.fn(() => Promise.resolve(snapshot));
+    function RowFigure() {
+      const { notes, request, triggerRef } = useFigureTrace(catalogue, load);
+      return (
+        <>
+          <button
+            type="button"
+            ref={triggerRef}
+            onClick={() => {
+              void request("net_leverage", "Net leverage", { href });
+            }}
+          >
+            Figure source
+          </button>
+          {notes}
+        </>
+      );
+    }
+    render(<RowFigure />);
+    const trigger = screen.getByRole("button", { name: "Figure source" });
+    const focusSpy = vi.spyOn(trigger, "focus");
+    act(() => {
+      trigger.focus();
+    });
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Sources for Findings" });
+    const modal = dialog.parentElement;
+    const overlay = modal?.parentElement;
+    if (!modal || !overlay) throw new Error("Expected modal and overlay");
+    let finish!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    for (const el of [modal, overlay]) {
+      Object.defineProperty(el, "getAnimations", {
+        value: () => [{ playState: "running", finished: promise }],
+      });
+    }
+    focusSpy.mockClear();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    // Flush effects at exit start: trigger must NOT regain focus while the drawer is still sliding out.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(dialog).toBeInTheDocument();
+    expect(focusSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finish();
+      await promise;
+    });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 });
