@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import posixpath
 import re
 import shlex
 import stat
@@ -157,6 +158,7 @@ ZSH_NICE_ERROR = re.compile(r"zsh:[0-9]+: nice\(5\) failed: operation not permit
 FD_ACCESS_ERROR = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9._+-]*: /dev/fd/[0-9]+: Operation not permitted"
 )
+STDIN_ACCESS_ERROR = re.compile(r"([A-Za-z0-9][A-Za-z0-9._+-]*): -: Operation not permitted")
 NON_READ_DIAGNOSTICS = (
     PYTHON_TEMP_WARNING,
     PYTHON_CACHE_ERROR,
@@ -344,10 +346,14 @@ def _request_input(line: str) -> BundleInput | None:
     return None
 
 
+def _feedback_text(line: str) -> str:
+    """A Feedback: line's text; the launcher writes a tab as the escaped text ``\\t``."""
+    return line.removeprefix("Feedback:").replace("\\t", "").strip()
+
+
 def _read_regular(path: Path, label: str, *, single_link: bool = False) -> bytes:
     try:
-        mode = path.lstat().st_mode
-        if stat.S_ISLNK(mode) or path.parent.resolve() != path.parent:
+        if path.parent.resolve() != path.parent or stat.S_ISLNK(mode := path.lstat().st_mode):
             raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
         if not stat.S_ISREG(mode):
             raise ValueError(f"{label} is not a regular file: {path}")
@@ -414,7 +420,7 @@ def _request(output: str, directory: Path) -> Request:
     _one(block, "Method:")
     inputs = [item for line in block if (item := _request_input(line)) is not None]
     feedback = [line for line in block if line.startswith("Feedback:")]
-    if number > 1 and not any(line.removeprefix("Feedback:").strip() for line in feedback):
+    if number > 1 and not any(_feedback_text(line) for line in feedback):
         raise ValueError(f"Retry requires a launcher Feedback: line: {request}")
     return Request(
         module, number, answer, inputs, feedback, record, _previous_answer(answer, number)
@@ -627,6 +633,7 @@ class CommandAudit:
     compound: bool = False
     executable_context: bool = True
     unaudited: bool = False
+    stdin_tools: set[str] = field(default_factory=set)
 
 
 def _unverifiable(construct: str) -> UnverifiableCommand:
@@ -765,9 +772,32 @@ def _checked_word(raw: str, audit: CommandAudit) -> str:
     return shlex.split(raw)[0]
 
 
+def _stdin_pipe_tools(script: str) -> set[str]:
+    """Tools that a pipe feeds and that name `-` as an operand (their stdin)."""
+    tools: set[str] = set()
+    words: list[str] = []
+    piped = target = False
+    try:
+        for kind, raw, _ in [*_command_words(script), ("separator", ";", len(script))]:
+            if kind == "separator":
+                if piped and "-" in words[1:]:
+                    tools.add(Path(words[0]).name)
+                words, piped = [], raw in ("|", "|&")
+            elif kind == "redirect":
+                target = True
+            elif target or kind != "word":
+                target = False
+            else:
+                words.append(raw)
+    except UnverifiableCommand:
+        return set()
+    return tools
+
+
 def _audit_script(script: str, audit: CommandAudit) -> None:
     seen_command = False
     script = _join_shell_lines(script)
+    audit.stdin_tools |= _stdin_pipe_tools(script)
     try:
         for words, redirects, raw, opaque in _segments(script):
             if not (words or redirects or opaque):
@@ -930,6 +960,7 @@ def _audit_operands(
                 _audit_script(script[0], nested)
                 audit.compound |= nested.compound
                 audit.unaudited |= nested.unaudited
+                audit.stdin_tools |= nested.stdin_tools
                 index += 3
                 continue
             if index == 0:
@@ -1041,7 +1072,9 @@ def _allowed_absolute(token: str, bundle: Path) -> bool:
     path = Path(token)
     if path in SYSTEM_FILES:
         return True
-    if path.is_relative_to("/dev/fd"):  # on Linux it resolves to this process's own open file
+    lexical = Path(posixpath.normpath("/" + token.lstrip("/")))
+    if lexical.is_relative_to("/dev/fd") or lexical.is_relative_to("/proc"):
+        # on Linux each resolves to this process's own open file
         return False
     resolved = path.resolve()
     return resolved.is_relative_to(bundle) or (
@@ -1160,8 +1193,9 @@ def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:
 
 
 def _check_output(
-    output: str, bundle: Path, operands: set[str], *, unaudited: bool, allow_fd_notice: bool
+    output: str, bundle: Path, audit: CommandAudit, *, allow_fd_notice: bool
 ) -> tuple[set[str], bool]:
+    operands, unaudited = audit.outside, audit.unaudited
     denied: set[str] = set()
     saw_denial = False
     pattern = _output_path_pattern(bundle)
@@ -1169,6 +1203,8 @@ def _check_output(
         if any(diagnostic.fullmatch(line) for diagnostic in NON_READ_DIAGNOSTICS):
             continue
         if allow_fd_notice and FD_ACCESS_ERROR.fullmatch(line):
+            continue
+        if (stdin := STDIN_ACCESS_ERROR.fullmatch(line)) and stdin[1] in audit.stdin_tools:
             continue
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
         if match or DENIAL_LINE.search(line.strip()):
@@ -1213,9 +1249,7 @@ def _audit_command(
     allow_fd_notice = (
         audit.unaudited and ("<(" in command or ">(" in command) and "/dev/fd/" not in command
     )
-    denied, saw_denial = _check_output(
-        output, bundle, audit.outside, unaudited=audit.unaudited, allow_fd_notice=allow_fd_notice
-    )
+    denied, saw_denial = _check_output(output, bundle, audit, allow_fd_notice=allow_fd_notice)
     # A compound command shares one output stream, so a denial line cannot
     # establish which of its commands emitted that line.
     unaccounted = audit.outside if audit.compound else audit.outside - denied
@@ -1700,6 +1734,8 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     parser.add_argument("--context")  # Disambiguate abbreviations of --config.
     parser.add_argument("--config", action="append")
     parser.add_argument("--modules", nargs="+", default=[])
+    # The launcher keeps only its last --modules; a repeated approved list is read in full.
+    parser.add_argument("--approved-preset-modules", nargs="+", action="extend", default=[])
     parser.add_argument("--out")
     parser.add_argument("--sources", type=Path)
     parser.add_argument("--live", action="store_true")
@@ -1707,7 +1743,8 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     options, _ = parser.parse_known_args(command)
     if options.config != ["host"] or options.live:
         raise ValueError("the driver requires a --config host launcher and refuses --live")
-    if "CP-8" in options.modules or any(prior != "none" for prior in options.prior):
+    named = (*options.modules, *options.approved_preset_modules)
+    if "CP-8" in named or any(prior != "none" for prior in options.prior):
         raise ValueError(CP8_REFUSAL)
     return options
 
