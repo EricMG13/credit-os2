@@ -2013,20 +2013,22 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # credit_snapshot: 1,677,787 to 1,678,502 (+715).
 # portfolio_decision: 970,892 to 971,607 (+715).
 # relative_value: 1,113,058 to 1,113,765 (+707).
+# 2026-12-14 (S10 brackets): measured instruction budgets. The new `_VOICE_HEAD` bullet is 222
+# characters, sent once in each module's instructions (+222 a module, so +666 for short_snapshot).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 364_395,
+    "credit_screening": 365_505,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_678_502,
-    "covenant_refinancing": 1_174_500,
-    "distressed_restructuring": 1_209_580,
-    "earnings_update": 690_951,
-    "portfolio_decision": 971_607,
-    "relative_value": 1_113_765,
-    "short_snapshot": 167_977,
+    "lite_credit_assessment": 729_567,
+    "credit_snapshot": 1_682_498,
+    "covenant_refinancing": 1_177_386,
+    "distressed_restructuring": 1_212_688,
+    "earnings_update": 692_949,
+    "portfolio_decision": 973_827,
+    "relative_value": 1_116_651,
+    "short_snapshot": 168_643,
 }
 
 
@@ -2784,8 +2786,10 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # news (CP-NEWS) to the plain-name list in READER_METADATA_PIN before METHOD_MARK; the digest was
 # recomputed for both changes. The constant keeps its name.
 # S5 (QA root cause): instruction replacements, reader headings and scope guidance for CP-4.
+# 2026-12-14 (S10 brackets): a bullet on negative and bracketed figures added to _VOICE_HEAD;
+# the digest was recomputed, and without that one bullet the text hashes to the previous value.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "a35198c3209cfd9388ec9fa9b99226ff904c329ec4a4c480d322f2a7362715ca"
+    "dc270edefea39bc544baff97beb8d90bcafb006c3fdbb01c676b3d3bb36d732a"
 )
 
 
