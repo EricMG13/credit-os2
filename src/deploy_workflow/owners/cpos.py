@@ -26,6 +26,7 @@ import sys
 import threading
 import warnings
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -1068,19 +1069,6 @@ class _Board:
                 f"cpos_halted: {module_id}: the run was stopped for review before its next call"
             )
 
-    def before(self, module_id: str) -> dict[str, bytes]:
-        """The handoffs of every module the plan lists before ``module_id``, once all of them are
-        accepted; ``ModuleHalted`` when one of them will not be."""
-        place = self._index[module_id]
-        earlier = self._ordered[:place]
-        with self._changed:
-            self._changed.wait_for(
-                lambda: self._stopped < place or all(m in self._handoffs for m in earlier)
-            )
-            if self._stopped < place:
-                self.proceed(module_id)
-            return {m: self._handoffs[m] for m in earlier}
-
 
 class _Threads:
     """One daemon worker per module. The scheduler bounds unfinished module exchanges and
@@ -1123,30 +1111,31 @@ class _Threads:
                 handle.join()
 
 
-class _Before(Mapping[str, bytes]):
-    """``HandoffTask.accepted`` of a module that may run beside others: the handoffs of every
-    module before it in plan order, which is exactly what the serial loop had accepted when it
-    reached the module. Reading waits until they are all accepted, so a check that reads them
-    (prose check 7) sees the same handoffs whichever module finished first; a check that does not
-    read them never waits."""
+def transitive_producers(producers: Mapping[str, AbstractSet[str]], module_id: str) -> set[str]:
+    """Every module ``module_id`` reads from, and every module those read from, and so on."""
+    seen: set[str] = set()
+    stack = list(producers.get(module_id, ()))
+    while stack:
+        prod = stack.pop()
+        if prod not in seen:
+            seen.add(prod)
+            stack.extend(producers.get(prod, ()))
+    return seen
 
-    def __init__(self, board: _Board, module_id: str) -> None:
-        self._read = partial(board.before, module_id)
-        self._held: dict[str, bytes] | None = None
 
-    def _all(self) -> dict[str, bytes]:
-        if self._held is None:
-            self._held = self._read()
-        return self._held
-
-    def __getitem__(self, module_id: str) -> bytes:
-        return self._all()[module_id]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._all())
-
-    def __len__(self) -> int:
-        return len(self._all())
+def check_reads(
+    ordered: Sequence[str],
+    producers: Mapping[str, AbstractSet[str]],
+    handoffs: Mapping[str, bytes],
+    module_id: str,
+) -> Mapping[str, bytes]:
+    """``HandoffTask.accepted`` of ``module_id`` (rule R3): a read-only snapshot of the handoffs of
+    its upstream chain only, in plan order, at every width. A module outside the chain is not
+    read, so a check never waits for one. Every chain member must already be accepted: a module
+    starts only when its producers are, and they only when theirs are, so a missing one is a
+    scheduler fault and raises ``KeyError`` rather than being skipped."""
+    chain = transitive_producers(producers, module_id)
+    return MappingProxyType({m: handoffs[m] for m in ordered if m in chain})
 
 
 _Flights = dict[str, tuple[HandoffTask, "Future[tuple[bytes, str]]"]]
@@ -1158,12 +1147,12 @@ class _ModuleLoop:
     accept it. ``run(1)`` is the serial loop. ``run(width)`` keeps up to ``width`` modules in
     flight, by one rule: modules start in plan order, each when every producer it is sent is
     accepted and a slot is free; and modules are accepted in plan order. What a module is sent
-    (its producers' handoffs) and what its check may read (every handoff before it in the plan,
-    ``_Before``) are therefore the serial loop's, whichever module finishes first, and so are its
-    request fingerprint, attempts, feedback and accepted bytes, and the order of the starts and
-    acceptances in the event log. CP-8 is sent every other module, so it still runs last and
-    alone. The earliest module not yet accepted is always in flight and waits for nothing, so
-    the modules after it that wait for it at their checks cannot hold every slot for ever."""
+    (its producers' handoffs) is therefore the serial loop's, whichever module finishes first, and
+    so are its request fingerprint, attempts, feedback and accepted bytes, and the order of the
+    starts and acceptances in the event log. What its check may read (rule R3, ``check_reads``)
+    is the handoffs of its upstream chain alone, at every width; a check never waits, and a module
+    after one that failed may pass its check but is never accepted. CP-8 is sent every other
+    module, so it still runs last and alone."""
 
     request: HandoffPlan
     directory: Path
@@ -1196,14 +1185,7 @@ class _ModuleLoop:
             self.admitted_by_module[module_id] = admitted
 
     def _transitive_producers(self, module_id: str) -> set[str]:
-        seen: set[str] = set()
-        stack = list(self.producers.get(module_id, ()))
-        while stack:
-            prod = stack.pop()
-            if prod not in seen:
-                seen.add(prod)
-                stack.extend(self.producers.get(prod, ()))
-        return seen
+        return transitive_producers(self.producers, module_id)
 
     def _transitive_admitted(self, module_id: str) -> AdmittedSignalSet:
         with self._admitted_lock:
@@ -1324,7 +1306,11 @@ class _ModuleLoop:
     def _one_at_a_time(self) -> None:
         for module_id in self.ordered:
             try:
-                task = self._dispatch(module_id, MappingProxyType(dict(self.handoffs)), _proceed)
+                task = self._dispatch(
+                    module_id,
+                    check_reads(self.ordered, self.producers, self.handoffs, module_id),
+                    _proceed,
+                )
                 if task is None:
                     break
                 raw, path = self._work(task)
@@ -1590,7 +1576,9 @@ class _ModuleLoop:
                 return
             try:
                 task = self._dispatch(
-                    module_id, _Before(board, module_id), partial(board.proceed, module_id)
+                    module_id,
+                    check_reads(self.ordered, self.producers, self.handoffs, module_id),
+                    partial(board.proceed, module_id),
                 )
             except Exception as error:  # noqa: BLE001 -- kept, and raised when the others end
                 self.failures[module_id] = error
