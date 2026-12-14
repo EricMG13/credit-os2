@@ -90,8 +90,14 @@ function pageProblems(html) {
   const scripts = html.match(/<script\b[^>]*>[\s\S]*?<\/script>|<script\b[^>]*>/giu) ?? [];
   if ((html.match(/<script/giu) ?? []).length !== 1 || scripts[0] !== PAGE_SCRIPT)
     problems.push("front.html must have exactly one script, the front entry");
-  for (const match of html.matchAll(/\b(?:src|href)\s*=\s*(["'])(.*?)\1/giu))
-    if (!PAGE_LINKS.has(match[2])) problems.push(`front.html links to ${match[2]}`);
+  // A value may be quoted or bare.
+  for (const match of html.matchAll(
+    /\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/giu,
+  )) {
+    const target = match[1] ?? match[2] ?? match[3];
+    if (!PAGE_LINKS.has(target)) problems.push(`front.html links to ${target}`);
+  }
+  if (/<style\b/iu.test(html)) problems.push("front.html carries an inline style");
   return problems;
 }
 
@@ -268,4 +274,12 @@ test("the boundary checks judge links, new URL and the page itself", () => {
     pageProblems(page.replace("</body>", '<script src="/x.js"></script></body>')).length > 0,
   );
   assert.ok(pageProblems(page.replace("/symbol.svg", "https://example.org/a.svg")).length > 0);
+  // A link without quotes, and a style written into the page, are caught too.
+  assert.ok(
+    pageProblems(page.replace("</head>", "<link rel=stylesheet href=/src/index.css></head>"))
+      .length > 0,
+  );
+  assert.ok(
+    pageProblems(page.replace("</head>", "<style>body{color:red}</style></head>")).length > 0,
+  );
 });
