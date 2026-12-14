@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import cast, get_args
 
 from deploy_vii.business_context import Category
+from deploy_vii.cp6_committee import SIZING_POSTURES
 from deploy_workflow import confidence
 from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow.context import RunContext
@@ -953,10 +954,7 @@ CP3_DESK_VIEW_BLOCK = (
 # CP-6 on every pathway that runs it (owner, 2026-11-15: "module cp-6A within cp-6 should be fully
 # functional"; ruling 2026-11-15-full-assessment-cp3c-cp6a.md). Where the absorbed CP-6A phase's
 # decision goes; `posture_issues` refuses a handoff without it. The method itself is unchanged.
-POSTURES = (
-    *("Include", "Avoid", "Resize-Reduce", "Resize-Increase", "Maintain-Hold"),
-    "Requires More Work",
-)
+POSTURES = SIZING_POSTURES
 POSTURE_HEADING = "Portfolio posture"
 CP6A_BLOCK = (
     "Portfolio debate: the method's absorbed CP-6A phase is part of this run. Write its "
