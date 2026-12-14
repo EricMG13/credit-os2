@@ -76,10 +76,18 @@ it("keeps holdings and rated counts separate, controls selection, and opens insp
   mount();
   expect(await screen.findByText("Rated: 1 of 2")).toBeVisible();
   expect(screen.getByText("% Priced MV")).toBeVisible();
-  const scope = screen.getByRole("heading", { name: "Scope coverage" }).parentElement;
-  expect(scope).toHaveTextContent("2 Covered · 1 Uncovered");
-  const mandate = screen.getByRole("heading", { name: "Mandate pulse" }).parentElement;
-  expect(mandate).toHaveTextContent("2 compliant · 1 watch · 1 breached · 1 unknown (of 5)");
+  const scopeParagraph = screen
+    .getByRole("heading", { name: "Scope coverage" })
+    .parentElement?.querySelector("p");
+  expect(scopeParagraph).toHaveTextContent(/^2 Covered · 1 Uncovered$/);
+  expect(scopeParagraph).toBeVisible();
+  const mandateParagraph = screen
+    .getByRole("heading", { name: "Mandate pulse" })
+    .parentElement?.querySelector("p");
+  expect(mandateParagraph).toHaveTextContent(
+    /^2 compliant · 1 watch · 1 breached · 1 unknown \(of 5\)$/,
+  );
+  expect(mandateParagraph).toBeVisible();
   expect(screen.getByRole("link", { name: "Start run →" })).toHaveAttribute(
     "href",
     "/start?issuer=New%20borrower",

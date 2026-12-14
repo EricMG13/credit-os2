@@ -165,7 +165,7 @@ function NotificationRunSection({
             <div className="flex items-center justify-between gap-2">
               <a
                 href={`/run/${encodeURIComponent(item.id)}`}
-                className="inline-flex min-h-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
+                className="inline-flex min-h-8 min-w-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
               >
                 {item.issuerName || "Issuer not named"}
               </a>
@@ -220,7 +220,7 @@ function ScreenNotificationSection({
                 onClick={() => {
                   onFollow(item);
                 }}
-                className="inline-flex min-h-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
+                className="inline-flex min-h-8 min-w-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
               >
                 {screenTitle(item)}
               </a>
