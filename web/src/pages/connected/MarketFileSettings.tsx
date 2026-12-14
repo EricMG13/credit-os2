@@ -313,10 +313,7 @@ function Tabs({ status }: { status: Status }) {
           <h3 className={HEADING}>Notices</h3>
           <ul className="grid divide-y divide-border-hairline">
             {status.notices.map((text, index) => (
-              <li
-                key={`${String(index)}:${text}`}
-                className="py-2 text-small wrap-anywhere"
-              >
+              <li key={`${String(index)}:${text}`} className="py-2 text-small wrap-anywhere">
                 {text}
               </li>
             ))}
