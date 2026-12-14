@@ -444,9 +444,10 @@ _LOAN_TYPE_TABS = (rv_book.TAB_KIND_LEGACY_ISSUER, rv_book.TAB_KIND_LOANS)
 def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     values = leg["rv"]
     asset = str(values.get("Asset Class") or "").strip().casefold()
-    loan_type = values.get("Loan Type")
-    if not asset and loan_type and leg["tabKind"] in _LOAN_TYPE_TABS:
-        asset = "loan"  # On these tabs, a Loan Type identifies a loan (R10).
+    loan_type, loan_name = values.get("Loan Type"), values.get("Loan Name")
+    tab = leg["tabKind"]
+    if not asset and (tab == rv_book.TAB_KIND_LOANS or loan_type and tab in _LOAN_TYPE_TABS):
+        asset = "loan"  # Loans tab: every row; legacy tab: a Loan Type identifies one (R10).
     bucket = leg["ratingBucket"]
     if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
         return None
@@ -454,10 +455,9 @@ def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     # A supported, non-percent Mid 3Y DM gives the loan's comparable spread in bp.
     level = query_engine._number(leg.get("_recommendationLevelBp")) if kind == "loan" else None
     borrower = values.get("Borrower Name")
-    name = next(
-        (value for value in (loan_type, borrower) if profiles.has_display_name(value)), leg["key"]
-    )
-    ranking_name = str(loan_type or borrower or leg["key"])
+    names = (loan_name, loan_type, borrower)
+    name = next((value for value in names if profiles.has_display_name(value)), leg["key"])
+    ranking_name = str(loan_name or loan_type or borrower or leg["key"])
     return recommendation.Instrument(
         name,
         kind,
