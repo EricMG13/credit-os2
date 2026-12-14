@@ -37,7 +37,7 @@ WRITER = value_account(
     "Writer",
     "writer@example.org",
     "analyst",
-    tenant_id=READER.tenant_id,
+    tenant_id="00000000-0000-4000-8000-000000000001",
     object_id="00000000-0000-4000-8000-000000000003",
     created_at=datetime(2026, 11, 26),
 )

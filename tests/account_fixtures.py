@@ -78,12 +78,12 @@ def _register(
         tenant_id=fields.get("tenant_id", "tenant"),
         object_id=fields.get("object_id") or uuid4().hex,
         name=name,
-        email=email,
+        email=email.strip(" "),
         given_name=fields.get("given_name"),
         family_name=fields.get("family_name"),
         now=fields["now"],
     )
-    if created.email != email:
+    if created.email != email.strip(" "):
         raise ValueError("an account already holds that identity")
     if profile_type == "reader":
         return created
@@ -104,6 +104,7 @@ def make_account(
     **fields: Any,
 ) -> store.Account:
     """Register a new account; refuse a bad email or one the store already holds."""
+    _only(fields, _STORE_FIELDS)
     _check_email(email)
     if _email_holder(db, email) is not None:
         raise ValueError("an account already holds that email")
@@ -120,6 +121,7 @@ def get_or_make_account(
     **fields: Any,
 ) -> store.Account:
     """The account already holding the email, else a new one."""
+    _only(fields, _STORE_FIELDS)
     _check_email(email)
     existing = _email_holder(db, email)
     if existing is not None:
