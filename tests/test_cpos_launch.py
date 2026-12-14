@@ -2019,11 +2019,14 @@ INSTRUCTION_BUDGET = {
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 727_347,
+    # 2026-12-14 QA S6 interest stress, scheduled part (D995, D999, D1038), measured: lite 727,742.
+    "lite_credit_assessment": 727_742,
     # 2026-12-13 QA S6b forecast rows contract (D-S6-13)
-    "credit_snapshot": 1_678_122,
-    "covenant_refinancing": 1_174_835,
-    "distressed_restructuring": 1_209_915,
+    # 2026-12-14 QA S6 interest stress, scheduled part (D995, D999, D1038, D1043), measured:
+    # +1,549 each, then +160 each (D1043).
+    "credit_snapshot": 1_679_831,
+    "covenant_refinancing": 1_176_544,
+    "distressed_restructuring": 1_211_624,
     "earnings_update": 690_951,
     "portfolio_decision": 970_892,
     "relative_value": 1_113_058,

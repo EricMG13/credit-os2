@@ -21,16 +21,14 @@ from deploy_workflow.owners.cpos_launch_forecast_check import (
     decline_issues,
     rows_issues,
     rows_marked,
-    stressed_interest_issue,
 )
 from tests.test_qa_s6_rows import (
-    CP2A,
     HEADING,
+    L3,
     MARKED,
     MARKER,
-    T2DS3,
-    _ak28,
     _ak29,
+    _cp2a,
     _join,
     _replace_once,
     _task,
@@ -53,10 +51,6 @@ TABLES = """### T2H.4
 | FY2025 | Base | 4x / 2x | 3x |
 """
 NO_DOWNSIDE = "the block states no downside case, but T2H.4, T2H.5 or T2H.6 holds Downside figures"
-DISCLOSE_STRESS = (
-    "Forecast inputs: write \"The downside's interest was not checked against the "
-    'stress case." as the first line of `scope_limits`.'
-)
 
 
 def edit_block(text: str, edit: Callable[[dict[str, Any]], None]) -> str:
@@ -392,72 +386,6 @@ def _inputs(text: str) -> ForecastInputs:
     return _stated_block(text, "CP-2G", False)[0]
 
 
-def _stress_register(
-    header: str = "s02", cell: str = "1,554.0", label: str = "Stressed cash interest"
-) -> str:
-    return (
-        T2DS3.replace("| s02 |", f"| {header} |")
-        .replace("1,554.0", cell)
-        .replace("Stressed cash interest", label)
-    )
-
-
-def _stress_refusal(product: str, stated: str) -> tuple[str, ...]:
-    issue = (
-        "Forecast inputs: applying `rate_increase` to your forecast's first-year cash "
-        f"interest gives {product}, but CP-2A's stressed cash interest is {stated}. "
-        "Restate `rate_increase` over your own `rate_increase_base` so that the product "
-        "is CP-2A's figure. If that needs an increase below 0 or above 1, set "
-        "`downside_shock` to null and state the downside in `downside_drivers`."
-    )
-    return (issue,)
-
-
-@pytest.mark.parametrize(
-    ("forward", "rate", "register", "expected"),
-    [
-        ("1525.1", "0.05", T2DS3, _stress_refusal("1,601.4", "1,554.0")),
-        ("1500", "0.036", _stress_register(header="S02: Severe", cell="1,554.1"), ()),
-        ("1500", "0.036", _stress_register(header="s09"), (DISCLOSE_STRESS,)),
-        (
-            "1500.01",
-            "0.036",
-            _stress_register(cell="1,554,000", label="Stressed cash interest [USD thousands]"),
-            _stress_refusal("1,554.010", "1,554.000"),
-        ),
-        *[
-            ("1500", "0.036", _stress_register(label=label), (DISCLOSE_STRESS,))
-            for label in (
-                "Stressed cash interest (adjusted)",
-                "Stressed cash interest [adjusted]",
-                "Stressed cash interest (last 12m)",
-            )
-        ],
-    ],
-)
-def test_stressed_interest_refusal(
-    tmp_path: Path,
-    forward: str,
-    rate: str,
-    register: str,
-    expected: tuple[str, ...],
-) -> None:
-    def set_stress(block: dict[str, Any]) -> None:
-        block["downside_shock"]["rate_increase"] = rate
-        block["scope_limits"] = []
-
-    text = edit_block(_ak28(base=forward), set_stress)
-    with localcontext(prec=5):
-        assert (
-            stressed_interest_issue(
-                _task(tmp_path, MARKED, "", CP2A + register),
-                _inputs(text),
-                _published(interest=forward),
-            )
-            == expected
-        )
-
-
 def test_acceptance_reports_all_row_errors_and_repair_advice(tmp_path: Path) -> None:
     text, cp1 = _ak29(cell="24793", base="1540")
     text = (
@@ -495,9 +423,12 @@ def test_acceptance_requests_schema_two(tmp_path: Path) -> None:
 
 def test_acceptance_uses_millions_when_scale_is_unstated(tmp_path: Path) -> None:
     text, cp1 = _ak29()
-    text = edit_block(text, lambda block: block.update(scale=None, currency=None))
-    # 1,545.1465 × 1.0259 = 1,585.16579435, within 0.1 of the stated stress.
-    cp2a = CP2A + T2DS3.replace("1,554.0", "1,585.2")
+    text = edit_block(
+        text, lambda block: block.update(scale=None, currency=None, scope_limits=[L3])
+    )
+    # CP-2A's Downside row (decline 0.1000, k 0.0259) states no g, so the rate is k, which AK-29
+    # states, and the first interest is 1,545.1465 x 1.0259 = 1,585.16579435.
+    cp2a = _cp2a("0.1000", "0.0259")
     assert rows_issues(_task(tmp_path, MARKED, cp1, cp2a), text, _inputs(text)) == ()
 
 
