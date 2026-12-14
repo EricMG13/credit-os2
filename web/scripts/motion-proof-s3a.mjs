@@ -5,41 +5,90 @@ import { reducedState } from "./motion-probe.mjs";
 
 const envelopeMs = ENVELOPE.duration * 1000;
 
-// Page-side recorder, injected as source text, so neither function may refer to this module.
-// The creation time is taken just before the real animate call, so a late start shows as a gap.
-export function installFadeClock() {
-  const created = new WeakMap();
-  const animate = Element.prototype.animate;
-  Element.prototype.animate = function (...args) {
-    const at = performance.now();
-    const result = animate.apply(this, args);
-    created.set(result, at);
-    return result;
-  };
-  return created;
-}
-
-// One record per animation on the panel; an absent value reads as null.
-export function readFades({ panel }, created) {
+// Page-side recorder, injected as source text, so it may not refer to this module. `begin(panel)`
+// starts recording the panel's style.height writes and the animations created on it, and returns
+// `stop()`. A write made inside an animation-frame callback is stamped with the time that callback
+// began (Motion's height is written from performance.now() inside it); any other write with its own
+// time. The MutationObserver microtask is queued by the write, before the one that clears the stamp.
+export function installMotionClock() {
   const skipped = ["offset", "easing", "composite", "computedOffset"];
-  return panel.getAnimations().map((animation) => {
-    const { effect } = animation;
-    const timing = effect.getTiming();
-    const properties = effect
-      .getKeyframes()
-      .flatMap((keyframe) => Object.keys(keyframe).filter((name) => !skipped.includes(name)));
-    return {
-      property: [...new Set(properties)].join(","),
-      createdAt: created.get(animation) ?? null,
+  const byElement = new WeakMap();
+  let frameAt = null;
+  const nativeFrame = window.requestAnimationFrame;
+  window.requestAnimationFrame = function (callback) {
+    return nativeFrame.call(this, function (...args) {
+      frameAt = performance.now();
+      try {
+        return callback.apply(this, args);
+      } finally {
+        queueMicrotask(() => {
+          frameAt = null;
+        });
+      }
+    });
+  };
+  const nativeAnimate = Element.prototype.animate;
+  Element.prototype.animate = function (...args) {
+    const createdAt = performance.now();
+    const animation = nativeAnimate.apply(this, args);
+    const timing = animation.effect.getTiming();
+    const keyframes = animation.effect.getKeyframes();
+    const names = keyframes.flatMap((keyframe) =>
+      Object.keys(keyframe).filter((name) => !skipped.includes(name)),
+    );
+    const record = {
+      property: [...new Set(names)].join(","),
+      createdAt,
       start: animation.startTime ?? null,
       duration: timing.duration ?? null,
       delay: timing.delay ?? null,
       endDelay: timing.endDelay ?? null,
       iterations: timing.iterations ?? null,
       playbackRate: animation.playbackRate ?? null,
+      easing: timing.easing ?? null,
+      keyframeEasings: keyframes.map((keyframe) => keyframe.easing ?? null),
+      events: [],
     };
-  });
+    const latch = () => {
+      if (record.start === null) record.start = animation.startTime ?? null;
+    };
+    // Motion cancels the animation after it finishes, which clears startTime; read it once ready. A
+    // cancel before ready rejects this promise; the cancel is recorded as an event, so nothing is hidden.
+    animation.ready.then(latch, () => {});
+    for (const type of ["finish", "cancel"])
+      animation.addEventListener(type, (event) => {
+        latch();
+        record.events.push({
+          type,
+          at: performance.now(),
+          currentTime: event.currentTime ?? null,
+          timelineTime: event.timelineTime ?? null,
+        });
+      });
+    byElement.set(this, [...(byElement.get(this) ?? []), record]);
+    return animation;
+  };
+  return {
+    begin(panel) {
+      const first = (byElement.get(panel) ?? []).length;
+      const writes = [];
+      let last = panel.style.height;
+      const note = () => {
+        if (panel.style.height === last) return;
+        last = panel.style.height;
+        writes.push({ at: frameAt ?? performance.now(), value: last });
+      };
+      const observer = new MutationObserver(note);
+      observer.observe(panel, { attributes: true, attributeFilter: ["style"] });
+      return () => {
+        if (observer.takeRecords().length) note();
+        observer.disconnect();
+        return { writes, animations: (byElement.get(panel) ?? []).slice(first) };
+      };
+    },
+  };
 }
+
 const scenes = [
   { section: "calendar", label: "Table of events", initiallyOpen: true, text: "Synthetic note" },
   { section: "changes", label: "Show the 1 measure", text: "Interest cover" },
@@ -92,28 +141,34 @@ async function sampleHeight(trigger, id) {
     const { sample } = window.__motionProbe;
     const priorState = root.getAttribute("data-scene-state");
     root.dataset.sceneState = button.getAttribute("aria-expanded");
-    const frames = [];
+    const heights = [];
     const before = panel.getBoundingClientRect().height;
+    const stop = window.__s3aClock.begin(panel);
     let frame;
     let clicked = null;
     const start = () => {
       clicked = performance.now();
-      const read = (time) => {
+      const read = () => {
         root.dataset.sceneState = button.getAttribute("aria-expanded");
-        frames.push({
-          time,
-          now: performance.now(),
-          height: panel.getBoundingClientRect().height,
-          fades: window.__s3aFade.read({ panel }, window.__s3aFade.createdAt),
-        });
-        if (frames.length < 45) frame = requestAnimationFrame(read);
+        heights.push(panel.getBoundingClientRect().height);
+        if (heights.length < 45) frame = requestAnimationFrame(read);
       };
       frame = requestAnimationFrame(read);
     };
     button.addEventListener("click", start, { once: true });
     try {
       const result = await sample(root, button);
-      return { result, clicked, frames, before, after: panel.getBoundingClientRect().height };
+      // Read after the probe settled and the frame loop saw the end; a finish still missing is reported.
+      const { writes, animations } = stop();
+      return {
+        result,
+        clicked,
+        heights,
+        writes,
+        animations,
+        before,
+        after: panel.getBoundingClientRect().height,
+      };
     } finally {
       button.removeEventListener("click", start);
       cancelAnimationFrame(frame);
@@ -123,120 +178,170 @@ async function sampleHeight(trigger, id) {
   }, id);
 }
 
-// The panel's easing, cubic-bezier(0.2, 0, 0, 1): progress for a fraction of the envelope.
-function curve(x) {
-  if (x <= 0) return 0;
-  if (x >= 1) return 1;
+// The panel's easing, cubic-bezier(0.2, 0, 0, 1), run backwards: the elapsed fraction of the envelope
+// at which the height has reached `progress`.
+function inverseEase(progress) {
   const [x1, y1, x2, y2] = ENVELOPE.ease;
   const point = (a, b, t) => 3 * a * (1 - t) ** 2 * t + 3 * b * (1 - t) * t ** 2 + t ** 3;
   let low = 0;
   let high = 1;
   for (let i = 0; i < 40; i += 1) {
     const mid = (low + high) / 2;
-    if (point(x1, x2, mid) < x) low = mid;
+    if (point(y1, y2, mid) < progress) low = mid;
     else high = mid;
   }
-  return point(y1, y2, (low + high) / 2);
+  return point(x1, x2, (low + high) / 2);
 }
 
-const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const raw = {
+  duration: envelopeMs,
+  delay: 0,
+  endDelay: 0,
+  iterations: 1,
+  playbackRate: 1,
+};
+const easingText = `cubic-bezier(${ENVELOPE.ease.join(", ")})`;
 
-// The height may run at most one frame ahead of its easing and three behind, and never fall back.
-// Past the end the easing is the target itself, so this also holds the height there.
-function offFrames({ frames, before, after }, start, interval, limit) {
-  const e = 0.5 / Math.abs(after - before);
-  return frames.flatMap(({ time, height }, frame) => {
-    const progress = (height - before) / (after - before);
-    const t = time - start;
-    const fell = frame > 0 && progress < (frames[frame - 1].height - before) / (after - before) - e;
-    const early = progress > curve((t + interval) / envelopeMs) + e;
-    const late = progress < curve((t - limit) / envelopeMs) - e;
-    return early || late || fell ? [{ frame, time, height }] : [];
-  });
-}
-
-// Times the height from the panel's own animation, not the click: the animation can start late and
-// callbacks run late on a slow machine. The height is driven in JavaScript, but the panel's opacity
-// and filter run as Web Animations created in the same commit with the same transition.
+// Motion writes the height in JavaScript, once per frame, from performance.now(); the recorder pairs
+// each write with that time, so the value written at `at` must be the easing's value for the elapsed
+// time. The panel's opacity and filter are Web Animations created in the same commit. Frames only
+// show that the written heights were painted, with no times.
 export function checkHeightTiming(trace) {
-  const { clicked, frames, before, after } = trace;
-  const intermediate = frames.filter(
-    ({ height }) =>
-      height > Math.min(before, after) + 0.5 && height < Math.max(before, after) - 0.5,
+  const { clicked, open, before, after, animations, writes, heights } = trace;
+  const opacities = animations.filter(({ property }) => property === "opacity");
+  const [opacity] = opacities;
+  const start = opacity?.start ?? Number.NaN;
+  const initial = open ? "0px" : "auto";
+  const target = open ? "auto" : "0px";
+  const e = 0.5 / Math.abs(after - before);
+  const progress = (height) => (height - before) / (after - before);
+  const eased = writes.slice(
+    Math.max(
+      0,
+      writes.findIndex(({ value }) => value !== initial),
+    ),
   );
-  const interval = median(frames.slice(1).map(({ time }, i) => time - frames[i].time));
-  const limit = 3 * interval;
-  const fades = frames.flatMap((frame, index) =>
-    frame.fades.map((item) => ({ frame: index, ...item })),
-  );
-  const [opacity, ...extra] = frames[0].fades.filter(({ property }) => property === "opacity");
-  const start = opacity?.start ?? null;
-  const finishAt = frames.indexOf(intermediate.at(-1)) + 1;
-  const finish = frames[finishAt];
+  const end = eased.findIndex(({ value }) => value === target);
+  const moving = (end === -1 ? eased : eased.slice(0, end)).map(({ at, value }) => {
+    const p = /^-?\d*\.?\d+(e-?\d+)?px$/u.test(value) ? progress(parseFloat(value)) : Number.NaN;
+    const usable = p >= 0.02 && p <= 0.98;
+    return {
+      at: at - start,
+      p,
+      deviation: usable ? at - start - envelopeMs * inverseEase(p) : null,
+    };
+  });
+  const terminalAt = end === -1 ? null : eased[end].at - start;
+  const painted = heights.map(progress);
   const check = (message, ok, offending = []) =>
     assert.ok(
       ok,
-      `${message}: ${JSON.stringify({
-        clicked,
-        interval,
-        limit,
-        start,
-        frames: frames
-          .slice(0, finishAt + 1)
-          .map(({ time, now, height }) => ({ time, now, height })),
-        offending,
-      })}`,
+      `${message}: ${JSON.stringify({ clicked, opacity, writes: moving, terminal: terminalAt, heights, offending })}`,
     );
-  const startsWithClick = ({ createdAt, start: at }) =>
-    Number.isFinite(createdAt) &&
-    Number.isFinite(at) &&
-    clicked <= createdAt &&
-    createdAt <= frames[0].now &&
-    clicked - interval <= at &&
-    at <= frames[0].now &&
-    Math.abs(createdAt - at) <= Math.max(40, limit) &&
-    // The click-to-start latency measured up to 49 ms at 4x and 126 ms at 8x throttle.
-    at - clicked <= envelopeMs;
-  const raw = ({ duration, delay, endDelay, iterations, playbackRate }) =>
-    duration === envelopeMs &&
-    delay === 0 &&
-    endDelay === 0 &&
-    iterations === 1 &&
-    playbackRate === 1;
-  check("Height must ease through intermediate values", intermediate.length >= 2);
+
   check(
-    "The panel's opacity fade must start with the click",
-    opacity !== undefined && extra.length === 0,
-    frames[0].fades.map((item) => ({ frame: 0, ...item })),
+    "Height must ease through intermediate values",
+    painted.filter((p) => p > e && p < 1 - e).length >= 2,
   );
+  const fell = painted.filter((p, i) => i > 0 && p < painted[i - 1] - e);
+  check("Painted height must not fall back", fell.length === 0, fell);
+  const outside = painted.filter((p) => p < -e || p > 1 + e);
+  check("Painted height must stay between its start and end", outside.length === 0, outside);
   check(
-    "Every panel animation must start with the click",
-    fades.every(startsWithClick),
-    fades.filter((item) => !startsWithClick(item)),
+    "Painted height must settle at its end",
+    Math.abs(painted.at(-1) - 1) <= e,
+    painted.slice(-1),
   );
+
+  check("The panel must have exactly one opacity fade", opacities.length === 1, opacities);
+  const names = animations.map(({ property }) => property);
+  check("Panel animations must not repeat a property", new Set(names).size === names.length, names);
+  const every = (message, ok) =>
+    check(
+      message,
+      animations.every(ok),
+      animations.filter((item) => !ok(item)),
+    );
+  every(
+    "Every panel animation must have a start and a creation time",
+    ({ createdAt, start: at }) => Number.isFinite(createdAt) && Number.isFinite(at),
+  );
+  every(
+    "Every panel animation must be created after the click",
+    ({ createdAt }) => clicked <= createdAt,
+  );
+  every(
+    "Every panel animation must start with the opacity fade",
+    ({ start: at }) => Math.abs(at - start) <= 5,
+  );
+  every(
+    "Every panel animation must start within 40 ms of its creation",
+    ({ createdAt, start: at }) => Math.abs(createdAt - at) <= 40,
+  );
+  for (const [key, value] of Object.entries(raw))
+    every(`Every panel animation must have ${key} ${value}`, (item) => item[key] === value);
+  // The click-to-start latency measured up to 49 ms at 4x and 126 ms at 8x throttle.
   check(
-    `Every panel animation must be ${envelopeMs} ms long`,
-    fades.every(raw),
-    fades.filter((item) => !raw(item)),
+    "The opacity fade must start within 200 ms of the click",
+    opacity.start - clicked <= envelopeMs,
+    [opacity],
   );
-  const missing = frames.flatMap(({ time, fades: list }, frame) =>
-    time - start <= envelopeMs - limit && !list.some(({ property }) => property === "opacity")
-      ? [{ frame, time }]
-      : [],
-  );
-  check("The opacity fade must run to its end", missing.length === 0, missing);
-  const wrong = (item) => Math.abs(finish.time - item.start - envelopeMs) > limit;
+  check("The opacity fade must use the panel's easing", opacity.easing === easingText, [opacity]);
   check(
-    "Height must ease over the 200 ms envelope",
-    finish !== undefined && !fades.some(wrong),
-    finish ? fades.filter(wrong) : fades,
+    "The opacity fade's keyframes must be linear",
+    opacity.keyframeEasings.every((easing) => easing === "linear"),
+    [opacity],
   );
-  const off = offFrames(trace, start, interval, limit);
+  const finishes = opacity.events.filter(({ type }) => type === "finish");
+  check("The opacity fade must finish exactly once", finishes.length === 1, opacity.events);
+  const [done] = finishes;
+  check("The opacity fade must finish at 200 ms of its own time", done.currentTime === envelopeMs, [
+    done,
+  ]);
+  check(
+    "The opacity fade must run its full 200 ms",
+    done.timelineTime - start >= envelopeMs - 0.5,
+    [done],
+  );
+  const cancelled = opacity.events.slice(0, opacity.events.indexOf(done));
+  check(
+    "The opacity fade must not be cancelled before it finishes",
+    cancelled.every(({ type }) => type !== "cancel"),
+    cancelled,
+  );
+
+  check("Height must end at its target value", end !== -1, writes);
+  const held = eased.slice(end + 1).filter(({ value }) => value !== target);
+  check("Height must stay at its target once it is written", held.length === 0, held);
+  check(
+    "Height must be written in px until it ends",
+    moving.every(({ p }) => !Number.isNaN(p)),
+    moving.filter(({ p }) => Number.isNaN(p)),
+  );
+  const outsideWrites = moving.filter(({ p }) => p < -e || p > 1 + e);
+  check(
+    "Height must stay between its start and its target",
+    outsideWrites.length === 0,
+    outsideWrites,
+  );
+  const back = moving.filter(({ p }, i) => i > 0 && p < moving[i - 1].p - e);
+  check("Height must not fall back while it eases", back.length === 0, back);
+  check(
+    "Height must reach its target 195 to 250 ms after the fade starts",
+    terminalAt >= 195 && terminalAt <= 250,
+    [terminalAt],
+  );
+  const usable = moving.filter(({ deviation }) => deviation !== null);
+  check("Height must be written at least 3 times while it eases", usable.length >= 3, usable);
+  const off = usable.filter(({ deviation }) => Math.abs(deviation) > 5);
   check("Height must follow the panel's easing", off.length === 0, off);
 }
 
 async function checkToggle(trigger, panel, id, open, reduced) {
-  const { result, clicked, frames, before, after } = await sampleHeight(trigger, id);
+  const { result, clicked, heights, writes, animations, before, after } = await sampleHeight(
+    trigger,
+    id,
+  );
   assert.equal(await trigger.getAttribute("aria-expanded"), String(open));
   assert.equal(await panel.getAttribute("hidden"), open ? null : "until-found");
   assert.ok(
@@ -258,11 +363,11 @@ async function checkToggle(trigger, panel, id, open, reduced) {
       "Reduced motion must be still from the first committed frame",
     );
     assert.ok(
-      frames.every(({ height }) => height === after),
+      heights.every((height) => height === after),
       "Reduced height changes in one frame",
     );
   } else {
-    checkHeightTiming({ clicked, frames, before, after });
+    checkHeightTiming({ clicked, open, before, after, animations, writes, heights });
   }
   return result.frames;
 }
@@ -424,9 +529,7 @@ export async function checkS3aMotion({ context, endpoint, run, artifacts, channe
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
       await page.addInitScript((theme) => localStorage.setItem("credit-os:theme", theme), theme);
-      await page.addInitScript(
-        `window.__s3aFade = { createdAt: (${installFadeClock})(), read: ${readFades} };`,
-      );
+      await page.addInitScript(`window.__s3aClock = (${installMotionClock})();`);
       if (reduced) {
         await page.addInitScript(
           (labels) => {
