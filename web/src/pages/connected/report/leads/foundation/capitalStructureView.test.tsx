@@ -238,8 +238,44 @@ it("renders Liquidity as one string with one trace button carrying Cash and Undr
   expect(pane.getByText("$150m")).toBeVisible();
   expect(pane.getByText("$200m")).toBeVisible();
   expect(pane.getByText("Revolving credit facility notes.")).toBeVisible();
+  expect(pane.getByText("Balance sheet cash.")).toBeVisible();
   expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
     "href",
     expect.stringMatching(/-33$/),
   );
+});
+
+it("merges Cash basis and source references into Liquidity trace without duplicating identical strings", () => {
+  const base = entry(
+    "CP-1",
+    [],
+    [
+      sec(
+        "T4.18 Debt instruments",
+        10,
+        "Instrument|Principal|Currency|Coupon or Margin|Maturity|Ranking",
+        "Term Loan B|600|USD|SOFR + 325|2029-06-30|First lien",
+      ),
+      sec(
+        "Net debt data",
+        20,
+        "Period|Gross debt|Cash|Net debt|Reporting unit|Basis and limitation|Source|Evidence",
+        "FY2025|600|150|450|US$m|Balance sheet cash excludes restricted cash.|annual.pdf, p. 45|cash-note.pdf, p. 2",
+      ),
+      sec(
+        "Coverage data",
+        30,
+        "Field|Period|Value|Unit|Basis|Source",
+        "undrawn committed facilities|FY2025|200|US$m|Revolving credit facility notes.|annual.pdf, p. 45",
+      ),
+    ],
+  );
+  const cp1: OutputEntry = { ...base, output: { ...base.output, sha256: "1".repeat(64) } };
+  renderCapStructure(cp1);
+  fireEvent.click(screen.getByRole("button", { name: "Show sources for Liquidity" }));
+  const pane = within(screen.getByRole("dialog", { name: "Sources for Liquidity" }));
+  expect(pane.getByText("Balance sheet cash excludes restricted cash.")).toBeVisible();
+  expect(pane.getByText("Revolving credit facility notes.")).toBeVisible();
+  expect(pane.getAllByText("annual.pdf, p. 45")).toHaveLength(1);
+  expect(pane.getByText("cash-note.pdf, p. 2")).toBeVisible();
 });

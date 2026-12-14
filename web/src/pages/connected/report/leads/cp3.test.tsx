@@ -381,3 +381,23 @@ it.each([
   expect(scope.issuer.Fitch).toBe("  #N/A N/A  ");
   if (!cloned) expect(compacted?.issuer).toBe(compacted?.rows[0]?.fields);
 });
+
+it("keeps a comparable's stated quote-date gap visible under its name", () => {
+  const markdown = `### Descriptive peer and benchmark evidence
+
+| Comparator | Kind | Reference | Rank | Moody's | S&P | Fitch | Mat | Size | Size unit | YTM | 3Y DM | Δ vs reference | Quote date | Source |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Tranche J | Issuer | Tranche J | First lien | B1 | B+ | – | 2031-02-28 | 3641 | USD million | 6.2 | 247 | – | 2024-09-30 | Test quote, line 6 |
+| Peer loan | Peer | Tranche J | First lien | B1 | B+ | BB | 2031-12-31 | 525 | EUR million | 5.91 | 243 | +17 | Not supplied: no dated quote | Test quote, line 7 |
+`;
+  const data = securityComparables(handoff(markdown), "2024-09-30");
+  if (!data) throw new Error("Comparables data missing");
+  expect(compactComparison(data).scopes[0]?.rows[1]?.fields["Quote date"]).toBe(
+    "Not supplied: no dated quote",
+  );
+  render(securityPage(handoff(markdown), "2024-09-30", true));
+  const peerRow = within(regionNamed("Comparables")).getByRole("row", { name: /Peer loan/ });
+  const header = within(peerRow).getByRole("rowheader");
+  expect(header).toHaveTextContent("Not supplied");
+  expect(header).toHaveTextContent("No dated quote");
+});

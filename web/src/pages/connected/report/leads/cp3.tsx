@@ -25,7 +25,14 @@ const MATRIX = SECURITY_MATRIX_TITLE;
 
 type Comparison = NonNullable<ReturnType<typeof securityComparables>>;
 type ComparisonRow = Comparison["unbound"][number];
-const JOIN_FIELDS = new Set(["Comparator", "Kind", "Reference", "Source", "Size unit"]);
+const JOIN_FIELDS = new Set([
+  "Comparator",
+  "Kind",
+  "Reference",
+  "Source",
+  "Size unit",
+  "Quote date",
+]);
 
 function compactFields(raw: ComparisonRow["fields"]) {
   const fields = { ...raw };

@@ -82,11 +82,12 @@ function priceFigure(written: string, unit: string): string {
   if (!value) {
     return unit === "%" ? percentFigure(written) : withStatedUnit(written, unit);
   }
+  const places = Math.min(value.places, 2);
   const magnitude = decimalMagnitude(value.n);
-  const cut = value.places - 2;
-  const scaled = cut > 0 ? halfUp(magnitude, tenTo(cut)) : magnitude * tenTo(-cut);
+  const cut = value.places - places;
+  const scaled = cut > 0 ? halfUp(magnitude, tenTo(cut)) : magnitude;
   const tiny = scaled === 0n && magnitude !== 0n;
-  const digits = decimalText(tiny ? 1n : scaled, 2, true);
+  const digits = decimalText(tiny ? 1n : scaled, places, true);
   const suffix = hasPercent || unit === "%" ? "%" : unit ? ` ${unit}` : "";
   const figure = `${tiny ? "<" : ""}${digits}${suffix}`;
   if (value.n < 0n) return displayMinus(figure, "table");

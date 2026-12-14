@@ -345,6 +345,13 @@ it("draws coupons and yields at one place, from the written decimal text", () =>
 });
 
 it.each([
+  ["99", "99 points"],
+  ["99.5", "99.5 points"],
+  ["100", "100 points"],
+  ["0", "0 points"],
+  ["-99", "(99 points)"],
+  ["+99", "+99 points"],
+  ["0.001", "<0.01 points"],
   ["0.004", "<0.01 points"],
   ["-0.004", "(<0.01 points)"],
   ["+0.001", "<0.01 points"],

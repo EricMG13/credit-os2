@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
+import { isSourceReference } from "@/pages/library/parts/TraceParts";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { withoutInstrumentCode } from "../drawnNames";
 import {
   blocked,
   classifySections,
+  displayColumns,
   evidencePath,
   type OutputEntry,
   type Row,
@@ -50,6 +52,9 @@ const NAME_COLS = ["Facility", "Instrument", "Tranche"];
 const PERIOD_COLS = ["Period ID", "Period"];
 const UNIT_COLS = ["Reporting unit", "Currency"];
 const BASIS_COLS = ["EBITDA basis", "Basis and limitation", "Basis"];
+const TABLE_LOCATOR =
+  /^(?:sources?|source\(s\)|evidence|references?|citations?|locators?|sha256)$/i;
+const MIXED_LIMITATION = /^sources?\s*\/\s*limitation$/i;
 const GROUP_REGISTER = "Facility register";
 const GROUP_CHART = "Debt stack";
 const PAD = Array<string>(HEADERS.length - 2).fill("–");
@@ -230,7 +235,39 @@ function trancheRow(t: Table, row: Row, pw?: string | null, declared = ""): Obse
   };
 }
 
-type Val = { text: string; period: string; line: number };
+function rowNotes(t: Table, row: Row) {
+  const rawBasis = rawAt(t, row, BASIS_COLS);
+  const basis = rawBasis && !/^[—–-]$/.test(rawBasis) ? rawBasis : undefined;
+  const retained = displayColumns(t.headers, true, t.rows);
+  const visible = new Set(displayColumns(t.headers, false, t.rows));
+  const references = [
+    ...new Set(
+      retained.flatMap((index) => {
+        const header = t.headers[index]?.trim() ?? "";
+        const cell = (row.cells[index] ?? "").trim();
+        if (!cell || /^[—–-]$/.test(cell)) return [];
+        if (!visible.has(index) || TABLE_LOCATOR.test(header)) return [cell];
+        if (MIXED_LIMITATION.test(header) && isSourceReference(cell)) return [cell];
+        return [];
+      }),
+    ),
+  ];
+  return { basis, references };
+}
+
+type Val = { text: string; period: string; line: number; basis?: string; references: string[] };
+
+function liquidityNotes(cash: Val, undrawn: Val): PublishedTraceContext["notes"] | undefined {
+  const seen = new Set([...(undrawn.basis ? [undrawn.basis] : []), ...undrawn.references]);
+  const basis = cash.basis && !seen.has(cash.basis) ? [cash.basis] : [];
+  const references = cash.references.filter((ref) => !seen.has(ref));
+  if (!basis.length && !references.length) return undefined;
+  return {
+    ...(basis.length ? { basis } : {}),
+    ...(references.length ? { references } : {}),
+  };
+}
+
 function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: string | null) {
   const pick = (h: string, cols: readonly string[], field?: string, u?: string, e = entry) => {
     const t = tableUnder(e, h);
@@ -247,7 +284,7 @@ function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: s
     if (!picked) return null;
     const text = fmt(picked.cells[v], rawAt(t, picked, ["Unit", "Reporting unit"]) || u, pw);
     if (text === "–") return null;
-    return { text, period: period(picked), line: picked.line };
+    return { text, period: period(picked), line: picked.line, ...rowNotes(t, picked) };
   };
   const cash =
     pick(NET_DEBT, ["Cash"]) ?? pick(LIQUIDITY, ["Cash"]) ?? pick(COVERAGE, ["Value"], "cash");
@@ -275,6 +312,7 @@ function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: s
             { label: "Cash", value: `${cash.text}${tag(cash)}` },
             { label: "Undrawn committed facilities", value: `${undrawn.text}${tag(undrawn)}` },
           ],
+          notes: liquidityNotes(cash, undrawn),
         }
       : undefined;
   const cp1dRaw =
@@ -496,7 +534,12 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
     context?: PublishedTraceContext,
   ) =>
     line !== undefined && (
-      <PublishedSource href={evidencePath(lead.run.folder, e, line)} name={name} context={context}>
+      <PublishedSource
+        href={evidencePath(lead.run.folder, e, line)}
+        name={name}
+        context={context}
+        labelWithState={false}
+      >
         Source
       </PublishedSource>
     );
