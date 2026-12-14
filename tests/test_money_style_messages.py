@@ -34,7 +34,7 @@ BRACKET_CELL = "ratio (27.08%)"
 NOTE_CELL = "58.994 US$m (27.08% of Adjusted EBITDA)"
 BRACKET_WHY = "only in brackets, as (27.08%), and alone in brackets a figure reads as a minus"
 NOTE_WHY = "only in a note beside a different table value, and a note states no value"
-PASSING_FORM = "in a table cell of its own, without brackets, for example `27.08%`"
+PASSING_FORM = "table cell of its own, without brackets, for example `27.08%`"
 
 
 @pytest.mark.parametrize(
@@ -188,3 +188,26 @@ def test_whether_a_figure_is_held_does_not_change_with_the_new_wording(rounding:
                 assert (problem is None) == frozen, (passage, held_text, rounding, problem)
                 checked += 1
     assert checked > 200
+
+
+def test_a_true_negative_in_brackets_is_told_the_minus_form_and_it_passes() -> None:
+    (issue,) = figure_issues(handoff("Free cash flow was USD 40 million.", "(40) USD million"))
+    assert "if it is negative, write the passage figure with a minus sign, `-$40mm`" in issue
+    assert "If it is positive, hold it in a table cell of its own, without brackets" in issue
+    # The minus form, with no table edit, passes.
+    assert figure_issues(handoff("Free cash flow was -$40mm.", "(40) USD million")) == ()
+
+
+def test_the_money_example_in_the_message_passes_as_a_table_cell() -> None:
+    (issue,) = figure_issues(handoff("Revenue was USD 486 million.", "(486) USD million"))
+    assert "for example `$486mm`" in issue
+    assert (
+        figure_issues(handoff("Revenue was USD 486 million.", "(486) USD million", "$486mm")) == ()
+    )
+
+
+def test_a_note_only_figure_keeps_the_single_form() -> None:
+    (issue,) = figure_issues(
+        handoff("Revenue was USD 486 million.", "12.5 US$m (USD 486 million of it)")
+    )
+    assert "if it is negative" not in issue and "for example `$486mm`" in issue

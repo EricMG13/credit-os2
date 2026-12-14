@@ -606,7 +606,7 @@ def test_a_figure_held_only_in_a_note_is_told_so() -> None:
     expected = (
         'Fidelity check, line 11: "0.39x" does not match the handoff: the handoff holds it only '
         "in a note beside a different table value, and a note states no value. Hold the figure "
-        "in a table cell of its own, without brackets, for example `0.39x`, or correct the "
+        "in a table cell of its own, without brackets, for example `0.39x`. Or correct the "
         "passage against that metric's evidence."
     )
     assert fidelity("Leverage rose 0.39x.", cell) == (expected,)

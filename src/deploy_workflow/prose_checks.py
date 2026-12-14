@@ -1697,17 +1697,21 @@ def _written_number(value: Decimal, places: int) -> str:
     return f"{value:,.{places}f}"
 
 
+def _held_reading(figure: _Figure, held_fig: _Figure) -> bool:
+    """The held figure is the passage figure in its digits and unit, or a rounding of it, whatever
+    sign it is held with."""
+    signed = figure._replace(negative=held_fig.negative, bracketed=held_fig.bracketed)
+    if held_fig.number == figure.number and _exact_match(signed, [held_fig]):
+        return True
+    return _rounding_match(signed, [held_fig])
+
+
 def _example_currency(figure: _Figure, held: list[_Figure]) -> str | None:
     """The currency code the example writes: the figure's own, or the one the held figures it
     matches share (a currency written outside the brackets is not in `figure`)."""
     if figure.currency is not None:
         return _figure_key(figure)[3]
-    bare = figure._replace(negative=False, bracketed=False)
-    codes = {
-        _figure_key(h)[3]
-        for h in held
-        if (h.number == figure.number and _exact_match(bare, [h])) or _rounding_match(bare, [h])
-    } - {None}
+    codes = {_figure_key(h)[3] for h in held if _held_reading(figure, h)} - {None}
     return codes.pop() if len(codes) == 1 else None
 
 
@@ -1743,7 +1747,7 @@ def _example_amount(figure: _Figure, held: list[_Figure]) -> str:
         return text
     for reading in _example_candidates(figure, code):
         found = _figures(reading, passage=True)
-        if len(found) == 1 and _fidelity_problem(found[0], held, allow_rounding=True) is None:
+        if len(found) == 1 and any(_held_reading(found[0], h) for h in held):
             return reading
     return text
 
@@ -2127,9 +2131,13 @@ def _stated(line: str) -> str:
 
 
 _HELD_ONLY = (
-    '"{shown}" does not match the handoff: {reason}. Hold the figure in a table cell of its own, '
-    "without brackets, for example `{shown}`, or correct the passage against that metric's "
-    "evidence."
+    '"{shown}" does not match the handoff: {reason}. {fix} Or correct the passage against that '
+    "metric's evidence."
+)
+_FIX_NOTE = "Hold the figure in a table cell of its own, without brackets, for example `{text}`."
+_FIX_BRACKETS = (
+    "If it is positive, hold it in a table cell of its own, without brackets, for example "
+    "`{text}`; if it is negative, write the passage figure with a minus sign, `-{text}`."
 )
 _IN_BRACKETS = (
     "the handoff holds it only in brackets, as {written}, and alone in brackets a figure reads "
@@ -2163,7 +2171,9 @@ def _held_only_in(figure: _Figure, held: list[_Figure], noted: list[_Figure]) ->
         reasons.append(_IN_BRACKETS.format(written=written))
     if in_note:
         reasons.append(_IN_A_NOTE)
-    return _HELD_ONLY.format(shown=figure.shown, reason="; and ".join(reasons))
+    text = _example_amount(figure, [*held, *noted])
+    fix = (_FIX_BRACKETS if bracketed else _FIX_NOTE).format(text=text)
+    return _HELD_ONLY.format(shown=figure.shown, reason="; and ".join(reasons), fix=fix)
 
 
 def figure_issues(text: str) -> tuple[str, ...]:

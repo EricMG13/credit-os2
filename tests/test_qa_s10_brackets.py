@@ -167,10 +167,9 @@ def test_the_voice_rule_names_a_period_as_allowed_in_brackets() -> None:
 
     flat = " ".join(VOICE_RULES.split())
     assert (
-        "Do not put a figure alone in brackets unless it is a period such as FY2024 or Q3 2024, "
-        "or a percentage or multiple directly after an amount, as in EUR 50 million (12.5%);"
-        in flat
-    )
+        "Put no figure in brackets except a period such as FY2024 or Q3 2024: beside an amount "
+        "write `€50mm, 12.5% of EBITDA`."
+    ) in flat
 
 
 def _handoff(passage: str, cell: str) -> str:
