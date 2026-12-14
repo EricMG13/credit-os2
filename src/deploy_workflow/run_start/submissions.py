@@ -96,6 +96,7 @@ from deploy_workflow.owners.cpos_launch import (
     refuse_deactivated,
     web_search_on,
 )
+from deploy_workflow.owners.cpos_launch_notice import request_notices
 from deploy_workflow.platform_io import regular_open
 from deploy_workflow.research import weblookup
 from deploy_workflow.research.contracts import ResearchError
@@ -2474,8 +2475,11 @@ def _module_task_inputs_with_signal(
         "retained_response_sha256": None,
     }
     fp = cpos.request_fingerprint(inputs)
+    task = cpos.HandoffTask(
+        prepared.plan.run, module_id, instructions[module_id], task_sources, supplied, 1, ()
+    )
     expected_req = json.dumps(
-        {**inputs, "attempt": 1, "feedback": ()}, sort_keys=True, indent=2
+        {**inputs, "attempt": 1, "feedback": request_notices(task)}, sort_keys=True, indent=2
     ).encode()
     return task_sources, supplied, fp, expected_req
 
@@ -2565,7 +2569,9 @@ def _collect_accepted_prefix(
             accepted=MappingProxyType(dict(accepted_bytes)),
             prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
         )
-        if cpos._checked_handoff(task, resp_bytes, check_fn):
+        if cpos._checked_handoff(
+            replace(task, feedback=request_notices(task)), resp_bytes, check_fn
+        ):
             break
         if web_lookup_offered(expected_web_lookup, module_id, case_kind) and not (
             _verify_module_web_citations(
