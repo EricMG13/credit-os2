@@ -30,7 +30,6 @@
 
 html {
   background: var(--navy);
-  overflow-x: hidden;
 }
 
 body {
@@ -52,20 +51,21 @@ body {
 :focus-visible {
   outline: 3px solid #8fbdff;
   outline-offset: 3px;
-  border-radius: 4px;
 }
 
 .ground {
   position: relative;
   min-height: 100vh;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .stillmark {
   position: absolute;
   left: 20vw;
   top: 27%;
-  height: min(42vh, 60vw);
+  height: min(42vh, 34vw);
   fill: var(--dot);
 }
 

@@ -18,6 +18,9 @@ const VIEWPORTS = [
   { name: "1440x900", width: 1440, height: 900 },
   { name: "1024x768", width: 1024, height: 768 },
   { name: "390x844", width: 390, height: 844 },
+  // A short window, where the page must scroll; a tall narrow one, where the symbol must stay left.
+  { name: "1024x500", width: 1024, height: 500 },
+  { name: "1024x1366", width: 1024, height: 1366 },
 ];
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -95,22 +98,41 @@ async function proveShell(page, viewport, problems) {
   const name = viewport.name;
   const shot = path.join(out, `${name}-signed-out.png`);
   await page.screenshot({ path: shot });
-  const seen = await page.evaluate(() => {
+  // Force both faces to load: the shell has no text, so nothing else would ask for them.
+  const seen = await page.evaluate(async () => {
+    await Promise.all([
+      document.fonts.load("400 17px Geist"),
+      document.fonts.load("600 17px Geist"),
+    ]);
     const mark = document.querySelector("svg.stillmark");
     const box = mark?.getBoundingClientRect();
+    const hidden = [document.documentElement, document.body, document.querySelector(".ground")].map(
+      (element) => (element ? getComputedStyle(element).overflow : "missing"),
+    );
     return {
       ground: getComputedStyle(document.body).backgroundColor,
       symbol: mark ? getComputedStyle(mark).fill : null,
       symbolInside: box
-        ? box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight
+        ? box.width > 0 &&
+          box.height > 0 &&
+          box.top >= 0 &&
+          box.bottom <= innerHeight &&
+          box.left >= 0 &&
+          box.right <= innerWidth
         : false,
+      // From 1024 wide the form takes the right 40%: the symbol stays in the left 60%.
+      symbolLeft: box ? innerWidth < 1024 || box.right <= innerWidth * 0.6 : false,
+      clipped: hidden.some((value) => value.includes("hidden")),
       sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       fonts: [...document.fonts].filter((face) => face.status === "loaded").length,
     };
   });
   record(name, "ground", GROUND, seen.ground, shot);
   record(name, "symbol colour", SYMBOL, seen.symbol, shot);
-  record(name, "symbol inside the window", true, seen.symbolInside, shot);
+  record(name, "symbol inside the window, all four sides", true, seen.symbolInside, shot);
+  record(name, "symbol left of the form column", true, seen.symbolLeft, shot);
+  record(name, "no overflow hidden on html, body or the ground", false, seen.clipped, shot);
+  record(name, "both Geist faces loaded", 2, seen.fonts, shot);
   record(name, "no sideways scroll", false, seen.sideways, shot);
   record(name, "policy and script errors in the console", [], problems.splice(0), shot);
 }
