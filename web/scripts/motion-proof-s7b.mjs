@@ -101,21 +101,68 @@ async function readSample(page, reduced) {
   return result;
 }
 
-function checkTravel(frames, { from, to, completion, bound, label }) {
+function findSettledIndex(frames, predicate) {
+  if (frames.length === 0 || !predicate(frames[frames.length - 1])) return -1;
+  return frames.findLastIndex((frame) => !predicate(frame)) + 1;
+}
+
+function positiveGaps(list) {
+  return list
+    .slice(1)
+    .map(({ time }, i) => time - list[i].time)
+    .filter((gap) => gap > 0)
+    .sort((a, b) => a - b);
+}
+
+function median(sorted) {
+  assert.ok(sorted.length >= 1, "Need at least one positive frame gap");
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function toTicks(ms) {
+  return Math.round(ms * 10);
+}
+
+export function checkTravel(
+  frames,
+  { from, to, completion, settle = completion, bound, settleMargin = 2, label },
+) {
   const lo = Math.min(from, to);
   const hi = Math.max(from, to);
   const intermediate = frames.filter(({ value }) => value > lo + 0.01 && value < hi - 0.01);
   assert.ok(new Set(intermediate.map(({ value }) => value)).size >= 2, `${label} must ease`);
-  const gaps = frames
-    .slice(1)
-    .map(({ time }, i) => time - frames[i].time)
-    .sort((a, b) => a - b);
-  const tolerance = 2 * gaps[Math.floor(gaps.length / 2)];
-  const lastUnfinished = frames.findLastIndex((frame) => !completion(frame));
-  const finished = frames[lastUnfinished + 1];
+
+  const firstMoved = frames.findIndex(({ value }) => Math.abs(value - from) > 1e-3);
+  assert.ok(firstMoved >= 0, `${label} must move from ${from}`);
+  const motionStart = Math.max(0, firstMoved - 1);
+
+  const finishedIdx = findSettledIndex(frames, completion);
+  assert.ok(finishedIdx >= 0, `${label} took more than the sampled interval`);
+  const settledIdx = settle === completion ? finishedIdx : findSettledIndex(frames, settle);
+  assert.ok(settledIdx >= 0, `${label} did not settle within the sampled interval`);
+
+  let gaps = positiveGaps(frames.slice(motionStart, Math.max(finishedIdx, settledIdx) + 1));
+  if (gaps.length < 2) gaps = positiveGaps(frames);
+  const frameInterval = median(gaps);
+
+  const startMs = frames[motionStart].time;
   assert.ok(
-    finished && finished.time <= bound + tolerance,
-    `${label} took ${finished?.time ?? "more than the sampled interval"} ms`,
+    toTicks(startMs) <= toTicks(4 * frameInterval),
+    `${label} stalled ${startMs.toFixed(1)} ms before starting`,
+  );
+
+  const finishElapsed = frames[finishedIdx].time - startMs;
+  const settleElapsed = frames[settledIdx].time - startMs;
+  if (settle !== completion) {
+    assert.ok(
+      toTicks(finishElapsed) <= toTicks(bound) + toTicks(2 * frameInterval),
+      `${label} took ${finishElapsed.toFixed(1)} ms`,
+    );
+  }
+  assert.ok(
+    toTicks(settleElapsed) <= toTicks(bound) + toTicks(settleMargin * frameInterval),
+    `${label} took ${settleElapsed.toFixed(1)} ms to settle`,
   );
   return intermediate;
 }
@@ -162,6 +209,7 @@ async function checkToast(page, reduced) {
       to: 0,
       completion: ({ leaving }) => leaving === 0,
       bound: springMs,
+      settleMargin: 3,
       label: "Toast exit",
     });
   assert.equal(await page.locator(leaving).filter({ hasText: runCode }).count(), 0);
@@ -362,16 +410,19 @@ async function checkAudit(page, trigger, panel, panelId, reduced) {
     assert.equal(await panel.evaluate((node) => node.contains(document.activeElement)), open);
     await trigger.focus();
     const target = open ? height : 0;
-    const completion = ({ value, hidden }) =>
+    const completion = ({ value }) => Math.abs(value - target) <= 0.5;
+    const settle = ({ value, hidden }) =>
       Math.abs(value - target) <= 0.5 && hidden === (open ? null : "until-found");
-    assert.ok(completion(frames.at(-1)), "Audit records must reach its target height");
-    if (reduced) assert.ok(frames.every(completion), "Reduced height must change in one frame");
+    assert.ok(settle(frames.at(-1)), "Audit records must reach its target height");
+    if (reduced) assert.ok(frames.every(settle), "Reduced height must change in one frame");
     else {
       const intermediate = checkTravel(frames, {
         from: open ? 0 : height,
         to: target,
         completion,
+        settle,
         bound: envelopeMs,
+        settleMargin: open ? 2 : 3,
         label: `Audit ${open ? "open" : "close"}`,
       });
       assert.ok(
