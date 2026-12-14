@@ -2,6 +2,7 @@
 set -euo pipefail
 
 readonly UV_VERSION="0.12.5"
+readonly UV_SHA256="68a509da24b06b4223a1c0175fb5eb5bc79342b76cbeff0cfe51ac3f5b17b6b2"
 readonly GITLEAKS_VERSION="8.30.1"
 readonly GITLEAKS_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
 readonly CACHE_ROOT="/var/cache/credit-os2"
@@ -27,7 +28,7 @@ ensure_cache_ownership() {
 }
 
 has_pinned_uv() {
-  [[ "$(command -v uv)" == /usr/local/bin/uv ]] &&
+  [[ "$(command -v uv 2>/dev/null || true)" == /usr/local/bin/uv ]] &&
     [[ "$(uv --version 2>/dev/null | awk '{print $1, $2}')" == "uv $UV_VERSION" ]]
 }
 
@@ -45,6 +46,23 @@ expose_system_bins() {
   done
   hash -r
 }
+
+install_uv() (
+  if [[ "$(uname -m)" != x86_64 ]]; then
+    printf '%s\n' 'Error: the pinned uv archive requires x86_64.' >&2
+    return 1
+  fi
+  dir="$(mktemp -d)"
+  trap 'rm -rf "$dir"' EXIT
+  curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 \
+    -fsSL --retry 3 --retry-all-errors -o "$dir/uv.tar.gz" \
+    "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+  echo "$UV_SHA256  $dir/uv.tar.gz" | sha256sum -c -
+  tar -xzf "$dir/uv.tar.gz" -C "$dir" \
+    uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
+  run_root install -m 0755 "$dir/uv-x86_64-unknown-linux-gnu/uv" /usr/local/bin/uv
+  run_root install -m 0755 "$dir/uv-x86_64-unknown-linux-gnu/uvx" /usr/local/bin/uvx
+)
 
 install_gitleaks() (
   if [[ "$(uname -m)" != x86_64 ]]; then
@@ -108,14 +126,13 @@ if ! command -v jq >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 \
 fi
 
 if ! has_pinned_uv; then
-  run_root mkdir -p /opt/credit-os2-uv
-  run_root "$(command -v python3.13 || command -v python3)" -m pip install --no-cache-dir --break-system-packages \
-    --only-binary=:all: --upgrade --target /opt/credit-os2-uv "uv==$UV_VERSION"
-  run_root ln -sf /opt/credit-os2-uv/bin/uv /usr/local/bin/uv
-  run_root ln -sf /opt/credit-os2-uv/bin/uvx /usr/local/bin/uvx
+  install_uv
   hash -r
   if ! has_pinned_uv; then
-    printf 'Error: expected uv %s on PATH after installation.\n' "$UV_VERSION" >&2
+    resolved_uv="$(command -v uv 2>/dev/null || true)"
+    uv_version_output="$(uv --version 2>&1 || true)"
+    printf 'Error: expected uv %s on PATH after installation (resolved=%s, version=%s).\n' \
+      "$UV_VERSION" "${resolved_uv:-<missing>}" "${uv_version_output:-<none>}" >&2
     exit 1
   fi
 fi

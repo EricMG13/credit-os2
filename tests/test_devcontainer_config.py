@@ -24,6 +24,11 @@ CACHE_ENV = {
     "PLAYWRIGHT_BROWSERS_PATH": "/var/cache/credit-os2/ms-playwright",
 }
 FEATURE_BINS = ("python3.13", "node", "npm", "npx", "fallow", "codex", "claude")
+UV_SHA256 = "68a509da24b06b4223a1c0175fb5eb5bc79342b76cbeff0cfe51ac3f5b17b6b2"
+UV_ARCHIVE_URL = (
+    "https://github.com/astral-sh/uv/releases/download/0.12.5/uv-x86_64-unknown-linux-gnu.tar.gz"
+)
+CURL_TLS_FLAGS = "--proto =https --tlsv1.2 --connect-timeout 15 --max-time 120"
 
 
 def _read(path: Path) -> str:
@@ -107,6 +112,7 @@ def test_devcontainer_tool_versions_match_repo_and_ci(config: dict[str, Any]) ->
     post_create = _read(POST_CREATE).splitlines()
     assert uv_required == f"=={uv_ci}"
     assert f'readonly UV_VERSION="{uv_ci}"' in post_create
+    assert f'readonly UV_SHA256="{UV_SHA256}"' in post_create
     assert f'readonly GITLEAKS_VERSION="{gitleaks_ci}"' in post_create
     assert f'readonly GITLEAKS_SHA256="{checksum_ci}"' in post_create
     assert f"npm install --global fallow@{fallow_ci} @openai/codex @anthropic-ai/claude-code" in [
@@ -128,11 +134,12 @@ def test_scripts_are_strict_and_complete() -> None:
     assert re.search(
         r"(?m)^ +run_root env DEBIAN_FRONTEND=noninteractive apt-get install .*\bjq\b", post
     )
-    checksum = re.search(
-        r'(?m)^ +echo "\$GITLEAKS_SHA256  \$dir/gitleaks\.tar\.gz" \| sha256sum -c -$', post
-    )
-    extract = re.search(r"(?m)^ +tar -xzf ", post)
-    assert checksum and extract and checksum.start() < extract.start()
+    for var_name, archive in (("UV_SHA256", "uv.tar.gz"), ("GITLEAKS_SHA256", "gitleaks.tar.gz")):
+        checksum = re.search(
+            rf'(?m)^ +echo "\${var_name}  \$dir/{re.escape(archive)}" \| sha256sum -c -$', post
+        )
+        extract = re.search(rf'(?m)^ +tar -xzf "\$dir/{re.escape(archive)}"', post)
+        assert checksum and extract and checksum.start() < extract.start()
     for executable, channel in (
         ("/opt/google/chrome/chrome", "chrome"),
         ("/opt/microsoft/msedge/msedge", "msedge"),
@@ -240,11 +247,23 @@ def post_create_env(tmp_path: Path) -> dict[str, str]:
 uname() { printf '%s\\n' "${TEST_UNAME_M:-x86_64}"; }
 sudo() {
     printf '%s\\n' "$*" >> root-calls
+    if [[ "$1" == install && "${@: -1}" == /usr/local/bin/uv ]] \
+        && [[ "${TEST_UV_INSTALL_OK:-1}" == 1 && -f "$4" ]]; then
+        touch uv-installed
+    fi
     [[ "${TEST_FAIL_AGY_SYMLINK:-0}:$1:${@: -1}" != '1:ln:/usr/local/bin/agy' ]]
 }
 command() {
     case "$*" in
-        '-v uv') printf '%s\\n' "$TEST_UV_LOCATION" ;;
+        '-v uv')
+            if [[ -f uv-installed && "${TEST_UV_INSTALL_VISIBLE:-1}" == 1 ]]; then
+                printf '/usr/local/bin/uv\\n'
+            elif [[ -n "$TEST_UV_LOCATION" ]]; then
+                printf '%s\\n' "$TEST_UV_LOCATION"
+            else
+                return 1
+            fi
+            ;;
         '-v agy'|'-v python3.13'|'-v python3')
             PATH="$TEST_FEATURE_BIN" builtin command -v "$2" ;;
         '-v microsoft-edge') [[ -f edge-installed ]] ;;
@@ -271,7 +290,16 @@ jq() { :; }
 dpkg-query() { printf 'install ok installed\\n'; }
 uv() {
     if [[ "$1" == --version ]]; then
-        printf 'uv 0.12.5 (abcdef 2026-12-13)\\n'
+        if [[ -f uv-installed && "${TEST_UV_INSTALL_VISIBLE:-1}" == 1 ]]; then
+            printf '%s\\n' "${TEST_UV_INSTALLED_VERSION:-uv 0.12.5 (abcdef 2026-12-13)}"
+        elif [[ -n "${TEST_UV_VERSION:-}" ]]; then
+            printf '%s\\n' "$TEST_UV_VERSION"
+        elif [[ -z "$TEST_UV_LOCATION" ]]; then
+            printf 'uv: command not found\\n' >&2
+            return 127
+        else
+            printf 'uv 0.12.5 (abcdef 2026-12-13)\\n'
+        fi
     else
         printf '%s\\n' "$*" >> heavy-calls
         printf '%s\\n' "${UV_CACHE_DIR-}" "${npm_config_cache-}" "${PLAYWRIGHT_BROWSERS_PATH-}" \\
@@ -287,19 +315,34 @@ curl() {
     printf '%s\\n' "${TEST_AGY_SCRIPT:-touch installer-ran}" > "$2"
 }
 sha256sum() {
-    if [[ "${TEST_GITLEAKS_SHA256_OK:-1}" == 1 ]]; then
-        cat >/dev/null
+    local input ok_flag
+    input="$(cat)"
+    if [[ "$input" == *"/uv.tar.gz" ]]; then
+        ok_flag="${TEST_UV_SHA256_OK:-1}"
     else
-        command sha256sum "$@"
+        ok_flag="${TEST_GITLEAKS_SHA256_OK:-1}"
     fi
+    if [[ "$ok_flag" == 1 ]]; then
+        return 0
+    fi
+    printf '%s\\n' "$input" | command sha256sum "$@"
 }
 tar() {
-    if [[ "${TEST_GITLEAKS_SHA256_OK:-1}" == 1 ]]; then
-        touch "$4/gitleaks"
+    local archive="$2" dest="$4" member ok_flag
+    shift 4
+    if [[ "$archive" == */uv.tar.gz ]]; then
+        ok_flag="${TEST_UV_SHA256_OK:-1}"
     else
+        ok_flag="${TEST_GITLEAKS_SHA256_OK:-1}"
+    fi
+    if [[ "$ok_flag" != 1 ]]; then
         touch extraction-attempted
         return 97
     fi
+    for member in "$@"; do
+        mkdir -p "$dest/$(dirname "$member")"
+        touch "$dest/$member"
+    done
 }
 """,
         encoding="utf-8",
@@ -320,6 +363,31 @@ tar() {
         "TEST_SYSTEM_BINS": "",
         "TEST_UV_LOCATION": "/usr/local/bin/uv",
     }
+
+
+def test_uv_checksum_mismatch_aborts_before_extraction(
+    tmp_path: Path, post_create_env: dict[str, str]
+) -> None:
+    post_create_env["TEST_UV_LOCATION"] = ""
+    post_create_env["TEST_UV_SHA256_OK"] = "0"
+    result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
+    assert result.returncode == 1, result
+    assert "uv.tar.gz: FAILED" in result.stdout
+    assert not (tmp_path / "extraction-attempted").exists()
+    assert "/usr/local/bin/uv" not in (tmp_path / "root-calls").read_text()
+    assert not (tmp_path / "heavy-calls").exists()
+
+
+def test_uv_rejects_non_x86_64_before_download(
+    tmp_path: Path, post_create_env: dict[str, str]
+) -> None:
+    post_create_env["TEST_UV_LOCATION"] = ""
+    post_create_env["TEST_UNAME_M"] = "aarch64"
+    result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
+    assert result.returncode == 1, result
+    assert "uv" in result.stderr and "x86_64" in result.stderr
+    assert not (tmp_path / "downloads").exists()
+    assert not (tmp_path / "heavy-calls").exists()
 
 
 def test_gitleaks_checksum_mismatch_aborts_before_extraction(
@@ -440,25 +508,85 @@ def test_prebuild_rejects_missing_feature_bin_before_dependency_sync(
     assert "sync --locked" not in (tmp_path / "heavy-calls").read_text()
 
 
-@pytest.mark.parametrize("python", ["python3.13", "python3"])
+def _assert_verified_uv_tarball_install(root_calls: str, download: str) -> None:
+    assert CURL_TLS_FLAGS in download
+    assert download.split()[-1] == UV_ARCHIVE_URL
+    assert re.search(
+        r"(?m)^install -m 0755 .+/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv$",
+        root_calls,
+    )
+    assert re.search(
+        r"(?m)^install -m 0755 .+/uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/uvx$",
+        root_calls,
+    )
+    assert "pip install" not in root_calls
+    assert "/opt/credit-os2-uv" not in root_calls
+
+
+@pytest.mark.parametrize(
+    ("extra_env", "expected_diag"),
+    [
+        ({"TEST_UV_LOCATION": "", "TEST_UV_INSTALL_OK": "0"}, "resolved=<missing>"),
+        ({"TEST_UV_INSTALL_VISIBLE": "0"}, ".local/bin/uv"),
+        (
+            {"TEST_UV_LOCATION": "", "TEST_UV_INSTALLED_VERSION": "uv 0.11.0 (old)"},
+            "uv 0.11.0 (old)",
+        ),
+    ],
+    ids=["missing-after-install", "wrong-path", "wrong-version"],
+)
 def test_prebuild_requires_pinned_uv_on_system_path(
-    tmp_path: Path, post_create_env: dict[str, str], python: str
+    tmp_path: Path,
+    post_create_env: dict[str, str],
+    extra_env: dict[str, str],
+    expected_diag: str,
 ) -> None:
-    feature_bin = Path(post_create_env["TEST_FEATURE_BIN"])
-    if python == "python3":
-        (feature_bin / "python3.13").unlink()
     post_create_env["TEST_UV_LOCATION"] = str(tmp_path / ".local/bin/uv")
+    post_create_env.update(extra_env)
     result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
     assert result.returncode == 1, result
-    assert "expected uv 0.12.5 on PATH" in result.stderr
+    assert "expected uv 0.12.5 on PATH after installation" in result.stderr
+    assert expected_diag in result.stderr
+    (download,) = (tmp_path / "downloads").read_text().splitlines()
     root_calls = (tmp_path / "root-calls").read_text()
-    assert (
-        f"{feature_bin / python} -m pip install --no-cache-dir --break-system-packages "
-        "--only-binary=:all: "
-        "--upgrade --target /opt/credit-os2-uv uv==0.12.5" in root_calls
-    )
-    assert "ln -sf /opt/credit-os2-uv/bin/uv /usr/local/bin/uv" in root_calls
+    _assert_verified_uv_tarball_install(root_calls, download)
+    assert "/usr/local/bin/gitleaks" not in root_calls
     assert not (tmp_path / "heavy-calls").exists()
+
+
+@pytest.mark.usefixtures("playwright_stub")
+@pytest.mark.parametrize(
+    ("initial_location", "initial_version"),
+    [("", ""), ("/usr/local/bin/uv", "uv 0.11.0 (old 2026-01-01)")],
+    ids=["missing", "wrong-version"],
+)
+def test_prebuild_installs_verified_uv_tarball_when_unpinned(
+    tmp_path: Path,
+    post_create_env: dict[str, str],
+    initial_location: str,
+    initial_version: str,
+) -> None:
+    (tmp_path / "chrome-installed").touch()
+    (tmp_path / "edge-installed").touch()
+    post_create_env["TEST_UV_LOCATION"] = initial_location
+    if initial_version:
+        post_create_env["TEST_UV_VERSION"] = initial_version
+    result = _bash([str(POST_CREATE)], tmp_path, post_create_env)
+    assert result.returncode == 0, result
+    downloads = (tmp_path / "downloads").read_text().splitlines()
+    assert len(downloads) == 2
+    root_calls = (tmp_path / "root-calls").read_text()
+    _assert_verified_uv_tarball_install(root_calls, downloads[0])
+    assert downloads[1].split()[-1] == (
+        "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/"
+        "gitleaks_8.30.1_linux_x64.tar.gz"
+    )
+    assert re.search(r"(?m)^install -m 0755 .+/gitleaks /usr/local/bin/gitleaks$", root_calls)
+    assert (tmp_path / "heavy-calls").read_text().splitlines() == [
+        "install --global fallow@3.51.0 @openai/codex @anthropic-ai/claude-code",
+        "sync --locked --group dev --extra work-pc",
+        "--prefix web ci",
+    ]
 
 
 @pytest.mark.parametrize(
