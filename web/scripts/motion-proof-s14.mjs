@@ -9,6 +9,7 @@ import { motionState, reducedState } from "./motion-probe.mjs";
 const web = path.resolve(import.meta.dirname, "..");
 const fontsDir = path.join(web, "public", "fonts");
 const mountTimeoutMs = 15000;
+const scrollViewportHeight = 600;
 const tiles = "main section.cs-report-tile";
 const forecast = 'section[aria-label="Net leverage path"] svg[role="img"]';
 const portfolio = 'section[aria-label="Portfolio limits"] [data-exposure="2.37%"]';
@@ -339,7 +340,17 @@ function tileFrames({ first, trace, effects, sample }, reduced) {
   }
 }
 
+// The mounted node has to leave the viewport and come back. A compact page can end too soon after a
+// chart for that at the capture height, so the scroll runs in a shorter window of the same width.
 async function scrollCycle(locator, { isChart }) {
+  const page = locator.page();
+  const viewport = page.viewportSize();
+  // Counted before the window changes, so an effect started by the resize counts as a replay.
+  const before = await locator.evaluate((anchor, isChart) => {
+    const node = isChart ? anchor.closest("[data-motion]") : anchor;
+    return window.s14Effects(node).length;
+  }, isChart);
+  await page.setViewportSize({ width: viewport.width, height: scrollViewportHeight });
   const result = await locator.evaluate(async (anchor, isChart) => {
     const node = isChart ? anchor.closest("[data-motion]") : anchor;
     const frames = () =>
@@ -356,7 +367,6 @@ async function scrollCycle(locator, { isChart }) {
     )
       scroll = scroll.parentElement;
     scroll ??= document.scrollingElement;
-    const before = window.s14Effects(node).length;
     scroll.scrollTop = scroll.scrollHeight;
     await frames();
     if (inViewport()) {
@@ -367,15 +377,17 @@ async function scrollCycle(locator, { isChart }) {
     node.scrollIntoView({ block: "center", behavior: "instant" });
     await frames();
     const sample = await window.__motionProbe.sample(node, undefined, { markedOnly: true });
-    return { left, returned: inViewport(), sample, before, after: window.s14Effects(node).length };
+    return { left, returned: inViewport(), sample, after: window.s14Effects(node).length };
   }, isChart);
+  // The print capture that follows uses the original window.
+  await page.setViewportSize(viewport);
   assert.ok(
     result.left && result.returned,
     "scrolled the same mounted node out and back into view",
   );
   atRest(result.sample);
   assert.equal(motionState(result.sample), "still", "scrolling back does not replay the effect");
-  assert.equal(result.after, result.before, "no replay began during the scroll itself");
+  assert.equal(result.after, before, "no replay began during the scroll itself");
   return result.sample.frames;
 }
 
