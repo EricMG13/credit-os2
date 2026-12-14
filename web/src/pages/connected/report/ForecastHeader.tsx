@@ -485,12 +485,17 @@ function fundingStat(view: ReportView, folder: string): Stat {
   const rowQualifier = !/^(?:CP-2D\s+)?Funding gap$/iu.test(gap.label.trim()) && gap.label;
   const colQualifier = figure.header.replace(/^(?:Amount|Value)(?:\s*\([^)]*\))?$/iu, "");
   const textHasUnit =
-    gap.unitInFigure && !/^[\d,.+−-]+\s*(?:to|[–—-])\s*[\d,.+−-]+$/iu.test(figure.text);
+    /[$€£¥]|\d\s*(?:%|(?:x|bps?|m[mn]?|bn?|k|thousands?|millions?|billions?|percent(?:age)?|times)\b)/iu.test(
+      figure.text,
+    ) ||
+    /\b(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|SEK|NOK|DKK|HKD|SGD|CNY|RMB|INR|BRL|MXN|ZAR|PLN|KRW|TWD)\b/u.test(
+      figure.text,
+    );
   const unitMark =
     !textHasUnit &&
     (gap.unit
       ? shown === figure.text && !colQualifier.includes(gap.unit) && unitLabel(gap.unit)
-      : "Unit not stated");
+      : shown !== null && "Unit not stated");
   return {
     label,
     // A figure as written, plain or not; only a row that states none is the gap state.

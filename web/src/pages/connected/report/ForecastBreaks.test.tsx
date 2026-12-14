@@ -553,16 +553,23 @@ function fundingStats(entry: OutputEntry) {
   return within(screen.getByLabelText("Forecast figures"));
 }
 
-it("keeps the written funding-gap range, row qualification and reporting unit together", () => {
-  const headers = ["Line", "Amount (USD millions)"];
-  const figures = table(42, headers, [
-    ["Horizon", "2026-03-31"],
-    ["Funding gap subject to draw limits", "120 to 150"],
-  ]);
+it.each([
+  ["Funding gap subject to draw limits", "Amount (USD millions)", "120 to 150", " · $m"],
+  ["Funding gap", "Amount (USD millions)", "120 to 150 (subject to the draw cap)", " · $m"],
+  ["Funding gap", "Amount (USD millions)", "Up to 150", " · $m"],
+  ["Funding gap", "Amount (USD millions)", "$120m", ""],
+  ["Funding gap", "Amount (USD millions)", "USD 120 million", ""],
+  ["Funding gap", "Amount (USD millions)", "120m", ""],
+  ["Funding gap", "Amount (EUR millions)", "€50m", ""],
+  ["Funding gap", "Amount (%)", "120%", ""],
+  ["Funding gap", "Amount (x)", "2.5x", ""],
+])("shows reporting unit only when %s (%s: %s) lacks one", (row, header, text, unit) => {
+  const horizon = ["Horizon", "2026-03-31"];
+  const figures = table(42, ["Line", header], [horizon, [row, text]]);
   const stats = fundingStats(entryOf("CP-2D", [{ ...bottom(""), blocks: [figures] }]));
-  expect(stats.getByText("120 to 150")).toBeVisible();
-  const caption = "Liquidity · Funding gap subject to draw limits · 31 Mar 2026 · $m";
-  expect(stats.getByText(caption)).toBeVisible();
+  const qual = row === "Funding gap" ? "" : ` · ${row}`;
+  expect(stats.getByText(text)).toBeVisible();
+  expect(stats.getByText(`Liquidity${qual} · 31 Mar 2026${unit}`)).toBeVisible();
 });
 
 // Verbatim rows of the replayed TDG refinancing handoff's "Funding gap" table: the Horizon row states a

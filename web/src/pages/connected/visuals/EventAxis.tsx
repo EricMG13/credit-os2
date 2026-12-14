@@ -208,21 +208,13 @@ function belowChoice(frame: Frame, wanted: number, plotPx: number, rule: number 
   const left = clear ? home : (moved ?? home);
   const crossed = !clear && moved === undefined;
   if (!frame.period && crossed) {
-    const leftRoom = before + label;
-    const rightRoom = plotPx - after;
-    const fitRoom = Math.max(leftRoom, rightRoom);
-    const fitLeft = leftRoom >= rightRoom ? 0 : after;
+    const [fitRoom, fitLeft] =
+      before + label >= plotPx - after ? [before + label, 0] : [plotPx - after, after];
     if (fitRoom >= MIN_LABEL_PX)
       return { side: "below", label: fitRoom, max: fitRoom, shift: fitLeft - frame.startPx };
   }
-  const shift = left - frame.startPx;
-  return {
-    side: "below",
-    label,
-    max: label,
-    shift: frame.period ? Math.round(shift) : shift,
-    crossed,
-  };
+  const shift = frame.period ? Math.round(left - frame.startPx) : left - frame.startPx;
+  return { side: "below", label, max: label, shift, crossed };
 }
 
 function clearSideRoom(
@@ -766,13 +758,15 @@ function EarlierEventButton({
       onFocus={onFocus}
       onClick={onSelect}
       title={`${event.event} · ${eventDateLabel(date)}`}
-      className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-sm px-1.5 text-left hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
+      className="flex min-h-8 w-full cursor-pointer flex-col items-start gap-0.5 rounded-ds-sm px-1.5 py-1 text-left hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
     >
-      <Mark category={category} />
-      <span className="flex-none font-mono text-caption text-text-small-strong tabular-nums">
-        {eventDateLabel(date)}
+      <span className="flex w-full items-center gap-1.5">
+        <Mark category={category} />
+        <span className="font-mono text-caption whitespace-nowrap text-text-small-strong tabular-nums">
+          {eventDateLabel(date)}
+        </span>
       </span>
-      <span className="min-w-0 truncate text-small font-medium text-text-primary">
+      <span className="w-full truncate text-small leading-tight font-medium text-text-primary">
         {event.event}
       </span>
     </button>
@@ -857,11 +851,9 @@ function HorizontalAxis({
     const rows = rowCount(placed);
     const laneEarlier = lane === "Historical" ? shownEarlier : [];
     const canCollapse = lane === "Historical" && rows > HISTORICAL_ROW_CAP;
-    const visibleRows = canCollapse && !historicalExpanded ? HISTORICAL_ROW_CAP : rows;
-    const visiblePlaced =
-      canCollapse && !historicalExpanded
-        ? placed.filter((item) => rowsOf(item) <= visibleRows)
-        : placed;
+    const collapsed = canCollapse && !historicalExpanded;
+    const visibleRows = collapsed ? HISTORICAL_ROW_CAP : rows;
+    const visiblePlaced = collapsed ? placed.filter((item) => rowsOf(item) <= visibleRows) : placed;
     return { lane, laneEarlier, placed, visiblePlaced, visibleRows, canCollapse };
   });
   const ticks = axisTicks(min, max, plotPx);

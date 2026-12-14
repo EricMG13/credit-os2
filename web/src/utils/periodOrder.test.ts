@@ -109,14 +109,8 @@ describe("parsePeriod", () => {
       priorYtd: false,
       priorLtm: false,
     });
-  });
-
-  it("remembers a prior LTM label", () => {
-    expect(parsePeriod("Prior LTM")).toMatchObject({
-      periodClass: "ltm",
-      priorYtd: false,
-      priorLtm: true,
-    });
+    const priorLtm = { periodClass: "ltm", priorYtd: false, priorLtm: true };
+    expect(parsePeriod("Prior LTM")).toMatchObject(priorLtm);
   });
 });
 
@@ -176,15 +170,10 @@ describe("comparePeriodKeys", () => {
     expect(comparePeriodKeys(key("Q4 2024"), key("FY2024"))).toBeLessThan(0);
   });
 
-  it("gives undated Prior LTM a distinct key before current LTM", () => {
+  it("orders undated Prior LTM before current LTM and never selects it as latest", () => {
     expect(comparePeriodKeys(key("Prior LTM"), key("LTM FY2025"))).toBeLessThan(0);
     expect(comparePeriodKeys(key("LTM FY2025"), key("LTM"))).toBeLessThan(0);
+    for (const current of ["LTM", "LTM FY2025"])
+      expect(latestReported([current, "Prior LTM"], periodPlace)?.latest).toBe(current);
   });
 });
-
-it.each(["LTM", "LTM FY2025"])(
-  "selects %s as latest reported with Prior LTM present",
-  (current) => {
-    expect(latestReported([current, "Prior LTM"], periodPlace)?.latest).toBe(current);
-  },
-);

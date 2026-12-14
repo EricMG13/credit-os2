@@ -211,20 +211,16 @@ it("shows the other same-label raw group's columns when that one is selected", (
 const value = (display: string) => ({ status: "value", exact: display, display });
 
 it("leaves LTM A blank in both forecast bases when only Prior LTM is recorded", () => {
-  const forecast = { label: "FY2026E", group: "Base case" };
-  const columns = [{ label: "Prior LTM", group: "Last twelve months" }, forecast];
-  const revenue = { id: "revenue", label: "Revenue", band: "Operating", kind: "money" };
-  const writtenRows = [{ ...revenue, cells: [value("900")] }];
+  const fy = { label: "FY2026E", group: "Base case" };
+  const prior = { label: "Prior LTM", group: "Last twelve months" };
+  const rev = { id: "revenue", label: "Revenue", band: "Operating", kind: "money" };
   const units = "USD millions";
-  const cashflow = {
-    units,
-    columns,
-    rows: [{ ...revenue, cells: ["800", "900"].map(value) }],
-    written: { units, columns: [forecast], rows: writtenRows },
-  };
+  const rows = [{ ...rev, cells: ["800", "900"].map(value) }];
+  const written = { units, columns: [fy], rows: [{ ...rev, cells: [value("900")] }] };
+  const cashflow = { units, columns: [prior, fy], rows, written };
   render(<ForecastStatement model={{ cashflow }} caseMode="one" selectedRawGroup="Base case" />);
-  for (const basis of ["Written forecast", "Calculated model"]) {
-    fireEvent.click(screen.getByRole("button", { name: basis }));
+  for (const name of ["Written forecast", "Calculated model"]) {
+    fireEvent.click(screen.getByRole("button", { name }));
     expect(grid().getByRole("columnheader", { name: "LTM A" })).toBeVisible();
     expect(grid().getAllByRole("cell")[0]).toHaveTextContent("–");
   }

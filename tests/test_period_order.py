@@ -148,19 +148,10 @@ def test_a_dated_pytd_sorts_before_a_dated_ytd_on_the_same_end() -> None:
     assert gaps == ()
 
 
-def test_parse_period_marks_prior_ltm() -> None:
+def test_prior_ltm_flag_and_distinct_key_before_current_ltm() -> None:
     parsed = parse_period("Prior LTM")
-
-    assert parsed is not None
-    assert parsed.prior_ltm is True
-    assert parsed.prior_ytd is False
-
-
-def test_undated_prior_ltm_has_a_distinct_key_before_current_ltm() -> None:
-    prior = period_key("Prior LTM")
-    dated = period_key("LTM FY2025")
-    undated = period_key("LTM")
-
+    assert parsed is not None and parsed.prior_ltm and not parsed.prior_ytd
+    prior, dated, undated = (period_key(lbl) for lbl in ("Prior LTM", "LTM FY2025", "LTM"))
     assert prior is not None and dated is not None and undated is not None
     assert prior < dated < undated
 

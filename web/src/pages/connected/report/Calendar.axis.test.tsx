@@ -383,23 +383,30 @@ it("C-11: puts an ancient historical outlier (>25y gap) into an Earlier pre-brea
 });
 
 it("bounds a dense Historical lane until all 53 events are requested", () => {
-  const axis = draw("2025-01-01", [
-    ...Array.from({ length: 53 }, (_, i) =>
-      row(`${String(2022 + (i % 3))}-01-01`, "day", `Historical event ${String(i)}`, "Historical"),
-    ),
-    row("2026-01-01", "day", "Facility matures", "Scheduled"),
-  ]);
+  const hist = Array.from({ length: 53 }, (_, i) =>
+    row(`${String(2022 + (i % 3))}-01-01`, "day", `Historical ${String(i)}`, "Historical"),
+  );
+  const axis = draw("2025-01-01", [...hist, row("2026-01-01", "day", "Maturity", "Scheduled")]);
   const lane = axis.getByRole("group", { name: "Historical lane" });
-  expect(Number.parseFloat(lane.style.height)).toBeLessThanOrEqual(320);
-  const disclosure = axis.getByRole("button", { name: /^Show all 53 historical events/ });
-  expect(disclosure).toHaveAttribute("aria-expanded", "false");
-  expect(disclosure).toHaveAttribute("aria-controls", lane.id);
-  fireEvent.click(disclosure);
-  expect(disclosure).toHaveAttribute("aria-expanded", "true");
-  expect(Number.parseFloat(lane.style.height)).toBeGreaterThan(600);
-  fireEvent.click(disclosure);
-  expect(disclosure).toHaveAttribute("aria-expanded", "false");
-  expect(Number.parseFloat(lane.style.height)).toBeLessThanOrEqual(320);
+  const btn = axis.getByRole("button", { name: /^Show all 53 historical events/ });
+  const height = () => Number.parseFloat(lane.style.height);
+  expect(btn).toHaveAttribute("aria-controls", lane.id);
+  for (const open of [false, true, false]) {
+    expect(btn).toHaveAttribute("aria-expanded", String(open));
+    expect(open ? height() > 600 : height() <= 320).toBe(true);
+    fireEvent.click(btn);
+  }
+});
+
+it("stacks Earlier date above a full-width title inside w-36", () => {
+  const axis = draw("2026-09-30", [
+    row("1915-07-13", "day", "Business founded", "Historical"),
+    row("2016-09-23", "day", "Refinancing closed", "Historical"),
+  ]);
+  const founded = axis.getByRole("button", { name: /^Business founded, 13 Jul 1915,/ });
+  expect(founded).toHaveClass("flex-col");
+  expect(within(founded).getByText("13 Jul 1915")).toBeVisible();
+  expect(within(founded).getByText("Business founded")).toHaveClass("w-full", "truncate");
 });
 
 it("C-11: keeps single-cluster calendars spanning 15+ years (no >25y gap) 100% free of an Earlier break", () => {

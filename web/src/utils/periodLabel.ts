@@ -63,9 +63,11 @@ function datedLabel(end: End, kind: string, fiscalYearEnd?: string | null) {
 }
 
 function prefix(text: string) {
+  const clean = text.replace(/['’(),.:\s]+/g, " ");
   const found =
-    text.match(/\b(?:PF|PRO[ -]?FORMA|PRIOR[ -]+(?:LTM|TTM)|LTM|TTM|PYTD|YTD|NTM)(?![A-Z])/gi) ??
-    [];
+    clean.match(
+      /(?<![A-Z])(?:PF|PRO[ -]?FORMA|PRIOR[ -]+(?:LTM|TTM)|LTM|TTM|PYTD|YTD|NTM)(?![A-Z])/gi,
+    ) ?? [];
   return found
     .map((word) => {
       if (/^prior/i.test(word)) return "Prior LTM";
