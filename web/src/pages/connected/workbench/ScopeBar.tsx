@@ -220,8 +220,8 @@ export function ScopeBar({
             [
               ["monitor", "Monitor"],
               ["screener", "Screener"],
-              ["charts_compare", "Charts & Compare"],
-              ["credit_risk", "Credit Risk"],
+              ["charts_compare", "Charts & compare"],
+              ["credit_risk", "Credit risk"],
               ["qualitative", "Qualitative"],
             ] as const
           ).map(([id, label]) => (
@@ -249,8 +249,11 @@ export function ScopeBar({
           ))}
         </nav>
         <div className="flex flex-wrap items-center gap-3">
-          <span role="status" className="text-small text-text-small-strong">
-            {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}
+          <span
+            role="status"
+            className="rounded-ds-xs border border-border-subtle bg-surface-subtle px-2 py-1 text-caption text-text-small-strong"
+          >
+            {meta.rvLoaded ? "RV book loaded" : "RV book not loaded"}
           </span>
           {toolbarExtra}
           <FilterDrawer

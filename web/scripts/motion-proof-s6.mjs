@@ -395,7 +395,7 @@ async function scopeChips(page, reduced) {
 }
 
 async function compareChips(page, nav, reduced) {
-  await button(nav, "Charts & Compare").click();
+  await button(nav, "Charts & compare").click();
   await page.getByRole("tab", { name: "Side-by-Side Compare", exact: true }).click();
   const panel = page.getByRole("tabpanel", { name: "Side-by-Side Compare", exact: true });
   const add = panel.getByRole("combobox", { name: "Add entity", exact: true });

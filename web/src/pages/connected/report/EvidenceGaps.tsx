@@ -34,6 +34,12 @@ export {
 
 const SEVERITIES = ["Critical", "Material", "Minor", "Scope limit"] as const;
 type Severity = GapReaderSeverity;
+const SEVERITY_STYLE = {
+  Critical: { ink: "text-error-text", mark: "bg-error-mark" },
+  Material: { ink: "text-pastel-amber-ink", mark: "bg-pastel-amber-ink" },
+  Minor: { ink: "text-pastel-grey-ink", mark: "bg-pastel-grey-ink" },
+  "Scope limit": { ink: "text-pastel-blue-ink", mark: "bg-pastel-blue-ink" },
+} as const;
 
 const rowsOf = (entries: OutputEntry[], module?: string) =>
   registerGapRows(readGaps(entries, { module }));
@@ -48,8 +54,21 @@ export function GapCounts({ items }: { items: RegisterGapRow[] }) {
   return (
     <StatsStrip
       label="Gaps by severity"
-      stats={SEVERITIES.map((label) => ({ label, value: String(counts[label]) }))}
+      stats={SEVERITIES.map((label) => ({
+        label,
+        value: String(counts[label]),
+        valueClassName: counts[label] > 0 ? SEVERITY_STYLE[label].ink : "text-text-small-strong",
+      }))}
     />
+  );
+}
+
+function SeverityLabel({ severity }: { severity: Severity }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap text-text-primary">
+      <span aria-hidden="true" className={`size-2 rounded-full ${SEVERITY_STYLE[severity].mark}`} />
+      {severity}
+    </span>
   );
 }
 
@@ -115,8 +134,10 @@ export function GapSummary({ run, entries, module }: GapProps) {
                 data-trace-item
                 className="flex min-w-0 items-start gap-3 py-2 text-small"
               >
-                <span className="w-24 shrink-0 font-medium text-text-primary">{severity}</span>
-                <span className="line-clamp-1 min-w-0 flex-1 wrap-anywhere text-text-primary">
+                <span className="w-28 shrink-0">
+                  <SeverityLabel severity={severity} />
+                </span>
+                <span className="min-w-0 flex-1 wrap-anywhere text-text-primary">
                   {richParts(readerText(reason, run.pathway))}
                 </span>
                 {count > 1 && (
@@ -130,7 +151,7 @@ export function GapSummary({ run, entries, module }: GapProps) {
           })}
         </ol>
       ) : (
-        <p className="text-small text-text-secondary">No gaps recorded.</p>
+        <p className="text-small text-text-small-strong">No gaps recorded.</p>
       )}
     </Tile>
   );
@@ -215,7 +236,7 @@ function GapLedger({
   unfilled: readonly GapReaderRow[];
 }) {
   if (!items.length && !unfilled.length)
-    return <p className="text-small text-text-secondary">No gaps for this selection.</p>;
+    return <p className="text-small text-text-small-strong">No gaps for this selection.</p>;
   return (
     <div className="overflow-x-auto rounded-ds-md border border-border-hairline">
       <table className="w-full text-left text-small">
@@ -238,7 +259,9 @@ function GapLedger({
                 data-trace-item
                 className="border-t border-border-hairline align-top"
               >
-                <td className="px-4 py-3">{severity}</td>
+                <td className="px-4 py-3">
+                  <SeverityLabel severity={severity} />
+                </td>
                 <th scope="row" className="px-4 py-3 font-medium">
                   {richParts(readerText(reason, run.pathway))}
                 </th>
@@ -303,7 +326,7 @@ function ModuleLimitations({ run, entries, module, view }: GapProps) {
                   key={row.dedupKey}
                   className="flex items-start gap-3 text-small"
                 >
-                  <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
+                  <span className="min-w-0 flex-1 wrap-anywhere text-text-small-strong">
                     {richParts(row.reason)}
                   </span>
                   {row.line !== null && (
@@ -360,7 +383,7 @@ function UndrawnFigures({ run, entries, module }: GapProps) {
                       key={row.dedupKey}
                       className="flex items-start gap-3 text-small"
                     >
-                      <span className="min-w-0 flex-1 wrap-anywhere text-text-secondary">
+                      <span className="min-w-0 flex-1 wrap-anywhere text-text-small-strong">
                         {row.reason}
                       </span>
                       {entry && figure && line !== undefined && (
@@ -414,7 +437,7 @@ export function EvidenceGaps({ run, entries, module, snapshot, view }: GapProps)
             onClick={() => {
               setFilter(null);
             }}
-            className="w-fit rounded-ds-xs text-small text-text-link underline focus-visible:outline-2 focus-visible:outline-focus"
+            className="w-fit min-h-8 rounded-ds-xs text-small text-text-link underline focus-visible:outline-2 focus-visible:outline-focus"
           >
             Clear gap filter
           </button>

@@ -1,3 +1,4 @@
+import { Download01 } from "@untitledui/icons";
 import { motion } from "motion/react";
 import {
   lazy,
@@ -51,6 +52,7 @@ import {
 import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
 import { writtenView } from "./drawnNames";
 import { reportDate } from "./issuerEntry";
+import { CreditSnapshotReview, useRecommendationReview } from "./export/recommendationReview";
 import { RunSwitcher } from "./report/RunSwitcher";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
@@ -267,6 +269,7 @@ function mainIsScrollContainer(main: HTMLElement | null | undefined): main is HT
  */
 function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready: boolean) {
   const left = useRef(new Map<string, number>());
+  const committedEntry = useRef<string | null>(null);
   const shown = useRef<string | null>(null);
   const offset = useRef(0);
   const pendingPlace = useRef<string | null>(null);
@@ -283,7 +286,7 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
   const onTabClearSuspend = useCallback(() => {
     suspendedRef.current = false;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const main = root.current?.closest("main");
     if (!main) return;
     const mainScrolls = mainIsScrollContainer(main);
@@ -296,9 +299,14 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
       target.removeEventListener("scroll", follow);
     };
   }, [root]);
+  useLayoutEffect(() => {
+    // Name the entry before the address can change during this commit.
+    committedEntry.current = ready ? historyEntry() : null;
+  }, [hash, ready, root, settled]);
   useEffect(() => {
-    if (!ready) return;
-    const id = historyEntry();
+    // Restore after the tab has cleared suspension or focused a deliverable.
+    const id = committedEntry.current;
+    if (id === null) return;
     const previous = shown.current;
     shown.current = id;
     if (previous === id) {
@@ -388,12 +396,22 @@ function Overview({
   run,
   view,
   exports,
+  entered,
+  onEntered,
 }: {
   snapshot: Snapshot;
   run: PublishedRun;
   view: ReportView;
   exports: ReportExportsMeta;
+  /** The run whose tile entrance has played; held by the report, which outlives this tab. */
+  entered: string | null;
+  onEntered: (folder: string) => void;
 }) {
+  // Latched at mount: flipping it later would swap every tile's element and remount it.
+  const [animate] = useState(() => entered !== run.folder);
+  useEffect(() => {
+    onEntered(run.folder);
+  }, [onEntered, run.folder]);
   // The Overview's lead is the run's published credit view, never a decision module's passage.
   const reading = useMemo(() => overviewView(view, run), [view, run]);
   const previewLead = retainedPreviewLead(reading, run, Boolean(snapshot.preview));
@@ -402,6 +420,7 @@ function Overview({
   const signal = useIssuerSignal(snapshot.preview ? null : run.issuerKey || run.folder);
   const workbook =
     !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
+  const review = useRecommendationReview(run.folder, workbook);
   return (
     <section aria-labelledby="overview-title" className="min-w-0">
       <h2 id="overview-title" className="sr-only">
@@ -409,7 +428,7 @@ function Overview({
       </h2>
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
         <div className="min-w-0">
-          <Bento>
+          <Bento animate={animate}>
             <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
             <OverviewCreditGauges {...props} />
             <JudgementRow {...props} view={judgementView} />
@@ -420,8 +439,15 @@ function Overview({
             <NewsStrip run={run} view={reading} />
           </Bento>
         </div>
-        <aside aria-label="Resources and Signal" className="grid min-w-0 gap-4 xl:sticky xl:top-4">
-          <ResourcesRail workbookAvailable={workbook} options={exports.options} />
+        <aside
+          aria-label="Resources and Signal"
+          className="grid min-w-0 gap-4 xl:sticky xl:top-[calc(var(--cs-topbar-h)+1rem)]"
+        >
+          <ResourcesRail
+            workbookAvailable={workbook}
+            options={exports.options}
+            recommendationReview={review}
+          />
           <ScopedSignalStrip {...signal} />
         </aside>
       </div>
@@ -515,6 +541,8 @@ const ReportPage = memo(function ReportPage({
   // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
   // this report stays open (E-RP-03).
   const [hideSignatures, setHideSignatures] = useState(true);
+  // The Overview unmounts with its tab; the run whose tile entrance has played is kept here.
+  const [overviewEntered, setOverviewEntered] = useState<string | null>(null);
   const change = comparisonForRun(run, snapshot.workspace.runs);
   return (
     <div className="cs-page-sections grid min-w-0" data-report-tab={tab}>
@@ -543,7 +571,14 @@ const ReportPage = memo(function ReportPage({
             utilities={!snapshot.preview && <RunProgressLink id={run.folder} />}
           />
           {tab === "overview" && (
-            <Overview snapshot={snapshot} run={run} view={view} exports={exports} />
+            <Overview
+              snapshot={snapshot}
+              run={run}
+              view={view}
+              exports={exports}
+              entered={overviewEntered}
+              onEntered={setOverviewEntered}
+            />
           )}
           {tab === "deliverables" && (
             <Deliverables
@@ -645,6 +680,7 @@ function Deliverables({
   workbookAvailable: boolean;
 }) {
   const printOptions = exports.options;
+  const review = useRecommendationReview(folder, workbookAvailable);
   const empty = !workbookAvailable && printOptions.length === 0;
   return (
     <section aria-labelledby="deliverables-title" className="grid min-w-0 gap-4">
@@ -659,14 +695,14 @@ function Deliverables({
           <p className="font-medium text-text-primary">
             No deliverables are available for this run.
           </p>
-          <p className="mt-1 text-small text-text-secondary">
+          <p className="mt-1 text-small text-text-small-strong">
             {exports.reason || "A verified report is required before report exports are available."}
           </p>
         </div>
       )}
       <ul className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
         {workbookAvailable && (
-          <li className="min-w-0">
+          <li className="min-w-0 [&>[data-recommendation-review]]:pl-[calc(var(--cs-pad-card)+1px)]">
             <a
               data-deliverable-id="credit-snapshot"
               className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
@@ -675,9 +711,18 @@ function Deliverables({
               <DeliverableTileBody
                 title="Credit Snapshot"
                 caption="Excel model workbook filled from this run"
-                action="Download Excel workbook · XLSX"
+                action={
+                  <>
+                    <Download01 aria-hidden="true" className="size-4 shrink-0" />
+                    Download Excel workbook
+                    <span className="font-mono text-caption font-normal text-text-small-strong">
+                      XLSX
+                    </span>
+                  </>
+                }
               />
             </a>
+            <CreditSnapshotReview review={review} />
           </li>
         )}
         {printOptions.map(({ id, name }) => (
@@ -710,7 +755,7 @@ function DeliverableTileBody({
 }: {
   title: string;
   caption: string;
-  action: string;
+  action: ReactNode;
 }) {
   return (
     <>
@@ -718,17 +763,18 @@ function DeliverableTileBody({
         <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
           {title}
         </span>
-        <span className="text-small text-text-secondary">{caption}</span>
+        <span className="text-small text-text-small-strong">{caption}</span>
       </span>
-      <span className="text-small font-semibold text-pastel-blue-ink">{action}</span>
+      <span className="flex flex-wrap items-center gap-2 text-small font-semibold text-text-link">
+        {action}
+      </span>
     </>
   );
 }
 
-/** A quiet fact chip; a long fact wraps inside it rather than widening the page. */
-const CHIP =
-  "cs-num flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-ds-full border px-2.5 py-0.5 text-caption wrap-anywhere";
-const QUIET = "cs-report-chip border-border-hairline bg-surface-card text-text-small-strong";
+/** Qualification chips and inline metadata share the same baseline and type ramp. */
+const CHIP = "cs-num max-w-full rounded-ds-xs border px-2 py-0.5 text-caption wrap-anywhere";
+const QUIET = "cs-report-chip text-caption wrap-anywhere text-text-small-strong tabular-nums";
 const TEST = "border-action-subtle-hover bg-surface-selected font-medium text-text-link";
 const HOST = "border-warning-edge bg-warning-fill font-medium text-warning-text";
 const HOST_LABEL = "Host session · no independent QA";
@@ -742,7 +788,7 @@ function Crumbs({ issuer, current }: { issuer: string | null; current: string })
   const after = "before:mr-2 before:text-text-disabled before:content-['/']";
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="flex min-w-0 flex-wrap items-center gap-x-2 text-small text-text-tertiary">
+      <ol className="flex min-w-0 flex-wrap items-center gap-x-2 text-small text-text-small-strong">
         <li>
           <a href="/" className={CRUMB}>
             Library
@@ -769,7 +815,7 @@ function Crumbs({ issuer, current }: { issuer: string | null; current: string })
 function RunProgressLink({ id }: { id: string }) {
   return (
     <a
-      className="inline-flex min-h-8 items-center rounded-ds-full border border-border-hairline bg-surface-card px-3 text-caption font-medium whitespace-nowrap text-text-secondary outline-focus-ring transition-colors duration-100 ease-linear hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
+      className="inline-flex min-h-8 items-center rounded-ds-sm border border-border-control bg-surface-card px-3 text-caption font-medium whitespace-nowrap text-text-small-strong outline-focus-ring transition-colors duration-100 ease-linear hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
       href={`/run/${encodeURIComponent(id)}`}
     >
       Run progress
@@ -777,7 +823,7 @@ function RunProgressLink({ id }: { id: string }) {
   );
 }
 
-/** The run's facts as quiet chips: pathway, as-of date and period, unit, ratings, test state, labels. */
+/** Inline run facts with chips for the qualifications that apply. */
 function FactChips({
   run,
   catalogue,
@@ -813,7 +859,7 @@ function FactChips({
         )}
         {partial && <li className={cx(CHIP, HOST)}>Partial assessment</li>}
         {[route, date].filter(Boolean).map((fact) => (
-          <li key={fact} className={cx(CHIP, QUIET)}>
+          <li key={fact} className={QUIET}>
             {fact}
           </li>
         ))}
@@ -847,27 +893,24 @@ function FactChips({
           {HOST_LABEL}
         </li>
       )}
-      {pathwayFact && <li className={cx(CHIP, QUIET)}>{pathwayFact}</li>}
+      {pathwayFact && <li className={QUIET}>{pathwayFact}</li>}
       {partial && <li className={cx(CHIP, HOST)}>{partial}</li>}
       {restFacts.filter(Boolean).map((fact, index) => (
-        <li key={`fact-${String(index)}`} className={cx(CHIP, QUIET)}>
+        <li key={`fact-${String(index)}`} className={QUIET}>
           {fact}
         </li>
       ))}
       {ratings.map((rating, index) => (
-        <RatingChip key={`rating-${String(index)}`} rating={rating} className={cx(CHIP, QUIET)} />
+        <RatingChip key={`rating-${String(index)}`} rating={rating} className={QUIET} />
       ))}
       {facts.labels.map((label, index) => (
-        <li key={`label-${String(index)}`} className={cx(CHIP, QUIET)}>
+        <li key={`label-${String(index)}`} className={cx(CHIP, HOST)}>
           {label}
         </li>
       ))}
-      {ratings.length > 0 ? (
-        // The note follows the chips on their line; it is their source, not a row of its own.
-        <li className="text-caption text-text-tertiary">Ratings entered at run start</li>
-      ) : (
-        <li className={cx(CHIP, QUIET)}>Ratings not entered</li>
-      )}
+      <li className={QUIET}>
+        {ratings.length > 0 ? "Ratings entered at run start" : "Ratings not entered"}
+      </li>
     </ul>
   );
 }
@@ -912,7 +955,7 @@ function ReportHeader({
           {runSwitcher}
         </div>
         {tab !== "deliverables" && sector && (
-          <p className="text-small text-text-secondary">{sector}</p>
+          <p className="text-small text-text-small-strong">{sector}</p>
         )}
       </div>
       <div className="cs-report-facts">
@@ -1258,7 +1301,7 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
       <div ref={root}>
         <Suspense
           fallback={
-            <div role="status" className="mt-6 text-small text-text-secondary">
+            <div role="status" className="mt-6 text-small text-text-small-strong">
               Loading PDF preview…
             </div>
           }

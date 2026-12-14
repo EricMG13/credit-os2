@@ -1,7 +1,7 @@
 import { useCallback } from "react";
-import { ChevronDown } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
+import { Expanding } from "@/components/kit/Expanding";
 import {
   getRun,
   moduleName,
@@ -377,6 +377,12 @@ function RunRecordSummary({
     <section className={`${card} cs-mod-card`}>
       <h3 className={heading}>Run record</h3>
       <p className="font-mono text-sm wrap-anywhere">{run.folder}</p>
+      {run.scope && (
+        <p className="text-sm wrap-anywhere">
+          <span className="text-text-tertiary">Scope: </span>
+          {run.scope}
+        </p>
+      )}
       {run.changes?.note && (
         <p className="text-sm wrap-anywhere">
           <span className="text-text-tertiary">Comparison note: </span>
@@ -450,9 +456,9 @@ function ApprovedSummaryLimits({
   );
 }
 
-/** A record's summary row: the control floor's 32 px, a chevron in place of the native marker, and its own focus ring. */
+/** Record disclosure controls share the same target size and focus ring. */
 const SUMMARY =
-  "flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-ds-xs py-1 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden";
+  "min-h-8 w-full gap-2 px-0 py-1 font-semibold text-text-primary focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11";
 
 function ModuleRecords({
   groups,
@@ -479,23 +485,22 @@ function ModuleRecords({
         </p>
       )}
       {groups.map(([id, group]) => (
-        <details
-          key={id}
-          open={module ? true : undefined}
-          className="motion-none group/record min-w-0 border-t border-border-hairline py-2"
+        <Expanding
+          key={JSON.stringify([id, module])}
+          defaultOpen={Boolean(module)}
+          className="min-w-0 border-t border-border-hairline py-2"
+          triggerClassName={SUMMARY}
+          summary={
+            <>
+              {id ? moduleName(id, run.pathway) : "Unassigned calls"}{" "}
+              {group.calls.length > 0 && (
+                <span className="text-small font-normal text-text-tertiary">
+                  {group.calls.length} {group.calls.length === 1 ? "response" : "responses"}
+                </span>
+              )}
+            </>
+          }
         >
-          <summary className={SUMMARY}>
-            {id ? moduleName(id, run.pathway) : "Unassigned calls"}
-            {group.calls.length > 0 && (
-              <span className="text-small font-normal text-text-tertiary">
-                {group.calls.length} {group.calls.length === 1 ? "response" : "responses"}
-              </span>
-            )}
-            <ChevronDown
-              aria-hidden="true"
-              className="ml-auto size-4 shrink-0 text-text-tertiary group-open/record:rotate-180"
-            />
-          </summary>
           <ModuleRecord
             group={group}
             folder={run.folder}
@@ -503,7 +508,7 @@ function ModuleRecords({
             pathway={run.pathway}
             synthetic={synthetic}
           />
-        </details>
+        </Expanding>
       ))}
     </section>
   );
@@ -512,14 +517,7 @@ function ModuleRecords({
 function RecordedHashes({ run }: { run: PublishedRun }) {
   return (
     <section className={`${card} cs-mod-card`}>
-      <details className="motion-none group/record">
-        <summary className={SUMMARY}>
-          Recorded file hashes
-          <ChevronDown
-            aria-hidden="true"
-            className="ml-auto size-4 shrink-0 text-text-tertiary group-open/record:rotate-180"
-          />
-        </summary>
+      <Expanding summary="Recorded file hashes" defaultOpen={false} triggerClassName={SUMMARY}>
         {run.evidence.record.hashes.length === 0 && (
           <p className="mt-2">No file hashes were recorded.</p>
         )}
@@ -529,7 +527,7 @@ function RecordedHashes({ run }: { run: PublishedRun }) {
             <code className="text-text-tertiary">{item.sha256}</code>
           </p>
         ))}
-      </details>
+      </Expanding>
     </section>
   );
 }

@@ -6,9 +6,9 @@ import { securityPage } from "./security.fixture";
 afterEach(cleanup);
 
 // jsdom has no layout, so the 32 px target minimum is observed as `min-h-8`.
-it("draws every Why summary at the 32 px target minimum", () => {
+it("draws every Why trigger at the 32 px target minimum", () => {
   const { container } = render(securityPage(proofHandoff("CP-3")));
-  const whys = Array.from(container.querySelectorAll("summary")).filter((s) =>
+  const whys = Array.from(container.querySelectorAll("button[aria-expanded]")).filter((s) =>
     s.textContent.trim().startsWith("Why"),
   );
   expect(whys.length).toBeGreaterThan(0);

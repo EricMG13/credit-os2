@@ -1,6 +1,6 @@
-import { ChevronDown } from "@untitledui/icons";
 import { ChartTable } from "@/components/chart/ChartTable";
 import { ChartWithTable } from "@/components/chart/ChartWithTable";
+import { Expanding } from "@/components/kit/Expanding";
 import { BarRow } from "../report/leads/parts";
 import type { PortfolioBasis } from "../report/PortfolioBasis";
 import { amount, chartTable, distinct, type Frame, type SourceTable } from "./visualData";
@@ -101,16 +101,13 @@ export function portfolioLimits(table: SourceTable, basis: PortfolioBasis, frame
           })),
         }}
       />
-      <details className="motion-none group min-w-0">
-        <summary className="flex min-h-8 w-fit cursor-pointer items-center gap-1.5 font-semibold max-[480px]:min-h-11">
-          Published exposures and proposals
-          <ChevronDown
-            aria-hidden="true"
-            className="size-4 shrink-0 text-text-tertiary group-open:rotate-180"
-          />
-        </summary>
+      <Expanding
+        className="min-w-0"
+        summary="Published exposures and proposals"
+        triggerClassName="min-h-8 gap-1.5 font-semibold max-[480px]:min-h-11"
+      >
         <ChartTable caption="Published exposures and proposals" {...chartTable(table)} />
-      </details>
+      </Expanding>
     </>
   );
 }

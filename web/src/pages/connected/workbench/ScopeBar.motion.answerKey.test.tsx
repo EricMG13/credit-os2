@@ -123,8 +123,8 @@ it("keeps Coverage lens navigation native and scopes spring markers to their own
   expect(lenses.getAllByRole("button").map((button) => button.textContent)).toEqual([
     "Monitor",
     "Screener",
-    "Charts & Compare",
-    "Credit Risk",
+    "Charts & compare",
+    "Credit risk",
     "Qualitative",
   ]);
   expect(lenses.getAllByRole("button").every((button) => button.tabIndex === 0)).toBe(true);

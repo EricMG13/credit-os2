@@ -651,3 +651,177 @@ def test_source_has_no_force_glob_or_wildcard_deletion():
     for line in source.splitlines():
         if any(word in line for word in ("rmtree", "remove", "unlink", "rmdir")):
             assert "*" not in line
+
+
+UV_MARKERS = (
+    ".venv/uv-cache/sdists-v9/.git",
+    ".venv/qa-uv-cache/sdists-v9/.git",
+    ".venv/sdists-v9/.git",
+)
+
+
+def empty_file(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+
+
+def test_uv_cache_markers_do_not_block_cleanup(fx, run_clean):
+    manifest(fx)
+    (fx.primary / ".git/info/exclude").write_text(".venv/\n")
+    for name in UV_MARKERS:
+        empty_file(fx.wt / name)
+    done = run_clean()
+    assert done.returncode == 0, done.stdout
+    assert not fx.wt.exists()
+
+
+EMPTY_AT = {
+    "upper-case": ".venv/uv-cache/sdists-v9/.GIT",
+    "outside-venv": "private/sdists-v9/.git",
+    "nested-venv": "sub/.venv/sdists-v9/.git",
+    "parent-sdists-v9x": ".venv/sdists-v9x/.git",
+    "parent-sdists-v": ".venv/sdists-v/.git",
+    "parent-sdists": ".venv/sdists/.git",
+    "parent-wheels-v9": ".venv/wheels-v9/.git",
+    "parent-not-direct": ".venv/sdists-v9/pkg/.git",
+    "parent-prefixed": ".venv/my-sdists-v9/.git",
+    "not-ignored": ".venv/sdists-v9/.git",
+}
+
+
+def uv_marker_case(fx: Fx, case: str) -> Path:
+    """Build one lookalike of the uv cache marker; return the path left in place."""
+    exclude = "other/\n" if case == "not-ignored" else ".venv/\nprivate/\n"
+    (fx.primary / ".git/info/exclude").write_text(exclude)
+    good = fx.wt / ".venv/uv-cache/sdists-v9"
+    marker = good / ".git"
+    empty_file(fx.wt / ".venv/sdists-v1/.git")  # a valid marker beside the case
+    if case in EMPTY_AT:
+        marker = fx.wt / EMPTY_AT[case]
+        empty_file(marker)
+    elif case == "non-empty":
+        marker.parent.mkdir(parents=True)
+        marker.write_text("gitdir: elsewhere\n")
+    elif case == "directory":
+        marker.mkdir(parents=True)
+    elif case in {"symlink", "symlink-to-empty"}:
+        marker.parent.mkdir(parents=True)
+        target = fx.wt / ".venv/empty" if case == "symlink-to-empty" else fx.root / "nowhere"
+        if case == "symlink-to-empty":
+            empty_file(target)
+        marker.symlink_to(target)
+    else:
+        marker = real_repo_beside_marker(fx, case, good)
+    return marker
+
+
+def real_repo_beside_marker(fx: Fx, case: str, good: Path) -> Path:
+    empty_file(good / ".git")
+    if case == "real-repo-elsewhere":
+        git(fx.env, fx.root, "init", str(fx.wt / ".venv/other/repo"))
+        return fx.wt / ".venv/other/repo/.git"
+    if case == "real-repo-below":
+        git(fx.env, fx.root, "init", str(good / "repo"))
+        return good / "repo/.git"
+    git(fx.env, fx.root, "init", "--bare", str(good / "repo.git"))
+    for name in ("HEAD", "objects", "refs"):
+        shutil.move(good / "repo.git" / name, good / name)
+    return good / "HEAD"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "non-empty",
+        "directory",
+        "symlink",
+        "symlink-to-empty",
+        "upper-case",
+        "outside-venv",
+        "nested-venv",
+        "parent-sdists-v9x",
+        "parent-sdists-v",
+        "parent-sdists",
+        "parent-wheels-v9",
+        "parent-not-direct",
+        "parent-prefixed",
+        "not-ignored",
+        "real-repo-elsewhere",
+        "real-repo-beside",
+        "real-repo-below",
+    ],
+)
+def test_lookalike_uv_markers_still_refuse(fx, run_clean, case):
+    manifest(fx)
+    marker = uv_marker_case(fx, case)
+    done = run_clean()
+    assert done.returncode == 1, done.stdout
+    assert "contains a git worktree or repository" in done.stdout, done.stdout
+    assert os.path.lexists(marker)
+    assert_intact(fx)
+
+
+def test_uv_marker_in_scratch_directory_still_refuses(fx, run_clean):
+    manifest(fx)
+    (fx.primary / ".git/info/exclude").write_text(".venv/\n")
+    marker = fx.scratch / ".venv/sdists-v9/.git"
+    empty_file(marker)
+    done = run_clean()
+    assert done.returncode == 1, done.stdout
+    assert f"scratch {fx.scratch}: contains a git worktree or repository" in done.stdout
+    assert marker.exists()
+    assert_intact(fx)
+
+
+def ignored_venv_dir(fx: Fx) -> Path:
+    """A folder inside a repository that ignores .venv/ and holds a valid empty marker."""
+    (fx.primary / ".git/info/exclude").write_text(".venv/\n")
+    root = fx.primary / "walked"
+    empty_file(root / ".venv/sdists-v9/.git")
+    return root
+
+
+def test_uv_marker_is_skipped_only_by_the_worktree_walk(fx):
+    root = ignored_venv_dir(fx)
+    assert cleanup.nested_repo_reason(str(root), worktree=True) is None
+    reason = cleanup.nested_repo_reason(str(root))
+    assert reason is not None and "contains a git worktree or repository" in reason
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires os.mkfifo")
+def test_uv_marker_fifo_still_refuses(fx, run_clean):
+    manifest(fx)
+    (fx.primary / ".git/info/exclude").write_text(".venv/\n")
+    marker = fx.wt / ".venv/uv-cache/sdists-v9/.git"
+    marker.parent.mkdir(parents=True)
+    os.mkfifo(marker)
+    done = run_clean()
+    assert done.returncode == 1 and "contains a git worktree or repository" in done.stdout
+    assert marker.exists()
+    assert_intact(fx)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [cleanup.Run(128, "", "fatal: simulated"), cleanup.Run(None, "", "could not run git: boom")],
+    ids=["exit-128", "no-exit-code"],
+)
+def test_uv_marker_refuses_when_check_ignore_errors(fx, run_clean, monkeypatch, result):
+    root = ignored_venv_dir(fx)
+    real_run = cleanup.run
+
+    def failing(tool, args, cwd=None):
+        return result if "check-ignore" in args else real_run(tool, args, cwd)
+
+    assert cleanup.nested_repo_reason(str(root), worktree=True) is None
+    monkeypatch.setattr(cleanup, "run", failing)
+    with pytest.raises(cleanup.Refused, match=result.failure()):
+        cleanup.nested_repo_reason(str(root), worktree=True)
+    manifest(fx)
+    marker = fx.wt / ".venv/uv-cache/sdists-v9/.git"
+    empty_file(marker)
+    done = run_clean()
+    assert done.returncode == 1 and result.failure() in done.stdout, done.stdout
+    assert "Traceback" not in done.stdout + done.stderr
+    assert marker.exists()
+    assert_intact(fx)

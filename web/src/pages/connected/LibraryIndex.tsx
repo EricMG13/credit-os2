@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
+import { Alert, Callout } from "@/components/alert/Alert";
 import { Skeleton } from "@/components/gap/Skeleton";
-import { Callout } from "@/components/alert/Alert";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations";
 import { useCanStart } from "./startAction";
@@ -11,6 +11,7 @@ import { isUnreachable } from "./useResource";
 import { groupIssuers, libraryChoices } from "./libraryRows/group";
 import { filtersFromAddress, writeFiltersToAddress } from "./libraryTable/address";
 import { libraryDesk, libraryTableRows, type LibraryReply } from "./libraryTable/adapter";
+import { IssuerPinButton, type LibraryCellRender } from "./libraryTable/columns";
 import { EvidenceHubTab } from "./libraryTable/EvidenceHubTab";
 import { LIBRARY_FIELDS, LibraryFilterBar } from "./libraryTable/LibraryFilterBar";
 import { LibraryTable } from "./libraryTable/LibraryTable";
@@ -22,6 +23,7 @@ import {
 } from "./libraryTable/model";
 import { libraryQuickItems } from "./libraryTable/quickItems";
 import { withSearchText } from "./libraryTable/searchText";
+import { usePinnedIssuers } from "./usePinnedIssuers";
 
 type LibraryTab = "issuers" | "evidence";
 const tabFromAddress = (): LibraryTab =>
@@ -163,7 +165,27 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
     writeFiltersToAddress(filters);
   }, [filters]);
 
-  const hideScopes = readOnly || Boolean(index.preview);
+  const preview = Boolean(index.preview);
+  const hideScopes = readOnly || preview;
+  const { watchlists, canPin, isPinned, toggle, pending, error } = usePinnedIssuers({
+    watchlists: index.watchlists,
+    readOnly,
+    preview,
+  });
+  const renderPin = useCallback<NonNullable<LibraryCellRender["pin"]>>(
+    ({ coverageKey, issuer }) =>
+      coverageKey ? (
+        <IssuerPinButton
+          name={issuer}
+          pinned={isPinned(coverageKey)}
+          pending={pending}
+          onToggle={() => {
+            void toggle(coverageKey);
+          }}
+        />
+      ) : null,
+    [isPinned, pending, toggle],
+  );
   const groups = useMemo(() => groupIssuers(index), [index]);
   // A chosen pathway changes which run draws for each issuer, so the groups and rows follow it;
   // the other filters' choices, and the pathway options, come from every run; the period choices
@@ -190,11 +212,11 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       portfolio: (hideScopes ? [] : (index.portfolios ?? [])).map((p) =>
         scopeChoice(portfolioId(p), scopeFilter(p), p.issuerKeys),
       ),
-      watchlist: (hideScopes ? [] : (index.watchlists ?? [])).map((w) =>
+      watchlist: (hideScopes ? [] : (watchlists ?? [])).map((w) =>
         scopeChoice(w.id, w.name, w.issuerKeys ?? (w.kind === "issuers" ? w.items : [])),
       ),
     }),
-    [allRows, drawnRows, index, hideScopes],
+    [allRows, drawnRows, index, hideScopes, watchlists],
   );
   const effectiveFilters = hideScopes ? { ...filters, portfolio: null, watchlist: null } : filters;
   const rows = useMemo(() => {
@@ -220,7 +242,16 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
   };
   return (
     <div className="grid min-w-0 gap-3">
-      {NO_DESK.has(libraryDesk(index)) && <Callout title="RV book">{DESK_NOTICE}</Callout>}
+      {NO_DESK.has(libraryDesk(index)) && (
+        <div
+          role="note"
+          className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-ds-sm border border-border-subtle bg-surface-subtle px-3 py-2 text-small text-text-small-strong"
+        >
+          <strong className="font-semibold text-text-primary">RV book</strong>
+          <span>{DESK_NOTICE}</span>
+        </div>
+      )}
+      {error && !hideScopes && <Alert tone="error" title={error} />}
       <LibraryFilterBar
         choices={choices}
         fields={LIBRARY_FIELDS}
@@ -245,6 +276,7 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
           groupOf={groupOf}
           completeness={index.completeness}
           signalState={index.signalState}
+          pin={canPin ? renderPin : undefined}
         />
       )}
     </div>

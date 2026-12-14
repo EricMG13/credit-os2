@@ -254,21 +254,33 @@ it("lists this issuer’s runs and compares the pinned prior on the current repo
     sameName: { ...prior, folder: "different-issuer", issuerKey: "other", asOf: "2025-09-30" },
   });
   open("#overview", snap);
+  const toggle = await screen.findByRole("navigation", { name: "Runs of this issuer" });
+  const runLinks = within(toggle).getAllByRole("link");
+  expect(runLinks.map((link) => link.getAttribute("href"))).toEqual([
+    "/report/acme#overview",
+    "/report/acme-old#overview",
+    "/report/history-run#overview",
+  ]);
+  expect(runLinks[0]).toHaveAccessibleName(
+    "Full credit assessment, 31 Mar 2026, Finished · This run",
+  );
+  expect(runLinks[0]).toHaveTextContent(/Full.*(?:Mar-26|31 Mar 2026)/u);
+  expect(runLinks[0]).toHaveAttribute("aria-current", "page");
+  expect(runLinks[1]).toHaveAccessibleName("Lite credit assessment, 31 Mar 2025, Finished");
+  expect(runLinks[1]).toHaveTextContent(/Lite.*(?:Mar-25|31 Mar 2025)/u);
+  expect(runLinks[2]).toHaveAccessibleName("Lite credit assessment, 31 Mar 2024, Finished");
+  expect(runLinks[2]).toHaveTextContent(/Lite.*(?:Mar-24|31 Mar 2024)/u);
   const trigger = await screen.findByRole("button", { name: "Switch run: Full · Mar-26" });
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
-  const runItems = within(menu).getAllByRole("menuitem", { name: /credit assessment/ });
-  expect(runItems.map((item) => [item.getAttribute("href"), item.textContent])).toEqual([
-    ["/report/acme#overview", "Full credit assessment31 Mar 2026Finished · This run"],
-    ["/report/acme-old#overview", "Lite credit assessment31 Mar 2025Finished"],
-    ["/report/history-run#overview", "Lite credit assessment31 Mar 2024Finished"],
-  ]);
-  expect(within(menu).getByRole("menuitem", { name: "All runs of this issuer" })).toHaveAttribute(
-    "href",
-    "#history",
-  );
-  fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Compare with…" }), {
+  expect(within(menu).queryByText("Published runs")).toBeNull();
+  const actions = within(menu).getByRole("group", { name: "Run actions" });
+  expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+  expect(
+    within(actions).getByRole("menuitem", { name: "All runs of this issuer" }),
+  ).toHaveAttribute("href", "#history");
+  fireEvent.keyDown(within(actions).getByRole("menuitem", { name: "Compare with…" }), {
     key: "ArrowRight",
   });
   const compare = await screen.findByRole("menu", { name: /Compare with/ });
@@ -282,11 +294,15 @@ it("lists this issuer’s runs and compares the pinned prior on the current repo
 
 it("keeps run navigation available when no comparison was published", async () => {
   open("#overview");
+  const toggle = await screen.findByRole("navigation", { name: "Runs of this issuer" });
+  expect(within(toggle).getAllByRole("link", { name: /Full credit assessment/ })).toHaveLength(2);
   const trigger = await screen.findByRole("button", { name: "Switch run: Full · Mar-26" });
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   const menu = await screen.findByRole("menu", { name: /Switch run: Full/ });
   expect(within(menu).queryByRole("menuitem", { name: "Compare with…" })).toBeNull();
-  expect(within(menu).getAllByRole("menuitem", { name: /Full credit assessment/ })).toHaveLength(2);
+  expect(within(menu).getAllByRole("menuitem")).toEqual([
+    within(menu).getByRole("menuitem", { name: "All runs of this issuer" }),
+  ]);
 });
 
 it("draws the sections as page tabs, Calendar included and current where open", async () => {
@@ -380,4 +396,51 @@ it("explains an empty Deliverables list and retains preview export gates", async
   ).toBeVisible();
   expect(screen.queryByRole("link", { name: /Credit Snapshot/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /Open print dialog/ })).toBeNull();
+});
+
+it("plays the Overview tile entrance once for the loaded run, not on each return to the tab", async () => {
+  open("#overview");
+  const entering = await screen.findByRole("region", { name: "The call" });
+  expect(entering).toHaveAttribute("data-motion");
+
+  fireEvent.click(await screen.findByRole("link", { name: "Changes" }));
+  await screen.findByRole("link", { name: "Changes", current: "page" });
+  fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+  await screen.findByRole("link", { name: "Overview", current: "page" });
+
+  const returned = await screen.findByRole("region", { name: "The call" });
+  expect(returned).not.toHaveAttribute("data-motion");
+});
+
+it("plays the Overview tile entrance again for a different run, once for it too", async () => {
+  const snap = snapshot();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve(
+        url.startsWith("/connected/snapshot?run=acme")
+          ? Response.json(snap)
+          : Response.json({ error: "not found" }, { status: 404 }),
+      ),
+    ),
+  );
+  window.history.replaceState(null, "", "/report/acme#overview");
+  const { rerender } = render(<ReportReader id="acme" mode="synthetic" />);
+  expect(await screen.findByRole("region", { name: "The call" })).toHaveAttribute("data-motion");
+
+  // The app keys the page by run, so a run switch remounts the report with the Overview open.
+  window.history.replaceState(null, "", "/report/acme-old#overview");
+  rerender(<ReportReader id="acme-old" mode="synthetic" />);
+  await waitFor(() => {
+    expect(screen.getByRole("link", { name: "Overview", current: "page" })).toBeInTheDocument();
+  });
+  expect(await screen.findByRole("region", { name: "The call" })).toHaveAttribute("data-motion");
+
+  fireEvent.click(await screen.findByRole("link", { name: "Changes" }));
+  await screen.findByRole("link", { name: "Changes", current: "page" });
+  fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+  await screen.findByRole("link", { name: "Overview", current: "page" });
+  expect(await screen.findByRole("region", { name: "The call" })).not.toHaveAttribute(
+    "data-motion",
+  );
 });

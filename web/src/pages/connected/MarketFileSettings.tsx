@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { SelectMenu } from "@/components/base/select/select-menu";
+import { Expanding } from "@/components/kit/Expanding";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
 import { postJson, request } from "./api";
 import { errorText, useResource } from "./useResource";
@@ -97,11 +99,9 @@ const POLL_LIMIT = 1000;
 const FIELD =
   "min-h-10 w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-body text-text-primary outline-focus-ring focus-visible:outline-2";
 const LABEL = "grid min-w-0 gap-1 text-small font-medium text-text-primary";
-const GROUP = "grid gap-3 rounded-ds-md border border-border-subtle p-4";
-const LIST_GROUP = `motion-none ${GROUP}`;
+const CARD = "rounded-ds-md border border-border-subtle p-4";
 const HEADING = "text-small font-semibold text-text-primary";
-const SUMMARY =
-  "min-h-8 cursor-pointer rounded-ds-xs py-1.5 text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
+const SUMMARY = "min-h-8 py-1.5 text-text-primary";
 const read = (signal: AbortSignal) => request<Status>(API, { signal });
 
 function when(value: string | null) {
@@ -120,11 +120,25 @@ function TemperatureBands({
   bands: Options["bands"];
   update: (key: Band, index: 0 | 1, value: number) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const keys = Object.keys(BAND_LABELS) as Band[];
   return (
-    <details className={GROUP}>
-      <summary className={SUMMARY}>Credit temperature bands</summary>
-      <div className="mt-3 grid gap-3">
+    <Expanding
+      className={CARD}
+      triggerClassName={SUMMARY}
+      summary="Credit temperature bands"
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <div
+        className="mt-3 grid gap-3"
+        onInvalidCapture={() => {
+          if (open) return;
+          flushSync(() => {
+            setOpen(true);
+          });
+        }}
+      >
         {keys.map((key) => (
           <fieldset key={key} className="grid min-w-0 grid-cols-2 gap-3">
             <legend className="mb-1 text-small font-semibold text-text-primary">
@@ -153,7 +167,7 @@ function TemperatureBands({
           </fieldset>
         ))}
       </div>
-    </details>
+    </Expanding>
   );
 }
 
@@ -216,7 +230,7 @@ function useAdminAction(sync: Sync) {
 function Feedback({ message, error }: { message: string; error: string }) {
   return (
     <>
-      <span role="status" className="text-small text-text-secondary">
+      <span role="status" className="text-small text-text-small-strong">
         {message}
       </span>
       {error && (
@@ -233,14 +247,14 @@ function MarketReadStatus({ status }: { status: Status }) {
     <div className="grid min-w-0 gap-3">
       <dl className="grid grid-cols-2 gap-3 border-t border-border-hairline pt-3 text-small">
         <div>
-          <dt className="text-text-tertiary">Last successful read (UTC)</dt>
+          <dt className="text-text-small-strong">Last successful read (UTC)</dt>
           <dd className="font-medium text-text-primary">
             {when(status.last_read)}
             {status.stale && <span className="ml-2 text-warning-text">Stale</span>}
           </dd>
         </div>
         <div>
-          <dt className="text-text-tertiary">Instrument rows</dt>
+          <dt className="text-text-small-strong">Instrument rows</dt>
           <dd className="font-medium tabular-nums">{status.row_count ?? "–"}</dd>
         </div>
       </dl>
@@ -248,20 +262,19 @@ function MarketReadStatus({ status }: { status: Status }) {
         <p className="text-small text-error-text">Last read failed. {status.last_error}</p>
       )}
       {status.history.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>Read history</summary>
+        <Expanding className={CARD} triggerClassName={SUMMARY} summary="Read history">
           <ul className="mt-2 grid divide-y divide-border-hairline">
             {status.history.map((item, index) => (
               <li className="grid gap-1 py-2 text-small" key={item.read_at + String(index)}>
                 <span>{when(item.read_at)} UTC</span>
-                <span className={item.error ? "text-error-text" : "text-text-secondary"}>
+                <span className={item.error ? "text-error-text" : "text-text-small-strong"}>
                   {item.error ??
                     `${String(item.row_count)} instrument ${item.row_count === 1 ? "row" : "rows"}`}
                 </span>
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
     </div>
   );
@@ -385,7 +398,7 @@ function MappingTable({
           {!row.l1 && (
             // The kit select has no placeholder prop and shows "Select" when disabled and empty.
             // PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner.
-            <span className="text-small text-text-secondary">Choose an L1 sector first</span>
+            <span className="text-small text-text-small-strong">Choose an L1 sector first</span>
           )}
         </div>
       ),
@@ -430,14 +443,14 @@ function MappingTable({
           {pending === "mapping" ? "Saving…" : "Save mapping"}
         </Button>
         {kept.length > 0 && (
-          <span className="text-small text-text-secondary">
+          <span className="text-small text-text-small-strong">
             {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
             {kept.length === 1 ? "Keeps its saved sector" : "Keep their saved sectors"} until both
             an L1 sector and an L2 group are chosen: {kept.map((row) => row.tab).join(", ")}.
           </span>
         )}
         {unsaved.length > 0 && (
-          <span className="text-small text-text-secondary">
+          <span className="text-small text-text-small-strong">
             {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
             Not saved until both an L1 sector and an L2 group are chosen:{" "}
             {unsaved.map((row) => row.tab).join(", ")}.
@@ -549,7 +562,7 @@ function AliasEditor({
           </Button>
         )}
         {hasBlank && (
-          <span className="text-small text-text-secondary">
+          <span className="text-small text-text-small-strong">
             {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
             Enter both names in every row to save.
           </span>
@@ -564,10 +577,11 @@ function Matching({ status }: { status: Status }) {
   return (
     <>
       {status.unmatched.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>
-            Issuers with no RV book row · {status.unmatched.length}
-          </summary>
+        <Expanding
+          className={CARD}
+          triggerClassName={SUMMARY}
+          summary={`Issuers with no RV book row · ${String(status.unmatched.length)}`}
+        >
           <ul className="mt-2 divide-y divide-border-hairline">
             {status.unmatched.map((item) => (
               <li key={item.issuer} className="py-2 text-small wrap-anywhere">
@@ -575,13 +589,14 @@ function Matching({ status }: { status: Status }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
       {status.unmatched_borrowers.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>
-            Borrower names matching no issuer · {status.unmatched_borrowers.length}
-          </summary>
+        <Expanding
+          className={CARD}
+          triggerClassName={SUMMARY}
+          summary={`Borrower names matching no issuer · ${String(status.unmatched_borrowers.length)}`}
+        >
           <ul className="mt-2 divide-y divide-border-hairline">
             {status.unmatched_borrowers.map((name) => (
               <li key={name} className="py-2 text-small wrap-anywhere">
@@ -589,11 +604,14 @@ function Matching({ status }: { status: Status }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
       {status.sector_notes.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>Sector notes · {status.sector_notes.length}</summary>
+        <Expanding
+          className={CARD}
+          triggerClassName={SUMMARY}
+          summary={`Sector notes · ${String(status.sector_notes.length)}`}
+        >
           <ul className="mt-2 divide-y divide-border-hairline">
             {status.sector_notes.map((note) => (
               <li
@@ -604,7 +622,7 @@ function Matching({ status }: { status: Status }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
     </>
   );
@@ -652,15 +670,15 @@ function FlagDetail({ flag }: { flag: Flag }) {
   return (
     <dl className="grid grid-cols-3 gap-3 py-2 text-small">
       <div>
-        <dt className="text-text-tertiary">Issuer</dt>
+        <dt className="text-text-small-strong">Issuer</dt>
         <dd className="wrap-anywhere">{flag.issuer ?? "No issuer match"}</dd>
       </div>
       <div>
-        <dt className="text-text-tertiary">Market sector</dt>
+        <dt className="text-text-small-strong">Market sector</dt>
         <dd>{flag.market_sector ?? "–"}</dd>
       </div>
       <div>
-        <dt className="text-text-tertiary">Security type</dt>
+        <dt className="text-text-small-strong">Security type</dt>
         <dd>{flag.security_type ?? "–"}</dd>
       </div>
     </dl>
@@ -726,7 +744,7 @@ function OpenFigiSection({
           Run check
         </Button>
         {check.state === "running" && (
-          <span className="text-small text-text-secondary">Check running…</span>
+          <span className="text-small text-text-small-strong">Check running…</span>
         )}
         <Feedback message={message} error={error || pollError} />
       </div>
@@ -736,7 +754,7 @@ function OpenFigiSection({
           This page has stopped re-reading the check. Use Refresh status to read it again.
         </p>
       )}
-      <p className="text-small text-text-secondary">
+      <p className="text-small text-text-small-strong">
         Last run {check.last_run ? `${when(check.last_run)} UTC` : "never"}
         {check.checked_read_at ? `, on the read of ${when(check.checked_read_at)} UTC.` : "."}
       </p>
@@ -750,8 +768,11 @@ function OpenFigiSection({
         </ul>
       )}
       {check.skipped.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>Rows skipped · {check.skipped.length}</summary>
+        <Expanding
+          className={CARD}
+          triggerClassName={SUMMARY}
+          summary={`Rows skipped · ${String(check.skipped.length)}`}
+        >
           <ul className="mt-2 divide-y divide-border-hairline">
             {check.skipped.map((item) => (
               <li key={`${item.tab}|${String(item.line)}`} className="py-2 text-small">
@@ -759,7 +780,7 @@ function OpenFigiSection({
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
       {rows.length > 0 && (
         <DataTable
@@ -893,7 +914,7 @@ function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
             setDraft({ ...draft, path: event.currentTarget.value });
           }}
         />
-        <span className="text-caption font-normal text-text-tertiary">
+        <span className="text-caption font-normal text-text-small-strong">
           {/* PROPOSED copy (coordinator, L-S4b2): XLSX only, because the server refuses .csv. */}
           Absolute path to the RV book (.xlsx).
         </span>
@@ -971,9 +992,9 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
   const dismiss = setConfirm.bind(null, false);
   const alert = { role: "alertdialog", "aria-modal": true, "aria-label": "Purge RV history" };
   return (
-    <section className={GROUP} aria-label="RV history">
+    <section className={`grid gap-3 ${CARD}`} aria-label="RV history">
       <h3 className={HEADING}>RV history</h3>
-      <p className="text-small text-text-secondary">
+      <p className="text-small text-text-small-strong">
         {count
           ? `${String(count)} stored ${count === 1 ? "snapshot" : "snapshots"} · ${dates}`
           : "No stored RV history yet"}
@@ -982,7 +1003,12 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
         <Button size="sm" color="secondary" isDisabled={!!pending} onPress={toggle}>
           Retain RV history: {retain ? "On" : "Off"}
         </Button>
-        <Button color="link-destructive" isDisabled={!!pending || !count} onPress={open}>
+        <Button
+          color="link-destructive"
+          className="min-h-8"
+          isDisabled={!!pending || !count}
+          onPress={open}
+        >
           Purge stored RV history
         </Button>
       </div>
@@ -1010,7 +1036,7 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
           className={
             status.compactionFailed
               ? "text-small text-error-text"
-              : "text-small text-text-secondary"
+              : "text-small text-text-small-strong"
           }
         >
           {status.compactionNote}
@@ -1100,7 +1126,7 @@ export function MarketFileSettings() {
   return (
     <section
       aria-labelledby="market-file"
-      className="grid min-w-0 gap-4 border-t border-border-hairline pt-5"
+      className="grid min-w-0 gap-4 rounded-ds-lg border border-border-hairline bg-surface-card p-[var(--cs-pad-card)]"
     >
       <h2 id="market-file" className="scroll-mt-16 font-display text-h3 text-text-primary">
         Market file
@@ -1108,14 +1134,14 @@ export function MarketFileSettings() {
       {value ? (
         <MarketForm initial={value} />
       ) : !error ? (
-        <p role="status" className="text-small text-text-secondary">
+        <p role="status" className="text-small text-text-small-strong">
           Loading market file settings…
         </p>
       ) : null}
       {error && (
         <p role="alert" className="text-small text-error-text">
           {error}{" "}
-          <Button color="link-gray" onPress={retry}>
+          <Button color="link-gray" className="min-h-8 text-text-small-strong" onPress={retry}>
             Try again
           </Button>
         </p>

@@ -104,6 +104,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
     render(<ConnectedApp path="/start" mode="synthetic" />);
     await review();
     await screen.findByRole("button", { name: "Submit run" });
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     await screen.findByRole("heading", { name: "Documents" });
     await atEntry("documents");
@@ -514,7 +515,7 @@ describe("unified CleanShell across connected routes", () => {
       const banner = within(screen.getByRole("banner"));
       expect(
         banner.getByRole("button", {
-          name: "Search issuers, watchlists, or metrics…, open command palette",
+          name: "Search, open command palette",
         }),
       ).toBeVisible();
       expect(banner.queryByRole("button", { name: "Compact" })).toBeNull();

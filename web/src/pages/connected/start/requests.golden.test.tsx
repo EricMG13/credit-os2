@@ -1,6 +1,6 @@
 /**
- * Every request the Start run page sends, in order, for five fixed drives: paths, methods,
- * headers, bodies. Recorded from the form as it stood before the 2026-11-24 redesign (S9) and held
+ * Every request the Start run page sends, in order, for five fixed drives (the delayed market
+ * lookup apart): paths, methods, headers, bodies. Recorded from the form as it stood before the 2026-11-24 redesign (S9) and held
  * here as files, so a change to what the form sends fails this test. A presentation change must
  * leave `requests.golden/*.golden` untouched; only a ruled change to the service contract may
  * rewrite them, and then by hand, never with `-u`.
@@ -35,11 +35,14 @@ import { chooseControl } from "./testControls";
 
 /** What each drive sent on the standing portfolios' own routes, kept out of its golden file. */
 let standingCalls: Recorded[] = [];
+/** Every URL the last `service()` was asked for, the market lookup included. */
+let asked: string[] = [];
 /** The standing portfolios' requests of a drive whose listing has every set stored: one listing. */
 const LISTED_ONCE: Recorded[] = [{ method: "GET", path: "/api/reference-portfolios" }];
 
 /**
- * A fetch that answers as the synthetic service would and records every call. `submits` answers
+ * A fetch that answers as the synthetic service would and records every call but the market
+ * lookup (kept in `asked`). `submits` answers
  * Submit in turn; a path the service would not know is answered 404, as it would be. The standing
  * portfolios' routes are answered apart (`standingApart`) and recorded in `standingCalls`.
  */
@@ -68,13 +71,18 @@ function service({
   extra?: Record<string, unknown>;
 } = {}) {
   const log: Recorded[] = [];
+  const seen: string[] = []; // this service's own list: a late call of an older one cannot reach it
+  asked = seen;
   const stored = new Set<string>();
   let submitAt = 0;
   const fetchMock = vi.fn((input: string, init?: RequestInit) => {
     const entry = recorded(input, init, FILES);
-    log.push(entry);
+    seen.push(input);
     const method = entry.method;
     const url = new URL(input, "http://service.test");
+    // The page's read-only market lookup fires 250 ms after the issuer name settles, and a fast
+    // run moves on first and clears it; recording it would make the golden files timing-dependent.
+    if (!(method === "GET" && input.startsWith("/connected/market/match?name="))) log.push(entry);
     const name = url.searchParams.get("name") ?? "";
     const reply = (value: unknown, status = 200) =>
       Promise.resolve(Response.json(value, { status }));
@@ -119,6 +127,8 @@ function service({
         answer ? answer() : Response.json({ error: "no answer" }, { status: 500 }),
       );
     }
+    if (method === "GET" && input.startsWith("/connected/market/match?name="))
+      return reply({ matchState: "unmatched", classification: null, loans: [] });
     if (url.pathname.startsWith("/api/issuers/"))
       return reply({ latest_run: "", runs: 0, latest_as_of: "" });
     return reply({ error: `unknown path ${input}` }, 404);
@@ -150,6 +160,13 @@ function choose(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
+function openSection(name: RegExp) {
+  const closed = [
+    ...document.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]'),
+  ].find((button) => name.test(button.textContent));
+  if (closed) fireEvent.click(closed);
+}
+
 async function reviewAndDecide() {
   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
   const limits = await screen.findByRole("region", { name: "Limits to decide" });
@@ -171,12 +188,16 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     await addAndInspect([FILING, WORKBOOK, AGREEMENT]);
     await toPurpose();
     await toContext();
+    openSection(/^For the research\b/u);
     fireEvent.change(screen.getByLabelText("Anything the analysis should know"), {
       target: { value: "Check the 2028 maturities.\nInclude refinancing risk." },
     });
+    openSection(/^Files with a role\b/u);
     choose("Portfolio workbook", "northbridge-portfolio.xlsx");
+    openSection(/^Legal documents\b/u);
     choose("Legal documents", "executed");
     choose("The agreement", "northbridge-credit-agreement.txt");
+    openSection(/^Ratings, quotes and facilities\b/u);
     const ratings = screen.getByRole("region", { name: "Ratings" });
     fireEvent.click(within(ratings).getByRole("button", { name: "Add rating" }));
     fireEvent.change(within(ratings).getByLabelText("Agency"), { target: { value: "Moody's" } });
@@ -193,6 +214,23 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     expect(standingCalls).toEqual(LISTED_ONCE);
   });
 
+  it("the delayed market lookup is kept out of the recorded requests", async () => {
+    const log = service();
+    render(<ConnectedApp path="/start" mode="live" navigate={vi.fn()} />);
+    await identify(log);
+    await addAndInspect([FILING, AGREEMENT]);
+    await toPurpose();
+    await toContext();
+    await waitFor(
+      () => {
+        expect(asked.some((url) => url.startsWith("/connected/market/match"))).toBe(true);
+      },
+      { timeout: 10000 },
+    );
+    expect(log.some(({ path }) => path.startsWith("/connected/market/match"))).toBe(false);
+    expect(log.length).toBeGreaterThan(0);
+  });
+
   it("a paid Deep run at the Advanced level: a module left out, another model, effort and turns", async () => {
     const log = service({ cap: "50" });
     const navigate = vi.fn();
@@ -205,10 +243,12 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     chooseControl("Case kind", "private");
     chooseControl("Run form level", "advanced");
     await toContext();
+    openSection(/^Model and modules\b/u);
     choose("Model", "claude");
     choose("Reasoning effort", "high");
     fireEvent.change(screen.getByLabelText("Turns per module"), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "Peer benchmark" }));
+    openSection(/^Legal documents\b/u);
     choose("Legal documents", "draft");
     choose("The agreement", "northbridge-credit-agreement.txt");
     await reviewAndDecide();

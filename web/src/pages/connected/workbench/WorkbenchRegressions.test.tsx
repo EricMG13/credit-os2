@@ -42,7 +42,7 @@ it("shows each instrument's currency and its best available identifier in the na
   const view = render(<ScreenerLens {...props} mode="instruments" rows={rows} totalCount={3} />);
   const nameCells = screen
     .getAllByRole("button", { name: `Open details for ${name}` })
-    .map((button) => button.closest("td"));
+    .map((button) => button.closest('[role="cell"]')); // D645
   expect(nameCells.map((cell) => cell?.textContent)).toEqual([
     expect.stringMatching(/EUR.*alder-eur/),
     expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*GBP · BBG000ALDGBP$/),

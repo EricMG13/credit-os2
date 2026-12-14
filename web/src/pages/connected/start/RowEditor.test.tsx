@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
 import { RowEditor } from "./RowEditor";
@@ -146,15 +146,19 @@ function Held({ kind, start }: { kind: RowKind; start: Row[] }) {
   return <RowEditor kind={kind} rows={rows} onChange={setRows} primary />;
 }
 const named = (id: string) => ({ ...emptyRow("deal_terms"), facility_id: id });
-const cards = () => [...document.querySelectorAll("details")];
+const cards = () => screen.getAllByRole("button", { name: /^Facility \d+\b/u });
 const openIds = () =>
   cards()
-    .filter((item) => item.open)
-    .map((item) => item.querySelector<HTMLInputElement>("input")?.value);
+    .filter((item) => item.getAttribute("aria-expanded") === "true")
+    .map((item) => {
+      const panel = document.getElementById(item.getAttribute("aria-controls") ?? "");
+      if (!panel) throw new Error("Missing facility panel");
+      return within(panel).getByLabelText<HTMLInputElement>("Facility ID").value;
+    });
 
 it("keeps a row's open state with the row when a row above it is removed", () => {
   render(<Held kind="deal_terms" start={[named("A"), named("B"), named("C")]} />);
-  (cards()[2] as HTMLDetailsElement).open = true;
+  fireEvent.click(screen.getByRole("button", { name: /^Facility 3\b/u }));
   fireEvent.click(screen.getByRole("button", { name: "Remove Facility 1" }));
   expect(openIds()).toEqual(["C"]);
 });
@@ -162,9 +166,16 @@ it("keeps a row's open state with the row when a row above it is removed", () =>
 it("keeps a just-added row open when a row above it is removed", () => {
   render(<Held kind="deal_terms" start={[named("A"), named("B")]} />);
   fireEvent.click(screen.getByRole("button", { name: "Add facility" }));
-  expect(cards().map((item) => item.open)).toEqual([false, false, true]);
+  expect(cards().map((item) => item.getAttribute("aria-expanded") === "true")).toEqual([
+    false,
+    false,
+    true,
+  ]);
   fireEvent.click(screen.getByRole("button", { name: "Remove Facility 1" }));
-  expect(cards().map((item) => item.open)).toEqual([false, true]);
+  expect(cards().map((item) => item.getAttribute("aria-expanded") === "true")).toEqual([
+    false,
+    true,
+  ]);
 });
 
 it("moves focus to Add after the last row is removed and keeps it on a Remove button otherwise", () => {
