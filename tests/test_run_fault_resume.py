@@ -86,6 +86,10 @@ def main(argv: list[str]) -> int:
                 tools = _search_tools(out / "live")
                 for _ in range(searches):
                     assert tools.web_search("TransDigm issuer filing").startswith("<<<SEARCH ")
+            if delay := plan.get("fail_delay", 0):
+                import time
+
+                time.sleep(delay)
             raise RuntimeError(f"simulated outage on {{module_id}}")
         manifest = cpos.HandoffPlan.model_validate_json((out / "workflow.json").read_bytes())
         routes = list(manifest.layout.routes)
