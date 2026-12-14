@@ -1076,20 +1076,18 @@ _LISTED = (
         "BRL",
     }
 )
-# A sign or code, not from the end of a word; a code may carry a glued scale (`EURm`, `USDmm`).
-_CCY_BODY = (
-    r"(?:(?<![A-Za-z])(?:(?i:USD\$|US\$)|(?-i:[A-Z]{1,3}\$))|\$|€|£"
-    rf"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP)|(?-i:{'|'.join(sorted(_LISTED - {'USD', 'EUR', 'GBP'}))}))"
-    r"(?:(?![A-Za-z])|(?=(?i:mm|bn|k|m)(?![A-Za-z]))))"
+# A currency mention is any currency-like token, whether or not the comparison reads it: a sign
+# (`$ € £ ¥`), a prefixed dollar (`US$`, `A$`), `USD`/`EUR`/`GBP` in any case, `RMB` and every
+# upper-case ISO 4217 code, word-like ones included. It is never taken from inside a longer word and
+# may carry a glued scale (`EURm`). A mention outside `_LISTED` can only cast doubt.
+_MENTION = re.compile(
+    r"(?P<w>(?<![A-Za-z])(?:(?i:USD\$|US\$)|[A-Z]{1,3}\$)|[$€£¥]"
+    r"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP)|(?-i:RMB|" + "|".join(sorted(ISO_4217)) + r"))"
+    r"(?=(?i:mm|bn|k|m)?(?![A-Za-z])))(?:(?i:mm|bn|k|m)(?![A-Za-z]))?"
 )
-_CCY_TOKEN = re.compile(_CCY_BODY)
-_CCY_LAST = re.compile(_CCY_BODY + r"\s?$")
-# A currency after a scaled amount is the amount's unless more words may follow it: a letter, a
-# digit, an opening bracket, a hyphen or dash, or a slash and a letter or sign (`486 million
-# EUR-hedged`, `EUR cash`, `EUR and`, `USD/EUR` are unknown; `EUR |`, `EUR**`, `EUR.` are read).
-_CCY_AFTER = re.compile(
-    rf"[ \t]*({_CCY_BODY})(?![ \t*_`]*(?:[A-Za-z0-9(\[{{\-\u2013\u2014]|/[A-Za-z$€£]))"
-)
+# What may stand right before a currency mention that is an amount's: the start, a space, an
+# opening bracket, quote or emphasis mark, a table bar, or `~ ≈ < > =`.
+_BEFORE_MENTION = "([{\"'\u201c\u2018*_`|~\u2248<>="
 
 
 def _ccy(written: str) -> str | None:
@@ -1107,21 +1105,27 @@ def _is_duration(text: str, end: int) -> bool:
 
 
 def _written_ccy(found: re.Match[str], base: str) -> str | None:
-    """The currency a figure is written with, to compare: before it (also before an opening
-    parenthesis, `EUR (486) million`), inside it, or after a scaled amount (`486 million USD`,
-    `(486) million USD`; not past a bracket that closes a phrase, `(of 486 million) EUR-hedged`)."""
-    first = (
-        found.start("open") if found["open"] else found.start("minus" if found["minus"] else "n")
-    )
-    before = _ends_at(_CCY_LAST, base, first) or _CCY_TOKEN.search(found["u1"] or found["u2"] or "")
-    if before is not None:
-        return _ccy(before[0])
-    if (found["close"] and not found["open"]) or _unit(
-        found["u1"] or found["u2"]
-    ) not in _SCALE_EXP:
-        return None
-    after = _CCY_AFTER.match(base, found.end())
-    return _ccy(after[1]) if after else None
+    """The currency a figure is written with, to compare: a mention right before it (`EUR 486
+    million`, `-EUR 486 million`, also before the brackets of `EUR (486) million`) when nothing
+    casts doubt on it, else one inside it (`486 USD million`). A mention that is glued to a word,
+    a slash, a sign or a dash, or that has another mention between it and the previous figure, bar
+    or line break, makes the currency unknown, as does a mention after the amount."""
+    first = found.start("open" if found["open"] and found["close"] else "n")
+    if found["minus"] and not (found["open"] and found["close"]):
+        first = found.start("minus")
+    gap = first - 1 if first and base[first - 1] in " \t" else first
+    run = gap
+    while run and base[run - 1] not in "|\n" and not base[run - 1].isdigit():
+        run -= 1
+    mentions = list(_MENTION.finditer(base, run, gap))
+    if mentions and mentions[-1].end() == gap:
+        lead = mentions[-1].start()
+        if lead and base[lead - 1] in "-\u2212":  # a minus counts as nothing before the mention
+            lead -= 1
+        glued = lead and not base[lead - 1].isspace() and base[lead - 1] not in _BEFORE_MENTION
+        return None if glued or len(mentions) > 1 else _ccy(mentions[-1]["w"])
+    inside = _MENTION.search(found["u1"] or found["u2"] or "")
+    return _ccy(inside["w"]) if inside else None
 
 
 def _unit(written: str | None) -> str | None:
@@ -1521,20 +1525,48 @@ def _raw_cells(row: str) -> list[str]:
     return re.split(r"(?<!\\)\|", inner)
 
 
-def _stated_ccys(text: str) -> set[str]:
-    """Every currency `text` names (`USD millions`, `$m`, `C$ millions`, `EURm tranche`); a bare
-    `$` beside one listed dollar code (`USD ($m)`) is that code."""
-    named = {c for m in _CCY_TOKEN.finditer(CODE.sub(" ", text)) if (c := _ccy(m[0])) is not None}
-    others = named - {"$"}
-    if len(others) == 1 and others <= _DOLLAR_SIGN:
-        named.discard("$")
-    return named
+_SCALE_WORDS = r"(?i:mm|bn|[mk]|(?:thousand|million|billion|trillion)s?)"
+_SCALE_AFTER = re.compile(rf"\s*(?:{_SCALE_WORDS}|\(\s*\$?\s*{_SCALE_WORDS}\s*\))")
 
 
-def _declared_ccy(text: str) -> str | None:
-    """The one currency a header or Unit cell states, none if it states two or a unit besides."""
-    named = _stated_ccys(text)
-    return next(iter(named)) if len(named) == 1 and not _find_unit_tokens(text) else None
+def _is_currency_and_scale(part: str, bare: bool) -> bool:
+    """`part` is just a currency mention and a scale (`USD millions`, `USDm`, `US$ (millions)`),
+    or, when `bare`, just the currency."""
+    part = part.strip(" *_`")
+    mention = _MENTION.match(part)
+    if mention is None:
+        return False
+    rest = part[mention.end() :]
+    glued = mention.end() > mention.end("w")
+    return _SCALE_AFTER.fullmatch(rest) is not None or (not rest and (glued or bare))
+
+
+def _declared_ccy(text: str, bare: bool = False) -> str | None:
+    """The currency a column heading or unit cell states: exactly one mention, and the whole text,
+    its last bracket or the part after its last comma just that currency and a scale. A listed
+    dollar code directly followed by its `$` scale (`USD ($m)`) is that code. Anything else is
+    unknown (`USD`, `Loans in USD`, `CAD-hedged debt ($m)`, `Non-USD ($m)`); a bare currency is
+    read only as a whole unit cell."""
+    text = CODE.sub(" ", text).strip(" *_`")
+    mentions = list(_MENTION.finditer(text))
+    if not mentions or _find_unit_tokens(text):
+        return None
+    code = _ccy(mentions[0]["w"])
+    dollar_scale = (
+        len(mentions) == 2
+        and code in _DOLLAR_SIGN
+        and _SCALE_AFTER.fullmatch(text[mentions[0].end() :].strip(" *_`")) is not None
+        and mentions[1]["w"] == "$"
+    )
+    if code is None or (len(mentions) != 1 and not dollar_scale):
+        return None
+    bracket = re.search(r"[(\[]([^()\[\]]*)[)\]]$", text)
+    parts = [text, text.rsplit(",", 1)[-1]] + ([bracket[1]] if bracket and not dollar_scale else [])
+    return (
+        code
+        if any(_is_currency_and_scale(p, bare and i == 0) for i, p in enumerate(parts))
+        else None
+    )
 
 
 def _row_unit_override(
@@ -1547,7 +1579,9 @@ def _row_unit_override(
     if not parts:
         return False, None, None, None
     joined = " ".join(parts)
-    return True, _declared_scale(joined), _declared_unit(joined), _declared_ccy(joined)
+    named = [part for part in parts if _MENTION.search(CODE.sub(" ", part))]
+    ccy = _declared_ccy(named[0], bare=True) if len(named) == 1 else None  # one cell names one
+    return True, _declared_scale(joined), _declared_unit(joined), ccy
 
 
 _NON_VALUE_HEADERS = frozenset(
@@ -1646,7 +1680,8 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
     figures = _figures(block[0])
     for line in block[2:]:
         has_row_unit, row_scale, row_unit, row_ccy = _row_unit_override(line, unit_cols)
-        named = _stated_ccys(line)  # another currency in the row makes the inferred one unknown
+        # any other currency mention in the row makes the inferred one unknown
+        named = [_ccy(m["w"]) for m in _MENTION.finditer(CODE.sub(" ", line))]
         for idx, cell_text in enumerate(_raw_cells(line)):
             inferred: tuple[str | None, str | None, str | None]
             if idx in non_value_cols:
@@ -1658,7 +1693,7 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
             else:
                 inferred = (None, None, None)
             scale, unit_inferred, ccy = inferred
-            if not all(_ccy_agree(ccy, other) for other in named):
+            if any(other is None or not _ccy_agree(ccy, other) for other in named):
                 ccy = None
             figures.extend(_attach_inferred(cell_text, scale, unit_inferred, ccy))
     return figures
@@ -1826,12 +1861,12 @@ def _written_amount(figure: _Figure) -> str:
     text = re.sub(r"[()]", "", figure.shown).strip()
     sign = text[:1] if text[:1] in "-\u2212" else ""
     text = text[len(sign) :].strip()
-    token = _CCY_TOKEN.search(text)
+    token = _MENTION.search(text)
     if token is None:
         space = "" if figure.ccy == "$" else " "
         return f"{sign}{figure.ccy}{space}{text}"
     if token.start() > 0:  # `486 USD million`: the currency goes before the number
-        text = f"{token[0]} {text[: token.start()]}{text[token.end() :]}"
+        text = f"{token['w']} {text[: token.start()]}{text[token.end() :]}"
     return sign + " ".join(text.split())
 
 

@@ -35,7 +35,6 @@ def issues(passage: str, table: str) -> tuple[str, ...]:
         column("USD millions", "486"),
         column("$m", "486"),
         with_unit("USD millions"),
-        column("Value", "486 million USD"),
         column("Value", "486 USD million"),
         column("Value", "US$486 million"),
     ],
@@ -151,25 +150,6 @@ def test_a_dollar_figure_is_refused_against_a_peso_header() -> None:
 
 
 # Fix round 1 (Neon review of d6afd2cb1)
-
-
-@pytest.mark.parametrize(
-    "passage",
-    [
-        "Revenue was (486) million EUR.",
-        "Net loss was (486)m EUR.",
-    ],
-)
-def test_a_currency_after_a_bracketed_scaled_figure_is_read(passage: str) -> None:
-    (issue,) = issues(passage, column("Value", "USD 486 million"))
-    assert "it holds that amount in USD." in issue
-    assert "(of" not in issue
-
-
-def test_a_held_cell_with_the_currency_after_a_bracketed_figure_is_read() -> None:
-    table = column("Value", "(486) million USD")
-    (issue,) = issues("Net loss was -EUR 486 million.", table)
-    assert "it holds that amount in USD." in issue
 
 
 @pytest.mark.parametrize(
@@ -326,6 +306,175 @@ DOLLAR_SIGN = [
 ]
 
 
+# Certain forms: `{c}` is the code, `{s}` its sign, `neg` a negative amount.
+CERTAIN = [
+    ("{c} 486 million", False),
+    ("{s}486 million", False),
+    ("{c} (486) million", True),
+    ("-{c} 486 million", True),
+    ("486 {c} million", False),
+    ("GBP 450 million / {c} 486 million", False),
+    ("{c} 486 million (GBP 450 million)", False),
+    ("GBP 450 million or {c} 486 million", False),
+]
+SIGNS = {"USD": "$", "EUR": "€"}
+OTHER = {"USD": "EUR", "EUR": "USD"}
+
+
+def refusals(passage: str, table: str) -> list[str]:
+    """The refusals over currency only; other checks (brackets) are not this map's."""
+    return [i for i in issues(passage, table) if "it holds that amount in" in i]
+
+
+def written(template: str, code: str) -> str:
+    return template.format(c=code, s=SIGNS[code])
+
+
+def neutral_table(code: str, neg: bool) -> str:
+    cell = f"{'-' if neg else ''}{code} 486 million"
+    return f"| ID | Value |\n| --- | --- |\n| R0 | {cell} |\n| R1 | GBP 450 million |"
+
+
+def neutral_sentence(code: str, neg: bool) -> str:
+    return f"{'Net loss was -' if neg else 'Revenue was '}{code} 486 million."
+
+
+@pytest.mark.parametrize(("template", "neg"), CERTAIN)
+@pytest.mark.parametrize("code", ["USD", "EUR"])
+def test_map_a_certain_form_in_a_sentence_is_refused_only_against_the_other_currency(
+    template: str, neg: bool, code: str
+) -> None:
+    sentence = f"{'Net loss was ' if neg else 'Revenue was '}{written(template, code)}."
+    assert refusals(sentence, neutral_table(code, neg)) == []
+    (issue,) = refusals(sentence, neutral_table(OTHER[code], neg))
+    assert f"it holds that amount in {OTHER[code]}." in issue
+
+
+@pytest.mark.parametrize(("template", "neg"), CERTAIN)
+@pytest.mark.parametrize("code", ["USD", "EUR"])
+@pytest.mark.parametrize("emphasis", ["", "**"])
+def test_map_a_certain_form_in_a_cell_is_refused_only_against_the_other_currency(
+    template: str, neg: bool, code: str, emphasis: str
+) -> None:
+    cell = f"{emphasis}{written(template, code)}{emphasis}"
+    table = f"| ID | Value |\n| --- | --- |\n| R0 | {cell} |"
+    named = "$" if "{s}" in template and code == "USD" else code
+    assert refusals(neutral_sentence(code, neg), table) == []
+    (issue,) = refusals(neutral_sentence(OTHER[code], neg), table)
+    assert f"it holds that amount in {named}." in issue
+
+
+UNKNOWN_BEFORE = [
+    "EUR/USD",
+    "EUR / USD",
+    "EUR or USD",
+    "EUR & USD",
+    "USD + EUR",
+    "USD+EUR",
+    "GBP, USD, and EUR",
+    "USD and/or EUR",
+    "USD vs. EUR",
+    "TRY / EUR",
+    "RMB and USD",
+    "\u00a5 / $",
+    "non-EUR",
+    "non\u2013EUR",
+    "USD-EUR",
+]
+UNKNOWN = [f"{x} 486 million" for x in UNKNOWN_BEFORE] + [
+    f"486 million {x}" for x in ("EUR", "EUR / USD", "EUR-hedged", "CAD$-hedged")
+]
+UNKNOWN.append("denominated in EUR (486 million is in USD)")
+
+
+@pytest.mark.parametrize("form", UNKNOWN)
+@pytest.mark.parametrize("code", ["USD", "EUR"])
+def test_map_an_unknown_form_is_never_refused_over_currency(form: str, code: str) -> None:
+    tables = [neutral_table(code, False), column(f"{code} millions", "486")]
+    for table in tables:
+        assert refusals(f"Revenue was {form}.", table) == []
+    sentence = neutral_sentence(code, False)
+    assert refusals(sentence, column("Value", form)) == []
+    assert refusals(sentence, column("Value", f"**{form}**")) == []
+
+
+CERTAIN_HEADINGS = ["{c} millions", "{c}m", "Debt ({c} m)", "Revenue, {c} millions", "**{c} m**"]
+USD_HEADINGS = ["US$ (millions)", "$m", "USD ($m)", "Revenue, USD ($m)"]
+UNKNOWN_HEADINGS = [
+    "Loans in USD",
+    "FX hedge (EUR)",
+    "Converted from EUR (millions)",
+    "USD notes, millions",
+    "CAD-hedged debt ($m)",
+    "Hedged to EUR (millions)",
+    "Debt (hedged to EUR millions)",
+    "Non-USD debt ($m)",
+    "Non-USD ($m)",
+    "AUD notes ($m)",
+    "Debt not in USD",
+    "Change in USD",
+    "TRY / EUR millions",
+    "RMB and USD millions",
+    "Non\u2013USD (millions)",
+    "USD\u2013hedged (millions)",
+]
+AS_HEADING = [column, lambda unit, cell="486": with_unit(unit, cell)]
+
+
+@pytest.mark.parametrize("make", AS_HEADING)
+@pytest.mark.parametrize("code", ["USD", "EUR"])
+@pytest.mark.parametrize("template", CERTAIN_HEADINGS)
+def test_map_a_heading_that_is_just_a_currency_and_a_scale_is_certain(
+    make,
+    template: str,
+    code: str,  # type: ignore[no-untyped-def]
+) -> None:
+    table = make(template.format(c=code), "486")
+    assert issues(f"Revenue was {code} 486 million.", table) == ()
+    (issue,) = issues(f"Revenue was {OTHER[code]} 486 million.", table)
+    assert f"it holds that amount in {code}." in issue
+
+
+@pytest.mark.parametrize("make", AS_HEADING)
+@pytest.mark.parametrize("heading", USD_HEADINGS)
+def test_map_a_usd_heading_is_certain(make, heading: str) -> None:  # type: ignore[no-untyped-def]
+    table = make(heading, "486")
+    assert issues("Revenue was $486 million.", table) == ()
+    (issue,) = issues("Revenue was EUR 486 million.", table)
+    assert "it holds that amount in " in issue
+
+
+@pytest.mark.parametrize("make", AS_HEADING)
+@pytest.mark.parametrize("code", ["USD", "EUR"])
+@pytest.mark.parametrize("heading", UNKNOWN_HEADINGS)
+def test_map_any_other_heading_is_unknown(make, heading: str, code: str) -> None:  # type: ignore[no-untyped-def]
+    assert issues(f"Revenue was {code} 486 million.", make(heading, "486")) == ()
+
+
+def test_map_a_bare_currency_is_a_unit_cell_but_not_a_heading() -> None:
+    (issue,) = issues(REVENUE, with_unit("USD"))
+    assert "it holds that amount in USD." in issue
+    assert issues(REVENUE, column("USD", "486")) == ()
+
+
+def test_map_several_unit_cells_are_used_only_when_one_names_a_currency() -> None:
+    head = "| ID | Value | Unit | Scale |\n| --- | --- | --- | --- |\n"
+    (issue,) = issues(REVENUE, head + "| R0 | 486 | USD | millions |")
+    assert "it holds that amount in USD." in issue
+    assert issues(REVENUE, head + "| R0 | 486 | USD | EUR millions |") == ()
+
+
+@pytest.mark.parametrize(("template", "neg"), [c for c in CERTAIN if "GBP" not in c[0]])
+def test_map_a_key_figure_and_a_lead_hold_a_certain_form(template: str, neg: bool) -> None:
+    wrong, right = written(template, "EUR"), written(template, "USD")
+    held = f"| Revenue | {right} |"
+    assert len(key_figures(wrong, held)) == 1
+    assert key_figures(right, held) == ()
+    (issue,) = lead_issues("CP-5", lead_doc(f"Revenue reached {wrong}.", f"Revenue was {right}."))
+    assert "each figure in the lead must match" in issue
+    assert lead_issues("CP-5", lead_doc(f"Revenue reached {right}.", f"Revenue was {right}.")) == ()
+
+
 @pytest.mark.parametrize("code", LISTED)
 def test_every_listed_currency_is_compared(code: str) -> None:
     other = "USD" if code == "EUR" else "EUR"
@@ -341,122 +490,8 @@ def test_a_bare_dollar_agrees_with_every_dollar_code_both_ways(code: str) -> Non
     assert issues(f"Revenue was {code} 486 million.", column("$m", "486")) == ()
 
 
-SHAPES = ["USD 486 million", "486 million USD", "486 USD million", "(486) million USD"]
-
-
-def sentence_for(shape: str) -> str:
-    if shape.startswith("("):
-        return "Net loss was -{} 486 million."
-    return "Revenue was {} 486 million."
-
-
-def split_cell(held: str, bare: bool = False) -> str:
-    return column("USDm" if bare else "Value", held)
-
-
-def bold_cell(held: str, bare: bool = False) -> str:
-    return column("USDm" if bare else "Value", f"**{held}**")
-
-
-def key_row(held: str) -> str:
-    return f"| Revenue | {held} | FY24 | Filing |"
-
-
-def lead_paragraph(held: str) -> str:
-    return f"Revenue was {held}."
-
-
-@pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("make", [split_cell, bold_cell])
-def test_matrix_a_cell_holds_its_written_currency(shape: str, make) -> None:  # type: ignore[no-untyped-def]
-    table = make(shape)
-    text = sentence_for(shape)
-    (issue,) = issues(text.format("EUR"), table)
-    assert "it holds that amount in USD." in issue
-    assert issues(text.format("USD"), table) == ()
-
-
-@pytest.mark.parametrize("make", [split_cell, bold_cell])
-def test_matrix_a_bare_cell_takes_its_header_currency(make) -> None:  # type: ignore[no-untyped-def]
-    table = make("486", bare=True)
-    (issue,) = issues(REVENUE, table)
-    assert "it holds that amount in USD." in issue
-    assert issues("Revenue was USD 486 million.", table) == ()
-
-
-@pytest.mark.parametrize("shape", SHAPES)
-def test_matrix_an_unsplit_cp1_row_holds_its_written_currency(shape: str) -> None:
-    negative = shape.startswith("(")
-    wrong, right = (
-        ("-EUR 486 million", "-USD 486 million")
-        if negative
-        else (
-            "EUR 486 million",
-            "USD 486 million",
-        )
-    )
-    assert len(key_figures(wrong, key_row(shape))) == 1
-    assert key_figures(right, key_row(shape)) == ()
-
-
-@pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("bold", [False, True])
-def test_matrix_a_lead_paragraph_holds_its_written_currency(shape: str, bold: bool) -> None:
-    held = f"**{shape}**" if bold else shape
-    negative = shape.startswith("(")
-    body = lead_paragraph(held)
-    wrong = "-EUR 486 million" if negative else "EUR 486 million"
-    right = "-USD 486 million" if negative else "USD 486 million"
-    (issue,) = lead_issues("CP-5", lead_doc(f"Revenue reached {wrong}.", body))
-    assert "each figure in the lead must match" in issue
-    assert lead_issues("CP-5", lead_doc(f"Revenue reached {right}.", body)) == ()
-
-
-# A bare 486 under a `USDm` header cannot occur in a lead paragraph (no header there), and
-# key_figures_issues reads no column headers, so a bare 486 is accepted there by design.
-def test_matrix_a_bare_key_figure_row_has_no_currency() -> None:
-    assert key_figures("EUR 486 million", key_row("486")) == ()
-
-
-@pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("bold", [False, True])
-def test_a_sentence_in_each_written_shape_is_compared(shape: str, bold: bool) -> None:
-    def written(code: str) -> str:
-        text = shape.replace("USD", code)
-        return f"**{text}**" if bold else text
-
-    prefix = "Net loss was -" if shape.startswith("(") else "Revenue was "
-    table = column("Value", "USD 486 million")
-    if shape.startswith("("):
-        table = column("Value", "(486) million USD")
-    (issue,) = issues(f"{prefix}{written('EUR')}.", table)
-    assert "it holds that amount in USD." in issue
-    assert issues(f"{prefix}{written('USD')}.", table) == ()
-
-
-@pytest.mark.parametrize(
-    "passage",
-    [
-        "Revenue was 486 million EUR-hedged.",
-        "Revenue was 486 million EUR cash.",
-        "Revenue was 486 million EUR and more.",
-        "Revenue was 486 million USD/EUR.",
-        "Revenue was 486 million EUR (hedged).",
-    ],
-)
-def test_a_currency_with_more_words_after_it_stays_unknown(passage: str) -> None:
-    assert issues(passage, column("Value", "USD 486 million")) == ()
-
-
-@pytest.mark.parametrize(
-    "passage",
-    [
-        "Revenue was 486 million EUR.",
-        "Revenue was 486 million EUR",
-    ],
-)
-def test_a_currency_ending_the_amount_is_read(passage: str) -> None:
-    assert len(issues(passage, column("Value", "USD 486 million"))) == 1
+def test_a_bare_key_figure_row_has_no_currency() -> None:
+    assert key_figures("EUR 486 million", "| Revenue | 486 | FY24 | Filing |") == ()
 
 
 @pytest.mark.parametrize("text", ["TrancheA$486 million matured.", "Revenue was Aus$486 million."])
