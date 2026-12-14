@@ -39,6 +39,10 @@ _ADMISSION_CACHE_SIZE = 64
 _admission_cache: OrderedDict[str, dict[str, _CachedRecord]] = OrderedDict()
 
 
+class _LinkedStateError(OSError):
+    """A linked scheduler record makes the entire admission scan untrustworthy."""
+
+
 @dataclass(frozen=True)
 class AdmissionFilter:
     unfinished: frozenset[str]
@@ -78,21 +82,26 @@ def _state_token(layout: Layout) -> _StatToken:
     return _stat_token(info)
 
 
-def _record_tokens(state: Path) -> dict[str, _StatToken]:
-    tokens: dict[str, _StatToken] = {}
+def _record_stats(state: Path) -> dict[str, os.stat_result]:
+    records: dict[str, os.stat_result] = {}
     with os.scandir(state) as entries:
         for entry in entries:
             name = entry.name
-            if not name.endswith(".json") or name == runs._REGISTRY or name.startswith("."):
+            if (
+                not os.path.normcase(name).endswith(".json")
+                or name == runs._REGISTRY
+                or name.startswith(".")
+            ):
                 continue
-            info = entry.stat(follow_symlinks=False)
             if os.name == "nt":
                 # Windows DirEntry.stat can omit the file index needed to detect replacement.
                 info = (state / name).lstat()
+            else:
+                info = entry.stat(follow_symlinks=False)
             if _is_link(info):
-                raise OSError(f"{name} is a linked scheduler record")
-            tokens[name] = _stat_token(info)
-    return tokens
+                raise _LinkedStateError(f"{name} is a linked scheduler record")
+            records[name] = info
+    return records
 
 
 def _decode_record(raw: bytes) -> runs.Record:
@@ -115,7 +124,30 @@ def _decode_record(raw: bytes) -> runs.Record:
     return record
 
 
-def _refresh_record(path: Path, token: _StatToken, previous: _CachedRecord | None) -> _CachedRecord:
+def _same_record(path_info: os.stat_result, opened_info: os.stat_result) -> bool:
+    path_token = _stat_token(path_info)
+    opened_token = _stat_token(opened_info)
+    if os.name != "nt":
+        return path_token == opened_token
+    # On Windows lstat can report creation time where fstat reports change time.
+    return path_token[:4] == opened_token[:4] and getattr(
+        path_info, "st_birthtime_ns", None
+    ) == getattr(opened_info, "st_birthtime_ns", None)
+
+
+def _check_record_link(path: Path) -> None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if _is_link(info):
+        raise _LinkedStateError(f"{path.name} is a linked scheduler record")
+
+
+def _refresh_record(
+    path: Path, info: os.stat_result, previous: _CachedRecord | None
+) -> _CachedRecord:
+    token = _stat_token(info)
     if previous is not None and previous[0] == token:
         return previous
     if not stat.S_ISREG(token[0]):
@@ -125,11 +157,15 @@ def _refresh_record(path: Path, token: _StatToken, previous: _CachedRecord | Non
         if reader is None:
             raise OSError("scheduler record could not be opened")
         with reader:
+            opened = os.fstat(reader.fileno())
+            if not _same_record(info, opened):
+                raise OSError("scheduler record changed before reading")
             raw = reader.read()
-            if _stat_token(os.fstat(reader.fileno())) != token:
-                raise OSError("scheduler record changed during scan")
+            if _stat_token(os.fstat(reader.fileno())) != _stat_token(opened):
+                raise OSError("scheduler record changed during reading")
         record = _decode_record(raw)
     except OSError as error:
+        _check_record_link(path)
         _LOG.debug("scheduler record %s withheld: %s", path.name, error)
         # A transient read error must be retried even if the file metadata stays the same.
         return None, None, None
@@ -156,6 +192,29 @@ _EMPTY_ADMISSION = _admission_result({})
 _BLOCKED_ADMISSION = AdmissionFilter(frozenset(), frozenset(), "state-blocked", state_blocked=True)
 
 
+def _stable_records(
+    layout: Layout, before: _StatToken, previous: Mapping[str, _CachedRecord]
+) -> dict[str, _CachedRecord]:
+    state = layout.state
+    for _ in range(3):
+        try:
+            records = _record_stats(state)
+        except FileNotFoundError:
+            current = None
+        else:
+            current = {
+                name: _refresh_record(state / name, info, previous.get(name))
+                for name, info in records.items()
+            }
+        after = _state_token(layout)
+        if after[:2] != before[:2]:
+            raise OSError("scheduler state directory was replaced during scan")
+        if current is not None and after == before:
+            return current
+        before = after
+    raise OSError("scheduler state directory did not stabilize after three scans")
+
+
 def admitted_filter(layout: Layout) -> AdmissionFilter:
     """Scan scheduler metadata and reopen only new or changed run records."""
     state = layout.state
@@ -167,13 +226,7 @@ def admitted_filter(layout: Layout) -> AdmissionFilter:
                 _admission_cache.pop(str(state.resolve()), None)
                 return _EMPTY_ADMISSION
             key = str(state.resolve())
-            previous = _admission_cache.get(key, {})
-            current = {
-                name: _refresh_record(state / name, token, previous.get(name))
-                for name, token in _record_tokens(state).items()
-            }
-            if _state_token(layout) != before:
-                raise OSError("scheduler state directory changed during scan")
+            current = _stable_records(layout, before, _admission_cache.get(key, {}))
         except OSError as error:
             _LOG.debug("scheduler state blocked: %s", error)
             return _BLOCKED_ADMISSION

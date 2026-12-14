@@ -1,11 +1,13 @@
 """Admission uses scheduler state without reopening unchanged records."""
 
 import json
+import ntpath
 import os
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -144,6 +146,179 @@ def test_transient_read_failure_hides_only_its_run_and_retries(layout, monkeypat
     assert not admission.admitted_filter(layout).is_hidden("run-a")
 
 
+@pytest.mark.parametrize("changes_during_read", [False, True])
+def test_windows_admission_compares_descriptor_change_times_only_to_each_other(
+    layout, monkeypatch, changes_during_read
+):
+    runs.save(layout, runs.Record("run-a", "full", "run-a", "finished", ""))
+    path = layout.state / "run-a.json"
+    path_info = path.lstat()
+    birthtime = path_info.st_ctime_ns
+    common = {
+        "st_mode": path_info.st_mode,
+        "st_ino": path_info.st_ino,
+        "st_size": path_info.st_size,
+        "st_mtime_ns": path_info.st_mtime_ns,
+        "st_birthtime_ns": birthtime,
+    }
+    real_lstat = Path.lstat
+    descriptor_times = iter((birthtime + 1, birthtime + 1 + changes_during_read))
+
+    def lstat(candidate):
+        if candidate == path:
+            return SimpleNamespace(**common, st_ctime_ns=birthtime)
+        return real_lstat(candidate)
+
+    def fstat(_fd):
+        return SimpleNamespace(**common, st_ctime_ns=next(descriptor_times))
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    monkeypatch.setattr(
+        admission,
+        "os",
+        SimpleNamespace(name="nt", path=ntpath, scandir=os.scandir, fdopen=os.fdopen, fstat=fstat),
+    )
+    result = admission.admitted_filter(layout)
+
+    assert not result.state_blocked
+    assert result.is_hidden("run-a") == changes_during_read
+    assert result.unreadable_stems == ({"run-a"} if changes_during_read else set())
+
+
+def test_windows_scan_matches_uppercase_json_extension(layout, monkeypatch):
+    path = layout.state / "run-a.json"
+    runs.save(layout, runs.Record("run-a", "full", "run-a", "queued", ""))
+    path.rename(path.with_suffix(".JSON"))
+    for name in ("issuers.json", ".ignored.JSON"):
+        (layout.state / name).write_text("{", encoding="utf-8")
+    monkeypatch.setattr(
+        admission,
+        "os",
+        SimpleNamespace(
+            name="nt", path=ntpath, scandir=os.scandir, fdopen=os.fdopen, fstat=os.fstat
+        ),
+    )
+
+    result = admission.admitted_filter(layout)
+    assert result.unfinished == {"run-a"}
+    assert not result.unreadable_stems
+
+
+def test_admission_retries_concurrent_scheduler_saves(layout, monkeypatch):
+    finished = [f"finished-{index}" for index in range(50)]
+    for name in finished:
+        runs.save(layout, runs.Record(name, "full", name, "finished", ""))
+    real_stats = admission._record_stats
+    with ThreadPoolExecutor(max_workers=1) as writer:
+        for index in range(50):
+            saved = False
+            record = runs.Record("live-run", "full", "live-run", "running", str(index))
+
+            def stats_with_save(state, record=record):
+                nonlocal saved
+                stats = real_stats(state)
+                if not saved:
+                    writer.submit(runs.save, layout, record).result(timeout=5)
+                    saved = True
+                return stats
+
+            monkeypatch.setattr(admission, "_record_stats", stats_with_save)
+            result = admission.admitted_filter(layout)
+            assert not result.state_blocked
+            assert result.unfinished == {"live-run"}
+            assert all(not result.is_hidden(name) for name in finished)
+
+
+def test_admission_retries_record_deleted_during_stat(layout, monkeypatch):
+    for name in ("retained", "removed"):
+        runs.save(layout, runs.Record(name, "full", name, "finished", ""))
+    real_stats = admission._record_stats
+    removed = layout.state / "removed.json"
+    once = True
+
+    def stats_with_deletion(state):
+        nonlocal once
+        if once:
+            once = False
+            removed.unlink()
+            removed.lstat()
+        return real_stats(state)
+
+    monkeypatch.setattr(admission, "_record_stats", stats_with_deletion)
+
+    result = admission.admitted_filter(layout)
+    assert not result.state_blocked
+    assert not result.is_hidden("retained")
+    assert not result.unreadable_stems
+
+
+@pytest.mark.parametrize(("replaced", "expected_scans"), [(True, 1), (False, 3)])
+def test_admission_blocks_replaced_or_continuously_changing_state(
+    layout, monkeypatch, replaced, expected_scans
+):
+    real_stats = admission._record_stats
+    scans = 0
+
+    def stats_with_change(state):
+        nonlocal scans
+        stats = real_stats(state)
+        scans += 1
+        if replaced:
+            state.rename(state.with_name("retired"))
+            state.mkdir()
+        else:
+            before = state.stat()
+            os.utime(state, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+        return stats
+
+    monkeypatch.setattr(admission, "_record_stats", stats_with_change)
+
+    assert admission.admitted_filter(layout).state_blocked
+    assert scans == expected_scans
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_link_detected_after_open_failure_blocks_state(layout, monkeypatch, raises):
+    runs.save(layout, runs.Record("run-a", "full", "run-a", "finished", ""))
+    before = admission._state_token(layout)
+    target = layout.root / "target"
+    target.write_text("{}", encoding="utf-8")
+
+    def swapped_before_open(path):
+        path.unlink()
+        path.symlink_to(target)
+        if raises:
+            raise OSError("linked scheduler record")
+
+    monkeypatch.setattr(admission, "_open_regular_reader", swapped_before_open)
+    monkeypatch.setattr(admission, "_state_token", lambda _: before)
+
+    result = admission.admitted_filter(layout)
+    assert result.state_blocked
+    assert result.is_hidden("historical")
+
+
+def test_admission_cache_evicts_the_least_recently_used_workspace(tmp_path, opened_records):
+    admission.clear_admission_cache()
+    layouts = [
+        Layout(tmp_path / str(index)) for index in range(admission._ADMISSION_CACHE_SIZE + 1)
+    ]
+    for index, workspace in enumerate(layouts):
+        workspace.state.mkdir(parents=True)
+        name = f"run-{index}"
+        runs.save(workspace, runs.Record(name, "full", name, "finished", ""))
+    for workspace in layouts[:-1]:
+        admission.admitted_filter(workspace)
+    admission.admitted_filter(layouts[0])
+    admission.admitted_filter(layouts[-1])
+
+    admission.admitted_filter(layouts[0])
+    admission.admitted_filter(layouts[1])
+
+    assert opened_records["run-0.json"] == 1
+    assert opened_records["run-1.json"] == 2
+
+
 def test_missing_state_and_nonregular_record(layout, opened_records):
     empty = admission.admitted_filter(layout)
     layout.state.rmdir()
@@ -194,11 +369,13 @@ def test_preview_keeps_snapshot_and_downloads_but_excludes_library_db(tmp_path):
     engine = tmp_path / "engine"
     run = engine / "runs/case"
     library = engine / "library"
-    for folder in (run / "inputs", run / "deliveries", library / "downloads"):
+    nested = Path("downloads/library.db-replay/CP-1.md")
+    for folder in (run / "inputs", run / "deliveries", (library / nested).parent):
         folder.mkdir(parents=True)
     (run / "workflow.json").write_text("{}", encoding="utf-8")
     (library / "data.js").write_text("original publication", encoding="utf-8")
     (library / "downloads/handoff.md").write_text("retained handoff", encoding="utf-8")
+    (library / nested).write_text("retained analysis", encoding="utf-8")
     databases = ("library.db", "library.db-wal", "library.db-shm", "library.db-journal")
     for filename in databases:
         (library / filename).write_bytes(b"publication bytes")
@@ -215,4 +392,5 @@ def test_preview_keeps_snapshot_and_downloads_but_excludes_library_db(tmp_path):
         f"window.CREDIT_OS_DATA={json.dumps(data)};\n"
     )
     assert (staged / "downloads/handoff.md").read_text(encoding="utf-8") == "retained handoff"
+    assert (staged / nested).read_text(encoding="utf-8") == "retained analysis"
     assert all((library / filename).read_bytes() == b"publication bytes" for filename in databases)

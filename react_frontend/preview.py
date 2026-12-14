@@ -239,9 +239,14 @@ def stage(engine: Path, snapshot_file: Path, run: str, root: Path) -> None:
     for name in ("inputs", "deliveries"):
         shutil.copytree(original / name, copied / name, symlinks=True)
     library = root / "_engine" / "library"
-    shutil.copytree(
-        engine / "library", library, symlinks=True, ignore=shutil.ignore_patterns("library.db*")
-    )
+    source_library = engine / "library"
+    library_root = source_library.resolve()
+    ignore_database = shutil.ignore_patterns("library.db*")
+
+    def ignore_root_database(source: str, names: list[str]) -> set[str]:
+        return ignore_database(source, names) if Path(source).resolve() == library_root else set()
+
+    shutil.copytree(source_library, library, symlinks=True, ignore=ignore_root_database)
     # The supplied snapshot preserves the retained preview's admission notice and exact handoffs.
     _write_snapshot(library, json.dumps(snapshot, ensure_ascii=False))
 
