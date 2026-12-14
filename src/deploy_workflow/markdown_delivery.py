@@ -54,6 +54,8 @@ from deploy_vii.report_view import (
     build_index,
     pathways,
 )
+from deploy_workflow.audit_marker import AUDIT_MODULE, audit_markers, compaction_line
+from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.drawn_names import Names, table_texts
 from deploy_workflow.handoff_delivery import (
     CODE_OR_COMMENT,
@@ -1119,21 +1121,35 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
             raise ValueError(f"Changed handoff: {module_id}")
         require_issuer(request.run, layout.issuer_aliases, module_id, physical_lines(raw.decode()))
         module, source, meta, owner_lines[module_id] = _literal_view(module_id, raw)
+        words: tuple[str, ...] = ()
         if request.module_execution is not None:
             if module_id not in request.module_execution:
                 raise ValueError(f"module_execution: no execution named for {module_id}")
-            module = module.model_copy(
-                update={
-                    "limitations": (
-                        EXECUTION_WORDS[request.module_execution[module_id]],
-                        *module.limitations,
-                    )
-                }
-            )
+            words = (EXECUTION_WORDS[request.module_execution[module_id]],)
+        if module_id in request.module_compaction:
+            words = (*words, compaction_line(request.module_compaction[module_id]))
+        if words:
+            module = module.model_copy(update={"limitations": (*words, *module.limitations)})
         module_views.append(module)
         sources.append(source)
         metadata[module_id] = meta
         files[module_id + ".md"] = raw
+    audit_lines = physical_lines(files.get(f"{AUDIT_MODULE}.md", b"").decode())
+    tagged = hide_comments(audit_lines, AUDIT_MODULE, strip_inline=False)
+    visible = hide_comments(audit_lines, AUDIT_MODULE)
+    audit_lines = [
+        tag if tag.startswith("<!-- table-id: ") else line
+        for tag, line in zip(tagged, visible, strict=True)
+    ]
+    markers = audit_markers(
+        module_views,
+        module_names(request.run.pathway),
+        hide_fenced(audit_lines),
+    )
+    module_views = [
+        m.model_copy(update={"audit_marker": markers[m.module_id]}) if m.module_id in markers else m
+        for m in module_views
+    ]
     if request.changes is not None:
         pack = (base / request.changes.path).read_bytes()
         if hashlib.sha256(pack).hexdigest() != request.changes.sha256:

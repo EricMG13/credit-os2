@@ -85,6 +85,7 @@ from deploy_workflow.owners.cpos_periods import (
     period_tables,
 )
 from deploy_workflow.prose_checks import without_lead_lines
+from deploy_workflow.recommendation_review import review_handoffs
 
 _LOG = logging.getLogger(__name__)
 
@@ -619,6 +620,8 @@ class Snapshot:
     bridge_classifications: Mapping[str, _BridgeClassification] = field(default_factory=dict)
     # Each handoff's table cells, CP-1 first: what the writer numbers drawn names from (D216).
     handoff_names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    proposal_label: str = "proposed"
+    proposal_note: str = ""
 
     def cells(self) -> Sequence[SnapshotCell]:
         return tuple(cell for block in self.blocks for cell in block.cells)
@@ -2798,6 +2801,7 @@ def gather(run: SnapshotRun) -> Snapshot:
     state = _Run(run)
     state.bridge_classifications = _classify(state)
     blocks = tuple(_block(state, sheet, name, build) for sheet, name, build in _BLOCKS)
+    review = review_handoffs(run.handoffs, run.as_of)
     return Snapshot(
         issuer=run.issuer,
         as_of=run.as_of,
@@ -2825,6 +2829,8 @@ def gather(run: SnapshotRun) -> Snapshot:
             module: dn.table_texts(state.docs[module].lines)
             for module in sorted(state.docs, key=lambda module: module != "CP-1")
         },
+        proposal_label=review.label,
+        proposal_note=review.note,
     )
 
 
