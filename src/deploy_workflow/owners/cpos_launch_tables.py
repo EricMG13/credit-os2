@@ -78,6 +78,27 @@ MARKET_YIELD_RULE = (
     "When the source supplies no dated observation or only an assigned test date, write "
     "a gap for Yield and keep the source-reported figure in the analytical register.\n\n"
 )
+UNCONFIRMED_QUOTE_MODULES = frozenset({"CP-2H", "CP-3D", "CP-6"})
+UNCONFIRMED_QUOTE_RULE = (
+    "Unconfirmed quote contract R08 v1. A market quote is confirmed for an issuer instrument "
+    "only when the terms it states (a unique identifier, or enough of issuing entity, type or "
+    "seniority, currency, size, margin or coupon, and maturity) identify exactly one of the "
+    "issuer's own instruments in the supplied filings or debt documents, and those documents "
+    "explain any substantive difference. A shorthand name or trivial clerical slip does not "
+    "reject it. A name alone, bare terms such as maturity, or terms that fit more than one "
+    "instrument do not confirm it. Judge each quote on its own. Where Security selection is "
+    "supplied and confirms or rejects the quote, its finding decides. Treat an "
+    "unconfirmed quote as not supplied for the issuer: it supports no figure, rating, "
+    "comparison, label or conclusion about the issuer in any sentence, table, chart or "
+    "calculation, and calling it indicative does not change that. Write `Not supplied: "
+    "<reason>` in each required cell it leaves empty, and do not block the module for those "
+    "gaps alone. Keep it out of the method's registers, Chart data and Coverage data. List "
+    "unconfirmed quotes once, in an appendix table after the last register, under a heading "
+    "`Unconfirmed quotes` of the same level as the registers' headings, with the source's own "
+    "names, their written figures and why each is unconfirmed. Confirmed quotes stay, and so do "
+    "the peers', indices' and benchmarks' own quotes, audited fair values, contractual terms, "
+    "and ratings sourced from an agency or a filing.\n\n"
+)
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
 REFINANCING_PATH_HEADING = "Refinancing paths"
