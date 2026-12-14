@@ -496,9 +496,11 @@ FORECAST_ROWS_RULE = (
 FACILITY_TREATMENT_RULE = (
     f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. Every `facilities` row states `treatment` "
     "at `maturity`: `repaid` (that year, full year's interest), `refinanced` "
-    "(carried) or `expires` (`balance` 0, `undrawn` > 0). `undrawn` is the row's own CP-1 "
-    "undrawn amount, never the total, in the block's unit, else null. A `repaid` or `expires` "
-    "row's leaves liquidity at that year-end; all rows' then sum to at most `base.undrawn`. "
+    "(carried) or `expires` (`balance` 0). `undrawn` is the amount CP-1 gives as "
+    "available for that facility, after letters of credit and other limits, in the block's "
+    "unit; null if CP-1 gives none or `base.undrawn` does not count it. A `repaid` or "
+    "`expires` row's leaves liquidity at that year-end; those rows' sum to at most "
+    "`base.undrawn`. "
     "Omit such a row maturing before the forecast; if `base.debt` or `base.undrawn` still "
     "counts it, state that operand missing."
 )
