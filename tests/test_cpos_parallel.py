@@ -427,7 +427,7 @@ def _with_limitation(raw: bytes) -> bytes:
 def test_an_unrelated_module_may_repeat_a_limitation_and_a_reader_may_not(case, width):
     """CP-1A reads nothing but CP-0, so a limitation of CP-1 repeated in it is not a repeat of
     anything it reads (check 7 raises no issue). CP-1B reads CP-1 and the same line there is one."""
-    seven: dict[str, list[str]] = {}
+    seen: dict[str, list[str]] = {}
     lock = threading.Lock()
 
     def execute(task: HandoffTask) -> bytes:
@@ -435,16 +435,17 @@ def test_an_unrelated_module_may_repeat_a_limitation_and_a_reader_may_not(case, 
         return _with_limitation(raw) if task.module_id in ("CP-1", "CP-1A", "CP-1B") else raw
 
     def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
-        issues = [i for i in case.check(task, raw) if i.startswith("Prose check 7 ")]
+        issues = list(case.check(task, raw))  # the full list: nothing is filtered out
         with lock:
-            seven[task.module_id] = issues
-        return ()  # only check 7 is asked here; the edited answers need not pass the others
+            seen[task.module_id] = issues
+        return ()  # the issues are asserted below, not raised, so every module is checked
 
     case.run(f"repeat-{width}", execute, width, check)
-    assert seven["CP-1A"] == []
-    assert len(seven["CP-1B"]) == 1
-    assert "no limitation repeated within the run" in seven["CP-1B"][0]
-    assert seven["CP-1"] == []
+    assert seen["CP-1A"] == []
+    assert seen["CP-1"] == []
+    assert len(seen["CP-1B"]) == 1
+    assert seen["CP-1B"][0].startswith("Prose check 7 ")
+    assert "no limitation repeated within the run" in seen["CP-1B"][0]
 
 
 def test_ak6_serial_and_parallel_runs_retain_and_deliver_the_same_bytes(case):
@@ -1804,10 +1805,10 @@ def test_a_stopped_budget_releases_a_reserved_unsent_call(
 
 
 @pytest.mark.parametrize("width", [1, 2])
-def test_a_cap_stop_is_capped_at_every_width_with_the_same_modules_accepted(case, width):
+def test_a_cap_stop_is_capped_at_every_width(case, width):
     """Each call is billed 0.10 and holds 7.17 against a cap of 7.40: CP-0, CP-1 and CP-1A fit
     (0.20 spent + 7.17), CP-DR does not (0.30 + 7.17). At width 2 there is room
-    for one module at a time. Both runs stop as `capped`. CP-0, CP-1 and CP-1A are the modules
+    for one open hold at a time. Both runs stop as `capped`. CP-0, CP-1 and CP-1A are the modules
     accepted at width 1 only: with the cost gate gone, which modules are accepted before the cap
     depends on how the two modules' reservations interleave."""
     name = f"capped-{width}"
@@ -1844,7 +1845,8 @@ def test_a_second_turn_that_no_longer_fits_stops_the_run_at_the_cap(case, monkey
 
     def hook(adapter, module, index, good):
         budget = adapter.executor.budget
-        committed.append(budget.spent + budget.reserved)
+        with budget._lock:  # one hold, so spent and reserved are read together
+            committed.append(budget._spent() + budget._reserved())
         if module == "CP-1" and index == 0:
             if width == 2:
                 assert decided.wait(WAIT)
@@ -1896,7 +1898,7 @@ def test_admission_and_every_worker_share_the_budget_reloaded_before_dispatch(ca
     case.run(name, executor, 2)
     assert first == [(executor.budget, Decimal(12))]
     events = [(e["event"], e.get("module")) for e in read_events(case.root / name / EVENTS)]
-    assert ("module_started", "CP-1A") in events  # the cost gate no longer holds it back
+    assert events.index(("module_started", "CP-1A")) < events.index(("module_accepted", "CP-1"))
 
 
 @pytest.mark.parametrize("config", ["copilot-sol-medium", "copilot-opus-medium"])
@@ -1906,13 +1908,11 @@ def test_a_second_module_starts_whatever_the_route_would_cost(case, config):
     while CP-1 is unfinished: each call reserves under the cap on its own."""
     assert not hasattr(HandoffExecutor, "can_overlap")
     name = f"no-cost-gate-{config}"
-    started = threading.Event()
+    both_open = threading.Barrier(2, timeout=WAIT)
 
     def hook(adapter, module, index, good):
-        if module == "CP-1A":
-            started.set()
-        elif module == "CP-1" and index == 0:
-            assert started.wait(WAIT), "CP-1A did not start while CP-1 was unfinished"
+        if module in {"CP-1", "CP-1A"} and index == 0:
+            both_open.wait()  # fails unless both calls are open together
 
     adapter = Priced(case, hook)
     adapter.config_id = config
