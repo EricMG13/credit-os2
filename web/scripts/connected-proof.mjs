@@ -353,6 +353,11 @@ async function checkOverviewMobile(report, page, channel) {
   await page.setViewportSize(desktop);
 }
 
+export function openContextSection(page, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return page.getByRole("button", { name: new RegExp(`^${escaped}(?:\\s|$)`, "u") }).click();
+}
+
 async function approveRunInputs(page, paidPreview) {
   const current = page
     .getByRole("list", { name: "Steps in this run" })
@@ -371,7 +376,7 @@ async function approveRunInputs(page, paidPreview) {
   await page.getByRole("button", { name: "Continue to context", exact: true }).click();
   assert.match(await current.innerText(), /More context/u);
   // More context is an accordion of closed sections, one open at a time: open each before its fields.
-  const openSection = (name) => page.getByRole("heading", { level: 3, name, exact: true }).click();
+  const openSection = (name) => openContextSection(page, name);
   await openSection("For the research");
   await page
     .getByLabel(/Anything the analysis should know/u)
