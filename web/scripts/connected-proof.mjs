@@ -11,9 +11,15 @@ import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
+import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkMotionS5b } from "./motion-proof-s5b.mjs";
+import { checkMotionS7b } from "./motion-proof-s7b.mjs";
+import { checkNoReview, checkS7Review } from "./proof-s7-review.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
+import { checkMotionS13 } from "./motion-proof-s13.mjs";
+import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
+import { checkQaS8c } from "./qa-proof-s8c.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -110,10 +116,10 @@ if (runAsScript)
     }
   });
 
-async function startService(workspace) {
+async function startService(workspace, extraEnv = {}) {
   const child = spawn(python, ["-m", "proof.serve", "--root", workspace, "--port", "0"], {
     cwd: project,
-    env: { ...process.env, PYTHONPATH: path.join(project, "src") },
+    env: { ...process.env, ...extraEnv, PYTHONPATH: path.join(project, "src") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const lines = createInterface({ input: child.stdout });
@@ -577,9 +583,9 @@ async function checkOverviewTrace(report, page) {
 // Redo spec §5: Evidence has four tabs; handoffs, hashes, the run record and script checks are in
 // Audit, closed by default.
 async function openAudit(report) {
-  const records = report.locator("summary").filter({ hasText: /^Audit records$/u });
+  const records = report.getByRole("button", { name: /^Audit records$/u });
   await records.waitFor();
-  if (!(await records.evaluate((element) => element.parentElement.open))) await records.click();
+  if ((await records.getAttribute("aria-expanded")) === "false") await records.click();
 }
 
 async function openRunRecord(report) {
@@ -593,10 +599,7 @@ async function checkRecord(report, page, channel) {
   await nav.getByRole("link", { name: "Audit", exact: true }).click();
   await page.waitForURL((url) => url.hash === "#evidence/audit");
   const handoffs = report.getByRole("heading", { name: "Handoffs", exact: true });
-  await report
-    .locator("summary")
-    .filter({ hasText: /^Audit records$/u })
-    .waitFor();
+  await report.getByRole("button", { name: /^Audit records$/u }).waitFor();
   assert.equal(await handoffs.count(), 0, "Audit is closed by default");
   // C5-028/R4: wait for the actual run record, never accept the pending service-mode fallback.
   const loaded = response(page, /\/connected\/activity\/[^/]+$/u, "GET");
@@ -2083,7 +2086,7 @@ async function checkLedCall(report) {
 }
 
 async function checkFinishedReport(page, open, scriptRequests, channel, run) {
-  await open.click();
+  await checkNoReview(page, open);
   await page.waitForURL((url) => url.pathname === `/report/${run}`);
   await page.getByRole("heading", { name: "Overview" }).waitFor();
   assert.ok(
@@ -2552,6 +2555,45 @@ for (const [channel, brand, envName] of browserCases) {
     );
     s1Proofs.push(record);
   });
+  test(`${brand} S2 run toggle proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const { endpoint } = service;
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(endpoint);
+      const setupChannel = `${channel}-s2-setup`;
+      const run = await submit(page, setupChannel);
+      await waitForFinishedRun(page, endpoint, workspace, setupChannel, run);
+      await page.close();
+      const s2 = await checkMotionS2(context, { endpoint, run, artifacts, channel });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s2.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), run, s2 },
+          null,
+          2,
+        ) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
   async function expandingProof(slice, check) {
     const resources = new AsyncDisposableStack();
     try {
@@ -2598,6 +2640,63 @@ for (const [channel, brand, envName] of browserCases) {
   test(`${brand} S5b visuals and workbench expanding proof`, { timeout: 300000 }, () =>
     expandingProof("s5b", checkMotionS5b),
   );
+  test(`${brand} S7b toast and audit records exits proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      const { endpoint } = service;
+      await page.goto(endpoint);
+      const setupChannel = `${channel}-s7b-setup`;
+      const run = await submit(page, setupChannel);
+      await waitForFinishedRun(page, endpoint, workspace, setupChannel, run);
+      await page.close();
+      const s7b = await checkMotionS7b({ context, endpoint, run, artifacts, channel });
+      guard.assertOffline();
+      const record = { ...provenance, browser: brand, version: browser.version(), run, s7b };
+      await writeFile(
+        path.join(artifacts, `${channel}-s7b.json`),
+        JSON.stringify(record, null, 2) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} S7 to-review proof`, { timeout: 300000 }, async () => {
+    await using resources = new AsyncDisposableStack();
+    const workspace = await mkdtemp(path.join("/tmp", "coc-"));
+    resources.defer(() => rm(workspace, { recursive: true, force: true }));
+    const overlay = path.join(project, "proof", "handoffs-s7-review.json");
+    const service = await startService(workspace, { CREDIT_OS_PROOF_HANDOFF_OVERLAY: overlay });
+    resources.defer(() => service.stop());
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const guard = await installOfflineGuard(context);
+    const page = await context.newPage();
+    await page.goto(service.endpoint);
+    const run = await submit(page, `${channel}-s7`);
+    await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s7`, run);
+    const rec = await checkS7Review(context, service.endpoint, run, `${artifacts}/${channel}`);
+    guard.assertOffline();
+    await writeFile(path.join(artifacts, `${channel}-s7.json`), JSON.stringify({ run, rec }));
+  });
   test(`${brand} QA S8a status and call proof`, { timeout: 300000 }, async () => {
     const resources = new AsyncDisposableStack();
     try {
@@ -2659,7 +2758,124 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  test(`${brand} QA S8b delivery proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const variant = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coh-"),
+      );
+      resources.defer(() => rm(variant, { recursive: true, force: true }));
+      await writeS8bVariant(project, variant);
+      process.env.CREDIT_OS_PROOF_HANDOFFS = variant;
+      resources.defer(() => delete process.env.CREDIT_OS_PROOF_HANDOFFS);
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block", deviceScaleFactor: 2 });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(service.endpoint);
+      const run = await submit(page, `${channel}-qa-s8b`);
+      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-qa-s8b`, run);
+      await page.close();
+      await checkQaS8b({
+        context,
+        browser,
+        endpoint: service.endpoint,
+        run,
+        artifacts,
+        channel,
+        project,
+      });
+      guard.assertOffline();
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} QA S8c delivered scope proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block", deviceScaleFactor: 2 });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(service.endpoint);
+      const run = await submit(page, `${channel}-qa-s8c`);
+      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-qa-s8c`, run);
+      await page.close();
+      await checkQaS8c({
+        context,
+        endpoint: service.endpoint,
+        workspace,
+        run,
+        artifacts,
+        channel,
+        base: process.env.QA_PROOF_BASE ?? "",
+      });
+      guard.assertOffline();
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
   test(`${brand} S16a cross-fade proof`, { timeout: 300000 }, () =>
     checkSignalS16a(() => launchBrowser(channel, envName), artifacts, channel),
   );
+  test(`${brand} S13 highlights proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(service.endpoint);
+      const run = await submit(page, `${channel}-s13`);
+      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s13`, run);
+      await page.close();
+      const s13 = await checkMotionS13({
+        context,
+        endpoint: service.endpoint,
+        run,
+        artifacts,
+        channel,
+      });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s13.json`),
+        JSON.stringify({ run, s13 }, null, 2) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
 }

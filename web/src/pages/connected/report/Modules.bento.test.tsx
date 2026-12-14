@@ -11,7 +11,7 @@ it("draws the slots as cards of their declared size in a bento grid", () => {
   // The grid is not a landmark: the module header is the only region of the module's name.
   expect(screen.getAllByRole("region", { name: "Rates, FX & hedging" })).toHaveLength(1);
   const chart = screen.getByRole("button", { name: "Expand Rate sensitivity" }).closest("section");
-  expect(chart).toHaveClass("col-span-8"); // chart: two cells wide
+  expect(chart).toHaveClass("col-span-12", "lg:col-span-6"); // chart: two cells wide on desktop
   expect(chart?.parentElement).toHaveClass("grid-cols-12");
 });
 
