@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -35,6 +36,15 @@ function DisclosureBody({
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(defaultOpen);
+  // A change of `open` resyncs the block without a remount, so nested panels and focus stay;
+  // closing it also collapses what was opened inside (`closes` keys the children).
+  const [seenOpen, setSeenOpen] = useState(defaultOpen);
+  const [closes, setCloses] = useState(0);
+  if (seenOpen !== defaultOpen) {
+    setSeenOpen(defaultOpen);
+    setExpanded(defaultOpen);
+    if (!defaultOpen) setCloses(closes + 1);
+  }
   const expandedRef = useRef(defaultOpen);
   const contentRef = useRef<HTMLDivElement>(null);
 
@@ -63,12 +73,16 @@ function DisclosureBody({
 
     // The inner panel removes hidden during beforematch, so Chromium can finish
     // ancestor reveal without dispatching on the outer panel. Open it in this event.
+    // Stopped here so this block's panel is not toggled twice; resent for a closed group above.
     const handleNestedMatch = (event: Event) => {
       event.stopPropagation();
       if (!expandedRef.current) {
         flushSync(() => {
           setExpanded(true);
         });
+      }
+      if (root.parentElement?.closest('[hidden="until-found"]')) {
+        root.dispatchEvent(new Event("beforematch", { bubbles: true }));
       }
     };
 
@@ -92,7 +106,7 @@ function DisclosureBody({
       }
     >
       <div ref={contentRef} className="mt-4 grid min-w-0 grid-cols-1 gap-4">
-        {children}
+        <Fragment key={closes}>{children}</Fragment>
       </div>
     </Expanding>
   );
@@ -120,13 +134,7 @@ export function Disclosure({
 
   return (
     <div id={id} ref={rootRef} tabIndex={-1} className="min-w-0 outline-none lg:col-span-12">
-      <DisclosureBody
-        key={String(open)}
-        rootRef={rootRef}
-        title={title}
-        hint={hint}
-        defaultOpen={open}
-      >
+      <DisclosureBody rootRef={rootRef} title={title} hint={hint} defaultOpen={open}>
         {children}
       </DisclosureBody>
     </div>

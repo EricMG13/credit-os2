@@ -6,8 +6,10 @@ function makeFrames(rows) {
   return rows.map(([time, height, styleHeight]) => ({ time, height, styleHeight }));
 }
 
-// Real Edge 159 run-record L589 closing trace (4171 -> 0 px):
+// Reconstructed closing trace modelled on an Edge 159 run-record L589 run (4171 -> 0 px).
+// Only four timestamps and the end heights were captured:
 // t_f0 = 24.9 ms, t_firstStyle = 32.9 ms, t_lastInter = 234.0 ms, t_finish = 250.4 ms.
+// The other rows are synthetic (16.7 ms steps, round heights), not captured values.
 // Clocked from click (t = 0) this would measure 250.4 ms and fail 200 ± 3 * 16.7 = 50.1 ms;
 // clocked from transition start (32.9 ms) the duration is 217.5 ms.
 const runRecordL589 = makeFrames([
@@ -48,7 +50,7 @@ const historyModulesOpen = makeFrames([
   [250.5, 52, "auto"],
 ]);
 
-test("passes on the captured Edge 159 run-record L589 trace when clocked from transition start", () => {
+test("passes on the reconstructed Edge 159 run-record L589 trace when clocked from transition start", () => {
   assertHeightEnvelope(runRecordL589, 4171, 0, "auto");
 });
 

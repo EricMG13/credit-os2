@@ -162,3 +162,69 @@ it("resyncs the run record's open state while preserving its address anchor", ()
   expectClosed(triggerFor("Recorded file hashes"));
   expect(document.getElementById("evidence-record-run")).toBe(anchor);
 });
+
+it("keeps the nested panel and focus when the address flips open, and still follows it", () => {
+  const { rerender } = render(runRecord(false));
+  const outer = triggerFor("Show the run record");
+  fireEvent.click(outer);
+  const inner = triggerFor("Recorded file hashes");
+  fireEvent.click(inner);
+  inner.focus();
+  expectOpen(inner);
+
+  rerender(runRecord(true));
+
+  expect(triggerFor("Recorded file hashes")).toBe(inner);
+  expectOpen(inner);
+  expect(document.activeElement).toBe(inner);
+  expectOpen(triggerFor("Show the run record"));
+});
+
+it("opens and closes the block when the address flips, and keeps a hand toggle otherwise", () => {
+  const { rerender } = render(runRecord(false));
+  const outer = triggerFor("Show the run record");
+  expectClosed(outer);
+  rerender(runRecord(true));
+  expectOpen(triggerFor("Show the run record"));
+  rerender(runRecord(false));
+  expectClosed(triggerFor("Show the run record"));
+
+  fireEvent.click(triggerFor("Show the run record"));
+  rerender(runRecord(false));
+  expectOpen(triggerFor("Show the run record"));
+});
+
+it("opens a closed group around the block when find-in-page matches inside the block", () => {
+  render(<Expanding summary="Audit records">{runRecord()}</Expanding>);
+  const group = triggerFor("Audit records");
+  const outer = triggerFor("Show the run record");
+  const inner = triggerFor("Recorded file hashes");
+  expectClosed(group);
+
+  act(() => {
+    panelFor(inner).dispatchEvent(new Event("beforematch", { bubbles: true }));
+  });
+
+  expectOpen(inner);
+  expectOpen(outer);
+  expectOpen(group);
+});
+
+it("keeps an open group open when find-in-page matches a closed block inside it", () => {
+  render(
+    <Expanding summary="Audit records" defaultOpen>
+      {runRecord()}
+    </Expanding>,
+  );
+  const group = triggerFor("Audit records");
+  const outer = triggerFor("Show the run record");
+  expectOpen(group);
+  expectClosed(outer);
+
+  act(() => {
+    panelFor(outer).dispatchEvent(new Event("beforematch", { bubbles: true }));
+  });
+
+  expectOpen(outer);
+  expectOpen(group);
+});
