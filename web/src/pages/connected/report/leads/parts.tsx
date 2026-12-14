@@ -1188,6 +1188,8 @@ function LaneFigure({
   const pendingFocus = useRef<string | null>(null);
   const rowId = (index: number) => `${prefix}-row-${String(index)}`;
   const axis = lane.events.length >= AXIS_FROM;
+  // A lane too short to fold has no fold to keep open: forget it, so a longer lane returns closed.
+  if (lane.events.length < FOLD_FROM && datesOpen) setDatesOpen(false);
 
   useLayoutEffect(() => {
     const id = pendingFocus.current;

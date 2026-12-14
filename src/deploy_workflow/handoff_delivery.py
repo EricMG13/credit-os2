@@ -186,6 +186,8 @@ class DeliveryRequest(Contract):
     module_compaction: dict[str, int | None] = Field(
         default_factory=dict, exclude_if=lambda v: not v
     )
+    # Who wrote each delivered handoff (`handoff_writers`), named in the delivery's scope.
+    module_writer: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
     signal_authority_schema: str | None = Field(default=None, exclude_if=lambda v: v is None)
     signal_authority: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
     legacy_signal_origins: dict[str, LegacySignalOrigin] = Field(

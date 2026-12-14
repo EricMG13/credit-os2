@@ -864,3 +864,42 @@ it("colours the flow's left rule and the one-edge arrows by edge type", () => {
     "stroke-category-3",
   );
 });
+
+const manyPlaced = (count: number) =>
+  Array.from({ length: count }, (_, at) => {
+    const date = `2026-0${String(at + 1)}-15`;
+    return {
+      date,
+      precision: "day",
+      published: "",
+      event: `Event ${String(at + 1)}`,
+      status: "Scheduled — maturity",
+      relevance: "",
+      category: "Scheduled" as const,
+      from: Date.parse(`${date}T00:00:00Z`),
+      to: Date.parse(`${date}T00:00:00Z`),
+      line: 10 + at,
+    };
+  });
+
+it("brings the dated-rows fold back closed after the lane reloads below the fold and again above it", () => {
+  measured(1100);
+  const lane = (count: number) => (
+    <LaneTile
+      lane={{ state: "ready", events: manyPlaced(count), unplaced: [], line: 9 }}
+      span={12}
+      label="Refinancing dates"
+      title="Refinancing dates"
+      href={(line) => `#evidence/run/${String(line)}`}
+    />
+  );
+  const { rerender } = render(lane(5));
+  fireEvent.click(screen.getByRole("button", { name: "Show the other 2 dated rows" }));
+  rerender(lane(4));
+  expect(screen.queryByRole("button", { name: /dated rows$/ })).toBeNull();
+  rerender(lane(6));
+  expect(screen.getByRole("button", { name: "Show the other 3 dated rows" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+});
