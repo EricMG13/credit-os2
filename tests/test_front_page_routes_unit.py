@@ -130,7 +130,7 @@ def test_an_asset_is_read_from_the_start_time_list_only(tmp_path: Path) -> None:
         assert (status, body) == (200, SERVED["plain.js"])
         assert headers["Cache-Control"] == "no-store"  # a name with no hash is never immutable
         # a path that only ends like a listed name is not that name
-        status, body, _ = client.send("/aaaaaaaaaaaaaaplain.js", "GET")
+        status, body, _ = client.send("/aaaaaaaaaaaaplain.js", "GET")
         assert body != SERVED["plain.js"]
         (web / "front-assets" / "plain.js").unlink()  # gone after the start
         status, body, headers = client.send("/front-assets/plain.js", "GET")
