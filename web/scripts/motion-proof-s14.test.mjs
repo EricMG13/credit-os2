@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { withProofResources } from "./connected-proof.mjs";
-import { buildFixture, serveFixture, watchMount } from "./motion-proof-s14.mjs";
+import { buildFixture, rightInset, serveFixture, watchMount } from "./motion-proof-s14.mjs";
 
 const web = path.resolve(import.meta.dirname, "..");
 
@@ -397,5 +397,25 @@ test("watchMount keeps NativeAnimationExtended paused after synchronous startTim
         Reflect.deleteProperty(globalThis, name);
       }
     }
+  }
+});
+
+test("rightInset reads every CSS number serialisation of the right edge and still rejects malformed values", () => {
+  assert.equal(rightInset("none"), 0);
+  assert.equal(rightInset("inset(0% 100% 0% 0%)"), 100);
+  assert.equal(rightInset("inset(0% 42.5% 0% 0%)"), 42.5);
+  assert.equal(rightInset("inset(0% 3.33521e-05% 0% 0%)"), 3.33521e-5);
+  assert.equal(rightInset("inset(0% 1E+2% 0% 0%)"), 100);
+  for (const bad of [
+    "inset(0% e-05% 0% 0%)",
+    "inset(0% 3.3e% 0% 0%)",
+    "inset(0% 12px 0% 0%)",
+    "inset(0% -5% 0% 0%)",
+    "inset(0% NaN% 0% 0%)",
+    "inset(0% 5% 3% 0%)",
+    "circle(50%)",
+    "",
+  ]) {
+    assert.throws(() => rightInset(bad), assert.AssertionError, bad);
   }
 });

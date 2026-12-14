@@ -257,13 +257,14 @@ const shown = { opacity: "1", transform: "none", clipPath: "none" };
 const fullyDrawn = ({ opacity, transform, clipPath }) => ({ opacity, transform, clipPath });
 const uncut = (frame) => assert.deepEqual(fullyDrawn(frame), shown);
 
-function rightInset(clipPath) {
+export function rightInset(clipPath) {
   if (clipPath === "none") return 0;
   const match = /^inset\(([^)]+)\)$/u.exec(clipPath);
   assert.ok(match, `expected a right-edge inset, got ${clipPath}`);
   const [top, right = top, bottom = top, left = right] = match[1].split(" ");
   assert.deepEqual([top, bottom, left].map(parseFloat), [0, 0, 0], "only the right edge clips");
-  assert.match(right, /^\d+(?:\.\d+)?%$/u);
+  // CSS serialises a small number in scientific notation (Edge: "3.33521e-05%").
+  assert.match(right, /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%$/iu);
   return parseFloat(right);
 }
 
