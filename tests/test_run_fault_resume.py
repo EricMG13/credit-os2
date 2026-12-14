@@ -420,6 +420,8 @@ def test_chained_resume_preserves_cap_ceiling_and_finishes(
 def test_budget_math_gpt_tight_cap_legacy_and_claude_and_custom(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # They test resuming a run made one module at a time.
+    monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, "1")
     launcher = _write_test_launcher(root)
     calls_log = root / "budget_calls.log"
     scheduler = Scheduler(settings(root, launcher=(sys.executable, launcher)))
