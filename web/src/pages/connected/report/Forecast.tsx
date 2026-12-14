@@ -415,7 +415,7 @@ function CaseTile({
       {missing ? (
         <MissingValue subject={title} reason="not in this run" evidenceHref={evidenceHref} />
       ) : (
-        <p className="max-w-prose text-small text-text-secondary">
+        <p className="max-w-prose text-small text-text-small-strong">
           Choose a case to see these figures.
         </p>
       )}
@@ -911,7 +911,7 @@ export function ForwardForecast({
           <PeriodControl periods={periods} value={kind} onChange={setChosenKind} />
           {replay && (
             <div data-trace-item className="flex items-center gap-2">
-              <span className="text-small text-text-secondary">Test preview calculation</span>
+              <span className="text-small text-text-small-strong">Test preview calculation</span>
               <PublishedSource
                 name="Forecast handoff calculation"
                 href={href(replay.calculationLine)}

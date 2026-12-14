@@ -555,9 +555,8 @@ def _module_counts(
     counts["S2_required_upstreams_missing_from_basis"] = carry or {}
     counts["S2_testable"] = carry is not None
     paths = reader.entries(response_path.parent)
-    counts["S3_method_checks"] = _s3_counts(
-        reader, [path for path in paths if path.name.endswith(".method-checks.json")]
-    )
+    own_checks = response_path.with_name(response_path.name.split(".")[0] + ".method-checks.json")
+    counts["S3_method_checks"] = _s3_counts(reader, [path for path in paths if path == own_checks])
     counts["S4_compaction_or_near_limit_events"] += sum(
         path.name.endswith(".compaction.json") for path in paths
     )

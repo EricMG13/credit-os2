@@ -12,6 +12,8 @@ export interface StatusChipProps {
   count?: number;
   /** Makes the chip a button, e.g. to open the pane on its gaps. */
   onPress?: () => void;
+  /** Extra utility classes on the pill, e.g. to allow wrapping inside table cells. */
+  className?: string;
 }
 
 // Written out in full: Tailwind scans literal class names.
@@ -40,7 +42,13 @@ const PRESSABLE =
   "cursor-pointer outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2";
 
 /** A pastel pill that always keeps its word. */
-export function StatusChip({ role, children, count, onPress }: StatusChipProps): ReactElement {
+export function StatusChip({
+  role,
+  children,
+  count,
+  onPress,
+  className: extra,
+}: StatusChipProps): ReactElement {
   const classes = role === null ? undefined : ROLE_CLASSES[role];
   const content = (
     <>
@@ -51,7 +59,7 @@ export function StatusChip({ role, children, count, onPress }: StatusChipProps):
       {count !== undefined && <span>{count}</span>}
     </>
   );
-  const className = cx(BASE, classes?.chip ?? OUTLINE, onPress !== undefined && PRESSABLE);
+  const className = cx(BASE, classes?.chip ?? OUTLINE, onPress !== undefined && PRESSABLE, extra);
   const dataRole = role ?? "outline";
   return onPress === undefined ? (
     <span data-role={dataRole} className={className}>
