@@ -25,10 +25,13 @@ _EDGE = re.compile(r"^(?:[ ,;:!?]|\.(?!\d))+|[ .,;:!?]+$")  # `.5x` keeps its po
 _CELL = re.compile(r"(?<!\\)\|")
 _DIVIDER = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 # An amount alone in brackets is negative, so it is quoted with its bracket.
+_MONEY = r"(?:usd|eur|gbp|chf|jpy|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|cny|hkd|sgd|inr|brl|mxn|zar)"
 _AMOUNT = re.compile(
-    r"[-+~<>]?(?:[a-z]{0,3}[$€£¥]|usd|eur|gbp|chf|jpy|cad|aud)? ?"
-    r"\d[\d.,]*(?: ?(?:k|m|mn|bn|thousand|million|billion))?"
+    rf"[-+~<>]?(?:[a-z]{{0,3}}[$€£¥]|{_MONEY})? ?\d[\d.,]*"
+    r"(?: ?(?:k|mm?|mn|bn?|tn?|thousand|million|billion|trillion))?"
+    rf"(?: ?(?:%|x|bps?|pp|per ?cent|basis points|percentage points|[$€£¥]|{_MONEY}))?"
 )
+_CLOSES = re.compile(r"[^(\[]*[)\]]")  # a closing bracket without its opening one
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
 
@@ -58,9 +61,14 @@ def _flat(text: str) -> str:
 
 def _stands(part: str, text: str) -> bool:
     """Whether the passage stands in the text as whole words and figures, signs and units too."""
-    in_bracket = (part[0].isalpha() or " " in part) and not _AMOUNT.fullmatch(part)
-    before = r"(?<![^\s\0(\[])" if in_bracket else r"(?<![^\s\0])"
-    return bool(re.search(rf"{before}{re.escape(part)}(?=[.,;:!?)\]]*(?:[\s\0]|$))", text))
+    word, start = re.escape(part), r"(?<![^\s\0])"
+    if part[0].isalpha() and not _AMOUNT.fullmatch(part):
+        start = r"(?<![^\s\0(\[])"
+    elif " " in part and not _AMOUNT.fullmatch(part) and not _CLOSES.match(part):
+        # Up to three words that fill the brackets are a figure and its unit, so maybe negative.
+        fills = rf"(?!{word}[.,;:!?]*[)\]])" if part.count(" ") < 3 else ""
+        start = rf"(?:{start}|(?<=[(\[]){fills})"
+    return bool(re.search(rf"{start}{word}(?=[.,;:!?)\]]*(?:[\s\0]|$))", text))
 
 
 def _parts(quote: str) -> list[str]:
