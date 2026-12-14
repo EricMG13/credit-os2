@@ -174,6 +174,13 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
         findings = findings.replace(
             "\n## Calculations", f"\n{capital_structure()}\n## Calculations", 1
         )
+    front: tuple[str, ...] = BLOCKED_FRONT if blocked else ()
+    if not blocked and findings.startswith("---\n"):
+        # A proof variant's own front matter goes to the top of the handoff, above `# CP-n`.
+        head, closing, body = findings[4:].partition("\n---\n")
+        if closing:
+            findings = body
+            front = ("---", *head.splitlines(), "---")
     sources = [f"- {name} {digest}" for name, digest in context["sources"].items()]
     sources.extend(f"- {name} {entry['sha256']}" for name, entry in context["handoffs"].items())
     # A variant handoff directory (a browser proof's own) may add a module's source table.
@@ -182,7 +189,7 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
         sources.extend(("", table.read_text(encoding="utf-8").strip()))
     return "\n".join(
         [
-            *(BLOCKED_FRONT if blocked else ()),
+            *front,
             *(f"# {module}", "", "## Request", case, "", "## Sources", "", *sources, "", findings),
         ]
     )

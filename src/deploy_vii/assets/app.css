@@ -196,7 +196,7 @@ td.fig-cell{text-align:right;font-family:var(--rb-font-mono);font-weight:500;whi
 tr.row-subtotal th,tr.row-subtotal td{font-weight:600;border-top:1px solid var(--rb-rule)}
 tr.row-total th,tr.row-total td{font-weight:600;background:var(--rb-head);border-top:1px solid var(--rb-rule)}
 tr.row-memo th,tr.row-memo td{font-style:italic;color:var(--rb-ink-2)}
-.call-band[data-call-state=outside],.call-band[data-call-state=blocked]{border-bottom:3px dashed var(--rb-on-navy-2)}
+.call-band[data-call-state=outside],.call-band[data-call-state=blocked],.call-band[data-call-state=withheld]{border-bottom:3px dashed var(--rb-on-navy-2)}
 .call-note .chip{margin-right:var(--rb-s-2)}
 /* Charts (DS-05): token classes only; the shell never recolours a mark */
 .chart-figure{margin:0;padding:var(--rb-s-3) var(--rb-s-5);display:flex;flex-direction:column;gap:3px;min-width:0}
