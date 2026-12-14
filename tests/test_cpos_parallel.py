@@ -773,6 +773,7 @@ def test_a_second_interrupt_exits_without_waiting_for_the_calls_still_out(tmp_pa
     import os
     import signal
     import subprocess
+    import threading
 
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(("src", "apps/issuer-library", ".")))
     child = subprocess.Popen(
@@ -782,7 +783,12 @@ def test_a_second_interrupt_exits_without_waiting_for_the_calls_still_out(tmp_pa
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        # pytest may itself have been started with SIGINT ignored, which the child would inherit
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),  # noqa: PLW1509
     )
+    # a read that never returns fails (the pipe closes when the child is killed) instead of hanging
+    watchdog = threading.Timer(RUN, child.kill)
+    watchdog.start()
     try:
         assert [child.stdout.readline().strip() for _ in range(2)] == ["INFLIGHT", "INFLIGHT"]
         child.send_signal(signal.SIGINT)
@@ -793,6 +799,7 @@ def test_a_second_interrupt_exits_without_waiting_for_the_calls_still_out(tmp_pa
         assert child.wait(20) == -signal.SIGINT
         assert "KeyboardInterrupt" in child.stderr.read()
     finally:
+        watchdog.cancel()
         child.kill()
         child.wait()
 
