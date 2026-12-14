@@ -1058,28 +1058,56 @@ def _currency(found: re.Match[str], base: str) -> str | None:
     return _CURRENCY_CODES.get(key, key.upper())
 
 
+# The currencies the comparison reads (owner, 2026-12-14): a short closed list, so an acronym that
+# is also an ISO code (`SCR`, `SAR`, `IDR`) is never one. Anything else is unknown.
+_LISTED = frozenset(
+    {"USD", "EUR", "GBP", "CHF", "SEK", "NOK", "DKK", "ISK", "PLN", "CZK", "HUF", "RON", "CAD"}
+    | {"AUD", "NZD", "SGD", "HKD", "JPY", "CNY", "INR", "KRW", "TWD", "THB", "ZAR", "BRL", "MXN"}
+    | {"CLP", "ARS"}
+)
+# A sign or code, not from the end of a word; a code may carry a glued scale (`EURm`, `USDmm`).
+_CCY_BODY = (
+    r"(?:(?i:USD\$|US\$)|(?-i:[A-Z]{1,3}\$)|\$|€|£"
+    rf"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP)|(?-i:{'|'.join(sorted(_LISTED - {'USD', 'EUR', 'GBP'}))}))"
+    r"(?:(?![A-Za-z])|(?=(?i:mm|bn|k|m)(?![A-Za-z]))))"
+)
+_CCY_TOKEN = re.compile(_CCY_BODY)
+_CCY_LAST = re.compile(_CCY_BODY + r"\s?$")
+# A currency after a scaled amount is the amount's only when it ends the clause: `486 million
+# EUR.`, not `486 million EUR-hedged` or `486 million EUR cash` (those are unknown).
+_CCY_AFTER = re.compile(rf"[ \t]*({_CCY_BODY})(?=[ \t]*(?:\n|$|[.,;:)\]]))")
+
+
 def _ccy(written: str) -> str | None:
-    """A written currency as its ISO code (`US$`, `A$`, `CAD$` are USD, AUD, CAD), a bare `$` as
-    `$`, and a form that is no currency as None."""
+    """A written currency as its code (`US$`, `A$`, `CAD$` are USD, AUD, CAD), a bare `$` as
+    `$`, and anything outside `_LISTED` as None."""
     if written.strip() == "$":
         return "$"
     code = _repair_currency(written.strip())
-    return code if code in ISO_4217 else None
+    return code if code in _LISTED else None
+
+
+def _is_duration(text: str, end: int) -> bool:
+    """A figure ending at `end` followed by a period word (`5 years`, whole or not)."""
+    return _DURATION_AFTER.match(text, end) is not None
 
 
 def _written_ccy(found: re.Match[str], base: str) -> str | None:
     """The currency a figure is written with, to compare: before it (also before an opening
-    parenthesis, `EUR (486) million`), inside it, or after a scaled amount (`486 million USD`)."""
+    parenthesis, `EUR (486) million`), inside it, or after a scaled amount (`486 million USD`,
+    `(486) million USD`; not past a bracket that closes a phrase, `(of 486 million) EUR-hedged`)."""
     first = (
         found.start("open") if found["open"] else found.start("minus" if found["minus"] else "n")
     )
-    before = _ends_at(_CURRENCY_BEFORE, base, first) or _CURRENCY_WORD.search(
-        found["u1"] or found["u2"] or ""
-    )
+    before = _ends_at(_CCY_LAST, base, first) or _CCY_TOKEN.search(found["u1"] or found["u2"] or "")
     if before is not None:
         return _ccy(before[0])
-    after = _TRAILING_CURRENCY.match(base, found.end("n"))
-    return _ccy(after[1]) if after and _unit(found["u1"] or found["u2"]) in _SCALE_EXP else None
+    if (found["close"] and not found["open"]) or _unit(
+        found["u1"] or found["u2"]
+    ) not in _SCALE_EXP:
+        return None
+    after = _CCY_AFTER.match(base, found.end())
+    return _ccy(after[1]) if after else None
 
 
 def _unit(written: str | None) -> str | None:
@@ -1388,7 +1416,9 @@ def _figures_with_spans(
             _currency(found, base),
             raw_places,
             duration=duration,
-            ccy=_written_ccy(found, base),
+            ccy=None
+            if unit in _ROUNDABLE_UNITS or _is_duration(masked, found.end())
+            else _written_ccy(found, base),
         )
         figures.append((fig, found.start("n"), found.end("n")))
     return figures
@@ -1477,22 +1507,13 @@ def _raw_cells(row: str) -> list[str]:
     return re.split(r"(?<!\\)\|", inner)
 
 
-_CURRENCY_ANY = re.compile(_CURRENCY_BEFORE.pattern.removesuffix(r"\s?$"), re.IGNORECASE)
-
-
 def _stated_ccys(text: str) -> set[str]:
-    """Every currency `text` names (`USD millions`, `$m`, `C$ millions`, `EUR notes`); a code
-    inside a longer word is not one."""
-    base = CODE.sub(" ", text)
-    named = set()
-    for found in _CURRENCY_ANY.finditer(base):
-        letters = found[0][-1].isalpha()
-        if letters and (
-            base[found.start() - 1 : found.start()].isalpha() or base[found.end() :][:1].isalpha()
-        ):
-            continue
-        if (code := _ccy(found[0])) is not None:
-            named.add(code)
+    """Every currency `text` names (`USD millions`, `$m`, `C$ millions`, `EURm tranche`); a bare
+    `$` beside one listed dollar code (`USD ($m)`) is that code."""
+    named = {c for m in _CCY_TOKEN.finditer(CODE.sub(" ", text)) if (c := _ccy(m[0])) is not None}
+    others = named - {"$"}
+    if len(others) == 1 and others <= _DOLLAR_SIGN:
+        named.discard("$")
     return named
 
 
@@ -1589,10 +1610,11 @@ def _attach_inferred(
             or bool(_ends_at(_REFERENCE, base, start) or _ends_at(_PERIOD_BEFORE, base, start))
             or (_is_bare_year(fig) and not _is_pure_numeric_cell(cell_text, fig, count))
         )
+        takes = None if _is_duration(base, end) else ccy  # a duration takes no currency
         out.append(
             fig
             if blocked
-            else fig._replace(inferred_scale=scale, inferred_unit=unit, ccy=fig.ccy or ccy)
+            else fig._replace(inferred_scale=scale, inferred_unit=unit, ccy=fig.ccy or takes)
         )
     return out
 
@@ -1677,11 +1699,8 @@ def _effective_unit(figure: _Figure) -> str | None:
     return figure.inferred_scale or figure.inferred_unit or figure.duration
 
 
-_DOLLAR_SIGN = frozenset(
-    {"USD", "AUD", "CAD", "HKD", "NZD", "SGD", "MXN", "BBD", "BMD", "BSD", "BZD", "BND"}
-    | {"ARS", "CLP", "COP", "CUP", "DOP", "UYU"}  # pesos are written with `$` too
-    | {"FJD", "GYD", "JMD", "KYD", "LRD", "NAD", "SBD", "SRD", "TTD", "TWD", "XCD"}
-)
+# The listed currencies written with a bare `$` (dollars and pesos).
+_DOLLAR_SIGN = frozenset({"USD", "AUD", "CAD", "NZD", "SGD", "HKD", "MXN", "CLP", "ARS"})
 
 
 def _ccy_agree(written: str | None, held: str | None) -> bool:
@@ -1791,6 +1810,21 @@ def _is_held(figure: _Figure, held: list[_Figure], allow_rounding: bool) -> bool
     return _exact_match(figure, same) or (allow_rounding and _rounding_match(figure, held))
 
 
+def _written_amount(figure: _Figure) -> str:
+    """The figure as the refusal quotes it, its currency written once before the number: after
+    any minus (`-EUR 486 million`), without brackets, moved from inside (`486 USD million`)."""
+    text = re.sub(r"[()]", "", figure.shown).strip()
+    sign = text[:1] if text[:1] in "-\u2212" else ""
+    text = text[len(sign) :].strip()
+    token = _CCY_TOKEN.search(text)
+    if token is None:
+        space = "" if figure.ccy == "$" else " "
+        return f"{sign}{figure.ccy}{space}{text}"
+    if token.start() > 0:  # `486 USD million`: the currency goes before the number
+        text = f"{token[0]} {text[: token.start()]}{text[token.end() :]}"
+    return sign + " ".join(text.split())
+
+
 def _currency_problem(figure: _Figure, apart: list[_Figure], allow_rounding: bool) -> str | None:
     """The refusal for a figure that the held figures of another currency would hold. A figure
     alone in brackets counts as held without them (`EUR (486) million`)."""
@@ -1806,9 +1840,7 @@ def _currency_problem(figure: _Figure, apart: list[_Figure], allow_rounding: boo
     ]
     if not codes or figure.ccy is None:
         return None
-    text = _example_amount(figure, [])
-    if _CURRENCY_WORD.search(text) is None:
-        text = f"{figure.ccy}{'' if figure.ccy == '$' else ' '}{text}"
+    text = _written_amount(figure)
     held_in = ", ".join(map(str, codes))
     return (
         f'"{text}" does not match the handoff: it holds that amount in {held_in}. '

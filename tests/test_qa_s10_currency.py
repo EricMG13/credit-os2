@@ -148,3 +148,132 @@ def test_a_key_figure_in_another_currency_is_refused() -> None:
 def test_a_dollar_figure_is_refused_against_a_peso_header() -> None:
     (issue,) = issues("Revenue was USD 486 million.", column("CLP millions", "486"))
     assert "it holds that amount in CLP." in issue
+
+
+# Fix round 1 (Neon review of d6afd2cb1)
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Revenue was (486) million EUR.",
+        "Net loss was (486)m EUR.",
+    ],
+)
+def test_a_currency_after_a_bracketed_scaled_figure_is_read(passage: str) -> None:
+    (issue,) = issues(passage, column("Value", "USD 486 million"))
+    assert "it holds that amount in USD." in issue
+    assert "(of" not in issue
+
+
+def test_a_held_cell_with_the_currency_after_a_bracketed_figure_is_read() -> None:
+    table = column("Value", "(486) million USD")
+    (issue,) = issues("Net loss was -EUR 486 million.", table)
+    assert "it holds that amount in USD." in issue
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Its US debt (of 486 million) EUR-hedged via swaps matures in 2028.",
+        "Its US debt of 486 million EUR-hedged matured.",
+        "Its US debt of 486 million EUR cash balances matured.",
+        "Its US debt (of 486 million) EUR cash balances stood at EUR 900 million.",
+    ],
+)
+def test_a_currency_that_follows_but_is_not_the_amounts_is_unknown(passage: str) -> None:
+    table = "| Metric | USD millions |\n| --- | --- |\n| US debt | 486 |\n| Cash | 900 |"
+    assert all("486" not in i for i in issues(passage, table))
+
+
+@pytest.mark.parametrize("header", ["USDm", "USDmm", "USD m"])
+def test_a_glued_scale_header_names_its_currency(header: str) -> None:
+    (issue,) = issues(REVENUE, column(header, "486"))
+    assert "it holds that amount in USD." in issue
+
+
+def test_a_glued_scale_in_a_unit_cell_names_its_currency() -> None:
+    (issue,) = issues(REVENUE, with_unit("USDm"))
+    assert "it holds that amount in USD." in issue
+
+
+@pytest.mark.parametrize("name", ["EURm tranche", "EURbn tranche"])
+def test_a_glued_scale_in_a_row_label_makes_the_inferred_currency_unknown(name: str) -> None:
+    table = f"| ID | USD millions |\n| --- | --- |\n| {name} | 486 |"
+    assert issues("The tranche was EUR 486 million.", table) == ()
+
+
+@pytest.mark.parametrize(
+    "header", ["SCR (millions)", "ILS (millions)", "SAR (millions)", "IDR (millions)"]
+)
+def test_an_acronym_header_is_not_a_currency(header: str) -> None:
+    assert issues("Group SCR was EUR 486 million.", column(header, "486")) == ()
+
+
+def test_an_acronym_in_a_sentence_is_not_a_currency() -> None:
+    assert issues("Group SCR 486 million was reported.", column("USD millions", "486")) == ()
+
+
+@pytest.mark.parametrize(
+    ("passage", "held", "message"),
+    [
+        (
+            "Revenue from the top programme (CHF 486 million) grew.",
+            "USD 486 million",
+            '"CHF 486 million" does not match',
+        ),
+        ("Operating loss was -CHF 486 million.", "-USD 486 million", '"-CHF 486 million" does'),
+        ("Operating loss was -EUR 486 million.", "-USD 486 million", '"-EUR 486 million" does'),
+        ("Operating loss was -$486 million.", "-EUR 486 million", '"-$486 million" does'),
+    ],
+)
+def test_the_message_writes_the_currency_once_and_in_place(
+    passage: str, held: str, message: str
+) -> None:
+    (issue,) = issues(passage, column("Value", held))
+    assert message in issue
+
+
+def test_a_ratio_or_duration_carries_no_currency_on_either_side() -> None:
+    from deploy_workflow.prose_checks import _figures, _held_figures
+
+    rows = ["12.5%", "4.2x", "50 bp", "10 pp", "5 years", "5.5 years"]
+    block = ["| ID | USD millions |", "| --- | --- |"] + [f"| Row | {c} |" for c in rows]
+    held = [h for h in _held_figures(block) if h.number != "0"]
+    assert len(held) >= len(rows)
+    assert all(h.ccy is None for h in held if h.unit != "m")
+    for text in ("The EUR 5.25% notes", "EUR 4.2x cover", "EUR 50 bp", "EUR 5 years"):
+        assert all(f.ccy is None for f in _figures(text, passage=True)), text
+    table = "| Note | Principal |\n| --- | --- |\n| USD 5.25% Notes | USD 500 million |"
+    assert issues("The EUR 5.25% notes carry USD 500 million.", table) == ()
+
+
+@pytest.mark.parametrize("header", ["USD$ millions", "USD ($m)"])
+def test_a_bare_dollar_beside_a_listed_dollar_code_is_that_code(header: str) -> None:
+    (issue,) = issues(REVENUE, column(header, "486"))
+    assert "it holds that amount in USD." in issue
+
+
+def test_a_code_is_not_read_from_the_end_of_a_word() -> None:
+    text = "Liqueur 486 million led segment growth."
+    assert issues(text, column("USD millions", "486")) == ()
+
+
+@pytest.mark.parametrize(
+    ("passage", "table"),
+    [
+        (REVENUE, "| ID | Currency | Amount (USD m) |\n| --- | --- | --- |\n| R0 | EUR | 486 |"),
+        (
+            "Revenue was EUR 400 million and USD 432 million.",
+            "| ID | Note | USD m |\n| --- | --- | --- |\n| R0 | EUR 400 million | 432 |",
+        ),
+        (
+            "Revenue was GBP 120 million and USD 150 million.",
+            column("Value", "GBP 120 million / USD 150 million"),
+        ),
+        ("Revenue was £486 million.", column("GBP millions", "486")),
+        ("Revenue was £486 million.", column("£m", "486")),
+    ],
+)
+def test_more_accepted_currency_shapes(passage: str, table: str) -> None:
+    assert issues(passage, table) == ()
