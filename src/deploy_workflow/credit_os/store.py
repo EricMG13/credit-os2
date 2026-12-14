@@ -1815,47 +1815,155 @@ def designate_published_outputs(
         run["publicationVerified"] = bool(digests) and resolved == digests.keys()
 
 
+type PublicationParts = dict[str, dict[str, Any]]
+
+
+def _file_link(folder: str, relative: str, digest: str) -> str:
+    return f"/files/{quote(f'runs/{folder}/{relative}')}?sha256={digest}"
+
+
+def _workspace_parts(
+    root: Path,
+    shown: dict[str, tuple[str, ...]],
+    catalog: dict[str, Any],
+    kept: PublicationParts,
+) -> tuple[dict[str, Any], list[str]]:
+    store: dict[str, Any] = {name: {} for name in ("runs", "outputs", "inputs", "pins", "handoffs")}
+    parsed = Handoffs(strict=False)
+    issues: list[str] = []
+    for key, row in shown.items():
+        folder = row[0]
+        prior = kept.get(folder, {})
+        if prior.get("selection") == [key, *row]:
+            part = prior["payload"]
+            run = part["run"]
+            store["runs"][key] = {
+                **run,
+                "revisions": [dict(revision) for revision in run["revisions"]],
+                "modules": {code: dict(module) for code, module in run["modules"].items()},
+                "evidence": dict(run["evidence"]),
+            }
+            for field in ("outputs", "inputs", "handoffs"):
+                store[field].update(part[field])
+            store["pins"].update(prior["pins"])
+            issues.extend(prior["collect_issues"])
+            continue
+        # A run that cannot be read is hidden and reported in Settings.
+        try:
+            runs, outputs, inputs, pins, found = collect_runs(
+                root, {key: row}, catalog, _file_link, parsed
+            )
+        except Exception as error:  # noqa: BLE001 - preserve the existing per-run fail-open
+            issues.append(f"{folder}: could not be read ({describe(error)})")
+            kept.pop(folder, None)
+            continue
+        part = {
+            name: value
+            for name, value in zip(
+                ("runs", "outputs", "inputs", "pins"), (runs, outputs, inputs, pins), strict=True
+            )
+        }
+        part["handoffs"] = {o["sha256"]: parsed.parsed[o["sha256"]][0] for o in outputs.values()}
+        for name, value in part.items():
+            store[name].update(value)
+        issues.extend(found)
+        kept[folder] = {
+            **{
+                k: v
+                for k, v in prior.items()
+                if k.startswith("catalogue") or k == "model_manifests"
+            },
+            "selection": [key, *row],
+            "pins": pins,
+            "collect_issues": found,
+        }
+    return store, issues
+
+
+def _refresh_run_links(runs: dict[str, Any]) -> None:
+    by_id = {run["runId"]: key for key, run in runs.items() if run["runId"]}
+    for run in runs.values():
+        for revision in run["revisions"]:
+            revision["run"] = by_id.get(revision["id"])
+
+
+def _workspace_evidence(
+    store: dict[str, Any], held: EvidenceReads, kept: PublicationParts, issues: list[str]
+) -> None:
+    for key, run in store["runs"].items():
+        part = kept[run["folder"]]
+        if "evidence_issues" not in part:
+            found: list[str] = []
+            run["evidence"] = run_evidence(key, run, held, found)
+            part["evidence_issues"] = found
+        run["evidence"]["downloads"] = run_downloads(run, key, held.models)
+        issues.extend(part["evidence_issues"])
+
+
+def _workspace_pin_issues(
+    store: dict[str, Any], catalogue: dict[str, Any], catalog: dict[str, Any], manifests: Manifests
+) -> list[str]:
+    found: list[str] = []
+    for folder, manifest in manifests.items():
+        reason = manifest if isinstance(manifest, str) else delivery_identity(folder, manifest[1])
+        if isinstance(reason, str):
+            found.append(f"{folder}: could not be read ({reason})")
+    builds = curated_builds(catalogue, manifests)
+    for module, config in catalog.items():
+        compare = config.get("compare")
+        if (
+            module in store["pins"]
+            and compare
+            and not (
+                compare["recheck"] in store["outputs"]
+                and {compare["prior"], compare["current"], compare["repaired"]} <= builds
+            )
+        ):
+            del store["pins"][module]
+            found.append(
+                f"{module}: curated pin dropped: a compared deliverable or recheck is missing"
+            )
+    return found
+
+
+def _workspace_manifests(root: Path, folders: list[str], kept: PublicationParts) -> Manifests:
+    """Keep receipt and view reads for artifact folders covered by a reused run fingerprint."""
+    known: Manifests = {}
+    missing = []
+    for folder in folders:
+        value = kept.get(run_folder_of(folder) or "", {}).get("model_manifests", {}).get(folder)
+        if value is None:
+            missing.append(folder)
+        else:
+            known[folder] = (value[0], value[1]) if isinstance(value, list) else value
+    read = model_manifests(root, missing)
+    for folder, value in read.items():
+        part = kept.get(run_folder_of(folder) or "")
+        if part is not None and isinstance(value, tuple):
+            part.setdefault("model_manifests", {})[folder] = list(value)
+    return {folder: (known[folder] if folder in known else read[folder]) for folder in folders}
+
+
 def workspace_store(
     root: str | Path,
     catalogue: dict[str, Any],
     *,
     published: dict[str, dict[str, str]] | None = None,
+    kept: PublicationParts | None = None,
+    visuals: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Everything the app reads. A curated pin that stopped matching is dropped, not fatal."""
+    """Assemble the workspace. The publisher supplies parts from fingerprint-matched runs."""
     root = Path(root)
     catalog = json.loads((HERE / "catalog.json").read_text(encoding="utf-8"))
     issues = list(catalogue.get("issues") or [])
-    manifests = model_manifests(root, available_folders(catalogue))
+    kept = {} if kept is None else kept
+    manifests = _workspace_manifests(root, available_folders(catalogue), kept)
     shown, recorded = shown_runs(root, catalogue, issues, manifests)
-
-    def link(folder: str, relative: str, digest: str) -> str:
-        return f"/files/{quote(f'runs/{folder}/{relative}')}?sha256={digest}"
-
-    runs: dict[str, Any] = {}
-    outputs: dict[str, Any] = {}
-    inputs: dict[str, Any] = {}
-    pins: dict[str, Any] = {}
-    handoffs = Handoffs(strict=False)
-    found: list[str] = []
-    for key, row in shown.items():
-        # Documented fail-open: one run that cannot be read is hidden and reported in Settings.
-        try:
-            part = collect_runs(root, {key: row}, catalog, link, handoffs)
-        except Exception as error:  # noqa: BLE001
-            found.append(f"{row[0]}: could not be read ({describe(error)})")
-            continue
-        runs |= part[0]
-        outputs |= part[1]
-        inputs |= part[2]
-        pins |= part[3]
-        found += part[4]
+    store, found = _workspace_parts(root, shown, catalog, kept)
+    runs, outputs = store["runs"], store["outputs"]
     if published is not None:
         designate_published_outputs(runs, outputs, published)
-    # A recorded earlier run is linked only when the library holds a run with that id.
-    by_id = {run["runId"]: key for key, run in runs.items() if run["runId"]}
-    for run in runs.values():
-        for revision in run["revisions"]:
-            revision["run"] = by_id.get(revision["id"])
+    _refresh_run_links(runs)
     fields, keys = issuer_groups({key: recorded[key] for key in runs}, found)
     for key, identity in fields.items():
         runs[key].update(identity)
@@ -1863,42 +1971,18 @@ def workspace_store(
         root, catalogue, WorkspaceReads(outputs, keys, runs, manifests)
     )
     found += unread
-    held = EvidenceReads(root, outputs, {h: p[0] for h, p in handoffs.parsed.items()}, models)
-    for key, run in runs.items():
-        run["evidence"] = run_evidence(key, run, held, found)
-    # A deliverable that cannot be read is named here (read_model names a model's own folder).
-    for folder, manifest in manifests.items():
-        reason = manifest if isinstance(manifest, str) else delivery_identity(folder, manifest[1])
-        if (
-            isinstance(reason, str)
-            and (message := f"{folder}: could not be read ({reason})") not in found
-        ):
-            found.append(message)
-    # A compared deliverable is a curated build, not a folder that merely has its name.
-    builds = curated_builds(catalogue, manifests)
-    for module, config in catalog.items():
-        compare = config.get("compare")
-        if (
-            module in pins
-            and compare
-            and not (
-                compare["recheck"] in outputs
-                and {compare["prior"], compare["current"], compare["repaired"]} <= builds
-            )
-        ):
-            del pins[module]
-            found.append(
-                f"{module}: curated pin dropped: a compared deliverable or recheck is missing"
-            )
+    _workspace_evidence(store, EvidenceReads(root, outputs, store["handoffs"], models), kept, found)
+    found += [
+        m for m in _workspace_pin_issues(store, catalogue, catalog, manifests) if m not in found
+    ]
     return {
         "runs": runs,
         "outputs": outputs,
-        # Only what an output shown refers to: a run that failed part-way leaves nothing behind.
-        "handoffs": {o["sha256"]: handoffs.parsed[o["sha256"]][0] for o in outputs.values()},
-        "inputs": inputs,
-        "pins": pins,
+        "handoffs": store["handoffs"],
+        "inputs": store["inputs"],
+        "pins": store["pins"],
         "models": models,
-        "visuals": visual_catalogue(),
+        "visuals": visual_catalogue() if visuals is None else visuals,
         "issues": issues + found,
     }
 

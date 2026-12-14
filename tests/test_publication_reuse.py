@@ -1,5 +1,4 @@
-"""Later publications of one process reuse what was parsed from unchanged bytes, and still read
-and check every file. Synthetic runs (`library_fixtures`); no provider is called."""
+"""Incremental publication and full byte verification on retained synthetic runs."""
 
 from __future__ import annotations
 
@@ -47,19 +46,20 @@ def tree(folder: Path) -> dict[str, bytes]:
     return {
         p.relative_to(folder).as_posix(): p.read_bytes()
         for p in sorted(folder.rglob("*"))
-        if p.is_file()
+        if p.is_file() and p.name not in {"library.db", "library.db-wal", "library.db-shm"}
     }
 
 
-def published(workspace: Path) -> dict[str, bytes]:
-    update_library.update_library(workspace)
+def published(workspace: Path, *, rebuild: bool = False) -> dict[str, bytes]:
+    update_library.update_library(workspace, rebuild=rebuild)
     return tree(workspace / "library")
 
 
 def published_without_reuse(workspace: Path, monkeypatch) -> dict[str, bytes]:
     with monkeypatch.context() as patch:
         patch.setattr(update_library, "reuse", nullcontext)
-        return published(workspace)
+        update_library.update_library(workspace, rebuild=True)
+        return tree(workspace / "library")
 
 
 def counted(monkeypatch) -> dict[str, int]:
@@ -89,14 +89,16 @@ def counted(monkeypatch) -> dict[str, int]:
 DERIVED = ("parsed", "chips", "views", "grids")
 
 
-def test_an_unchanged_run_is_checked_again_and_not_parsed_again(tmp_path, monkeypatch):
+def test_only_a_rebuild_rechecks_the_bytes_of_an_unchanged_run(tmp_path, monkeypatch):
     cited_run(tmp_path, "run-a")
     counts = counted(monkeypatch)
     update_library.update_library(tmp_path)
     first = dict(counts)
     assert first["parsed"] == 2 and first["chips"] == 2 and first["views"] == 2
     update_library.update_library(tmp_path)
-    # Nothing is parsed again; every pinned file is read and its hash compared again.
+    assert counts == first  # Matching publication pins bypass both parsing and byte reads.
+    update_library.update_library(tmp_path, rebuild=True)
+    # A rebuild still verifies every byte. Text parsed from a verified hash can be reused.
     assert {name: counts[name] - first[name] for name in DERIVED} == dict.fromkeys(DERIVED, 0)
     assert counts["pinned"] == 2 * first["pinned"] and counts["copied"] == 2 * first["copied"]
     assert first["pinned"] and first["copied"]
@@ -122,11 +124,12 @@ def test_later_publications_write_the_bytes_a_first_one_writes(tmp_path, monkeyp
     cited_run(tmp_path, "run-b", issuer_id="oak", issuer_name="Oakfield Synthetic plc")
     plain = published_without_reuse(tmp_path, monkeypatch)
     assert STORE.hits == 0 and len(STORE) == 0
-    cold = published(tmp_path)
+    cold = published(tmp_path, rebuild=True)
     assert STORE.hits == 0 and len(STORE) > 0
     warm = published(tmp_path)
+    assert STORE.hits == 0
+    again = published(tmp_path, rebuild=True)
     assert STORE.hits > 0
-    again = published(tmp_path)
     assert plain == cold == warm == again
     assert "downloads/run-a/handoffs.zip" in warm and "data.js" in warm
 
@@ -188,7 +191,7 @@ def test_a_handoff_changed_while_its_downloads_are_written_is_still_refused(tmp_
 
     monkeypatch.setattr(update_library, "handoff_zips", changed_first)
     with pytest.raises(index.Refused, match="changed during the build"):
-        update_library.update_library(tmp_path)
+        update_library.update_library(tmp_path, rebuild=True)
     assert tree(tmp_path / "library") == before  # the previous publication stays
 
 

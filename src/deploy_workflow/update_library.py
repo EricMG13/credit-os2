@@ -2,8 +2,8 @@
 
     uv run python apps/issuer-library/update_library.py [--workspace FOLDER]
 
-Reads ``FOLDER/runs`` and atomically replaces only ``FOLDER/library/`` with ``data.js`` and
-``downloads/<run>/`` files copied byte for byte after their recorded hashes are verified. The
+Reads ``FOLDER/runs`` and incrementally publishes verified runs to ``FOLDER/library/library.db``.
+Changed runs receive byte-verified downloads. The legacy ``data.js`` export is optional. The
 React frontend serves this publication over localhost; no static page or delivered report is
 written here. Runs are never changed, no analysis is run, and no provider is called.
 """
@@ -17,15 +17,21 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
+import sqlite3
 import stat
 import sys
 import tempfile
 import time
 import zipfile
-from datetime import date
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, closing
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from functools import cache
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, NamedTuple, get_args
 from urllib.parse import quote, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
@@ -35,18 +41,28 @@ PACKAGED = not (ROOT / "pyproject.toml").is_file()
 from deploy_vii.contracts import PathwayId
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import plan
+from deploy_workflow import library_index, method_specs, public_origin
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import direction_verdict, page_verdicts
 from deploy_workflow.changes_publication import evidence_problem
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.credit_os.evidence import file_type
+from deploy_workflow.credit_os.library_store import (
+    EvidenceDocument,
+    LibraryStoreError,
+    RunRow,
+    RunWrite,
+)
 from deploy_workflow.credit_os.source import UnreadableFile, regular_chunks, strict_loads
-from deploy_workflow.credit_os.store import workspace_store
+from deploy_workflow.credit_os.store import HERE as STORE_ROOT
+from deploy_workflow.credit_os.store import PublicationParts, visual_catalogue, workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
-from deploy_workflow.credit_os_chips import chips
+from deploy_workflow.credit_os_catalogue import run_record as catalogue_record
+from deploy_workflow.credit_os_chips import chips, is_file_name
 from deploy_workflow.derived import reuse
 from deploy_workflow.library_index import (
     Library,
     Refused,
-    build_library,
     read_pinned,
 )
 from deploy_workflow.run_events import read_events
@@ -647,6 +663,380 @@ def build_into(folder: Path, workspace: Path, library: Library) -> None:
     )
 
 
+def _compact(value: object) -> str:
+    return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(_compact(value).encode("ascii")).hexdigest()
+
+
+def _method_inputs() -> tuple[library_index.MethodText, library_index.MethodHeadings]:
+    text, headings = library_index.current_method()
+    return cache(text), cache(headings)
+
+
+def _method_digest(method: tuple[library_index.MethodText, library_index.MethodHeadings]) -> str:
+    text, headings = method
+    paths = [(STORE_ROOT / "catalog.json"), Path(method_specs.__file__)]
+    for folder in ("docs/reuse/selected-methods", "src/deploy_vii/methods", "prompts"):
+        paths.extend(p for p in (ROOT / folder).rglob("*.md") if p.is_file())
+    files = [
+        (p.relative_to(ROOT).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest())
+        for p in sorted(set(paths))
+    ]
+    effective = [(name, text(name), headings(name)) for name in sorted(method_specs.METHODS)]
+    return _digest([files, effective])
+
+
+type FileStamp = tuple[int, int, int, int, int]
+
+
+def _path_stamp(path: Path) -> FileStamp | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_mode, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _tree_stamps(root: Path) -> Iterator[tuple[str, FileStamp | None]]:
+    """Traverse deterministically without entering linked directories."""
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        stamp = _path_stamp(path)
+        yield path.relative_to(root).as_posix(), stamp
+        if stamp and stat.S_ISDIR(stamp[0]) and not path.is_junction():
+            pending.extend(sorted(path.iterdir(), key=lambda child: child.name, reverse=True))
+
+
+def _resume_stamps(workspace: Path, run: Path) -> Iterator[tuple[str, object]]:
+    seen = set()
+    while run.name not in seen:
+        seen.add(run.name)
+        state = workspace / "state" / f"{run.name}.json"
+        stamp = _path_stamp(state)
+        yield state.name, stamp
+        if stamp is None:
+            return
+        try:
+            parent = library_index._resumed_from(run)
+            if not parent:
+                return
+        except (OSError, ValueError, RecursionError):
+            # Admission records/logs an unreadable chain. The state stamp still invalidates it.
+            return
+        run = workspace / "runs" / parent
+        stamp = _path_stamp(run)
+        yield parent, stamp
+        if stamp is None or not stat.S_ISDIR(stamp[0]) or run.is_junction():
+            return
+        for name in ("workflow.json", "live", "live/calls.jsonl"):
+            yield name, _path_stamp(run / name)
+
+
+def _run_fingerprint(workspace: Path, run: Path) -> str:
+    # The legacy file inventory lists the run tree. Other consumers read source text, model
+    # figures, events, receipts, instructions, calls and CP-8 assets from the same tree.
+    external = []
+    try:
+        origin = public_origin.run_file(workspace, run.name)
+    except ValueError:
+        origin = None  # This folder name cannot have public source records.
+    if origin is not None:
+        external = [
+            _path_stamp(origin),
+            list(_tree_stamps(origin.with_suffix(""))),
+            list(_tree_stamps(workspace / "drops" / run.name)),
+        ]
+    return _digest([list(_tree_stamps(run)), list(_resume_stamps(workspace, run)), external])
+
+
+@dataclass
+class Discovered:
+    library: Library = field(default_factory=Library)
+    fingerprints: dict[str, str] = field(default_factory=dict)
+    kept: PublicationParts = field(default_factory=dict)
+    reused: set[str] = field(default_factory=set)
+
+
+def _admit_folder(
+    workspace: Path,
+    folder: Path,
+    method: tuple[library_index.MethodText, library_index.MethodHeadings],
+    old: PriorPublication,
+    result: Discovered,
+) -> dict[str, Any]:
+    fingerprint = _run_fingerprint(workspace, folder)
+    result.fingerprints[folder.name] = fingerprint
+    payload = old.payloads.get(folder.name)
+    if (
+        payload is not None
+        and old.rows[folder.name]["run_fingerprint_sha256"] == fingerprint
+        and _downloads_current(
+            workspace / "library" / "downloads" / folder.name, old.rows[folder.name]
+        )
+    ):
+        info = payload["_publisher"]
+        result.library.deliveries[folder.name] = info["delivery"]
+        result.kept[folder.name] = {**info, "payload": payload}
+        result.reused.add(folder.name)
+        return dict(info["listing"])
+    return library_index.admit_run(folder, workspace / "library", method, result.library.deliveries)
+
+
+def _discover(
+    workspace: Path,
+    method: tuple[library_index.MethodText, library_index.MethodHeadings],
+    old: PriorPublication,
+) -> Discovered:
+    result = Discovered()
+    root = workspace / "runs"
+    for folder in sorted(root.iterdir(), key=lambda path: path.name) if root.is_dir() else ():
+        name = folder.name
+        shown = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+        if name.startswith("."):
+            continue
+        if folder.is_symlink() or folder.is_junction():
+            result.library.excluded.append((shown, "a link to another folder; not followed"))
+        elif folder.is_dir():
+            try:
+                record = _admit_folder(workspace, folder, method, old, result)
+                result.library.runs.append(record)
+            except Refused as error:
+                result.library.excluded.append((shown, str(error)))
+            except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+                result.library.excluded.append(
+                    (shown, f"unreadable run record ({type(error).__name__})")
+                )
+    runs = result.library.runs
+    library_index.mark_latest(runs)
+    runs.sort(key=lambda run: run["id"])
+    runs.sort(key=lambda run: str(run.get("as_of") or ""), reverse=True)
+    runs.sort(key=lambda run: str(run.get("issuer_name") or ""))
+    return result
+
+
+def _incremental_catalogue(workspace: Path, discovered: Discovered) -> dict[str, Any]:
+    # Reuse the legacy envelope and clock. Each entry owns its metric source IDs and issues.
+    cat = catalogue(workspace, Library())
+    for run in discovered.library.runs:
+        folder = run["id"]
+        part = discovered.kept.setdefault(folder, {})
+        if "catalogue" not in part:
+            sources: dict[str, Any] = {}
+            issues: list[str] = []
+            entry = catalogue_record(
+                workspace, run, sources, issues, discovered.library.deliveries[folder]
+            )
+            part.update(catalogue=entry, catalogue_sources=sources, catalogue_issues=issues)
+        cat["real"].append(part["catalogue"])
+        cat["sources"].update(part["catalogue_sources"])
+        cat["issues"].extend(part["catalogue_issues"])
+    return cat
+
+
+def _published_outputs(library: Library) -> dict[str, dict[str, str]]:
+    return {
+        run: {module: pin["sha256"] for module, pin in delivery["handoffs"].items()}
+        for run, delivery in library.deliveries.items()
+    }
+
+
+def _run_parts(store: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    parts: dict[str, dict[str, Any]] = {
+        key: {"runs": {key: run}, "outputs": {}, "handoffs": {}, "inputs": {}, "issues": []}
+        for key, run in store["runs"].items()
+    }
+    for collection in ("outputs", "inputs"):
+        for name, record in store[collection].items():
+            part = parts[record["run"]]
+            part[collection][name] = record
+            if collection == "outputs":
+                digest = record["sha256"]
+                part["handoffs"][digest] = store["handoffs"][digest]
+    return parts
+
+
+def _enrich_parts(
+    workspace: Path,
+    discovered: Discovered,
+    store: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    parts = _run_parts(store)
+    listings = {run["id"]: run for run in discovered.library.runs}
+    found: dict[str, list[str]] = {stage: [] for stage in ("record", "changes")}
+    for key, part in parts.items():
+        run = store["runs"][key]
+        folder = run["folder"]
+        retained = discovered.kept[folder]
+        if "record_issues" not in retained:
+            one = Library(
+                [listings[folder]],
+                deliveries={folder: discovered.library.deliveries[folder]},
+            )
+            run_records(workspace, part)
+            retained["record_issues"], part["issues"] = part["issues"], []
+            method_changes(part, one)
+            publication_fields(workspace, part, one)
+            changes_data(workspace, part, one)
+            retained["changes_issues"] = part["issues"]
+            part["chips"] = chips(workspace, part)
+        else:
+            part["chips"] = retained["payload"]["chips"]
+        for stage, issues in found.items():
+            issues.extend(retained[f"{stage}_issues"])
+    for issues in found.values():
+        store["issues"].extend(issues)
+    return parts
+
+
+def _earlier_format(sections: list[dict[str, Any]]) -> bool:
+    if not sections or (
+        len(sections) == 1
+        and sections[0].get("level") == 1
+        and sections[0].get("heading") == "Unstructured handoff"
+    ):
+        return False
+    findings = False
+    for section in sections:
+        level, heading = section.get("level"), section.get("heading")
+        if findings:
+            if level == 3:
+                return heading != "Bottom line"
+            if level in (1, 2):
+                break
+        elif level == 2 and heading == "Findings":
+            findings = True
+    return True
+
+
+def _started(receipt: object) -> tuple[datetime, int | None] | None:
+    if isinstance(receipt, dict) and isinstance(receipt.get("started"), str):
+        try:
+            started = datetime.fromisoformat(receipt["started"])
+            attempt = receipt.get("attempt")
+            if started.tzinfo is not None:
+                return started.astimezone(UTC), attempt if type(attempt) is int else None
+        except (OverflowError, ValueError):
+            return None
+    return None
+
+
+def _history_summary(run: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
+    modules = run["modules"]
+    steps = (run.get("record") or {}).get("steps", [])
+    order = dict.fromkeys([step["module"] for step in steps] + list(modules))
+    earlier = any(_earlier_format(sections) for sections in part["handoffs"].values())
+    calls = run["evidence"]["record"].get("calls") or ()
+    first = min((x for raw in calls if (x := _started(raw))), key=lambda x: x[0], default=None)
+    return {
+        "modules": [code for code in order if modules.get(code, {}).get("outputs")],
+        "earlierFormat": earlier,
+        "earlierMethods": bool(run["methodChanges"]),
+        **(
+            {"firstModelCall": {"started": first[0].isoformat(), "attempt": first[1]}}
+            if first
+            else {}
+        ),
+    }
+
+
+def _evidence_document(item: Mapping[str, Any], group: str, url: str) -> EvidenceDocument | None:
+    name = item.get("name")
+    if not isinstance(name, str) or not is_file_name(name):
+        return None
+    origin = item.get("origin")
+    provider = origin.get("provider") if isinstance(origin, Mapping) else None
+    raw_dt, sha = item.get("documentDate"), item.get("sha256")
+    return EvidenceDocument(
+        document_name=name,
+        document_type=str(item.get("type") or file_type(name) or "unknown"),
+        source=provider.strip() if isinstance(provider, str) and provider.strip() else "Uploaded",
+        usage="used" if group == "sources" else group,
+        evidence_url=url,
+        doc_date=raw_dt.strip() if isinstance(raw_dt, str) and raw_dt.strip() else None,
+        read_by=[code for code in (item.get("readBy") or ()) if isinstance(code, str)],
+        sha256=sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{64}", sha) else None,
+    )
+
+
+def _evidence_documents(run: dict[str, Any]) -> list[EvidenceDocument]:
+    url = f"/report/{quote(run['folder'], safe='')}#evidence"
+    return [
+        doc
+        for group in ("sources", "unused", "unrecorded")
+        for item in run["evidence"].get(group, ())
+        if (doc := _evidence_document(item, group, url)) is not None
+    ]
+
+
+def _completion_hash(workspace: Path, folder: str) -> str:
+    run = workspace / "runs" / folder
+    for name, record in library_index.completion_records(run):
+        if record.get("kind") == library_index.REPORT_KIND:
+            return name.removeprefix("completed-").removesuffix(".json")
+    raise Refused(f"Not written: {folder}'s completion record changed during the build")
+
+
+def _run_row(part: dict[str, Any], old: Mapping[str, Any], listing: dict[str, Any]) -> RunRow:
+    run, info, cat = part["run"], part["_publisher"], part["catalogue"]
+    delivery = info["delivery"]
+    issuer_key = str(run.get("issuerKey") or run["folder"])
+    issuer_name = str(cat.get("name") or run.get("issuerName") or run.get("issuer") or issuer_key)
+    fields = (
+        "folder",
+        "runId",
+        "issuerHeading",
+        "issuerTerms",
+        "pathway",
+        "asOf",
+        "period",
+        "publicationVerified",
+        "assessmentScope",
+        "publishedAt",
+        "executionMode",
+        "forecastWithheld",
+    )
+    summary = {name: run[name] for name in fields if name in run}
+    summary.update(
+        runKey=info["selection"][0],
+        issuerKey=issuer_key,
+        issuerName=issuer_name,
+        history=info["history"],
+    )
+    return RunRow(
+        folder=run["folder"],
+        run_key=summary["runKey"],
+        run_id=run["runId"],
+        issuer_key=issuer_key,
+        issuer_id=listing["issuer_id"],
+        issuer_name=issuer_name,
+        recorded_name=listing["issuer_name"],
+        sector=run["sector"],
+        as_of=cat.get("date") or run["asOf"],
+        pathway=run["pathway"],
+        case_kind=listing["case_kind"],
+        assessment_scope=run.get("assessmentScope"),
+        published_at=run.get("publishedAt"),
+        execution_mode=run.get("executionMode"),
+        publication_verified=int(run["publicationVerified"]),
+        latest=int(listing["latest"]),
+        latest_shared_with=listing["latest_shared_with"],
+        delivery_sha256=delivery["delivery_sha256"] or delivery["report_sha256"],
+        workflow_sha256=delivery["workflow_sha256"],
+        manifest_sha256=delivery["manifest_sha256"],
+        completion_sha256=info["completion_sha256"],
+        run_fingerprint_sha256=info["fingerprint"],
+        catalogue_json=_compact(cat),
+        run_summary_json=_compact(summary),
+        not_assessable_json=_compact(info["not_assessable"]),
+        delivered_with_gaps_json=_compact(info["delivered_with_gaps"]),
+        updated_at=old.get("updated_at", "0"),
+    )
+
+
 def remove_folder(folder: Path) -> None:
     """Remove a leftover build folder, link or stray file; failures propagate."""
     try:
@@ -663,17 +1053,12 @@ def remove_folder(folder: Path) -> None:
         shutil.rmtree(folder)
 
 
-def update_library(workspace: Path) -> Library:
-    """Rebuild ``workspace/library`` whole: built beside it, then swapped in.
-
-    Every file is read and every recorded hash checked at each call. What was parsed from bytes
-    with a given sha256 is kept for the process's later calls (``deploy_workflow.derived``), so a
-    run that has not changed is read and checked again, not parsed again.
-
-    Raises ``library_index.Refused`` (a ValueError) when the workspace or ``library`` cannot be
-    used; only ``main`` turns that into an exit."""
+def update_library(
+    workspace: Path, *, rebuild: bool = False, write_legacy_data_js: bool = True
+) -> Library:
+    """Publish checked runs incrementally, or reverify every byte when rebuilding."""
     with reuse():
-        return publish(workspace)
+        return publish(workspace, rebuild=rebuild, write_legacy_data_js=write_legacy_data_js)
 
 
 def _open_windows_publication_lock(workspace: Path) -> int:
@@ -693,8 +1078,17 @@ def _open_windows_publication_lock(workspace: Path) -> int:
             time.sleep(WINDOWS_PUBLICATION_POLL)
 
 
-def publish(workspace: Path) -> Library:
-    workspace = workspace.resolve()
+def publish(
+    workspace: Path, *, rebuild: bool = False, write_legacy_data_js: bool = True
+) -> Library:
+    try:
+        target = library_store.validate_local_library_dir(workspace / "library")
+        workspace = target.parent
+    except LibraryStoreError as error:
+        target = workspace / "library"
+        if str(error) == f"Invalid library publication path: {target}":
+            raise Refused(f"Not written: {target} is a link or a file") from error
+        raise Refused(f"Not written: {error}") from error
     if not workspace.is_dir():
         raise Refused(f"Workspace not found: {workspace}")
     windows = os.name == "nt"
@@ -707,51 +1101,458 @@ def publish(workspace: Path) -> Library:
         if not windows:
             locks.flock(descriptor, locks.LOCK_EX)
         # Serialize the scan as well as installation so a later writer cannot use an old scan.
-        return _publish_locked(workspace)
+        return _publish_locked(
+            workspace, rebuild=rebuild, write_legacy_data_js=write_legacy_data_js
+        )
     finally:
         os.close(descriptor)
 
 
-def _publish_locked(workspace: Path) -> Library:
+@dataclass
+class PriorPublication:
+    rows: dict[str, dict[str, Any]] = field(default_factory=dict)
+    payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+@dataclass
+class Publication:
+    discovered: Discovered
+    writes: list[RunWrite]
+    patches: list[library_store.RunSummaryPatch]
+    downloads: set[str]
+    meta: dict[str, str]
+    data: dict[str, Any]
+
+
+def _blocked_output(output: dict[str, Any], sections: list[dict[str, Any]]) -> bool:
+    state = output.get("state") or {}
+    if state.get("declared") == "Blocked" or state.get("established") is False:
+        return True
+    parent = ""
+    for section in sections:
+        if section["level"] <= 2:
+            parent = section["heading"] if section["level"] == 2 else ""
+        if section["level"] == 3 and section["blocks"]:
+            if parent == "Findings" and section["heading"] == "Bottom line":
+                paragraph = next((b for b in section["blocks"] if b["type"] == "text"), None)
+                return bool(paragraph and paragraph["text"].startswith("Not assessable:"))
+            break
+    return False
+
+
+def _assessment_lists(run: dict[str, Any], part: dict[str, Any]) -> tuple[list[str], list[str]]:
+    blocked: list[str] = []
+    gaps: list[str] = []
+    for code, module in run["modules"].items():
+        if not (output := part["outputs"].get(module["default"])):
+            continue
+        if output.get("parseError") or _blocked_output(output, part["handoffs"][output["sha256"]]):
+            blocked.append(code)
+        else:
+            declared = (output.get("state") or {}).get("declared") or ""
+            if output.get("chartGaps") or declared.strip().casefold() in {
+                "restricted",
+                "draft only",
+            }:
+                gaps.append(code)
+    return blocked, gaps
+
+
+def _downloads_current(folder: Path, row: Mapping[str, Any]) -> bool:
+    stamp = _path_stamp(folder)
+    if stamp is None:
+        return False
+    if not stat.S_ISDIR(stamp[0]) or folder.is_junction():
+        raise Refused(f"Not written: {folder} is a link or a file, not a run download folder")
+    cutoff = int(row["updated_at"])
+    # The publication timestamp follows installation. A removal, replacement or edit changes a
+    # directory or file ctime; ordinary reads only change atime.
+    return all(
+        info is not None
+        and (stat.S_ISREG(info[0]) or stat.S_ISDIR(info[0]))
+        and max(info[3:]) <= cutoff
+        for _, info in _tree_stamps(folder)
+    )
+
+
+def _pack_run(
+    workspace: Path, discovered: Discovered, listing: dict[str, Any], part: dict[str, Any]
+) -> dict[str, Any]:
+    folder = listing["id"]
+    (run,) = part["runs"].values()
+    info = {key: value for key, value in discovered.kept[folder].items() if key != "payload"}
+    info.update(
+        listing={k: v for k, v in listing.items() if k not in {"latest", "latest_shared_with"}},
+        delivery=discovered.library.deliveries[folder],
+        fingerprint=discovered.fingerprints[folder],
+    )
+    if "completion_sha256" not in info:
+        info["completion_sha256"] = _completion_hash(workspace, folder)
+    if "history" not in info:
+        info["history"] = _history_summary(run, part)
+        info["not_assessable"], info["delivered_with_gaps"] = _assessment_lists(run, part)
+    if previous := discovered.kept[folder].get("payload"):
+        return {**previous, "run": relocate(run), "_publisher": info}
+    return {
+        **relocate(
+            {
+                "run": run,
+                "outputs": part["outputs"],
+                "handoffs": part["handoffs"],
+                "inputs": part["inputs"],
+                "chips": part["chips"],
+                "catalogue": info["catalogue"],
+            }
+        ),
+        "_publisher": info,
+    }
+
+
+def _summary_patch(
+    row: RunRow,
+    previous: Mapping[str, Any],
+) -> library_store.RunSummaryPatch | None:
+    patch = library_store.RunSummaryPatch(
+        row["folder"],
+        row["issuer_key"],
+        row["issuer_name"],
+        row["latest"],
+        row.get("latest_shared_with", 0),
+        row["catalogue_json"],
+        row["run_summary_json"],
+    )
+    return (
+        patch
+        if any(
+            getattr(patch, name) != previous[name]
+            for name in (
+                "issuer_key",
+                "issuer_name",
+                "latest",
+                "latest_shared_with",
+                "catalogue_json",
+                "run_summary_json",
+            )
+        )
+        else None
+    )
+
+
+def _new_publication(
+    workspace: Path,
+    discovered: Discovered,
+    old: PriorPublication,
+    build: BuildOptions,
+) -> Publication:
+    cat = _incremental_catalogue(workspace, discovered)
+    store = workspace_store(
+        workspace,
+        cat,
+        published=_published_outputs(discovered.library),
+        kept=discovered.kept,
+        visuals=build.visuals,
+    )
+    parts = _enrich_parts(workspace, discovered, store)
+    listings = {run["id"]: run for run in discovered.library.runs}
+    publication_chips = {
+        name: chip for part in parts.values() for name, chip in part["chips"].items()
+    }
+    activity = {
+        "excluded": [list(item) for item in discovered.library.excluded],
+        "issues": list(dict.fromkeys([*cat["issues"], *store["issues"]])),
+    }
+    data = {"catalogue": cat, "workspace": store, "activity": activity, "chips": publication_chips}
+    values = {
+        "preview": None,
+        **activity,
+        "visuals": data["workspace"]["visuals"],
+        "models": relocate(store["models"]),
+        "pins": data["workspace"]["pins"],
+        "catalogue_sources": relocate(cat["sources"]),
+        "catalogue": {
+            key: value for key, value in cat.items() if key not in {"real", "sources", "built_at"}
+        },
+        "workspace_issues": store["issues"],
+        "run_order": list(store["runs"]),
+        "catalogue_order": list(listings),
+        "unshown_catalogue": [
+            relocate(entry)
+            for entry in cat["real"]
+            if entry["id"] not in {r["folder"] for r in store["runs"].values()}
+        ],
+    }
+    meta = {**build.digests, **{f"{key}_json": _compact(value) for key, value in values.items()}}
+    result = Publication(discovered, [], [], set(), meta, data)
+    for key, part in parts.items():
+        folder = store["runs"][key]["folder"]
+        payload = _pack_run(workspace, discovered, listings[folder], part)
+        _record_change(result, payload, old, listings[folder])
+    return result
+
+
+def _record_change(
+    publication: Publication,
+    payload: dict[str, Any],
+    old: PriorPublication,
+    listing: dict[str, Any],
+) -> None:
+    folder = payload["run"]["folder"]
+    prior = old.rows.get(folder, {})
+    previous = old.payloads.get(folder)
+    row = _run_row(payload, prior, listing)
+    if folder not in publication.discovered.reused:
+        publication.downloads.add(folder)
+    if (
+        previous is None
+        or payload["_publisher"]["selection"] != previous["_publisher"]["selection"]
+    ):
+        publication.downloads.add(folder)
+    if folder in publication.downloads or payload != previous:
+        publication.writes.append(RunWrite(row, payload, _evidence_documents(payload["run"])))
+    elif (patch := _summary_patch(row, prior)) is not None:
+        publication.patches.append(patch)
+
+
+def _read_prior(
+    db: sqlite3.Connection, digests: dict[str, str], *, rebuild: bool
+) -> tuple[PriorPublication, bool]:
+    meta = library_store.read_meta(db)
+    if rebuild or any(meta.get(key) != value for key, value in digests.items()):
+        return PriorPublication(), True
+    rows = {row["folder"]: row for row in library_store.list_runs(db)}
+    payloads: dict[str, dict[str, Any]] = {}
+    try:
+        for folder in rows:
+            payload = library_store.get_run_payload(db, folder)
+            if payload is None or not isinstance(payload.get("_publisher"), dict):
+                raise LibraryStoreError(f"Missing publisher data for {folder}")
+            payloads[folder] = payload
+    except LibraryStoreError as error:
+        logging.getLogger(__name__).warning("Rebuilding the library publication: %s", error)
+        return PriorPublication(), True
+    return PriorPublication(rows, payloads), False
+
+
+def _open_publication(target: Path) -> sqlite3.Connection | None:
+    path = library_store.db_path(target)
+    if not path.exists():
+        return None
+    # A leftover WAL can still serve pages even when the main file was truncated. Only an intact
+    # SQLite header can be the base of the in-place publication.
+    with path.open("rb") as db_file:
+        if db_file.read(16) != b"SQLite format 3" + bytes(1):
+            logging.getLogger(__name__).warning("Rebuilding the publication: invalid SQLite header")
+            return None
+    try:
+        return library_store.open_db(target)
+    except LibraryStoreError as error:
+        cause = error.__cause__
+        corrupt = isinstance(cause, sqlite3.DatabaseError) and (
+            getattr(cause, "sqlite_errorcode", 0) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+            or str(cause) == "no such table: meta"
+        )
+        if corrupt or str(error) == "Unsupported library publication maker or schema version":
+            logging.getLogger(__name__).warning("Rebuilding the library publication: %s", error)
+            return None
+        raise
+
+
+def _write_legacy(stage: Path, data: dict[str, Any]) -> Path:
+    path = stage / "data.js"
+    path.write_text(
+        "window.CREDIT_OS_DATA=" + embedded_json(relocate(data)) + ";\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    path.chmod(0o644)
+    return path
+
+
+def _checked_legacy_path(target: Path) -> Path:
+    path = target / "data.js"
+    stamp = _path_stamp(path)
+    if stamp is not None and (not stat.S_ISREG(stamp[0]) or path.is_junction()):
+        raise Refused(f"Not written: {path} is a link or is not a regular file")
+    return path
+
+
+def _install_download(staged: Path, target: Path, rollback: ExitStack) -> None:
+    if not target.exists():
+        staged.rename(target)
+        rollback.callback(target.rename, staged)
+    elif _exchange_directories(staged, target):
+        rollback.callback(_exchange_directories, staged, target)
+    else:
+        backup = staged.with_name(".downloads-old-" + staged.name)
+        target.rename(backup)
+        rollback.callback(backup.rename, target)
+        staged.rename(target)
+        rollback.callback(target.rename, staged)
+
+
+def _stage_downloads(
+    stage: Path,
+    workspace: Path,
+    publication: Publication,
+) -> None:
+    store = publication.data["workspace"]
+    store = {
+        **store,
+        "runs": {
+            key: run for key, run in store["runs"].items() if run["folder"] in publication.downloads
+        },
+    }
+    # Preserve the exact filenames and byte verification of the legacy writer.
+    for run in store["runs"].values():
+        ((stage / "downloads") / run["folder"]).mkdir(parents=True, exist_ok=True)
+    handoff_zips(stage, workspace, store)
+    if (stage / "downloads").exists():
+        for path in (stage / "downloads").rglob("*"):
+            path.chmod(0o755 if path.is_dir() else 0o644)
+
+
+def _commit_publication(
+    db: sqlite3.Connection, publication: Publication, removed: set[str], *, rebuild: bool
+) -> None:
+    if rebuild:
+        library_store.rebuild_atomic(db, runs=publication.writes, meta_updates=publication.meta)
+    else:
+        library_store.upsert_runs_atomic(
+            db,
+            upserts=publication.writes,
+            remove_folders=removed,
+            meta_updates=publication.meta,
+            refresh_run_summaries=publication.patches,
+        )
+
+
+def _install_new_database(stage: Path, target: Path, publication: Publication) -> None:
+    with closing(library_store.open_db(stage, create=True)) as new:
+        _commit_publication(new, publication, set(), rebuild=True)
+    for suffix in ("-wal", "-shm"):
+        (target / f"library.db{suffix}").unlink(missing_ok=True)
+    os.replace(library_store.db_path(stage), library_store.db_path(target))
+
+
+def _shared_directory(path: Path) -> None:
+    try:
+        path.mkdir(mode=0o755)
+    except FileExistsError:
+        return  # The publication store already validated the existing directory.
+    path.chmod(0o755)
+
+
+def _install_publication(
+    stage: Path,
+    target: Path,
+    opts: InstallOptions,
+) -> None:
+    publication, db, rebuild, legacy = opts
+    downloads = target / "downloads"
+    _shared_directory(downloads)
+    active = {run["folder"] for run in publication.data["workspace"]["runs"].values()}
+    indexed = set(library_store.list_run_folders(db)) if db is not None else set()
+    removed = ({p.name for p in downloads.iterdir()} | indexed) - active
+    with ExitStack() as rollback:
+        for name in sorted(publication.downloads):
+            _install_download(stage / "downloads" / name, downloads / name, rollback)
+        updated = str(time.time_ns())
+        for write in publication.writes:
+            if write.row["folder"] in publication.downloads:
+                write.row["updated_at"] = updated
+        if db is None:
+            _install_new_database(stage, target, publication)
+        else:
+            _commit_publication(db, publication, removed, rebuild=rebuild)
+        rollback.pop_all()
+    if legacy is None:
+        _checked_legacy_path(target).unlink(missing_ok=True)
+    else:
+        os.replace(legacy, target / "data.js")
+    for folder in sorted(removed):
+        remove_folder(downloads / folder)
+
+
+class InstallOptions(NamedTuple):
+    publication: Publication
+    db: sqlite3.Connection | None
+    rebuild: bool
+    legacy: Path | None
+
+
+def _publish_database(
+    target: Path,
+    workspace: Path,
+    build: BuildOptions,
+    existing: sqlite3.Connection | None,
+) -> Library:
+    old, rebuild = (
+        _read_prior(existing, build.digests, rebuild=build.rebuild)
+        if existing
+        else (PriorPublication(), True)
+    )
+    discovered = _discover(workspace, build.method, old)
+    publication = _new_publication(workspace, discovered, old, build)
+    stage = Path(tempfile.mkdtemp(dir=target, prefix=".downloads-stage-"))
+    with ExitStack() as cleanup:
+        cleanup.callback(_clean_staging, stage)
+        _stage_downloads(stage, workspace, publication)
+        for folder in publication.downloads:
+            if (
+                _run_fingerprint(workspace, workspace / "runs" / folder)
+                != discovered.fingerprints[folder]
+            ):
+                raise Refused(f"Not written: {folder} changed during the build")
+        legacy = _write_legacy(stage, publication.data) if build.write_legacy else None
+        _install_publication(stage, target, InstallOptions(publication, existing, rebuild, legacy))
+    return discovered.library
+
+
+def _clean_staging(stage: Path) -> None:
+    try:
+        remove_folder(stage)
+    except OSError as error:
+        logging.getLogger(__name__).warning("Could not remove staging %s: %s", stage, error)
+
+
+class BuildOptions(NamedTuple):
+    method: tuple[library_index.MethodText, library_index.MethodHeadings]
+    digests: dict[str, str]
+    visuals: list[dict[str, str]]
+    rebuild: bool
+    write_legacy: bool
+
+
+def _publish_locked(workspace: Path, *, rebuild: bool, write_legacy_data_js: bool) -> Library:
     target = workspace / "library"
-    if target.is_symlink() or target.is_junction() or (target.exists() and not target.is_dir()):
-        raise Refused(f"Not written: {target} is a link or a file, not the library folder")
     old = workspace / ".library-old"
-    # A process can exit after moving the current publication aside but before installing its
-    # replacement. Restore the last publication before attempting another build.
     if not target.exists() and old.is_dir() and not old.is_symlink() and not old.is_junction():
         old.rename(target)
-    library = build_library(workspace, target)
-    staging = Path(tempfile.mkdtemp(dir=workspace, prefix=".library-new-"))
-    succeeded = False
     try:
-        build_into(staging, workspace, library)
-        staging.chmod(0o755)  # mkdtemp makes it owner-only; the publication is shared.
+        library_store.validate_local_library_dir(target)
+    except LibraryStoreError as error:
+        raise Refused(f"Not written: {error}") from error
+    _checked_legacy_path(target)
+    _shared_directory(target)
+    method = _method_inputs()
+    visuals = visual_catalogue()
+    digests = {
+        "method_specs_digest": _method_digest(method),
+        "visuals_sha256": _digest(visuals),
+    }
+    build = BuildOptions(method, digests, visuals, rebuild, write_legacy_data_js)
+    try:
+        existing = _open_publication(target)
+        with ExitStack() as stack:
+            if existing is not None:
+                stack.enter_context(closing(existing))
+            library = _publish_database(target, workspace, build, existing)
         remove_folder(old)
-        if target.exists():
-            if not _exchange_directories(staging, target):
-                target.rename(old)
-                try:
-                    staging.rename(target)
-                except OSError:
-                    # The previous library stays if the new one cannot be placed.
-                    old.rename(target)
-                    raise
-                remove_folder(old)
-        else:
-            staging.rename(target)
-        succeeded = True
-    finally:
-        if succeeded:
-            remove_folder(staging)
-        else:
-            try:
-                remove_folder(staging)
-            except OSError as error:
-                logging.getLogger(__name__).warning(
-                    "Could not remove staging %s: %s", staging, error
-                )
-    return library
+        for path in target.glob(".downloads-stage-*"):
+            _clean_staging(path)
+        return library
+    except LibraryStoreError as error:
+        raise Refused(f"Not written: {error}") from error
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -759,11 +1560,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--workspace", type=Path, default=None if PACKAGED else ROOT, help="folder holding runs/"
     )
+    parser.add_argument("--rebuild", action="store_true", help="verify every run again")
+    parser.add_argument("--legacy-data-js", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args(argv)
     if args.workspace is None:
         parser.error("give --workspace: the folder holding runs/")
     try:
-        library = update_library(args.workspace)
+        library = update_library(
+            args.workspace, rebuild=args.rebuild, write_legacy_data_js=args.legacy_data_js
+        )
     except Refused as error:
         raise SystemExit(str(error)) from error
     print(f"Listed {len(library.runs)} run(s).")
@@ -774,7 +1579,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Not shown: {len(library.excluded)} run folder(s).")
         for name, reason in library.excluded:
             print(f"  {name}: {reason}")
-    print(f"Published {args.workspace.resolve() / 'library' / 'data.js'}")
+    target = args.workspace.resolve() / "library"
+    print(f"Published {library_store.db_path(target)}")
+    if args.legacy_data_js:
+        print(f"Published {target / 'data.js'}")
     return 0
 
 

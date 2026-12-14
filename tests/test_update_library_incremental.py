@@ -1,0 +1,267 @@
+"""SQLite publication tests with retained synthetic CP-OS records."""
+
+import json
+import shutil
+from contextlib import closing
+
+import pytest
+from library_fixtures import make_run, method
+from test_publication_reuse import FixedClock
+
+from deploy_workflow import library_index, update_library
+from deploy_workflow.credit_os import library_store
+
+
+@pytest.fixture(autouse=True)
+def fixture_method(monkeypatch):
+    monkeypatch.setattr(library_index, "current_method", method)
+
+
+def database(workspace):
+    return closing(library_store.open_db(workspace / "library", read_only=True))
+
+
+def contents(workspace):
+    with database(workspace) as db:
+        rows = library_store.list_runs(db)
+        for row in rows:
+            del row["updated_at"]
+        documents = [
+            tuple(row)[1:]  # SQLite allocates this internal rowid on insert.
+            for row in db.execute(
+                "SELECT * FROM evidence_documents ORDER BY run_folder, document_name, usage"
+            )
+        ]
+        meta = library_store.read_meta(db)
+        del meta["publication_revision"]
+        payloads = [library_store.get_run_payload(db, row["folder"]) for row in rows]
+        return rows, payloads, documents, meta
+
+
+def test_new_run_preserves_unchanged_downloads_and_matches_rebuild(tmp_path, monkeypatch):
+    folders = [f"run-{i:03}" for i in range(100)]
+    for folder in folders:
+        make_run(tmp_path, folder, supplied=(f"{folder}.pdf",))
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    before = {p: p.stat() for p in (root / "downloads").iterdir()}
+    root_inode = root.stat().st_ino
+    make_run(tmp_path, "f", as_of="2025-09-30", issuer_name="Another Northbridge spelling")
+    staged = []
+    original = update_library.handoff_zip
+
+    def observed(stage, workspace, run, store):
+        staged.append(run["folder"])
+        return original(stage, workspace, run, store)
+
+    monkeypatch.setattr(update_library, "handoff_zip", observed)
+    update_library.publish(tmp_path)
+    assert staged == ["f"]
+    assert root.stat().st_ino == root_inode
+    assert all(
+        (p.stat().st_ino, p.stat().st_mtime_ns) == (info.st_ino, info.st_mtime_ns)
+        for p, info in before.items()
+    )
+    incremental = contents(tmp_path)
+    rows, payloads, _, _ = incremental
+    assert [(row["folder"], row["latest"]) for row in rows] == [
+        ("f", 1),
+        *((folder, 0) for folder in folders),
+    ]
+    for payload in payloads:
+        assert payload["run"]["issuerTerms"] == [
+            "Another Northbridge spelling",
+            "Northbridge Synthetic Group",
+            "nbg",
+        ]
+    with database(tmp_path) as db:
+        packed = dict(db.execute("SELECT folder, payload_zlib FROM run_payloads"))
+    update_library.publish(tmp_path, rebuild=True)
+    assert contents(tmp_path) == incremental
+    with database(tmp_path) as db:
+        assert dict(db.execute("SELECT folder, payload_zlib FROM run_payloads")) == packed
+
+
+def test_cli_disables_legacy_and_missing_downloads_are_restored(tmp_path):
+    make_run(tmp_path, "a")
+    update_library.publish(tmp_path)
+    folder = tmp_path / "library/downloads/a"
+    archive = (folder / "handoffs.zip").read_bytes()
+    shutil.rmtree(folder)
+    assert update_library.main(["--workspace", str(tmp_path), "--no-legacy-data-js"]) == 0
+    assert (folder / "handoffs.zip").read_bytes() == archive
+    assert not (tmp_path / "library/data.js").exists()
+    with database(tmp_path) as db:
+        assert [r["folder"] for r in library_store.list_runs(db)] == ["a"]
+
+
+@pytest.mark.parametrize(
+    "name", ["library", "library.db", "downloads", "library.db-wal", "library.db-shm"]
+)
+def test_publication_paths_refuse_symlinks(tmp_path, name):
+    root = tmp_path / "library"
+    root.mkdir()
+    target = root / name if name != "library" else root
+    if target == root:
+        root.rmdir()
+    target.symlink_to(tmp_path / "missing")
+    with pytest.raises(library_index.Refused):
+        update_library.publish(tmp_path)
+
+
+def test_event_change_invalidates_only_its_cache_and_removal_cascades(tmp_path):
+    run = make_run(tmp_path, "a", supplied=("a.pdf",))
+    make_run(tmp_path, "b", supplied=("b.pdf",))
+    make_run(tmp_path, "c", supplied=("c.pdf",))
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    with database(tmp_path) as db:
+        old_rows = {row["folder"]: row for row in library_store.list_runs(db)}
+    for folder, row in old_rows.items():
+        keys = library_store.RunCacheKeys(*(row[key] for key in library_store.RunCacheKeys._fields))
+        assert library_store.put_cached(
+            root, folder, "test", extractor_version="1", keys=keys, payload={"folder": folder}
+        )
+    events = {"event": "module_started", "module": "CP-0", "at": "2025-04-01T10:00:00Z"}
+    (run / "events.jsonl").write_text(json.dumps(events) + "\n")
+    shutil.rmtree(tmp_path / "runs/c")
+    update_library.publish(tmp_path)
+    with database(tmp_path) as db:
+        assert [row[0] for row in db.execute("SELECT folder FROM run_cache")] == ["b"]
+        assert {row[0] for row in db.execute("SELECT folder FROM run_payloads")} == {"a", "b"}
+        evidence = db.execute("SELECT run_folder FROM evidence_documents")
+        assert {row[0] for row in evidence} == {"a", "b"}
+        assert library_store.get_run_payload(db, "a")["run"]["record"]["timed"]
+    assert not (root / "downloads/c").exists()
+
+
+def test_revision_link_changes_without_staging_the_existing_run(tmp_path):
+    current = make_run(tmp_path, "current")
+    (current / "research").mkdir()
+    (current / "research/attachments.json").write_text(
+        json.dumps({"supersedes": "nbg-2024-12-31-credit_snapshot"})
+    )
+    update_library.publish(tmp_path)
+    with database(tmp_path) as db:
+        before = library_store.get_run_payload(db, "current")
+        assert before["run"]["revisions"] == [
+            {"word": "Supersedes", "id": "nbg-2024-12-31-credit_snapshot", "run": None}
+        ]
+    archive = tmp_path / "library/downloads/current/handoffs.zip"
+    existing_inode = archive.stat().st_ino
+    make_run(tmp_path, "earlier", as_of="2024-12-31")
+    update_library.publish(tmp_path)
+    with database(tmp_path) as db:
+        after = library_store.get_run_payload(db, "current")
+        assert after["run"]["revisions"] == [
+            {"word": "Supersedes", "id": "nbg-2024-12-31-credit_snapshot", "run": "earlier"}
+        ]
+    assert archive.stat().st_ino == existing_inode
+
+
+def test_failed_commit_restores_downloads_and_preserves_old_publication(tmp_path, monkeypatch):
+    run = make_run(tmp_path, "a")
+    make_run(tmp_path, "b")
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    before = contents(tmp_path)
+    archive = root / "downloads/a/handoffs.zip"
+    stamp = archive.stat()
+    legacy = (root / "data.js").read_bytes()
+    (run / "events.jsonl").write_text(
+        '{"event":"module_started","module":"CP-0","at":"2025-04-01T10:00:00Z"}\n'
+    )
+    shutil.rmtree(tmp_path / "runs/b")
+    make_run(tmp_path, "c")
+
+    def cannot_commit(*args, **kwargs):
+        assert (root / "downloads/c/handoffs.zip").is_file()
+        assert (root / "downloads/b/handoffs.zip").is_file()
+        raise OSError("simulated commit failure")
+
+    monkeypatch.setattr(library_store, "upsert_runs_atomic", cannot_commit)
+    monkeypatch.setattr(update_library, "_exchange_directories", lambda *_: False)
+    with pytest.raises(OSError, match="simulated commit failure"):
+        update_library.publish(tmp_path)
+    assert contents(tmp_path) == before
+    assert archive.stat().st_ino == stamp.st_ino
+    assert (root / "downloads/b/handoffs.zip").is_file()
+    assert not (root / "downloads/c").exists()
+    assert (root / "data.js").read_bytes() == legacy
+    assert not list(root.glob(".downloads-stage-*"))
+
+
+def test_rebuild_keeps_the_live_database_inode_and_recovers_an_invalid_database(tmp_path):
+    make_run(tmp_path, "a")
+    update_library.publish(tmp_path)
+    file = tmp_path / "library/library.db"
+    file_inode = file.stat().st_ino
+    before = contents(tmp_path)
+    with database(tmp_path) as reader:
+        reader.execute("BEGIN")
+        assert library_store.get_run_payload(reader, "a") is not None
+        update_library.publish(tmp_path, rebuild=True)
+        assert file.stat().st_ino == file_inode
+        assert library_store.get_run_payload(reader, "a") is not None
+    file.write_bytes(b"This is not SQLite.")
+    update_library.publish(tmp_path)
+    assert contents(tmp_path) == before
+
+
+def test_method_or_visual_change_forces_full_rebuild(tmp_path, monkeypatch):
+    make_run(tmp_path, "a")
+    update_library.publish(tmp_path)
+    with database(tmp_path) as db:
+        before = library_store.read_meta(db)
+    archive = tmp_path / "library/downloads/a/handoffs.zip"
+    a = archive.stat().st_ino
+    monkeypatch.setattr(library_index, "current_method", lambda: method(" Updated."))
+    update_library.publish(tmp_path)
+    b = archive.stat().st_ino
+    assert a != b
+    monkeypatch.setattr(update_library, "visual_catalogue", lambda: [{"id": "visual-change"}])
+    update_library.publish(tmp_path)
+    assert archive.stat().st_ino != b
+    with database(tmp_path) as db:
+        after = library_store.read_meta(db)
+        assert before["method_specs_digest"] != after["method_specs_digest"]
+        assert before["visuals_sha256"] != after["visuals_sha256"]
+
+
+def test_export_matches_the_standalone_legacy_builder(tmp_path, monkeypatch):
+    import deploy_workflow.credit_os_catalogue as cat
+
+    monkeypatch.setattr(cat, "datetime", FixedClock)
+    make_run(tmp_path, "a")
+    make_run(tmp_path, "b", issuer_id="elm", issuer_name="Elmstead")
+    update_library.publish(tmp_path)
+    target = tmp_path / "library"
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    library = library_index.build_library(tmp_path, target)
+    update_library.build_into(legacy, tmp_path, library)
+    assert (target / "data.js").read_bytes() == (legacy / "data.js").read_bytes()
+
+
+def test_unc_workspace_is_refused_before_opening_publication():
+    from pathlib import Path
+
+    with pytest.raises(library_index.Refused, match="requires a local path"):
+        update_library.publish(Path("//server/share"))
+
+
+def test_cleanup_failure_does_not_hide_a_staging_refusal(tmp_path, monkeypatch, caplog):
+    make_run(tmp_path, "a")
+
+    def refused(*args):
+        raise library_index.Refused("run changed during staging")
+
+    def cleanup_failed(*args):
+        raise OSError("simulated cleanup failure")
+
+    monkeypatch.setattr(update_library, "_stage_downloads", refused)
+    monkeypatch.setattr(update_library, "remove_folder", cleanup_failed)
+    with pytest.raises(library_index.Refused, match="run changed during staging"):
+        update_library.publish(tmp_path)
+    assert "Could not remove staging" in caplog.text
+    assert not (tmp_path / "library/library.db").exists()
