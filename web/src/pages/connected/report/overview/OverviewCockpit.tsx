@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CreditSnapshotReview, type Review } from "../../export/recommendationReview";
 import type { QueryPayload } from "../../workbench/workbenchTypes";
 
 type SignalSnapshot = Pick<QueryPayload, "signalState" | "signalStories">;
@@ -66,9 +67,13 @@ export function useIssuerSignal(issuerKey: string | null | undefined): SignalSna
   return issuerKey && fetched?.key === issuerKey ? fetched.data : EMPTY;
 }
 
-type RailProps = { workbookAvailable: boolean; options: readonly { id: string; name: string }[] };
+type RailProps = {
+  workbookAvailable: boolean;
+  options: readonly { id: string; name: string }[];
+  recommendationReview?: Review;
+};
 
-export function ResourcesRail({ workbookAvailable, options }: RailProps) {
+export function ResourcesRail({ workbookAvailable, options, recommendationReview }: RailProps) {
   const items = [
     ...(workbookAvailable ? [{ id: "credit-snapshot", name: "Credit Snapshot", tag: "XLSX" }] : []),
     ...options.map((o) => ({ ...o, tag: "Print" })),
@@ -79,19 +84,20 @@ export function ResourcesRail({ workbookAvailable, options }: RailProps) {
   };
   return (
     <nav
-      aria-label="Resources & Downloads"
+      aria-label="Resources & downloads"
       className="grid min-w-0 gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5"
     >
-      <h3 className="text-small font-medium text-text-primary">Resources &amp; Downloads</h3>
+      <h3 className="text-small font-medium text-text-primary">Resources &amp; downloads</h3>
       <ul className="grid min-w-0 divide-y divide-border-hairline">
         {items.map(({ id, name, tag }) => (
           <li key={id || "all"} className="py-1">
             <a href="#deliverables" onClick={onPick(id)} className={LINK}>
               <span>{name}</span>
-              <span className="text-caption text-text-secondary" aria-hidden={!id}>
+              <span className="text-caption text-text-small-strong" aria-hidden={!id}>
                 {tag}
               </span>
             </a>
+            {id === "credit-snapshot" && <CreditSnapshotReview review={recommendationReview} />}
           </li>
         ))}
       </ul>

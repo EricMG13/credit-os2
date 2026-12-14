@@ -17,7 +17,7 @@ function strip() {
 }
 
 function tileOf(label: string): HTMLElement {
-  const tile = screen.getByText(label).closest<HTMLElement>("div.shadow-card");
+  const tile = screen.getByText(label).closest<HTMLElement>("div.bg-surface-card");
   if (!tile) throw new Error(`no tile for ${label}`);
   return tile;
 }

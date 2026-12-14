@@ -479,6 +479,13 @@ class Module(Contract):
         return self
 
 
+class AuditMarker(Contract):
+    """Findings CP-5 logged against a module, by severity, and the link to CP-5's page; no text."""
+
+    counts: tuple[tuple[Text, int], ...]
+    href: Text
+
+
 class ModuleView(Contract):
     module_id: Identifier
     title: Text
@@ -489,6 +496,7 @@ class ModuleView(Contract):
     tables: tuple[ReportTable, ...] = ()
     claims: tuple[Claim, ...] = ()
     limitations: tuple[str, ...] = ()
+    audit_marker: AuditMarker | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def output_identity(self) -> Self:

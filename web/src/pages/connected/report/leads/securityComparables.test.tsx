@@ -72,7 +72,9 @@ it("pins the explicit issuer and separates peer and benchmark rows with exact si
   // Spec 1.2: a percentage is drawn at one place, half-up (5.91 is 5.9%).
   expect(within(table).getByText("5.9%", { exact: true })).toBeInTheDocument();
   expect(within(table).getByRole("columnheader", { name: "Fitch" })).toBeInTheDocument();
-  expect(within(table).getByText("No Fitch rating")).toBeInTheDocument();
+  const peer = within(table).getByRole("row", { name: /Peer loan/ });
+  expect(within(peer).getByLabelText("Not stated")).toBeInTheDocument();
+  expect(within(peer).getByRole("link", { name: "Source for Peer loan" })).toBeInTheDocument();
   expect(table.textContent).not.toContain("Test quote");
 });
 
@@ -340,4 +342,37 @@ it("draws coupons and yields at one place, from the written decimal text", () =>
   const matrix = regionNamed("Instrument matrix"); // G-6
   expect(within(matrix).getByText("7.1%", { exact: true })).toBeInTheDocument();
   expect(within(comparisons()).getByText("(0.3%)", { exact: true })).toBeInTheDocument();
+});
+
+it.each([
+  ["99", "99 points"],
+  ["99.5", "99.5 points"],
+  ["100", "100 points"],
+  ["0", "0 points"],
+  ["-99", "(99 points)"],
+  ["+99", "+99 points"],
+  ["0.001", "<0.01 points"],
+  ["0.004", "<0.01 points"],
+  ["-0.004", "(<0.01 points)"],
+  ["+0.001", "<0.01 points"],
+  ["0.000", "0.00 points"],
+  ["-0.000", "0.00 points"],
+  ["99.914%", "99.91%"],
+  ["0.004%", "<0.01%"],
+  ["-0.004%", "(<0.01%)"],
+  ["(0.004%)", "(<0.01%)"],
+  ["+99.915%", "+99.92%"],
+  ["99.50 points", "99.50 points"],
+  ["$93.80", "$93.80"],
+])("draws the price %s as %s", (written, expected) => {
+  publish(COMPARISONS, undefined, INSTRUMENTS.replace("| 99.25 |", `| ${written} |`));
+  expect(within(tileNamed("Instrument matrix")).getByText(expected, { exact: true })).toBeVisible();
+});
+
+it("keeps the exact written price in the trace when the matrix rounds it", () => {
+  publish(COMPARISONS, undefined, INSTRUMENTS.replace("| 99.25 |", "| 102.8571 |"), true);
+  const matrix = within(tileNamed("Instrument matrix"));
+  expect(matrix.getByText("102.86 points", { exact: true })).toBeVisible();
+  fireEvent.click(matrix.getByRole("button", { name: /Show sources for Reference loan/ }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("102.8571");
 });

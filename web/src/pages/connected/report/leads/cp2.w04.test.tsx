@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
 import { Modules } from "../Modules";
@@ -261,7 +261,7 @@ it("W-04: matches bulleted Downside triggers and Management actions inside Outlo
   ).toBeVisible();
 });
 
-it("W-04: gives Transmission full bento width and horizontal scroll affordance on narrow containers", () => {
+it("W-04: gives Transmission full width, a complete 420px connection list, and a wide SVG", () => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -285,8 +285,27 @@ it("W-04: gives Transmission full bento width and horizontal scroll affordance o
     .getByRole("region", { name: "Credit-risk transmission" })
     .closest("section[aria-label]");
   expect(card).toHaveClass("col-span-12");
+  const panel = within(screen.getByRole("region", { name: "Credit-risk transmission" }));
+  expect(panel.queryByRole("img", { name: /Directed relationship graph/ })).toBeNull();
+  expect(card?.querySelector(".overflow-x-auto")).toBeNull();
+  const key = within(panel.getByRole("list", { name: "Connection key" }));
+  expect(key.getAllByRole("listitem").map((el) => el.textContent)).toEqual([
+    "Input cost spike → Gross margin compression · assumptionerodes",
+    "Gross margin compression → EBITDA shortfall · assumptionreduces",
+    "EBITDA shortfall → Covenant headroom tightens · test outcomenarrows",
+    "Covenant headroom tightens → Refinancing access risk · test outcomelimits",
+  ]);
+  const trace = panel.getByRole("link", { name: "Source for Credit-risk transmission" });
+  expect(trace).toHaveAttribute("href", expect.stringMatching(/-91$/));
+  fireEvent.click(panel.getByRole("button", { name: "Table" }));
+  const links = panel.getAllByRole("link", { name: /^Source for .+ to / });
+  expect(links.map((a) => a.getAttribute("href")?.slice(-3))).toEqual(["-93", "-94", "-95", "-96"]);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 960 } as DOMRect);
+  fireEvent.click(panel.getByRole("button", { name: "Figure" }));
   const graph = screen.getByRole("img", { name: /Directed relationship graph/ });
-  expect(graph.closest(".overflow-x-auto")).not.toBeNull();
+  expect(Number(graph.getAttribute("width"))).toBeLessThanOrEqual(960);
+  expect(graph.querySelectorAll("[data-map-edge]")).toHaveLength(4);
+  expect(graph.closest(".overflow-x-auto")).toBeNull();
 });
 
 it("W-04: keeps general 'Management has/retains' guidance out of Management levers while matching real lever clauses", () => {

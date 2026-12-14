@@ -16,7 +16,7 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, Self, TypedDict, Unpack
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from deploy_vii import prose
 from deploy_vii.contracts import (
@@ -53,7 +53,9 @@ BlockState = Literal[
     "populated", "collapsed", "condition", "not_run", "not_in_pathway", "absent", "blocked"
 ]
 BlockKind = Literal["dense", "keyvalue", "period_grid", "prose", "chart"]
-CallWithheld = Literal["outside_pathway", "not_requested", "blocked"]
+CallWithheld = Literal[
+    "outside_pathway", "not_requested", "blocked", "no_posture", "unknown_posture"
+]
 ChartKind = Literal[
     "line", "grouped", "stacked", "waterfall", "debt_stack", "range", "bullet", "na"
 ]
@@ -783,6 +785,9 @@ class ReportView(Contract):
     call: tuple[CallItem, ...]
     # Third call-band state (decision 0004 section 3): the call is withheld, with its words.
     call_withheld: CallWithheld | None = None
+    # The sentence that says why the call is withheld, where the delivery knows it (S8-R3); left
+    # out of the JSON when absent, so every earlier report view serialises byte for byte.
+    call_withheld_reason: Text | None = Field(default=None, exclude_if=lambda v: v is None)
     blocks: tuple[Block, ...]
     # Bindings of shown modules to blocks outside this Pathway; the Limitations page lists them.
     unplaced: tuple[Unplaced, ...] = ()
@@ -801,6 +806,8 @@ class ReportView(Contract):
             not self.call or any(item.kind != "na" for item in self.call)
         ):
             raise ValueError("A withheld call shows only n/a items")
+        if self.call_withheld_reason is not None and self.call_withheld is None:
+            raise ValueError("A call withheld reason needs a withheld call")
         known = [item.ref_id for item in self.passports]
         if len(set(known)) != len(known):
             raise ValueError("Duplicate passport id")
@@ -2801,6 +2808,8 @@ def build(view: View, pathway: Pathway, maps: Iterable["BindingMap"]) -> ReportV
 
 def call_state(report: ReportView) -> tuple[str, tuple[str, str] | None]:
     """Call band state for the shell and the words of a withheld call (no internal tokens)."""
+    if report.call_withheld in {"no_posture", "unknown_posture"} and report.call_withheld_reason:
+        return "withheld", ("unrun", report.call_withheld_reason)
     if report.call_withheld == "blocked":
         return "blocked", status_display("blocked")
     if report.call_withheld == "outside_pathway":
