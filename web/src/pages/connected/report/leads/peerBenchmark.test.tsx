@@ -298,6 +298,22 @@ describe("PeerBenchmarkLead", () => {
     expect(row?.textContent).toContain("issuer: issuer FFO is not stated");
   });
 
+  it("gives Not stated a gap-styled hatch legend swatch distinct from the peer range bar", () => {
+    render(<PeerBenchmarkLead {...leadProps(peers(PERCENT, MULTIPLES))} />);
+    const tile = screen.getByRole("region", { name: "Peer range, percent metrics" });
+    const item = (t: string) =>
+      [...tile.querySelectorAll('[data-part="legend"] li')].find((li) => li.textContent === t);
+    expect(item("Peer low to peer high")).toHaveAttribute("data-legend", "bar");
+    const gap = item("Not stated");
+    expect(gap).toHaveAttribute("data-legend", "hatch");
+    expect(gap?.querySelector("svg rect")).not.toBeNull();
+    expect(gap?.querySelector("[data-swatch]")).toBeNull();
+    const cls = tile.parentElement?.getAttribute("class") ?? "";
+    expect(cls).toMatch(/\bcontents\b/);
+    for (const p of ["fill-surface-subtle", "stroke-border-hairline", "[stroke-dasharray:none]"])
+      expect(cls).toContain(`[&_[data-legend='hatch']_rect]:${p}`);
+  });
+
   it("draws only the labelled gap row when the band is not stated, and never a strip for conflicting values", () => {
     render(<PeerBenchmarkLead {...leadProps(peers(PERCENT, MULTIPLES))} />);
     const tile = screen.getByRole("region", { name: "Peer range, percent metrics" });

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { WhatBreaks } from "./ForecastBreaks";
+import { ForecastStats } from "./ForecastHeader";
 import {
   readMeasure,
   cp1LiquidityFallback,
@@ -545,6 +546,46 @@ it("labels a figure with its leading multiple and keeps the module's qualificati
   ).toBeVisible();
 });
 
+function fundingStats(entry: OutputEntry) {
+  const empty = { measure: null, rows: [], what: "" };
+  const selection = { group: "Base case", caseName: "Base case", basis: "", folder: "current" };
+  render(<ForecastStats {...selection} view={view([entry])} leverage={empty} cover={empty} />);
+  return within(screen.getByLabelText("Forecast figures"));
+}
+
+it.each<[string, string | string[], string, string, string?]>([
+  ["Funding gap subject to draw limits", "Amount (USD millions)", "120 to 150", " · $m"],
+  ["CP-2D Funding gap subject to draw limits", "Amount (USD millions)", "120 to 150", " · $m"],
+  ["CP-2D Funding gap", "Amount (USD millions)", "120 to 150", " · $m"],
+  ["Funding gap", "Amount (USD millions)", "120 to 150 (subject to the draw cap)", " · $m"],
+  ["Funding gap", "Amount (USD millions)", "Up to 150", " · $m"],
+  ["Funding gap", "Amount (USD millions)", "$120m", ""],
+  ["Funding gap", "Amount (USD millions)", "USD 120 million", ""],
+  ["Funding gap", "Amount (USD millions)", "120m", " · $m"],
+  ["Funding gap", "Amount (USD millions)", "1.2bn", " · USD"],
+  ["Funding gap", "Amount (USD millions)", "$120", " · $m"],
+  ["Funding gap", "Amount (EUR millions)", "120 to 150m", " · €m"],
+  ["Funding gap", "Value (USD millions)", "2 x 60", " · $m"],
+  ["Funding gap", ["Amount", "Unit"], "120m", " · £m", "GBP millions"],
+  ["Funding gap", "Amount (after revolver draw)", "120m", ""],
+  ["Funding gap", "Amount (EUR millions)", "€50m", ""],
+  ["Funding gap", "Amount (%)", "120%", ""],
+  ["Funding gap", "Amount (x)", "2.5x", ""],
+])("shows reporting unit only when %s (%j: %s) lacks one", (row, header, text, unit, unitCol) => {
+  const hdr = ["Line", ...(Array.isArray(header) ? header : [header])];
+  const r0 = ["Horizon", "2026-03-31", ...(unitCol ? [""] : [])];
+  const r1 = [row, text, ...(unitCol ? [unitCol] : [])];
+  const stats = fundingStats(
+    entryOf("CP-2D", [{ ...bottom(""), blocks: [table(42, hdr, [r0, r1])] }]),
+  );
+  const q = header.includes("revolver")
+    ? "after revolver draw"
+    : row.replace(/^(?:CP-2D\s+)?(?:Funding gap$)?/, "");
+  expect(stats.getByText(text)).toBeVisible();
+  expect(stats.getByText(`Liquidity${q ? ` · ${q}` : ""} · 31 Mar 2026${unit}`)).toBeVisible();
+  expect(stats.queryByText(/CP-2D/)).toBeNull();
+});
+
 // Verbatim rows of the replayed TDG refinancing handoff's "Funding gap" table: the Horizon row states a
 // dash under Amount and its one year under Years; the Funding gap row states 0 under Amount.
 it("draws the refinancing module's stated zero as 0 and no bare dash as its horizon", () => {
@@ -575,6 +616,7 @@ it("draws the refinancing module's stated zero as 0 and no bare dash as its hori
   expect(part.queryByText(/ · — · /)).toBeNull();
   const amount = part.getByText("Amount").closest("div");
   expect(amount).toHaveTextContent("Amount$0m");
+  expect(fundingStats(refinancing).getByText("Refinancing & LME · 1-year horizon")).toBeVisible();
 });
 
 it("draws negative liquidity downward from y(0), zero at height 0, gap slots, offAxis after a break, and scrolls wide series", () => {
