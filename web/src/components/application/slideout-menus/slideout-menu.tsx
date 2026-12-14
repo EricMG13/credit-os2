@@ -48,7 +48,7 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
 function useExitCancelled(leaving: boolean) {
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [cancelled, setCancelled] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!leaving || !node) return;
     // jsdom has no animations; there the exit ends at once and nothing can be cancelled.
     if (typeof node.getAnimations !== "function") return;
