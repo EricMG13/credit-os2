@@ -60,8 +60,9 @@ unknown charge, which stops the run); and the Windows runtime. The first live ru
   at it with `cpos_interrupted: response not retained for <module>`, where a one-at-a-time folder,
   in which it never started, goes on. Nothing is sent for it again and nothing is charged twice.
   Remedy: repair each module the launch names in turn exactly as the failed one is repaired (a
-  changed instruction gives it a new request), or start a new run folder. It is not resumed automatically: the executor never sends again an
-  exchange whose folder already exists, and that rule was left as it is.
+  changed instruction gives it a new request), or start a new run folder. It is not resumed
+  automatically: the executor never sends again an exchange whose folder already exists, and that
+  rule was left as it is.
 - When a Signal authority revocation is reported, every module in flight is refused its next call
   and nothing more is accepted or announced, a module that finishes afterwards and an earlier
   module included (`_Board.report` and `_land` in `src/deploy_workflow/owners/cpos.py`); one at a
