@@ -387,9 +387,9 @@ function reconciliationData(entry: OutputEntry, pw?: string | null): Reconciliat
 }
 
 const thC = (i: number) =>
-  `py-1.5 font-medium ${i ? "px-2" : "pr-3"} ${[1, 5, 6, 7].includes(i) ? "text-right" : ""}`;
+  `py-1.5 font-medium whitespace-nowrap ${i ? "px-2" : "pr-3"} ${[1, 5, 6, 7].includes(i) ? "text-right" : ""}`;
 const tdC = (c: boolean, i: number, value = "") => {
-  const wrap = i === 1 || i === 3 || value.length > 40 ? "wrap-anywhere" : "whitespace-nowrap";
+  const wrap = i !== 3 && (i === 1 || value.length > 40) ? "wrap-anywhere" : "whitespace-nowrap";
   if (c && i) return `px-2 py-1.5 text-text-small-strong ${wrap}`;
   if ([0, 4, 5, 6].includes(i)) return `px-2 py-1.5 text-right font-mono tabular-nums ${wrap}`;
   return `px-2 py-1.5 text-text-small-strong ${i === 2 ? "font-mono tabular-nums" : ""} ${wrap}`;
@@ -492,11 +492,7 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
   const headers = [...HEADERS, ...(showAmount ? ["Amount and basis"] : []), "Source"];
   const src = (e: OutputEntry, line: number | undefined, name: string) =>
     line !== undefined && (
-      <PublishedSource
-        href={evidencePath(lead.run.folder, e, line)}
-        name={name}
-        linkLabel={`Source for ${name}`}
-      >
+      <PublishedSource href={evidencePath(lead.run.folder, e, line)} name={name}>
         Source
       </PublishedSource>
     );
@@ -507,7 +503,7 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
         className="cs-cov-table-wrap w-full max-w-full min-w-0 overflow-x-auto"
         {...scrollRegion(true, "Multi-basis capital structure table")}
       >
-        <table className="w-full border-collapse text-small text-text-primary">
+        <table className="w-full min-w-max border-collapse text-small text-text-primary">
           <thead>
             <tr className="border-b border-border-hairline text-left text-caption text-text-small-strong">
               {headers.map((h, i) => (
