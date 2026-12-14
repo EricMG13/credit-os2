@@ -50,10 +50,7 @@ LOAN_PEER_DM_ISSUE = (
     f"Since this row has no 3Y DM for Reference `{LOAN}`, "
     "write a reasoned gap for Δ vs reference."
 )
-RENAME_ISSUER = (
-    f"Issuer Comparator must be `{LOAN}`; rename this row, "
-    "or remove it if that Issuer row already exists."
-)
+IDENTIFY_ISSUER = "identify the Issuer reference, Peer or Benchmark."
 MISSING_LOAN_ISSUER = (
     f"{WHERE}Reference `{LOAN}` (3 rows) has no Issuer row. Add its Issuer row first, "
     f"using `{LOAN}` as Comparator and Reference. {COPY}"
@@ -255,7 +252,7 @@ def test_repaired_reference_passes_with_confirmed_differences_in_the_same_table(
     assert split_cell_issues("CP-3", repaired_reference) == ()
 
 
-def test_listed_reference_reports_all_faults_on_a_misnamed_issuer(handoff):
+def test_listed_reference_reports_identity_and_late_date_on_a_misnamed_issuer(handoff):
     lines = handoff.splitlines()
     late = "2025-05-01"
     idx = next(i for i, line in enumerate(lines) if line.startswith(f"| {LOAN} | Issuer |"))
@@ -271,11 +268,7 @@ def test_listed_reference_reports_all_faults_on_a_misnamed_issuer(handoff):
     label = f"{WHERE}Abbreviated name: "
     issues = split_cell_issues("CP-3", draft)
     assert issues == (
-        f"{label}{RENAME_ISSUER}",
-        f"{label}Rank must match Instrument data.",
-        f"{label}Quote date must match Instrument data.",
-        f"{label}YTM must match Instrument data.",
-        f"{label}use distinct rows with the Issuer first, then Peers, then Benchmarks.",
+        f"{label}{IDENTIFY_ISSUER}",
         f"{label}Quote date is after the reference assessment Period.",
     )
     assert split_cell_issues("CP-3", handoff) == ()
@@ -291,15 +284,28 @@ def test_refused_instrument_date_is_not_supplied_as_a_comparator_value(handoff):
     assert split_cell_issues("CP-3", handoff) == ()
 
 
-def test_misnamed_issuer_above_its_correct_twin_reports_both(handoff):
+def test_misnamed_issuer_above_its_correct_twin_reports_identity(handoff):
     issuer = next(line for line in handoff.splitlines() if line.startswith(f"| {LOAN} | Issuer |"))
     misnamed = issuer.replace(f"| {LOAN} | Issuer", "| Abbreviated name | Issuer")
     draft = handoff.replace(issuer, f"{misnamed}\n{issuer}", 1)
-    assert split_cell_issues("CP-3", draft) == (
-        f"{WHERE}Abbreviated name: {RENAME_ISSUER}",
-        f"{WHERE}{LOAN}: use distinct rows with the Issuer first, then Peers, then Benchmarks.",
-    )
+    assert split_cell_issues("CP-3", draft) == (f"{WHERE}Abbreviated name: {IDENTIFY_ISSUER}",)
     assert split_cell_issues("CP-3", draft.replace(f"{misnamed}\n", "", 1)) == ()
+
+
+def test_loan_group_repointed_to_notes_gets_identity_refusal(handoff):
+    confirmed = handoff.replace(
+        "| YTM | Not supplied: no three-year discount margin for the fixed-rate note | "
+        "Not supplied: no three-year discount margin for the fixed-rate note |",
+        "| YTM | 275 | 3Y |",
+        1,
+    )
+    assert split_cell_issues("CP-3", confirmed) == ()
+    draft = confirmed
+    for kind in ("Issuer", "Peer", "Benchmark"):
+        draft = draft.replace(f"| {kind} | {LOAN} |", f"| {kind} | {NOTES} |")
+    assert "| 6.08 | 260 |" in draft
+    assert "| 5.91 | 243 | +17 |" in draft
+    assert split_cell_issues("CP-3", draft) == (f"{WHERE}{LOAN}: {IDENTIFY_ISSUER}",)
 
 
 @pytest.mark.parametrize("dm", ["260 / 270", "260 bp"])

@@ -409,24 +409,15 @@ def _comparable_identity(
 ) -> list[str]:
     name, reference, kind = (row[column] for column in ("Comparator", "Reference", "Kind"))
     issues = []
-    issuer = kind == "Issuer"
-    misnamed_issuer = issuer and name != reference
-    valid_identity = kind in KINDS and not _missing(name) and (name == reference) == issuer
-    if misnamed_issuer:
-        issues.append(
-            f"Issuer Comparator must be `{reference}`; rename this row, "
-            "or remove it if that Issuer row already exists"
-        )
-    elif not valid_identity:
+    if kind not in KINDS or _missing(name) or ((name == reference) != (kind == "Issuer")):
         issues.append("identify the Issuer reference, Peer or Benchmark")
-    if valid_identity or misnamed_issuer:
+    else:
         issues.extend(_reference_issues(row, origin))
-        key = (reference.casefold(), (reference if misnamed_issuer else name).casefold())
+        key = (reference.casefold(), name.casefold())
         if key in seen or KINDS[kind] < order.get(reference, 0):
             issues.append("use distinct rows with the Issuer first, then Peers, then Benchmarks")
         seen.add(key)
-        if valid_identity:
-            order[reference] = KINDS[kind]
+        order[reference] = KINDS[kind]
     if not _missing(row["Δ vs reference"]):
         if _missing(row["3Y DM"]):
             issues.append(
