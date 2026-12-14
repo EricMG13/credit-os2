@@ -386,6 +386,16 @@ describe("AdminConsole", () => {
     expect(models.textContent).not.toContain("`");
     expect(screen.getByText("Open (local mode)")).toBeVisible();
   });
+
+  it("renders the account sentence at body size (> 14 px) with secondary-ink class (G-18)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubRoutes({ "/connected/context": () => new Response("{}", { status: 500 }) });
+    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
+    const line = await screen.findByText(/Use the Account menu in the left rail/);
+    expect(line).toHaveClass("text-body", "text-[var(--cs-ink-secondary)]");
+    expect(line).not.toHaveClass("text-small");
+    expect(line.className).not.toContain("text-[var(--cs-ink)]");
+  });
 });
 
 describe("RecoveryStates", () => {

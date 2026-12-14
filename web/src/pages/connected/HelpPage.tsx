@@ -209,60 +209,64 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     : sections;
 
   return (
-    <div className="w-full max-w-5xl">
-      <PageHeader title="Help" />
-      <div className="border-b border-secondary py-4">
-        <label htmlFor="help-search" className="sr-only">
-          Filter help topics
-        </label>
-        <div className="flex max-w-md items-center gap-2">
-          <input
-            id="help-search"
-            type="search"
-            aria-label="Filter help topics"
-            placeholder="Filter topics and glossary"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && query !== "") {
-                event.preventDefault();
-                setQuery("");
-              }
-            }}
-            className={`${field} min-h-8`}
-          />
-          {query !== "" && (
-            <Button
-              type="button"
-              size="sm"
-              color="secondary"
-              onPress={() => {
-                setQuery("");
-              }}
-            >
-              Clear search
-            </Button>
-          )}
-        </div>
+    <>
+      <div className="w-full max-w-5xl">
+        <PageHeader title="Help" />
       </div>
-      {visible.length === 0 ? (
-        <div className="py-8">
-          <p className="max-w-prose text-body text-text-secondary">
-            {`No help topics match "${query.trim()}".`}
-          </p>
+      <div className="max-w-5xl">
+        <div className="border-b border-secondary py-4">
+          <label htmlFor="help-search" className="sr-only">
+            Filter help topics
+          </label>
+          <div className="flex max-w-md items-center gap-2">
+            <input
+              id="help-search"
+              type="search"
+              aria-label="Filter help topics"
+              placeholder="Filter topics and glossary"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && query !== "") {
+                  event.preventDefault();
+                  setQuery("");
+                }
+              }}
+              className={`${field} min-h-8`}
+            />
+            {query !== "" && (
+              <Button
+                type="button"
+                size="sm"
+                color="secondary"
+                onPress={() => {
+                  setQuery("");
+                }}
+              >
+                Clear search
+              </Button>
+            )}
+          </div>
         </div>
-      ) : (
-        visible.map((section) => (
-          <section key={section.id} className={walkthrough} aria-labelledby={section.id}>
-            <h2 id={section.id} className={heading}>
-              {section.title}
-            </h2>
-            {section.render()}
-          </section>
-        ))
-      )}
-    </div>
+        {visible.length === 0 ? (
+          <div className="py-8">
+            <p className="max-w-prose text-body text-text-secondary">
+              {`No help topics match "${query.trim()}".`}
+            </p>
+          </div>
+        ) : (
+          visible.map((section) => (
+            <section key={section.id} className={walkthrough} aria-labelledby={section.id}>
+              <h2 id={section.id} className={heading}>
+                {section.title}
+              </h2>
+              {section.render()}
+            </section>
+          ))
+        )}
+      </div>
+    </>
   );
 }

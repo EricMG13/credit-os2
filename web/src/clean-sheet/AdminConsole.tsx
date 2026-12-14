@@ -57,7 +57,7 @@ const OFF_SENTENCE =
   "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled.";
 
 function Sentence({ text }: { text: string }) {
-  return <p className="text-small text-[var(--cs-ink-secondary)]">{text}</p>;
+  return <p className="text-body text-[var(--cs-ink-secondary)]">{text}</p>;
 }
 
 function SignedInSentence() {
