@@ -115,6 +115,12 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | CP-2A-MON-001 | Financing costs | Leading | Increase of 100 bp | B1 | Review falling cash cover | Filing p.2 | Illustrative rate shock |
 | CP-2A-MON-002 | Cash generation | Lagging | Below zero | B2 | Review cash deficit | Filing p.1 | Working capital held constant |
 
+### T2DS.5 - Reconciliation
+
+| Item | Result |
+| --- | --- |
+| Unstressed control against CP-1 | Not supplied: CP-1 does not state the control ratios for the LTM to 2025-03-31 on the stress scenario's basis. |
+
 ### T5.5 - Register
 
 | Item | Value |
