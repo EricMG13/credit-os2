@@ -2841,6 +2841,11 @@ def _for_module_strings(
     return items
 
 
+class LedgerStop(RuntimeError):
+    """The module's own call left a stop on the ledger: an overrun, or a charge that cannot be
+    known. The launch reports this stop, not a later refusal that followed it."""
+
+
 class HandoffExecutor:
     """One bounded module per call; no routing, delivery, or automatic provider retry.
 
@@ -4098,8 +4103,9 @@ class HandoffExecutor:
         if turn is not None and self._query_check is not None:
             self._record_flagged_queries(task, folder, index, turn)
         if reply.kind != "ok" or turn is None or actual is None or overrun:
+            stopped_ledger = overrun or (actual is None and reply.kind != "not_sent")
             raise _noted(
-                RuntimeError(
+                (LedgerStop if stopped_ledger else RuntimeError)(
                     f"cpos_live_stopped: {reply.kind}; charge={actual}; overrun={overrun}"
                     + ("" if fault is None else f"; unusable reply: {fault}")
                 ),

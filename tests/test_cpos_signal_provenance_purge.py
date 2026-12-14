@@ -370,15 +370,18 @@ def test_ak14c_a_news_module_in_flight_is_purged_whichever_module_revokes_first(
 
     monkeypatch.setattr(cpos._ModuleLoop, "_report", staticmethod(watched))
     news: dict[str, Any] = {}
+    in_flight = threading.Event()
 
     def execute(task: hc.HandoffTask) -> bytes:
         if task.module_id == revoker:
+            assert in_flight.wait(10)  # CP-NEWS was dispatched before the store changed
             _upd(db, "UPDATE sources SET ai_permitted=0")  # every admitted source is revoked
             raise hc.SignalAuthorityRevoked("signal_ai_revoked")
         if task.module_id == "CP-NEWS":
             live = out / "live" / "modules" / "CP-NEWS"
             live.mkdir(parents=True)
             (live / "invocation.json").write_text("{}", encoding="utf-8")
+            in_flight.set()
             news["sent"] = bool(list(out.glob("requests/CP-NEWS/*/1.request.json")))
             news["view"] = (out / "inputs" / cpos.NEWS_PACK_VIEW_NAME).is_file()
             assert task.admitted_signal.items and reported.wait(10)
