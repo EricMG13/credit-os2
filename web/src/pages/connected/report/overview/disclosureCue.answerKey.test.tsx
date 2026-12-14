@@ -149,14 +149,16 @@ function judgement() {
 const classes = (el: Element) => (el.getAttribute("class") ?? "").split(/\s+/);
 
 function expectCue(container: Element, only?: (s: Element) => boolean) {
-  const all = Array.from(container.querySelectorAll("summary")).filter(only ?? (() => true));
+  const all = Array.from(container.querySelectorAll("button[aria-expanded]")).filter(
+    only ?? (() => true),
+  );
   expect(all.length).toBeGreaterThan(0);
   for (const s of all) {
     const c = classes(s);
     expect(c, s.textContent).toContain("min-h-8");
     expect(c, s.textContent).toContain("items-center");
     expect(s.querySelector('svg[aria-hidden="true"]'), s.textContent).not.toBeNull();
-    expect(classes(s.parentElement as Element), s.textContent).toContain("group");
+    expect(c, s.textContent).toContain("group/disclosure");
   }
 }
 
@@ -183,11 +185,11 @@ it("renders Overview call prose open without hiding the lead paragraph behind a 
     expect(classes(toggle), toggle.textContent).toContain("min-h-8");
 });
 
-it("draws a chevron cue on the JudgementRow passage table summary", () => {
+it("draws a chevron cue on the JudgementRow passage table trigger", () => {
   expectCue(judgement());
 });
 
-it("draws a chevron cue on every security matrix Why summary", () => {
+it("draws a chevron cue on every security matrix Why trigger", () => {
   const { container } = render(securityPage(proofHandoff("CP-3")));
   expectCue(container, (s) => s.textContent.trim().startsWith("Why"));
 });
