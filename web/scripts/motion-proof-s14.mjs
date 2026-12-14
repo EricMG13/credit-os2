@@ -148,7 +148,7 @@ export async function serveFixture(page, endpoint, { html, files }) {
 
 // Installed before navigation. Read the committed DOM before the first paint and sample the
 // real browser frames. Retain WAAPI timing even if Playwright attaches after the effect ends.
-function watchMount({ selector, tileSelector, stillTile, kind, scroll, pauseSelector }) {
+export function watchMount({ selector, tileSelector, stillTile, kind, scroll, pauseSelector }) {
   const effects = new WeakMap();
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (...args) {
@@ -170,9 +170,13 @@ function watchMount({ selector, tileSelector, stillTile, kind, scroll, pauseSele
       pauseSelector &&
       this === document.querySelector(pauseSelector)?.closest("[data-motion]")
     ) {
-      animation.pause();
-      animation.currentTime = animation.effect.getComputedTiming().duration / 2;
-      window.s14Paused = { node: this, animation };
+      queueMicrotask(() => {
+        if (animation.playState === "idle") return;
+        if (animation.playState === "finished") animation.onfinish = null;
+        animation.pause();
+        animation.currentTime = animation.effect.getComputedTiming().duration / 2;
+        window.s14Paused = { node: this, animation };
+      });
     }
     return animation;
   };

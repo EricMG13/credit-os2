@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { withProofResources } from "./connected-proof.mjs";
-import { buildFixture, serveFixture } from "./motion-proof-s14.mjs";
+import { buildFixture, serveFixture, watchMount } from "./motion-proof-s14.mjs";
 
 const web = path.resolve(import.meta.dirname, "..");
 
@@ -207,10 +207,15 @@ let cleanupCalls = 0;
 
 test("unhandledRejection disposes resources once", (t) =>
   withProofResources(t, async (resources) => {
+    let rejectAt = 0;
     resources.defer(() => {
       cleanupCalls += 1;
-      writeFileSync(${JSON.stringify(markerPath)}, String(cleanupCalls));
+      writeFileSync(
+        ${JSON.stringify(markerPath)},
+        JSON.stringify({ cleanupCalls, disposeMs: Math.round(performance.now() - rejectAt) }),
+      );
     });
+    rejectAt = performance.now();
     Promise.reject(new Error("boom-unhandled"));
     await new Promise(() => {});
   }),
@@ -221,15 +226,176 @@ test("unhandledRejection disposes resources once", (t) =>
   const childEnv = { ...process.env };
   delete childEnv.NODE_TEST_CONTEXT;
 
-  const started = performance.now();
   const child = spawnSync(process.execPath, ["--test", childTestFile], {
     encoding: "utf8",
     env: childEnv,
-    timeout: 10_000,
+    timeout: 15_000,
   });
-  const elapsedMs = performance.now() - started;
 
+  assert.equal(
+    child.signal,
+    null,
+    `expected clean exit without signal, got ${child.signal}: ${child.stderr}`,
+  );
   assert.equal(child.status, 1, `expected exit 1, got ${child.status}: ${child.stderr}`);
-  assert.ok(elapsedMs < 5_000, `expected < 5s exit, took ${Math.round(elapsedMs)}ms`);
-  assert.equal(readFileSync(markerPath, "utf8"), "1");
+  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  assert.equal(marker.cleanupCalls, 1);
+  assert.ok(
+    marker.disposeMs >= 0 && marker.disposeMs < 2_000,
+    `expected < 2s disposal after unhandledRejection, took ${marker.disposeMs}ms`,
+  );
+});
+
+test("watchMount keeps NativeAnimationExtended paused after synchronous startTime and stale finish macrotasks", async () => {
+  const globalNames = ["Element", "MutationObserver", "document", "window"];
+  const saved = new Map(
+    globalNames.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]),
+  );
+  const timers = [];
+
+  try {
+    function runScenario({ staleFinish = false, cancelSync = false } = {}) {
+      const motionNode = {};
+      const plotNode = {
+        closest(selector) {
+          return selector === "[data-motion]" ? motionNode : null;
+        },
+      };
+      let startTime = null;
+      let cancelCalls = 0;
+      let pauseCalls = 0;
+      const animation = {
+        playState: "running",
+        pending: false,
+        currentTime: 0,
+        onfinish: null,
+        effect: {
+          getKeyframes: () => [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)" }],
+          getTiming: () => ({
+            duration: 200,
+            delay: 0,
+            endDelay: 0,
+            iterations: 1,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          }),
+          getComputedTiming: () => ({ duration: 200 }),
+        },
+        get startTime() {
+          return startTime;
+        },
+        set startTime(value) {
+          startTime = value;
+          if (staleFinish) {
+            // SwiftShader stall: stale startTime immediately finishes the effect and queues onfinish.
+            animation.playState = "finished";
+            animation.currentTime = 200;
+            const timer = setTimeout(() => {
+              animation.onfinish?.();
+            }, 0);
+            timers.push(timer);
+          } else if (animation.playState === "paused") {
+            // Per WAAPI, assigning startTime on a paused animation unpauses it back to running.
+            animation.playState = "running";
+          }
+        },
+        pause() {
+          pauseCalls += 1;
+          animation.playState = "paused";
+        },
+        cancel() {
+          cancelCalls += 1;
+          animation.playState = "idle";
+          animation.currentTime = null;
+        },
+      };
+
+      globalThis.Element = {
+        prototype: {
+          animate() {
+            return animation;
+          },
+        },
+      };
+      globalThis.MutationObserver = class {
+        observe() {}
+        disconnect() {}
+      };
+      globalThis.document = {
+        querySelector(selector) {
+          return selector === "#s14-mid-plot" ? plotNode : null;
+        },
+      };
+      globalThis.window = {};
+
+      watchMount({
+        selector: "#s14-swap-plot",
+        kind: "chart",
+        pauseSelector: "#s14-mid-plot",
+      });
+
+      // Simulate NativeAnimationExtended: animate(), attach onfinish, then set startTime synchronously.
+      const returned = globalThis.Element.prototype.animate.call(
+        motionNode,
+        [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)" }],
+        { duration: 200 },
+      );
+      returned.onfinish = () => {
+        returned.cancel();
+      };
+      if (cancelSync) {
+        returned.cancel();
+      } else {
+        returned.startTime = staleFinish ? 500 : 1000;
+      }
+
+      return {
+        animation: returned,
+        motionNode,
+        getStats: () => ({ cancelCalls, pauseCalls, windowObj: globalThis.window }),
+      };
+    }
+
+    // Subcase 1: NativeAnimationExtended sets startTime synchronously after element.animate() returns.
+    const normal = runScenario();
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(normal.animation.playState, "paused");
+    assert.equal(normal.animation.currentTime, 100);
+    assert.equal(normal.getStats().cancelCalls, 0);
+    assert.deepEqual(normal.getStats().windowObj.s14Paused, {
+      node: normal.motionNode,
+      animation: normal.animation,
+    });
+
+    // Subcase 2: SwiftShader stall — stale startTime transitions playState to "finished" and queues onfinish.
+    const stalled = runScenario({ staleFinish: true });
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(stalled.animation.onfinish, null);
+    assert.equal(stalled.animation.playState, "paused");
+    assert.equal(stalled.animation.currentTime, 100);
+    assert.equal(stalled.getStats().cancelCalls, 0);
+    assert.deepEqual(stalled.getStats().windowObj.s14Paused, {
+      node: stalled.motionNode,
+      animation: stalled.animation,
+    });
+
+    // Subcase 3: Synchronous cancel before microtask leaves animation idle without pausing.
+    const canceled = runScenario({ cancelSync: true });
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(canceled.animation.playState, "idle");
+    assert.equal(canceled.getStats().pauseCalls, 0);
+    assert.equal(canceled.getStats().windowObj.s14Paused, undefined);
+  } finally {
+    for (const timer of timers) clearTimeout(timer);
+    for (const name of globalNames) {
+      const descriptor = saved.get(name);
+      if (descriptor) {
+        Object.defineProperty(globalThis, name, descriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, name);
+      }
+    }
+  }
 });
