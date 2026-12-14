@@ -5425,7 +5425,7 @@ def with_forecast(text: str, block: str, *, cp2a: bool) -> str:
     if inputs.get("schema_version") == "cpos-forecast-inputs/2" and not supplied_tables.strip():
         fixed_forecast_debt(inputs, require_constant=True)
         scope = "The downside's interest was not checked against the stress case."
-        # cp2a assumes the canned CP-2A has no readable stressed cash interest in T2DS.3.
+        # cp2a assumes the canned CP-2A has no readable Downside row in T2DS.1.
         if cp2a and inputs["downside_shock"] and inputs["scope_limits"][:1] != [scope]:
             inputs["scope_limits"].insert(0, scope)
             block = block.replace(payload, json.dumps(inputs), 1)
