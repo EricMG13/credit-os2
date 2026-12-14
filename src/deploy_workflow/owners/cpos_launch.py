@@ -3800,9 +3800,10 @@ def _parser() -> argparse.ArgumentParser:
         "--parallel-modules",
         type=int,
         choices=range(1, MAX_MODULE_WIDTH + 1),
-        help="independent modules in flight at once, each one provider session: default "
-        f"{MODULE_WIDTH} (one at a time), or {PARALLEL_VARIABLE} when set; above 1 has not "
-        "been run against a live provider",
+        help="most independent modules in flight at once, each one provider session: default "
+        "no limit (every module starts when its upstream is accepted), or "
+        f"{PARALLEL_VARIABLE} when set; more than one at a time has not been run against a "
+        "live provider",
     )
     parser.add_argument(
         "--no-library",
@@ -3813,14 +3814,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 # The launching environment's setting for --parallel-modules, so the run start service, which
-# passes no such flag, can be given a width above one without a code change. Unset, a run keeps
-# one module at a time.
+# passes no such flag, can be given a limit without a code change. Unset, a run has no limit.
 PARALLEL_VARIABLE = "CREDIT_OS_PARALLEL_MODULES"
 
 
-def module_width(asked: int | None, environ: Mapping[str, str]) -> int:
+def module_width(asked: int | None, environ: Mapping[str, str]) -> int | None:
     """How many modules the run keeps in flight: the flag, else the environment's setting, else
-    the default. A setting outside 1 to the maximum is refused, never rounded."""
+    default (None, no limit). A setting outside 1 to the maximum is refused, never rounded."""
     if asked is not None:
         return asked
     text = environ.get(PARALLEL_VARIABLE, "").strip()
@@ -3833,19 +3833,17 @@ def module_width(asked: int | None, environ: Mapping[str, str]) -> int:
     return int(text)
 
 
-def parallel_line(width: int, retained: bool) -> str:
-    """What the launcher says of a width above one: the width the run uses. A plan with retained
-    handoffs is run one module at a time whatever is asked (``cpos.run_handoffs``)."""
-    asked = f"--parallel-modules or {PARALLEL_VARIABLE}"
+def parallel_line(width: int | None, retained: bool) -> str:
+    """What the launcher says of the width the run uses: no limit, or the number asked for. A plan
+    with retained handoffs is run one module at a time whatever is asked (``cpos.run_handoffs``)."""
     if retained:
+        return "Parallel: one module at a time: the plan has retained handoffs"
+    if width is None:
         return (
-            f"Parallel: one module at a time, not the {width} asked ({asked}): "
-            "the plan has retained handoffs"
+            "Parallel: no limit; every module starts when its upstream is accepted; "
+            f"ask for fewer with --parallel-modules or {PARALLEL_VARIABLE}"
         )
-    return (
-        f"Parallel: up to {width} independent modules at once, as asked ({asked}); "
-        "the default is one at a time"
-    )
+    return f"Parallel: up to {width} at once, as asked"
 
 
 def update_library_at(workspace: Path) -> Any:
@@ -4120,8 +4118,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     if not args.live:
         print(_offline_hint(prepared))
         return 0
-    if width > 1:
-        print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
+    print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
     try:
         receipt = run_live_handoffs(
             prepared.manifest,

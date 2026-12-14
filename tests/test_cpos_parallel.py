@@ -32,7 +32,6 @@ from deploy_workflow.model.turn import Compaction, ToolCall, Turn, Usage
 from deploy_workflow.owners import cpos, cpos_launch
 from deploy_workflow.owners.cpos import (
     MAX_MODULE_WIDTH,
-    MODULE_WIDTH,
     HandoffTask,
     ModuleHalted,
     run_handoffs,
@@ -2523,18 +2522,19 @@ def test_a_halted_modules_unreleased_hold_is_noted_on_the_launchs_failure(case, 
 # ---------------------------------------------------------------- the launcher's setting
 
 
-def test_the_default_is_one_module_at_a_time_and_a_width_above_one_is_asked_for():
-    """Unset, every entry point runs one module at a time, as before the change."""
+def test_the_default_is_no_limit_and_fewer_is_asked_for():
+    """Unset, a live run has no limit on the modules in flight; the flag or variable asks for fewer
+    (docs/rulings/2026-12-14-start-when-ready.md). `run_handoffs` keeps its own default of one."""
     import inspect
 
     from deploy_workflow.owners import cpos
 
     width = cpos_launch.module_width
-    assert MODULE_WIDTH == 1
-    assert width(None, {}) == 1
-    assert width(None, {cpos_launch.PARALLEL_VARIABLE: " "}) == 1
+    assert width(None, {}) is None
+    assert width(None, {cpos_launch.PARALLEL_VARIABLE: " "}) is None
     assert inspect.signature(cpos.run_handoffs).parameters["width"].default == 1
-    assert inspect.signature(cpos.run_live_handoffs).parameters["module_width"].default == 1
+    assert inspect.signature(cpos.run_live_handoffs).parameters["module_width"].default is None
+    assert width(None, {cpos_launch.PARALLEL_VARIABLE: "1"}) == 1
     assert width(None, {cpos_launch.PARALLEL_VARIABLE: "2"}) == 2
     assert width(3, {cpos_launch.PARALLEL_VARIABLE: "1"}) == 3
     for bad in ("0", "5", "two", "-1", "1.5"):
@@ -2546,6 +2546,10 @@ def test_the_default_is_one_module_at_a_time_and_a_width_above_one_is_asked_for(
     assert parser.parse_args([*base, "--parallel-modules", "2"]).parallel_modules == 2
     with pytest.raises(SystemExit):
         parser.parse_args([*base, "--parallel-modules", "5"])
+    for text in (cpos_launch.parallel_line(None, False), parser.format_help()):
+        assert "no limit" in text
+    assert "None" not in cpos_launch.parallel_line(None, False)
+    assert "None" not in cpos_launch.parallel_line(None, True)
 
 
 # ---------------------------------------------------------------- end to end, synthetic
@@ -2608,21 +2612,30 @@ def _launched(root: Path, width: str | None, monkeypatch) -> dict[str, str]:
     return tree
 
 
+RETAINED_LINE = "Parallel: one module at a time: the plan has retained handoffs"
+NO_LIMIT_LINE = (
+    "Parallel: no limit; every module starts when its upstream is accepted; "
+    "ask for fewer with --parallel-modules or CREDIT_OS_PARALLEL_MODULES"
+)
+
+
 @pytest.mark.parametrize(
     "asked_retained_said",
     [
-        ("2", False, "Parallel: up to 2 independent modules at once, as asked"),
-        ("3", True, "Parallel: one module at a time, not the 3 asked"),
-        ("1", False, None),
-        ("1", True, None),
-        (None, True, None),
+        ("2", False, "Parallel: up to 2 at once, as asked"),
+        ("3", True, RETAINED_LINE),
+        ("1", False, "Parallel: up to 1 at once, as asked"),
+        ("1", True, RETAINED_LINE),
+        (None, True, RETAINED_LINE),
+        (None, False, NO_LIMIT_LINE),
     ],
 )
 def test_the_launcher_states_the_width_the_run_uses(
     tmp_path, monkeypatch, capsys, asked_retained_said
 ):
     """The launcher's `Parallel` line, up to the hand-over to the loop (replaced here: nothing
-    runs). A plan with retained handoffs is run one module at a time whatever width is asked
+    runs). Every live run gets the line: no limit unless fewer is asked for. A plan with retained
+    handoffs is run one module at a time whatever width is asked
     (`test_a_plan_with_retained_handoffs_runs_one_at_a_time_whatever_width_is_asked`), and the
     launcher says that instead of the width asked."""
     import dataclasses
@@ -2658,14 +2671,8 @@ def test_the_launcher_states_the_width_the_run_uses(
     ]
     assert cpos_launch.main(argv) == 1
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Parallel")]
-    if said is None:
-        assert lines == []
-        return
-    (line,) = lines
-    assert line.startswith(said)
-    if retained:
-        assert line.endswith("the plan has retained handoffs")
-        assert "at once" not in line
+    assert lines == [said]
+    assert "None" not in said
 
 
 def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_path, monkeypatch):
@@ -2700,14 +2707,19 @@ def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_pa
         events = read_events(tmp_path / run / "runs" / "example-run" / EVENTS)
         return [(e["event"], e.get("module")) for e in events]
 
-    # the default run is one at a time: every module is accepted before the next one starts
-    marks = [n for n in named("default") if n[0] in ("module_started", "module_accepted")]
+    # the width-1 run is one at a time: every module is accepted before the next one starts
+    marks = [n for n in named("serial") if n[0] in ("module_started", "module_accepted")]
     assert marks == [(e, m) for m in order for e in ("module_started", "module_accepted")]
     widths = {
         run: read_events(tmp_path / run / "runs" / "example-run" / EVENTS)[0]
-        for run in ("default", "two")
+        for run in ("serial", "two")
     }
-    assert [widths[run]["modules_at_once"] for run in ("default", "two")] == [1, 2]
+    assert [widths[run]["modules_at_once"] for run in ("serial", "two")] == [1, 2]
+    # the default run has no limit: CP-1A started before CP-1 was accepted, as in the width-2 run
+    default_names = named("default")
+    assert default_names.index(("module_started", "CP-1A")) < default_names.index(
+        ("module_accepted", "CP-1")
+    )
     # and the width-2 run did overlap: CP-1A started before CP-1 was accepted
     events = read_events(tmp_path / "two" / "runs" / "example-run" / EVENTS)
     names = named("two")

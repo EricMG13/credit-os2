@@ -38,7 +38,7 @@ from deploy_workflow.model.handoff import (
 from deploy_workflow.model.handoff import _read_pages as handoff_read_pages
 from deploy_workflow.model.turn import ToolCall, Turn, TurnRequest, Usage
 from deploy_workflow.owners import cpos, cpos_launch
-from deploy_workflow.owners.cpos import MAX_MODULE_WIDTH, MODULE_WIDTH
+from deploy_workflow.owners.cpos import MAX_MODULE_WIDTH
 from deploy_workflow.owners.cpos_launch import LaunchRefused, refuse_deactivated
 from deploy_workflow.owners.cpos_launch_review import _attempt as _event_attempt
 from deploy_workflow.owners.cpos_launch_review import _uncharged_summaries
@@ -135,7 +135,7 @@ class LiveOptions:
     trial_cap: Decimal | None = None
     modules: tuple[str, ...] = BENCHMARK_MODULES
     max_turns: int = 32
-    parallel_modules: int = MODULE_WIDTH
+    parallel_modules: int = 1  # the benchmark keeps one at a time, unlike the launcher's default
     web_lookup: str = "off"
     prior: str = "none"
 

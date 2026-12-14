@@ -329,11 +329,12 @@ class ComparisonPlan(Contract):
 
 
 # How many modules CP-OS may have in flight at once (docs/rulings/2026-11-18-parallel-modules.md).
-# The default is one, the serial loop, unchanged: a width above one is asked for explicitly and has
-# not been run against a live provider. Each module in flight is one provider session, so the width
-# is also the run's provider concurrency; two captures the gain the pathways' dependency graphs
-# allow.
-MODULE_WIDTH = 1
+# The default is no limit (None): every module starts once the modules it reads from are accepted
+# (docs/rulings/2026-12-14-start-when-ready.md). A number from 1 to MAX_MODULE_WIDTH is asked for
+# explicitly to hold fewer in flight; more than one at a time has not been run against a live
+# provider. Each module in flight is one provider session, so the width is also the run's provider
+# concurrency.
+MODULE_WIDTH: int | None = None
 MAX_MODULE_WIDTH = 4
 
 
@@ -2826,14 +2827,16 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     web_lookup: str = "default",
     web_hosts: Sequence[str] = (),
     lookup_cutoff: date | None = None,
-    module_width: int = 1,
+    module_width: int | None = None,
     signal_root: Path | None = None,
     prior_workspace: Path | None = None,
 ) -> Path:
     """Explicit paid entry point; callers supply an evidence/instruction checker.
 
     ``module_width`` is how many independent modules may be in flight at once, each one provider
-    session (``run_handoffs``); 1, the default here and in the launcher, runs them one at a time.
+    session (``run_handoffs``); None, the default here and in the launcher, is no limit (every
+    module starts once the modules it reads from are accepted), a number from 1 to
+    ``MAX_MODULE_WIDTH`` asks for fewer, and 1 runs them one at a time.
 
     ``web_lookup`` (``default``, ``on`` or ``off``), ``web_hosts`` (the case's own
     investor-relations hosts) and ``lookup_cutoff`` (the run's research cutoff; the as-of date
