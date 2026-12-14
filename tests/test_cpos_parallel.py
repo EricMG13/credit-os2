@@ -2685,7 +2685,7 @@ def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_pa
     monkeypatch.setattr(
         cpos, "datetime", SimpleNamespace(now=lambda tz: datetime(2026, 1, 29, tzinfo=tz))
     )
-    reply = launcher.canned_handoff
+    reply = canned_handoff
     order = Case(tmp_path / "plan").ordered
 
     def slow_first(context, case, *, gated=False):

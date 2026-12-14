@@ -267,9 +267,12 @@ def test_the_page_names_the_basis_the_model_states():
 def test_the_instruction_says_the_shock_is_one_cp2a_row_and_a_proportional_interest_increase():
     text = cpos_launch.FORECAST_BLOCK
     assert "applies it to the base drivers." not in text
-    assert "copied unchanged from one CP-2A scenario row" in text
+    assert "`ebitda_decline` is copied from CP-2A's Downside row." in text
     assert "proportional cash-interest increase, never a yield change" in text
-    assert "to your downside drivers, or to the base drivers when you set none" in text
+    assert (
+        "The shock is applied to your downside drivers, or to the base drivers when you set none."
+        in text
+    )
 
 
 # --- 4. the launcher's check ----------------------------------------------------------------

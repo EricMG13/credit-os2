@@ -1568,9 +1568,9 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
     drawer.getByText("1050.00 USD millions", { exact: true }).waitFor(),
   );
   await openExactTrace(page, revenueSource);
-  await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/1" }).waitFor();
+  await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/2" }).waitFor();
   await page.reload();
-  await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/1" }).waitFor();
+  await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/2" }).waitFor();
   await report
     .getByRole("navigation", { name: "Report sections" })
     .getByRole("link", { name: "Forecast", exact: true })
