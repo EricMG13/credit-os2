@@ -13,6 +13,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - task=SWR-T2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
 - **Not verified:** any live run above one module at a time; part-finished host-mode folders from before this change, which can be refused or have accepted readers asked again (no money).
 
+## 2026-12-14 — Start when ready, Resume (#735): every accepted module whose upstream is reused is reused
+
+- **Scope:** D1085. A run stopped one module at a time resumes as before, unless a saved answer no longer passes: modules that do not read it are now reused.
+- **Reviews:** two task reviews and a sensitive review, combined pass 2 (Gemini; the model that answered is not confirmed by the client), `/code-review`, a security review by hand and the `mx-architect` pre-merge review, on `9dedfd155` merged with `774ac1a27`. No High or Medium open. Combined pass 1 (Codex) did not run: named gap (D1046).
+- **Ledger** (the first gate run is not shown to have passed, so `n`):
+  - task=SWR-T7 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
+- **Not verified:** the Resume panel in a browser; the skip for an unsealed older answer; a Signal store under real load.
+
 ## 2026-12-13 — /dev routing v2: S2 Gemini reviewer stack (#632 `e1244231e`, #633 `fd42ae798`, #639 `60ba1a784`)
 
 - **Scope:** `tools/dev_dispatch.py`, `tools/dev_ledger.py` and their tests. Covers Gemini (`agy`) reviewer admission and the usage proof, the launch running outside every checkout, process-group cleanup, and the ledger's overrun refusal. The stack was split three ways because of the 800-line cap (D755).
