@@ -1,7 +1,19 @@
 // The front entry's source boundary (plan rows KW1.2 and KW1.6) and the frozen copy keys.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import ts from "typescript";
@@ -9,7 +21,11 @@ import ts from "typescript";
 const web = path.resolve(import.meta.dirname, "..");
 const front = path.join(web, "src", "front");
 const entry = path.join(front, "main.tsx");
-const insideFront = (file) => !path.relative(front, file).startsWith("..");
+// Real paths on both sides, so a link inside the folder that points out of it counts as outside.
+const inside = (folder, file) => {
+  const relative = path.relative(realpathSync(folder), realpathSync(file));
+  return !relative.startsWith("..") && !path.isAbsolute(relative);
+};
 const SCRIPT = /\.[cm]?[jt]sx?$/u;
 const TEST_FILE = /\.(?:test|spec)\./u;
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".css", ".json"];
@@ -52,11 +68,31 @@ function specifiers(source) {
       const [argument] = node.arguments;
       if (dynamic || required)
         found.push(argument && ts.isStringLiteralLike(argument) ? argument.text : "<computed>");
-    }
+    } else if (
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "URL" &&
+      node.arguments?.[1]?.getText(source) === "import.meta.url"
+    )
+      found.push(ts.isStringLiteralLike(node.arguments[0]) ? node.arguments[0].text : "<computed>");
     ts.forEachChild(node, visit);
   };
   visit(source);
   return found;
+}
+
+const PAGE_LINKS = new Set(["/symbol.svg", "/src/front/main.tsx"]);
+const PAGE_SCRIPT = '<script type="module" src="/src/front/main.tsx"></script>';
+
+// front.html carries exactly one script, the front entry, and links to nothing else.
+function pageProblems(html) {
+  const problems = [];
+  const scripts = html.match(/<script\b[^>]*>[\s\S]*?<\/script>|<script\b[^>]*>/giu) ?? [];
+  if ((html.match(/<script/giu) ?? []).length !== 1 || scripts[0] !== PAGE_SCRIPT)
+    problems.push("front.html must have exactly one script, the front entry");
+  for (const match of html.matchAll(/\b(?:src|href)\s*=\s*(["'])(.*?)\1/giu))
+    if (!PAGE_LINKS.has(match[2])) problems.push(`front.html links to ${match[2]}`);
+  return problems;
 }
 
 function resolveRelative(from, specifier) {
@@ -87,7 +123,7 @@ function moduleGraph() {
       } else if (specifier.startsWith(".")) {
         const target = resolveRelative(file, specifier);
         if (!target) problems.push(`${label}: ${specifier} does not resolve to a file`);
-        else if (!insideFront(target)) problems.push(`${label}: ${specifier} leaves src/front`);
+        else if (!inside(front, target)) problems.push(`${label}: ${specifier} leaves src/front`);
         else queue.push(target);
       } else if (!ALLOWED_PACKAGE.test(specifier) || dotSegment(specifier)) {
         problems.push(`${label}: imports ${specifier}`);
@@ -121,6 +157,10 @@ test("front entry: main.tsx reaches only src/front, react and react-dom", () => 
   const { files, problems } = moduleGraph();
   assert.deepEqual(problems, []);
   assert.ok(files.length > 0);
+});
+
+test("front page: one script, the front entry, and no other link", () => {
+  assert.deepEqual(pageProblems(readFileSync(path.join(web, "front.html"), "utf8")), []);
 });
 
 test("front entry: style sheets have no @import and no url() outside /fonts/", () => {
@@ -199,4 +239,33 @@ test("the checks themselves fail on small bad samples", () => {
   assert.equal(dotSegment("react/../vite"), true);
   assert.equal(dotSegment("/fonts/../x.woff2"), true);
   assert.equal(dotSegment("react-dom/client"), false);
+});
+
+test("the boundary checks judge links, new URL and the page itself", () => {
+  const parseCode = (code) => ts.createSourceFile("x.ts", code, ts.ScriptTarget.Latest, true);
+  assert.deepEqual(specifiers(parseCode("const u = new URL('./a.ts', import.meta.url);")), [
+    "./a.ts",
+  ]);
+  assert.deepEqual(specifiers(parseCode("const u = new URL(name, import.meta.url);")), [
+    "<computed>",
+  ]);
+  assert.deepEqual(specifiers(parseCode("const u = new URL('/x', base);")), []);
+
+  const folder = mkdtempSync(path.join(os.tmpdir(), "front-boundary-"));
+  try {
+    mkdirSync(path.join(folder, "front"));
+    writeFileSync(path.join(folder, "app.ts"), "export const a = 1;\n");
+    writeFileSync(path.join(folder, "front", "own.ts"), "export const b = 1;\n");
+    symlinkSync(path.join(folder, "app.ts"), path.join(folder, "front", "link.ts"));
+    assert.equal(inside(path.join(folder, "front"), path.join(folder, "front", "own.ts")), true);
+    assert.equal(inside(path.join(folder, "front"), path.join(folder, "front", "link.ts")), false);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+
+  const page = readFileSync(path.join(web, "front.html"), "utf8");
+  assert.ok(
+    pageProblems(page.replace("</body>", '<script src="/x.js"></script></body>')).length > 0,
+  );
+  assert.ok(pageProblems(page.replace("/symbol.svg", "https://example.org/a.svg")).length > 0);
 });

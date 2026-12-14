@@ -75,34 +75,36 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const emailField = useRef<HTMLInputElement>(null);
-  const codeField = useRef<HTMLInputElement>(null);
-  const passcodeField = useRef<HTMLInputElement>(null);
 
   const change = (field: keyof Entry) => (event: ChangeEvent<HTMLInputElement>) => {
     const { value } = event.currentTarget;
     setEntry((now) => ({ ...now, [field]: value }));
   };
 
-  // Draw the screen as it will stay, then move the focus: never while read-only or still holding
-  // the refused passcode.
-  const settle = (words: string, field: Field | null, clearPasscode: boolean) => {
+  // An emptied passcode is also a hidden one: what is typed next never shows by itself.
+  const emptyPasscode = () => {
+    setEntry((now) => ({ ...now, passcode: "" }));
+    setReveal(false);
+  };
+  const openForm = (toInvite: boolean) => {
+    setInvite(toInvite);
+    setEntry((now) => ({ ...now, code: "" }));
+    emptyPasscode();
+  };
+  // Every ending that stays on the page: draw the screen as it will stay, then move the focus.
+  const settle = (words: string, focus: Field | "submit", change?: () => void) => {
     flushSync(() => {
-      if (clearPasscode) setEntry((now) => ({ ...now, passcode: "" }));
+      change?.();
       setMessage(words);
       setBusy(false);
     });
     inFlight.current = false;
-    if (field === "email") emailField.current?.focus();
-    if (field === "code") codeField.current?.focus();
-    if (field === "passcode") passcodeField.current?.focus();
+    document.getElementById(`front-${focus}`)?.focus();
   };
 
   const switchMode = () => {
     if (inFlight.current) return;
-    setInvite(!invite);
-    setEntry((now) => ({ email: now.email, code: "", passcode: "" }));
-    setReveal(false);
+    openForm(!invite);
     setMessage(null);
   };
 
@@ -111,7 +113,7 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
     if (inFlight.current) return;
     const problem = firstProblem(invite, entry);
     if (problem) {
-      settle(problem.words, problem.field, false);
+      settle(problem.words, problem.field);
       return;
     }
     inFlight.current = true;
@@ -122,24 +124,25 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
       ? await redeemInvite(email, entry.code.trim(), entry.passcode)
       : await signIn(email, entry.passcode);
     if (reply.kind === "no-reply") {
-      settle(WORDS.unreachable, null, false);
+      settle(WORDS.unreachable, "submit");
     } else if (reply.kind === "refused") {
       // Past this point the passcode has done its job, whatever comes next.
-      settle(refusalWords(invite, reply), "passcode", true);
+      settle(refusalWords(invite, reply), "passcode", emptyPasscode);
     } else {
-      setEntry((now) => ({ ...now, passcode: "" }));
+      emptyPasscode();
       const confirmed = await confirmAccount();
       if (confirmed === "account") {
         onSignedIn();
         return;
       }
-      settle(confirmed === "none" ? WORDS.cookieNotKept : WORDS.unreachable, "passcode", true);
+      settle(confirmed === "none" ? WORDS.cookieNotKept : WORDS.unreachable, "passcode", () => {
+        openForm(false);
+      });
     }
   };
 
   const passcodeInput = (
     <input
-      ref={passcodeField}
       id="front-passcode"
       key={invite ? "new" : "current"}
       type={invite && reveal ? "text" : "password"}
@@ -165,7 +168,6 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
       <div className="field">
         <label htmlFor="front-email">Work email</label>
         <input
-          ref={emailField}
           id="front-email"
           type="email"
           autoComplete="username"
@@ -181,7 +183,6 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
         <div className="field">
           <label htmlFor="front-code">Invite code</label>
           <input
-            ref={codeField}
             id="front-code"
             type="text"
             autoComplete="off"
@@ -226,7 +227,7 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
           {message}
         </p>
       )}
-      <button type="submit" className="primary" disabled={busy}>
+      <button id="front-submit" type="submit" className="primary" disabled={busy}>
         {busy
           ? invite
             ? "Creating account…"
