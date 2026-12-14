@@ -28,7 +28,10 @@ should not be waiting". The scope below is what the build gives those words (app
 - R6 An interrupt, an observer stop, a budget stop and a Signal authority revocation halt everything
   in flight at its next call. On revocation each module verifies its own admitted set before asking
   about the halt, the purge checks every started module, not only accepted ones, and nothing more is
-  accepted.
+  accepted. An observer stop is one flag for the whole launch (the launcher's `observer_stopped`):
+  once it is set nothing more is announced, though finished modules are still accepted. After a
+  revocation a module that finished cleanly keeps its answer on disk, retained by its own thread
+  whatever `_land` does, so the relaunch reuses it without a call.
 - R7 The reported failure, in order of precedence: a revocation, then the module whose call stopped
   the ledger, then the plain failure earliest in plan order.
 - R8 Unchanged: CP-8 runs last and alone; retained plans and host mode run one at a time.
@@ -41,7 +44,10 @@ should not be waiting". The scope below is what the build gives those words (app
 In `2026-11-18-parallel-modules.md` this replaces: the opt-in default; start and acceptance in plan
 order; the acceptance check reading every earlier handoff; the cost bound before overlap; the halt
 of later modules after a plain failure; "a cap stop therefore preserves the modules that a serial
-run would accept"; and the listing of modules left stranded after a failure.
+run would accept"; and the listing of modules left stranded after a failure. It also replaces that ruling's statement
+that an observer's stop lets one module in flight be accepted on the call it already has out: with
+start-when-ready the stop is one launch-wide flag, every finished module is still accepted but none
+is announced after it. Retained plans still resume one at a time (R8).
 
 It also narrows prose check 7 of `2026-11-11-reader-and-issuer-report.md` to the module's upstream
 chain.

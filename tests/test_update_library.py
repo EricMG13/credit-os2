@@ -410,6 +410,23 @@ def test_a_run_record_has_the_recorded_event_order_with_its_times(tmp_path):
     ], "recorded start order first, then the modules never started, in plan order; no time invented"
 
 
+def test_started_modules_are_in_plan_order_whatever_order_they_started(tmp_path):
+    events = [
+        {"at": "2026-01-01T10:00:00Z", "event": "module_started", "module": "CP-0"},
+        {"at": "2026-01-01T10:01:00Z", "event": "module_started", "module": "CP-1D"},
+        {"at": "2026-01-01T10:02:00Z", "event": "module_started", "module": "CP-1C"},
+    ]
+    record, issues = record_of(tmp_path, events, requested=("CP-0", "CP-1C", "CP-1D"))
+    assert issues == []
+    modules = [s["module"] for s in record["steps"]]
+    assert modules[:3] == ["CP-0", "CP-1C", "CP-1D"], modules
+    assert [s["started"] for s in record["steps"][:3]] == [
+        "2026-01-01T10:00:00Z",
+        "2026-01-01T10:02:00Z",
+        "2026-01-01T10:01:00Z",
+    ], "each module keeps its own start time"
+
+
 def test_a_run_without_an_event_log_has_the_plan_order_and_no_times(tmp_path):
     record, issues = record_of(tmp_path, None)
     assert issues == [] and record["timed"] is False

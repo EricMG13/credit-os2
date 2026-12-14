@@ -233,7 +233,8 @@ export function moduleWord(
  * the earliest in plan order (`run.modules`: modules can run at once and the others in flight are
  * bystanders) of the open modules (started and not accepted since) whose drafts the record says
  * were rejected; where it names none, the earliest open module in plan order, then the last
- * started module. A run that ended any other way (a model provider's call, the ruling, an
+ * started module. A module that ended without ever submitting a draft leaves no `draft_rejected`
+ * event, so it cannot be named by its drafts; the fallbacks apply. A run that ended any other way (a model provider's call, the ruling, an
  * interruption, a launcher that exited, a failure the scheduler found after a clean exit) has
  * none. */
 function refusedModule(run: Run) {

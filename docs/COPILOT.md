@@ -81,9 +81,11 @@ waits for it. After a plain failure nothing new starts; modules already running
 finish and are accepted, so repair is only the failed module. An interrupt, an
 observer stop, a budget stop (a call that stopped the ledger: an unknown charge
 or an overrun) or a Signal authority revocation halts every module in flight at
-its next call, earlier modules in the plan included. After a revocation each
-module checks its own admitted set, the purge checks every module that started,
-not only accepted ones, and nothing more is accepted. The reported failure is a
+its next call, earlier modules in the plan included. Each
+module checks its own admitted set before every call, before it reads the halt,
+so a revoked module fails with the revocation; after a revocation the purge
+checks every module that started, not only accepted ones, and nothing more is
+accepted. The reported failure is a
 revocation first, then the module whose call stopped the ledger, then the plain
 failure earliest in plan order. CP-8 runs last and alone, and a plan with
 retained handoffs or host mode runs one module at a time. A cap that is too
@@ -116,9 +118,14 @@ Arithmetic, not a measurement, on the Copilot Sol hold of USD 7.17 per call:
 | 30 | 4 | 15.66 |
 | 50 | 6 | 35.66 |
 
+The table holds for the Copilot Sol hold only; a Claude hold grows with the size
+of the input.
+
 More than one module at a time has not been run against a live provider. Not
-checked: several sessions of one run on one seat, the seat's rate limits, and a
-call that waits under the cap for another module's open hold. The first such run
+checked: several sessions of one run on one seat, the seat's rate limits, the
+Windows runtime, and a call that waits under the cap for another module's open
+hold. A session left idle while its call waits under the cap may have its handler
+dropped by the runtime, which ends as an unknown charge and stops the run. The first such run
 is a separately authorized paid run. Until then, `--parallel-modules 1` runs one
 module at a time as before; its check still reads only the module's upstream
 chain.

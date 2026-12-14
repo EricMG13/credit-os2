@@ -22,7 +22,7 @@ import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-pr
 import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
-import { PARALLEL_RUN_ID, writeParallelRun } from "./parallel-run-fixture.mjs";
+import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -661,6 +661,23 @@ async function checkParallelRun(context, endpoint, workspace, channel) {
     const pipeline = page.getByRole("list", { name: "Modules in this run", exact: true });
     await pipeline.waitFor();
     const nodes = (state) => pipeline.locator(`[data-node="${state}"]`);
+    // The rows carry the module's reader name (the Lite plan's `MODULE_NAMES` in src/pages/connected/api.ts).
+    const names = async (state) =>
+      (
+        await nodes(state).evaluateAll((rows) =>
+          rows.map((row) => row.innerText.split("\n")[0].trim()),
+        )
+      ).sort();
+    assert.deepEqual(
+      await names("delivered"),
+      ["Financial foundation", "Source readiness"],
+      "CP-0 and CP-1 are the finished modules",
+    );
+    assert.deepEqual(
+      await names("running"),
+      ["Business & governance", "Earnings changes", "Issuer news", "Research questions"],
+      "CP-1A, CP-1B, CP-DR and CP-NEWS are the running modules",
+    );
     assert.equal(await nodes("running").count(), 4, "four modules running");
     assert.equal(await nodes("delivered").count(), 2, "two modules finished");
     // The five other rows (CP-1C, CP-1D, CP-2, CP-2A and the report) wait.
@@ -670,6 +687,7 @@ async function checkParallelRun(context, endpoint, workspace, channel) {
     await page.screenshot({ path: path.join(artifacts, `${channel}-run-parallel.png`) });
   } finally {
     await page.close();
+    await removeParallelRun(workspace);
   }
 }
 
