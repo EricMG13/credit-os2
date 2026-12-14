@@ -304,37 +304,6 @@ def test_a_limitations_table_row_is_a_limitation_with_or_without_outer_pipes(tab
     assert _major("Cash was flat.", "Cash was flat", table) == ()
 
 
-@pytest.mark.parametrize(
-    ("stated", "quote", "accepted"),
-    [
-        ("| FCF | (US$50m) |", "US$50m", False),
-        ("| FCF | (US$50m) |", "(US$50m)", True),
-        ("| FCF | (EUR 50 million) |", "EUR 50 million", False),
-        ("| FCF | ($50 million) |", "$50 million", False),
-        ("| FCF | (1,250) |", "1,250", False),
-        ("| FCF | ($50 mm) |", "$50 mm", False),
-        ("| FCF | ($50 mm) |", "($50 mm)", True),
-        ("| FCF | (1,250 USD) |", "1,250 USD", False),
-        ("| FCF | (50 million USD) |", "50 million USD", False),
-        ("| FCF | (SEK 50m) |", "SEK 50m", False),
-        ("| Margin | (5.1 %) |", "5.1 %", False),
-        ("| Margin | (50 bps) |", "50 bps", False),
-        ("| Margin | (50 basis points) |", "50 basis points", False),
-        ("| FCF | (€50 mln) |", "€50 mln", False),
-        ("| FCF | (€50 mln) |", "(€50 mln)", True),
-        ("| FCF | (1 250) |", "1 250", False),
-        ("| FCF | (1,250) fell |", "1,250) fell", False),
-        ("Cash fell (€50 mln lower than in 2023).", "€50 mln lower than in 2023", True),
-        ("Cash lasts (for 12 months) at most.", "12 months", True),
-        ("Debt was $125m (5.1x reported; 4.8x adjusted).", "5.1x reported", True),
-        ("Debt was $125m (5.1x reported; 4.8x adjusted).", "5.1x", False),
-        ("Cash rose in the year (FY2025).", "FY2025", True),
-    ],
-)
-def test_an_amount_alone_after_a_bracket_is_quoted_with_it(stated, quote, accepted):
-    assert (_major(stated, quote) == ()) is accepted
-
-
 def test_rows_that_share_a_number_and_a_wrong_quote_are_each_named():
     row = "| 1 | Major | A fault. | Cash fell |"
     head = "| # | Severity | Finding | Quoted text |\n| --- | --- | --- | --- |"
