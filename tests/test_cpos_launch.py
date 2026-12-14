@@ -2015,10 +2015,10 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 970,892 to 971,607 (+715).
 # relative_value: 1,113,058 to 1,113,765 (+707).
 # 2026-12-14 (unconfirmed quotes in CP-2H, CP-3D and CP-6, D997): measured instruction budgets.
-# credit_snapshot: 1,678,502 to 1,679,369 (+867).
-# distressed_restructuring: 1,209,580 to 1,210,447 (+867).
-# portfolio_decision: 971,607 to 972,474 (+867).
-# relative_value: 1,113,765 to 1,114,632 (+867).
+# credit_snapshot: 1,678,502 to 1,679,757 (+1,255).
+# distressed_restructuring: 1,209,580 to 1,210,835 (+1,255).
+# portfolio_decision: 971,607 to 972,862 (+1,255).
+# relative_value: 1,113,765 to 1,115,020 (+1,255).
 INSTRUCTION_BUDGET = {
     "credit_screening": 364_395,
     "deep_credit_assessment": 1_903_059,
@@ -2026,12 +2026,12 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_679_369,
+    "credit_snapshot": 1_679_757,
     "covenant_refinancing": 1_174_500,
-    "distressed_restructuring": 1_210_447,
+    "distressed_restructuring": 1_210_835,
     "earnings_update": 690_951,
-    "portfolio_decision": 972_474,
-    "relative_value": 1_114_632,
+    "portfolio_decision": 972_862,
+    "relative_value": 1_115_020,
     "short_snapshot": 167_977,
 }
 

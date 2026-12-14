@@ -80,16 +80,21 @@ MARKET_YIELD_RULE = (
 )
 UNCONFIRMED_QUOTE_MODULES = frozenset({"CP-2H", "CP-3D", "CP-6"})
 UNCONFIRMED_QUOTE_RULE = (
-    "Unconfirmed quote contract R08 v1. A market quote counts for an issuer instrument only "
-    "when its name and stated terms (size, margin or coupon, maturity) are confirmed as one "
-    "instrument in the filed debt. Judge each quote on its own. Where Security selection is "
-    "supplied, its finding on that quote decides. An unconfirmed quote supports no price, "
-    "yield, spread, rating, curve point, implied default rate or difference against a peer or "
-    "index for the issuer, in any sentence, table or calculation. Write a reasoned gap for "
-    "each one the method requires. Keep the quote's own figures and written differences only "
-    "in the method register that records observed quotes or ratings, under the source's own "
-    "name for it, and leave them out where the method has none. Calling them indicative does "
-    "not make them usable. Confirmed quotes, and the peers' and benchmarks' own, stay.\n\n"
+    "Unconfirmed quote contract R08 v1. A market quote is confirmed for an issuer instrument "
+    "only when every term it states (currency, size, margin or coupon, maturity) agrees with "
+    "one instrument in the issuer's supplied debt documents, or those documents explain the "
+    "difference. A name alone neither confirms nor rejects it. Judge each quote on its own. "
+    "Where Security selection is supplied, its finding on that quote decides. Treat an "
+    "unconfirmed quote as not supplied for the issuer: it supports no figure, rating, "
+    "comparison, label or conclusion about the issuer in any sentence, table, chart or "
+    "calculation, and calling it indicative does not change that. Write `Not supplied: "
+    "<reason>` in each required cell it leaves empty, and do not block the module for those "
+    "gaps alone. Keep it out of the method's registers, Chart data and Coverage data. List "
+    "unconfirmed quotes once, in an appendix table after the last register, under a heading "
+    "`Unconfirmed quotes` of the same level as the registers' headings, with the source's own "
+    "names, their written figures and why each is unconfirmed. Confirmed quotes stay, and so do "
+    "the peers', indices' and benchmarks' own quotes, audited fair values, contractual terms, "
+    "and ratings sourced from an agency or a filing.\n\n"
 )
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
