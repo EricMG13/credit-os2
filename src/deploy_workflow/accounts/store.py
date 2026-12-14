@@ -107,12 +107,15 @@ CREATE TABLE registration_attempts(
 
 _MIGRATION_2 = "ALTER TABLE accounts ADD COLUMN analyst_name_override TEXT;"
 
+# The spec's text, but for two reviewed changes: the id check also counts a NUL (GLOB stops there),
+# and only sessions whose account exists are restored.
 _MIGRATION_3 = """
 CREATE TABLE legacy_ids_check(
     n INTEGER CONSTRAINT legacy_ids_must_be_printable_ascii CHECK (n = 0)
 );
 INSERT INTO legacy_ids_check
-    SELECT COUNT(*) FROM accounts WHERE tenant_id GLOB '*[^ -~]*' OR object_id GLOB '*[^ -~]*';
+    SELECT COUNT(*) FROM accounts WHERE tenant_id GLOB '*[^ -~]*' OR object_id GLOB '*[^ -~]*'
+        OR instr(tenant_id || object_id, char(0)) > 0;
 DROP TABLE legacy_ids_check;
 CREATE TABLE accounts_v3(
     id INTEGER PRIMARY KEY,
@@ -156,7 +159,8 @@ DELETE FROM sessions;
 DROP TABLE accounts;
 ALTER TABLE accounts_v3 RENAME TO accounts;
 INSERT INTO sessions(token_hash, account_id, created_at, last_used_at, expires_at)
-    SELECT token_hash, account_id, created_at, last_used_at, expires_at FROM sessions_v3;
+    SELECT token_hash, account_id, created_at, last_used_at, expires_at FROM sessions_v3
+    WHERE account_id IN (SELECT id FROM accounts);
 DROP TABLE sessions_v3;
 CREATE TABLE invites(
     account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
