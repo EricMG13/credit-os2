@@ -795,18 +795,18 @@ def _issuer_issues(
     return issues
 
 
-def _preset_issues(code: str, cause: str) -> list[str]:
+def _preset_issues(code: str, cause: str, status: str | None) -> list[str]:
     """A module that ran in one run only, between two runs of the pathway's own module set: the
     pathway's module set changed, so the cause is known (`Method change`)."""
     if cause == "Method change":
         return []
-    return [
-        (
-            f"Analysis register, {code}: both runs used the pathway's own modules, so the "
-            f"pathway's module set changed between them: write the Cause `Method change`, "
-            f"not {cause!r}."
-        )
-    ]
+    reason = (
+        f"Analysis register, {code}: both runs used the pathway's own modules, so the "
+        "pathway's module set changed between them"
+    )
+    if cause == "Presentation" and status:
+        return [f"{reason}. Keep Status `{status}` and write the Cause `Method change`."]
+    return [f"{reason}: write the Cause `Method change`, not {cause!r}."]
 
 
 def _unrecorded_issues(code: str, cause: str) -> list[str]:
@@ -822,14 +822,14 @@ def _unrecorded_issues(code: str, cause: str) -> list[str]:
     ]
 
 
-def _scope_issues(pack: Mapping[str, Any], code: str, cause: str) -> list[str]:
+def _scope_issues(pack: Mapping[str, Any], code: str, cause: str, status: str | None) -> list[str]:
     prior, current = pack.get("prior") or {}, pack.get("current") or {}
     if pack.get("schema") == "cpos-changes/4" and prior.get("pathway") != current.get("pathway"):
         if cause == "Unresolved":
             return []
         return [f"Analysis register, {code}: the pathway scope differs; write Unresolved."]
     if prior.get("selection") == "preset" == current.get("selection"):
-        return _preset_issues(code, cause)
+        return _preset_issues(code, cause, status)
     if "selection" in prior and prior["selection"] is None and current.get("selection") == "preset":
         return _unrecorded_issues(code, cause)
     return []
@@ -848,8 +848,15 @@ def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str
             )
             continue
         before, now = ran[code]
-        if status not in STATUSES:
-            issues.append(f"Analysis register, {code}: Status {status!r} is not one of {STATUSES}.")
+        expected = "New" if now else "Not run this time"
+        once = bool(before) != bool(now)
+        if status not in ((expected,) if once else STATUSES):
+            detail = (
+                f"write Status `{expected}`"
+                if once
+                else f"Status {status!r} is not one of {STATUSES}"
+            )
+            issues.append(f"Analysis register, {code}: {detail}.")
         elif status == "New" and (before or not now):
             issues.append(
                 f"Analysis register, {code}: `New` is only for a module that ran now, not before."
@@ -864,15 +871,25 @@ def _analysis_issues(rows: list[list[str]], pack: Mapping[str, Any]) -> list[str
                 f"Analysis register, {code}: the module did not run in both runs, so its Status "
                 "is `New` or `Not run this time`."
             )
+        scope = []
         if status in ("New", "Not run this time"):
-            issues += _scope_issues(pack, code, cause)
+            scope = _scope_issues(
+                pack, code, cause, status if before != now and status == expected else None
+            )
+            issues += scope
         if cause not in (*CAUSES, "None"):
             issues.append(f"Analysis register, {code}: Cause {cause!r} is not one of {CAUSES}.")
         elif cause == "Presentation" and status != "Unchanged":
-            issues.append(
-                f"Analysis register, {code}: a `Presentation` difference is not a finding; "
-                "the Status is `Unchanged`."
-            )
+            if before == now:
+                issues.append(
+                    f"Analysis register, {code}: a `Presentation` difference is not a finding; "
+                    "the Status is `Unchanged`."
+                )
+            elif not scope:
+                issues.extend(
+                    _scope_issues(pack, code, cause, None)
+                    or [f"Analysis register, {code}: use `Unresolved` as Cause for the scope edit."]
+                )
         elif cause == "None" and status != "Unchanged":
             issues.append(f"Analysis register, {code}: only an `Unchanged` row has Cause `None`.")
     issues += [

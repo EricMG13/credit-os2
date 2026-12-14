@@ -2108,7 +2108,7 @@ def test_the_control_character_warning_names_the_block_module_and_line_and_keeps
         "credit snapshot: Business description: a cell, its row or its column holds a control "
         f"character (module CP-1A, line {line})"
     )
-    assert [r.getMessage() for r in caplog.records] == [expected]
+    assert [r.getMessage() for r in caplog.records if r.name == LOGGER] == [expected]
     cell = one(snapshot, "Business description", "Description", "Value")
     assert (cell.kind, cell.text, cell.line) == ("gap", snap.CONTROL_CHARACTER, line)
 

@@ -11,7 +11,7 @@ The interface these tests pin (the controller's D-S9-1 to D-S9-6):
 
 The module answers are the synthetic proof's canned handoffs plus one hand-written limitation;
 the fake ``execute`` is a double of the provider only. The flag-off digests in
-``fixtures/qa_root_cause/s9/flag_off_digests.json`` were taken on base f7953ed. No volatile
+``fixtures/qa_root_cause/s9/flag_off_digests.json`` were taken on base d8db87658. No volatile
 field: the manifest holds relative paths and no times, so nothing is normalised.
 """
 

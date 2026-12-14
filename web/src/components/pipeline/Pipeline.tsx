@@ -41,11 +41,11 @@ const DEFAULT_WORD: Record<PipelineState, string> = {
 const QUIET_WORDS: ReadonlySet<string> = new Set(["Delivered", "Finished", "Queued", "Not run"]);
 
 const MARK: Record<Tone, string> = {
-  success: "text-success-mark",
+  success: "text-pastel-grey-ink",
   warning: "text-warning-mark",
   error: "text-error-mark",
   info: "text-info-mark",
-  neutral: "text-text-secondary",
+  neutral: "text-text-small-strong",
   action: "text-pastel-blue-ink",
   gap: "text-warning-mark",
 };
@@ -102,7 +102,7 @@ function span(centres: readonly number[], middle: number) {
 
 // Written whole, so the class scan finds them. Stages are columns from lg up.
 const AT = {
-  list: "lg:grid lg:grid-cols-(--cols) lg:gap-x-6 lg:gap-y-0 lg:border-l-0 lg:pl-0",
+  list: "lg:grid lg:grid-cols-(--cols) lg:gap-x-8 lg:gap-y-0 lg:border-l-0 lg:pl-0",
   head: "lg:h-8",
   body: "lg:flex lg:flex-1 lg:items-center",
   nodes: "lg:relative lg:block lg:h-(--h) lg:w-full",
@@ -179,7 +179,9 @@ function NodeBody({ node, at }: { node: PipelineNode; at: Classes }) {
         </span>
       )}
       {node.detail !== undefined && (
-        <span className={cx("text-caption font-normal text-pretty text-text-tertiary", at.detail)}>
+        <span
+          className={cx("text-caption font-normal text-pretty text-text-small-strong", at.detail)}
+        >
           {node.detail}
         </span>
       )}
@@ -200,7 +202,6 @@ function boxTone(node: PipelineNode) {
   if (node.state === "failed")
     return stateOf(node).tone === "error" ? "border-error-mark" : "border-warning-mark";
   if (node.resumed) return "border-info-mark bg-info-fill";
-  if (node.state === "delivered") return "border-success-mark/50 bg-success-fill/30";
   return "border-border-hairline";
 }
 
@@ -235,7 +236,7 @@ function Stubs({
           className={cx(
             STUB,
             at.show,
-            "-left-3 w-3",
+            "-left-4 w-4",
             live ? "h-0.5" : "h-px",
             node.stopped
               ? "border-t border-dashed border-error-mark"
@@ -253,7 +254,7 @@ function Stubs({
           className={cx(
             STUB,
             at.show,
-            "left-full h-px w-3 bg-connector",
+            "left-full h-px w-4 bg-connector",
             flowing.out && "pipeline-flow",
           )}
         />
@@ -285,7 +286,7 @@ function Bus({
         "pipeline-edge absolute bg-connector",
         forId === undefined ? "w-px" : "w-0.5",
         at.show,
-        side === "in" ? "-left-3" : "-right-[13px]",
+        side === "in" ? "-left-4" : "-right-[17px]",
         moving && "pipeline-flow-y",
       )}
     />
@@ -360,7 +361,7 @@ function Stage({
   const emitters = context.last ? [] : centres((node) => !stops(node));
   return (
     <li className="grid min-w-0 grid-rows-[auto_1fr] gap-1">
-      <Heading className={cx("block text-caption text-text-tertiary", at.head)}>
+      <Heading className={cx("block text-caption text-text-small-strong", at.head)}>
         <span>{stage.name}</span>
         <span className="ml-2 font-mono tabular-nums">{stage.nodes.length}</span>
       </Heading>
@@ -432,6 +433,17 @@ export function PipelineKey({
   const map = new Map(
     stages.flatMap((stage) => stage.nodes.map(stateOf)).map((state) => [state.word, state]),
   );
+  const completion = map.get("Delivered");
+  const finished = map.get("Finished");
+  if (
+    completion &&
+    finished &&
+    finished.shape === completion.shape &&
+    finished.tone === completion.tone
+  ) {
+    map.delete("Finished");
+    map.set("Delivered", { ...completion, word: "Delivered or finished" });
+  }
   if (stages.some((stage) => stage.nodes.some((node) => node.resumed && !showsWord(node)))) {
     map.set("Carried over", { shape: "filled circle", tone: "info", word: "Carried over" });
   }
@@ -441,7 +453,7 @@ export function PipelineKey({
     <ul
       aria-label="Pipeline key"
       className={cx(
-        "flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-text-secondary",
+        "flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-text-small-strong",
         className,
       )}
     >
