@@ -344,3 +344,19 @@ def test_ak_t5_another_book_shows_unresolvable_comments_by_part_name(tmp_path: P
     for text in ("desk note", "kept note", "screener note"):
         assert any(line.endswith(f"by Desk: '{text}'") for line in lines)
     assert not [line for line in lines if line.startswith(("Loans", "Index"))]
+
+
+def test_ak_t5_a_comment_below_an_empty_table_end_is_left_out(tmp_path: Path) -> None:
+    rows = {a: v for a, v in index_cells().items() if split(a)[1] <= 14}
+    pages = handoff._workbook_pages(build(tmp_path, cells=(loans_cells(), rows)))
+    text = comment_text(pages)
+    assert "kept note" in text and "screener note" not in text
+    assert "Not shown here" not in pages[1]
+
+
+def test_ak_t1_wrapped_desk_headers_give_one_exact_line(tmp_path: Path) -> None:
+    cells = {**loans_cells(), "AP5": "Peer 3Y\nDM", "AR5": "DM vs Peer\n(bp)"}
+    page = handoff._workbook_pages(build(tmp_path, cells=(cells, index_cells())))[0]
+    assert page.split("\n").count(DESK_LINE) == 1
+    assert page.count("Not shown here") == 1
+    assert [a for a in page_cells(page) if split(a)[0] >= AP and split(a)[1] >= 5] == []
