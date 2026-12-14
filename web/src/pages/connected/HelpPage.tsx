@@ -7,7 +7,7 @@ import { field, heading } from "./layout";
 const walkthrough =
   "grid items-start gap-3 border-b border-secondary py-6 sm:grid-cols-[minmax(12rem,1fr)_2fr] sm:gap-8";
 const steps =
-  "max-w-prose list-decimal space-y-2 pl-5 text-body text-text-secondary marker:text-text-tertiary";
+  "max-w-prose list-decimal space-y-2 pl-5 text-body text-text-secondary marker:text-text-small-strong";
 
 const GLOSSARY = [
   {
@@ -210,7 +210,9 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
 
   return (
     <>
-      <PageHeader title="Help" />
+      <div className="w-full max-w-5xl">
+        <PageHeader title="Help" />
+      </div>
       <div className="max-w-5xl">
         <div className="border-b border-secondary py-4">
           <label htmlFor="help-search" className="sr-only">
@@ -221,7 +223,7 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
               id="help-search"
               type="search"
               aria-label="Filter help topics"
-              placeholder="Filter help topics and glossary terms…"
+              placeholder="Filter topics and glossary"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);

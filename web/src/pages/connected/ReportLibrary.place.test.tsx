@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shell } from "../../shell/Shell";
 import { ConnectedApp } from "./ConnectedApp";
@@ -198,6 +199,29 @@ function stubWindowScroll() {
   };
 }
 
+function holdLazyImport(path: string) {
+  // Keep the real chunk pending until Back has finished.
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let chunk: Promise<unknown> | undefined;
+  vi.doMock(path, (original) => {
+    chunk = Promise.all([original(), pending]).then(([module]) => module);
+    return chunk;
+  });
+  return async () => {
+    try {
+      await act(async () => {
+        release();
+        await chunk;
+      });
+    } finally {
+      vi.doUnmock(path);
+    }
+  };
+}
+
 // `CleanShell` scrolls `window` while legacy `Shell` scrolls `main`, so each page of the report
 // starts at its top and Back returns to the place the reader left.
 describe("report page changes", () => {
@@ -277,6 +301,151 @@ describe("report page changes", () => {
     await waitFor(() => {
       expect(main.scrollTop).toBe(1500);
     }, SETTLE);
+  });
+
+  it("opens a new address at the top when it changes as the report first appears", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(snapshot()))),
+    );
+    window.history.replaceState(null, "", "/report/northbridge-2026#overview");
+    let leftFirstPage = false;
+    const leaveFirstPage = () => {
+      if (leftFirstPage || window.location.hash !== "#overview") return;
+      const main = screen.getByRole("main");
+      if (!main.querySelector('[data-report-tab="overview"]')) return;
+      leftFirstPage = true;
+      main.scrollTop = 1500;
+      main.dispatchEvent(new Event("scroll"));
+      window.location.hash = "#changes";
+    };
+    render(
+      <Shell current="library">
+        {/* onRender runs after the reader's layout effects, before its passive effects. */}
+        <Profiler id="report" onRender={leaveFirstPage}>
+          <ReportReader id="northbridge-2026" mode="synthetic" />
+        </Profiler>
+      </Shell>,
+    );
+    await screen.findByRole("link", { name: "Changes", current: "page" });
+    expect(screen.getByRole("main").scrollTop).toBe(0);
+    act(() => {
+      window.history.back();
+    });
+    await screen.findByRole("link", { name: "Overview", current: "page" });
+    expect(screen.getByRole("main").scrollTop).toBe(1500);
+  });
+
+  it("restores the saved Deliverables scroll after focusing the purpose report tile", async () => {
+    const data = snapshot();
+    const folder = "northbridge-2026";
+    const id = `${folder}/outputs/CP-1B.md`;
+    const digest = "a".repeat(64);
+    const run = data.workspace.runs.north;
+    const handoff = data.workspace.handoffs.digest;
+    if (!run || !handoff) throw new Error("The report fixture requires a run and a handoff.");
+    data.reportFolder = folder;
+    run.publicationVerified = true;
+    run.pathway = "earnings_update";
+    run.modules["CP-1B"] = { outputs: [id], default: id };
+    data.workspace.outputs[id] = {
+      id,
+      run: "north",
+      module: "CP-1B",
+      href: id,
+      label: "Financial performance",
+      sha256: digest,
+    };
+    data.workspace.handoffs[digest] = handoff;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(data))),
+    );
+    window.history.replaceState(null, "", `/report/${folder}#deliverables`);
+    const releasePreview = holdLazyImport("./export/ReportExportPreview");
+    const scrollFocusedTile = ({ target }: FocusEvent) => {
+      if (target instanceof HTMLElement && target.dataset.deliverableId === "earnings-update") {
+        screen.getByRole("main").scrollTop = 400;
+      }
+    };
+    document.addEventListener("focusin", scrollFocusedTile);
+    try {
+      render(
+        <Shell current="library">
+          <ReportReader id={folder} mode="synthetic" />
+        </Shell>,
+      );
+      const tile = { name: /Earnings Update.*Open print dialog/ };
+      fireEvent.click(await screen.findByRole("button", tile));
+      expect(screen.getByText("Loading PDF preview…")).toBeVisible();
+      act(() => {
+        window.history.back();
+      });
+      expect(await screen.findByRole("button", tile)).toHaveFocus();
+
+      const main = screen.getByRole("main");
+      main.scrollTop = 1500;
+      fireEvent.scroll(main);
+      act(() => {
+        window.location.hash = "#overview";
+      });
+      await screen.findByRole("link", { name: "Overview", current: "page" });
+      act(() => {
+        window.history.back();
+      });
+      expect(await screen.findByRole("button", tile)).toHaveFocus();
+      expect(main.scrollTop).toBe(1500);
+    } finally {
+      document.removeEventListener("focusin", scrollFocusedTile);
+      await releasePreview();
+    }
+  });
+
+  it("keeps the scroll made after returning from a suspended tab", async () => {
+    await import("./report/Modules");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(snapshot()))),
+    );
+    window.history.replaceState(null, "", "/report/northbridge-2026#modules/CP-1");
+    let returning = false;
+    let scrolled = false;
+    const scrollAfterRestore = () => {
+      if (!returning || scrolled || window.location.hash !== "#modules/CP-1") return;
+      const main = screen.getByRole("main");
+      if (main.scrollTop !== 1500) return;
+      scrolled = true;
+      main.scrollTop = 2100;
+      main.dispatchEvent(new Event("scroll"));
+    };
+    render(
+      <Shell current="library">
+        <Profiler id="report" onRender={scrollAfterRestore}>
+          <ReportReader id="northbridge-2026" mode="synthetic" />
+        </Profiler>
+      </Shell>,
+    );
+    await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
+    const main = screen.getByRole("main");
+    main.scrollTop = 1500;
+    fireEvent.scroll(main);
+    const releaseCalendar = holdLazyImport("./report/Calendar");
+    try {
+      act(() => {
+        window.location.hash = "#calendar";
+      });
+      await screen.findByRole("status", { name: "Loading this page" });
+      expect(main.scrollTop).toBe(0);
+      returning = true;
+      act(() => {
+        window.history.back();
+      });
+      await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
+      expect(scrolled).toBe(true);
+      expect(main.scrollTop).toBe(2100);
+    } finally {
+      await releaseCalendar();
+    }
   });
 });
 

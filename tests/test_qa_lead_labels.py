@@ -142,7 +142,8 @@ def test_spread_figure_requires_a_held_figure() -> None:
     expected = (
         'Fidelity check, line 6: "125" does not appear elsewhere in the handoff '
         "(tables, calculations or other findings), with the same sign, unit and scale: "
-        "add it there or remove it from the passage."
+        "add it as a sourced table value outside the reader passages or remove it from the "
+        "passage."
     )
     assert figure_issues(_findings(CONTEXT_LEAD, SPREAD_PARAGRAPH)) == (expected,)
 

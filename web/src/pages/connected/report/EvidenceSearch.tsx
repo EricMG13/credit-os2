@@ -1,4 +1,7 @@
 import { SearchLg } from "@untitledui/icons";
+import { motion } from "motion/react";
+import { mountInitial } from "@/motion/mountInitial";
+import { ENVELOPE } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 import { field } from "../layout";
 import type { SearchHit } from "./evidenceSearchModel";
@@ -65,23 +68,34 @@ function Marked({ text, words }: { text: string; words: string[] }) {
       spans.push([at, at + word.length]);
   }
   spans.sort(([a], [b]) => a - b);
-  const parts: (string | [string])[] = [];
+  const parts: (string | [text: string, start: number])[] = [];
   let done = 0;
   for (const [from, to] of spans) {
     if (to <= done) continue;
     const start = Math.max(from, done);
     if (start > done) parts.push(text.slice(done, start));
-    parts.push([text.slice(start, to)]);
+    parts.push([text.slice(start, to), start]);
     done = to;
   }
   if (done < text.length) parts.push(text.slice(done));
   return (
     <>
-      {parts.map((part, index) =>
+      {parts.map((part) =>
         typeof part === "string" ? (
           part
         ) : (
-          <mark key={index} className="rounded-ds-xs bg-action-subtle-hover text-text-primary">
+          <mark
+            key={`${String(part[1])}:${part[0]}`}
+            className="relative isolate rounded-ds-xs bg-transparent text-text-primary forced-colors:bg-[Mark] forced-colors:text-[MarkText] forced-colors:-outline-offset-1 forced-colors:outline forced-colors:outline-[CanvasText] forced-colors:[forced-color-adjust:none] print:bg-text-primary print:text-surface-card print:[print-color-adjust:exact]"
+          >
+            <motion.span
+              aria-hidden="true"
+              data-motion
+              className="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] bg-action-subtle-hover forced-colors:bg-transparent print:bg-transparent"
+              initial={mountInitial({ clipPath: "inset(0 100% 0 0)" })}
+              animate={{ clipPath: "inset(0 0% 0 0)" }}
+              transition={ENVELOPE}
+            />
             {part[0]}
           </mark>
         ),

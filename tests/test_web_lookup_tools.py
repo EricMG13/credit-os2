@@ -1716,7 +1716,7 @@ PEER_ROW = "| {P} | https://" + HOST + "/peer | Peer Co | 2025-03-15 | Peer fili
                 "  Basis: {U}",
                 "None.",
             ),
-            "## Gaps does not name",
+            "## Gaps needs a row for undated source",
         ),
         (
             _swap("Basis: {L}\n", "Basis: {L}\nBasis: web-0123456789ab\n"),

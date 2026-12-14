@@ -38,7 +38,7 @@ import {
 } from "./runProgressParts";
 import { Meter } from "./runMeter";
 import {
-  asOfDate,
+  shortAsOfDate,
   elapsedFigure,
   feedLines,
   finishedFigure,
@@ -413,7 +413,7 @@ function RunHeaderBadges({ run, mode }: { run?: RunWithResume; mode: Mode }) {
           <span>
             As of{" "}
             <time className="tabular-nums" dateTime={run.as_of}>
-              {asOfDate(run.as_of)}
+              {shortAsOfDate(run.as_of)}
             </time>
           </span>
         </Badge>
