@@ -2,7 +2,8 @@
 
 In a workbook with a `Loans` sheet, the run text leaves out three things the desk keeps for
 itself (D1055, D1071, docs/rulings/2026-12-14-rv-sheet-update.md): the `Loans` sheet's own
-relative-value columns and every column to their right, the rows of the `Index & Sector RV`
+relative-value columns (from the fullest desk header row among rows 1 to 50, cut at its leftmost
+desk header) and every column to their right, the rows of the `Index & Sector RV`
 sheet below its Index Statistics table, and any cell comment on a cell left out. When the rule
 cannot find where to cut: a `Loans` sheet with no desk header row has nothing left out, and an
 index sheet with no index table header is left out whole.
@@ -25,7 +26,7 @@ from deploy_vii.contracts import Coverage, Span
 from deploy_workflow.sector_rv_refresh import HEADER_SEARCH_ROWS, LOANS_SHEET
 
 INDEX_SHEET = "index & sector rv"
-DESK_HEADERS = frozenset({"peer 3y dm", "peer basis", "dm vs peer", "dm vs peer (bp)", "rv signal"})
+DESK_HEADER = re.compile(r"(?:peer 3y dm|peer basis|dm vs peer|rv signal)(?: ?\(bps?\)| bps?)?")
 _ADDRESS = re.compile(r"([A-Za-z]{1,3})(0{0,6}[1-9][0-9]{0,6})")
 
 
@@ -36,7 +37,7 @@ class Omission:
     line: str | None = None
     everything: bool = False
     rows_from: int | None = None
-    columns: frozenset[int] = frozenset()
+    columns: int = 0
     rows_after: int | None = None
 
     def leaves_out(self, address: str) -> bool:
@@ -49,11 +50,7 @@ class Omission:
         column, row = _column(cell[1]), int(cell[2])
         if self.rows_after is not None and row > self.rows_after:
             return True
-        return (
-            self.rows_from is not None
-            and row >= self.rows_from
-            and (column in self.columns or column > max(self.columns))
-        )
+        return self.rows_from is not None and row >= self.rows_from and column >= self.columns
 
 
 def _column(letters: str) -> int:
@@ -97,23 +94,27 @@ def _header_rows(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> list[int]:
 
 
 def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
-    for row in _header_rows(rows):
-        found = [
+    found = {
+        row: [
             (column, " ".join(str(_heading(span)).split()))
             for column, span in rows[row]
-            if _fold(_heading(span)) in DESK_HEADERS
+            if DESK_HEADER.fullmatch(_fold(_heading(span)))
         ]
-        if found:
-            heads = ", ".join(head for _, head in found)
-            return Omission(
-                line=(
-                    f"Not shown here: the desk sheet's own relative-value columns ({heads}) "
-                    "and every column to their right."
-                ),
-                rows_from=row,
-                columns=frozenset(column for column, _ in found),
-            )
-    return Omission()
+        for row in _header_rows(rows)
+    }
+    most = max(map(len, found.values()), default=0)
+    if not most:
+        return Omission()
+    fullest = [row for row, heads in found.items() if len(heads) == most]
+    heads = list(dict.fromkeys(head for row in fullest for _, head in found[row]))
+    return Omission(
+        line=(
+            f"Not shown here: the desk sheet's own relative-value columns ({', '.join(heads)}) "
+            "and every column to their right."
+        ),
+        rows_from=fullest[0],
+        columns=min(column for row in fullest for column, _ in found[row]),
+    )
 
 
 def _index(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
