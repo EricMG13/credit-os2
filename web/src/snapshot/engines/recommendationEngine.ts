@@ -14,6 +14,27 @@ export const RECOMMENDATION_TABLE = [
   [3, 4, 4, 5, 5],
 ] as const;
 
+// The 17 factors of cp2_scorecard.FACTORS; a scorecard holds each exactly once.
+export const RUBRIC_FACTORS = [
+  "Scale",
+  "Market position",
+  "Regulatory exposure",
+  "Technology",
+  "Barriers to entry",
+  "Leverage",
+  "Free cash flow",
+  "Liquidity",
+  "Rating trend",
+  "Geographic diversification",
+  "Product diversification",
+  "Market share",
+  "Customer concentration",
+  "Market access",
+  "Maturity profile",
+  "Interest cover",
+  "Financial policy",
+] as const;
+
 const MIN_SCORED = 12;
 const FLOOR_FACTORS = ["Liquidity", "Maturity profile"] as const;
 const FLOOR_LEVEL = 4;
@@ -38,6 +59,14 @@ export interface CreditScoreResult {
 export function computeCreditScore(
   factors: Readonly<Record<string, number | null>>,
 ): CreditScoreResult {
+  if (
+    Object.keys(factors).length !== RUBRIC_FACTORS.length ||
+    !RUBRIC_FACTORS.every((name) => Object.hasOwn(factors, name))
+  ) {
+    throw new RangeError(
+      `The scorecard must hold each of the ${String(RUBRIC_FACTORS.length)} factors exactly once.`,
+    );
+  }
   const levels = Object.entries(factors).flatMap(([name, level]) =>
     level === null ? [] : [checkedLevel(name, level)],
   );
@@ -50,7 +79,7 @@ export function computeCreditScore(
   const rounded = Math.floor((2 * sum + scored) / (2 * scored));
   const cents = Math.floor((200 * sum + scored) / (2 * scored));
   const meanText = `${String(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, "0")}`;
-  const capped = FLOOR_FACTORS.some((name) => factors[name] === 5);
+  const capped = FLOOR_FACTORS.some((name) => Object.hasOwn(factors, name) && factors[name] === 5);
   const score = capped ? Math.max(rounded, FLOOR_LEVEL) : rounded;
   return {
     score,
@@ -61,19 +90,27 @@ export function computeCreditScore(
   };
 }
 
-const DECIMAL = /^([+-]?)(\d+)(?:\.(\d*))?$/;
+const DECIMAL = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))$/;
 const MICRO = 1_000_000n;
 
 // The difference in millionths of a basis point, rounded half away from zero, as Python quantizes
 // it before banding.
 function microBp(value: string | number): bigint {
-  // A number this small prints in exponent form and is nowhere near a band edge.
-  const text = typeof value === "number" && Math.abs(value) < 1e-6 ? "0" : String(value);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new RangeError(`The difference must be a finite number, not ${String(value)}.`);
+    }
+    // Numbers this small or large print in exponent form and are nowhere near a band edge.
+    if (Math.abs(value) < 1e-6) return 0n;
+    if (Math.abs(value) >= 1e21) return (value > 0 ? 100n : -100n) * MICRO;
+  }
+  const text = String(value);
   const match = DECIMAL.exec(text);
   if (match === null) {
     throw new RangeError(`The difference must be a finite decimal, not "${text}".`);
   }
-  const [, sign, whole = "", fraction = ""] = match;
+  const [, sign, whole = "", pointed, bare] = match;
+  const fraction = pointed ?? bare ?? "";
   const kept = BigInt(whole + fraction.slice(0, 6).padEnd(6, "0"));
   const magnitude = kept + (fraction.charAt(6) >= "5" ? 1n : 0n);
   return sign === "-" ? -magnitude : magnitude;
@@ -84,8 +121,12 @@ export function computeValuationScore(
   diffBp: string | number | null,
   bucketNames: number,
 ): number | null {
-  if (diffBp === null || bucketNames < MIN_BUCKET_NAMES) return null;
+  if (!Number.isInteger(bucketNames) || bucketNames < 0) {
+    throw new RangeError(`The bucket's name count must be 0 or more, not ${String(bucketNames)}.`);
+  }
+  if (diffBp === null) return null;
   const difference = microBp(diffBp);
+  if (bucketNames < MIN_BUCKET_NAMES) return null;
   if (difference >= 100n * MICRO) return 1;
   if (difference > 40n * MICRO) return 2;
   if (difference >= -40n * MICRO) return 3;
@@ -149,6 +190,7 @@ export function computePortfolioProposal(
   creditScore: number | null,
   instruments: readonly ProposalInstrument[],
 ): PortfolioProposal {
+  if (creditScore !== null) checkedLevel("Credit Score", creditScore);
   const candidates = instruments.flatMap(({ name, valuation, breached }): Candidate[] => {
     if (valuation === null) return [];
     const cell = lookupMatrix(creditScore, valuation);
@@ -178,6 +220,14 @@ export interface CapitalStructureValuation {
   multiple: number | null;
 }
 
+// A missing figure passes through; NaN and either infinity are refused, going in or coming out.
+function finite(name: string, value: number | null): number | null {
+  if (value !== null && !Number.isFinite(value)) {
+    throw new RangeError(`${name} must be a finite number, not ${String(value)}.`);
+  }
+  return value;
+}
+
 // An EV multiple on a positive LTM EBITDA wins; otherwise an equity value. A missing figure stays
 // missing in everything that needs it.
 export function solveCapitalStructureValuation({
@@ -186,16 +236,22 @@ export function solveCapitalStructureValuation({
   evMultipleInput,
   equityValueInput,
 }: CapitalStructureInputs): CapitalStructureValuation {
+  finite("LTM EBITDA", ltmEbitda);
+  finite("Net debt", netDebt);
+  finite("EV multiple", evMultipleInput);
+  finite("Equity value", equityValueInput);
   const earnings = ltmEbitda !== null && ltmEbitda > 0 ? ltmEbitda : null;
   if (evMultipleInput !== null && earnings !== null) {
     const ev = evMultipleInput * earnings;
-    return { ev, equity: netDebt === null ? null : ev - netDebt, multiple: evMultipleInput };
+    const equity = netDebt === null ? null : ev - netDebt;
+    return { ev: finite("EV", ev), equity: finite("Equity", equity), multiple: evMultipleInput };
   }
   if (equityValueInput === null) return { ev: null, equity: null, multiple: null };
   const ev = netDebt === null ? null : equityValueInput + netDebt;
+  const multiple = ev === null || earnings === null ? null : ev / earnings;
   return {
-    ev,
+    ev: finite("EV", ev),
     equity: equityValueInput,
-    multiple: ev === null || earnings === null ? null : ev / earnings,
+    multiple: finite("EV multiple", multiple),
   };
 }

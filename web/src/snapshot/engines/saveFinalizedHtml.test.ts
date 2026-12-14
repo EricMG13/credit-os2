@@ -47,6 +47,13 @@ describe("safeJsonForScriptTag", () => {
     expect(JSON.parse(json)).toEqual({ text: ATTACK });
   });
 
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    "refuses %s rather than writing null",
+    (value) => {
+      expect(() => safeJsonForScriptTag({ equityValue: value })).toThrow(RangeError);
+    },
+  );
+
   it("refuses a value that has no JSON form", () => {
     expect(() => safeJsonForScriptTag(undefined)).toThrow(TypeError);
   });
@@ -60,6 +67,11 @@ describe("sanitizeSlug", () => {
     ["", "issuer"],
   ])("%s", (value, expected) => {
     expect(sanitizeSlug(value)).toBe(expected);
+  });
+
+  it("caps a slug at 80 characters with no trailing hyphen", () => {
+    expect(sanitizeSlug("a".repeat(100))).toBe("a".repeat(80));
+    expect(sanitizeSlug(`${"a".repeat(79)} bcd`)).toBe("a".repeat(79));
   });
 });
 
@@ -99,9 +111,32 @@ describe("buildFinalizedHtml", () => {
     expect(saved[2]).toBe(saved[0]);
   });
 
-  it.each(["credit-snapshot-analyst", "root"])("throws when #%s is missing", (id) => {
-    const broken = PRISTINE.replace(`id="${id}"`, 'id="other"');
-    expect(() => buildFinalizedHtml(broken, state)).toThrow(id);
+  it.each(["credit-snapshot-data", "credit-snapshot-analyst", "root"])(
+    "throws when #%s is missing",
+    (id) => {
+      const broken = PRISTINE.replace(`id="${id}"`, 'id="other"');
+      expect(() => buildFinalizedHtml(broken, state)).toThrow(id);
+    },
+  );
+});
+
+describe("buildFinalizedHtml script checks", () => {
+  const ANALYST = '<script id="credit-snapshot-analyst" type="application/json">{}</script>';
+
+  it.each([
+    ["a div", '<div id="credit-snapshot-analyst"></div>'],
+    ["an untyped script", '<script id="credit-snapshot-analyst">{}</script>'],
+  ])("refuses %s as the analyst script", (_, replacement) => {
+    const broken = PRISTINE.replace(ANALYST, replacement);
+    expect(() => buildFinalizedHtml(broken, state)).toThrow("credit-snapshot-analyst");
+  });
+
+  it("refuses run data that is not a JSON script", () => {
+    const broken = PRISTINE.replace(
+      'id="credit-snapshot-data" type="application/json"',
+      'id="credit-snapshot-data" type="text/plain"',
+    );
+    expect(() => buildFinalizedHtml(broken, state)).toThrow("credit-snapshot-data");
   });
 });
 
@@ -140,6 +175,16 @@ describe("downloadFinalizedHtml", () => {
     expect(clicked).toEqual([{ download: name, href: "blob:test" }]);
     expect(blobs[0]?.type).toBe("text/html;charset=utf-8");
     expect(blobs[0]?.size).toBe(new Blob([buildFinalizedHtml(PRISTINE, state)]).size);
+    expect(revoke).toHaveBeenCalledWith("blob:test");
+    expect(document.querySelector("a[download]")).toBeNull();
+  });
+
+  it("removes the link and releases the URL when the click fails", () => {
+    const { revoke } = capture();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    expect(() => downloadFinalizedHtml(PRISTINE, state, "a", "2026-10-15")).toThrow("blocked");
     expect(revoke).toHaveBeenCalledWith("blob:test");
     expect(document.querySelector("a[download]")).toBeNull();
   });

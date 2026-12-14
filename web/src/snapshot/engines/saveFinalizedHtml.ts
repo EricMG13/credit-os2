@@ -8,7 +8,13 @@ const SCRIPT_UNSAFE = /[<>&\u2028\u2029]/g;
 
 // JSON that cannot end, or open a comment in, the <script> element that holds it.
 export function safeJsonForScriptTag(value: unknown): string {
-  const json = JSON.stringify(value) as string | undefined;
+  // JSON would write NaN and the infinities as null, which reads back as a missing figure.
+  const json = JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === "number" && !Number.isFinite(item)) {
+      throw new RangeError(`${String(item)} has no JSON form`);
+    }
+    return item;
+  }) as string | undefined;
   if (json === undefined) throw new TypeError("The value has no JSON form");
   return json.replace(
     SCRIPT_UNSAFE,
@@ -16,12 +22,16 @@ export function safeJsonForScriptTag(value: unknown): string {
   );
 }
 
+const MAX_SLUG = 80;
+
 export function sanitizeSlug(value: string): string {
   const slug = value
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
-    .join("-");
+    .join("-")
+    .slice(0, MAX_SLUG)
+    .replace(/-$/, "");
   return slug || "issuer";
 }
 
@@ -31,9 +41,21 @@ function required(doc: Document, id: string): HTMLElement {
   return element;
 }
 
+function requiredJsonScript(doc: Document, id: string): HTMLScriptElement {
+  const element = required(doc, id);
+  if (
+    element.tagName !== "SCRIPT" ||
+    element.getAttribute("type")?.toLowerCase() !== "application/json"
+  ) {
+    throw new Error(`#${id} is not an application/json script`);
+  }
+  return element as HTMLScriptElement;
+}
+
 export function buildFinalizedHtml(pristineDocHtml: string, analystState: AnalystState): string {
   const doc = new DOMParser().parseFromString(pristineDocHtml, "text/html");
-  required(doc, "credit-snapshot-analyst").textContent = safeJsonForScriptTag({
+  requiredJsonScript(doc, "credit-snapshot-data");
+  requiredJsonScript(doc, "credit-snapshot-analyst").textContent = safeJsonForScriptTag({
     ...analystState,
     schema: ANALYST_SCHEMA_VERSION,
     initialMode: "reader",
@@ -62,8 +84,11 @@ export function downloadFinalizedHtml(
   link.href = url;
   link.download = name;
   document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
   return name;
 }

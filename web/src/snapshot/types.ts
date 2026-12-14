@@ -2,10 +2,10 @@
 // credit_snapshot_payload.build_payload (spec 5.2, schema credit-snapshot-html/1) and the analyst's
 // own state, saved beside it. A figure is the run's exact decimal text; missing is null, never zero.
 
-export type Exact = string | null;
+type Exact = string | null;
 
-export type TraceState = "source" | "note" | "limitation" | "gap";
-export type TraceKind = "copied" | "computed" | "entered at run start" | "analyst" | "gap";
+type TraceState = "source" | "note" | "limitation" | "gap";
+type TraceKind = "copied" | "computed" | "entered at run start" | "analyst" | "gap";
 
 export interface TraceEntry {
   state: TraceState;
@@ -20,7 +20,7 @@ export interface TraceEntry {
   d666Figures: readonly string[];
 }
 
-export interface SnapshotMeta {
+interface SnapshotMeta {
   issuer: string;
   issuerSlug: string;
   asOf: string;
@@ -34,16 +34,16 @@ export interface SnapshotMeta {
 }
 
 // One drawn value and the key of its provenance in `sources.traceById`.
-export interface TracedValue {
+interface TracedValue {
   value: Exact;
   traceId: string;
 }
 
-export interface Assessment extends TracedValue {
+interface Assessment extends TracedValue {
   label: string;
 }
 
-export interface SnapshotHeader {
+interface SnapshotHeader {
   company: TracedValue;
   sector: TracedValue;
   country: TracedValue;
@@ -94,7 +94,7 @@ export interface D666Review {
   }[];
 }
 
-export interface CreditScoreSummary {
+interface CreditScoreSummary {
   score: number | null;
   scoreName: string | null;
   scoredCount: number;
@@ -105,7 +105,7 @@ export interface CreditScoreSummary {
   gaps: readonly string[];
 }
 
-export interface MatrixRules {
+interface MatrixRules {
   table: readonly (readonly number[])[];
   recommendationNames: readonly string[];
   scoreNames: readonly string[];
@@ -116,16 +116,15 @@ export interface MatrixRules {
   minNames: number;
 }
 
-export interface Recommendations {
+interface Recommendations {
   portfolios: readonly RecommendationPortfolio[];
   d666Review: D666Review;
   creditScore: CreditScoreSummary;
   matrixRules: MatrixRules;
 }
 
-export type ModelSectionName =
-  "Income statement" | "Cash flow" | "Balance sheet" | "Credit metrics";
-export type FormatKind = "money" | "multiple" | "percent";
+type ModelSectionName = "Income statement" | "Cash flow" | "Balance sheet" | "Credit metrics";
+type FormatKind = "money" | "multiple" | "percent";
 
 export interface KpiModelRef {
   section: ModelSectionName;
@@ -135,7 +134,7 @@ export interface KpiModelRef {
   formatKind: FormatKind;
 }
 
-export interface KpiCard {
+interface KpiCard {
   value: Exact;
   display: string;
   unit: string | null;
@@ -144,7 +143,7 @@ export interface KpiCard {
   traceId: string;
 }
 
-export type KpiKey =
+type KpiKey =
   | "creditScore"
   | "valuation"
   | "ltmAdjEbitda"
@@ -152,7 +151,7 @@ export type KpiKey =
   | "ltmInterestCover"
   | "liquidity";
 
-export interface Narrative {
+interface Narrative {
   businessDescription: TracedValue;
   creditSummary: { strengths: readonly TracedValue[]; weaknesses: readonly TracedValue[] };
   recentPerformance: TracedValue;
@@ -164,16 +163,16 @@ export interface Narrative {
   geoMix: readonly MixSlice[];
 }
 
-export interface MixSlice extends TracedValue {
+interface MixSlice extends TracedValue {
   label: string;
 }
 
-export interface BridgeStep {
+interface BridgeStep {
   label: string;
   value: Exact;
 }
 
-export interface EbitdaBridge {
+interface EbitdaBridge {
   period: string | null;
   unit: string | null;
   reported: Exact;
@@ -187,7 +186,7 @@ export interface EbitdaBridge {
   traceId: string;
 }
 
-export interface Transaction {
+interface Transaction {
   rows: readonly {
     key: string;
     label: string;
@@ -197,7 +196,7 @@ export interface Transaction {
   traceId: string;
 }
 
-export interface CapitalInstrument {
+interface CapitalInstrument {
   id: string;
   name: string;
   currency: Exact;
@@ -217,7 +216,7 @@ export interface CapitalInstrument {
   traceId: string;
 }
 
-export interface CapitalStructure {
+interface CapitalStructure {
   unit: string | null;
   ltmAdjEbitda: Exact;
   ltmStructuringEbitda: Exact;
@@ -230,7 +229,7 @@ export interface CapitalStructure {
   traceId: string;
 }
 
-export interface PeerRow {
+interface PeerRow {
   name: string;
   figures: Readonly<Record<string, Exact>>;
   bid: Exact;
@@ -239,7 +238,7 @@ export interface PeerRow {
   traceId: string;
 }
 
-export interface RelativeValue {
+interface RelativeValue {
   hasLoans: boolean;
   hasBonds: boolean;
   indexRow: PeerRow | null;
@@ -251,7 +250,7 @@ export interface RelativeValue {
   traceId: string;
 }
 
-export interface ScorecardSummary {
+interface ScorecardSummary {
   factors: readonly {
     factor: string;
     shortLabel: string;
@@ -262,7 +261,7 @@ export interface ScorecardSummary {
   assessments: readonly Assessment[];
 }
 
-export type PeriodGroup = "quarterly" | "ytd" | "historic" | "ltm" | "pf" | "base" | "downside";
+type PeriodGroup = "quarterly" | "ytd" | "historic" | "ltm" | "pf" | "base" | "downside";
 
 export interface ModelPeriod {
   id: string;
@@ -329,7 +328,7 @@ export interface ForecastEngineSpec {
   downside_years: readonly ForecastYearBaseline[];
 }
 
-export interface SnapshotModel {
+interface SnapshotModel {
   unit: string | null;
   periods: readonly ModelPeriod[];
   sections: readonly ModelSection[];
@@ -337,7 +336,7 @@ export interface SnapshotModel {
 }
 
 // Provenance. Drawn only on the Sources tab and in the trace drawer.
-export interface SnapshotSources {
+interface SnapshotSources {
   runId: string;
   pathwayCode: string;
   traceById: Readonly<Record<string, TraceEntry>>;
@@ -372,7 +371,7 @@ export interface PortfolioOverride {
   confirmed: boolean;
 }
 
-export type DriverId =
+type DriverId =
   | "revenueGrowthPp"
   | "ebitdaMarginPp"
   | "capexPctRevenuePp"

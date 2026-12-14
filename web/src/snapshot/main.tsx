@@ -21,7 +21,14 @@ function readPayload(): SnapshotPayload {
 // The generated file carries {}: no analyst state yet.
 function readAnalyst(): AnalystState | null {
   const data = readJson("credit-snapshot-analyst") as Partial<AnalystState> | null;
-  if (JSON.stringify(data) === "{}") return null;
+  if (
+    typeof data === "object" &&
+    data !== null &&
+    !Array.isArray(data) &&
+    Object.keys(data).length === 0
+  ) {
+    return null;
+  }
   if (data?.schema !== "credit-snapshot-analyst/1") {
     throw new Error("The saved analyst state is not credit-snapshot-analyst/1");
   }

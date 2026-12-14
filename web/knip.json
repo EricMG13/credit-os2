@@ -10,7 +10,6 @@
   ],
   "project": ["src/**/*.{ts,tsx}", "scripts/**/*.mjs"],
   "ignoreBinaries": ["uv"],
-  "ignoreIssues": { "src/snapshot/types.ts": ["types"] },
   "ignoreDependencies": [
     "tailwindcss",
     "jscpd",

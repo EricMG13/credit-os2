@@ -244,6 +244,8 @@ def test_run_react_proof_cmd_checks_both_html_and_preserves_crlf():
     text = raw.decode("ascii")
     assert r"web\dist\index.html" in text
     assert r"web\dist\connected.html" in text
+    assert r"web\dist\snapshot-assets\snapshot.js" in text
+    assert r"web\dist\snapshot-assets\snapshot.css" in text
 
 
 @pytest.mark.parametrize(

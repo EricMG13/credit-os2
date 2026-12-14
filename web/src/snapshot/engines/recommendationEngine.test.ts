@@ -7,6 +7,7 @@ import {
   computeValuationScore,
   lookupMatrix,
   RECOMMENDATION_TABLE,
+  RUBRIC_FACTORS,
   solveCapitalStructureValuation,
 } from "./recommendationEngine";
 
@@ -61,6 +62,10 @@ const parity = JSON.parse(
   ),
 ) as Parity;
 
+function allFactors(level: number): Record<string, number | null> {
+  return Object.fromEntries(RUBRIC_FACTORS.map((name) => [name, level]));
+}
+
 describe("computeCreditScore", () => {
   it.each(parity.credit_score_cases)("$id", ({ factors, expected }) => {
     expect(computeCreditScore(factors)).toEqual({
@@ -73,7 +78,31 @@ describe("computeCreditScore", () => {
   });
 
   it.each([0, 6, 2.5, Number.NaN])("refuses a level of %s", (level) => {
-    expect(() => computeCreditScore({ Scale: level })).toThrow(RangeError);
+    expect(() => computeCreditScore({ ...allFactors(3), Scale: level })).toThrow(RangeError);
+  });
+
+  it("names the factors of the parity fixture's scorecards", () => {
+    const fixture = Object.keys(parity.credit_score_cases[0]?.factors ?? {});
+    expect([...RUBRIC_FACTORS].sort()).toEqual(fixture.sort());
+  });
+
+  it.each(["Maturity Profile", "liquidity"])("refuses the misspelled factor %s", (wrong) => {
+    const right = wrong === "liquidity" ? "Liquidity" : "Maturity profile";
+    const factors = Object.fromEntries(
+      Object.entries(allFactors(2)).map(([name, level]) =>
+        name === right ? [wrong, 5] : [name, level],
+      ),
+    );
+    expect(() => computeCreditScore(factors)).toThrow(RangeError);
+  });
+
+  it("refuses an extra factor", () => {
+    expect(() => computeCreditScore({ ...allFactors(2), Management: 5 })).toThrow(RangeError);
+  });
+
+  it("refuses a partial scorecard", () => {
+    const partial = Object.fromEntries(Object.entries(allFactors(2)).slice(0, 12));
+    expect(() => computeCreditScore(partial)).toThrow(RangeError);
   });
 });
 
@@ -112,6 +141,30 @@ describe("computeValuationScore", () => {
   );
 });
 
+describe("computeValuationScore edge cases", () => {
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 4.5, 5.5])(
+    "refuses a bucket of %s names",
+    (names) => {
+      expect(() => computeValuationScore("0", names)).toThrow(RangeError);
+      expect(() => computeValuationScore(null, names)).toThrow(RangeError);
+    },
+  );
+
+  it("refuses an invalid difference even over a thin bucket", () => {
+    expect(() => computeValuationScore("n/a", 4)).toThrow(RangeError);
+    expect(() => computeValuationScore(Number.NaN, 4)).toThrow(RangeError);
+  });
+
+  it("bands numbers too large to print without an exponent", () => {
+    expect(computeValuationScore(1e21, 5)).toBe(1);
+    expect(computeValuationScore(-1e21, 5)).toBe(5);
+  });
+
+  it.each([".5", "-.5", "+.5"])("reads %s as a decimal", (diff) => {
+    expect(computeValuationScore(diff, 5)).toBe(3);
+  });
+});
+
 describe("lookupMatrix", () => {
   it("holds the methodology table and reads all 25 cells", () => {
     expect(RECOMMENDATION_TABLE).toEqual(parity.matrix_5x5);
@@ -146,6 +199,10 @@ describe("computePortfolioProposal", () => {
     expect(
       computePortfolioProposal(2, [{ name: "Loan", valuation: null, breached: true }]),
     ).toEqual({ result: null, recommendationName: null, heldToMw: false, winningInstrument: null });
+  });
+
+  it("refuses a Credit Score outside 1 to 5 even with no instruments", () => {
+    expect(() => computePortfolioProposal(99, [])).toThrow(RangeError);
   });
 
   it("orders names by plain case-sensitive code point", () => {
@@ -184,5 +241,29 @@ describe("solveCapitalStructureValuation", () => {
     expect(
       solveCapitalStructureValuation({ ...none, ltmEbitda: 100, equityValueInput: 500 }),
     ).toEqual({ ev: null, equity: 500, multiple: null });
+  });
+});
+
+describe("solveCapitalStructureValuation guards", () => {
+  const none = { ltmEbitda: null, netDebt: null, evMultipleInput: null, equityValueInput: null };
+  const keys = ["ltmEbitda", "netDebt", "evMultipleInput", "equityValueInput"] as const;
+
+  it.each(
+    keys.flatMap((key) =>
+      [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY].map(
+        (value) => [key, value] as const,
+      ),
+    ),
+  )("refuses %s of %s", (key, value) => {
+    expect(() => solveCapitalStructureValuation({ ...none, [key]: value })).toThrow(RangeError);
+  });
+
+  it.each([
+    ["EV from a multiple", { ltmEbitda: 1e308, evMultipleInput: 10 }],
+    ["equity", { ltmEbitda: 1e307, evMultipleInput: 10, netDebt: -1e308 }],
+    ["EV from equity", { equityValueInput: 1e308, netDebt: 1e308 }],
+    ["the multiple", { ltmEbitda: 1e-300, equityValueInput: 1e308, netDebt: 0 }],
+  ])("refuses an overflow in %s", (_, inputs) => {
+    expect(() => solveCapitalStructureValuation({ ...none, ...inputs })).toThrow(RangeError);
   });
 });
