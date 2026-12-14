@@ -19,6 +19,7 @@ import shutil
 import sys
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 from inbox_fixtures import layout, pump, settings, status
@@ -45,7 +46,11 @@ REMAINING_WITHOUT_CP1 = ["CP-1", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", 
 
 
 def _stopped(
-    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_on: str
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fail_on: str,
+    pathway: str = "lite_credit_assessment",
 ) -> tuple[Scheduler, Record, Path]:
     monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
     launcher = _write_test_launcher(root)
@@ -54,7 +59,7 @@ def _stopped(
         "RESUME_TEST_PLAN", json.dumps({"calls_log": str(calls_log), "fail_on": fail_on})
     )
     scheduler = Scheduler(settings(root, launcher=(sys.executable, launcher)))
-    _submit(scheduler, root, tmp_path, pathway="lite_credit_assessment")
+    _submit(scheduler, root, tmp_path, pathway=pathway)
     pump(scheduler, lambda: status(root) == ["failed"], limit=120)
     [old] = load_all(layout(root))
     return scheduler, old, calls_log
@@ -96,6 +101,8 @@ def test_rk1_cp0_and_cp1a_accepted_cp1_failed_resume_reuses_both(
     assert preview["ordered_modules"] == ORDERED
     assert preview["accepted_modules"] == ["CP-0", "CP-1A"]
     assert preview["remaining_modules"] == REMAINING_WITHOUT_CP1
+    # Cap as the current code issues it (all reviewers accept it as correct).
+    assert preview["cap"] == "12"
 
     calls_log.unlink()
     monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({"calls_log": str(calls_log)}))
@@ -131,15 +138,26 @@ def test_rk2_an_altered_answer_leaves_it_and_its_readers_but_not_the_rest(
     assert preview["remaining_modules"] == REMAINING_WITHOUT_CP1
 
 
-def test_rk2_a_module_two_steps_from_the_altered_one_is_left_too(
+def test_rk2_an_accepted_module_two_steps_from_the_altered_one_is_left_too(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    scheduler, old, _ = _stopped(root, tmp_path, monkeypatch, "CP-2A")
-    _alter(root, old, "CP-DR")
+    # The credit snapshot plan, stopped on CP-2E, so every module before it (CP-4 among them) is
+    # accepted on disk. Reads (``registry.dependencies``): CP-1B reads CP-0 CP-1; CP-1D reads CP-0
+    # CP-1 CP-1B; CP-4 reads CP-0 CP-1 CP-1A CP-1D (so CP-4 reaches CP-1B only through CP-1D);
+    # CP-1C and CP-DR do not read CP-1B; CP-2 and CP-2A read CP-1B directly.
+    scheduler, old, _ = _stopped(root, tmp_path, monkeypatch, "CP-2E", "credit_snapshot")
+    before = scheduler.issue_resume_preview(old.id)
+    assert "CP-4" in before["accepted_modules"]
+    assert before["remaining_modules"] == [
+        "CP-2E", "CP-2D", "CP-2G", "CP-3C", "CP-3", "CP-5", "CP-6"
+    ]  # fmt: skip
+    _alter(root, old, "CP-1B")
     preview = scheduler.issue_resume_preview(old.id)
-    # CP-1C and CP-2 read CP-DR; CP-2A reads CP-2 but not CP-DR (two steps).
-    assert preview["accepted_modules"] == ["CP-0", "CP-1", "CP-1A", "CP-1B", "CP-NEWS", "CP-1D"]
-    assert preview["remaining_modules"] == ["CP-DR", "CP-1C", "CP-2", "CP-2A"]
+    assert preview["accepted_modules"] == ["CP-0", "CP-1", "CP-1A", "CP-DR", "CP-NEWS", "CP-1C"]
+    assert preview["remaining_modules"] == [
+        "CP-1B", "CP-1D", "CP-2", "CP-4", "CP-2A", "CP-2E", "CP-2D", "CP-2G", "CP-3C", "CP-3",
+        "CP-5", "CP-6",
+    ]  # fmt: skip
 
 
 def test_rk3_one_module_at_a_time_stopped_at_cp1a_is_unchanged(
@@ -203,8 +221,8 @@ def test_rk6_a_revoked_signal_item_after_a_gap_is_still_refused(
     item = AdmittedSignalItem(1, "news", "https://example.test/a", False, 1, 1)
     read = submissions._read_accepted_fp
 
-    def carrying(*args: object, **kwargs: object):  # type: ignore[no-untyped-def]
-        loaded = read(*args, **kwargs)  # type: ignore[arg-type]
+    def carrying(*args: Any, **kwargs: Any) -> Any:
+        loaded = read(*args, **kwargs)
         if loaded is None or kwargs.get("module_id") != "CP-1A":
             return loaded
         return (*loaded[:-1], AdmittedSignalSet("store-a", (item,)))
