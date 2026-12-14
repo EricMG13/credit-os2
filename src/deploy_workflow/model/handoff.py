@@ -3229,7 +3229,8 @@ class HandoffExecutor:
 
     @contextmanager
     def shared_budget(self) -> Iterator[None]:
-        """Keep the locked ledger current for the scheduler's admissions and its workers."""
+        """Hold the run's ledger lock and keep the budget reloaded once for every module exchange
+        in flight at once; they share one lock and one budget."""
         self._enter()
         try:
             yield
