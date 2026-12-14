@@ -19,6 +19,7 @@ import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-pr
 import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
+import { PARALLEL_RUN_ID, parallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -644,6 +645,34 @@ async function checkRecord(report, page, channel) {
   await report.getByRole("heading", { name: "Highest gaps", exact: true }).waitFor();
   await report.getByRole("combobox", { name: "Module", exact: true }).selectOption("");
   await page.waitForURL((url) => url.hash === "#evidence/trust");
+}
+
+// AK-20: a run that may run every module at once shows four modules running, two finished and the
+// rest waiting, read from the rendered pipeline (not the fixture).
+async function checkParallelRun(context, endpoint, channel) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await page.route(
+      (url) =>
+        url.origin === new URL(endpoint).origin &&
+        url.pathname === `/connected/activity/${PARALLEL_RUN_ID}`,
+      (route) => route.fulfill({ json: parallelRun() }),
+    );
+    await page.goto(new URL(`/run/${PARALLEL_RUN_ID}`, endpoint).href);
+    const pipeline = page.getByRole("list", { name: "Modules in this run", exact: true });
+    await pipeline.waitFor();
+    const nodes = (state) => pipeline.locator(`[data-node="${state}"]`);
+    assert.equal(await nodes("running").count(), 4, "four modules running");
+    assert.equal(await nodes("delivered").count(), 2, "two modules finished");
+    // The five other rows (CP-1C, CP-1D, CP-2, CP-2A and the report) wait.
+    assert.equal(await nodes("queued").count(), 5, "every other row waiting");
+    assert.equal(await pipeline.locator("[data-node]").count(), 11);
+    assert.equal(await pipeline.locator('li[aria-current="step"]').count(), 4);
+    await page.screenshot({ path: path.join(artifacts, `${channel}-run-parallel.png`) });
+  } finally {
+    await page.close();
+  }
 }
 
 async function checkChangesTrace(context, endpoint, id) {
@@ -2151,6 +2180,7 @@ async function checkPublishedRun({ context, page, report, endpoint, run, publica
     maxRedirects: 0,
   });
   await checkChangesTrace(context, endpoint, run);
+  await checkParallelRun(context, endpoint, channel);
   await checkCompactLibrary(page, endpoint, run);
   await checkLibrarySearch(context, endpoint);
   assert.ok(publicationRequests.includes("/connected/library"));
@@ -2197,6 +2227,7 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "paid-confirmation",
       "run-confirmation",
       "run-activity",
+      "run-parallel",
       "finished-report",
       "calendar",
       "debt-maturities",
@@ -2222,6 +2253,7 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "paid cap confirmation and cancel without submission",
       "synthetic confirmation and exactly one submission",
       "run activity spend, module count, elapsed time and delivery feed",
+      "run with no module limit shows four modules running, two finished, the rest waiting",
       "finished publication and retired library pages unavailable",
       "compact library index, repeated issuer searches and report-scoped browser requests",
       "Run loads only connected route bundles without the report reader or offline app",
