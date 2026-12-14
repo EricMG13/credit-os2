@@ -118,15 +118,23 @@ def check(
     is_page: Callable[[str], bool],
     *,
     configured: bool = False,
+    is_open: Callable[[str, str], bool] | None = None,
 ) -> store.Account | None:
     """Let the request through (returning its account, or None where none is needed) or raise the
-    reply that refuses it: 303 to ``/sign-in`` for a page, 401 for anything else."""
+    reply that refuses it: 303 to ``/sign-in`` for a page, 401 for anything else. ``is_open``, where
+    given, is the one list of method and path pairs that need no session (the front page's)."""
     path = urllib.parse.urlsplit(handler.path).path
     cookie_name = session_cookie_name(handler)
     account = session_account(handler.headers.get_all("Cookie") or [], folder, name=cookie_name)
-    open_pairs = CONFIGURED_OPEN_PAIRS if configured else OPEN_PAIRS
-    if account is not None or (handler.command, path) in open_pairs:
+    if account is not None:
         return account
+    open_pairs = CONFIGURED_OPEN_PAIRS if configured else OPEN_PAIRS
+    if is_open is None:
+        opened = (handler.command, path) in open_pairs
+    else:
+        opened = is_open(handler.command, path)
+    if opened:
+        return None
     if handler.command == "GET" and (is_page(path) or path in LIBRARY_PATHS):
         raise http_base.Reply(303, b"", {"Location": "/sign-in", "Cache-Control": "no-store"})
     raise http_base.refuse(401, "sign in first")
