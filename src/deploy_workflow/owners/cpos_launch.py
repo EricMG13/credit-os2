@@ -180,6 +180,7 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
+from deploy_workflow.owners.cpos_launch_carry import carry_issues, carry_rule, has_carry_marker
 from deploy_workflow.owners.cpos_launch_host import (
     ANSWER_NEEDED,
     HOST,
@@ -1459,6 +1460,7 @@ def _instructions(
             else ""
         )
         + H2_RULE
+        + carry_rule(module)
         + (BASIS if module in {"CP-2", "CP-2A", "CP-2D", "CP-3C", "CP-6"} else "")
         + f"{METHOD_MARK}{method}\n"
     ).encode()
@@ -2689,7 +2691,11 @@ def checker(layout: MarkdownLayout) -> Check:
         if not any(digest in text for digest in evidence):
             issues.append("List each issuer source relied on with its exact name and sha256.")
         issues += [
-            *prose_issues(text, {m: v.decode("utf-8") for m, v in task.accepted.items()}),
+            *prose_issues(
+                text,
+                {m: v.decode("utf-8") for m, v in task.accepted.items()},
+                exempt_blocked_repeats=has_carry_marker(task),
+            ),
             *figure_issues(text),
             *calc_issues(text),
             *_front_matter_score_issues(text),
@@ -2744,6 +2750,7 @@ def checker(layout: MarkdownLayout) -> Check:
             *screen_issues(task.module_id, text, task.run.pathway),
             *scorecard_issues(task.module_id, text),
             *_method_issues(task, text),
+            *carry_issues(task, text),
             *_pinned_scenario_issues(task, text),
             *_designation_issues(task, text),
         ]

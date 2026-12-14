@@ -119,6 +119,11 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
         if module == "CP-1":
             text = "---\nmodule_id: CP-1\nmodule_status: Blocked\n---\n\n" + text
         if module == "CP-2":
+            text = text.replace(
+                "so no conclusion carries weight.\n",
+                "so no conclusion carries weight.\n"
+                "  Financial foundation is Blocked, so its figures are not used.\n",
+            )
             proof = Path(__file__).resolve().parents[1] / "proof/handoffs/CP-2.md"
             coverage = proof.read_text().split("### Coverage data", 1)[1].split("\n## ", 1)[0]
             for field, level in (

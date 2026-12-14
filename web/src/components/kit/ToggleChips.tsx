@@ -3,10 +3,10 @@ import { useRef } from "react";
 import { cx } from "@/utils/cx";
 
 const CHIP =
-  "inline-flex min-h-8 cursor-pointer items-center rounded-ds-xs border px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
-const ON = "border-border-container bg-surface-selected text-text-primary";
-const OFF = "border-border-hairline bg-surface-card text-text-secondary";
-const DISABLED = "gap-hatch cursor-not-allowed border-border-hairline text-text-disabled";
+  "inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-ds-xs border px-3 text-small font-medium outline-focus-ring transition-colors duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
+const ON = "border-border-control bg-surface-selected text-text-primary";
+const OFF = "border-transparent text-text-small-strong hover:bg-surface-card";
+const DISABLED = "gap-hatch cursor-not-allowed border-transparent text-text-disabled";
 
 export interface ToggleChipsProps<T extends string> {
   /** The group's accessible name, e.g. "Case". */
@@ -54,7 +54,12 @@ export function ToggleChips<T extends string>({
   };
 
   return (
-    <div ref={group} role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+    <div
+      ref={group}
+      role="radiogroup"
+      aria-label={label}
+      className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-ds-sm border border-border-control bg-surface-subtle p-1"
+    >
       {options.map((option, index) => {
         const on = option.value === value;
         return (

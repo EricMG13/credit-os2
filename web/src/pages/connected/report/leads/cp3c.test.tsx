@@ -68,6 +68,7 @@ function slots(figure: HTMLElement) {
 
 it("draws debt maturing and committed resources as two marks per year, as written, on one scale", () => {
   render(refinancingPage(made()));
+  expect(document.getElementById("module-slot-need")?.parentElement).toHaveClass("col-span-12");
   const tile = screen.getByRole("region", { name: "Refinancing need" }); // G-6
   expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Refinancing need$/);
   const figure = within(tile).getByRole("img");
