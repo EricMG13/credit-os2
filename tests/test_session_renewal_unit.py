@@ -1,7 +1,4 @@
-"""The renewed session cookie never rides a shareable or late reply (fix round 1, items 3-7).
-
-Real servers on localhost behind the test-only switch, a real account store, sessions whose times
-are set back. Expected values are written here. No network beyond the test's own localhost."""
+"""The renewed session cookie never rides a shareable or late reply (fix round 1)."""
 
 import http.client
 import logging
@@ -65,8 +62,6 @@ def header(headers: list[tuple[str, str]], name: str) -> str | None:
     return found[0] if found else None
 
 
-# -- 3: the renewed cookie is never on a reply a shared cache may store ---------------------------
-
 OPEN_PATHS = [
     "/sign-in",
     "/auth/me",
@@ -109,9 +104,6 @@ def test_the_cache_header_is_replaced_in_any_letter_case(
     assert cache == ["no-store"]
 
 
-# -- 4: a late reply does not put back an old cookie ----------------------------------------------
-
-
 @pytest.mark.parametrize("change", ["deleted", "replaced"])
 def test_a_session_ended_while_the_route_runs_gets_no_cookie(
     server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch, change: str
@@ -141,9 +133,6 @@ def test_a_session_ended_while_the_route_runs_gets_no_cookie(
     release.set()
     thread.join(timeout=20)
     assert [session_cookies(h) for h in seen] == [[]]
-
-
-# -- 5: session_account is a plain Account ---------------------------------------------------------
 
 
 def test_session_account_returns_a_plain_account(accounts: Path) -> None:
@@ -193,9 +182,6 @@ def test_the_gate_opens_the_store_for_writing_only_when_due(
     assert calls == ["refresh"]
 
 
-# -- 6: the wait is short -------------------------------------------------------------------------
-
-
 def test_a_locked_store_delays_the_reply_by_a_second_not_thirty(
     server: Server, accounts: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -216,9 +202,7 @@ def test_a_locked_store_delays_the_reply_by_a_second_not_thirty(
     assert waited < timedelta(seconds=4)
     assert row_of(accounts, token) == before
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
-    assert len(warnings) == 1
     assert warnings == ["session renewal failed (SQLITE_BUSY)"]
-    assert token not in warnings[0]
 
 
 def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
@@ -243,8 +227,6 @@ def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
     assert status == 200
     assert session_cookies(headers) == []
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
-    assert len(warnings) == 1
-    assert token not in warnings[0]
     assert warnings == ["session renewal failed (unknown)"]  # a hand-made error has no name
 
 
@@ -252,9 +234,6 @@ def test_the_liveness_read_creates_no_store(tmp_path: Path) -> None:
     with pytest.raises(store.StoreError):
         auth_gate.still_live(tmp_path / "none", "x" * 43)
     assert not (tmp_path / "none").exists()
-
-
-# -- 7: what the one fail-open catches ------------------------------------------------------------
 
 
 def test_a_store_error_from_the_refresh_is_the_ordinary_500(
