@@ -21,8 +21,8 @@ CODE_LENGTH = 12
 VALID_FOR = timedelta(days=7)
 _READ_AS = str.maketrans({"O": "0", "I": "1", "L": "1"})
 _NOT_A_CODE = "!" * CODE_LENGTH  # hashed in place of a malformed code; never a match
-_DUMMY_SALT = secrets.token_bytes(credentials.SALT_BYTES)
-_DUMMY_HASH = bytes(64)
+_DUMMY_SALT = credentials.DUMMY_SALT
+_DUMMY_HASH = credentials.DUMMY_HASH
 
 
 class InvalidName(store.StoreError):
@@ -37,12 +37,35 @@ class EmailInUse(store.StoreError):
     """An account, enabled or not, already holds this email."""
 
 
+class ResetYourself(store.StoreError):
+    """An Admin may not reset their own passcode."""
+
+
+class AccountDisabled(store.StoreError):
+    """A disabled account cannot be reset."""
+
+
+class EmailUnusable(store.StoreError):
+    """The account has no usable sign-in email, so there is nothing to invite."""
+
+
 @dataclass(frozen=True)
 class Invite:
     """A new invite: the printed code, shown once, and when it stops working."""
 
     code: str = field(repr=False)
     expires_at: datetime
+
+
+@dataclass(frozen=True)
+class _NewInvite:
+    """A made invite: the code to show once, its salt and hash and its two times."""
+
+    code: str = field(repr=False)
+    salt: bytes = field(repr=False)
+    code_hash: bytes = field(repr=False)
+    created: str
+    expires: datetime
 
 
 @dataclass(frozen=True)
@@ -92,10 +115,7 @@ def _make_account(  # noqa: PLR0913 - one keyword per account field, as the inte
         raise InvalidEmail("the email is not a usable sign-in address")
     if profile_type not in store.PROFILE_TYPES:
         raise store.StoreError("unknown profile type")
-    expires = now.astimezone(UTC) + VALID_FOR
-    code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
-    salt = secrets.token_bytes(credentials.SALT_BYTES)
-    code_hash = credentials.hash_passcode(code, salt)  # before the write lock
+    made = _make_invite(now)  # hashed before the write lock
     words = cleaned.split()
     with store.write_transaction(db):
         if actor_id is not None:
@@ -119,13 +139,30 @@ def _make_account(  # noqa: PLR0913 - one keyword per account field, as the inte
         account = store.account_by_id(db, _row_id(cursor))
         if account is None:
             raise store.StoreError("the new account could not be read back")
-        db.execute(
-            "INSERT INTO invites(account_id, code_hash, code_salt, created_at, expires_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (account.id, code_hash, salt, created, store.utc_text(expires)),
-        )
+        _store_invite(db, account.id, made)
         attempts.clear_in(db, attempts.invite_bucket(email_key), attempts.new_bucket(email_key))
-    return account, Invite(print_code(code), expires)
+    return account, Invite(print_code(made.code), made.expires)
+
+
+def _make_invite(now: datetime) -> _NewInvite:
+    """A fresh code with its salt and hash, made outside any transaction."""
+    code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
+    salt = secrets.token_bytes(credentials.SALT_BYTES)
+    return _NewInvite(
+        code,
+        salt,
+        credentials.hash_passcode(code, salt),
+        store.utc_text(now),
+        now.astimezone(UTC) + VALID_FOR,
+    )
+
+
+def _store_invite(db: sqlite3.Connection, account_id: int, made: _NewInvite) -> None:
+    db.execute(
+        "INSERT INTO invites(account_id, code_hash, code_salt, created_at, expires_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (account_id, made.code_hash, made.salt, made.created, store.utc_text(made.expires)),
+    )
 
 
 def _row_id(cursor: sqlite3.Cursor) -> int:
@@ -152,6 +189,58 @@ def create_account_as_admin(  # noqa: PLR0913 - the interface is fixed: one keyw
 ) -> tuple[store.Account, Invite]:
     """`create_account` with the actor rechecked as an enabled Admin inside the transaction."""
     return _make_account(db, actor_id, name=name, email=email, profile_type=profile_type, now=now)
+
+
+def _reset_locked(db: sqlite3.Connection, account_id: int, made: _NewInvite) -> store.Account:
+    """Inside the write lock: end everything the old passcode held and write the new invite."""
+    account = store.account_by_id(db, account_id)
+    if account is None:
+        raise store.Missing(f"no account {account_id}")
+    if account.disabled:
+        raise AccountDisabled("a disabled account cannot be reset")
+    if account.email_key is None:
+        raise EmailUnusable("the account has no sign-in email")
+    db.execute("DELETE FROM invites WHERE account_id=?", (account_id,))
+    db.execute(
+        "UPDATE accounts SET passcode_hash=NULL, passcode_salt=NULL, passcode_set_at=NULL"
+        " WHERE id=?",
+        (account_id,),
+    )
+    store._revoke_sessions(db, account_id)
+    attempts.forget_in(db, account_id)
+    attempts.clear_in(
+        db, attempts.invite_bucket(account.email_key), attempts.new_bucket(account.email_key)
+    )
+    _store_invite(db, account_id, made)
+    reset_account = store.account_by_id(db, account_id)
+    if reset_account is None:
+        raise store.Missing(f"no account {account_id}")
+    return reset_account
+
+
+def reset(
+    db: sqlite3.Connection, account_id: int, *, now: datetime
+) -> tuple[store.Account, Invite]:
+    """Reset an account's passcode and give it a new invite. Missing, AccountDisabled,
+    EmailUnusable; one transaction, so a failure changes nothing."""
+    made = _make_invite(now)  # hashed before the write lock
+    with store.write_transaction(db):
+        account = _reset_locked(db, account_id, made)
+    return account, Invite(print_code(made.code), made.expires)
+
+
+def reset_as_admin(
+    db: sqlite3.Connection, actor_id: int, account_id: int, *, now: datetime
+) -> tuple[store.Account, Invite]:
+    """`reset` with the actor rechecked as an enabled Admin inside the transaction; ResetYourself
+    for the actor's own account, checked right after the actor."""
+    made = _make_invite(now)
+    with store.write_transaction(db):
+        store._require_enabled_admin(db, actor_id)
+        if actor_id == account_id:
+            raise ResetYourself("an Admin may not reset their own passcode")
+        account = _reset_locked(db, account_id, made)
+    return account, Invite(print_code(made.code), made.expires)
 
 
 def begin(db: sqlite3.Connection, email_key: str, *, now: datetime) -> PendingInvite | None:
