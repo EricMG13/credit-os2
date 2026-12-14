@@ -70,6 +70,7 @@ type Status = {
   reader: string;
   tabs: TabRead[];
   header_changes: string[];
+  notices: string[];
   mapping: Mapping[];
   bics: Record<string, string[]>;
   aliases: Alias[];
@@ -301,6 +302,21 @@ function Tabs({ status }: { status: Status }) {
           <ul className="grid divide-y divide-border-hairline">
             {status.header_changes.map((text) => (
               <li key={text} className="py-2 text-small wrap-anywhere">
+                {text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {status.notices.length > 0 && (
+        <div className="grid gap-2">
+          <h3 className={HEADING}>Notices</h3>
+          <ul className="grid divide-y divide-border-hairline">
+            {status.notices.map((text, index) => (
+              <li
+                key={`${String(index)}:${text}`}
+                className="py-2 text-small wrap-anywhere"
+              >
                 {text}
               </li>
             ))}
