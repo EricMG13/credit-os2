@@ -912,6 +912,7 @@ class _Builder:
 
     def recommendations(self) -> None:
         names = self.names("Recommendation")
+        proposal_label = _literal(self.snapshot.proposal_label)
         cells = []
         for ref in self.references:
             row = ref.view.name
@@ -925,7 +926,7 @@ class _Builder:
             d = _Draft()
             tag = (
                 f'IF({d(shown)}="","",IF({d(shown)}="n/a","",'
-                f'IF({d(confirm)}<>"","confirmed","proposed")))'
+                f'IF({d(confirm)}<>"","confirmed",{proposal_label})))'
             )
             cells.append(self.formula(At(SNAPSHOT, RECOMMENDATION, row, "Status"), d, f"={tag}"))
             d = _Draft()
@@ -1380,7 +1381,8 @@ class _Builder:
         proposal = At(SNAPSHOT, CAPITAL, row, PROPOSED_COLUMN)
         confirm = At(SNAPSHOT, CAPITAL, row, "Confirm")
         d2 = _Draft()
-        tag = f'=IF({d2(proposal)}="","",IF({d2(confirm)}<>"","confirmed","proposed"))'
+        proposal_label = _literal(self.snapshot.proposal_label)
+        tag = f'=IF({d2(proposal)}="","",IF({d2(confirm)}<>"","confirmed",{proposal_label}))'
         return [
             self.formula(proposal, d, template),
             self.formula(At(SNAPSHOT, CAPITAL, row, "Status"), d2, tag),

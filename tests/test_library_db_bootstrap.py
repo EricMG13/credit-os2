@@ -178,6 +178,18 @@ def test_live_bootstraps_once_and_dispatches_from_sqlite(
             "GET", f"/connected/deliverables/{FOLDER}/credit-snapshot.xlsx"
         )
         assert status == 200 and workbook.startswith(b"PK\x03\x04")
+        review_status, review_body, review_headers = client.send(
+            "GET", f"/connected/deliverables/{FOLDER}/recommendation-review.json"
+        )
+        assert review_status == 200
+        assert review_headers.get("content-type") == "application/json; charset=utf-8"
+        assert review_headers.get("cache-control") == "no-store"
+        assert review_body == {
+            "label": "proposed",
+            "ran": False,
+            "not_run": ["Liquidity", "Maturity profile"],
+            "contradictions": [],
+        }
     with serving(layout, web):
         assert calls == [layout.engine]
     assert len(probed) == 1 and probed[0]
