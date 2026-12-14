@@ -1193,14 +1193,9 @@ def _raw_absolute_pattern(bundle: Path) -> re.Pattern[str]:
 
 
 def _check_output(
-    output: str,
-    bundle: Path,
-    operands: set[str],
-    *,
-    unaudited: bool,
-    allow_fd_notice: bool,
-    stdin_tools: set[str],
+    output: str, bundle: Path, audit: CommandAudit, *, allow_fd_notice: bool
 ) -> tuple[set[str], bool]:
+    operands, unaudited = audit.outside, audit.unaudited
     denied: set[str] = set()
     saw_denial = False
     pattern = _output_path_pattern(bundle)
@@ -1209,7 +1204,7 @@ def _check_output(
             continue
         if allow_fd_notice and FD_ACCESS_ERROR.fullmatch(line):
             continue
-        if (stdin := STDIN_ACCESS_ERROR.fullmatch(line)) and stdin[1] in stdin_tools:
+        if (stdin := STDIN_ACCESS_ERROR.fullmatch(line)) and stdin[1] in audit.stdin_tools:
             continue
         match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
         if match or DENIAL_LINE.search(line.strip()):
@@ -1254,14 +1249,7 @@ def _audit_command(
     allow_fd_notice = (
         audit.unaudited and ("<(" in command or ">(" in command) and "/dev/fd/" not in command
     )
-    denied, saw_denial = _check_output(
-        output,
-        bundle,
-        audit.outside,
-        unaudited=audit.unaudited,
-        allow_fd_notice=allow_fd_notice,
-        stdin_tools=audit.stdin_tools,
-    )
+    denied, saw_denial = _check_output(output, bundle, audit, allow_fd_notice=allow_fd_notice)
     # A compound command shares one output stream, so a denial line cannot
     # establish which of its commands emitted that line.
     unaccounted = audit.outside if audit.compound else audit.outside - denied
