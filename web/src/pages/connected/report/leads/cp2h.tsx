@@ -1,4 +1,5 @@
-import { MissingValue } from "@/components/gap/MissingValue";
+import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
+import { localTrace } from "@/pages/library/parts/TraceParts";
 import { displayNumber } from "@/utils/displayNumber";
 import { readDecimal } from "@/utils/decimalText";
 import { ticks } from "../../visuals/visualData";
@@ -7,7 +8,7 @@ import { Bullets, leadTests, type LeadTest } from "./bullet";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
 import { datedSlot, slotPassages } from "./kit/slotContent";
-import { CompactGap, LeadFigure, statedGap, Trace } from "./parts";
+import { CompactGap, LeadFigure, LeadGap, statedGap, Trace } from "./parts";
 import { RatingRegister, REGISTER } from "./ratingRegister";
 import {
   CELL_IN_EVIDENCE,
@@ -100,7 +101,7 @@ function TriggerLadder({ chart, href }: { chart: HeldChart; href: ReturnType<typ
         axes.size > 0 && (
           <>
             <Key tone="primary">Current</Key>
-            <span className="flex items-center gap-1.5 text-caption text-text-secondary">
+            <span className="flex items-center gap-1.5 text-caption text-text-small-strong">
               <span aria-hidden="true" className="h-2.5 w-0.5 bg-text-primary" />
               Threshold
             </span>
@@ -146,7 +147,21 @@ function triggerSlot(lead: LeadProps): ModuleSlotContent | null {
     return {
       sectionLines: slotSections(lead.entry, [line]),
       indicator: "gap",
-      content: <MissingValue subject={TRIGGERS} reason={chart.reason} evidenceHref={href(line)} />,
+      presentation: "tile",
+      content: (
+        <LeadGap
+          span={12}
+          label={TRIGGERS}
+          title={TRIGGERS}
+          reason="Value not available"
+          trace={
+            <LocalTrace
+              trace={localTrace(TRIGGERS, { gaps: [chart.reason] })}
+              evidenceHref={href(line)}
+            />
+          }
+        />
+      ),
     };
   }
   return {

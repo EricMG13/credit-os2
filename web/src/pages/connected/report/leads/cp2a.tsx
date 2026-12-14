@@ -92,10 +92,7 @@ function StressFlow({
       trace={<Trace href={href(map.line)} name={FLOW} />}
       figure={
         // One neutral lane: no column or edge word of a stress map states a side (D202).
-        <section
-          aria-label={LANE}
-          className="grid min-w-0 gap-2 rounded-ds-md border border-border-hairline p-3"
-        >
+        <section aria-label={LANE} className="grid min-w-0 gap-2">
           <h4 className="text-small font-medium text-text-primary">{LANE}</h4>
           {graph}
           <RowsNotDrawn label={FLOW} gaps={map.gaps} href={href} />
@@ -131,8 +128,8 @@ function flowSlot(props: LeadProps) {
 
 const slots: readonly ModuleSlot[] = [
   { id: "scenarios", size: "table", title: SCENARIOS, label: "Scenarios", read: scenarioSlot },
-  { id: "breakpoints", size: "chart", title: LADDER, label: "Break points", read: breaksSlot },
-  { id: "stress-flow", size: "chart", title: FLOW, label: FLOW, read: flowSlot },
+  { id: "breakpoints", size: "table", title: LADDER, label: "Break points", read: breaksSlot },
+  { id: "stress-flow", size: "table", title: FLOW, label: FLOW, read: flowSlot },
 ];
 
 /** CP-2A keeps the same scenario, break-point and stress-flow surfaces for each run. */

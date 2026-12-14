@@ -2019,17 +2019,6 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,108,520 to 1,113,058 (+4,538).
 # short_snapshot: 166,592 to 167,977 (+1,385).
 # Deep and custom retain their ceilings.
-# 2026-12-13 (QA root cause S4, D-S4-10: carry contract paragraph): budgets re-pinned.
-# credit_screening: 364,395 to 365,130 (+735).
-# lite_credit_assessment: 727,347 to 729,062 (+1,715).
-# credit_snapshot: 1,677,787 to 1,680,972 (+3,185).
-# covenant_refinancing: 1,174,500 to 1,176,460 (+1,960).
-# distressed_restructuring: 1,209,580 to 1,211,785 (+2,205).
-# earnings_update: 690,951 to 691,931 (+980).
-# portfolio_decision: 970,892 to 972,117 (+1,225).
-# relative_value: 1,113,058 to 1,114,765 (+1,707).
-# short_snapshot: 167,977 to 168,222 (+245).
-# Deep and custom retain their ceilings.
 # 2026-12-13 (CP-3 unconfirmed quotes, D855): measured instruction budgets.
 # credit_snapshot: 1,677,787 to 1,678,502 (+715).
 # portfolio_decision: 970,892 to 971,607 (+715).
@@ -2039,12 +2028,17 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # distressed_restructuring: 1,209,580 to 1,211,089 (+1,509).
 # portfolio_decision: 971,607 to 973,116 (+1,509).
 # relative_value: 1,113,765 to 1,115,274 (+1,509).
-# 2026-12-14 (S4 merged with main, D-S4-10 on top of D855 and D997): measured on the merged code.
-# credit_snapshot: 1,680,011 to 1,683,196 (+3,185).
-# distressed_restructuring: 1,211,089 to 1,213,294 (+2,205).
-# portfolio_decision: 973,116 to 974,341 (+1,225).
-# relative_value: 1,115,274 to 1,116,989 (+1,715).
-# The other pathways measure as in the S4 entry above.
+# 2026-12-14 (CP-3C row kind, D954): measured, +603 each for the three pathways that send CP-3C.
+# credit_snapshot: 1,678,502 to 1,679,105; covenant_refinancing: 1,174,500 to 1,175,103;
+# relative_value: 1,113,765 to 1,114,368.
+# 2026-12-14 (CP-3C row kind, D954, fix round 1: split loans and part-drawn facilities): +256 each.
+# credit_snapshot: 1,679,105 to 1,679,361; covenant_refinancing: 1,175,103 to 1,175,359;
+# relative_value: 1,114,368 to 1,114,624.
+# 2026-12-14 (merged with D997): measured after both rules, +859 over main for the CP-3C pathways.
+# credit_snapshot: 1,680,011 to 1,680,870; covenant_refinancing: 1,174,500 to 1,175,359;
+# relative_value: 1,115,274 to 1,116,133.
+# 2026-12-14 (QA root cause S4, D-S4-10: carry contract paragraph): measured on the merged code,
+# +245 for each module that carries it; Deep and custom retain their ceilings.
 INSTRUCTION_BUDGET = {
     "credit_screening": 365_130,
     "deep_credit_assessment": 1_903_059,
@@ -2052,12 +2046,12 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 729_062,
-    "credit_snapshot": 1_683_196,
-    "covenant_refinancing": 1_176_460,
+    "credit_snapshot": 1_684_055,
+    "covenant_refinancing": 1_177_319,
     "distressed_restructuring": 1_213_294,
     "earnings_update": 691_931,
     "portfolio_decision": 974_341,
-    "relative_value": 1_116_989,
+    "relative_value": 1_117_848,
     "short_snapshot": 168_222,
 }
 

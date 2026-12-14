@@ -139,6 +139,7 @@
     "Projected"
   ],
   "orders": [
+    {"name": "prior LTM is historical before forecast years", "input": ["FY2029E", "Prior LTM", "FY2025", "FY2027E"], "ordered": ["FY2025", "Prior LTM", "FY2027E", "FY2029E"], "gaps": []},
     {
       "name": "the owner's order: fiscal years oldest first, then YTD/PYTD, LTM, PF, forecast years",
       "input": ["FY2026E", "PF", "LTM Jun 2025", "FY2024", "YTD Sep 2025", "FY2023", "PYTD Sep 2024", "FY2025E", "FY22"],
@@ -222,6 +223,9 @@
       "input": ["Q2 2025", "Q4 2024", "Q3 2024", "Q1 2025"],
       "ordered": ["Q3 2024", "Q4 2024", "Q1 2025", "Q2 2025"],
       "gaps": []
-    }
+    },
+    {"name": "undated Prior LTM comes before undated LTM", "input": ["LTM", "Prior LTM", "FY2025", "FY2026E"], "ordered": ["FY2025", "Prior LTM", "LTM", "FY2026E"], "gaps": []},
+    {"name": "undated Prior LTM comes before dated LTM", "input": ["LTM FY2024", "Prior LTM", "FY2024", "FY2025E"], "ordered": ["FY2024", "Prior LTM", "LTM FY2024", "FY2025E"], "gaps": []},
+    {"name": "dated Prior LTM comes before LTM on the same end", "input": ["LTM Sep 2025", "Prior LTM Sep 2025"], "ordered": ["Prior LTM Sep 2025", "LTM Sep 2025"], "gaps": []}
   ]
 }
