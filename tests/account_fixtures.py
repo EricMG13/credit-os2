@@ -37,8 +37,9 @@ def account(
     _only(fields, _VALUE_FIELDS)
     return store.Account(
         account_id,
-        fields.get("tenant_id", "tenant"),
-        fields.get("object_id", f"oid-{account_id}"),
+        store.pair_identity_key(
+            fields.get("tenant_id", "tenant"), fields.get("object_id", f"oid-{account_id}")
+        ),
         name,
         email,
         fields.get("given_name"),

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import ntpath
 import os
 import sqlite3
@@ -106,15 +107,85 @@ CREATE TABLE registration_attempts(
 
 _MIGRATION_2 = "ALTER TABLE accounts ADD COLUMN analyst_name_override TEXT;"
 
+_MIGRATION_3 = """
+CREATE TABLE legacy_ids_check(
+    n INTEGER CONSTRAINT legacy_ids_must_be_printable_ascii CHECK (n = 0)
+);
+INSERT INTO legacy_ids_check
+    SELECT COUNT(*) FROM accounts WHERE tenant_id GLOB '*[^ -~]*' OR object_id GLOB '*[^ -~]*';
+DROP TABLE legacy_ids_check;
+CREATE TABLE accounts_v3(
+    id INTEGER PRIMARY KEY,
+    identity_key TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    email_key TEXT UNIQUE,
+    given_name TEXT,
+    family_name TEXT,
+    profile_type TEXT NOT NULL CHECK (profile_type IN ('reader', 'analyst', 'admin')),
+    created_at TEXT NOT NULL,
+    disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1)),
+    analyst_name_override TEXT,
+    passcode_hash BLOB,
+    passcode_salt BLOB,
+    passcode_set_at TEXT,
+    CHECK ((passcode_hash IS NULL) = (passcode_salt IS NULL)),
+    CHECK ((passcode_hash IS NULL) = (passcode_set_at IS NULL))
+);
+INSERT INTO accounts_v3(id, identity_key, display_name, email, email_key, given_name, family_name,
+    profile_type, created_at, disabled, analyst_name_override)
+SELECT a.id, json_array(a.tenant_id, a.object_id), a.display_name, a.email,
+    CASE WHEN NOT (a.tenant_id = 'local' AND a.object_id = 'local-user')
+          AND length(a.k) <= 254
+          AND instr(a.k, '@') > 1
+          AND a.loc NOT GLOB '*[^A-Za-z0-9._%+''-]*'
+          AND a.dom NOT GLOB '*[^A-Za-z0-9.-]*'
+          AND a.dom LIKE '%.%' AND a.dom NOT LIKE '.%' AND a.dom NOT LIKE '%.'
+          AND a.dom NOT LIKE '%..%'
+          AND (SELECT COUNT(*) FROM accounts AS b
+               WHERE lower(trim(b.email)) = a.k
+                 AND NOT (b.tenant_id = 'local' AND b.object_id = 'local-user')) = 1
+         THEN a.k END,
+    a.given_name, a.family_name, a.profile_type, a.created_at, a.disabled, a.analyst_name_override
+FROM (SELECT *, lower(trim(email)) AS k,
+             substr(trim(email), 1, instr(trim(email), '@') - 1) AS loc,
+             substr(trim(email), instr(trim(email), '@') + 1) AS dom
+      FROM accounts) AS a;
+CREATE TABLE sessions_v3 AS SELECT * FROM sessions;
+DELETE FROM sessions;
+DROP TABLE accounts;
+ALTER TABLE accounts_v3 RENAME TO accounts;
+INSERT INTO sessions(token_hash, account_id, created_at, last_used_at, expires_at)
+    SELECT token_hash, account_id, created_at, last_used_at, expires_at FROM sessions_v3;
+DROP TABLE sessions_v3;
+CREATE TABLE invites(
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
+    code_hash BLOB NOT NULL,
+    code_salt BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE devices(
+    token_hash TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE sign_in_attempts(
+    bucket TEXT PRIMARY KEY,
+    failed_count INTEGER NOT NULL CHECK (failed_count >= 1),
+    first_failure_at TEXT NOT NULL,
+    locked_until TEXT
+);
+"""
+
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
-MIGRATIONS = [_MIGRATION_1, _MIGRATION_2]
+MIGRATIONS = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3]
 
 
 @dataclass(frozen=True)
 class Account:
     id: int
-    tenant_id: str
-    object_id: str
+    identity_key: str
     display_name: str
     email: str
     given_name: str | None
@@ -123,6 +194,18 @@ class Account:
     created_at: datetime
     disabled: bool
     analyst_name_override: str | None = None
+    email_key: str | None = None
+    passcode_set_at: datetime | None = None
+
+
+def pair_identity_key(tenant_id: str, object_id: str) -> str:
+    """The identity text of an Entra identity: the pair as compact JSON. Signal hashes it, so
+    this one call is the only place the text is made."""
+    return json.dumps((tenant_id, object_id), separators=(",", ":"))
+
+
+LOCAL_IDENTITY_KEY = pair_identity_key("local", "local-user")
+_NOT_ASCII_CHECK = "legacy_ids_must_be_printable_ascii"
 
 
 def scripts_hash(version: int) -> str:
@@ -211,6 +294,19 @@ def _migrate(db: sqlite3.Connection) -> None:
                 _apply_migration(db, version)
     finally:
         db.autocommit = sqlite3.LEGACY_TRANSACTION_CONTROL
+
+
+def _migrate_reporting(db: sqlite3.Connection, path: Path) -> None:
+    """Migrate; the one refusal migration 3 can make is reported as a StoreError."""
+    try:
+        _migrate(db)
+    except sqlite3.IntegrityError as exc:
+        if _NOT_ASCII_CHECK not in str(exc):
+            raise
+        raise StoreError(
+            f"the account store {path} holds an account id that is not plain ASCII and cannot be"
+            " upgraded: open it with the previous build"
+        ) from None
 
 
 def _retry_locked[T](action: Callable[[], T]) -> T:
@@ -344,7 +440,7 @@ def open_db(folder: Path, *, create: bool = True) -> sqlite3.Connection:
         _retry_locked(lambda: _check_made_here(db, path))
         _enable_wal(db)
         db.execute("PRAGMA foreign_keys=ON")
-        _migrate(db)
+        _migrate_reporting(db, path)
     except BaseException:
         db.close()
         raise
@@ -369,8 +465,7 @@ def _clean(text: str) -> str:
 def _account(row: sqlite3.Row) -> Account:
     return Account(
         id=int(row["id"]),
-        tenant_id=str(row["tenant_id"]),
-        object_id=str(row["object_id"]),
+        identity_key=str(row["identity_key"]),
         display_name=str(row["display_name"]),
         email=str(row["email"]),
         given_name=row["given_name"],
@@ -379,6 +474,12 @@ def _account(row: sqlite3.Row) -> Account:
         created_at=datetime.fromisoformat(str(row["created_at"])),
         disabled=bool(row["disabled"]),
         analyst_name_override=row["analyst_name_override"],
+        email_key=row["email_key"],
+        passcode_set_at=(
+            None
+            if row["passcode_set_at"] is None
+            else datetime.fromisoformat(row["passcode_set_at"])
+        ),
     )
 
 
@@ -396,7 +497,7 @@ def effective_analyst_name(account: Account) -> str | None:
 
 def account_by_identity(db: sqlite3.Connection, tenant_id: str, object_id: str) -> Account | None:
     row = db.execute(
-        "SELECT * FROM accounts WHERE tenant_id=? AND object_id=?", (tenant_id, object_id)
+        "SELECT * FROM accounts WHERE identity_key=?", (pair_identity_key(tenant_id, object_id),)
     ).fetchone()
     return _account(row) if row else None
 
@@ -506,10 +607,17 @@ def register_reader(  # noqa: PLR0913 - the interface is fixed: one keyword per 
             raise StoreError("the account has no name")
         display = _display_name(db, cleaned, email)
         cursor = db.execute(
-            "INSERT INTO accounts(tenant_id, object_id, display_name, email, given_name,"
+            "INSERT INTO accounts(identity_key, display_name, email, given_name,"
             " family_name, profile_type, created_at, disabled)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'reader', ?, 0)",
-            (tenant_id, object_id, display, email, given_name, family_name, created),
+            " VALUES (?, ?, ?, ?, ?, 'reader', ?, 0)",
+            (
+                pair_identity_key(tenant_id, object_id),
+                display,
+                email,
+                given_name,
+                family_name,
+                created,
+            ),
         )
         if cursor.lastrowid is None:
             raise StoreError("the new account has no row id")
@@ -711,10 +819,10 @@ def ensure_local_admin(db: sqlite3.Connection, display_name: str, *, now: dateti
             if _name_taken(db, cleaned):
                 raise Conflict(f"the display name {cleaned!r} is already taken")
             cursor = db.execute(
-                "INSERT INTO accounts(tenant_id, object_id, display_name, email, given_name,"
+                "INSERT INTO accounts(identity_key, display_name, email, given_name,"
                 " family_name, profile_type, created_at, disabled)"
-                " VALUES ('local', 'local-user', ?, 'local@localhost', ?, ?, 'admin', ?, 0)",
-                (cleaned, given_name, family_name, created),
+                " VALUES (?, ?, 'local@localhost', ?, ?, 'admin', ?, 0)",
+                (LOCAL_IDENTITY_KEY, cleaned, given_name, family_name, created),
             )
             if cursor.lastrowid is None:
                 raise StoreError("the new account has no row id")
