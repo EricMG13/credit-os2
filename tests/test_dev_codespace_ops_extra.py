@@ -92,6 +92,14 @@ class TestCodespaceOps:
         monkeypatch.delenv("FAIL")
         assert not (prune(leaf, branch=BRANCH) or tree.exists() or leaf in lst(pl) or br(BRANCH))
 
+    @mark.parametrize("case", ["renamed", "moved"])
+    def test_rollback_ownership_restores_process_cwd(self, remote, case, request, monkeypatch):
+        before = Path.cwd()
+        monkeypatch.chdir(before)
+        with monkeypatch.context() as mp:
+            self.test_rollback_ownership_and_metadata_errors(remote, case, request, mp)
+        assert Path.cwd() == before
+
     @mark.parametrize("case", ["moved", "renamed", "metadata"])
     def test_rollback_ownership_and_metadata_errors(self, remote, case, request, monkeypatch):
         tree, root = worktree(args := remote[1], "-b", BRANCH), Path(args[1])
@@ -104,6 +112,7 @@ class TestCodespaceOps:
             tree.mkdir(), (keep := tree / "keep.txt").write_text("keep\n")
             if case == "renamed":
                 raises(ValueError, PRUNE, *args[:3], branch=BRANCH).match("missing worktree")
+            monkeypatch.chdir(Path.cwd())
             rollback = helper["rollback_worktree"]
             for switch in (False,) if case == "renamed" else (False, True):
                 if switch:
