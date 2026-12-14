@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from account_fixtures import account as value_account
 
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts import store as account_store
@@ -32,7 +33,9 @@ type _D = dict[str, Any]
 
 
 def _acct(aid: int, role: str, name: str) -> Account:
-    return Account(aid, "t1", f"oid-{aid}", name, f"{name}@x.com", name, None, role, NOW, False)
+    return value_account(
+        aid, name, f"{name}@x.com", role, tenant_id="t1", given_name=name, created_at=NOW
+    )
 
 
 def _api(h: SignalHost, a: Account, m: str, p: str, d: _D | None = None) -> Reply:

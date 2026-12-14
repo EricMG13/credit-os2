@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from account_fixtures import account as value_account
 from test_signal_feedview import build_feed_db
 
 from deploy_workflow.accounts.store import Account
@@ -22,29 +23,23 @@ from deploy_workflow.http_base import Reply
 from deploy_workflow.signal import ai_gate, service, store
 from deploy_workflow.signal.routing import Incoming
 
-READER = Account(
-    id=1,
+READER = value_account(
+    1,
+    "Reader",
+    "reader@example.org",
+    "reader",
     tenant_id="00000000-0000-4000-8000-000000000001",
     object_id="00000000-0000-4000-8000-000000000002",
-    display_name="Reader",
-    email="reader@example.org",
-    given_name=None,
-    family_name=None,
-    profile_type="reader",
     created_at=datetime(2026, 11, 26),
-    disabled=False,
 )
-WRITER = Account(
-    id=2,
+WRITER = value_account(
+    2,
+    "Writer",
+    "writer@example.org",
+    "analyst",
     tenant_id=READER.tenant_id,
     object_id="00000000-0000-4000-8000-000000000003",
-    display_name="Writer",
-    email="writer@example.org",
-    given_name=None,
-    family_name=None,
-    profile_type="analyst",
     created_at=datetime(2026, 11, 26),
-    disabled=False,
 )
 
 
