@@ -224,6 +224,36 @@ function unsecuredObservation(input: string, before: string, after: string) {
   );
 }
 
+it("keeps yield figures and trace badges on one line within their rows", () => {
+  const input = R07.replace("260 bp three-year DM", "Not supplied: no comparable spread");
+  render(marketPage(market(input)));
+  const tile = within(regionNamed("Yield against maturity"));
+  const unplaced = within(tile.getByRole("list", { name: "Instruments not placed" })).getByRole(
+    "listitem",
+  );
+  const curve = within(tile.getByRole("list", { name: "Issuer curve gaps" })).getByRole("listitem");
+  const unplacedTrace = within(unplaced).getByRole("button", {
+    name: "Show sources for Synthetic term loan",
+  });
+  expect(unplacedTrace).toHaveAttribute("data-trace-state", "gap");
+  expect(unplacedTrace.querySelector("[data-count]")).toHaveAttribute("data-count", "2");
+
+  const placed = within(tile.getByRole("list", { name: "Instruments by maturity" }));
+  const implied = within(regionNamed("Market-implied default"));
+  for (const row of [unplaced, curve]) expect(row).not.toHaveClass("flex-wrap");
+  for (const yieldValue of ["7.0%", "8.9%"]) {
+    expect(placed.getByText(yieldValue)).toHaveClass("whitespace-nowrap");
+  }
+  for (const trace of [
+    unplacedTrace,
+    within(curve).getByRole("button", { name: "Show sources for Issuer curve" }),
+    ...placed.getAllByRole("button", { name: /Show sources for/ }),
+    implied.getByRole("button", { name: "Show sources for Synthetic secured notes" }),
+  ]) {
+    expect(trace.closest("span.inline-flex")).toHaveClass("shrink-0", "whitespace-nowrap");
+  }
+});
+
 const distinctCitation = unsecuredObservation(
   R07,
   "northbridge-filing.txt, line 5",
@@ -487,9 +517,18 @@ it("gives spread and quote date in the table view, as written", () => {
 });
 
 it("draws the market-implied default as written with its model and horizon", () => {
-  render(marketPage(market()));
+  const markdown = MARKET.replace(
+    "| Synthetic subordinated notes 2027 | Credit triangle",
+    "| Synthetic subordinated notes 2027, BL466719 Corp | Credit triangle",
+  );
+  render(marketPage(market(markdown)));
   const tile = regionNamed("Market-implied default"); // G-6
-  expect(within(tile).getByText("Synthetic subordinated notes 2027")).toBeVisible();
+  expect(document.getElementById("module-slot-market-implied-default")?.parentElement).toHaveClass(
+    "col-span-12",
+  );
+  expect(tile).not.toHaveTextContent("BL466719");
+  expect(within(tile).getByText("Implied default/loss/break-even")).toBeVisible();
+  expect(within(tile).getByText("Synthetic subordinated notes 2027 · 2")).toBeVisible();
   expect(within(tile).getByText("Credit triangle")).toBeVisible();
   expect(within(tile).getByText("3 years")).toBeVisible();
   expect(within(tile).getByText("4.2% a year break-even default")).toBeVisible();
@@ -501,6 +540,7 @@ it("draws the market-implied default as written with its model and horizon", () 
   fireEvent.click(source);
   const trace = screen.getByRole("dialog");
   for (const detail of [
+    "BL466719 Corp",
     "Credit triangle",
     "3 years",
     "40%",
@@ -607,7 +647,7 @@ it("names an implied-risk row without a security by its place", () => {
 it("puts the implied default's long keys above their values, in a full row under the yields", () => {
   render(marketPage(market()));
   const tile = tileNamed("Market-implied default"); // G-6 one region per card
-  const key = within(tile).getByText("implied default/loss/break-even");
+  const key = within(tile).getByText("Implied default/loss/break-even");
   expect(key.closest("dl")).toHaveClass("grid-cols-1");
   expect(tile).toHaveClass("lg:col-span-12");
   expect(tileNamed("Yield against maturity")).toHaveClass(
@@ -616,6 +656,26 @@ it("puts the implied default's long keys above their values, in a full row under
   );
   // Filled columns use the available row; a single estimate leaves no empty columns.
   expect(within(tile).getByRole("list", { name: "Market-implied default" })).toHaveClass(
-    "grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))]",
+    "grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))]",
   );
+});
+
+it("trims leading whitespace on an implied-default header before capitalizing Implied", () => {
+  const made = market();
+  made.sections = made.sections.map((section) => ({
+    ...section,
+    blocks: section.blocks.map((block) =>
+      block.type === "table" && block.headers.includes("implied default/loss/break-even")
+        ? {
+            ...block,
+            headers: block.headers.map((header) =>
+              header === "implied default/loss/break-even" ? " implied PD" : header,
+            ),
+          }
+        : block,
+    ),
+  }));
+  render(marketPage(made));
+  const tile = tileNamed("Market-implied default");
+  expect(within(tile).getByText("Implied PD", { exact: true }).textContent).toBe("Implied PD");
 });
