@@ -97,6 +97,22 @@ def plain(cell: str) -> str:
     return method_scripts._plain(cell).strip("_").strip()
 
 
+# A Share as cp2g writes one: 0, 1, 0.d to 0.dddd or 1.0 to 1.0000, and nothing numeric after it
+# (so 20%, 0.31606, 1.5000, +0.30 and **0.20** are not read).
+_SHARE_CELL = re.compile(r"^(?:0\.\d{1,4}|1\.0{1,4}|0|1)(?![\d.%])")
+_PERCENT = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)%")
+
+
+def share(cell: str) -> str | None:
+    """The Share a cell opens with, as written, or None when it does not read as one."""
+    found = _SHARE_CELL.match(cell)
+    if found is None:
+        return None
+    percent = Decimal(found.group(0)) * 100
+    rest = _PERCENT.sub(lambda m: "" if Decimal(m[1]) == percent else "0", cell[found.end() :])
+    return None if re.search(r"\d", rest) else found.group(0)
+
+
 def _normalise_unit(cell: str) -> str:
     text = _GLUED_UNIT.sub(
         lambda mark: mark[0] + " " if mark[0] in ISO_4217 or not mark[0].isalpha() else mark[0],

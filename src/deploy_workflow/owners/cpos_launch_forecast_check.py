@@ -2,8 +2,7 @@
 module's Base and Downside rows follow the forecast its inputs block defines (D-A4, D-C5)."""
 
 import logging
-import re
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 
 from deploy_workflow import method_scripts
 from deploy_workflow.handoff_contract import HandoffTask
@@ -11,17 +10,14 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast
 from deploy_workflow.owners.cpos_forecast_rows import (
     NO_FORWARD_INTEREST,
-    ONE,
     Cases,
     Unit,
     Unread,
     _forward_interest,
-    figure,
     plain,
     rate_base_problem,
     row_findings,
-    shown,
-    stated_unit,
+    share,
 )
 
 CP2G_FACILITY_TREATMENT_CONTRACT = "CP-2G facility treatment contract v1"
@@ -49,10 +45,25 @@ def treatment_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) ->
 # --- the forecast rows contract (D659, D-A4, D-A11, D-C5) -----------------------------------------
 
 CP2G_FORECAST_ROWS_CONTRACT = "CP-2G forecast rows contract v1"
+# The fixed first lines of `scope_limits` (D999): how the downside's interest stress was applied.
+FIRST_LINE_SOME = (
+    "The downside raises this forecast's own interest by the part of the stress case's increase "
+    "that is not already scheduled."
+)
+FIRST_LINE_NONE = (
+    "The downside adds no interest stress, because the stress case's increase is already in "
+    "this forecast."
+)
+FIRST_LINE_UNCHECKED = "The downside's interest was not checked against the stress case."
+FIRST_LINE_TOO_LOW = (
+    "The stress case counts part of its interest increase as already scheduled, but this "
+    "forecast's own interest rises by less than that, so the downside's interest may be too low."
+)
+FIRST_LINE_UNSTATED = (
+    "The stress case does not say how much of its interest increase is already scheduled, so "
+    "the downside's interest may be too high."
+)
 log = logging.getLogger(__name__)
-_UNCHECKED_INTEREST = "The downside's interest was not checked against the stress case."
-_INTEREST_ROW = re.compile(r"stressed cash interest(?:\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]))?")
-_SCALE_EXPONENT = {"bn": 3, "m": 0, "k": -3, "units": -6}
 SCHEMA_ISSUE = (
     "Forecast inputs: set `schema_version` to `cpos-forecast-inputs/2` and, when "
     "`downside_shock` is stated, add `rate_increase_base` to it: your first forecast year's "
@@ -68,8 +79,10 @@ def rows_marked(task: HandoffTask) -> bool:
     return f"\n\n{CP2G_FORECAST_ROWS_CONTRACT}.".encode() in head
 
 
-def _designated_scenario(cp2a: str) -> str:
-    """The scenario id of the one T2DS.1 row whose `Designation` is `Downside`."""
+def _designated_shocks(cp2a: str) -> tuple[Decimal, Decimal | None]:
+    """k and g of the one T2DS.1 row whose `Designation` is `Downside`: its cash-interest increase
+    and its `Scheduled Part g`. g is None where the column is absent or its cell is not a fraction
+    from 0 to k (CP-2G then applies k whole)."""
     table = method_scripts.register_table(cp2a, "T2DS.1")
     if isinstance(table, str):
         raise Unread(table)
@@ -77,92 +90,123 @@ def _designated_scenario(cp2a: str) -> str:
         at = method_scripts.column(table, "designation", "T2DS.1")[0]
     except method_scripts._NotChecked as error:
         raise Unread(str(error)) from error
-    found = [plain(row[0]) for row in table[1] if plain(row[at]).casefold() == "downside"]
+    found = [row for row in table[1] if plain(row[at]).casefold() == "downside"]
     if len(found) != 1:
         raise Unread(f"T2DS.1 designates {len(found)} scenarios `Downside`")
-    return found[0]
+    header = [h.casefold().replace("interest rate", "interest") for h in table[0]]
+    columns = [i for i, h in enumerate(header) if "interest increase" in h]
+    if len(columns) != 1 or share(plain(found[0][columns[0]])) is None:
+        raise Unread("T2DS.1's Downside cash-interest increase is not a fraction")
+    k = Decimal(share(plain(found[0][columns[0]])) or 0)
+    try:
+        cell = found[0][method_scripts.column(table, "scheduled part g", "T2DS.1")[0]]
+    except (method_scripts._NotChecked, IndexError):
+        return k, None
+    read = share(plain(cell))
+    return (k, Decimal(read)) if read is not None and Decimal(read) <= k else (k, None)
 
 
-def _is_interest_row(label: str) -> bool:
-    match = _INTEREST_ROW.fullmatch(method_scripts._label(plain(label)))
-    if match is None:
+def _wanted_rate(k: Decimal, g: Decimal | None) -> Decimal:
+    with localcontext(cp2g._RATIO):
+        return (1 + k) / (1 + (g or 0)) - 1
+
+
+def _rate_text(rate: Decimal) -> str:
+    """At most six decimals, trailing zeros dropped, `0` for zero."""
+    return format(rate.quantize(Decimal("0.000001"), ROUND_HALF_EVEN).normalize(), "f")
+
+
+def _scheduled_rise_missing(g: Decimal, interest: str | None, forward: str | None) -> bool:
+    """F (`rate_increase_base`) is below R (`base.interest`) x (1 + g) by more than 0.0001 x R.
+    Where R or F is missing or R is 0 the comparison is skipped (False): the block's own checks
+    refuse a missing F, and a zero R has no scheduled rise to compare with."""
+    if not interest or not forward:
         return False
-    suffix = match[1] or match[2]
-    return suffix is None or any(stated_unit("", label))
+    with localcontext(cp2g._EXACT):
+        r = Decimal(interest)
+        return r != 0 and Decimal(forward) < r * (1 + g) - Decimal("0.0001") * r
 
 
-def _cp2a_stressed_interest(cp2a: str, unit: Unit) -> tuple[Decimal, int]:
-    """The T2DS.3 Downside interest and its precision, converted to the block's unit."""
-    scenario = _designated_scenario(cp2a)
-    table = method_scripts.register_table(cp2a, "T2DS.3")
-    if isinstance(table, str):
-        raise Unread(table)
-    opening_id = re.compile(rf"{re.escape(scenario)}(?=$|[\s(:])", re.IGNORECASE)
-    columns = [i for i, header in enumerate(table[0]) if opening_id.match(plain(header))]
-    if len(columns) != 1:
-        raise Unread(f"T2DS.3 has no single column headed {cpos_forecast._cut(scenario)}")
-    rows = [row for row in table[1] if _is_interest_row(row[0])]
-    if len(rows) != 1:
-        raise Unread(f"T2DS.3 has {len(rows)} `Stressed cash interest` rows")
-    at = columns[0]
-    cell = rows[0][at]
-    currency, scale = stated_unit(cell, rows[0][0], table[0][at])
-    read = figure(cell)
-    if read is None:
-        raise Unread("T2DS.3's `Stressed cash interest` cell is not a figure")
-    if currency and unit.currency and currency != unit.currency:
-        raise Unread(f"T2DS.3's currency is {currency}; the block uses {unit.currency}")
-    value, places = read
-    shift = 0 if scale is None else _SCALE_EXPONENT[scale] + (3 if unit.scale == 1000 else 0)
-    return value.scaleb(shift), places - shift
+def _fixed_line(
+    k: Decimal, g: Decimal | None, interest: str | None = None, forward: str | None = None
+) -> str | None:
+    """The first line of `scope_limits` that says how the interest stress was applied: the first
+    of rows 2 to 6 of the ruling's table that holds (row 1 is `interest_stress_issues`'s)."""
+    if k == 0:
+        return None
+    if g is None:
+        return FIRST_LINE_UNSTATED
+    if g > 0 and _scheduled_rise_missing(g, interest, forward):
+        return FIRST_LINE_TOO_LOW
+    return FIRST_LINE_NONE if g == k else FIRST_LINE_SOME
 
 
-def stressed_interest_issue(
+def _line_issue(inputs: cpos_forecast.ForecastInputs, line: str) -> tuple[str, ...]:
+    """One issue unless `line` is the block's first `scope_limits` line (case and spacing aside)."""
+    first = inputs.scope_limits[0] if inputs.scope_limits else ""
+    if " ".join(first.casefold().split()) == line.casefold():
+        return ()
+    return (f'Forecast inputs: write "{line}" as the first line of `scope_limits`.',)
+
+
+def interest_stress_issues(
     task: HandoffTask, inputs: cpos_forecast.ForecastInputs, cases: Cases
 ) -> tuple[str, ...]:
-    """Published downside interest must match CP-2A to one unit in its last stated place.
-
-    D918 amends the logged fail-open: when CP-2A was sent but its figure cannot be checked,
-    require the model to disclose that limitation. An absent handoff only logs the reason.
-    """
+    """`rate_increase` is (1 + k) / (1 + g) - 1 within 0.0001, and `scope_limits` opens with the
+    fixed line for it (D999). Documented fail-open, logged at WARNING: nothing is checked when
+    CP-2A is not sent. Where CP-2A is sent but its Downside row's k cannot be read, the rate is
+    not checked either, but `scope_limits` still opens with the line that says the stress was
+    not checked, whatever `rate_increase` is."""
     shock = inputs.downside_shock
-    if shock is None or shock.rate_increase_base is None:
-        return ()
-    forward = _forward_interest(cases)
-    if forward is None:
-        return ()  # acceptance already returns NO_FORWARD_INTEREST
+    if shock is None or shock.rate_increase_base is None or _forward_interest(cases) is None:
+        return ()  # acceptance already returns the base's own issue
     cp2a = task.handoffs.get("CP-2A")
     if cp2a is None:
-        log.warning("CP-2A's stressed cash interest not checked (T2DS.3): CP-2A is not sent")
+        log.warning("CP-2A's interest stress not checked (T2DS.1): CP-2A is not sent")
         return ()
-    unit = Unit(inputs.currency, inputs.scale or 1)
     try:
-        stated, places = _cp2a_stressed_interest(cp2a.decode("utf-8"), unit)
+        k, g = _designated_shocks(cp2a.decode("utf-8"))
     except Unread as error:
-        log.warning("CP-2A's stressed cash interest not checked (T2DS.3): %s", error)
-        return _unchecked_interest_issue(inputs.scope_limits)
+        log.warning("CP-2A's interest stress not checked (T2DS.1): %s", error)
+        return _line_issue(inputs, FIRST_LINE_UNCHECKED)
+    issues = []
+    wanted = _wanted_rate(k, g)
     with localcontext(cp2g._EXACT):
-        product = forward * unit.scale * (1 + Decimal(shock.rate_increase))
-        if abs(product - stated) <= ONE.scaleb(-places):
-            return ()
-    return (
-        (
-            "Forecast inputs: applying `rate_increase` to your forecast's first-year cash "
-            "interest gives "
-            f"{shown(product, places)}, but CP-2A's stressed cash interest is "
-            f"{shown(stated, places)}. Restate `rate_increase` over your own "
-            "`rate_increase_base` so that the product is CP-2A's figure. "
-            "If that needs an increase below 0 or above 1, set `downside_shock` to null and "
-            "state the downside in `downside_drivers`."
-        ),
-    )
+        off = abs((1 + Decimal(shock.rate_increase)) * (1 + (g or 0)) - (1 + k))
+        wrong = off > Decimal("0.0001") * (1 + (g or 0))
+    if wrong:
+        issues.append(
+            f"Forecast inputs: `rate_increase` should be {_rate_text(wanted)}: (1 + k) / (1 + g) "
+            f"- 1 for CP-2A's Downside row, k {k} and g {'not stated' if g is None else g}."
+        )
+    line = _fixed_line(k, g, inputs.base["interest"].amount, shock.rate_increase_base)
+    return (*issues, *(_line_issue(inputs, line) if line is not None else ()))
 
 
-def _unchecked_interest_issue(limits: tuple[str, ...]) -> tuple[str, ...]:
-    first = limits[0] if limits else ""
-    if " ".join(first.casefold().split()) == _UNCHECKED_INTEREST.casefold():
+def twice_issues(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+    """The shock lowers EBITDA by `ebitda_decline`, so a `downside_drivers.ebitda_margin` equal to
+    the base margin x (1 - `ebitda_decline`) in every forecast year, within 0.0001, lowers it
+    twice. Only that plain form is refused; any other lower margin is a named limit."""
+    shock, drivers = inputs.downside_shock, inputs.downside_drivers
+    if shock is None or drivers is None or drivers.ebitda_margin is None:
         return ()
-    return (f'Forecast inputs: write "{_UNCHECKED_INTEREST}" as the first line of `scope_limits`.',)
+    decline = Decimal(shock.ebitda_decline)
+    if decline == 0:
+        return ()
+    base = inputs.base_drivers.ebitda_margin.values
+    with localcontext(cp2g._EXACT):
+        lowered = all(
+            abs(Decimal(d) - Decimal(b) * (1 - decline)) <= Decimal("0.0001")
+            for d, b in zip(drivers.ebitda_margin.values, base, strict=True)
+        )
+    if not lowered:
+        return ()
+    issue = (
+        "Forecast inputs: `downside_drivers` `ebitda_margin` is already the base margin lowered "
+        f"by `ebitda_decline` {shock.ebitda_decline}, and the shock lowers EBITDA by it again, "
+        "so EBITDA falls twice. State the margin before the shock."
+    )
+    return (issue,)
 
 
 def decline_issues(
@@ -213,7 +257,7 @@ def _base_issues(
     if problem is not None:
         advice = "State your first forecast year's cash interest before the shock."
         return (f"Forecast inputs: {problem}. {advice}",)
-    return stressed_interest_issue(task, inputs, cases)
+    return interest_stress_issues(task, inputs, cases)
 
 
 def _row_issues(text: str, inputs: cpos_forecast.ForecastInputs, cases: Cases) -> tuple[str, ...]:
@@ -253,6 +297,6 @@ def rows_issues(
     head = (
         (SCHEMA_ISSUE,)
         if inputs.schema_version != cpos_forecast.SCHEMA_VERSION_V2
-        else _base_issues(task, text, inputs, cases)
+        else (*_base_issues(task, text, inputs, cases), *twice_issues(inputs))
     )
     return (*head, *_row_issues(text, inputs, cases))
