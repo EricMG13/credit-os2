@@ -607,7 +607,7 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
   const security = table.headers.findIndex((header) => /^security/i.test(header.trim()));
   const fields = IMPLIED_FIELDS.flatMap(({ name, test }) => {
     const at = table.headers.findIndex((header) => test.test(header.trim()));
-    const header = table.headers[at] ?? name;
+    const header = (table.headers[at] ?? name).trim();
     return at < 0
       ? []
       : [{ name: name === "Implied" ? header.replace(/^implied/i, name) : name, at }];

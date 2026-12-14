@@ -90,7 +90,7 @@ function priceFigure(written: string, unit: string): string {
   const suffix = hasPercent || unit === "%" ? "%" : unit ? ` ${unit}` : "";
   const figure = `${tiny ? "<" : ""}${digits}${suffix}`;
   if (value.n < 0n) return displayMinus(figure, "table");
-  return value.n > 0n && trimmed.startsWith("+") ? `+${figure}` : figure;
+  return !tiny && value.n > 0n && trimmed.startsWith("+") ? `+${figure}` : figure;
 }
 
 function quote(

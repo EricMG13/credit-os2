@@ -659,3 +659,23 @@ it("puts the implied default's long keys above their values, in a full row under
     "grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))]",
   );
 });
+
+it("trims leading whitespace on an implied-default header before capitalizing Implied", () => {
+  const made = market();
+  made.sections = made.sections.map((section) => ({
+    ...section,
+    blocks: section.blocks.map((block) =>
+      block.type === "table" && block.headers.includes("implied default/loss/break-even")
+        ? {
+            ...block,
+            headers: block.headers.map((header) =>
+              header === "implied default/loss/break-even" ? " implied PD" : header,
+            ),
+          }
+        : block,
+    ),
+  }));
+  render(marketPage(made));
+  const tile = tileNamed("Market-implied default");
+  expect(within(tile).getByText("Implied PD", { exact: true }).textContent).toBe("Implied PD");
+});

@@ -347,6 +347,7 @@ it("draws coupons and yields at one place, from the written decimal text", () =>
 it.each([
   ["0.004", "<0.01 points"],
   ["-0.004", "(<0.01 points)"],
+  ["+0.001", "<0.01 points"],
   ["0.000", "0.00 points"],
   ["-0.000", "0.00 points"],
   ["99.914%", "99.91%"],
