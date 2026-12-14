@@ -1,4 +1,4 @@
-"""S10 wording: Coverage data fields are listed as `Name`: unit, so a unit is never read as part of
+"""S10 wording: Coverage data fields are listed as `name: unit`, so a unit is never read as part of
 the Field."""
 
 from pathlib import Path
@@ -9,6 +9,7 @@ from deploy_workflow.owners.cpos_launch_tables import (
     COVERAGE_FIELDS,
     LEGAL_HEADROOM,
     LEGAL_LEVEL,
+    NO_ASSESSED_BLOCKER,
     R07_COVERAGE_FIELDS,
     _coverage_fields,
     coverage_instructions,
@@ -18,21 +19,6 @@ from deploy_workflow.owners.cpos_launch_tables import (
 LEGAL_EXTRA = {LEGAL_LEVEL, LEGAL_HEADROOM}  # CP-4 prints "test unit" for these.
 MODULES = sorted(set(COVERAGE_FIELDS) | set(R07_COVERAGE_FIELDS))
 MONEY_UNIT = "US$m"
-SAMPLE = {
-    "x": "1.5",
-    "%": "10",
-    "bps": "10",
-    "bp": "10",
-    "level": "3",
-    "count": "3",
-    "date": "2024-12-31",
-    "text": "Senior",
-    "months": "12",
-    "notches": "1",
-    "points": "99",
-    "fraction or %": "10",
-    MONEY_UNIT: "100",
-}
 MARKS = ("once: ", "Required fields: ", "Other fields: ")
 SENTENCE = ". Field holds only the name before the colon"
 
@@ -161,3 +147,10 @@ def test_every_printed_name_is_a_field_the_check_accepts_as_it_stands(module: st
         ),
     )
     assert _issues(module, text) == ()
+
+
+def test_cp4_names_its_blocker_fields_without_backticks() -> None:
+    text = coverage_instructions("CP-4")
+    assert "`blocker" not in text
+    assert "write one blocker (Name) row" in text
+    assert f"write one {NO_ASSESSED_BLOCKER} row" in text

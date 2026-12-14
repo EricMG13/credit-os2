@@ -369,9 +369,9 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
         )
         fields = {**fields, **dict.fromkeys((LEGAL_LEVEL, LEGAL_HEADROOM), "test unit")}
         count = (
-            "For each named blocker write one `blocker (Name)` row, Unit `yes/no`, "
+            "For each named blocker write one blocker (Name) row, Unit `yes/no`, "
             "with Yes when present, No when ruled out, or an evidence gap. If none are named, "
-            "write one `blocker (Not assessed)` row with the reason as a gap. Other fields"
+            "write one blocker (Not assessed) row with the reason as a gap. Other fields"
         )
     if module == "CP-4C":
         count = (
