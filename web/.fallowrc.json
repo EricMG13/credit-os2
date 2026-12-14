@@ -1,10 +1,13 @@
 {
   "entry": [
     "connected.html",
+    "snapshot.html",
     "public/data.js",
     "src/connected-main.tsx",
+    "src/snapshot/main.tsx",
     "vite.config.ts",
     "vite.connected.config.ts",
+    "vite.snapshot.config.ts",
     "scripts/*.test.mjs",
     "scripts/dev-dashboard-proof.mjs",
     "scripts/motion-probe.mjs",
