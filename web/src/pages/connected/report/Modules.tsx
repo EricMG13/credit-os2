@@ -49,6 +49,7 @@ import {
 } from "./ModuleFrame";
 import { DrawingGapTile, FixedSlot, ProseTiles } from "./ModuleProse";
 import { readModuleSlots, slotRowsBesideGauges } from "./moduleSlotRows";
+import { ModuleDeliveryNotes } from "./ModuleDeliveryNotes";
 import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
@@ -411,6 +412,14 @@ function ModulePage({
               />
             )
           }
+        />
+        <ModuleDeliveryNotes
+          notes={
+            entry.selected
+              ? (run.modules as PublishedRun["modules"] | undefined)?.[current.id]
+              : undefined
+          }
+          pathway={run.pathway}
         />
         {fixed ? (
           <>
