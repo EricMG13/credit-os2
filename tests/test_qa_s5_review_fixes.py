@@ -179,12 +179,18 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
     assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A"]
 
 
-def test_a_reuse_recheck_reads_the_upstream_chain(tmp_path):
-    """R3 holds where the run start service re-checks an earlier run for reuse: CP-1A reads
-    nothing but CP-0, so a limitation it repeats from CP-1 does not stop its reuse, nor the
-    reuse of CP-2 after it."""
-    shared = "- Lead: The evidence is one synthetic filing\n  Only one filing was supplied.\n"
-    prepared, _ = all_instructions(tmp_path, "deep_credit_assessment", modules=("CP-2",))
+SHARED_LIMITATION = (
+    "- Lead: The evidence is one synthetic filing\n  Only one filing was supplied.\n"
+)
+
+
+def _earlier_run(tmp_path, carrying: tuple[str, ...], modules=("CP-2",)):
+    """An earlier ``deep_credit_assessment`` run in which each module of ``carrying`` repeats
+    ``SHARED_LIMITATION`` in its `### Limitations`; returns (prepared, folder). Each module is
+    retained under the check-free rule of the proof (``lambda *_: ()``): the re-check under test
+    is the one ``_collect_accepted_prefix`` makes."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    prepared, _ = all_instructions(tmp_path, "deep_credit_assessment", modules=modules)
     sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
     instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
     producers = dependencies(prepared.ordered)
@@ -202,15 +208,19 @@ def test_a_reuse_recheck_reads_the_upstream_chain(tmp_path):
             },
         }
         text = answer(context, list(prepared.plan.layout.routes))
-        if module == "CP-1":  # a data module writes no limitation of its own
-            text = text.replace(
-                READER_BOTTOM_LINE, f"{READER_BOTTOM_LINE}\n\n### Limitations\n\n{shared}", 1
-            )
         if module == "CP-2":
             text = _with_coverage(text)
-        if module == "CP-1A":
-            head, _, rest = text.partition("### Limitations\n")
-            text = f"{head}### Limitations\n\n{shared}\n###{rest.partition(chr(10) + '###')[2]}"
+        if module in carrying:
+            if "### Limitations\n" in text:
+                head, _, rest = text.partition("### Limitations\n")
+                tail = rest.partition("\n###")[2]
+                text = f"{head}### Limitations\n\n{SHARED_LIMITATION}\n###{tail}"
+            else:  # a data module writes no limitation of its own
+                text = text.replace(
+                    READER_BOTTOM_LINE,
+                    f"{READER_BOTTOM_LINE}\n\n### Limitations\n\n{SHARED_LIMITATION}",
+                    1,
+                )
         task = HandoffTask(
             prepared.plan.run,
             module,
@@ -223,8 +233,48 @@ def test_a_reuse_recheck_reads_the_upstream_chain(tmp_path):
         )
         raw = text.encode()
         accepted[module], _ = cpos._handoff(task, old_run, lambda _, r=raw: r, lambda *_: (), 1)
-    prefix = submissions._collect_accepted_prefix(old_run, prepared, False)
-    assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A", "CP-2"]
+        assert (SHARED_LIMITATION.encode() in accepted[module]) == (module in carrying), module
+    return prepared, old_run
+
+
+def _reused(tmp_path, carrying, modules=("CP-2",)) -> list[str]:
+    prepared, old_run = _earlier_run(tmp_path, carrying, modules)
+    return [e.module_id for e in submissions._collect_accepted_prefix(old_run, prepared, False)]
+
+
+def test_a_reuse_recheck_reads_the_upstream_chain(tmp_path, monkeypatch):
+    """R3 holds where the run start service re-checks an earlier run for reuse. CP-1A reads
+    nothing but CP-0, so a limitation it repeats from CP-1 does not stop its reuse, nor the reuse
+    of CP-2 after it. CP-2 reads CP-1, so one it repeats from CP-1 stops reuse at CP-1A.
+
+    A module reached only through another is read too: in a plan of CP-1B, CP-1D and CP-4, CP-4
+    reads CP-1B only through CP-1D. The keys the re-check passes are captured and written out as
+    literals (no earlier run here can carry a limitation through CP-4, whose own answer needs
+    tables this fixture does not write, so a repeated limitation cannot show it)."""
+    assert _reused(tmp_path / "a", ("CP-1", "CP-1A")) == ["CP-0", "CP-1", "CP-1A", "CP-2"]
+    assert _reused(tmp_path / "b", ("CP-1", "CP-2")) == ["CP-0", "CP-1", "CP-1A"]
+
+    handed: dict[str, tuple[str, ...]] = {}
+    checked = cpos._checked_handoff
+
+    def recording(task, raw, check):
+        handed[task.module_id] = tuple(task.accepted)
+        return checked(task, raw, check)
+
+    chain_plan = ("CP-1B", "CP-1D", "CP-4")
+    prepared, old_run = _earlier_run(tmp_path / "c", (), modules=chain_plan)
+    producers = dependencies(prepared.ordered)
+    assert "CP-1B" not in producers["CP-4"]  # reached through CP-1D only
+    with monkeypatch.context() as m:
+        m.setattr(cpos, "_checked_handoff", recording)
+        submissions._collect_accepted_prefix(old_run, prepared, False)
+    assert handed == {
+        "CP-0": (),
+        "CP-1": ("CP-0",),
+        "CP-1B": ("CP-0", "CP-1"),
+        "CP-1D": ("CP-0", "CP-1", "CP-1B"),
+        "CP-4": ("CP-0", "CP-1", "CP-1B", "CP-1D"),
+    }
 
 
 @pytest.mark.parametrize("status", ("", "Not tested: no maintenance level stated", "Pass"))

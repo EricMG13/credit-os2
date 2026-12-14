@@ -1647,9 +1647,9 @@ class _ModuleLoop:
         An observer that stops the run (``on_handoff`` raising: an evidence review) is a failure
         that leaves its module accepted. Nothing more starts, nothing more is announced, and
         every module in flight sends no new call, but is not cut off from the call it has out:
-        when that call's answer comes, it is put on the board for the checks of the others in
-        flight and retained, so the relaunch reuses it, as it resumes one at a time. A module
-        that needed another call is halted, and waits for the relaunch."""
+        when that call's answer comes, it is put on the board and retained, so the relaunch reuses
+        it, as it resumes one at a time. A module that needed another call is halted, and waits
+        for the relaunch."""
         self._note_failures(board)
         for module_id in self.ordered:
             flight = self.flights.get(module_id)
