@@ -267,8 +267,8 @@ def test_the_unnamed_scale_1000_refusal_gets_its_own_repair_line():
     task = types.SimpleNamespace(module_id="CP-2G", handoffs={"CP-1": CP1_K.encode()})
     (issue,) = cpos_launch._forecast_issues(task, block_k(base=base))
     assert issue == (
-        f"Forecast inputs: {UNNAMED}. Name the row and the period or column of each base operand; "
-        + DECLINE_ADVICE
+        f"Forecast inputs: {UNNAMED}. Name the row and the period or column of each base "
+        f"operand; {DECLINE_ADVICE}"
     )
 
 
@@ -1135,7 +1135,7 @@ def test_the_acceptance_hint_ends_one_sentence_with_one_full_stop():  # L5
     (issue,) = cpos_launch._forecast_issues(_task(_headed("GBP millions")), _currency_block("USD"))
     assert issue == (
         "Forecast inputs: CP-1 nowhere names `USD`: state `currency` as the three-letter code of "
-        "the currency CP-1 reports its figures in. Correct the block; " + DECLINE_ADVICE
+        f"the currency CP-1 reports its figures in. Correct the block; {DECLINE_ADVICE}"
     )
 
 

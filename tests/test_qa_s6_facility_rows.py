@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 from deploy_workflow.credit_os import store
 from deploy_workflow.owners import cpos_forecast
 from deploy_workflow.owners.cpos_launch import _forecast_issues
-from tests.test_cpos_launch import FACILITY_ADVICE, _built_instruction
+from tests.test_cpos_launch import _built_instruction
 from tests.test_qa_s6_facilities import (
     BEFORE_FORECAST,
     MATURITY,
@@ -97,7 +97,7 @@ def test_prior_year_and_other_instrument_terms_are_refused(tmp_path: Path, text,
         _files(text, cp1)
     task = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1.encode()})
     (issue,) = _forecast_issues(task, text)
-    assert issue.endswith(FACILITY_ADVICE)
+    assert "write `facilities` as null and keep the drivers" in issue
     for message in (str(refused.value), issue):
         assert NAME in message
         for field, written, expected in terms:
@@ -605,7 +605,7 @@ def test_null_floor_requires_the_stated_positive_floor(tmp_path, coupon, spread_
     task = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1.encode()})
     (issue,) = _forecast_issues(task, missing)
     assert correction in issue
-    assert issue.endswith(FACILITY_ADVICE)
+    assert "write `facilities` as null and keep the drivers" in issue
 
 
 @pytest.mark.parametrize("floor_bps", ["0", "Not stated"])
@@ -655,7 +655,7 @@ def test_schedule_refusals_keep_forecast_drivers(tmp_path, text, cp1, reason):
     task = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1.encode()})
     (issue,) = _forecast_issues(task, text)
     assert issue.startswith("Forecast inputs: CP-2G: ") and reason in issue
-    assert issue.endswith(FACILITY_ADVICE)
+    assert "write `facilities` as null and keep the drivers" in issue
 
 
 def _legacy_files():

@@ -23,6 +23,7 @@ from test_cpos_launch import (
 from deploy_vii.registry import dependencies
 from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.owners import cpos, cpos_forecast, cpos_launch
+from deploy_workflow.owners.cpos_launch import FORECAST_FOLLOW_ON
 from deploy_workflow.run_start import submissions
 
 ASKED = "state `scale`"
@@ -245,8 +246,10 @@ def test_a_resume_into_a_new_folder_keeps_an_accepted_block(tmp_path):
 
 
 def _as_before(check):
-    """`check` as it judged before the scale rule: the same, without that one issue."""
-    return lambda task, raw: tuple(i for i in check(task, raw) if ASKED not in i)
+    """`check` before the scale rule and the forecast follow-on text."""
+    return lambda task, raw: tuple(
+        i for i in check(task, raw) if ASKED not in i and i != FORECAST_FOLLOW_ON
+    )
 
 
 def _never(_):
@@ -257,17 +260,25 @@ def _two_attempts(tmp_path, first_check_is_old: bool):
     """A pre-pin CP-2G run: attempt 1 sent back, attempt 2 accepted."""
     cp1 = _cp1("USD thousands")
     task, good, check = _resumed(tmp_path, cp1, named_forecast_block())
-    if first_check_is_old:  # sent back for the dropped source hashes alone
-        head, _, tail = good.decode().partition("## Sources\n\n")
-        first = f"{head}## Sources\n\n{tail.split(chr(10) * 2, 1)[1]}".encode()
+    if first_check_is_old:  # sent back for the dropped issuer source hash alone
+        first = b"".join(
+            line for line in good.splitlines(keepends=True) if not line.startswith(b"- annual.txt ")
+        )
         judge = _as_before(check)
     else:  # sent back for the missing scale, then repaired
         first, judge = good, check
         (tmp_path / "b").mkdir()
         _, good, _ = _resumed(tmp_path / "b", cp1, named_forecast_block(scale=1000, currency="USD"))
     answers = {1: first, 2: good}
-    response, _ = cpos._handoff(task, tmp_path / "run", lambda t: answers[t.attempt], judge, 2)
+    run = tmp_path / "run"
+    response, kept = cpos._handoff(task, run, lambda t: answers[t.attempt], judge, 2)
     assert response == good != first
+    if first_check_is_old:
+        review = (run / kept).with_name("1.review.json")
+        assert json.loads(review.read_bytes())["issues"] == [
+            "List each issuer source relied on with its exact name and sha256."
+        ]
+        assert FORECAST_FOLLOW_ON not in cpos._judge(task, first, check, review)
     return task, good, check
 
 

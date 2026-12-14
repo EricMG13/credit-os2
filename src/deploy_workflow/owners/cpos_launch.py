@@ -178,7 +178,6 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
-from deploy_workflow.owners.cpos_forecast_rows import NULL_SHOCK_ADVICE
 from deploy_workflow.owners.cpos_launch_forecast_check import (
     decline_issues,
     rows_issues,
@@ -2659,6 +2658,28 @@ def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     )
 
 
+FORECAST_FOLLOW_ON = (
+    "Forecast inputs: after any edit to the inputs block, do each step that applies. "
+    "(1) If `downside_shock` is not null and the block states or must state `rate_increase_base`, "
+    "set it to your first forecast year's cash interest before the shock, and where CP-2A states "
+    "a stressed cash interest set `rate_increase` so that `rate_increase_base` x "
+    "(1 + `rate_increase`) equals it. If that cash interest is not calculable, or `rate_increase` "
+    "would be below 0 or above 1, set `downside_shock` to null; that settles every message about "
+    "its values. (2) If `downside_shock` is null, either state `downside_drivers`, or set it to "
+    "null too and remove the Downside rows of T2H.4, T2H.5 and T2H.6. (3) If you decline to "
+    "forecast, write the block again as one valid fenced json block with each key once, set "
+    "every driver's values to [null, null, null], set `downside_shock` to null, omit "
+    "`forecast_lines`, say why in `scope_limits`, and write every forecast ratio in the "
+    "Coverage table as `Not supplied: <reason>` (with no forecast years, once each with "
+    "`Not supplied` as its Period). (4) Otherwise, if the block has or must have "
+    "`forecast_lines`, give it one entry per forecast year for each case the block states "
+    "(`REFERENCE`, `UPSIDE`, `DOWNSIDE_DRIVERS`, `DOWNSIDE`) and none for any other; then restate "
+    "the rows of T2H.4, T2H.5 and T2H.6 and the periods and ratios of the Coverage table to "
+    "follow the block. A figure the block does not give is `Not calculable: <reason>` in T2H "
+    "and `Not supplied: <reason>` in the Coverage table."
+)
+
+
 def checker(layout: MarkdownLayout) -> Check:
     """Anchors and report selectors for one module's answer, so a defect is repaired inside the
     module's loop rather than found at delivery after every module was paid for."""
@@ -2718,6 +2739,11 @@ def checker(layout: MarkdownLayout) -> Check:
             if not listed:
                 refused = True
                 issues.append(f"The report adapter refused this handoff: {error}")
+        pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
+        require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
+        forecast = _forecast_issues(
+            task, text, require_lines=require_lines, prior=task.prior_issues
+        )
         issues += [
             *faults,
             *[
@@ -2730,23 +2756,22 @@ def checker(layout: MarkdownLayout) -> Check:
             *posture_issues(task.module_id, text),
             *screen_issues(task.module_id, text, task.run.pathway),
             *scorecard_issues(task.module_id, text),
-            *_method_issues(task, text),
+            *_method_issues(task, text, forecast_refused=bool(forecast)),
             *_pinned_scenario_issues(task, text),
             *_designation_issues(task, text),
         ]
         if not (_blocked_at_gate(text) or refused):
             issues += parser_parity_issues(text, faults, issues)
-        pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
-        require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
-        forecast = _forecast_issues(
-            task, text, require_lines=require_lines, prior=task.prior_issues
-        )
-        return (*issues, *forecast)
+        if forecast:
+            issues.extend((*forecast, FORECAST_FOLLOW_ON))
+        return tuple(issues)
 
     return check
 
 
-def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+def _method_issues(
+    task: HandoffTask, text: str, *, forecast_refused: bool = False
+) -> tuple[str, ...]:
     instructions = task.instructions.partition(METHOD_MARK.encode())[0]
     phases = task.run.phase_selection.get(task.module_id, ())
     issues = list(
@@ -2775,6 +2800,7 @@ def _method_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
             money=money_unit(source),
             cash_bridge=f"\n\n{CASH_BRIDGE_PIN}.".encode() in instructions,
             capital_structure=f"\n\n{CAPITAL_STRUCTURE_PIN}.".encode() in instructions,
+            forecast_refused=forecast_refused,
         )
     if f"\n\n{SPLIT_CELLS_PIN}.".encode() in instructions:
         issues += split_cell_issues(task.module_id, text, as_of=task.run.as_of.isoformat())
@@ -2836,17 +2862,9 @@ _BOTH_KEY_OPERAND = re.compile(
 _UNNAMED_AT_SCALE = re.compile(r"^[\w-]+: a block at scale 1000 must name the row and period")
 
 
-_DECLINE_ADVICE = (
-    "if you cannot, write the block again as one valid fenced json block with each key once, "
-    "set every driver's values to [null, null, null], omit `forecast_lines`, say why in "
-    "scope_limits, and write every forecast ratio in the Coverage table as "
-    "`Not supplied: <reason>`."
-)
-_NAME_THE_CELLS = f"Name the row and the period or column of each base operand; {_DECLINE_ADVICE}"
-_RESTATE_FORECAST_ADVICE = (
-    "Then restate the rows of T2H.4, T2H.5 and T2H.6 and the ratios in the Coverage table to "
-    "follow the block; a figure it no longer gives is `Not calculable: <reason>` in T2H and "
-    "`Not supplied: <reason>` in the Coverage table."
+_NAME_THE_CELLS = (
+    "Name the row and the period or column of each base operand; "
+    "if you cannot, decline to forecast."
 )
 
 
@@ -2885,7 +2903,7 @@ def _base_operand_issue(message: str, name: str) -> str:
     return (
         f"Forecast inputs: {message.removesuffix('.')}. Correct the row, period, column or "
         f"amount of {name}; if you cannot, state {name} as missing: amount null, no row, "
-        f"period or column, and the reason. {_RESTATE_FORECAST_ADVICE}"
+        "period or column, and the reason."
     )
 
 
@@ -2924,12 +2942,11 @@ def _forecast_issues(
             advice = _NAME_THE_CELLS
         elif _FACILITY_REFUSAL.match(message):
             advice = (
-                "Correct the facilities; if you cannot, write `facilities` as null, keep the "
-                "drivers and set any `rate_increase_base` to your first forecast year's cash "
-                f"interest before the shock. {_RESTATE_FORECAST_ADVICE}"
+                "Correct the facilities; if you cannot, "
+                "write `facilities` as null and keep the drivers."
             )
         else:
-            advice = f"Correct the block; {_DECLINE_ADVICE}"
+            advice = "Correct the block; if you cannot, decline to forecast."
         return (f"Forecast inputs: {stem}. {advice}",)
     return (
         _unnamed_flow_issues(inputs)
@@ -3290,7 +3307,7 @@ def _copied_shock_issues(
             f"{stated.rate_increase}) is not CP-2A's Downside row. Copy the row of CP-2A's table "
             f"T2DS.1 whose `Designation` is `Downside` unchanged (EBITDA decline / cash-interest "
             f"increase: {downside[0]} / {downside[1]}), or set "
-            f"`downside_shock` to null. {NULL_SHOCK_ADVICE}"
+            "`downside_shock` to null."
         )
         return (issue,)
     scenarios = _cp2a_scenarios(cp2a)
@@ -3305,7 +3322,7 @@ def _copied_shock_issues(
         "is not a CP-2A scenario. It must copy one CP-2A scenario unchanged: `rate_increase` is "
         "that scenario's proportional increase in cash interest (0 to 1), never a yield change. "
         f"CP-2A's table T2DS.1 states (EBITDA decline / cash-interest increase): {listed}. "
-        f"If you cannot copy one of them, set `downside_shock` to null. {NULL_SHOCK_ADVICE}"
+        "If you cannot copy one of them, set `downside_shock` to null."
     )
     return (issue,)
 
@@ -3414,7 +3431,7 @@ def _downside_net_issues(
         "and state the whole downside case in `downside_drivers` (its `ebitda_margin` and "
         "`interest_rate`); then restate the downside rows of T2H.4, T2H.5 and T2H.6 so that "
         "they follow the block. If you cannot, set `downside_shock` and `downside_drivers` to "
-        f"null and remove the downside rows. {NULL_SHOCK_ADVICE}"
+        "null and remove the downside rows."
     )
     return (issue,)
 

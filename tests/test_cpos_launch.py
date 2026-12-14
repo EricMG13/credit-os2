@@ -5816,7 +5816,7 @@ def test_a_named_cp2g_operand_that_is_not_its_cell_is_sent_back_for_repair():
     )
 
 
-def test_a_refusal_that_is_not_about_a_base_operand_keeps_the_null_every_driver_line():
+def test_a_non_operand_refusal_offers_declining():
     cp1 = "| Base | FY2025 |\n| --- | --- |\n" + "\n".join(
         f"| {k} | {printed(k, v)} |" for k, v in BASE.items()
     )
@@ -6041,9 +6041,11 @@ def test_an_invalid_or_missing_inputs_block_is_sent_back_for_repair_naming_why(
     """Live run tdg-forecast-004 (2026-11-10): a block delivery cannot parse used to be dropped
     after payment. The in-loop check now asks for a repair, or a declined block."""
     issues = cp2g_check(tmp_path, block)
-    assert any(f"Forecast inputs: CP-2G: {reason}" in i for i in issues), issues
     ending = OPERAND_END if "base " in reason else DECLINE_ADVICE
-    assert all(i.endswith(ending) for i in issues if i.startswith("Forecast inputs")), issues
+    assert any(
+        i.startswith(f"Forecast inputs: CP-2G: {reason}") and i.endswith(ending) for i in issues
+    ), issues
+    assert issues[-1] == FORECAST_FOLLOW_ON
 
 
 def test_without_a_shock_only_the_reference_case_is_published(tmp_path, provider, capsys):
@@ -6453,10 +6455,10 @@ FACILITY_ROW = {
 def test_a_facility_refusal_is_told_it_may_write_facilities_as_null(tmp_path):
     """A row that cannot be corrected must not cost the whole forecast: the repair line offers
     dropping `facilities`, not only nulling every driver."""
-    (issue,) = cp2g_check(tmp_path, forecast_block(facilities=[FACILITY_ROW]))
-    assert issue == (
+    assert cp2g_check(tmp_path, forecast_block(facilities=[FACILITY_ROW])) == (
         "Forecast inputs: CP-2G: facility Notes balance 400 is not printed in CP-1. "
-        + FACILITY_ADVICE
+        + FACILITY_ADVICE,
+        FORECAST_FOLLOW_ON,
     )
 
 
@@ -6471,7 +6473,7 @@ def test_a_scheduled_repayment_refusal_is_told_the_same():
     )
 
 
-def test_a_schema_refusal_naming_a_facility_key_is_told_to_null_the_drivers():
+def test_a_schema_refusal_naming_a_facility_key_offers_declining():
     """The facilities line is for the refusals `_check_facilities` raises, not for any refusal whose
     path holds a model-written key containing `facilit`."""
     cp1 = " ".join(BASE.values()).encode()
@@ -8204,22 +8206,31 @@ def test_a_row_or_period_that_is_blank_once_plain_is_refused_as_unnamed(name, wh
 
 
 # --- the whole-branch review's fixes: the repair line, bounded cell lists, the surviving mutants --
-RESTATE_ADVICE = (
-    "Then restate the rows of T2H.4, T2H.5 and T2H.6 and the ratios in the Coverage table to "
-    "follow the block; a figure it no longer gives is `Not calculable: <reason>` in T2H and "
-    "`Not supplied: <reason>` in the Coverage table."
-)
-OPERAND_END = "as missing: amount null, no row, period or column, and the reason. " + RESTATE_ADVICE
+OPERAND_END = "as missing: amount null, no row, period or column, and the reason."
 FACILITY_ADVICE = (
-    "Correct the facilities; if you cannot, write `facilities` as null, keep the drivers and "
-    "set any `rate_increase_base` to your first forecast year's cash interest before the shock. "
-    + RESTATE_ADVICE
+    "Correct the facilities; if you cannot, write `facilities` as null and keep the drivers."
 )
-DECLINE_ADVICE = (
-    "if you cannot, write the block again as one valid fenced json block with each key once, "
-    "set every driver's values to [null, null, null], omit `forecast_lines`, say why in "
-    "scope_limits, and write every forecast ratio in the Coverage table as "
-    "`Not supplied: <reason>`."
+DECLINE_ADVICE = "if you cannot, decline to forecast."
+
+FORECAST_FOLLOW_ON = (
+    "Forecast inputs: after any edit to the inputs block, do each step that applies. "
+    "(1) If `downside_shock` is not null and the block states or must state `rate_increase_base`, "
+    "set it to your first forecast year's cash interest before the shock, and where CP-2A states "
+    "a stressed cash interest set `rate_increase` so that `rate_increase_base` x "
+    "(1 + `rate_increase`) equals it. If that cash interest is not calculable, or `rate_increase` "
+    "would be below 0 or above 1, set `downside_shock` to null; that settles every message about "
+    "its values. (2) If `downside_shock` is null, either state `downside_drivers`, or set it to "
+    "null too and remove the Downside rows of T2H.4, T2H.5 and T2H.6. (3) If you decline to "
+    "forecast, write the block again as one valid fenced json block with each key once, set "
+    "every driver's values to [null, null, null], set `downside_shock` to null, omit "
+    "`forecast_lines`, say why in `scope_limits`, and write every forecast ratio in the "
+    "Coverage table as `Not supplied: <reason>` (with no forecast years, once each with "
+    "`Not supplied` as its Period). (4) Otherwise, if the block has or must have "
+    "`forecast_lines`, give it one entry per forecast year for each case the block states "
+    "(`REFERENCE`, `UPSIDE`, `DOWNSIDE_DRIVERS`, `DOWNSIDE`) and none for any other; then restate "
+    "the rows of T2H.4, T2H.5 and T2H.6 and the periods and ratios of the Coverage table to "
+    "follow the block. A figure the block does not give is `Not calculable: <reason>` in T2H "
+    "and `Not supplied: <reason>` in the Coverage table."
 )
 
 
@@ -8313,7 +8324,7 @@ def test_a_facility_fault_behind_another_schema_fault_keeps_the_block_line():
     assert issue.endswith(DECLINE_ADVICE)
 
 
-def test_a_block_refused_for_another_reason_keeps_the_null_every_driver_line():
+def test_a_schema_fault_offers_declining():
     (issue,) = _repair_issues(forecast_block(base=_named_base(), years=[1]), _cp1_with_rows({}))
     assert issue.endswith(DECLINE_ADVICE)
 

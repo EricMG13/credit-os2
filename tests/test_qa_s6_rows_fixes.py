@@ -471,7 +471,8 @@ def test_uncalculable_first_interest_requires_null_shock(tmp_path):
     (issue,) = _check(tmp_path, text, cp1)
     for message in (issue, str(error.value)):
         assert reason in message and "`downside_shock` to null" in message
-        assert "`downside_drivers`" in message
+    assert "`downside_drivers`" not in issue
+    assert "`downside_drivers`" in str(error.value)
 
     def replace_shock(block):
         block["downside_shock"] = None
