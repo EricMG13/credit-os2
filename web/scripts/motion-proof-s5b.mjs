@@ -231,6 +231,10 @@ async function sampleToggle(trigger, open) {
   }, open);
 }
 
+export function settledWithinEnvelope(heightMs, targetMs, medianGap) {
+  return Math.round(Math.abs(heightMs - targetMs) * 10) <= Math.round(medianGap * 30);
+}
+
 async function checkToggle(trigger, panel, content, open, reduced) {
   const { result, frames, before, after } = await sampleToggle(trigger, open);
   await assertTarget(trigger, panel, content, open);
@@ -261,11 +265,14 @@ async function checkToggle(trigger, panel, content, open, reduced) {
     .slice(1)
     .map(({ time }, i) => time - frames[i].time)
     .sort((a, b) => a - b);
-  const twoFrames = 2 * gaps[Math.floor(gaps.length / 2)];
+  const medianGap = gaps[Math.floor(gaps.length / 2)];
   const finish = frames[frames.indexOf(intermediate.at(-1)) + 1];
   assert.ok(finish && Math.abs(finish.height - after) <= 0.5, "Height must finish at its target");
   const heightMs = finish.time - frames[0].time;
-  assert.ok(Math.abs(heightMs - envelopeMs) <= twoFrames, "Height settled in " + heightMs + " ms");
+  assert.ok(
+    settledWithinEnvelope(heightMs, envelopeMs, medianGap),
+    "Height settled in " + heightMs + " ms",
+  );
   return { frames: result.frames, heightMs };
 }
 

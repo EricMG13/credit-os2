@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { textFragmentHref } from "./motion-proof-s5b.mjs";
+import { settledWithinEnvelope, textFragmentHref } from "./motion-proof-s5b.mjs";
 
 test("textFragmentHref builds a # text-fragment href with every hyphen percent-encoded", () => {
   const ratings = textFragmentHref("#", "2026-03-31 · Median B-");
@@ -15,6 +15,12 @@ test("textFragmentHref builds a # text-fragment href with every hyphen percent-e
   assert.equal(ols.includes("-"), false);
 
   assert.equal(textFragmentHref("#modules:~:text=prior", "a-b"), "#modules:~:text=a%2Db");
+});
+
+test("settledWithinEnvelope accepts settling within 3 median frame gaps and rejects too fast or slow", () => {
+  assert.equal(settledWithinEnvelope(166.6, 200, 16.7), true);
+  assert.equal(settledWithinEnvelope(100, 200, 16.7), false);
+  assert.equal(settledWithinEnvelope(320, 200, 16.7), false);
 });
 
 test("motion-proof-s5b selects the X axis via combobox role rather than getByLabel", () => {
