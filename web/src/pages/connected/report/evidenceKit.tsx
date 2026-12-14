@@ -1,4 +1,13 @@
-import type { ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { flushSync } from "react-dom";
+import { Expanding } from "@/components/kit/Expanding";
 
 /**
  * Table parts that stack into labelled blocks on a phone. Explicit roles keep the table's
@@ -11,6 +20,83 @@ export const STACK = {
   row: "border-t border-border-hairline align-top max-md:grid max-md:gap-1.5 max-md:p-4",
   cell: "px-4 py-3 wrap-anywhere max-md:p-0 max-md:before:mb-0.5 max-md:before:block max-md:before:text-caption max-md:before:text-text-tertiary max-md:before:content-[attr(data-label)]",
 } as const;
+
+function DisclosureBody({
+  rootRef,
+  title,
+  hint,
+  defaultOpen,
+  children,
+}: {
+  rootRef: RefObject<HTMLDivElement | null>;
+  title: string;
+  hint: string;
+  defaultOpen: boolean;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(defaultOpen);
+  const expandedRef = useRef(defaultOpen);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    expandedRef.current = expanded;
+  }, [expanded]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    const content = contentRef.current;
+    if (!root || !content) return;
+
+    // React Aria toggles on beforematch and schedules a frame that can restore hidden.
+    // Capture a redundant match on the open panel before either action runs.
+    const guardOpenMatch = (event: Event) => {
+      const target = event.target;
+      if (
+        expandedRef.current &&
+        target instanceof Node &&
+        target !== root &&
+        !content.contains(target)
+      ) {
+        event.stopPropagation();
+      }
+    };
+
+    // The inner panel removes hidden during beforematch, so Chromium can finish
+    // ancestor reveal without dispatching on the outer panel. Open it in this event.
+    const handleNestedMatch = (event: Event) => {
+      event.stopPropagation();
+      if (!expandedRef.current) {
+        flushSync(() => {
+          setExpanded(true);
+        });
+      }
+    };
+
+    root.addEventListener("beforematch", guardOpenMatch, { capture: true });
+    content.addEventListener("beforematch", handleNestedMatch);
+    return () => {
+      root.removeEventListener("beforematch", guardOpenMatch, { capture: true });
+      content.removeEventListener("beforematch", handleNestedMatch);
+    };
+  }, [rootRef]);
+
+  return (
+    <Expanding
+      open={expanded}
+      onOpenChange={setExpanded}
+      triggerClassName="min-h-8 w-full flex-wrap items-baseline gap-x-3 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11"
+      summary={
+        <>
+          {title} <span className="text-small font-normal text-text-secondary">{hint}</span>
+        </>
+      }
+    >
+      <div ref={contentRef} className="mt-4 grid min-w-0 grid-cols-1 gap-4">
+        {children}
+      </div>
+    </Expanding>
+  );
+}
 
 /**
  * A block a reviewer opens on purpose: a boxed summary row, and the records beneath it as the
@@ -30,18 +116,19 @@ export function Disclosure({
   open?: boolean;
   children: ReactNode;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+
   return (
-    <details
-      id={id}
-      tabIndex={-1}
-      open={open}
-      className="motion-none min-w-0 outline-none lg:col-span-12"
-    >
-      <summary className="flex min-h-8 cursor-pointer flex-wrap items-baseline gap-x-3 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[480px]:min-h-11">
-        {title}
-        <span className="text-small font-normal text-text-secondary">{hint}</span>
-      </summary>
-      <div className="mt-4 grid min-w-0 grid-cols-1 gap-4">{children}</div>
-    </details>
+    <div id={id} ref={rootRef} tabIndex={-1} className="min-w-0 outline-none lg:col-span-12">
+      <DisclosureBody
+        key={String(open)}
+        rootRef={rootRef}
+        title={title}
+        hint={hint}
+        defaultOpen={open}
+      >
+        {children}
+      </DisclosureBody>
+    </div>
   );
 }
