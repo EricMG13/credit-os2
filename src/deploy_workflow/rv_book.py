@@ -890,25 +890,31 @@ def _parse_loans(
     """R1-R6, R10, V1-V9: the `Loans` rows and the Index Statistics of `Index & Sector RV`; every
     other sheet is ignored with a notice. The book states no date (R4, D400)."""
     index_sheet = _titled(sheets, INDEX_SHEET)
+    read = {
+        title: _read_sheet(title, rows, read_at, is_loans=title == loans)
+        for title, rows in sheets
+        if title in (loans, index_sheet)
+    }
+    every = all(_lacks_currency(tab) for tab, _ in read.values())  # V8: today's one notice
     tabs: list[TabRead] = []
     notices: list[str] = []
-    named: list[str] = []  # the notice of each sheet that lacks a Currency header
-    for title, rows in sheets:
-        if title not in (loans, index_sheet):
+    for title, _ in sheets:
+        if title not in read:
             notices.append(f"Ignored tab: {_notice_text(title)}")
             continue
-        tab, base = _read_sheet(title, rows, read_at, is_loans=title == loans)
+        tab, base = read[title]
         notices.extend(base)
         if _lacks_currency(tab):
-            named.append(
+            named = (
                 f"Currency: USD for every row of {_notice_text(title)} "
                 "(ruled for the whole book; that sheet has no Currency column)"
             )
-            notices.append(named[-1])
+            if not every:
+                notices.append(named)
+            elif CURRENCY_NOTICE not in notices:
+                notices.append(CURRENCY_NOTICE)
             tab = _with_usd(tab, rows=tab.tab_kind == TAB_KIND_LOANS)
         tabs.append(tab)
-    if len(named) == len(tabs):  # V8: every read sheet lacks Currency, so today's one notice
-        notices = list(dict.fromkeys(CURRENCY_NOTICE if n in named else n for n in notices))
     return RvBookRead(
         read_at, tuple(tabs), SCHEMA_LOANS_V3, None, DATE_SOURCE_READ_TIME, tuple(notices)
     )
