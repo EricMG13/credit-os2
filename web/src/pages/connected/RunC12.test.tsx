@@ -364,7 +364,8 @@ describe("C-12 RunProgress real module statuses, node differentiation & flat car
 
     expect(cp2).toHaveTextContent("Delivered");
     expect(cp2).not.toHaveTextContent("Carried over");
-    expect(cp2.querySelector("[data-node]")).toHaveClass("border-success-mark/50");
+    expect(cp2.querySelector("[data-node]")).toHaveClass("border-border-hairline");
+    expect(cp2.querySelector("[data-node]")).not.toHaveClass("border-success-mark/50");
 
     expect(cp3).toHaveTextContent("Delivered with gaps");
     expect(cp3.querySelector("[data-node]")).toHaveClass("border-dashed", "border-warning-mark");

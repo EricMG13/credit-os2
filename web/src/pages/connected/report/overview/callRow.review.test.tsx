@@ -154,11 +154,19 @@ it("counts the modules as the pipeline does and names each state that is not del
     },
   } as unknown as PublishedRun;
   render(<CallRow snapshot={snapshot} run={withModules} view={v} />);
-  expect(
-    screen.getByText(
-      "3 · 1 delivered; delivered with gaps: Financial foundation; could not be read: Downside",
-    ),
-  ).toBeVisible();
+  const toggle = screen.getByRole("button", { name: /^Modules/ });
+  expect(toggle).toHaveTextContent("3 · 1 delivered · 1 with gaps · 1 could not be read");
+  expect(toggle).toHaveClass("text-text-small-strong");
+  expect(toggle).not.toHaveClass("text-text-link");
+  expect(toggle.querySelector("svg")).toHaveClass("text-text-link");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText(/^delivered with gaps: Financial foundation$/i)).not.toBeVisible();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText(/^delivered with gaps: Financial foundation$/i)).toBeVisible();
+  expect(screen.getByText(/^could not be read: Downside$/i)).toBeVisible();
+  fireEvent.click(toggle);
+  expect(screen.getByText(/^could not be read: Downside$/i)).not.toBeVisible();
 });
 
 it("draws none of CP-8's words on the Overview, whatever they say, and no verdict word of its own", () => {

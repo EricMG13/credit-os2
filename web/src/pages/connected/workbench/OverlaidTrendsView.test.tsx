@@ -93,7 +93,7 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   render(<CoverageWorkbench />);
   fireEvent.click(await screen.findByRole("checkbox", { name: "Select E" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select F" }));
-  click("Charts & Compare");
+  click("Charts & compare");
   await waitFor(() => {
     expect(requests).toContain("R2");
   });
@@ -149,7 +149,7 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   click("Monitor");
   click(/Scope\*?$/);
   fireEvent.click(await screen.findByRole("option", { name: "Sector · Industrials" }));
-  click("Charts & Compare");
+  click("Charts & compare");
   await expect.poll(() => sectorEntities).toEqual(["A", "B", "C", "D"]);
 }, 15_000);
 it("suppresses incomplete and competing cohort keys in either order", () => {
@@ -182,7 +182,7 @@ it("sends all five templates and the financial controls to series, and explains 
     return envelope("R3", { periods, series: [] });
   });
   render(<CoverageWorkbench />);
-  fireEvent.click(await screen.findByRole("button", { name: "Charts & Compare" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Charts & compare" }));
   expect(await screen.findByText("2024-Q1 · Cohort band hidden (n = 2 < 3)")).toBeVisible();
   expect(screen.queryByTestId("cohort-iqr-band")).toBeNull();
   for (const [name, metrics] of [

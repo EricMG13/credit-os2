@@ -295,6 +295,18 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
         if "forecastWithheld" in record:
             run["forecastWithheld"] = record["forecastWithheld"]
         delivered = library.deliveries.get(folder)
+        if delivered is not None and (digest := delivered["delivery_sha256"]):
+            try:
+                receipt = read_pinned(
+                    workspace / "runs" / folder, f"{delivered['folder']}/delivery.json", digest
+                )
+            except (OSError, Refused):
+                store.setdefault("issues", []).append(
+                    f"{folder}: delivery receipt changed before the snapshot"
+                )
+            else:
+                if isinstance(scope := json.loads(receipt).get("scope"), str) and scope:
+                    run["scope"] = scope
         if delivered is not None and (
             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)
         ):
