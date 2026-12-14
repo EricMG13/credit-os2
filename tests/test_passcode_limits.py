@@ -1,5 +1,6 @@
-"""B3b answer key, part 2: counts, limits, ordering and what is left behind (K3.5, K3.8, K3.9,
-K3.11, K3.12 and the route rulings).
+"""B3b answer key, part 2: counts, limits, ordering and what a failure leaves (K3.5 and K3.9,
+K3.11, K3.12, the body, email and clock rulings; K3.4's 422 and lock). K3.8 is in
+``test_passcode_secrets.py``.
 
 The server, requests and accounts come from ``test_passcode_routes``. The clock of the routes is
 ``passcode_routes.utc_now``, replaced here where a row needs a held or moving time. No thread
@@ -10,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import threading
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -60,7 +60,13 @@ def cases() -> Iterator[Any]:
                 yield pytest.param(path, body, "", id=f"{path}-{key}-{label}")
             body = json.dumps(good | {key: good[key] + "\ud800"}).encode()  # a lone surrogate
             yield pytest.param(path, body, "", id=f"{path}-{key}-surrogate")
-        for label, raw in (("array", b"[]"), ("string", b'"x"'), ("null", b"null"), ("cut", b"{")):
+        for label, raw in (
+            ("empty", b"{}"),
+            ("array", b"[]"),
+            ("string", b'"x"'),
+            ("null", b"null"),
+            ("cut", b"{"),
+        ):
             yield pytest.param(path, raw, "", id=f"{path}-{label}")
 
 
@@ -118,14 +124,23 @@ def test_a_401_leaves_invite_passcode_sessions_devices_and_the_session_sent_as_t
     expired, expired_code = rt.make_invited(site)
     with site.db() as db:
         write(db, "UPDATE invites SET expires_at=? WHERE account_id=?", rt.PAST, expired.id)
+    gone, gone_code = rt.make_invited(site)
+    off = rt.make_user(site)
+    with site.db() as db:
+        write(db, "UPDATE accounts SET disabled=1 WHERE id IN (?, ?)", gone.id, off.id)
     before = rt.snapshot(site, 4)
     sent = [
+        rt.sign_in(site, off.email, prepared()[0], browser),
+        rt.sign_in(site, invited.email, prepared()[0], browser),
+        rt.use_invite(site, gone.email, gone_code, rt.new_passcode(), browser),
+        rt.use_invite(site, rt.fresh_email(), rt.other_code(), rt.new_passcode(), browser),
         rt.sign_in(site, holder.email, rt.new_passcode(), browser),
         rt.sign_in(site, rt.fresh_email(), prepared()[0], browser),
         rt.use_invite(site, invited.email, rt.other_code(), rt.new_passcode(), browser),
         rt.use_invite(site, expired.email, expired_code, rt.new_passcode(), browser),
     ]
     assert {a.status for a in sent} == {401}
+    assert all(a.cookies == [] for a in sent)  # a 401 sets no cookie, whatever the browser sent
     assert rt.snapshot(site, 4) == before  # the five things, in the four tables that hold them
     assert rt.me(site, str(browser.session))["id"] == holder.id
 
@@ -217,22 +232,31 @@ def test_k311_five_wrong_sign_ins_at_once_are_five_401s_and_a_lock_and_the_sixth
     assert (sixth.status, sixth.json) == (429, {"error": "locked"})
 
 
+def on_first_hash(monkeypatch: pytest.MonkeyPatch, action: Callable[[], None]) -> None:
+    """Run `action` when the next request first hashes: after the gate and step 1, before step 3."""
+    real, done = hashlib.scrypt, []
+
+    def scrypt(password: bytes, **kwargs: Any) -> bytes:
+        if not done:
+            done.append(1)  # set first: the action may hash too
+            action()
+        return real(password, **kwargs)
+
+    monkeypatch.setattr(hashlib, "scrypt", scrypt)
+
+
 def reset_during_first_hash(
     site: Site, monkeypatch: pytest.MonkeyPatch, admin: Any, target: Any
 ) -> list[str]:
     """The first hash of the next request first runs an Admin reset of `target`; the new code."""
-    real, code = hashlib.scrypt, []
+    code = [""]
 
-    def scrypt(password: bytes, **kwargs: Any) -> bytes:
-        if not code:
-            code.append("")  # set before the reset, which hashes too
-            with site.db() as db:
-                code[0] = invites.reset_as_admin(db, admin.id, target.id, now=datetime.now(UTC))[
-                    1
-                ].code
-        return real(password, **kwargs)
+    def reset() -> None:
+        with site.db() as db:
+            now = datetime.now(UTC)
+            code[0] = invites.reset_as_admin(db, admin.id, target.id, now=now)[1].code
 
-    monkeypatch.setattr(hashlib, "scrypt", scrypt)
+    on_first_hash(monkeypatch, reset)
     return code
 
 
@@ -264,23 +288,29 @@ def test_k312_a_reset_during_the_hash_beats_a_correct_invite_and_the_new_code_wo
     assert rt.use_invite(site, invited.email, fresh[0], prepared()[0]).status == 200
 
 
-def test_an_invite_that_expires_between_step_1_and_step_3_is_refused(
+def test_an_invite_that_expires_during_the_hash_is_refused_and_counted_once(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     invited, code = rt.make_invited(site)
     move = hold_clock(monkeypatch)
-    begin = invites.begin
-
-    def begin_then_wait(*args: Any, **kwargs: Any) -> Any:
-        found = begin(*args, **kwargs)
-        move(invites.VALID_FOR + timedelta(hours=1))  # the clock is read again before step 3
-        return found
-
-    monkeypatch.setattr(invites, "begin", begin_then_wait)
+    on_first_hash(monkeypatch, lambda: move(invites.VALID_FOR + timedelta(hours=1)))
     before = rt.snapshot(site, 4)
     answer = rt.use_invite(site, invited.email, code, rt.new_passcode())
     assert (answer.status, answer.json) == (401, rt.INVITE_REFUSED) and answer.cookies == []
     assert rt.snapshot(site, 4) == before
+    assert rt.rows(site, "SELECT failed_count FROM sign_in_attempts") == [(1,)]
+
+
+def test_a_sign_in_that_takes_two_hours_makes_its_session_at_the_later_time(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = rt.make_user(site)
+    move = hold_clock(monkeypatch)
+    start = passcode_routes.utc_now()
+    on_first_hash(monkeypatch, lambda: move(timedelta(hours=2)))
+    assert rt.sign_in(site, user.email, prepared()[0]).status == 200
+    made = rt.rows(site, "SELECT created_at FROM sessions WHERE account_id=?", user.id)
+    assert [datetime.fromisoformat(row[0]) for row in made] == [start + timedelta(hours=2)]
 
 
 @pytest.mark.parametrize("path", ["/auth/sign-in", "/auth/invite"])
@@ -300,28 +330,3 @@ def test_an_error_in_step_3_is_no_success_and_changes_nothing_but_the_count(
     assert not 200 <= answer.status < 300 and answer.cookies == []
     assert rt.snapshot(site, 4) == before  # the old session, the invite and the passcode stand
     assert rt.rows(site, "SELECT failed_count FROM sign_in_attempts") == [(1,)]  # still counted
-
-
-def test_k38_no_log_record_or_failed_reply_holds_a_passcode_code_or_token(
-    site: Site, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.DEBUG)
-    user, (invited, code) = rt.make_user(site), rt.make_invited(site)
-    chosen, wrong_passcode, wrong_code = rt.new_passcode(), rt.new_passcode(), rt.other_code()
-    first = rt.sign_in(site, user.email, prepared()[0])
-    second = rt.use_invite(site, invited.email, code, chosen)
-    rt.sign_in(site, user.email, wrong_passcode)
-    rt.use_invite(site, invited.email, wrong_code, wrong_passcode)
-    with site.db() as db:
-        write(db, TRIGGERS["sessions"])
-    failed = rt.sign_in(site, user.email, prepared()[0])  # a store error in step 3
-    assert any(record.levelno >= logging.ERROR for record in caplog.records)
-    secrets_made = [prepared()[0], chosen, wrong_passcode, code, wrong_code]
-    secrets_made += [invites.normalise_code(code), invites.normalise_code(wrong_code)]
-    secrets_made += [
-        cookie[1] for reply in (first, second) for cookie in rt.by_name(reply).values()
-    ]
-    logged = caplog.text + "".join(repr(record.args) for record in caplog.records)
-    sent_back = failed.body.decode() + repr(failed.headers)
-    for secret in secrets_made:
-        assert secret and secret not in logged and secret not in sent_back

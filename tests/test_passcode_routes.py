@@ -130,7 +130,9 @@ def post(
     extra: dict[str, str | None] | None = None,
 ) -> Answer:
     """A POST; `body` is a value to send as JSON, or bytes to send as they are."""
-    data = body if isinstance(body, bytes) else json.dumps(body).encode() if body else b""
+    data = (
+        body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else b""
+    )
     return send(site, "POST", path, data, _headers(site, browser, extra))
 
 
