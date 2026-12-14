@@ -54,6 +54,9 @@ def front_assets(dist: Path) -> dict[str, Path]:
     Each other entry is logged once, by name. More than ``MOST_ASSETS`` raises ``ValueError``: an
     arbitrary sixteen is never served. A missing folder is an empty list."""
     folder = dist / "front-assets"
+    if folder.is_symlink():
+        log.warning("front-assets is a link and is not served")
+        return {}
     try:
         entries = sorted(folder.iterdir())
     except (FileNotFoundError, NotADirectoryError):
@@ -83,6 +86,11 @@ def check_switch(local_user: str | None, provider_factory: object | None) -> Non
 def read_front_page(dist: Path) -> bytes | None:
     """The bytes of ``dist/front.html``, or None where there is none."""
     return http_base.read_regular(dist / "front.html", log)
+
+
+def _refused(status: int, text: str) -> http_base.Reply:
+    """A refusal that, like every reply of these routes, says ``Referrer-Policy: no-referrer``."""
+    return http_base.Reply(status, {"error": text}, {"Referrer-Policy": "no-referrer"})
 
 
 def _security_headers() -> dict[str, str]:
@@ -126,7 +134,7 @@ class PasscodeRoutes:
         """Only sign-out is answered here; the sign-in and invite routes come in a later change."""
         if url.path == "/auth/sign-out":
             if url.query or url.fragment:
-                return http_base.refuse(400, "invalid sign-out request")
+                return _refused(400, "invalid sign-out request")
             return self._sign_out(handler)
         return None
 
@@ -137,13 +145,13 @@ class PasscodeRoutes:
         account: store.Account | None,
     ) -> http_base.Reply:
         if url.query or url.fragment:
-            return http_base.refuse(400, "a query is not accepted here")
+            return _refused(400, "a query is not accepted here")
         if (redirect := auth_routes._canonical_localhost(handler, url)) is not None:
             return redirect
         if account is not None:
             return http_base.Reply(303, b"", {"Location": "/workspace", **_security_headers()})
         if self.page is None:
-            return http_base.refuse(404, "not found")
+            return _refused(404, "not found")
         return http_base.Reply(
             200,
             self.page,
@@ -159,7 +167,7 @@ class PasscodeRoutes:
     def _asset(path: Path) -> http_base.Reply:
         data = http_base.read_regular(path, log)
         if data is None:
-            return http_base.refuse(404, "not found")
+            return _refused(404, "not found")
         cache = "public, max-age=31536000, immutable" if HASHED.search(path.name) else "no-store"
         return http_base.Reply(
             200, data, {"Content-Type": TYPES[path.suffix], "Cache-Control": cache}
