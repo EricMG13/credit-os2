@@ -195,6 +195,7 @@ npm --prefix web test
   Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
   direct invocation via `web/scripts/duplication.mjs`. `npm audit --omit=dev` runs in the
   `security` job (see Security); the browser file check stays local (`npm --prefix web run gates`).
+- On a pull request, `tools/ci_scope.py` skips the Python shards when every changed file is on its allow-list (documentation Markdown, or web sources no Python test reads), and the web suite when every one is documentation; the tests it lists still run, and anything else, a rename, or a push outside a pull request runs everything.
 - Recommended local skips: once the `web` job has passed on your latest commit, do not repeat its
   steps locally. Run only `npm --prefix web run gates:local` (audit, then the browser file
   check, which builds first). While working, run only the affected test files. A local pass never
