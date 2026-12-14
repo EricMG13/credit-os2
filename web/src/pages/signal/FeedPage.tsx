@@ -18,6 +18,7 @@ import { Button } from "@/components/base/buttons/button";
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { mountInitial } from "@/motion/mountInitial";
 import { ENVELOPE, SPRING } from "@/motion/tokens";
+import { cx } from "@/utils/cx";
 import { useSignalActions } from "./actions";
 import {
   feedScope,
@@ -91,17 +92,12 @@ function FeedHeader({
   titleRef,
   freshness,
   sourcesHref,
-  order,
-  onOrder,
   topic,
 }: {
   title: string;
   titleRef: Ref<HTMLHeadingElement>;
   freshness: SignalFreshness;
   sourcesHref: string | null;
-  order: FeedOrder;
-  /** Absent where the view has one order only (Latest and Saved draw no switch). */
-  onOrder: ((order: FeedOrder) => void) | null;
   topic: FeedTopic | null;
 }) {
   const linked = useLibraryIssuer(topic?.issuer ?? "");
@@ -135,18 +131,13 @@ function FeedHeader({
         {freshness.failing && sourcesHref ? (
           <a
             href={sourcesHref}
-            className="rounded-ds-sm underline underline-offset-2"
+            className="inline-flex min-h-8 items-center rounded-ds-sm underline underline-offset-2"
             title="View failing sources"
           >
             <FreshnessBadge freshness={freshness} />
           </a>
         ) : (
           <FreshnessBadge freshness={freshness} />
-        )}
-        {onOrder === null ? null : (
-          <div className="ml-auto">
-            <OrderToggle order={order} onOrder={onOrder} />
-          </div>
         )}
       </div>
       {topic === null || topic.keywords.length === 0 ? null : (
@@ -1000,7 +991,9 @@ function QuickNoteBar({ scene }: { scene: SignalScene }) {
     <div className="cs-sig-composer-bar mt-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3">
       <div className="min-w-0">
         <p className="text-small font-medium text-text-primary">Quick research note</p>
-        <p className="text-caption text-text-tertiary">Start a desk thread in a research group.</p>
+        <p className="text-caption text-text-small-strong">
+          Start a desk thread in a research group.
+        </p>
       </div>
       <Button
         color="secondary"
@@ -1187,8 +1180,6 @@ export function FeedPage({
             ? sceneHref(scene, "settings/sources")
             : null
         }
-        order={feed.header.order}
-        onOrder={switchable && !feed.filter.serverFiltered ? feed.header.setOrder : null}
       />
       {!issuerRoom && feed.inboundIssuer !== null && feed.filter.query === feed.inboundIssuer ? (
         <InboundIssuerBanner
@@ -1202,43 +1193,6 @@ export function FeedPage({
         />
       ) : null}
       {writer && !loading ? <QuickNoteBar scene={scene} /> : null}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-        {data && (data.options.length > 1 || data.scope) && (
-          <SelectMenu
-            label="Scope"
-            labelHidden
-            value={data.scope || "all"}
-            options={data.options}
-            onChange={data.onScopeChange}
-          />
-        )}
-        {desktop && (
-          <div className="ml-auto flex flex-wrap gap-2">
-            {listMode && (
-              <button
-                type="button"
-                className={toggleClass(previews)}
-                aria-pressed={previews}
-                onClick={() => {
-                  setPreviews(!previews);
-                }}
-              >
-                Show article previews
-              </button>
-            )}
-            <button
-              type="button"
-              className={toggleClass(split)}
-              aria-pressed={split}
-              onClick={() => {
-                setSplit(!split);
-              }}
-            >
-              Split pane
-            </button>
-          </div>
-        )}
-      </div>
       <FeedControls
         kind={feed.filter.kind}
         onKind={feed.filter.setKind}
@@ -1250,6 +1204,50 @@ export function FeedPage({
         onMarketFilter={feed.filter.setMarketFilter}
         filterMeta={feed.filter.filterMeta}
         filterLoading={feed.filter.serverFiltered && feed.filter.serverLoading}
+        leading={
+          <>
+            {switchable && !feed.filter.serverFiltered && (
+              <OrderToggle order={feed.header.order} onOrder={feed.header.setOrder} />
+            )}
+            {data && (data.options.length > 1 || data.scope) && (
+              <SelectMenu
+                label="Scope"
+                labelHidden
+                value={data.scope || "all"}
+                options={data.options}
+                onChange={data.onScopeChange}
+              />
+            )}
+          </>
+        }
+        trailing={
+          desktop && (
+            <>
+              {listMode && (
+                <button
+                  type="button"
+                  className={cx(toggleClass(previews), "min-h-9")}
+                  aria-pressed={previews}
+                  onClick={() => {
+                    setPreviews(!previews);
+                  }}
+                >
+                  Show article previews
+                </button>
+              )}
+              <button
+                type="button"
+                className={cx(toggleClass(split), "min-h-9")}
+                aria-pressed={split}
+                onClick={() => {
+                  setSplit(!split);
+                }}
+              >
+                Split pane
+              </button>
+            </>
+          )
+        }
         collapseEmptyFilters={
           !effectiveLoading &&
           (!scene.snapshot.feed.sources.approved ||
