@@ -2013,6 +2013,10 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 2026-12-13 (QA root cause S6a, D659/D-S6-3, #660): measured totals after shortening the
 # CP-2G instructions are covenant_refinancing 1,174,834, credit_snapshot 1,678,121 and
 # distressed_restructuring 1,209,914, each 334 characters above the S5 base.
+# 2026-12-13 (CP-3 unconfirmed quotes, D855): measured instruction budgets.
+# credit_snapshot: 1,677,787 to 1,678,502 (+715).
+# portfolio_decision: 970,892 to 971,607 (+715).
+# relative_value: 1,113,058 to 1,113,765 (+707).
 INSTRUCTION_BUDGET = {
     "credit_screening": 364_395,
     "deep_credit_assessment": 1_903_059,
@@ -2021,12 +2025,12 @@ INSTRUCTION_BUDGET = {
     "custom": 1_903_059,
     "lite_credit_assessment": 727_347,
     # 2026-12-13 QA S6b forecast rows contract (D-S6-13)
-    "credit_snapshot": 1_678_122,
+    "credit_snapshot": 1_678_837,
     "covenant_refinancing": 1_174_835,
     "distressed_restructuring": 1_209_915,
     "earnings_update": 690_951,
-    "portfolio_decision": 970_892,
-    "relative_value": 1_113_058,
+    "portfolio_decision": 971_607,
+    "relative_value": 1_113_765,
     "short_snapshot": 167_977,
 }
 

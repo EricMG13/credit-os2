@@ -772,14 +772,18 @@ ISO_4217 = frozenset(
 FIGURE = re.compile(
     r"(?<!\w)(?<!\d[,.])(?<![A-Za-z]-)(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?!\d|-[A-Za-z])"
 )
-_UNITS = (
+_MEASURE_UNITS = (
     r"basis points|percentage points|bps|bp|pp|times|notches|notch|days|day|weeks|week"
     r"|months|month|quarters|quarter|years|year|x"
-    r"|mwh|gwh|mw|gw|kw|tonnes?|tons?|bbls?|bpd|boepd|stores?|aircraft|theatres?|theaters?"
+    r"|mwh|gwh|mw|gw|kw|tonnes?|tons?|bbls?|bpd|boepd"
+)
+_COUNTED_NOUNS = (
+    r"stores?|aircraft|theatres?|theaters?"
     r"|screens?|rooms?|customers?|countries|country|hotels?|casinos?|facilities|facility"
     r"|plants?|locations?|sites?|employees?|subscribers?|dealerships?|branches|branch"
     r"|vessels?|clinics?|hospitals?|beds?"
 )
+_UNITS = rf"{_MEASURE_UNITS}|{_COUNTED_NOUNS}"
 _EIGHTH_DECIMALS = frozenset({".000", ".125", ".250", ".375", ".500", ".625", ".750", ".875"})
 AFTER = re.compile(
     rf"\s?(?:(?P<scale>(?i:thousand|million|billion|trillion|bn|mm)|[km])(?![A-Za-z])"
@@ -1130,15 +1134,24 @@ def _is_note_on(
 _GLUED_BEFORE = re.compile(r"(?<![^\W\d])")  # not directly after a letter or underscore
 _UNIT_SUFFIX = re.compile(r"(?i:x|mm|m|bn|b|bps|bp|pct|k)(?![A-Za-z])")
 _ORDINAL_SUFFIX = re.compile(r"(?i:st|nd|rd|th)(?![A-Za-z])")
+_SHORT_LABEL_BEFORE = re.compile(r"(?<![^\W_])[A-Z]\Z")
+_COUNTED_NOUN_AFTER = re.compile(rf"\s(?i:{_COUNTED_NOUNS})(?![A-Za-z])")
 
 
 def _is_label_number(found: re.Match[str], base: str) -> bool:
     """A number check 8 does not read as a figure: an integer with no unit that is an ordinal
     (`2nd`), has a letter glued before it (`A2`, `2Q24`) or hyphen-joined to a letter either side
     (`B-1`, `10-K`, `12-month`). A decimal, a unit (`10.5x`, `987mm`, `5%`) or a currency code or
-    symbol right before it keeps it a figure (`USD1,250`)."""
+    symbol right before it keeps it a figure (`USD1,250`). A lone capital and one or two digits
+    also mark a label before a counted noun (`D5 customers`)."""
     start, end = found.start("n"), found.end("n")
     tail = base[end:]
+    if (
+        re.fullmatch(r"[0-9]{1,2}", found["n"])
+        and _SHORT_LABEL_BEFORE.search(base, max(start - 1, 0), start)
+        and _COUNTED_NOUN_AFTER.match(tail)
+    ):
+        return True
     if (
         "." in found["n"]
         or AFTER.match(tail)
@@ -1647,12 +1660,14 @@ def _fidelity_problem(
     if not same:
         return (
             f'"{figure.shown}" does not appear {where}, with the same sign, unit and scale: add '
-            "it there or remove it from the passage."
+            "it as a sourced table value outside the reader passages or remove it from the passage."
         )
     written = ", ".join(dict.fromkeys(h.shown for h in same[:3]))
     return (
-        f'"{figure.shown}" does not match the handoff, which writes it as {written}: keep the '
-        "sign and unit as written."
+        f'"{figure.shown}" does not match the handoff. Other figures using those digits '
+        f"include {written}. Add the sourced figure for "
+        "this metric with its sign, unit and scale as a table value outside the reader passages, "
+        "or correct the passage against that metric's evidence."
     )
 
 
@@ -1959,8 +1974,8 @@ def _stated(line: str) -> str:
 
 _NOTE_ONLY = (
     '"{}" appears only in a note beside a different table value, and a note states no value: '
-    "write the value the table states, or state this figure as a table value with the "
-    "calculation that gives it."
+    "state the sourced figure for this metric as a table value with its sign, unit and scale, "
+    "or correct the passage against that metric's evidence."
 )
 
 
@@ -2050,19 +2065,33 @@ def lead_issues(module: str, text: str) -> tuple[str, ...]:
     )
 
 
-def _gap_row_issues(header: list[str], rows: list[list[str]]) -> Iterator[str]:
-    if header.count("Severity") != 1 or header.count("Gap") != 1:
-        yield "write exactly one Severity column and one Gap title column"
+def _gap_row_issues(
+    header: list[str], rows: list[list[str]], table: str, *, name_rows: bool
+) -> Iterator[str]:
+    severity_count, gap_count = header.count("Severity"), header.count("Gap")
+    if severity_count != 1 or gap_count != 1:
+        defects = " and ".join(
+            f"`{column}` is {'missing' if count == 0 else 'repeated'}"
+            for column, count in (("Severity", severity_count), ("Gap", gap_count))
+            if count != 1
+        )
+        yield (
+            f"{table}: {defects}. If this table lists gaps, rename its headers to exactly one "
+            f"`Severity` and one `Gap`. Allowed severities are {', '.join(GAP_SEVERITIES)}. "
+            "If it is another register, move it unchanged under `#### Supporting register` "
+            "within `### Analytical appendix` of `## Findings`"
+        )
         return
     severity_at, title_at = header.index("Severity"), header.index("Gap")
+    row_prefix = f"{table}, " if name_rows else ""
     for at, row in enumerate(rows, 1):
         if len(row) != len(header):
-            yield f"row {at}: use {len(header)} cells"
+            yield f"{row_prefix}row {at}: use {len(header)} cells"
             continue
         if row[severity_at] not in GAP_SEVERITIES:
-            yield f"row {at}: Severity must be one of {', '.join(GAP_SEVERITIES)}"
+            yield f"{row_prefix}row {at}: Severity must be one of {', '.join(GAP_SEVERITIES)}"
         if not row[title_at] or row[title_at] in {"–", "—", "-"}:
-            yield f"row {at}: write a non-empty gap title"
+            yield f"{row_prefix}row {at}: write a non-empty gap title in the `Gap` cell"
 
 
 def _is_gap_register(title: str) -> bool:
@@ -2092,6 +2121,17 @@ def gap_severity_issues(module: str, text: str) -> tuple[str, ...]:
         tables = _tables(data)
         if prose and (prose != ["None."] or tables):
             issues.append(f"{where}: write each gap as a table row; use `None.` if there are none.")
-        for header, _, *rows in (table for table in tables if len(table) >= 2):
-            issues.extend(f"{where}: {issue}." for issue in _gap_row_issues(header, rows))
+        checked_tables = [table for table in tables if len(table) >= 2]
+        headers = [table[0] for table in checked_tables]
+        for index, (header, _, *rows) in enumerate(checked_tables, 1):
+            ordinal = f" {index} of {len(headers)}" if headers.count(header) > 1 else ""
+            # The retry audit treats ASCII quotes and backticks as permission to drop a value.
+            label = re.sub(r'"([^"]*)"', r"“\1”", " | ".join(header))
+            label = label.replace('"', "”").replace("`", "’")
+            issues.extend(
+                f"{where}: {issue}."
+                for issue in _gap_row_issues(
+                    header, rows, f"table{ordinal} “{label}”", name_rows=len(checked_tables) > 1
+                )
+            )
     return tuple(issues)
