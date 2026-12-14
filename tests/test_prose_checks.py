@@ -8,7 +8,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from deploy_workflow.owners.cpos_launch_prompts import LEAD_EXAMPLE, READER_METADATA_RULES
+from deploy_workflow.owners.cpos_launch_prompts import (
+    CP8_BLOCK,
+    LEAD_EXAMPLE,
+    READER_METADATA_RULES,
+    VOICE_RULES,
+)
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -1565,9 +1570,7 @@ def test_the_stated_lead_rule_example_passes_the_lead_check() -> None:
         ),
     ],
 )
-def test_each_break_of_the_lead_rule_example_is_refused(
-    old: str, new: str, complaint: str
-) -> None:
+def test_each_break_of_the_lead_rule_example_is_refused(old: str, new: str, complaint: str) -> None:
     assert old in LEAD_EXAMPLE
     broken = LEAD_EXAMPLE.replace(old, new, 1)
     issues = lead_issues("CP-1", _LEAD_DOC + broken)
@@ -1607,3 +1610,28 @@ def test_exempt_sections_need_no_lead_but_an_appendix_does(section: str) -> None
 def test_prose_ratio_annotation_keeps_accounting_negatives(passage: str) -> None:
     figs = _figures(passage, passage=True)
     assert figs[-1].negative is True and figs[-1].bracketed is True
+
+
+@pytest.mark.parametrize(
+    ("example", "value", "unit"),
+    [
+        ("$3.2bn", "3,200", "USD millions"),
+        ("$3.2bn", "3,200", "US$m"),
+        ("\u20ac250mm", "250", "EUR millions"),
+        ("\u20ac250mm", "250", "EURm"),
+        ("CHF 250mm", "250", "CHF millions"),
+        ("-€12.3mm", "-12.3", "EUR millions"),
+    ],
+)
+def test_the_money_style_examples_are_taught_and_pass_the_checks(
+    example: str, value: str, unit: str
+) -> None:
+    assert example in VOICE_RULES
+    table = f"| Metric | Value | Unit |\n| --- | --- | --- |\n| Item | {value} | {unit} |"
+    passage = f"Item stands at {example}, which matters."
+    assert fidelity(passage, table) == ()
+    assert not any("Prose check 8" in i for i in prose_issues(bottom(passage)))
+
+
+def test_cp8_block_says_the_money_style_does_not_apply() -> None:
+    assert "The money style above does not apply to this module" in CP8_BLOCK
