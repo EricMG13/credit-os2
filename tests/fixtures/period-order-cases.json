@@ -31,6 +31,7 @@
     {"label": "YTD", "class": "ytd", "end": null, "span": null},
     {"label": "PYTD", "class": "ytd", "end": null, "span": null},
     {"label": "LTM", "class": "ltm", "end": null, "span": null},
+    {"label": "Prior LTM", "class": "ltm", "end": null, "span": null},
     {"label": "LTM Jun 2025", "class": "ltm", "end": [2025, 6, 31], "span": "month"},
     {"label": "LTM Jun-25", "class": "ltm", "end": [2025, 6, 31], "span": "month"},
     {"label": "LTM Q2 2025", "class": "ltm", "end": [2025, 6, 31], "span": "quarter"},
@@ -139,6 +140,7 @@
     "Projected"
   ],
   "orders": [
+    {"name": "prior LTM is historical before forecast years", "input": ["FY2029E", "Prior LTM", "FY2025", "FY2027E"], "ordered": ["FY2025", "Prior LTM", "FY2027E", "FY2029E"], "gaps": []},
     {
       "name": "the owner's order: fiscal years oldest first, then YTD/PYTD, LTM, PF, forecast years",
       "input": ["FY2026E", "PF", "LTM Jun 2025", "FY2024", "YTD Sep 2025", "FY2023", "PYTD Sep 2024", "FY2025E", "FY22"],

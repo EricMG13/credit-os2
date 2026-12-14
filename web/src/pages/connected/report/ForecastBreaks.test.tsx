@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import type { ReportView } from "../reportView";
 import { WhatBreaks } from "./ForecastBreaks";
+import { ForecastStats } from "./ForecastHeader";
 import {
   readMeasure,
   cp1LiquidityFallback,
@@ -575,6 +576,20 @@ it("draws the refinancing module's stated zero as 0 and no bare dash as its hori
   expect(part.queryByText(/ · — · /)).toBeNull();
   const amount = part.getByText("Amount").closest("div");
   expect(amount).toHaveTextContent("Amount$0m");
+  const empty = { measure: null, rows: [], what: "" };
+  render(
+    <ForecastStats
+      view={view([refinancing])}
+      folder="current"
+      leverage={empty}
+      cover={empty}
+      group="Base case"
+      caseName="Base case"
+      basis=""
+    />,
+  );
+  const stats = within(screen.getByLabelText("Forecast figures"));
+  expect(stats.getByText("Refinancing & LME · 1-year horizon")).toBeVisible();
 });
 
 it("draws negative liquidity downward from y(0), zero at height 0, gap slots, offAxis after a break, and scrolls wide series", () => {

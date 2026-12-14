@@ -128,6 +128,9 @@ it("keeps the highest year's label beside its own point when another case runs a
   );
   const label = container.querySelector('[data-label="Base case-FY2025E"]');
   const point = container.querySelector('[data-point="Base case FY2025E"]');
+  const leader = container.querySelector('[data-case-label-leader="Base case-FY2025E"]');
+  expect(leader).toHaveAttribute("x1", point?.getAttribute("cx"));
+  expect(leader).toHaveAttribute("y1", point?.getAttribute("cy"));
   expect(label).toHaveTextContent(/^1\.23x$/);
   const [labelY, pointY] = [Number(label?.getAttribute("y")), Number(point?.getAttribute("cy"))];
   // Level with its point (a baseline 4px under the centre), on the side the path leaves free.

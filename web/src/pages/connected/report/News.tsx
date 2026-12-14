@@ -71,7 +71,7 @@ function PassageItem({
 
   return (
     <div data-trace-item className={`${TRACE_HOST} flex min-w-0 items-start justify-between gap-3`}>
-      <div className="grid min-w-0 flex-1 gap-1.5">
+      <div className="grid min-w-0 max-w-[68ch] flex-1 gap-1.5 [--cs-measure:68ch]">
         {lead && (
           <p
             className={
@@ -123,20 +123,22 @@ function CoverageList({
                   <span className="min-w-0 wrap-anywhere text-small font-medium text-text-primary">
                     {item.lane}
                   </span>
-                  <Badge size="sm" color={laneStatusColor(item.status)}>
+                  <Badge size="sm" color={laneStatusColor(item.status)} className="rounded-ds-xs">
                     {item.status}
                   </Badge>
                   <span className="text-caption text-text-small-strong">
-                    {item.admitted ? (
+                    {!item.admitted ? (
+                      "Admitted count not stated"
+                    ) : /^\d+$/u.test(item.admitted) ? (
                       <>
                         <Figure>{item.admitted}</Figure> admitted
                       </>
                     ) : (
-                      "Admitted count not stated"
+                      item.admitted
                     )}
                   </span>
                 </div>
-                <p className="min-w-0 wrap-anywhere text-caption text-text-secondary">
+                <p className="min-w-0 wrap-anywhere text-caption text-text-small-strong">
                   {item.notes}
                 </p>
               </div>
@@ -162,7 +164,7 @@ function CoverageList({
                     {gap.gap}
                   </span>
                   {gap.impact && (
-                    <span className="min-w-0 wrap-anywhere text-caption text-text-secondary">
+                    <span className="min-w-0 wrap-anywhere text-caption text-text-small-strong">
                       {gap.impact}
                     </span>
                   )}
@@ -234,17 +236,21 @@ function TimelineTable({
               {item.dateLabel}
             </KitTable.Cell>
             <KitTable.Cell className="whitespace-nowrap text-text-primary">
-              <Badge size="sm" color="gray">
+              <Badge size="sm" color="gray" className="rounded-ds-xs">
                 {item.pillar}
               </Badge>
             </KitTable.Cell>
             <KitTable.Cell className="min-w-64 text-text-primary">{item.event}</KitTable.Cell>
             <KitTable.Cell className="whitespace-nowrap">
-              <Badge size="sm" color={directionBadgeColor(item.direction)}>
+              <Badge
+                size="sm"
+                color={directionBadgeColor(item.direction)}
+                className="rounded-ds-xs"
+              >
                 {item.direction}
               </Badge>
             </KitTable.Cell>
-            <KitTable.Cell className="whitespace-nowrap text-text-secondary">
+            <KitTable.Cell className="whitespace-nowrap text-text-small-strong">
               {item.corroboration}
             </KitTable.Cell>
             <KitTable.Cell>
@@ -285,7 +291,7 @@ function CatalystsList({
                 {item.dateLabel}
               </span>
               {item.relevance && (
-                <Badge size="sm" color="sky">
+                <Badge size="sm" color="sky" className="rounded-ds-xs">
                   {item.relevance}
                 </Badge>
               )}
@@ -293,7 +299,9 @@ function CatalystsList({
             <p className="min-w-0 wrap-anywhere text-small font-medium text-text-primary">
               {item.event}
             </p>
-            <p className="min-w-0 wrap-anywhere text-caption text-text-secondary">{item.status}</p>
+            <p className="min-w-0 wrap-anywhere text-caption text-text-small-strong">
+              {item.status}
+            </p>
           </div>
           <NewsTrace
             run={run}
@@ -365,7 +373,8 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
   const model = buildNewsModel(run, view);
   if (!model) return <NewsOmittedGap run={run} />;
 
-  const { entry, windowLabel, frozenDate, bottomLine, keyFindings, contrary, limitations } = model;
+  const { entry, windowLabel, bottomLine, keyFindings, contrary, limitations } = model;
+  const frozenDate = model.frozenDate?.replace(/\bSept\b/u, "Sep");
   if (entry.output.parseError) {
     return (
       <section aria-labelledby="news-title" className="grid min-w-0 gap-4">
@@ -395,7 +404,7 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
             Issuer news
           </h2>
           {windowLabel && (
-            <Badge size="md" color="brand">
+            <Badge size="md" color="brand" className="rounded-ds-xs">
               {windowLabel}
             </Badge>
           )}
@@ -426,69 +435,68 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
       </div>
 
       <Bento>
-        <Tile
-          span={8}
-          label="Bottom line"
-          title="Bottom line"
-          kicker={
-            [windowLabel, frozenDate ? `Frozen as of ${frozenDate}` : null]
-              .filter(Boolean)
-              .join(" · ") || undefined
-          }
-        >
-          {bottomLine.length > 0 ? (
-            <div className="grid min-w-0 gap-3">
-              {bottomLine.map((block, index) => (
-                <PassageItem
-                  key={block.line}
-                  block={block}
-                  run={run}
-                  entry={entry}
-                  name={
-                    index === 0 ? "the news bottom line" : `news bottom line ${String(index + 1)}`
-                  }
-                  emphasized={index === 0}
-                />
-              ))}
-            </div>
-          ) : (
-            <GapNote>No bottom line was recorded for Issuer news.</GapNote>
-          )}
-        </Tile>
+        <div className="flex min-w-0 flex-col gap-4 lg:col-span-8">
+          <Tile span={12} label="Bottom line" title="Bottom line">
+            {bottomLine.length > 0 ? (
+              <div className="grid min-w-0 gap-3">
+                {bottomLine.map((block, index) => (
+                  <PassageItem
+                    key={block.line}
+                    block={block}
+                    run={run}
+                    entry={entry}
+                    name={
+                      index === 0 ? "the news bottom line" : `news bottom line ${String(index + 1)}`
+                    }
+                    emphasized={index === 0}
+                  />
+                ))}
+              </div>
+            ) : (
+              <GapNote>No bottom line was recorded for Issuer news.</GapNote>
+            )}
+          </Tile>
 
-        <Tile span={4} label="Source coverage and gaps" title="Source coverage & gaps" head="small">
+          <Tile span={12} label="Key findings" title="Key findings" head="small">
+            {keyFindings.length > 0 ? (
+              <ol
+                className="m-0 flex min-w-0 list-none flex-col gap-2 p-0"
+                aria-label="Key findings"
+              >
+                {keyFindings.map((block, index) => (
+                  <li key={block.line} className="flex min-w-0 items-start gap-3 py-2">
+                    <span className="font-mono text-small font-medium text-text-link tabular-nums">
+                      {String(index + 1)}.
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <PassageItem
+                        block={block}
+                        run={run}
+                        entry={entry}
+                        name={`news key finding ${String(index + 1)}`}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <GapNote>No key findings were recorded for Issuer news.</GapNote>
+            )}
+          </Tile>
+        </div>
+
+        <Tile
+          span={4}
+          label="Source coverage and gaps"
+          title="Source coverage & gaps"
+          head="small"
+          className="self-start"
+        >
           <CoverageList run={run} entry={entry} lanes={model.coverage} gaps={model.gaps} />
         </Tile>
 
-        <Tile span={7} label="Key findings" title="Key findings" head="small">
-          {keyFindings.length > 0 ? (
-            <ol className="m-0 flex min-w-0 list-none flex-col gap-2 p-0" aria-label="Key findings">
-              {keyFindings.map((block, index) => (
-                <li
-                  key={block.line}
-                  className="flex min-w-0 items-start gap-3 rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2"
-                >
-                  <span className="font-mono text-small font-medium text-text-link tabular-nums">
-                    {String(index + 1)}.
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <PassageItem
-                      block={block}
-                      run={run}
-                      entry={entry}
-                      name={`news key finding ${String(index + 1)}`}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <GapNote>No key findings were recorded for Issuer news.</GapNote>
-          )}
-        </Tile>
-
         <Tile
-          span={5}
+          span={12}
           label="Contrary evidence and what would change the view"
           title="Contrary evidence & what would change the view"
           head="small"

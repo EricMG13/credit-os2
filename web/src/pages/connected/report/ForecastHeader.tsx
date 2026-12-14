@@ -2,6 +2,7 @@ import { Button } from "@/components/base/buttons/button";
 import { StatsStrip, type Stat } from "@/components/kit/StatsStrip";
 import { ToggleChips } from "@/components/kit/ToggleChips";
 import { displayNumber } from "@/utils/displayNumber";
+import { periodLabel } from "@/utils/periodLabel";
 import { ArrowRight } from "@untitledui/icons";
 import type { ReactNode } from "react";
 import { moduleName } from "../api";
@@ -28,7 +29,6 @@ import {
   type MeasureRead,
   drawnGapReason,
 } from "./forecastData";
-import { gapLine } from "./gapLine";
 import { caseRationale } from "./caseRationale";
 import { ModuleGap } from "./ForecastGaps";
 import { blockedReason, moduleSource } from "./overview/figureData";
@@ -121,15 +121,15 @@ export function CaseFigure({
         aria-describedby="forecast-case-measure"
         className="flex flex-wrap items-baseline gap-x-3 gap-y-1"
       >
-        <dt id="forecast-case-measure" className="text-caption text-text-tertiary">
-          {`Cash proxy, ${name} · ${unitLabel(units)}`}
+        <dt id="forecast-case-measure" className="text-caption text-text-small-strong">
+          {[`Cash proxy, ${name}`, unitLabel(units)].filter(Boolean).join(" · ")}
         </dt>
         <dd className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="font-mono text-small font-medium text-text-primary tabular-nums">
             {display || "n.a."}
           </span>
           {period && (
-            <span className="text-caption text-text-secondary">
+            <span className="text-caption text-text-small-strong">
               {period}
               {periodStart && periodEnd ? ` · ${periodStart} to ${periodEnd}` : ""}
             </span>
@@ -146,17 +146,17 @@ export function CaseFigure({
         </dd>
       </dl>
       {showDescription && (
-        <p className="max-w-prose text-caption text-text-secondary">
+        <p className="max-w-prose text-caption text-text-small-strong">
           {described || "Case description not recorded."}
         </p>
       )}
       {why && (
-        <p className="max-w-prose text-caption text-text-secondary">
+        <p className="max-w-prose text-caption text-text-small-strong">
           {cites(why) ? CASE_NOTE_IN_EVIDENCE : why}
         </p>
       )}
       {notice && (
-        <p role="status" className="max-w-prose text-caption text-text-secondary">
+        <p role="status" className="max-w-prose text-caption text-text-small-strong">
           {notice}
         </p>
       )}
@@ -203,10 +203,10 @@ function BottomLine({
     <div className="grid min-w-0 gap-2">
       <div data-trace-item className="flex items-start justify-between gap-3">
         <div className="grid min-w-0 gap-2">
-          <p className="max-w-prose text-h3 font-medium text-pretty text-text-primary lg:text-h1">
+          <p className="max-w-[68ch] text-h3 font-medium text-pretty text-text-primary lg:text-h1">
             {headline}
           </p>
-          {body && <p className="reading-copy max-w-prose text-body text-text-secondary">{body}</p>}
+          {body && <p className="reading-copy max-w-prose text-body [--cs-measure:68ch]">{body}</p>}
         </div>
         <PublishedSource
           href={evidencePath(folder, found.entry, first.line)}
@@ -223,7 +223,7 @@ function BottomLine({
           line && (
             <p
               key={passage.line}
-              className="reading-copy max-w-prose text-body text-text-secondary"
+              className="reading-copy max-w-prose text-body [--cs-measure:68ch]"
             >
               {line}
             </p>
@@ -244,7 +244,7 @@ const PARTS = [
 ] as const;
 
 const PART_LINK =
-  "min-h-8 cursor-pointer rounded-ds-sm px-2 text-small font-medium text-text-secondary outline-focus-ring transition-colors duration-100 ease-linear hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
+  "min-h-8 cursor-pointer rounded-ds-sm px-2 text-small font-medium text-text-small-strong outline-focus-ring transition-colors duration-100 ease-linear hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
 
 /** Brings a tile to the top and puts the keyboard inside it: its first control takes focus. */
 function showPart(region: string) {
@@ -318,7 +318,7 @@ export function ForecastHeader({
         <div className="flex min-w-0 flex-col gap-1">
           {/* One step above the tile titles under it, so the page title reads as the page's. */}
           <h2 className="text-h3 font-medium text-balance text-text-primary">Forecast</h2>
-          <p className="max-w-prose text-small text-text-secondary">
+          <p className="max-w-prose text-small text-text-small-strong">
             {run.issuerHeading || run.issuer}
             {preview && " · Test preview"}
             {hasModel
@@ -329,7 +329,6 @@ export function ForecastHeader({
                   ? " · No published forward model"
                   : " · No forward model in this run"}
           </p>
-          {hasModel && <PageIndex />}
         </div>
         <div className="flex min-w-0 flex-col items-start gap-3 lg:max-w-[60%] lg:items-end">
           {(cases.length >= 2 || state !== undefined) && (
@@ -368,6 +367,7 @@ export function ForecastHeader({
         withheld={!hasModel && Boolean(run.forecastWithheld)}
       />
       {children}
+      {hasModel && <PageIndex />}
       {/* The basis, stated once: each fact on the line with its label, so the row is one line
           where the facts fit and the lead chart sits higher on the first screen. */}
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
@@ -377,7 +377,7 @@ export function ForecastHeader({
             ...(state ? [{ label: "Module", value: `${module}, ${state.toLowerCase()}` }] : []),
           ].map((item) => (
             <div key={item.label} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <dt className="text-caption text-text-tertiary">{item.label}</dt>
+              <dt className="text-caption text-text-small-strong">{item.label}</dt>
               <dd className="text-small wrap-anywhere text-text-primary">{item.value}</dd>
             </div>
           ))}
@@ -440,7 +440,7 @@ function selection(
     value: statMultiple(first),
     trace: trace(first),
     mark: (
-      <span className="grid gap-0.5 text-caption text-text-secondary">
+      <span className="grid gap-0.5 text-caption text-text-small-strong">
         <span>{periodList(picked.cells.map(({ period }) => period))}</span>
         {missing.map((words) => (
           <span key={words}>{words}</span>
@@ -477,6 +477,16 @@ function fundingStat(view: ReportView, folder: string): Stat {
         figure.text.trim(),
       ));
   const shown = missingMarker ? null : displayNumber(figure.text, gap.unit);
+  const horizon = gap.horizon;
+  const span = /^(year|month|quarter)s?:\s*(\d+(?:\.\d+)?)$/iu.exec(horizon ?? "");
+  const horizonLabel =
+    span?.[1] && span[2]
+      ? `${span[2]}-${span[1].toLowerCase()} horizon`
+      : horizon
+        ? periodLabel(horizon, { kind: "event" })
+        : "Horizon not stated";
+  const qualifier = !/^Amount(?:\s*\([^)]*\))?$/iu.test(figure.header) && figure.header;
+  const unitMissing = !gap.unit && !gap.unitInFigure && "Unit not stated";
   return {
     label,
     // A figure as written, plain or not; only a row that states none is the gap state.
@@ -492,8 +502,8 @@ function fundingStat(view: ReportView, folder: string): Stat {
       </PublishedSource>
     ),
     mark: (
-      <span className="text-caption text-text-secondary">
-        {[gapLine(gap), figure.header].filter(Boolean).join(" · ")}
+      <span className="text-caption text-text-small-strong">
+        {[gap.name, qualifier, horizonLabel, unitMissing].filter(Boolean).join(" · ")}
       </span>
     ),
   };
@@ -576,7 +586,7 @@ export function ForecastStats({
     // The basis line sits inside the strip's tile: the strip's own frame is the tile's.
     <div className="flex min-w-0 flex-col overflow-hidden rounded-ds-lg border border-border-subtle bg-surface-card lg:col-span-12 [&>dl]:rounded-none [&>dl]:border-0">
       <StatsStrip label="Forecast figures" stats={stats} />
-      <p className="max-w-prose border-t border-border-hairline px-4 py-2 text-caption text-text-secondary sm:px-5">
+      <p className="border-t border-border-hairline px-4 py-2 text-caption text-text-small-strong sm:px-5">
         {basis}
       </p>
     </div>

@@ -5,6 +5,8 @@ export interface Stat {
   label: string;
   /** The current value as the module wrote it, unit included. Null draws the gap state. */
   value: string | null;
+  /** A semantic ink token for a value, when its label already states that meaning. */
+  valueClassName?: string;
   /** Why the value is absent; shown in place of it. */
   gap?: string;
   /** The prior value with its period, as written: "3.75x in FY2023". */
@@ -38,7 +40,7 @@ export function StatsStrip({ label, stats }: { label: string; stats: readonly St
           data-trace-item={stat.trace ? true : undefined}
           className="-mt-px -ml-px flex min-w-0 flex-col gap-1.5 border-t border-l border-border-hairline p-4 sm:p-5"
         >
-          <dt className="flex items-start justify-between gap-2 text-caption text-text-tertiary">
+          <dt className="flex items-start justify-between gap-2 text-caption text-text-small-strong">
             {stat.label}
             {stat.trace}
           </dt>
@@ -46,12 +48,17 @@ export function StatsStrip({ label, stats }: { label: string; stats: readonly St
             {stat.value === null ? (
               <span className="text-small text-gap-text">{stat.gap ?? "Not supplied"}</span>
             ) : (
-              <span className="font-mono text-h3 font-medium wrap-anywhere text-text-primary tabular-nums">
+              <span
+                className={cx(
+                  "font-mono text-h2 font-medium wrap-anywhere text-text-primary tabular-nums",
+                  stat.valueClassName,
+                )}
+              >
                 {stat.value}
               </span>
             )}
             {(stat.delta ?? stat.prior) !== undefined && (
-              <span className="text-caption text-text-secondary">
+              <span className="text-caption text-text-small-strong">
                 {stat.delta !== undefined && (
                   <span className={cx("font-mono tabular-nums", stat.tone && TONE[stat.tone])}>
                     {stat.delta}

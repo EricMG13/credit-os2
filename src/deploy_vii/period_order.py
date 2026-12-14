@@ -54,7 +54,7 @@ _CLASS_WORDS: tuple[tuple[PeriodClass, re.Pattern[str]], ...] = (
         ),
     ),
     (PeriodClass.PF, re.compile(r"(?<![A-Z])(?:PF|PRO[ -]?FORMA)(?![A-Z])")),
-    (PeriodClass.LTM, re.compile(r"(?<![A-Z])(?:LTM|TTM)(?![A-Z])")),
+    (PeriodClass.LTM, re.compile(r"(?<![A-Z])(?:PRIOR[ -]+)?(?:LTM|TTM)(?![A-Z])")),
     (PeriodClass.YTD, re.compile(r"(?<![A-Z])(?:PYTD|YTD)(?![A-Z])")),
 )
 _NEXT_TWELVE = re.compile(r"(?<![A-Z])NTM(?![A-Z])")

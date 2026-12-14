@@ -23,9 +23,9 @@ const cases = JSON.parse(
 const self = (label: string) => label;
 
 it("reads every kind of case from the shared table", () => {
-  expect(cases.labels).toHaveLength(82);
+  expect(cases.labels).toHaveLength(83);
   expect(cases.unparseable).toHaveLength(52);
-  expect(cases.orders).toHaveLength(14);
+  expect(cases.orders).toHaveLength(15);
 });
 
 describe("parsePeriod", () => {

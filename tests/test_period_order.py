@@ -29,9 +29,9 @@ CASES: dict[str, Any] = json.loads(
 
 
 def test_the_shared_table_has_every_kind_of_case() -> None:
-    assert len(CASES["labels"]) == 82
+    assert len(CASES["labels"]) == 83
     assert len(CASES["unparseable"]) == 52
-    assert len(CASES["orders"]) == 14
+    assert len(CASES["orders"]) == 15
 
 
 @pytest.mark.parametrize("case", CASES["labels"], ids=lambda case: repr(case["label"]))

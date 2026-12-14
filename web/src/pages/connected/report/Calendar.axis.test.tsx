@@ -108,15 +108,15 @@ it.each([undefined, null, "2027-02-30", "15/01/2027", "2027-1-5"])(
   },
 );
 
-it("orders the lanes Historical, Scheduled, Scenario, User reminder", () => {
+it("puts Scheduled first, followed by Historical, Scenario and User reminder", () => {
   draw();
   const lanes = screen
     .getAllByRole("group")
     .map((group) => group.getAttribute("aria-label") ?? "")
     .filter((name) => name.endsWith(" lane"));
   expect(lanes).toEqual([
-    "Historical lane",
     "Scheduled lane",
+    "Historical lane",
     "Scenario lane",
     "User reminder lane",
   ]);

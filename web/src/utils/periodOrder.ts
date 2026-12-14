@@ -32,7 +32,7 @@ const CLASS_WORDS: readonly (readonly [PeriodClass, RegExp])[] = [
     /(?<![A-Z])(?:NTM|FORECAST|PROJECTED|PROJECTION|PROJ|BUDGET|GUIDANCE|OUTLOOK|ESTIMATED|ESTIMATE|EST|PLAN|TARGET)(?![A-Z])/g,
   ],
   ["pf", /(?<![A-Z])(?:PF|PRO[ -]?FORMA)(?![A-Z])/g],
-  ["ltm", /(?<![A-Z])(?:LTM|TTM)(?![A-Z])/g],
+  ["ltm", /(?<![A-Z])(?:PRIOR[ -]+)?(?:LTM|TTM)(?![A-Z])/g],
   ["ytd", /(?<![A-Z])(?:PYTD|YTD)(?![A-Z])/g],
 ];
 const COUNT = /(?<![0-9A-Z])([369])M(?![A-Z])/;
