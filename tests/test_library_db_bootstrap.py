@@ -7,10 +7,11 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sqlite3
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -204,6 +205,87 @@ def test_legacy_file_triggers_live_bootstrap_without_run_directories(
         assert get(_Client(server), "/connected/library")["catalogue"]["real"] == []
         assert db.is_file()
     assert not (library / "data.js").exists()
+
+
+def _seed_populated_legacy_without_db(layout: Layout) -> tuple[Path, Path]:
+    retained_run(layout)
+    update_library.update_library(layout.engine, write_legacy_data_js=True)
+    library = layout.engine / "library"
+    db = library_store.db_path(library)
+    db.unlink()
+    assert (library / "data.js").is_file()
+    return library, db
+
+
+def test_populated_legacy_bootstraps_and_removes_stale_data_js_when_runs_emptied(
+    workspace: tuple[Layout, Path],
+) -> None:
+    layout, web = workspace
+    library, db = _seed_populated_legacy_without_db(layout)
+    shutil.rmtree(layout.runs)
+    layout.runs.mkdir()
+
+    with serving(layout, web) as server:
+        assert db.is_file()
+        assert not (library / "data.js").exists()
+        assert get(_Client(server), "/connected/library")["catalogue"]["real"] == []
+    with closing(library_store.open_db(library, read_only=True)) as conn:
+        assert library_store.list_run_folders(conn) == []
+
+
+def test_populated_legacy_bootstraps_and_excludes_symlinked_run_folder(
+    workspace: tuple[Layout, Path], tmp_path: Path
+) -> None:
+    layout, web = workspace
+    library, db = _seed_populated_legacy_without_db(layout)
+    outside = tmp_path / FOLDER
+    shutil.move(str(layout.runs / FOLDER), str(outside))
+    (layout.runs / FOLDER).symlink_to(outside, target_is_directory=True)
+
+    with serving(layout, web) as server:
+        assert db.is_file()
+        assert not (library / "data.js").exists()
+        assert get(_Client(server), "/connected/library")["catalogue"]["real"] == []
+    with closing(library_store.open_db(library, read_only=True)) as conn:
+        assert library_store.list_run_folders(conn) == []
+        excluded = json.loads(library_store.read_meta(conn)["excluded_json"])
+    assert any(folder == FOLDER for folder, _ in excluded)
+
+
+def test_deeply_nested_legacy_data_js_upgrades_without_parsing_or_pinning_cache(
+    workspace: tuple[Layout, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(admission, "_kept", None)
+    layout, web = workspace
+    retained_run(layout)
+    library = layout.engine / "library"
+    library.mkdir(parents=True, exist_ok=True)
+    deep = '{"a":' * 2000 + "0" + "}" * 2000
+    (library / "data.js").write_text(f"window.CREDIT_OS_DATA={deep};", encoding="utf-8")
+    db = library_store.db_path(library)
+    assert not db.exists()
+
+    with serving(layout, web) as server:
+        assert db.is_file()
+        assert not (library / "data.js").exists()
+        assert admission._kept is None
+        cards = get(_Client(server), "/connected/library")
+        assert [run["id"] for run in cards["catalogue"]["real"]] == [FOLDER]
+    assert admission._kept is None
+
+
+def test_hidden_dot_directory_in_empty_workspace_does_not_bootstrap(
+    workspace: tuple[Layout, Path],
+) -> None:
+    layout, web = workspace
+    hidden = layout.runs / ".hidden"
+    hidden.mkdir(parents=True)
+    (hidden / "workflow.json").write_text(json.dumps({"run_id": "hidden"}), encoding="utf-8")
+
+    with serving(layout, web) as server:
+        assert _Client(server).send("GET", "/connected/library")[:2] == (200, None)
+        assert not library_store.db_path(layout.engine / "library").exists()
+        assert not (layout.engine / "library").exists()
 
 
 @pytest.mark.parametrize("failure", [PermissionError, sqlite3.OperationalError])

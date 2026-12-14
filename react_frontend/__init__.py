@@ -1358,13 +1358,35 @@ def _hosted_signal(
         yield host
 
 
+def _has_bootstrap_runs(runs_dir: Path) -> bool:
+    """True when runs_dir exists and is a link/non-dir or holds any non-dot entry."""
+    if not os.path.lexists(runs_dir):
+        return False
+    if runs_dir.is_symlink() or runs_dir.is_junction() or not runs_dir.is_dir():
+        return True
+    with os.scandir(runs_dir) as entries:
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            try:
+                if (
+                    entry.is_symlink()
+                    or Path(entry.path).is_junction()
+                    or entry.is_dir(follow_symlinks=False)
+                ):
+                    return True
+            except FileNotFoundError:
+                continue
+    return False
+
+
 def _bootstrap_library(layout: Layout, *, preview: bool) -> None:
     """Reverify retained runs once on live startup when SQLite has yet to be published."""
     if preview or admission.has_library_db(layout):
         return
     try:
         legacy = layout.engine / "library" / "data.js"
-        if legacy.exists() or any(run.is_dir() for run in layout.runs.iterdir()):
+        if os.path.lexists(legacy) or _has_bootstrap_runs(layout.runs):
             update_library.update_library(layout.engine)
     except (Refused, OSError, sqlite3.OperationalError) as error:
         # Startup can continue with the existing read-only legacy fallback after a refusal.

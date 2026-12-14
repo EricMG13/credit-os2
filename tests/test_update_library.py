@@ -50,10 +50,75 @@ def tree(folder: Path) -> dict[str, bytes]:
     }
 
 
+def _db_payload_run(row: dict, payload: dict) -> dict:
+    summary = json.loads(row["run_summary_json"])
+    run = payload["run"]
+    if "issuerKey" in summary and summary["issuerKey"] != row["folder"]:
+        run["issuerKey"] = summary["issuerKey"]
+    for field in ("issuerHeading", "issuerTerms", "revisions"):
+        if field in summary:
+            run[field] = summary[field]
+    return run
+
+
+def _db_snapshot_of(library_dir: Path) -> dict:
+    with closing(library_store.open_db(library_dir, read_only=True)) as db:
+        db.execute("BEGIN")
+        meta = library_store.read_meta(db)
+        rows = library_store.list_runs(db)
+        if run_order := json.loads(meta.get("run_order_json", "[]")):
+            order_map = {key: i for i, key in enumerate(run_order)}
+            rows.sort(key=lambda row: order_map.get(row["run_key"], len(order_map)))
+        catalogue = list(json.loads(meta.get("unshown_catalogue_json", "[]")))
+        payloads, records = [], {}
+        for row in rows:
+            payload = library_store.get_run_payload(db, row["folder"])
+            assert payload is not None
+            catalogue.append(json.loads(row["catalogue_json"]))
+            records[row["run_key"]] = _db_payload_run(row, payload)
+            payloads.append(payload)
+    catalogue.sort(key=lambda entry: entry["id"])
+    catalogue.sort(key=lambda entry: entry.get("date") or "", reverse=True)
+    catalogue.sort(key=lambda entry: entry.get("name") or "")
+    issues = json.loads(meta["issues_json"])
+    catalogue_meta = json.loads(meta.get("catalogue_meta_json", meta.get("catalogue_json", "{}")))
+    if (built_at := meta.get("catalogue_built_at")) is not None:
+        catalogue_meta.setdefault("built_at", built_at)
+    snapshot = {
+        "catalogue": {
+            "illustrative": [],
+            "issues": [],
+            "live": False,
+            "policy_locked": False,
+            **catalogue_meta,
+            "real": catalogue,
+            "sources": json.loads(meta["catalogue_sources_json"]),
+        },
+        "workspace": {
+            "runs": records,
+            "outputs": {k: v for item in payloads for k, v in item["outputs"].items()},
+            "handoffs": {k: v for item in payloads for k, v in item["handoffs"].items()},
+            "inputs": {k: v for item in payloads for k, v in item["inputs"].items()},
+            "pins": json.loads(meta["pins_json"]),
+            "models": json.loads(meta["models_json"]),
+            "visuals": json.loads(meta["visuals_json"]),
+            "issues": json.loads(meta.get("workspace_issues_json", meta["issues_json"])),
+        },
+        "activity": {"excluded": json.loads(meta["excluded_json"]), "issues": issues},
+        "chips": {k: v for item in payloads for k, v in item["chips"].items()},
+    }
+    if (preview := json.loads(meta["preview_json"])) is not None:
+        snapshot["preview"] = preview
+    return snapshot
+
+
 def data_of(workspace: Path) -> dict:
-    text = (workspace / "library/data.js").read_text(encoding="utf-8")
-    assert text.startswith(PREFIX) and text.rstrip().endswith(";")
-    return json.loads(text.removeprefix(PREFIX).rstrip().removesuffix(";"))
+    legacy = workspace / "library/data.js"
+    if legacy.is_file():
+        text = legacy.read_text(encoding="utf-8")
+        assert text.startswith(PREFIX) and text.rstrip().endswith(";")
+        return json.loads(text.removeprefix(PREFIX).rstrip().removesuffix(";"))
+    return _db_snapshot_of(workspace / "library")
 
 
 def strings(value):
