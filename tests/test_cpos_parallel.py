@@ -784,9 +784,10 @@ def test_an_interrupt_halts_the_modules_in_flight_and_waits_for_their_threads(ca
 
 
 def test_a_halt_has_one_reason_and_a_plain_failure_sets_none():
-    """Only the launch's end, an interrupt, an observer's stop and a revocation halt the modules
-    in flight, each with its reason, the first kept. A plain failure halts nobody: a module that
-    reads the failed one never starts, and the others finish and are accepted (R5)."""
+    """Only the launch's end, an interrupt, an observer's stop, a budget stop and a revocation
+    halt the modules in flight, each with its reason, the first kept. A plain failure halts
+    nobody: a module that reads the failed one never starts, and the others finish and are
+    accepted (R5)."""
     from deploy_workflow.owners.cpos import _Board
 
     ordered = ("CP-0", "CP-1", "CP-1A", "CP-2A")
@@ -3492,6 +3493,45 @@ def test_a_revocation_reported_between_the_check_and_the_acceptance_leaves_the_m
         )
     assert "CP-1A" not in case.events("between-check-and-accept", A)
     assert "CP-1A" not in observed
+
+
+def test_the_failures_are_read_and_the_module_accepted_in_one_hold_of_the_board(case, monkeypatch):
+    """``_land`` reads the failures and accepts the module in a single hold of the board, so a
+    module's thread cannot report in between. The board's lock is the only thing a report needs
+    to get in, so the order of what the scheduler does with it is the proof: the last failures
+    read before CP-1A's acceptance is made with the lock held by the scheduler, and the lock
+    is not released before the acceptance (a log of the scheduler's own calls, no timing)."""
+    log: list[tuple] = []
+    note, accept, leave = (
+        cpos._ModuleLoop._note_failures,
+        cpos._Board.accept,
+        cpos._Board.__exit__,
+    )
+
+    def noted(self, board):
+        log.append(("note", board._changed._is_owned()))
+        return note(self, board)
+
+    def accepted(self, module_id, raw):
+        log.append(("accept", module_id, self._changed._is_owned()))
+        return accept(self, module_id, raw)
+
+    def left(self, *exc):
+        log.append(("release",))
+        return leave(self, *exc)
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_note_failures", noted)
+    monkeypatch.setattr(cpos._Board, "accept", accepted)
+    monkeypatch.setattr(cpos._Board, "__exit__", left)
+    with _Held(case, "CP-1") as held:
+        case.run(
+            "one-hold",
+            held,
+            None,
+            on_handoff=lambda t, _raw: held.open() if t.module_id == "CP-1A" else None,
+        )
+    at = log.index(("accept", "CP-1A", True))
+    assert log[at - 1] == ("note", True)
 
 
 def test_a_module_that_reports_a_plain_error_and_then_the_stop_of_the_ledger_is_the_stop(case):

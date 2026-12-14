@@ -1293,7 +1293,8 @@ class _ModuleLoop:
                     direct.add(mod)
         self._check_historical_revocation(direct)
         if not direct:
-            direct = {mod for mod, admitted in [*snap.items(), *running.items()] if admitted.items}
+            everything = [*snap.items(), *sent, *running.items()]
+            direct = {mod for mod, admitted in everything if admitted.items}
         return {
             mod
             for mod in self.ordered
@@ -1396,7 +1397,8 @@ class _ModuleLoop:
             # the module's own admitted set first, what it admitted while running included: a
             # revoked module fails with the revocation, not with the halt it caused
             own = admitted.union(self._admitted_while_running(module_id))
-            verify_admitted_signal(own, self.signal_authority_verifier)
+            if own.items:
+                verify_admitted_signal(own, self.signal_authority_verifier)
             proceed()
 
         task = HandoffTask(
@@ -1486,8 +1488,9 @@ class _ModuleLoop:
         """Up to ``width`` modules at once, None for no limit (the class's rule). Once a module
         in flight has failed, nothing more starts: its thread reports the failure as it happens
         (``HandoffTask.failed``), before it drains its session. Modules already in flight end on
-        their own and are accepted, unless the failure is a revocation (``_Board.report``). Then
-        one failure is raised (``_cause``).
+        their own and are accepted, unless the failure is a revocation (``_Board.report``). A
+        budget stop halts the modules in flight as the other stops do. Then one failure is
+        raised (``_cause``).
 
         An interrupt stops new work and joins the workers. A second interrupt ends the join
         and propagates to the caller. A paid Copilot launch still runs bounded adapter cleanup.
