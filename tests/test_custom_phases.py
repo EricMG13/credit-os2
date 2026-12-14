@@ -176,8 +176,9 @@ def test_structural_phase_evidence_checks_match_the_handoff_scope(tmp_path: Path
     ("module", "phase", "restored", "still_cut"),
     [
         ("CP-2A", "CP-2B", ("T5.1", "T5.2", "T5.3", "T5.4"), ("T5.6", "T2B.3")),
-        ("CP-3", "CP-3A", ("T3B.2", "T3B.8", "T3B.11"), ("T3C.1", "T3.4")),
-        ("CP-3", "CP-3B", ("T3C.1", "T3C.9"), ("T3B.2", "T3.4")),
+        # S5 (QA root cause, D656/D861): T3.4 is restored to CP-3's core scope
+        ("CP-3", "CP-3A", ("T3B.2", "T3B.8", "T3B.11"), ("T3C.1",)),
+        ("CP-3", "CP-3B", ("T3C.1", "T3C.9"), ("T3B.2",)),
         ("CP-5", "CP-5A", ("T5.1", "T5.6", "T5.9"), ("T5B.4", "T5B.8")),
     ],
 )

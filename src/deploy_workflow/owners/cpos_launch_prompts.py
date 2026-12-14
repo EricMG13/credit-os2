@@ -116,6 +116,18 @@ APPENDIX_HEADING_NOTE = (
     "`## Findings`: write the appendix heading as a `###` heading there, after `### Limitations`; "
     "the other required `###` headings stay `###` and are not nested under it.\n\n"
 )
+H2_RULE = (
+    "H2 headings: this handoff's H2 headings are exactly `## Request`, `## Sources`, "
+    "`## Findings`, `## Calculations`, `## Gaps` and `## Next module`, once each and in that "
+    "order; every other heading is `###` or deeper. Where the method below names other H2 "
+    "sections, such as `## Analysis` or `## Audit Summary`, write that content as `###` "
+    "subsections of these six.\n\n"
+)
+BASIS = (
+    "Basis rule: every ratio or threshold names its EBITDA basis (reported, issuer-defined, or "
+    "the agreement's defined term), gross or net, and its date basis; a comparison with a "
+    "covenant level uses the agreement's basis or states that it cannot.\n\n"
+)
 DATA_PASSAGE = (
     "Reader passage. The reader is a portfolio manager or credit committee member who has not "
     "read the source documents. Open `## Findings` with `### Bottom line`: one or two "
@@ -284,7 +296,8 @@ PRESENCE_RULE = (
     "Write every other register the method requires under a heading that starts with its id or a "
     "`<!-- table-id: -->` tag that carries it; one with nothing to report has one row "
     "`Not supplied: <reason>`, never left out; a module that stops at its gate states "
-    "`module_status: Blocked` in the front matter and writes the gate register only.\n\n"
+    "`module_status: Blocked` in the front matter and writes the gate register only, even if the "
+    "register scope below cuts it.\n\n"
 )
 # CP-5 only: it audits the other modules' handoffs. The first line is the marker the tests look for;
 # `{lines}` is one `- <module>: <registers>` line per upstream module that has a scope section.

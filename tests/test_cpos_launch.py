@@ -1998,20 +1998,31 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # deep_credit_assessment and distressed_restructuring and +526 to lite_credit_assessment; only
 # lite_credit_assessment exceeds its prior ceiling (+523) and rises to 697,746, while the other
 # ten ceilings hold unchanged.
+# 2026-12-13 (QA root cause S5, D673/D855): measured final budgets (base 7a2b7919f).
+# credit_screening: 361,992 to 364,395 (+2,403).
+# lite_credit_assessment: 725,346 to 727,347 (+2,001).
+# credit_snapshot: 1,677,996 to 1,677,787 (-209).
+# covenant_refinancing: 1,176,031 to 1,174,500 (-1,531).
+# distressed_restructuring: 1,210,790 to 1,209,580 (-1,210).
+# earnings_update: 687,859 to 690,951 (+3,092).
+# portfolio_decision: 967,599 to 970,892 (+3,293).
+# relative_value: 1,108,520 to 1,113,058 (+4,538).
+# short_snapshot: 166,592 to 167,977 (+1,385).
+# Deep and custom retain their ceilings.
 INSTRUCTION_BUDGET = {
-    "credit_screening": 361_992,
+    "credit_screening": 364_395,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 725_346,
-    "credit_snapshot": 1_677_996,
-    "covenant_refinancing": 1_176_031,
-    "distressed_restructuring": 1_210_790,
-    "earnings_update": 687_859,
-    "portfolio_decision": 967_599,
-    "relative_value": 1_108_520,
-    "short_snapshot": 166_592,
+    "lite_credit_assessment": 727_347,
+    "credit_snapshot": 1_677_787,
+    "covenant_refinancing": 1_174_500,
+    "distressed_restructuring": 1_209_580,
+    "earnings_update": 690_951,
+    "portfolio_decision": 970_892,
+    "relative_value": 1_113_058,
+    "short_snapshot": 167_977,
 }
 
 
@@ -2768,8 +2779,9 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # escaping and table-id placement sentence to _VOICE_HEAD before METHOD_MARK. S2.3a adds Issuer
 # news (CP-NEWS) to the plain-name list in READER_METADATA_PIN before METHOD_MARK; the digest was
 # recomputed for both changes. The constant keeps its name.
+# S5 (QA root cause): instruction replacements, reader headings and scope guidance for CP-4.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "0e0548e83a7f27b58ac20d9669a412cbae2eae9728e4fc59d7758b285cd27433"
+    "a35198c3209cfd9388ec9fa9b99226ff904c329ec4a4c480d322f2a7362715ca"
 )
 
 
@@ -4197,33 +4209,36 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # The CP-1D rule now also distinguishes unknown all-gap bridge keys from known zero add-backs,
 # retains literal embedded Markdown characters, and lets blocked outputs stop before registers.
 # CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
+# S5 (QA root cause): scope restoration and sent heading, legal source and input corrections.
+# S5 (QA root cause): repin the sent reader headings and screening boundaries.
 METHOD_TEXT_SHA256_AT_1B41E65 = {
-    "CP-0": "b194264a0faa2d8fba237a77d1cf0511b9199c7d3079fd9b9f25127945d20cf1",
-    "CP-1": "58a9d83093b9932163d537073388e96e72659ec80004ff10a9aa91d7c6daeb5f",
-    "CP-1A": "cdbd3dc742241abb37518264f0f23c2e1619cd576199836362b9ca394f9d3ce0",
-    "CP-1B": "4f8197dbb3b3d9d2aef98ca81f4b27e31a7250b366b86508868e97d2c85927af",
-    "CP-1C": "e9592fe6f9b5b566bfb148ed40e4d7f507f6413a322118f0134ee6389ffef57b",
-    "CP-1D": "06610ed67c2d358d8cdedec0da0834db3234d53c896f4482a1daca2a9936e3a3",
-    "CP-2": "a48a963cb84e36d4e245960913fff8ff6ca773ca982a359cd37c032158447021",
-    "CP-2A": "c67a27440306bc6d0486e1d1dda676efae2bfb0ca86846e17d3402b3c417da73",
-    "CP-2D": "5e7749c6121a1e420aeaae7f726c15d982564e4a63c911e597de32e568785f40",
-    "CP-2E": "1c14598c39b5ae06bb072304dd288528754d0418b1892d1aad5ba298c0a291d6",
-    "CP-2G": "77e5dc8f2e53f9a97cd082211483dbc6f2418f32b0ab1ae0abaf24829a92fd2f",
-    "CP-2H": "3a5f0cba30e1fd7b306b573a87c55e6867941b2bd382ebebbf6030acce16159e",
-    "CP-3": "f7db1e96f000382e85fa14272081fcbe1df732e00deb74622a4fa64ac0f1169f",
-    "CP-3C": "4c3adc2d22459456b45b07e5580392822a9fc1191845faf9ee4407ffa3704308",
-    "CP-3D": "d7ee4567ac4928527caa916fba70688c300c753b9b0f6a3cb19a52535d513698",
-    "CP-4": "7e2313565c56bbc1c4fa7652a29a288818f5c44a8ea431cf5b057ce118037e42",
-    "CP-4C": "d6b1778ee2eda722e0f0238b5a946f9fee5af9c0981a81638801ae5a94e7c7ba",
+    "CP-0": "43c6ebde43d34b524f4db46aa08f2b9c14bab5ae77a0a565fd264a808c73030a",
+    "CP-1": "9f5aea9f9459063d9628f814fecbbde50ca7e8755a5c224c5609f42047c1b4ef",
+    "CP-1A": "7fb21812f7229b380dd18cbfa31dbc4d4ffae45bcc160f3e8cafd50ceec5f1d6",
+    "CP-1B": "eed7cacc00edf0a3b56ca19c9745ad4d8f14e22ef37cc0e4b556a21fcf4b7369",
+    "CP-1C": "3950adb023d4224920042d813907c84f7d435e6699ba4e421d9990cb1fea2cb5",
+    "CP-1D": "87b896a307a290af7b370f52e26ad73aebe68124246a7fcc097c3389a4c9179e",
+    "CP-2": "697c13156b44101daa26d01afac74cfb19b23416434703132c878ce66d22b4c4",
+    "CP-2A": "f171d550b5be3b66a23eabd0c2e68b3762e99e2fd6bbddcafeebe0ae97023c64",
+    "CP-2D": "f06906777b66517386f1f5ac9a175dca7464436f2143bee9cd826e1ced4c9239",
+    "CP-2E": "121f430b2f1c6d9b9f9bb5300ef288a8e33f7129b76bc7c34106581d9bebc844",
+    "CP-2G": "0aad0f37a09764a8f66f98a4997b253c1ba132ed05407179771379a6f6be8185",
+    "CP-2H": "e3a3aee1470a333244340965c3c0e43234323487035bcb4fad0f0dea27c20225",
+    "CP-3": "565b66de8ce6293b48c7d946c36cd97bf9ce805e58f37dd3762684bd8c71fdbd",
+    "CP-3C": "ca108970f167c5d8e60b5c0022dd20ee959c7170b393baa930fc6128ed0dd4d8",
+    # S5 (D874): the market comparison and T3E.7 cite CP-2H when supplied.
+    "CP-3D": "af2febf6d3438d61e2bd6193c1255d068fd634137b3349704bf63f4c7d8ac7f5",
+    "CP-4": "f70de651dc63ebd425f686d3289b5312a6f2876a8272b7e6b80b1148fcb77008",
+    "CP-4C": "d41121931804a4de30b5459c5f6c38792cc5b0657198aa5040ca5e0268e08415",
     # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
     # Twelve pins recomputed on 2026-11-28 (OD-01): CP-1A, CP-DR, CP-2A, CP-2E, CP-3, CP-5, CP-6,
     # and the five zero-cut modules CP-2H, CP-3C, CP-3D, CP-4, CP-4C.
-    "CP-5": "b87c5b08edcfc559a7b376814254bc88815be266850860beef51c229c553a505",
-    "CP-6": "e683ca6fb758c713c38c439c75d7178537352a8e5d13922484b55496eebe6770",
-    "CP-8": "212a91e186b9683c7a63a49b7f8b69f080763aa1f23a393d4d832735d5f09db9",
-    "CP-DR": "18ef3632a4be9a341ca6ae5657bcbc38b9f928ae6ccca5470b3564df606053ca",
-    "CP-NEWS": "6ee7a313b59f35ba678ac252b3881dffb8036421fb6d3e7c1018260a236ad961",
-    "CP-L10": "5b0e904dd62e1d1b341ec3d7d1717500d68ce1aee734b347e0dbbdfbe696b006",
+    "CP-5": "0e4258a5a487be067a61fac2dde5d507b43a92ca84cd49060ef84c3b46cb59ee",
+    "CP-6": "56d08f7482ccb84b2a35fadf8923a3dc889e0c0f69bd8ec4f98893283ff8857b",
+    "CP-8": "e7e94745b4298aea6e660613f531e2a610aede4af2107f32b0e215368bddc34c",
+    "CP-DR": "b3066b507d05d773cdcee86d3e423b4640b0c3a99ec7abc5a5b222109476bf26",
+    "CP-NEWS": "d2e1d45df50b5a9fc0632c0c89e715585ba52e8e823bdd91838e8d5274cde95a",
+    "CP-L10": "db3c4a085cd58e0ebe9b4f4293a1d6b10c9aec621d4727f67c55046a5c9b4a18",
 }
 
 
@@ -8744,7 +8759,7 @@ def test_the_forecast_instruction_sentences_say_what_python_does():  # whole-bra
 APPENDIX_RULE = (
     "Place all complete canonical registers below\n"
     "`### Analytical appendix — complete canonical registers` inside\n"
-    "`## Analysis`."
+    "`## Findings`."  # S5 (QA root cause): the sent canon uses the transport's heading.
 )
 
 
