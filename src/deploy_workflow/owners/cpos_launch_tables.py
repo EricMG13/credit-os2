@@ -2724,28 +2724,29 @@ def _legal_basket_issues(text: str, findings: str, rows: list[list[str]]) -> lis
     ]
     if len(names) != len(set(names)):
         issues.append("give each basket a distinct name")
-    no_basket = len(rows) == 1 and rows[0][0] == NO_ASSESSED_BASKET
+    gap_advice = (
+        f"use `{NO_ASSESSED_BASKET}` as the sole row with "
+        "`Not supplied: <reason>` in every other cell"
+    )
     if gaps_only:
+        no_basket = len(rows) == 1 and rows[0][0] == NO_ASSESSED_BASKET
         if not no_basket or not all(_stated_gap(cell) for cell in rows[0][1:]):
-            issues.append(f"use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps")
-    else:
-        labels = _legal_basket_names(findings)
-        offered = {label for label in labels if label and not label.startswith(NOT_SUPPLIED)}
-        for at, name in enumerate(stated):
-            if name in labels and rows[at][0] and not rows[at][0].startswith(NOT_SUPPLIED):
-                continue
-            used = {*names[:at], *names[at + 1 :], NO_ASSESSED_BASKET.casefold()}
-            choices = ", ".join(
-                label for label in sorted(offered) if " ".join(label.casefold().split()) not in used
-            )
-            if choices:
-                advice = f"Copy the exact supported `Basket / Test` label from T4C.5: {choices}"
-            elif len(rows) == 1:
-                advice = f"Use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps"
-            else:
-                advice = "Remove the row or first state its `Basket / Test` in T4C.5"
-            shown = f'"{name}"' if name else "unnamed basket"
-            issues.append(f"row {at + 1} ({shown}): `Basket` is absent from T4C.5. {advice}")
+            issues.append(gap_advice)
+        return issues
+    labels = _legal_basket_names(findings)
+    has_supported_row = False
+    for at, (name, row) in enumerate(zip(stated, rows, strict=True), 1):
+        if name in labels and row[0] and not row[0].startswith(NOT_SUPPLIED):
+            has_supported_row = True
+            continue
+        shown = f'"{name}"' if name else "unnamed basket"
+        issues.append(
+            f"row {at} ({shown}): use this basket's own `Basket / Test` label as T4C.5 states it, "
+            "each label once; never give it another basket's label. "
+            "If T4C.5 does not state this basket, state it there first or remove the row"
+        )
+    if rows and not has_supported_row:
+        issues.append(gap_advice)
     return issues
 
 
