@@ -389,10 +389,11 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
             "with (Instrument) and use rating (Instrument / Agency) for each agency column. "
             "Copy the row's Basis. Keep written gaps and precise digits. Required fields"
         )
-    units = "; ".join(f"{field} ({unit})" for field, unit in fields.items())
+    units = "; ".join(f"`{field}`: {unit}" for field, unit in fields.items())
     paragraph = (
         f"{coverage_pin(module)}. In Findings write one `### {COVERAGE_HEADING}` table headed "
-        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. "
+        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. Field holds only the name "
+        "before the colon, plus a bracketed suffix only where this paragraph asks for one. "
         f"{period_rule}"
         "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
         "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "
