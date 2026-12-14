@@ -74,3 +74,17 @@ def test_proc_descriptor_is_refused(tmp_path, monkeypatch):
     # On Linux /proc/self/fd/3 resolves to the open file inside the bundle.
     monkeypatch.setattr(Path, "resolve", lambda self: tmp_path / "a.md")
     assert not _allowed_absolute("/proc/self/fd/3", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--approved-preset-modules", "CP-1", "CP-8"],
+        ["--modules", "CP-1", "--approved-preset-modules", "CP-8"],
+    ],
+)
+def test_approved_preset_with_cp8_is_refused_naming_prior_none(extra):
+    from tools.host_codex_driver import _launcher_options
+
+    with pytest.raises(ValueError, match="--prior none"):
+        _launcher_options(["--config", "host", *extra])

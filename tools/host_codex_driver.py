@@ -1707,6 +1707,7 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     parser.add_argument("--context")  # Disambiguate abbreviations of --config.
     parser.add_argument("--config", action="append")
     parser.add_argument("--modules", nargs="+", default=[])
+    parser.add_argument("--approved-preset-modules", nargs="+", default=[])
     parser.add_argument("--out")
     parser.add_argument("--sources", type=Path)
     parser.add_argument("--live", action="store_true")
@@ -1714,7 +1715,7 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     options, _ = parser.parse_known_args(command)
     if options.config != ["host"] or options.live:
         raise ValueError("the driver requires a --config host launcher and refuses --live")
-    if "CP-8" in options.modules or any(prior != "none" for prior in options.prior):
+    if "CP-8" in (*options.modules, *options.approved_preset_modules) or any(prior != "none" for prior in options.prior):
         raise ValueError(CP8_REFUSAL)
     return options
 
