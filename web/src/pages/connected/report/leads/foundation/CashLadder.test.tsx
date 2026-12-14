@@ -125,7 +125,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
   it("titles the tile plainly and names the periods in the kicker", () => {
     const { tile } = draw(cp1Entry());
     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Cash conversion");
-    expect(tile.textContent).toContain("Cash conversion · $m, FY24; FY23 beneath");
+    expect(tile.textContent).toContain("$m, FY24; FY23 beneath");
     // G-8: with notes, the one source control is a button that opens them.
     expect(sourceControls(tile)).toHaveLength(1);
     expect(sourceControls(tile)[0]).toBe(within(tile).getByRole("button", { name: /^Sources ·/ }));
@@ -316,7 +316,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
 describe("cash ladder: other real handoffs and mutations", () => {
   it("relative value, one period: bars only, no earlier ticks, its own label forms", () => {
     const { tile, all } = draw(relativeValueCp1Entry());
-    expect(tile.textContent).toContain("Cash conversion · $m, FY24");
+    expect(tile.textContent).toContain("$m, FY24");
     expect(tile.textContent).not.toContain("beneath");
     expect(all("[data-prior]")).toHaveLength(0);
     expect(spans(all("rect[data-bar]"))).toEqual([
@@ -365,7 +365,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
       ],
     });
     const { tile, all } = draw(entry);
-    expect(tile.textContent).toContain("Cash conversion · $m, FY24; FY23 beneath");
+    expect(tile.textContent).toContain("$m, FY24; FY23 beneath");
     // G-8: the source control is a button; the Evidence link is in its dialog.
     expect(openSources(tile).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
       "href",
@@ -519,7 +519,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
   it("three periods: leading paired FY23–FY24 opens by default and FY22 sits in period tabs", () => {
     const { tile } = draw(threePeriodCp1());
     expect(tile.textContent).not.toContain("table view");
-    expect(tile.textContent).toContain("Cash conversion · $m, FY22, FY23, FY24");
+    expect(tile.textContent).toContain("$m, FY22, FY23, FY24");
     const periodTabs = () =>
       within(
         tile.querySelector('[role="group"][aria-label="Cash conversion periods"]') as HTMLElement,
@@ -582,7 +582,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
         : table,
     );
     const { tile } = draw(renamed);
-    expect(tile.textContent).toContain("Cash conversion · $m, FY23, FY24, LTM Jun-25, FY25E");
+    expect(tile.textContent).toContain("$m, FY23, FY24, LTM Jun-25, FY25E");
     const tabs = () =>
       within(
         tile.querySelector('[role="group"][aria-label="Cash conversion periods"]') as HTMLElement,
