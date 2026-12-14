@@ -20,6 +20,7 @@ import {
   type PublishedRun,
   type Snapshot,
 } from "../publishedReport";
+import { RunToggle, splitRunChoices, type RunChoice } from "./RunToggle";
 
 export type ModelCallStart = {
   started: string;
@@ -92,31 +93,37 @@ export function issuerRuns(snapshot: Snapshot, run: PublishedRun) {
   });
 }
 
-const caseDate = (run: PublishedRun) =>
-  run.asOf && reportDate(run.asOf) ? periodLabel(run.asOf, { kind: "as-of" }) : "";
+const runLabel = (pathway: string, date: string) =>
+  [pathway.replace(/ credit assessment$/u, "") || "Credit report", date]
+    .filter(Boolean)
+    .join(" · ");
 
-function runChoices(snapshot: Snapshot, run: PublishedRun) {
+function runChoices(snapshot: Snapshot, run: PublishedRun): RunChoice[] {
   return issuerRuns(snapshot, run).map(({ key, record, catalogue }) => {
     const pathway = runPathway(record, catalogue) || "Credit report";
-    const date = caseDate(record) || "As-of date not recorded";
-    const state = snapshot.preview ? "Test preview" : "Finished";
+    const asOf = record.asOf ? reportDate(record.asOf) : "";
+    const date = asOf ? periodLabel(asOf, { kind: "as-of" }) : "As-of date not recorded";
+    const publication = snapshot.preview ? "Test preview" : "Finished";
+    const state = record === run ? `${publication} · This run` : publication;
     return {
       key,
       folder: record.folder,
-      href: reportPath(record.folder),
+      href: `${reportPath(record.folder)}#overview`,
+      label: runLabel(pathway, date),
+      accessibleLabel: `${pathway}, ${date}, ${state}`,
       pathway,
       date,
-      state: record === run ? `${state} · This run` : state,
+      state,
     };
   });
 }
 
-function runMenuItems(choices: ReturnType<typeof runChoices>, comparing = false) {
-  return choices.map(({ key, href, pathway, date, state }) => (
+function runMenuItems(choices: RunChoice[], comparing = false) {
+  return choices.map(({ key, href, pathway, date, state, accessibleLabel }) => (
     <MenuItem
       key={key}
-      href={comparing ? "#changes" : `${href}#overview`}
-      aria-label={`${pathway}, ${date}, ${state}`}
+      href={comparing ? "#changes" : href}
+      aria-label={accessibleLabel}
       textValue={`${pathway} ${date}`}
       className="cs-run-option"
     >
@@ -142,41 +149,53 @@ export function RunSwitcher({
   const choices = useMemo(() => runChoices(snapshot, run), [snapshot, run]);
   const prior = change?.problem ? undefined : change?.pack?.prior?.run;
   const comparisons = choices.filter(({ folder }) => folder === prior);
-  const pathway = runPathway(run, catalogue).replace(/ credit assessment$/u, "") || "Credit report";
+  const { visible, overflow } = splitRunChoices(choices, run.folder);
   const month = run.asOf && reportDate(run.asOf) ? periodLabel(run.asOf) : "";
-  const triggerLabel = [pathway, month].filter(Boolean).join(" · ");
+  const triggerLabel = runLabel(runPathway(run, catalogue), month);
   return (
-    <MenuTrigger>
-      <Button className="cs-run-picker" aria-label={`Switch run: ${triggerLabel}`}>
-        <span>{triggerLabel}</span>
-        <ChevronDown aria-hidden className="size-4 shrink-0" />
-      </Button>
-      <Popover placement="bottom start" className="cs-run-popover">
-        <Menu aria-label="Switch run" className="cs-run-menu">
-          <MenuSection>
-            <Header className="cs-run-menu-heading">Published runs</Header>
-            {runMenuItems(choices)}
-          </MenuSection>
-          <MenuSection className="cs-run-menu-actions" aria-label="Run actions">
-            {comparisons.length > 0 && (
-              <SubmenuTrigger>
-                <MenuItem className="cs-run-option cs-run-option-action">
-                  Compare with…
-                  <ChevronRight aria-hidden className="size-4" />
-                </MenuItem>
-                <Popover className="cs-run-popover">
-                  <Menu aria-label="Compare with" className="cs-run-menu">
-                    {runMenuItems(comparisons, true)}
-                  </Menu>
-                </Popover>
-              </SubmenuTrigger>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {visible.length ? (
+        <RunToggle choices={visible} current={run.folder} />
+      ) : (
+        <span className="text-small font-semibold text-text-primary">{triggerLabel}</span>
+      )}
+      <MenuTrigger>
+        <Button className="cs-run-picker" aria-label={`Switch run: ${triggerLabel}`}>
+          <span>Switch run</span>
+          <ChevronDown aria-hidden className="size-4 shrink-0" />
+        </Button>
+        <Popover placement="bottom start" className="cs-run-popover">
+          <Menu aria-label="Switch run" className="cs-run-menu">
+            {overflow.length > 0 && (
+              <MenuSection>
+                <Header className="cs-run-menu-heading">Published runs</Header>
+                {runMenuItems(overflow)}
+              </MenuSection>
             )}
-            <MenuItem href="#history" className="cs-run-option cs-run-option-action">
-              All runs of this issuer
-            </MenuItem>
-          </MenuSection>
-        </Menu>
-      </Popover>
-    </MenuTrigger>
+            <MenuSection
+              className={overflow.length ? "cs-run-menu-actions" : undefined}
+              aria-label="Run actions"
+            >
+              {comparisons.length > 0 && (
+                <SubmenuTrigger>
+                  <MenuItem className="cs-run-option cs-run-option-action">
+                    Compare with…
+                    <ChevronRight aria-hidden className="size-4" />
+                  </MenuItem>
+                  <Popover className="cs-run-popover">
+                    <Menu aria-label="Compare with" className="cs-run-menu">
+                      {runMenuItems(comparisons, true)}
+                    </Menu>
+                  </Popover>
+                </SubmenuTrigger>
+              )}
+              <MenuItem href="#history" className="cs-run-option cs-run-option-action">
+                All runs of this issuer
+              </MenuItem>
+            </MenuSection>
+          </Menu>
+        </Popover>
+      </MenuTrigger>
+    </div>
   );
 }
