@@ -38,7 +38,7 @@ const SHOCK = "downside_shock";
 type Recorded = string | null;
 
 /** The recorded values, each exactly as recorded; null when the case states nothing. */
-export function recordedValues(raw: unknown): Recorded[] | null {
+function recordedValues(raw: unknown): Recorded[] | null {
   if (raw === undefined || raw === null || (typeof raw === "number" && !Number.isFinite(raw)))
     return null;
   const blank = (text: Recorded) => text === null || text.trim() === "";
