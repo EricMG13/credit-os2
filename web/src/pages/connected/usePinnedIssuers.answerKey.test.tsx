@@ -374,7 +374,7 @@ it("pins in the issuer name cell without expanding and makes the new list immedi
   expect(disclosure).toHaveAttribute("aria-expanded", "false");
 
   fireEvent.click(await screen.findByRole("button", { name: /Watchlist/ }));
-  fireEvent.click(await screen.findByRole("option", { name, exact: true }));
+  fireEvent.click(await screen.findByRole("option", { name }));
   expect(screen.getByRole("rowheader", { name: /Alpha Foods/ })).toBeVisible();
   expect(screen.queryByRole("rowheader", { name: /Beta Rail/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: `Unpin ${alpha}` }));
