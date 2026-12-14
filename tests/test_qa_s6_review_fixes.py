@@ -170,7 +170,9 @@ def test_undrawn_cap_counts_surviving_facilities_when_a_commitment_leaves(
         _exact(facilities, k=scale, cp1=_cp1(scale, extra=(20, 30)))
     assert str(error.value) == (
         f"CP-2G: stated facility undrawn amounts total 80, more than base undrawn 50{divided}. "
-        "State each facility's own amount, or null for one that base undrawn does not count."
+        "State each facility's own amount, after letters of credit where base undrawn is, so "
+        "that they total no more than base undrawn; write null only for one that base undrawn "
+        "does not count."
     )
 
     facilities[2]["undrawn"] = str(20 * scale)
@@ -235,12 +237,13 @@ def test_shortened_facility_instructions() -> None:
         "\n\nCP-2G facility treatment contract v1. Every `facilities` row states `treatment` "
         "at `maturity`: `repaid` (that year, full year's interest), `refinanced` "
         "(carried) or `expires` (`balance` 0, `undrawn` > 0). `undrawn` is the row's own CP-1 "
-        "undrawn amount, never the total, in the block's unit, else null. A `repaid` or `expires` "
+        "undrawn amount (after letters of credit if `base.undrawn` is), not the total, in the "
+        "block's unit, else null. A `repaid` or `expires` "
         "row's leaves liquidity at that year-end; all rows' then sum to at most `base.undrawn`. "
         "Omit such a row maturing before the forecast; if `base.debt` or `base.undrawn` still "
         "counts it, state that operand missing."
     )
-    assert len(FACILITY_TREATMENT_RULE) == 538
+    assert len(FACILITY_TREATMENT_RULE) == 583
     assert '"annual_amortisation", "maturity", "treatment", "undrawn"}' in FORECAST_BLOCK
     assert "`maturity` is YYYY-MM-DD. A row's `balance` is its drawn principal." in FORECAST_BLOCK
     assert "Leave out a facility with no CP-1 maturity" in FORECAST_BLOCK

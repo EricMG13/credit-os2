@@ -1240,20 +1240,65 @@ def _facility_gap(name: str, terms: list[str], rows: int, unusable: bool) -> str
     return f"{name}: {table} has {row} of that name, so its {listed} {verb} not checked."
 
 
+def _after_letters_of_credit(
+    inputs: ForecastInputs,
+    facilities: tuple[Facility, ...],
+    expected: list[Decimal | None],
+) -> tuple[str, bool] | None:
+    """CP-1's base undrawn, in the block's unit, when the debt rows' commitments less drawn add up
+    to more than it (so it is after letters of credit), and whether the stated amounts add up to
+    it to one unit in its last place; None when the rows do not add up to more."""
+    amount = inputs.base["undrawn"].amount
+    if amount is None:
+        return None
+    base, scale = Decimal(amount), inputs.scale or 1
+    with localcontext(cp2g._EXACT):
+        stated = [Decimal(f.undrawn or 0) for f in facilities]
+        rows = sum(
+            (s if e is None else e / scale for s, e in zip(stated, expected, strict=True)),
+            Decimal(0),
+        )
+        if rows <= base:
+            return None
+        one = Decimal(1).scaleb(min(0, int(base.as_tuple().exponent)))
+        return _plain_amount(base * scale), abs(sum(stated, Decimal(0)) - base) <= one
+
+
+def _low_undrawn_issue(
+    letters: tuple[str, bool], term: str, value: Decimal, correction: str, cp1_text: str
+) -> str | None:
+    """An undrawn below its debt row is the facility's own amount after letters of credit when
+    CP-1's base undrawn is on that basis and the stated amounts add up to it; else the issue."""
+    base, adds_up = letters
+    if adds_up and Decimal(term) < value and _printed(cp1_text, term):
+        return None
+    return (
+        f"undrawn {term} disagrees with its CP-1 debt row, {correction} before letters of credit. "
+        f"Base undrawn {base} is after them: write each facility's own amount as CP-1 prints it, "
+        f"none above its commitment less drawn, so that they total {base}"
+    )
+
+
 def _check_facility_terms(
     facilities: tuple[Facility, ...],
     cp1_text: str,
     stated: dict[str, str],
     rows: dict[str, list[dict[str, str]]],
-    scale: int | None,
+    inputs: ForecastInputs,
 ) -> list[str]:
+    scale = inputs.scale
     limits: list[str] = []
     refusals: list[str] = []
-    for number, facility in enumerate(facilities, 1):
-        matches = (
-            rows.get(_facility_key(facility.name), []) if facility.treatment is not None else []
-        )
-        kind, expected = _row_facility_terms(matches[0]) if len(matches) == 1 else ("unknown", {})
+    matched = [
+        rows.get(_facility_key(f.name), []) if f.treatment is not None else [] for f in facilities
+    ]
+    row_terms = [_row_facility_terms(m[0]) if len(m) == 1 else ("unknown", {}) for m in matched]
+    letters = _after_letters_of_credit(
+        inputs, facilities, [expected.get("undrawn") for _, expected in row_terms]
+    )
+    for number, (facility, matches, (kind, expected)) in enumerate(
+        zip(facilities, matched, row_terms, strict=True), 1
+    ):
         written: dict[str, str | None] = {
             field: stated.get(f"facility {number} {field}", getattr(facility, field))
             for field in _FACILITY_TERMS
@@ -1279,7 +1324,12 @@ def _check_facility_terms(
             if value is not None and term is not None and Decimal(term) == value:
                 continue  # The handoff already supplied this value and passed schema validation.
             correction = corrections.get(field)
-            if issue := _facility_term_issue(field, term, correction, cp1_text):
+            issue = (
+                _low_undrawn_issue(letters, term, value, correction, cp1_text)
+                if letters and field == "undrawn" and value is not None and term and correction
+                else _facility_term_issue(field, term, correction, cp1_text)
+            )
+            if issue:
                 refusals.append(f"facility {facility.name} {issue}")
                 if facility.treatment is None:
                     break  # legacy validation reports the first unprinted term
@@ -1351,7 +1401,7 @@ def _check_facilities(
     code = _facility_currency(inputs, cp1_text)
     _check_facility_currencies(facilities, cp1_text, code)
     rows = _facility_term_rows(cp1_text) if any(f.treatment for f in facilities) else {}
-    limits = _check_facility_terms(facilities, cp1_text, stated, rows, inputs.scale)
+    limits = _check_facility_terms(facilities, cp1_text, stated, rows, inputs)
     debt = inputs.base["debt"].amount
     divided = f", in {code} millions after dividing by scale 1000" if inputs.scale == 1000 else ""
     spans = _spans(inputs)
@@ -1403,7 +1453,8 @@ def _check_undrawn(
         raise ValueError(
             f"CP-2G: stated facility undrawn amounts total {_plain_amount(total)}, more than "
             f"base undrawn {_plain_amount(base)}{divided}. State each facility's own amount, "
-            "or null for one that base undrawn does not count."
+            "after letters of credit where base undrawn is, so that they total no more than base "
+            "undrawn; write null only for one that base undrawn does not count."
         )
 
 
