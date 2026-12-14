@@ -69,10 +69,9 @@ def _register(
     name: str,
     email: str,
     profile_type: str,
-    now: datetime,
     fields: dict[str, Any],
 ) -> store.Account:
-    _only(fields, _STORE_FIELDS)
+    _only(fields, _STORE_FIELDS | {"now"})
     created = store.register_reader(
         db,
         tenant_id=fields.get("tenant_id", "tenant"),
@@ -81,7 +80,7 @@ def _register(
         email=email,
         given_name=fields.get("given_name"),
         family_name=fields.get("family_name"),
-        now=now,
+        now=fields["now"],
     )
     if created.email != email:
         raise ValueError("an account already holds that identity")
@@ -107,7 +106,7 @@ def make_account(
     _check_email(email)
     if _email_holder(db, email) is not None:
         raise ValueError("an account already holds that email")
-    return _register(db, name, email, profile_type, now, fields)
+    return _register(db, name, email, profile_type, {**fields, "now": now})
 
 
 def get_or_make_account(
@@ -124,4 +123,4 @@ def get_or_make_account(
     existing = _email_holder(db, email)
     if existing is not None:
         return existing
-    return _register(db, name, email, profile_type, now, fields)
+    return _register(db, name, email, profile_type, {**fields, "now": now})
