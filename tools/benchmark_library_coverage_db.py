@@ -12,16 +12,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import socket
-import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.client import HTTPConnection
+from multiprocessing.connection import Connection
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -515,16 +518,63 @@ def _serve_restart_probe(layout: Layout, clock: Clock, *, count_opens: bool) -> 
     return RestartProbe(os.getpid(), payload["snapshotRevision"], sample, monitor.counters)
 
 
-def _run_restart_probe(layout: Layout, clock: Clock, *, count_opens: bool) -> RestartProbe:
-    argv = [sys.executable, __file__, "--restart-probe", str(layout.root), clock.now.isoformat()]
-    if count_opens:
-        argv.append("--count-opens")
-    completed = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
-    if completed.returncode:
-        raise RuntimeError(
-            f"Coverage restart probe exited {completed.returncode}: {completed.stderr}"
+def _stop_probe(proc: BaseProcess) -> None:
+    if proc.is_alive():
+        proc.terminate()
+        proc.join(timeout=5.0)
+    if proc.is_alive():
+        proc.kill()
+        proc.join(timeout=2.0)
+
+
+def _restart_probe_worker(
+    conn: Connection[Any, Any], root_path: str, now_iso: str, count_opens: bool
+) -> None:
+    try:
+        probe = _serve_restart_probe(
+            Layout(Path(root_path).resolve()),
+            Clock(datetime.fromisoformat(now_iso)),
+            count_opens=count_opens,
         )
-    result = json.loads(completed.stdout)
+        conn.send(("ok", asdict(probe)))
+    except Exception as error:
+        conn.send(("err", f"{type(error).__name__}: {error}"))
+        raise
+    finally:
+        conn.close()
+
+
+def _run_restart_probe(layout: Layout, clock: Clock, *, count_opens: bool) -> RestartProbe:
+    ctx = multiprocessing.get_context("spawn")
+    recv_conn, send_conn = ctx.Pipe(duplex=False)
+    proc = ctx.Process(
+        target=_restart_probe_worker,
+        args=(send_conn, str(layout.root), clock.now.isoformat(), count_opens),
+    )
+    proc.start()
+    send_conn.close()
+    try:
+        if not recv_conn.poll(60.0):
+            _stop_probe(proc)
+            raise RuntimeError("Coverage restart probe timed out after 60s")
+        try:
+            status, result = recv_conn.recv()
+        except EOFError as error:
+            _stop_probe(proc)
+            raise RuntimeError(
+                f"Coverage restart probe exited {proc.exitcode} without result"
+            ) from error
+    finally:
+        recv_conn.close()
+    proc.join(timeout=10.0)
+    if proc.exitcode is None:
+        _stop_probe(proc)
+        raise RuntimeError("Coverage restart probe did not exit cleanly")
+    if proc.exitcode:
+        detail = result if status == "err" else f"exit code {proc.exitcode}"
+        raise RuntimeError(f"Coverage restart probe exited {proc.exitcode}: {detail}")
+    if status != "ok":
+        raise RuntimeError(f"Coverage restart probe failed: {result}")
     return RestartProbe(
         result["pid"],
         result["revision"],
@@ -672,8 +722,18 @@ def _benchmark(settings: Settings, base: Path) -> dict[str, Any]:
     }
 
 
+def _temp_root() -> str | None:
+    if os.name == "nt":
+        return None
+    temp = tempfile.gettempdir()
+    # Keep benchmark roots well below inbox.layout.MAX_ROOT (80 chars) on macOS (/var/folders/...).
+    if len(temp) <= 20:
+        return temp
+    return str(Path(os.sep, "tmp"))
+
+
 def benchmark(settings: Settings) -> dict[str, Any]:
-    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp", prefix="b") as directory:
+    with TemporaryDirectory(dir=_temp_root(), prefix="b") as directory:
         return _benchmark(settings, Path(directory).resolve())
 
 

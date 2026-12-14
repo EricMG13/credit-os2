@@ -24,15 +24,20 @@ from library_fixtures import (
     SOURCE_PAGES,
     inventory_text,
     make_run,
+    method,
     rewrite_completion,
+    with_changes,
 )
 from test_coverage_http_answer_key import _Client
 
-from deploy_workflow import update_library
+from deploy_workflow import changes, update_library
 from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from proof import launcher_command
 from react_frontend import Server, _connected_reply, admission, make_server, screens
+from react_frontend.coverage_engine.authz import Principal
+from react_frontend.signal_companions import CompanionDeps, build_signal_companions
 
 FOLDER = "retained-run"
 ISSUER = "Northbridge Synthetic Group"
@@ -263,3 +268,139 @@ def test_preview_modes_preserve_legacy_publication(
             new.st_mtime_ns,
             new.st_ctime_ns,
         )
+
+
+def _seed_distressed_cp8_workspace(layout: Layout) -> None:
+    cp8_text = (
+        "## Findings\n"
+        "### Bottom line\n"
+        "Liquidity runway narrowed under distressed restructuring terms.\n\n"
+        "### Key findings\n"
+        "- Senior net leverage widened from 4.8x to 5.4x.\n"
+        "Basis: Annual report, p. 12.\n\n"
+        "### Contrary evidence and what would change the view\n"
+        "Asset sale proceeds could restore covenant cushion.\n\n"
+        "### Limitations\n"
+        "Working capital schedule unaudited.\n\n"
+        "## Sources\n"
+        "- fixture\n"
+    )
+    cp1_prior = (
+        "# CP-1 handoff\n\n## Request\nNorthbridge, as of 2024-09-30.\n\n"
+        "## Findings\n\n### Bottom line\nPrior cash stood at USD 120.0m.\n\n"
+        "### Key findings\n- Cash was USD 120.0m.\n\n### Limitations\nSynthetic.\n\n"
+        "### Chart data: liquidity\n\n"
+        "| Period | Cash | Undrawn committed facilities | Reporting unit | "
+        "Basis and limitation |\n|---|---|---|---|---|\n"
+        "| FY2023 | 120.00 | Not supplied: bank unavailable | USD millions | Note 4 |\n\n"
+        "## Sources\n- fixture\n"
+    )
+    cp1_current = (
+        "# CP-1 handoff\n\n## Request\nNorthbridge, as of 2025-03-31.\n\n"
+        "## Findings\n\n### Bottom line\nCash fell to USD 95.0m.\n\n"
+        "### Key findings\n- Cash fell to USD 95.0m.\n\n### Limitations\nSynthetic.\n\n"
+        "### Chart data: liquidity\n\n"
+        "| Period | Cash | Undrawn committed facilities | Reporting unit | "
+        "Basis and limitation |\n|---|---|---|---|---|\n"
+        "| FY2024 | 95.00 | Not supplied: bank unavailable | USD millions | Note 4 |\n\n"
+        "## Sources\n- fixture\n"
+    )
+    prior_folder = "nbg-2024-09-30-distressed_restructuring"
+    current_folder = "nbg-2025-03-31-distressed_restructuring"
+    prior_dir = make_run(
+        layout.engine,
+        prior_folder,
+        as_of="2024-09-30",
+        pathway="distressed_restructuring",
+        modules=("CP-0", "CP-1", "CP-2"),
+        preset_requested=("CP-0", "CP-1", "CP-2"),
+        report_page=False,
+        answers={"CP-1": cp1_prior},
+    )
+    prior_wf_sha = hashlib.sha256((prior_dir / "workflow.json").read_bytes()).hexdigest()
+    rewrite_completion(prior_dir, lambda comp: comp.update(workflow_sha256=prior_wf_sha))
+    current = make_run(
+        layout.engine,
+        current_folder,
+        as_of="2025-03-31",
+        pathway="distressed_restructuring",
+        modules=("CP-0", "CP-1", "CP-2", "CP-8"),
+        preset_requested=("CP-0", "CP-1", "CP-2"),
+        report_page=False,
+        cp8=cp8_text,
+        answers={"CP-1": cp1_current},
+    )
+    current_wf_sha = hashlib.sha256((current / "workflow.json").read_bytes()).hexdigest()
+    rewrite_completion(current, lambda comp: comp.update(workflow_sha256=current_wf_sha))
+    prior = changes.PriorRun(
+        folder=prior_folder,
+        run_id=prior_folder,
+        as_of="2024-09-30",
+        pathway="distressed_restructuring",
+        earlier_format=False,
+        issuer_id="nbg",
+        case_kind="public",
+        methods_changed=(),
+        started_at=None,
+        modules=("CP-0", "CP-1", "CP-2"),
+        selection="preset",
+    )
+    snap = changes.history_snapshot(prior, {"CP-1": cp1_prior.encode("utf-8")})
+    pack = changes.pack_builder(
+        prior,
+        "2025-03-31",
+        "distressed_restructuring",
+        "preset",
+        history=[snap],
+        current_run=current_folder,
+        issuer_id="nbg",
+        case_kind="public",
+    )({"prior/CP-1.md": cp1_prior.encode("utf-8")}, {"CP-1": cp1_current.encode("utf-8")})
+    with_changes(current, pack=pack)
+    layout.state.mkdir(parents=True, exist_ok=True)
+    ts = "2026-12-06T09:00:00+00:00"
+    for folder in (prior_folder, current_folder):
+        runs.save(layout, runs.Record(folder, "distressed_restructuring", "nbg", "finished", ts))
+
+
+def test_signal_run_changes_reads_from_sqlite_without_data_js(
+    workspace: tuple[Layout, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("deploy_workflow.library_index.current_method", lambda: method())
+    legacy_root = tmp_path / "legacy"
+    legacy_layout = Layout(legacy_root)
+    _seed_distressed_cp8_workspace(legacy_layout)
+    update_library.update_library(legacy_layout.engine, write_legacy_data_js=True)
+    library_store.db_path(legacy_layout.engine / "library").unlink()
+    assert (legacy_layout.engine / "library" / "data.js").is_file()
+    expected = build_signal_companions(Principal(None, "local_user"), CompanionDeps(legacy_layout))
+
+    layout, web = workspace
+    _seed_distressed_cp8_workspace(layout)
+    update_library.update_library(layout.engine)
+    library = layout.engine / "library"
+    assert library_store.db_path(library).is_file()
+    assert not (library / "data.js").exists()
+
+    data_js_opens = 0
+    forbid_legacy_reads(monkeypatch)
+    for mod in (os, io, builtins):
+        real_open = mod.open
+
+        def count_opens(path: Any, *args: Any, _real: Any = real_open, **kwargs: Any) -> Any:
+            nonlocal data_js_opens
+            if not isinstance(path, int) and os.path.basename(os.fsdecode(path)) == "data.js":
+                data_js_opens += 1
+            return _real(path, *args, **kwargs)
+
+        monkeypatch.setattr(mod, "open", count_opens)
+    with serving(
+        layout, web, local_user="Cutover Analyst", accounts_dir=web.parent / "accounts"
+    ) as server:
+        status, body, _ = _Client(server).send("GET", "/connected/signal/run-changes")
+    assert status == 200
+    assert data_js_opens == 0
+    assert len(body["runChanges"]) == 1
+    assert body == expected

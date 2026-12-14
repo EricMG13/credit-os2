@@ -68,6 +68,7 @@ from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_contract import (
@@ -3865,7 +3866,8 @@ def _refresh_library(directory: Path) -> None:
         )
         return
     if library is not None:
-        print(f"Library:  {workspace / 'library' / 'data.js'} ({len(library.runs)} run(s))")
+        db_file = library_store.db_path(workspace / "library")
+        print(f"Library:  {db_file} ({len(library.runs)} run(s))")
 
 
 def _record_own_pid() -> None:

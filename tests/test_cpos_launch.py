@@ -5137,6 +5137,7 @@ def test_refresh_library_loads_the_checkout_update_library(tmp_path, capsys):
     assert not (tmp_path / "library" / "index.html").exists()
     printed = capsys.readouterr().out
     assert "Library:" in printed and "(0 run(s))" in printed
+    assert str(tmp_path / "library" / "library.db") in printed and "data.js" not in printed
 
 
 def test_refresh_library_reports_a_real_refusal_and_keeps_going(tmp_path, capsys):

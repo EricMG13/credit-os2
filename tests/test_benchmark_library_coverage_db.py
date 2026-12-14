@@ -335,6 +335,38 @@ def test_benchmark_ignores_long_posix_tmpdir(tmp_path, monkeypatch):
     assert choices == [("/tmp", "b")]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX temp root selection")
+def test_benchmark_uses_short_posix_tempdir_when_available(tmp_path, monkeypatch):
+    short_dir = str(Path(os.sep, "tmp"))
+    monkeypatch.setattr(tempfile, "tempdir", short_dir)
+    choices = []
+
+    def temporary_directory(*, dir=None, prefix):
+        choices.append((dir, prefix))
+        return nullcontext(str(tmp_path))
+
+    monkeypatch.setattr(bench, "TemporaryDirectory", temporary_directory)
+    monkeypatch.setattr(bench, "_benchmark", lambda _settings, _base: {})
+    bench.benchmark(bench.Settings())
+    assert choices == [(short_dir, "b")]
+
+
+def test_run_restart_probe_uses_spawned_process_without_subprocess() -> None:
+    assert "subprocess" not in bench.__dict__
+    with tempfile.TemporaryDirectory(dir=None if os.name == "nt" else "/tmp", prefix="b") as base:
+        layout = bench._prepare_layout(Path(base).resolve())
+        bench.Fixture.create(layout, 1).add_run(0)
+        bench._publish(layout.engine, 1)
+        probe = bench._run_restart_probe(layout, bench.Clock(bench.START), count_opens=True)
+        assert probe.pid != os.getpid()
+        assert probe.revision
+        assert probe.sample.status_code == 200
+        assert probe.sample.response_bytes > 0
+        if (layout.engine / "library" / "data.js").is_file():
+            assert probe.counters.data_js_opens_during_reads > 0
+            assert probe.counters.state_json_opens_during_reads > 0
+
+
 def test_cli_creates_missing_output_directories(tmp_path, monkeypatch):
     output = tmp_path / "new" / "nested" / "benchmark.json"
     monkeypatch.setattr(bench, "benchmark", lambda _settings: {"runs_count": 1})

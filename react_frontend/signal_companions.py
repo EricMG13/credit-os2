@@ -6,6 +6,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -17,7 +18,7 @@ from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
 from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.http_base import Handler, Reply
 from deploy_workflow.inbox.layout import Layout
-from react_frontend import market
+from react_frontend import admission, market, sources
 from react_frontend.coverage_engine import live_builder, live_market, profiles, risk_extractors
 from react_frontend.coverage_engine import service_projections as sp
 from react_frontend.coverage_engine.authz import AuthzDenied, CoverageAuthorizer, Principal
@@ -265,14 +266,30 @@ def _scope_issuers(
     return set(by_id[tgt])
 
 
+def _publication(layout: Layout) -> Row:
+    if not admission.has_library_db(layout):
+        return live_builder._publication(layout)
+    flt = admission.admitted_filter(layout)
+    if flt.state_blocked:
+        return {
+            "catalogue": {"real": []},
+            "workspace": {"runs": {}, "outputs": {}, "handoffs": {}},
+            "publicationLoaded": False,
+        }
+    with closing(admission.open_library_ro(layout)) as db:
+        db.execute("BEGIN")
+        pub = sources.db_publication(db, flt)
+    return {**pub, "publicationLoaded": True}
+
+
 def build_signal_companions(
     principal: Principal, deps: CompanionDeps, *, params: dict[str, str] | None = None
 ) -> Row:
     query = params or {}
     scope = _scope_from_params(query)
-    auth = CoverageAuthorizer(deps.watchlists, live_builder.run_owner_lookup(deps.layout))
+    auth = CoverageAuthorizer(deps.watchlists, admission.run_owner_lookup(deps.layout))
     auth.authorize_scope(principal, scope)
-    pub = live_builder._publication(deps.layout)
+    pub = _publication(deps.layout)
     ws, newest = pub["workspace"], live_builder._latest(pub)
     raw = {k: e.get("name") or r.get("issuerName") or k for k, (_, r, e) in newest.items()}
     cat = {e["id"]: e for e in pub["catalogue"].get("real", []) if "id" in e}

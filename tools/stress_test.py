@@ -29,6 +29,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Coroutine, Mapping, Sequence
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -45,6 +46,7 @@ from deploy_workflow import library_index
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts import sessions as account_sessions
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.owners.cpos import request_fingerprint
@@ -749,6 +751,211 @@ def _add_synthetic_catalogue_and_run(
     }
 
 
+_SYSTEM_META = frozenset(
+    {"made_by", "schema_version", "publication_revision", "publication_digest"}
+)
+
+
+def _compact_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+
+def _load_data_js(path: Path) -> dict[str, Any]:
+    prefix = "window.CREDIT_OS_DATA="
+    raw = path.read_text(encoding="utf-8").removeprefix(prefix).rstrip().rstrip(";")
+    loaded = json.loads(raw)
+    if not isinstance(loaded, dict):
+        raise TypeError(f"Expected object in {path}")
+    return loaded
+
+
+def _run_row_from_record(row: Mapping[str, Any]) -> library_store.RunRow:
+    return library_store.RunRow(
+        folder=str(row["folder"]),
+        run_key=str(row["run_key"]),
+        run_id=row["run_id"],
+        issuer_key=str(row["issuer_key"]),
+        issuer_id=row["issuer_id"],
+        issuer_name=str(row["issuer_name"]),
+        recorded_name=row["recorded_name"],
+        sector=row["sector"],
+        as_of=row["as_of"],
+        pathway=row["pathway"],
+        case_kind=row["case_kind"],
+        assessment_scope=row["assessment_scope"],
+        published_at=row["published_at"],
+        execution_mode=row["execution_mode"],
+        publication_verified=int(row["publication_verified"]),
+        latest=int(row["latest"]),
+        latest_shared_with=int(row["latest_shared_with"]),
+        delivery_sha256=str(row["delivery_sha256"]),
+        workflow_sha256=str(row["workflow_sha256"]),
+        completion_sha256=str(row["completion_sha256"]),
+        manifest_sha256=row["manifest_sha256"],
+        run_fingerprint_sha256=str(row["run_fingerprint_sha256"]),
+        catalogue_json=str(row["catalogue_json"]),
+        run_summary_json=str(row["run_summary_json"]),
+        not_assessable_json=str(row["not_assessable_json"]),
+        delivered_with_gaps_json=str(row["delivered_with_gaps_json"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _existing_real_writes(
+    db: sqlite3.Connection, real_folders: set[str]
+) -> tuple[dict[str, library_store.RunWrite], dict[str, str]]:
+    meta = {k: v for k, v in library_store.read_meta(db).items() if k not in _SYSTEM_META}
+    existing: dict[str, library_store.RunWrite] = {}
+    for row in library_store.list_runs(db):
+        folder = str(row["folder"])
+        if folder not in real_folders:
+            continue
+        payload = library_store.get_run_payload(db, folder)
+        if payload is None:
+            raise RuntimeError(f"Missing real run payload for {folder} in library.db")
+        docs = [
+            library_store.EvidenceDocument(
+                document_name=str(doc["document_name"]),
+                document_type=str(doc["document_type"]),
+                source=str(doc["source"]),
+                usage=str(doc["usage"]),
+                evidence_url=str(doc["evidence_url"]),
+                doc_date=doc["doc_date"],
+                read_by=tuple(json.loads(doc["read_by_json"])),
+                sha256=doc["sha256"],
+            )
+            for doc in db.execute(
+                "SELECT doc_date, document_name, document_type, source, usage, "
+                "read_by_json, sha256, evidence_url FROM evidence_documents "
+                "WHERE run_folder=? ORDER BY id",
+                (folder,),
+            )
+        ]
+        existing[folder] = library_store.RunWrite(_run_row_from_record(row), payload, docs)
+    return existing, meta
+
+
+def _synthetic_run_write(
+    run_key: str,
+    run: Mapping[str, Any],
+    entry: Mapping[str, Any],
+    data: Mapping[str, Any],
+    *,
+    latest: bool,
+) -> library_store.RunWrite:
+    ws = data["workspace"]
+    folder = str(run["folder"])
+    issuer_key = str(run.get("issuerKey") or folder)
+    issuer_name = str(entry.get("name") or run.get("issuerName") or run.get("issuer") or issuer_key)
+    run_outputs = {
+        oid: out for oid, out in ws.get("outputs", {}).items() if out.get("run") == run_key
+    }
+    hashes = {out["sha256"] for out in run_outputs.values() if isinstance(out.get("sha256"), str)}
+    run_handoffs = {h: ws["handoffs"][h] for h in hashes if h in ws.get("handoffs", {})}
+    run_chips = {
+        ck: cv for ck, cv in data.get("chips", {}).items() if ck.rpartition(":")[0] in run_outputs
+    }
+    digest = _sha256(_compact_json({"folder": folder, "outputs": sorted(run_outputs)}).encode())
+    summary: dict[str, Any] = {
+        field: run[field]
+        for field in (
+            "folder",
+            "runId",
+            "issuerHeading",
+            "issuerTerms",
+            "pathway",
+            "asOf",
+            "period",
+            "publicationVerified",
+            "assessmentScope",
+            "publishedAt",
+        )
+        if field in run
+    }
+    summary.update(
+        runKey=run_key,
+        issuerKey=issuer_key,
+        issuerName=issuer_name,
+        history={
+            "modules": list(run.get("modules", {})),
+            "earlierFormat": True,
+            "earlierMethods": False,
+        },
+        _publisher={"download_hashes": {}},
+    )
+    row = library_store.RunRow(
+        folder=folder,
+        run_key=run_key,
+        run_id=str(run.get("runId") or folder),
+        issuer_key=issuer_key,
+        issuer_id=entry.get("issuer"),
+        issuer_name=issuer_name,
+        recorded_name=str(run.get("issuer") or issuer_name),
+        sector=run.get("sector"),
+        as_of=entry.get("date") or run.get("asOf"),
+        pathway=run.get("pathway"),
+        case_kind="synthetic",
+        assessment_scope=run.get("assessmentScope"),
+        published_at=run.get("publishedAt"),
+        execution_mode=run.get("executionMode"),
+        publication_verified=int(bool(run.get("publicationVerified"))),
+        latest=int(latest),
+        latest_shared_with=0,
+        delivery_sha256=digest,
+        workflow_sha256=digest,
+        completion_sha256=digest,
+        manifest_sha256=digest,
+        run_fingerprint_sha256=digest,
+        catalogue_json=_compact_json(entry),
+        run_summary_json=_compact_json(summary),
+        not_assessable_json="[]",
+        delivered_with_gaps_json="[]",
+        updated_at="0",
+    )
+    payload = {
+        "run": dict(run),
+        "outputs": run_outputs,
+        "handoffs": run_handoffs,
+        "inputs": {},
+        "chips": run_chips,
+        "catalogue": dict(entry),
+    }
+    return library_store.RunWrite(row, payload)
+
+
+def _sync_synthetic_library_db(
+    lib_dir: Path, data: Mapping[str, Any], real_folders: Sequence[str]
+) -> None:
+    real_set = set(real_folders)
+    with closing(library_store.open_db(lib_dir, read_only=True)) as db:
+        db.execute("BEGIN")
+        existing, meta = _existing_real_writes(db, real_set)
+    runs_map: Mapping[str, Mapping[str, Any]] = data["workspace"]["runs"]
+    cat_by_id = {str(entry["id"]): entry for entry in data["catalogue"]["real"]}
+    latest_by_issuer: dict[str, tuple[str, str]] = {}
+    for run in runs_map.values():
+        folder = str(run["folder"])
+        if folder in existing:
+            continue
+        ik = str(run.get("issuerKey") or folder)
+        pair = (str(run.get("asOf") or ""), folder)
+        if ik not in latest_by_issuer or pair > latest_by_issuer[ik]:
+            latest_by_issuer[ik] = pair
+    writes: list[library_store.RunWrite] = []
+    for run_key, run in runs_map.items():
+        folder = str(run["folder"])
+        if folder in existing:
+            writes.append(existing[folder])
+            continue
+        ik = str(run.get("issuerKey") or folder)
+        is_latest = latest_by_issuer.get(ik) == (str(run.get("asOf") or ""), folder)
+        writes.append(_synthetic_run_write(run_key, run, cat_by_id[folder], data, latest=is_latest))
+    meta["catalogue_order_json"] = _compact_json([e["id"] for e in data["catalogue"]["real"]])
+    meta["run_order_json"] = _compact_json(list(runs_map))
+    with closing(library_store.open_db(lib_dir)) as db:
+        library_store.rebuild_atomic(db, runs=writes, meta_updates=meta)
+
+
 def build_fixture(base_dir: Path, runs_count: int) -> FixtureInfo:
     """Create a complete stress fixture directory under ``base_dir`` (ideally under ``/tmp``)."""
     root, web_dir, accounts_dir = base_dir / "app", base_dir / "web", base_dir / "accounts"
@@ -766,13 +973,12 @@ def build_fixture(base_dir: Path, runs_count: int) -> FixtureInfo:
     _publish_library(layout.engine, write_legacy_data_js=True)
     data_path = layout.engine / "library" / "data.js"
     prefix = "window.CREDIT_OS_DATA="
-    data = json.loads(
-        data_path.read_text(encoding="utf-8").removeprefix(prefix).rstrip().rstrip(";")
-    )
+    data = _load_data_js(data_path)
     all_folders = _populate_synthetic_runs(data, runs_count)
     rendered = prefix + json.dumps(data, ensure_ascii=True, allow_nan=False) + ";\n"
     data_path.write_text(rendered, encoding="utf-8", newline="\n")
     (base_dir / "synthetic_data.js").write_text(rendered, encoding="utf-8", newline="\n")
+    _sync_synthetic_library_db(layout.engine / "library", data, real_run_ids)
     info = FixtureInfo(
         base_dir=base_dir,
         root=layout.root,
@@ -849,10 +1055,12 @@ def serve_fixture_forever(fixture_dir: Path) -> int:
         sign_in=True,
         accounts_dir=info.accounts_dir,
     ) as server:
-        # Scheduler.__init__ rebuilds data.js from runs/; restore the N-run synthetic data.js.
         syn_js = fixture_dir / "synthetic_data.js"
         if syn_js.is_file():
             shutil.copy2(syn_js, info.root / "_engine" / "library" / "data.js")
+            _sync_synthetic_library_db(
+                info.root / "_engine" / "library", _load_data_js(syn_js), info.real_run_ids
+            )
         if server.signal is not None:
             signal_ingest.MIN_INTERVAL = timedelta(seconds=0)
             server.signal.loop = signal_service.Loop(
