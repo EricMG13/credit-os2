@@ -234,16 +234,14 @@ export function HeadlineFigures({
           {active.error}
         </p>
       )}
-      {active?.trace && active.href && (
-        <TraceDrawer
-          trace={active.trace}
-          evidenceHref={active.href}
-          isOpen
-          onClose={() => {
-            setLookup({ scope });
-          }}
-        />
-      )}
+      <TraceDrawer
+        trace={active?.trace ?? null}
+        evidenceHref={active?.href}
+        isOpen={Boolean(active?.trace && active.href)}
+        onClose={() => {
+          setLookup({ scope });
+        }}
+      />
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { createElement as h, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
+import { useDrawerSnapshot } from "@/components/application/slideout-menus/slideout-menu";
 import { Button } from "@/components/base/buttons/button";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { decimalText, readDecimal } from "@/utils/decimalText";
@@ -704,7 +705,8 @@ export function OverlaidTrendsView(p: Props) {
   const onClick = setControls.bind(null, !controls);
   const collapse = { type: "button", className: field, "aria-expanded": controls, onClick };
   const close = setTrace.bind(null, undefined);
-  const detail = trace?.snapshotRevision === cohortRevision && trace;
+  const detail = data && trace?.snapshotRevision === cohortRevision ? trace : null;
+  const { snapshot: shownTrace, clear: clearTrace } = useDrawerSnapshot(detail);
   return (
     <div className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
       <div className={grid + " @4xl:col-span-3"}>
@@ -729,8 +731,16 @@ export function OverlaidTrendsView(p: Props) {
         {seriesNotes}
         {data && h("div", scroll, table ? exact : summary.map(plot))}
         {data && rvOverlay !== "None" && <RvHistoryPanel history={rvHistory} table={table} />}
-        {data && detail && (
-          <TraceDrawer {...detail} peers={p.rows} onClose={close} issuerInHeading />
+        {shownTrace && (
+          <TraceDrawer
+            {...shownTrace}
+            key={`${shownTrace.snapshotRevision}:${shownTrace.traceId}`}
+            peers={p.rows}
+            isOpen={detail !== null}
+            onClose={close}
+            onDismissed={clearTrace}
+            issuerInHeading
+          />
         )}
       </section>
     </div>

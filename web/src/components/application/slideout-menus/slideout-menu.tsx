@@ -1,4 +1,11 @@
-import { type ComponentPropsWithRef, type ReactNode, type RefAttributes } from "react";
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+  type ComponentPropsWithRef,
+  type ReactNode,
+  type RefAttributes,
+} from "react";
 import type {
   DialogProps as AriaDialogProps,
   ModalOverlayProps as AriaModalOverlayProps,
@@ -24,12 +31,13 @@ const ModalOverlay = ({ side, ...props }: ModalOverlayProps) => {
   return (
     <AriaModalOverlay
       {...props}
+      data-motion={props.isOpen === false ? "leaving" : ""}
       className={(state) =>
         cx(
           "fixed inset-0 z-50 flex min-h-dvh w-full items-center bg-overlay/70 outline-hidden ease-[cubic-bezier(.2,0,0,1)]",
           // The strip of overlay left on the side away from the panel.
           side === "left" ? "justify-start pr-6 md:pr-10" : "justify-end pl-6 md:pl-10",
-          state.isEntering && "duration-200 animate-in fade-in",
+          state.isEntering && !state.isExiting && "duration-200 animate-in fade-in",
           state.isExiting && "duration-200 animate-out fade-out",
           typeof props.className === "function" ? props.className(state) : props.className,
         )
@@ -51,6 +59,7 @@ const Modal = ({ side, ...props }: ModalProps) => (
         "inset-y-0 h-full w-full max-w-100 shadow-xl transition ease-[cubic-bezier(.2,0,0,1)]",
         side === "left" ? "left-0" : "right-0",
         state.isEntering &&
+          !state.isExiting &&
           cx(
             "duration-200 animate-in",
             side === "left" ? "slide-in-from-left" : "slide-in-from-right",
@@ -66,6 +75,31 @@ const Modal = ({ side, ...props }: ModalProps) => (
   />
 );
 Modal.displayName = "Modal";
+
+/** Retain the last open content until React Aria removes the departing portal. */
+export function useDrawerSnapshot<T>(current: T | null) {
+  const [retained, setRetained] = useState(() => current);
+  if (current !== null && current !== retained) setRetained(() => current);
+  return {
+    snapshot: current ?? retained,
+    clear: () => {
+      setRetained(null);
+    },
+  };
+}
+
+function Dismissal({ open, onDismissed }: { open: boolean; onDismissed: () => void }) {
+  const dismiss = useEffectEvent(() => {
+    if (!open) onDismissed();
+  });
+  useLayoutEffect(
+    () => () => {
+      dismiss();
+    },
+    [],
+  );
+  return null;
+}
 
 interface DialogProps extends AriaDialogProps, RefAttributes<HTMLElement> {}
 
@@ -91,6 +125,8 @@ interface SlideoutMenuProps
   /** The class name applied to the inner dialog, while `className` styles the sliding panel. */
   dialogClassName?: string;
   dialogRef?: RefAttributes<HTMLElement>["ref"];
+  /** Called when React Aria removes the closed dialog after its exit. */
+  onDismissed?: () => void;
   /** Extra classes applied to the modal backdrop overlay. */
   overlayClassName?: string;
   /** The dialog's accessible name, as a string or the id of the element that holds it. */
@@ -102,6 +138,7 @@ const Menu = ({
   children,
   dialogClassName,
   dialogRef,
+  onDismissed,
   overlayClassName,
   side = "right",
   "aria-label": ariaLabel,
@@ -132,9 +169,12 @@ const Menu = ({
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledby}
           >
-            {({ close }) => {
-              return typeof children === "function" ? children({ ...state, close }) : children;
-            }}
+            {({ close }) => (
+              <>
+                {typeof children === "function" ? children({ ...state, close }) : children}
+                {onDismissed && <Dismissal open={state.state.isOpen} onDismissed={onDismissed} />}
+              </>
+            )}
           </Dialog>
         )}
       </Modal>

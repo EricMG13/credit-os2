@@ -11,6 +11,7 @@ import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
+import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
@@ -2648,6 +2649,44 @@ for (const [channel, brand, envName] of browserCases) {
         browser,
         result,
       });
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} S7a drawer exits proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      const { endpoint } = service;
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(endpoint);
+      const setupChannel = `${channel}-s7a`;
+      const run = await submit(page, setupChannel);
+      await waitForFinishedRun(page, endpoint, workspace, setupChannel, run);
+      await page.close();
+      const s7a = await checkMotionS7a({ context, endpoint, run, artifacts, channel });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s7a.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), run, s7a },
+          null,
+          2,
+        ) + "\n",
+      );
     } finally {
       await resources.disposeAsync();
     }

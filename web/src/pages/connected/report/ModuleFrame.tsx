@@ -408,16 +408,14 @@ function ModuleSourceIcon({ rows, moduleId }: { rows: readonly SourceRow[]; modu
           setOpen(true);
         }}
       />
-      {open && (
-        <TraceDrawer
-          trace={trace}
-          evidenceHref={`#evidence/missing/${moduleId}`}
-          isOpen
-          onClose={() => {
-            setOpen(false);
-          }}
-        />
-      )}
+      <TraceDrawer
+        trace={trace}
+        evidenceHref={`#evidence/missing/${moduleId}`}
+        isOpen={open}
+        onClose={() => {
+          setOpen(false);
+        }}
+      />
     </div>
   );
 }

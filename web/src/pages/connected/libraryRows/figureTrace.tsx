@@ -157,17 +157,15 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
           </p>
         </div>
       )}
-      {active?.trace && active.href && (
-        <TraceDrawer
-          trace={active.trace}
-          evidenceHref={active.href}
-          isOpen
-          cleanSheet
-          onClose={() => {
-            setLookup({ scope });
-          }}
-        />
-      )}
+      <TraceDrawer
+        trace={active?.trace ?? null}
+        evidenceHref={active?.href}
+        isOpen={Boolean(active?.trace && active.href)}
+        cleanSheet
+        onClose={() => {
+          setLookup({ scope });
+        }}
+      />
     </>
   );
   return { button, notes, request, triggerRef };
