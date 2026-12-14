@@ -2059,7 +2059,7 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 977,692 to 982,762 (+5,070).
 # relative_value: 1,122,277 to 1,128,868 (+6,591).
 # short_snapshot: 169,167 to 170,688 (+1,521).
-# 2026-12-14 (LR-2a, number style wording), remeasured: every pathway still fits its ceiling; none lowered.
+# 2026-12-14 (LR-2a, number style wording), remeasured: every pathway fits; none lowered.
 INSTRUCTION_BUDGET = {
     "credit_screening": 369_178,
     "deep_credit_assessment": 1_903_059,
