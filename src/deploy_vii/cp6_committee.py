@@ -150,7 +150,44 @@ SIDE_TABLE: Mapping[str, str] = MappingProxyType(
 # Ruling 3: neither docs/frontend-direction-c.md nor report_view.py spells an action bias, so
 # the proposed vocabulary stands.
 
-ActionBias = Literal["Overweight", "Neutral", "Underweight", "Insufficient Information"]
+# The four values the committee wrote first, then the method's own (CP-6A Step 8 sizing postures,
+# CP-6 Step 8 action biases; D-C1): the call band shows each as written.
+SIZING_POSTURES: tuple[str, ...] = (
+    "Include",
+    "Avoid",
+    "Resize-Reduce",
+    "Resize-Increase",
+    "Maintain-Hold",
+    "Requires More Work",
+)
+METHOD_ACTION_BIASES: tuple[str, ...] = (
+    "Avoid",
+    "Watchlist",
+    "Starter Position",
+    "Core Hold",
+    "Add / Increase",
+    "Reduce / Trim",
+    "Exit",
+    "Requires More Work",
+)
+ActionBias = Literal[
+    "Overweight",
+    "Neutral",
+    "Underweight",
+    "Insufficient Information",
+    "Include",
+    "Avoid",
+    "Resize-Reduce",
+    "Resize-Increase",
+    "Maintain-Hold",
+    "Requires More Work",
+    "Watchlist",
+    "Starter Position",
+    "Core Hold",
+    "Add / Increase",
+    "Reduce / Trim",
+    "Exit",
+]
 ACTION_BIASES: tuple[ActionBias, ...] = get_args(ActionBias)
 # Confidence from least to most; the call band's meter runs from 1 to 5 (`CallItem`).
 CONFIDENCES: tuple[Confidence, ...] = ("Insufficient Information", "Low", "Medium", "High")
