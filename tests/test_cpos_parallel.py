@@ -3555,6 +3555,26 @@ def test_a_module_that_reports_a_plain_error_and_then_the_stop_of_the_ledger_is_
     assert any("CP-1 also stopped" in note for note in raised.value.__notes__)
 
 
+def test_a_graver_failure_kept_as_the_cause_carries_the_later_exception_and_its_notes(case):
+    """CP-1A reports a stop of the ledger, then its future ends with a plain verification error
+    that has a teardown note: the stop stays the cause, and the later error and its note are
+    on it."""
+
+    def execute(task: HandoffTask) -> bytes:
+        if task.module_id == "CP-1A":
+            task.failed(LedgerStop("cpos_live_stopped: CP-1A's call left a stop on the ledger"))
+            later = ValueError("verification of CP-1A failed")
+            later.add_note("its hold was not released: OSError: disk")
+            raise later
+        return case.answer(task)
+
+    with pytest.raises(LedgerStop) as raised:
+        case.run("graver-kept", execute, None)
+    notes = "\n".join(getattr(raised.value, "__notes__", []))
+    assert "verification of CP-1A failed" in notes
+    assert "its hold was not released: OSError: disk" in notes
+
+
 def test_a_revocation_re_raised_with_a_note_keeps_the_note(case):
     """CP-1A reports the revocation, and its teardown raises it again with a note (a hold whose
     release failed): the launch raises that one, the note on it."""
