@@ -49,6 +49,15 @@ Where the code showed a ruling as drafted would not hold, it was changed; spec s
 
 "Merge into one PR." The four slices of the plan land as one pull request, EricMG13/credit-os2#740, not four. It is over the 800-line limit on that instruction. Each slice kept its own branch, task review and fix rounds; the branch-level checks and the PR review set run once, on the combined change. D1097: the run moves to the current `main` whenever `main` moves, with the same spec, plan, models, worker limit and deadline.
 
-## 5. Out of scope
+## 5. Amended after the PR reviews (coordinator, 2026-12-14)
+
+- **Run text (C10, spec T2).** The desk header row is the one of the first 50 with the most desk headers, not the first with any; a unit after a header is tolerated; everything from the leftmost desk header rightwards is left out. Before, a stray `RV Signal` label or a renamed header could let desk figures reach a run. A header below row 50 is still not found.
+- **Currency notices (C7, spec V9).** Each cell is quoted to 20 characters. V9 also settles two older Coverage expectations: a `Loans` row with a blank Currency is exported and filtered as USD.
+- **Percent cells.** A percent-formatted Peer 3Y DM or DM vs Peer is kept as its text, not read as a number, as Mid 3Y DM already was.
+- **Ratings.** A rating whose every half is a dash or an error token supplies no index rating on the Library page, in any layout.
+- **Older Coverage reply (C9).** `/connected/coverage` is keyed by issuer, so its `rv` leaves out the desk four too.
+- **Issuer details.** 3Y DM and YTM are rounded for display as on the Coverage grid (the third exception in `AGENTS.md`); the stored value is the cell's hover title.
+
+## 6. Out of scope
 
 Launcher prefill of sponsor and domicile; per-run and scheduled refresh (B3, B4); the CP-3 field guide (`CP-3_SCHEMA_REFERENCE.md`, method text, its own change); conversion of currencies; Coverage colouring of CHEAP and RICH.
