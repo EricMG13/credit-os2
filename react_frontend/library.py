@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
-from collections.abc import Mapping
+import sqlite3
+import sys
+from collections.abc import Iterator, Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
+from types import ModuleType
 from typing import Any
+from zipimport import zipimporter
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import PROFILE_TYPES
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 
-from . import market
+from . import admission, market
 from .coverage_engine import authz as authz_mod
 from .coverage_engine import live_builder, live_market, profiles, service_projections, statements
 from .coverage_engine.signal_projection import (
@@ -25,13 +33,101 @@ from .coverage_engine.signal_projection import (
     SignalProjectionReader,
     projection_path,
 )
-from .library_cards import _STORE_ERRORS, _blocked, _designated_output, library_rv_with_pricing
+from .library_cards import (
+    _STORE_ERRORS,
+    _blocked,
+    _designated_output,
+    calendar_payload,
+    lead_summary,
+    library_rv_with_pricing,
+    run_secured_leverage,
+)
 
 _LOG = logging.getLogger(__name__)
 _CP = re.compile(r"\bCP-(?:[0-8][A-Z]?|DR|L10|MODEL|MEMO)(?:-[A-Z0-9]+)*\b:?\s*", re.IGNORECASE)
 _TIERS = {"deep_credit_assessment": 0, "credit_snapshot": 0}
 _TIERS |= {"lite_credit_assessment": 1, "custom": 2}
 _FULL = frozenset(_TIERS) - {"custom"}
+_META_KIND = "library_meta"
+_META_PACKAGES = ("deploy_vii", "deploy_workflow", "react_frontend")
+_CARD_IDENTITY = ("folder", "issuerKey", "pathway")
+_RUN_FIELDS = (
+    *_CARD_IDENTITY,
+    "asOf",
+    "runId",
+    "issuer",
+    "issuerName",
+    "issuerTerms",
+    "forecastWithheld",
+)
+_ISSUER_FIELDS = ("issuerKey", "issuerName", "issuerTerms")
+_PRIVATE_META = {"record", "hasCovenants"}
+
+
+def _loaded_module_file(name: str, module: object) -> Path | None:
+    if (
+        isinstance(module, ModuleType)
+        and getattr(module, "__name__", None) == name
+        and (filename := getattr(module, "__file__", None))
+    ):
+        return Path(filename)
+    return None
+
+
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def _meta_source_paths(package: str, root: Path) -> Iterator[tuple[str, Path]]:
+    for directory, subdirs, files in root.walk(on_error=_raise_walk_error):
+        subdirs[:] = sorted(d for d in subdirs if d != "__pycache__" and not d.startswith("."))
+        for filename in sorted(files):
+            if filename.endswith(".py") and not filename.startswith("."):
+                path = directory / filename
+                relative = path.relative_to(root)
+                parts = relative.with_suffix("").parts
+                name = ".".join((package, *(parts[:-1] if filename == "__init__.py" else parts)))
+                yield relative.as_posix(), _loaded_module_file(name, sys.modules.get(name)) or path
+
+
+def _bundled_meta_paths(package: str) -> Iterator[tuple[str, Path]]:
+    loader = sys.modules[package].__loader__
+    if isinstance(loader, zipimporter):
+        # Fingerprint unloaded dependencies as well as loaded modules in the archive.
+        yield "archive", Path(loader.archive)
+        return
+    if getattr(sys, "frozen", False):
+        yield "executable", Path(sys.executable)
+    for name, module in sorted(sys.modules.copy().items()):
+        if name != package and not name.startswith(f"{package}."):
+            continue
+        if (path := _loaded_module_file(name, module)) is not None and path.is_file():
+            yield name, path
+
+
+def _library_meta_version() -> str | None:
+    digest = hashlib.sha256()
+    try:
+        for package in _META_PACKAGES:
+            roots = map(Path, getattr(sys.modules[package], "__path__", ()))
+            sources = [
+                item
+                for root in roots
+                if root.is_dir()
+                for item in _meta_source_paths(package, root)
+            ] or list(_bundled_meta_paths(package))
+            if not sources:
+                raise OSError(f"no source or build files for {package}")
+            for name, path in sources:
+                digest.update(f"{package}/{name}\0".encode())
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+    except OSError as error:
+        _LOG.warning("Library card caching disabled: source fingerprint unavailable (%s)", error)
+        return None
+    return digest.hexdigest()
+
+
+LIBRARY_META_VERSION = _library_meta_version()
 
 
 @dataclass(frozen=True)
@@ -44,6 +140,7 @@ class LibraryContext:
     watchlist_store: WatchlistStore | None = None
     principal: authz_mod.Principal | None = None
     preview: bool = False
+    read_only: bool = False
 
 
 def check_principal(principal: authz_mod.Principal) -> None:
@@ -127,6 +224,12 @@ def _has_covenants(ws: dict[str, Any], rec: dict[str, Any], key: str) -> bool:
     )
 
 
+def _covenant_chip(
+    ws: dict[str, Any], rec: dict[str, Any], key: str, meta: Mapping[str, Any]
+) -> dict[str, Any]:
+    return _chip(meta["hasCovenants"] if "hasCovenants" in meta else _has_covenants(ws, rec, key))
+
+
 def _completeness_map(
     visible: Mapping[str, Any],
     run_meta: Mapping[str, Mapping[str, Any]],
@@ -139,7 +242,8 @@ def _completeness_map(
     sig_ok = sig.state in {"ok", "empty"} and sig.projection is not None
     news = sig.projection.news_by_library_key if sig.projection else {}
     for ikey, (rkey, rec, _) in reps.items():
-        r_st = profiles.classify_run_state({**rec, **run_meta.get(rkey, {})}, preview=preview).state
+        meta = run_meta.get(rkey, {})
+        r_st = profiles.classify_run_state({**rec, **meta}, preview=preview).state
         rr = rec if "runId" in rec else {**rec, "runId": rkey}
         fc = statements.check_forecast_eligibility(run_record=rr, models=models)
         supp = fc.suppress_handoff_tables
@@ -150,7 +254,7 @@ def _completeness_map(
         out[ikey] = {
             "R": _chip(r_st in {"Delivered", "Partial"}, r_st, pathway=rec.get("pathway") or ""),
             "F": _chip(fc.eligible, "withheld" if supp else None, **f_ex),
-            "C": _chip(_has_covenants(ws, rec, rkey)),
+            "C": _covenant_chip(ws, rec, rkey, meta),
             "M": _chip(False, "unavailable") if priced is None else _chip(ikey in priced),
             "S": _chip(cnt > 0, count7d=cnt) if sig_ok else _chip(False, "unavailable"),
         }
@@ -200,7 +304,7 @@ def build_library_extension(
     )
     reps, prev = _representative_runs(visible, run_meta), eff.mode == "preview"
     store = None if prev else opts.watchlist_store
-    own = None if prev else live_builder.run_owner_lookup(layout)
+    own = None if prev else admission.run_owner_lookup(layout)
     authz = authz_mod.CoverageAuthorizer(store, own)
     rows = [{"key": ikey, "tranches": tranches.get(ikey, [])} for ikey in reps]
     wls = store.list_for(eff.account) if store and eff.account else []
@@ -214,3 +318,192 @@ def build_library_extension(
         "watchlists": watchlists,
         "signalState": sig.state if sig.state in {"ok", "empty"} else "unavailable",
     }
+
+
+def _card_metadata(ws: dict[str, Any], record: dict[str, Any], key: str) -> dict[str, Any]:
+    verified = record.get("publicationVerified") is True
+    meta = {
+        "publicationVerified": verified,
+        "lead": lead_summary(ws, record, key) if verified else None,
+        "assessmentScope": (record.get("assessmentScope") or "unverified")
+        if verified
+        else "unverified",
+        "publishedAt": record.get("publishedAt") if verified else None,
+        "calendar": calendar_payload(ws, key),
+    }
+    if (secured := run_secured_leverage(ws, record, key)) is not None:
+        meta["securedLeverage"] = secured
+    return meta
+
+
+def _run_library_meta(db: sqlite3.Connection, folder: str, key: str) -> dict[str, Any]:
+    payload = library_store.get_run_payload(db, folder)
+    if payload is None:
+        raise library_store.LibraryStoreError(f"Missing library payload for {folder}")
+    record = payload["run"]
+    ws = {"runs": {key: record}, "outputs": payload["outputs"], "handoffs": payload["handoffs"]}
+    return {
+        **_card_metadata(ws, record, key),
+        "record": {field: record[field] for field in _RUN_FIELDS if field in record},
+        "hasCovenants": _has_covenants(ws, record, key),
+    }
+
+
+def _read_run_cache(
+    db: sqlite3.Connection, folder: str, keys: library_store.RunCacheKeys, version: str
+) -> dict[str, Any] | None:
+    try:
+        cached = library_store.get_cached(
+            db, folder, _META_KIND, extractor_version=version, expected_keys=keys
+        )
+        if cached is None or (isinstance(cached, dict) and isinstance(cached.get("record"), dict)):
+            return cached
+        raise library_store.LibraryStoreError("Invalid Library card cache entry")
+    except library_store.LibraryStoreError as error:
+        _LOG.warning("Library: recalculating card cache for %s (%s)", folder, error)
+        return None
+
+
+def _cached_library_meta(
+    db: sqlite3.Connection, library_dir: Path, row: dict[str, Any], *, read_only: bool
+) -> dict[str, Any]:
+    folder = row["folder"]
+    version = LIBRARY_META_VERSION
+    if read_only or version is None:
+        return _run_library_meta(db, folder, row["run_key"])
+    keys = library_store.RunCacheKeys(*(row[key] for key in library_store.RunCacheKeys._fields))
+    if (cached := _read_run_cache(db, folder, keys, version)) is not None:
+        return cached
+    result = _run_library_meta(db, folder, row["run_key"])
+    library_store.put_cached(
+        library_dir, folder, _META_KIND, extractor_version=version, keys=keys, payload=result
+    )
+    return result
+
+
+def _listed_entry(run: Mapping[str, Any]) -> dict[str, Any]:
+    return {field: value for field, value in run.items() if field != "files"}
+
+
+def _card_identity(record: Mapping[str, Any]) -> dict[str, Any]:
+    return {field: record[field] for field in _CARD_IDENTITY if field in record}
+
+
+def _current_record(row: dict[str, Any], cached: dict[str, Any]) -> dict[str, Any]:
+    summary = json.loads(row["run_summary_json"])
+    record = {**cached, **{field: summary[field] for field in _ISSUER_FIELDS if field in summary}}
+    if summary.get("issuerKey") == row["folder"] and cached.get("issuerKey") != row["folder"]:
+        # The publisher uses the folder as a SQL grouping key for an unrecorded issuer.
+        if "issuerKey" in cached:
+            record["issuerKey"] = None
+        else:
+            record.pop("issuerKey", None)
+    return record
+
+
+def _order(meta: Mapping[str, str], key: str) -> dict[str, int]:
+    return {identity: i for i, identity in enumerate(json.loads(meta.get(key, "[]")))}
+
+
+def _sqlite_catalogue(
+    listed: list[dict[str, Any]], meta: Mapping[str, str], flt: admission.AdmissionFilter
+) -> list[dict[str, Any]]:
+    listed.extend(
+        entry
+        for entry in json.loads(meta.get("unshown_catalogue_json", "[]"))
+        if not flt.is_hidden(entry["id"])
+    )
+    if order := _order(meta, "catalogue_order_json"):
+        listed.sort(key=lambda run: order.get(run["id"], len(order)))
+    else:
+        # Minimal publications can omit the publisher's explicit order.
+        listed.sort(key=lambda run: run["id"])
+        listed.sort(key=lambda run: run.get("date") or "", reverse=True)
+        listed.sort(key=lambda run: run.get("name") or "")
+    return listed
+
+
+def _sqlite_library(
+    layout: Layout, *, read_only: bool
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    flt = admission.admitted_filter(layout)
+    records, run_meta, listed = {}, {}, []
+    with closing(admission.open_library_ro(layout)) as db:
+        # Keep models, summaries and cache misses on the same publication revision.
+        db.execute("BEGIN")
+        meta = library_store.read_meta(db)
+        rows = (
+            []
+            if flt.state_blocked
+            else library_store.list_runs(
+                db, exclude_folders=flt.unfinished, exclude_unreadable_stems=flt.unreadable_stems
+            )
+        )
+        if order := _order(meta, "run_order_json"):
+            rows.sort(key=lambda row: order.get(row["run_key"], len(order)))
+        for row in rows:
+            key = row["run_key"]
+            cached = _cached_library_meta(db, layout.engine / "library", row, read_only=read_only)
+            records[key] = _current_record(row, cached["record"])
+            run_meta[key] = cached
+            listed.append(json.loads(row["catalogue_json"]))
+    models = [
+        model
+        for model in json.loads(meta["models_json"]) or ()
+        if not flt.is_hidden(model.get("runId")) and not flt.is_hidden(model.get("runFolder"))
+    ]
+    visible = {
+        "catalogue": {"real": _sqlite_catalogue(listed, meta, flt)},
+        "workspace": {"runs": records, "models": models},
+        "preview": json.loads(meta["preview_json"]),
+    }
+    return visible, run_meta
+
+
+def library_index_reply(
+    layout: Layout,
+    *,
+    market_desk: market.Desk | None = None,
+    signal_root: Path | None = None,
+    library_ctx: LibraryContext | None = None,
+) -> http_base.Reply:
+    """Serve the Library catalogue and its dynamic desk and account fields."""
+    ctx = library_ctx or LibraryContext(market_desk=market_desk, signal_root=signal_root)
+    if ctx.principal is not None:
+        check_principal(ctx.principal)
+    if admission.has_library_db(layout):
+        read_only = (
+            ctx.read_only
+            or ctx.preview
+            or (ctx.principal is not None and ctx.principal.mode == "preview")
+        )
+        visible, run_meta = _sqlite_library(layout, read_only=read_only)
+    else:
+        snapshot = admission.published(layout)
+        if snapshot is None:
+            return http_base.Reply(200, None)
+        visible = admission.admitted(snapshot, layout)
+        ws = visible["workspace"]
+        run_meta = {key: _card_metadata(ws, rec, key) for key, rec in ws.get("runs", {}).items()}
+    records = visible["workspace"].get("runs", {})
+    cards = {
+        key: {
+            **_card_identity(records[key]),
+            **{field: val for field, val in meta.items() if field not in _PRIVATE_META},
+        }
+        for key, meta in run_meta.items()
+    }
+    rv, extended = build_library_extension(layout, visible, run_meta, ctx)
+    return http_base.Reply(
+        200,
+        {
+            "catalogue": {
+                "real": [_listed_entry(run) for run in visible["catalogue"].get("real", [])]
+            },
+            "workspace": {"runs": cards},
+            "preview": visible.get("preview"),
+            "rv": rv,
+            **extended,
+        },
+        {"Cache-Control": "no-store"},
+    )
