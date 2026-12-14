@@ -75,9 +75,7 @@ it("draws the figure first and its table behind a pressed Figure / Table switch"
   expect(within(tile).getByRole("cell", { name: "900" })).toBeVisible();
 });
 
-// Screen review F4: one tile-level gap for every lead, the screen map's: the titled tile holding
-// the hatched gap note in the figure's place (the kit's `GapTile` draws the same).
-it("draws a gap in place of the figure as the gap note, with the reason only", () => {
+it("draws a single solid gap note with the reason in place of the figure", () => {
   render(
     <LeadGap
       span={4}
@@ -89,7 +87,8 @@ it("draws a gap in place of the figure as the gap note, with the reason only", (
   const tile = screen.getByRole("region", { name: "Revenue mix" });
   const reason = within(tile).getByText("The handoff states the mix only in words.");
   expect(reason).toBeVisible();
-  expect(reason.parentElement).toHaveClass("gap-hatch", "border-dashed");
+  expect(reason).toHaveClass("bg-surface-subtle", "border-border-hairline");
+  expect(tile.querySelector(".gap-hatch, .border-dashed")).toBeNull();
   expect(within(tile).getByRole("heading", { level: 3, name: "Revenue mix" })).toBeVisible();
   // No way on is drawn where the page gives none (the module page provides it).
   expect(within(tile).queryByRole("link")).toBeNull();
@@ -410,11 +409,11 @@ it("puts a table in a named, focusable region whose long cells wrap", () => {
   expect(region.className).toMatch(/\[&_td\]:max-w-\[28ch\]/);
 });
 
-it("draws a compact gap: dashed, sized to its words, no hatch", () => {
+it("draws a compact gap with a solid hairline and without hatching", () => {
   render(<CompactGap>The handoff states no runway figure.</CompactGap>);
   const gap = screen.getByText("The handoff states no runway figure.");
-  expect(gap).toHaveClass("border-dashed", "w-fit");
-  expect(gap).not.toHaveClass("gap-hatch");
+  expect(gap).toHaveClass("bg-surface-subtle", "border-border-hairline");
+  expect(gap).not.toHaveClass("gap-hatch", "border-dashed");
 });
 
 // Review 4, Q1: the layout follows the tile's measured width, never the viewport's.
@@ -781,17 +780,17 @@ it("colours each edge type in columns: 2 px connector, its own arrowhead, a line
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(BOX);
   const { container } = render(mapTile(TYPED, true));
   const paths = [...container.querySelectorAll("[data-map-columns] svg > path")];
-  // Debt, Guarantee, Ownership by name: slots 3, 4, 5.
+  // Debt, Guarantee, Ownership by name: slots 3, 4, 8.
   expect(paths.map((path) => path.getAttribute("class"))).toEqual([
-    "stroke-category-5",
-    "stroke-category-5",
+    "stroke-category-8",
+    "stroke-category-8",
     "stroke-category-3",
     "stroke-category-4",
   ]);
   expect(paths.every((path) => path.getAttribute("stroke-width") === "2")).toBe(true);
   expect(
     paths.map((path) => /-(category-\d)\)$/.exec(path.getAttribute("marker-end") ?? "")?.[1]),
-  ).toEqual(["category-5", "category-5", "category-3", "category-4"]);
+  ).toEqual(["category-8", "category-8", "category-3", "category-4"]);
   const chips = [...container.querySelectorAll("[data-route] svg line")];
   expect(chips).toHaveLength(4);
   expect(container.querySelectorAll("marker")).toHaveLength(4);
@@ -816,9 +815,9 @@ it("orders the type colours by the type's name, not by the order the rows were w
   expect(backward).toEqual([
     ["Debt", "stroke-category-3"],
     ["Guarantee", "stroke-category-4"],
-    ["Ownership", "stroke-category-5"],
+    ["Ownership", "stroke-category-8"],
   ]);
-  expect(forward).toEqual(["stroke-category-3", "stroke-category-4", "stroke-category-5"]);
+  expect(forward).toEqual(["stroke-category-3", "stroke-category-4", "stroke-category-8"]);
 });
 
 it("gives one type's spellings one colour and one legend word, the first as written", () => {
@@ -845,6 +844,29 @@ it("gives one type's spellings one colour and one legend word, the first as writ
     "Guaranteesguarantee",
   ]);
 });
+
+it.each([false, true])(
+  "keeps support blue, contradiction red, and neutral types clear of red/amber (reversed: %s)",
+  (reverse) => {
+    measured(1200);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(BOX);
+    const types = ["Supports", "Contradicts", "Qualifies", "Refines", "Unresolved", "Weakens"];
+    const edges = types.map((t, i) => edge(`E${String(i)}`, "Claim", i + 1, "Bears on", t));
+    const { container } = render(mapTile(reverse ? edges.reverse() : edges, true));
+    const legend = [...container.querySelectorAll('[data-part="legend"] li')].map((item) => [
+      item.textContent,
+      item.querySelector("[data-swatch]")?.getAttribute("class"),
+    ]);
+    expect(legend).toEqual([
+      ["Contradicts", "stroke-pastel-red-ink"],
+      ["Qualifies", "stroke-category-3"],
+      ["Refines", "stroke-category-4"],
+      ["Supports", "stroke-pastel-blue-ink"],
+      ["Unresolved", "stroke-category-8"],
+      ["Weakens", "stroke-category-8"],
+    ]);
+  },
+);
 
 it("colours the flow's left rule and the one-edge arrows by edge type", () => {
   measured(300);

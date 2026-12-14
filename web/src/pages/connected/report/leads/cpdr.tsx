@@ -176,10 +176,10 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "research-catalysts",
-    size: "list",
+    size: "table",
     title: CATALYSTS,
     label: "Catalysts",
-    read: (lead) => datedSlot(lead, CATALYSTS, CATALYSTS),
+    read: (lead) => datedSlot(lead, CATALYSTS, CATALYSTS, true),
   },
 ];
 

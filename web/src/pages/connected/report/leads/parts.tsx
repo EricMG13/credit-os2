@@ -18,9 +18,9 @@ import { cx } from "@/utils/cx";
 import { EventAxis } from "../../visuals/EventAxis";
 import type { LeadProps } from "./types";
 import { PublishedSource } from "../PublishedTrace";
-import { GapNote, Tile, Well } from "../overview/Tile";
+import { Tile, Well } from "../overview/Tile";
 import { FigureTile as KitFigureTile, GapTile as KitGapTile, GapWayOn } from "./kit/LeadFrame";
-import { Legend, MarkSwatch, type LegendKind } from "./kit/marks/Legend";
+import type { LegendKind } from "./kit/marks/Legend";
 import {
   axisAsOf,
   type Edge,
@@ -241,7 +241,7 @@ export function KeyValues({
     >
       {items.map(({ key, value }) => (
         <div key={key} className="contents">
-          <dt className="wrap-anywhere text-text-tertiary">{key}</dt>
+          <dt className="wrap-anywhere text-text-small-strong">{key}</dt>
           <dd className={cx("wrap-anywhere text-text-small-strong", stacked && "mb-1.5 last:mb-0")}>
             {value}
           </dd>
@@ -377,10 +377,10 @@ export function BarRow({
   );
 }
 
-/** A gap in place of a figure, sized to its words: no stretch, no hatch. */
+/** A full-width gap well with a solid hairline border and a short explanation. */
 export function CompactGap({ children }: { children: ReactNode }) {
   return (
-    <p className="w-fit max-w-full rounded-ds-sm border border-dashed border-border-gap px-3 py-2 text-small wrap-anywhere text-gap-text">
+    <p className="rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-small wrap-anywhere text-text-small-strong">
       {children}
     </p>
   );
@@ -447,14 +447,14 @@ export function LeadFigure({
       {/* The tile's own head, wrapping: the subject keeps its width, the controls go under it. */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="flex min-w-48 flex-1 flex-col gap-1">
-          {kicker != null && <p className="text-caption text-text-tertiary">{kicker}</p>}
           <h3 className="text-h4 font-medium text-balance text-text-primary">{title}</h3>
+          {kicker != null && <p className="text-caption text-text-small-strong">{kicker}</p>}
         </div>
         {head}
       </div>
       {(basis || legend) && (
         <div className="-mt-2 flex min-w-0 flex-col gap-2">
-          {basis && <p className="text-caption text-text-tertiary">{basis}</p>}
+          {basis && <p className="text-caption text-text-small-strong">{basis}</p>}
           {legend && <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">{legend}</div>}
         </div>
       )}
@@ -515,7 +515,7 @@ export function LeadGap({
       trace={trace}
       className="w-full self-start"
     >
-      <GapNote>{reason}</GapNote>
+      <CompactGap>{reason}</CompactGap>
       {children}
       {!trace && <GapWayOn />}
     </LeadTile>
@@ -572,10 +572,23 @@ export function mapLayout(edges: readonly Edge[]) {
 const NODE =
   "w-fit max-w-full rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2 text-small font-medium wrap-anywhere text-text-primary";
 const EDGE_TYPE =
-  "rounded-ds-xs border border-border-hairline px-1.5 text-caption text-text-tertiary";
+  "max-w-full rounded-ds-xs border border-border-hairline px-1.5 text-caption text-balance text-text-small-strong";
 
+type EdgeTone = CaseTone | "supports" | "contradicts";
 /** The classes that draw one edge-type colour as a connector, an arrowhead, a rule and a glyph. */
-const EDGE_CLASS: Record<CaseTone, { stroke: string; fill: string; rule: string; text: string }> = {
+const EDGE_CLASS: Record<EdgeTone, { stroke: string; fill: string; rule: string; text: string }> = {
+  supports: {
+    stroke: "stroke-pastel-blue-ink",
+    fill: "fill-pastel-blue-ink",
+    rule: "border-pastel-blue-ink",
+    text: "text-pastel-blue-ink",
+  },
+  contradicts: {
+    stroke: "stroke-pastel-red-ink",
+    fill: "fill-pastel-red-ink",
+    rule: "border-pastel-red-ink",
+    text: "text-pastel-red-ink",
+  },
   "category-3": {
     stroke: "stroke-category-3",
     fill: "fill-category-3",
@@ -608,18 +621,28 @@ const EDGE_CLASS: Record<CaseTone, { stroke: string; fill: string; rule: string;
   },
 };
 
-type EdgeTones = ReadonlyMap<string, CaseTone>;
+type EdgeTones = ReadonlyMap<string, EdgeTone>;
+
+const NEUTRAL_EDGE_TONES: readonly CaseTone[] = ["category-3", "category-4", "category-8"];
 
 /**
  * Each distinct edge type (its spellings by case count as one, keyed in lower case), sorted in a
  * fixed locale so its colour does not follow the order the rows were written or the reader's
- * locale, mapped to a category colour; an edge with no type has none.
+ * locale. Polarity uses semantic colours. Other types take cool/neutral category colours in sorted order.
  */
 function edgeTones(edges: readonly Edge[]): EdgeTones {
   const types = [
     ...new Set(edges.flatMap((edge) => (edge.type ? [edge.type.toLowerCase()] : []))),
   ].sort((a, b) => a.localeCompare(b, "en"));
-  return new Map(types.map((type, index) => [type, caseStyle(index).tone]));
+  let category = 0;
+  return new Map(
+    types.map((type) => [
+      type,
+      type === "supports" || type === "contradicts"
+        ? type
+        : (NEUTRAL_EDGE_TONES[category++] ?? "category-8"),
+    ]),
+  );
 }
 
 const toneOf = (tones: EdgeTones | undefined, edge: Edge) =>
@@ -662,21 +685,34 @@ const fits = (columns: number, width: number | null) =>
  */
 const shortWords = (edge: Edge) => edge.relationship.length <= 20;
 
-/** An edge's words: its relationship as written and its edge type, both at every width. */
-function EdgeType({ edge, tone }: { edge: Edge; tone: CaseTone | undefined }) {
+function EdgeSwatch({ tone }: { tone: EdgeTone }) {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="flex-none">
+      <line
+        data-swatch="line"
+        x1="0"
+        x2="12"
+        y1="6"
+        y2="6"
+        strokeWidth="2"
+        className={EDGE_CLASS[tone].stroke}
+      />
+    </svg>
+  );
+}
+
+function EdgeType({ edge, tone }: { edge: Edge; tone: EdgeTone | undefined }) {
   if (!edge.type) return null;
   if (!tone) return <span className={EDGE_TYPE}>{edge.type}</span>;
   return (
     <span className={cx(EDGE_TYPE, "inline-flex items-center gap-1")}>
-      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="flex-none">
-        <MarkSwatch kind="line" tone={tone} x={0} y={0} />
-      </svg>
-      {edge.type}
+      <EdgeSwatch tone={tone} />
+      <span className="min-w-0 wrap-anywhere">{edge.type}</span>
     </span>
   );
 }
 
-function EdgeWords({ edge, tone }: { edge: Edge; tone?: CaseTone | undefined }) {
+function EdgeWords({ edge, tone }: { edge: Edge; tone?: EdgeTone | undefined }) {
   return (
     <>
       {edge.relationship && <span className="wrap-anywhere">{edge.relationship}</span>}
@@ -1020,6 +1056,7 @@ export function DatedList({
   rowId,
   open,
   onOpenChange,
+  fullWidth = false,
 }: {
   label: string;
   events: readonly DatedItem[];
@@ -1028,6 +1065,7 @@ export function DatedList({
   rowId?: (index: number) => string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  fullWidth?: boolean;
 }) {
   const total = events.length + unplaced.length;
   // A long lane shows its first dated rows and keeps the rest one click away, so a P3 list does
@@ -1051,7 +1089,7 @@ export function DatedList({
           FOCUS,
         )}
       >
-        <span data-number className="font-mono text-small text-text-tertiary tabular-nums">
+        <span data-number className="font-mono text-small text-text-small-strong tabular-nums">
           {index + 1}
         </span>
         <span className="font-mono text-small whitespace-nowrap text-text-primary tabular-nums">
@@ -1062,7 +1100,7 @@ export function DatedList({
             {item.event}
             {href && <Trace href={href(item.line)} name={item.event} />}
           </span>
-          <span className="text-caption text-text-tertiary">
+          <span className="text-caption text-text-small-strong">
             <span>{kind}</span>
             {detail ? ` · ${detail}` : ""}
             <Published text={item.published} />
@@ -1077,7 +1115,7 @@ export function DatedList({
     );
   };
   return (
-    <div className="@container flex max-w-3xl min-w-0 flex-col gap-2">
+    <div className={cx("@container flex min-w-0 flex-col gap-2", !fullWidth && "max-w-3xl")}>
       {first.length > 0 && (
         <ol aria-label={label} className="flex flex-col">
           {first.map((item, at) => row(item, at))}
@@ -1177,11 +1215,13 @@ function LaneFigure({
   lane,
   href,
   asOf,
+  fullWidth,
 }: {
   label: string;
   lane: Extract<Lane, { state: "ready" }>;
   href: (line?: number) => string;
   asOf: string | null;
+  fullWidth: boolean;
 }) {
   const prefix = useId();
   const [datesOpen, setDatesOpen] = useState(false);
@@ -1225,6 +1265,7 @@ function LaneFigure({
         rowId={rowId}
         open={datesOpen}
         onOpenChange={setDatesOpen}
+        fullWidth={fullWidth}
       />
     </div>
   );
@@ -1243,6 +1284,7 @@ export function LaneTile({
   href,
   absent,
   asOf = null,
+  fullWidth = false,
 }: {
   lane: Lane | null;
   span: Span;
@@ -1251,6 +1293,7 @@ export function LaneTile({
   href: (line?: number) => string;
   absent?: string;
   asOf?: string | null;
+  fullWidth?: boolean;
 }) {
   if (!lane)
     return absent ? <LeadGap span={span} label={label} title={title} reason={absent} /> : null;
@@ -1263,7 +1306,9 @@ export function LaneTile({
       label={label}
       title={title}
       trace={trace}
-      figure={<LaneFigure label={label} lane={lane} href={href} asOf={asOf} />}
+      figure={
+        <LaneFigure label={label} lane={lane} href={href} asOf={asOf} fullWidth={fullWidth} />
+      }
     />
   );
 }
@@ -1311,17 +1356,27 @@ export function MapTile({
   const written = new Map<string, string>();
   for (const { type } of map.edges)
     if (type && !written.has(type.toLowerCase())) written.set(type.toLowerCase(), type);
-  const legend =
-    tones.length > 1
-      ? tones.map(([key, tone]) => ({ kind: "line" as const, tone, text: written.get(key) ?? key }))
-      : [];
   return (
     <LeadFigure
       span={span}
       label={label}
       kicker={kicker}
       title={title}
-      legend={legend.length > 0 ? <Legend items={legend} /> : undefined}
+      legend={
+        tones.length > 1 ? (
+          <ul
+            data-part="legend"
+            className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-small-strong"
+          >
+            {tones.map(([key, tone]) => (
+              <li key={key} data-legend="line" className="inline-flex items-center gap-1.5">
+                <EdgeSwatch tone={tone} />
+                {written.get(key) ?? key}
+              </li>
+            ))}
+          </ul>
+        ) : undefined
+      }
       trace={<Trace href={href(map.line)} name={label} />}
       figure={
         <NodeList

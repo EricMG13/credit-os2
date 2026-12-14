@@ -188,7 +188,7 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
   expect(within(terms).queryByText(/tdg-20240930/)).toBeNull();
   // The hedge dates take their own row, after the hedged split.
   const lane = regionNamed("Hedge dates"); // G-6
-  expect(lane).toHaveClass("lg:col-span-12");
+  expect(lane).toHaveClass("col-span-12");
   expect(regionNamed(TITLES[1]).compareDocumentPosition(lane)).toBe(
     // G-6
     Node.DOCUMENT_POSITION_FOLLOWING,

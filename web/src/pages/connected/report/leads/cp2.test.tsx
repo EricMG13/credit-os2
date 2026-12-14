@@ -5,6 +5,7 @@ import { entry, table } from "../overview/rows.fixture";
 import { CreditLead } from "./cp2";
 import { sectionsOf } from "./markdown.fixture";
 import { bottomLine, leadProps, tableSection } from "./lead.fixture";
+import { modulePage } from "./lead.page";
 
 afterEach(cleanup);
 
@@ -61,6 +62,49 @@ function credit(sections: OutputEntry["sections"], map = true) {
 }
 
 const ledger = (rows: string[][]) => tableSection("Credit view", table(10, LEDGER, rows));
+
+const fx = (t: string[][], f: string[][]) => {
+  const c1 = [...LEDGER, "Credit effect"];
+  const c2 = ["Rank", "Driver", "Direction", "Credit Effect"];
+  const s1 = tableSection("cp2.cp_model_strengths_weaknesses", table(10, c1, t));
+  const s2 = tableSection("T2.10 Materiality filter", table(20, c2, f));
+  render(modulePage(credit([s1, s2]), "CP-2", "Fundamental credit"));
+};
+const s = (r: string, l: string, w: string, e: string) => [...row("STRENGTH", r, l, w), e];
+const w = (r: string, l: string, b: string, e: string) => [...row("WEAKNESS", r, l, b), e];
+
+it("omits Credit effect when typed and filter rows carry only blank cells and dash marks", () => {
+  const rows = [
+    s("1", "Stable demand", "Repeat orders", "–"),
+    s("2", "Diverse customers", "Limited concentration", "—"),
+    w("1", "High debt", "Debt-funded investment", "-"),
+    w("2", "Lumpy capex", "Periodic overhauls", ""),
+  ];
+  fx(rows, [["1", "Lumpy capex", "Negative", "–"]]);
+  for (const side of ["Strengths", "Weaknesses"]) {
+    const ranks = within(screen.getByRole("list", { name: side }));
+    expect(ranks.getAllByText("Why")).toHaveLength(2);
+    expect(ranks.queryByText("Credit effect")).toBeNull();
+    expect(ranks.queryByRole("link", { name: /credit effect/i })).toBeNull();
+  }
+});
+
+it("keeps written or filter Credit effects even when a typed cell has a dash mark", () => {
+  const rows = [
+    s("1", "Stable demand", "Repeat orders", "–"),
+    s("2", "Diverse customers", "Limited concentration", "Cushions margin"),
+    w("1", "High debt", "Debt-funded investment", "—"),
+  ];
+  fx(rows, [["1", "Stable demand", "Positive", "Protects debt service"]]);
+  const list = (n: string) => within(screen.getByRole("list", { name: n }));
+  const st = list("Strengths");
+  expect(st.getAllByText("Credit effect")).toHaveLength(2);
+  expect(st.getByText("Protects debt service")).toBeVisible();
+  expect(st.getByText("Cushions margin")).toBeVisible();
+  const link = st.getByRole("link", { name: "Source for Stable demand: credit effect" });
+  expect(link).toHaveAttribute("href", expect.stringMatching(/-22$/));
+  expect(list("Weaknesses").getByText("Credit effect")).toBeVisible();
+});
 
 const cp1 = () =>
   entry(
