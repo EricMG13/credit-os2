@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 from test_cpos_launch import all_instructions
-from test_method_scripts import WALL, cp3c, statuses
+from test_method_scripts import FUNDING, WALL, cp3c, statuses
 
 from deploy_workflow import method_scripts as ms
 from deploy_workflow import recommendation_review as rr
@@ -89,11 +89,24 @@ def test_a_run_on_older_instructions_keeps_todays_reading(scope):
     assert due.reason == ms.FUNDING_RESULTS["Maturities due"][2]  # the old formula text
 
 
-def test_older_instructions_with_an_unknown_kind_are_not_checked_not_sent_back():
+def test_older_instructions_with_an_unknown_kind_read_the_table_as_on_main():
+    # Main knows no `Row kind` column: an unknown word is an ignored cell, not a refusal.
     text = with_kinds(cp3c(), {**KINDS, "Senior Notes 2027": "Bond"})
     with judging_scope(OLDER):
         assert ms.issues("CP-3C", text) == ()
-        assert statuses(ms.run("CP-3C", text))["Maturities due"] == "not checked"
+        outcomes = ms.run("CP-3C", text)
+    assert outcomes == ms.run("CP-3C", cp3c())
+    assert [o.recomputed for o in outcomes] == [750.0, 470.0, 200.0]
+
+
+def test_older_instructions_with_known_kinds_count_every_row_with_the_old_formula_text():
+    # The column is there and its words are known, but the run was never told: every row inside
+    # the horizon is due (3,640, as in the test below), and the formula text is the old one.
+    text = with_kinds(cp3c(wall=[*WALL, *EXTRA]), {**KINDS, **EXTRA_KINDS})
+    with judging_scope(OLDER):
+        due = ms.run("CP-3C", text)[0]
+    assert due.recomputed == 3640.0
+    assert due.reason == ms.FUNDING_RESULTS["Maturities due"][2]
 
 
 # --- `method_scripts._cp3c`: only drawn rows are due ---------------------------------------------
@@ -286,3 +299,156 @@ def test_a_saved_table_without_the_column_is_read_as_before():
     headroom = [("Term loan", "3,000", IN, ""), ("RCF headroom", "1,000", IN, "")]
     assert maturities(undrawn, "3550.1", kinds=False).startswith("not decided")
     assert maturities(headroom, "3550.1", kinds=False) == "4,000 GBP m"
+
+
+# --- fix round 1 --------------------------------------------------------------------------------
+
+
+def cash_only(cash: str, due: str, available: str, gap: str):
+    return [
+        ("Horizon", "—", "—", "2", "—"),
+        ("Cash", cash, "—", "—", "—"),
+        ("Maturities due", due, "—", "—", "—"),
+        ("Available liquidity", available, "—", "—", "—"),
+        ("Funding gap", gap, "—", "—", "—"),
+    ]
+
+
+SPLIT = [
+    ("Term loan, due this year", "30", "EUR", "m", "1.0"),
+    ("Term loan, due later", "270", "EUR", "m", "3.0"),
+]
+SPLIT_KINDS = {"Term loan, due this year": "drawn", "Term loan, due later": "drawn"}
+FULL = ("Term loan, whole", "300", "EUR", "m", "3.0")
+
+
+@pytest.mark.parametrize("with_full_memo", (False, True), ids=("two parts", "two parts and memo"))
+def test_a_loan_split_by_maturity_has_its_current_part_due_in_both_readers(with_full_memo):
+    # 30 due this year + 270 later (+ the whole 300 as memo): 30 due, liquidity 20, gap 10.
+    wall = [*SPLIT, FULL] if with_full_memo else SPLIT
+    kinds = {**SPLIT_KINDS, FULL[0]: "memo"}
+    text = with_kinds(cp3c(wall=wall, funding=cash_only("20", "30", "20", "10")), kinds)
+    with judging_scope(PINNED):
+        assert [o.recomputed for o in ms.run("CP-3C", text)] == [30.0, 20.0, 10.0]
+        assert ms.issues("CP-3C", text) == ()
+    rows = [("Due this year", "30", IN, "drawn"), ("Due later", "270", LATER, "drawn")]
+    if with_full_memo:
+        rows.append(("Whole loan", "300", LATER, "memo"))
+    assert maturities(rows, "20") == "30 GBP m"  # 30 > 20
+
+
+def test_the_note_says_how_to_write_a_split_loan_and_a_part_drawn_facility():
+    note = ms.NOTES["CP-3C"]
+    assert "30 this year and 270 later, not 300" in note
+    assert "one `drawn` row for the drawn amount and one `undrawn` row for what is left" in note
+
+
+def swap_in_a_leading_column(text: str) -> str:
+    """The T3D.2 table of `text` with a `Note` column in front of `Instrument`."""
+    out, inside = [], False
+    for line in text.split("\n"):
+        if line.startswith("| Instrument |"):
+            inside, line = True, "| Note " + line
+        elif inside and line.startswith("|---"):
+            line = "|---" + line
+        elif inside and line.startswith("|"):
+            line = "| n " + line
+        else:
+            inside = False
+        out.append(line)
+    return "\n".join(out)
+
+
+def test_a_bad_kind_is_told_before_a_missing_funding_register_and_names_the_instrument():
+    gone = cp3c(heading="### Not the register")
+    with judging_scope(PINNED):
+        (issue,) = ms.issues("CP-3C", gone)
+        assert "no `Row kind` column" in issue
+        bad = swap_in_a_leading_column(with_kinds(gone, {**KINDS, "Senior Notes 2027": "Bond"}))
+        (issue,) = ms.issues("CP-3C", bad)
+    assert "`Senior Notes 2027`" in issue and "`Bond`" in issue and "`n`" not in issue
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "Total",
+        "Subtotal",
+        "Sub-total",
+        "Total debt",
+        "Total drawn debt",
+        "RCF undrawn",
+        "Unused line",
+        "Unutilised RCF",
+        "Unutilized RCF",
+    ),
+)
+def test_a_drawn_row_named_as_a_total_or_as_undrawn_is_sent_back_under_the_pin(name):
+    text = with_kinds(cp3c(wall=[*WALL, (name, "5", "EUR", "m", "1.0")]), {**KINDS, name: "drawn"})
+    with judging_scope(PINNED):
+        (issue,) = ms.issues("CP-3C", text)
+        assert f"`{name}`" in issue and "give the right kind" in issue
+        assert "name the row without that word" in issue
+    with judging_scope(OLDER):  # not sent the rule: not held to it (the 5 only moves the sums)
+        assert not [i for i in ms.issues("CP-3C", text) if "give the right kind" in i]
+
+
+def test_a_borrower_whose_name_starts_with_total_is_not_a_total():
+    name = "Total Example SA 2030 notes"
+    wall = [*WALL, (name, "5", "EUR", "m", "1.0")]
+    funding_rows = list(FUNDING)
+    funding_rows[6] = ("Maturities due", "755", "—", "—", "—")
+    funding_rows[8] = ("Funding gap", "205", "—", "—", "—")
+    text = with_kinds(cp3c(wall=wall, funding=funding_rows), {**KINDS, name: "drawn"})
+    with judging_scope(PINNED):
+        assert ms.issues("CP-3C", text) == ()
+
+
+@pytest.mark.parametrize("order", ((0, 1), (1, 0)), ids=("fine row first", "coarse row first"))
+def test_two_drawn_rows_with_one_name_each_use_their_own_rounding(order):
+    # 30.5 (rounding 0.05) + 12 (rounding 0.5) = 42.5; the inputs' rounding adds up to 0.55.
+    rows = [("Term loan", "30.5", "EUR", "m", "1.0"), ("Term loan", "12", "EUR", "m", "1.0")]
+    wall = [rows[i] for i in order]
+    kinds = {"Term loan": "drawn"}
+
+    def answer(stated: str) -> str:
+        text = with_kinds(cp3c(wall=wall, funding=cash_only("20", stated, "20", "22.5")), kinds)
+        with judging_scope(PINNED):
+            return statuses(ms.run("CP-3C", text))["Maturities due"]
+
+    assert answer("43.0") == "agreed"  # 0.5 away: inside 0.55
+    assert answer("43.3") == "disagreed"  # 0.8 away: outside 0.55 + 0.05
+
+
+def test_maturities_due_is_zero_with_only_later_drawn_rows_and_with_no_drawn_row():
+    later = [("Loan", "900", "EUR", "m", "5.0")]
+    none_drawn = [("RCF", "400", "EUR", "m", "1.0")]
+    for wall, kinds in ((later, {"Loan": "drawn"}), (none_drawn, {"RCF": "undrawn"})):
+        text = with_kinds(cp3c(wall=wall, funding=cash_only("220", "0", "220", "0")), kinds)
+        with judging_scope(PINNED):
+            outcomes = ms.run("CP-3C", text)
+            assert ms.issues("CP-3C", text) == ()
+        assert [o.recomputed for o in outcomes] == [0.0, 220.0, 0.0]
+        assert statuses(outcomes) == dict.fromkeys(LINES, "agreed")
+
+
+def test_a_trailing_full_stop_on_a_kind_is_accepted_in_both_readers():
+    text = with_kinds(cp3c(), {name: "drawn." for name in KINDS})
+    with judging_scope(PINNED):
+        assert ms.issues("CP-3C", text) == ()
+        assert [o.recomputed for o in ms.run("CP-3C", text)] == [750.0, 470.0, 200.0]
+    rows = [("Term loan", "3,000", IN, "drawn."), ("RCF", "1,000", IN, "undrawn.")]
+    assert maturities(rows, "2500") == "3,000 GBP m"
+
+
+def test_the_review_names_the_instrument_cell_not_the_first_cell():
+    handoff = "\n".join(
+        [
+            "## T3D.2",
+            "|Note|Instrument|Amount|Currency|Scale|Maturity Date|Row kind|",
+            "|---|---|---|---|---|---|---|",
+            f"| n | Notes | 1,000 | GBP | m | {IN} | Bond |",
+        ]
+    )
+    with pytest.raises(rr._Unread, match="T3D.2 `Notes` has Row kind `bond`"):
+        rr._maturities(handoff, AS_OF, "GBP", "m", Decimal(100) * 10**6)

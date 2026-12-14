@@ -873,9 +873,12 @@ CP3C_NOTE = (
     f"{ROW_KIND_PIN}. Give T3D.2 a `Row kind` column holding one of {_KIND_WORDS} on each row: "
     "`drawn` is principal owed at the balance-sheet date; `undrawn` a commitment not borrowed; "
     "`memo` a line shown for information and already counted in another row; `adjustment` fees, "
-    "discounts and similar; `subtotal` and `total` sums of other rows. A row has one kind: a "
-    "facility with a drawn and an undrawn part has two rows. Python adds only `drawn` rows to "
-    "`Maturities due`; a row without a kind or with another word is sent back.\n\n"
+    "discounts and similar; `subtotal` and `total` sums of other rows. A row has one kind. A loan "
+    "with an amount due earlier than the rest has a `drawn` row for each part with its own "
+    "maturity (30 this year and 270 later, not 300); the full amount, if shown too, is `memo`. A "
+    "part-drawn facility has one `drawn` row for the drawn amount and one `undrawn` row for what "
+    "is left, not the whole commitment. Python adds only `drawn` rows to `Maturities due`; a row "
+    "without a kind, or with another word, is sent back.\n\n"
 )
 
 
@@ -973,21 +976,44 @@ class _KindSentBack(_NotChecked):
     """T3D.2's `Row kind` is missing or wrong in an answer written to the pinned instruction."""
 
 
-def _wall_kinds(text: str, *, pinned: bool) -> list[str] | None:
-    """T3D.2's `Row kind` of each row (D954); None when it has no such column (a run on older
-    instructions). Under the pin a missing column or an unknown word is sent back."""
+_TOTAL_NAME = re.compile(
+    r"(sub ?)?total( (drawn|gross|net))*( (debt|borrowings|indebtedness|principal))?"
+)
+_UNDRAWN_NAME = re.compile(r"undrawn|unused|unutili[sz]ed")
+
+
+def _wall_kinds(text: str, *, pinned: bool | None) -> list[str] | None:
+    """T3D.2's `Row kind` of each row (D954); None when it has no such column or the run's
+    instructions lacked the pin (pinned False: read exactly as before the rule). Pinned True: a
+    missing column, an unknown word or a `drawn` row named as a total or as undrawn is sent back;
+    None (a standalone check) reads the column if it is there."""
     table = register_table(text, "T3D.2")
     header = [] if isinstance(table, str) else [_label(c) for c in table[0]]
+    if pinned is False or isinstance(table, str):
+        return None
     fail = _KindSentBack if pinned else _NotChecked
-    if isinstance(table, str) or "row kind" not in header:
-        if pinned and not isinstance(table, str):
+    if "row kind" not in header:
+        if pinned:
             raise fail(f"T3D.2 has no `Row kind` column: add it, each row one of {_KIND_WORDS}")
         return None
-    kinds = [_label(row[header.index("row kind")]) for row in table[1]]
+    at = header.index("row kind")
+    name_at = header.index("instrument") if "instrument" in header else 0
+    kinds = [_label(row[at]).removesuffix(".") for row in table[1]]
     for row, kind in zip(table[1], kinds, strict=True):
+        name = _plain(row[name_at])
         if kind not in ROW_KINDS:
-            written = _plain(row[header.index("row kind")])
-            raise fail(f"T3D.2 row `{_plain(row[0])}` has Row kind `{written}`: use {_KIND_WORDS}")
+            raise fail(f"T3D.2 row `{name}` has Row kind `{_plain(row[at])}`: use {_KIND_WORDS}")
+        label = _label(name).removesuffix(".")
+        if (
+            pinned
+            and kind == "drawn"
+            and (_TOTAL_NAME.fullmatch(label) or _UNDRAWN_NAME.search(label))
+        ):
+            raise fail(
+                f"T3D.2 row `{name}` is `drawn` but its name reads as a total or as undrawn: give "
+                f"the right kind ({_KIND_WORDS}), or, if the amount really is drawn principal, "
+                "name the row without that word"
+            )
     return kinds
 
 
@@ -1019,7 +1045,8 @@ def _instruments(
     return out
 
 
-def _read_funding(text: str, tables: types.ModuleType, *, pinned: bool = False) -> _Funding:
+def _read_funding(text: str, tables: types.ModuleType, *, pinned: bool | None = None) -> _Funding:
+    kinds = _wall_kinds(text, pinned=pinned)  # first: a bad kind is told even if the rest is not
     table = heading_table(text, FUNDING_HEADING)
     cols = (
         table
@@ -1038,7 +1065,6 @@ def _read_funding(text: str, tables: types.ModuleType, *, pinned: bool = False) 
         row = rows.get(_label(line))
         return None if row is None else _value(row[cols[column]], tables, suffix)
 
-    kinds = _wall_kinds(text, pinned=pinned)
     facilities = [
         _facility(k.split(":", 1)[1], r, cols, tables)
         for k, r in rows.items()
@@ -1067,6 +1093,11 @@ def _cell_half(cell: str | None, tables: types.ModuleType) -> float:
     return 0.0 if read is None or isinstance(read, str) else half(read[1])
 
 
+def _instrument_key(name: str, amount: float | None) -> str:
+    """The `halves` key of a maturity row: its name and amount, since a name may repeat."""
+    return f"instrument:{name}:{amount!r}"
+
+
 def _funding_halves(
     text: str,
     rows: dict[str, list[str]],
@@ -1091,8 +1122,11 @@ def _funding_halves(
         for at, row in enumerate(wall[1]):
             if kinds is not None and kinds[at] != "drawn":
                 continue
-            name = row[wall_cols["Instrument"]]
-            out[f"instrument:{name}"] = _cell_half(row[wall_cols["Amount"]], tables)
+            key = _instrument_key(
+                row[wall_cols["Instrument"]], _value(row[wall_cols["Amount"]], tables)
+            )
+            half_here = _cell_half(row[wall_cols["Amount"]], tables)
+            out[key] = max(out.get(key, 0.0), half_here)  # one name, one amount: the wider
     return out
 
 
@@ -1101,7 +1135,7 @@ def _funding_slack(line: str, funding: _Funding, view: dict[str, Any]) -> float:
     instruments due inside the horizon, the cash and the counted facilities, the forecast."""
     halves = funding.halves
     due = sum(
-        halves.get(f"instrument:{r['instrument']}", 0.0)
+        halves.get(_instrument_key(r["instrument"], r["amount"]), 0.0)
         for r in view["maturity_wall"].get("due_within_horizon", [])
     )
     counted = [r for r in view["liquidity"].get("facilities", []) if r.get("counted")]
@@ -1113,7 +1147,7 @@ def _funding_slack(line: str, funding: _Funding, view: dict[str, Any]) -> float:
 def _cp3c(text: str, loaded: Loaded, _upstream: Upstream) -> list[Outcome]:
     try:
         funding = _read_funding(
-            text, loaded.tables, pinned=bool(judged_instruction_contains(ROW_KIND_PIN.encode()))
+            text, loaded.tables, pinned=judged_instruction_contains(ROW_KIND_PIN.encode())
         )
         view = loaded.script.compute(funding.payload)["as_of_balance_sheet_date"]
     except _KindSentBack as why:  # the rule was sent and the answer breaks it: sent back

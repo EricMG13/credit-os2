@@ -2016,6 +2016,9 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 2026-12-14 (CP-3C row kind, D954): measured, +603 each for the three pathways that send CP-3C.
 # credit_snapshot: 1,678,502 to 1,679,105; covenant_refinancing: 1,174,500 to 1,175,103;
 # relative_value: 1,113,765 to 1,114,368.
+# 2026-12-14 (CP-3C row kind, D954, fix round 1: split loans and part-drawn facilities): +256 each.
+# credit_snapshot: 1,679,105 to 1,679,361; covenant_refinancing: 1,175,103 to 1,175,359;
+# relative_value: 1,114,368 to 1,114,624.
 INSTRUCTION_BUDGET = {
     "credit_screening": 364_395,
     "deep_credit_assessment": 1_903_059,
@@ -2023,12 +2026,12 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_679_105,
-    "covenant_refinancing": 1_175_103,
+    "credit_snapshot": 1_679_361,
+    "covenant_refinancing": 1_175_359,
     "distressed_restructuring": 1_209_580,
     "earnings_update": 690_951,
     "portfolio_decision": 971_607,
-    "relative_value": 1_114_368,
+    "relative_value": 1_114_624,
     "short_snapshot": 167_977,
 }
 

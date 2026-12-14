@@ -170,10 +170,11 @@ def _kinds(handoff: str) -> list[str] | None:
     header = [] if isinstance(table, str) else [ms._label(cell) for cell in table[0]]
     if isinstance(table, str) or "row kind" not in header:
         return None
-    kinds = [ms._label(row[header.index("row kind")]) for row in table[1]]
+    kinds = [ms._label(row[header.index("row kind")]).removesuffix(".") for row in table[1]]
+    name_at = header.index("instrument") if "instrument" in header else 0
     for row, kind in zip(table[1], kinds, strict=True):
         if kind not in ms.ROW_KINDS:
-            raise _Unread(f"T3D.2 `{row[0]}` has Row kind `{kind}`, not one of the six")
+            raise _Unread(f"T3D.2 `{row[name_at]}` has Row kind `{kind}`, not one of the six")
     return kinds
 
 
