@@ -1,6 +1,6 @@
 # Implementation plan: the desk's updated RV sheet
 
-Date: 2026-12-14. Revision 3: revision 2 as approved (D1077), then the owner's two instructions of the same day ("open all slices at once using gemeni and claude cloudspace"; "root cause after 2 fixes") and invented figures in place of those copied from the desk's sheet. No rule, scope or test changed.
+Date: 2026-12-14. Revision 3: revision 2 as approved (D1077), then the owner's two instructions of the same day ("open all slices at once using gemeni and claude cloudspace"; "root cause after 2 fixes") and invented figures in place of those copied from the desk's sheet. No rule, scope or test changed. Wording corrected after the S0 docs review.
 Spec: [`docs/superpowers/specs/2026-12-14-rv-sheet-update.md`](../specs/2026-12-14-rv-sheet-update.md). Ruling: [`docs/rulings/2026-12-14-rv-sheet-update.md`](../../rulings/2026-12-14-rv-sheet-update.md).
 Base: `origin/main` at `774ac1a27` (D1087; the spec's line numbers are from `30b52c18f`, and only `IssuerInspector.tsx` moved). Four slices, one branch and one PR each. Briefs and reports live in `.superpowers/sdd/rv-sheet-v4/` (never committed). Probes: `.superpowers/sdd/rv-sheet-v4/probes/` (`uv run python <probe> <tmpdir> <probes dir>`).
 Deadline proposed: 2026-12-16 18:00 UK. At most 4 workers at once. Subscription only, USD 0 metered. No xloop (D1062). The PR manager merges, on the owner's word.
@@ -26,7 +26,7 @@ Deadline proposed: 2026-12-16 18:00 UK. At most 4 workers at once. Subscription 
 5. Docs: no public-library API new to the repository is used. `openpyxl` appears in tests only, as today (S3's T0 uses it for one fill and three comments).
 6. D1054 is answered (owner, 2026-12-14): hidden column D is `Borrower Name`. No owner question is open.
 7. Read the diffs of #692, #706, #711 and #717 at the lines this plan edits and put any overlap in the brief.
-8. The "Plan review" route ran on revision 1 and revision 2 (`.superpowers/sdd/rv-sheet-v4/02-plan-review-neon.md`, `04-plan-review-neon-r2.md`). Its three last fixes are applied here word for word. It runs again only if the plan changes again.
+8. The "Plan review" route ran on revision 1 and revision 2 (`.superpowers/sdd/rv-sheet-v4/02-plan-review-neon.md`, `04-plan-review-neon-r2.md`). Its three last fixes are applied here word for word. Revision 3 changed launch details and fixture figures only, so it runs again only if a rule, the scope or a test changes.
 
 ## 2. Slices
 
@@ -34,7 +34,7 @@ Deadline proposed: 2026-12-16 18:00 UK. At most 4 workers at once. Subscription 
 |---|---|---|---|---|---|---|
 | S0 `rv/s0-docs` | The ruling, spec and plan; the `AGENTS.md` sixth-exception edit; the dated pointer; the Work PC checklist row | `docs/rulings/2026-12-14-rv-sheet-update.md`, the spec and plan files, `AGENTS.md` (one line edited in place), `docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md` (one line), `docs/work-pc/checklists/COVERAGE.md` (one row) | Approval; no code | Docs-only: one batched review by a vendor that did not write it; no confidence-review, tournament, sweep or pre-merge | None | about 310 |
 | S1 `rv/s1-reader` | Reader rules V1 to V10; the S1 consumers of spec section 3; vocabulary; the Issuers-mode strip and the comparison guard; the Credit Snapshot identifier rule | `src/deploy_workflow/rv_book.py`, `rv_dimensions.py`, `coverage_vocabulary.py`, `credit_snapshot.py` (`_present` only); `react_frontend/coverage_market.py`, `coverage_engine/live_market.py`, `coverage_engine/service_projections.py`; `tests/test_rv_book_v4_answer_key.py`, `tests/test_rv_book_v4_consumers.py`, `tests/rv_book_workbook.py` (new builders only), `tests/test_coverage_vocabulary.py` (two sets, T0) | Approval; cites S0 but does not wait for it | Sensitive: `mx-adversary` on S1.3; `/security-review` on the PR | Seeded service: ratings of both agencies and loan names | about 640 (source 175, tests 465) |
-| S2 `rv/s2-coverage-columns` | Spec section 5 and the three name fallbacks | `web/src/pages/connected/workbench/screenerPacks.ts`, `ScreenerControls.tsx`, `ScreenerPreview.tsx` (`:320`), `SideBySideCompareView.tsx` (`:76`), `IssuerInspector.tsx` (`:48`), `react_frontend/market_match.py` (`:73`); `screenerPacks.test.ts`, `ScatterCompare.test.tsx`, the compare and inspector tests, `tests/test_rv_book_v4_names.py` | S1's branch (stacked) | None beyond task review (UI and one label line) | Seeded service: AK-C2 | about 190 |
+| S2 `rv/s2-coverage-columns` | Spec section 5 and the three name fallbacks | `web/src/pages/connected/workbench/screenerPacks.ts`, `ScreenerControls.tsx`, `ScreenerPreview.tsx` (`:320`), `SideBySideCompareView.tsx` (`:76`), `IssuerInspector.tsx` (`:48`), `react_frontend/market_match.py` (`:73`); `screenerPacks.test.ts`, `ScatterCompare.test.tsx`, the compare and inspector tests, `tests/test_rv_book_v4_names.py` | S1's branch (stacked) | Not sensitive: no `mx-adversary` and no `/security-review`; the standard task, PR and pre-merge reviews | Seeded service: AK-C2 | about 190 |
 | S3 `rv/s3-run-text` | Spec section 4 (T1 to T5) | new `src/deploy_workflow/rv_run_text.py`, `.importlinter` (one name in the lowest layer), the calls in `model/handoff.py` (`_workbook_pages`, `_comment_lines`), `tests/test_rv_run_text_answer_key.py` | Approval; independent of S1 | Sensitive: `mx-adversary` on S3.1 (what a model may read); `/security-review` on the PR | `proof:connected` as a regression run: the source viewer reads the same pages | about 300 |
 
 All four start at once (owner). S0, S1 and S3 share no file. S2 is stacked: it writes its answer key and web work first, merges `rv/s1-reader` when S1 pushes it, and its PR targets that branch until S1 is on `main`. Merge order: S1 before S2; S0 and S3 in any order.
@@ -87,7 +87,7 @@ Finish per code PR, in order: gates; the coordinator's `confidence-review`, `rew
 | Task review B | `gemini-4-neon-xhigh` | The coordinator supplies the test reruns with exit codes |
 | Sensitive review `mx-adversary` (S1.3, S3.1) | `gemini-4-neon-xhigh` | The table's primary is `claude-opus-5-5`, xhigh; this coordinator runs Opus review stages on Neon (owner, 2026-12-13) |
 | Root cause `mx-autonomous` | `gemini-4-neon-xhigh` | The table's primary is `claude-opus-5-5`, high; run on Neon likewise (owner, 2026-12-13) |
-| Plan review | `gemini-4-neon-xhigh` | Once per plan revision |
+| Plan review | `gemini-4-neon-xhigh` | Once per plan revision that changes a rule, the scope or a test |
 | PR review, combined pass 1 (Astra) | No usage | A named gap in the PR body unless usage returns |
 | PR review, combined pass 2 | `gemini-4-neon-xhigh` | |
 | `/code-review` on S1, S2, S3; `/security-review` on S1 and S3 | Coordinator's session | |
@@ -108,4 +108,4 @@ Fix rounds (owner, for this plan): at most two ordinary rounds; then the root-ca
 
 ## 7. Not covered by any gate
 
-The desk's real workbook (only screenshots were seen): header spelling, the apostrophe in `Moody's`, the content of hidden columns AT to BM and the size of over 1,000 rows are confirmed on the Work PC by the checklist row of S0.1.
+The desk's real workbook (only screenshots were seen): header spelling, the apostrophe in `Moody's`, that the real book of over 1,000 rows loads, and that the hidden columns AT to BM stay out of run page text are confirmed on the Work PC by C15. The content of AT to BM stays unread and unconfirmed (spec section 7).
