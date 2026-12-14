@@ -331,7 +331,7 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
       await within(main).findByRole("heading", { level: 2, name: /Issuer news/ }),
     ).toBeVisible();
     expect(within(main).getByText("Trailing 3M")).toBeVisible();
-    expect(within(main).getAllByText(/Frozen as of 15 Oct 2026/).length).toBeGreaterThanOrEqual(1);
+    expect(within(main).getByText("Frozen as of 15 Oct 2026")).toBeVisible();
     expect(within(main).getByText(/Refinancing eased near-term liquidity pressure/)).toBeVisible();
 
     const timeline = within(main).getByRole("grid", { name: "Credit event timeline" });
@@ -593,6 +593,8 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
               [
                 ["Press releases", "Covered", "", ""],
                 ["Ratings", "Covered", "0", ""],
+                ["Regulatory filings", "Covered", "1,234", ""],
+                ["Other events", "Covered", "0 contemporaneous events added", ""],
               ],
             ),
           ]),
@@ -601,9 +603,12 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
     );
     expect(main).not.toHaveTextContent(/Neutral|Reported|Scheduled/);
     const lanes = within(main).getByRole("list", { name: "News source coverage" });
-    const [blank, zero] = within(lanes).getAllByRole("listitem");
+    const [blank, zero, comma, prose] = within(lanes).getAllByRole("listitem");
     expect(blank).not.toHaveTextContent("0 admitted");
     expect(zero).toHaveTextContent("0 admitted");
+    expect(comma).toHaveTextContent("1,234 admitted");
+    expect(prose).toHaveTextContent("0 contemporaneous events added");
+    expect(prose).not.toHaveTextContent("added admitted");
   });
 
   it.each([false, true])(
