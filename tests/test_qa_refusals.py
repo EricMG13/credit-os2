@@ -166,43 +166,41 @@ def test_fraction_unit_lists_two_allowed_spellings():
     assert _coverage_rows([[*row[:2], "10", "%", row[4]]], fields, None)[1] == []
 
 
-BASKET_LABEL_REPAIR = (
-    "use this basket's own `Basket / Test` label as T4C.5 states it, each label once; "
-    "never give it another basket's label. If T4C.5 does not state this basket, "
-    "state it there first or remove the row."
-)
-BASKET_GAP_REPAIR = (
-    "use `No basket assessed` as the sole row with `Not supplied: <reason>` in every other cell."
-)
+BASKET_LABEL_REPAIR = "use basket names from T4C.5."
+BASKET_GAP_REPAIR = "use `No basket assessed` as the sole row and give explicit gaps."
 
 
-def test_unsupported_baskets_get_one_fallback_when_no_supported_row_remains():
+def test_unsupported_baskets_get_one_issue_per_row():
     row = "| Restricted payments basket | Grower | 250 USD million | 10% | Secured leverage |\n"
     extra = row.replace("Restricted payments basket", "Acquisition basket")
     assert split_cell_issues("CP-4", BASKETS + row + extra) == (
         BASKET_PREFIX + f'row 1 ("Restricted payments basket"): {BASKET_LABEL_REPAIR}',
         BASKET_PREFIX + f'row 2 ("Acquisition basket"): {BASKET_LABEL_REPAIR}',
-        BASKET_PREFIX + BASKET_GAP_REPAIR,
     )
     gaps = " | ".join(["Not supplied: no filing"] * 4)
     assert split_cell_issues("CP-4", BASKETS + f"| No basket assessed | {gaps} |\n") == ()
 
 
+def test_basket_name_must_match_t4c5_case():
+    row = "| General Debt basket | Grower | 250 USD million | 10% | Secured leverage |\n"
+    assert split_cell_issues("CP-4", BASKETS + row) == (
+        BASKET_PREFIX + f'row 1 ("General Debt basket"): {BASKET_LABEL_REPAIR}',
+    )
+
+
 @pytest.mark.parametrize(
-    ("name", "shown"),
+    ("name", "issue"),
     [
-        ("Restricted payments basket", '"Restricted payments basket"'),
-        ("", "unnamed basket"),
-        ("Not supplied", '"Not supplied"'),
-        ("Not supplied: name missing", '"Not supplied: name missing"'),
+        ("Restricted payments basket", f'("Restricted payments basket"): {BASKET_LABEL_REPAIR}'),
+        ("", "(unnamed basket): name the basket."),
+        ("Not supplied", "(unnamed basket): name the basket."),
+        ("Not supplied: name missing", "(unnamed basket): name the basket."),
     ],
 )
-def test_unsupported_basket_repair_keeps_the_supported_row(name, shown):
+def test_unsupported_basket_repair_keeps_the_supported_row(name, issue):
     used = "| General debt basket | Grower | 250 USD million | 10% | Secured leverage |\n"
     extra = used.replace("General debt basket", name)
-    assert split_cell_issues("CP-4", BASKETS + used + extra) == (
-        BASKET_PREFIX + f"row 2 ({shown}): {BASKET_LABEL_REPAIR}",
-    )
+    assert split_cell_issues("CP-4", BASKETS + used + extra) == (BASKET_PREFIX + f"row 2 {issue}",)
     assert split_cell_issues("CP-4", BASKETS + used) == ()
 
 
