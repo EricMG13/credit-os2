@@ -14,12 +14,12 @@
     @apply relative text-small;
   }
 
-  .cs-cov-chooser summary {
+  .cs-cov-chooser button {
     @apply min-h-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-3 py-1.5 font-medium;
   }
 
   .cs-cov-chooser ul {
-    @apply absolute z-20 mt-1 max-h-80 w-64 overflow-y-auto rounded-ds-sm border border-border-control bg-surface-card p-2 shadow-2;
+    @apply mt-1 max-h-80 w-64 overflow-y-auto rounded-ds-sm border border-border-control bg-surface-card p-2 shadow-2;
   }
 
   .cs-cov-chooser li label {

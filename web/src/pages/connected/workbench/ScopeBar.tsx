@@ -1,15 +1,16 @@
-import type { ReactNode } from "react";
+import { motion, MotionConfigContext, MotionGlobalConfig } from "motion/react";
+import { useContext, useId, useRef, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { SelectMenu } from "@/components/base/select/select-menu";
-import { RemovableChip } from "@/components/kit/Chip";
+import { RemovableChips } from "@/components/kit/Chip";
+import { SPRING } from "@/motion/tokens";
 import { serviceText } from "../api";
-import { AppliedChips, FilterDrawer, filterAst, NO_FILTERS, withoutField } from "./FilterDrawer";
+import { appliedChipItems, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
 import { isCompletenessFlag, type FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
 import type { FilterNode, SavedViewV2 } from "./workbenchTypes";
 const LENS_BTN =
-  "min-h-8 min-w-8 rounded-ds-xs px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
-const LENS_ON = "border border-border-hairline bg-surface-card text-text-primary";
+  "relative min-h-8 min-w-8 rounded-ds-xs border border-transparent px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 const LENS_OFF = "text-text-small-strong hover:text-text-primary";
 type Choice<T> = { label: string; selector: T };
 export type Selection = {
@@ -163,6 +164,10 @@ export function ScopeBar({
   onChange: (selection: Selection) => void;
   toolbarExtra?: ReactNode;
 }) {
+  const markerId = useId();
+  const filtersTrigger = useRef<HTMLButtonElement>(null);
+  const { reducedMotion } = useContext(MotionConfigContext);
+  const instant = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
   const choose = <K extends "scope" | "reference" | "period">(
     key: K,
     label: string,
@@ -186,21 +191,30 @@ export function ScopeBar({
       />
     );
   };
-  const clear = (key?: keyof Selection) => () => {
-    onChange(key ? { ...selection, [key]: DEFAULT_SELECTION[key] } : DEFAULT_SELECTION);
-  };
   const changeFilters = (filters: FilterSet) => {
     onChange({ ...selection, filters });
   };
-  const active = (["scope", "reference", "period"] as const).filter(
-    (key) => selection[key].selector.kind !== DEFAULT_SELECTION[key].selector.kind,
-  );
+  const active = (["scope", "reference", "period"] as const)
+    .filter((key) => selection[key].selector.kind !== DEFAULT_SELECTION[key].selector.kind)
+    .map((key) => ({
+      key,
+      label: serviceText(selection[key].label),
+      onRemove: () => {
+        onChange({ ...selection, [key]: DEFAULT_SELECTION[key] });
+      },
+    }));
+  const chips = [
+    ...active,
+    ...appliedChipItems(selection.filters, (field) => {
+      changeFilters(withoutField(selection.filters, field));
+    }),
+  ];
   return (
     <div className="cs-cov-card grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
         <nav
           aria-label="Coverage lenses"
-          className="inline-flex items-center gap-1 rounded-ds-sm bg-surface-subtle p-0.5"
+          className="isolate inline-flex items-center gap-1 rounded-ds-sm bg-surface-subtle p-0.5"
         >
           {(
             [
@@ -216,8 +230,19 @@ export function ScopeBar({
               type="button"
               aria-current={lens === id ? "page" : undefined}
               onClick={() => onLensChange?.(id)}
-              className={`${LENS_BTN} ${lens === id ? LENS_ON : LENS_OFF}`}
+              className={`${LENS_BTN} ${lens === id ? "text-text-primary" : LENS_OFF}`}
             >
+              {lens === id && (
+                <motion.span
+                  aria-hidden="true"
+                  data-motion
+                  layoutId={instant ? undefined : markerId}
+                  layoutDependency={lens}
+                  initial={false}
+                  transition={SPRING}
+                  className="pointer-events-none absolute -inset-px -z-10 rounded-ds-xs border border-border-hairline bg-surface-card print:border-text-primary print:[print-color-adjust:exact] forced-colors:z-0 forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none]"
+                />
+              )}
               {label}
             </button>
           ))}
@@ -227,32 +252,42 @@ export function ScopeBar({
             {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}
           </span>
           {toolbarExtra}
-          <FilterDrawer meta={meta} filters={selection.filters} onApply={changeFilters} />
-        </div>
-      </div>
-      <div className="grid grid-cols-3 items-end gap-3">
-        {choose("scope", "Scope", scopeChoices(meta))}
-        {choose("reference", "Recommendation reference", referenceChoices(meta))}
-        {choose("period", "Period", [DEFAULT_SELECTION.period, ...meta.periods.map(periodChoice)])}
-      </div>
-      {(active.length > 0 || filterAst(selection.filters)) && (
-        <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
-          {active.map((key) => (
-            <RemovableChip key={key} onRemove={clear(key)}>
-              {serviceText(selection[key].label)}
-            </RemovableChip>
-          ))}
-          <AppliedChips
+          <FilterDrawer
+            meta={meta}
             filters={selection.filters}
-            onRemove={(field) => {
-              changeFilters(withoutField(selection.filters, field));
-            }}
+            onApply={changeFilters}
+            triggerRef={filtersTrigger}
           />
-          <Button size="sm" color="tertiary" onPress={clear()}>
-            Clear all
-          </Button>
         </div>
-      )}
+      </div>
+      <div className="relative">
+        <div className="grid grid-cols-3 items-end gap-3">
+          {choose("scope", "Scope", scopeChoices(meta))}
+          {choose("reference", "Recommendation reference", referenceChoices(meta))}
+          {choose("period", "Period", [
+            DEFAULT_SELECTION.period,
+            ...meta.periods.map(periodChoice),
+          ])}
+        </div>
+        <RemovableChips
+          label="Active filters"
+          items={chips}
+          className={`mt-4 items-center gap-2 ${chips.length ? "relative" : "pointer-events-none absolute inset-x-0 top-full z-10"}`}
+          focusFallback={() => filtersTrigger.current}
+          action={
+            <Button
+              size="sm"
+              color="tertiary"
+              onPress={() => {
+                filtersTrigger.current?.focus({ preventScroll: true });
+                onChange(DEFAULT_SELECTION);
+              }}
+            >
+              Clear all
+            </Button>
+          }
+        />
+      </div>
     </div>
   );
 }
