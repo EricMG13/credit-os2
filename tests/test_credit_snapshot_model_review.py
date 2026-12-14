@@ -22,8 +22,8 @@ from test_credit_snapshot_model import NAMED, NAMED_ADJUSTED
 
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_model as model
+from deploy_workflow import credit_snapshot_model_blocks as model_blocks
 from deploy_workflow import credit_snapshot_trailing as tr
-from deploy_workflow import credit_snapshot_workbook as writer
 
 FORECAST = "### Forecast inputs (machine-readable)"
 GAP = snap.GAP
@@ -40,7 +40,7 @@ class Built:
             case = replace(case, handoffs={**case.handoffs, "CP-1": path})
         built = cs.build_case(tmp_path / "run", case)
         self.snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-        found = {k: v for k, v in writer._blocks(self.snapshot).items() if k[0] == "Model"}
+        found = {k: v for k, v in model_blocks._blocks(self.snapshot).items() if k[0] == "Model"}
         found = {
             k: replace(
                 b,
@@ -53,7 +53,7 @@ class Built:
             for k, b in found.items()
         }
         self.found = found
-        self.axis = writer._model_periods(found)
+        self.axis = model_blocks._model_periods(found)
         self.named = NAMED if name == "interim" else NAMED_ADJUSTED
         self.blocks = self.project(found)
         self.cells = {(b.name, c.row, c.column): c for b in self.blocks for c in b.cells}
