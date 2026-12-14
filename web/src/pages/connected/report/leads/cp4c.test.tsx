@@ -101,7 +101,7 @@ it("draws the value allocation of the first scenario as a waterfall, steps as wr
   expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Value allocation$/);
   // F1, G7: the fulcrum gap says only what the page checked, in the figure's place, not a note.
   // Review 4, Q6: the kicker names the scenario only, never the title again.
-  const kicker = within(tile).getByRole("heading", { level: 3 }).previousElementSibling;
+  const kicker = within(tile).getByRole("heading", { level: 3 }).nextElementSibling;
   expect(kicker).toHaveTextContent(/^Scenario 1$/);
   const fulcrum = within(tile).getByText("This page could not read the fulcrum class.");
   expect(fulcrum).toBeVisible();

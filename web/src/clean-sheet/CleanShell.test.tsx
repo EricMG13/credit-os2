@@ -209,7 +209,7 @@ describe("CleanShell", () => {
     expect(dialog).not.toHaveAttribute("open");
     expect(filterInput).toHaveFocus();
     const searchButton = screen.getByRole("button", {
-      name: "Search issuers, watchlists, or metrics…, open command palette",
+      name: "Search, open command palette",
     });
     searchButton.focus();
     fireEvent.click(searchButton);
@@ -350,7 +350,7 @@ describe("CleanShell", () => {
     await screen.findByRole("rowheader", { name: /Atlas Components/ }); // G-19: a table row
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Search issuers, watchlists, or metrics…, open command palette",
+        name: "Search, open command palette",
       }),
     );
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
@@ -443,7 +443,7 @@ describe("CleanShell", () => {
     await screen.findByRole("rowheader", { name: /Atlas Components/ }); // G-19: a table row
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Search issuers, watchlists, or metrics…, open command palette",
+        name: "Search, open command palette",
       }),
     );
     fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), {
@@ -484,7 +484,7 @@ describe("CleanShell", () => {
     );
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Search issuers, watchlists, or metrics…, open command palette",
+        name: "Search, open command palette",
       }),
     );
     expect(screen.getByRole("option", { name: /RV Book/ })).toBeInTheDocument();
@@ -537,7 +537,7 @@ describe("CleanShell", () => {
     expect(screen.getByRole("link", { name: "Start run" })).toHaveAttribute("href", "#");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Search issuers, watchlists, or metrics…, open command palette",
+        name: "Search, open command palette",
       }),
     );
     expect(screen.getByRole("option", { name: /Bad link/ })).toHaveAttribute("href", "#");
@@ -606,7 +606,7 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     const button = screen.getByRole("button", {
-      name: "Search issuers, watchlists, or metrics…, open command palette",
+      name: "Search, open command palette",
     });
     expect(button).toHaveAttribute("aria-keyshortcuts", "Meta+K Control+K");
     const caps = Array.from(button.querySelectorAll("kbd")).map((node) => node.textContent);

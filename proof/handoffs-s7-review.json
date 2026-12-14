@@ -1,0 +1,9 @@
+{
+  "CP-2": {
+    "| Liquidity | 3 | Filing": "| Liquidity | 2 | Filing",
+    "| Liquidity | 2025-04-30 | 3 |": "| Liquidity | 2025-04-30 | 2 |"
+  },
+  "CP-2D": {
+    "### Events: Financing": "### T2E.6 - Months to Empty\n\n| Calculation | Result | Formula / Inputs | Cash-Burn Basis | Status | Source Trace |\n|---|---|---|---|---|---|\n| Months to Empty | 11 | Synthetic liquidity / monthly burn | Synthetic recurring burn | Calculated | Filing p.2 |\n\n### Events: Financing"
+  }
+}

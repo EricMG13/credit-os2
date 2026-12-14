@@ -81,10 +81,10 @@ it("labels each stack segment beside it, bracketed to the segment, with no dead 
   const segments = [...figure.querySelectorAll("[data-segment], [data-gap]")];
   expect(figure.querySelectorAll("[data-bracket]")).toHaveLength(segments.length);
   const labels = within(tile).getAllByRole("listitem");
-  // A long facility name keeps one line, so it never runs into the label below; its title holds it.
+  // The label itself stays readable and can wrap in the room reserved for it.
   const name = within(labels[0] as HTMLElement).getByText("Term loan");
-  expect(name).toHaveClass("truncate");
-  expect(name).toHaveAttribute("title", "Term loan");
+  expect(name).toHaveClass("wrap-anywhere");
+  expect(name).not.toHaveClass("truncate");
   const top = (item?: Element) =>
     Number.parseFloat((item as HTMLElement | undefined)?.style.top ?? "");
   // The first claim's label sits at its segment's middle; each next label lower, never above it.

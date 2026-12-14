@@ -48,3 +48,10 @@ it("a run holding one kind is drawn as it is: one chip, selected", () => {
   expect(kindChips().map((chip) => chip.textContent)).toEqual(["FY"]);
   expect(kindChips()[0]).toHaveAttribute("aria-checked", "true");
 });
+
+it("gives the capital structure table a full bento row", () => {
+  renderModulePage("CP-1", "Financial foundation", cp1Entry());
+  expect(document.getElementById("module-slot-debt-stack")?.parentElement).toHaveClass(
+    "col-span-12",
+  );
+});

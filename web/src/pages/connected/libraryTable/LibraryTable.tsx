@@ -71,7 +71,7 @@ const GAP_FIELDS: Readonly<Record<string, string>> = {
 };
 
 const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
-  Delivered: "green",
+  Delivered: "blue",
   Partial: "amber",
   Unverified: "amber",
   "Test preview": "blue",
@@ -348,13 +348,13 @@ function StageBadgeLegend() {
     <div
       role="group"
       aria-label="Stage badge legend"
-      className="flex flex-wrap items-center gap-3 text-caption text-text-secondary"
+      className="flex flex-wrap items-center gap-3 text-caption text-text-small-strong"
     >
       {STAGE_LEGEND.map(([letter, meaning, detail]) => (
         <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
           <TooltipTrigger
             aria-label={`${letter}: ${meaning} — ${detail}`}
-            className="inline-flex min-h-8 cursor-default items-center gap-1 rounded-ds-xs px-1.5 py-0.5 text-caption text-text-secondary outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
+            className="inline-flex min-h-8 cursor-default items-center gap-1 rounded-ds-xs px-1.5 py-0.5 text-caption text-text-small-strong outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
           >
             <span
               title={`${letter}: ${meaning} — ${detail}`}
@@ -571,7 +571,7 @@ export function LibraryTable({
   return (
     <>
       {capped ? (
-        <p role="status" className="m-0 text-sm text-text-secondary">
+        <p role="status" className="m-0 text-small text-text-small-strong">
           Showing the first {MAX_WINDOW_ROWS.toLocaleString("en-US")} rows. Narrow the filters to
           see the rest.
         </p>

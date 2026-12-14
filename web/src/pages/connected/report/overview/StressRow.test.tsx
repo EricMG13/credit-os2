@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { StressRow } from "./StressRow";
@@ -259,7 +259,14 @@ it("names the base case in the headline and draws model reasons through the read
   expect(
     within(tile).getByText("FY2026E: Forward credit model could not roll forward."),
   ).toBeVisible();
-  expect(within(tile).getByText("Not reviewed by Peer benchmark.")).toBeVisible();
+  const limit = within(tile).getByText("Not reviewed by Peer benchmark.");
+  expect(limit).not.toBeVisible();
+  const toggle = within(tile).getByRole("button", { name: "Model limitations" });
+  expect(toggle).toHaveClass("text-text-small-strong");
+  expect(toggle).not.toHaveClass("text-text-link");
+  expect(toggle.querySelector("svg")).toHaveClass("text-text-link");
+  fireEvent.click(toggle);
+  expect(limit).toBeVisible();
   expect(tile).not.toHaveTextContent(/CP-2G|CP-1C|model notes/);
 });
 

@@ -237,7 +237,7 @@ const SLOTS: readonly ModuleSlot[] = [
     size: "table",
     label: "Dates",
     title: "Source dates",
-    read: (lead) => datedSlot(lead, "Sources", "Source dates"),
+    read: (lead) => datedSlot(lead, "Sources", "Source dates", true),
   },
 ];
 

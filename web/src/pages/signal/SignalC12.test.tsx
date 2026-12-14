@@ -21,7 +21,7 @@ describe("Signal UI hygiene fixes", () => {
 
     const toggle = screen.getByRole("button", { name: "Show empty filters" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle.className).toMatch(/\bmin-h-8\b/);
+    expect(toggle).toHaveClass("min-h-9", "border-border-control");
 
     fireEvent.click(toggle);
 

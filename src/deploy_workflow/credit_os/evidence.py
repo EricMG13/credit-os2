@@ -24,6 +24,7 @@ from deploy_workflow.credit_os.source import (
 )
 from deploy_workflow.intel.sanitize import unwrap_and_validate_portal_url
 from deploy_workflow.library_index import REPORT_KIND, completion_records
+from deploy_workflow.method_scripts import is_gap_cell
 
 NEWS_PACK_MAX_BYTES = 10 * 1024 * 1024
 NEWS_PACK_SCHEMA = "news_pack/1"
@@ -99,10 +100,11 @@ def has_sources_section(sections: list[dict[str, Any]]) -> bool:
 
 def document_dates(sections: list[dict[str, Any]]) -> dict[str, str]:
     """The Document date a handoff's table records for a file: in a table with `Source` and
-    `Document date` columns, the date cell of the row whose Source cell is exactly the file name,
-    copied as written. A blank cell, or one reading "not stated" (any case, surrounding space
-    ignored), records nothing, so a later module that saw the date supplies it; no date is parsed
-    or read from a file name."""
+    `Document date` columns, the date cell of the row whose Source cell is exactly the file name
+    (backticks around it ignored), copied as written. A blank cell, or one reading a gap word
+    ("not stated", "n/a", a dash; any case, a closing full stop and surrounding space ignored),
+    records nothing unless it also gives a four-digit year. A later module can supply a date;
+    the file name and file time never supply one."""
     found: dict[str, str] = {}
     for section in sections:
         for block in section["blocks"]:
@@ -114,8 +116,10 @@ def document_dates(sections: list[dict[str, Any]]) -> dict[str, str]:
             name_at, date_at = heads.index("Source"), heads.index("Document date")
             for row in block["rows"]:
                 date = row["cells"][date_at].strip()
-                if date and date.casefold() != "not stated":
-                    found.setdefault(row["cells"][name_at].strip(), date)
+                if not is_gap_cell(date, extra=("unknown", "undated")) or re.search(
+                    r"(?<!\d)\d{4}(?!\d)", date
+                ):
+                    found.setdefault(row["cells"][name_at].strip().strip("`").strip(), date)
     return found
 
 
@@ -250,7 +254,15 @@ def run_downloads(
 
 # A write's script-check record sits beside its `<attempt>.review.json` (the writer's own suffix is
 # deploy_workflow.method_scripts.RECORD_SUFFIX).
-CHECK_STATUS_ORDER = ("agreed", "disagreed", "contradicted", "missing", "noted", "not checked")
+CHECK_STATUS_ORDER = (
+    "agreed",
+    "present",
+    "disagreed",
+    "contradicted",
+    "missing",
+    "noted",
+    "not checked",
+)
 CHECK_TEXT_FIELDS = ("figure", "register", "row", "status", "reason", "script", "stated", "unit")
 
 

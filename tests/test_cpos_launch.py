@@ -21,6 +21,7 @@ from deploy_vii.registry import plan
 from deploy_vii.report_view import ReportView
 from deploy_workflow import method_scripts
 from deploy_workflow.context import Cp3Mode
+from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.handoff_delivery import (
     HEADINGS,
     DeliveryRequest,
@@ -868,6 +869,13 @@ def without_coverage_section(raw: str) -> str:
     )
 
 
+def carry_items(context: dict) -> str:
+    """Every handoff sent but CP-0's as Basis items: a synthetic answer models a module that cites
+    its producers (QA root cause S4, the carry contract)."""
+    names = module_names(context.get("run", {}).get("pathway"))
+    return "; ".join(f"{names[code]} ({code})" for code in context["handoffs"] if code != "CP-0")
+
+
 def answer(context: dict, plan_routes: list) -> str:
     # A context a test writes by hand carries no `run`: its pathway is then unnamed (None).
     pathway = context.get("run", {}).get("pathway")
@@ -883,6 +891,7 @@ def answer(context: dict, plan_routes: list) -> str:
         "",
         "Lead: One item was observed",
         READER_BOTTOM_LINE,
+        *([f"Basis: {carry_items(context)}"] if carry_items(context) else []),
         "",
     ]
     if context["module_id"] not in DATA_MODULE_IDS:
@@ -1008,6 +1017,7 @@ def use_legacy_handoff_contracts(monkeypatch):
             .replace(cpos_launch.coverage_instructions(module).encode(), b"", 1)
             .replace(cpos_launch.split_cell_instructions(module).encode(), b"", 1)
             .replace(cpos_launch.MARKET_YIELD_RULE.encode(), b"", 1)
+            .replace(cpos_launch.UNCONFIRMED_QUOTE_RULE.encode(), b"", 1)
             .replace(cpos_launch.RATE_GRID_RULE.encode(), b"", 1)
         )
 
@@ -1626,7 +1636,7 @@ def short_snapshot_answer(context: dict, routes: list) -> str:
             "Creditors are covered today but only just: cover is thin at 3.1x, so the near-term "
             "refinancing decides the view."
         ),
-        "Basis: annual.txt, page 2",
+        "; ".join(["Basis: annual.txt, page 2", carry_items(context)]).rstrip("; "),
         *("", "### Key findings", ""),
         "Cover is thin at 3.1x, which leaves little room for a weaker year.",
         "Basis: annual.txt, page 2",
@@ -2009,23 +2019,57 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,108,520 to 1,113,058 (+4,538).
 # short_snapshot: 166,592 to 167,977 (+1,385).
 # Deep and custom retain their ceilings.
-# 2026-12-13 (QA root cause S6a, D659/D-S6-3, #660): measured totals after shortening the
-# CP-2G instructions are covenant_refinancing 1,174,834, credit_snapshot 1,678,121 and
-# distressed_restructuring 1,209,914, each 334 characters above the S5 base.
+# 2026-12-13 (CP-3 unconfirmed quotes, D855): measured instruction budgets.
+# credit_snapshot: 1,677,787 to 1,678,502 (+715).
+# portfolio_decision: 970,892 to 971,607 (+715).
+# relative_value: 1,113,058 to 1,113,765 (+707).
+# 2026-12-14 (unconfirmed quotes in CP-2H, CP-3D and CP-6, D997): measured instruction budgets.
+# credit_snapshot: 1,678,502 to 1,680,011 (+1,509).
+# distressed_restructuring: 1,209,580 to 1,211,089 (+1,509).
+# portfolio_decision: 971,607 to 973,116 (+1,509).
+# relative_value: 1,113,765 to 1,115,274 (+1,509).
+# 2026-12-14 (CP-3C row kind, D954): measured, +603 each for the three pathways that send CP-3C.
+# credit_snapshot: 1,678,502 to 1,679,105; covenant_refinancing: 1,174,500 to 1,175,103;
+# relative_value: 1,113,765 to 1,114,368.
+# 2026-12-14 (CP-3C row kind, D954, fix round 1: split loans and part-drawn facilities): +256 each.
+# credit_snapshot: 1,679,105 to 1,679,361; covenant_refinancing: 1,175,103 to 1,175,359;
+# relative_value: 1,114,368 to 1,114,624.
+# 2026-12-14 (merged with D997): measured after both rules, +859 over main for the CP-3C pathways.
+# credit_snapshot: 1,680,011 to 1,680,870; covenant_refinancing: 1,174,500 to 1,175,359;
+# relative_value: 1,115,274 to 1,116,133.
+# 2026-12-14 (QA root cause S4, D-S4-10: carry contract paragraph): measured on the merged code,
+# +245 for each module that carries it; Deep and custom retain their ceilings.
+# 2026-12-14 (S10 brackets and wording), measured on the merge with the S4 follow-up (f079d0b65):
+# credit_screening: 365,130 to 366,643 (+1,513).
+# lite_credit_assessment: 729,062 to 732,545 (+3,483).
+# credit_snapshot: 1,684,055 to 1,690,459 (+6,404).
+# covenant_refinancing: 1,177,319 to 1,181,870 (+4,551).
+# distressed_restructuring: 1,213,294 to 1,218,230 (+4,936).
+# earnings_update: 691,931 to 694,918 (+2,987).
+# portfolio_decision: 974,341 to 977,692 (+3,351).
+# relative_value: 1,117,848 to 1,122,277 (+4,429).
+# short_snapshot: 168,222 to 169,167 (+945).
+# 2026-12-14 (QA root cause S6a, D659/D-S6-3, #660): measured on the merge with main and S10.
+# CP-2G's forecast check text adds 334 characters to each pathway that sends CP-2G:
+# credit_snapshot: 1,690,459 to 1,690,793; covenant_refinancing: 1,181,870 to 1,182,204;
+# distressed_restructuring: 1,218,230 to 1,218,564. Deep and custom retain their ceilings.
+# 2026-12-14 (QA root cause S6d, #676): its reworded CP-2G sentence is 5 characters shorter, in all
+# three: credit_snapshot 1,690,788; covenant_refinancing 1,182,199;
+# distressed_restructuring 1,218,559.
 INSTRUCTION_BUDGET = {
-    "credit_screening": 364_395,
+    "credit_screening": 366_643,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_678_121,
-    "covenant_refinancing": 1_174_834,
-    "distressed_restructuring": 1_209_914,
-    "earnings_update": 690_951,
-    "portfolio_decision": 970_892,
-    "relative_value": 1_113_058,
-    "short_snapshot": 167_977,
+    "lite_credit_assessment": 732_545,
+    "credit_snapshot": 1_690_788,
+    "covenant_refinancing": 1_182_199,
+    "distressed_restructuring": 1_218_559,
+    "earnings_update": 694_918,
+    "portfolio_decision": 977_692,
+    "relative_value": 1_122_277,
+    "short_snapshot": 169_167,
 }
 
 
@@ -2697,6 +2741,13 @@ def filled_cp4(sent: dict, routes: list) -> str:
     )
 
 
+def spelled(module_id: str) -> str:
+    """A module id in words (digits spelled out), so a limitation line is its own."""
+    words = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+    text = module_id.replace("-", " ").lower()
+    return " ".join(re.sub(r"\d", lambda m: f" {words[int(m[0])]} ", text).split())
+
+
 def run_declaring_legal(tmp_path: Path, provider, pathway: str, legal: str, cp4) -> int:
     """`main` on a fake-provider run whose context declares ``legal``; CP-4 answers ``cp4``."""
     argv = launch(tmp_path, "--live", "--ruling", str(RULING), pathway=pathway)
@@ -2710,7 +2761,17 @@ def run_declaring_legal(tmp_path: Path, provider, pathway: str, legal: str, cp4)
         if sent["module_id"] == "CP-4"
         else forecast_answer(sent, routes, REAL_DECLINED_BLOCK)
         if sent["module_id"] == "CP-2G"
-        else answer(sent, routes)
+        # A consumer of the Blocked CP-4 names its status in Limitations (the carry contract).
+        else (
+            answer(sent, routes).replace(
+                "### Limitations\n\n",
+                "### Limitations\n\n- Legal & covenants is Blocked, so the work of the "
+                f"{spelled(sent['module_id'])} case that depends on it is restricted.\n",
+                1,
+            )
+            if cp4 is launched_blocked_cp4 and "CP-4" in sent["handoffs"]
+            else answer(sent, routes)
+        )
     )
     return main(argv)
 
@@ -2783,8 +2844,11 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # news (CP-NEWS) to the plain-name list in READER_METADATA_PIN before METHOD_MARK; the digest was
 # recomputed for both changes. The constant keeps its name.
 # S5 (QA root cause): instruction replacements, reader headings and scope guidance for CP-4.
+# S4 (QA root cause): carry contract paragraph (D-S4-10).
+# 2026-12-14 (S10 brackets and wording): a voice bullet and a Coverage name rule, and CP-4's blocker
+# names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "a35198c3209cfd9388ec9fa9b99226ff904c329ec4a4c480d322f2a7362715ca"
+    "0c37de131cb01c6c2ad4284a66a3b7a5e1508100e2c86bb64bf14b6256297b72"
 )
 
 
@@ -3018,9 +3082,13 @@ def test_the_checker_rejects_a_missing_bottom_line(tmp_path):
     issues = prose_issues_of(
         tmp_path,
         "CP-4",
-        lambda raw: raw.replace(
-            "### Bottom line\n\nLead: One item was observed\n" + READER_BOTTOM_LINE + "\n\n",
+        lambda raw: re.sub(  # the carry contract's Basis line may end the paragraph
+            "### Bottom line\n\nLead: One item was observed\n"
+            + re.escape(READER_BOTTOM_LINE)
+            + "(?:\nBasis: [^\n]*)?\n\n",
             "",
+            raw,
+            count=1,
         ),
     )
     assert any(i.startswith("Prose check 1") for i in issues), issues

@@ -49,6 +49,7 @@ import {
 } from "./ModuleFrame";
 import { DrawingGapTile, FixedSlot, ProseTiles } from "./ModuleProse";
 import { readModuleSlots, slotRowsBesideGauges } from "./moduleSlotRows";
+import { ModuleDeliveryNotes } from "./ModuleDeliveryNotes";
 import { ModuleRecords } from "./ModuleRecords";
 import { ModuleStats } from "./ModuleStats";
 import { moduleRecords } from "./moduleRecordsModel";
@@ -384,7 +385,7 @@ function ModulePage({
   const { run: traceContext, trace: active, openerId, close } = useFindingsTrace(traces);
   const module = { ...current, state: moduleState(entry) };
   const next = nextModule(view, current.id);
-  const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
+  const { hostRef, inCleanSheet } = useCleanSheetDrawer();
   const content = (
     <>
       <span ref={hostRef} className="hidden" aria-hidden="true" />
@@ -411,6 +412,14 @@ function ModulePage({
               />
             )
           }
+        />
+        <ModuleDeliveryNotes
+          notes={
+            entry.selected
+              ? (run.modules as PublishedRun["modules"] | undefined)?.[current.id]
+              : undefined
+          }
+          pathway={run.pathway}
         />
         {fixed ? (
           <>
@@ -526,14 +535,13 @@ function ModulePage({
   return (
     <RunContext.Provider value={traceContext}>
       <FindingsTraceOpener.Provider value={openerId}>{content}</FindingsTraceOpener.Provider>
-      {active && (
-        <TraceDrawer
-          trace={readerTrace(active, run.pathway, { cleanSheet: inCleanSheet })}
-          evidenceHref={evidenceHref(run.folder, active.evidenceItem)}
-          isOpen
-          onClose={close}
-        />
-      )}
+      <TraceDrawer
+        trace={active ? readerTrace(active, run.pathway, { cleanSheet: inCleanSheet }) : null}
+        evidenceHref={active ? evidenceHref(run.folder, active.evidenceItem) : undefined}
+        isOpen={Boolean(active)}
+        frameCleanSheet={inCleanSheet}
+        onClose={close}
+      />
     </RunContext.Provider>
   );
 }
@@ -606,7 +614,7 @@ function UnavailableHandoff({
           label="Statements and records"
           title="Statements and records"
         >
-          <p className="text-caption text-text-tertiary">No records in this run</p>
+          <p className="text-caption text-text-small-strong">No records in this run</p>
         </Tile>
       )}
       <NextModule next={next} href={moduleHref} wide={Boolean(slots)} />

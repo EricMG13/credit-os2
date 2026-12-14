@@ -137,9 +137,9 @@ export function ladderRows(data: CashLadder, periods: LadderPeriods): WaterfallR
 /** The kicker: what the figure is in and which periods are drawn. */
 export function ladderKicker(data: CashLadder, periods: LadderPeriods) {
   if (periods.others.length)
-    return `Cash conversion · ${data.unit}, ${data.periods.map((each) => periodLabel(each.label)).join(", ")}`;
+    return `${data.unit}, ${data.periods.map((each) => periodLabel(each.label)).join(", ")}`;
   const beneath = periods.prior ? `; ${periodLabel(periods.prior)} beneath` : "";
-  return `Cash conversion · ${data.unit}, ${periodLabel(periods.current)}${beneath}`;
+  return `${data.unit}, ${periodLabel(periods.current)}${beneath}`;
 }
 
 /** The figure's reading: every row of the drawn period with its figure, the earlier in brackets. */

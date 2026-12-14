@@ -821,55 +821,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
   - Full and slow suites not run.
   - Lows queued: H5 guidance vs launcher readers; gap words in web and Coverage; two quadratic parser paths; parity BOM and split; governance; H4a scope; an unclosed comment in `forecast.md` leaves an empty register with no issue; duplicate line key for a fault block sharing a line; tail `raw` starts at the last `<!--`.
 
-## 2026-12-06 — Renderer Handoffs H4a: `prior_metric` 52/53-Week Period Parity (`feat/handoffs-h4a-prior-metric`)
-
-- **Scope & base:** Base `origin/main` `99519612c` (2 files, +472/-10). Fixed `credit_os_catalogue.py::prior_metric` to preserve 52/53-week, glued quarter/half-year, span-qualifier, and basis-qualifier parity.
-- **Gates & reviews:** `quality_gate.py --base origin/main` (0), `--checks security` (0), `lint-imports` (5 kept), `ruff`/`format`/`mypy --strict` (0), pytest (`176`+`165`+`244` passed), `gitleaks_pr_history.sh` (0); real Chrome 158 & Edge 158 `proof:connected` 2/2 PASS (`proof-artifacts/run-okdvBo`); `mx-precise` PASS, `mx-adversary` PASS (0H/0M, 35-template sweep), `mx-architect` whole-branch PASS (0H/0M/0L/2I).
-- **Ledger:** `renderer-handoffs-H4a`: agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y.
-- **Not verified:** Full weekly pytest suite; live LLM runs.
-
-## 2026-12-06 — Renderer Handoffs H4b: Stated Basis-Point Wording Fix (`feat/handoffs-h4b-stated-bps`)
-
-- **Scope & base:** Base `origin/main` `99519612c` (4 files, +225/-22). Fixed stated basis-point wording in `earningsDeltaData.ts` (`docs/TODO.md` #17 & #19) with independent fidelity tests.
-- **Gates & reviews:** Vitest 7 files (`278/278` passed incl. `notation.contract.test.ts`), `tsc`/`eslint`/`prettier`/`knip`/`build` (0), duplication `2.94%`, `gitleaks_pr_history.sh` (0); real Chrome 158 & Edge 158 `proof:connected` 2/2 PASS (`proof-artifacts/run-ZSLOiN`); `mx-precise` PASS (0H/0M/1L/1I), `mx-architect` whole-branch PASS (0H/0M/1L/1I).
-- **Ledger:** `renderer-handoffs-H4b`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
-- **Not verified:** Full web suite; live LLM runs.
-
-## 2026-12-06 — Renderer Handoffs H5: Prompt Escaping Guidance & Sweep-Doc Sync (`feat/handoffs-h5-prompts-docs`)
-
-- **Scope & base:** Stacked on `feat/handoffs-h2-schemas` (5 files, +59/-17). Added `\|` pipe-escaping & `<!-- table-id: ... -->` placement guidance in `_VOICE_HEAD`, updated `LITE_INSTRUCTIONS_AT_BASE`/`INSTRUCTION_BUDGET`/SHA pins, synced `final-audit-sweep/{SWARM-PROMPT,CONTRACT}.md` (`mx-*` tiers, `fallow@3.51.0`).
-- **Gates & reviews:** `quality_gate.py --base feat/handoffs-h2-schemas` (0), `lint-imports` (5 kept), `ruff`/`format`/`mypy` (0), pytest (`1,426`+`58` passed), `gitleaks_pr_history.sh` (0); `mx-architect` whole-branch PASS (0H/0M/0L/2I).
-- **Ledger:** `renderer-handoffs-H5`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
-- **Not verified:** Live LLM adherence to `_VOICE_HEAD` prompt guidance (offline tests only); pre-existing `fallow@3.8.1` refs in `stages/0-baseline.md` & `stages/5-premerge-sendoff.md` (outside H5 scope).
-
-## 2026-12-06 — Renderer Handoffs H2: Shared Stdlib Schema Registry & Launcher Parity (`feat/handoffs-h2-schemas`)
-
-- **Scope & base:** Stacked on `feat/handoffs-h1-parser` (7 files, +395/-137). Added stdlib-only `src/deploy_workflow/handoff_schemas.py` (Layer 5 in `.importlinter`) unifying `handoff_fields.py` and `cpos_launch`/`cpos_launch_tables` parser parity.
-- **Gates & reviews:** `quality_gate.py --base feat/handoffs-h1-parser` (0), `--checks security` (0), `lint-imports` (5 kept), `ruff`/`format`/`mypy` (0), pytest (`1,628`+`422`+`73`+`58` passed), `gitleaks_pr_history.sh` (0); `mx-precise` PASS, `mx-adversary` PASS (0H/0M), `mx-architect` whole-branch PASS (0H/0M/0L/1I).
-- **Ledger:** `renderer-handoffs-H2`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
-- **Not verified:** Pure backend contract slice (no visible UI changes, no browser proof needed); full weekly pytest suite.
-
-## 2026-12-06 — Renderer Handoffs H3: `tableId`-First React Reader & `tableWarnings` (`feat/handoffs-h3-react-reader`)
-
-- **Scope & base:** Stacked on `feat/handoffs-h1-parser` (13 files, +493/-43). Added `tableId`-first table lookup in `read.ts` / `Downside` / `cp2a` / `stressData` and surfaced `tableWarnings` exclusively in Evidence/Record (zero leakage on Findings).
-- **Gates & reviews:** Connected Vitest 182/182 files (`2,421/2,421` passed), `tsc`/`eslint`/`prettier`/`knip`/`build`/`test:scripts`/`test:file:gates`/`npm audit --omit=dev` (0), duplication `2.94%`, `gitleaks_pr_history.sh` (0); real Chrome 158 & Edge 158 `proof:connected` 2/2 PASS (`proof-artifacts/run-Km5Cmn`, Impeccable visual check pass); `mx-precise` PASS (0H/0M/0L/0I), `mx-architect` whole-branch PASS (0H/0M/1L/1I).
-- **Ledger:** `renderer-handoffs-H3`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
-- **Not verified:** Full non-connected web suite; live LLM runs.
-
-## 2026-12-06 — Renderer Handoffs H1: Parser Hardening & Per-Table Fault Isolation (`feat/handoffs-h1-parser`)
-
-- **Scope & base:** Base `origin/main` `99519612c` (10 files, +637/-119). Escaped pipe (`\|`) & comment-aware Markdown table parsing in `source.py`, per-table `tableError` fault isolation, `tableId` propagation, `READER_STATED_GAP` vs strict `STATED_GAP`, and `tableWarnings` emission.
-- **Gates & reviews:** `quality_gate.py --base origin/main` (0), `--checks security` (0), `lint-imports` (5 kept), `ruff`/`format`/`mypy --strict` (0), pytest (`675`+`139`+`188` passed), `gitleaks_pr_history.sh` (0); `mx-precise` PASS, `mx-adversary` PASS (0H/0M), `mx-architect` whole-branch PASS (0H/0M/1L/1I). Chrome/Edge `proof:connected` 2/2 PASS verified with H3.
-- **Ledger:** `renderer-handoffs-H1`: agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y.
-- **Not verified:** Full weekly pytest suite; live LLM generation runs (offline retained fixtures only).
-
-## 2026-12-06 — Credit Intelligence Slice 1 Milestone (`S1.0a`–`S1.6c`, `feat/ci-s1-6c-milestone-polish`, candidate `a5b0ee797`, base `origin/main` `f96681886`)
-
-- Scope: Offline synthetic verification (USD 0 live provider spend; `BAMLC0A0CM` OFF by default). Covers Signal v12 schema, vendor-email entitlement/revocation (`Vendor login`), 7-column `MarketTable`, server-backed feed window/market filters, watchlists/Coverage authz, Briefings (`Pulse`, `Focused Research`, withheld revocation), CP-OS provenance purge, and live `policyEpoch`/AI-on pagination reconciliation.
-- Real-browser Chrome & Impeccable proof (`http://127.0.0.1:8742/signal` on candidate `a5b0ee797`, browser subagent `2aff2a1a`): **EX-1 PASS** (CreditSights summary + `Vendor login` + `target="_blank" rel="noopener noreferrer"`; S&P excerpt-OFF headline + `Vendor login` + no summary paragraph), **EX-2 PASS** (7-col `MarketTable` sticky `Series` at `1024px`, `US HY OAS`/`EUR HY OAS`/`US 10Y`/`US 10Y-2Y`, verbatim ICE notices; `GET /signal/api/feed?view=latest&window=1Y&market=CLOs` returns HTTP 200 `total_matching=1` with 9-month CLO story), **EX-3 PASS** (`Weekly Credit Pulse` with CreditSights `Vendor login` + SEC EDGAR + Market Backdrop link + `0` tables; `Private Credit Covenants Focus` `"Nothing material"` + `lanes_status`; `Revoked Vendor Audit Briefing` withheld with `0` withdrawn bytes; Focused Research public-search warning + private scope disabling `"Shared"`). `0` console errors, `0` HTTP `>=400`, `0px` horizontal overflow across `1024x768`, `1280x800`, and `1440x900` in Light, Dim, and Dark themes.
-- Gates & reviews: `quality_gate --base origin/main` 0, `--checks security` 0, `lint-imports` 5/5, `gitleaks` 0, `82/82` Signal Vitest (`1,405` tests) + `173` targeted R3 Signal UI tests, `fallow@3.51.0` 0, `npm run build` 0. Final scoped milestone re-review (Codex B `gpt-6.2-astra @ high`, standard speed): **PASS** (`0H/0M/0L/0I`).
-- Not verified: Paid live provider calls, real vendor inbox polling, and full weekly CI suite (`--slow`). Shell left-rail pin/hover dismissal after Account menu noted as minor non-blocking UX item.
-
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
 #608 (`ea33728a5`): per-task review proof section in the dev-coordinator spec, desktop web interface checklist (vercel-labs/web-interface-guidelines `434b7f9`, MIT), component-sources row, `mx-precise` at high effort (owner, 2026-12-12; drift check 0). Review: mx-feature (Sonnet) NOT PASS, then PASS after fix round 1. Gates: `tests/test_repo_rules.py` 33 passed. #609 (`f618823dd`): SubagentStop done-gate for builders (D497), its gates, probes, cross-vendor inspection and three-reviewer pre-merge (D539) green per its PR body; D547 (DGR-01) open as a known limit.
@@ -964,3 +915,30 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=motion-s3a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=n
 - Round 3 was owner-approved (D844).
 - Not verified: Safari and Firefox; real print-to-PDF; viewports below 1024 px (desktop only); the S3a nits parked for the end batch. The vitest count on the merged candidate (no record found; #648 reports 4,839 passes on `src/components/kit` and `src/pages/connected/report`).
+
+## 2026-12-14 — Cloud Sub-Sessions (GitHub Codespace offloaded sub-sessions, #654, #653, #671, #664, #670, #672, #683, #684, #685, #686, #687, landed `4691b206f`)
+- **Scope:** `.devcontainer/` (`#654` `64f457581`), `tools/dev_ledger.py` & `tools/dev_meter.py` cloud policy/termination guards (`#653` `77c979d32`), coordinator spec & client docs (`#671` `cfb0db380`), `tools/dev_codespace.py` core validators, tar staging/bundle import/push, synchronous SSH reaping, worktree bootstrap/freshness/prune lifecycle, candidate publication, Gemini worker helpers, and bounded local import timeout (`#664` `906706875`, `#670` `871400b1d`, `#672` `5ffcdc074`, `#683` `b9fa86a4b`, `#684` `29a4924bc`), `tools/dev_dispatch.py` Codespace transport & remote Gemini terminal-record recovery (`#685` `e21facc84`), 68-case causal regression suite (`#686` `2aebd5327`), and intact frozen T0 acceptance suite with `D-CS19` (`#687` `4691b206f`). Global configs S4a (`6849de1` in `~/.agents`, synced via `sync-rules.sh`) and S4b (`~/.codex/agents/mx-*.toml`) applied outside repo under `D-CS41`.
+- **Reviews:** Code slices (`#654`, `#653`, `#664`, `#670`, `#672`, `#683`–`#687`) passed cross-vendor Codex (`gpt-6.3-astra` high on `#654`–`#672` and `#684` base, `gpt-6.3-astra` medium under `D-CS34` on `#683` Round 6, `#684` Pre-Step, `#685`–`#687`; `gpt-6.2-sol` xhigh on task reviews) and Gemini (`gemini-4-neon-xhigh` / `gemini-4-neon-high`) reviews (`0H / 0M`); docs-only PR `#671` (S3) passed a batched cross-vendor Gemini docs review (`gemini-4-neon-xhigh`, `0` findings). Claude-native seats (`mx-adversary` / D539 `mx-architect`) were skipped per owner directive `D-CS27` ("no claude models") or recorded as named Antigravity gaps on `#654`–`#672`. Root-cause plans for rounds above 2 came from `mx-autonomous` under explicit owner approvals (`D-CS11`, `D-CS12`, `D-CS15`, `D-CS25`, `D-CS26`, `D-CS30`, `D-CS31`, `D-CS32`, `D-CS35`, `D-CS36`).
+- **Gates (exit 0):** `tools/quality_gate.py` & `--checks security` `0` findings on every code slice (docs-only `#671` ran `tests/test_repo_rules.py` and `quality_gate.py` with 0 code lines in scope); exact Bandit baseline (`B404: 1, B603: 1`); zero new `# noqa`/`# nosec`/`# type: ignore`; extracted `REMOTE_HELPER_SOURCE` `mypy --strict` + Ruff complexity `<= 15` exit `0`; outside-checkout pytest passed (`135` S2b-1a, `166` S2b-1b, `592` S2b-2a/2b incl. `2/2` Codex probes `test_d_cs30_probes.py`, `133` S2b-2c incl. `33/33` frozen T0); all 11 PRs merged by PR manager into `main` (`4691b206f`).
+- task=S1 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=3 gates-first-pass=n
+- task=S2a-1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S2a-2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=n
+- task=S2a-3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y
+- task=S2a-3b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S3-write agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=1 gates-first-pass=y
+- task=S3-fix1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- task=S2b-1a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=5 gates-first-pass=y
+- task=S2b-1b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y
+- task=S2b-2a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y
+- task=S2b-2b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+- task=S2b-2c agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=0 gates-first-pass=y
+- Rounds above 2 (`S1` escalated to `mx-feature` `codex/gpt-6.2-sol/high/ultrafast` via `D-CS11`, `S2a-2` via `D-CS12`, `S2a-3` via `D-CS15`, `S2b-1a` via `D-CS26`/`D-CS31`/`D-CS36`, `S2b-1b` via `D-CS25`/`D-CS32`/`D-CS35-prestep`, `S2b-2a` via `D-CS30`/`D-CS35`) were owner-approved (`D610`).
+- **Not verified:** Live `gh codespace` creation, SSH execution, and secondary-worktree Playwright smoke test (awaiting `gh auth refresh -h github.com -s codespace`); live Linux Codespace Codex linked-worktree commit path (deferred to follow-up slice `S2b-3` per `D-CS30(a)`); Claude-native review seats (skipped per `D-CS27` / named gaps on `#654`–`#672`); pre-existing edge cases at `tools/dev_codespace.py:1313` and `tools/dev_dispatch.py:2061` documented under `D-CS39`.
+
+## 2026-12-13 — Motion S1: one sliding selection marker for tabs, Segmented and report sections (#652, merged `dc77a955f`, head `e530b8f35`, base `9b84b701c`, D885, D886)
+- **Scope:** `web/src/components/application/tabs/tabs.tsx`, `web/src/components/kit/Segmented.tsx`, `web/src/pages/connected/ReportLibrary.tsx`, `web/src/styles/clean-sheet-report.css`, `web/src/motion/tokens.ts` (`SPRING` bounded at 0.5 s, bounce 0.2, D819), and `web/scripts/motion-proof-s1.mjs` and its `proof:connected` test. Build 188 changed lines, key and tests 1,206 (D836). Bundle (`web/dist/connected-assets` vs `c0408e43c` / `7846838d5`): JS +908 B (gzip +308), CSS +316 B. Head `e530b8f35` merged `9b84b701c` cleanly (`connected-proof.mjs` union of S1, S3a and S16a, D849).
+- **Reviews:** task review Sol xhigh with `mx-precise` / Gemini Neon (D848). Pre-merge (D539) Fable PASS at `4f1c84acd` (D864/D866), Astra and Gemini PASS at `22c02e8d9` (D882, closing D875/D877 and D880 findings); Sol, Astra and Neon scoped re-reviews PASS on D883 (`010a618d6`) and D886 (`5659d5149`). Impeccable motion review (v2, `recordings/s1-v2`) ship. Closing `/code-review` equivalent by Gemini Neon PASS (D885).
+- **Gates:** `proof:connected` 8/8 PASS in Chrome 158 and Edge 159 (`5659d5149`, byte-identical `web/` tree to `e530b8f35`). 10,339 Vitest passes. `tsc`, `eslint`, `prettier`, `knip`, `fallow@3.51.0`, `jscpd` (2.98%) and `tools/quality_gate.py` exit 0. Causal pre-fix failures confirmed on forced-colours contrast (1.30:1 < 3:1), Segmented print fill (D880), and unrelated layout shift (W1). Hosted CI 20/20 green on `e530b8f35` (run `49170414876`).
+- task=motion-s1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=10 gates-first-pass=n
+- Rounds above 2 were owner-approved (D856, D864/D866, D875/D877, D880, D882, D883, D886), except D860 (key-defect coordinator ruling, counted conservatively).
+- Not verified: Safari and Firefox; real print-to-PDF; physical OS high-contrast themes (emulated print and forced colours only); VoiceOver; viewports below 1024 px (desktop only); native Claude /code-review (absent in Antigravity, D885); scratch recorder Medium parked for end batch; parked S1 Lows in end batch.
