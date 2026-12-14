@@ -2049,20 +2049,30 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 974,341 to 977,692 (+3,351).
 # relative_value: 1,117,848 to 1,122,277 (+4,429).
 # short_snapshot: 168,222 to 169,167 (+945).
+# 2026-12-14 (lead rule wording, LR-1), measured: the Lead rule is stated exactly in every module.
+# credit_screening: 366,643 to 369,178 (+2,535).
+# lite_credit_assessment: 732,545 to 737,615 (+5,070).
+# credit_snapshot: 1,690,459 to 1,699,585 (+9,126).
+# covenant_refinancing: 1,181,870 to 1,188,461 (+6,591).
+# distressed_restructuring: 1,218,230 to 1,225,328 (+7,098).
+# earnings_update: 694,918 to 699,481 (+4,563).
+# portfolio_decision: 977,692 to 982,762 (+5,070).
+# relative_value: 1,122,277 to 1,128,868 (+6,591).
+# short_snapshot: 169,167 to 170,688 (+1,521).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 366_643,
+    "credit_screening": 369_178,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 732_545,
-    "credit_snapshot": 1_690_459,
-    "covenant_refinancing": 1_181_870,
-    "distressed_restructuring": 1_218_230,
-    "earnings_update": 694_918,
-    "portfolio_decision": 977_692,
-    "relative_value": 1_122_277,
-    "short_snapshot": 169_167,
+    "lite_credit_assessment": 737_615,
+    "credit_snapshot": 1_699_585,
+    "covenant_refinancing": 1_188_461,
+    "distressed_restructuring": 1_225_328,
+    "earnings_update": 699_481,
+    "portfolio_decision": 982_762,
+    "relative_value": 1_128_868,
+    "short_snapshot": 170_688,
 }
 
 
@@ -2840,8 +2850,10 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # S4 (QA root cause): carry contract paragraph (D-S4-10).
 # 2026-12-14 (S10 brackets and wording): a voice bullet and a Coverage name rule, and CP-4's blocker
 # names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
+# 2026-12-14 (lead rule wording, LR-1): READER_METADATA_RULES states the Lead rule exactly; with the
+# old rule text the text hashes to 0c37de13...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "0c37de131cb01c6c2ad4284a66a3b7a5e1508100e2c86bb64bf14b6256297b72"
+    "7c110d3a9fba425cb1203065c863abbbf982d1bb2f050833544435a76a858eb9"
 )
 
 

@@ -8,6 +8,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from deploy_workflow.owners.cpos_launch_prompts import LEAD_EXAMPLE, READER_METADATA_RULES
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -1537,6 +1538,59 @@ def test_lead_year_must_be_stated_in_the_paragraph() -> None:
     )
     (issue,) = lead_issues("CP-0", doc)
     assert "name only years the paragraph states" in issue
+
+
+_LEAD_DOC = "## Findings\n\n### Key findings\n\n"
+
+
+def test_the_stated_lead_rule_example_passes_the_lead_check() -> None:
+    assert LEAD_EXAMPLE in READER_METADATA_RULES
+    assert lead_issues("CP-1", _LEAD_DOC + LEAD_EXAMPLE) == ()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "complaint"),
+    [
+        ("mm.\n  **", "mm.\n\n  **", "immediately after exactly one Lead line"),
+        ("\n  **", "\n  - **", "immediately after exactly one Lead line"),
+        ("was -€12mm.\n", "was weak.\n", "include a stated figure"),
+        ("-€12mm.\n", "-€12bn.\n", "sign, unit and scale"),
+        ("-€12mm.\n", "-€12mm, 3.1x.\n", "sign, unit and scale"),
+        ("-€12mm.\n", "-€12mm by 2031.\n", "name only years"),
+        ("- Lead: Free cash flow was -€12mm.\n", "", "separate `Lead:"),
+        (
+            "Free cash flow was -€12mm.",
+            "Free cash flow was -€12mm and a long tail of extra words here now again and again today.",
+            "one to 15 words",
+        ),
+    ],
+)
+def test_each_break_of_the_lead_rule_example_is_refused(
+    old: str, new: str, complaint: str
+) -> None:
+    assert old in LEAD_EXAMPLE
+    broken = LEAD_EXAMPLE.replace(old, new, 1)
+    issues = lead_issues("CP-1", _LEAD_DOC + broken)
+    assert issues
+    assert any(complaint in issue for issue in issues)
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "Chart data: Leverage",
+        "Map: Sources",
+        "Events: Calendar",
+        "Forecast inputs",
+        "Confidence inputs",
+        "Governance gap register",
+    ],
+)
+def test_exempt_sections_need_no_lead_but_an_appendix_does(section: str) -> None:
+    body = "Free cash flow was -€12mm in FY2025.\n"
+    assert lead_issues("CP-1", f"## Findings\n\n### {section}\n\n{body}") == ()
+    (issue,) = lead_issues("CP-1", f"## Findings\n\n### Analytical appendix\n\n{body}")
+    assert "separate `Lead:" in issue
 
 
 @pytest.mark.parametrize(

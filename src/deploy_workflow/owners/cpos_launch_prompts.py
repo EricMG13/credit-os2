@@ -97,11 +97,23 @@ PROSE_PASSAGES = (
     "rules (6 columns and 8 body rows).\n\n"
 )
 READER_METADATA_PIN = "Reader metadata contract R06 v1"
+# The rule states what `prose_checks.lead_issues` refuses; tests/test_prose_checks.py passes this
+# example, and breaks of each clause, through that check.
+LEAD_EXAMPLE = (
+    "- Lead: Free cash flow was -€12mm.\n"
+    "  **Free cash flow no longer covers debt service.** It was -€12mm in FY2025.\n"
+)
 READER_METADATA_RULES = (
-    f"{READER_METADATA_PIN}. Give each Findings prose paragraph a separate `Lead: …` line of one "
-    "to 15 words with its claim and a figure if present, preserving sign and unit. For a "
-    "list item use `- Lead: …` and indent the following paragraph. Reader rules still govern "
-    "the paragraph, including a blocked Bottom line. In Gaps and named gap registers retain method "
+    f"{READER_METADATA_PIN}. Under `## Findings`, directly above every paragraph and list item, "
+    "appendix text and table notes included, write one `Lead: …` line of one to 15 words giving "
+    "its claim, with no blank line between. For a list item use `- Lead: …` and indent its "
+    "paragraph, with no second bullet. If the paragraph has a figure in digits (not a year, date "
+    "or period label), the lead must repeat one. Every figure and year in the lead must be in "
+    "that paragraph with the same sign, unit and scale. Chart, map, event, forecast input and "
+    "confidence input sections and gap registers need no lead. Reader rules still govern the "
+    "paragraph, including a blocked Bottom line. Format example, not issuer evidence:\n"
+    f"{LEAD_EXAMPLE}"
+    "In Gaps and named gap registers retain method "
     "columns. Include `Gap` (non-empty title) and `Severity` (Critical, Material, Minor or Scope "
     "limit) table columns. With no gaps write `None.`.\n\n"
 )
