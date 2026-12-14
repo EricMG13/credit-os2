@@ -638,7 +638,7 @@ function RunsLink() {
   return (
     <Button
       href="#history"
-      color="link-color"
+      color="link-gray"
       size="sm"
       iconTrailing={ArrowRight}
       className={BUTTON}
