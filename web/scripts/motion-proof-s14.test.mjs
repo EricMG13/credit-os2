@@ -6,12 +6,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { withProofResources } from "./connected-proof.mjs";
-import { buildFixture, rightInset, serveFixture, watchMount } from "./motion-proof-s14.mjs";
+import { buildChartFixture, rightInset, serveFixture, watchMount } from "./motion-proof-s14.mjs";
 
 const web = path.resolve(import.meta.dirname, "..");
 
 test("serveFixture serves built assets, real woff2 fonts, normalizes Rollup bodies, and aborts invalid routes", async () => {
-  const built = await buildFixture();
+  const built = await buildChartFixture();
   const cssEntry = [...built.files.entries()].find(([name]) => name.endsWith(".css"));
   const jsEntry = [...built.files.entries()].find(
     ([name, item]) => item.type === "chunk" && item.isEntry && name.endsWith(".js"),
