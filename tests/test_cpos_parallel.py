@@ -57,11 +57,10 @@ def _never_stalls(monkeypatch):
 
     A launch is bounded by ``_bounded`` and fails its test when it has not ended. Whatever
     module threads it left waiting are then stopped here: every board made during the test is
-    halted, which wakes each thread waiting at a check or
-    refuses its next call, and the test fails if a module thread is still alive after that. The
-    module threads are daemon threads, so even one stuck elsewhere cannot keep the process from
-    exiting. Last, after ``HARD`` seconds in one test every thread's stack is written and the
-    process exits."""
+    halted, which refuses the next call of each module thread, and the test fails if a module
+    thread is still alive after that. The module threads are daemon threads, so even one stuck
+    elsewhere cannot keep the process from exiting. Last, after ``HARD`` seconds in one test
+    every thread's stack is written and the process exits."""
     from deploy_workflow.owners import cpos
 
     boards = []
@@ -368,7 +367,7 @@ def test_ak7_a_check_reads_its_upstream_chain_at_every_width(case):
     """R3: a module's check is handed the handoffs of the modules it reads from, and of those they
     read from, in plan order, at width 1 as well as beside others. Later modules answer first
     here, and the keys are the same at every width."""
-    recorded: dict[int, dict[str, tuple[str, ...]]] = {}
+    recorded: dict[int | None, dict[str, tuple[str, ...]]] = {}
     lock = threading.Lock()
 
     for width in (1, 2, 4, None):
@@ -495,10 +494,10 @@ def test_a_module_already_halted_makes_no_further_call(case):
     assert outcome == ["cpos_halted: CP-1A: a Signal authority revocation was reported"]
 
 
-def test_a_failed_module_stops_new_starts_and_halts_nobody(case):
+def test_a_failed_module_stops_new_starts_and_halts_nobody(case, monkeypatch):
     """R5: CP-1 fails while CP-1A is in flight beside it. Nothing else starts; CP-1A is not halted
     (a plain failure sets no halt), finishes and is accepted; the failure raised is CP-1's."""
-    both = threading.Barrier(2, timeout=WAIT)
+    both, reported = threading.Barrier(2, timeout=WAIT), _failed_once_reported(monkeypatch)
 
     def execute(task: HandoffTask) -> bytes:
         if task.module_id == "CP-1":
@@ -506,7 +505,7 @@ def test_a_failed_module_stops_new_starts_and_halts_nobody(case):
             raise RuntimeError("cpos_live_stopped: the provider stopped CP-1")
         if task.module_id == "CP-1A":
             both.wait()
-            time.sleep(0.05)  # CP-1's failure is reported meanwhile
+            assert reported.wait(WAIT)  # CP-1's failure has reached the board
             task.proceed()  # raises ModuleHalted if the failure had halted it
         return case.answer(task)
 
@@ -715,7 +714,8 @@ def test_nothing_starts_once_a_module_in_flight_has_failed(case, monkeypatch):
         return case.events(name, "module_started")
 
     one, two = started(1), started(2)
-    assert sorted(two) == sorted(one)  # R1: the same modules start; their order at width 2 is not fixed
+    # R1: the same modules start; their order at width 2 is not fixed
+    assert sorted(two) == sorted(one)
     assert one[-2:] == ["CP-2A", "CP-2E"] and "CP-2D" not in two
 
 
@@ -772,8 +772,8 @@ def test_an_interrupt_halts_the_modules_in_flight_and_waits_for_their_threads(ca
 
 def test_a_halt_has_one_reason_and_a_plain_failure_sets_none():
     """Only the launch's end, an interrupt, an observer's stop and a revocation halt the modules
-    in flight, each with its reason, the first kept. A plain failure halts nobody; a module whose
-    check reads an earlier module that failed passes it and is never accepted."""
+    in flight, each with its reason, the first kept. A plain failure halts nobody: a module that
+    reads the failed one never starts, and the others finish and are accepted (R5)."""
     from deploy_workflow.owners.cpos import _Board
 
     ordered = ("CP-0", "CP-1", "CP-1A", "CP-2A")
@@ -1738,7 +1738,7 @@ def test_an_overrun_is_reported_as_the_stop_whichever_module_meets_it_first(
 
     def hook(adapter: Priced, module: str, index: int, good: str):
         if module == "CP-1A":
-            if width > 1:  # CP-1's first call is out before the stop, so only its second can meet it
+            if width > 1:  # CP-1's first call is out before the stop: only its second meets it
                 assert cp1_out.wait(WAIT)
             return Priced.reply(good, usd="8.00")  # above the USD 7.17 hold
         if module == "CP-1" and index == 0:
@@ -2218,11 +2218,11 @@ def test_the_failure_of_the_last_module_is_the_one_raised(case):
     assert sorted(case.events("last-fails", "module_accepted")) == sorted(case.ordered[:-1])
 
 
-def test_a_module_in_flight_beside_a_failed_one_is_accepted_and_not_stranded(case):
+def test_a_module_in_flight_beside_a_failed_one_is_accepted_and_not_stranded(case, monkeypatch):
     """R5 (this was the known stranding of a module halted in flight): CP-1 fails while CP-1A is
     in flight; CP-1A is not halted, finishes and is accepted. Repairing CP-1 alone (a revised
     instruction: a new request) is enough: CP-1A's answer is reused and the run delivers."""
-    both = threading.Barrier(2, timeout=WAIT)
+    both, reported = threading.Barrier(2, timeout=WAIT), _failed_once_reported(monkeypatch)
     calls = []
 
     def first(task: HandoffTask) -> bytes:
@@ -2231,7 +2231,7 @@ def test_a_module_in_flight_beside_a_failed_one_is_accepted_and_not_stranded(cas
             raise RuntimeError("cpos_live_stopped: not_sent; the provider refused CP-1")
         if task.module_id == "CP-1A":
             both.wait()
-            time.sleep(0.05)  # CP-1's failure is reported meanwhile
+            assert reported.wait(WAIT)  # CP-1's failure has reached the board
             task.proceed()  # not halted
         return case.answer(task)
 
@@ -2721,12 +2721,18 @@ _CALLS = re.compile(r'"calls": \[(\{[^\[\]]*\})\]')  # the library's copy of the
 _ROWS = re.compile(r'(?:\{"module": "[^"]*", "started": "time", "accepted": "time"\}(?:, )?)+')
 
 
+def _sorted_rows(rows: str) -> str:
+    """``{a}, {b}, ...`` with each whole row (its own braces kept) in sorted order."""
+    whole = [f"{{{part.removeprefix('{').removesuffix('}')}}}" for part in rows.split("}, {")]
+    return ", ".join(sorted(whole))
+
+
 def _library_data(text: str) -> str:
     """The library's data with its times left out and its call rows, which it lists in the call
     log's order, and its module rows, which it lists in the order they started, sorted."""
     text = _BUILT.sub("built", _TIME.sub("time", text))
-    text = _ROWS.sub(lambda rows: "rows:" + "".join(sorted(rows[0].split("}, {"))), text)
-    return _CALLS.sub(lambda rows: "calls:" + "".join(sorted(rows[1].split("}, {"))), text)
+    text = _ROWS.sub(lambda rows: "rows:" + _sorted_rows(rows[0]), text)
+    return _CALLS.sub(lambda rows: "calls:" + _sorted_rows(rows[1]), text)
 
 
 def _launched(root: Path, width: str | None, monkeypatch) -> dict[str, str]:
@@ -3164,21 +3170,23 @@ def test_ak11_the_folder_of_a_plain_failure_resumes_after_the_repair(case, monke
     repaired = case.revised("ak11-fix", "CP-1B")
     assert case.run("ak11", execute, None, manifest=repaired).is_file()  # no cpos_interrupted
     assert not {"CP-0", "CP-1", "CP-1A", "CP-DR", "CP-NEWS"} & set(calls)
-    assert calls[0] == "CP-1B" and set(calls) == set(case.ordered) - {
-        "CP-0",
-        "CP-1",
-        "CP-1A",
-        "CP-DR",
-        "CP-NEWS",
-    }
+    accepted = {"CP-0", "CP-1", "CP-1A", "CP-DR", "CP-NEWS"}
+    assert len(calls) == len(set(calls)) and set(calls) == set(case.ordered) - accepted
 
 
 @pytest.mark.parametrize("width", [4, None])
 def test_ak12a_an_interrupt_halts_every_module_in_flight(case, monkeypatch, width):
     """The scheduling thread is interrupted with four modules in flight: none makes another
     call, every thread is joined, and the interrupt propagates."""
-    take_off, raised = cpos._ModuleLoop._take_off, threading.Event()
+    take_off, halt = cpos._ModuleLoop._take_off, cpos._Board.halt
+    raised, halted = threading.Event(), threading.Event()
     four = {"CP-1A", "CP-1B", "CP-DR", "CP-NEWS"}
+
+    def halting(self, reason):
+        halt(self, reason)
+        halted.set()  # the reason is set: a module released now is halted at its next call
+
+    monkeypatch.setattr(cpos._Board, "halt", halting)
 
     def interrupted(self, board, pool, count):
         take_off(self, board, pool, count)
@@ -3189,7 +3197,7 @@ def test_ak12a_an_interrupt_halts_every_module_in_flight(case, monkeypatch, widt
     monkeypatch.setattr(cpos._ModuleLoop, "_take_off", interrupted)
     with _Held(case, *four, proceed=True) as held:
         end = _launch(case, f"ak12a-{width}", held, width)
-        assert raised.wait(WAIT)
+        assert raised.wait(WAIT) and halted.wait(WAIT)
         held.open()
         with pytest.raises(KeyboardInterrupt):
             end()
@@ -3406,7 +3414,7 @@ def test_ak14d2_a_revocation_reported_while_the_observer_runs_stops_the_next_acc
     """CP-1A and CP-1B have both finished when the revocation is reported, while the observer
     handles CP-1A: CP-1B is neither accepted nor announced."""
     reported = _failed_once_reported(monkeypatch)
-    observing, observed, checked = threading.Event(), [], threading.Event()
+    observing, observed = threading.Event(), []
     held = _Held(case, "CP-1A", "CP-1B", "CP-NEWS", raises={"CP-DR": REVOKED})
 
     def execute(task: HandoffTask) -> bytes:
@@ -3415,22 +3423,18 @@ def test_ak14d2_a_revocation_reported_while_the_observer_runs_stops_the_next_acc
             assert observing.wait(WAIT)
         return held(task)
 
-    def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
-        issues = case.check(task, raw)
-        if task.module_id == "CP-1B":
-            checked.set()
-        return issues
-
     def observer(task: HandoffTask, raw: bytes) -> None:
         observed.append(task.module_id)
         if task.module_id == "CP-1A":
             observing.set()
             held.gate["CP-1B"].set()
             held.gate["CP-NEWS"].set()
-            assert reported.wait(WAIT) and checked.wait(WAIT)
+            assert reported.wait(WAIT)
+            # CP-1B's thread has ended, so its answer is there to be landed when this returns
+            _until(lambda: "cpos-module-CP-1B" not in _module_threads(), "CP-1B's thread to end")
 
     with pytest.raises(cpos.SignalAuthorityRevoked):
-        case.run("ak14d2", execute, None, check=check, on_handoff=observer)
+        case.run("ak14d2", execute, None, on_handoff=observer)
     assert case.events("ak14d2", A) == ["CP-0", "CP-1", "CP-1A"]
     assert observed == ["CP-0", "CP-1", "CP-1A"]
 

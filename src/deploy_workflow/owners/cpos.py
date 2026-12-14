@@ -349,8 +349,7 @@ def _check_width(width: int | None) -> None:
 class ModuleHalted(RuntimeError):
     """A module in flight that the launch halts at its next call: the launch ended or was
     interrupted, an observer stopped the run, a budget stop or a Signal authority revocation was
-    reported. A plain failure of another module halts nobody; a module whose own check reads the
-    handoff of an earlier module that failed is halted at that read."""
+    reported. A plain failure of another module halts nobody."""
 
 
 def _pinned_inputs(base: Path, entries: Mapping[str, HandoffInput]) -> dict[str, bytes]:

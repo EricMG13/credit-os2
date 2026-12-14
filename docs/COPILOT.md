@@ -70,7 +70,9 @@ A run keeps one module in flight at a time. `--parallel-modules N`, or
 `CREDIT_OS_PARALLEL_MODULES=N` in the launching environment (the run start
 service passes no flag), lets CP-OS keep up to `N` independent modules in flight
 at once, `N` from 2 to 4 (`docs/rulings/2026-11-18-parallel-modules.md`). Modules
-still start and are accepted in plan order. Each call reserves under the cap on its own; a call that does
+start when every module they read from is accepted, plan order deciding among the ready ones,
+and are accepted the moment their own checks pass, so the order of starts and acceptances is not
+the plan's. Each call reserves under the cap on its own; a call that does
 not fit only because another module's call is open waits for that call to
 settle; a cap that is too small can end a run with fewer modules accepted than
 one at a time would (D1046). A module running alone still reserves one call at
@@ -80,12 +82,15 @@ gives each module its own runtime client and session. Width `N` permits up to
 its context is being compacted or its runtime is shutting down in the background.
 
 A width above 1 has not been run against a live provider. Not checked: several
-sessions of one run on one seat and the seat's rate limits. Leave the setting unset until a separately
+sessions of one run on one seat and the seat's rate limits; a session that sits idle while its call
+waits for the cap. Leave the setting unset until a separately
 authorized paid run has checked them.
 
-At a width above 1 a stopped run can need more repair than one at a time. When a
-module fails, a later module already in flight is halted with its request sent and
-no answer kept. After the failed module is repaired, the relaunch stops with
+At a width above 1 a stopped run can need more repair than one at a time. After a plain
+module failure nothing new starts, and the modules already in flight finish and are accepted:
+repairing the failed module alone is enough. A Signal authority revocation, a call that stopped
+the shared ledger, an observer's stop or Ctrl-C halts every module in flight at its next call,
+with its request sent and no answer kept. After the repair, the relaunch stops with
 `cpos_interrupted: response not retained for <module>` at each such module:
 repair it the same way (a changed instruction gives it a new request) or start a
 new run folder. Nothing is sent or charged twice.

@@ -168,7 +168,8 @@ class HandoffTask:
     # Called by the executor the moment this module's run is known to have failed: when a
     # reply is known bad, before the settlement and the log are written, and again with the
     # failure raised, before the session is drained. With modules in flight at once, nothing
-    # starts after it and no module after this one sends another call.
+    # starts after it. Only a revocation or a call that stopped the ledger also halts the modules
+    # in flight; after a plain failure they finish and are accepted.
     failed: Callable[[Exception], None] = _unheard
     # Called with the module's whole admitted set each time the run admits Signal items, before the
     # content is used: the launch must know the set of a module that is halted before acceptance.
