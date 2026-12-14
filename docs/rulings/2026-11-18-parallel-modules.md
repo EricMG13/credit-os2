@@ -2,6 +2,7 @@
 
 by: user
 date: 2026-11-18
+amended: 2026-12-14 (D1046): a module's check reads its upstream chain only, and the cost bound before overlapping is removed.
 
 This is a decision record. It does not lift the paid-run pause and carries no `lifts:` or `configs:`
 line; paid execution still needs its own explicit action. No run has been made with this change, and
