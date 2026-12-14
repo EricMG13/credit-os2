@@ -3,8 +3,9 @@
 Run the same command on both revisions, on the same machine and local disk. Publication
 and the first Library request are single samples. Warm reads and both Coverage cold
 cases use --iterations samples. Cold refers to application caches, with no OS cache flush.
-The restart recreates the server and its SnapshotRing in the same Python process. Open
-counts include warmup requests. Publication bytes are the sum of the storage artifacts.
+Each restart query runs in a fresh interpreter against the same published workspace. A
+separate pass repeats the fixture and request sequence to count opens, including warmups.
+Publication bytes are the sum of the storage artifacts.
 """
 
 from __future__ import annotations
@@ -12,9 +13,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
+import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -33,14 +36,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import react_frontend
-from deploy_workflow import library_index, update_library
+from deploy_workflow import derived, library_index, update_library
 from deploy_workflow.handoff_contract import request_fingerprint
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.model.record import CallRecord
 from deploy_workflow.owners.cpos_launch_prompts import METHOD_MARK
-from react_frontend import market
+from react_frontend import admission, market
 from react_frontend.coverage_engine import live_builder
 from react_frontend.coverage_engine.service import CoverageService
 from react_frontend.coverage_engine.signal_projection import SignalProjectionReader
@@ -54,6 +57,14 @@ START = datetime(2026, 11, 28, 9, tzinfo=UTC)
 FILING = "benchmark-filing.txt"
 SEARCH = "Benchmark Credit 001"
 QUERY = "/connected/coverage/query"
+_AUDIT_SELF_TEST = "credit_os.benchmark.self_test"
+_PEER_EVENTS = {"socket.bind", "socket.connect", "socket.getaddrinfo", "socket.sendto"}
+_REFUSED_EVENTS = {
+    "socket.gethostbyaddr",
+    "socket.gethostbyname",
+    "socket.getnameinfo",
+    "socket.sendmsg",
+}
 
 
 @dataclass(frozen=True)
@@ -276,37 +287,48 @@ type Phase = Literal["read", "initial", "plus_one"]
 class FileIO:
     """Count audit open events in the measured phases, including io.open and os.open."""
 
-    def __init__(self, layout: Layout) -> None:
+    def __init__(self, layout: Layout, *, count_opens: bool) -> None:
         self.engine = layout.engine
         self.state = layout.state
+        self.count_opens = count_opens
         self.counters = Counters()
         self.phase: Phase | None = None
         self.denied_event: str | None = None
 
     @contextmanager
     def count(self, phase: Phase) -> Iterator[None]:
-        self.phase = phase
+        self.phase = phase if self.count_opens else None
         try:
             yield
         finally:
             self.phase = None
 
     def audit(self, event: str, args: tuple[Any, ...]) -> None:
-        if event == "open" and self.phase is not None:
-            path, _, flags = args
-            if isinstance(path, (str, bytes)):
-                self._file_open(Path(os.fsdecode(path)), flags)
-        if event in {"socket.bind", "socket.connect", "socket.getaddrinfo", "socket.sendto"}:
+        if event == "open":
+            if self.phase is not None:
+                path, _, flags = args
+                if isinstance(path, (str, bytes)):
+                    self._file_open(Path(os.fsdecode(path)), flags)
+            return
+        if event in _REFUSED_EVENTS:
+            self._refuse(event)
+        if event in _PEER_EVENTS:
             peer = args[0] if event == "socket.getaddrinfo" else args[-1]
             host = peer[0] if isinstance(peer, tuple) else peer
             if host != HOST:
-                self.denied_event = event
-                raise RuntimeError(f"Benchmark allows loopback only ({event})")
+                self._refuse(event)
+
+    def _refuse(self, event: str) -> None:
+        self.denied_event = event
+        raise RuntimeError(f"Benchmark allows numeric loopback only ({event})")
 
     def _file_open(self, path: Path, flags: int) -> None:
         writing = bool(flags & (os.O_WRONLY | os.O_RDWR))
         if writing and self.phase in {"initial", "plus_one"}:
-            if path.is_relative_to(self.engine) and "downloads" in path.parts:
+            if (
+                path.is_relative_to(self.engine)
+                and "downloads" in path.relative_to(self.engine).parts
+            ):
                 if self.phase == "initial":
                     self.counters.downloads_files_written_on_initial += 1
                 else:
@@ -319,23 +341,35 @@ class FileIO:
 
 
 _active_io: FileIO | None = None
+_audit_registration_attempted = False
 _audit_installed = False
 
 
 def _audit(event: str, args: tuple[Any, ...]) -> None:
-    if (active := _active_io) is not None:
+    global _audit_installed
+    if event == _AUDIT_SELF_TEST:
+        _audit_installed = True
+    elif (active := _active_io) is not None:
         active.audit(event, args)
 
 
 @contextmanager
-def _count_io(layout: Layout) -> Iterator[FileIO]:
-    global _active_io, _audit_installed
+def _count_io(layout: Layout, *, count_opens: bool = True) -> Iterator[FileIO]:
+    global _active_io, _audit_registration_attempted
     if _active_io is not None:
         raise RuntimeError("Run the benchmark sequentially")
     if not _audit_installed:
-        sys.addaudithook(_audit)
-        _audit_installed = True
-    active = _active_io = FileIO(layout)
+        try:
+            # A rejected self-test can leave the callback registered. Retry the test only.
+            if not _audit_registration_attempted:
+                _audit_registration_attempted = True
+                sys.addaudithook(_audit)
+            sys.audit(_AUDIT_SELF_TEST)
+        except Exception as error:
+            raise RuntimeError("Benchmark audit hook registration failed") from error
+        if not _audit_installed:
+            raise RuntimeError("Benchmark audit hook registration failed")
+    active = _active_io = FileIO(layout, count_opens=count_opens)
     try:
         yield active
         if active.denied_event is not None:
@@ -419,14 +453,19 @@ def _server(layout: Layout, clock: Clock) -> Iterator[int]:
             # Preserve the published bytes and SQLite cache across server restarts.
             patch.object(Scheduler, "_rebuild", lambda _scheduler: None),
             patch.object(react_frontend, "_screen_notifications", lambda *_a, **_kw: nullcontext()),
-            react_frontend.make_server(
-                layout.root,
-                web=layout.root.parent / "web",
-                environ={},
-                local_user="Benchmark Analyst",
-                accounts_dir=layout.root.parent / "accounts",
-            ) as server,
+            ExitStack() as stack,
         ):
+            # HTTPServer.server_bind otherwise does a reverse lookup, even for loopback.
+            with patch.object(socket, "getfqdn", return_value=HOST):
+                server = stack.enter_context(
+                    react_frontend.make_server(
+                        layout.root,
+                        web=layout.root.parent / "web",
+                        environ={},
+                        local_user="Benchmark Analyst",
+                        accounts_dir=layout.root.parent / "accounts",
+                    )
+                )
             server.daemon_threads = False
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             thread.start()
@@ -457,6 +496,44 @@ def _request(port: int, path: str, body: bytes | None = None) -> tuple[Sample, d
 
 
 @dataclass(frozen=True)
+class RestartProbe:
+    pid: int
+    revision: str
+    sample: Sample
+    counters: Counters
+
+
+def _serve_restart_probe(layout: Layout, clock: Clock, *, count_opens: bool) -> RestartProbe:
+    with (
+        _count_io(layout, count_opens=count_opens) as monitor,
+        _server(layout, clock) as port,
+        monitor.count("read"),
+    ):
+        sample, payload = _request(port, QUERY, b"{}")
+        if not payload["data"]["rows"]:
+            raise RuntimeError("Cold Coverage query did not return any synthetic issuers")
+    return RestartProbe(os.getpid(), payload["snapshotRevision"], sample, monitor.counters)
+
+
+def _run_restart_probe(layout: Layout, clock: Clock, *, count_opens: bool) -> RestartProbe:
+    argv = [sys.executable, __file__, "--restart-probe", str(layout.root), clock.now.isoformat()]
+    if count_opens:
+        argv.append("--count-opens")
+    completed = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+    if completed.returncode:
+        raise RuntimeError(
+            f"Coverage restart probe exited {completed.returncode}: {completed.stderr}"
+        )
+    result = json.loads(completed.stdout)
+    return RestartProbe(
+        result["pid"],
+        result["revision"],
+        Sample(**result["sample"]),
+        Counters(**result["counters"]),
+    )
+
+
+@dataclass(frozen=True)
 class ReadBenchmark:
     settings: Settings
     layout: Layout
@@ -471,16 +548,26 @@ class ReadBenchmark:
 
     def run(self, folder: str) -> None:
         with _server(self.layout, self.clock) as port, self.monitor.count("read"):
+            with admission._LOCK:
+                admission._kept = admission._kept_chip_index = None
             library = self.record("get_library_cold", port, "/connected/library")
             if len(library["catalogue"]["real"]) != self.settings.runs:
                 raise RuntimeError("Connected Library did not show every synthetic run")
             self._warm_reads(port, folder)
             revision = self._coverage(port)
         for _ in range(self.settings.iterations):
-            with _server(self.layout, self.clock) as port, self.monitor.count("read"):
-                payload = self.record("post_coverage_query_cold_restart", port, QUERY, b"{}")
-                if payload["snapshotRevision"] != revision:
-                    raise RuntimeError("Coverage inputs changed on a simulated server restart")
+            self._record_restart(revision)
+
+    def _record_restart(self, revision: str) -> None:
+        probe = _run_restart_probe(self.layout, self.clock, count_opens=self.monitor.count_opens)
+        if probe.pid == os.getpid() or probe.revision != revision:
+            raise RuntimeError(
+                "Coverage restart probe did not reproduce the revision in a new process"
+            )
+        self.results.add("post_coverage_query_cold_restart", probe.sample)
+        totals = self.monitor.counters
+        totals.data_js_opens_during_reads += probe.counters.data_js_opens_during_reads
+        totals.state_json_opens_during_reads += probe.counters.state_json_opens_during_reads
 
     def _warm_reads(self, port: int, folder: str) -> None:
         paths = {
@@ -526,7 +613,7 @@ class ReadBenchmark:
         return revision
 
 
-def _benchmark(settings: Settings, base: Path) -> dict[str, Any]:
+def _prepare_layout(base: Path) -> Layout:
     layout = ensure_layout(base / "r")
     web = base / "web"
     web.mkdir()
@@ -535,9 +622,21 @@ def _benchmark(settings: Settings, base: Path) -> dict[str, Any]:
         "</head><body>Credit OS benchmark</body></html>",
         encoding="utf-8",
     )
-    fixture = Fixture.create(layout, settings.runs)
+    return layout
+
+
+@dataclass(frozen=True)
+class PassResult:
+    metrics: Measurements
+    counters: Counters
+    initial_bytes: dict[str, int]
+    final_bytes: dict[str, int]
+
+
+def _run_pass(settings: Settings, fixture: Fixture, *, count_opens: bool) -> PassResult:
+    layout = fixture.layout
     metrics = Measurements()
-    with _count_io(layout) as monitor:
+    with _count_io(layout, count_opens=count_opens) as monitor, derived.reuse(derived.Derived()):
         folders = [fixture.add_run(index) for index in range(settings.runs)]
         with monitor.count("initial"):
             initial, initial_bytes = _publish(layout.engine, settings.runs)
@@ -547,6 +646,15 @@ def _benchmark(settings: Settings, base: Path) -> dict[str, Any]:
         with monitor.count("plus_one"):
             plus_one, sizes = _publish(layout.engine, settings.runs + 1)
         metrics.add("publish_plus_one", plus_one)
+    return PassResult(metrics, monitor.counters, initial_bytes, sizes)
+
+
+def _benchmark(settings: Settings, base: Path) -> dict[str, Any]:
+    layout = _prepare_layout(base / "t")
+    fixture = Fixture.create(layout, settings.runs)
+    timing = _run_pass(settings, fixture, count_opens=False)
+    counting = replace(fixture, layout=_prepare_layout(base / "i"))
+    io = _run_pass(settings, counting, count_opens=True)
     return {
         "git_sha": git(ROOT, "rev-parse", "HEAD").strip(),
         "runs_count": settings.runs,
@@ -555,17 +663,17 @@ def _benchmark(settings: Settings, base: Path) -> dict[str, Any]:
         "storage_mode": "library_db"
         if (layout.engine / "library" / "library.db").is_file()
         else "data_js",
-        **sizes,
-        "initial_publication_bytes": initial_bytes,
+        **timing.final_bytes,
+        "initial_publication_bytes": timing.initial_bytes,
         "admitted_initial": settings.runs,
         "admitted_plus_one": settings.runs + 1,
-        "operations": metrics.summary(),
-        **asdict(monitor.counters),
+        "operations": timing.metrics.summary(),
+        **asdict(io.counters),
     }
 
 
 def benchmark(settings: Settings) -> dict[str, Any]:
-    with TemporaryDirectory(prefix="b") as directory:
+    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp", prefix="b") as directory:
         return _benchmark(settings, Path(directory).resolve())
 
 
@@ -598,13 +706,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--iterations", type=int, default=defaults.iterations)
     parser.add_argument("--warmup", type=int, default=defaults.warmup)
     parser.add_argument("--out-json", type=Path)
+    parser.add_argument(
+        "--restart-probe", nargs=2, metavar=("ROOT", "TIME"), help=argparse.SUPPRESS
+    )
+    parser.add_argument("--count-opens", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.restart_probe:
+        root, now = args.restart_probe
+        probe = _serve_restart_probe(
+            Layout(Path(root).resolve()),
+            Clock(datetime.fromisoformat(now)),
+            count_opens=args.count_opens,
+        )
+        print(json.dumps(asdict(probe), allow_nan=False))
+        return 0
     try:
-        settings = Settings(**vars(parser.parse_args(argv)))
+        settings = Settings(args.runs, args.iterations, args.warmup, args.out_json)
     except ValueError as error:
         parser.error(str(error))
     result = benchmark(settings)
     _print_summary(result)
     if settings.out_json is not None:
+        settings.out_json.parent.mkdir(parents=True, exist_ok=True)
         settings.out_json.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", "utf-8")
     return 0
 
