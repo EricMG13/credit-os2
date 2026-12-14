@@ -2509,7 +2509,7 @@ def _verify_signal_sets(
         raise Refused(str(exc)) from exc
 
 
-def _collect_accepted_prefix(
+def _collect_reusable_accepted(
     old_run_dir: Path,
     prepared: Prepared,
     expected_web_search: bool,
@@ -2517,6 +2517,11 @@ def _collect_accepted_prefix(
     expected_web_lookup: str = "off",
     origin: tuple[Layout, runs.Record] | None = None,
 ) -> list[AcceptedHandoff]:
+    """Every accepted module of the stopped run that can be reused, in plan order.
+
+    A module is reused when its own answer is accepted and verified and every module it reads
+    from the plan is reused too. One that cannot be reused is skipped, with everything that reads
+    from it at any depth, and collection goes on (D1085)."""
     sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
     instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
     producers = dependencies(prepared.ordered)
@@ -2526,28 +2531,30 @@ def _collect_accepted_prefix(
         raise Refused("The earlier run's request artifacts contain a symbolic link.")
     layout_root = origin[0].root if origin else None
     require_sealed = origin is None and _run_requires_signal_seal(req_root)
-    accepted_bytes: dict[str, bytes] = {}
+    accepted_bytes: dict[str, bytes] = {}  # only the reused modules
     accepted_list: list[AcceptedHandoff] = []
     accepted_signal_sets: list[AdmittedSignalSet] = []
     case_kind = prepared.plan.run.case_kind
     for module_id in prepared.ordered:
+        if any(m in prepared.ordered and m not in accepted_bytes for m in producers[module_id]):
+            continue  # reads a module that is not reused: never built on a missing upstream
         built = _module_task_inputs_with_signal(
             prepared, module_id, (sources, instructions), (accepted_bytes, producers), layout_root
         )
         if built is None:
-            break
+            continue
         task_sources, supplied, fp, expected_req = built
         mod_dir = req_root / module_id
         fp_dir = mod_dir / fp
         if mod_dir.is_symlink() or fp_dir.is_symlink():
             raise Refused("The earlier run's request artifacts contain a symbolic link.")
         if not fp_dir.is_dir():
-            break
+            continue
         loaded = _read_accepted_fp(
             fp_dir, expected_req, module_id=module_id, require_sealed=require_sealed
         )
         if loaded is None:
-            break
+            continue
         (
             req_bytes,
             resp_bytes,
@@ -2572,7 +2579,7 @@ def _collect_accepted_prefix(
         if cpos._checked_handoff(
             replace(task, feedback=request_notices(task)), resp_bytes, check_fn
         ):
-            break
+            continue
         if web_lookup_offered(expected_web_lookup, module_id, case_kind) and not (
             _verify_module_web_citations(
                 old_run_dir / "live",
@@ -2581,7 +2588,7 @@ def _collect_accepted_prefix(
                 hosted_search=web_search_offered(expected_web_search, module_id, case_kind),
             )
         ):
-            break
+            continue
         handoff = AcceptedHandoff(
             module_id=module_id,
             fingerprint=fp,
@@ -2599,7 +2606,7 @@ def _collect_accepted_prefix(
             and not sig_sha
             and _verified_legacy_attempt(*origin, handoff) is None
         ):
-            break
+            continue
         accepted_list.append(handoff)
         accepted_signal_sets.append(sig_set)
         accepted_bytes[module_id] = resp_bytes
@@ -2865,7 +2872,7 @@ def _build_resume_plan(
     exp_lookup, exp_search, prev_spent, prev_unsettled, require_search_counts = _verify_live_state(
         old_run_dir, prepared, config, old_record.id
     )
-    accepted_list = _collect_accepted_prefix(
+    accepted_list = _collect_reusable_accepted(
         old_run_dir,
         prepared,
         exp_search,
@@ -2894,7 +2901,8 @@ def _build_resume_plan(
                 "start a new run from these files instead."
             )
         live_web_files = verified
-    remaining = prepared.ordered[len(accepted_list) :]
+    reused = {h.module_id for h in accepted_list}
+    remaining = tuple(m for m in prepared.ordered if m not in reused)
     est_rem, fresh_cap, est_note = _compute_resume_budget(
         old_record, prepared, remaining, balanced, cap_ceiling
     )

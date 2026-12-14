@@ -156,7 +156,7 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
         )
         response = text.encode()
         accepted[module], _ = cpos._handoff(task, old_run, lambda _, raw=response: raw, check, 1)
-    prefix = submissions._collect_accepted_prefix(old_run, prepared, False)
+    prefix = submissions._collect_reusable_accepted(old_run, prepared, False)
     assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A", "CP-2"]
     assert (
         b"Upstream notice: Canonical data foundation (CP-1) is Blocked."
@@ -175,7 +175,7 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
             }
         }
     )
-    prefix = submissions._collect_accepted_prefix(old_run, replace(prepared, plan=plan), False)
+    prefix = submissions._collect_reusable_accepted(old_run, replace(prepared, plan=plan), False)
     assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A"]
 
 
@@ -188,7 +188,7 @@ def _earlier_run(tmp_path, carrying: tuple[str, ...], modules=("CP-2",)):
     """An earlier ``deep_credit_assessment`` run in which each module of ``carrying`` repeats
     ``SHARED_LIMITATION`` in its `### Limitations`; returns (prepared, folder). Each module is
     retained under the check-free rule of the proof (``lambda *_: ()``): the re-check under test
-    is the one ``_collect_accepted_prefix`` makes."""
+    is the one ``_collect_reusable_accepted`` makes."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     prepared, _ = all_instructions(tmp_path, "deep_credit_assessment", modules=modules)
     sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
@@ -239,7 +239,7 @@ def _earlier_run(tmp_path, carrying: tuple[str, ...], modules=("CP-2",)):
 
 def _reused(tmp_path, carrying, modules=("CP-2",)) -> list[str]:
     prepared, old_run = _earlier_run(tmp_path, carrying, modules)
-    return [e.module_id for e in submissions._collect_accepted_prefix(old_run, prepared, False)]
+    return [e.module_id for e in submissions._collect_reusable_accepted(old_run, prepared, False)]
 
 
 def test_a_reuse_recheck_reads_the_upstream_chain(tmp_path, monkeypatch):
@@ -268,7 +268,7 @@ def test_a_reuse_recheck_reads_the_upstream_chain(tmp_path, monkeypatch):
     assert "CP-1B" not in producers["CP-4"]  # reached through CP-1D only
     with monkeypatch.context() as m:
         m.setattr(cpos, "_checked_handoff", recording)
-        submissions._collect_accepted_prefix(old_run, prepared, False)
+        submissions._collect_reusable_accepted(old_run, prepared, False)
     assert handed == {
         "CP-0": (),
         "CP-1": ("CP-0",),
