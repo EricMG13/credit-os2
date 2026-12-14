@@ -11,13 +11,13 @@ type Options = {
 type Intent = "pin" | "unpin";
 
 const NAME = "Pinned issuers";
-const findPinnedWatchlist = (watchlists: Options["watchlists"]) =>
-  watchlists?.find(
+const findPinnedWatchlists = (watchlists: Options["watchlists"]) =>
+  (watchlists ?? []).filter(
     ({ name, kind, shared, deskDefault, preset }) =>
       name === NAME && kind === "issuers" && !shared && !deskDefault && !preset,
-  ) ?? null;
+  );
 
-const orderedKeys = (list: PinList | null) => [...new Set(list?.items)];
+const orderedKeys = (matches: PinList[]) => [...new Set(matches.flatMap(({ items }) => items))];
 const isConflict = (error: unknown) =>
   error instanceof CoverageHttpError && error.status === 409 && error.code === "revision_conflict";
 
@@ -26,43 +26,62 @@ async function reloadPins() {
   if (watchlists === null) {
     throw new CoverageHttpError(404, "not_available", "Watchlists are unavailable here.");
   }
-  return findPinnedWatchlist(watchlists);
+  return findPinnedWatchlists(watchlists);
 }
 
 function savePins(
-  list: PinList | null,
+  matches: PinList[],
   key: string,
   intent: Intent,
   showOptimistic: (items: string[]) => void,
 ) {
-  const items = orderedKeys(list).filter((item) => item !== key);
+  const [primary] = matches;
+  const items = orderedKeys(matches).filter((item) => item !== key);
   if (intent === "pin") items.unshift(key);
-  if (list === null && items.length === 0) return null;
-  if (list && list.revision === undefined) throw new Error("Watchlist revision could not be read.");
+  if (!primary && items.length === 0) return null;
+  if (primary && primary.revision === undefined) {
+    throw new Error("Watchlist revision could not be read.");
+  }
   if (items.length > 2000) throw new Error("Watchlists hold at most 2,000 items.");
   if (items.some((item) => Array.from(item).length > 120)) {
     throw new Error("Each item must be at most 120 characters.");
   }
-  const body = watchlistBody({ name: NAME, kind: "issuers", items, shared: false }, list?.revision);
+  const body = watchlistBody(
+    { name: NAME, kind: "issuers", items, shared: false },
+    primary?.revision,
+  );
   if (new TextEncoder().encode(body).byteLength > 65_536) {
     throw new Error(
       "Watchlist request exceeds the 65,536-byte limit. Remove some items and retry.",
     );
   }
   showOptimistic(items);
-  return watchlistsApi.save(body, list?.id);
+  return watchlistsApi.save(body, primary?.id);
+}
+
+async function removeDuplicates(duplicates: PinList[]) {
+  let error: string | null = null;
+  for (const { id } of duplicates) {
+    try {
+      await watchlistsApi.remove(id);
+    } catch (cause) {
+      if (cause instanceof CoverageHttpError && cause.status === 404) continue;
+      error = "Pinned issuers were saved, but duplicate watchlists could not be removed.";
+    }
+  }
+  return error;
 }
 
 type WriteState = {
-  // undefined follows the Library reply. null means a reload found no private pin list.
-  saved?: PinList | null;
+  // undefined follows the Library reply. An empty array is a confirmed absence.
+  saved?: PinList[];
   optimistic?: string[];
   status: "idle" | "pending" | "unavailable";
   error: string | null;
 };
 
 export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
-  const hydrated = findPinnedWatchlist(watchlists);
+  const hydrated = useMemo(() => findPinnedWatchlists(watchlists), [watchlists]);
   const [state, setState] = useState<WriteState>({ status: "idle", error: null });
   // A second call may arrive before React commits the first call's state.
   const current = useRef(state);
@@ -70,49 +89,60 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
     current.current = { ...current.current, ...patch };
     setState(current.current);
   }, []);
-  const watchlist = state.saved === undefined ? hydrated : state.saved;
-  const pinnedKeys = useMemo(
-    () => state.optimistic ?? orderedKeys(watchlist),
-    [state.optimistic, watchlist],
-  );
+  const matches = state.saved ?? hydrated;
+  const confirmedKeys = useMemo(() => orderedKeys(matches), [matches]);
+  const pinnedKeys = state.optimistic ?? confirmedKeys;
   const isPinned = useCallback((key: string) => pinnedKeys.includes(key), [pinnedKeys]);
   // Keep the Library filter on the confirmed membership while the row button is optimistic.
   const confirmedWatchlists = useMemo(() => {
-    if (state.saved === undefined) return watchlists;
-    const saved = state.saved;
+    if (state.saved === undefined && hydrated.length < 2) return watchlists;
+    const [primary] = matches;
+    const consolidated =
+      primary && matches.length > 1
+        ? { ...primary, items: confirmedKeys, issuerKeys: confirmedKeys }
+        : primary;
+    const firstHydrated = hydrated[0];
     const lists = (watchlists ?? []).flatMap((list) => {
-      if (list === hydrated) return saved ? [saved] : [];
-      return list.id === saved?.id ? [] : [list];
+      if (list === firstHydrated) return consolidated ? [consolidated] : [];
+      return hydrated.includes(list) || list.id === consolidated?.id ? [] : [list];
     });
-    if (!hydrated && saved) lists.push(saved);
+    if (!firstHydrated && consolidated) lists.push(consolidated);
     return lists;
-  }, [hydrated, state.saved, watchlists]);
+  }, [confirmedKeys, hydrated, matches, state.saved, watchlists]);
 
   const mutate = useCallback(
     async (key: string, action: Intent | "toggle"): Promise<boolean> => {
       const { saved, status } = current.current;
       if (readOnly || preview || status !== "idle") return false;
-      let list = saved === undefined ? hydrated : saved;
-      const intent = action === "toggle" ? (list?.items.includes(key) ? "unpin" : "pin") : action;
+      let matches = saved ?? hydrated;
+      const intent =
+        action === "toggle"
+          ? matches.some(({ items }) => items.includes(key))
+            ? "unpin"
+            : "pin"
+          : action;
       update({ status: "pending", error: null });
       const showOptimistic = (items: string[]) => {
         update({ optimistic: items });
       };
       try {
-        if (list && list.revision === undefined) {
-          list = await reloadPins();
-          update({ saved: list });
+        const [primary] = matches;
+        if (primary && primary.revision === undefined) {
+          matches = await reloadPins();
+          update({ saved: matches });
         }
         let written: PinList | null;
         try {
-          written = await savePins(list, key, intent, showOptimistic);
+          written = await savePins(matches, key, intent, showOptimistic);
         } catch (error) {
           if (!isConflict(error)) throw error;
-          list = await reloadPins();
-          update({ saved: list, optimistic: undefined });
-          written = await savePins(list, key, intent, showOptimistic);
+          matches = await reloadPins();
+          update({ saved: matches, optimistic: undefined });
+          written = await savePins(matches, key, intent, showOptimistic);
         }
-        update({ saved: written, optimistic: undefined, status: "idle" });
+        update({ saved: written ? [written] : [], optimistic: undefined });
+        const error = matches.length > 1 ? await removeDuplicates(matches.slice(1)) : null;
+        update({ status: "idle", error });
         return true;
       } catch (error) {
         const unavailable =
@@ -136,11 +166,11 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
     error: state.error,
     unavailable: state.status === "unavailable",
     isPinned,
-    pin: (key: string) => mutate(key, "pin"),
-    unpin: (key: string) => mutate(key, "unpin"),
+    pin: useCallback((key: string) => mutate(key, "pin"), [mutate]),
+    unpin: useCallback((key: string) => mutate(key, "unpin"), [mutate]),
     toggle: useCallback((key: string) => mutate(key, "toggle"), [mutate]),
-    clearError: () => {
+    clearError: useCallback(() => {
       update({ error: null });
-    },
+    }, [update]),
   };
 }
