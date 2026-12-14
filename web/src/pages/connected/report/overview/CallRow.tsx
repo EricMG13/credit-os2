@@ -52,7 +52,7 @@ type Said = Passage | PassageTable;
 
 function EvidenceLink({ href, children }: { href: string; children: string }) {
   return (
-    <Button className={LINK} href={href} color="link-color" size="sm" iconTrailing={ArrowRight}>
+    <Button className={LINK} href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
       {children}
     </Button>
   );
@@ -555,7 +555,7 @@ function ClearanceTile({ view }: Pick<RowProps, "view">) {
       <div>
         <Button
           className={LINK}
-          color="link-color"
+          color="link-gray"
           size="sm"
           href="#modules/CP-5"
           iconTrailing={ArrowRight}
@@ -601,7 +601,7 @@ function ChangesTile(props: RowProps) {
       <div>
         <Button
           className={LINK}
-          color="link-color"
+          color="link-gray"
           size="sm"
           href="#changes"
           iconTrailing={ArrowRight}

@@ -30,7 +30,7 @@ function Source({ run, entry, passage, name }: Drawn & { name: string }) {
 
 function EvidenceLink({ href, children }: { href: string; children: string }) {
   return (
-    <Button href={href} color="link-color" size="sm" iconTrailing={ArrowRight}>
+    <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
       {children}
     </Button>
   );
