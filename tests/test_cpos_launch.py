@@ -1008,6 +1008,7 @@ def use_legacy_handoff_contracts(monkeypatch):
             .replace(cpos_launch.coverage_instructions(module).encode(), b"", 1)
             .replace(cpos_launch.split_cell_instructions(module).encode(), b"", 1)
             .replace(cpos_launch.MARKET_YIELD_RULE.encode(), b"", 1)
+            .replace(cpos_launch.UNCONFIRMED_QUOTE_RULE.encode(), b"", 1)
             .replace(cpos_launch.RATE_GRID_RULE.encode(), b"", 1)
         )
 
@@ -2013,6 +2014,11 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # credit_snapshot: 1,677,787 to 1,678,502 (+715).
 # portfolio_decision: 970,892 to 971,607 (+715).
 # relative_value: 1,113,058 to 1,113,765 (+707).
+# 2026-12-14 (unconfirmed quotes in CP-2H, CP-3D and CP-6, D997): measured instruction budgets.
+# credit_snapshot: 1,678,502 to 1,680,011 (+1,509).
+# distressed_restructuring: 1,209,580 to 1,211,089 (+1,509).
+# portfolio_decision: 971,607 to 973,116 (+1,509).
+# relative_value: 1,113,765 to 1,115,274 (+1,509).
 # 2026-12-14 (S10 brackets): measured instruction budgets. The new `_VOICE_HEAD` bullet is 250
 # characters, sent once in each module's instructions (+250 a module, so +750 for short_snapshot).
 INSTRUCTION_BUDGET = {
@@ -2021,14 +2027,14 @@ INSTRUCTION_BUDGET = {
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 729_847,
-    "credit_snapshot": 1_683_002,
-    "covenant_refinancing": 1_177_750,
-    "distressed_restructuring": 1_213_080,
-    "earnings_update": 693_201,
-    "portfolio_decision": 974_107,
-    "relative_value": 1_117_015,
-    "short_snapshot": 168_727,
+    "lite_credit_assessment": 727_347,
+    "credit_snapshot": 1_680_011,
+    "covenant_refinancing": 1_174_500,
+    "distressed_restructuring": 1_211_089,
+    "earnings_update": 690_951,
+    "portfolio_decision": 973_116,
+    "relative_value": 1_115_274,
+    "short_snapshot": 167_977,
 }
 
 

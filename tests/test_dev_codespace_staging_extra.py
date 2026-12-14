@@ -93,7 +93,8 @@ def test_default_ssh(tree: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> 
             os.kill(child, 0)
         except ProcessLookupError:
             return
-        with suppress(FileNotFoundError):  # Linux init can leave an orphaned zombie.
+        # Linux init can leave an orphaned zombie; the process may also exit mid-read.
+        with suppress(FileNotFoundError, ProcessLookupError):
             if Path(f"/proc/{child}/stat").read_text().rpartition(") ")[2].startswith("Z"):
                 return
         time.sleep(0.02)
@@ -199,7 +200,8 @@ def test_bounded_ssh_reply_kills_group_before_reaping_nonzero_exit(
             os.kill(desc_pid, 0)
         except ProcessLookupError:
             return
-        with suppress(FileNotFoundError):  # Linux init can leave an orphaned zombie.
+        # Linux init can leave an orphaned zombie; the process may also exit mid-read.
+        with suppress(FileNotFoundError, ProcessLookupError):
             if Path(f"/proc/{desc_pid}/stat").read_text().rpartition(") ")[2].startswith("Z"):
                 return
         time.sleep(0.02)
