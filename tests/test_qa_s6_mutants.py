@@ -5,6 +5,7 @@ Spans are FY2026 to FY2028, April to March. Expected values are stated here, not
 
 from datetime import date
 from decimal import Decimal, localcontext
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -29,6 +30,18 @@ from tests.test_qa_s6_facilities import (
 from tests.test_qa_s6_facilities import (
     _facility as _row,
 )
+from tests.test_qa_s6_facility_rows import _exact as _exact_text
+from tests.test_qa_s6_undrawn_basis import (
+    NORTH_40,
+    ZERO,
+    N,
+    _build,
+    _head,
+    _leaving_lines,
+    _refusal,
+    _unprinted,
+)
+from tests.test_qa_s6_undrawn_basis import _published as _published_rows
 
 D = Decimal
 SPANS = [(date(2026 + i, 4, 1), date(2027 + i, 3, 31)) for i in range(3)]
@@ -513,4 +526,120 @@ def test_a_facility_without_a_maturity_or_past_the_horizon_does_not_hide_the_nex
             "Dated Notes: Financial foundation's debt table has no row of that name, so its "
             "balance and fixed rate were not checked."
         ),
+    ]
+
+
+# --- D1010/D1047: the undrawn rule's edges (hand-worked, made-up figures) ------------------------
+
+
+def _without_zero(cp1: str) -> str:
+    """CP-1 with no standalone 0 printed anywhere (the fixture's own tables print two)."""
+    text = cp1.replace("| Revolving Credit Facility | 0 |", "| Revolving Credit Facility | 1 |")
+    text = text.replace("| 0 | USD millions |\n", "")
+    assert not cpos_forecast._printed(text, "0")
+    return text
+
+
+def test_a_stated_half_below_the_row_and_not_printed_is_refused_word_for_word(
+    tmp_path: Path,
+) -> None:
+    """Row 40, stated 0.5: above 0 and below the row, so it must be printed; CP-1 has no 0.5."""
+    block, cp1 = _build([NORTH_40], [(N, 0, "expires", "0.5")])
+    assert not cpos_forecast._printed(cp1, "0.5")
+    refused, _ = _refusal(tmp_path, block, cp1)
+    assert refused == _unprinted(N, "0.5")
+
+
+def test_a_stated_zero_below_a_positive_row_needs_no_zero_printed_in_cp1() -> None:
+    """Row 40 (60 less 20 drawn), stated 0: accepted though CP-1 prints no 0 anywhere; nothing is
+    removed (published 50, 50, 50) and the reader is told."""
+    block, cp1 = _build([(N, 20, 60)], [(N, 20, "repaid", 0)])
+    exact = _exact_text(block, _without_zero(cp1))
+    assert _reference(exact, "undrawn") == [50, 50, 50]
+    head, _ = _head(N, "repaid", MATURITY)
+    assert _leaving_lines(exact, N) == [f"{head}. {ZERO.format(row=40)}"]
+
+
+def test_a_stated_zero_with_half_a_unit_in_the_row_gets_the_full_reader_line() -> None:
+    """Row 20.5 less 20 drawn is 0.5, above 0: the line for a stated 0 names it."""
+    exact = _published_rows([(N, "20", "20.5")], [(N, 20, "repaid", 0)])
+    head, _ = _head(N, "repaid", MATURITY)
+    assert _leaving_lines(exact, N) == [f"{head}. {ZERO.format(row='0.5')}"]
+
+
+@pytest.mark.parametrize(
+    ("k", "big", "printed", "unit"),
+    [
+        (1, "450.01", "450.01", ""),
+        (1000, "450010", "450,010", ", in USD millions after dividing by scale 1000"),
+    ],
+)
+def test_the_two_debt_refusals_say_whether_their_figures_are_divided(
+    k: int, big: str, printed: str, unit: str
+) -> None:
+    """Base debt is 600 million. Balances 450.01 + 300 + 0 = 750.01 are above 1.25 x 600 = 750.
+    Two repaid facilities of 350 are 700 in all (below 750), repaid 700 above the debt 600."""
+    too_much = _facilities(k)
+    too_much[0]["balance"] = big
+    cp1 = _cp1(k).replace(f"| Term Loan A | {300 * k:,} |", f"| Term Loan A | {printed} |")
+    with pytest.raises(ValueError) as error:
+        _exact(too_much, k=k, cp1=cp1)
+    assert str(error.value) == (
+        f"CP-2G: facility balances total 750.01, more than 1.25 times base debt 600{unit}; "
+        "check the unit"
+    )
+    repaid = _facilities(k)
+    cp1 = _cp1(k)
+    for index, name in enumerate(("Term Loan A", "Senior Notes")):
+        repaid[index] = {**repaid[index], "treatment": "repaid", "balance": str(350 * k)}
+        cp1 = cp1.replace(f"| {name} | {300 * k:,} |", f"| {name} | {350 * k:,} |")
+    with pytest.raises(ValueError) as error:
+        _exact(repaid, k=k, cp1=cp1)
+    assert (
+        str(error.value) == f"CP-2G: scheduled repayments total 700, more than base debt 600{unit}"
+    )
+
+
+_DEBT_COLUMNS = ("Instrument", "Currency", "Principal", "Drawn", "Commitment", "Coupon or Margin")
+
+
+@pytest.mark.parametrize(
+    ("cells", "terms"),
+    [
+        (
+            {"Principal": "20", "Commitment": "50"},  # no Drawn column at all
+            "its undrawn amount, so it was",
+        ),
+        (
+            {"Principal": "90", "Drawn": "20"},  # no Commitment column at all
+            "its undrawn amount, so it was",
+        ),
+        (
+            {"Drawn": "n/a", "Commitment": "50"},  # no Principal column, and Drawn unreadable
+            "its balance and undrawn amount, so they were",
+        ),
+    ],
+    ids=["no-drawn-column", "no-commitment-column", "no-principal-column"],
+)
+def test_a_debt_table_missing_a_column_checks_nothing_it_cannot_read_and_says_so(
+    cells: dict[str, str], terms: str
+) -> None:
+    """A term with no usable figure is not checked and one scope limit names it; no crash."""
+    fixed = ("Instrument", "Currency", "Coupon or Margin")
+    columns = [c for c in _DEBT_COLUMNS if c in cells or c in fixed]
+    values = {"Instrument": N, "Currency": "USD", "Coupon or Margin": "4.00%", **cells}
+    table = "\n".join(
+        [
+            "\n### T4.18 Debt instruments\n",
+            "| " + " | ".join(columns) + " |",
+            "| " + " | ".join("---" for _ in columns) + " |",
+            "| " + " | ".join(values[c] for c in columns) + " |",
+            "",
+        ]
+    )
+    cp1 = _cp1(extra=(20, 30)) + table
+    facility = _row(N, 20, "4.00", MATURITY, treatment="repaid", undrawn=30)
+    exact = _exact([facility], cp1=cp1)
+    assert [x for x in exact["scope_limits"] if "debt table" in x] == [
+        f"{N}: Financial foundation's debt table gives no figure for {terms} not checked."
     ]
