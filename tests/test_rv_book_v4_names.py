@@ -23,7 +23,8 @@ from react_frontend.market import Desk, Options
 def _match(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str) -> list[dict[str, Any]]:
     book = read_rv_book(v4_book(tmp_path / "rv.xlsx"), read_at=NOW)
     body = _loans(monkeypatch, tmp_path, f"?name={name.replace(' ', '+')}", book=book)
-    loans: list[dict[str, Any]] = body["loans"]  # type: ignore[assignment]
+    loans = body["loans"]
+    assert isinstance(loans, list)
     return loans
 
 
