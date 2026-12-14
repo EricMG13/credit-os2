@@ -166,7 +166,7 @@ it("mounts Evidence Hub at /?tab=evidence, supports truncated refetch and error/
   expect(tab("Evidence Hub")).toHaveAttribute("aria-selected", "true");
   const link = table.getByRole("link", { name: /Ridge_10Q\.pdf/ });
   expect(link).toHaveAttribute("href", "/report/run-ridge#evidence");
-  expect(link).toHaveClass("text-brand-secondary", "min-h-8");
+  expect(link).toHaveClass("text-secondary", "min-h-8");
   for (const name of ["Document name", "Document type", "Run as of"]) {
     expect(table.getByRole("columnheader", { name })).toBeVisible();
   }

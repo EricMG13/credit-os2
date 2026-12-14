@@ -117,7 +117,7 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
                     <td className="px-3 py-2 text-left whitespace-nowrap">{doc.source}</td>
                     <td className="w-9 px-3 py-1">
                       <Button
-                        color="link-color"
+                        color="link-gray"
                         size="sm"
                         className="min-h-8 whitespace-nowrap"
                         href={doc.evidenceUrl}
