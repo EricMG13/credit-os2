@@ -1351,6 +1351,8 @@ def _figures_with_spans(
             shown = base[shown_start : found.end()].strip()
         else:
             shown = found[0].strip()
+        if annotation:
+            shown = re.sub(r"[()]", "", shown).strip()  # a note is no longer written as a minus
         fig = _Figure(
             number.rstrip("0").rstrip(".") if "." in number else number,
             bool(found["minus"] or minus_curr or (bracketed and not annotation)),
@@ -1685,6 +1687,25 @@ def _rounding_match(figure: _Figure, held: list[_Figure]) -> bool:
     return any(_display_rounding_match(figure, h) for h in held)
 
 
+def _example_amount(figure: _Figure, held: list[_Figure]) -> str:
+    """The figure as the message's example writes it: no brackets, and its currency first (`USD 486
+    million`). A currency written outside the brackets is not in `figure`, so it is the one the
+    held figures it matches share."""
+    text = re.sub(r"[()]", "", figure.shown).strip()
+    word = _CURRENCY_WORD.search(text)
+    if word is not None:
+        if word.start() > 0:  # `486 USD million`: the currency goes before the number
+            text = f"{word[0]} {text[: word.start()]}{text[word.end() :]}"
+        return " ".join(text.split())
+    bare = figure._replace(negative=False, bracketed=False)
+    codes = {
+        _figure_key(h)[3]
+        for h in held
+        if (h.number == figure.number and _exact_match(bare, [h])) or _rounding_match(bare, [h])
+    } - {None}
+    return f"{codes.pop()} {text}" if len(codes) == 1 else text
+
+
 def _fidelity_problem(
     figure: _Figure, held: list[_Figure], *, allow_rounding: bool = False
 ) -> str | None:
@@ -1697,6 +1718,20 @@ def _fidelity_problem(
         return None
     if allow_rounding and _rounding_match(figure, held):
         return None
+    if figure.bracketed:
+        bare = figure._replace(negative=False, bracketed=False)
+        code = _figure_key(figure)[3]
+        stated = [h for h in held if code is None or _figure_key(h)[3] in (None, code)]
+        if _exact_match(bare, [h for h in stated if h.number == figure.number]) or (
+            allow_rounding and _rounding_match(bare, stated)
+        ):
+            text = _example_amount(figure, stated)
+            return (
+                f'"{figure.shown}" does not match the handoff: alone in brackets, it is read as a '
+                "minus. If it is positive, write it without the brackets, or with words inside "
+                f"them, for example (of {text}). If it is negative, write it with a minus sign "
+                "and hold that negative figure in a table."
+            )
     if not same:
         return (
             f'"{figure.shown}" does not appear {where}, with the same sign, unit and scale: add '

@@ -156,12 +156,14 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # placement sentence. Each method block matches the immediate R07 base byte for
 # byte. The preceding pins were from before the R06 metadata and Coverage contracts.
 # S5 (QA root cause, D861): Repin both after the shared transport and module text changes.
+# S10 brackets and wording: repinned after the voice bullet (both) and, for CP-1, the Coverage name
+# rule and the `name: unit` lists; without them the texts are the S4 values (75537, 66349).
 LITE_INSTRUCTIONS_AT_BASE = {
     # S5 (QA root cause): CP-0 uses Findings for its analytical read-through.
-    "CP-0": (75537, "ebfab9ff52a6e5de6edd206b447a19a30070b5c10b0d1bd2c1c59ca14c88deac"),
+    "CP-0": (75821, "87c48b010c8662404e82ba757adb03be326005229f26ed3ce85234b43cfe6487"),
     "CP-1": (
-        66349,
-        "9208447926542f2e1e0260bafc592d1f2eeb6cb5ac0ba64e8fbc126666f01dcf",
+        66726,
+        "5a783e359adf8a7a5f54f3d81615195ecbe7924670fb80db737cd03a122cb053",
     ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12); D-03 (H5)
 }
 
