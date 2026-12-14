@@ -66,7 +66,7 @@ def test_every_currency_that_holds_the_amount_is_named() -> None:
 
 def test_a_bracketed_figure_gets_the_currency_message_not_the_brackets_one() -> None:
     (issue,) = issues("Revenue was EUR (486) million.", column("Value", "USD 486 million"))
-    assert '"EUR 486 million" ' + MISMATCH in issue
+    assert '"EUR (486) million" ' + MISMATCH in issue
     assert "brackets" not in issue
     (same,) = issues(
         "Revenue was (USD 486 million) in the year.", column("Value", "USD 486 million")
@@ -200,7 +200,7 @@ def test_an_acronym_in_a_sentence_is_not_a_currency() -> None:
         (
             "Revenue from the top programme (CHF 486 million) grew.",
             "USD 486 million",
-            '"CHF 486 million" does not match',
+            '"(CHF 486 million)" does not match',
         ),
         ("Operating loss was -CHF 486 million.", "-USD 486 million", '"-CHF 486 million" does'),
         ("Operating loss was -EUR 486 million.", "-USD 486 million", '"-EUR 486 million" does'),
@@ -259,8 +259,7 @@ def test_more_accepted_currency_shapes(passage: str, table: str) -> None:
     assert issues(passage, table) == ()
 
 
-# Root cause after fix round 1: one list, a trailing currency read unless more words follow, and
-# every shape tried in every setting.
+# Root cause after fix round 1: one list of currencies, every shape tried in every setting.
 
 LISTED = [
     "USD",
@@ -392,10 +391,10 @@ UNKNOWN.append("denominated in EUR (486 million is in USD)")
 def test_map_an_unknown_form_is_never_refused_over_currency(form: str, code: str) -> None:
     tables = [neutral_table(code, False), column(f"{code} millions", "486")]
     for table in tables:
-        assert refusals(f"Revenue was {form}.", table) == []
+        assert issues(f"Revenue was {form}.", table) == ()
     sentence = neutral_sentence(code, False)
-    assert refusals(sentence, column("Value", form)) == []
-    assert refusals(sentence, column("Value", f"**{form}**")) == []
+    assert issues(sentence, column("Value", form)) == ()
+    assert issues(sentence, column("Value", f"**{form}**")) == ()
 
 
 CERTAIN_HEADINGS = ["{c} millions", "{c}m", "Debt ({c} m)", "Revenue, {c} millions", "**{c} m**"]
@@ -439,9 +438,13 @@ def test_map_a_heading_that_is_just_a_currency_and_a_scale_is_certain(
 @pytest.mark.parametrize("heading", USD_HEADINGS)
 def test_map_a_usd_heading_is_certain(make, heading: str) -> None:  # type: ignore[no-untyped-def]
     table = make(heading, "486")
-    assert issues("Revenue was $486 million.", table) == ()
-    (issue,) = issues("Revenue was EUR 486 million.", table)
-    assert "it holds that amount in " in issue
+    assert refusals("Revenue was $486 million.", table) == []
+    assert refusals("Revenue was USD 486 million.", table) == []
+    (issue,) = refusals("Revenue was EUR 486 million.", table)
+    assert f"it holds that amount in {'$' if heading == '$m' else 'USD'}." in issue
+    if heading != "$m":  # a bare `$` agrees with every dollar, so it refuses no other
+        (issue,) = refusals("Revenue was CAD 486 million.", table)
+        assert "it holds that amount in USD." in issue
 
 
 @pytest.mark.parametrize("make", AS_HEADING)
@@ -501,3 +504,99 @@ def test_a_prefixed_dollar_is_not_read_from_the_end_of_a_word(text: str) -> None
 
 def test_a_prefixed_dollar_header_is_not_read_from_the_end_of_a_word() -> None:
     assert issues("Revenue was AUD 486 million.", column("Aus$ millions", "486")) == ()
+
+
+PREFIXED = ["Can$", "Aus$", "Mex$", "Sing$", "Arg$", "Nt$", "Cdn$", "C$", "CA$", "A$", "AU$"]
+PREFIXED += ["NZ$", "HK$", "S$", "NT$", "R$"]
+
+
+@pytest.mark.parametrize("prefix", PREFIXED)
+@pytest.mark.parametrize("code", ["CAD", "AUD"])
+def test_a_prefixed_dollar_is_never_read_as_the_usd_column(prefix: str, code: str) -> None:
+    sentence = f"Revenue was {code} 486 million."
+    head = "| ID | USD millions |\n| --- | --- |\n"
+    for table in (head + f"| {prefix} notes | 486 |", head + f"| R | {prefix} 486 |"):
+        assert not any("in USD" in i or "in $" in i for i in refusals(sentence, table))
+    assert not any("in USD" in i for i in refusals(sentence, column(f"{prefix} millions", "486")))
+
+
+def test_a_word_or_odd_currency_mention_in_a_row_makes_the_column_currency_unknown() -> None:
+    for label in ("TRY notes", "ALL notes", "RMB notes", "\u00a5 notes"):
+        table = f"| ID | USD millions |\n| --- | --- |\n| {label} | 486 |"
+        assert issues("Revenue was EUR 486 million.", table) == ()
+
+
+def test_a_currency_does_not_cross_a_line_break() -> None:
+    held = column("Value", "USD 486 million")
+    assert issues("Revenue was EUR\n486 million.", held) == ()  # not before the amount
+    for text in ("Revenue was\nEUR 486 million.", "Revenue was USD\nEUR 486 million."):
+        (issue,) = refusals(text, held)  # the earlier line's mention casts no doubt
+        assert "it holds that amount in USD." in issue
+
+
+QUOTED_FORMS = [
+    "EUR {} million",
+    "EUR {}m",
+    "{} EURm",
+    "{} EUR million",
+    "{} \u20acm",
+    "\u20ac{}m",
+    "\u20ac {} million",
+    "{} EURbn",
+    "EUR ({}) million",
+    "({}) EURm",
+    "(EUR {} million)",
+    "({} EURm)",
+    "-EUR {} million",
+    "-{} EURm",
+    "\u2212\u20ac{}m",
+    "EUR -{} million",
+    "EUR {}",
+    "{} EURk",
+    "-\u20ac{} billion",
+    "CHF {} million",
+    "(CHF {} million)",
+]
+
+
+def key_of(figure) -> tuple:  # type: ignore[no-untyped-def]
+    return (figure.number, figure.negative, figure.unit, figure.ccy)
+
+
+def quoted_amount(issue: str) -> str:
+    return issue.split('"')[1]
+
+
+@pytest.mark.parametrize("number", ["486", "486.2", "1,486"])
+@pytest.mark.parametrize("form", QUOTED_FORMS)
+def test_the_amount_a_message_quotes_reads_back_as_the_sentences_figure(
+    form: str, number: str
+) -> None:
+    from deploy_workflow.prose_checks import _figures
+
+    sentence = f"It was {form.format(number)}."
+    (own,) = (f for f in _figures(sentence, passage=True) if f.ccy)
+    held = (
+        form.format(number)
+        .replace("EUR", "USD")
+        .replace("\u20ac ", "USD ")
+        .replace("\u20ac", "USD ")
+        .replace("CHF", "USD")
+    )
+    found = refusals(sentence, column("Value", held))
+    assert len(found) == 1
+    (back,) = _figures(f"It was {quoted_amount(found[0])}.", passage=True)
+    assert key_of(back) == key_of(own)
+
+
+@pytest.mark.parametrize("number", ["486", "486.2", "1,486"])
+@pytest.mark.parametrize("form", QUOTED_FORMS)
+def test_the_quoting_function_alone_reads_back_as_the_sentences_figure(
+    form: str, number: str
+) -> None:
+    from deploy_workflow.prose_checks import _figures, _written_amount
+
+    sentence = f"It was {form.format(number)}."
+    (own,) = (f for f in _figures(sentence, passage=True) if f.ccy)
+    (back,) = _figures(f"It was {_written_amount(own)}.", passage=True)
+    assert key_of(back) == key_of(own)

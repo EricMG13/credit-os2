@@ -1077,11 +1077,11 @@ _LISTED = (
     }
 )
 # A currency mention is any currency-like token, whether or not the comparison reads it: a sign
-# (`$ € £ ¥`), a prefixed dollar (`US$`, `A$`), `USD`/`EUR`/`GBP` in any case, `RMB` and every
-# upper-case ISO 4217 code, word-like ones included. It is never taken from inside a longer word and
-# may carry a glued scale (`EURm`). A mention outside `_LISTED` can only cast doubt.
+# (`$ € £ ¥`), a prefixed dollar (`US$`, `A$`, `Can$`), `USD`/`EUR`/`GBP` in any case, `RMB` and
+# every upper-case ISO 4217 code, word-like ones included. It is never taken from inside a longer
+# word and may carry a glued scale (`EURm`). A mention outside `_LISTED` can only cast doubt.
 _MENTION = re.compile(
-    r"(?P<w>(?<![A-Za-z])(?:(?i:USD\$|US\$)|[A-Z]{1,3}\$)|[$€£¥]"
+    r"(?P<w>(?<![A-Za-z])[A-Za-z]+\$|[$€£¥]"
     r"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP)|(?-i:RMB|" + "|".join(sorted(ISO_4217)) + r"))"
     r"(?=(?i:mm|bn|k|m)?(?![A-Za-z])))(?:(?i:mm|bn|k|m)(?![A-Za-z]))?"
 )
@@ -1090,12 +1090,22 @@ _MENTION = re.compile(
 _BEFORE_MENTION = "([{\"'\u201c\u2018*_`|~\u2248<>="
 
 
+_US_DOLLAR = frozenset({"us$", "usd$"})
+
+
 def _ccy(written: str) -> str | None:
     """A written currency as its code (`US$`, `A$`, `CAD$` are USD, AUD, CAD), a bare `$` as
     `$`, and anything outside `_LISTED` as None."""
-    if written.strip() == "$":
+    written = written.strip()
+    if written == "$":
         return "$"
-    code = _repair_currency(written.strip())
+    if (
+        written.endswith("$")
+        and not written[:-1].isupper()
+        and written.casefold() not in _US_DOLLAR
+    ):
+        return None  # a letter-prefixed dollar in mixed or lower case (`Can$`) is a mention only
+    code = _repair_currency(written)
     return code if code in _LISTED else None
 
 
@@ -1856,18 +1866,11 @@ def _is_held(figure: _Figure, held: list[_Figure], allow_rounding: bool) -> bool
 
 
 def _written_amount(figure: _Figure) -> str:
-    """The figure as the refusal quotes it, its currency written once before the number: after
-    any minus (`-EUR 486 million`), without brackets, moved from inside (`486 USD million`)."""
-    text = re.sub(r"[()]", "", figure.shown).strip()
-    sign = text[:1] if text[:1] in "-\u2212" else ""
-    text = text[len(sign) :].strip()
-    token = _MENTION.search(text)
-    if token is None:
-        space = "" if figure.ccy == "$" else " "
-        return f"{sign}{figure.ccy}{space}{text}"
-    if token.start() > 0:  # `486 USD million`: the currency goes before the number
-        text = f"{token['w']} {text[: token.start()]}{text[token.end() :]}"
-    return sign + " ".join(text.split())
+    """The figure as the refusal quotes it: as written when it holds its currency (`-EUR 486
+    million`, `486 USD million`, `(486) EURm`), else the currency before it (`EUR 486`)."""
+    if _MENTION.search(figure.shown):
+        return figure.shown
+    return f"{figure.ccy}{'' if figure.ccy == '$' else ' '}{figure.shown}"
 
 
 def _currency_problem(figure: _Figure, apart: list[_Figure], allow_rounding: bool) -> str | None:

@@ -80,7 +80,9 @@ def test_a_bracketed_amount_in_another_currency_gets_the_currency_message() -> N
     for cell in ("USD 486 million", "USD 486.2 million"):
         issue = one("Revenue from the top programme (EUR 486 million) grew.", cell)
         assert MINUS_NOTE not in issue
-        assert '"EUR 486 million" does not match the handoff: it holds that amount in USD.' in issue
+        assert (
+            '"(EUR 486 million)" does not match the handoff: it holds that amount in USD.' in issue
+        )
 
 
 def test_a_refused_text_is_never_offered_back() -> None:
