@@ -64,7 +64,7 @@ body {
 .stillmark {
   position: absolute;
   left: 20vw;
-  top: 27%;
+  top: 27vh;
   height: min(42vh, 34vw);
   fill: var(--dot);
 }

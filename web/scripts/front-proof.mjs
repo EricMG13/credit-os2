@@ -106,8 +106,9 @@ async function proveShell(page, viewport, problems) {
     ]);
     const mark = document.querySelector("svg.stillmark");
     const box = mark?.getBoundingClientRect();
-    const hidden = [document.documentElement, document.body, document.querySelector(".ground")].map(
-      (element) => (element ? getComputedStyle(element).overflow : "missing"),
+    const ground = document.querySelector(".ground");
+    const hidden = [document.documentElement, document.body, ground].map((element) =>
+      element ? getComputedStyle(element).overflow : "missing",
     );
     return {
       ground: getComputedStyle(document.body).backgroundColor,
@@ -122,6 +123,7 @@ async function proveShell(page, viewport, problems) {
         : false,
       // From 1024 wide the form takes the right 40%: the symbol stays in the left 60%.
       symbolLeft: box ? innerWidth < 1024 || box.right <= innerWidth * 0.6 : false,
+      hasGround: ground !== null,
       clipped: hidden.some((value) => value.includes("hidden")),
       sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       fonts: [...document.fonts].filter((face) => face.status === "loaded").length,
@@ -131,6 +133,7 @@ async function proveShell(page, viewport, problems) {
   record(name, "symbol colour", SYMBOL, seen.symbol, shot);
   record(name, "symbol inside the window, all four sides", true, seen.symbolInside, shot);
   record(name, "symbol left of the form column", true, seen.symbolLeft, shot);
+  record(name, "the .ground element exists", true, seen.hasGround, shot);
   record(name, "no overflow hidden on html, body or the ground", false, seen.clipped, shot);
   record(name, "both Geist faces loaded", 2, seen.fonts, shot);
   record(name, "no sideways scroll", false, seen.sideways, shot);
