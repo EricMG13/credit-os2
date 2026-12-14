@@ -34,7 +34,7 @@ PACKAGED = not (ROOT / "pyproject.toml").is_file()
 
 from deploy_vii.contracts import PathwayId
 from deploy_vii.platform_io import flags, locks
-from deploy_vii.registry import plan
+from deploy_vii.registry import is_audit_id, plan
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import direction_verdict, page_verdicts
 from deploy_workflow.changes_publication import evidence_problem
@@ -163,7 +163,7 @@ def run_record(run_dir: Path, folder: str, issues: list[str]) -> dict[str, Any] 
         module, at = event.get("module"), event.get("at")
         name = event.get("event")
         kind = {"module_started": "started", "module_accepted": "accepted"}.get(str(name))
-        if kind and isinstance(module, str) and isinstance(at, str):
+        if kind and isinstance(module, str) and isinstance(at, str) and not is_audit_id(module):
             seen.setdefault(module, {"started": None, "accepted": None})
             seen[module][kind] = seen[module][kind] or at
     started = [m for m in order if seen.get(m, {}).get("started")]

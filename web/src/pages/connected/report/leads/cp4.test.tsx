@@ -306,6 +306,11 @@ it("keeps the withheld headroom table accessible as written", () => {
     "href",
     expect.stringContaining("#evidence/"),
   );
+  const toggle = tile.getByRole("button", { name: "The table as written" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(tile.queryByRole("cell", { name: "0.8x" })).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(tile.getByRole("cell", { name: "0.8x" })).toBeInTheDocument();
 });
 
