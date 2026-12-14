@@ -654,8 +654,15 @@ def test_prior_pinning_preserved_and_missing_prior_fails_closed(
 
 
 def _make_stopped_run(
-    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_on: str = "CP-1"
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fail_on: str = "CP-1",
+    width: int = 1,
 ) -> tuple[Scheduler, Record]:
+    # One module at a time unless asked: with no limit the neighbours of the failed module are
+    # often accepted too, and Resume reuses them.
+    monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, str(width))
     launcher = _write_test_launcher(root)
     calls_log = root / "sec_calls.log"
     monkeypatch.setenv(

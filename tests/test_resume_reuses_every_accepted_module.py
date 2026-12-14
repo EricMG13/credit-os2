@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -51,9 +52,16 @@ def _stopped(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     fail_on: str,
+    *,
     fail_delay: int = 0,
     **opts: Any,
 ) -> tuple[Scheduler, Record, Path]:
+    # One module at a time unless asked: with no limit CP-1A is often accepted beside a failed CP-1.
+    width: int | None = opts.pop("width", 1)  # None: unset, the default of no limit
+    if width is None:
+        monkeypatch.delenv("CREDIT_OS_PARALLEL_MODULES", raising=False)
+    else:
+        monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", str(width))
     opts.setdefault("pathway", "lite_credit_assessment")
     monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
     launcher = _write_test_launcher(root)
@@ -301,8 +309,7 @@ def _finish(scheduler: Scheduler, root: Path, run_id: str) -> Record:
 def test_a_stop_made_with_modules_in_flight_is_resumed_twice_and_finishes(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "4")
-    scheduler, old, calls_log = _stopped(root, tmp_path, monkeypatch, "CP-1", fail_delay=3)
+    scheduler, old, calls_log = _stopped(root, tmp_path, monkeypatch, "CP-1", fail_delay=3, width=4)
     first = scheduler.issue_resume_preview(old.id)
     # From the plan's reads alone: CP-0 and CP-1A do not read CP-1; the other eight do or follow it.
     assert first["accepted_modules"] == ["CP-0", "CP-1A"]
@@ -340,6 +347,39 @@ def test_a_stop_made_with_modules_in_flight_is_resumed_twice_and_finishes(
     final_calls = _read_calls(calls_log)
     assert sorted(final_calls) == sorted(rest)
     assert len(final_calls) == len(set(final_calls))
+
+
+def test_at_the_default_no_limit_resume_reuses_what_the_reads_and_the_disk_allow(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The variable is unset, so the first run has no limit and the resumed run has none either.
+    scheduler, old, calls_log = _stopped(
+        root, tmp_path, monkeypatch, "CP-1B", fail_delay=3, width=None
+    )
+    assert "CREDIT_OS_PARALLEL_MODULES" not in os.environ
+    on_disk = _accepted_on_disk(root, old.id)
+    # Worked out here from LITE_READS and the disk: accepted, and everything it reads reused.
+    reused: set[str] = set()
+    for module in ORDERED:
+        if module in on_disk and all(read in reused for read in LITE_READS[module]):
+            reused.add(module)
+    rest = [m for m in ORDERED if m not in reused]
+    assert {"CP-0", "CP-1"} <= reused
+    assert "CP-1B" in rest
+    assert "CP-1D" in rest  # reads CP-1B, which failed
+
+    preview = scheduler.issue_resume_preview(old.id)
+    assert set(preview["accepted_modules"]) == reused
+    assert preview["remaining_modules"] == rest
+
+    calls_log.unlink()
+    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({"calls_log": str(calls_log)}))
+    resumed = scheduler.resume(old.id, preview["digest"], submitted_by="Alex M")
+    finished = _finish(scheduler, root, resumed.id)
+    assert finished.status == "finished", finished.reason
+    calls = _read_calls(calls_log)
+    assert sorted(calls) == sorted(rest)
+    assert len(calls) == len(set(calls))
 
 
 def test_a_saved_answer_that_no_longer_passes_its_checks_is_skipped_with_its_readers(
