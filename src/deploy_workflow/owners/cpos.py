@@ -26,6 +26,7 @@ import sys
 import threading
 import warnings
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -1017,8 +1018,7 @@ class _Board:
     A plain failure sets no halt reason (``ModuleHalted``)."""
 
     def __init__(self, ordered: Sequence[str], handoffs: dict[str, bytes]) -> None:
-        # kept for ``before`` (S1 deletes it with ``_Before``)
-        self._ordered, self._handoffs = tuple(ordered), handoffs
+        self._handoffs = handoffs
         self._changed = threading.Condition()  # re-entrant
         self._halt: str | None = None
         self.failed: dict[str, Exception] = {}  # reported by a module's thread as it fails
@@ -1056,23 +1056,6 @@ class _Board:
         # No lock, on purpose (see ``HandoffExecutor._last_look``): one read of the reason.
         if (reason := self._halt) is not None:
             raise ModuleHalted(f"cpos_halted: {module_id}: {reason}")
-
-    def before(self, module_id: str) -> dict[str, bytes]:
-        """The handoffs of every module the plan lists before ``module_id``, once all of them are
-        accepted; ``ModuleHalted`` when the launch is halted or one of them has failed."""
-        earlier = self._ordered[: self._ordered.index(module_id)]
-        with self._changed:
-            self._changed.wait_for(
-                lambda: (
-                    self._halt is not None
-                    or any(m in self.failed for m in earlier)
-                    or all(m in self._handoffs for m in earlier)
-                )
-            )
-            self.proceed(module_id)
-            if failed := next((m for m in earlier if m in self.failed), None):
-                raise ModuleHalted(f"cpos_halted: {module_id}: {failed} before it failed")
-            return {m: self._handoffs[m] for m in earlier}
 
 
 class _Threads:
@@ -1116,30 +1099,31 @@ class _Threads:
                 handle.join()
 
 
-class _Before(Mapping[str, bytes]):
-    """``HandoffTask.accepted`` of a module that may run beside others: the handoffs of every
-    module before it in plan order, which is exactly what the serial loop had accepted when it
-    reached the module. Reading waits until they are all accepted, so a check that reads them
-    (prose check 7) sees the same handoffs whichever module finished first; a check that does not
-    read them never waits."""
+def transitive_producers(producers: Mapping[str, AbstractSet[str]], module_id: str) -> set[str]:
+    """Every module ``module_id`` reads from, and every module those read from, and so on."""
+    seen: set[str] = set()
+    stack = list(producers.get(module_id, ()))
+    while stack:
+        prod = stack.pop()
+        if prod not in seen:
+            seen.add(prod)
+            stack.extend(producers.get(prod, ()))
+    return seen
 
-    def __init__(self, board: _Board, module_id: str) -> None:
-        self._read = partial(board.before, module_id)
-        self._held: dict[str, bytes] | None = None
 
-    def _all(self) -> dict[str, bytes]:
-        if self._held is None:
-            self._held = self._read()
-        return self._held
-
-    def __getitem__(self, module_id: str) -> bytes:
-        return self._all()[module_id]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._all())
-
-    def __len__(self) -> int:
-        return len(self._all())
+def check_reads(
+    ordered: Sequence[str],
+    producers: Mapping[str, AbstractSet[str]],
+    handoffs: Mapping[str, bytes],
+    module_id: str,
+) -> Mapping[str, bytes]:
+    """``HandoffTask.accepted`` of ``module_id`` (rule R3): a read-only snapshot of the handoffs of
+    its upstream chain only, in plan order, at every width. A module outside the chain is not
+    read, so a check never waits for one. Every chain member must already be accepted: a module
+    starts only when its producers are, and they only when theirs are, so a missing one is a
+    scheduler fault and raises ``KeyError`` rather than being skipped."""
+    chain = transitive_producers(producers, module_id)
+    return MappingProxyType({m: handoffs[m] for m in ordered if m in chain})
 
 
 _Flights = dict[str, tuple[HandoffTask, "Future[tuple[bytes, str]]"]]
@@ -1156,7 +1140,8 @@ class _ModuleLoop:
     the order of starts and acceptances in the event log is not. After a plain failure nothing
     new starts, and the modules already running finish and are accepted. An interrupt, an
     observer's stop, a budget stop and a Signal authority revocation halt everything in flight
-    at its next call. CP-8 reads every other module, so it still runs last and alone. The failure
+    at its next call. What its check may read (rule R3, ``check_reads``) is the handoffs of its
+    upstream chain alone, at every width; a check never waits. CP-8 reads every other module, so it still runs last and alone. The failure
     raised is a revocation, then the module whose own call stopped the ledger, then the earliest
     plain failure in plan order (``_cause``)."""
 
@@ -1192,14 +1177,7 @@ class _ModuleLoop:
             self.admitted_by_module[module_id] = admitted
 
     def _transitive_producers(self, module_id: str) -> set[str]:
-        seen: set[str] = set()
-        stack = list(self.producers.get(module_id, ()))
-        while stack:
-            prod = stack.pop()
-            if prod not in seen:
-                seen.add(prod)
-                stack.extend(self.producers.get(prod, ()))
-        return seen
+        return transitive_producers(self.producers, module_id)
 
     def _transitive_admitted(self, module_id: str) -> AdmittedSignalSet:
         with self._admitted_lock:
@@ -1323,7 +1301,11 @@ class _ModuleLoop:
     def _one_at_a_time(self) -> None:
         for module_id in self.ordered:
             try:
-                task = self._dispatch(module_id, MappingProxyType(dict(self.handoffs)), _proceed)
+                task = self._dispatch(
+                    module_id,
+                    check_reads(self.ordered, self.producers, self.handoffs, module_id),
+                    _proceed,
+                )
                 if task is None:
                     break
                 raw, path = self._work(task)
@@ -1591,7 +1573,9 @@ class _ModuleLoop:
                 return
             try:
                 task = self._dispatch(
-                    module_id, _Before(board, module_id), partial(board.proceed, module_id)
+                    module_id,
+                    check_reads(self.ordered, self.producers, self.handoffs, module_id),
+                    partial(board.proceed, module_id),
                 )
             except Exception as error:  # noqa: BLE001 -- kept, and raised when the others end
                 self.failures[module_id] = error

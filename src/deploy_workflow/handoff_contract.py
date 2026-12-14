@@ -153,9 +153,10 @@ class HandoffTask:
     attempt: int
     feedback: tuple[str, ...]
     draft: bytes | None = None  # Explicit targeted repair; never automatic retry of a sent call.
-    # Every handoff accepted so far in the run: read by the checker alone (prose check 7), so it
-    # is not in the request fingerprint. With modules in flight at once it is still every module
-    # the plan lists before this one (``_Before``): reading it waits for them.
+    # The handoffs of this module's upstream chain (the modules it reads from, and those they read
+    # from, transitively), in plan order, at every width (rule R3, ``cpos.check_reads``): read by
+    # the checker alone (prose check 7), so it is not in the request fingerprint. Reading it
+    # never waits.
     accepted: Mapping[str, bytes] = MappingProxyType({})
     # Raises ``ModuleHalted`` once the launch can no longer accept this module; the executor asks
     # before each paid exchange, so a module in flight stops at its next call.

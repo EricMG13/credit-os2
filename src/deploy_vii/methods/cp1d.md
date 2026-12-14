@@ -29,17 +29,17 @@ before it, any whitespace (a line break included); an accounting-parenthesised n
 at most one space inside each parenthesis. The cost: a spaced range and a dash bullet read
 as signed.
 ```python
-cp1d._basis_amounts(cite("Saving of 95 - 96 in range."), sources)   # ['95', '-96']: refused
-cp1d._basis_amounts(cite("- 1.80 bullet item"), sources)            # ['-1.80']: below 0, refused
+cp1d._basis_amounts(cite("Saving of 95 - 96 in range."), sources)  # ['95', '-96']: refused
+cp1d._basis_amounts(cite("- 1.80 bullet item"), sources)  # ['-1.80']: below 0, refused
 ```
 
 **Item 8 comma costs (round 13).** A numeral run joins digits with ".", "," or ", ", and
 must be one whole `d+(.d+)?` figure. The cost:
 ```python
-cp1d._one_whole_run("Saving 1,250 total.")                    # False: a grouped figure >= 1,000
-cp1d._one_whole_run("Saving 1,5 decimal comma.")               # False: a decimal comma
-cp1d._one_whole_run("Items 1, 2, 3 listed.")                   # False: a comma-space list
-cp1d._one_whole_run("Since 2025, 1.80 saving.")                # False: a figure after a year
+cp1d._one_whole_run("Saving 1,250 total.")  # False: a grouped figure >= 1,000
+cp1d._one_whole_run("Saving 1,5 decimal comma.")  # False: a decimal comma
+cp1d._one_whole_run("Items 1, 2, 3 listed.")  # False: a comma-space list
+cp1d._one_whole_run("Since 2025, 1.80 saving.")  # False: a figure after a year
 cp1d._one_whole_run("Published January 10, 2026 saving 1.80")  # False: the day of "Month D, YYYY"
 ```
 
@@ -51,11 +51,11 @@ characters and NFKC-folding the suffix window, with no further letter) is an ord
 `2ⁿᵈ`, `2ｎｄ`). Any numeric character outside ASCII 0-9 (`²`, `٢`, `½`, `Ⅻ`) refuses the quote. A
 letter after the run is still read, so `2.5m`, `25bps` and `2nds` are one whole run.
 ```python
-cp1d._one_whole_run("The FY25 saving.")   # False: identifier
-cp1d._one_whole_run("The 2nd saving.")    # False: ordinal
-cp1d._one_whole_run("A saving of ½.")     # False: non-ASCII numeral
+cp1d._one_whole_run("The FY25 saving.")  # False: identifier
+cp1d._one_whole_run("The 2nd saving.")  # False: ordinal
+cp1d._one_whole_run("A saving of ½.")  # False: non-ASCII numeral
 cp1d._one_whole_run("A saving of 2.5m.")  # True: 2.5
-cp1d._one_whole_run("The 2nds saving.")   # True: 2
+cp1d._one_whole_run("The 2nds saving.")  # True: 2
 ```
 
 **Round 5 item 12 (accepted readings).** The right side of a run never makes an identifier:
@@ -64,7 +64,7 @@ never meets a decimal run. So `1.5-Q` and `1.5-` wrapped before `nd` read 1.5 as
 (steps 5 and 6 pass); since S05-cp0-cp1-A01 the `-Q` tail is no millions or currency mark, so
 the unit rule below refuses them after step 6 instead of composing.
 ```python
-cp1d._one_whole_run("Savings of 1.5-Q are signed.")     # True: 1.5
+cp1d._one_whole_run("Savings of 1.5-Q are signed.")  # True: 1.5
 cp1d._one_whole_run("Savings of 1.5-\nnd are signed.")  # True: 1.5
 ```
 

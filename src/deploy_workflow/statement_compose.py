@@ -167,8 +167,10 @@ def resolve_typed_row(
     header = tuple(item for item in table.source_lines if item.line_no < first_row)
     data_rows = {item.line_no for item in table.lines}
     evidence_lines = tuple(
-        item for item in table.source_lines
-        if item.line_no <= row.line_no and (item.line_no not in data_rows or item.line_no == row.line_no)
+        item
+        for item in table.source_lines
+        if item.line_no <= row.line_no
+        and (item.line_no not in data_rows or item.line_no == row.line_no)
     )
     contexts: list[str] = []
     for citation in quantity.citations:
@@ -319,7 +321,9 @@ def _local_quantity_family(
     label: str | ResolvedLabel,
 ) -> Literal["monetary", "currency_per_share", "shares"] | None:
     text = label.label if isinstance(label, ResolvedLabel) else label
-    per_share = re.search(r"\bper\s+(?:(?:common|ordinary)\s+)?share\b", text, re.IGNORECASE) is not None
+    per_share = (
+        re.search(r"\bper\s+(?:(?:common|ordinary)\s+)?share\b", text, re.IGNORECASE) is not None
+    )
     shares = _share_count_label(text)
     unresolved_count = _unresolved_leading_count_intent(text)
     if unresolved_count or (per_share and shares):

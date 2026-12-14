@@ -29,9 +29,7 @@ def statement_quantity_unit(dimensions: EffectiveStatementDimensions) -> str:
         if dimensions.currency is None:
             raise ValueError("Per-share statement quantity has no currency")
         return f"{dimensions.currency}/share"
-    scale_label = {"UNITS": "", "THOUSANDS": "thousand ", "MILLIONS": "million "}[
-        dimensions.scale
-    ]
+    scale_label = {"UNITS": "", "THOUSANDS": "thousand ", "MILLIONS": "million "}[dimensions.scale]
     return f"{scale_label}shares".strip()
 
 

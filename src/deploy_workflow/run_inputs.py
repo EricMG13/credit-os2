@@ -539,7 +539,11 @@ def _write_new(directory: Path, filename: str, data: bytes) -> None:
     target = (directory / filename).resolve()
     if target.parent != directory.resolve():
         raise RunInputError(f"staging path {filename!r} leaves the sources directory")
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags("O_CLOEXEC", "O_NOFOLLOW", "O_BINARY"), 0o600)
+    fd = os.open(
+        target,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags("O_CLOEXEC", "O_NOFOLLOW", "O_BINARY"),
+        0o600,
+    )
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
 
