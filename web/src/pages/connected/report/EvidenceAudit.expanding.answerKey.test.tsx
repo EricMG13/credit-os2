@@ -52,7 +52,7 @@ function draw(target: string, view?: ReportView) {
   );
 }
 
-const auditTrigger = () => screen.getByRole("button", { name: "Audit records", exact: true });
+const auditTrigger = () => screen.getByRole("button", { name: "Audit records" });
 
 // Replaces EvidenceAudit.motionNone.test.tsx under plan §7, Superseded keys and S7.
 it("retires the native disclosure and its motion opt-out from EvidenceAudit", () => {
