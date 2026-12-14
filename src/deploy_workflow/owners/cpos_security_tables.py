@@ -295,9 +295,9 @@ def _reference_issues(row: dict[str, str], origin: dict[str, str]) -> list[str]:
     if origin["DM tenor"] == "3Y":
         source["3Y DM"] = origin["DM"]
     issues = [
-        f"copy the reference instrument's {column} as `{source[column]}`"
-        for column in source
-        if row[column] != source[column]
+        f"{column} must match Instrument data"
+        for column, value in source.items()
+        if row[column] != value
     ]
     issues.extend(
         f"give a gap for {column} without the required quote basis "
@@ -344,13 +344,15 @@ def _unbound_reference_issues(
         repair = (
             f"Unknown References. Instrument data lists {listed}. "
             "For each compared listed instrument, put one Issuer row first, using its exact name "
-            "as Comparator and Reference. Add the row if missing or replace the Issuer row under "
-            "the unknown name. Follow it with its Peer and Benchmark rows, each with that same "
+            "as Comparator and Reference. If that row already exists, keep it and remove the "
+            "Issuer row under the unknown name. Otherwise add the listed Issuer row or replace "
+            "the Issuer row under the unknown name. Follow it with its Peer and Benchmark rows, "
+            "each with that same "
             f"Reference. {_COPY_ISSUER}. Keep a Δ vs reference only when both rows have 3Y DM and "
             "the source wrote that difference against this instrument's confirmed 3Y DM. "
             "Otherwise write a reasoned gap. Never compute a difference or reuse one measured "
             "against an unconfirmed or other quote. Keep confirmed Peer and Benchmark quotes. "
-            "List the unconfirmed quote and its written differences in an appendix table under "
+            "List any unconfirmed quote and its written differences in an appendix table under "
             "the source's own name for it. Each Quote date must be on or before the reference "
             "instrument's Period, or be a reasoned gap"
         )
