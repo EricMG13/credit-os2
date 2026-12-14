@@ -80,10 +80,6 @@ class Facility(Contract):
             )
         if self.treatment != "expires":
             return
-        if self.undrawn is None or Decimal(self.undrawn) <= 0:
-            raise ValueError(
-                f"facility {self.name} expires and must state an undrawn commitment above 0"
-            )
         if Decimal(self.balance) != 0:
             raise ValueError(
                 f"facility {self.name} expires with a drawn balance {self.balance}: "
