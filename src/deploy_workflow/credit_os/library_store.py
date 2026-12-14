@@ -11,9 +11,11 @@ import ctypes
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import stat
 import sys
+import tempfile
 import time
 import unicodedata
 import zlib
@@ -314,7 +316,7 @@ def _configure_db(db: sqlite3.Connection, *, create: bool, read_only: bool) -> N
     db.execute("PRAGMA busy_timeout=30000")
     db.execute("PRAGMA foreign_keys=ON")
     db.create_function("name_key", 1, _name_key, deterministic=True)
-    db.create_function("evidence_search", -1, _search_fold, deterministic=True)
+    db.create_function("evidence_search", 6, _search_fold, deterministic=True)
     if create and _retry_locked(lambda: _uninitialized(db)):
         _retry_locked(lambda: _create_schema(db))
     _retry_locked(lambda: _verify_schema(db))
@@ -325,18 +327,58 @@ def _configure_db(db: sqlite3.Connection, *, create: bool, read_only: bool) -> N
         db.execute("PRAGMA synchronous=NORMAL")
 
 
-def open_db(
-    library_dir: Path, *, create: bool = False, read_only: bool = False
-) -> sqlite3.Connection:
-    """Open a checked store. mode=ro permits SQLite's WAL bookkeeping only."""
-    library_dir = validate_local_library_dir(library_dir)
-    create = create and not read_only
-    mode = "ro" if read_only else "rwc" if create else "rw"
+def _prepare_shared_db(path: Path) -> None:
     try:
+        path.parent.mkdir(mode=0o755, parents=True)
+    except FileExistsError:
+        _check_path(path.parent, directory=True)
+    else:
+        path.parent.chmod(0o755)
+    if path.exists(follow_symlinks=False):
+        _check_path(path)
+        return
+    # Set the mode before exposing the database to concurrent WAL initializers.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f"{path.name}-") as staged:
+        os.fchmod(staged.fileno(), 0o644)
+        try:
+            os.link(staged.name, path)
+        except FileExistsError:
+            _check_path(path)
+
+
+def _read_only_query(path: Path, *, immutable: bool) -> str:
+    if not immutable and os.access(path.parent, os.W_OK):
+        return "mode=ro"
+    if any(
+        path.with_name(f"{path.name}-{suffix}").exists(follow_symlinks=False)
+        for suffix in ("wal", "shm")
+    ):
+        if immutable:
+            raise LibraryStoreError("Immutable library publication requires absent WAL sidecars")
+        return "mode=ro"
+    return "mode=ro&immutable=1"
+
+
+def open_db(
+    library_dir: Path, *, create: bool = False, read_only: bool = False, immutable: bool = False
+) -> sqlite3.Connection:
+    """Open a checked store. Use immutable only for a checkpointed, fixed publication."""
+    library_dir = validate_local_library_dir(library_dir)
+    path = db_path(library_dir)
+    read_only = read_only or immutable
+    create = create and not read_only
+    try:
+        query = "mode=rw"
         if create:
-            library_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+            if os.name == "nt":
+                library_dir.mkdir(parents=True, exist_ok=True)
+                query = "mode=rwc"
+            else:
+                _prepare_shared_db(path)
+        if read_only:
+            query = _read_only_query(path, immutable=immutable)
         db = sqlite3.connect(
-            f"{db_path(library_dir).as_uri()}?mode={mode}",
+            f"{path.as_uri()}?{query}",
             uri=True,
             timeout=_BUSY_SECONDS,
             isolation_level=None,
@@ -464,9 +506,9 @@ def _sort_date(value: str | None) -> int:
     return -int(value.replace("-", "")) if parsed.isoformat() == value else 0
 
 
-def _search_fold(*fields: str | None) -> str:
+def _search_fold(*fields: str) -> str:
     # The separator prevents a printable substring from spanning two Evidence fields.
-    return "\0".join(field.casefold() for field in fields if field is not None)
+    return "\0".join(field.casefold() for field in fields)
 
 
 def _evidence_values(run: RunRow, doc: EvidenceDocument) -> tuple[object, ...]:
@@ -496,9 +538,7 @@ def _evidence_values(run: RunRow, doc: EvidenceDocument) -> tuple[object, ...]:
             key,
             doc.document_type,
             doc.source,
-            doc.usage,
             folder,
-            doc.sha256,
         ),
     )
 
@@ -727,7 +767,7 @@ def _patch_run_summary(db: sqlite3.Connection, patch: RunSummaryPatch) -> None:
         """UPDATE evidence_documents
            SET issuer_key=:key, issuer_name=:name, issuer_cf=:fold,
                search_cf=evidence_search(
-                   document_name, :name, :key, document_type, source, usage, run_folder, sha256
+                   document_name, :name, :key, document_type, source, run_folder
                )
            WHERE run_folder=:folder AND (issuer_key<>:key OR issuer_name<>:name)""",
         {

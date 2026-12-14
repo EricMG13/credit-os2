@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
+import stat
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -14,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from deploy_workflow.credit_os import library_store as store
+from react_frontend.library_evidence import _matches_evidence
 
 KEYS = store.RunCacheKeys("d" * 64, "a" * 64, "b" * 64, "c" * 64)
 SHA = "abc0" * 16
@@ -147,6 +150,63 @@ def test_read_only_connection_cannot_create_or_change_publication(tmp_path: Path
         assert (path.read_bytes(), wal.read_bytes()) == before
     with closing(store.open_db(library, read_only=True)) as reader:
         assert store.list_run_folders(reader) == ["run"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
+def test_cold_read_only_open_creates_no_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    with closing(store.open_db(library, create=True)) as writer:
+        store.rebuild_atomic(writer, runs=[_run("cold-run")], meta_updates={})
+    before = (library / "library.db").read_bytes()
+    assert sorted(p.name for p in library.iterdir()) == ["library.db"]
+    library.chmod(0o555)
+    try:
+        if os.access(library, os.W_OK):
+            # A privileged test process can write through 0555.
+            monkeypatch.setattr(os, "access", lambda *_: False)
+        with closing(store.open_db(library, read_only=True)) as reader:
+            assert store.list_run_folders(reader) == ["cold-run"]
+            assert sorted(p.name for p in library.iterdir()) == ["library.db"]
+        assert sorted(p.name for p in library.iterdir()) == ["library.db"]
+        assert (library / "library.db").read_bytes() == before
+    finally:
+        library.chmod(0o755)
+
+
+def test_immutable_open_requires_a_checkpointed_publication(tmp_path: Path) -> None:
+    with closing(store.open_db(tmp_path, create=True)) as writer:
+        store.rebuild_atomic(writer, runs=[_run("checkpointed")], meta_updates={})
+        assert (tmp_path / "library.db-wal").stat().st_size > 0
+        with pytest.raises(store.LibraryStoreError, match="sidecars"):
+            store.open_db(tmp_path, immutable=True)
+    with closing(store.open_db(tmp_path, immutable=True)) as reader:
+        assert store.list_run_folders(reader) == ["checkpointed"]
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            reader.execute("DELETE FROM runs")
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["library.db"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file permissions")
+def test_create_sets_shared_modes_and_preserves_existing_modes(tmp_path: Path) -> None:
+    library = tmp_path / "library"
+    path = library / "library.db"
+    original_umask = os.umask(0o077)
+    try:
+        with closing(store.open_db(library, create=True)) as writer:
+            store.rebuild_atomic(writer, runs=[_run("shared")], meta_updates={})
+            assert stat.S_IMODE(library.stat().st_mode) == 0o755
+            for name in ("library.db", "library.db-wal", "library.db-shm"):
+                assert stat.S_IMODE((library / name).stat().st_mode) == 0o644
+        library.chmod(0o750)
+        path.chmod(0o640)
+        with closing(store.open_db(library, create=True)) as writer:
+            assert store.list_run_folders(writer) == ["shared"]
+            assert stat.S_IMODE(library.stat().st_mode) == 0o750
+            assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    finally:
+        os.umask(original_umask)
 
 
 @pytest.mark.parametrize("path", [r"\\server\share\library", "//server/share/library"])
@@ -396,8 +456,6 @@ def test_evidence_page_and_unfiltered_admitted_facets(evidence: sqlite3.Connecti
         ({"q": "_"}, 2),
         ({"q": "100% – STRASSE"}, 1),
         ({"q": "file desk"}, 0),
-        ({"q": "abc0abc0"}, 9),
-        ({"q": "used"}, 9),
         ({"issuer": "EXACT-Key"}, 7),
         ({"issuer": "exact-key"}, 0),
         ({"issuer": " STRASSE & SÖHNE "}, 8),
@@ -418,6 +476,32 @@ def test_evidence_query_fields(
     evidence: sqlite3.Connection, filters: dict[str, str], count: int
 ) -> None:
     assert store.query_evidence(evidence, **filters)["totalCount"] == count
+
+
+@pytest.mark.parametrize("query", ["used", "abc0abc0"])
+@pytest.mark.parametrize("refresh", [False, True])
+def test_evidence_search_excludes_usage_and_sha(
+    db: sqlite3.Connection, query: str, refresh: bool
+) -> None:
+    store.rebuild_atomic(db, runs=[_run("evidence", docs=(_doc(),))], meta_updates={})
+    if refresh:
+        patch = store.RunSummaryPatch("evidence", "new-key", "New issuer", 1, 0, "{}", "{}")
+        store.upsert_runs_atomic(
+            db, upserts=(), remove_folders=(), meta_updates={}, refresh_run_summaries=[patch]
+        )
+    [document] = store.query_evidence(db)["documents"]
+    assert document["issuerName"] == ("New issuer" if refresh else "Straße & Söhne")
+    assert document["usage"] == "used" and document["sha256"] == SHA
+    assert not _matches_evidence(document, {"q": query})
+    assert store.query_evidence(db, q=query)["totalCount"] == 0
+
+
+def test_evidence_document_omits_missing_sha(db: sqlite3.Connection) -> None:
+    document = store.EvidenceDocument("unhashed.pdf", "File", "Desk", "used", "/evidence")
+    store.rebuild_atomic(db, runs=[_run("evidence", docs=(document,))], meta_updates={})
+    [result] = store.query_evidence(db)["documents"]
+    assert result["documentName"] == "unhashed.pdf"
+    assert "sha256" not in result
 
 
 @pytest.mark.parametrize("changed_hash", [*KEYS._fields])
