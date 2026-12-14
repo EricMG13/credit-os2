@@ -14,6 +14,7 @@ import argparse
 import ctypes
 import errno
 import hashlib
+import io
 import json
 import logging
 import os
@@ -26,7 +27,7 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Iterator, Mapping
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, date, datetime
 from functools import cache
 from pathlib import Path
@@ -1480,8 +1481,13 @@ def _read_prior(
     db: sqlite3.Connection, digests: dict[str, str], *, rebuild: bool
 ) -> tuple[PriorPublication, bool]:
     try:
-        for table in ("runs", "run_payloads", "evidence_documents", "run_cache"):
-            db.execute(f"SELECT 1 FROM {table} LIMIT 0")
+        for query in (
+            "SELECT 1 FROM runs LIMIT 0",
+            "SELECT 1 FROM run_payloads LIMIT 0",
+            "SELECT 1 FROM evidence_documents LIMIT 0",
+            "SELECT 1 FROM run_cache LIMIT 0",
+        ):
+            db.execute(query)
         meta = library_store.read_meta(db)
         if rebuild or any(meta.get(key) != value for key, value in digests.items()):
             return PriorPublication(db), True
@@ -1489,7 +1495,7 @@ def _read_prior(
         prior.rows = {row["folder"]: row for row in library_store.list_runs(db)}
         payloads = {folder for (folder,) in db.execute("SELECT folder FROM run_payloads")}
         prior.parts = {
-            folder: json.loads(row["run_summary_json"])["_publisher"]
+            folder: _read_publisher_summary(row["run_summary_json"])
             for folder, row in prior.rows.items()
             if folder in payloads
         }
@@ -1503,6 +1509,18 @@ def _read_prior(
         logging.getLogger(__name__).warning("Rebuilding the library publication: %s", error)
         return PriorPublication(db), True
     return prior, False
+
+
+def _read_publisher_summary(raw: str) -> dict[str, Any]:
+    summary = json.loads(raw)["_publisher"]
+    if not isinstance(summary, dict):
+        raise TypeError("Invalid publisher summary")
+    hashes = summary.get("download_hashes")
+    if not isinstance(hashes, dict) or not all(
+        isinstance(name, str) and isinstance(digest, str) for name, digest in hashes.items()
+    ):
+        raise ValueError("Invalid download hashes in the publication summary")
+    return summary
 
 
 def _open_publication(target: Path) -> sqlite3.Connection | None:
@@ -1559,23 +1577,131 @@ def _check_download_targets(staged: Path, target: Path) -> None:
             raise Refused(f"Not written: {live} is not a plain download file")
 
 
-def _install_download(staged: Path, target: Path) -> None:
-    _shared_directory(target)
+def _checked_download_tree(root: Path) -> Iterator[tuple[Path, bool]]:
+    if not _download_directory(root):
+        raise Refused(f"Not written: missing run download folder {root}")
+    for name, stamp in _tree_stamps(root):
+        relative = Path(name)
+        path = root / relative
+        if (
+            stamp is None
+            or path.is_junction()
+            or not (stat.S_ISDIR(stamp[0]) or stat.S_ISREG(stamp[0]))
+        ):
+            raise Refused(f"Not written: {path} is not a plain download entry")
+        yield relative, stat.S_ISDIR(stamp[0])
+
+
+class _DownloadBackup:
+    def __init__(self, existed: bool) -> None:
+        self.existed = existed
+        self.files: set[Path] = set()
+        self.dirs: set[Path] = set()
+
+
+class _DownloadInstall:
+    def __init__(self) -> None:
+        self.replaced_files: set[Path] = set()
+        self.created_files: list[Path] = []
+        self.created_dirs: list[Path] = []
+        self.deleted_files: set[Path] = set()
+        self.deleted_dirs: list[Path] = []
+
+
+def _backup_file(source: Path, destination: Path) -> None:
+    with destination.open("xb") as saved:
+        for chunk in regular_chunks(source, follow=False, limit=sys.maxsize):
+            saved.write(chunk)
+    destination.chmod(stat.S_IMODE(source.lstat().st_mode))
+
+
+def _backup_downloads(
+    stage: Path, downloads: Path, folders: set[str]
+) -> dict[str, _DownloadBackup]:
+    backups = {}
+    (stage / ".backup").mkdir()
+    for name in sorted(folders):
+        live = downloads / name
+        backup = _DownloadBackup(_download_directory(live))
+        backups[name] = backup
+        if not backup.existed:
+            continue
+        for path, is_dir in _checked_download_tree(live):
+            saved = stage / ".backup" / name / path
+            if is_dir:
+                saved.mkdir()
+                backup.dirs.add(path)
+            else:
+                _backup_file(live / path, saved)
+                backup.files.add(path)
+    return backups
+
+
+def _install_download(
+    staged: Path, target: Path, backup: _DownloadBackup, installed: _DownloadInstall
+) -> None:
     expected = set()
-    for path in sorted(staged.rglob("*")):
-        live = target / path.relative_to(staged)
-        expected.add(live)
-        if path.is_dir():
-            _shared_directory(live)
+    for path, is_dir in _checked_download_tree(staged):
+        expected.add(path)
+        live = target / path
+        if is_dir:
+            if path not in backup.dirs:
+                live.mkdir(mode=0o755)
+                installed.created_dirs.append(path)
+                live.chmod(0o755)
         else:
-            os.replace(path, live)
-    obsolete = [
-        target / name
-        for name, _ in _tree_stamps(target)
-        if name != "." and target / name not in expected
-    ]
-    for path in reversed(obsolete):
-        remove_folder(path)
+            os.replace(staged / path, live)
+            if path in backup.files:
+                installed.replaced_files.add(path)
+            else:
+                installed.created_files.append(path)
+    for path in sorted(backup.files - expected):
+        (target / path).unlink()
+        installed.deleted_files.add(path)
+    for path in sorted(backup.dirs - expected, key=lambda p: len(p.parts), reverse=True):
+        (target / path).rmdir()
+        installed.deleted_dirs.append(path)
+
+
+@contextmanager
+def _rollback_step(path: Path) -> Iterator[None]:
+    try:
+        yield
+    except OSError as error:
+        logging.getLogger(__name__).error("Could not restore %s: %s", path, error)
+
+
+def _rollback_download(
+    saved: Path, live: Path, backup: _DownloadBackup, installed: _DownloadInstall
+) -> None:
+    if not backup.existed:
+        if installed.created_dirs:
+            with _rollback_step(live):
+                remove_folder(live)
+        return
+    for path in reversed(installed.deleted_dirs):
+        with _rollback_step(live / path):
+            (live / path).mkdir(mode=0o755)
+            (live / path).chmod(0o755)
+    for path in sorted(installed.replaced_files | installed.deleted_files):
+        with _rollback_step(live / path):
+            os.replace(saved / path, live / path)
+    for path in installed.created_files:
+        with _rollback_step(live / path):
+            (live / path).unlink()
+    for path in reversed(installed.created_dirs):
+        with _rollback_step(live / path):
+            (live / path).rmdir()
+
+
+def _rollback_downloads(
+    stage: Path,
+    downloads: Path,
+    backups: dict[str, _DownloadBackup],
+    installs: dict[str, _DownloadInstall],
+) -> None:
+    for name, installed in reversed(installs.items()):
+        _rollback_download(stage / ".backup" / name, downloads / name, backups[name], installed)
 
 
 def _stage_downloads(
@@ -1594,9 +1720,10 @@ def _stage_downloads(
     for run in store["runs"].values():
         ((stage / "downloads") / run["folder"]).mkdir(parents=True, exist_ok=True)
     handoff_zips(stage, workspace, store)
-    if (stage / "downloads").exists():
-        for path in (stage / "downloads").rglob("*"):
-            path.chmod(0o755 if path.is_dir() else 0o644)
+    downloads = stage / "downloads"
+    if store["runs"]:
+        for path, is_dir in _checked_download_tree(downloads):
+            (downloads / path).chmod(0o755 if is_dir else 0o644)
 
 
 def _commit_publication(
@@ -1621,12 +1748,113 @@ def _commit_publication(
         ) from error
 
 
-def _install_new_database(stage: Path, target: Path, publication: Publication) -> None:
+def _stage_database(stage: Path, publication: Publication) -> None:
     with closing(library_store.open_db(stage, create=True)) as new:
         _commit_publication(new, publication, set(), rebuild=True)
+        if new.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            raise LibraryStoreError("Could not checkpoint the staged library publication")
+
+
+def _install_new_database(stage: Path, target: Path) -> None:
     for suffix in ("-wal", "-shm"):
         (target / f"library.db{suffix}").unlink(missing_ok=True)
     os.replace(library_store.db_path(stage), library_store.db_path(target))
+
+
+class _DbRows(NamedTuple):
+    runs: list[sqlite3.Row]
+    payloads: list[sqlite3.Row]
+    evidence: list[sqlite3.Row]
+    cache: list[sqlite3.Row]
+
+
+class _DbRollbackSnapshot(NamedTuple):
+    full: bool
+    meta: dict[str, str]
+    rows: _DbRows
+    discard_folders: set[str]
+    patches: list[library_store.RunSummaryPatch]
+
+
+def _snapshot_run_rows(db: sqlite3.Connection, folders: set[str]) -> _DbRows:
+    rows = _DbRows([], [], [], [])
+    for folder in sorted(folders):
+        args = (folder,)
+        rows.runs.extend(db.execute("SELECT * FROM runs WHERE folder=?", args))
+        rows.payloads.extend(db.execute("SELECT * FROM run_payloads WHERE folder=?", args))
+        rows.evidence.extend(
+            db.execute("SELECT * FROM evidence_documents WHERE run_folder=?", args)
+        )
+        rows.cache.extend(db.execute("SELECT * FROM run_cache WHERE folder=?", args))
+    return rows
+
+
+def _snapshot_summary(db: sqlite3.Connection, folder: str) -> library_store.RunSummaryPatch:
+    row = db.execute(
+        """SELECT folder, issuer_key, issuer_name, latest, latest_shared_with,
+                  catalogue_json, run_summary_json FROM runs WHERE folder=?""",
+        (folder,),
+    ).fetchone()
+    return library_store.RunSummaryPatch(*row)
+
+
+def _snapshot_database(
+    db: sqlite3.Connection,
+    publication: Publication,
+    existing: set[str],
+    removed: set[str],
+    *,
+    rebuild: bool,
+) -> _DbRollbackSnapshot:
+    with db:
+        db.execute("BEGIN")
+        meta = library_store.read_meta(db)
+        if rebuild:
+            rows = _DbRows(
+                db.execute("SELECT * FROM runs").fetchall(),
+                db.execute("SELECT * FROM run_payloads").fetchall(),
+                db.execute("SELECT * FROM evidence_documents").fetchall(),
+                db.execute("SELECT * FROM run_cache").fetchall(),
+            )
+            return _DbRollbackSnapshot(True, meta, rows, set(), [])
+        written = {write.row["folder"] for write in publication.writes}
+        added = written - existing
+        replaced = (written | removed) & existing
+        patched = {patch.folder for patch in publication.patches} - replaced
+        rows = _snapshot_run_rows(db, replaced)
+        summaries = [_snapshot_summary(db, folder) for folder in sorted(patched)]
+        return _DbRollbackSnapshot(False, meta, rows, added | replaced, summaries)
+
+
+def _rollback_database(db: sqlite3.Connection, snapshot: _DbRollbackSnapshot) -> None:
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if snapshot.full:
+                db.execute("DELETE FROM runs")
+            else:
+                db.executemany(
+                    "DELETE FROM runs WHERE folder=?",
+                    ((name,) for name in snapshot.discard_folders),
+                )
+            # Restore the exact rows, including compressed payloads and the Evidence row IDs.
+            db.executemany(library_store._RUN_UPSERT, (dict(row) for row in snapshot.rows.runs))
+            db.executemany("INSERT INTO run_payloads VALUES (?, ?)", snapshot.rows.payloads)
+            db.executemany(
+                """INSERT INTO evidence_documents VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )""",
+                snapshot.rows.evidence,
+            )
+            db.executemany(
+                "INSERT INTO run_cache VALUES (?, ?, ?, ?, ?, ?, ?, ?)", snapshot.rows.cache
+            )
+            for patch in snapshot.patches:
+                library_store._patch_run_summary(db, patch)
+            db.execute("DELETE FROM meta")
+            db.executemany("INSERT INTO meta(key, value) VALUES (?, ?)", snapshot.meta.items())
+    except (sqlite3.Error, LibraryStoreError):
+        logging.getLogger(__name__).exception("Could not restore the library database")
 
 
 def _shared_directory(path: Path) -> None:
@@ -1638,31 +1866,149 @@ def _shared_directory(path: Path) -> None:
     path.chmod(0o755)
 
 
-def _install_publication(
+def _backup_legacy(path: Path, stage: Path) -> Path | None:
+    if _path_stamp(path) is None:
+        return None
+    saved = stage / ".backup-data.js"
+    _backup_file(path, saved)
+    return saved
+
+
+def _install_legacy(path: Path, legacy: Path | None, saved: Path | None) -> bool:
+    if legacy is not None:
+        os.replace(legacy, path)
+        return True
+    if saved is not None:
+        path.unlink()
+        return True
+    return False
+
+
+def _rollback_legacy(path: Path, saved: Path | None) -> None:
+    with _rollback_step(path):
+        if saved is None:
+            path.unlink()
+        else:
+            os.replace(saved, path)
+
+
+def _install_publication_files(
     stage: Path,
     target: Path,
     opts: InstallOptions,
+    backups: dict[str, _DownloadBackup],
+    saved_legacy: Path | None,
 ) -> None:
-    publication, db, rebuild, legacy = opts
     downloads = target / "downloads"
-    _shared_directory(downloads)
+    legacy_path = target / "data.js"
+    installs: dict[str, _DownloadInstall] = {}
+    legacy_changed = downloads_created = False
+    try:
+        if not _download_directory(downloads):
+            downloads.mkdir(mode=0o755)
+            downloads_created = True
+            downloads.chmod(0o755)
+        for name, backup in backups.items():
+            installed = installs[name] = _DownloadInstall()
+            _install_download(stage / "downloads" / name, downloads / name, backup, installed)
+        legacy_changed = _install_legacy(legacy_path, opts.legacy, saved_legacy)
+        if opts.db is None:
+            _install_new_database(stage, target)
+    except BaseException:
+        if legacy_changed:
+            _rollback_legacy(legacy_path, saved_legacy)
+        _rollback_downloads(stage, downloads, backups, installs)
+        if downloads_created:
+            with _rollback_step(downloads):
+                downloads.rmdir()
+        raise
+
+
+def _install_publication(stage: Path, target: Path, opts: InstallOptions) -> None:
+    publication, db, rebuild, _ = opts
+    downloads = target / "downloads"
     active = {run["folder"] for run in publication.data["workspace"]["runs"].values()}
     indexed = set(library_store.list_run_folders(db)) if db is not None and not rebuild else set()
-    removed = ({p.name for p in downloads.iterdir()} | indexed) - active
+    on_disk = {p.name for p in downloads.iterdir()} if _download_directory(downloads) else set()
+    removed = (on_disk | indexed) - active
     _pin_staged_downloads(stage, downloads, publication)
-    _verify_fingerprints(target.parent, publication.discovered)
     if db is None:
-        _install_new_database(stage, target, publication)
-    else:
+        _stage_database(stage, publication)
+    backups = _backup_downloads(stage, downloads, publication.downloads)
+    saved_legacy = _backup_legacy(_checked_legacy_path(target), stage)
+    _verify_fingerprints(target.parent, publication.discovered)
+    snapshot = None
+    if db is not None:
+        snapshot = _snapshot_database(db, publication, indexed, removed, rebuild=rebuild)
         _commit_publication(db, publication, removed, rebuild=rebuild)
-    for name in sorted(publication.downloads):
-        _install_download(stage / "downloads" / name, downloads / name)
+    try:
+        _install_publication_files(stage, target, opts, backups, saved_legacy)
+    except BaseException:
+        if db is not None and snapshot is not None:
+            _rollback_database(db, snapshot)
+        raise
     for folder in sorted(removed):
-        remove_folder(downloads / folder)
-    if legacy is None:
-        _checked_legacy_path(target).unlink(missing_ok=True)
-    else:
-        os.replace(legacy, target / "data.js")
+        _clean_staging(downloads / folder)
+
+
+def _read_staged_bytes(path: Path, label: str) -> bytes:
+    try:
+        return b"".join(regular_chunks(path, follow=False, limit=sys.maxsize))
+    except OSError as error:
+        raise Refused(f"Not written: could not read staged download {label} ({error})") from error
+
+
+def _verify_staged_file(stage: Path, staged: Path, href: str, digest: str) -> tuple[str, bytes]:
+    path = stage / unquote(href)
+    _check_contained_path(staged, path, href)
+    raw = _read_staged_bytes(path, href)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise Refused(f"Not written: staged download {href} does not match its verified hash")
+    return path.relative_to(staged).as_posix(), raw
+
+
+def _verify_staged_zip(
+    stage: Path, staged: Path, href: str, handoffs: list[tuple[str, bytes]]
+) -> tuple[str, str]:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, raw in handoffs:
+            archive.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), raw)
+    canonical = buffer.getvalue()
+    path = stage / unquote(href)
+    _check_contained_path(staged, path, href)
+    if _read_staged_bytes(path, href) != canonical:
+        raise Refused(f"Not written: staged download {href} does not match its verified handoffs")
+    return path.relative_to(staged).as_posix(), hashlib.sha256(canonical).hexdigest()
+
+
+def _verify_staged_downloads(stage: Path, staged: Path, write: RunWrite) -> dict[str, str]:
+    run = write.payload["run"]
+    evidence = run["evidence"]
+    delivery = write.payload["_publisher"]["delivery"]
+    _check_contained_path(stage, staged, run["folder"])
+    actual = {path.as_posix() for path, is_dir in _checked_download_tree(staged) if not is_dir}
+    hashes = {}
+    handoffs = []
+    for handoff in evidence["handoffs"]:
+        module = handoff["module"]
+        output = write.payload["outputs"][run["modules"][module]["default"]]
+        digest = output["sha256"]
+        if delivery["handoffs"].get(module, {}).get("sha256") != digest:
+            raise Refused(f"Not written: {run['folder']}/{module} disagrees with its delivery pin")
+        name, raw = _verify_staged_file(stage, staged, handoff["href"], digest)
+        hashes[name] = digest
+        handoffs.append((handoff["name"], raw))
+    if evidence["zip"]:
+        name, digest = _verify_staged_zip(stage, staged, evidence["zip"], handoffs)
+        hashes[name] = digest
+    for row in evidence["record"]["instructions"]:
+        if row["href"]:
+            name, _ = _verify_staged_file(stage, staged, row["href"], row["sha256"])
+            hashes[name] = row["sha256"]
+    if actual != hashes.keys():
+        raise Refused(f"Not written: {staged} has unexpected or missing staged downloads")
+    return hashes
 
 
 def _pin_staged_downloads(stage: Path, downloads: Path, publication: Publication) -> None:
@@ -1672,9 +2018,10 @@ def _pin_staged_downloads(stage: Path, downloads: Path, publication: Publication
         if folder not in publication.downloads:
             continue
         staged = stage / "downloads" / folder
+        hashes = _verify_staged_downloads(stage, staged, write)
         _check_download_targets(staged, downloads / folder)
         summary = json.loads(write.row["run_summary_json"])
-        summary["_publisher"]["download_hashes"] = _download_hashes(staged)
+        summary["_publisher"]["download_hashes"] = hashes
         write.row["run_summary_json"] = _compact(summary)
         write.row["updated_at"] = updated
 

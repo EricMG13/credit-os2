@@ -347,3 +347,231 @@ def test_cleanup_failure_does_not_hide_a_staging_refusal(tmp_path, monkeypatch, 
         update_library.publish(tmp_path)
     assert "Could not remove staging" in caplog.text
     assert not (tmp_path / "library/library.db").exists()
+
+
+def _raw_publication(workspace):
+    """Compare the original rows, including BLOBs, Evidence IDs and publication identity."""
+    with database(workspace) as db:
+        return (
+            list(db.execute("SELECT * FROM meta ORDER BY key")),
+            list(db.execute("SELECT * FROM runs ORDER BY folder")),
+            list(db.execute("SELECT * FROM run_payloads ORDER BY folder")),
+            list(db.execute("SELECT * FROM evidence_documents ORDER BY id")),
+            list(db.execute("SELECT * FROM run_cache ORDER BY folder, cache_kind")),
+        )
+
+
+def _download_tree(root):
+    return {
+        p.relative_to(root): None if p.is_dir() else p.read_bytes()
+        for p in (root / "downloads").rglob("*")
+    }
+
+
+def test_download_replace_permission_error_rolls_back_db_and_downloads(tmp_path, monkeypatch):
+    run = make_run(tmp_path, "a", supplied=("a.pdf",))
+    make_run(tmp_path, "b", supplied=("b.pdf",))
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    with database(tmp_path) as db:
+        rows = library_store.list_runs(db)
+    for row in rows:
+        keys = library_store.RunCacheKeys(*(row[key] for key in library_store.RunCacheKeys._fields))
+        assert library_store.put_cached(
+            root, row["folder"], "test", extractor_version="1", keys=keys, payload={"saved": True}
+        )
+    before, downloads = _raw_publication(tmp_path), _download_tree(root)
+    legacy = (root / "data.js").read_bytes()
+    inode = library_store.db_path(root).stat().st_ino
+    shutil.rmtree(run)
+    shutil.rmtree(tmp_path / "runs/b")
+    make_run(tmp_path, "a", cp0_extra="\nUpdated CP-0.\n", cp1_extra="\nUpdated CP-1.\n")
+    make_run(tmp_path, "c")
+    replace = update_library.os.replace
+    locked = root / "downloads/a/CP-1.md"
+    attempts = []
+
+    def blocked(src, dest):
+        if dest == locked:
+            attempts.append(src)
+            assert b"Updated CP-0." in (dest.parent / "CP-0.md").read_bytes()
+            with database(tmp_path) as db:
+                assert set(library_store.list_run_folders(db)) == {"a", "c"}
+            raise PermissionError("CP-1 is locked")
+        return replace(src, dest)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(update_library.os, "replace", blocked)
+        with pytest.raises(PermissionError, match="CP-1 is locked"):
+            update_library.publish(tmp_path)
+    assert len(attempts) == 1
+    assert _raw_publication(tmp_path) == before
+    assert library_store.db_path(root).stat().st_ino == inode
+    assert _download_tree(root) == downloads
+    assert (root / "data.js").read_bytes() == legacy
+    assert not list(root.glob(".downloads-stage-*"))
+
+    update_library.publish(tmp_path)
+    with database(tmp_path) as db:
+        assert set(library_store.list_run_folders(db)) == {"a", "c"}
+        assert not list(db.execute("SELECT folder FROM run_cache"))
+    assert b"Updated CP-1." in locked.read_bytes()
+    assert not (root / "downloads/b").exists()
+    assert (root / "downloads/c/handoffs.zip").is_file()
+
+
+@pytest.mark.parametrize("state", ["rebuild", "initial", "corrupt"])
+def test_rebuild_and_initial_download_replace_permission_error_stay_consistent(
+    tmp_path, monkeypatch, state
+):
+    run = make_run(tmp_path, "a", supplied=("a.pdf",))
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    path = library_store.db_path(root)
+    if state == "initial":  # The old publication consists of downloads and data.js only.
+        path.unlink()
+    if state == "corrupt":
+        path.write_bytes(b"Invalid database header")
+    original_db = _raw_publication(tmp_path) if state == "rebuild" else None
+    original_db_bytes = path.read_bytes() if state == "corrupt" else None
+    downloads, legacy = _download_tree(root), (root / "data.js").read_bytes()
+    shutil.rmtree(run)
+    make_run(tmp_path, "a", cp0_extra="\nUpdated CP-0.\n")
+    replace = update_library.os.replace
+
+    def blocked(src, dest):
+        if dest == root / "downloads/a/CP-1.md":
+            raise PermissionError("CP-1 is locked")
+        return replace(src, dest)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(update_library.os, "replace", blocked)
+        with pytest.raises(PermissionError, match="CP-1 is locked"):
+            update_library.publish(tmp_path, rebuild=state == "rebuild")
+    if state == "rebuild":
+        assert _raw_publication(tmp_path) == original_db
+    elif state == "corrupt":
+        assert path.read_bytes() == original_db_bytes
+    else:
+        assert not path.exists()
+    assert _download_tree(root) == downloads
+    assert (root / "data.js").read_bytes() == legacy
+    assert not list(root.glob(".downloads-stage-*"))
+
+
+@pytest.mark.parametrize("name", ["CP-1.md", "handoffs.zip", "stray.md", "instructions/CP-0.md"])
+def test_tampered_staged_download_is_refused_before_commit(tmp_path, monkeypatch, name):
+    run = make_run(tmp_path, "a")
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    before, downloads = _raw_publication(tmp_path), _download_tree(root)
+    legacy = (root / "data.js").read_bytes()
+    shutil.rmtree(run)
+    run = make_run(tmp_path, "a", cp1_extra="\nUpdated CP-1.\n")
+    stage_downloads = update_library._stage_downloads
+
+    def tamper(stage, *args):
+        stage_downloads(stage, *args)
+        (stage / "downloads/a" / name).write_bytes(b"foreign bytes")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(update_library, "_stage_downloads", tamper)
+        with pytest.raises(library_index.Refused):
+            update_library.publish(tmp_path)
+    assert _raw_publication(tmp_path) == before
+    assert _download_tree(root) == downloads
+    assert (root / "data.js").read_bytes() == legacy
+    assert not list(root.glob(".downloads-stage-*"))
+
+    update_library.publish(tmp_path)
+    (original,) = run.glob("deliveries/*/CP-1.md")
+    assert (root / "downloads/a/CP-1.md").read_bytes() == original.read_bytes()
+    assert not (root / "downloads/a/stray.md").exists()
+
+
+def test_data_js_replace_permission_error_rolls_back_db_and_downloads(tmp_path, monkeypatch):
+    run = make_run(tmp_path, "a", supplied=("a.pdf",))
+    make_run(tmp_path, "b", supplied=("b.pdf",), as_of="2025-09-30")
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    obsolete = root / "downloads/a/obsolete"
+    (obsolete / "empty").mkdir(parents=True)
+    (obsolete / "old.md").write_bytes(b"Previous publication bytes")
+    before, downloads = _raw_publication(tmp_path), _download_tree(root)
+    with database(tmp_path) as db:
+        assert db.execute("SELECT latest FROM runs WHERE folder='b'").fetchone()[0] == 1
+    legacy = (root / "data.js").read_bytes()
+    shutil.rmtree(run)
+    make_run(tmp_path, "a", cp1_extra="\nUpdated CP-1.\n")
+    make_run(tmp_path, "c", as_of="2026-01-01")
+    replace = update_library.os.replace
+
+    def blocked(src, dest):
+        if dest == root / "data.js":
+            assert (root / "downloads/c/handoffs.zip").is_file()
+            assert not obsolete.exists()
+            with database(tmp_path) as db:
+                assert db.execute("SELECT latest FROM runs WHERE folder='b'").fetchone()[0] == 0
+            raise PermissionError("data.js is locked")
+        return replace(src, dest)
+
+    monkeypatch.setattr(update_library.os, "replace", blocked)
+    with pytest.raises(PermissionError, match="data.js is locked"):
+        update_library.publish(tmp_path)
+    assert _raw_publication(tmp_path) == before
+    assert _download_tree(root) == downloads
+    assert (root / "data.js").read_bytes() == legacy
+    assert not list(root.glob(".downloads-stage-*"))
+
+
+@pytest.mark.parametrize("write_legacy", [True, False])
+def test_initial_database_replace_failure_restores_legacy_and_downloads(
+    tmp_path, monkeypatch, write_legacy
+):
+    run = make_run(tmp_path, "a")
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    db_path = library_store.db_path(root)
+    db_path.unlink()
+    downloads, legacy = _download_tree(root), (root / "data.js").read_bytes()
+    shutil.rmtree(run)
+    make_run(tmp_path, "a", cp1_extra="\nUpdated CP-1.\n")
+    replace = update_library.os.replace
+
+    def blocked(src, dest):
+        if dest == db_path:
+            assert b"Updated CP-1." in (root / "downloads/a/CP-1.md").read_bytes()
+            if write_legacy:
+                assert (root / "data.js").read_bytes() != legacy
+            else:
+                assert not (root / "data.js").exists()
+            raise PermissionError("library.db is locked")
+        return replace(src, dest)
+
+    monkeypatch.setattr(update_library.os, "replace", blocked)
+    with pytest.raises(PermissionError, match="library.db is locked"):
+        update_library.publish(tmp_path, write_legacy_data_js=write_legacy)
+    assert not db_path.exists()
+    assert _download_tree(root) == downloads
+    assert (root / "data.js").read_bytes() == legacy
+    assert not list(root.glob(".downloads-stage-*"))
+
+
+@pytest.mark.parametrize("bad_hashes", ["missing", None, ["CP-0.md"], {"CP-0.md": 0}])
+def test_malformed_download_hashes_rebuild_the_publication(tmp_path, bad_hashes):
+    make_run(tmp_path, "a")
+    update_library.publish(tmp_path)
+    root = tmp_path / "library"
+    with closing(library_store.open_db(root)) as db:
+        summary = json.loads(db.execute("SELECT run_summary_json FROM runs").fetchone()[0])
+        expected = summary["_publisher"]["download_hashes"]
+        if bad_hashes == "missing":
+            del summary["_publisher"]["download_hashes"]
+        else:
+            summary["_publisher"]["download_hashes"] = bad_hashes
+        db.execute("UPDATE runs SET run_summary_json=?", (json.dumps(summary),))
+
+    assert [run["id"] for run in update_library.publish(tmp_path).runs] == ["a"]
+    with database(tmp_path) as db:
+        summary = json.loads(db.execute("SELECT run_summary_json FROM runs").fetchone()[0])
+        assert summary["_publisher"]["download_hashes"] == expected
