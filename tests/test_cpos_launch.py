@@ -2042,20 +2042,30 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,115,274 to 1,116,133.
 # 2026-12-14 (QA root cause S4, D-S4-10: carry contract paragraph): measured on the merged code,
 # +245 for each module that carries it; Deep and custom retain their ceilings.
+# 2026-12-14 (S10 brackets and wording), measured on the merge with the S4 follow-up (f079d0b65):
+# credit_screening: 365,130 to 366,643 (+1,513).
+# lite_credit_assessment: 729,062 to 732,545 (+3,483).
+# credit_snapshot: 1,684,055 to 1,690,459 (+6,404).
+# covenant_refinancing: 1,177,319 to 1,181,870 (+4,551).
+# distressed_restructuring: 1,213,294 to 1,218,230 (+4,936).
+# earnings_update: 691,931 to 694,918 (+2,987).
+# portfolio_decision: 974,341 to 977,692 (+3,351).
+# relative_value: 1,117,848 to 1,122,277 (+4,429).
+# short_snapshot: 168,222 to 169,167 (+945).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 365_130,
+    "credit_screening": 366_643,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 729_062,
-    "credit_snapshot": 1_684_055,
-    "covenant_refinancing": 1_177_319,
-    "distressed_restructuring": 1_213_294,
-    "earnings_update": 691_931,
-    "portfolio_decision": 974_341,
-    "relative_value": 1_117_848,
-    "short_snapshot": 168_222,
+    "lite_credit_assessment": 732_545,
+    "credit_snapshot": 1_690_459,
+    "covenant_refinancing": 1_181_870,
+    "distressed_restructuring": 1_218_230,
+    "earnings_update": 694_918,
+    "portfolio_decision": 977_692,
+    "relative_value": 1_122_277,
+    "short_snapshot": 169_167,
 }
 
 
@@ -2831,8 +2841,10 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # recomputed for both changes. The constant keeps its name.
 # S5 (QA root cause): instruction replacements, reader headings and scope guidance for CP-4.
 # S4 (QA root cause): carry contract paragraph (D-S4-10).
+# 2026-12-14 (S10 brackets and wording): a voice bullet and a Coverage name rule, and CP-4's blocker
+# names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "2c4240b0255821b1269d219c848b13023ec097d97cc0db47c66b661cfe944963"
+    "0c37de131cb01c6c2ad4284a66a3b7a5e1508100e2c86bb64bf14b6256297b72"
 )
 
 
