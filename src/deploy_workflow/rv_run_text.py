@@ -26,7 +26,7 @@ from deploy_workflow.sector_rv_refresh import HEADER_SEARCH_ROWS, LOANS_SHEET
 
 INDEX_SHEET = "index & sector rv"
 DESK_HEADERS = frozenset({"peer 3y dm", "peer basis", "dm vs peer", "dm vs peer (bp)", "rv signal"})
-_ADDRESS = re.compile(r"([A-Za-z]{1,3})([0-9]{1,7})")
+_ADDRESS = re.compile(r"([A-Za-z]{1,3})([1-9][0-9]{0,6})")
 
 
 @dataclass(frozen=True)
@@ -91,8 +91,13 @@ def _rows(spans: Iterable[Span]) -> dict[int, list[tuple[int, Span]]]:
     return {row: sorted(rows[row], key=lambda item: item[0]) for row in sorted(rows)}
 
 
+def _header_rows(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> list[int]:
+    """The rows where a header is looked for: sheet rows 1 to HEADER_SEARCH_ROWS."""
+    return [row for row in rows if row <= HEADER_SEARCH_ROWS]
+
+
 def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
-    for row in list(rows)[:HEADER_SEARCH_ROWS]:
+    for row in _header_rows(rows):
         found = [
             (column, " ".join(str(_heading(span)).split()))
             for column, span in rows[row]
@@ -113,7 +118,7 @@ def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
 
 def _index(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     numbers = list(rows)
-    for row in numbers[:HEADER_SEARCH_ROWS]:
+    for row in _header_rows(rows):
         if {"index", "index id"} <= {_fold(_heading(span)) for _, span in rows[row]}:
             last = row
             while last + 1 in rows:
