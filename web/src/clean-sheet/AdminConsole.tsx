@@ -37,7 +37,7 @@ function MarketFileShortcut() {
   return (
     <a
       href="/settings#market-file"
-      className="inline-flex min-h-8 items-center rounded-ds-sm text-small font-semibold text-text-primary hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+      className="inline-flex min-h-8 items-center rounded-ds-sm text-small font-semibold text-text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
     >
       RV book settings
     </a>
@@ -57,7 +57,7 @@ const OFF_SENTENCE =
   "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled.";
 
 function Sentence({ text }: { text: string }) {
-  return <p className="text-small text-text-small-strong">{text}</p>;
+  return <p className="text-small text-[var(--cs-ink-secondary)]">{text}</p>;
 }
 
 function SignedInSentence() {

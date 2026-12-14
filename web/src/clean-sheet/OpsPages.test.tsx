@@ -2,7 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AccountSettings } from "../pages/connected/AccountSettings";
 import { ConnectedApp } from "../pages/connected/ConnectedApp";
+import { MarketFileSettings } from "../pages/connected/MarketFileSettings";
+import { Workspace } from "../pages/connected/Workspace";
 import { AdminConsole } from "./AdminConsole";
 import { LandingPage } from "./LandingPage";
 import { NotificationsBell } from "./NotificationsDrawer";
@@ -71,6 +74,9 @@ describe("LandingPage", () => {
       screen.getByRole("heading", { level: 1, name: /Governed credit analysis/ }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
+    const overview = screen.getByRole("region", { name: "Platform overview" });
+    const browse = within(overview).getByRole("link", { name: "Browse reports" });
+    expect(browse).toHaveAttribute("href", "/");
     expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
     // E-SH-06: a viewer with a session is never offered "Sign in" (`/auth/start` is 404 in local mode).
     expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
@@ -104,6 +110,39 @@ describe("LandingPage", () => {
     render(<ConnectedApp path="/landing" mode="synthetic" signIn />);
     expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
   });
+});
+
+it.each([
+  [false, false, []],
+  [true, false, ["/signal"]],
+  [false, true, ["/admin"]],
+  [true, true, ["/signal", "/admin"]],
+])("wraps Workspace destinations with Signal=%s and Admin=%s", async (signal, admin, extra) => {
+  stubRoutes({
+    "/connected/library": () => Response.json({ catalogue: { real: [] } }),
+    "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+  });
+  render(<Workspace signal={signal} admin={admin} />);
+  await screen.findByText(/^Updated /);
+  const nav = within(screen.getByRole("navigation", { name: "Workspace destinations" }));
+  const links = nav.getAllByRole("link").map((link) => link.getAttribute("href"));
+  expect(links).toEqual(["/", "/coverage", "/start", ...extra]);
+  expect(nav.getByRole("list")).toHaveClass("flex-wrap");
+});
+
+it("spaces the account status card explicitly", () => {
+  render(<AccountSettings readOnly signIn={false} signal={false} profileRevision={0} />);
+  const card = screen.getByRole("heading", { name: "Read-only preview" }).closest("section");
+  expect(card).toHaveClass("gap-3");
+});
+
+it("keeps the failed market settings read distinct from its retry action", async () => {
+  stubRoutes({ "/connected/admin/market": () => new Response(null, { status: 503 }) });
+  render(<MarketFileSettings />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveClass("text-error-text");
+  const retry = within(alert).getByRole("button", { name: "Try again" });
+  expect(retry).toHaveClass("min-h-8 text-text-small-strong");
 });
 
 describe("NotificationsBell", () => {
@@ -301,6 +340,8 @@ describe("AdminConsole", () => {
     });
     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
+    const shortcut = await screen.findByRole("link", { name: "RV book settings" });
+    expect(shortcut).toHaveClass("min-h-8 text-text-link");
     const caps = screen.getByRole("region", { name: "Pathway spending caps" });
     expect(await within(caps).findByText("USD 20.00")).toBeVisible();
     expect(within(caps).getByText("USD 30.00")).toBeVisible();

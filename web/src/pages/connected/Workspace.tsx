@@ -43,6 +43,12 @@ function DeskCount({ value, loaded }: { value: number | null; loaded: boolean })
 
 export function Workspace({ signal, admin }: { signal: boolean; admin: boolean }) {
   const stats = useWorkspaceStats(true);
+  // Exactly one optional destination makes four cards. With three or five,
+  // a narrow desk gives the Library the first row and pairs the other cards.
+  const cardWidth =
+    signal !== admin
+      ? "@[74rem]:basis-1/5"
+      : "@[37rem]:first:basis-full @[56rem]:basis-[30%] @[56rem]:first:basis-[30%]";
 
   return (
     <div className="cs-ops-page mx-auto w-full max-w-[96rem]">
@@ -95,21 +101,21 @@ export function Workspace({ signal, admin }: { signal: boolean; admin: boolean }
         </dl>
       </section>
 
-      <nav aria-label="Workspace destinations">
-        <ul className="grid grid-cols-1 gap-3 lg:auto-cols-fr lg:grid-flow-col">
+      <nav aria-label="Workspace destinations" className="@container">
+        <ul className="flex flex-wrap gap-3">
           {destinations
             .filter(({ href }) => (signal || href !== "/signal") && (admin || href !== "/admin"))
             .map(({ title, href, description, icon: Icon }) => (
-              <li key={href}>
+              <li key={href} className={`min-w-0 grow basis-full @[37rem]:basis-2/5 ${cardWidth}`}>
                 <a
                   href={href}
                   aria-label={title}
                   aria-describedby={`workspace-${title.replaceAll(" ", "-")}`}
                   className="cs-ops-dest h-full items-start"
                 >
-                  <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex w-full min-w-0 items-start gap-3">
                     <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-text-primary" />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <span className="font-display text-h4 font-semibold text-[var(--cs-ink)]">
                         {title}
                       </span>

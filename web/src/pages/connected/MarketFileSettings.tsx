@@ -220,7 +220,7 @@ function Feedback({ message, error }: { message: string; error: string }) {
         {message}
       </span>
       {error && (
-        <p role="alert" className="text-small font-medium text-text-primary">
+        <p role="alert" className="text-small text-error-text">
           {error}
         </p>
       )}
@@ -236,7 +236,7 @@ function MarketReadStatus({ status }: { status: Status }) {
           <dt className="text-text-small-strong">Last successful read (UTC)</dt>
           <dd className="font-medium text-text-primary">
             {when(status.last_read)}
-            {status.stale && <span className="ml-2 text-text-small-strong">Stale</span>}
+            {status.stale && <span className="ml-2 text-warning-text">Stale</span>}
           </dd>
         </div>
         <div>
@@ -245,9 +245,7 @@ function MarketReadStatus({ status }: { status: Status }) {
         </div>
       </dl>
       {status.last_error && (
-        <p className="text-small font-medium text-text-primary">
-          Last read failed. {status.last_error}
-        </p>
+        <p className="text-small text-error-text">Last read failed. {status.last_error}</p>
       )}
       {status.history.length > 0 && (
         <details className={LIST_GROUP}>
@@ -256,7 +254,7 @@ function MarketReadStatus({ status }: { status: Status }) {
             {status.history.map((item, index) => (
               <li className="grid gap-1 py-2 text-small" key={item.read_at + String(index)}>
                 <span>{when(item.read_at)} UTC</span>
-                <span className="text-text-small-strong">
+                <span className={item.error ? "text-error-text" : "text-text-small-strong"}>
                   {item.error ??
                     `${String(item.row_count)} instrument ${item.row_count === 1 ? "row" : "rows"}`}
                 </span>
@@ -733,7 +731,7 @@ function OpenFigiSection({
         <Feedback message={message} error={error || pollError} />
       </div>
       {stopped && (
-        <p role="status" className="text-small font-medium text-text-primary">
+        <p role="status" className="text-small text-warning-text">
           {/* PROPOSED copy: not yet ruled by the owner. */}
           This page has stopped re-reading the check. Use Refresh status to read it again.
         </p>
@@ -745,7 +743,7 @@ function OpenFigiSection({
       {check.failures.length > 0 && (
         <ul className="grid divide-y divide-border-hairline">
           {check.failures.map((text) => (
-            <li key={text} className="py-2 text-small wrap-anywhere text-text-primary">
+            <li key={text} className="py-2 text-small text-error-text wrap-anywhere">
               {text}
             </li>
           ))}
@@ -1016,7 +1014,7 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
           role={status.compactionFailed ? "alert" : "status"}
           className={
             status.compactionFailed
-              ? "text-small font-medium text-text-primary"
+              ? "text-small text-error-text"
               : "text-small text-text-small-strong"
           }
         >
@@ -1120,9 +1118,9 @@ export function MarketFileSettings() {
         </p>
       ) : null}
       {error && (
-        <p role="alert" className="text-small font-medium text-text-primary">
+        <p role="alert" className="text-small text-error-text">
           {error}{" "}
-          <Button color="link-gray" className="min-h-8" onPress={retry}>
+          <Button color="link-gray" className="min-h-8 text-text-small-strong" onPress={retry}>
             Try again
           </Button>
         </p>

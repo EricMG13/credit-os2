@@ -111,6 +111,9 @@ export function LandingPage({ readOnly, signal }: { readOnly: boolean; signal: b
           <p className="max-w-prose text-body text-text-secondary">
             Compare published credit assessments across runs and trace findings to their source.
           </p>
+          <TextLink href="/" className="min-h-8 w-fit">
+            Browse reports
+          </TextLink>
         </article>
         <ul className="cs-ops-card divide-y divide-border-hairline">
           {destinations.map(({ title, description, href, link, unavailable, icon: Icon }) => (
