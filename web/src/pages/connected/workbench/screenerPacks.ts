@@ -228,7 +228,8 @@ const TEMP: Record<string, Parameters<typeof temperatureMark>[0]> = {
 };
 export const DESK_RV_HELP =
   "From the desk's RV sheet as saved. It depends on the sheet's filters and settings at that time. Not a Credit OS calculation.";
-// The desk four are Instruments only: the desk's RV sheet is per tranche.
+// The desk four are Instruments only: every Issuers-mode column feeds the compare delta
+// against the benchmark and the scatter's fitted line, and nothing may be computed on a desk figure.
 export const DESK_RV_IDS: readonly string[] = [
   "rv.RV Signal",
   "rv.DM vs Peer",

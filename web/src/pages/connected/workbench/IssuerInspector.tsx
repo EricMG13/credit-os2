@@ -47,12 +47,14 @@ const RATIOS: [string, string, string?][] = [
   ["revenue_growth", "Revenue growth"],
 ];
 type Tranche = NonNullable<IssuerDetail["tranches"]>[number];
-const tName = (r: Tranche) =>
-  w(
-    [r.rv?.["Loan Name"], r.rv?.["Loan Type"], r.assetClass, r.rv?.["Asset Class"]]
+const tName = (r: Tranche) => {
+  const rv: Record<string, string | number | null> | undefined = r.rv;
+  return w(
+    [rv?.["Loan Name"], rv?.["Loan Type"], r.assetClass, rv?.["Asset Class"]]
       .map(s)
       .find((v) => v.trim()),
   );
+};
 const cols: DataTableColumn<Tranche>[] = [
   { key: "assetClass", header: "Tranche", cell: tName },
   {
