@@ -48,8 +48,8 @@ export function ChangeMark({ signal, appear = false, variant = "edge", className
       className={cx(
         "pointer-events-none absolute",
         variant === "edge"
-          ? "inset-y-0 left-0 w-0.5 bg-action"
-          : "inset-0 -z-10 rounded-[inherit] bg-action-subtle",
+          ? "inset-y-0 left-0 w-0.5 border-l-2 border-action bg-action forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none]"
+          : "inset-0 -z-10 rounded-[inherit] border border-transparent bg-action-subtle forced-colors:z-0 forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none]",
         className,
       )}
       initial={false}

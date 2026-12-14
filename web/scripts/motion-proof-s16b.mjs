@@ -37,7 +37,7 @@ window.s16bShow = (waiting) => {
   const scene = structuredClone(sample.slice.scenes[0]);
   const view = scene.snapshot.feed.views["for-you"];
   view.top = ["corvane", "tessaly"];
-  view.latest = ["tessaly", "halvorsen"];
+  view.latest = ["tessaly", "corvane"];
   view.older = ["lenmark"];
   view.waiting = waiting ? { label: "1 new story", ids: ["brightwell"] } : null;
   const signal = { ...sample.slice, scenes: [scene] };
@@ -148,7 +148,13 @@ async function measure(page, { stage, expected, target = null, value = null }) {
   return page.evaluate(
     async ({ stage, expected, target, value, markSelector }) => {
       const mounting = stage === "ready" || stage === "ready with pill";
+      const tabChange = stage === "filter" || stage === "clear filter";
       const root = document.querySelector(mounting ? "#root" : "#signal-content");
+      const sampleRoot =
+        stage === "search" || stage === "clear search" || stage === "order"
+          ? root.querySelector('[role="tabpanel"]')
+          : root;
+      if (!sampleRoot) throw new Error(`Missing sample root for ${stage}`);
       const listSelector = "#signal-content .cs-sig-tile.divide-y";
       const liveSelector = '#signal-content [aria-live="polite"]';
       const announcements = new Set(root.querySelectorAll(liveSelector));
@@ -213,8 +219,43 @@ async function measure(page, { stage, expected, target = null, value = null }) {
         };
       };
       const before = read();
+      const panel = root.querySelector('[role="tabpanel"]');
       const originalList = root.querySelector(listSelector);
       const originalLive = waiting()?.closest(liveSelector);
+      const activePanel = () => root.querySelector('[role="tabpanel"]');
+      let panelAnimations = 0;
+      let panelStyleMutations = 0;
+      const pendingPanelStyles = [];
+      const panelStyleObserver = new MutationObserver((records) => {
+        for (const record of records) pendingPanelStyles.push(record);
+      });
+      const countPanelAnimations = () => {
+        const currentPanel = activePanel();
+        if (!currentPanel) return;
+        let running = 0;
+        for (const { effect, playState, pending } of document.getAnimations()) {
+          if (!effect?.target || !currentPanel.contains(effect.target)) continue;
+          if (!pending && playState !== "running") continue;
+          const { duration, activeDuration } = effect.getComputedTiming();
+          if (duration > 0 || activeDuration > 0) running += 1;
+        }
+        panelAnimations = Math.max(panelAnimations, running);
+      };
+      const countPanelStyleWrites = () => {
+        const currentPanel = activePanel();
+        const records = [...pendingPanelStyles, ...panelStyleObserver.takeRecords()];
+        pendingPanelStyles.length = 0;
+        const nextValues = new Map();
+        for (let i = records.length - 1; i >= 0; i -= 1) {
+          const { target, attributeName: attr, oldValue } = records[i];
+          if (attr !== "style" || !target.isConnected || !currentPanel?.contains(target)) continue;
+          const current = nextValues.has(target)
+            ? nextValues.get(target)
+            : target.getAttribute("style");
+          if (current !== oldValue) panelStyleMutations += 1;
+          nextValues.set(target, oldValue);
+        }
+      };
       const shifts = [];
       const shiftObserver = new PerformanceObserver((list) => shifts.push(...list.getEntries()));
       shiftObserver.observe({ type: "layout-shift" });
@@ -229,10 +270,11 @@ async function measure(page, { stage, expected, target = null, value = null }) {
       });
       const watcher = new MutationObserver(() => {
         const state = read();
-        if (stage === "pill" ? !state.pill : !expected.every((name) => name in state.cards)) return;
-        if (Object.keys(state.cards).length !== expected.length) return;
+        const cardNames = Object.keys(state.cards);
+        if (stage === "pill" ? !state.pill : cardNames.length !== expected.length) return;
+        if (stage !== "pill" && !expected.every((name, index) => cardNames[index] === name)) return;
         committedAt = performance.now();
-        root.dataset.sceneState = stage;
+        sampleRoot.dataset.sceneState = stage;
         watcher.disconnect();
         committed(state);
       });
@@ -257,7 +299,7 @@ async function measure(page, { stage, expected, target = null, value = null }) {
       }
 
       try {
-        const detector = window.__motionProbe.sample(root, {
+        const detector = window.__motionProbe.sample(sampleRoot, {
           click() {
             if (mounting || stage === "pill") window.s16bShow(stage !== "ready");
             else if (value !== null) {
@@ -272,12 +314,32 @@ async function measure(page, { stage, expected, target = null, value = null }) {
           for (let i = 0; i < 150; i++) {
             const time = (await nextFrame()) - committedAt;
             frames.push({ time, state: read() });
+            if (tabChange) {
+              countPanelAnimations();
+              if (i === 0) {
+                const currentPanel = activePanel();
+                if (currentPanel) {
+                  panelStyleObserver.observe(currentPanel, {
+                    subtree: true,
+                    attributes: true,
+                    attributeOldValue: true,
+                    attributeFilter: ["style"],
+                  });
+                }
+              } else {
+                countPanelStyleWrites();
+              }
+            }
             if (frames.length >= 30 && (stage !== "show" || time >= 545)) break;
           }
           return initial;
         };
         const tail = commit.then(markTail);
         const [sample, initial] = await Promise.all([detector, commit.then(capture)]);
+        if (tabChange) {
+          countPanelAnimations();
+          countPanelStyleWrites();
+        }
         const related = [
           originalList,
           originalLive,
@@ -292,6 +354,7 @@ async function measure(page, { stage, expected, target = null, value = null }) {
             dx: currentRect.x - previousRect.x,
             dy: currentRect.y - previousRect.y,
             related:
+              (panel !== null && node === panel) ||
               related.some((element) => element?.contains(node)) ||
               Boolean(node?.closest?.('[aria-label="Key"]')),
             detached: !node?.isConnected || !currentRect.width || !currentRect.height,
@@ -302,6 +365,8 @@ async function measure(page, { stage, expected, target = null, value = null }) {
           initial,
           frames,
           sample,
+          panelAnimations,
+          panelStyleMutations,
           markTail: await tail,
           layoutShifts,
           liveRetained: originalLive?.isConnected,
@@ -309,6 +374,7 @@ async function measure(page, { stage, expected, target = null, value = null }) {
       } finally {
         watcher.disconnect();
         shiftObserver.disconnect();
+        panelStyleObserver.disconnect();
       }
     },
     { stage, expected, target, value, markSelector },
@@ -455,6 +521,25 @@ async function printMark(page, capture) {
   assert.equal(ready.frames[0].state.pill?.y, 0);
   await show(page).click();
   await page.locator(markSelector).waitFor({ state: "visible" });
+  await page.emulateMedia({ forcedColors: "active" });
+  try {
+    const forced = await page.locator(markSelector).evaluate((mark) => {
+      const article = mark.closest("article");
+      const markStyle = getComputedStyle(mark);
+      return {
+        forcedColorAdjust: markStyle.forcedColorAdjust,
+        borderLeftWidth: markStyle.borderLeftWidth,
+        borderLeftColor: markStyle.borderLeftColor,
+        articleBackground: article ? getComputedStyle(article).backgroundColor : null,
+      };
+    });
+    assert.equal(forced.forcedColorAdjust, "none");
+    assert.equal(forced.borderLeftWidth, "2px");
+    assert.ok(forced.articleBackground, "mark sits inside an article");
+    assert.notEqual(forced.borderLeftColor, forced.articleBackground);
+  } finally {
+    await page.emulateMedia({ forcedColors: "none" });
+  }
   await page.emulateMedia({ media: "print" });
   try {
     const result = await content(page).evaluate((root) => window.__motionProbe.printIssues(root));
@@ -519,23 +604,53 @@ async function offlineProof(page, reduced) {
     ["clear search", [...shown, lenmark], search, ""],
     [
       "order",
-      [brightwell, tessaly, halvorsen, lenmark],
+      [brightwell, tessaly, corvane, lenmark],
       content(page).getByRole("radio", { name: "Latest" }),
     ],
   ];
   const relists = [];
   for (const [stage, expected, locator, value] of controls) {
+    const tabChange = stage === "filter" || stage === "clear filter";
     const result = await measure(page, {
       stage,
       expected,
       target: await locator.elementHandle(),
       value,
     });
-    checkFrames(result, expected, true);
+    checkFrames(result, expected, !tabChange || reduced);
     assert.ok(
       result.frames.every(({ state }) => state.markCount === 0),
       `${stage} adds no mark`,
     );
+    if (tabChange) {
+      assert.equal(result.panelAnimations, 0, `${stage} has no active-panel animations`);
+      assert.equal(
+        result.panelStyleMutations,
+        0,
+        `${stage} has no post-frame-0 active-panel style mutations`,
+      );
+      assert.equal(
+        result.sample.afterFirst.membership.length,
+        0,
+        `${stage} has no post-frame-0 membership changes`,
+      );
+      assert.equal(
+        result.sample.afterFirst.unmarked.length,
+        0,
+        `${stage} has no post-frame-0 unmarked mutations`,
+      );
+      for (const frame of result.frames) {
+        for (const [name, card] of Object.entries(frame.state.cards)) {
+          assert.equal(card.opacity, 1, `${stage} keeps ${name} opaque`);
+          assert.equal(card.projected, false, `${stage} does not project ${name}`);
+          assert.equal(
+            card.y,
+            result.frames[0].state.cards[name].y,
+            `${stage} keeps ${name} at a constant y`,
+          );
+        }
+      }
+    }
     relists.push({ stage, frames: result.sample.frames, state: reducedState(result.sample) });
   }
   return {
