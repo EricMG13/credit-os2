@@ -143,6 +143,11 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
         if module == "CP-1":
             text = "---\nmodule_id: CP-1\nmodule_status: Blocked\n---\n\n" + text
         if module == "CP-2":
+            text = text.replace(
+                "so no conclusion carries weight.\n",
+                "so no conclusion carries weight.\n"
+                "  Financial foundation is Blocked, so its figures are not used.\n",
+            )
             text = _with_coverage(text)
         task = HandoffTask(
             prepared.plan.run,
