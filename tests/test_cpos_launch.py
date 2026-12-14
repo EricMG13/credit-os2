@@ -1008,6 +1008,7 @@ def use_legacy_handoff_contracts(monkeypatch):
             .replace(cpos_launch.coverage_instructions(module).encode(), b"", 1)
             .replace(cpos_launch.split_cell_instructions(module).encode(), b"", 1)
             .replace(cpos_launch.MARKET_YIELD_RULE.encode(), b"", 1)
+            .replace(cpos_launch.UNCONFIRMED_QUOTE_RULE.encode(), b"", 1)
             .replace(cpos_launch.RATE_GRID_RULE.encode(), b"", 1)
         )
 
@@ -2009,6 +2010,15 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,108,520 to 1,113,058 (+4,538).
 # short_snapshot: 166,592 to 167,977 (+1,385).
 # Deep and custom retain their ceilings.
+# 2026-12-13 (CP-3 unconfirmed quotes, D855): measured instruction budgets.
+# credit_snapshot: 1,677,787 to 1,678,502 (+715).
+# portfolio_decision: 970,892 to 971,607 (+715).
+# relative_value: 1,113,058 to 1,113,765 (+707).
+# 2026-12-14 (unconfirmed quotes in CP-2H, CP-3D and CP-6, D997): measured instruction budgets.
+# credit_snapshot: 1,678,502 to 1,680,011 (+1,509).
+# distressed_restructuring: 1,209,580 to 1,211,089 (+1,509).
+# portfolio_decision: 971,607 to 973,116 (+1,509).
+# relative_value: 1,113,765 to 1,115,274 (+1,509).
 INSTRUCTION_BUDGET = {
     "credit_screening": 364_395,
     "deep_credit_assessment": 1_903_059,
@@ -2016,12 +2026,12 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_677_787,
+    "credit_snapshot": 1_680_011,
     "covenant_refinancing": 1_174_500,
-    "distressed_restructuring": 1_209_580,
+    "distressed_restructuring": 1_211_089,
     "earnings_update": 690_951,
-    "portfolio_decision": 970_892,
-    "relative_value": 1_113_058,
+    "portfolio_decision": 973_116,
+    "relative_value": 1_115_274,
     "short_snapshot": 167_977,
 }
 

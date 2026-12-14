@@ -23,17 +23,17 @@ import { modulesHref } from "./links";
 
 /** The shape's colour, as the mock's `m-ok`, `m-gap` and `m-neu` set it. */
 const MARK: Record<ModuleState, string> = {
-  Delivered: "text-success-mark",
+  Delivered: "text-pastel-grey-ink",
   "Delivered with gaps": "text-gap-text",
-  "Not assessable": "text-text-tertiary",
+  "Not assessable": "text-warning-mark",
   "Not run": "text-text-tertiary",
 };
 
 /** The look of one entry: the vertical menu's row, with the current one marked on its left edge. */
 const ENTRY =
-  "flex w-full cursor-pointer items-center gap-2 border-l-[3px] border-transparent px-4 text-left text-small font-medium text-text-tertiary outline-hidden hover:bg-surface-subtle hover:text-text-secondary focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset";
+  "flex w-full cursor-pointer items-center gap-2 border-l-[3px] border-transparent px-4 text-left text-small font-medium text-text-small-strong outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-inset";
 const NAV_HEADING =
-  "shrink-0 px-4 pt-3 pb-1 pl-4.75 text-caption font-medium text-text-tertiary min-[1001px]:pt-1 min-[1001px]:leading-4";
+  "shrink-0 px-4 pt-3 pb-1 pl-4.75 text-caption font-medium text-text-small-strong min-[1001px]:pt-1 min-[1001px]:leading-4";
 const CURRENT =
   "border-pastel-blue-ink bg-surface-selected text-pastel-blue-ink hover:bg-surface-selected";
 
@@ -235,13 +235,13 @@ function ModuleLinks({
             aria-current={module.id === current ? "page" : undefined}
             className={cx(ENTRY, "py-2", module.id === current && CURRENT)}
           >
-            <span className={cx("mx-1 flex", MARK[module.state])}>
+            <span className={cx("mx-1 flex", stateMark(module.state, module.id === current))}>
               <StatusShape shape={STATUS_SETS["Module state"][module.state].shape} />
             </span>
             <span className="flex min-w-0 flex-col gap-0.5">
               <span data-module-name>{module.name}</span>
               {module.state === "Delivered" ? null : (
-                <small className="text-caption font-normal text-text-tertiary">
+                <small className="text-caption font-normal text-text-small-strong">
                   {module.state}
                 </small>
               )}
@@ -328,7 +328,7 @@ export function ModuleNav({
       </div>
       <CompactNavigation {...props} />
       {listed.length === 0 ? (
-        <p className="px-4 py-2 text-small text-text-tertiary">No module matches</p>
+        <p className="px-4 py-2 text-small text-text-small-strong">No module matches</p>
       ) : null}
       <DesktopNavigation {...props} results={results} />
     </nav>
@@ -336,7 +336,7 @@ export function ModuleNav({
 }
 
 const STAGE_LINK =
-  "flex min-h-8 w-full items-center gap-2 rounded-ds-md border border-transparent px-2 py-1 text-caption text-text-secondary outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11";
+  "flex min-h-8 w-full items-center gap-2 rounded-ds-md border border-transparent px-2 py-1 text-caption text-text-small-strong outline-hidden hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11";
 const STAGE_LINK_CURRENT =
   "border-pastel-blue-ink bg-surface-selected text-text-link hover:bg-surface-selected";
 const DESKTOP = "(min-width: 1024px)";
@@ -349,10 +349,14 @@ function SlashCircle({ className }: { className?: string }) {
   );
 }
 
-function StateMark({ state }: { state: ModuleState }) {
+function stateMark(state: ModuleState, current: boolean) {
+  return current && state === "Delivered" ? "text-text-link" : MARK[state];
+}
+
+function StateMark({ state, current = false }: { state: ModuleState; current?: boolean }) {
   if (state === "Not assessable") return <SlashCircle />;
   return (
-    <span className={cx("flex flex-none", MARK[state])}>
+    <span className={cx("flex flex-none", stateMark(state, current))}>
       <StatusShape shape={STATUS_SETS["Module state"][state].shape} />
     </span>
   );
@@ -375,14 +379,14 @@ function StageLink({
       aria-current={current ? "page" : undefined}
       className={cx(STAGE_LINK, current && STAGE_LINK_CURRENT)}
     >
-      <StateMark state={module.state} />
+      <StateMark state={module.state} current={current} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="font-medium">{module.name}</span>
         {word === null ? null : (
           <small
             className={cx(
               "text-caption font-normal",
-              module.state === "Not assessable" ? "text-warning-text" : "text-text-tertiary",
+              module.state === "Not assessable" ? "text-warning-text" : "text-text-small-strong",
             )}
           >
             {word}
@@ -475,7 +479,7 @@ function SectionList({
                 onPressed();
               }}
               className={cx(
-                "flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-md px-3 text-left text-caption text-text-secondary outline-hidden hover:bg-surface-subtle hover:text-text-primary focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
+                "flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-md px-3 text-left text-caption text-text-small-strong outline-hidden hover:bg-surface-subtle hover:text-text-primary focus-visible:ring-2 focus-visible:ring-brand max-[480px]:min-h-11",
                 current && "bg-surface-subtle font-medium text-text-primary",
               )}
             >
@@ -519,11 +523,11 @@ function StageGroups({
           <div className="flex items-baseline gap-2 px-2">
             <span
               aria-hidden="true"
-              className="font-mono text-caption text-text-tertiary tabular-nums"
+              className="font-mono text-caption text-text-small-strong tabular-nums"
             >
               {stageLabel(group.name)}
             </span>
-            <h3 className="text-caption font-medium text-text-secondary">{group.name}</h3>
+            <h3 className="text-caption font-medium text-text-small-strong">{group.name}</h3>
           </div>
           <ul>
             {group.rows.map((module) => (
@@ -560,7 +564,7 @@ function Legend({ modules }: { modules: readonly NavModule[] }) {
   return (
     <ul
       aria-label="Legend"
-      className="mx-2 flex flex-wrap gap-x-3 gap-y-1.5 border-t border-border-subtle pt-2.5 text-caption text-text-secondary"
+      className="mx-2 flex flex-wrap gap-x-3 gap-y-1.5 border-t border-border-subtle pt-2.5 text-caption text-text-small-strong"
     >
       {present.map((state) => (
         <li key={state} className="inline-flex items-center gap-1.5">
@@ -633,13 +637,13 @@ export function StageNav({
           <span>Modules in this run · {count}</span>
           <ChevronDown
             aria-hidden="true"
-            className="size-4 flex-none text-text-tertiary transition-transform group-open/nav:rotate-180 motion-reduce:transition-none"
+            className="size-4 flex-none text-text-small-strong transition-transform group-open/nav:rotate-180 motion-reduce:transition-none"
           />
         </summary>
         <div className="mt-3 flex flex-col gap-3 lg:mt-0">
           <header className="flex flex-col gap-0.5 px-2">
             <h2 className="text-small font-medium text-text-primary max-lg:hidden">Modules</h2>
-            <p className="text-caption text-text-tertiary max-lg:hidden">{count}</p>
+            <p className="text-caption text-text-small-strong max-lg:hidden">{count}</p>
             {blocked > 0 ? (
               <p>
                 <span className="inline-flex h-5 items-center gap-1 rounded-ds-xs border border-warning-edge bg-warning-fill px-1.5 text-caption font-medium text-warning-text">

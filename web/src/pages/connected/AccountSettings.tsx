@@ -9,17 +9,18 @@ import { useResource } from "./useResource";
 const sectionTitle = "font-display text-h3 text-text-primary";
 const copy = "max-w-prose text-body text-text-secondary";
 const link = "min-h-11 items-center";
+const settingsCard =
+  "cs-standard-card grid min-w-0 content-start rounded-ds-lg border border-border-hairline bg-surface-card";
+const settingsGrid = "grid items-start gap-4 lg:auto-cols-fr lg:grid-flow-col";
+const linkRows = "grid divide-y divide-border-hairline";
 
 function SignalPreferences({ signedIn }: { signedIn: boolean }) {
   return (
-    <nav
-      aria-labelledby="signal-preferences"
-      className="grid gap-1 border-t border-border-hairline pt-5"
-    >
+    <nav aria-labelledby="signal-preferences" className={settingsCard}>
       <h2 id="signal-preferences" className={sectionTitle}>
         Signal preferences
       </h2>
-      <ul className="flex flex-wrap gap-x-6">
+      <ul className={linkRows}>
         <li>
           <TextLink href="/signal#/signal/main/settings/topics" className={link}>
             Topics
@@ -55,20 +56,17 @@ async function readPendingCount(signal: AbortSignal): Promise<number> {
 function Administration({ local }: { local: boolean }) {
   const { value: pending, error } = useResource(readPendingCount);
   const pendingText = error
-    ? "Pending source count unavailable."
+    ? "Pending source count unavailable"
     : pending === undefined
       ? "Loading pending source count…"
-      : `${String(pending)} awaiting review.`;
+      : `${String(pending)} awaiting review`;
   return (
-    <nav
-      className="grid gap-2 border-t border-border-hairline pt-5"
-      aria-labelledby="account-administration"
-    >
+    <nav aria-labelledby="account-administration" className={settingsCard}>
       <h2 id="account-administration" className={sectionTitle}>
         Administration
       </h2>
-      <ul className="grid divide-y divide-border-hairline">
-        <li className="py-2">
+      <ul className={linkRows}>
+        <li className="pb-2 last:pb-0">
           <TextLink href="/signal#/signal/main/settings/accounts" className={link}>
             Manage accounts
           </TextLink>
@@ -78,7 +76,7 @@ function Administration({ local }: { local: boolean }) {
               : "Review registered accounts, change profiles and manage access."}
           </p>
         </li>
-        <li className="py-2">
+        <li className="pb-2 last:pb-0">
           <TextLink href="/signal#/signal/main/settings/pending-sources" className={link}>
             Review pending sources
           </TextLink>
@@ -86,7 +84,7 @@ function Administration({ local }: { local: boolean }) {
             {pendingText}
           </p>
         </li>
-        <li className="py-2">
+        <li className="pb-2 last:pb-0">
           <TextLink href="/signal#/signal/main/settings/ai" className={link}>
             View AI spend
           </TextLink>
@@ -106,41 +104,54 @@ function SignedInSettings({ signal }: { signal: boolean }) {
   const admin = account.profile_type === "admin";
   return (
     <>
-      <section className="grid min-w-0 gap-2" aria-labelledby="account-profile">
-        <h2 id="account-profile" className={sectionTitle}>
-          Your profile
-        </h2>
-        <p className="text-body font-semibold wrap-anywhere text-text-primary">
-          {account.display_name} · {profileName(account.profile_type)}
-        </p>
-        {account.local && (
-          <p className={copy}>Local work-PC mode. This device signs you in automatically.</p>
-        )}
-        {reader ? (
-          <>
-            <p className={copy}>
-              You can read issuer reports and view run setup. Preparing and submitting a run
-              requires Analyst or Admin access.
-            </p>
-            <p className={copy}>
-              {account.local
-                ? "This device’s profile is set by whoever starts the service."
-                : "Ask your administrator for an Analyst code. Open the account menu under your name and enter it in Access passcode."}
-            </p>
-          </>
-        ) : (
-          <p className={copy}>
-            Your profile permits you to prepare issuer runs. Where paid runs are enabled, review the
-            summary and per-run spending cap before you submit.
+      <div className={settingsGrid}>
+        <section className={settingsCard} aria-labelledby="account-profile">
+          <h2 id="account-profile" className={sectionTitle}>
+            Your profile
+          </h2>
+          <p className="text-body font-semibold wrap-anywhere text-text-primary">
+            {account.display_name} · {profileName(account.profile_type)}
           </p>
+          {account.local && (
+            <p className={copy}>Local work-PC mode. This device signs you in automatically.</p>
+          )}
+          {reader ? (
+            <>
+              <p className={copy}>
+                You can read issuer reports and view run setup. Preparing and submitting a run
+                requires Analyst or Admin access.
+              </p>
+              <p className={copy}>
+                {account.local
+                  ? "This device’s profile is set by whoever starts the service."
+                  : "Ask your administrator for an Analyst code. Open the account menu under your name and enter it in Access passcode."}
+              </p>
+            </>
+          ) : (
+            <p className={copy}>
+              Your profile permits you to prepare issuer runs. Where paid runs are enabled, review
+              the summary and per-run spending cap before you submit.
+            </p>
+          )}
+        </section>
+        {(signal || admin) && (
+          <div className="grid min-w-0 gap-4">
+            {signal && <SignalPreferences signedIn />}
+            {signal && admin && <Administration local={account.local === true} />}
+            {!signal && (
+              <section className={settingsCard} aria-labelledby="account-administration">
+                <h2 id="account-administration" className={sectionTitle}>
+                  Administration
+                </h2>
+                <p className={copy}>
+                  Signal administration and the pending source count are unavailable.
+                </p>
+              </section>
+            )}
+          </div>
         )}
-      </section>
-      {signal && <SignalPreferences signedIn />}
-      {signal && admin && <Administration local={account.local === true} />}
+      </div>
       {admin && <MarketFileSettings />}
-      {!signal && admin && (
-        <p className={copy}>Signal administration and the pending source count are unavailable.</p>
-      )}
     </>
   );
 }
@@ -167,13 +178,13 @@ export function AccountSettings({
     };
   }, []);
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-6 sm:mt-4">
+    <div className="mx-auto grid w-full max-w-[96rem] gap-4">
       <PageHeader title="Account & settings" />
       {signIn && !readOnly ? (
         <SignedInSettings key={`${String(profileRevision)}-${String(restores)}`} signal={signal} />
       ) : (
-        <>
-          <section className="grid gap-2">
+        <div className={settingsGrid}>
+          <section className={settingsCard}>
             <h2 className={sectionTitle}>{readOnly ? "Read-only preview" : "Sign-in is off"}</h2>
             <p className={copy}>
               {readOnly
@@ -185,7 +196,7 @@ export function AccountSettings({
             </TextLink>
           </section>
           {signal && !readOnly && <SignalPreferences signedIn={false} />}
-        </>
+        </div>
       )}
     </div>
   );
