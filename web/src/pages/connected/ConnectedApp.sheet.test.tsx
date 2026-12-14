@@ -621,6 +621,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
       advanced: true,
       summary: { ...plan, modules: run },
       more: () => {
+        openSection(/^Model and modules\b/u);
         fireEvent.click(screen.getByRole("checkbox", { name: "Committee decision" }));
       },
     });

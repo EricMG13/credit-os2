@@ -61,24 +61,28 @@ const market = {
   },
 };
 
-async function adminFixture(page, endpoint) {
+function withMeta(html, name, content) {
+  const tag = `<meta name="${name}" content="${content}" />`;
+  const existing = new RegExp(`<meta\\b[^>]*name="${name}"[^>]*>`, "u");
+  return existing.test(html)
+    ? html.replace(existing, tag)
+    : html.replace("</head>", tag + "</head>");
+}
+
+export async function adminFixture(page, endpoint) {
   const settings = new URL("/settings?s5a=admin", endpoint).href;
   await page.route(settings, async (route) => {
     const response = await route.fetch({ maxRedirects: 0 });
     assert.ok(response.ok());
     const html = await response.text();
     assert.match(html, /style-src 'self';/u);
-    const meta = /<meta\b[^>]*name="credit-os-sign-in"[^>]*>/u;
-    const signedIn = '<meta name="credit-os-sign-in" content="on" />';
     const headers = response.headers();
     delete headers["content-length"];
     delete headers["content-encoding"];
     await route.fulfill({
       response,
       headers,
-      body: meta.test(html)
-        ? html.replace(meta, signedIn)
-        : html.replace("</head>", signedIn + "</head>"),
+      body: withMeta(withMeta(html, "credit-os-mode", "live"), "credit-os-sign-in", "on"),
     });
   });
   await page.route(new URL("/auth/me", endpoint).href, (route) =>

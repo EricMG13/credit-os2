@@ -150,6 +150,13 @@ function choose(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
+function openSection(name: RegExp) {
+  const closed = [
+    ...document.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]'),
+  ].find((button) => name.test(button.textContent));
+  if (closed) fireEvent.click(closed);
+}
+
 async function reviewAndDecide() {
   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
   const limits = await screen.findByRole("region", { name: "Limits to decide" });
@@ -171,12 +178,16 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     await addAndInspect([FILING, WORKBOOK, AGREEMENT]);
     await toPurpose();
     await toContext();
+    openSection(/^For the research\b/u);
     fireEvent.change(screen.getByLabelText("Anything the analysis should know"), {
       target: { value: "Check the 2028 maturities.\nInclude refinancing risk." },
     });
+    openSection(/^Files with a role\b/u);
     choose("Portfolio workbook", "northbridge-portfolio.xlsx");
+    openSection(/^Legal documents\b/u);
     choose("Legal documents", "executed");
     choose("The agreement", "northbridge-credit-agreement.txt");
+    openSection(/^Ratings, quotes and facilities\b/u);
     const ratings = screen.getByRole("region", { name: "Ratings" });
     fireEvent.click(within(ratings).getByRole("button", { name: "Add rating" }));
     fireEvent.change(within(ratings).getByLabelText("Agency"), { target: { value: "Moody's" } });
@@ -205,10 +216,12 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     chooseControl("Case kind", "private");
     chooseControl("Run form level", "advanced");
     await toContext();
+    openSection(/^Model and modules\b/u);
     choose("Model", "claude");
     choose("Reasoning effort", "high");
     fireEvent.change(screen.getByLabelText("Turns per module"), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "Peer benchmark" }));
+    openSection(/^Legal documents\b/u);
     choose("Legal documents", "draft");
     choose("The agreement", "northbridge-credit-agreement.txt");
     await reviewAndDecide();

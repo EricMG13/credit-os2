@@ -139,7 +139,8 @@ export function FieldMessage({ problem, field }: { problem?: ShownProblem; field
 }
 
 const OPEN_DISCLOSURE = "cs-disclosure-open";
-const CLOSED_PANEL = '[hidden="until-found"], [data-expanding-panel][aria-hidden="true"]';
+const CLOSED_PANEL =
+  '[hidden="until-found"], [data-expanding-panel][aria-hidden="true"], [data-motion][aria-hidden="true"]';
 
 /** Attach to the body inside an Expanding panel in either motion mode. */
 export function useDisclosureReveal(onOpenChange: (open: boolean) => void) {

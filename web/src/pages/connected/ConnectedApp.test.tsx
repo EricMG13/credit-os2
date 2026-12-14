@@ -779,6 +779,7 @@ describe("connected run start", () => {
     chooseControl("Market view", "primary");
     chooseControl("Run form level", "advanced");
     advanceToContext();
+    openSection(/^Model and modules\b/u);
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "claude" } });
     fireEvent.change(screen.getByLabelText("Reasoning effort"), { target: { value: "high" } });
     fireEvent.change(screen.getByLabelText("Turns per module"), { target: { value: "64" } });
