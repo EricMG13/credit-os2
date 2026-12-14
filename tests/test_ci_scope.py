@@ -179,11 +179,20 @@ def _step(repo: Path, base: str) -> subprocess.CompletedProcess[str]:
 EVERYTHING = "python=true\nweb=true\n"
 
 
+def _pull_request(repo: Path) -> None:
+    """Check out what the runner does: a merge commit whose first parent is the base tip and
+    whose second is the pull request's head."""
+    _git(repo, "branch", "-f", "pr", "HEAD")
+    _git(repo, "reset", "-q", "--hard", "HEAD~1")
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "pr")
+
+
 def test_a_rename_from_src_to_web_runs_everything(tmp_path):
     repo, base = _repo(tmp_path)
     (repo / "web/src").mkdir(parents=True)
     (repo / "src/moved.ts").rename(repo / "web/src/moved.ts")
     _commit(repo, "move")
+    _pull_request(repo)
     done = _step(repo, base)
     assert "ci_scope: R100 'web/src/moved.ts'" in done.stderr
     assert done.stdout == EVERYTHING
@@ -197,26 +206,83 @@ def test_a_rename_from_src_to_web_runs_everything(tmp_path):
         ("src/a.py", EVERYTHING),
     ],
 )
-def test_the_step_outputs_for_a_commit(tmp_path, path, outputs):
+def test_the_step_outputs_for_a_pull_request(tmp_path, path, outputs):
     repo, base = _repo(tmp_path)
     (repo / path).parent.mkdir(parents=True, exist_ok=True)
     (repo / path).write_text("x\n")
     _commit(repo, "change")
+    _pull_request(repo)
     assert _step(repo, base).stdout == outputs
+
+
+def test_a_stale_event_base_cannot_hide_a_change(tmp_path):
+    """The base branch moved after the event's base commit, and the pull request merged it and
+    dropped its source change: against that commit only the document differs."""
+    repo, stale = _repo(tmp_path)
+    main = _git(repo, "symbolic-ref", "--short", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "pr")
+    (repo / "VERIFICATION.md").write_text("x\n")
+    _commit(repo, "docs")
+    _git(repo, "checkout", "-q", main)
+    (repo / "src/moved.ts").write_text("export const a = 2;\n")
+    _commit(repo, "main moves on")
+    _git(repo, "checkout", "-q", "pr")
+    _git(repo, "merge", "-q", "--no-ff", "--no-commit", main)
+    _git(repo, "checkout", stale, "--", "src/moved.ts")
+    _commit(repo, "merge main, dropping its change")
+    _git(repo, "checkout", "-q", main)
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "pr")
+    assert _step(repo, stale).stdout == EVERYTHING
 
 
 def test_an_empty_diff_runs_everything(tmp_path):
     repo, base = _repo(tmp_path)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "nothing")
+    _pull_request(repo)
     assert _step(repo, base).stdout == EVERYTHING
 
 
-@pytest.mark.parametrize("base", ["", "0" * 40, "no-such-ref", "--output=x"])
-def test_a_diff_that_cannot_be_computed_runs_everything(tmp_path, base):
-    """A push, a merge group and a manual run pass no base."""
-    repo, _ = _repo(tmp_path)
+def _docs_commit(repo: Path) -> None:
     (repo / "VERIFICATION.md").write_text("x\n")
     _commit(repo, "docs")
+
+
+def test_no_base_runs_everything(tmp_path):
+    """A merge group and a manual run pass no base."""
+    repo, _ = _repo(tmp_path)
+    _docs_commit(repo)
+    _pull_request(repo)
+    done = _step(repo, "")
+    assert done.stdout == EVERYTHING
+    assert "everything runs" in done.stderr
+
+
+def test_a_head_that_is_not_a_merge_runs_everything(tmp_path):
+    repo, base = _repo(tmp_path)
+    _docs_commit(repo)
     done = _step(repo, base)
+    assert done.stdout == EVERYTHING
+    assert "everything runs" in done.stderr
+
+
+def test_a_merge_of_more_than_two_commits_runs_everything(tmp_path):
+    repo, base = _repo(tmp_path)
+    for name in ("one", "two"):
+        _git(repo, "checkout", "-q", "-b", name, base)
+        (repo / f"{name}.md").write_text("x\n")
+        _commit(repo, name)
+    _git(repo, "checkout", "-q", "-b", "octopus", base)
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "one", "two")
+    assert _step(repo, base).stdout == EVERYTHING
+
+
+def test_a_shallow_clone_without_the_parent_runs_everything(tmp_path):
+    (tmp_path / "full").mkdir()
+    repo, base = _repo(tmp_path / "full")
+    _docs_commit(repo)
+    _pull_request(repo)
+    _git(tmp_path, "clone", "-q", "--depth", "1", repo.as_uri(), "shallow")
+    done = _step(tmp_path / "shallow", base)
     assert done.stdout == EVERYTHING
     assert "everything runs" in done.stderr
 
@@ -319,6 +385,8 @@ def test_each_gated_job_detects_for_itself(job, output):
     that check; only the pull request's base can lead to a skip."""
     definition = _jobs()[job]
     assert definition.get("if") in (None, "${{ always() }}")
+    (checkout,) = [s for s in definition["steps"] if "actions/checkout@" in s.get("uses", "")]
+    assert checkout["with"]["fetch-depth"] == 0  # HEAD^1 is compared
     (detect,) = [s for s in definition["steps"] if s.get("id") == "scope"]
     assert "if" not in detect and "continue-on-error" not in detect
     assert detect["env"] == {"BASE": "${{ github.event.pull_request.base.sha }}"}

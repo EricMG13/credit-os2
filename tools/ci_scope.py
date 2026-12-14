@@ -4,8 +4,8 @@ Reads `git diff --name-status -z` on stdin (`tools/ci_scope.sh` runs it) and pri
 outputs, `python=` (the Python test shards) and `web=` (the web test shards, the
 web checks, the build and the browser proofs). A suite is skipped only when every changed file is
 in the allow-list below. Anything else runs both: an unnamed path, a rename or copy, an empty
-diff, which is also what the shell script passes when there is no base (any event but a pull
-request) or git cannot compare with it.
+diff, which is also what the shell script passes on any event but a pull request and when the
+checkout is not the request's merge commit with both parents.
 
 Where the shards are skipped, the tests in `TESTS_WHEN_SKIPPED` still run, in their own job.
 
