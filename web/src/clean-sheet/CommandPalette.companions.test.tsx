@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 const LIBRARY_EMPTY = { catalogue: { real: [] }, workspace: { runs: {} } };
-const TRIGGER_NAME = "Search issuers, watchlists, or metrics…, open command palette";
+const TRIGGER_NAME = "Search, open command palette";
 const LOAD_TIMEOUT = { timeout: 5000 };
 
 function urlOf(input: RequestInfo | URL): string {
@@ -92,7 +92,8 @@ describe("Wave 6 PR 6D Global Shell & CommandPalette companions", () => {
     });
     render(<ConnectedApp path="/help" mode="live" />);
     const trigger = screen.getByRole("button", { name: TRIGGER_NAME });
-    expect(trigger).toHaveTextContent(/Search issuers, watchlists, or metrics…/);
+    expect(trigger).toHaveTextContent(/^Search, open command palette/);
+    expect(trigger).toHaveAttribute("title", "Search issuers, watchlists, or metrics");
     expect(screen.queryByRole("button", { name: /Ask (Coverage|AI)/i })).toBeNull();
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const dialog = screen.getByRole("dialog", { name: "Command palette" });

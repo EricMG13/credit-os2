@@ -13,6 +13,8 @@ export interface ShapedNarrativeProps {
   pathway?: string | null;
   evidenceHref: string;
   clamp?: boolean | 2 | 3;
+  /** False when a surrounding disclosure opens the unclamped paragraph. */
+  clampControl?: boolean;
   headlineClassName?: string;
   bodyClassName?: string;
   className?: string;
@@ -36,11 +38,13 @@ function ClampedBody({
   body,
   pathway,
   clampLines,
+  clampControl,
   bodyClassName,
 }: {
   body: string;
   pathway?: string | null;
   clampLines: 2 | 3 | null;
+  clampControl: boolean;
   bodyClassName?: string;
 }) {
   const shouldClamp = clampLines !== null;
@@ -88,7 +92,7 @@ function ClampedBody({
       >
         {richParts(body, (text) => readerText(text, pathway))}
       </p>
-      {shouldClamp && overflowing && (
+      {clampControl && shouldClamp && overflowing && (
         <button
           type="button"
           aria-expanded={expanded}
@@ -116,6 +120,7 @@ export function ShapedNarrative({
   pathway,
   evidenceHref,
   clamp = 3,
+  clampControl = true,
   headlineClassName,
   bodyClassName,
   className,
@@ -160,7 +165,13 @@ export function ShapedNarrative({
           body={split.body}
           pathway={pathway}
           clampLines={clampLines}
-          bodyClassName={bodyClassName}
+          clampControl={clampControl}
+          bodyClassName={cx(
+            split.headline !== null &&
+              split.body.startsWith("**") &&
+              "[&>strong:first-child]:font-normal",
+            bodyClassName,
+          )}
         />
       )}
     </div>
