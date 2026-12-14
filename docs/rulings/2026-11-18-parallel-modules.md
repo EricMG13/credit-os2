@@ -19,9 +19,10 @@ gives the permission; each point is the build's choice, not the owner's.
   the launcher, or `CREDIT_OS_PARALLEL_MODULES=N` in the launching environment (the run start
   service passes no flag). `N` is 1 to 4; unset, it is 1, and a run behaves as it did before this
   change. `MODULE_WIDTH` and `MAX_MODULE_WIDTH` in `src/deploy_workflow/owners/cpos.py`.
-- CP-OS stays the only orchestrator. Modules start in plan order, each once every producer it is
-  sent is accepted and a slot is free, and they are accepted in plan order. A module's acceptance
-  check reads every handoff the plan lists before it, as one at a time, so which handoffs are
+- CP-OS stays the only orchestrator. A module starts once every producer it is sent is accepted
+  and a slot is free, plan order deciding among the ready ones, and is accepted the moment its own
+  checks pass, whatever else is running, so the order of starts and acceptances is not the plan's.
+  A module's acceptance check reads the handoffs of its upstream chain only, so which handoffs are
   accepted and their bytes do not depend on which module finishes first. CP-8 still runs last.
 - The requested width bounds active module exchanges. A completed Copilot module's session
   can remain open while its context is being compacted or its runtime is shutting down in the
@@ -49,21 +50,18 @@ unknown charge, which stops the run); and the Windows runtime. The first live ru
 
 - A failure stops new starts at once: the failing module's thread reports it as soon as the
   reply is known bad, before it settles, logs or cleans up, and from that report nothing starts.
-  A module after the failed one in the plan had already been started and may have been charged
-  for the calls it made before the report. It asks whether it may go on immediately before each
-  call and is refused once the report is made; a call that passed that last look before the
-  report, or was already with the provider, cannot be recalled, and is settled when it returns.
-  Measured on the synthetic case, in two runs of 80 failures each no call began after the report;
-  2 and 6 calls began in the fraction of a millisecond between the provider's bad reply and the
-  report. One at a time the module would not have started.
-- Such a module is left stranded. It was halted with its request retained and no answer, so after
-  the failed module alone is repaired the relaunch stops at it with `cpos_interrupted: response not
-  retained for <module>`, where a one-at-a-time folder, in which it never started, goes on. Nothing
-  is sent for it again and nothing is charged twice. Remedy: repair each module the launch names in
-  turn exactly as the failed one is repaired (a changed instruction gives it a new request), or
-  start a new run folder. It is not resumed automatically: the executor never sends again an
+  A module started before the report was already running and may be charged for the calls it
+  goes on to make; one at a time it would not have started.
+- A plain failure halts no module in flight: each finishes and is accepted, so repairing the failed
+  module alone is enough and the relaunch reuses their answers. A module halted by one of the stops
+  below is left stranded: it keeps its request and no answer, so after the repair the relaunch stops
+  at it with `cpos_interrupted: response not retained for <module>`, where a one-at-a-time folder,
+  in which it never started, goes on. Nothing is sent for it again and nothing is charged twice.
+  Remedy: repair each module the launch names in turn exactly as the failed one is repaired (a
+  changed instruction gives it a new request), or start a new run folder. It is not resumed automatically: the executor never sends again an
   exchange whose folder already exists, and that rule was left as it is.
-- When a later module's call stops the run (an unknown charge or an overrun), an earlier module
+- When a later module's call stops the run (an unknown charge or an overrun), or a Signal authority
+  revocation is reported, an earlier module
   still in flight is refused its next call and is not accepted; one at a time it would have finished
   first. The run's recorded reason is the stop itself. On a relaunch that earlier module is stranded
   as above.

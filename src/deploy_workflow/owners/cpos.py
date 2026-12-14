@@ -338,9 +338,18 @@ MODULE_WIDTH = 1
 MAX_MODULE_WIDTH = 4
 
 
+def _check_width(width: int | None) -> None:
+    """``None`` is no limit; a number asks for fewer modules at once."""
+    if width is not None and not 1 <= width <= MAX_MODULE_WIDTH:
+        raise ValueError(
+            f"cpos_width: no limit (None) or between 1 and {MAX_MODULE_WIDTH} modules at once"
+        )
+
+
 class ModuleHalted(RuntimeError):
-    """A module in flight that this launch can no longer accept: a module before it in the plan
-    was not accepted, and its own acceptance check reads that module's handoff."""
+    """A module in flight that the launch halts at its next call: the launch ended or was
+    interrupted, an observer stopped the run, a budget stop or a Signal authority revocation was
+    reported. A plain failure of another module halts nobody."""
 
 
 def _pinned_inputs(base: Path, entries: Mapping[str, HandoffInput]) -> dict[str, bytes]:
@@ -801,6 +810,8 @@ def _handoff(  # noqa: PLR0913 - existing signature
             ),
             raw_request,
         )
+        if module_admitted.items:  # an attempt that fails its checks is covered too
+            task.on_admitted_signal(module_admitted)
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
         feedback = _judge(current, response, check, review_path)
@@ -1001,18 +1012,16 @@ def report_compaction(directory: Path, response_path: str, module: str) -> None:
 
 
 class _Board:
-    """What the modules in flight share: the handoffs accepted so far, where the launch stopped
-    accepting and where it stopped sending, and the failures the module threads have reported.
-    One lock: a module thread's report and the scheduler's decision to start a module never
-    interleave, so a start is either before a failure was known or does not happen."""
+    """What the modules in flight share: the handoffs accepted so far, the failures the module
+    threads have reported, and the one reason, once there is one, the launch halts every module
+    at its next call. One lock: a module thread's report and the scheduler's decision to start a
+    module never interleave, so a start is either before a failure was known or does not happen.
+    A plain failure sets no halt reason (``ModuleHalted``)."""
 
     def __init__(self, ordered: Sequence[str], handoffs: dict[str, bytes]) -> None:
-        self._index = {module_id: place for place, module_id in enumerate(ordered)}
         self._handoffs = handoffs
         self._changed = threading.Condition()  # re-entrant
-        self._stopped = len(ordered)  # no module after this place is accepted in this launch
-        self._refused = len(ordered)  # the place of the earliest module failed or not accepted
-        self._held = len(ordered)  # the place of the module an observer stopped the run at
+        self._halt: str | None = None
         self.failed: dict[str, Exception] = {}  # reported by a module's thread as it fails
 
     def __enter__(self) -> None:
@@ -1027,47 +1036,33 @@ class _Board:
             self._changed.notify_all()
 
     def report(self, module_id: str, error: Exception) -> None:
-        """A module's thread says its run has failed, before it cleans up after itself. From
-        this instant no module after it is accepted or passes ``proceed``, whatever the scheduler
-        is doing, and the scheduler, which reads the reports with the board held before each
-        start, starts nothing."""
+        """A module's thread says its run has failed, before it cleans up after itself. The
+        scheduler, which reads the reports with the board held before each start, starts nothing;
+        a revocation, or a call that stopped the ledger, also halts every module at its next
+        call. A plain failure halts none (R5)."""
         with self._changed:
-            self.failed.setdefault(module_id, error)
-            self._refused = min(self._refused, self._index[module_id])
-            self._stopped = min(self._stopped, self._refused)
+            seen = self.failed.get(module_id)
+            # a graver failure replaces an earlier one of the module, never the reverse
+            if seen is None or _failure_rank(error) > _failure_rank(seen):
+                self.failed[module_id] = error
+            if isinstance(error, SignalAuthorityRevoked):
+                self.halt("a Signal authority revocation was reported")
+            elif _failure_rank(error) == _RANK_STOP:
+                self.halt("the run's budget was stopped")
             self._changed.notify_all()
 
-    def stop_after(self, module_id: str | None) -> None:
-        """No module after ``module_id`` in the plan (after none: no module at all) can be
-        accepted in this launch. ``module_id`` itself failed or was not accepted; with none
-        the whole launch is stopped (an interrupt, or its end), which is no module's failure."""
+    def halt(self, reason: str) -> None:
+        """Every module in flight is refused its next call: the launch's end or an interrupt, an
+        observer's stop, a budget stop or a revocation. The first reason is kept."""
         with self._changed:
-            place = -1 if module_id is None else self._index[module_id]
-            if module_id is not None:
-                self._refused = min(self._refused, place)
-            self._stopped = min(self._stopped, place)
+            if self._halt is None:
+                self._halt = reason
             self._changed.notify_all()
-
-    def hold_after(self, module_id: str) -> None:
-        """An observer stopped the run at ``module_id``, which is accepted: a module after it may
-        still be accepted on the call it has out, and sends no other."""
-        with self._changed:
-            self._held = min(self._held, self._index[module_id])
 
     def proceed(self, module_id: str) -> None:
-        place = self._index[module_id]
-        if self._refused < place:
-            raise ModuleHalted(
-                f"cpos_halted: {module_id}: a module before it in the plan was not accepted"
-            )
-        if self._stopped < place:
-            raise ModuleHalted(
-                f"cpos_halted: {module_id}: the launch was stopped before its next call"
-            )
-        if self._held < place:
-            raise ModuleHalted(
-                f"cpos_halted: {module_id}: the run was stopped for review before its next call"
-            )
+        # No lock, on purpose (see ``HandoffExecutor._last_look``): one read of the reason.
+        if (reason := self._halt) is not None:
+            raise ModuleHalted(f"cpos_halted: {module_id}: {reason}")
 
 
 class _Threads:
@@ -1145,14 +1140,17 @@ _Flights = dict[str, tuple[HandoffTask, "Future[tuple[bytes, str]]"]]
 class _ModuleLoop:
     """The module loop of ``run_handoffs``: dispatch each module, retain and check its answer,
     accept it. ``run(1)`` is the serial loop. ``run(width)`` keeps up to ``width`` modules in
-    flight, by one rule: modules start in plan order, each when every producer it is sent is
-    accepted and a slot is free; and modules are accepted in plan order. What a module is sent
-    (its producers' handoffs) is therefore the serial loop's, whichever module finishes first, and
-    so are its request fingerprint, attempts, feedback and accepted bytes, and the order of the
-    starts and acceptances in the event log. What its check may read (rule R3, ``check_reads``)
-    is the handoffs of its upstream chain alone, at every width; a check never waits, and a module
-    after one that failed may pass its check but is never accepted. CP-8 is sent every other
-    module, so it still runs last and alone."""
+    flight (None: no limit), by one rule: a module starts when every module it reads from is
+    accepted, plan order deciding among the ready ones, and is accepted the moment its own checks
+    pass, whatever else is running. What a module is sent (its producers' handoffs) is therefore
+    the serial loop's, and so are its request fingerprint, attempts, feedback and accepted bytes;
+    the order of starts and acceptances in the event log is not. After a plain failure nothing
+    new starts, and the modules already running finish and are accepted. An interrupt, an
+    observer's stop, a budget stop and a Signal authority revocation halt everything in flight
+    at its next call. What its check may read (rule R3, ``check_reads``) is the handoffs of its
+    upstream chain alone, at every width; a check never waits. CP-8 reads every other module,
+    so it still runs last and alone. The failure raised is a revocation, then the module whose
+    own call stopped the ledger, then the earliest plain failure in plan order (``_cause``)."""
 
     request: HandoffPlan
     directory: Path
@@ -1173,16 +1171,30 @@ class _ModuleLoop:
     signal_root: Path | None = None
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
-    admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)
+    admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)  # accepted only
+    # what each module has admitted while it ran, accepted or not, only ever grown
+    in_flight_admitted: dict[str, AdmittedSignalSet] = field(default_factory=dict)
+    # a leaf lock: nothing else is taken while it is held
     _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     changes: HandoffInput | None = None  # CP-8's comparison pack, once built
     not_produced: str | None = None  # why CP-8 was planned and not produced
     flights: _Flights = field(default_factory=dict)  # each module started beside others
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
+    observer_stopped: bool = False  # on_handoff raised: nothing more is announced
 
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
         with self._admitted_lock:
             self.admitted_by_module[module_id] = admitted
+
+    def _record_in_flight(self, module_id: str, admitted: AdmittedSignalSet) -> None:
+        with self._admitted_lock:
+            self.in_flight_admitted[module_id] = self.in_flight_admitted.get(
+                module_id, AdmittedSignalSet()
+            ).union(admitted)
+
+    def _admitted_while_running(self, module_id: str) -> AdmittedSignalSet:
+        with self._admitted_lock:
+            return self.in_flight_admitted.get(module_id, AdmittedSignalSet())
 
     def _transitive_producers(self, module_id: str) -> set[str]:
         return transitive_producers(self.producers, module_id)
@@ -1268,8 +1280,12 @@ class _ModuleLoop:
     def affected_modules_on_revocation(self) -> set[str]:
         with self._admitted_lock:
             snap = dict(self.admitted_by_module)
+            running = dict(self.in_flight_admitted)
         direct = {m for m, e in self.failures.items() if isinstance(e, SignalAuthorityRevoked)}
-        for mod, admitted in snap.items():
+        # what each accepted module recorded, what every started module was sent, and what each
+        # admitted while it ran
+        sent = [(m, task.admitted_signal) for m, (task, _) in self.flights.items()]
+        for mod, admitted in [*snap.items(), *sent, *running.items()]:
             if admitted.items:
                 try:
                     verify_admitted_signal(admitted, self.signal_authority_verifier)
@@ -1277,14 +1293,15 @@ class _ModuleLoop:
                     direct.add(mod)
         self._check_historical_revocation(direct)
         if not direct:
-            direct = {mod for mod, admitted in snap.items() if admitted.items}
+            everything = [*snap.items(), *sent, *running.items()]
+            direct = {mod for mod, admitted in everything if admitted.items}
         return {
             mod
             for mod in self.ordered
             if mod in direct or (self._transitive_producers(mod) & direct)
         }
 
-    def run(self, width: int) -> None:
+    def run(self, width: int | None) -> None:
         from deploy_workflow.model.handoff import HandoffExecutor
 
         if "CP-8" in self.ordered and self.request.prior is not None:
@@ -1294,7 +1311,8 @@ class _ModuleLoop:
         if self.events is not None:
             # A launch boundary for the readers of the log (``run_events.progress``): what an
             # earlier, killed launch left running ended before this one started anything.
-            append_event(self.events, "launch_started", modules_at_once=width)
+            at_once = len(self.ordered) if width is None else width
+            append_event(self.events, "launch_started", modules_at_once=at_once)
         if width == 1:
             self._one_at_a_time()
         elif isinstance(self.execute, HandoffExecutor):
@@ -1374,17 +1392,15 @@ class _ModuleLoop:
             self.changes = HandoffInput(path="inputs/" + _sha(pack), sha256=_sha(pack))
             task_sources = {**module_sources(self.sources, module_id), PACK_NAME: pack}
         admitted = upstream_sig.union(view_res.admitted_signal) if view_res else upstream_sig
-        task_proceed = proceed
-        if admitted.items:
 
-            def _checked_proceed(
-                base: Callable[[], None] = proceed,
-                admitted: AdmittedSignalSet = admitted,
-            ) -> None:
-                base()
-                verify_admitted_signal(admitted, self.signal_authority_verifier)
+        def _checked_proceed() -> None:
+            # the module's own admitted set first, what it admitted while running included: a
+            # revoked module fails with the revocation, not with the halt it caused
+            own = admitted.union(self._admitted_while_running(module_id))
+            if own.items:
+                verify_admitted_signal(own, self.signal_authority_verifier)
+            proceed()
 
-            task_proceed = _checked_proceed
         task = HandoffTask(
             request.run,
             module_id,
@@ -1394,7 +1410,8 @@ class _ModuleLoop:
             1,
             (),
             accepted=accepted,
-            proceed=task_proceed,
+            proceed=_checked_proceed,
+            on_admitted_signal=partial(self._record_in_flight, module_id),
             admitted_signal=admitted,
             signal_authority_verifier=self.signal_authority_verifier,
             protected_prose=view_res.protected_prose if view_res else (),
@@ -1467,12 +1484,12 @@ class _ModuleLoop:
         if self.on_handoff is not None:
             self.on_handoff(task, raw)
 
-    def _in_flight(self, width: int) -> None:
-        """Up to ``width`` modules at once (the class's rule). Once a module in flight has
-        failed, nothing more starts: its thread reports the failure as it happens
+    def _in_flight(self, width: int | None) -> None:
+        """Up to ``width`` modules at once, None for no limit (the class's rule). Once a module
+        in flight has failed, nothing more starts: its thread reports the failure as it happens
         (``HandoffTask.failed``), before it drains its session. Modules already in flight end on
-        their own: the ones before the failed module are accepted as usual, the ones after it
-        halt at their next call (``ModuleHalted``) and are never accepted. Then one failure is
+        their own and are accepted, unless the failure is a revocation (``_Board.report``). A
+        budget stop halts the modules in flight as the other stops do. Then one failure is
         raised (``_cause``).
 
         An interrupt stops new work and joins the workers. A second interrupt ends the join
@@ -1483,10 +1500,10 @@ class _ModuleLoop:
         pool = _Threads()
         try:
             while True:
-                # Taken before landing: a module that finishes after this is still waited for,
-                # the wait returns at once and the next round lands it. Reading it after would
-                # leave it unlanded while the modules in flight are waited for (a check never
-                # waits: it reads its upstream chain, R3).
+                # Taken before landing: a module that finishes while ``_land`` runs, after
+                # ``_land`` passed it, is still waited for: the wait returns at once and the
+                # next round lands it. Read after, it would be missed and, with nothing else
+                # in flight, the loop would end with that module unaccepted.
                 flying = [future for _, future in self.flights.values() if not future.done()]
                 self._land(board)
                 started = set(self.flights)
@@ -1497,7 +1514,7 @@ class _ModuleLoop:
                 wait(flying, return_when=FIRST_COMPLETED)
         finally:
             # Also on an interrupt of this thread: no module in flight makes another call.
-            board.stop_after(None)
+            board.halt("the launch was stopped before its next call")
             pool.join()
         if self.failures:
             raise self._cause()
@@ -1505,24 +1522,25 @@ class _ModuleLoop:
             raise ValueError("cpos_plan: a module was left with a producer that is not before it")
 
     def _cause(self) -> Exception:
-        """The failure the launch raises, the others noted on it: that of the earliest failed
-        module in the plan, as the serial loop would have met it first. A module the budget
-        refused only because the run was already stopped (another module's unknown charge or
-        overrun) is not the cause while the module whose call stopped the run is among the
-        failed: the run's recorded reason is the stop itself, a cap or an overrun as ``budget``,
-        at any width."""
+        """The failure the launch raises, the others noted on it: a revocation; else the module
+        whose own call stopped the ledger (``LedgerStop``, ``OverrunStop``), whose reason the
+        run records as the stop itself, at any width; else the earliest failed module in the
+        plan, as the serial loop would have met it first, leaving out a module the budget refused
+        only because the run was already stopped by another's call. The earliest of each group."""
         for module_id, (_, future) in self.flights.items():
-            # what the module's run raised in the end, not what it reported on the way
+            # what the module's run raised in the end, not what it reported on the way: it
+            # carries the notes of its teardown, and never makes the failure less grave
             raised = future.exception() if future.done() else None
-            if module_id in self.failures and isinstance(raised, Exception):
-                self.failures[module_id] = (
-                    self.failures[module_id] if isinstance(raised, ModuleHalted) else raised
-                )
+            if (
+                module_id in self.failures
+                and isinstance(raised, Exception)
+                and not isinstance(raised, ModuleHalted)
+                and _failure_rank(raised) >= _failure_rank(self.failures[module_id])
+            ):
+                self.failures[module_id] = raised
         failed = [m for m in self.ordered if m in self.failures]
-        sig_failed = [m for m in failed if isinstance(self.failures[m], SignalAuthorityRevoked)]
-        causes = sig_failed or (
-            [m for m in failed if not _stopped_by_another(self.failures[m])] or failed
-        )
+        gravest = max((_failure_rank(self.failures[m]) for m in failed), default=0)
+        causes = [m for m in failed if _failure_rank(self.failures[m]) == gravest]
         cause = self.failures[causes[0]]
         for module_id in failed:
             if module_id != causes[0]:
@@ -1540,22 +1558,24 @@ class _ModuleLoop:
             if isinstance(raised, ModuleHalted) and getattr(raised, "__notes__", None):
                 yield module_id, raised
 
-    def _take_off(self, board: _Board, pool: _Threads, width: int) -> None:
-        """Start the modules not yet started, in plan order, while a slot is free and the next
-        one's producers are all accepted. Nothing starts once a module has failed, or once CP-8
-        is known not to be produced. The board is held for the whole decision, the failures read
-        again before each start: a failure a module's thread reports is either read here before
-        the start, or reported after the module was started. A module refused before its call
-        fails the run."""
+    def _take_off(self, board: _Board, pool: _Threads, width: int | None) -> None:
+        """Start the modules not yet started, in plan order, while a slot is free and the
+        module's producers are all accepted; one whose producers are not is passed over. Nothing
+        starts once a module has failed, or once CP-8 is known not to be produced. The board is
+        held for the whole decision, the failures read again before each start: a failure a
+        module's thread reports is either read here before the start, or reported after the
+        module was started. A module refused before its call fails the run."""
         with board:
             self._start(board, pool, width)
 
-    def _has_slot(self, width: int) -> bool:
-        """Room for one more module: the unfinished ones stay under the width. Cost does not
-        decide it; each call reserves under the cap on its own."""
-        return sum(not future.done() for _, future in self.flights.values()) < width
+    def _has_slot(self, width: int | None) -> bool:
+        """Room for one more module: the unfinished ones stay under the width (None: no limit).
+        Cost does not decide it; each call reserves under the cap on its own."""
+        return (
+            width is None or sum(not future.done() for _, future in self.flights.values()) < width
+        )
 
-    def _start(self, board: _Board, pool: _Threads, width: int) -> None:
+    def _start(self, board: _Board, pool: _Threads, width: int | None) -> None:
         """``_take_off`` with the board held."""
         for module_id in self.ordered:
             if module_id in self.flights:
@@ -1564,7 +1584,7 @@ class _ModuleLoop:
             if self.failures or self.not_produced is not None:
                 return
             if not self.producers[module_id] <= self.handoffs.keys():
-                return
+                continue
             if not self._has_slot(width):
                 return
             try:
@@ -1575,7 +1595,8 @@ class _ModuleLoop:
                 )
             except Exception as error:  # noqa: BLE001 -- kept, and raised when the others end
                 self.failures[module_id] = error
-                board.stop_after(module_id)
+                if isinstance(error, SignalAuthorityRevoked):
+                    board.halt("a Signal authority revocation was reported")
                 return
             if task is None:
                 return
@@ -1602,15 +1623,18 @@ class _ModuleLoop:
     def _note_failures(self, board: _Board) -> None:
         """Keep the failure of every module that has reported one, or finished with one, wherever
         it is in the plan: a failure is acted on when it happens, not when the modules before it
-        have been accepted, nor when the failed module's thread has finished cleaning up (its
-        report has already halted the modules after it, ``_Board.report``). A module that only
-        halted has not failed, and a CP-8 the run goes on without has not either
+        have been accepted, nor when the failed module's thread has finished cleaning up. A
+        module that only halted has not failed, and a CP-8 the run goes on without has not either
         (``_unaccepted``)."""
         for module_id, (_, future) in self.flights.items():
-            if module_id not in self.handoffs and module_id not in self.failures:
-                found = board.failed.get(module_id) or self._failure(module_id, future)
-                if found is not None:
-                    self.failures.setdefault(module_id, found)
+            seen = self.failures.get(module_id)
+            if module_id in self.handoffs:
+                continue
+            reported = [board.failed.get(module_id), self._failure(module_id, future)]
+            found = [e for e in reported if e is not None]
+            pick = max(found, key=_failure_rank, default=None)  # the first of the gravest
+            if pick is not None and (seen is None or _failure_rank(pick) > _failure_rank(seen)):
+                self.failures[module_id] = pick
 
     def _failure(self, module_id: str, future: Future[tuple[bytes, str]]) -> Exception | None:
         found = future.exception() if future.done() else None
@@ -1621,47 +1645,62 @@ class _ModuleLoop:
         return None if self._unaccepted(module_id, found) else found
 
     def _land(self, board: _Board) -> None:
-        """Accept, in plan order, each finished module that every module before it has been
-        accepted ahead of. A module that finished after a failed one is not accepted: its retained
-        answer waits for a relaunch.
+        """Accept each finished module that returned an answer, in plan order among those
+        finished: an unfinished earlier module does not hold it back, and one that ended with an
+        error is not accepted and blocks nobody. The failures are read, and a revocation looked
+        for among them, immediately before each acceptance: once there is one nothing more is
+        accepted or announced.
 
-        An observer that stops the run at an accepted module (``on_handoff`` raising: an evidence
-        review) is a failure that leaves that module accepted. Nothing more starts and nothing
-        more is announced. A module still in flight sends no new call (``_Board.hold_after``),
-        but it is not cut off from the call it has out: when that call's answer is accepted, the
-        answer is retained and put on the board, so the
-        relaunch reuses it, as it resumes one at a time. A module that needed another call is
-        halted, and waits for the relaunch like a module halted by a failure."""
-        self._note_failures(board)
-        quiet = False
+        An observer that stops the run (``on_handoff`` raising: an evidence review) is a failure
+        that leaves its module accepted. Nothing more starts, nothing more is announced, and
+        every module in flight sends no new call, but is not cut off from the call it has out:
+        when that call's answer comes, it is put on the board and retained, so the relaunch reuses
+        it, as it resumes one at a time. A module that needed another call is halted, and waits
+        for the relaunch."""
+        with board:
+            self._note_failures(board)
         for module_id in self.ordered:
-            if module_id in self.handoffs:
-                quiet = quiet or module_id in self.failures  # the observer stopped the run here
-                continue
             flight = self.flights.get(module_id)
-            if flight is None or not flight[1].done():
-                break
+            if module_id in self.handoffs or flight is None or not flight[1].done():
+                continue
             task, future = flight
             if future.exception() is not None:
-                # It ended without an answer (failed, or halted for a review): it will not be
-                # accepted in this launch, so no module after it is accepted (it halts at its
-                # next call; a check never waits, it reads its upstream chain).
-                board.stop_after(module_id)
-                break
+                continue
             raw, path = future.result()
-            board.accept(module_id, raw)
-            if not quiet:
-                quiet = not self._announced(board, task, raw, path)
+            with board:  # no report between the look at the failures and the acceptance
+                self._note_failures(board)
+                if any(isinstance(e, SignalAuthorityRevoked) for e in self.failures.values()):
+                    return
+                board.accept(module_id, raw)
+            if not self.observer_stopped:
+                self._announced(board, task, raw, path)
 
-    def _announced(self, board: _Board, task: HandoffTask, raw: bytes, path: str) -> bool:
-        """Record the acceptance and tell the observer; False when the observer stopped the run."""
+    def _announced(self, board: _Board, task: HandoffTask, raw: bytes, path: str) -> None:
+        """Record the acceptance and tell the observer. An observer that raises stops the run:
+        the module stays accepted, the failure is kept and every module in flight is halted at
+        its next call."""
         try:
             self._accept(task, raw, path)
         except Exception as error:  # noqa: BLE001 -- kept, and raised when the others end
             self.failures[task.module_id] = error
-            board.hold_after(task.module_id)
-            return False
-        return True
+            self.observer_stopped = True
+            board.halt("the run was stopped for review before its next call")
+
+
+_RANK_REVOKED, _RANK_STOP = 3, 2
+
+
+def _failure_rank(error: Exception) -> int:
+    """How grave a module's failure is for the one the launch raises (R7): a revocation, then a
+    call that stopped the ledger, then any other failure, then a refusal that only followed
+    another module's stop."""
+    from deploy_workflow.model.handoff import LedgerStop  # handoff imports this module
+
+    if isinstance(error, SignalAuthorityRevoked):
+        return _RANK_REVOKED
+    if isinstance(error, (LedgerStop, OverrunStop)):
+        return _RANK_STOP
+    return 0 if _stopped_by_another(error) else 1
 
 
 def _stopped_by_another(error: Exception) -> bool:
@@ -1902,7 +1941,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     check: Callable[[HandoffTask, bytes], tuple[str, ...]],
     on_handoff: Callable[[HandoffTask, bytes], None] | None = None,
     events: Path | None = None,
-    width: int = 1,
+    width: int | None = 1,
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     signal_root: Path | None = None,
     _locked: bool = False,
@@ -1927,10 +1966,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     Their declared consumed inputs bound reuse planning; a checked published case
     does not trigger a new analytical build merely to satisfy a native producer.
     ``width`` is how many modules may be in flight at once (``_ModuleLoop``): one is the
-    serial loop; more needs an ``execute`` that may be called from several threads.
+    serial loop, None no limit; more needs an ``execute`` that may be called from several threads.
     """
-    if not 1 <= width <= MAX_MODULE_WIDTH:
-        raise ValueError(f"cpos_width: between 1 and {MAX_MODULE_WIDTH} modules at once")
+    _check_width(width)
     workflow_raw = manifest.read_bytes()
     request = HandoffPlan.model_validate_json(workflow_raw)
     if request.rv_snapshot_pins:
@@ -2219,7 +2257,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             )
             + "; not full pathway/native acceptance",
             "provider_cap_usd": str(request.provider_cap_usd) if live else 0,
-            "modules": selected,
+            "modules": {m: selected[m] for m in ordered if m in selected},
             "module_execution": _module_execution(ordered, retained, request),
             "cp_model_published": request.model is not None,
             "cp_forecast_published": forecast,
@@ -2808,7 +2846,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     web_lookup: str = "default",
     web_hosts: Sequence[str] = (),
     lookup_cutoff: date | None = None,
-    module_width: int = 1,
+    module_width: int | None = 1,
     signal_root: Path | None = None,
     prior_workspace: Path | None = None,
 ) -> Path:
@@ -2850,8 +2888,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     legacy_origins = TypeAdapter(dict[str, LegacySignalOrigin]).validate_json(raw_legacy_origins)
     directory.mkdir(parents=True, exist_ok=True)
     with _single_writer(directory):
-        if not 1 <= module_width <= MAX_MODULE_WIDTH:
-            raise ValueError(f"cpos_width: between 1 and {MAX_MODULE_WIDTH} modules at once")
+        _check_width(module_width)
         lookup = settled_web_lookup(
             web_lookup,
             list(request.instructions),
