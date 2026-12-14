@@ -190,6 +190,19 @@
 [data-bento-expandable] > [id^="module-slot-"] > .cs-report-tile:first-child > :first-child {
   @apply pr-10;
 }
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > :not(button),
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > :not(button) {
+  min-width: 0;
+  max-width: 100%;
+}
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > .min-w-48,
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > .min-w-48 {
+  flex-basis: min(12rem, 100%);
+}
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > div:not(:first-child),
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > div:not(:first-child) {
+  flex-wrap: wrap;
+}
 
 /* Pair the narrative tiles only when each has room for the full contrary heading. */
 .cs-bento:has(> .cs-mod-findings-pair) {

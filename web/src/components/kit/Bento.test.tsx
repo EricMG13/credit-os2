@@ -33,16 +33,19 @@ it("aligns bento cards to the start of each row so short cards do not stretch", 
 it("keeps chart headers level and reserves the corner only for expandable cards", () => {
   const { container } = render(
     <BentoGrid>
-      <BentoCard size="chart" title="Rate sensitivity" expandable>
-        <div id="module-slot-rate-sensitivity">
+      <BentoCard size="chart" title="Yield against maturity" expandable>
+        <div id="module-slot-yield-against-maturity">
           <section className="cs-report-tile">
-            <div>
-              <h3>Rate sensitivity</h3>
-              <button type="button">Figure</button>
-              <button type="button">Table</button>
-              <button type="button">View source</button>
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+              <div className="flex min-w-48 flex-1 flex-col gap-1">
+                <h3>Yield against maturity</h3>
+              </div>
+              <div className="ml-auto flex flex-none items-center gap-2">
+                <button type="button">Figure</button>
+                <button type="button">View source</button>
+              </div>
             </div>
-            <p>Rate ladder</p>
+            <p>Yield scatter</p>
           </section>
         </div>
       </BentoCard>
@@ -51,8 +54,7 @@ it("keeps chart headers level and reserves the corner only for expandable cards"
       </BentoCard>
     </BentoGrid>,
   );
-
-  const chart = screen.getByRole("region", { name: "Rate sensitivity" });
+  const chart = screen.getByRole("region", { name: "Yield against maturity" });
   const list = screen.getByRole("region", { name: "Floating-rate debt" });
   for (const card of [chart, list]) {
     expect(card).toHaveClass("p-4");
@@ -60,19 +62,29 @@ it("keeps chart headers level and reserves the corner only for expandable cards"
   }
   expect(chart).toHaveAttribute("data-bento-expandable");
   expect(list).not.toHaveAttribute("data-bento-expandable");
-  expect(screen.getByRole("button", { name: "Expand Rate sensitivity" })).toHaveClass(
-    "top-4",
-    "right-4",
-  );
+  const expand = screen.getByRole("button", { name: "Expand Yield against maturity" });
+  expect(expand).toHaveClass("top-4", "right-4");
   const css = readFileSync(
     path.resolve(import.meta.dirname, "../../styles/clean-sheet-report.css"),
     "utf8",
   );
+  const titleWrap = screen.getByRole("heading", { name: "Yield against maturity" }).parentElement;
+  const headerRow = titleWrap?.parentElement;
+  const controlsWrap = headerRow?.lastElementChild;
+  if (!titleWrap || !headerRow || !controlsWrap) throw new Error("Missing expandable header parts");
   const clearance = css.match(/^\[data-bento-expandable\][^{]+(?=\{\s*@apply pr-10;)/m)?.[0];
   expect(clearance).toBeDefined();
-  expect([...container.querySelectorAll(clearance ?? "")]).toEqual([
-    screen.getByRole("heading", { name: "Rate sensitivity" }).parentElement,
-  ]);
+  expect([...container.querySelectorAll(clearance ?? "")]).toEqual([headerRow]);
+  const rules = css.match(/^\[data-bento-expandable\][^{]+\{(?![^{}]*@apply)[^{}]+\}/gm) ?? [];
+  const style = document.createElement("style");
+  style.textContent = `.min-w-48 { min-width: 12rem; }\n${rules.join("\n")}`;
+  container.appendChild(style);
+  const titleStyle = getComputedStyle(titleWrap);
+  const controlsStyle = getComputedStyle(controlsWrap);
+  expect([titleStyle.minWidth, titleStyle.maxWidth]).toEqual(["0", "100%"]);
+  expect([controlsStyle.minWidth, controlsStyle.flexWrap]).toEqual(["0", "wrap"]);
+  const basis = css.match(/^\[data-bento-expandable\][^{]+(?=\{\s*flex-basis: min\(12rem)/m)?.[0];
+  expect(basis ? [...container.querySelectorAll(basis)] : []).toEqual([titleWrap]);
 });
 
 it("pairs list, chart and explicit six-column cards at the desktop breakpoint", () => {
