@@ -1815,6 +1815,22 @@ def designate_published_outputs(
         run["publicationVerified"] = bool(digests) and resolved == digests.keys()
 
 
+def attach_module_notes(runs: dict[str, Any], manifests: Manifests) -> None:
+    """Put a delivered module's `auditMarker` and `compactionLine` (library_index.module_notes) on
+    its `runs[key].modules[id]`, read from the view.json of the delivery that produced the output
+    the run shows for that module (its `default`, `<run>/deliveries/<id>/<file>`). A module whose
+    shown output is not in a delivery, or whose delivery view cannot be read, states nothing, and
+    gains no key."""
+    for run in runs.values():
+        for module_id, module in run["modules"].items():
+            parts = PurePosixPath(module["default"] or "").parts
+            if len(parts) < 4 or parts[0] != run["folder"] or parts[1] != "deliveries":
+                continue
+            manifest = manifests.get(f"runs/{run['folder']}/deliveries/{parts[2]}")
+            if isinstance(manifest, tuple) and isinstance(manifest[1], dict):
+                module |= (manifest[1].get("moduleNotes") or {}).get(module_id) or {}
+
+
 def workspace_store(
     root: str | Path,
     catalogue: dict[str, Any],
@@ -1863,6 +1879,7 @@ def workspace_store(
         root, catalogue, WorkspaceReads(outputs, keys, runs, manifests)
     )
     found += unread
+    attach_module_notes(runs, manifests)
     held = EvidenceReads(root, outputs, {h: p[0] for h, p in handoffs.parsed.items()}, models)
     for key, run in runs.items():
         run["evidence"] = run_evidence(key, run, held, found)
