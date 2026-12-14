@@ -19,7 +19,7 @@ import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-pr
 import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
-import { PARALLEL_RUN_ID, parallelRun } from "./parallel-run-fixture.mjs";
+import { PARALLEL_RUN_ID, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -648,17 +648,12 @@ async function checkRecord(report, page, channel) {
 }
 
 // AK-20: a run that may run every module at once shows four modules running, two finished and the
-// rest waiting, read from the rendered pipeline (not the fixture).
-async function checkParallelRun(context, endpoint, channel) {
+// rest waiting, read from the rendered pipeline. The run's record and log are on disk and the service answers.
+async function checkParallelRun(context, endpoint, workspace, channel) {
+  await writeParallelRun(workspace, process.pid);
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   try {
-    await page.route(
-      (url) =>
-        url.origin === new URL(endpoint).origin &&
-        url.pathname === `/connected/activity/${PARALLEL_RUN_ID}`,
-      (route) => route.fulfill({ json: parallelRun() }),
-    );
     await page.goto(new URL(`/run/${PARALLEL_RUN_ID}`, endpoint).href);
     const pipeline = page.getByRole("list", { name: "Modules in this run", exact: true });
     await pipeline.waitFor();
@@ -2161,6 +2156,7 @@ async function checkPublishedRun({
   endpoint,
   run,
   publicationRequests,
+  workspace,
   channel,
 }) {
   // Redo spec §5: the download link is in Audit's Handoffs table.
@@ -2188,7 +2184,7 @@ async function checkPublishedRun({
     maxRedirects: 0,
   });
   await checkChangesTrace(context, endpoint, run);
-  await checkParallelRun(context, endpoint, channel);
+  await checkParallelRun(context, endpoint, workspace, channel);
   await checkCompactLibrary(page, endpoint, run);
   await checkLibrarySearch(context, endpoint);
   assert.ok(publicationRequests.includes("/connected/library"));
@@ -2351,6 +2347,7 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
     endpoint: service.endpoint,
     run,
     publicationRequests,
+    workspace,
     channel,
   });
   await page.screenshot({
