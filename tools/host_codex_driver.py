@@ -1715,7 +1715,8 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     options, _ = parser.parse_known_args(command)
     if options.config != ["host"] or options.live:
         raise ValueError("the driver requires a --config host launcher and refuses --live")
-    if "CP-8" in (*options.modules, *options.approved_preset_modules) or any(prior != "none" for prior in options.prior):
+    named = (*options.modules, *options.approved_preset_modules)
+    if "CP-8" in named or any(prior != "none" for prior in options.prior):
         raise ValueError(CP8_REFUSAL)
     return options
 
