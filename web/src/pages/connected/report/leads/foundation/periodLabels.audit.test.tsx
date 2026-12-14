@@ -28,7 +28,7 @@ describe("Financial foundation on the accepted handoff", () => {
       "FY24 earnings",
       "FY24 gross debt",
       "Change, FY23 → FY24",
-      "Cash conversion · $m, FY24; FY23 beneath",
+      "$m, FY24; FY23 beneath",
       "FY24 level",
       "Net debt, $m · FY23 → FY24",
       "Segments · $m, FY24",

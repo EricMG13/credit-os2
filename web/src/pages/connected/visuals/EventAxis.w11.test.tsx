@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { EventAxis } from "./EventAxis";
 import type { EventRecord } from "./EventLane";
@@ -49,12 +49,35 @@ function labelExtent(button: HTMLElement, plotPx: number) {
     return { side, left: right - maxWidth, right };
   }
   if (side === "below") {
-    const left = startPx + Number.parseFloat(label?.style.marginLeft ?? "0");
+    const left = startPx + Number.parseFloat(label?.style.marginLeft || "0");
     return { side, left, right: left + maxWidth };
   }
   const left = startPx + 22 + 6;
   return { side, left, right: left + maxWidth };
 }
+
+const SWAPS_MATURE = "2026-09-30 USD 2,000m swaps mature";
+it.each<[number, ...string[]]>([
+  [340, "2024-07-12 Receivables facility capacity increased from USD 450 million"],
+  [360, "2023-03-31 Live year-end swaps and cap became effective", SWAPS_MATURE],
+  [360, "2023-03-31 Swaps entered", SWAPS_MATURE],
+  [360, "2023-03-31 First event", "2024-09-30 As-of day update", "2026-03-31 Final maturity"],
+])("keeps day labels readable and clear of As of at %ipx", (plotPx, ...specs) => {
+  setupPlot(plotPx);
+  const events = specs.map((s, i) => mark(i, s.slice(0, 10), s.slice(11)));
+  const asOf = { time: at("2024-09-30"), text: "2024-09-30" };
+  const props = { events, asOf, minPlotPx: 0, rowId: String, onSelect: () => undefined };
+  const { container } = render(<EventAxis {...props} />);
+  const rule = container.querySelector<HTMLElement>("[data-as-of-rule]");
+  const ruleX = (Number.parseFloat(rule?.style.left ?? "") / 100) * plotPx;
+  for (const button of within(screen.getByTestId("event-axis")).getAllByRole("button")) {
+    const startPx = (Number.parseFloat(button.style.left) / 100) * plotPx;
+    const { left, right } = labelExtent(button, plotPx);
+    if (startPx <= ruleX) expect(right).toBeLessThanOrEqual(ruleX - 6);
+    else expect(left).toBeGreaterThanOrEqual(ruleX + 6);
+    expect(right - left).toBeGreaterThanOrEqual(140);
+  }
+});
 
 it("W-11: keeps truncated mark labels clear of the As-of rule instead of running through it", () => {
   const PLOT = 420;

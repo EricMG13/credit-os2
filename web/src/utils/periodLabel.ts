@@ -63,10 +63,15 @@ function datedLabel(end: End, kind: string, fiscalYearEnd?: string | null) {
 }
 
 function prefix(text: string) {
-  const found = [...text.matchAll(/\b(PF|PRO[ -]?FORMA|LTM|TTM|PYTD|YTD|NTM)(?![A-Z])/gi)];
-  return found
-    .map(([word]) =>
-      /^pro/i.test(word) ? "PF" : word.toUpperCase() === "TTM" ? "LTM" : word.toUpperCase(),
+  const re = /(?<![A-Z])(?:PF|PRO[ -]?FORMA|PRIOR[ -]+(?:LTM|TTM)|LTM|TTM|PYTD|YTD|NTM)(?![A-Z])/gi;
+  const hit = text.replace(/['’(),.:\s]+/g, " ").match(re) ?? [];
+  return hit
+    .map((w) =>
+      /^prior/i.test(w)
+        ? "Prior LTM"
+        : /^pro/i.test(w)
+          ? "PF"
+          : w.toUpperCase().replace(/^TTM$/, "LTM"),
     )
     .join(" ");
 }
@@ -108,7 +113,10 @@ function singleLabel(written: string, notation: PeriodNotation): string | null {
     (line, [words, short]) => line.replace(words, short),
     name,
   );
-  const parsed = parsePeriod(ISO_MONTH.test(dated) ? `${dated}-01` : dated);
+  const base = ISO_MONTH.test(dated) ? `${dated}-01` : dated;
+  const parsed =
+    parsePeriod(base) ??
+    parsePeriod(base.replace(/(?<![A-Z])prior[\s()-]+(?=(?:ltm|ttm)(?![A-Z]))/i, " "));
   if (!parsed?.end) return null;
   // Only a real day, not an ISO month expanded for parsing, can draw with day precision.
   const options = ISO_MONTH.test(dated) ? { ...notation, kind: undefined } : notation;

@@ -1,5 +1,6 @@
 import { createElement as h, Fragment, useCallback, useId, useState } from "react";
 import { ChartTable, type TableRowData } from "@/components/chart/ChartTable";
+import { Expanding } from "@/components/kit/Expanding";
 import { decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
@@ -180,11 +181,20 @@ function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
         : null;
     return h("li", { key }, distinct[i]?.label, " · ", distance || "on the line");
   });
-  const coefficients = fit && `Slope ${fit.slopeExact} · Intercept ${fit.interceptExact}`;
-  const badge = h("span", { className: "cs-cov-computed" }, "computed");
-  const traceTitle = <span>OLS fit Trace</span>;
-  const summary = fit && h("summary", null, badge, " ", fitCaption(fit), " · ", traceTitle);
-  const trace = h("details", null, summary, h("p", null, coefficients), h("ul", null, items));
+  const trace = fit && (
+    <Expanding
+      summary={
+        <>
+          <span className="cs-cov-computed">computed</span>
+          {` ${fitCaption(fit)} · `}
+          <span>OLS fit Trace</span>
+        </>
+      }
+    >
+      <p>{`Slope ${fit.slopeExact} · Intercept ${fit.interceptExact}`}</p>
+      <ul>{items}</ul>
+    </Expanding>
+  );
   const controls = { role: "group", "aria-label": "Chart presentation", className: "flex gap-1" };
   const button = (label: string, active: boolean) =>
     pillButton(label, { "aria-pressed": active === table, onClick: setTable.bind(null, active) });
