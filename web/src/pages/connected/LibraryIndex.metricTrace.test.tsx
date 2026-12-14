@@ -169,7 +169,9 @@ it("J4-001 loads a scoped snapshot only when a figure is traced, reads it once, 
   await waitFor(() => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
-  expect(screen.getByRole("button", { name: "Show sources for Net lev, Acme" })).toHaveFocus();
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Show sources for Net lev, Acme" })).toHaveFocus();
+  });
 });
 
 it("J4-001 states a missing source instead of linking a same-valued figure in another currency", async () => {
