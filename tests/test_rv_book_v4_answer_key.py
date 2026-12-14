@@ -10,10 +10,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rv_book_workbook import build_rv_book, v3_book, v4_book
+from rv_book_workbook import (
+    build_rv_book,
+    index_v4_sheet,
+    loans_v4_sheet,
+    v3_book,
+    v4_book,
+    write_sheets,
+)
 
 from deploy_workflow.market_file import MarketFileError
-from deploy_workflow.rv_book import RvBookRead, RvValue, assign_tranche_identities, read_rv_book
+from deploy_workflow.rv_book import (
+    RvBookRead,
+    RvValue,
+    assign_tranche_identities,
+    read_rv_book,
+)
 from deploy_workflow.rv_dimensions import row_ratings
 
 READ_AT = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
@@ -186,3 +198,103 @@ def test_ak_v8_other_currencies_are_listed_five_at_a_time_and_usd_is_any_case(
 def test_ak_v8_currency_is_read_as_written_and_blank_reads_as_usd(tmp_path: Path) -> None:
     rows = _read(tmp_path).tab("Loans").rows
     assert [rows[i].values["Currency"].value for i in (0, 4, 5)] == ["USD", "EUR", "USD"]
+
+
+def _read_index(tmp_path: Path, index: list[list[Any]], **loans_options: Any) -> RvBookRead:
+    sheets = {"Loans": loans_v4_sheet(**loans_options), "Index & Sector RV": index}
+    return read_rv_book(write_sheets(tmp_path / "rv_v4_index.xlsx", sheets), read_at=READ_AT)
+
+
+@pytest.mark.parametrize(
+    ("moodys", "sp", "expected"),
+    [(None, None, RvValue(None)), (None, "-", DASH), ("-", None, DASH), ("-", "-", DASH)],
+)
+def test_ak_v2_a_rating_with_no_text_in_either_half_is_empty_or_a_dash_token(
+    tmp_path: Path, moodys: str | None, sp: str | None, expected: RvValue
+) -> None:
+    edits = {1: {"Moody's Rating": moodys, "S&P Rating": sp}}
+    assert _read(tmp_path, edits=edits).tab("Loans").rows[0].values["Rating"] == expected
+
+
+@pytest.mark.parametrize(
+    ("currency", "count", "expected"),
+    [
+        ("EUR", 2, "Currency other than USD: Loans rows 6 (EUR), 7 (EUR)"),
+        (
+            "EUR",
+            5,
+            "Currency other than USD: Loans rows 6 (EUR), 7 (EUR), 8 (EUR), 9 (EUR), 10 (EUR)",
+        ),
+        ("-", 2, "Currency blank, read as USD: Loans rows 6, 7"),
+        ("-", 5, "Currency blank, read as USD: Loans rows 6, 7, 8, 9, 10"),
+    ],
+)
+def test_ak_v9_two_and_five_rows_are_all_named_with_no_more_suffix(
+    tmp_path: Path, currency: str, count: int, expected: str
+) -> None:
+    edits: dict[int, dict[str, Any]] = {0: {"Currency": "USD"}}
+    edits |= {n: {"Currency": currency} for n in range(1, count + 1)}
+    notices = _read(tmp_path, edits=edits).notices
+    assert [n for n in notices if n.startswith("Currency ")] == [expected]
+
+
+def test_ak_v7_two_zero_member_rows_give_one_notice_naming_both_in_sheet_order(
+    tmp_path: Path,
+) -> None:
+    index = index_v4_sheet()
+    index[7][4] = 0  # USD Leveraged Loan Index: Members 0
+    book = _read_index(tmp_path, index)
+    zero = [n for n in book.notices if n.startswith("Index rows not read")]
+    assert zero == ["Index rows not read (Members 0): USD Leveraged Loan Index, Other Utility"]
+    (block,) = book.tab("Index & Sector RV").index_statistics
+    assert [row["Index"].value for row in block.rows] == [
+        "Global Leveraged Loan Index",
+        "BBG US Leveraged Loan Index: Ba",
+        "No Id Index",
+    ]
+
+
+def test_ak_v7_text_left_of_an_index_table_does_not_keep_a_section_row(tmp_path: Path) -> None:
+    """The table starts at column E; column B holds text on the section rows and a blank column
+    separates it from the table, so it is outside the header's span."""
+    index = [[None, None, None, *row] if row else row for row in index_v4_sheet()]
+    for number, left in ((9, "Left text"), (11, "Other left"), (14, "Source left")):
+        index[number - 1][1] = left
+    (block,) = _read_index(tmp_path, index).tab("Index & Sector RV").index_statistics
+    assert [row["Index"].value for row in block.rows] == [
+        "Global Leveraged Loan Index",
+        "USD Leveraged Loan Index",
+        "BBG US Leveraged Loan Index: Ba",
+        "No Id Index",
+    ]
+
+
+@pytest.mark.parametrize("loans_have_currency", [True, False])
+def test_ak_v8_an_index_table_with_its_own_currency_header_is_read_as_written(
+    tmp_path: Path, loans_have_currency: bool
+) -> None:
+    index = index_v4_sheet()
+    index[5].append("Currency")
+    index[6].append("USD")
+    index[7].append("EUR")
+    drop = () if loans_have_currency else ("Currency",)
+    book = _read_index(tmp_path, index, drop=drop)
+    (block,) = book.tab("Index & Sector RV").index_statistics
+    assert [block.rows[i]["Currency"].value for i in (0, 1)] == ["USD", "EUR"]
+    assert block.headers["Currency"] == "Currency"
+    notices = [n for n in book.notices if n.startswith("Currency:")]
+    loans_notice = (
+        "Currency: USD for every row of Loans "
+        "(ruled for the whole book; that sheet has no Currency column)"
+    )
+    assert notices == ([] if loans_have_currency else [loans_notice])
+
+
+def test_a_read_loans_tab_carries_the_read_time_and_an_index_only_tab_none(
+    tmp_path: Path,
+) -> None:
+    """`TabRead.rows_read_at` is the read the rows came from: an index-only tab has no rows."""
+    book = _read(tmp_path)
+    assert book.read_at == READ_AT
+    assert book.tab("Loans").rows_read_at == READ_AT
+    assert book.tab("Index & Sector RV").rows_read_at is None
