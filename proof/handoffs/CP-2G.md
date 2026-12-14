@@ -40,6 +40,18 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | MATERIAL | 0 |
 | MINOR | 1 |
 
+### T2H.1 - Source and identity gate
+
+| Source ID | Upstream module/run/period | Status | Locator | Limitation |
+| --- | --- | --- | --- | --- |
+| CP-1 | Financial foundation, same synthetic run, FY2025 | Available | CP-1, Base operands | Proof case only |
+
+### T2H.2 - Historical-to-base bridge
+
+| Metric | Historical actual | LTM/base | Adjustment | Basis | Evidence ID |
+| --- | --- | --- | --- | --- | --- |
+| Revenue | Not supplied: no FY2025 actual is stated | 1,000 (FY2025) | Not supplied: no bridge from actual to base is documented | FY2025 base operand in the synthetic case | CP-1, Base operands |
+
 ### T2H.3 - Register
 
 | Item | Value |
@@ -75,6 +87,12 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | Item | Value |
 | --- | --- |
 | Observed | Not supplied: nothing to report |
+
+### T2H.9 - Gaps and conflicts
+
+| Item | Conflict/gap | Affected case/period | Model impact | Required evidence |
+| --- | --- | --- | --- | --- |
+| Business-unit revenue | No business-unit revenue forecast in the proof case | Reference and downside, FY2026E–FY2028E | Only consolidated revenue can be shown | Revenue forecast by business unit |
 
 ### Forecast inputs (machine-readable)
 
