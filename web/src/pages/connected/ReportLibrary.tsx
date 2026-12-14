@@ -1,9 +1,11 @@
+import { motion } from "motion/react";
 import {
   lazy,
   memo,
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,6 +16,7 @@ import {
 } from "react";
 import { Callout } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
+import { SPRING } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 import { periodLabel } from "@/utils/periodLabel";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
@@ -335,10 +338,11 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
 }
 
 const TAB =
-  "inline-flex h-10 max-[480px]:min-h-11 items-center border-b-2 px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition-colors duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
+  "relative inline-flex h-10 max-[480px]:min-h-11 items-center border-b-2 border-transparent px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition-colors duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
 
 /** The report's sections as underlined page tabs; the current one carries the action underline. */
 function ReportNav({ tab }: { tab: Tab }) {
+  const markerId = useId();
   return (
     // Opening Forecast moves focus to the section control, so the wrapper takes the target id.
     <div
@@ -357,12 +361,21 @@ function ReportNav({ tab }: { tab: Tab }) {
             aria-current={key === tab ? "page" : undefined}
             className={cx(
               TAB,
-              key === tab
-                ? "border-pastel-blue-ink text-text-primary"
-                : "border-transparent text-text-secondary hover:text-text-primary",
+              key === tab ? "text-text-primary" : "text-text-secondary hover:text-text-primary",
             )}
           >
             {title}
+            {key === tab && (
+              <motion.div
+                aria-hidden="true"
+                data-motion
+                layoutId={markerId}
+                layoutDependency={tab}
+                initial={false}
+                transition={SPRING}
+                className="report-nav-marker"
+              />
+            )}
           </a>
         ))}
       </nav>

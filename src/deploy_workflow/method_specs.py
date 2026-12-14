@@ -17,6 +17,10 @@ from deploy_workflow.owners.cpos_launch_methods import (
     scope_section,
     trim_method,
 )
+from deploy_workflow.owners.cpos_launch_replacements import (
+    apply_replacements,
+    validate_archive_replacements,
+)
 
 __all__ = [
     "METHODS",
@@ -80,16 +84,23 @@ def method_text(
     pathway: str | None = None,
     phases: tuple[str, ...] = (),
     *,
+    reduced: bool = False,
     _sections_fn: Callable[..., list[tuple[str, str]]] | None = None,
 ) -> str:
     """The method block exactly as a module's instructions carry it: each selected section under
-    a heading that names it and the sha256 of its whole text, and, for a module in
-    `TRIMMED_METHODS`, without the block's repeats (`trim_method`)."""
-    block = "\n\n".join(
-        f"{method_heading(name, text)}\n{text}"
-        for name, text in _scoped_sections(module, pathway, phases, _sections_fn=_sections_fn)
-    )
-    return trim_method(block) if module in TRIMMED_METHODS else block
+    a heading that names it and the sha256 of its whole text. For modules in `TRIMMED_METHODS`,
+    check replacement counts before trimming and apply the edits to the trimmed block.
+    The issuer library may opt into trim-only comparison if the archived opening is absent."""
+    sections = _scoped_sections(module, pathway, phases, _sections_fn=_sections_fn)
+    block = "\n\n".join(f"{method_heading(name, text)}\n{text}" for name, text in sections)
+    if module not in TRIMMED_METHODS:
+        return block
+    if not sections or sections[0][0] != methods_for(module, pathway)[0]:
+        if reduced:
+            return trim_method(block)
+        raise ValueError(f"{module} ({pathway}): missing archived method opening")
+    validate_archive_replacements(module, block)
+    return apply_replacements(module, trim_method(block))
 
 
 def _sections(

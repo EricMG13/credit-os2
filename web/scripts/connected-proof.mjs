@@ -10,8 +10,10 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
+import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkNoReview, checkS7Review } from "./proof-s7-review.mjs";
+import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -92,13 +94,18 @@ const python = path.join(
   ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]),
 );
 const browserProofs = [];
+const s1Proofs = [];
 
 if (runAsScript)
   after(async () => {
-    if (browserProofs.length === 2) {
+    if (browserProofs.length === 2 && s1Proofs.length === 2) {
       await writeFile(
         path.join(artifacts, "proof.json"),
-        JSON.stringify({ ...provenance, browser_proofs: browserProofs }, null, 2) + "\n",
+        JSON.stringify(
+          { ...provenance, browser_proofs: browserProofs, s1_proofs: s1Proofs },
+          null,
+          2,
+        ) + "\n",
       );
     }
   });
@@ -2496,6 +2503,56 @@ for (const [channel, brand, envName] of browserCases) {
       console.log(`${brand} ${record.version} completed run ${record.run}`);
     },
   );
+  test(`${brand} S1 selection marker proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    let record;
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const { endpoint } = service;
+      const connectedAssets = observeConnectedAssets(
+        context,
+        endpoint,
+        retainedBuildManifest.built_bundles,
+      );
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(endpoint);
+      const setupChannel = `${channel}-s1-setup`;
+      const run = await submit(page, setupChannel);
+      await waitForFinishedRun(page, endpoint, workspace, setupChannel, run);
+      await page.close();
+      const s1 = await checkMotionS1(context, { endpoint, run, artifacts, channel });
+      guard.assertOffline();
+      record = {
+        ...provenance,
+        browser: brand,
+        version: browser.version(),
+        run,
+        connected_assets: await connectedAssets(),
+        s1,
+      };
+    } finally {
+      await resources.disposeAsync();
+    }
+    await writeFile(
+      path.join(artifacts, `${channel}-s1.json`),
+      JSON.stringify(record, null, 2) + "\n",
+    );
+    s1Proofs.push(record);
+  });
   test(`${brand} S3a expanding proof`, { timeout: 300000 }, async () => {
     const resources = new AsyncDisposableStack();
     try {
@@ -2555,6 +2612,67 @@ for (const [channel, brand, envName] of browserCases) {
     const rec = await checkS7Review(context, service.endpoint, run, `${artifacts}/${channel}`);
     guard.assertOffline();
     await writeFile(path.join(artifacts, `${channel}-s7.json`), JSON.stringify({ run, rec }));
+  });
+  test(`${brand} QA S8a status and call proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const variant = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coh-"),
+      );
+      resources.defer(() => rm(variant, { recursive: true, force: true }));
+      await writeS8aVariant(project, variant);
+      const previous = process.env.CREDIT_OS_PROOF_HANDOFFS;
+      resources.defer(() => {
+        if (previous === undefined) delete process.env.CREDIT_OS_PROOF_HANDOFFS;
+        else process.env.CREDIT_OS_PROOF_HANDOFFS = previous;
+      });
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const result = [];
+      for (const withheld of [false, true]) {
+        const workspace = await mkdtemp(
+          path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+        );
+        resources.defer(() => rm(workspace, { recursive: true, force: true }));
+        if (withheld) process.env.CREDIT_OS_PROOF_HANDOFFS = variant;
+        else delete process.env.CREDIT_OS_PROOF_HANDOFFS;
+        const service = await startService(workspace);
+        resources.defer(() => service.stop());
+        const context = await browser.newContext({ serviceWorkers: "block", deviceScaleFactor: 2 });
+        resources.defer(() => context.close());
+        const guard = await installOfflineGuard(context);
+        const page = await context.newPage();
+        page.setDefaultTimeout(15000);
+        await page.goto(service.endpoint);
+        const label = `${channel}-qa-s8a-${withheld ? "withheld" : "written"}`;
+        const run = await submit(page, label);
+        await waitForFinishedRun(page, service.endpoint, workspace, label, run);
+        await page.close();
+        result.push(
+          await checkCall({
+            context,
+            endpoint: service.endpoint,
+            workspace,
+            run,
+            artifacts,
+            channel,
+            variant: withheld,
+          }),
+        );
+        guard.assertOffline();
+      }
+      await writeRecord({
+        artifacts,
+        channel,
+        base: process.env.QA_PROOF_BASE ?? "",
+        browser,
+        result,
+      });
+    } finally {
+      await resources.disposeAsync();
+    }
   });
   test(`${brand} S16a cross-fade proof`, { timeout: 300000 }, () =>
     checkSignalS16a(() => launchBrowser(channel, envName), artifacts, channel),

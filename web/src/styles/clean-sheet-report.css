@@ -284,44 +284,22 @@ html[data-cs-drawer="true"] [role="dialog"] .gap-hatch {
   }
 }
 
-@supports (anchor-name: --a) {
-  .report-nav {
-    position: relative;
-  }
-  .report-nav > a[aria-current="page"] {
-    anchor-name: --report-tab;
-    border-bottom-color: transparent;
-  }
-  .report-nav::after {
-    content: "";
-    position: absolute;
-    position-anchor: --report-tab;
-    left: anchor(left);
-    right: anchor(right);
-    bottom: anchor(bottom);
-    height: 2px;
-    background: var(--color-pastel-blue-ink);
-    print-color-adjust: exact;
-    pointer-events: none;
-  }
-  @media (forced-colors: active) {
-    .report-nav::after {
-      background: CanvasText;
-      forced-color-adjust: none;
-    }
-  }
-  /* History tab: no current section */
-  .report-nav:not(:has(> a[aria-current="page"]))::after {
-    display: none;
-  }
+.report-nav-marker {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -2px;
+  height: 2px;
+  border-bottom: 2px solid var(--color-pastel-blue-ink);
+  pointer-events: none;
 }
-@media (prefers-reduced-motion: no-preference) {
-  @supports (anchor-name: --a) {
-    .report-nav::after {
-      transition-property: left, right, bottom;
-      transition-duration: 200ms;
-      transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
-    }
+@media (forced-colors: active) {
+  .report-nav > a {
+    border-bottom-color: Canvas;
+  }
+
+  .report-nav-marker {
+    border-color: Highlight;
+    forced-color-adjust: none;
   }
 }
 
