@@ -942,3 +942,10 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=motion-s1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=10 gates-first-pass=n
 - Rounds above 2 were owner-approved (D856, D864/D866, D875/D877, D880, D882, D883, D886), except D860 (key-defect coordinator ruling, counted conservatively).
 - Not verified: Safari and Firefox; real print-to-PDF; physical OS high-contrast themes (emulated print and forced colours only); VoiceOver; viewports below 1024 px (desktop only); native Claude /code-review (absent in Antigravity, D885); scratch recorder Medium parked for end batch; parked S1 Lows in end batch.
+
+## 2026-12-14 — Work-PC Performance Optimisations Doc (`docs/work-pc-performance-optimisations`, base `d6cdd383b`)
+- **Scope:** Added `docs/work-pc/WORK-PC-PERFORMANCE.md` (operational and engineering reference for `C:`-to-`X:` SMB storage boundaries, local release mirroring, and remaining HTTP/SQLite/Windows serving optimisations; not an owner ruling, zero runtime code changes) and indexed it in `docs/work-pc/README.md`.
+- **Reviews:** Batched docs review by `mx-feature` (`gemini/mx-feature/pro/pro`) verified all `main` symbols, SQLite journal modes, HTTP compression paths, relative links, and ruling alignment; all 7 findings (2M/4L/1I) resolved in round 1 and **APPROVED** (0H/0M/0L). Named review gap: cross-vendor docs review (Codex at subscription usage limit until Dec 20; Claude client unavailable; Fable excluded per `D-05`).
+- **Gates:** `git diff --check`, relative link check, `tools/quality_gate.py --base origin/main`, `tests/test_repo_rules.py`, and `tests/test_gitleaks_tracked.py` exit 0.
+- task=docs-work-pc-perf agent=mx-scaffold route=gemini/mx-scaffold/low/flash fix-rounds=1 gates-first-pass=y
+- **Not verified:** PR #717-only symbols (`library.db`, `library_store.py`, `_publisher_digest()`, `_method_digest()`, `publication_digest`) live on PR #717 rather than `d6cdd383b` (labelled `(PR #717)` in prose); Windows `robocopy`/SMB/AV/`PRAGMA mmap_size` host execution; cross-vendor docs review seat (named gap above).
