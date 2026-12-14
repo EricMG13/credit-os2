@@ -140,7 +140,7 @@ export function ScrollableTable({
       <div className="relative min-w-0">
         <div
           ref={wrapper}
-          data-statement-surface={statementSurface}
+          data-statement-surface={statementSurface || undefined}
           className={`relative overflow-x-auto ${className}`}
         >
           {children}

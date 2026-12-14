@@ -2,7 +2,7 @@ import {
   motion,
   MotionConfigContext,
   MotionGlobalConfig,
-  scroll,
+  scrollInfo,
   useMotionValue,
 } from "motion/react";
 import { useContext, useEffect, useRef, type RefObject } from "react";
@@ -15,12 +15,13 @@ function ProgressBar({ container }: ReadingProgressProps) {
   const track = useRef<HTMLDivElement>(null);
   const width = useMotionValue("0%");
   useEffect(() => {
+    if (typeof getComputedStyle !== "function") return;
     const main = track.current?.closest("main");
     const scrollableMain = main && /^(auto|scroll)$/.test(getComputedStyle(main).overflowY);
-    return scroll(
-      (progress, { y }) => {
+    return scrollInfo(
+      ({ y }) => {
         // Motion reports 100% on a non-scrolling surface. Leave the bar empty there.
-        width.set(y.scrollLength > 0 ? `${String(progress * 100)}%` : "0%");
+        width.set(y.scrollLength > 0 ? `${String(y.progress * 100)}%` : "0%");
       },
       {
         container: container?.current ?? (scrollableMain ? main : undefined),
