@@ -1,5 +1,6 @@
+import { motion } from "motion/react";
 import type { ComponentPropsWithRef, ReactNode } from "react";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useId } from "react";
 import type {
   TabListProps as AriaTabListProps,
   TabProps as AriaTabProps,
@@ -14,6 +15,7 @@ import {
   useSlottedContext,
 } from "react-aria-components";
 import { Badge } from "@/components/base/badges/badges";
+import { SPRING } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 
 type Orientation = "horizontal" | "vertical";
@@ -24,18 +26,24 @@ type VerticalTypes = "line";
 type TabTypeColors<T> = T extends "horizontal" ? HorizontalTypes : VerticalTypes;
 type TabType = HorizontalTypes | VerticalTypes;
 
-// Styles for different types of tab
-// The selected tab is told by its action colour and its 2px line. Hover changes the text colour
-// alone, to a darker neutral, so a hovered tab never reads as a second selected one (D-27).
+// The Motion marker draws the selected underline. Vertical tabs use their own border.
+// Hover changes only the text colour of an unselected tab (D-27).
 const getTabStyles = ({ isFocusVisible, isSelected, isHovered }: AriaTabRenderProps) => {
   const state = cx(
     isFocusVisible && "outline-2 -outline-offset-2",
-    isSelected && "border-fg-brand-primary_alt text-brand-secondary",
+    isSelected && "text-brand-secondary",
     isHovered && !isSelected && "text-secondary",
   );
   return {
-    underline: cx("rounded-none border-b-2 border-transparent outline-focus-ring", state),
-    line: cx("rounded-none border-l-2 border-transparent outline-focus-ring", state),
+    underline: cx(
+      "relative rounded-none border-b-2 border-b-transparent outline-focus-ring forced-colors:border-b-[Canvas]",
+      state,
+    ),
+    line: cx(
+      "rounded-none border-l-2 border-transparent outline-focus-ring",
+      state,
+      isSelected && "border-fg-brand-primary_alt",
+    ),
   };
 };
 
@@ -67,10 +75,11 @@ interface TabListComponentProps<K extends Orientation> extends AriaTabListProps<
   orientation?: K;
 }
 
-const TabListContext = createContext<{ size: keyof typeof sizes; type: TabType }>({
-  size: "sm",
-  type: "underline",
-});
+const TabListContext = createContext<{
+  size: keyof typeof sizes;
+  type: TabType;
+  markerId?: string;
+}>({ size: "sm", type: "underline" });
 
 export const TabList = <T extends Orientation>({
   size = "sm",
@@ -81,11 +90,12 @@ export const TabList = <T extends Orientation>({
   ...otherProps
 }: TabListComponentProps<T>) => {
   const context = useSlottedContext(TabsContext);
+  const markerId = useId();
 
   const orientation = orientationProp ?? context?.orientation ?? "horizontal";
 
   return (
-    <TabListContext.Provider value={{ size, type }}>
+    <TabListContext.Provider value={{ size, type, markerId }}>
       <AriaTabList
         {...otherProps}
         className={(state) =>
@@ -133,7 +143,7 @@ interface TabComponentProps extends Omit<AriaTabProps, "children"> {
 }
 
 export const Tab = ({ children, badge, className, ...otherProps }: TabComponentProps) => {
-  const { size, type } = useContext(TabListContext);
+  const { size, type, markerId } = useContext(TabListContext);
 
   return (
     <AriaTab
@@ -149,20 +159,35 @@ export const Tab = ({ children, badge, className, ...otherProps }: TabComponentP
         )
       }
     >
-      <span className={cx("flex items-center gap-1.5", type !== "line" && "px-0.5")}>
-        {children}
+      {({ isSelected }) => (
+        <>
+          <span className={cx("flex items-center gap-1.5", type !== "line" && "px-0.5")}>
+            {children}
 
-        {/* Badge */}
-        {badge && (
-          <Badge
-            size="sm"
-            color="gray"
-            className={cx("hidden transition-inherit-all md:flex", size === "sm" && "-my-px")}
-          >
-            {badge}
-          </Badge>
-        )}
-      </span>
+            {/* Badge */}
+            {badge && (
+              <Badge
+                size="sm"
+                color="gray"
+                className={cx("hidden transition-inherit-all md:flex", size === "sm" && "-my-px")}
+              >
+                {badge}
+              </Badge>
+            )}
+          </span>
+          {type === "underline" && isSelected && (
+            <motion.span
+              aria-hidden="true"
+              data-motion
+              layoutId={markerId}
+              layoutDependency={otherProps.id ?? isSelected}
+              initial={false}
+              transition={SPRING}
+              className="pointer-events-none absolute inset-x-0 -bottom-0.5 h-0.5 border-b-2 border-fg-brand-primary_alt forced-colors:border-[Highlight] forced-colors:[forced-color-adjust:none]"
+            />
+          )}
+        </>
+      )}
     </AriaTab>
   );
 };
