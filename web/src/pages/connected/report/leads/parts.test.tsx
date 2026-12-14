@@ -772,17 +772,17 @@ it("colours each edge type in columns: 2 px connector, its own arrowhead, a line
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(BOX);
   const { container } = render(mapTile(TYPED, true));
   const paths = [...container.querySelectorAll("[data-map-columns] svg > path")];
-  // Debt, Guarantee, Ownership by name: slots 3, 4, 5.
+  // Debt, Guarantee, Ownership by name: slots 3, 4, 8.
   expect(paths.map((path) => path.getAttribute("class"))).toEqual([
-    "stroke-category-5",
-    "stroke-category-5",
+    "stroke-category-8",
+    "stroke-category-8",
     "stroke-category-3",
     "stroke-category-4",
   ]);
   expect(paths.every((path) => path.getAttribute("stroke-width") === "2")).toBe(true);
   expect(
     paths.map((path) => /-(category-\d)\)$/.exec(path.getAttribute("marker-end") ?? "")?.[1]),
-  ).toEqual(["category-5", "category-5", "category-3", "category-4"]);
+  ).toEqual(["category-8", "category-8", "category-3", "category-4"]);
   const chips = [...container.querySelectorAll("[data-route] svg line")];
   expect(chips).toHaveLength(4);
   expect(container.querySelectorAll("marker")).toHaveLength(4);
@@ -807,9 +807,9 @@ it("orders the type colours by the type's name, not by the order the rows were w
   expect(backward).toEqual([
     ["Debt", "stroke-category-3"],
     ["Guarantee", "stroke-category-4"],
-    ["Ownership", "stroke-category-5"],
+    ["Ownership", "stroke-category-8"],
   ]);
-  expect(forward).toEqual(["stroke-category-3", "stroke-category-4", "stroke-category-5"]);
+  expect(forward).toEqual(["stroke-category-3", "stroke-category-4", "stroke-category-8"]);
 });
 
 it("gives one type's spellings one colour and one legend word, the first as written", () => {
@@ -837,25 +837,28 @@ it("gives one type's spellings one colour and one legend word, the first as writ
   ]);
 });
 
-it.each([false, true])("keeps support blue and contradiction red (reversed: %s)", (reverse) => {
-  measured(1200);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(BOX);
-  const edges = [
-    edge("Evidence A", "Claim", 1, "Bears on", "Supports"),
-    edge("Evidence B", "Claim", 2, "Bears on", "Contradicts"),
-    edge("Evidence C", "Claim", 3, "Bears on", "Qualifies"),
-  ];
-  const { container } = render(mapTile(reverse ? edges.reverse() : edges, true));
-  const legend = [...container.querySelectorAll('[data-part="legend"] li')].map((item) => [
-    item.textContent,
-    item.querySelector("[data-swatch]")?.getAttribute("class"),
-  ]);
-  expect(legend).toEqual([
-    ["Contradicts", "stroke-pastel-red-ink"],
-    ["Qualifies", "stroke-category-3"],
-    ["Supports", "stroke-pastel-blue-ink"],
-  ]);
-});
+it.each([false, true])(
+  "keeps support blue, contradiction red, and neutral types clear of red/amber (reversed: %s)",
+  (reverse) => {
+    measured(1200);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(BOX);
+    const types = ["Supports", "Contradicts", "Qualifies", "Refines", "Unresolved", "Weakens"];
+    const edges = types.map((t, i) => edge(`E${String(i)}`, "Claim", i + 1, "Bears on", t));
+    const { container } = render(mapTile(reverse ? edges.reverse() : edges, true));
+    const legend = [...container.querySelectorAll('[data-part="legend"] li')].map((item) => [
+      item.textContent,
+      item.querySelector("[data-swatch]")?.getAttribute("class"),
+    ]);
+    expect(legend).toEqual([
+      ["Contradicts", "stroke-pastel-red-ink"],
+      ["Qualifies", "stroke-category-3"],
+      ["Refines", "stroke-category-4"],
+      ["Supports", "stroke-pastel-blue-ink"],
+      ["Unresolved", "stroke-category-8"],
+      ["Weakens", "stroke-category-8"],
+    ]);
+  },
+);
 
 it("colours the flow's left rule and the one-edge arrows by edge type", () => {
   measured(300);

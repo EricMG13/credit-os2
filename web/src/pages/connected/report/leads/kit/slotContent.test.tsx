@@ -55,17 +55,23 @@ it("names each section of a two-section slot with a subheading above its paragra
 });
 
 it("omits a repeated card title and keeps distinct subheadings in a multi-section slot", () => {
-  draw(
-    [
-      section("Liquidity View", 10, "Cash was available."),
-      section("Near-term obligations", 20, "A payment comes due."),
-    ],
-    ["liquidity view", "near-term obligations"],
-    "Liquidity view",
-  );
+  const s = [
+    section("Liquidity View", 10, "Cash was available."),
+    section("Near-term obligations", 20, "A payment comes due."),
+  ];
+  draw(s, ["liquidity view", "near-term obligations"], "Liquidity view");
   expect(screen.queryByRole("heading", { name: /liquidity view/i })).toBeNull();
   expect(screen.getByRole("heading", { name: "Near-term obligations" })).toBeVisible();
   expect(screen.getByText("Cash was available.")).toBeVisible();
+});
+
+it("keeps a card-title subheading when that section is not the first drawn", () => {
+  const s = [
+    section("Macro-exposure summary", 10, "Rates."),
+    section("Macro and hedging view", 20, "Hedges."),
+  ];
+  draw(s, ["macro and hedging view", "macro-exposure summary"], "Macro and hedging view");
+  expect(screen.getByRole("heading", { level: 4, name: "Macro and hedging view" })).toBeVisible();
 });
 
 it("does not repeat the card title for a one-section slot", () => {

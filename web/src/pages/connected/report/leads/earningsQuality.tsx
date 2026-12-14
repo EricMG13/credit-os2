@@ -551,7 +551,12 @@ function addBackSlot(lead: LeadProps) {
         numeric={new Set([1])}
         drawCell={(column, cell) =>
           column === 2 && cell !== "–" ? (
-            <StatusChip role={SUPPORT_ROLES.get(cell.toLowerCase()) ?? "grey"}>{cell}</StatusChip>
+            <StatusChip
+              role={SUPPORT_ROLES.get(cell.toLowerCase()) ?? null}
+              className="h-auto min-h-6 py-0.5 whitespace-normal"
+            >
+              {cell}
+            </StatusChip>
           ) : undefined
         }
         rowSource={(line, label) => {

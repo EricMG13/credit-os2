@@ -13,10 +13,12 @@ function SlotPassage({
   lead,
   section,
   named,
+  first,
 }: {
   lead: LeadProps;
   section: Section;
   named: boolean;
+  first: boolean;
 }) {
   const { entry, run } = lead;
   const cardTitle = useContext(NamedCard);
@@ -37,7 +39,7 @@ function SlotPassage({
     />
   ) : (
     <>
-      {named && title.toLowerCase() !== cardTitle?.toLowerCase() && (
+      {named && !(first && title.toLowerCase() === cardTitle?.toLowerCase()) && (
         <h4 className="text-body font-medium text-text-primary">{title}</h4>
       )}
       {paragraphs.map((block) => (
@@ -70,12 +72,13 @@ export function slotPassages(lead: LeadProps, headings: readonly string[]) {
     ),
     content: (
       <div className="grid min-w-0 gap-2">
-        {sections.map((section) => (
+        {sections.map((section, index) => (
           <SlotPassage
             key={section.line}
             lead={lead}
             section={section}
             named={sections.length > 1}
+            first={index === 0}
           />
         ))}
       </div>

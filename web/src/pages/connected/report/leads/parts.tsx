@@ -628,10 +628,12 @@ const EDGE_CLASS: Record<EdgeTone, { stroke: string; fill: string; rule: string;
 
 type EdgeTones = ReadonlyMap<string, EdgeTone>;
 
+const NEUTRAL_EDGE_TONES: readonly CaseTone[] = ["category-3", "category-4", "category-8"];
+
 /**
  * Each distinct edge type (its spellings by case count as one, keyed in lower case), sorted in a
  * fixed locale so its colour does not follow the order the rows were written or the reader's
- * locale. Polarity uses semantic colours. Other types take category colours in sorted order.
+ * locale. Polarity uses semantic colours. Other types take cool/neutral category colours in sorted order.
  */
 function edgeTones(edges: readonly Edge[]): EdgeTones {
   const types = [
@@ -641,7 +643,9 @@ function edgeTones(edges: readonly Edge[]): EdgeTones {
   return new Map(
     types.map((type) => [
       type,
-      type === "supports" || type === "contradicts" ? type : caseStyle(category++).tone,
+      type === "supports" || type === "contradicts"
+        ? type
+        : (NEUTRAL_EDGE_TONES[category++] ?? "category-8"),
     ]),
   );
 }

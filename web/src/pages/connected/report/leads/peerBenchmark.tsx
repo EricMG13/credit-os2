@@ -476,11 +476,9 @@ function PeerTile({
         ? [{ kind: "ring" as const, tone: "secondary" as const, text: "Single peer (n = 1)" }]
         : []),
     { kind: "dot", text: "Issuer" },
-    ...(hasGapSwatch
-      ? [{ kind: "square" as const, tone: "prior" as const, text: "Not stated" }]
-      : []),
+    ...(hasGapSwatch ? [{ kind: "hatch" as const, text: "Not stated" }] : []),
   ];
-  return (
+  const tile = (
     <CardFigureTile
       props={props}
       span={span}
@@ -515,6 +513,11 @@ function PeerTile({
         ))}
       </div>
     </CardFigureTile>
+  );
+  return (
+    <div className="contents [&_[data-legend='hatch']_rect]:fill-surface-subtle [&_[data-legend='hatch']_rect]:stroke-border-hairline [&_[data-legend='hatch']_rect]:[stroke-dasharray:none]">
+      {tile}
+    </div>
   );
 }
 

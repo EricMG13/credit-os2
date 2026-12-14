@@ -63,11 +63,10 @@ it.each([
   expect(drawnWidth).toBeLessThanOrEqual(width);
   const badges = [...graph.querySelectorAll("[data-map-edge] circle")];
   expect(badges).toHaveLength(EDGES.length);
-  for (const badge of badges) {
-    const x = Number(badge.getAttribute("cx"));
-    const radius = Number(badge.getAttribute("r"));
-    expect(x - radius).toBeGreaterThan(0);
-    expect(x + radius).toBeLessThan(drawnWidth);
+  for (const b of badges) {
+    const [x, r] = [Number(b.getAttribute("cx")), Number(b.getAttribute("r"))];
+    expect(x - r).toBeGreaterThan(0);
+    expect(x + r).toBeLessThan(drawnWidth);
   }
   const nodes = [...graph.querySelectorAll("[data-map-node]")];
   expect(nodes.map((node) => node.getAttribute("data-map-node"))).toEqual(NAMES);
@@ -122,18 +121,10 @@ const TRANSMISSION = [
 
 function drawTransmission(width: number) {
   boxOf(width);
-  const map = table(
-    40,
-    ["From", "Relationship", "Edge type", "To", "Evidence"],
-    TRANSMISSION.map(([from, relationship, to]) => [
-      from,
-      relationship,
-      "Transmission",
-      to,
-      "Filing",
-    ]),
-  );
-  const made = entry("CP-2", [], [tableSection("Map: credit-risk transmission", map)]);
+  const cols = ["From", "Relationship", "Edge type", "To", "Evidence"];
+  const rows = TRANSMISSION.map(([from, rel, to]) => [from, rel, "Transmission", to, "Filing"]);
+  const sec = tableSection("Map: credit-risk transmission", table(40, cols, rows));
+  const made = entry("CP-2", [], [sec]);
   made.output.maps = [{ name: "credit-risk transmission", table: 40, gap: null }];
   render(modulePage(made, "CP-2", "Fundamental credit"));
   return within(regionNamed("Credit-risk transmission"));
@@ -144,22 +135,15 @@ it("lists all nine transmission edges at 646px and keeps every row source in Tab
   expect(panel.queryByRole("img", { name: /Directed relationship graph/ })).toBeNull();
   expect(panel.queryByRole("region", { name: "Scrollable relationship graph" })).toBeNull();
   const rows = within(panel.getByRole("list", { name: "Connection key" })).getAllByRole("listitem");
-  expect(rows).toHaveLength(9);
-  TRANSMISSION.forEach(([from, relationship, to], index) => {
-    expect(rows[index]).toHaveTextContent(`${from} → ${to} · Transmission`);
-    expect(rows[index]).toHaveTextContent(relationship);
-  });
-  expect(panel.getByRole("link", { name: "Source for Credit-risk transmission" })).toHaveAttribute(
-    "href",
-    expect.stringMatching(/-40$/),
+  expect(rows.map((r) => r.textContent)).toEqual(
+    TRANSMISSION.map(([from, rel, to]) => `${from} → ${to} · Transmission${rel}`),
   );
+  const src = (a: string, b?: string) =>
+    panel.getByRole("link", { name: `Source for ${b ? `${a} to ${b}` : a}` }).getAttribute("href");
+  expect(src("Credit-risk transmission")).toMatch(/-40$/);
   fireEvent.click(panel.getByRole("button", { name: "Table" }));
-  TRANSMISSION.forEach(([from, , to], index) => {
-    expect(panel.getByRole("link", { name: `Source for ${from} to ${to}` })).toHaveAttribute(
-      "href",
-      expect.stringMatching(new RegExp(`-${String(index + 42)}$`)),
-    );
-  });
+  for (const [i, [f, , t]] of TRANSMISSION.entries())
+    expect(src(f, t)).toMatch(new RegExp(`-${String(i + 42)}$`));
 });
 
 it("draws all nine transmission edges in the SVG once the columns fit", () => {

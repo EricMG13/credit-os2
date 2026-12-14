@@ -63,23 +63,24 @@ function credit(sections: OutputEntry["sections"], map = true) {
 
 const ledger = (rows: string[][]) => tableSection("Credit view", table(10, LEDGER, rows));
 
-const FILTER_COLS = ["Rank", "Driver", "Direction", "Credit Effect"];
-const typedEffects = (rows: string[][]) =>
-  tableSection("cp2.cp_model_strengths_weaknesses", table(10, [...LEDGER, "Credit effect"], rows));
-const filterEffects = (rows: string[][]) =>
-  tableSection("T2.10 Materiality filter", table(20, FILTER_COLS, rows));
+const fx = (t: string[][], f: string[][]) => {
+  const c1 = [...LEDGER, "Credit effect"];
+  const c2 = ["Rank", "Driver", "Direction", "Credit Effect"];
+  const s1 = tableSection("cp2.cp_model_strengths_weaknesses", table(10, c1, t));
+  const s2 = tableSection("T2.10 Materiality filter", table(20, c2, f));
+  render(modulePage(credit([s1, s2]), "CP-2", "Fundamental credit"));
+};
+const s = (r: string, l: string, w: string, e: string) => [...row("STRENGTH", r, l, w), e];
+const w = (r: string, l: string, b: string, e: string) => [...row("WEAKNESS", r, l, b), e];
 
 it("omits Credit effect when typed and filter rows carry only blank cells and dash marks", () => {
-  const made = credit([
-    typedEffects([
-      [...row("STRENGTH", "1", "Stable demand", "Repeat orders"), "–"],
-      [...row("STRENGTH", "2", "Diverse customers", "Limited concentration"), "—"],
-      [...row("WEAKNESS", "1", "High debt", "Debt-funded investment"), "-"],
-      [...row("WEAKNESS", "2", "Lumpy capex", "Periodic overhauls"), ""],
-    ]),
-    filterEffects([["1", "Lumpy capex", "Negative", "–"]]),
-  ]);
-  render(modulePage(made, "CP-2", "Fundamental credit"));
+  const rows = [
+    s("1", "Stable demand", "Repeat orders", "–"),
+    s("2", "Diverse customers", "Limited concentration", "—"),
+    w("1", "High debt", "Debt-funded investment", "-"),
+    w("2", "Lumpy capex", "Periodic overhauls", ""),
+  ];
+  fx(rows, [["1", "Lumpy capex", "Negative", "–"]]);
   for (const side of ["Strengths", "Weaknesses"]) {
     const ranks = within(screen.getByRole("list", { name: side }));
     expect(ranks.getAllByText("Why")).toHaveLength(2);
@@ -89,23 +90,20 @@ it("omits Credit effect when typed and filter rows carry only blank cells and da
 });
 
 it("keeps written or filter Credit effects even when a typed cell has a dash mark", () => {
-  const made = credit([
-    typedEffects([
-      [...row("STRENGTH", "1", "Stable demand", "Repeat orders"), "–"],
-      [...row("STRENGTH", "2", "Diverse customers", "Limited concentration"), "Cushions margin"],
-      [...row("WEAKNESS", "1", "High debt", "Debt-funded investment"), "—"],
-    ]),
-    filterEffects([["1", "Stable demand", "Positive", "Protects debt service"]]),
-  ]);
-  render(modulePage(made, "CP-2", "Fundamental credit"));
-  const strengths = within(screen.getByRole("list", { name: "Strengths" }));
-  const weaknesses = within(screen.getByRole("list", { name: "Weaknesses" }));
-  expect(strengths.getAllByText("Credit effect")).toHaveLength(2);
-  expect(strengths.getByText("Protects debt service")).toBeVisible();
-  expect(strengths.getByText("Cushions margin")).toBeVisible();
-  const link = strengths.getByRole("link", { name: "Source for Stable demand: credit effect" });
+  const rows = [
+    s("1", "Stable demand", "Repeat orders", "–"),
+    s("2", "Diverse customers", "Limited concentration", "Cushions margin"),
+    w("1", "High debt", "Debt-funded investment", "—"),
+  ];
+  fx(rows, [["1", "Stable demand", "Positive", "Protects debt service"]]);
+  const list = (n: string) => within(screen.getByRole("list", { name: n }));
+  const st = list("Strengths");
+  expect(st.getAllByText("Credit effect")).toHaveLength(2);
+  expect(st.getByText("Protects debt service")).toBeVisible();
+  expect(st.getByText("Cushions margin")).toBeVisible();
+  const link = st.getByRole("link", { name: "Source for Stable demand: credit effect" });
   expect(link).toHaveAttribute("href", expect.stringMatching(/-22$/));
-  expect(weaknesses.getByText("Credit effect")).toBeVisible();
+  expect(list("Weaknesses").getByText("Credit effect")).toBeVisible();
 });
 
 const cp1 = () =>
