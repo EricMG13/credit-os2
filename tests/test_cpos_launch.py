@@ -21,6 +21,7 @@ from deploy_vii.registry import plan
 from deploy_vii.report_view import ReportView
 from deploy_workflow import method_scripts
 from deploy_workflow.context import Cp3Mode
+from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.handoff_delivery import (
     HEADINGS,
     DeliveryRequest,
@@ -868,6 +869,13 @@ def without_coverage_section(raw: str) -> str:
     )
 
 
+def carry_items(context: dict) -> str:
+    """Every handoff sent but CP-0's as Basis items: a synthetic answer models a module that cites
+    its producers (QA root cause S4, the carry contract)."""
+    names = module_names(context.get("run", {}).get("pathway"))
+    return "; ".join(f"{names[code]} ({code})" for code in context["handoffs"] if code != "CP-0")
+
+
 def answer(context: dict, plan_routes: list) -> str:
     # A context a test writes by hand carries no `run`: its pathway is then unnamed (None).
     pathway = context.get("run", {}).get("pathway")
@@ -883,6 +891,7 @@ def answer(context: dict, plan_routes: list) -> str:
         "",
         "Lead: One item was observed",
         READER_BOTTOM_LINE,
+        *([f"Basis: {carry_items(context)}"] if carry_items(context) else []),
         "",
     ]
     if context["module_id"] not in DATA_MODULE_IDS:
@@ -1634,7 +1643,7 @@ def short_snapshot_answer(context: dict, routes: list) -> str:
             "Creditors are covered today but only just: cover is thin at 3.1x, so the near-term "
             "refinancing decides the view."
         ),
-        "Basis: annual.txt, page 2",
+        "; ".join(["Basis: annual.txt, page 2", carry_items(context)]).rstrip("; "),
         *("", "### Key findings", ""),
         "Cover is thin at 3.1x, which leaves little room for a weaker year.",
         "Basis: annual.txt, page 2",
@@ -2035,20 +2044,22 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 2026-12-14 (merged with D997): measured after both rules, +859 over main for the CP-3C pathways.
 # credit_snapshot: 1,680,011 to 1,680,870; covenant_refinancing: 1,174,500 to 1,175,359;
 # relative_value: 1,115,274 to 1,116,133.
+# 2026-12-14 (QA root cause S4, D-S4-10: carry contract paragraph): measured on the merged code,
+# +245 for each module that carries it; Deep and custom retain their ceilings.
 INSTRUCTION_BUDGET = {
-    "credit_screening": 364_395,
+    "credit_screening": 365_130,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 727_347,
-    "credit_snapshot": 1_680_870,
-    "covenant_refinancing": 1_175_359,
-    "distressed_restructuring": 1_211_089,
-    "earnings_update": 690_951,
-    "portfolio_decision": 973_116,
-    "relative_value": 1_116_133,
-    "short_snapshot": 167_977,
+    "lite_credit_assessment": 729_062,
+    "credit_snapshot": 1_684_055,
+    "covenant_refinancing": 1_177_319,
+    "distressed_restructuring": 1_213_294,
+    "earnings_update": 691_931,
+    "portfolio_decision": 974_341,
+    "relative_value": 1_117_848,
+    "short_snapshot": 168_222,
 }
 
 
@@ -2720,6 +2731,13 @@ def filled_cp4(sent: dict, routes: list) -> str:
     )
 
 
+def spelled(module_id: str) -> str:
+    """A module id in words (digits spelled out), so a limitation line is its own."""
+    words = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+    text = module_id.replace("-", " ").lower()
+    return " ".join(re.sub(r"\d", lambda m: f" {words[int(m[0])]} ", text).split())
+
+
 def run_declaring_legal(tmp_path: Path, provider, pathway: str, legal: str, cp4) -> int:
     """`main` on a fake-provider run whose context declares ``legal``; CP-4 answers ``cp4``."""
     argv = launch(tmp_path, "--live", "--ruling", str(RULING), pathway=pathway)
@@ -2733,7 +2751,17 @@ def run_declaring_legal(tmp_path: Path, provider, pathway: str, legal: str, cp4)
         if sent["module_id"] == "CP-4"
         else forecast_answer(sent, routes, REAL_DECLINED_BLOCK)
         if sent["module_id"] == "CP-2G"
-        else answer(sent, routes)
+        # A consumer of the Blocked CP-4 names its status in Limitations (the carry contract).
+        else (
+            answer(sent, routes).replace(
+                "### Limitations\n\n",
+                "### Limitations\n\n- Legal & covenants is Blocked, so the work of the "
+                f"{spelled(sent['module_id'])} case that depends on it is restricted.\n",
+                1,
+            )
+            if cp4 is launched_blocked_cp4 and "CP-4" in sent["handoffs"]
+            else answer(sent, routes)
+        )
     )
     return main(argv)
 
@@ -2806,8 +2834,9 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # news (CP-NEWS) to the plain-name list in READER_METADATA_PIN before METHOD_MARK; the digest was
 # recomputed for both changes. The constant keeps its name.
 # S5 (QA root cause): instruction replacements, reader headings and scope guidance for CP-4.
+# S4 (QA root cause): carry contract paragraph (D-S4-10).
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "a35198c3209cfd9388ec9fa9b99226ff904c329ec4a4c480d322f2a7362715ca"
+    "2c4240b0255821b1269d219c848b13023ec097d97cc0db47c66b661cfe944963"
 )
 
 
@@ -3041,9 +3070,13 @@ def test_the_checker_rejects_a_missing_bottom_line(tmp_path):
     issues = prose_issues_of(
         tmp_path,
         "CP-4",
-        lambda raw: raw.replace(
-            "### Bottom line\n\nLead: One item was observed\n" + READER_BOTTOM_LINE + "\n\n",
+        lambda raw: re.sub(  # the carry contract's Basis line may end the paragraph
+            "### Bottom line\n\nLead: One item was observed\n"
+            + re.escape(READER_BOTTOM_LINE)
+            + "(?:\nBasis: [^\n]*)?\n\n",
             "",
+            raw,
+            count=1,
         ),
     )
     assert any(i.startswith("Prose check 1") for i in issues), issues
