@@ -156,6 +156,7 @@ it("keeps dated catalysts in order, gaps in place and unrelated drawings under R
   expect(document.getElementById("module-slot-research-findings")).toBeNull();
   assertOrder(["Findings", "Research catalysts", "Statements and records"]); // G-6
   expect(screen.queryByRole("region", { name: NAMES[0] })).toBeNull(); // G-6
+  expect(screen.getByRole("list", { name: NAMES[2] }).parentElement).not.toHaveClass("max-w-3xl");
   const list = within(screen.getByRole("list", { name: NAMES[2] }));
   const events = list.getAllByRole("listitem");
   expect(events.map((item) => item.textContent)).toEqual([

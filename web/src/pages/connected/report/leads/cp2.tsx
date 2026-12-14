@@ -193,11 +193,9 @@ const nameOf = (text: string) => {
 const byRank = (a: Item, b: Item) => a.rank - b.rank;
 const rankOf = (text: string) =>
   /^\d+$/.test(text.trim()) ? Number(text) : Number.POSITIVE_INFINITY;
+const presentText = (text?: string) => text?.trim().replace(/^[–—-]$/, "") ?? "";
 /** A ledger cell as written; one whose every word names a source reads "In Evidence" (the row's trace). */
-const written = (text: string) => {
-  const cell = readerCell(text);
-  return cell === "" || cell === "—" || cell === "-" ? "" : cell;
-};
+const written = (text: string) => presentText(readerCell(text));
 /** A ledger label as written; one naming a source is in Evidence, a missing one not stated. */
 const labelOf = (text: string) => {
   const cell = readerCell(text);
@@ -374,11 +372,12 @@ function withFilterEffects(typed: Ledger, filter: Ledger | null): Ledger {
   if (!filter) return typed;
   const side = (key: "strengths" | "weaknesses") =>
     typed[key].map((item) => {
-      if (item.effect || !item.name) return item;
+      if (presentText(item.effect) || !item.name) return item;
       const same = (other: Item) => other.name === item.name;
       const [match, ...more] = filter[key].filter(same);
-      if (!match?.effect || more.length || typed[key].filter(same).length > 1) return item;
-      return { ...item, effect: match.effect, effectLine: match.line };
+      const effect = presentText(match?.effect);
+      if (!match || !effect || more.length || typed[key].filter(same).length > 1) return item;
+      return { ...item, effect, effectLine: match.line };
     });
   return { ...typed, strengths: side("strengths"), weaknesses: side("weaknesses") };
 }
@@ -825,7 +824,7 @@ function RankedColumn({
                         <dt className="mt-1 font-medium text-text-small-strong">Credit effect</dt>
                         <dd className="flex flex-wrap items-center gap-2 wrap-anywhere text-text-primary">
                           <GapOr
-                            text={item.effect}
+                            text={presentText(item.effect)}
                             subject={`${item.label}, credit effect`}
                             href={href(item.line)}
                           />
@@ -886,10 +885,7 @@ function rankedSlot(lead: LeadProps) {
   const strengths = placesOf(ledger?.strengths ?? []);
   const weaknesses = placesOf(ledger?.weaknesses ?? []);
   const places = [...strengths, ...weaknesses];
-  const showEffects = places.some(
-    ({ item }) =>
-      item && ((item.effect && !/^[–—-]$/.test(item.effect)) || item.effectLine !== undefined),
-  );
+  const showEffects = places.some(({ item }) => Boolean(presentText(item?.effect)));
   const selected = places.flatMap(({ item }) => item?.line ?? []);
   const unshown = ledger?.table.rows.filter(({ line }) => !selected.includes(line)) ?? [];
   const fallback = selected.length

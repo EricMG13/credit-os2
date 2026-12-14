@@ -63,49 +63,48 @@ function credit(sections: OutputEntry["sections"], map = true) {
 
 const ledger = (rows: string[][]) => tableSection("Credit view", table(10, LEDGER, rows));
 
-it("omits Credit effect when the ranked findings carry only blank cells and dash marks", () => {
+const FILTER_COLS = ["Rank", "Driver", "Direction", "Credit Effect"];
+const typedEffects = (rows: string[][]) =>
+  tableSection("cp2.cp_model_strengths_weaknesses", table(10, [...LEDGER, "Credit effect"], rows));
+const filterEffects = (rows: string[][]) =>
+  tableSection("T2.10 Materiality filter", table(20, FILTER_COLS, rows));
+
+it("omits Credit effect when typed and filter rows carry only blank cells and dash marks", () => {
   const made = credit([
-    tableSection(
-      "cp2.cp_model_strengths_weaknesses",
-      table(
-        10,
-        [...LEDGER, "Credit effect"],
-        [
-          [...row("STRENGTH", "1", "Stable demand", "Repeat orders"), "–"],
-          [...row("STRENGTH", "2", "Diverse customers", "Limited concentration"), "—"],
-          [...row("WEAKNESS", "1", "High debt", "Debt-funded investment"), "-"],
-          [...row("WEAKNESS", "2", "Lumpy capex", "Periodic overhauls"), ""],
-        ],
-      ),
-    ),
+    typedEffects([
+      [...row("STRENGTH", "1", "Stable demand", "Repeat orders"), "–"],
+      [...row("STRENGTH", "2", "Diverse customers", "Limited concentration"), "—"],
+      [...row("WEAKNESS", "1", "High debt", "Debt-funded investment"), "-"],
+      [...row("WEAKNESS", "2", "Lumpy capex", "Periodic overhauls"), ""],
+    ]),
+    filterEffects([["1", "Lumpy capex", "Negative", "–"]]),
   ]);
   render(modulePage(made, "CP-2", "Fundamental credit"));
   for (const side of ["Strengths", "Weaknesses"]) {
     const ranks = within(screen.getByRole("list", { name: side }));
     expect(ranks.getAllByText("Why")).toHaveLength(2);
     expect(ranks.queryByText("Credit effect")).toBeNull();
+    expect(ranks.queryByRole("link", { name: /credit effect/i })).toBeNull();
   }
 });
 
-it("keeps a written Credit effect and the shared field on both sides of ranked findings", () => {
+it("keeps written or filter Credit effects even when a typed cell has a dash mark", () => {
   const made = credit([
-    tableSection(
-      "cp2.cp_model_strengths_weaknesses",
-      table(
-        10,
-        [...LEDGER, "Credit effect"],
-        [
-          [...row("STRENGTH", "1", "Stable demand", "Repeat orders"), "Protects debt service"],
-          [...row("WEAKNESS", "1", "High debt", "Debt-funded investment"), "—"],
-        ],
-      ),
-    ),
+    typedEffects([
+      [...row("STRENGTH", "1", "Stable demand", "Repeat orders"), "–"],
+      [...row("STRENGTH", "2", "Diverse customers", "Limited concentration"), "Cushions margin"],
+      [...row("WEAKNESS", "1", "High debt", "Debt-funded investment"), "—"],
+    ]),
+    filterEffects([["1", "Stable demand", "Positive", "Protects debt service"]]),
   ]);
   render(modulePage(made, "CP-2", "Fundamental credit"));
   const strengths = within(screen.getByRole("list", { name: "Strengths" }));
   const weaknesses = within(screen.getByRole("list", { name: "Weaknesses" }));
-  expect(strengths.getByText("Credit effect")).toBeVisible();
+  expect(strengths.getAllByText("Credit effect")).toHaveLength(2);
   expect(strengths.getByText("Protects debt service")).toBeVisible();
+  expect(strengths.getByText("Cushions margin")).toBeVisible();
+  const link = strengths.getByRole("link", { name: "Source for Stable demand: credit effect" });
+  expect(link).toHaveAttribute("href", expect.stringMatching(/-22$/));
   expect(weaknesses.getByText("Credit effect")).toBeVisible();
 });
 
