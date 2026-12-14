@@ -479,3 +479,46 @@ def test_ak_t3_a_zero_padded_desk_cell_reference_is_still_a_desk_column(tmp_path
     assert page.split("\n").count(DESK_LINE) == 1
     assert [a for a in shown if split(a)[0] >= AP and split(a)[1] >= 5] == []
     assert "AO6" in shown
+
+
+def test_ak_t2_the_line_names_the_last_row_of_a_two_row_run(tmp_path: Path) -> None:
+    cells: Cells = {_address(c, 6): header for c, header in enumerate(INDEX_HEADERS, 2)}
+    cells |= {"B7": "Global Leveraged Loan Index", "D7": "GLOAN", "B10": "Source: below"}
+    page = handoff._workbook_pages(
+        build(tmp_path, cells=(loans_cells(), cells), comments=LOANS_ONLY)
+    )[1]
+    shown = page_cells(page)
+    assert {"B6", "B7"} <= set(shown) and [a for a in shown if split(a)[1] > 7] == []
+    assert "Not shown here: every row below row 7 (below the Index Statistics table)." in page
+
+
+def test_ak_t2_a_header_row_of_only_index_and_index_id_is_a_table(tmp_path: Path) -> None:
+    cells: Cells = {"B6": "Index", "D6": "Index ID", "B7": "Global Loans", "D7": "GLOAN"}
+    cells |= {"B8": "USD Loans", "D8": "LOAN", "B11": "Source: below"}
+    page = handoff._workbook_pages(
+        build(tmp_path, cells=(loans_cells(), cells), comments=LOANS_ONLY)
+    )[1]
+    shown = page_cells(page)
+    assert {"B6", "D6", "B7", "B8"} <= set(shown) and [a for a in shown if split(a)[1] > 8] == []
+    assert "Not shown here: every row below row 8 (below the Index Statistics table)." in page
+    assert NO_TABLE_LINE not in page
+
+
+def test_ak_t3_a_sheet_before_loans_does_not_stop_the_later_pages(tmp_path: Path) -> None:
+    notes: Cells = {"A1": "Memo", "B2": "Prepared by desk", "C9": 12, "D20": "Last line"}
+    path = tmp_path / "rv_three.xlsx"
+    write_sheets(
+        path,
+        {
+            "Notes": _grid(notes),
+            "Loans": _grid(loans_cells()),
+            "Index & Sector RV": _grid(index_cells()),
+        },
+    )
+    pages = handoff._workbook_pages(path.read_bytes())
+    assert "Not shown here" not in pages[0]
+    assert set(page_cells(pages[0])) == set(notes)
+    assert DESK_LINE in pages[1].split("\n")
+    assert [a for a in page_cells(pages[1]) if split(a)[0] >= AP and split(a)[1] >= 5] == []
+    assert TABLE_LINE in pages[2].split("\n")
+    assert [a for a in page_cells(pages[2]) if split(a)[1] > 14] == []
