@@ -8,6 +8,7 @@ from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
@@ -222,6 +223,95 @@ def test_assembly_rechecks_preview_models_and_display_collisions(published):
         assert (extract.call_count, points.call_count) == (3, 2)
 
 
+def test_persisted_forecast_survives_a_model_budget_change(published):
+    layout, snapshot = published
+    workspace = snapshot["workspace"]
+    models = workspace["models"]
+    workspace["models"] = []
+    _publish(layout, snapshot)
+    cache = _JsonCache()
+    deps = live.LiveDeps(layout, clock=lambda: NOW, intrinsic_cache=cache)
+    with (
+        closing(live.SignalProjectionReader()) as reader,
+        patch.object(live, "_extract_forecast", wraps=live._extract_forecast) as extract,
+    ):
+        excluded = live.build_live_universe(deps, LOCAL, reader)
+        row = excluded["universe"][0]
+        assert not row["completeness"]["forecast"]
+        assert len(row["cp1"]["series"]["revenue"]) == 2
+        assert "FY:2027-Q4E" not in excluded["_trace_meta"]["a"]["revenue"]
+        saved = cache.payloads.copy()
+
+        live.clear_intrinsic_cache()
+        workspace["models"] = models
+        _publish(layout, snapshot)
+        included = live.build_live_universe(deps, LOCAL, reader)
+        assert included["universe"][0]["completeness"]["forecast"]
+        _assert_written_values(included["universe"][0], included["_trace_meta"]["a"])
+        assert cache.payloads == saved
+        assert (cache.reads, cache.writes, extract.call_count) == (4, 2, 1)
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"), [(b"{", json.JSONDecodeError), (b'{"written_forecast":null}', AttributeError)]
+)
+def test_malformed_forecast_error_is_deferred_until_eligible(published, raw, error):
+    layout, snapshot = published
+    workspace = snapshot["workspace"]
+    run = workspace["runs"]["alpha"]
+    relative = run["evidence"]["downloads"][0]["href"].removeprefix("../runs/")
+    artifact = layout.runs / relative
+    artifact.write_bytes(raw)
+    artifact.with_name("delivery.json").write_text(
+        json.dumps({"files": {artifact.name: sha256(raw).hexdigest()}})
+    )
+    models = workspace["models"]
+    workspace["models"] = []
+    _publish(layout, snapshot)
+    deps = live.LiveDeps(layout, clock=lambda: NOW, intrinsic_cache=_JsonCache())
+    with closing(live.SignalProjectionReader()) as reader:
+        result = live.build_live_universe(deps, LOCAL, reader)
+        assert not result["universe"][0]["completeness"]["forecast"]
+
+        live.clear_intrinsic_cache()
+        workspace["models"] = models
+        _publish(layout, snapshot)
+        with pytest.raises(error):
+            live.build_live_universe(deps, LOCAL, reader)
+
+
+def test_completeness_uses_visible_handoffs_after_withholding(published):
+    layout, snapshot = published
+    run = snapshot["workspace"]["runs"]["alpha"]
+    run["modules"] = {"CP-2G": run["modules"]["CP-2G"]}
+    run["forecastWithheld"] = "Forecast scale unavailable"
+    _publish(layout, snapshot)
+    cache = _JsonCache()
+    deps = live.LiveDeps(layout, clock=lambda: NOW, intrinsic_cache=cache)
+    with closing(live.SignalProjectionReader()) as reader:
+        live.build_live_universe(deps, LOCAL, reader)
+        live.clear_intrinsic_cache()
+        row = live.build_live_universe(deps, LOCAL, reader)["universe"][0]
+    assert row["_monitorSources"] == {"CP-2G": "alpha/CP-2G"}
+    assert row["completeness"]["report"] is False
+    assert row["completeness"]["creditAssessment"] is False
+    for raw in cache.payloads.values():
+        assert "completeness" not in json.loads(raw)["fields"]
+
+
+def test_run_content_key_accepts_unhashable_handoff_sha(published):
+    _, snapshot = published
+    workspace = snapshot["workspace"]
+    item = ("alpha", workspace["runs"]["alpha"], snapshot["catalogue"]["real"][0])
+    workspace["outputs"]["alpha/CP-2"]["sha256"] = ["bad"]
+    assert re.fullmatch(r"[0-9a-f]{64}", live._run_content_key(workspace, item, "a", ""))
+
+
+def test_intrinsic_codec_rejects_datetime_instead_of_encoding_it_as_date():
+    with pytest.raises(TypeError, match="datetime"):
+        live._encode_intrinsic({"instant": NOW})
+
+
 def test_simultaneous_rebuilds_extract_once_and_return_independent_rows(published):
     layout, _ = published
     deps = live.LiveDeps(layout, clock=lambda: NOW)
@@ -307,11 +397,21 @@ def test_snapshot_key_reads_publication_once_and_excludes_unfinished_portfolios(
     assert key.run_portfolio_revisions == (("alpha", sha256(b"{}").hexdigest()),)
 
 
-def test_extractor_version_tracks_module_sources(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "module_name",
+    [
+        "react_frontend.coverage_engine.risk_extractors",
+        "deploy_workflow.recommendation",
+        "react_frontend.coverage_engine.live_market",
+        "react_frontend.coverage_engine.query_engine",
+        "react_frontend.coverage_engine.analytics",
+    ],
+)
+def test_extractor_version_tracks_module_sources(tmp_path, monkeypatch, module_name):
     baseline = live.extractor_version()
     assert re.fullmatch(r"v1:[0-9a-f]{16}", baseline) and live.extractor_version() == baseline
-    module = live.risk_extractors
-    source = tmp_path / "risk_extractors.py"
+    module = import_module(module_name)
+    source = tmp_path / "changed.py"
     source.write_bytes(Path(module.__file__).read_bytes() + b"\n# Source change\n")
     monkeypatch.setattr(module, "__file__", str(source))
     assert live.extractor_version() == baseline

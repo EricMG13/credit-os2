@@ -38,10 +38,9 @@ from react_frontend import (
 )
 
 from ..coverage_periods import NOT_GROUPED
-from . import live_market, profiles, risk_extractors, statements
+from . import analytics, live_market, profiles, query_engine, risk_extractors, statements
 from .authz import CoverageAuthorizer, Principal
 from .live_market import ListedPortfolio, Row, _has_symlink
-from .query_engine import _number
 from .service import CoverageService, SnapshotBuild
 from .service_projections import chronological
 from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
@@ -80,6 +79,7 @@ class RunIntrinsic:
     trace_meta: Row
     lead: Row | None
     scorecard: Scorecard | None
+    handoff_modules: tuple[str, ...]
     forecast: tuple[Row, Row] | None = None
 
     def to_json(self) -> Row:
@@ -89,6 +89,7 @@ class RunIntrinsic:
             "trace_meta": _encode_intrinsic(self.trace_meta),
             "lead": _encode_intrinsic(self.lead),
             "scorecard": asdict(self.scorecard) if self.scorecard is not None else None,
+            "handoff_modules": list(self.handoff_modules),
             "forecast": _encode_intrinsic(self.forecast),
         }
 
@@ -109,6 +110,7 @@ class RunIntrinsic:
             trace_meta=_decode_intrinsic(payload["trace_meta"]),
             lead=_decode_intrinsic(payload["lead"]),
             scorecard=scorecard,
+            handoff_modules=tuple(payload["handoff_modules"]),
             forecast=_decode_intrinsic(payload["forecast"]),
         )
 
@@ -125,6 +127,8 @@ _intrinsic_cache: OrderedDict[_CacheKey, _IntrinsicEntry] = OrderedDict()
 def _encode_intrinsic(value: Any) -> Any:
     if isinstance(value, Decimal):
         return {"$type": "decimal", "value": str(value)}
+    if isinstance(value, datetime):
+        raise TypeError("datetime is unsupported in run-intrinsic cache payloads")
     if isinstance(value, date):
         return {"$type": "date", "value": value.isoformat()}
     if isinstance(value, tuple):
@@ -187,6 +191,10 @@ def extractor_version() -> str:
         coverage_typed,
         library_cards,
         cp2_scorecard,
+        recommendation,
+        live_market,
+        query_engine,
+        analytics,
     )
     return f"v1:{_digest([_source_digest(module) for module in modules])[:16]}"
 
@@ -627,7 +635,13 @@ def _reader_fields(handoffs: dict[str, list[Row]]) -> Row:
     }
 
 
-def extract_run_intrinsic(workspace: Row, item: live_market.IssuerRun, issuer: str) -> RunIntrinsic:
+def extract_run_intrinsic(
+    workspace: Row,
+    item: live_market.IssuerRun,
+    issuer: str,
+    *,
+    verified_forecast: tuple[bytes, str] | None = None,
+) -> RunIntrinsic:
     """Extract fields owned by one run from its published handoffs."""
     key, run, entry = item
     handoffs, sources = _handoffs(workspace, run, key)
@@ -655,7 +669,6 @@ def extract_run_intrinsic(workspace: Row, item: live_market.IssuerRun, issuer: s
         pathway=run.get("pathway"),
         runSector=None if run.get("sector") == "Unclassified" else run.get("sector"),
         currency=run.get("currency") or (next(iter(currencies)) if len(currencies) == 1 else None),
-        completeness={"report": bool(handoffs), "creditAssessment": "CP-2" in handoffs},
         cp1=cp1,
         **scorecard_fields,
         **_run_ratings(entry),
@@ -666,7 +679,15 @@ def extract_run_intrinsic(workspace: Row, item: live_market.IssuerRun, issuer: s
         **risk,
     )
     lead = run.get("lead") or coverage._published_lead(workspace, run, key)
-    return RunIntrinsic(fields, trace, trace_meta, lead, scorecard)
+    forecast = None
+    if verified_forecast is not None:
+        raw, digest = verified_forecast
+        # Defer data errors until the live model budget makes this forecast eligible.
+        with suppress(
+            ArithmeticError, AttributeError, KeyError, RecursionError, TypeError, ValueError
+        ):
+            forecast = _extract_forecast(raw, digest, fields["currency"] or "")
+    return RunIntrinsic(fields, trace, trace_meta, lead, scorecard, tuple(handoffs), forecast)
 
 
 def _issuer_row(
@@ -684,7 +705,6 @@ def _issuer_row(
     fields = intrinsic.fields.copy()
     forecast = statements.check_forecast_eligibility(run_record=run, models=workspace["models"])
     run_state = profiles.classify_run_state(dict(run, lead=intrinsic.lead), preview=preview)
-    completeness = fields.pop("completeness")
     cp1 = fields.pop("cp1")
     row = dict(
         key=issuer,
@@ -697,9 +717,9 @@ def _issuer_row(
         runSector=fields.pop("runSector"),
         currency=fields.pop("currency"),
         completeness={
-            "report": completeness["report"],
+            "report": bool(intrinsic.handoff_modules),
             "forecast": forecast.eligible,
-            "creditAssessment": completeness["creditAssessment"],
+            "creditAssessment": "CP-2" in intrinsic.handoff_modules,
         },
         cp1=cp1,
         ratios=cp1["ratios"],
@@ -743,7 +763,7 @@ def _forecast_points(model: Row, currency: str, series: Row, trace_meta: Row, di
         for key, cell in (year | stated).items():
             if not isinstance(cell, dict):
                 continue
-            value = _number(cell.get("amount"))
+            value = query_engine._number(cell.get("amount"))
             is_written = key in stated
             if value is None and not is_written:
                 continue
@@ -818,7 +838,7 @@ def _run_content_key(workspace: Row, item: live_market.IssuerRun, issuer: str, d
                     sha,
                     output.get("state"),
                     output.get("parseError"),
-                    bool(handoffs.get(sha)),
+                    isinstance(sha, str) and bool(handoffs.get(sha)),
                 )
             )
     fields = ("pathway", "sector", "currency", "lead", "publicationVerified", "requested")
@@ -855,22 +875,11 @@ def _run_intrinsic(
             entry = (
                 _IntrinsicEntry(RunIntrinsic.from_json(payload), persistent)
                 if payload is not None
-                else _IntrinsicEntry(extract_run_intrinsic(workspace, item, issuer))
+                else _IntrinsicEntry(
+                    extract_run_intrinsic(workspace, item, issuer, verified_forecast=verified)
+                )
             )
         value = entry.value
-        # Defer reading the model schema until eligibility permits using it. This
-        # preserves the old error behavior for a malformed but budget-excluded model.
-        if (
-            verified
-            and value.forecast is None
-            and statements.check_forecast_eligibility(
-                run_record=run, models=workspace["models"]
-            ).eligible
-        ):
-            raw, digest = verified
-            points = _extract_forecast(raw, digest, value.fields.get("currency") or "")
-            value = replace(value, forecast=points)
-            entry = _IntrinsicEntry(value)
         if (
             persistent is not None
             and entry.persisted_to is not persistent
@@ -882,6 +891,18 @@ def _run_intrinsic(
             _intrinsic_cache.move_to_end(key)
             if len(_intrinsic_cache) > _INTRINSIC_LIMIT:
                 _intrinsic_cache.popitem(last=False)
+    # Verified bytes with no projection failed parsing. Replay that exact failure
+    # only for an eligible forecast, outside the cache and its locks.
+    if (
+        verified is not None
+        and value.forecast is None
+        and statements.check_forecast_eligibility(
+            run_record=run, models=workspace["models"]
+        ).eligible
+    ):
+        raw, digest = verified
+        points = _extract_forecast(raw, digest, value.fields.get("currency") or "")
+        value = replace(value, forecast=points)
     # Snapshot assembly and callers can mutate these trees.
     return deepcopy(value)
 
