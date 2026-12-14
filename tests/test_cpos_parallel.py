@@ -788,8 +788,9 @@ def test_a_second_interrupt_exits_without_waiting_for_the_calls_still_out(tmp_pa
     )
     # a read that never returns fails (the pipe closes when the child is killed) instead of hanging
     watchdog = threading.Timer(RUN, child.kill)
-    watchdog.start()
+    watchdog.daemon = True
     try:
+        watchdog.start()
         assert [child.stdout.readline().strip() for _ in range(2)] == ["INFLIGHT", "INFLIGHT"]
         child.send_signal(signal.SIGINT)
         assert child.stdout.readline().strip() == "HALTED"  # the first interrupt was taken
