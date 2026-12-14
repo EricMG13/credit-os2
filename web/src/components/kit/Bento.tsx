@@ -64,7 +64,7 @@ const EXPANDED = "col-span-12";
 const CARD =
   "relative min-w-0 rounded-ds-lg border border-border-hairline bg-surface-card p-4 shadow-card";
 const EXPAND_BUTTON =
-  "absolute top-4 right-4 inline-flex size-8 cursor-pointer items-center justify-center rounded-ds-xs text-text-secondary outline-focus-ring hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
+  "absolute top-4 right-4 z-10 inline-flex size-8 cursor-pointer items-center justify-center rounded-ds-xs text-text-secondary outline-focus-ring hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2";
 
 /** A card in the grid; empty content draws nothing (the empty rule). */
 export function BentoCard({
