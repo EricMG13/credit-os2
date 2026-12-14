@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from deploy_workflow.owners.cpos_launch_tables import (
+    CAPITAL_STRUCTURE_RULE,
     COVERAGE_FIELDS,
     LEGAL_HEADROOM,
     LEGAL_LEVEL,
@@ -62,7 +63,7 @@ def test_the_name_rule_is_said_once() -> None:
         assert (
             text.count(
                 "Field holds only the name before the colon, plus a suffix in parentheses only "
-                "where this paragraph asks for one."
+                "where these instructions ask for one."
             )
             == 1
         )
@@ -154,3 +155,56 @@ def test_cp4_names_its_blocker_fields_without_backticks() -> None:
     assert "`blocker" not in text
     assert "write one blocker (Name) row" in text
     assert f"write one {NO_ASSESSED_BLOCKER} row" in text
+
+
+def _capital_names() -> list[tuple[str, str]]:
+    """CP-1's O9 items as printed: the name is whatever stands before the colon."""
+    text = " ".join(CAPITAL_STRUCTURE_RULE.split())
+    start = text.index("not in the other periods: ") + len("not in the other periods: ")
+    items = text[start : text.index(". State enterprise value")].split("; ")
+    items[-1] = items[-1].split(" as written there, ")[-1]
+    return [tuple(item.split(": ", 1)) for item in items]  # type: ignore[misc]
+
+
+def _capital_base(field: str) -> str | None:
+    for name, _ in _capital_names():
+        stem = name.removesuffix("(<Facility>)").rstrip()
+        if field == name or (stem != name and field.startswith(f"{stem} (")):
+            return name
+    return None
+
+
+def test_the_capital_structure_list_prints_each_name_and_unit_after_a_colon() -> None:
+    names = dict(_capital_names())
+    assert set(names) == {
+        "enterprise value",
+        "enterprise value basis",
+        "enterprise value date",
+        "equity value",
+        "equity value basis",
+        "share of EV (<Facility>)",
+    }
+    assert not [name for name in names if "`" in name]
+
+
+def test_capital_structure_names_as_printed_pass_and_with_a_unit_are_unknown() -> None:
+    _, _, rows = _proof("CP-1")
+    assert {_capital_base(cells[0]) for cells in rows} >= {n for n, _ in _capital_names()}
+    as_printed = _rewrite("CP-1", lambda field: field)
+    assert _issues("CP-1", as_printed) == ()
+    units = dict(_capital_names())
+
+    def with_unit(field: str) -> str:
+        name = _capital_base(field)
+        return f"{field} ({units[name]})" if name else field
+
+    issues = _issues("CP-1", _rewrite("CP-1", with_unit))
+    assert any("unknown field" in issue for issue in issues), issues
+
+
+def test_the_name_rule_says_these_instructions_ask_for_a_suffix() -> None:
+    # The Facility suffix is asked for by the O9 paragraph, so the rule speaks of the instructions.
+    text = " ".join(coverage_instructions("CP-1").split())
+    assert "plus a suffix in parentheses only where these instructions ask for one." in text
+    assert "this paragraph asks" not in text
+    assert "whose name carries" not in text

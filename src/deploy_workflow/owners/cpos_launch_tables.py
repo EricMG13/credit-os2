@@ -320,10 +320,10 @@ CASH_BRIDGE_RULE = (
 CAPITAL_STRUCTURE_RULE = (
     f"{CAPITAL_STRUCTURE_PIN}. In the same Coverage data table write these fields once, under the "
     "one Period whose End date is the latest in your Period table, not in the other periods: "
-    "enterprise value (the stated money unit in millions), enterprise value basis (text), "
-    "enterprise value date (date), equity value (the stated money unit in millions), equity "
-    "value basis (text) and, for each "
-    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>) (%). State "
+    "enterprise value: the stated money unit in millions; enterprise value basis: text; "
+    "enterprise value date: date; equity value: the stated money unit in millions; equity "
+    "value basis: text; and, for each "
+    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>): %. State "
     "enterprise value and equity value only as a source states them, and write `Not supplied: "
     "<reason>` here when none does; the debt stack still gets no enterprise value row unless a "
     "source states it. The enterprise value date is the pricing or measurement date of "
@@ -394,7 +394,7 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
     paragraph = (
         f"{coverage_pin(module)}. In Findings write one `### {COVERAGE_HEADING}` table headed "
         f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. Field holds only the name "
-        "before the colon, plus a suffix in parentheses only where this paragraph asks for one. "
+        "before the colon, plus a suffix in parentheses only where these instructions ask for one. "
         f"{period_rule}"
         "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
         "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "

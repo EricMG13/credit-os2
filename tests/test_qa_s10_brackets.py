@@ -149,3 +149,21 @@ def test_two_currencies_held_with_rounding_allowed_and_not() -> None:
 def test_a_percentage_or_multiple_after_an_amount_is_accepted() -> None:
     assert check("It had EUR 50 million (3.2x).", "EUR 50 million", "3.2x") == ()
     assert check("It had EUR 50 million (12.5%).", "EUR 50 million", "12.5%") == ()
+
+
+def test_a_period_in_brackets_is_accepted_and_a_bare_year_is_not() -> None:
+    # The voice rule lets a period stand in brackets: the check reads each of these as a period.
+    for period in ("FY2024", "Q3 2024", "LTM FY2024"):
+        assert check(f"It reported strong cash flow ({period}) before.", period) == ()
+    assert MINUS_NOTE in one("It reported strong cash flow (2024) before.", "2024")
+
+
+def test_the_voice_rule_names_a_period_as_allowed_in_brackets() -> None:
+    from deploy_workflow.owners.cpos_launch_prompts import VOICE_RULES
+
+    flat = " ".join(VOICE_RULES.split())
+    assert (
+        "Do not put a figure alone in brackets unless it is a period such as FY2024 or Q3 2024, "
+        "or a percentage or multiple directly after another figure, as in EUR 50 million (12.5%);"
+        in flat
+    )
