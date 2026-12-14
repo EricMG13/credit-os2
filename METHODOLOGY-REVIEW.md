@@ -1326,4 +1326,6 @@ on 2026-11-15 were fixed that day (owner: "fix"); a difference accepted later go
 | CP-DR | `docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md` | cp-os | no | b57a344 | `5028a6476cdf` |
 | CP-NEWS | `docs/reuse/selected-methods/skills/cp-news-issuer-news/SKILL.md` | this repo | no | this repo | `4602c55acaf3` |
 | shared | `docs/reuse/selected-methods/CANON_SHARED.md` | cp-os | no | b57a344 | `1ab484c5072a` |
-| shared | `docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md` | this repo | no | this repo | `76e914e58dd8` |
+| shared | `docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md` | this repo | no | this repo | `9fcf38b06e46` |
+
+<!-- # S5 (QA root cause, D861): Repin the project-written register scope after restoring registers. -->
