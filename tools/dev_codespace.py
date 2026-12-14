@@ -2,24 +2,28 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
+import ctypes
 import hashlib
 import io
 import json
 import os
 import re
 import secrets
+import selectors
 import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 import typing
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, nullcontext, suppress
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -349,7 +353,9 @@ def _git_local(cwd: Path, *args: str, timeout: int = 30) -> str:
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_KEYS.split()}
     env.update(GIT_CONFIG_NOSYSTEM="0", LC_ALL="C")
     argv = [executable, "--no-replace-objects", "--literal-pathspecs", "-C", str(cwd), *args]
-    raw = subprocess.check_output(argv, env=env, stderr=subprocess.PIPE, timeout=timeout)
+    raw, code, err = _bounded_ssh_reply(argv, "", None, timeout, env)
+    if code:
+        raise subprocess.CalledProcessError(code, argv, raw, err)
     return os.fsdecode(raw)
 
 
@@ -581,7 +587,7 @@ def _fetch_candidate(repo: Path, request: _CandidateRequest, bundle: Path | None
     except BaseException as primary:
         try:
             _git_local(repo, "update-ref", "-d", tmp_ref)
-        except (subprocess.SubprocessError, OSError, ValueError) as cleanup:
+        except (subprocess.SubprocessError, OSError, ValueError, RuntimeError) as cleanup:
             primary.add_note(f"failed to delete {tmp_ref}: {cleanup}")
         raise
     _git_local(repo, "update-ref", "-d", tmp_ref)
@@ -604,48 +610,135 @@ def fetch_pushed_candidate(coordinator: Path, **request: typing.Unpack[_Candidat
     return _fetch_candidate(coordinator, request)
 
 
-async def _bounded_ssh_reply(
-    argv: list[str], body: str, limit: int, timeout: int
-) -> tuple[bytes, int, bytes]:
-    async def drain_stderr(stream: asyncio.StreamReader) -> bytes:
-        detail = bytearray()
-        while chunk := await stream.read(65536):
-            detail.extend(chunk[: 4096 - len(detail)])
-        return bytes(detail)
+_WAIT = os.WEXITED | os.WNOHANG | os.WNOWAIT
 
-    pipe = asyncio.subprocess.PIPE
-    child = await asyncio.create_subprocess_exec(
-        *argv, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True
-    )
-    if child.stdin is None or child.stdout is None or child.stderr is None:
-        raise RuntimeError("Codespace SSH pipes are unavailable")
-    stderr = asyncio.create_task(drain_stderr(child.stderr))
-    completed = False
+
+def _append_ssh_stdout(out: bytearray, chunk: bytes, limit: int | None) -> None:
+    if limit is not None and len(out) + len(chunk) > limit:
+        raise ValueError("Codespace artifact reply exceeds wire limit")
+    out.extend(chunk)
+
+
+def _drain_pipes(
+    out_pipe: typing.IO[bytes], err_pipe: typing.IO[bytes], limit: int | None, stop: float
+) -> tuple[bytes, bytes]:
+    out, err = bytearray(), bytearray()
     try:
-        async with asyncio.timeout(timeout):
-            child.stdin.write(body.encode("utf-8"))
-            with suppress(BrokenPipeError, ConnectionResetError):
-                await child.stdin.drain()
-            child.stdin.close()
-            buf = bytearray()
-            while chunk := await child.stdout.read(min(65536, limit + 1 - len(buf))):
-                buf.extend(chunk)
-                if len(buf) > limit:
-                    raise ValueError("Codespace artifact reply exceeds wire limit")
-            response = bytes(buf), await child.wait(), await stderr
-        completed = response[1] == 0
-        return response
+        with selectors.DefaultSelector() as sel:
+            for pipe, is_out in ((out_pipe, True), (err_pipe, False)):
+                os.set_blocking(pipe.fileno(), False)
+                sel.register(pipe, selectors.EVENT_READ, (pipe, is_out))
+            while sel.get_map():
+                if (left := stop - time.monotonic()) <= 0:
+                    raise TimeoutError
+                for key, _ in sel.select(min(left, 0.05)):
+                    pipe, is_out = key.data
+                    cap = 65536 if not is_out or limit is None else min(65536, limit + 1 - len(out))
+                    with suppress(BlockingIOError):
+                        if not (chunk := os.read(key.fd, cap)):
+                            sel.unregister(pipe)
+                            pipe.close()
+                        elif is_out:
+                            _append_ssh_stdout(out, chunk, limit)
+                        elif len(err) < 4096:
+                            err.extend(chunk[: 4096 - len(err)])
     finally:
+        out_pipe.close()
+        err_pipe.close()
+    return bytes(out), bytes(err)
+
+
+@cache
+def _darwin_proc_listpids() -> Callable[[int, int, Any, int], int]:
+    list_pids = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).proc_listpids
+    list_pids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
+    list_pids.restype = ctypes.c_int
+    return typing.cast(Callable[[int, int, Any, int], int], list_pids)
+
+
+def _darwin_sole_exited_leader(pid: int) -> bool:
+    if sys.platform != "darwin":
+        return False
+    deadline = time.monotonic() + 0.2
+    try:
+        # A leader in P_LEXIT may still be transitioning to SZOMB (still on pg_members).
+        while os.waitid(os.P_PID, pid, _WAIT) is None:
+            if (remaining := deadline - time.monotonic()) <= 0:
+                return False
+            time.sleep(min(0.02, remaining))
+        pids = (ctypes.c_int * 64)()
+        ctypes.set_errno(0)
+        size = _darwin_proc_listpids()(2, pid, pids, ctypes.sizeof(pids))  # PROC_PGRP_ONLY
+    except (OSError, AttributeError, ctypes.ArgumentError):
+        return False
+    count, trailing = divmod(size, ctypes.sizeof(ctypes.c_int))
+    valid = not ctypes.get_errno() and not trailing and 0 < size < ctypes.sizeof(pids)
+    return valid and list(pids[:count]) == [pid]
+
+
+def _reap_ssh_child(child: subprocess.Popen[bytes]) -> int:
+    # Keep the leader unreaped so its PID cannot be reused before killpg.
+    try:
+        os.waitid(os.P_PID, child.pid, _WAIT)
+    except ChildProcessError as error:
+        raise RuntimeError("lost Codespace SSH process group leader") from error
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        if not _darwin_sole_exited_leader(child.pid):
+            with suppress(ChildProcessError):
+                child.poll()
+            raise
+    try:
+        return child.wait(timeout=5)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("Codespace child did not exit within cleanup timeout") from error
+
+
+def _bounded_ssh_reply(
+    argv: list[str],
+    body: str,
+    limit: int | None,
+    timeout: int,
+    env: Mapping[str, str] | None = None,
+) -> tuple[bytes, int, bytes]:
+    if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
+        raise RuntimeError("cannot track Codespace child process with SIGCHLD ignored")
+    pipe, stop = subprocess.PIPE, time.monotonic() + timeout
+    owned = primary_failed = True
+    with tempfile.TemporaryFile() if body else nullcontext(subprocess.DEVNULL) as source:
+        if not isinstance(source, int):
+            source.write(body.encode("utf-8"))
+            source.seek(0)
+        child = subprocess.Popen(
+            argv, env=env, stdin=source, stdout=pipe, stderr=pipe, start_new_session=True
+        )
         try:
-            if not completed:
-                with suppress(ProcessLookupError, PermissionError):
-                    os.killpg(child.pid, signal.SIGKILL)
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(child.wait(), timeout=5)
+            if child.stdout is None or child.stderr is None:
+                raise RuntimeError("Codespace SSH pipes are unavailable")
+            out, err = _drain_pipes(child.stdout, child.stderr, limit, stop)
+            while os.waitid(os.P_PID, child.pid, _WAIT) is None:
+                if time.monotonic() >= stop:
+                    raise TimeoutError
+                time.sleep(0.02)
+            primary_failed = False
+        except TimeoutError as error:
+            raise subprocess.TimeoutExpired(argv, timeout) from error
+        except ChildProcessError as error:
+            owned = False
+            raise RuntimeError("lost Codespace SSH process group leader") from error
         finally:
-            stderr.cancel()
-            with suppress(asyncio.CancelledError):
-                await stderr
+            primary = sys.exception() if primary_failed else None
+            try:
+                if owned:
+                    code = _reap_ssh_child(child)
+            except (OSError, RuntimeError) as cleanup:
+                if primary is None:
+                    raise
+                primary.add_note(f"Codespace cleanup {type(cleanup).__name__}: {cleanup}")
+    return out, code, err
 
 
 def pull_remote_artifacts(  # noqa: PLR0913 - preserve the approved dispatch interface
@@ -669,10 +762,7 @@ def pull_remote_artifacts(  # noqa: PLR0913 - preserve the approved dispatch int
     request = {"action": "stream_artifacts", "remote_root": str(root), "worktree": tree}
     body = json.dumps({**request, "subpaths": [str(path) for path in paths]})
     if runner is subprocess.run:
-        try:
-            response = asyncio.run(_bounded_ssh_reply(argv, body, MAX_TAR_STREAM_BYTES, timeout))
-        except TimeoutError as error:
-            raise subprocess.TimeoutExpired(argv, timeout) from error
+        response = _bounded_ssh_reply(argv, body, MAX_TAR_STREAM_BYTES, timeout)
     else:
         result = runner(
             argv, input=body.encode("utf-8"), capture_output=True, check=False, timeout=timeout
