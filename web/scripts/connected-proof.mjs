@@ -13,6 +13,7 @@ import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
+import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import {
   assertManifestMatches,
@@ -2648,6 +2649,49 @@ for (const [channel, brand, envName] of browserCases) {
         browser,
         result,
       });
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} QA S8b delivery proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const variant = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coh-"),
+      );
+      resources.defer(() => rm(variant, { recursive: true, force: true }));
+      await writeS8bVariant(project, variant);
+      process.env.CREDIT_OS_PROOF_HANDOFFS = variant;
+      resources.defer(() => delete process.env.CREDIT_OS_PROOF_HANDOFFS);
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block", deviceScaleFactor: 2 });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(service.endpoint);
+      const run = await submit(page, `${channel}-qa-s8b`);
+      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-qa-s8b`, run);
+      await page.close();
+      await checkQaS8b({
+        context,
+        browser,
+        endpoint: service.endpoint,
+        run,
+        artifacts,
+        channel,
+        project,
+      });
+      guard.assertOffline();
     } finally {
       await resources.disposeAsync();
     }
