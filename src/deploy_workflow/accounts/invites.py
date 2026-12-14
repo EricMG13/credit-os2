@@ -68,15 +68,17 @@ class _NewInvite:
     expires: datetime
 
 
-@dataclass(frozen=True)
+@dataclass
 class PendingInvite:
     """What `begin` read: the account (None when there is nothing to check), the invite's hash and
-    salt (the dummy ones then) and the receipt for taking this attempt's count back."""
+    salt (the dummy ones then) and the receipt for taking this attempt's count back. `judge` sets
+    `matched`; `finish` refuses without it."""
 
     account_id: int | None
     code_hash: bytes = field(repr=False)
     code_salt: bytes = field(repr=False)
     receipt: attempts.Receipt = field(repr=False)
+    matched: bool = field(default=False, init=False, repr=False)
 
 
 def normalise_code(text: str) -> str | None:
@@ -271,7 +273,8 @@ def judge(pending: PendingInvite, typed_code: str) -> bool:
     code = normalise_code(typed_code)
     digest = credentials.hash_passcode(_NOT_A_CODE if code is None else code, pending.code_salt)
     same = hmac.compare_digest(digest, pending.code_hash)
-    return same and code is not None and pending.account_id is not None
+    pending.matched = same and code is not None and pending.account_id is not None
+    return pending.matched
 
 
 def finish(  # noqa: PLR0913 - the interface is fixed by the brief
@@ -287,11 +290,11 @@ def finish(  # noqa: PLR0913 - the interface is fixed by the brief
 
     None, with nothing written, when the account is gone or disabled or the invite is no longer
     the one judged or has expired. An exception rolls everything back. `now` is read just before
-    this call, never reused from `begin`.
+    this call, never reused from `begin`. StoreError when the last `judge` did not say True.
     """
     store.utc_text(now)
-    if pending.account_id is None:
-        return None
+    if not pending.matched or pending.account_id is None:
+        raise store.StoreError("redeeming needs an invite code that matched")
     with store.write_transaction(db):
         account = store.account_by_id(db, pending.account_id)
         if account is None or account.disabled:

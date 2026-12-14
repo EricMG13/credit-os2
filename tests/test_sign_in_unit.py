@@ -7,7 +7,15 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from test_invites import NOW, make_active, open_store, prepared, rows_of, snapshot_rows
+from test_invites import (
+    NOW,
+    invite_ben,
+    make_active,
+    open_store,
+    prepared,
+    rows_of,
+    snapshot_rows,
+)
 from test_reset_unit import NAIVE, blocked
 
 from deploy_workflow.accounts import attempts, credentials, invites, store
@@ -179,3 +187,45 @@ def test_an_unknown_email_is_counted_as_a_new_browser_even_for_another_accounts_
     pending = credentials.begin_sign_in(db, other, device=token, now=NOW)
     assert pending is not None and pending.account_id is None
     assert pending.receipt.bucket == attempts.new_bucket(other)
+
+
+@pytest.mark.parametrize(
+    ("length", "error"), [(11, credentials.PasscodeTooShort), (1025, credentials.PasscodeTooLong)]
+)
+def test_a_passcode_of_the_wrong_length_says_which_by_its_type(
+    length: int, error: type[store.StoreError]
+) -> None:
+    # Mistake caught: one error for both, so a caller must repeat the rule or read the message.
+    with pytest.raises(error):
+        credentials.prepare_passcode("p" * length)
+
+
+@pytest.mark.parametrize("typed", [None, "wrong-passcode"])
+def test_a_sign_in_that_was_not_matched_cannot_be_finished(
+    tmp_path: Path, typed: str | None
+) -> None:
+    # Mistake caught: `finish_sign_in` trusts its caller, so skipping the judge signs anyone in.
+    db = open_store(tmp_path / "s")
+    make_active(db, "Ann Example", EMAIL)
+    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    assert pending is not None
+    if typed is not None:
+        assert not credentials.judge_sign_in(pending, typed)
+    before = snapshot_rows(db)
+    with pytest.raises(store.StoreError, match="match"):
+        credentials.finish_sign_in(db, pending, now=NOW)
+    assert snapshot_rows(db) == before
+
+
+def test_an_invite_that_was_not_matched_cannot_be_finished(tmp_path: Path) -> None:
+    # Mistake caught: `finish` trusts its caller, so any known email could be redeemed.
+    db = open_store(tmp_path / "s")
+    invite_ben(db)
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None
+    before = snapshot_rows(db)
+    for _ in range(2):  # never judged, then judged wrong
+        with pytest.raises(store.StoreError, match="match"):
+            invites.finish(db, pending, prepared()[1], now=NOW)
+        assert not invites.judge(pending, "0000-0000-0000")
+    assert snapshot_rows(db) == before
