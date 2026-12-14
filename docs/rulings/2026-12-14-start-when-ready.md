@@ -44,10 +44,10 @@ should not be waiting". The scope below is what the build gives those words (app
 In `2026-11-18-parallel-modules.md` this replaces: the opt-in default; start and acceptance in plan
 order; the acceptance check reading every earlier handoff; the cost bound before overlap; the halt
 of later modules after a plain failure; "a cap stop therefore preserves the modules that a serial
-run would accept"; and the listing of modules left stranded after a failure. It also replaces that ruling's statement
-that an observer's stop lets one module in flight be accepted on the call it already has out: with
-start-when-ready the stop is one launch-wide flag, every finished module is still accepted but none
-is announced after it. Retained plans still resume one at a time (R8).
+run would accept"; and the listing of modules left stranded after a failure. It also replaces that
+ruling's statement that an observer's stop lets one module in flight be accepted on the call it
+already has out: with start-when-ready the stop is one launch-wide flag, every finished module is
+still accepted but none is announced after it. Retained plans still resume one at a time (R8).
 
 It also narrows prose check 7 of `2026-11-11-reader-and-issuer-report.md` to the module's upstream
 chain.

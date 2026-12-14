@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-14 — Start when ready, part 3 (#732): no limit by default
+
+- **Scope:** the default, its ruling and guide, the run page with several modules running, and the library's plan order. Held until the owner's paid trial run (D1046).
+- **Reviews:** task reviews A and B, combined pass 2 (Gemini), `/code-review`, a security review by hand and the `mx-architect` pre-merge review, on `e1d535865` with the Resume change and `774ac1a27`. One Medium, tests only: Resume tests that assumed one module at a time. Fixed in `e036e4c99`. Combined pass 1 (Codex) did not run: named gap (D1046).
+- **Ledger** (`n` where the first gate run failed or is not shown to have passed):
+  - task=SWR-T4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+  - task=SWR-T5 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=n
+  - task=SWR-T6 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+- **Not verified:** any live run above one module at a time; several sessions on one Copilot seat; the Windows runtime.
+
 ## 2026-12-14 — Start when ready, part 2 (#732, first reviewed as #737, #738 and #731): the scheduler rule
 
 - **Scope:** rules R1, R2 and R5 to R8 of D1046, reviewed in three parts (D1090), then merged into one pull request by the owner. The default stays one module at a time.
