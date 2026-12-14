@@ -484,8 +484,8 @@ def test_a_drawn_row_whose_name_starts_with_subtotal_is_sent_back(name):
 
 def test_equal_rows_of_one_name_and_amount_use_the_wider_rounding_not_the_sum_or_the_last():
     # 30 (rounding 0.5) and 30.0 (rounding 0.05), same name and amount: due 60.0, each row
-    # allowed the wider 0.5, so 1.0 in all, and 0.1 for the stated cell's own rounding and the sum: a stated 60.4 is inside it
-    # and 61.2 (1.2 away) is not.
+    # allowed the wider 0.5: 1.0 in all, about 0.1 more for the stated cell. A stated 60.4 is
+    # inside it; 61.2 (1.2 away) is not (the sum of the two roundings would allow it).
     wall = [("Term loan", "30", "EUR", "m", "1.0"), ("Term loan", "30.0", "EUR", "m", "1.0")]
 
     def answer(stated: str) -> str:
