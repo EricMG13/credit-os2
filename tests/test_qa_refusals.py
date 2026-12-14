@@ -132,8 +132,7 @@ def test_confidence_names_every_malformed_count():
         confidence.Refused(
             "Confidence inputs: use digits only in the Value cells for `Directly Sourced` "
             '("1.5"), `Calculated` ("0 sources"), `CRITICAL` ("0 claims"), '
-            '`MINOR` ("0 claims"). Fields total "0" must be positive. '
-            'Fields present "1" is outside 0..0. State the actual counts',
+            '`MINOR` ("0 claims"). Fields total "0" must be positive. State the actual counts',
             shown=confidence.SHOWN_NOT_WHOLE,
         ),
     )
@@ -180,6 +179,17 @@ def test_unknown_basket_lists_the_supported_label():
     fixed = row.replace("300 USD million debt basket", "General debt basket")
     assert split_cell_issues("CP-4", BASKETS + fixed) == ()
     assert lost_values(row, fixed, issues) == []
+
+
+def test_sole_unsupported_basket_with_no_label_gets_a_gap_row():
+    findings = BASKETS.replace("| General debt basket | Filing |\n", "", 1)
+    row = "| Unsupported basket | Grower | 250 USD million | 10% | Secured leverage |\n"
+    assert split_cell_issues("CP-4", findings + row) == (
+        BASKET_PREFIX + 'row 1 ("Unsupported basket"): `Basket` is absent from T4C.5. '
+        "Use `No basket assessed` as the sole row and give explicit gaps.",
+    )
+    gaps = " | ".join(["Not supplied: no filing"] * 4)
+    assert split_cell_issues("CP-4", findings + f"| No basket assessed | {gaps} |\n") == ()
 
 
 def test_occupied_and_blocked_basket_advice():

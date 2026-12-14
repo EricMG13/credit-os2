@@ -2738,11 +2738,12 @@ def _legal_basket_issues(text: str, findings: str, rows: list[list[str]]) -> lis
             choices = ", ".join(
                 label for label in sorted(offered) if " ".join(label.casefold().split()) not in used
             )
-            advice = (
-                f"Copy the exact supported `Basket / Test` label from T4C.5: {choices}"
-                if choices
-                else "Remove the row or first state its `Basket / Test` in T4C.5"
-            )
+            if choices:
+                advice = f"Copy the exact supported `Basket / Test` label from T4C.5: {choices}"
+            elif len(rows) == 1:
+                advice = f"Use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps"
+            else:
+                advice = "Remove the row or first state its `Basket / Test` in T4C.5"
             shown = f'"{name}"' if name else "unnamed basket"
             issues.append(f"row {at + 1} ({shown}): `Basket` is absent from T4C.5. {advice}")
     return issues

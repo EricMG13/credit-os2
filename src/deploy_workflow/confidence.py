@@ -269,7 +269,7 @@ def _check_counts(found: dict[str, str]) -> None:
     )
     if total == 0:
         issues.append(f'{TOTAL_ROW} "{found[TOTAL_ROW]}" must be positive')
-    if total is not None and present is not None and present > total:
+    elif total is not None and present is not None and present > total:
         issues.append(f'{PRESENT_ROW} "{found[PRESENT_ROW]}" is outside 0..{total}')
     raise Unreadable(f"{HEADING}: {'. '.join(issues)}. State the actual counts", first)
 
