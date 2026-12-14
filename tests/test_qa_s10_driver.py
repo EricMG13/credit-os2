@@ -34,3 +34,10 @@ def test_pipe_notice_for_stdin_dash_is_accepted(tmp_path):
 def test_pipe_notice_variants_still_fail(tmp_path, notice):
     result, _ = _run(tmp_path, notice)
     assert result.returncode == 2, output(result)
+
+
+def test_host_guidance_follows_the_path_the_request_names():
+    from deploy_workflow.owners.cpos_launch_host import HOST_READING
+
+    assert "at the request's Answer path" not in HOST_READING
+    assert "path your request names for the answer" in HOST_READING
