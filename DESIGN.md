@@ -458,12 +458,12 @@ existing call sites follow. Tooltip supporting text is `#D4D4D8`.
   finished report), and a pulse on the Running mark. Script motion is allowed through Motion and
   Animate UI: layout and exit animations may use a spring bounded at 0.5 s (D819), settled within 500 ms;
   every other state change is a one-off transition of at most 200 ms (design-system.md §Motion).
-  Neither limit applies to the signed-out front page at `/sign-in`, which has its own rule: the
-  Front page exception under Motion above.
   Numerals never animate; a container holding them may move or fade as a whole. Under reduced
   motion nothing moves or fades: the
   path is a solid accent line, the running node keeps a doubled accent outline, and the page states
   when the service last answered.
+  The loop and 200 ms limits do not apply to the signed-out front page at `/sign-in`, which has its
+  own rule: the Front page exception under Motion above.
 - **Trace control:** one icon button, the same everywhere, per paragraph, row or figure: 32 px.
   Every other control is at least 32 px wide and tall.
 - **Desktop only** (owner, 2026-11-25: "no phone screen related work, app is only desktop"):
