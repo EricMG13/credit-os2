@@ -447,7 +447,7 @@ it("renders a Lead: line in headline typography and the multi-sentence body in t
   const prose = tile.getByText(body);
   expect(headline).toHaveClass("lg:text-h1");
   expect(prose).toHaveClass("text-body");
-  expect(prose).toHaveClass("max-w-prose");
+  expect(prose).toHaveClass("max-w-[68ch]");
   expect(prose).not.toHaveClass("lg:text-h1");
 });
 
