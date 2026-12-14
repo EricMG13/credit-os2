@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEntry } from "../../../publishedReport";
 import { CapitalStructureView, capitalStructureLines } from "../../CapitalStructureView";
@@ -191,4 +191,55 @@ it("bounds coupon and long ranking cells while keeping short ranks on one line",
     "wrap-anywhere",
   );
   expect(table.getByRole("cell", { name: "Senior secured" })).toHaveClass("whitespace-nowrap");
+});
+
+it("renders Liquidity as one string with one trace button carrying Cash and Undrawn context when sourced from different lines", () => {
+  const base = entry(
+    "CP-1",
+    [],
+    [
+      sec(
+        "T4.18 Debt instruments",
+        10,
+        "Instrument|Principal|Currency|Coupon or Margin|Maturity|Ranking",
+        "Term Loan B|600|USD|SOFR + 325|2029-06-30|First lien",
+      ),
+      sec(
+        "Net debt data",
+        20,
+        "Period|Gross debt|Cash|Net debt|Reporting unit|Basis and limitation",
+        "FY2025|600|150|450|US$m|Balance sheet cash.",
+      ),
+      sec(
+        "Coverage data",
+        30,
+        "Field|Period|Value|Unit|Basis",
+        "undrawn committed facilities|FY2025|200|US$m|Revolving credit facility notes.",
+      ),
+    ],
+  );
+  const cp1: OutputEntry = { ...base, output: { ...base.output, sha256: "1".repeat(64) } };
+  renderCapStructure(cp1);
+
+  expect(screen.getByText("Cash $150m · Undrawn $200m")).toBeVisible();
+  const liquidityItem = screen.getByText("Liquidity").closest("div");
+  expect(liquidityItem).not.toBeNull();
+  const liqScope = within(liquidityItem as HTMLElement);
+  expect(liqScope.getAllByRole("button")).toHaveLength(1);
+  const liquidityButton = liqScope.getByRole("button", { name: "Show sources for Liquidity" });
+
+  const cashRow = screen.getByRole("row", { name: /^Cash/ });
+  expect(within(cashRow).getByRole("button", { name: "Show sources for Cash" })).toBeVisible();
+
+  fireEvent.click(liquidityButton);
+  const dialog = screen.getByRole("dialog", { name: "Sources for Liquidity" });
+  const pane = within(dialog);
+  expect(pane.getByText("Cash $150m · Undrawn $200m")).toBeVisible();
+  expect(pane.getByText("$150m")).toBeVisible();
+  expect(pane.getByText("$200m")).toBeVisible();
+  expect(pane.getByText("Revolving credit facility notes.")).toBeVisible();
+  expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-33$/),
+  );
 });

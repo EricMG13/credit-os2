@@ -10,7 +10,7 @@ import {
   type Row,
   type Table,
 } from "../publishedReport";
-import { PublishedSource } from "./PublishedTrace";
+import { PublishedSource, type PublishedTraceContext } from "./PublishedTrace";
 import { basisText } from "./leads/foundation/foundationData";
 import { financialCell } from "./leads/foundation/financialSlots";
 import { readCell } from "./leads/kit/numbers";
@@ -262,55 +262,49 @@ function summaryData(entry: OutputEntry, entries: readonly OutputEntry[], pw?: s
     if (!datesDiffer || !v.period) return "";
     return ` (${/^FY\d{4}$/i.test(v.period) ? periodLabel(v.period) : v.period})`;
   };
-  const liquidity = [
-    ...(cash
-      ? [{ name: "Liquidity cash", value: `Cash ${cash.text}${tag(cash)}`, line: cash.line }]
-      : []),
-    ...(undrawn
-      ? [
-          {
-            name: "Undrawn committed facilities",
-            value: `Undrawn ${undrawn.text}${tag(undrawn)}`,
-            line: undrawn.line,
-          },
-        ]
-      : []),
-  ];
-  const commonLine = liquidity[0]?.line;
-  const liquidityValues = liquidity.every(({ line }) => line === commonLine)
-    ? [
-        {
-          name: "Liquidity",
-          value: liquidity.map(({ value }) => value).join(" · ") || "–",
-          line: commonLine,
-        },
-      ]
-    : liquidity;
+  const liq =
+    [cash && `Cash ${cash.text}${tag(cash)}`, undrawn && `Undrawn ${undrawn.text}${tag(undrawn)}`]
+      .filter(Boolean)
+      .join(" · ") || "–";
+  const liqContext: PublishedTraceContext | undefined =
+    cash && undrawn && cash.line !== undrawn.line
+      ? {
+          heading: "Liquidity",
+          statement: liq,
+          details: [
+            { label: "Cash", value: `${cash.text}${tag(cash)}` },
+            { label: "Undrawn committed facilities", value: `${undrawn.text}${tag(undrawn)}` },
+          ],
+        }
+      : undefined;
   const cp1dRaw =
     entries.find((e) => e.output.module === "CP-1D" && e.selected) ??
     entries.find((e) => e.output.module === "CP-1D");
   const cp1d = cp1dRaw && !blocked(cp1dRaw) && !cp1dRaw.output.parseError ? cp1dRaw : undefined;
   const qa = cp1d ? pick(COVERAGE, ["Value"], "quality-adjusted leverage", undefined, cp1d) : null;
+  const metrics: {
+    label: string;
+    value: string;
+    entry: OutputEntry;
+    line?: number;
+    context?: PublishedTraceContext;
+  }[] = [
+    { label: "Interest Coverage", value: ic?.text ?? "–", entry, line: ic?.line },
+    {
+      label: "Liquidity",
+      value: liq,
+      entry,
+      line: undrawn?.line ?? cash?.line,
+      context: liqContext,
+    },
+    ...(qa && cp1d
+      ? [{ label: "Quality-adjusted leverage", value: qa.text, entry: cp1d, line: qa.line }]
+      : []),
+  ];
   return {
     cash: cash?.text ?? "–",
     cashLine: cash?.line,
-    metrics: [
-      {
-        label: "Interest Coverage",
-        entry,
-        values: [{ name: "Interest Coverage", value: ic?.text ?? "–", line: ic?.line }],
-      },
-      { label: "Liquidity", entry, values: liquidityValues },
-      ...(qa && cp1d
-        ? [
-            {
-              label: "Quality-adjusted leverage",
-              entry: cp1d,
-              values: [{ name: "Quality-adjusted leverage", value: qa.text, line: qa.line }],
-            },
-          ]
-        : []),
-    ],
+    metrics,
   };
 }
 
@@ -495,9 +489,14 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
   const reconciliation = reconciliationData(lead.entry, lead.run.pathway);
   const showAmount = groups.some(({ tables }) => tables.some((t) => columnOf(t, "Amount") >= 0));
   const headers = [...HEADERS, ...(showAmount ? ["Amount and basis"] : []), "Source"];
-  const src = (e: OutputEntry, line: number | undefined, name: string) =>
+  const src = (
+    e: OutputEntry,
+    line: number | undefined,
+    name: string,
+    context?: PublishedTraceContext,
+  ) =>
     line !== undefined && (
-      <PublishedSource href={evidencePath(lead.run.folder, e, line)} name={name}>
+      <PublishedSource href={evidencePath(lead.run.folder, e, line)} name={name} context={context}>
         Source
       </PublishedSource>
     );
@@ -599,13 +598,9 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
         {metrics.map((m) => (
           <div key={m.label} className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <dt className="text-text-small-strong">{m.label}</dt>
-            <dd className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono font-medium text-text-primary tabular-nums">
-              {m.values.map(({ name, line, value }) => (
-                <span key={name} className="inline-flex items-center gap-1">
-                  {value}
-                  {src(m.entry, line, name)}
-                </span>
-              ))}
+            <dd className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono font-medium text-text-primary tabular-nums">
+              {m.value}
+              {src(m.entry, m.line, m.label, m.context)}
             </dd>
           </div>
         ))}
