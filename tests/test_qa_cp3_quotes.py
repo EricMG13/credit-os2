@@ -32,8 +32,20 @@ UNKNOWN_REPAIR = (
     "be on or before the reference instrument's Period, or be a reasoned gap."
 )
 DM_ISSUE = "Δ vs reference needs numeric 3Y DM on both sides, else a reasoned gap."
+YTM_BASIS_REPAIR = (
+    "YTM needs a YTM yield basis in Instrument data and must then match it; "
+    "otherwise write a reasoned gap."
+)
+DM_BASIS_REPAIR = (
+    "3Y DM needs a 3Y DM tenor in Instrument data and must then match it; "
+    "otherwise write a reasoned gap."
+)
 ISSUER_DM_ISSUE = f"{WHERE}Reference `{LOAN}` (3 rows): {DM_ISSUE}"
-LOAN_PEER_DM_ISSUE = f"{WHERE}{PEER}: {DM_ISSUE}"
+LOAN_PEER_DM_ISSUE = (
+    f"{WHERE}{PEER}: a 3Y DM difference needs written 3Y DM on both sides. "
+    f"Since this row has no 3Y DM for Reference `{LOAN}`, "
+    "write a reasoned gap for Δ vs reference."
+)
 RENAME_ISSUER = (
     f"Issuer Comparator must be `{LOAN}`; rename this row, "
     "or remove it if that Issuer row already exists."
@@ -103,10 +115,17 @@ def test_listed_reference_gets_the_cells_and_one_issuer_dm_issue(unconfirmed):
         f"{WHERE}{LOAN}: S&P must match Instrument data.",
         f"{WHERE}{LOAN}: Fitch must match Instrument data.",
         f"{WHERE}{LOAN}: Quote date must match Instrument data.",
-        f"{WHERE}{LOAN}: YTM needs its quote basis or a reasoned gap.",
-        f"{WHERE}{LOAN}: 3Y DM needs its quote basis or a reasoned gap.",
+        f"{WHERE}{LOAN}: {YTM_BASIS_REPAIR}",
+        f"{WHERE}{LOAN}: {DM_BASIS_REPAIR}",
         ISSUER_DM_ISSUE,
     )
+
+
+def test_yield_without_ytm_basis_explains_the_required_match(handoff):
+    draft = handoff.replace("| 6.08 | YTM |", "| 6.08 | YTW |", 1).replace(
+        "| 6.08 | 260 |", "| 6.15 | 260 |", 1
+    )
+    assert split_cell_issues("CP-3", draft) == (f"{WHERE}{LOAN}: {YTM_BASIS_REPAIR}",)
 
 
 def test_peer_without_dm_gets_its_own_difference_issue(unconfirmed):
@@ -342,15 +361,21 @@ def test_confirmed_quotes_and_differences_pass_alongside_an_unconfirmed_group(mi
     assert lost_values(draft, mixed_quotes, issues) == []
 
 
-def test_peer_under_two_references_gets_one_difference_issue(mixed_quotes):
+def test_peer_under_two_references_gets_an_issue_naming_only_the_affected_reference(mixed_quotes):
     draft = mixed_quotes.replace("| 243 | +32 |", f"| {GAP} | +32 |", 1)
-    assert split_cell_issues("CP-3", draft) == (LOAN_PEER_DM_ISSUE,)
+    assert split_cell_issues("CP-3", draft) == (
+        (
+            f"{WHERE}{PEER}: a 3Y DM difference needs written 3Y DM on both sides. "
+            f"Since this row has no 3Y DM for Reference `{NOTES}`, "
+            "write a reasoned gap for Δ vs reference."
+        ),
+    )
 
 
 def test_other_dm_tenor_cannot_supply_3y_dm_or_a_difference(mixed_quotes):
     draft = mixed_quotes.replace("| 275 | 3Y |", "| 275 | 4Y |", 1)
     assert split_cell_issues("CP-3", draft) == (
-        f"{WHERE}{NOTES}: 3Y DM needs its quote basis or a reasoned gap.",
+        f"{WHERE}{NOTES}: {DM_BASIS_REPAIR}",
         f"{WHERE}Reference `{NOTES}` (1 row): {DM_ISSUE}",
     )
 

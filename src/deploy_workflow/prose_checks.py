@@ -2075,9 +2075,15 @@ def _gap_row_issues(
             for column, count in (("Severity", severity_count), ("Gap", gap_count))
             if count != 1
         )
+        repair = (
+            "it needs exactly one `Severity` and one `Gap` column: rename a header that already "
+            "means that, or add the missing column and keep the others"
+            if 0 in (severity_count, gap_count)
+            else "rename its headers to exactly one `Severity` and one `Gap`"
+        )
         yield (
-            f"{table}: {defects}. If this table lists gaps, rename its headers to exactly one "
-            f"`Severity` and one `Gap`. Allowed severities are {', '.join(GAP_SEVERITIES)}. "
+            f"{table}: {defects}. If this table lists gaps, {repair}. "
+            f"Allowed severities are {', '.join(GAP_SEVERITIES)}. "
             "If it is another register, move it unchanged under `#### Supporting register` "
             "within `### Analytical appendix` of `## Findings`"
         )
