@@ -368,6 +368,16 @@ export function publishedNewsPack(run?: { evidence?: { newsPack?: NewsPackEviden
   return run?.evidence?.newsPack ?? null;
 }
 
+/** One module of a run. `auditMarker` and `compactionLine` are what its delivered view.json states
+ * (the store's `moduleNotes`): CP-5's findings against it as counts by severity and a link, and the
+ * line delivery wrote when it was written after its context was summarised; absent when none. */
+export type PublishedModule = {
+  outputs: string[];
+  default: string | null;
+  auditMarker?: { counts: [string, number][]; href: string };
+  compactionLine?: string;
+};
+
 export type PublishedRun = {
   history?: {
     modules: string[];
@@ -396,7 +406,7 @@ export type PublishedRun = {
   /** The modules the run asked for, as its manifest records them (a custom run's completed list,
    * with CP-8 last when it compared); none when the manifest records none. */
   requested?: string[] | null;
-  modules: Record<string, { outputs: string[]; default: string | null }>;
+  modules: Record<string, PublishedModule>;
   record?: {
     steps: { module: string; started?: string | null; accepted?: string | null }[];
   } | null;
