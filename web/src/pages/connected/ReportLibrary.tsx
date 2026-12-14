@@ -409,7 +409,7 @@ function Overview({
       </h2>
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
         <div className="min-w-0">
-          <Bento>
+          <Bento animate>
             <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
             <OverviewCreditGauges {...props} />
             <JudgementRow {...props} view={judgementView} />

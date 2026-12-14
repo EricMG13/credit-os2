@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useForecastWidth } from "./useForecastWidth";
+import { RevealFigure } from "@/components/chart/RevealFigure";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { displayNumber } from "@/utils/displayNumber";
@@ -1538,13 +1539,15 @@ export function LeveragePath({
       ) : (
         <>
           {view === "chart" ? (
-            <Chart
-              measure={measure}
-              selected={selected}
-              drawn={drawn}
-              slots={slots}
-              schedule={schedule}
-            />
+            <RevealFigure>
+              <Chart
+                measure={measure}
+                selected={selected}
+                drawn={drawn}
+                slots={slots}
+                schedule={schedule}
+              />
+            </RevealFigure>
           ) : (
             <figure className="m-0 min-w-0">
               <PathTable drawn={drawn} slots={slots} measure={measure} schedule={schedule} />

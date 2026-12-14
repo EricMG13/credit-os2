@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { Segmented } from "@/components/kit/Segmented";
 import { PublishedSource } from "@/pages/connected/report/PublishedTrace";
 import { ChartPrintContext } from "./ChartPrintContext";
+import { RevealFigure } from "./RevealFigure";
 
 type ChartView = "chart" | "table";
 
@@ -99,7 +100,11 @@ export function ChartFrame({
           </div>
         )}
       </div>
-      {children(print ? "chart" : view)}
+      {print || view === "chart" ? (
+        <RevealFigure>{children("chart")}</RevealFigure>
+      ) : (
+        children("table")
+      )}
       {print && note !== undefined && (
         // Print has no pane to read the note in: its unit and qualification stay under the chart.
         <figcaption className="text-small text-text-secondary">{note}</figcaption>
