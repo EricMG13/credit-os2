@@ -1001,12 +1001,13 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
         for m in prepared.ordered
         if m != "CP-8"
     )
-    # The shared ceiling is in characters. On this fixture its 1,677,996 characters
-    # occupy 1,683,938 UTF-8 bytes after CP-NEWS joined the pathway.
-    # 2026-12-14 QA S6 interest stress, scheduled part (D995, D999, D1038), measured: 1,685,484.
-    # 2026-12-14 D1043 added a clause to CP-2G's instruction, measured: 1,685,644.
-    # With the CP-3 unconfirmed-quote text (D855) as well, measured: 1,686,355.
-    assert total <= 1_686_355
+    # The shared ceiling is in characters. On this fixture its 1,684,055 characters occupy
+    # 1,689,869 UTF-8 bytes with D997, D954 and the S4 carry paragraph (measured 2026-12-14).
+    # S10 brackets and wording: 1,690,459 characters, 1,696,273 bytes (was 1,689,869).
+    # QA root cause S6a (#660): 1,690,793 characters, 1,696,607 bytes.
+    # QA root cause S6b (#662): 1,692,503 characters, 1,698,317 bytes.
+    # With #676's shorter sentence as well (#680): 1,692,498 characters, 1,698,312 bytes.
+    assert total <= 1_698_312
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

@@ -3,9 +3,7 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useId,
-  useRef,
   useMemo,
   useState,
   type ReactNode,
@@ -164,22 +162,12 @@ function addContext(trace: SourcedTrace, context?: PublishedTraceContext): Sourc
   };
 }
 
-/** Marks documentElement while a TraceDrawer is open inside `.cs-root` so portal drawers receive clean-sheet framing. */
-export function useCleanSheetDrawer(active: boolean) {
-  const hostRef = useRef<HTMLSpanElement | null>(null);
+/** Detects the clean-sheet host before the drawer is portalled out of it. */
+export function useCleanSheetDrawer() {
   const [inCleanSheet, setInCleanSheet] = useState(false);
   const attachHost = useCallback((node: HTMLSpanElement | null) => {
-    hostRef.current = node;
     setInCleanSheet(Boolean(node?.closest(".cs-root")));
   }, []);
-  useEffect(() => {
-    if (!active) return;
-    if (!hostRef.current?.closest(".cs-root")) return;
-    document.documentElement.dataset.csDrawer = "true";
-    return () => {
-      delete document.documentElement.dataset.csDrawer;
-    };
-  }, [active]);
   return { hostRef: attachHost, inCleanSheet };
 }
 
@@ -212,7 +200,7 @@ export function PublishedTraceProvider({
   } | null>(null);
   if (selection && selection.route !== route) setSelection(null);
   const active = selection?.route === route ? selection.trace : null;
-  const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
+  const { hostRef, inCleanSheet } = useCleanSheetDrawer();
   // Every report page is drawn inside this provider, so the report's temperature bands start here.
   const bands = useMemo(() => deskBands(snapshot.creditBands), [snapshot.creditBands]);
   const locate = useCallback(
@@ -288,19 +276,18 @@ export function PublishedTraceProvider({
           <PublishedTraceOpener.Provider value={active ? (selection?.openerId ?? null) : null}>
             <ReportBands value={bands}>{children}</ReportBands>
           </PublishedTraceOpener.Provider>
-          {active && (
-            <TraceNewsPack.Provider value={activeNewsPack}>
-              <TraceDrawer
-                trace={active}
-                evidenceHref={evidenceHref(folder, active.evidenceItem)}
-                isOpen
-                cleanSheet={inCleanSheet}
-                onClose={() => {
-                  setSelection(null);
-                }}
-              />
-            </TraceNewsPack.Provider>
-          )}
+          <TraceNewsPack.Provider value={activeNewsPack}>
+            <TraceDrawer
+              trace={active}
+              evidenceHref={active ? evidenceHref(folder, active.evidenceItem) : undefined}
+              isOpen={Boolean(active)}
+              cleanSheet={inCleanSheet}
+              frameCleanSheet={inCleanSheet}
+              onClose={() => {
+                setSelection(null);
+              }}
+            />
+          </TraceNewsPack.Provider>
         </TraceMetadata.Provider>
       </TraceCitations.Provider>
     </TraceContext.Provider>
@@ -320,12 +307,14 @@ export function PublishedSource({
   href,
   name,
   linkLabel,
+  labelWithState,
   children,
   context,
 }: {
   href: string;
   name: string;
   linkLabel?: string;
+  labelWithState?: boolean;
   children: string;
   context?: PublishedTraceContext;
 }) {
@@ -336,7 +325,7 @@ export function PublishedSource({
   return selection ? (
     <TraceButton
       label={`Show sources for ${name}`}
-      labelWithState={Boolean(context?.notes)}
+      labelWithState={labelWithState ?? Boolean(context?.notes)}
       status={selection.status}
       expanded={opener === openerId}
       open={() => {
@@ -347,6 +336,7 @@ export function PublishedSource({
     <LocalTrace
       trace={readerTrace(addContext(localTrace(context.heading, {}), context))}
       evidenceHref={href}
+      label={labelWithState === false ? `Show sources for ${name}` : undefined}
     />
   ) : (
     <a

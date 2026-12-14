@@ -98,7 +98,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
     read: follow(readCashConversion),
   },
   {
-    ...slotCaption("debt-stack", "Capital structure", "chart"),
+    ...slotCaption("debt-stack", "Capital structure", "table"),
     read: (lead) => {
       const data = debtStack(lead.entry);
       const hasView = hasCapitalStructureView(lead.entry);
@@ -126,7 +126,7 @@ export const foundationSlots: readonly ModuleSlot[] = [
     },
   },
   {
-    ...slotCaption("maturities", "Debt maturities", "chart"),
+    ...slotCaption("maturities", "Debt maturities", "table"),
     read: (lead) => {
       const data = figureSource(lead.view, "CP-1", "Debt maturities", "Financial foundation");
       return data.state === "gap"

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { cx } from "@/utils/cx";
 import { periodLabel } from "@/utils/periodLabel";
 import {
@@ -28,15 +28,16 @@ const TICK_LABEL_GAP_PX = 12;
 /** A label may reach this far past the plot into its margin. */
 const BOUND_PX = 12;
 /** Space kept between the as-of rule and any label text, and inside a bar before its label. */
-const RULE_CLEAR_PX = 4;
+const RULE_CLEAR_PX = 6;
 const INSIDE_PAD_PX = 6;
 /** The least width worth drawing a truncated label in. */
 const MIN_LABEL_PX = 56;
 /** The widths a crowded lane's names are cut to, widest first; a cut is kept only if it saves a row. */
-const NARROW_PX = [160, 112, 84, 64];
+const NARROW_PX = [200, 152, 120];
 const NARROW_COMPACT_PX = [180, 140];
 /** A lane taking more rows than this draws shorter labels. */
 const ROW_CAP = 3;
+const HISTORICAL_ROW_CAP = 6;
 /** A period bar this wide can carry its own label. */
 const INSIDE_MIN_PX = 72;
 const TICK_GAP_PX = 72;
@@ -50,7 +51,7 @@ const YEAR_MS = 365.25 * DAY;
 const OUTLIER_MIN_SPAN = 40 * YEAR_MS;
 const OUTLIER_MIN_GAP = 25 * YEAR_MS;
 const MAX_OUTLIER_PREFIX = 3;
-const EARLIER_COL_PX = 192;
+const EARLIER_COL_PX = 144;
 
 type Category = EventRecord["category"];
 
@@ -150,7 +151,7 @@ const labelWidth = (event: EventRecord, measure: Measure, cap: number) =>
 
 type Extent = { left: number; right: number };
 
-type Frame = { startPx: number; widthPx: number; period: boolean };
+type Frame = { startPx: number; widthPx: number; period: boolean; minReadable: number };
 
 function extentOf({ startPx, widthPx, period }: Frame, side: Side, label: number): Extent {
   const left = period ? startPx : startPx - HALF_HIT_PX;
@@ -202,11 +203,21 @@ function belowChoice(frame: Frame, wanted: number, plotPx: number, rule: number 
   const after = rule === null ? home : Math.ceil(rule + RULE_CLEAR_PX);
   const before = rule === null ? home : Math.floor(rule - RULE_CLEAR_PX) - label;
   const anchor = frame.period ? end : frame.startPx;
-  const sides = anchor >= (rule ?? anchor) ? [after, before] : [before, after];
+  const goRight = rule !== null && (frame.period ? anchor >= rule : anchor > rule);
+  if (!frame.period && !clear) {
+    const own: [number, number] = goRight ? [plotPx - after, after] : [before + label, 0];
+    const other: [number, number] = goRight ? [before + label, 0] : [plotPx - after, after];
+    const [room, edge] = own[0] >= MIN_LABEL_PX ? own : other;
+    const size = Math.min(label, room);
+    const shift = Math.max(edge, Math.min(edge + room - size, home)) - frame.startPx;
+    if (room >= MIN_LABEL_PX) return { side: "below", label: size, max: size, shift };
+  }
+  const sides = goRight ? [after, before] : [before, after];
   const moved = sides.find((at) => at >= 0 && at + label <= plotPx);
   const left = clear ? home : (moved ?? home);
   const crossed = !clear && moved === undefined;
-  return { side: "below", label, max: label, shift: Math.round(left - frame.startPx), crossed };
+  const shift = frame.period ? Math.round(left - frame.startPx) : left - frame.startPx;
+  return { side: "below", label, max: label, shift, crossed };
 }
 
 function clearSideRoom(
@@ -259,7 +270,8 @@ function choices(frame: Frame, wanted: number, plotPx: number, rule: number | nu
   if (
     !below.crossed &&
     below.label >= MIN_LABEL_PX &&
-    (below.label >= wanted || (below.label > clearWidth + 24 && clearWidth < Math.min(wanted, 140)))
+    (below.label >= wanted ||
+      (below.label > clearWidth + 24 && clearWidth < Math.min(wanted, frame.minReadable)))
   ) {
     return [below];
   }
@@ -334,9 +346,7 @@ function fitRowLabels(rows: Slotted[][], plotPx: number, rule: number | null, ex
         if (!expand) {
           item.labelPx = Math.min(item.labelPx, room);
         } else {
-          item.labelPx = boundedByRule
-            ? Math.max(MIN_LABEL_PX, Math.min(item.labelPx, room))
-            : Math.max(item.labelPx, room);
+          item.labelPx = boundedByRule ? room : Math.max(item.labelPx, room);
           extent.right = hit.right + LABEL_GAP_PX + item.labelPx;
         }
       } else {
@@ -348,9 +358,7 @@ function fitRowLabels(rows: Slotted[][], plotPx: number, rule: number | null, ex
         if (!expand) {
           item.labelPx = Math.min(item.labelPx, room);
         } else {
-          item.labelPx = boundedByRule
-            ? Math.max(MIN_LABEL_PX, Math.min(item.labelPx, room))
-            : Math.max(item.labelPx, room);
+          item.labelPx = boundedByRule ? room : Math.max(item.labelPx, room);
           extent.left = hit.left - LABEL_GAP_PX - item.labelPx;
         }
       }
@@ -379,6 +387,7 @@ function stack(
         startPx: (start / 100) * plotPx,
         widthPx: (width / 100) * plotPx,
         period: isPeriod(event),
+        minReadable: Math.max(MIN_LABEL_PX, labelWidth(event, measure, 72)),
       };
       const wanted = labelWidth(event, measure, cap);
       const options = choices(frame, wanted, plotPx, rule).map((choice) => ({
@@ -436,7 +445,7 @@ function place(
   let best = pack(Infinity);
   const compact = plotPx < 700;
   const rowCap = compact ? 5 : ROW_CAP;
-  const steps = compact ? NARROW_COMPACT_PX : NARROW_PX;
+  const steps = compact ? NARROW_COMPACT_PX : rule === null ? [...NARROW_PX, 80] : NARROW_PX;
   for (const cap of steps) {
     if (rowCount(best) <= rowCap) break;
     const next = pack(cap);
@@ -571,7 +580,7 @@ function EventLabel({
     >
       <span
         className={cx(
-          "flex-none font-mono text-text-secondary tabular-nums",
+          "flex-none font-mono text-text-small-strong tabular-nums",
           side !== "inside" && "text-caption",
         )}
       >
@@ -752,13 +761,15 @@ function EarlierEventButton({
       onFocus={onFocus}
       onClick={onSelect}
       title={`${event.event} · ${eventDateLabel(date)}`}
-      className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-ds-sm px-1.5 text-left hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
+      className="flex min-h-8 w-full cursor-pointer flex-col items-start gap-0.5 rounded-ds-sm px-1.5 py-1 text-left hover:bg-surface-subtle focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
     >
-      <Mark category={category} />
-      <span className="flex-none font-mono text-caption text-text-secondary tabular-nums">
-        {eventDateLabel(date)}
+      <span className="flex w-full items-center gap-1.5">
+        <Mark category={category} />
+        <span className="font-mono text-caption whitespace-nowrap text-text-small-strong tabular-nums">
+          {eventDateLabel(date)}
+        </span>
       </span>
-      <span className="min-w-0 truncate text-small font-medium text-text-primary">
+      <span className="w-full truncate text-small leading-tight font-medium text-text-primary">
         {event.event}
       </span>
     </button>
@@ -819,6 +830,8 @@ function HorizontalAxis({
   minPlotPx: number;
 }) {
   const [plot, plotPx] = usePlotWidth();
+  const [historicalExpanded, setHistoricalExpanded] = useState(false);
+  const historicalLaneId = useId();
   const { measure, probes } = useTextWidth();
   const hasBreak = earlier.length > 0;
   const shownEarlier = earlier.filter((event) => !hidden.has(event.category));
@@ -838,14 +851,20 @@ function HorizontalAxis({
       measure,
       rule,
     );
-    return { lane, placed, rows: rowCount(placed) };
+    const rows = rowCount(placed);
+    const laneEarlier = lane === "Historical" ? shownEarlier : [];
+    const canCollapse = lane === "Historical" && rows > HISTORICAL_ROW_CAP;
+    const collapsed = canCollapse && !historicalExpanded;
+    const visibleRows = collapsed ? HISTORICAL_ROW_CAP : rows;
+    const visiblePlaced = collapsed ? placed.filter((item) => rowsOf(item) <= visibleRows) : placed;
+    return { lane, laneEarlier, placed, visiblePlaced, visibleRows, canCollapse };
   });
   const ticks = axisTicks(min, max, plotPx);
   const labelled = tickLabels(ticks, min, range, plotPx, measure);
-  const drawn = [
-    ...shownEarlier.map((event) => event.index),
-    ...lanes.flatMap(({ placed }) => placed.map(({ event }) => event.index)),
-  ];
+  const drawn = lanes.flatMap(({ laneEarlier, visiblePlaced }) => [
+    ...laneEarlier.map(({ index }) => index),
+    ...visiblePlaced.map(({ event }) => event.index),
+  ]);
   const [focused, setFocused] = useState<number | null>(null);
   const stop = focused !== null && drawn.includes(focused) ? focused : drawn[0];
   const asOfText = asOf ? `As of ${asOf.label ?? periodLabel(asOf.text, { kind: "as-of" })}` : "";
@@ -891,7 +910,7 @@ function HorizontalAxis({
               "pointer-events-none absolute top-0 right-0 bottom-7",
               !hasBreak && "left-28",
             )}
-            style={hasBreak ? { left: "19rem" } : undefined}
+            style={hasBreak ? { left: "16rem" } : undefined}
           >
             <div className="absolute inset-y-0 right-4 left-4">
               {ticks.map(({ key, time }) => (
@@ -911,7 +930,7 @@ function HorizontalAxis({
                 "pointer-events-none absolute top-11 right-0 bottom-7",
                 !hasBreak && "left-28",
               )}
-              style={hasBreak ? { left: "19rem" } : undefined}
+              style={hasBreak ? { left: "16rem" } : undefined}
             >
               <div className="absolute inset-y-0 right-4 left-4">
                 <div
@@ -922,12 +941,12 @@ function HorizontalAxis({
               </div>
             </div>
           ) : null}
-          <div className="relative flex h-6 items-end text-caption text-text-tertiary">
+          <div className="relative flex h-6 items-end text-caption text-text-small-strong">
             <span className="w-28 flex-none" />
             {hasBreak ? (
               <div
                 data-earlier-column=""
-                className="flex h-full w-48 flex-none items-end justify-between border-r border-dashed border-border-hairline px-2"
+                className="flex h-full w-36 flex-none items-end justify-between border-r border-dashed border-border-hairline px-2"
               >
                 <span>Earlier</span>
                 <AxisBreakGlyph />
@@ -947,17 +966,17 @@ function HorizontalAxis({
             </div>
           </div>
           {asOf ? (
-            <div className="relative flex h-5 items-center text-caption font-medium text-pastel-blue-ink">
+            <div className="relative flex h-5 items-center text-caption font-medium text-text-small-strong">
               <span className="w-28 flex-none" />
               {hasBreak ? (
-                <span className="h-full w-48 flex-none border-r border-dashed border-border-hairline" />
+                <span className="h-full w-36 flex-none border-r border-dashed border-border-hairline" />
               ) : null}
               <div className="relative mx-4 h-full flex-1">
                 <span
                   data-as-of-side={right ? "left" : "right"}
                   className={cx(
-                    "absolute top-0 rounded-ds-xs bg-surface-card whitespace-nowrap",
-                    right ? "-translate-x-full pr-1.5" : "pl-1.5",
+                    "absolute top-1/2 -translate-y-1/2 rounded-ds-xs bg-surface-card leading-none whitespace-nowrap",
+                    right ? "-translate-x-full pr-2" : "pl-2",
                   )}
                   style={{ left: `${String(x(asOf.time))}%` }}
                 >
@@ -966,25 +985,26 @@ function HorizontalAxis({
               </div>
             </div>
           ) : null}
-          {lanes.map(({ lane, placed, rows }) => {
-            const laneEarlier = lane === "Historical" ? shownEarlier : [];
-            const laneHeight = Math.max(rows * ROW_PX + 8, laneEarlier.length * ROW_PX + 8);
-            return (
+          {lanes.flatMap((item) => {
+            const { lane, laneEarlier, placed, visiblePlaced, visibleRows, canCollapse } = item;
+            const laneHeight = Math.max(visibleRows, laneEarlier.length) * ROW_PX + 8;
+            const group = (
               <div
                 key={lane}
+                id={canCollapse ? historicalLaneId : undefined}
                 role="group"
                 aria-label={`${lane} lane`}
                 className="flex border-t border-border-hairline"
                 style={{ height: `${String(laneHeight)}px`, minHeight: `${String(laneHeight)}px` }}
               >
-                <span className="sticky left-0 z-10 flex h-12 w-28 flex-none items-center gap-1.5 bg-surface-card text-small text-text-secondary">
+                <span className="sticky left-0 z-10 flex h-12 w-28 flex-none items-center gap-1.5 bg-surface-card text-small text-text-small-strong">
                   <Mark category={lane} />
                   {lane}
                 </span>
                 {hasBreak ? (
                   <div
                     data-earlier-lane={lane}
-                    className="flex w-48 flex-none flex-col justify-center gap-1 border-r border-dashed border-border-hairline px-2 py-1"
+                    className="flex w-36 flex-none flex-col justify-start gap-1 border-r border-dashed border-border-hairline px-2 pt-1.5"
                   >
                     {laneEarlier.map((event) => (
                       <EarlierEventButton
@@ -1003,7 +1023,7 @@ function HorizontalAxis({
                   </div>
                 ) : null}
                 <div className="relative mx-4 flex-1">
-                  {placed.map((item) => (
+                  {visiblePlaced.map((item) => (
                     <EventButton
                       key={item.event.index}
                       item={item}
@@ -1021,11 +1041,30 @@ function HorizontalAxis({
                 </div>
               </div>
             );
+            if (!canCollapse) return [group];
+            const total = placed.length + laneEarlier.length;
+            return [
+              group,
+              <button
+                key={historicalLaneId}
+                type="button"
+                aria-expanded={historicalExpanded}
+                aria-controls={historicalLaneId}
+                className="sticky left-0 min-h-8 cursor-pointer bg-surface-card px-2 text-small text-text-link underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-focus-ring max-[480px]:min-h-11"
+                onClick={() => {
+                  setHistoricalExpanded((open) => !open);
+                }}
+              >
+                {historicalExpanded
+                  ? `Show fewer historical events (${String(total)} shown)`
+                  : `Show all ${String(total)} historical events (${String(placed.length - visiblePlaced.length)} more)`}
+              </button>,
+            ];
           })}
-          <div className="relative flex h-7 items-center border-t border-border-hairline text-caption text-text-secondary">
+          <div className="relative flex h-7 items-center border-t border-border-hairline text-caption text-text-small-strong">
             <span className="w-28 flex-none">{words ? "Axis range" : null}</span>
             {hasBreak ? (
-              <span className="flex h-full w-48 flex-none items-center border-r border-dashed border-border-hairline px-2 font-mono text-text-tertiary tabular-nums">
+              <span className="flex h-full w-36 flex-none items-center border-r border-dashed border-border-hairline px-2 font-mono tabular-nums">
                 {earlierSpanLabel}
               </span>
             ) : null}
@@ -1088,7 +1127,7 @@ export function EventAxis({
     <div className="grid w-full min-w-0 gap-3">
       <Legend events={events} hidden={hidden} onToggle={toggle} />
       {shown.length ? null : (
-        <p role="status" className="text-small text-text-secondary">
+        <p role="status" className="text-small text-text-small-strong">
           No categories are selected.
         </p>
       )}
@@ -1105,7 +1144,7 @@ export function EventAxis({
         minPlotPx={minPlotPx}
       />
       {words && !ends ? (
-        <p data-events-span="" className="text-caption text-text-secondary">
+        <p data-events-span="" className="text-caption text-text-small-strong">
           {`Events from ${words.first} to ${words.last}`}
         </p>
       ) : null}

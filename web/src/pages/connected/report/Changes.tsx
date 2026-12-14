@@ -201,7 +201,7 @@ function ComparedDates({ change }: { change: PublishedChanges }) {
   if (!prior?.as_of || !current?.as_of) return null;
   const pathwaysDiffer = prior.pathway !== current.pathway;
   return (
-    <p className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
+    <p className="flex flex-wrap items-center gap-2 text-small text-text-small-strong">
       <span className="cs-num rounded-ds-xs bg-surface-subtle px-2 py-1 whitespace-nowrap">
         Earlier run, as of {periodLabel(prior.as_of, { kind: "as-of" })}
         {pathwaysDiffer && ` · ${pathwayName(prior.pathway)}`}
@@ -350,7 +350,7 @@ function Measures({
         </section>
       ) : (
         <>
-          <p className="text-caption text-text-tertiary">
+          <p className="text-caption text-text-small-strong">
             Earlier → current, in the comparison’s order
           </p>
           {!entry && (
@@ -394,7 +394,7 @@ function MeasureGroup({
   if (!items.length) return null;
   return (
     <div className="grid gap-3 border-t border-border-hairline pt-4">
-      <h4 className="text-small font-medium text-text-secondary">{title}</h4>
+      <h4 className="text-small font-medium text-text-small-strong">{title}</h4>
       <MeasureList label={title} items={items} ranked={ranked} level="h5" evidence={evidence} />
     </div>
   );
@@ -452,7 +452,7 @@ function Comparison({
       {Boolean(pack?.modules?.length) && (
         <Tile span={5} label="Modules" title="What changed in the analysis" className="self-start">
           {pack?.prior?.format === "earlier" && (
-            <p className="text-small text-text-secondary">
+            <p className="text-small text-text-small-strong">
               The earlier run used an earlier report format.
             </p>
           )}
@@ -654,10 +654,10 @@ function FirstRun() {
       <Tile span={12} label="No earlier run" className="items-center py-12 text-center">
         <ClockRewind aria-hidden="true" className="size-8 text-text-tertiary" />
         <h2 className="font-display text-h2 text-text-primary">No earlier run to compare.</h2>
-        <div className="w-full max-w-xl">
-          <GapNote>This is the first listed run for this issuer on this pathway.</GapNote>
-        </div>
-        <p className="reading-copy text-body text-text-secondary">
+        <p className="max-w-[68ch] text-body font-medium text-balance text-text-primary">
+          This is the first listed run for this issuer on this pathway.
+        </p>
+        <p className="max-w-[68ch] text-small text-balance text-text-small-strong">
           Only reports already listed when this run was made can be used for comparison.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">

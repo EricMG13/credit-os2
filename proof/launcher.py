@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from deploy_workflow.credit_os_chips import module_names
 from proof import DUMMY_KEY
 from proof.admission import (
     AGREEMENT,
@@ -28,7 +29,8 @@ from proof.admission import (
 
 __all__ = ["AGREEMENT", "FILING", "PORTFOLIO", "verify_upload"]
 
-# CREDIT_OS_PROOF_HANDOFFS names a handoff directory a browser proof writes (synthetic text only).
+# A browser proof may point the launcher at a copy of the handoffs it has changed (synthetic text
+# only); the proof service passes the variable on to this child.
 HANDOFFS = Path(os.environ.get("CREDIT_OS_PROOF_HANDOFFS") or Path(__file__).with_name("handoffs"))
 STRUCTURAL_SCOPE = "Analysis scope: Core analysis and Structural priority."
 CUSTOM_SELECTORS = {
@@ -141,6 +143,23 @@ def _custom_selectors(module: str, findings: str) -> str:
     return findings.replace("## Calculations", sections + "## Calculations", 1)
 
 
+def _carry_basis(findings: str, context: dict[str, Any]) -> str:
+    """Cite each handoff except CP-0 in the first Key findings paragraph, or in Bottom line
+    when Key findings is absent. Extend the paragraph's final Basis line if one exists."""
+    names = module_names(context.get("run", {}).get("pathway"))
+    items = "; ".join(f"{names[code]} ({code})" for code in context["handoffs"] if code != "CP-0")
+    heading = "Key findings" if "### Key findings" in findings.splitlines() else "Bottom line"
+    found = re.search(rf"(?ms)^### {heading}\n+(.+?)(?=\n\n|\Z)", findings)
+    if not items or found is None:
+        return findings
+    paragraph = found[1]
+    if paragraph.rpartition("\n")[2].lstrip().startswith("Basis: "):
+        joined = f"{paragraph.removesuffix('.')}; {items}"
+    else:
+        joined = f"{paragraph}\nBasis: {items}"
+    return findings[: found.start(1)] + joined + findings[found.end(1) :]
+
+
 def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -> str:
     """The synthetic reply for one module: its canned handoff. In a run that declares no legal
     documents (``gated``), CP-4 gets the blocked handoff its source gate requires and CP-3, which
@@ -155,6 +174,12 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
     }
     fixture = "CP-4-structural" if structural else module
     findings = BLOCKED_CP4 if blocked else (HANDOFFS / f"{fixture}.md").read_text(encoding="utf-8")
+    overlay = os.environ.get("CREDIT_OS_PROOF_HANDOFF_OVERLAY")
+    edits = json.loads(Path(overlay).read_text()).get(module, {}) if overlay else {}
+    for old, new in edits.items():
+        if findings.count(old) != 1:
+            raise ValueError(f"the overlay text for {module} must match once: {old!r}")
+        findings = findings.replace(old, new)
     # These Period cells name the simulated assessment. The March walkthrough uses the
     # March portfolio snapshot, while the standalone proof uses April. Keep observation dates.
     if (
@@ -180,8 +205,13 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
         if closing:
             findings = body
             front = ("---", *head.splitlines(), "---")
+    findings = _carry_basis(findings, context)
     sources = [f"- {name} {digest}" for name, digest in context["sources"].items()]
     sources.extend(f"- {name} {entry['sha256']}" for name, entry in context["handoffs"].items())
+    # A variant handoff directory (a browser proof's own) may add a module's source table.
+    table = HANDOFFS / f"{module}.sources.md"
+    if table.is_file():
+        sources.extend(("", table.read_text(encoding="utf-8").strip()))
     return "\n".join(
         [
             *front,

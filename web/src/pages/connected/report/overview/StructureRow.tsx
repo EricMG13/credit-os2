@@ -28,7 +28,7 @@ import {
   type StackRow,
 } from "./structureData";
 import { categoryAt } from "./category";
-import { TEXT, wrapText } from "./chartText";
+import { TEXT, textWidth, wrapText } from "./chartText";
 import { FigureTile } from "./figureTile";
 import { Figure } from "./Tile";
 import { entryLine } from "./traceLine";
@@ -376,11 +376,7 @@ function StackLabels({
           style={{ top: row.labelTop }}
         >
           <span className="flex items-baseline justify-between gap-3">
-            {/* One line: each label has one fixed slot beside its segment, so a wrapped name would
-                run into the next. The full name is the title and the stack's reading. */}
-            <span className="min-w-0 truncate text-small text-text-primary" title={row.label}>
-              {row.label}
-            </span>
+            <span className="min-w-0 text-small wrap-anywhere text-text-primary">{row.label}</span>
             {row.amount.value !== null && (
               <Figure className="shrink-0 whitespace-nowrap text-small font-medium">
                 {figureText(row.amount.text)}
@@ -466,16 +462,23 @@ function CapitalStack({ source, href }: { source: Ready; href: NoteHref }) {
   const rows = stackRows(source.table, source.descriptor, unit);
   if (!rows) return <FigureGap reason="The debt stack states no amount for any facility." />;
   const width = STACK.width + STACK_LABEL.bracket;
-  const labelRoomWidth = Math.max(160, (measured ?? 240) - width - 8);
+  const labelRoomWidth = Math.max(80, (measured ?? 240) - width - 8);
   const rooms = rows.map((row) => {
     const detailLines = wrapText(stackDetailText(row), labelRoomWidth).length;
-    return Math.max(STACK_LABEL.room, 22 + 2 + detailLines * 16 + 6);
+    const amountRoom =
+      row.amount.value === null ? 0 : textWidth(figureText(row.amount.text), "mono") + 12;
+    const nameRoom = Math.max(32, labelRoomWidth - amountRoom);
+    const nameLines = wrapText(row.label, nameRoom).reduce(
+      (lines, line) => lines + Math.max(1, Math.ceil(textWidth(line) / nameRoom)),
+      0,
+    );
+    return Math.max(STACK_LABEL.room, nameLines * 22 + 2 + detailLines * 16 + 6);
   });
   const { segments, height } = stackGeometry(rows, rooms);
   const fillOf = groupFills(segments);
   return (
     <>
-      <div ref={frame} className="flex items-start gap-2">
+      <div ref={frame} className="flex max-w-3xl items-start gap-2">
         <svg
           viewBox={`0 0 ${String(width)} ${String(height)}`}
           width={width}
@@ -520,7 +523,7 @@ export function StructureRow({ run, view }: RowProps) {
   return (
     <>
       <FigureTile
-        span={8}
+        span={12}
         title="Maturity wall"
         basis={["Debt maturing by period", unit(wall)].filter(Boolean).join(", ")}
         trace={
@@ -539,7 +542,7 @@ export function StructureRow({ run, view }: RowProps) {
         )}
       </FigureTile>
       <FigureTile
-        span={4}
+        span={12}
         title="Capital structure by rank"
         basis={["Amount", unit(stack)].filter(Boolean).join(", ") + "; first claim at the top"}
         trace={

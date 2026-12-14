@@ -16,7 +16,7 @@ from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow import handoff_schemas as _schemas
 from deploy_workflow.changes import same_period
 from deploy_workflow.credit_os.handoff_fields import reader_problems
-from deploy_workflow.credit_os.source import parse_source, source_table_cells
+from deploy_workflow.credit_os.source import parse_source, source_table_cells, table_row
 from deploy_workflow.credit_os_catalogue import (
     carries_date,
     chart_row,
@@ -31,6 +31,7 @@ from deploy_workflow.owners import cpos_forecast, cpos_security_tables
 from deploy_workflow.owners.cpos_cp1_statements import _findings
 from deploy_workflow.owners.cpos_launch_methods import _SCORE, METHODS, pathway_method
 from deploy_workflow.prose_checks import ISO_4217, _strip_comments
+from deploy_workflow.research.weblookup import _unwrap_line
 
 # Fixed so any run's charts can be read without issuer-specific row selectors.
 MONEY = cp1_check.MONEY  # CP-1's money tables' unit, resolved per handoff by `money_unit`.
@@ -77,6 +78,28 @@ MARKET_YIELD_RULE = (
     "When the source supplies no dated observation or only an assigned test date, write "
     "a gap for Yield and keep the source-reported figure in the analytical register.\n\n"
 )
+UNCONFIRMED_QUOTE_MODULES = frozenset({"CP-2H", "CP-3D", "CP-6"})
+UNCONFIRMED_QUOTE_RULE = (
+    "Unconfirmed quote contract R08 v1. A market quote is confirmed for an issuer instrument "
+    "only when the terms it states (a unique identifier, or enough of issuing entity, type or "
+    "seniority, currency, size, margin or coupon, and maturity) identify exactly one of the "
+    "issuer's own instruments in the supplied filings or debt documents, and those documents "
+    "explain any substantive difference. A shorthand name or trivial clerical slip does not "
+    "reject it. A name alone, bare terms such as maturity, or terms that fit more than one "
+    "instrument do not confirm it. Judge each quote on its own. Where Security selection is "
+    "supplied and confirms or rejects the quote, its finding decides. Treat an "
+    "unconfirmed quote as not supplied for the issuer: it supports no figure, rating, "
+    "comparison, label or conclusion about the issuer in any sentence, table, chart or "
+    "calculation, and calling it indicative does not change that. Write `Not supplied: "
+    "<reason>` in each required cell it leaves empty, and do not block the module for those "
+    "gaps alone. Keep it out of the method's registers, Chart data and Coverage data. List "
+    "unconfirmed quotes once, in an appendix table after the last register, under a heading "
+    "`Unconfirmed quotes` of the same level as the registers' headings, with the source's own "
+    "names, their written figures and why each is unconfirmed. Confirmed quotes stay, and so do "
+    "the peers', indices' and benchmarks' own quotes, audited fair values, contractual terms, "
+    "and ratings an agency or a filing states, however they reach you (a rating printed only "
+    "with an unconfirmed quote in another source does not count).\n\n"
+)
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
 REFINANCING_PATH_HEADING = "Refinancing paths"
@@ -101,6 +124,11 @@ DISTRESS_NOT_MET = re.compile(
 )
 CASH_BRIDGE_PIN = "Cash conversion contract G29 v1"
 CAPITAL_STRUCTURE_PIN = "Capital structure contract O9 v1"
+PERIOD_TABLE_HEADER = f"| {' | '.join(cp1_check.PERIOD_HEADER)} |"
+PERIOD_TABLE_REQUIRED = (
+    f"write one Period table in `## Findings` headed exactly `{PERIOD_TABLE_HEADER}`"
+)
+PERIOD_TABLE_DATES = "write the End dates in the Period table as `YYYY-MM-DD`"
 CAPITAL_BASES = ("book value", "market value")
 DEBT_STACK_HEADING = _schemas.DEBT_STACK_HEADING
 SHARE_OF_EV_PREFIX = "share of EV"
@@ -292,10 +320,10 @@ CASH_BRIDGE_RULE = (
 CAPITAL_STRUCTURE_RULE = (
     f"{CAPITAL_STRUCTURE_PIN}. In the same Coverage data table write these fields once, under the "
     "one Period whose End date is the latest in your Period table, not in the other periods: "
-    "enterprise value (the stated money unit in millions), enterprise value basis (text), "
-    "enterprise value date (date), equity value (the stated money unit in millions), equity "
-    "value basis (text) and, for each "
-    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>) (%). State "
+    "enterprise value: the stated money unit in millions; enterprise value basis: text; "
+    "enterprise value date: date; equity value: the stated money unit in millions; equity "
+    "value basis: text; and, for each "
+    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>): %. State "
     "enterprise value and equity value only as a source states them, and write `Not supplied: "
     "<reason>` here when none does; the debt stack still gets no enterprise value row unless a "
     "source states it. The enterprise value date is the pricing or measurement date of "
@@ -341,9 +369,9 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
         )
         fields = {**fields, **dict.fromkeys((LEGAL_LEVEL, LEGAL_HEADROOM), "test unit")}
         count = (
-            "For each named blocker write one `blocker (Name)` row, Unit `yes/no`, "
+            "For each named blocker write one blocker (Name) row, Unit yes/no, "
             "with Yes when present, No when ruled out, or an evidence gap. If none are named, "
-            "write one `blocker (Not assessed)` row with the reason as a gap. Other fields"
+            "write one blocker (Not assessed) row with the reason as a gap. Other fields"
         )
     if module == "CP-4C":
         count = (
@@ -362,10 +390,11 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
             "with (Instrument) and use rating (Instrument / Agency) for each agency column. "
             "Copy the row's Basis. Keep written gaps and precise digits. Required fields"
         )
-    units = "; ".join(f"{field} ({unit})" for field, unit in fields.items())
+    units = "; ".join(f"{field}: {unit}" for field, unit in fields.items())
     paragraph = (
         f"{coverage_pin(module)}. In Findings write one `### {COVERAGE_HEADING}` table headed "
-        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. "
+        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. Field holds only the name "
+        "before the colon, plus a suffix in parentheses only where these instructions ask for one. "
         f"{period_rule}"
         "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
         "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "
@@ -2139,11 +2168,49 @@ def _coverage_row_issue(row: list[str], fields: dict[str, str], money: str | Non
     return unit_issue or value_issue
 
 
-def _coverage_periods(findings: str) -> dict[str, str]:
+def _coverage_periods(findings: str, header_search: str | None) -> dict[str, str] | str:
     table = heading_table(findings, "Period table", raw_cells=True)
-    if isinstance(table, str) or table[0] != ["Period", "Start", "End"]:
-        return {}
-    return {period: end for period, _, end in table[1] if _iso_date(end)}
+    if not isinstance(table, str) and table[0] == cp1_check.PERIOD_HEADER:
+        periods = {period: end for period, _, end in table[1] if _iso_date(end)}
+        return (periods or PERIOD_TABLE_DATES) if header_search is not None else periods
+    return _periods_by_header(header_search) if header_search is not None else {}
+
+
+def _period_search_lines(text: str) -> list[str]:
+    """Findings lines for the fallback, with code and comments blanked before reading headings."""
+    lines: list[str] = []
+    fence, in_comment, inside = None, False, False
+    for raw in text.splitlines():
+        line, fence, in_comment = _unwrap_line(raw, fence, in_comment)
+        if line is not None and line.startswith("## "):
+            inside = line.rstrip() == "## Findings"
+            line = None
+        lines.append((line or "") if inside else "")
+    return lines
+
+
+def _periods_by_header(text: str) -> dict[str, str] | str:
+    lines = _period_search_lines(text)
+    header = cp1_check.PERIOD_HEADER
+    candidates = [
+        table[1]
+        for at, line in enumerate(lines[:-1])
+        if (row := table_row(line)) is not None
+        and (at == 0 or table_row(lines[at - 1]) is None)
+        and method_scripts._cells(row, plain=False) == header
+        and len(method_scripts._cells(lines[at + 1], plain=False)) == len(header)
+        and not isinstance(
+            table := method_scripts._table_after(lines, at - 1, "Period table", raw_cells=True), str
+        )
+    ]
+    if len(candidates) > 1:
+        return (
+            f"found multiple Period tables in `## Findings` headed `{PERIOD_TABLE_HEADER}`. "
+            "Keep only one Period table"
+        )
+    if not candidates:
+        return PERIOD_TABLE_REQUIRED
+    return {period: end for period, _, end in candidates[0] if _iso_date(end)} or PERIOD_TABLE_DATES
 
 
 def _coverage_period_issues(
@@ -2971,10 +3038,16 @@ def coverage_issues(
     if isinstance(checked, str):
         return (checked,)
     findings, rows = checked
+    selection = (
+        _coverage_periods(findings, text if capital_structure else None) if module == "CP-1" else {}
+    )
+    periods = {} if isinstance(selection, str) else selection
     capital_issues: list[str] = []
     if module == "CP-1" and capital_structure:
-        rows, capital_issues = _split_capital_structure(findings, rows, money)
-    issues = _coverage_details(module, text, (findings, rows), money, cash_bridge)
+        rows, capital_issues = _split_capital_structure(findings, rows, money, periods)
+        if isinstance(selection, str):
+            capital_issues.insert(0, selection)
+    issues = _coverage_details(module, text, (findings, rows, periods), money, cash_bridge)
     issues += capital_issues
     return tuple(f"{where}: {issue}." for issue in issues)
 
@@ -2982,11 +3055,11 @@ def coverage_issues(
 def _coverage_details(
     module: str,
     text: str,
-    checked: tuple[str, list[list[str]]],
+    checked: tuple[str, list[list[str]], dict[str, str]],
     money: str | None,
     cash_bridge: bool = False,
 ) -> list[str]:
-    findings, rows = checked
+    findings, rows, periods = checked
     fields = _coverage_fields(module, cash_bridge=cash_bridge) or {}
     if module == "CP-2H":
         return _ratings_coverage_issues(findings, rows, fields, money)
@@ -3001,7 +3074,7 @@ def _coverage_details(
         fields = _downside_coverage_fields(fields, tuple(label for label, _ in cases))
     by_period, issues = _coverage_rows(rows, fields, money)
     if module == "CP-1":
-        issues += _coverage_period_issues(_coverage_periods(findings), by_period)
+        issues += _coverage_period_issues(periods, by_period)
     if module == "CP-2G":
         period_issues = _forecast_coverage_period_issues(text, by_period)
         issues += period_issues or _forecast_coverage_ratio_issues(text, rows)
@@ -3026,7 +3099,7 @@ def _debt_stack_facilities(findings: str) -> list[str]:
 
 
 def _split_capital_structure(
-    findings: str, rows: list[list[str]], money: str | None
+    findings: str, rows: list[list[str]], money: str | None, periods: dict[str, str]
 ) -> tuple[list[list[str]], list[str]]:
     """Take the capital-structure rows out of the Coverage rows and check them as one set under
     the Period table's latest End date. Nothing is computed: each row is validated as written."""
@@ -3035,9 +3108,6 @@ def _split_capital_structure(
     taken = [row for row in rows if _is_capital_field(row[0])]
     rest = [row for row in rows if not _is_capital_field(row[0])]
     issues: list[str] = []
-    periods = _coverage_periods(findings)
-    if not periods:
-        issues.append("write a readable Period table to place the capital-structure rows")
     carrying = sorted({row[1] for row in taken})
     if len(carrying) > 1:
         issues.append(
