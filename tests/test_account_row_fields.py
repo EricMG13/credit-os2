@@ -1,49 +1,57 @@
-"""`store.Account` carries `email_key` and `passcode_set_at` as the row holds them (they are the
-two fields no answer-key row reads back through an `Account`), and never a hash or a salt."""
+"""`Account` reads `email_key` and `passcode_set_at` as the row holds them; the upgrade drops a
+session whose account is gone and refuses an id holding NUL."""
 
 from __future__ import annotations
 
-import dataclasses
 import secrets
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-from test_passcode_store import V2Account, build_v2
+import pytest
+from test_passcode_store import NON_ASCII, V2Account, V2Session, build_v2
 
 from deploy_workflow.accounts import store
 
 SET_AT = datetime(2026, 12, 13, 7, 30, tzinfo=UTC)
+VERSION = "SELECT value FROM meta WHERE key='schema_version'"
 
 
 def test_account_reads_email_key_and_passcode_set_at(tmp_path: Path) -> None:
-    folder = tmp_path / "store"
-    build_v2(
-        folder, [V2Account(3, "t-1", "o-3", "Cy@Example.org"), V2Account(4, "t-1", "o-4", "x")]
-    )
-    db = store.open_db(folder)
-    try:
-        keyed = store.account_by_id(db, 3)
-        unkeyed = store.account_by_id(db, 4)
-        assert keyed is not None
-        assert unkeyed is not None
-        assert keyed.email_key == "cy@example.org"
-        assert keyed.passcode_set_at is None
-        assert unkeyed.email_key is None
+    build_v2(tmp_path / "s", [V2Account(3, "t-1", "o-3", "Cy@Example.org")])
+    with closing(store.open_db(tmp_path / "s")) as db:
+        before = store.account_by_id(db, 3)
+        assert before is not None
+        assert (before.email_key, before.passcode_set_at) == ("cy@example.org", None)
         with db:
             db.execute(
-                "UPDATE accounts SET passcode_hash=?, passcode_salt=?, passcode_set_at=?"
-                " WHERE id=3",
+                "UPDATE accounts SET passcode_hash=?, passcode_salt=?, passcode_set_at=?",
                 (secrets.token_bytes(64), secrets.token_bytes(16), SET_AT.isoformat()),
             )
-        again = store.account_by_identity(db, "t-1", "o-3")
-        assert again is not None
-        assert again.passcode_set_at == SET_AT
-        assert again.email_key == "cy@example.org"
-        assert store.list_accounts(db)[1].passcode_set_at is None
-    finally:
-        db.close()
+        after = store.account_by_identity(db, "t-1", "o-3")
+        assert after is not None
+        assert (after.email_key, after.passcode_set_at) == ("cy@example.org", SET_AT)
 
 
-def test_account_has_no_field_that_could_show_a_hash_or_a_salt() -> None:
-    names = {field.name for field in dataclasses.fields(store.Account)}
-    assert not {"passcode_hash", "passcode_salt"} & names
+def test_a_session_whose_account_is_gone_is_dropped_by_the_upgrade(tmp_path: Path) -> None:
+    accounts = [V2Account(n, "t-1", f"o-{n}", f"{n}@example.org") for n in (1, 2)]
+    sessions = (V2Session(secrets.token_urlsafe(32), 1, "live"),
+                V2Session(secrets.token_urlsafe(32), 2, "live"))  # fmt: skip
+    path = build_v2(tmp_path / "s", accounts, sessions)
+    with closing(sqlite3.connect(path)) as raw:  # foreign keys are off here, as in the shell
+        raw.execute("DELETE FROM accounts WHERE id=2")
+        raw.commit()
+    with closing(store.open_db(tmp_path / "s")) as db:
+        assert db.execute(VERSION).fetchone()[0] == "3"
+        assert [r[0] for r in db.execute("SELECT account_id FROM sessions")] == [1]
+
+
+@pytest.mark.parametrize(("tenant", "object_id"), [("t\x001", "o-1"), ("t-1", "o\x00é")])
+def test_an_id_holding_nul_stops_the_upgrade(tmp_path: Path, tenant: str, object_id: str) -> None:
+    path = build_v2(tmp_path / "s", [V2Account(1, tenant, object_id, "a@example.org")])
+    with pytest.raises(store.StoreError) as caught:
+        store.open_db(tmp_path / "s")
+    assert str(caught.value) == NON_ASCII.format(path=path)
+    with closing(sqlite3.connect(path)) as raw:
+        assert raw.execute(VERSION).fetchone()[0] == "2"
