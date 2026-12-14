@@ -204,7 +204,7 @@ def _instrument(
         "issuer": key,
         "line": row.line,
         "tab": row.tab,
-        "instrument": _text_of(row, "Loan Type"),
+        "instrument": _text_of(row, "Loan Name") or _text_of(row, "Loan Type"),
         "seniority": ranking,
         "seniorityGroup": seniority_group(ranking),
         "currency": None,
