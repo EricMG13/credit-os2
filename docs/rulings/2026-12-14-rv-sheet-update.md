@@ -45,6 +45,10 @@ Where the code showed a ruling as drafted would not hold, it was changed; spec s
 
 `docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md` gains one dated line: "Amended 2026-12-14 by `2026-12-14-rv-sheet-update.md`: §3.1 `Loans` columns and the desk's own relative-value columns."
 
-## 4. Out of scope
+## 4. One pull request (owner, 2026-12-14)
+
+"Merge into one PR." The four slices of the plan land as one pull request, EricMG13/credit-os2#740, not four. It is over the 800-line limit on that instruction. Each slice kept its own branch, task review and fix rounds; the branch-level checks and the PR review set run once, on the combined change. D1097: the run moves to the current `main` whenever `main` moves, with the same spec, plan, models, worker limit and deadline.
+
+## 5. Out of scope
 
 Launcher prefill of sponsor and domicile; per-run and scheduled refresh (B3, B4); the CP-3 field guide (`CP-3_SCHEMA_REFERENCE.md`, method text, its own change); conversion of currencies; Coverage colouring of CHEAP and RICH.
