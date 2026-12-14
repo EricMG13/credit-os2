@@ -6,7 +6,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { withProofResources } from "./connected-proof.mjs";
-import { buildChartFixture, rightInset, serveFixture, watchMount } from "./motion-proof-s14.mjs";
+import {
+  buildChartFixture,
+  rightInset,
+  serveChartFixture,
+  watchMount,
+} from "./motion-proof-s14.mjs";
 
 const web = path.resolve(import.meta.dirname, "..");
 
@@ -50,7 +55,7 @@ test("serveFixture serves built assets, real woff2 fonts, normalizes Rollup bodi
   };
 
   const endpoint = "http://127.0.0.1:41234";
-  const served = await serveFixture(fakePage, endpoint, built);
+  const served = await serveChartFixture(fakePage, endpoint, built);
   assert.equal(served.url.href, "http://127.0.0.1:41234/__motion-proof-s14/");
   assert.equal(capturedPattern, "http://127.0.0.1:41234/__motion-proof-s14/**");
   assert.equal(typeof capturedHandler, "function");

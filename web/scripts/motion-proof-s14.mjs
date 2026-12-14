@@ -90,7 +90,7 @@ export async function buildChartFixture() {
   return { html, files };
 }
 
-export async function serveFixture(page, endpoint, { html, files }) {
+export async function serveChartFixture(page, endpoint, { html, files }) {
   const url = new URL("/__motion-proof-s14/", endpoint);
   const routeErrors = [];
   await page.route(`${url.href}**`, async (route) => {
@@ -508,7 +508,7 @@ async function fixtureScene(context, options, { endpoint, fixture, capture, reve
   let sceneError;
   let result;
   try {
-    const served = await serveFixture(page, endpoint, fixture);
+    const served = await serveChartFixture(page, endpoint, fixture);
     assertServed = served.assertServed;
     await readPage(page, served.url, {
       selector: swapped,
