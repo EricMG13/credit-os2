@@ -546,6 +546,25 @@ it("labels a figure with its leading multiple and keeps the module's qualificati
   ).toBeVisible();
 });
 
+function fundingStats(entry: OutputEntry) {
+  const empty = { measure: null, rows: [], what: "" };
+  const selection = { group: "Base case", caseName: "Base case", basis: "", folder: "current" };
+  render(<ForecastStats {...selection} view={view([entry])} leverage={empty} cover={empty} />);
+  return within(screen.getByLabelText("Forecast figures"));
+}
+
+it("keeps the written funding-gap range, row qualification and reporting unit together", () => {
+  const headers = ["Line", "Amount (USD millions)"];
+  const figures = table(42, headers, [
+    ["Horizon", "2026-03-31"],
+    ["Funding gap subject to draw limits", "120 to 150"],
+  ]);
+  const stats = fundingStats(entryOf("CP-2D", [{ ...bottom(""), blocks: [figures] }]));
+  expect(stats.getByText("120 to 150")).toBeVisible();
+  const caption = "Liquidity · Funding gap subject to draw limits · 31 Mar 2026 · $m";
+  expect(stats.getByText(caption)).toBeVisible();
+});
+
 // Verbatim rows of the replayed TDG refinancing handoff's "Funding gap" table: the Horizon row states a
 // dash under Amount and its one year under Years; the Funding gap row states 0 under Amount.
 it("draws the refinancing module's stated zero as 0 and no bare dash as its horizon", () => {
@@ -576,20 +595,7 @@ it("draws the refinancing module's stated zero as 0 and no bare dash as its hori
   expect(part.queryByText(/ · — · /)).toBeNull();
   const amount = part.getByText("Amount").closest("div");
   expect(amount).toHaveTextContent("Amount$0m");
-  const empty = { measure: null, rows: [], what: "" };
-  render(
-    <ForecastStats
-      view={view([refinancing])}
-      folder="current"
-      leverage={empty}
-      cover={empty}
-      group="Base case"
-      caseName="Base case"
-      basis=""
-    />,
-  );
-  const stats = within(screen.getByLabelText("Forecast figures"));
-  expect(stats.getByText("Refinancing & LME · 1-year horizon")).toBeVisible();
+  expect(fundingStats(refinancing).getByText("Refinancing & LME · 1-year horizon")).toBeVisible();
 });
 
 it("draws negative liquidity downward from y(0), zero at height 0, gap slots, offAxis after a break, and scrolls wide series", () => {

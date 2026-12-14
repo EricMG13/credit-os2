@@ -426,28 +426,26 @@ function EvidenceNavigation({
           segments={tabs.map((item) => ({ ...item, href: href(item.key, selectedModule) }))}
         />
         {(tab !== "find" || selectedModule) && (
-          <label className="flex min-w-0 items-center gap-2 text-small text-text-small-strong">
-            <span>Module</span>
-            <span className="relative min-w-0">
-              <select
-                className={`${field} min-h-8 appearance-none pr-9 max-[480px]:min-h-11`}
-                value={selectedModule ?? ""}
-                onChange={(event) => {
-                  window.location.assign(href(tab, event.target.value));
-                }}
-              >
-                <option value="">All modules</option>
-                {modules.map((id) => (
-                  <option value={id} key={id}>
-                    {moduleName(id, pathway)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2"
-              />
-            </span>
+          <label className="relative flex min-w-0 items-center gap-2 text-small text-text-small-strong">
+            Module
+            <select
+              className={`${field} min-h-8 appearance-none pr-9 max-[480px]:min-h-11`}
+              value={selectedModule ?? ""}
+              onChange={(event) => {
+                window.location.assign(href(tab, event.target.value));
+              }}
+            >
+              <option value="">All modules</option>
+              {modules.map((id) => (
+                <option value={id} key={id}>
+                  {moduleName(id, pathway)}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2"
+            />
           </label>
         )}
       </div>

@@ -164,6 +164,8 @@ export function CaseFigure({
   );
 }
 
+const READING_COPY = "reading-copy max-w-[68ch] text-body [--cs-measure:68ch]";
+
 function BottomLine({
   view,
   handoff,
@@ -206,7 +208,7 @@ function BottomLine({
           <p className="max-w-[68ch] text-h3 font-medium text-pretty text-text-primary lg:text-h1">
             {headline}
           </p>
-          {body && <p className="reading-copy max-w-prose text-body [--cs-measure:68ch]">{body}</p>}
+          {body && <p className={READING_COPY}>{body}</p>}
         </div>
         <PublishedSource
           href={evidencePath(folder, found.entry, first.line)}
@@ -221,10 +223,7 @@ function BottomLine({
         const line = [passage.lead, text].filter(Boolean).join(" ");
         return (
           line && (
-            <p
-              key={passage.line}
-              className="reading-copy max-w-prose text-body [--cs-measure:68ch]"
-            >
+            <p key={passage.line} className={READING_COPY}>
               {line}
             </p>
           )
@@ -477,16 +476,21 @@ function fundingStat(view: ReportView, folder: string): Stat {
         figure.text.trim(),
       ));
   const shown = missingMarker ? null : displayNumber(figure.text, gap.unit);
-  const horizon = gap.horizon;
-  const span = /^(year|month|quarter)s?:\s*(\d+(?:\.\d+)?)$/iu.exec(horizon ?? "");
+  const horizon = gap.horizon || "Horizon not stated";
+  const [, span, count] = /^(year|month|quarter)s?:\s*(\d+(?:\.\d+)?)$/iu.exec(horizon) ?? [];
   const horizonLabel =
-    span?.[1] && span[2]
-      ? `${span[2]}-${span[1].toLowerCase()} horizon`
-      : horizon
-        ? periodLabel(horizon, { kind: "event" })
-        : "Horizon not stated";
-  const qualifier = !/^Amount(?:\s*\([^)]*\))?$/iu.test(figure.header) && figure.header;
-  const unitMissing = !gap.unit && !gap.unitInFigure && "Unit not stated";
+    span && count
+      ? `${count}-${span.toLowerCase()} horizon`
+      : periodLabel(horizon, { kind: "event" });
+  const rowQualifier = !/^(?:CP-2D\s+)?Funding gap$/iu.test(gap.label.trim()) && gap.label;
+  const colQualifier = figure.header.replace(/^(?:Amount|Value)(?:\s*\([^)]*\))?$/iu, "");
+  const textHasUnit =
+    gap.unitInFigure && !/^[\d,.+−-]+\s*(?:to|[–—-])\s*[\d,.+−-]+$/iu.test(figure.text);
+  const unitMark =
+    !textHasUnit &&
+    (gap.unit
+      ? shown === figure.text && !colQualifier.includes(gap.unit) && unitLabel(gap.unit)
+      : "Unit not stated");
   return {
     label,
     // A figure as written, plain or not; only a row that states none is the gap state.
@@ -503,7 +507,7 @@ function fundingStat(view: ReportView, folder: string): Stat {
     ),
     mark: (
       <span className="text-caption text-text-small-strong">
-        {[gap.name, qualifier, horizonLabel, unitMissing].filter(Boolean).join(" · ")}
+        {[gap.name, rowQualifier, colQualifier, horizonLabel, unitMark].filter(Boolean).join(" · ")}
       </span>
     ),
   };

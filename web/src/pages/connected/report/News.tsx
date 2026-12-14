@@ -435,64 +435,65 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
       </div>
 
       <Bento>
-        <div className="flex min-w-0 flex-col gap-4 lg:col-span-8">
-          <Tile span={12} label="Bottom line" title="Bottom line">
-            {bottomLine.length > 0 ? (
-              <div className="grid min-w-0 gap-3">
-                {bottomLine.map((block, index) => (
-                  <PassageItem
-                    key={block.line}
-                    block={block}
-                    run={run}
-                    entry={entry}
-                    name={
-                      index === 0 ? "the news bottom line" : `news bottom line ${String(index + 1)}`
-                    }
-                    emphasized={index === 0}
-                  />
-                ))}
-              </div>
-            ) : (
-              <GapNote>No bottom line was recorded for Issuer news.</GapNote>
-            )}
-          </Tile>
-
-          <Tile span={12} label="Key findings" title="Key findings" head="small">
-            {keyFindings.length > 0 ? (
-              <ol
-                className="m-0 flex min-w-0 list-none flex-col gap-2 p-0"
-                aria-label="Key findings"
-              >
-                {keyFindings.map((block, index) => (
-                  <li key={block.line} className="flex min-w-0 items-start gap-3 py-2">
-                    <span className="font-mono text-small font-medium text-text-link tabular-nums">
-                      {String(index + 1)}.
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <PassageItem
-                        block={block}
-                        run={run}
-                        entry={entry}
-                        name={`news key finding ${String(index + 1)}`}
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <GapNote>No key findings were recorded for Issuer news.</GapNote>
-            )}
-          </Tile>
-        </div>
+        <Tile span={8} label="Bottom line" title="Bottom line" className="self-start">
+          {bottomLine.length > 0 ? (
+            <div className="grid min-w-0 gap-3">
+              {bottomLine.map((block, index) => (
+                <PassageItem
+                  key={block.line}
+                  block={block}
+                  run={run}
+                  entry={entry}
+                  name={
+                    index === 0 ? "the news bottom line" : `news bottom line ${String(index + 1)}`
+                  }
+                  emphasized={index === 0}
+                />
+              ))}
+            </div>
+          ) : (
+            <GapNote>No bottom line was recorded for Issuer news.</GapNote>
+          )}
+        </Tile>
 
         <Tile
           span={4}
           label="Source coverage and gaps"
           title="Source coverage & gaps"
           head="small"
-          className="self-start"
+          className="self-start lg:row-span-2"
         >
           <CoverageList run={run} entry={entry} lanes={model.coverage} gaps={model.gaps} />
+        </Tile>
+
+        <Tile
+          span={8}
+          label="Key findings"
+          title="Key findings"
+          head="small"
+          className="self-start"
+        >
+          {keyFindings.length > 0 ? (
+            <ol className="m-0 flex min-w-0 list-none flex-col gap-2 p-0" aria-label="Key findings">
+              {keyFindings.map((block, index) => (
+                <li key={block.line} className="flex min-w-0 items-start gap-3 py-2">
+                  <span className="font-mono text-small font-medium text-text-link tabular-nums">
+                    {String(index + 1)}.
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <PassageItem
+                      block={block}
+                      run={run}
+                      entry={entry}
+                      name={`news key finding ${String(index + 1)}`}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <GapNote>No key findings were recorded for Issuer news.</GapNote>
+          )}
         </Tile>
 
         <Tile

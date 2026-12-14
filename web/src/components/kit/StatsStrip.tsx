@@ -50,8 +50,8 @@ export function StatsStrip({ label, stats }: { label: string; stats: readonly St
             ) : (
               <span
                 className={cx(
-                  "font-mono text-h2 font-medium wrap-anywhere text-text-primary tabular-nums",
-                  stat.valueClassName,
+                  "font-mono text-h2 font-medium wrap-anywhere tabular-nums",
+                  stat.valueClassName ?? "text-text-primary",
                 )}
               >
                 {stat.value}

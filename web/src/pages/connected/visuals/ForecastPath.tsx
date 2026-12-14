@@ -1171,7 +1171,7 @@ function Legend({
       {measure.history.length > 0 && (
         <li className="flex items-center gap-1.5">
           <span aria-hidden="true" className="size-2.5 rounded-ds-full border-2 border-chart-3" />
-          {`${historyName(measure)}, before the forecast`}
+          {historyName(measure)}, before the forecast
         </li>
       )}
       {measure.unplaced.length > 0 && (

@@ -347,6 +347,8 @@ it("C-11: puts an ancient historical outlier (>25y gap) into an Earlier pre-brea
 
   // The ancient event is rendered in the Earlier column as an interactive traceable button.
   const founded = axis.getByRole("button", { name: /^Business founded,/ });
+  expect(axis.getByRole("button", { name: /^2027 Notes maturity,/ }).tabIndex).toBe(0);
+  expect(founded.tabIndex).toBe(-1);
   expect(founded).toHaveAttribute("data-earlier-event");
   expect(document.querySelector("[data-earlier-lane='Historical']")?.contains(founded)).toBe(true);
   expect(founded).toHaveTextContent("1915");
@@ -378,6 +380,26 @@ it("C-11: puts an ancient historical outlier (>25y gap) into an Earlier pre-brea
   // Legend toggle for Historical hides the Earlier chip too.
   fireEvent.click(screen.getByRole("button", { name: "Historical, 3 events" }));
   expect(axis.queryByRole("button", { name: /^Business founded,/ })).toBeNull();
+});
+
+it("bounds a dense Historical lane until all 53 events are requested", () => {
+  const axis = draw("2025-01-01", [
+    ...Array.from({ length: 53 }, (_, i) =>
+      row(`${String(2022 + (i % 3))}-01-01`, "day", `Historical event ${String(i)}`, "Historical"),
+    ),
+    row("2026-01-01", "day", "Facility matures", "Scheduled"),
+  ]);
+  const lane = axis.getByRole("group", { name: "Historical lane" });
+  expect(Number.parseFloat(lane.style.height)).toBeLessThanOrEqual(320);
+  const disclosure = axis.getByRole("button", { name: /^Show all 53 historical events/ });
+  expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  expect(disclosure).toHaveAttribute("aria-controls", lane.id);
+  fireEvent.click(disclosure);
+  expect(disclosure).toHaveAttribute("aria-expanded", "true");
+  expect(Number.parseFloat(lane.style.height)).toBeGreaterThan(600);
+  fireEvent.click(disclosure);
+  expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  expect(Number.parseFloat(lane.style.height)).toBeLessThanOrEqual(320);
 });
 
 it("C-11: keeps single-cluster calendars spanning 15+ years (no >25y gap) 100% free of an Earlier break", () => {

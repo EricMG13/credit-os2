@@ -209,6 +209,29 @@ it("shows the other same-label raw group's columns when that one is selected", (
 // The redesigned grid: one flat measure × year table for the selected case.
 
 const value = (display: string) => ({ status: "value", exact: display, display });
+
+it("leaves LTM A blank in both forecast bases when only Prior LTM is recorded", () => {
+  const forecast = { label: "FY2026E", group: "Base case" };
+  const columns = [{ label: "Prior LTM", group: "Last twelve months" }, forecast];
+  const revenue = { id: "revenue", label: "Revenue", band: "Operating", kind: "money" };
+  const writtenRows = [{ ...revenue, cells: [value("900")] }];
+  const units = "USD millions";
+  const cashflow = {
+    units,
+    columns,
+    rows: [{ ...revenue, cells: ["800", "900"].map(value) }],
+    written: { units, columns: [forecast], rows: writtenRows },
+  };
+  render(<ForecastStatement model={{ cashflow }} caseMode="one" selectedRawGroup="Base case" />);
+  for (const basis of ["Written forecast", "Calculated model"]) {
+    fireEvent.click(screen.getByRole("button", { name: basis }));
+    expect(grid().getByRole("columnheader", { name: "LTM A" })).toBeVisible();
+    expect(grid().getAllByRole("cell")[0]).toHaveTextContent("–");
+  }
+  showColumns("History");
+  expect(grid().getByRole("columnheader", { name: "Prior LTM" })).toBeVisible();
+  expect(grid().getByText("$800m")).toBeVisible();
+});
 const gap = (reason?: string) => ({
   status: "na",
   exact: null,

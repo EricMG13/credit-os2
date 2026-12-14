@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { EventAxis } from "./EventAxis";
 import type { EventRecord } from "./EventLane";
@@ -55,6 +55,29 @@ function labelExtent(button: HTMLElement, plotPx: number) {
   const left = startPx + 22 + 6;
   return { side, left, right: left + maxWidth };
 }
+
+it.each<[number, EventRecord[]]>([
+  [340, [mark(0, "2024-07-12", "Receivables facility capacity increased from USD 450 million")]],
+  [
+    360,
+    [
+      mark(0, "2023-03-31", "Live year-end swaps and cap became effective"),
+      mark(1, "2026-09-30", "USD 2,000m swaps mature"),
+    ],
+  ],
+])("keeps day labels readable and clear of As of at %ipx", (plotPx, events) => {
+  setupPlot(plotPx);
+  const asOf = { time: at("2024-09-30"), text: "2024-09-30" };
+  const props = { events, asOf, minPlotPx: 0, rowId: String, onSelect: () => undefined };
+  const { container } = render(<EventAxis {...props} />);
+  const rule = container.querySelector<HTMLElement>("[data-as-of-rule]");
+  const ruleX = (Number.parseFloat(rule?.style.left ?? "") / 100) * plotPx;
+  for (const button of within(screen.getByTestId("event-axis")).getAllByRole("button")) {
+    const { left, right } = labelExtent(button, plotPx);
+    expect(right <= ruleX - 6 || left >= ruleX + 6).toBe(true);
+    expect(right - left).toBeGreaterThanOrEqual(150);
+  }
+});
 
 it("W-11: keeps truncated mark labels clear of the As-of rule instead of running through it", () => {
   const PLOT = 420;

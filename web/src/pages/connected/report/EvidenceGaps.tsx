@@ -134,7 +134,7 @@ export function GapSummary({ run, entries, module }: GapProps) {
                 data-trace-item
                 className="flex min-w-0 items-start gap-3 py-2 text-small"
               >
-                <span className="w-24 shrink-0">
+                <span className="w-28 shrink-0">
                   <SeverityLabel severity={severity} />
                 </span>
                 <span className="min-w-0 flex-1 wrap-anywhere text-text-primary">

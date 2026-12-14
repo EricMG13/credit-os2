@@ -63,11 +63,15 @@ function datedLabel(end: End, kind: string, fiscalYearEnd?: string | null) {
 }
 
 function prefix(text: string) {
-  const found = [...text.matchAll(/\b(PF|PRO[ -]?FORMA|LTM|TTM|PYTD|YTD|NTM)(?![A-Z])/gi)];
+  const found =
+    text.match(/\b(?:PF|PRO[ -]?FORMA|PRIOR[ -]+(?:LTM|TTM)|LTM|TTM|PYTD|YTD|NTM)(?![A-Z])/gi) ??
+    [];
   return found
-    .map(([word]) =>
-      /^pro/i.test(word) ? "PF" : word.toUpperCase() === "TTM" ? "LTM" : word.toUpperCase(),
-    )
+    .map((word) => {
+      if (/^prior/i.test(word)) return "Prior LTM";
+      if (/^pro/i.test(word)) return "PF";
+      return word.toUpperCase().replace(/^TTM$/, "LTM");
+    })
     .join(" ");
 }
 

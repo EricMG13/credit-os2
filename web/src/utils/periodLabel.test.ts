@@ -20,6 +20,9 @@ it.each<[string, PeriodNotation, string]>([
   ["Jun 2026E", {}, "Jun-26E"],
   ["PF Q1 2026E", {}, "PF Q1-26E"],
   ["LTM Jun 2026E", {}, "LTM Jun-26E"],
+  ["Prior LTM Sep 2025", {}, "Prior LTM Sep-25"],
+  ["Prior TTM Sep 2025", {}, "Prior LTM Sep-25"],
+  ["PF Prior LTM Sep 2025", {}, "PF Prior LTM Sep-25"],
   ["NTM Jun 2026", {}, "NTM Jun-26"],
   ["Jun 2026E", { end: "2026-06-30", showEndMonth: true }, "Jun-26E"],
   // A day-precision event or as-of date takes no marker glued to its year.

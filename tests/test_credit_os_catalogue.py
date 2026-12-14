@@ -903,6 +903,23 @@ def _dated_row(
     }
 
 
+def test_dated_prior_ltm_matches_only_the_same_ltm_kind():
+    prior = _dated_row("LTM 2024-12-29", "1100")
+    prior_ltm = _dated_row("Prior LTM 2024-12-29", "800")
+    current = _dated_row("LTM 2025-12-28", "1200")
+    later_prior_ltm = _dated_row("Prior LTM 2025-12-28", "950")
+    metric = "Total debt / EBITDA"
+    assert prior_metric([prior, prior_ltm, current], current, metric) == (
+        {"value": "1100", "period": "LTM 2024-12-29"},
+        "100",
+    )
+    assert prior_metric([prior_ltm, current], current, metric) is None
+    assert prior_metric([prior_ltm, later_prior_ltm], later_prior_ltm, metric) == (
+        {"value": "800", "period": "Prior LTM 2024-12-29"},
+        "150",
+    )
+
+
 def test_52_53_week_dated_fy_matches_shifted_prior_and_returns_verbatim_period(tmp_path):
     rows = [
         _dated_row("FY 2024 (2024-12-29)", "4.20"),

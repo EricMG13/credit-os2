@@ -201,7 +201,12 @@ function selectedView(
   const lead = selected.length ? selected : projections;
   if (!lead.length) return history.map((column) => shownOf(column, readerText(column.group)));
   const actual = lender
-    ? latestActual(history.filter(({ label }) => parsePeriod(label)?.periodClass === "ltm"))
+    ? latestActual(
+        history.filter(({ label }) => {
+          const parsed = parsePeriod(label);
+          return parsed?.periodClass === "ltm" && !parsed.priorLtm;
+        }),
+      )
     : latestActual(history);
   const ltm = actual[0];
   const reported = lender
