@@ -268,6 +268,7 @@ function mainIsScrollContainer(main: HTMLElement | null | undefined): main is HT
  */
 function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready: boolean) {
   const left = useRef(new Map<string, number>());
+  const committedEntry = useRef<string | null>(null);
   const shown = useRef<string | null>(null);
   const offset = useRef(0);
   const pendingPlace = useRef<string | null>(null);
@@ -284,7 +285,7 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
   const onTabClearSuspend = useCallback(() => {
     suspendedRef.current = false;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const main = root.current?.closest("main");
     if (!main) return;
     const mainScrolls = mainIsScrollContainer(main);
@@ -297,9 +298,14 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
       target.removeEventListener("scroll", follow);
     };
   }, [root]);
+  useLayoutEffect(() => {
+    // Name the entry before the address can change during this commit.
+    committedEntry.current = ready ? historyEntry() : null;
+  }, [hash, ready, root, settled]);
   useEffect(() => {
-    if (!ready) return;
-    const id = historyEntry();
+    // Restore after the tab has cleared suspension or focused a deliverable.
+    const id = committedEntry.current;
+    if (id === null) return;
     const previous = shown.current;
     shown.current = id;
     if (previous === id) {
