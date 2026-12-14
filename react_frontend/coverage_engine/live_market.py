@@ -445,8 +445,8 @@ def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     values = leg["rv"]
     asset = str(values.get("Asset Class") or "").strip().casefold()
     loan_type, loan_name = values.get("Loan Type"), values.get("Loan Name")
-    tab = leg["tabKind"]
-    if not asset and (tab == rv_book.TAB_KIND_LOANS or loan_type and tab in _LOAN_TYPE_TABS):
+    kinds = _LOAN_TYPE_TABS if loan_type else (rv_book.TAB_KIND_LOANS,)
+    if not asset and leg["tabKind"] in kinds:
         asset = "loan"  # Loans tab: every row; legacy tab: a Loan Type identifies one (R10).
     bucket = leg["ratingBucket"]
     if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
