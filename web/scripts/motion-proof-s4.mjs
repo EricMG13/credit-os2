@@ -273,14 +273,14 @@ async function checkFocus(page, { trigger, panel }) {
   }
 }
 
-export function textFragmentHref(hash, phrase, suffix) {
+export function leadTextFragmentHref(hash, phrase, suffix) {
   const directive = encodeURIComponent(phrase) + (suffix ? ",-" + encodeURIComponent(suffix) : "");
   return (hash || "#") + ":~:text=" + directive;
 }
 
 async function checkFind(page, control, phrase, suffix) {
   await state(control, false);
-  const href = textFragmentHref(new URL(page.url()).hash, phrase, suffix);
+  const href = leadTextFragmentHref(new URL(page.url()).hash, phrase, suffix);
   await control.panel.evaluate((panel, url) => {
     const trace = (event) => {
       if (event.isTrusted && event.target === panel) {
