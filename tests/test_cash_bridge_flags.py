@@ -68,7 +68,7 @@ def test_the_pin_opens_its_own_paragraph_in_cp1_only():
     assert CASH_BRIDGE_PIN == "Cash conversion contract G29 v1"
     text = coverage_instructions("CP-1")
     assert "\n\nCash conversion contract G29 v1." in text
-    assert "working capital (" in text
+    assert "working capital: " in text
     assert CASH_BRIDGE_PIN not in coverage_instructions("CP-1B")
     assert CASH_BRIDGE_PIN not in coverage_instructions("CP-2G")
 
