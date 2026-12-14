@@ -338,7 +338,12 @@ async function checkScene(page, config, scene) {
   let switched = null;
   if (landing) {
     // Start on Overview so the link is exercised from the report header's normal entry point.
-    await openReport(page, endpoint, folder, theme);
+    await header
+      .getByRole("navigation", { name: "Report sections", exact: true })
+      .getByRole("link", { name: "Overview", exact: true })
+      .click();
+    await page.waitForURL(new URL(overview(folder), endpoint).href);
+    await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
     const target = overview(landing.folder);
     const link = header
       .getByRole("navigation", { name: SECTION, exact: true })
@@ -381,7 +386,10 @@ async function liveScene(context, endpoint, folder) {
   if (issuerRuns.length > 1) {
     const page = await context.newPage();
     try {
-      await page.goto(new URL(`/report/${encodeURIComponent(folder)}#history`, endpoint).href);
+      const response = await page.goto(
+        new URL(`/report/${encodeURIComponent(folder)}#history`, endpoint).href,
+      );
+      assert.equal(response?.status(), 200);
       const timeline = page.getByRole("list", { name: "Runs, newest first", exact: true });
       await timeline.waitFor();
       order = await timeline
