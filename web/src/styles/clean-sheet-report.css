@@ -184,6 +184,26 @@
   gap: var(--cs-gap-card);
 }
 
+/* A fixed slot can supply its own title or let its tile draw the heading and controls. */
+[data-bento-expandable] > button + :not([id^="module-slot-"]),
+[data-bento-expandable] > [id^="module-slot-"] > :first-child:not(.cs-report-tile),
+[data-bento-expandable] > [id^="module-slot-"] > .cs-report-tile:first-child > :first-child {
+  @apply pr-10;
+}
+
+/* Pair the narrative tiles only when each has room for the full contrary heading. */
+.cs-bento:has(> .cs-mod-findings-pair) {
+  container-type: inline-size;
+}
+
+@media (width >= 64rem) {
+  @container (width >= 61rem) {
+    .cs-bento > .cs-mod-findings-pair {
+      grid-column: span 6 / span 6;
+    }
+  }
+}
+
 /* Five gauges fit as one row or as three above two equal-width tiles. */
 @container (width >= 34rem) and (width < 56rem) {
   .cs-credit-gauges:has(> :nth-child(5):last-child) {
@@ -205,12 +225,24 @@
   }
 }
 
+@container (width >= 34rem) and (width < 67rem) {
+  .cs-credit-gauges:has(> :nth-child(6):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (width >= 67rem) {
+  .cs-credit-gauges:has(> :nth-child(6):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
 @layer utilities {
   .cs-root .cs-report-chip {
     color: var(--color-text-small-strong);
   }
 
-  .cs-root li + .cs-report-chip::before {
+  .cs-root .cs-report-chip + .cs-report-chip::before {
     margin-inline-end: 0.5rem;
     content: "·" / "";
   }

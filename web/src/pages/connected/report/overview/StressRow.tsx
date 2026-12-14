@@ -526,13 +526,16 @@ function ForwardNotes({ notes, href }: { notes: Note[]; href: NoteHref }) {
         type="button"
         aria-expanded={open}
         aria-controls={id}
-        className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-xs text-caption font-medium text-text-link outline-focus-ring hover:underline focus-visible:outline-2"
+        className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-xs text-caption font-medium text-text-small-strong outline-focus-ring hover:underline focus-visible:outline-2"
         onClick={() => {
           setOpen((expanded) => !expanded);
         }}
       >
         Model limitations
-        <ChevronDown aria-hidden="true" className={cx("size-4", open && "rotate-180")} />
+        <ChevronDown
+          aria-hidden="true"
+          className={cx("size-4 text-text-link", open && "rotate-180")}
+        />
       </button>
       <div id={id} hidden={!open}>
         <ReasonNotes notes={notes} href={href} />

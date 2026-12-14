@@ -261,7 +261,11 @@ it("names the base case in the headline and draws model reasons through the read
   ).toBeVisible();
   const limit = within(tile).getByText("Not reviewed by Peer benchmark.");
   expect(limit).not.toBeVisible();
-  fireEvent.click(within(tile).getByRole("button", { name: "Model limitations" }));
+  const toggle = within(tile).getByRole("button", { name: "Model limitations" });
+  expect(toggle).toHaveClass("text-text-small-strong");
+  expect(toggle).not.toHaveClass("text-text-link");
+  expect(toggle.querySelector("svg")).toHaveClass("text-text-link");
+  fireEvent.click(toggle);
   expect(limit).toBeVisible();
   expect(tile).not.toHaveTextContent(/CP-2G|CP-1C|model notes/);
 });

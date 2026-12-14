@@ -191,7 +191,7 @@ function ModuleSummary({ run, view }: Pick<RowProps, "run" | "view">) {
         type="button"
         aria-controls={listId}
         aria-expanded={expanded}
-        className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-xs text-left text-small text-text-link outline-focus-ring hover:underline focus-visible:outline-2 max-[480px]:min-h-11"
+        className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-xs text-left text-small text-text-small-strong outline-focus-ring hover:underline focus-visible:outline-2 max-[480px]:min-h-11"
         onClick={() => {
           setExpanded((open) => !open);
         }}
@@ -200,7 +200,7 @@ function ModuleSummary({ run, view }: Pick<RowProps, "run" | "view">) {
         <span className="tabular-nums">{counts}</span>
         <ChevronDown
           aria-hidden="true"
-          className={cx("size-4 shrink-0", expanded && "rotate-180")}
+          className={cx("size-4 shrink-0 text-text-link", expanded && "rotate-180")}
         />
       </button>
       <ul id={listId} hidden={!expanded} className="space-y-1 text-small text-text-small-strong">

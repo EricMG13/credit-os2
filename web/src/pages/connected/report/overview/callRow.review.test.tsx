@@ -156,6 +156,9 @@ it("counts the modules as the pipeline does and names each state that is not del
   render(<CallRow snapshot={snapshot} run={withModules} view={v} />);
   const toggle = screen.getByRole("button", { name: /^Modules/ });
   expect(toggle).toHaveTextContent("3 · 1 delivered · 1 with gaps · 1 could not be read");
+  expect(toggle).toHaveClass("text-text-small-strong");
+  expect(toggle).not.toHaveClass("text-text-link");
+  expect(toggle.querySelector("svg")).toHaveClass("text-text-link");
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByText(/^delivered with gaps: Financial foundation$/i)).not.toBeVisible();
   fireEvent.click(toggle);

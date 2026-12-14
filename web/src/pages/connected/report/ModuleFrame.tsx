@@ -712,7 +712,7 @@ export function ModuleFindings({
   const left = keyFindings ?? hollow.findings ?? missing.includes(KEY_FINDINGS);
   const right = contrary ?? hollow.contrary ?? missing.includes(CONTRARY);
   if (!left && !right) return null;
-  const [leftSpan, rightSpan] = left && right ? ([7, 5] as const) : ([12, 12] as const);
+  const tileClass = cx("cs-mod-card self-start", left && right && "cs-mod-findings-pair");
   const hollowOf = (section: Section | undefined, name: string) =>
     section && (
       <HollowPassage
@@ -727,8 +727,8 @@ export function ModuleFindings({
     <>
       {left && (
         <Tile
-          span={leftSpan}
-          className="cs-mod-card self-start"
+          span={12}
+          className={tileClass}
           label={KEY_FINDINGS}
           title={<Anchor id={ANCHOR.findings}>{KEY_FINDINGS}</Anchor>}
         >
@@ -741,10 +741,14 @@ export function ModuleFindings({
       )}
       {right && (
         <Tile
-          span={rightSpan}
-          className="cs-mod-card self-start"
+          span={12}
+          className={tileClass}
           label={CONTRARY}
-          title={<Anchor id={ANCHOR.contrary}>{CONTRARY}</Anchor>}
+          title={
+            <Anchor id={ANCHOR.contrary}>
+              <span className="whitespace-nowrap">{CONTRARY}</span>
+            </Anchor>
+          }
           tone={contrary ? "counter" : "plain"}
         >
           {contrary ? (
