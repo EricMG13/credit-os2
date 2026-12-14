@@ -116,6 +116,47 @@ describe("SlideoutMenu side", () => {
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
   });
 
+  it("drops a drawer whose exit animation is cancelled, as print's display: none does", async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "First" }));
+    const dialog = screen.getByRole("dialog", { name: "Panel" });
+    // jsdom has no animations: stand in for the CSS exit animation that print cancels. React
+    // Aria swallows that cancellation, so its `finished` promise never settles.
+    const exit = Object.assign(new EventTarget(), {
+      animationName: "exit",
+      playState: "running",
+      finished: new Promise<void>(() => undefined),
+    });
+    for (const element of [dialog.parentElement, dialog.parentElement?.parentElement]) {
+      Object.defineProperty(element, "getAnimations", { value: () => [exit] });
+    }
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(dialog).toBeInTheDocument();
+    act(() => {
+      exit.dispatchEvent(new Event("cancel"));
+    });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  });
+
+  it("does not drop a drawer on a cancelled enter animation", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "First" }));
+    const dialog = screen.getByRole("dialog", { name: "Panel" });
+    const enter = Object.assign(new EventTarget(), {
+      animationName: "enter",
+      playState: "running",
+      finished: new Promise<void>(() => undefined),
+    });
+    for (const element of [dialog.parentElement, dialog.parentElement?.parentElement]) {
+      Object.defineProperty(element, "getAnimations", { value: () => [enter] });
+    }
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    act(() => {
+      enter.dispatchEvent(new Event("cancel"));
+    });
+    expect(dialog).toBeInTheDocument();
+  });
+
   it("re-focuses dialog on mid-exit reopen from a focused trigger so Escape closes and restores to it", async () => {
     render(<Harness />);
     const first = screen.getByRole("button", { name: "First" });

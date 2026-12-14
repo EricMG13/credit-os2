@@ -183,6 +183,49 @@ async function printClosed(page, artifact) {
   }
 }
 
+/**
+ * Print while a drawer is leaving. The print rule draws a leaving element with `display: none`,
+ * which cancels its exit animation; the drawer must be undrawn in print and must still leave the
+ * DOM once the page is back on screen. The exit is slowed tenfold so print lands inside it.
+ */
+export async function checkDrawerPrintMidExit(page, dialog, artifact) {
+  await settled(page, dialog);
+  const original = await dialog.elementHandle();
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send("Animation.enable");
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(
+      (node) => node.isConnected && node.closest("[data-exiting]") !== null,
+      original,
+    );
+    await page.emulateMedia({ media: "print" });
+    try {
+      // Undrawn: either still mounted with display: none, or already removed.
+      const undrawn = await original.evaluate((node) => {
+        const overlay = node.closest('[data-motion="leaving"]');
+        return (
+          !node.isConnected || (overlay !== null && getComputedStyle(overlay).display === "none")
+        );
+      });
+      assert.equal(undrawn, true, "A leaving drawer must not be drawn in print");
+      if (artifact) await page.screenshot({ path: artifact });
+    } finally {
+      await page.emulateMedia({ media: "screen" });
+    }
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await page.waitForFunction((node) => !node.isConnected, original, { timeout: 3000 });
+  } finally {
+    try {
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    } finally {
+      await cdp.detach();
+      await original.dispose();
+    }
+  }
+}
+
 async function closeDrawer({
   page,
   dialog,
@@ -361,6 +404,15 @@ async function reportProof(page, endpoint, run, reduced, print) {
         }),
       );
     }
+    if (print) {
+      await first.press("Enter");
+      await dialog
+        .getByText(/annual\.txt, page 2/u)
+        .first()
+        .waitFor();
+      await checkDrawerPrintMidExit(page, dialog, print.replace(/\.png$/u, "-mid-exit.png"));
+      await focusIs(page, opener);
+    }
     if (!reduced) await interruptTrace(page, first, other, dialog, baseline);
     return readings;
   } finally {
@@ -529,7 +581,7 @@ function fixtureSource() {
   ].join("\n");
 }
 
-async function buildDisclosureFixture(outDir) {
+export async function buildDisclosureFixture(outDir) {
   // ReportFindings has no route in the shipped offline App. Exercise it with the shipped
   // offline Vite configuration, the product CSP and real production styles, in a fixture build.
   const input = path.join(web, "src", "__motion-proof-s7a.tsx");

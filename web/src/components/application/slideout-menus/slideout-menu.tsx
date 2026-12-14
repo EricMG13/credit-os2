@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -7,6 +8,7 @@ import {
   useState,
   type ComponentPropsWithRef,
   type ReactNode,
+  type Ref,
   type RefAttributes,
 } from "react";
 import type {
@@ -31,12 +33,60 @@ interface ModalOverlayProps extends AriaModalOverlayProps, RefAttributes<HTMLDiv
   side: Side;
 }
 
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (typeof ref === "function") ref(value);
+  else if (ref) ref.current = value;
+}
+
+/**
+ * True once the exit animation of a leaving drawer is cancelled (the animation is named `exit`
+ * by tailwindcss-animate). The print rule hides a leaving
+ * element with `display: none`, which cancels its animations; React Aria waits on them and
+ * swallows the cancellation, so it would never remove the drawer. The drawer is gone from the
+ * printed page already, so it is dropped when the cancellation arrives.
+ */
+function useExitCancelled(leaving: boolean) {
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  const [cancelled, setCancelled] = useState(false);
+  useEffect(() => {
+    if (!leaving || !node) return;
+    // jsdom has no animations; there the exit ends at once and nothing can be cancelled.
+    if (typeof node.getAnimations !== "function") return;
+    const onCancel = () => {
+      setCancelled(true);
+    };
+    // Only the exit animation: closing during the enter animation cancels that one, and the
+    // exit that follows must still play.
+    const exits = node
+      .getAnimations()
+      .filter((animation) => "animationName" in animation && animation.animationName === "exit");
+    for (const animation of exits) animation.addEventListener("cancel", onCancel);
+    return () => {
+      for (const animation of exits) animation.removeEventListener("cancel", onCancel);
+      // A reopened drawer starts its next exit afresh.
+      setCancelled(false);
+    };
+  }, [leaving, node]);
+  return { setNode, dropped: leaving && cancelled };
+}
+
 const ModalOverlay = ({ side, ...props }: ModalOverlayProps) => {
   const triggerState = useContext(OverlayTriggerStateContext);
   const isOpen = props.isOpen ?? triggerState?.isOpen;
+  const { setNode, dropped } = useExitCancelled(isOpen === false);
+  const forwardedRef = props.ref;
+  const setRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setNode(node);
+      assignRef(forwardedRef, node);
+    },
+    [setNode, forwardedRef],
+  );
+  if (dropped) return null;
   return (
     <AriaModalOverlay
       {...props}
+      ref={setRef}
       data-motion={isOpen === false ? "leaving" : ""}
       className={(state) =>
         cx(
