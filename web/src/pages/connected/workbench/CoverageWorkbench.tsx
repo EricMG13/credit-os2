@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { BarChartSquare02 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
+import { useDrawerSnapshot } from "@/components/application/slideout-menus/slideout-menu";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { deskBands, ReportBands } from "@/utils/creditColour";
@@ -465,7 +466,9 @@ function useMonitorInspector({
     id: string;
     revision: string;
     localTrace?: LocalTrace;
+    insideInspector?: boolean;
   } | null>(null);
+  const { snapshot: shownTrace, clear: clearTrace } = useDrawerSnapshot(trace);
   const loadIssuer = useCallback(
     (signal: AbortSignal) => {
       if (!inspector || !snapshotRevision) return Promise.resolve(undefined);
@@ -498,21 +501,23 @@ function useMonitorInspector({
     retry();
     return true;
   };
-  const openTrace = (id: string) => {
-    if (snapshotRevision) setTrace({ id, revision: snapshotRevision });
+  const openTrace = (id: string, insideInspector: boolean) => {
+    if (snapshotRevision) setTrace({ id, revision: snapshotRevision, insideInspector });
   };
-  const drawer = trace && (
+  const drawer = shownTrace && (
     <TraceDrawer
-      key={`${trace.revision}:${trace.id}`}
-      traceId={trace.id}
-      snapshotRevision={trace.revision}
-      localTrace={trace.localTrace}
-      issuerInHeading={Boolean(trace.localTrace)}
+      isOpen={trace !== null}
+      traceId={shownTrace.id}
+      snapshotRevision={shownTrace.revision}
+      localTrace={shownTrace.localTrace}
+      issuerInHeading={Boolean(shownTrace.localTrace)}
       peers={rows}
       onClose={setTrace.bind(null, null)}
+      onDismissed={clearTrace}
     />
   );
   const dw = {
+    isOpen: inspector !== null,
     load: loadIssuer,
     periodKey,
     showRec,
@@ -524,10 +529,21 @@ function useMonitorInspector({
     onPeer: setInspector,
     queryError: failure?.message || error,
     onRetry,
-    onTrace: openTrace,
-    overlay: drawer,
+    onTrace: (id: string) => {
+      openTrace(id, true);
+    },
+    overlay: shownTrace?.insideInspector ? drawer : null,
   };
-  return { inspector, setInspector, setTrace, openTrace, drawer, dw };
+  return {
+    inspector,
+    setInspector,
+    setTrace,
+    openTrace: (id: string) => {
+      openTrace(id, false);
+    },
+    drawer: shownTrace?.insideInspector ? null : drawer,
+    dw,
+  };
 }
 
 function MonitorBanners({
@@ -821,7 +837,8 @@ function Monitor({
           ins.setTrace({ id, revision: rev, localTrace });
         }}
       />
-      {ins.inspector ? <IssuerInspector {...ins.dw} /> : ins.drawer}
+      <IssuerInspector {...ins.dw} />
+      {ins.drawer}
     </>
   );
 }

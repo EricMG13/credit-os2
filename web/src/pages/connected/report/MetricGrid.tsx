@@ -48,14 +48,12 @@ export function MetricGrid({
           ))}
         </ul>
       </FindingsTraceOpener.Provider>
-      {active && (
-        <TraceDrawer
-          trace={active}
-          evidenceHref={evidenceHref(folder, active.evidenceItem)}
-          isOpen
-          onClose={close}
-        />
-      )}
+      <TraceDrawer
+        trace={active ?? null}
+        evidenceHref={active ? evidenceHref(folder, active.evidenceItem) : undefined}
+        isOpen={Boolean(active)}
+        onClose={close}
+      />
     </RunContext.Provider>
   );
 }
