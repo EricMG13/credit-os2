@@ -3,9 +3,12 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
 import * as tokens from "../src/motion/tokens.ts";
+import { readConnectedAsset } from "./connected-static.mjs";
 import { motionState, reducedState } from "./motion-probe.mjs";
 
 const web = path.resolve(import.meta.dirname, "..");
+const fontsDir = path.join(web, "public", "fonts");
+const mountTimeoutMs = 15000;
 const tiles = "main section.cs-report-tile";
 const forecast = 'section[aria-label="Net leverage path"] svg[role="img"]';
 const portfolio = 'section[aria-label="Portfolio limits"] [data-exposure="2.37%"]';
@@ -58,7 +61,7 @@ function Scene() {
 createRoot(document.getElementById("root")).render(<Scene />);
 `;
 
-async function buildFixture() {
+export async function buildFixture() {
   const input = path.join(web, "src", "__motion-proof-s14.tsx");
   const { output } = await build({
     root: web,
@@ -87,23 +90,60 @@ async function buildFixture() {
   return { html, files };
 }
 
-async function serveFixture(page, endpoint, { html, files }) {
+export async function serveFixture(page, endpoint, { html, files }) {
   const url = new URL("/__motion-proof-s14/", endpoint);
-  await page.route(`${url.href}**`, (route) => {
-    const name = new URL(route.request().url()).pathname.slice(url.pathname.length);
-    if (name === "") return route.fulfill({ contentType: "text/html", body: html });
-    const file = files.get(name);
-    assert.ok(file, `unknown S14 fixture asset ${name}`);
-    const contentType = {
-      ".css": "text/css",
-      ".js": "text/javascript",
-      ".svg": "image/svg+xml",
-      ".woff2": "font/woff2",
-    }[path.extname(name)];
-    assert.ok(contentType, `unhandled S14 fixture asset type for ${name}`);
-    return route.fulfill({ contentType, body: file.type === "chunk" ? file.code : file.source });
+  const routeErrors = [];
+  await page.route(`${url.href}**`, async (route) => {
+    const requestUrl = route.request().url();
+    try {
+      const parsed = new URL(requestUrl);
+      if (parsed.origin !== url.origin || !parsed.pathname.startsWith(url.pathname)) {
+        throw new Error(`unexpected S14 fixture route ${requestUrl}`);
+      }
+      const name = parsed.pathname.slice(url.pathname.length);
+      if (name === "") {
+        await route.fulfill({ contentType: "text/html", body: html });
+        return;
+      }
+      if (name.startsWith("fonts/")) {
+        const asset = readConnectedAsset(fontsDir, name.slice("fonts/".length));
+        assert.equal(asset.status, 200, `unknown S14 fixture font ${parsed.pathname}`);
+        assert.equal(asset.extension, ".woff2", `disallowed S14 fixture font ${parsed.pathname}`);
+        await route.fulfill({ contentType: "font/woff2", body: asset.body });
+        return;
+      }
+      const file = files.get(name);
+      assert.ok(file, `unknown S14 fixture asset ${parsed.pathname}`);
+      const contentType = {
+        ".css": "text/css",
+        ".js": "text/javascript",
+        ".svg": "image/svg+xml",
+        ".woff2": "font/woff2",
+      }[path.extname(name)];
+      assert.ok(contentType, `unhandled S14 fixture asset type for ${parsed.pathname}`);
+      const raw = file.type === "chunk" ? file.code : file.source;
+      const body = typeof raw === "string" ? raw : Buffer.from(raw);
+      await route.fulfill({ contentType, body });
+    } catch (error) {
+      routeErrors.push(error instanceof Error ? error : new Error(String(error)));
+      try {
+        await route.abort("failed");
+      } catch (abortError) {
+        // Page or context may already be closing while aborting a failed route; log and record.
+        console.error(`Failed to abort S14 fixture route ${requestUrl}`, abortError);
+        routeErrors.push(abortError instanceof Error ? abortError : new Error(String(abortError)));
+      }
+    }
   });
-  return url;
+  function assertServed() {
+    if (routeErrors.length === 0) return;
+    if (routeErrors.length === 1) throw routeErrors[0];
+    throw new AggregateError(
+      routeErrors,
+      `S14 fixture route errors: ${routeErrors.map((error) => error.message).join("; ")}`,
+    );
+  }
+  return { url, assertServed };
 }
 
 // Installed before navigation. Read the committed DOM before the first paint and sample the
@@ -176,8 +216,20 @@ function watchMount({ selector, tileSelector, stillTile, kind, scroll, pauseSele
       }
       frame();
       const probe = window.__motionProbe;
+      const withTimeout = (promise, ms, label) => {
+        let timer;
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Timed out after ${ms} ms waiting for ${label}`)),
+            ms,
+          );
+        });
+        return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+      };
       const tileSample = unanimatedTile
-        ? document.fonts.ready.then(() => probe.sample(unanimatedTile))
+        ? withTimeout(document.fonts.ready, 15000, "document.fonts.ready").then(() =>
+            probe.sample(unanimatedTile),
+          )
         : null;
       const motion = probe
         .sample(root, undefined, { markedOnly: true })
@@ -324,42 +376,63 @@ async function scrollCycle(locator, { isChart }) {
 
 async function printProof(page, selector, kind, capture) {
   await page.emulateMedia({ media: "print" });
-  const print = await page.evaluate(
-    ({ selector, kind }) => {
-      const probe = window.__motionProbe;
-      const nodes = [...document.querySelectorAll(selector)].map((anchor) =>
-        kind === "chart" ? anchor.closest("[data-motion]") : anchor,
-      );
-      return {
-        targets: nodes.map((node) => ({
-          ...window.s14Read(node),
-          rendered: Boolean(node?.getClientRects().length),
-        })),
-        ...probe.printIssues(document.body),
-        ...probe.diagnostics,
-      };
-    },
-    { selector, kind },
-  );
-  assert.ok(print.targets.length > 0 && print.printChecked > 0);
-  assert.deepEqual(print.issues, []);
-  assert.deepEqual(print.csp, []);
-  assert.equal(print.styleElementsAdded, 0);
-  print.targets.forEach((target) => {
-    assert.ok(target.rendered, "the chart or tile is drawn in print");
-    uncut(target);
-  });
-  await page.screenshot({ path: capture });
-  return print;
+  try {
+    const print = await page.evaluate(
+      ({ selector, kind }) => {
+        const probe = window.__motionProbe;
+        const nodes = [...document.querySelectorAll(selector)].map((anchor) =>
+          kind === "chart" ? anchor.closest("[data-motion]") : anchor,
+        );
+        return {
+          targets: nodes.map((node) => ({
+            ...window.s14Read(node),
+            rendered: Boolean(node?.getClientRects().length),
+          })),
+          ...probe.printIssues(document.body),
+          ...probe.diagnostics,
+        };
+      },
+      { selector, kind },
+    );
+    assert.ok(print.targets.length > 0 && print.printChecked > 0);
+    assert.deepEqual(print.issues, []);
+    assert.deepEqual(print.csp, []);
+    assert.equal(print.styleElementsAdded, 0);
+    print.targets.forEach((target) => {
+      assert.ok(target.rendered, "the chart or tile is drawn in print");
+      uncut(target);
+    });
+    await page.screenshot({ path: capture });
+    return print;
+  } finally {
+    await page.emulateMedia({ media: "screen" });
+  }
 }
 
-function openPage(context, { theme, width, reduced }) {
-  return context.newPage().then(async (page) => {
-    await page.setViewportSize({ width, height: 1080 });
-    await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
-    await page.addInitScript((value) => localStorage.setItem("credit-os:theme", value), theme);
-    return page;
+async function openPage(context, { theme, width, reduced }) {
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (error) => {
+    pageErrors.push(error instanceof Error ? error.message : String(error));
   });
+  await page.setViewportSize({ width, height: 1080 });
+  await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
+  await page.addInitScript((value) => localStorage.setItem("credit-os:theme", value), theme);
+  return { page, pageErrors };
+}
+
+function awaitMount(page) {
+  return page.evaluate((ms) => {
+    if (!window.s14Mount) throw new Error("window.s14Mount is not initialized");
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`Timed out after ${ms} ms waiting for window.s14Mount`)),
+        ms,
+      );
+    });
+    return Promise.race([window.s14Mount, timeout]).finally(() => clearTimeout(timer));
+  }, mountTimeoutMs);
 }
 
 async function readPage(page, url, watch) {
@@ -374,7 +447,7 @@ async function liveScene(
   options,
   { url, selector, kind, nonOverview = false, capture, reveal },
 ) {
-  const page = await openPage(context, options);
+  const { page, pageErrors } = await openPage(context, options);
   try {
     await readPage(page, url, {
       selector,
@@ -386,7 +459,7 @@ async function liveScene(
     });
     const plot = page.locator(selector);
     await plot.waitFor({ state: "attached" });
-    const mount = await page.evaluate(() => window.s14Mount);
+    const mount = await awaitMount(page);
     if (kind === "tiles") tileFrames(mount, options.reduced);
     else chartFrames(mount, reveal, options.reduced);
     const replay = await scrollCycle(
@@ -411,17 +484,28 @@ async function liveScene(
       kind === "tiles" ? "tile" : kind,
       capture,
     );
-    return { frames: mount.sample.frames, replay, atRest: mount.sample.atRest, print };
+    assert.deepEqual(pageErrors, [], "expected zero uncaught pageerror events");
+    return {
+      frames: mount.sample.frames,
+      replay,
+      atRest: mount.sample.atRest,
+      print,
+      pageErrors,
+    };
   } finally {
     await page.close();
   }
 }
 
 async function fixtureScene(context, options, { endpoint, fixture, capture, reveal }) {
-  const page = await openPage(context, options);
+  const { page, pageErrors } = await openPage(context, options);
+  let assertServed;
+  let sceneError;
+  let result;
   try {
-    const url = await serveFixture(page, endpoint, fixture);
-    await readPage(page, url, {
+    const served = await serveFixture(page, endpoint, fixture);
+    assertServed = served.assertServed;
+    await readPage(page, served.url, {
       selector: swapped,
       kind: "chart",
       theme: options.theme,
@@ -429,7 +513,7 @@ async function fixtureScene(context, options, { endpoint, fixture, capture, reve
     });
     await page.getByRole("button", { name: "Show swapped plot", exact: true }).click();
     await page.locator(swapped).waitFor();
-    const mount = await page.evaluate(() => window.s14Mount);
+    const mount = await awaitMount(page);
     chartFrames(mount, reveal, true);
     assert.equal(reducedState(mount.sample), "still", "the swapped chart stays fully drawn");
     const before = await page.locator(unseen).evaluate((plot) => {
@@ -474,16 +558,30 @@ async function fixtureScene(context, options, { endpoint, fixture, capture, reve
         time: (reveal.duration * 1000) / 2,
       });
     }
-    return {
+    assert.deepEqual(pageErrors, [], "expected zero uncaught pageerror events");
+    result = {
       frames: mount.sample.frames,
       midway,
       unseen: before.style,
       atRest: mount.sample.atRest,
       print,
+      pageErrors,
     };
+  } catch (error) {
+    sceneError = error;
   } finally {
     await page.close();
   }
+  try {
+    assertServed?.();
+  } catch (routeError) {
+    if (sceneError) {
+      throw new AggregateError([sceneError, routeError], "S14 fixture scene and route failed");
+    }
+    throw routeError;
+  }
+  if (sceneError) throw sceneError;
+  return result;
 }
 
 // Called once per browser by connected-proof.mjs after the retained Northbridge run is published.
