@@ -2735,6 +2735,7 @@ def _legal_basket_issues(text: str, findings: str, rows: list[list[str]]) -> lis
             continue
         if not name or name == "Not supplied" or name.startswith(NOT_SUPPLIED):
             issues.append(f"row {at} (unnamed basket): name the basket")
+            issues.append(f"row {at} (unnamed basket): use basket names from T4C.5")
         else:
             issues.append(f'row {at} ("{name}"): use basket names from T4C.5')
     return issues

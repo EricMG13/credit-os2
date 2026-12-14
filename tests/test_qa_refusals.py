@@ -167,6 +167,10 @@ def test_fraction_unit_lists_two_allowed_spellings():
 
 
 BASKET_LABEL_REPAIR = "use basket names from T4C.5."
+UNNAMED_BASKET_ISSUES = (
+    "(unnamed basket): name the basket.",
+    f"(unnamed basket): {BASKET_LABEL_REPAIR}",
+)
 BASKET_GAP_REPAIR = "use `No basket assessed` as the sole row and give explicit gaps."
 
 
@@ -189,18 +193,20 @@ def test_basket_name_must_match_t4c5_case():
 
 
 @pytest.mark.parametrize(
-    ("name", "issue"),
+    ("name", "issues"),
     [
-        ("Restricted payments basket", f'("Restricted payments basket"): {BASKET_LABEL_REPAIR}'),
-        ("", "(unnamed basket): name the basket."),
-        ("Not supplied", "(unnamed basket): name the basket."),
-        ("Not supplied: name missing", "(unnamed basket): name the basket."),
+        ("Restricted payments basket", (f'("Restricted payments basket"): {BASKET_LABEL_REPAIR}',)),
+        ("", UNNAMED_BASKET_ISSUES),
+        ("Not supplied", UNNAMED_BASKET_ISSUES),
+        ("Not supplied: name missing", UNNAMED_BASKET_ISSUES),
     ],
 )
-def test_unsupported_basket_repair_keeps_the_supported_row(name, issue):
+def test_unsupported_basket_repair_keeps_the_supported_row(name, issues):
     used = "| General debt basket | Grower | 250 USD million | 10% | Secured leverage |\n"
     extra = used.replace("General debt basket", name)
-    assert split_cell_issues("CP-4", BASKETS + used + extra) == (BASKET_PREFIX + f"row 2 {issue}",)
+    assert split_cell_issues("CP-4", BASKETS + used + extra) == tuple(
+        BASKET_PREFIX + f"row 2 {issue}" for issue in issues
+    )
     assert split_cell_issues("CP-4", BASKETS + used) == ()
 
 
