@@ -168,13 +168,76 @@ async function checkToast(page, reduced) {
   return [entered.probe.frames, exited.probe.frames];
 }
 
-async function checkToastPrintAndReplacement(page, capture) {
+async function waitForLeavingToast(page, trigger = async () => {}, timeout = 8000) {
+  await page.evaluate(
+    ({ leaving, runCode, timeout }) => {
+      window.__s7bLeavingToastCancel?.();
+      delete window.__s7bLeavingToast;
+      delete window.__s7bLeavingToastCancel;
+      const find = () =>
+        Array.from(document.querySelectorAll(leaving)).find((node) =>
+          node.textContent.includes(runCode),
+        );
+      const promise = new Promise((resolve, reject) => {
+        const existing = find();
+        if (existing) {
+          resolve(existing);
+          return;
+        }
+        let observer;
+        const timer = setTimeout(() => {
+          observer.disconnect();
+          reject(new Error(`Timed out after ${timeout}ms waiting for leaving toast`));
+        }, timeout);
+        window.__s7bLeavingToastCancel = () => {
+          clearTimeout(timer);
+          observer.disconnect();
+        };
+        observer = new MutationObserver(() => {
+          const node = find();
+          if (!node) return;
+          clearTimeout(timer);
+          observer.disconnect();
+          resolve(node);
+        });
+        observer.observe(document.body, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ["data-motion"],
+        });
+      });
+      // Prevent unhandledrejection noise if timeout fires while trigger() is still settling.
+      promise.catch(() => {});
+      window.__s7bLeavingToast = promise;
+    },
+    { leaving, runCode, timeout },
+  );
+  try {
+    await trigger();
+    const handle = await page.evaluateHandle(() => window.__s7bLeavingToast);
+    try {
+      const element = handle.asElement();
+      if (!element) throw new Error("Expected ElementHandle for leaving toast");
+      return element;
+    } catch (error) {
+      await handle.dispose();
+      throw error;
+    }
+  } finally {
+    await page.evaluate(() => {
+      window.__s7bLeavingToastCancel?.();
+      delete window.__s7bLeavingToast;
+      delete window.__s7bLeavingToastCancel;
+    });
+  }
+}
+
+export async function checkToastPrintAndReplacement(page, capture) {
   const copy = page.getByRole("button", { name: "Copy run code", exact: true });
   const nextCopy = page.getByRole("button", { name: "Copy hash", exact: true });
   const exit = page.locator(leaving).filter({ hasText: runCode });
-  await copy.click();
-  await exit.waitFor({ timeout: 8000 });
-  const toast = await exit.elementHandle();
+  const toast = await waitForLeavingToast(page, () => copy.click());
   try {
     await page.waitForFunction(
       (node) => {
@@ -191,8 +254,8 @@ async function checkToastPrintAndReplacement(page, capture) {
     );
     await page.screenshot({ path: capture });
   } finally {
-    await toast.dispose();
     await page.emulateMedia({ media: "screen" });
+    await toast?.dispose();
   }
   await exit.waitFor({ state: "detached" });
 
@@ -200,6 +263,7 @@ async function checkToastPrintAndReplacement(page, capture) {
   // Capture the trusted second press itself, even if the clipboard settles after the old fade.
   await nextCopy.evaluate(
     (button, { leaving, runCode }) => {
+      delete window.__s7bCopyDuringExit;
       button.addEventListener(
         "click",
         () => {
@@ -213,8 +277,9 @@ async function checkToastPrintAndReplacement(page, capture) {
     },
     { leaving, runCode },
   );
-  await exit.waitFor({ timeout: 8000 });
   await arm(page, { phase: "enter", text: handoffHash });
+  const leavingToast = await waitForLeavingToast(page);
+  await leavingToast.dispose();
   await nextCopy.click();
   assert.equal(
     await page.evaluate(() => window.__s7bCopyDuringExit),
