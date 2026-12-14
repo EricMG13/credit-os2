@@ -117,12 +117,12 @@ export function LeadFindings({
   if (!blocks.length) return null;
   return (
     <div className="grid min-w-0 gap-3">
-      <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label={`${heading}, leads`}>
+      <ol
+        className="m-0 flex list-none flex-col divide-y divide-border-hairline p-0"
+        aria-label={`${heading}, leads`}
+      >
         {blocks.map((block, at) => (
-          <li
-            key={block.line}
-            className={`${TRACE_HOST} flex items-start gap-3 rounded-ds-sm border border-border-hairline bg-surface-card px-3 py-2`}
-          >
+          <li key={block.line} className="flex min-w-0 items-start gap-3 py-3 first:pt-0 last:pb-0">
             <span className="font-mono text-small font-medium text-text-link tabular-nums">
               {String(at + 1)}.
             </span>
@@ -226,9 +226,9 @@ function BasisLine({
   folder: string;
 }) {
   if (basis.kind === "periods")
-    return <p className="text-small text-text-secondary">Periods {basis.periods.join(", ")}</p>;
+    return <p className="text-small text-text-small-strong">Periods {basis.periods.join(", ")}</p>;
   return (
-    <p className="text-small text-text-secondary">
+    <p className="text-small text-text-small-strong">
       {basis.entity && <span className="font-medium text-text-primary">{basis.entity}: </span>}
       {basis.parts.map((part, at) => (
         <Fragment key={part.name}>
@@ -309,7 +309,7 @@ function HeaderBottom({
   if (entry && hollow)
     return (
       <Bottom>
-        <span className="text-caption text-text-tertiary">
+        <span className="text-caption text-text-small-strong">
           <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
         </span>
         <HollowPassage
@@ -324,7 +324,7 @@ function HeaderBottom({
   if (fixed)
     return (
       <Bottom>
-        <div className="grid gap-2 text-caption text-text-tertiary">
+        <div className="grid gap-2 text-caption text-text-small-strong">
           <Anchor id={ANCHOR.bottomLine}>Bottom line</Anchor>
           <MissingValue subject="Bottom line" reason="not in this run" />
         </div>
@@ -350,7 +350,7 @@ function headerGapRows(entry: OutputEntry, moduleId: string, pathway?: string | 
   });
 }
 
-function TitleRow({ module }: { module: FrameModule }) {
+function TitleRow({ module, source }: { module: FrameModule; source?: ReactNode }) {
   const blocked = module.state === "Not assessable";
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -363,8 +363,17 @@ function TitleRow({ module }: { module: FrameModule }) {
           Not assessable
         </span>
       ) : (
-        <StatusBadge set="Module state" state={module.state} />
+        <StatusBadge
+          set="Module state"
+          state={module.state}
+          className={
+            module.state === "Delivered"
+              ? "border-action-subtle-hover bg-pastel-blue-fill text-pastel-blue-ink [&_svg]:text-pastel-blue-ink"
+              : undefined
+          }
+        />
       )}
+      {source}
     </div>
   );
 }
@@ -400,7 +409,7 @@ function ModuleSourceIcon({ rows, moduleId }: { rows: readonly SourceRow[]; modu
   ];
   const trace = localTrace("this module", { gaps, limitations, basis });
   return (
-    <div className="self-start">
+    <div className={gaps.length === 1 ? "cs-module-single-gap" : undefined}>
       <TraceButton
         label={trace.title}
         status={traceState(trace)}
@@ -474,10 +483,12 @@ export function ModuleHeader({
     >
       <div className="grid min-w-0 gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_auto]">
         <div className="order-1 flex min-w-0 flex-col gap-1.5 lg:col-start-1 lg:row-start-1">
-          <TitleRow module={module} />
-          {stage && <p className="text-small text-text-tertiary">{stage}</p>}
+          <TitleRow
+            module={module}
+            source={rows && <ModuleSourceIcon rows={rows} moduleId={module.id} />}
+          />
+          {stage && <p className="text-small text-text-small-strong">{stage}</p>}
           {entry && basis && <BasisLine basis={basis} entry={entry} folder={folder} />}
-          {rows && <ModuleSourceIcon rows={rows} moduleId={module.id} />}
           {about}
         </div>
         {confidence && (
@@ -581,7 +592,7 @@ function HollowPassage({
           <p
             key={block.line}
             data-trace-item
-            className={cx(TRACE_HOST, "flex items-center gap-2 text-small text-text-secondary")}
+            className={cx(TRACE_HOST, "flex items-center gap-2 text-small text-text-small-strong")}
           >
             Its basis is with the sources.
             <HeldTrace trace={traceKey(entry, block.line)} label={`Show sources for ${title}`} />
@@ -701,7 +712,7 @@ export function ModuleFindings({
   const left = keyFindings ?? hollow.findings ?? missing.includes(KEY_FINDINGS);
   const right = contrary ?? hollow.contrary ?? missing.includes(CONTRARY);
   if (!left && !right) return null;
-  const [leftSpan, rightSpan] = left && right ? ([7, 5] as const) : ([12, 12] as const);
+  const tileClass = cx("cs-mod-card self-start", left && right && "cs-mod-findings-pair");
   const hollowOf = (section: Section | undefined, name: string) =>
     section && (
       <HollowPassage
@@ -716,8 +727,8 @@ export function ModuleFindings({
     <>
       {left && (
         <Tile
-          span={leftSpan}
-          className="cs-mod-card self-start"
+          span={12}
+          className={tileClass}
           label={KEY_FINDINGS}
           title={<Anchor id={ANCHOR.findings}>{KEY_FINDINGS}</Anchor>}
         >
@@ -730,14 +741,20 @@ export function ModuleFindings({
       )}
       {right && (
         <Tile
-          span={rightSpan}
-          className={cx("cs-mod-card self-start", contrary && "cs-counter-panel")}
+          span={12}
+          className={tileClass}
           label={CONTRARY}
-          title={<Anchor id={ANCHOR.contrary}>{CONTRARY}</Anchor>}
+          title={
+            <Anchor id={ANCHOR.contrary}>
+              <span className="whitespace-nowrap">{CONTRARY}</span>
+            </Anchor>
+          }
           tone={contrary ? "counter" : "plain"}
         >
           {contrary ? (
-            <PassageBlocks section={contrary} entry={entry} folder={folder} pathway={pathway} />
+            <div className="cs-mod-narrative-rows">
+              <PassageBlocks section={contrary} entry={entry} folder={folder} pathway={pathway} />
+            </div>
           ) : (
             (hollowOf(hollow.contrary, CONTRARY) ?? <GapNote>{MISSING_PASSAGE}</GapNote>)
           )}
@@ -760,26 +777,30 @@ function CounterBlocks({
   folder: string;
   pathway?: string | null;
 }) {
-  return blocks.map((block) =>
-    block.type === "text" ? (
-      <ModuleParagraph
-        key={block.line}
-        block={block}
-        entry={entry}
-        folder={folder}
-        pathway={pathway}
-        heading={title}
-      />
-    ) : (
-      <PassageTable
-        key={block.line}
-        table={block}
-        title={`${title} table`}
-        entry={entry}
-        folder={folder}
-        pathway={pathway}
-      />
-    ),
+  return (
+    <div className="cs-mod-narrative-rows">
+      {blocks.map((block) =>
+        block.type === "text" ? (
+          <ModuleParagraph
+            key={block.line}
+            block={block}
+            entry={entry}
+            folder={folder}
+            pathway={pathway}
+            heading={title}
+          />
+        ) : (
+          <PassageTable
+            key={block.line}
+            table={block}
+            title={`${title} table`}
+            entry={entry}
+            folder={folder}
+            pathway={pathway}
+          />
+        ),
+      )}
+    </div>
   );
 }
 
@@ -850,9 +871,15 @@ export function ModuleNarrativeBand({
       {hasCounter && (
         <Tile
           span={counterSpan}
-          className="cs-mod-card cs-counter-panel self-start"
+          className="cs-mod-card self-start"
           label={counterTitle}
-          title={<Anchor id={ANCHOR.contrary}>{counterTitle}</Anchor>}
+          title={
+            <Anchor id={ANCHOR.contrary}>
+              <span className={cx(counterTitle === "Contrary evidence" && "whitespace-nowrap")}>
+                {counterTitle}
+              </span>
+            </Anchor>
+          }
           tone="counter"
         >
           {singleCounter ? (
@@ -960,7 +987,7 @@ function ChartGapWell({
       <p className="text-small font-medium text-text-primary first-letter:uppercase">
         {title}: not drawn
       </p>
-      <p className="text-caption text-text-secondary">{gapReason(gap.reason, pathway)}</p>
+      <p className="text-caption text-text-small-strong">{gapReason(gap.reason, pathway)}</p>
       {/* The link itself is the 32 px target, not a taller box around a 20 px link. */}
       <Button
         href={evidencePath(folder, entry, gap.line)}
@@ -1104,9 +1131,9 @@ export function NextModule({
       )}
     >
       <span className="flex min-w-0 flex-col gap-1">
-        <span className="text-caption font-medium text-text-secondary">Next module</span>
+        <span className="text-caption font-medium text-text-small-strong">Next module</span>
         <span className="font-display text-h4 font-medium text-text-primary">{next.name}</span>
-        <span className="text-caption text-text-secondary">
+        <span className="text-caption text-text-small-strong">
           {place} · {next.state}
         </span>
       </span>
