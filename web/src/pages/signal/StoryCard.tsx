@@ -460,7 +460,7 @@ export function StoryCard(props: Props) {
           onShare={share}
         />
       </MediaObject>
-      <ChangeMark signal={story.id} appear={arrival === "reveal"} />
+      <ChangeMark key={story.id} signal={story.id} appear={arrival === "reveal"} />
       {writer && onShared !== null ? (
         <ShareDialog
           open={sharing}

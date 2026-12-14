@@ -85,7 +85,7 @@ export function DigestCard({
           </>
         )}
       </MediaObject>
-      <ChangeMark signal={digest.id} appear={arrival === "reveal"} />
+      <ChangeMark key={digest.id} signal={digest.id} appear={arrival === "reveal"} />
     </motion.article>
   );
 }
