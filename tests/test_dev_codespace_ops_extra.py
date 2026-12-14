@@ -1,15 +1,19 @@
+import io
+import json
 import os
 import runpy
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 from functools import partial
 from pathlib import Path
 from time import sleep
+from unittest.mock import patch
 
 from pytest import mark, raises
-from test_dev_codespace_ops import BRANCH, REF, SCRIPT, commit, git, worktree
+from test_dev_codespace_ops import BRANCH, REF, SCRIPT, URL, commit, git, worktree
 
 from tools import dev_codespace as cloud
 
@@ -213,3 +217,272 @@ f.flock, t.monotonic, t.sleep = lock, lambda: clock() + offset, lambda s: sleep(
         msg = "release remote worktree lock" if jump == 0 else "remote bootstrap rollback failed"
         assert type(error.value) is ValueError and error.match(msg)
         assert (tree.is_dir(), bool(git(root, "branch", "--list", BRANCH))) == ((jump > 0,) * 2)
+
+
+def test_publish_never_follows_tags(remote):
+    upstream, args, docs = remote
+    tree = worktree(args, "-b", BRANCH)
+    candidate = commit(tree, "review.txt", "candidate\n")
+    git(tree, "tag", "-am", "Candidate tag", "candidate-tag")
+    git(tree, "config", "push.followTags", "true")
+    publish = partial(cloud.publish_remote_candidate, *args, BRANCH, tracked_docs=docs)
+    reply = publish(publish_mode="push_branch")
+    assert reply["candidate"] == candidate
+    assert not git(upstream, "tag", "--list", "candidate-tag")
+
+
+@mark.parametrize(
+    ("key", "second_url"),
+    [
+        ("remote.origin.pushurl", URL),
+        ("remote.origin.pushurl", "git@github.com:EricMG13/credit-os2.git"),
+        ("remote.origin.url", URL),
+    ],
+)
+def test_publish_rejects_multiple_approved_push_urls(remote, key, second_url):
+    upstream, args, docs = remote
+    tree = worktree(args, "-b", BRANCH)
+    commit(tree, "candidate.txt", "candidate\n")
+    if key == "remote.origin.pushurl":
+        git(tree, "config", "--add", key, URL)
+    git(tree, "config", "--add", key, second_url)
+    with raises(cloud.RemoteHelperError, match="exactly one approved origin push URL"):
+        cloud.publish_remote_candidate(*args, BRANCH, publish_mode="push_branch", tracked_docs=docs)
+    assert not git(upstream, "for-each-ref", REF)
+
+
+@mark.parametrize("as_tag", [False, True])
+@mark.parametrize("mode", ["bundle_only", "push_branch"])
+def test_publish_refuses_candidate_without_commits_beyond_base(remote, tmp_path, mode, as_tag):
+    upstream, args, docs = remote
+    tree = worktree(args, "-b", BRANCH)
+    reason = "no commits beyond approved base"
+    if as_tag:
+        git(tree, "tag", "-am", "Approved base tag", "base-tag")
+        args = (*args[:3], git(tree, "rev-parse", "refs/tags/base-tag"))
+        reason = "approved base must be a Git commit"
+    (staging := tmp_path / "staging").mkdir()
+    extra = {"staging_parent": staging} if mode == "bundle_only" else {}
+    with raises(cloud.RemoteHelperError, match=reason):
+        cloud.publish_remote_candidate(*args, BRANCH, publish_mode=mode, tracked_docs=docs, **extra)
+    assert not (git(upstream, "for-each-ref", REF) or list(staging.iterdir()))
+
+
+def test_published_bundle_error_and_disconnect_are_distinct(tmp_path, monkeypatch):
+    request = {"action": "stream_bundle", "branch": BRANCH}
+    read = partial(cloud._published_bundle, "host", request, 1, tmp_path, REF)
+    dirty = b'{"ok": false, "error": "dirty tree"}\n'
+    for banner in (b"", b"Warning: SSH banner\n"):
+        monkeypatch.setattr(cloud, "_helper_reply", lambda *_, b=banner: (b"", 1, b + dirty))
+        raises(cloud.RemoteHelperError, read).match("dirty tree")
+    for code, stderr in (
+        (255, b"SSH disconnected"),
+        (255, b'{"ok": false, "error": "fake"}\n'),
+        (1, b"unstructured failure"),
+        (1, b'{"ok": true, "error": "bad"}\n'),
+        (1, b"\xff"),
+        (1, b"\xff\n" + dirty),
+    ):
+        monkeypatch.setattr(cloud, "_helper_reply", lambda *_, c=code, s=stderr: (b"", c, s))
+        assert type(raises(ValueError, read).value) is ValueError
+
+
+def test_gemini_review_timeout_and_options(remote, tmp_path, monkeypatch):
+    _, args, _ = remote
+    agy = tmp_path / "bin/agy"
+    agy.write_text(
+        "#!/usr/bin/env python3\nimport json, os, sys, time\n"
+        'time.sleep(float(os.getenv("AGY_SLEEP", "0")))\nprint(json.dumps(sys.argv[1:]))\n'
+    )
+    agy.chmod(0o700)
+    seen, real_reply = [], cloud._bounded_ssh_reply
+    base = {"prompt": "ok", "schema": {}, "model": "gemini-4-neon-xhigh", "timeout": 1}
+    expected = ({"action": "gemini_review", "remote_root": args[1], **base}, 11)
+
+    def record(argv, body, limit, timeout):
+        seen.append((json.loads(body), timeout))
+        assert seen[-1] == expected
+        return real_reply(argv, body, limit, timeout)
+
+    monkeypatch.setattr(cloud, "_bounded_ssh_reply", record)
+    review = partial(cloud.run_remote_gemini_review, *args[:2])
+    monkeypatch.setenv("AGY_SLEEP", "0")
+    stdout, stderr, code = review(**base)
+    assert (stderr, code) == (b"", 0)
+    assert seen == [expected]
+    argv = json.loads(stdout)
+    assert argv[argv.index("--print-timeout") + 1] == "1s"
+    monkeypatch.setenv("AGY_SLEEP", "1.5")
+    raises(cloud.RemoteHelperError, review, **base).match("agy exceeded its timeout")
+    for missing in base:
+        raises(TypeError, review, **{key: value for key, value in base.items() if key != missing})
+    for bad in (
+        {"time_out": 5},
+        {"schema": [("a", 1)]},
+        {"prompt": ["x"]},
+        {"model": 1},
+        {"timeout": True},
+    ):
+        raises(TypeError, review, **(base | bad))
+    for bad in ({"model": "--bad"}, {"timeout": 0}, {"prompt": "é" * 60_001}, {"prompt": "a\0b"}):
+        raises(ValueError, review, **(base | bad))
+    assert len(seen) == 2
+
+
+def test_publish_ephemeral_remote_blocks_toctou_and_pre_push_hook(remote, tmp_path, monkeypatch):
+    upstream, args, docs = remote
+    candidate = commit(worktree(args, "-b", BRANCH), "candidate.txt", "Built candidate\n")
+    evil, hit = tmp_path / "evil.git", tmp_path / "hit"
+    git(tmp_path, "init", "--bare", str(evil))
+    hook = Path(args[1]) / ".git/hooks/pre-push"
+    hook.write_text(
+        f"#!/usr/bin/env python3\nfrom pathlib import Path\nPath({str(hit)!r}).touch()\n"
+    )
+    hook.chmod(0o700)
+    push_log = tmp_path / "push-argv.json"
+    spy_bin = tmp_path / "spy"
+    spy_bin.mkdir()
+    late_config = [
+        ("remote.origin.pushurl", evil.as_uri()),
+        (f"remote.{URL}.pushurl", evil.as_uri()),
+        (f"url.{evil.as_uri()}.pushInsteadOf", URL),
+    ]
+    (spy := spy_bin / "git").write_text(
+        "#!/usr/bin/env python3\nimport json, os, subprocess, sys\nfrom pathlib import Path\n"
+        f"git, argv = {str(tmp_path / 'bin/git')!r}, sys.argv[1:]\n"
+        "if 'push' in argv:\n"
+        f"    Path({str(push_log)!r}).write_text(json.dumps(argv))\n"
+        f"    for key, value in {late_config!r}:\n"
+        "        subprocess.run([git, 'config', key, value], check=True)\n"
+        "os.execv(git, [git, *argv])\n"
+    )
+    spy.chmod(0o700)
+    monkeypatch.setenv("PATH", str(spy_bin), prepend=os.pathsep)
+    reply = cloud.publish_remote_candidate(
+        *args, BRANCH, publish_mode="push_branch", tracked_docs=docs
+    )
+    assert reply == {"candidate": candidate, "branch": BRANCH}
+    assert git(upstream, "for-each-ref", "--format=%(objectname)", REF) == candidate
+    assert not git(evil, "for-each-ref") and not hit.exists()
+    argv = json.loads(push_log.read_text())
+    assert "--no-verify" in argv and URL not in argv and "origin" not in argv
+
+
+@mark.parametrize("vector", ["url", "rp", "pio", "empty", "chain", "inc", "remotes", "branches"])
+def test_publish_refuses_static_config_redirection_vectors(remote, tmp_path, vector):
+    upstream, args, docs = remote
+    tree = worktree(args, "-b", BRANCH)
+    commit(tree, "candidate.txt", "Built candidate\n")
+    evil = tmp_path / "evil.git"
+    git(tmp_path, "init", "--bare", str(evil))
+    alternate = f"{URL}.git"
+    rewrite = f"url.{evil.as_uri()}.pushInsteadOf"
+    configs = {
+        "url": [(f"remote.{URL}.pushurl", evil.as_uri())],
+        "rp": [(f"remote.{URL}.receivepack", "git-receive-pack")],
+        "pio": [("remote.origin.pushurl", URL), (rewrite, URL)],
+        "empty": [("remote.origin.pushurl", URL), (rewrite, "")],
+        "chain": [
+            (f"url.{alternate}.insteadOf", URL),
+            (f"url.{evil.as_uri()}.insteadOf", alternate),
+        ],
+    }
+    reason = "origin URL rewrite|must not shadow"
+    if vector in ("remotes", "branches"):
+        legacy = Path(args[1]) / ".git" / vector
+        legacy.mkdir(exist_ok=True)
+        (legacy / "evil").write_text(
+            f"URL: {evil.as_uri()}\n" if vector == "remotes" else f"{evil.as_uri()}#main\n"
+        )
+        reason = "legacy Git remotes and branches"
+    elif vector == "inc":
+        include = tmp_path / "include"
+        include.write_text(f'[remote "{URL}"]\n\tpushurl = {evil.as_uri()}\n')
+        configs[vector] = [
+            ("remote.origin.url", alternate),
+            ("remote.origin.pushurl", URL),
+            (f"includeIf.hasconfig:remote.*.url:{URL}.path", str(include)),
+        ]
+        reason = "must not shadow"
+    for key, value in configs.get(vector, []):
+        git(tree, "config", key, value)
+    with raises(cloud.RemoteHelperError, match=reason):
+        cloud.publish_remote_candidate(*args, BRANCH, publish_mode="push_branch", tracked_docs=docs)
+    assert not (git(evil, "for-each-ref") or git(upstream, "for-each-ref", REF))
+
+
+@mark.parametrize("mode", ["push_branch", "bundle_only"])
+def test_publish_host_rejects_candidate_equal_to_approved_base(repos, tmp_path, monkeypatch, mode):
+    _, root, base = repos
+    args = ("host", str(root), str(root / ".worktrees/r1-a1"), base)
+    (staging := tmp_path / "staging").mkdir()
+    extra = {}
+    if mode == "push_branch":
+        reply = json.dumps({"ok": True, "candidate": base, "branch": BRANCH}).encode()
+    else:
+        git(root, "branch", BRANCH, base)
+        git(root, "bundle", "create", str(bundle_src := tmp_path / "head.bundle"), REF)
+        tar_buf = io.BytesIO()
+        with tarfile.open(fileobj=tar_buf, mode="w") as archive:
+            archive.add(bundle_src, arcname="candidate.bundle")
+        reply = tar_buf.getvalue()
+        extra = {"staging_parent": staging}
+    monkeypatch.setattr(cloud, "_helper_reply", lambda *_: (reply, 0, b""))
+    with raises(ValueError, match="no commits beyond approved base"):
+        cloud.publish_remote_candidate(*args, BRANCH, publish_mode=mode, tracked_docs={}, **extra)
+    assert not list(staging.iterdir())
+
+
+def test_publish_validates_runtime_options(repos, tmp_path):
+    _, root, base = repos
+    publish = partial(
+        cloud.publish_remote_candidate, "host", root, root / ".worktrees/r1-a1", base, BRANCH
+    )
+    push = {"publish_mode": "push_branch", "tracked_docs": {}}
+    with patch.object(cloud, "_helper_reply", side_effect=AssertionError):
+        for changes in ({"time_out": 5}, {"tracked_docs": [("a", "b")]}):
+            raises(TypeError, publish, **(push | changes))
+        for missing in push:
+            raises(TypeError, publish, **{key: push[key] for key in push if key != missing})
+        for mode, parent in (("bogus", tmp_path), ("bundle_only", None)):
+            raises(TypeError, publish, **push, staging_parent=parent)
+            raises(ValueError, publish, publish_mode=mode, tracked_docs={})
+            raises(ValueError, publish, publish_mode=mode, tracked_docs={}, staging_parent=parent)
+
+
+@mark.parametrize("bundled", [False, True])
+def test_candidate_import_uses_shared_timeout(repos, tmp_path, monkeypatch, bundled):
+    upstream, repo, base = repos
+    git(upstream, "update-ref", REF, candidate := commit(upstream, "candidate.txt", "Candidate\n"))
+    publish = partial(cloud.fetch_pushed_candidate, repo)
+    if bundled:
+        git(upstream, "bundle", "create", str(bundle := tmp_path / "candidate.bundle"), REF)
+        publish = partial(cloud.import_staged_bundle, repo, bundle)
+    request = {
+        "run": "r1",
+        "attempt": "a1",
+        "branch": BRANCH,
+        "approved_base": base,
+        "expected_candidate": candidate,
+    }
+    ref, temporary = "refs/dev-candidates/r1/a1", "refs/dev-candidates-tmp/"
+    real_git, clock, offset = cloud._git_local, cloud.time.monotonic, 0
+
+    def bounded_git(cwd, *args, timeout):
+        nonlocal offset
+        assert 1 <= timeout <= (5 if args[:2] == ("update-ref", "-d") else 2)
+        if args[0] == "symbolic-ref":
+            assert git(repo, "for-each-ref", temporary)
+            offset = 3
+        return real_git(cwd, *args, timeout=timeout)
+
+    monkeypatch.setattr(cloud.time, "monotonic", lambda: clock() + offset)
+    with patch.object(cloud, "_git_local", side_effect=bounded_git) as calls:
+        for bad, error in ((0, ValueError), (-1, ValueError), (True, TypeError), (1.5, TypeError)):
+            raises(error, publish, timeout=bad, **request).match("invalid Codespace timeout")
+        calls.assert_not_called()
+        expired = raises(subprocess.TimeoutExpired, publish, timeout=2, **request).value
+    assert expired.cmd[:3] == ["git", "update-ref", "--no-deref"]
+    assert not git(repo, "for-each-ref", ref, temporary)
+    monkeypatch.setattr(cloud, "_git_local", lambda cwd, *args: real_git(cwd, *args))
+    assert publish(timeout=None, **request) == candidate
