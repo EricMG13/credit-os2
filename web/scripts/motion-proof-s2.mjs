@@ -4,6 +4,7 @@ import path from "node:path";
 import { reducedState } from "./motion-probe.mjs";
 
 const { PNG } = createRequire(import.meta.resolve("playwright"))("playwright-core/lib/utilsBundle");
+const BOX_PROPERTIES = new Set(["width", "height", "rect"]);
 const SECTION = "Runs of this issuer";
 const MARKER = "[data-motion]";
 const MATRIX = [
@@ -101,14 +102,71 @@ async function prepare(page, theme, width, reduced) {
         const nav = document.querySelector(`nav[aria-label="${label}"]`);
         if (!nav) return;
         observer.disconnect();
+        const fontStatusAtMount = document.fonts.status;
         // Installed before navigation. Sampling starts on the first painted toggle, even on
         // the target document of a native link navigation.
-        window.__s2FirstPaint = window.__motionProbe.sample(nav, undefined, { markedOnly: true });
+        window.__s2FirstPaint = (async () => {
+          let maxDetachPx = 0;
+          let tracking = true;
+          let frameId = 0;
+          const measureAlignment = () => {
+            const link = nav.querySelector('a[aria-current="page"]');
+            const mark = link?.querySelector("[data-motion]");
+            if (link && mark) {
+              const a = link.getBoundingClientRect();
+              const m = mark.getBoundingClientRect();
+              maxDetachPx = Math.max(
+                maxDetachPx,
+                Math.abs(m.left - a.left),
+                Math.abs(m.top - a.top),
+                Math.abs(m.right - a.right),
+                Math.abs(m.bottom - a.bottom),
+              );
+            }
+            if (tracking) frameId = requestAnimationFrame(measureAlignment);
+          };
+          frameId = requestAnimationFrame(measureAlignment);
+          try {
+            const sample = await window.__motionProbe.sample(nav, undefined, { markedOnly: true });
+            return { sample, fontStatusAtMount, maxDetachPx };
+          } finally {
+            tracking = false;
+            cancelAnimationFrame(frameId);
+          }
+        })();
       });
       observer.observe(document, { subtree: true, childList: true });
     },
     { theme, label: SECTION },
   );
+}
+
+export function firstPaintToggleState(
+  sample,
+  { fontStatusAtMount, maxDetachPx = 0, settled } = {},
+) {
+  if (
+    !Number.isFinite(maxDetachPx) ||
+    maxDetachPx > 1 ||
+    (settled && reducedState(settled) !== "still")
+  ) {
+    return "moved";
+  }
+  const raw = reducedState(sample);
+  if (raw === "still") return "still";
+  if (fontStatusAtMount !== "loading") return raw;
+  const nonBoxChanged = Object.fromEntries(
+    Object.entries(sample.afterFirst.changed)
+      .map(([name, properties]) => [
+        name,
+        properties.filter((property) => !BOX_PROPERTIES.has(property)),
+      ])
+      .filter(([, properties]) => properties.length > 0),
+  );
+  return reducedState({
+    ...sample,
+    afterFirst: { ...sample.afterFirst, changed: nonBoxChanged },
+  });
 }
 
 function checkPolicy({ csp, styleElementsAdded }) {
@@ -169,18 +227,30 @@ async function checkToggle(header, folder, expected, reduced) {
   assert.equal(await current.locator(MARKER).getAttribute("aria-hidden"), "true");
   assert.equal(await nav.locator(MARKER).count(), 1);
 
-  const first = await nav.evaluate(async () => {
-    const sample = await window.__s2FirstPaint;
-    if (!sample) throw new Error("First committed run toggle was not sampled");
-    const on = sample.first.find(({ rendered }) => rendered)?.values;
+  const first = await nav.evaluate(async (root) => {
+    const paint = await window.__s2FirstPaint;
+    if (!paint?.sample) throw new Error("First committed run toggle was not sampled");
+    await document.fonts.ready;
+    const settled = await window.__motionProbe.sample(root, undefined, { markedOnly: true });
+    const on = paint.sample.first.find(({ rendered }) => rendered)?.values;
     const seated =
       on?.opacity === "1" &&
       (on.transform === "none" || new DOMMatrixReadOnly(on.transform).isIdentity);
-    return { sample, seated };
+    return {
+      sample: paint.sample,
+      fontStatusAtMount: paint.fontStatusAtMount,
+      maxDetachPx: paint.maxDetachPx,
+      settled,
+      seated,
+    };
   });
   assert.ok(first.seated, "the current marker must start at rest on the first painted frame");
   assert.equal(first.sample.first.filter(({ rendered }) => rendered).length, 1);
-  const state = reducedState(first.sample);
+  const state = firstPaintToggleState(first.sample, {
+    fontStatusAtMount: first.fontStatusAtMount,
+    maxDetachPx: first.maxDetachPx,
+    settled: first.settled,
+  });
   assert.equal(state, "still", `${reduced ? "Reduced" : "Default"} run toggle moved after paint`);
   return { nav, current, other, frames: first.sample.frames, state };
 }
