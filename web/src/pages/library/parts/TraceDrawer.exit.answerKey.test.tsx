@@ -34,7 +34,25 @@ const snapshot: Snapshot = {
   workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
   chips: {},
 };
-const run = { folder, evidence: { handoffs: [] } } as PublishedRun;
+const run: PublishedRun = {
+  folder,
+  issuer: "Acme",
+  title: entry.output.label,
+  period: "FY2025",
+  asOf: null,
+  pathway: null,
+  modules: { [entry.output.module]: { outputs: [entry.output.id], default: entry.output.id } },
+  evidence: {
+    sources: [],
+    unused: [],
+    unrecorded: [],
+    noSourcesModules: [],
+    handoffs: [],
+    zip: null,
+    downloads: [],
+    record: { hashes: [], instructions: [], calls: [], cap: null },
+  },
+};
 const href = (line: number) => evidenceHref(folder, evidenceToken(entry, line));
 const root = document.documentElement;
 
