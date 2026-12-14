@@ -299,6 +299,20 @@ function PeriodLines({ data, width }: { data: EarningsAgainstDebt; width: number
   );
 }
 
+function UnreadPeriods({ data }: { data: EarningsAgainstDebt }) {
+  const gaps = data.periods.flatMap(({ label }, at) => {
+    const names = data.measures.flatMap((measure) =>
+      measure.values[at]?.cell === null ? [measure.label] : [],
+    );
+    return names.length ? [`${periodLabel(label)} (${names.join(", ")})`] : [];
+  });
+  return gaps.length ? (
+    <p data-unread-periods className="text-caption text-text-small-strong">
+      No figure read for {gaps.join("; ")}.
+    </p>
+  ) : null;
+}
+
 function Money({ data }: { data: EarningsAgainstDebt }) {
   const [ref, width] = useFigureWidth(640);
   const comparison = data.comparison;
@@ -330,6 +344,9 @@ function Money({ data }: { data: EarningsAgainstDebt }) {
   return (
     <div ref={ref} className="w-full min-w-0">
       {figure}
+      {data.periods.length > 1 && (data.periods.length !== 2 || !comparison) && (
+        <UnreadPeriods data={data} />
+      )}
     </div>
   );
 }
@@ -472,7 +489,7 @@ function Leverage({
     <div data-leverage className="flex w-full min-w-0 flex-col gap-2">
       <p className="text-caption font-medium text-text-primary">
         {leverage.label}
-        <span className="font-normal text-text-tertiary"> · own scale</span>
+        <span className="font-normal text-text-small-strong"> · own scale</span>
       </p>
       {drawn && many && (
         <Measured fallback={408}>

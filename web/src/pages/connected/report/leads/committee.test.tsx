@@ -311,7 +311,7 @@ describe("CommitteeLead", () => {
       "Challenged pointWeakness: leverage is high and rising",
     );
     const labels = [...row.querySelectorAll("p")]
-      .filter((p) => p.className.includes("font-medium text-text-tertiary"))
+      .filter((p) => p.className.includes("font-medium text-text-small-strong"))
       .map((p) => p.textContent);
     expect(labels).toEqual([
       "Challenged point",
@@ -372,14 +372,14 @@ describe("layout, titles and what the lead draws", () => {
     expect(container.textContent).not.toMatch(/Current 2\.37|Limit 2\.50|Receivables facility/);
     expect(container.querySelector("[data-limit], [data-watch]")).toBeNull();
   });
-  it("sets the stance and the challenged points side by side, each at its own height", () => {
+  it("stacks the stance and challenged points in full-width rows", () => {
     renderLead(FULL());
     const place = (name: string) =>
       (screen.getByRole("region", { name }).parentElement as HTMLElement).className;
-    expect(place("Committee stance")).toContain("lg:col-span-5");
-    expect(place("Challenged points")).toContain("lg:col-span-7");
-    for (const name of ["Committee stance", "Challenged points"])
+    for (const name of ["Committee stance", "Challenged points"]) {
+      expect(place(name)).toContain("lg:col-span-12");
       expect(place(name)).toContain("self-start");
+    }
   });
   it.each([
     [cp6Entry, "nothing to report"],
