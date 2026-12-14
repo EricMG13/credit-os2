@@ -1141,8 +1141,8 @@ class _ModuleLoop:
     new starts, and the modules already running finish and are accepted. An interrupt, an
     observer's stop, a budget stop and a Signal authority revocation halt everything in flight
     at its next call. What its check may read (rule R3, ``check_reads``) is the handoffs of its
-    upstream chain alone, at every width; a check never waits. CP-8 reads every other module, so it still runs last and alone. The failure
-    raised is a revocation, then the module whose own call stopped the ledger, then the earliest
+    upstream chain alone, at every width; a check never waits. CP-8 reads every other module, so it still runs last and
+    alone. The failure raised is a revocation, then the module whose own call stopped the ledger, then the earliest
     plain failure in plan order (``_cause``)."""
 
     request: HandoffPlan
