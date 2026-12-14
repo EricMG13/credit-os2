@@ -24,7 +24,8 @@ import {
   writtenHistory,
 } from "../visuals/forecastWritten";
 import { isForecastPeriod } from "../visuals/scenarioPeriods";
-import { unitLabel } from "../moneyUnits";
+import { unitLabel, writtenUnit } from "../moneyUnits";
+import { amountUnit, recordedValues } from "./forecastDrivers";
 import { items, record, stringsIn, word } from "../visuals/visualData";
 import type { PublishedTraceContext } from "./PublishedTrace";
 
@@ -501,6 +502,11 @@ export function RecordedForecastAssumptions({
       })),
   );
   const shock = record(document.downside_shock);
+  const rawBase = shock.rate_increase_base;
+  const base =
+    typeof rawBase === "string" || typeof rawBase === "number"
+      ? (recordedValues(rawBase)?.[0] ?? null)
+      : null;
   const facilities = items(document.facilities);
   const amountUnits = recordedAmountUnits(document);
   return (
@@ -615,6 +621,22 @@ export function RecordedForecastAssumptions({
                 })}
               </div>
             </div>
+            {base !== null && (
+              <div className={TRACE_HOST}>
+                <dt>First-year cash interest before the shock</dt>
+                <dd>
+                  {containsReference(base)
+                    ? "See Evidence."
+                    : readerText(writtenUnit(base, amountUnit(document)))}
+                </dd>
+                <div className={TARGET_ROOM}>
+                  {source?.("First-year cash interest before the shock", {
+                    case: "Downside shock",
+                    inputPath: ["downside_shock", "rate_increase_base"],
+                  })}
+                </div>
+              </div>
+            )}
           </dl>
         ) : (
           <p>No downside shock was recorded.</p>

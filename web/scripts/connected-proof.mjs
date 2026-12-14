@@ -1001,7 +1001,7 @@ async function checkScenarioTable(scenarios, page) {
   assert.deepEqual(await squash(/^Assumptions$/u), [
     "EBITDA decline 0.0% Cash-interest increase 0.0%",
     "EBITDA decline 10.0% Cash-interest increase 0.0%",
-    "EBITDA decline 20.0% Cash-interest increase 5.0%",
+    "EBITDA decline 20.0% Cash-interest increase 5.0% of which already scheduled 0.0%",
   ]);
   assert.deepEqual(await squash(/^Cover All-in cover$/u), ["3.10x", "2.00x", "1.40x"]);
   const leverage = cells(/^Net leverage$/u);
@@ -1580,6 +1580,7 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
   assert.equal(await firstYear(), "$252m");
   assert.equal(await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).count(), 0);
+  await checkShockBase(report, page);
   await cases.getByRole("radio", { name: "Base case", exact: true }).click();
   // A new case drops the analyst's model-basis pick; choose the calculated model again.
   await calculated();
@@ -1601,6 +1602,28 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   await cases.getByRole("radio", { name: "Base case", exact: true }).click();
   // A new case drops the analyst's model-basis pick; choose the calculated model again.
   await calculated();
+}
+
+// CP-2G's rate-increase base (CP-2G.md: 36.00, USD millions) is drawn once, for the first
+// forecast year, and again in the recorded downside shock with the value as written.
+async function checkShockBase(report, page) {
+  const label = "First-year cash interest before the shock";
+  const planning = report
+    .getByRole("region", { name: "Assumptions by case table", exact: true })
+    .getByRole("table", { name: "Forecast assumptions by year", exact: true });
+  const row = planning
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${label}`, "u") }) });
+  const texts = (await row.getByRole("cell").allInnerTexts()).map((text) =>
+    text.replace(/\s+/gu, " ").trim(),
+  );
+  assert.deepEqual(texts.slice(0, 3), ["$36m", "\u2013", "\u2013"]);
+  await report
+    .getByRole("button", { name: "Recorded drivers, rationale and limitations", exact: true })
+    .click();
+  const recorded = report.getByRole("region", { name: "Recorded downside shock", exact: true });
+  await recorded.getByText(label, { exact: true }).waitFor();
+  await recorded.getByText("$36.00m", { exact: true }).waitFor();
 }
 
 const periodHeads = (heads) =>
@@ -2095,6 +2118,12 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
   await checkCompanyBand(report, channel);
   if (!desktopOnly) await checkOverviewMobile(report, page, channel);
   await checkOverviewTrace(report, page);
+  await report
+    .getByRole("region", { name: "Downside scenarios", exact: true })
+    .getByText(
+      "Cost and rate shock: EBITDA decline 20%, cash interest increase 5%, of which already scheduled 0%.",
+    )
+    .waitFor();
   // S3-T2 (G-31) moved the run-chart tables to Evidence > Audit; "#forecast/run-charts" focuses
   // nothing now, so the proof opens the Audit tab through the report navigation.
   await report

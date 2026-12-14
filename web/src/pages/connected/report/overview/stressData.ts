@@ -17,6 +17,8 @@ import {
   fractionWithPercent,
   registerOrTitled,
   scenarioShareLabel,
+  scheduledCell,
+  scheduledWords,
   withBracketed,
 } from "../Downside";
 import { isFractionMeasure } from "../downsideReferences";
@@ -229,6 +231,7 @@ function register(entry: OutputEntry) {
         name: name < 0 ? null : readableWords(cells[name] ?? ""),
         decline: cells[decline] ?? "",
         interest: cells[interest] ?? "",
+        scheduled: scheduledCell(headers, cells),
       },
     ]),
   );
@@ -258,7 +261,12 @@ const fromView = (written: readonly WrittenCase[]) =>
   new Map<string, Scenario>(
     written.map((item) => [
       item.id,
-      { name: readableWords(item.name), decline: item.decline, interest: item.interest },
+      {
+        name: readableWords(item.name),
+        decline: item.decline,
+        interest: item.interest,
+        scheduled: undefined,
+      },
     ]),
   );
 
@@ -293,11 +301,12 @@ function downsideCaseList(entry: OutputEntry, ids: string[], written: readonly W
     const kind = kinds.get(id) ? [{ lead, text: `${kinds.get(id) ?? ""}.` }] : [];
     if (control) return kind.length ? kind : [{ lead, text: "the case with no shock applied." }];
     if (!item) return kind;
+    const scheduled = scheduledWords(item.scheduled, item.interest, scenarioShareLabel);
     return [
       ...kind,
       {
         lead,
-        text: `EBITDA decline ${scenarioShareLabel(item.decline)}, cash interest increase ${scenarioShareLabel(item.interest)}.`,
+        text: `EBITDA decline ${scenarioShareLabel(item.decline)}, cash interest increase ${scenarioShareLabel(item.interest)}${scheduled ? `, ${scheduled}` : ""}.`,
       },
     ];
   });

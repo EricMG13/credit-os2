@@ -13,6 +13,7 @@ const DRIVER_NAMES: Record<string, string> = {
   debt_repayment: "Debt repayment",
   ebitda_decline: "Downside EBITDA decline",
   rate_increase: "Downside cash-interest increase",
+  rate_increase_base: "First-year cash interest before the shock",
 };
 const FRACTIONS = new Set([
   "revenue_growth",
@@ -23,7 +24,9 @@ const FRACTIONS = new Set([
   "ebitda_decline",
   "rate_increase",
 ]);
-const MONEY = new Set(["dividends", "debt_repayment"]);
+const MONEY = new Set(["dividends", "debt_repayment", "rate_increase_base"]);
+/** Stated once, for the first forecast year: the cash interest the increase is applied to. */
+const FIRST_YEAR_ONLY = "rate_increase_base";
 const DRIVER_GROUPS = [
   ["base_drivers", "Base case"],
   ["upside_drivers", "Upside case"],
@@ -35,7 +38,7 @@ const SHOCK = "downside_shock";
 type Recorded = string | null;
 
 /** The recorded values, each exactly as recorded; null when the case states nothing. */
-function recordedValues(raw: unknown): Recorded[] | null {
+export function recordedValues(raw: unknown): Recorded[] | null {
   if (raw === undefined || raw === null || (typeof raw === "number" && !Number.isFinite(raw)))
     return null;
   const blank = (text: Recorded) => text === null || text.trim() === "";
@@ -121,7 +124,7 @@ function compareValues(a: Recorded[], b: Recorded[]) {
   return results.includes("differs") ? "differs" : results.includes("unlike") ? "unlike" : "same";
 }
 
-function amountUnit(document: Record<string, unknown>) {
+export function amountUnit(document: Record<string, unknown>) {
   const currency = word(document.currency);
   if (!currency) return "currency not recorded";
   const scale = document.scale;
@@ -244,7 +247,8 @@ const GROUPS = ["Growth and margin", "Cash uses", "Financing"] as const;
 
 function driverGroup(key: string): (typeof GROUPS)[number] {
   if (["revenue_growth", "ebitda_margin", "ebitda_decline"].includes(key)) return GROUPS[0];
-  if (["interest_rate", "debt_repayment", "rate_increase"].includes(key)) return GROUPS[2];
+  if (["interest_rate", "debt_repayment", "rate_increase", FIRST_YEAR_ONLY].includes(key))
+    return GROUPS[2];
   return GROUPS[1];
 }
 
@@ -311,6 +315,7 @@ export function planningGrid(
     ({ case: name }) => name === "base" || selection === "all" || name === selection,
   );
   const unit = amountUnit(document);
+  const firstYear = years.findIndex(({ label }) => label !== null);
   const rows = [
     ...new Set(
       visible.flatMap(({ drivers, shock }) =>
@@ -356,7 +361,10 @@ export function planningGrid(
           return {
             base: displayDriver(value, displayUnit),
             changes: compare.flatMap((item) => {
-              const other = planningValue(item.drivers[key], index);
+              const other =
+                key === FIRST_YEAR_ONLY && index !== firstYear
+                  ? null
+                  : planningValue(item.drivers[key], index);
               return !shock && compareOne(value, other) === "same"
                 ? []
                 : [{ name: item.name, text: displayDriver(other, displayUnit) }];
