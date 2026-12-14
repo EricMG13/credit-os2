@@ -37,6 +37,13 @@ yet. In short:
   spacing standard of the specification's §1.4.
 - **Motion:** one draw-in when a figure or tile first appears and a cross-fade when one view gives
   way to another, none under reduced motion, beside the live-run motion below.
+  **Front page exception** (owner, D1057, D1060 and D1070;
+  `docs/rulings/2026-12-14-front-page-and-invite-passcodes.md`): the signed-out front page at
+  `/sign-in`, and no other page, has a dark ground whatever theme is chosen, a continuously moving
+  dot field, scroll-driven changes between its diagrams, and a sweep of at most 1.1 s into the
+  Workspace on sign-in. Under reduced motion, or where WebGL2 is not available, every figure is
+  still and the sweep is skipped. The dot field is the project's own component; no package is
+  added for it. The exception does not reach the Workspace, any signed-in page, a report or an export.
 - **Layout:** each module page has fixed slots whatever its handoff holds.
 
 The design grill (owner, 2026-12-01) amends that ruling and that specification:
@@ -455,6 +462,8 @@ existing call sites follow. Tooltip supporting text is `#D4D4D8`.
   motion nothing moves or fades: the
   path is a solid accent line, the running node keeps a doubled accent outline, and the page states
   when the service last answered.
+  The loop and 200 ms limits do not apply to the signed-out front page at `/sign-in`, which has its
+  own rule: the Front page exception under Motion above.
 - **Trace control:** one icon button, the same everywhere, per paragraph, row or figure: 32 px.
   Every other control is at least 32 px wide and tall.
 - **Desktop only** (owner, 2026-11-25: "no phone screen related work, app is only desktop"):
