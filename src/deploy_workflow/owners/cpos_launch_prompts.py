@@ -174,7 +174,7 @@ _VOICE_HEAD = (
     "the JSON transport.\n"
     "- Write a negative figure with a minus sign. Do not put a figure alone in brackets unless "
     "it is a period such as FY2024 or Q3 2024, or a percentage or multiple directly after "
-    "another figure, as in EUR 50 million (12.5%); otherwise put words inside the brackets, as "
+    "an amount, as in EUR 50 million (12.5%); otherwise put words inside the brackets, as "
     "in (of EUR 50 million).\n"
     "- Every figure in a reader passage must also appear in the handoff's tables or "
     "`## Calculations` with the same sign, unit and scale. Reader passages may use institutional "

@@ -1,5 +1,7 @@
 """S10 brackets: a positive figure alone in brackets is refused with a message that helps."""
 
+import re
+
 import pytest
 
 from deploy_workflow.prose_checks import figure_issues
@@ -164,6 +166,41 @@ def test_the_voice_rule_names_a_period_as_allowed_in_brackets() -> None:
     flat = " ".join(VOICE_RULES.split())
     assert (
         "Do not put a figure alone in brackets unless it is a period such as FY2024 or Q3 2024, "
-        "or a percentage or multiple directly after another figure, as in EUR 50 million (12.5%);"
+        "or a percentage or multiple directly after an amount, as in EUR 50 million (12.5%);"
         in flat
     )
+
+
+def _handoff(passage: str, cell: str) -> str:
+    return (
+        "# Handoff\n\n## Findings\n\n### Bottom line\n\nCredit is mixed.\n\n### Key findings\n\n"
+        f"{passage}\n\n## Calculations\n\n| ID | Value |\n| --- | --- |\n| R0 | {cell} |\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("passage", "shown"),
+    [
+        ("Revenue of USD (486) million grew.", "(486) million"),
+        ("Revenue of $(486)m grew.", "(486)m"),
+        ("Revenue of (486) USD million grew.", "(486) USD million"),
+    ],
+)
+def test_the_example_keeps_the_currency_and_passes_every_prose_check(
+    passage: str, shown: str
+) -> None:
+    from deploy_workflow.prose_checks import prose_issues
+
+    issue = one(passage, "USD 486 million")
+    assert MINUS_NOTE in issue
+    example = re.search(r"for example \((of [^)]*)\)", issue)
+    assert example is not None
+    fixed = passage.replace(shown, f"({example[1]})")
+    text = _handoff(fixed, "USD 486 million")
+    issues = [*figure_issues(text), *[i for i in prose_issues(text) if "line 11" in i]]
+    assert issues == [], (fixed, issues)
+
+
+def test_the_example_keeps_the_currency_when_the_held_figure_is_only_rounded() -> None:
+    issue = one("Revenue of $(486)m grew.", "USD 486.2 million")
+    assert "for example (of USD 486m)" in issue

@@ -2040,29 +2040,29 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 2026-12-14 (QA root cause S4, D-S4-10: carry contract paragraph): measured on the merged code,
 # +245 for each module that carries it; Deep and custom retain their ceilings.
 # 2026-12-14 (S10 brackets and wording), measured on the merge with the S4 follow-up (f079d0b65):
-# credit_screening: 365,130 to 366,668 (+1,538).
-# lite_credit_assessment: 729,062 to 732,595 (+3,533).
-# credit_snapshot: 1,684,055 to 1,690,554 (+6,499).
-# covenant_refinancing: 1,177,319 to 1,181,937 (+4,618).
-# distressed_restructuring: 1,213,294 to 1,218,305 (+5,011).
-# earnings_update: 691,931 to 694,963 (+3,032).
-# portfolio_decision: 974,341 to 977,745 (+3,404).
-# relative_value: 1,117,848 to 1,122,345 (+4,497).
-# short_snapshot: 168,222 to 169,182 (+960).
+# credit_screening: 365,130 to 366,643 (+1,513).
+# lite_credit_assessment: 729,062 to 732,545 (+3,483).
+# credit_snapshot: 1,684,055 to 1,690,459 (+6,404).
+# covenant_refinancing: 1,177,319 to 1,181,870 (+4,551).
+# distressed_restructuring: 1,213,294 to 1,218,230 (+4,936).
+# earnings_update: 691,931 to 694,918 (+2,987).
+# portfolio_decision: 974,341 to 977,692 (+3,351).
+# relative_value: 1,117,848 to 1,122,277 (+4,429).
+# short_snapshot: 168,222 to 169,167 (+945).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 366_668,
+    "credit_screening": 366_643,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 732_595,
-    "credit_snapshot": 1_690_554,
-    "covenant_refinancing": 1_181_937,
-    "distressed_restructuring": 1_218_305,
-    "earnings_update": 694_963,
-    "portfolio_decision": 977_745,
-    "relative_value": 1_122_345,
-    "short_snapshot": 169_182,
+    "lite_credit_assessment": 732_545,
+    "credit_snapshot": 1_690_459,
+    "covenant_refinancing": 1_181_870,
+    "distressed_restructuring": 1_218_230,
+    "earnings_update": 694_918,
+    "portfolio_decision": 977_692,
+    "relative_value": 1_122_277,
+    "short_snapshot": 169_167,
 }
 
 
@@ -2839,9 +2839,9 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # S5 (QA root cause): instruction replacements, reader headings and scope guidance for CP-4.
 # S4 (QA root cause): carry contract paragraph (D-S4-10).
 # 2026-12-14 (S10 brackets and wording): a voice bullet and a Coverage name rule, and CP-4's blocker
-# names lose their backticks; without those changes the text hashes to the S4 value 2c4240b0...
+# names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "cbd76b1c8bdc3cb59ea2c4cbfe40aee22a99b2c00b29abf8f09b5ab5eb2727d9"
+    "0c37de131cb01c6c2ad4284a66a3b7a5e1508100e2c86bb64bf14b6256297b72"
 )
 
 

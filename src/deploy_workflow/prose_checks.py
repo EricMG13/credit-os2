@@ -1687,6 +1687,25 @@ def _rounding_match(figure: _Figure, held: list[_Figure]) -> bool:
     return any(_display_rounding_match(figure, h) for h in held)
 
 
+def _example_amount(figure: _Figure, held: list[_Figure]) -> str:
+    """The figure as the message's example writes it: no brackets, and its currency first (`USD 486
+    million`). A currency written outside the brackets is not in `figure`, so it is the one the
+    held figures it matches share."""
+    text = re.sub(r"[()]", "", figure.shown).strip()
+    word = _CURRENCY_WORD.search(text)
+    if word is not None:
+        if word.start() > 0:  # `486 USD million`: the currency goes before the number
+            text = f"{word[0]} {text[: word.start()]}{text[word.end() :]}"
+        return " ".join(text.split())
+    bare = figure._replace(negative=False, bracketed=False)
+    codes = {
+        _figure_key(h)[3]
+        for h in held
+        if (h.number == figure.number and _exact_match(bare, [h])) or _rounding_match(bare, [h])
+    } - {None}
+    return f"{codes.pop()} {text}" if len(codes) == 1 else text
+
+
 def _fidelity_problem(
     figure: _Figure, held: list[_Figure], *, allow_rounding: bool = False
 ) -> str | None:
@@ -1706,7 +1725,7 @@ def _fidelity_problem(
         if _exact_match(bare, [h for h in stated if h.number == figure.number]) or (
             allow_rounding and _rounding_match(bare, stated)
         ):
-            text = re.sub(r"[()]", "", figure.shown).strip()
+            text = _example_amount(figure, stated)
             return (
                 f'"{figure.shown}" does not match the handoff: alone in brackets, it is read as a '
                 "minus. If it is positive, write it without the brackets, or with words inside "

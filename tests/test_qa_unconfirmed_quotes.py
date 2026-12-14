@@ -68,8 +68,8 @@ def test_the_rule_names_what_went_wrong():
     )
     assert (
         "Confirmed quotes stay, and so do the peers', indices' and benchmarks' own quotes, "
-        "audited fair values, contractual terms, and ratings sourced directly from an agency "
-        "publication or a filing" in flat
+        "audited fair values, contractual terms, and ratings an agency or a filing states, "
+        "however they reach you" in flat
     )
     assert (
         "(a rating printed only with an unconfirmed quote in another source does not count)."

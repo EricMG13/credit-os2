@@ -208,3 +208,13 @@ def test_the_name_rule_says_these_instructions_ask_for_a_suffix() -> None:
     assert "plus a suffix in parentheses only where these instructions ask for one." in text
     assert "this paragraph asks" not in text
     assert "whose name carries" not in text
+
+
+def test_cp4_prints_the_blocker_unit_without_backticks() -> None:
+    text = coverage_instructions("CP-4")
+    assert "`yes/no`" not in text
+    assert "blocker (Name) row, Unit yes/no, with Yes when present" in text
+    # The check refuses the backticked form, so the unit is printed as the cell is written.
+    proof, _, rows = _proof("CP-4")
+    assert any(cells[3] == "yes/no" for cells in rows)
+    assert _issues("CP-4", proof) == ()

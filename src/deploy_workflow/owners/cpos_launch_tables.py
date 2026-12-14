@@ -97,8 +97,8 @@ UNCONFIRMED_QUOTE_RULE = (
     "`Unconfirmed quotes` of the same level as the registers' headings, with the source's own "
     "names, their written figures and why each is unconfirmed. Confirmed quotes stay, and so do "
     "the peers', indices' and benchmarks' own quotes, audited fair values, contractual terms, "
-    "and ratings sourced directly from an agency publication or a filing (a rating printed "
-    "only with an unconfirmed quote in another source does not count).\n\n"
+    "and ratings an agency or a filing states, however they reach you (a rating printed only "
+    "with an unconfirmed quote in another source does not count).\n\n"
 )
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
@@ -369,7 +369,7 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
         )
         fields = {**fields, **dict.fromkeys((LEGAL_LEVEL, LEGAL_HEADROOM), "test unit")}
         count = (
-            "For each named blocker write one blocker (Name) row, Unit `yes/no`, "
+            "For each named blocker write one blocker (Name) row, Unit yes/no, "
             "with Yes when present, No when ruled out, or an evidence gap. If none are named, "
             "write one blocker (Not assessed) row with the reason as a gap. Other fields"
         )
