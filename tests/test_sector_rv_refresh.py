@@ -1003,8 +1003,8 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     )
     # The shared ceiling is in characters. On this fixture its 1,680,011 characters
     # occupy 1,685,825 UTF-8 bytes after the CP-6 unconfirmed-quote text (2026-12-14, D997).
-    # 2026-12-14 (S10 brackets and wording): 1,685,828 characters, 1,691,642 bytes.
-    assert total <= 1_691_642
+    # 2026-12-14 (S10 brackets and wording): 1,685,784 characters, 1,691,598 bytes.
+    assert total <= 1_691_598
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

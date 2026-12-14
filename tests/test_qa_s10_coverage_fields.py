@@ -1,12 +1,11 @@
 """S10 wording: Coverage data fields are listed as `Name`: unit, so a unit is never read as part of
 the Field."""
 
-import re
+from pathlib import Path
 
 import pytest
 
 from deploy_workflow.owners.cpos_launch_tables import (
-    COVERAGE_COLUMNS,
     COVERAGE_FIELDS,
     LEGAL_HEADROOM,
     LEGAL_LEVEL,
@@ -34,14 +33,16 @@ SAMPLE = {
     "fraction or %": "10",
     MONEY_UNIT: "100",
 }
-ITEM = re.compile(r"`([^`]+)`: ([^;.]+?)(?=[;.] )")
+MARKS = ("once: ", "Required fields: ", "Other fields: ")
+SENTENCE = ". Field holds only the name before the colon"
 
 
 def listed(module: str) -> list[tuple[str, str]]:
+    """The (name, unit) items as printed: the name is whatever stands before the colon."""
     text = coverage_instructions(module)
-    start = text.index(": `")
-    end = text.index(". Field holds only the name before the colon")
-    return ITEM.findall(text[start + 2 : end + 2])
+    end = text.index(SENTENCE)
+    start = max(text.rfind(mark, 0, end) + len(mark) for mark in MARKS)
+    return [tuple(item.split(": ", 1)) for item in text[start:end].split("; ")]  # type: ignore[misc]
 
 
 @pytest.mark.parametrize("module", MODULES)
@@ -49,8 +50,13 @@ def test_no_item_prints_as_field_in_brackets_with_its_unit(module: str) -> None:
     text = coverage_instructions(module)
     fields = _coverage_fields(module) or {}
     for field, unit in fields.items():
-        assert f"`{field}`: " in text
+        assert f"{field}: " in text
         assert f"{field} ({unit})" not in text
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_the_printed_names_carry_no_backticks(module: str) -> None:
+    assert not [name for name, _ in listed(module) if "`" in name]
 
 
 @pytest.mark.parametrize("module", MODULES)
@@ -64,20 +70,94 @@ def test_each_field_and_unit_is_still_listed(module: str) -> None:
     assert len(items) >= len(fields)
 
 
-def test_the_name_rule_is_said_once_and_in_few_words() -> None:
+def test_the_name_rule_is_said_once() -> None:
     for module in MODULES:
         text = coverage_instructions(module)
-        assert text.count("Field holds only the name before the colon") == 1
+        assert (
+            text.count(
+                "Field holds only the name before the colon, plus a suffix in parentheses only "
+                "where this paragraph asks for one."
+            )
+            == 1
+        )
+
+
+PROOF = Path(__file__).resolve().parents[1] / "proof" / "handoffs"
+
+
+def _proof(module: str) -> tuple[str, list[int], list[list[str]]]:
+    """The module's proof handoff, the line numbers of its Coverage data rows and their cells."""
+    lines = (PROOF / f"{module}.md").read_text().splitlines()
+    start = lines.index("### Coverage data") + 4
+    end = start
+    while end < len(lines) and lines[end].startswith("|"):
+        end += 1
+    return (
+        "\n".join(lines),
+        list(range(start, end)),
+        [[c.strip() for c in lines[n].strip("|").split("|")] for n in range(start, end)],
+    )
+
+
+def _rewrite(module: str, field_of) -> str:
+    text, numbers, rows = _proof(module)
+    lines = text.split("\n")
+    for n, cells in zip(numbers, rows, strict=True):
+        cells[0] = field_of(cells[0])
+        lines[n] = "| " + " | ".join(cells) + " |"
+    return "\n".join(lines) + "\n"
+
+
+def _issues(module: str, text: str) -> tuple[str, ...]:
+    return coverage_issues(
+        module,
+        text,
+        money=MONEY_UNIT,
+        cash_bridge=module == "CP-1",
+        capital_structure=module == "CP-1",
+    )
+
+
+def _base(field: str, names: set[str]) -> str | None:
+    """The printed name a table's Field begins with, exactly as printed, with or without the
+    suffix the paragraph asks for."""
+    for name in sorted(names, key=len, reverse=True):
+        if field == name or field.startswith(f"{name} ("):
+            return name
+    return None
 
 
 @pytest.mark.parametrize("module", MODULES)
-def test_a_table_written_from_the_list_as_printed_names_no_unknown_field(module: str) -> None:
-    rows = []
-    for field, unit in listed(module):
-        unit_cell = MONEY_UNIT if unit in ("money unit", "the money unit") else unit
-        value = SAMPLE.get(unit_cell, SAMPLE.get(unit, "1"))
-        rows.append(f"| {field} | FY2024 | {value} | {unit_cell} | Reported |")
-    head = " | ".join(COVERAGE_COLUMNS)
-    table = f"### Coverage data\n\n| {head} |\n| --- | --- | --- | --- | --- |\n"
-    issues = coverage_issues(module, table + "\n".join(rows) + "\n", money=MONEY_UNIT)
-    assert not [i for i in issues if "unknown field" in i], issues
+def test_the_proof_table_passes_so_the_check_reads_its_rows(module: str) -> None:
+    text, _, _ = _proof(module)
+    assert _issues(module, text) == ()
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_a_name_with_its_unit_is_an_unknown_field(module: str) -> None:
+    names = dict(listed(module))
+    known = set(names)
+    text = _rewrite(
+        module,
+        lambda field: f"{field} ({names[_base(field, known)]})" if _base(field, known) else field,
+    )
+    issues = _issues(module, text)
+    assert any("unknown field" in issue for issue in issues), issues
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_every_printed_name_is_a_field_the_check_accepts_as_it_stands(module: str) -> None:
+    known = {name for name, _ in listed(module)}
+    _, _, rows = _proof(module)
+    used = {_base(cells[0], known) for cells in rows}
+    # Each name, taken as it stands before the colon with nothing stripped, heads a row.
+    assert known <= used, sorted(known - used)
+    text = _rewrite(
+        module,
+        lambda field: (
+            f"{_base(field, known)}{field[len(_base(field, known)) :]}"
+            if _base(field, known)
+            else field
+        ),
+    )
+    assert _issues(module, text) == ()

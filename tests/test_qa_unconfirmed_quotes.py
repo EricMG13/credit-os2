@@ -26,8 +26,8 @@ LOAN = "Synthetic term loan"
 LOAN_FIGURES = "Bid 99.25 points; YTM 6.08%; 3Y DM 260 bp"
 LOAN_REASON = "The quoted currency and margin agree with no instrument in the filed debt."
 RATING_REASON = (
-    "The rating is printed only on the loan's quote line, and that quote is not confirmed as a "
-    "filed instrument."
+    "The rating is relayed only on a dealer's quote line for the loan, not in an agency "
+    "publication or a filing, and that quote is not confirmed as a filed instrument."
 )
 
 
@@ -68,8 +68,12 @@ def test_the_rule_names_what_went_wrong():
     )
     assert (
         "Confirmed quotes stay, and so do the peers', indices' and benchmarks' own quotes, "
-        "audited fair values, contractual terms, and ratings sourced from an agency or a "
-        "filing, other than one printed only with an unconfirmed quote." in flat
+        "audited fair values, contractual terms, and ratings sourced directly from an agency "
+        "publication or a filing" in flat
+    )
+    assert (
+        "(a rating printed only with an unconfirmed quote in another source does not count)."
+        in flat
     )
     assert "—" not in flat
     assert not re.search(r"\bCP-\w+", flat)

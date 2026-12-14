@@ -97,8 +97,8 @@ UNCONFIRMED_QUOTE_RULE = (
     "`Unconfirmed quotes` of the same level as the registers' headings, with the source's own "
     "names, their written figures and why each is unconfirmed. Confirmed quotes stay, and so do "
     "the peers', indices' and benchmarks' own quotes, audited fair values, contractual terms, "
-    "and ratings sourced from an agency or a filing, other than one printed only with an "
-    "unconfirmed quote.\n\n"
+    "and ratings sourced directly from an agency publication or a filing (a rating printed "
+    "only with an unconfirmed quote in another source does not count).\n\n"
 )
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
@@ -390,11 +390,11 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
             "with (Instrument) and use rating (Instrument / Agency) for each agency column. "
             "Copy the row's Basis. Keep written gaps and precise digits. Required fields"
         )
-    units = "; ".join(f"`{field}`: {unit}" for field, unit in fields.items())
+    units = "; ".join(f"{field}: {unit}" for field, unit in fields.items())
     paragraph = (
         f"{coverage_pin(module)}. In Findings write one `### {COVERAGE_HEADING}` table headed "
         f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. Field holds only the name "
-        "before the colon, plus a bracketed suffix only where this paragraph asks for one. "
+        "before the colon, plus a suffix in parentheses only where this paragraph asks for one. "
         f"{period_rule}"
         "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
         "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "
