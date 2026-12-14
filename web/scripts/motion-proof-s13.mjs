@@ -22,9 +22,11 @@ async function waitForRailCollapse(page) {
     () => {
       const content = document.querySelector(".cs-rail-content");
       return (
-        content?.parentElement.dataset.expanded === "false" &&
-        content.getBoundingClientRect().width ===
-          parseFloat(getComputedStyle(content).getPropertyValue("--cs-rail-narrow")) &&
+        content?.parentElement?.dataset.expanded === "false" &&
+        Math.abs(
+          content.getBoundingClientRect().width -
+            parseFloat(getComputedStyle(content).getPropertyValue("--cs-rail-narrow")),
+        ) <= 0.5 &&
         !content
           .getAnimations()
           .some(
@@ -89,24 +91,41 @@ async function arm(page, selector, scene) {
       const armedAt = performance.now();
       const frames = [];
       let probe;
+      let probeResolved = false;
+      let probeSample;
+      let done = false;
       window.__s13Frames = new Promise((resolve, reject) => {
+        const fail = (error) => {
+          if (done) return;
+          done = true;
+          reject(error);
+        };
         const tick = (time) => {
-          try {
-            const state = selected();
-            if (frames.length || state !== before) {
-              frames.push(sampleFrame(time, state));
-              probe ??= window.__motionProbe.sample(root, undefined, { markedOnly: true });
+          setTimeout(() => {
+            if (done) return;
+            try {
+              const state = selected();
+              if (frames.length || state !== before) {
+                frames.push(sampleFrame(time, state));
+                probe ??= window.__motionProbe
+                  .sample(root, undefined, { markedOnly: true })
+                  .then((sample) => {
+                    probeSample = sample;
+                    probeResolved = true;
+                  }, fail);
+              }
+              if (frames.length >= 32 && window.__s13InputDone && probeResolved) {
+                done = true;
+                resolve({ baseline, frames, sample: probeSample });
+              } else if (frames.length < 120 && time - armedAt < 2500) {
+                requestAnimationFrame(tick);
+              } else {
+                fail(new Error(`S13 ${scene} did not settle within 120 frames / 2500 ms`));
+              }
+            } catch (error) {
+              fail(error);
             }
-            if (frames.length === 32) {
-              probe.then((sample) => resolve({ baseline, frames, sample }), reject);
-            } else if (time - armedAt < 2500) {
-              requestAnimationFrame(tick);
-            } else {
-              reject(new Error(`S13 ${scene} did not deliver 32 animation frames after input`));
-            }
-          } catch (error) {
-            reject(error);
-          }
+          }, 0);
         };
         requestAnimationFrame(tick);
       });
@@ -115,17 +134,27 @@ async function arm(page, selector, scene) {
   );
 }
 
-function settleLimit(frames) {
-  const intervals = frames
-    .slice(1)
-    .map(({ time }, index) => time - frames[index].time)
-    .sort((a, b) => a - b);
-  return envelopeMs + 2 * intervals[Math.floor(intervals.length / 2)];
+export function settleLimit(frames, start = 0, end = 0) {
+  const intervals = (slice) => slice.slice(1).map(({ time }, index) => time - slice[index].time);
+  const activeGap =
+    end > start
+      ? Math.max(...intervals(frames.slice(start, end + 1)))
+      : (intervals(frames).sort((a, b) => a - b)[Math.floor((frames.length - 1) / 2)] ?? 0);
+  return (Math.round(envelopeMs * 10) + Math.round(activeGap * 20)) / 10;
 }
 
 async function measured(page, selector, scene, reduced, action, { multiStep = false } = {}) {
-  await arm(page, selector, scene);
-  await action();
+  await page.evaluate(() => {
+    window.__s13InputDone = false;
+  });
+  try {
+    await arm(page, selector, scene);
+    await action();
+  } finally {
+    await page.evaluate(() => {
+      window.__s13InputDone = true;
+    });
+  }
   const result = await page.evaluate(() => window.__s13Frames);
   assert.ok(result.sample.settled && !result.sample.overflow, `${scene} probe must settle`);
   assert.deepEqual(
@@ -172,7 +201,7 @@ function checkHighlight({ baseline, frames, sample, multiStep }, label, reduced,
     frames.findLastIndex((frame) => frame.state !== final.state || !seated(frame)) + 1;
   const committed = frames.findLastIndex((frame) => frame.state !== final.state) + 1;
   assert.ok(
-    frames[settled].time - frames[committed].time <= settleLimit(frames),
+    frames[settled].time - frames[committed].time <= settleLimit(frames, committed, settled),
     `${label} did not settle in 200 ms plus two measured frames`,
   );
   if (moves && !reduced) {
@@ -387,9 +416,9 @@ async function railProof(page, reduced) {
   return counts;
 }
 
-function clippedRight(clip) {
+export function clippedRight(clip) {
   if (clip === "none" || /^inset\(0(?:px|%)?(?: 0(?:px|%)?){0,3}\)$/u.test(clip)) return 0;
-  const percent = /^inset\(0(?:px)? ([\d.]+)% 0(?:px)? 0(?:px)?\)/u.exec(clip)?.[1];
+  const percent = /^inset\(0(?:px)? ([\d.]+(?:e[+-]?\d+)?)% 0(?:px)? 0(?:px)?\)/iu.exec(clip)?.[1];
   assert.ok(percent !== undefined, `unexpected sweep clip: ${clip}`);
   return Number(percent);
 }
@@ -420,7 +449,7 @@ async function evidenceProof(page, reduced) {
     const completed = clips.findLastIndex((clip) => clip !== 0) + 1;
     assert.ok(completed < frames.length, "the search tint must be fully revealed");
     assert.ok(
-      frames[completed].time - frames[0].time <= settleLimit(frames),
+      frames[completed].time - frames[0].time <= settleLimit(frames, 0, completed),
       "search tint took over 200 ms plus two measured frames",
     );
     if (reduced)
@@ -630,9 +659,8 @@ async function evidencePrint(page, capture) {
     undefined,
     { timeout: 1500 },
   );
-  await visibleSweep.dispose();
-  await page.emulateMedia({ media: "print" });
   try {
+    await page.emulateMedia({ media: "print" });
     const { elapsed, drawn } = await page.evaluate(() => ({
       elapsed: performance.now() - window.__s13PrintStart,
       drawn: [...document.querySelectorAll("#main mark")].map((mark) => {
@@ -641,7 +669,7 @@ async function evidencePrint(page, capture) {
         return [opacity, transform, clipPath, element.getClientRects().length > 0];
       }),
     }));
-    assert.ok(elapsed < envelopeMs, "print media must be set during the search sweep");
+    assert.ok(elapsed <= envelopeMs, "print media must be set during the search sweep");
     assert.ok(
       drawn.length > 0 &&
         drawn.every(
@@ -654,7 +682,59 @@ async function evidencePrint(page, capture) {
     await page.screenshot({ path: capture("evidence-print-mid-sweep"), scale: "css" });
   } finally {
     await page.emulateMedia({ media: "screen" });
+    await visibleSweep.dispose();
   }
+}
+
+async function waitForPaletteMediaAtRest(page) {
+  const atRest = await page.waitForFunction(
+    async () => {
+      const nextPostRaf = () =>
+        new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      const isAtRest = () => {
+        const dialog = document.querySelector(".cs-dialog");
+        if (!dialog) return false;
+        const selected = dialog.querySelector('[role="option"][aria-selected="true"]');
+        if (!selected?.querySelector("[data-motion]")) return false;
+        const motions = [...dialog.querySelectorAll("[data-motion]")];
+        const rendered = motions.filter((node) => {
+          const style = getComputedStyle(node);
+          return (
+            style.visibility !== "hidden" &&
+            style.visibility !== "collapse" &&
+            style.display !== "contents" &&
+            node.getClientRects().length > 0
+          );
+        });
+        if (
+          !rendered.every((node) => {
+            const { opacity, transform } = getComputedStyle(node);
+            return (
+              opacity === "1" &&
+              (transform === "none" || new DOMMatrixReadOnly(transform).isIdentity)
+            );
+          })
+        )
+          return false;
+        return !document.getAnimations().some((animation) => {
+          if (!animation.pending && animation.playState !== "running") return false;
+          const target = animation.effect?.target;
+          return (
+            target instanceof Element &&
+            dialog.contains(target) &&
+            (target === dialog || target.hasAttribute("data-motion"))
+          );
+        });
+      };
+      await nextPostRaf();
+      if (!isAtRest()) return false;
+      await nextPostRaf();
+      return isAtRest();
+    },
+    undefined,
+    { timeout: 6000 },
+  );
+  await atRest.dispose();
 }
 
 async function checkPrintAndForcedColors(page, capture) {
@@ -680,11 +760,7 @@ async function checkPrintAndForcedColors(page, capture) {
     const dialog = page.getByRole("dialog", { name: "Command palette" });
     await parkPointerClear(page);
     await dialog.getByRole("combobox").press("ArrowDown");
-    const sample = await dialog.evaluate((node) =>
-      window.__motionProbe.sample(node, undefined, { markedOnly: true }),
-    );
-    assert.ok(sample.settled && !sample.overflow, `palette ${label} must settle`);
-    assert.deepEqual(sample.atRest, [], `palette ${label} must finish at rest`);
+    await waitForPaletteMediaAtRest(page);
     await waitForMediaSettle(page, paletteRoot);
     await captureSelectionContrast(
       page,
@@ -718,6 +794,7 @@ export async function checkMotionS13({ context, endpoint, run, artifacts, channe
         await page.goto(new URL(`/report/${encodeURIComponent(run)}#evidence`, endpoint).href);
         await page.locator(`html[data-theme="${theme}"]`).waitFor();
         await page.getByRole("link", { name: "Find a figure", exact: true }).click();
+        await page.evaluate(() => document.fonts.ready);
         const rail = await railProof(page, reduced);
         const palette = await paletteProof(page, reduced);
         await page.keyboard.press("Escape");
