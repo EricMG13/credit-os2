@@ -236,7 +236,9 @@ export function RunActivity({ mode }: { mode?: Mode }) {
           <>
             {mode === "synthetic" && <Badge color="gray">Synthetic test</Badge>}
             {read && (
-              <span className="text-caption text-text-tertiary tabular-nums">{`Updated ${stamp(read.updated)}`}</span>
+              <span className="text-caption font-normal text-text-small-strong tabular-nums">
+                {`Updated ${stamp(read.updated)}`}
+              </span>
             )}
           </>
         }

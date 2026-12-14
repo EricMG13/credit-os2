@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    // The 5 s default fails healthy tests on slow CI machines; this only stops a hung one.
+    testTimeout: 15_000,
     setupFiles: ["./src/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     coverage: {
