@@ -3115,20 +3115,16 @@ def test_ak12c1_the_recorded_reason_is_the_stop_itself(case, kind, width):
 
 
 @pytest.mark.parametrize("width", [2, None])
-@pytest.mark.parametrize(
-    ("kind", "raised", "reason", "also"),
-    [
-        ("overrun", "cpos_live_stopped", "budget", "CP-1 also stopped"),  # c2
-        ("unknown", "cpos_live_stopped", "provider", "CP-1 also stopped"),  # c3
-        ("known", "cpos_module_failed: CP-1", "checker", "CP-1A also stopped"),  # c4
-    ],
-)
-def test_ak12c_a_call_that_stopped_the_ledger_is_the_failure_raised(
-    case, monkeypatch, kind, raised, reason, also, width
-):
+@pytest.mark.parametrize("kind", ["overrun", "unknown", "known"])  # c2, c3, c4
+def test_ak12c_a_call_that_stopped_the_ledger_is_the_failure_raised(case, monkeypatch, kind, width):
     """CP-1 is refused by its checks, then CP-1A's call stops the ledger (an overrun or an unknown
     charge): that stop is raised, CP-1's noted. A provider error whose charge is known stops no
     ledger: CP-1, the earliest, is raised."""
+    raised, reason, also = {
+        "overrun": ("cpos_live_stopped", "budget", "CP-1 also stopped"),
+        "unknown": ("cpos_live_stopped", "provider", "CP-1 also stopped"),
+        "known": ("cpos_module_failed: CP-1", "checker", "CP-1A also stopped"),
+    }[kind]
     failed = _failed_once_reported(monkeypatch)
     stop = {
         **{k: v[0] for k, v in _STOPS.items()},
