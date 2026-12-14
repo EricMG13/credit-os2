@@ -1,0 +1,65 @@
+import { useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
+import { AnimatePresence, MotionGlobalConfig, motion } from "motion/react";
+import { cx } from "@/utils/cx";
+import { CHANGE_MARK_TRANSITION, MARK_HOLD } from "./tokens";
+
+type Props = {
+  signal: number | string | null | undefined;
+  /** Opt in only when an already mounted parent identifies this item as a new arrival. */
+  appear?: boolean;
+  variant?: "edge" | "backing";
+  className?: string;
+};
+
+function hasSignal(signal: Props["signal"]) {
+  return signal != null && signal !== "";
+}
+
+export function ChangeMark({ signal, appear = false, variant = "edge", className }: Props) {
+  const [mark, setMark] = useState({
+    signal,
+    generation: 0,
+    visible: appear && hasSignal(signal),
+  });
+
+  if (!Object.is(mark.signal, signal)) {
+    setMark({ signal, generation: mark.generation + 1, visible: hasSignal(signal) });
+  }
+
+  useLayoutEffect(() => {
+    if (!mark.visible) return;
+    const timer = setTimeout(() => {
+      flushSync(() => {
+        setMark((current) =>
+          current.generation === mark.generation ? { ...current, visible: false } : current,
+        );
+      });
+    }, MARK_HOLD * 1000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [mark.generation, mark.visible]);
+
+  const decoration = mark.visible && (
+    <motion.span
+      data-motion="mark"
+      aria-hidden="true"
+      className={cx(
+        "pointer-events-none absolute",
+        variant === "edge"
+          ? "inset-y-0 left-0 w-0.5 bg-action"
+          : "inset-0 -z-10 rounded-[inherit] bg-action-subtle",
+        className,
+      )}
+      initial={false}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={CHANGE_MARK_TRANSITION}
+    />
+  );
+
+  if (MotionGlobalConfig.skipAnimations) return decoration;
+  // Restart a hold with one opaque mark, even when a previous mark was already fading.
+  return <AnimatePresence key={mark.generation}>{decoration}</AnimatePresence>;
+}

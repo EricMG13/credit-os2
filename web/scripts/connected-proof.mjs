@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
+import { checkMotionS16b } from "./motion-proof-s16b.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
@@ -2654,5 +2655,8 @@ for (const [channel, brand, envName] of browserCases) {
   });
   test(`${brand} S16a cross-fade proof`, { timeout: 300000 }, () =>
     checkSignalS16a(() => launchBrowser(channel, envName), artifacts, channel),
+  );
+  test(`${brand} S16b Signal feed arrivals proof`, { timeout: 300000 }, () =>
+    checkMotionS16b(() => launchBrowser(channel, envName), artifacts, channel),
   );
 }

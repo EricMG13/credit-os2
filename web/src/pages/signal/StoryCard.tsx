@@ -4,8 +4,12 @@ import { RememberFeedThread } from "./threadOrigin";
 // AI line or strength is left out; nothing says "n.a." on a story (component map section 5).
 import { useContext, useRef, useState } from "react";
 import { Bookmark, MessageSquare01, Share07 } from "@untitledui/icons";
+import { MotionGlobalConfig, motion } from "motion/react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { ChangeMark } from "@/motion/ChangeMark";
+import { mountInitial } from "@/motion/mountInitial";
+import { ENVELOPE, SPRING, staggerFade } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 import { AiMark, Announcement } from "./parts/Announcement";
 import { Avatar } from "./parts/Avatar";
@@ -54,11 +58,31 @@ export type SignalSave = {
 };
 
 /** `inGroup`: the card sits in a group view, where "Open thread" is the way in, so a writer's Comment and Share to group are left out. */
-type Props = { story: SignalStory; scene: SignalScene; writer: boolean; save: SignalSave } & (
+type Props = {
+  story: SignalStory;
+  scene: SignalScene;
+  writer: boolean;
+  save: SignalSave;
+  arrival?: FeedCardArrival;
+  layoutRevision?: number;
+} & (
   | { inGroup: true }
   /** `onShared`: the story was shared (on a service), or Share was pressed in the sample, where nothing is written; the page says which. */
   | { inGroup?: false; onShared: () => void }
 );
+
+export type FeedCardArrival = "reveal" | "older" | number;
+
+export function feedCardMotion(arrival: FeedCardArrival | undefined, layoutRevision: number) {
+  return {
+    layoutDependency: MotionGlobalConfig.skipAnimations ? 0 : layoutRevision,
+    initial: arrival === undefined ? false : { opacity: 0 },
+    transition: {
+      layout: SPRING,
+      opacity: typeof arrival === "number" ? staggerFade(arrival) : ENVELOPE,
+    },
+  } as const;
+}
 
 type ShareFrom = "share" | "comment";
 
@@ -359,7 +383,8 @@ function Actions({
 }
 
 export function StoryCard(props: Props) {
-  const { story, scene, writer, save } = props;
+  const { story, scene, writer, save, arrival, layoutRevision = 0 } = props;
+  const { initial, layoutDependency, transition } = feedCardMotion(arrival, layoutRevision);
   const inGroup = props.inGroup === true;
   const onShared = props.inGroup === true ? null : props.onShared;
   const vendorLoginUrl =
@@ -401,7 +426,16 @@ export function StoryCard(props: Props) {
   };
   const libraryIssuers = useMatchingLibraryIssuers(story.issuers.map((issuer) => issuer.name));
   return (
-    <article ref={card} className="cs-sig-card py-6">
+    <motion.article
+      ref={card}
+      className="relative cs-sig-card py-6"
+      data-motion
+      layout="position"
+      layoutDependency={layoutDependency}
+      initial={mountInitial(initial)}
+      animate={{ opacity: 1 }}
+      transition={transition}
+    >
       <MediaObject tile={story.source.monogram} source={story.source}>
         <Byline story={story} vendorLogin={vendorLoginUrl !== null} />
         <HeadlineBlock story={story} link={link} />
@@ -426,6 +460,7 @@ export function StoryCard(props: Props) {
           onShare={share}
         />
       </MediaObject>
+      <ChangeMark signal={story.id} appear={arrival === "reveal"} />
       {writer && onShared !== null ? (
         <ShareDialog
           open={sharing}
@@ -441,6 +476,6 @@ export function StoryCard(props: Props) {
           }}
         />
       ) : null}
-    </article>
+    </motion.article>
   );
 }
