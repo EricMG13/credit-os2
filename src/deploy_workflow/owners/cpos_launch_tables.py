@@ -78,6 +78,19 @@ MARKET_YIELD_RULE = (
     "When the source supplies no dated observation or only an assigned test date, write "
     "a gap for Yield and keep the source-reported figure in the analytical register.\n\n"
 )
+UNCONFIRMED_QUOTE_MODULES = frozenset({"CP-2H", "CP-3D", "CP-6"})
+UNCONFIRMED_QUOTE_RULE = (
+    "Unconfirmed quote contract R08 v1. A market quote counts for an issuer instrument only "
+    "when its name and stated terms (size, margin or coupon, maturity) are confirmed as one "
+    "instrument in the filed debt. Judge each quote on its own. Where Security selection is "
+    "supplied, its finding on that quote decides. An unconfirmed quote supports no price, "
+    "yield, spread, rating, curve point, implied default rate or difference against a peer or "
+    "index for the issuer, in any sentence, table or calculation. Write a reasoned gap for "
+    "each one the method requires. Keep the quote's own figures and written differences only "
+    "in the method register that records observed quotes or ratings, under the source's own "
+    "name for it, and leave them out where the method has none. Calling them indicative does "
+    "not make them usable. Confirmed quotes, and the peers' and benchmarks' own, stay.\n\n"
+)
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
 REFINANCING_PATH_HEADING = "Refinancing paths"
