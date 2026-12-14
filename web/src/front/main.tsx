@@ -1,6 +1,7 @@
-import { StrictMode } from "react";
+import { StrictMode, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import "./front.css";
+import { DotField } from "./field/DotField";
 import { Mark } from "./Mark";
 import { SignInPanel } from "./SignInPanel";
 
@@ -17,13 +18,31 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) window.location.reload();
 });
 
-createRoot(root).render(
-  <StrictMode>
+// From 1024 CSS pixels wide the symbol is the moving dot field; below, the small still symbol.
+const WIDE = "(min-width: 1024px)";
+const watchWidth = (notify: () => void) => {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", notify);
+  return () => {
+    query.removeEventListener("change", notify);
+  };
+};
+const isWide = () => window.matchMedia(WIDE).matches;
+
+function Page() {
+  const wide = useSyncExternalStore(watchWidth, isWide);
+  return (
     <main className="ground">
-      <Mark />
+      {wide ? <DotField sweeping={false} onSwept={onSignedIn} /> : <Mark />}
       <div className="panel">
         <SignInPanel onSignedIn={onSignedIn} />
       </div>
     </main>
+  );
+}
+
+createRoot(root).render(
+  <StrictMode>
+    <Page />
   </StrictMode>,
 );
