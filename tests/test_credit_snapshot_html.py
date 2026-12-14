@@ -34,7 +34,7 @@ FACES = (
     ("Geist Mono", "GeistMono-Medium.woff2", 500),
     ("Schibsted Grotesk", "SchibstedGrotesk-SemiBold.woff2", 600),
 )
-HOSTILE = "</script><script>alert(1)</script><!--  &<title>\"'"
+HOSTILE = "</script><script>alert(1)</script><!--\u2028\u2029&<title>\"'"
 
 JS = '(function(){"use strict";var a="<div>";window.ran=1&&2>0})();'
 CSS = (
@@ -81,7 +81,7 @@ def test_hostile_strings_cannot_leave_the_data_script(tmp_path: Path) -> None:
     document = render(tmp_path, payload)
     raw = data_script(document)
 
-    for forbidden in ("<", ">", "&", " ", " "):
+    for forbidden in ("<", ">", "&", "\u2028", "\u2029"):
         assert forbidden not in raw
     assert json.loads(raw) == payload
     assert document.count("</script>") == 3
@@ -119,7 +119,7 @@ def test_title_without_meta(tmp_path: Path) -> None:
 
 
 def test_safe_json_is_compact_keeps_unicode_and_escapes_each_character() -> None:
-    assert page.safe_json_for_script({"a": ["é€", "<>&  "]}) == (
+    assert page.safe_json_for_script({"a": ["é€", "<>&\u2028\u2029"]}) == (
         '{"a":["é€","\\u003c\\u003e\\u0026\\u2028\\u2029"]}'
     )
 
@@ -249,3 +249,240 @@ def test_default_directories_sit_under_the_project_root(
     monkeypatch.setattr(page, "default_project_root", lambda: tmp_path)
 
     assert f"<script>{JS}</script>" in page.render_html({})
+
+
+# Fix round 1 (security review): every expected value below is written by hand.
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        '@font-face{font-family:Geist;src:url(../fonts/Geist-Regular.woff2)format("woff2")}',
+        '@font-face{font-family:Geist;src:url("../fonts/a.woff2")}',
+        "@font-face{font-family:Geist;src:url('./fonts/a.woff2')}",
+        "@font-face{font-family:Geist;src:url(fonts/a.woff2)}",
+        "@font-face{font-family:Geist;src:url(https://cdn.example/f.woff2)}",
+        '@font-face{font-family:Geist;src:url( "../fonts/a.woff2" )}',
+        '@font-face{src:url("data:font/woff2;base64,AA=="),url(../fonts/a.woff2)}',
+        "@font-face /* c */ { /* } */ src: url(../fonts/a.woff2); }",
+        "@font-face/* a */\n/* { */{font-family:q;/* x */src:url(../fonts/a.woff2)}",
+    ],
+)
+def test_every_non_data_font_face_is_stripped(rule: str) -> None:
+    assert page.strip_external_font_faces(f".a{{x:1}}{rule}.b{{y:2}}") == ".a{x:1}.b{y:2}"
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "@font-face{src:url(data:font/woff2;base64,AA//BB==)}",
+        '@font-face{src:url("data:font/woff2;base64,AA==")}',
+        "@font-face{src:url( 'DATA:font/woff2;base64,AA==' )}",
+        "@font-face{font-family:l;src:local(Arial)}",
+    ],
+)
+def test_a_data_or_local_font_face_is_kept(rule: str) -> None:
+    css = f".a{{background:url(../img/a.png)}}{rule}"
+
+    assert page.strip_external_font_faces(css) == css
+
+
+def test_unterminated_commented_font_face_does_not_backtrack() -> None:
+    css = "@font-face{" + "/**/" * 5000 + "{"
+
+    assert page.strip_external_font_faces(css) == css
+
+
+def test_vite_relative_fonts_do_not_reach_the_page(tmp_path: Path) -> None:
+    css = (
+        '@font-face{font-family:Geist;src:url(../fonts/Geist-Regular.woff2)format("woff2")}'
+        "@font-face{font-family:Geist;src:url(./fonts/Geist-Medium.woff2)}.b{color:red}"
+    )
+    document = render(tmp_path, {}, css=css)
+
+    assert "../fonts/" not in document
+    assert "./fonts/" not in document
+    assert ".b{color:red}" in document
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        ".a{}</style>",
+        ".a{}</STYLE><img src=x>",
+        '.a{content:"</StYlE\n>"}',
+        "</sty@font-face{src:url(/fonts/a.woff2)}le>",
+    ],
+)
+def test_a_style_closer_in_the_css_fails_closed(tmp_path: Path, css: str) -> None:
+    with pytest.raises(ValueError, match=r"snapshot\.css"):
+        render(tmp_path, {}, css=css)
+
+
+@pytest.mark.parametrize(
+    "js",
+    [
+        'var a="<!--",b="<script>";',
+        'var a="<!--<SCRIPT/x>";',
+        'var a="<!--",b="<script\t>";',
+        'var a="<!--",b="<script ";',
+        'var a="<!--",b="<script\n";',
+    ],
+)
+def test_a_double_escaped_script_state_fails_closed(tmp_path: Path, js: str) -> None:
+    with pytest.raises(ValueError, match=r"snapshot\.js"):
+        render(tmp_path, {}, js=js)
+
+
+@pytest.mark.parametrize(
+    "js",
+    [
+        'var a="<!-- -->",b="<script>";',
+        'var a="<!--",b="<script>",c="-->";',
+        'var a="<script>",b="<!--";',
+        'var a="<!--",b="<scripts>";',
+    ],
+)
+def test_a_script_that_ends_outside_double_escape_is_inlined(tmp_path: Path, js: str) -> None:
+    assert f"<script>{js}</script></body>" in render(tmp_path, {}, js=js)
+
+
+def public_copy(tmp_path: Path) -> Path:
+    public = tmp_path / "public"
+    shutil.copytree(PUBLIC, public)
+    return public
+
+
+@pytest.mark.parametrize(
+    "linked",
+    [
+        "snapshot-assets/snapshot.js",
+        "snapshot-assets/snapshot.css",
+        "public/symbol.svg",
+        "public/fonts",
+        "public/fonts/Geist-Regular.woff2",
+    ],
+)
+def test_a_symlinked_asset_fails_closed(tmp_path: Path, linked: str) -> None:
+    directory, public = assets(tmp_path), public_copy(tmp_path)
+    target = tmp_path / "elsewhere"
+    (tmp_path / linked).rename(target)
+    (tmp_path / linked).symlink_to(target)
+
+    with pytest.raises(ValueError, match="link"):
+        page.render_html({}, assets_dir=directory, public_dir=public)
+
+
+def test_a_symlink_above_the_asset_roots_is_allowed(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    assets(real)
+    public_copy(real)
+    (tmp_path / "alias").symlink_to(real)
+
+    document = page.render_html(
+        {},
+        assets_dir=tmp_path / "alias" / "snapshot-assets",
+        public_dir=tmp_path / "alias" / "public",
+    )
+
+    assert f"<script>{JS}</script>" in document
+
+
+def test_a_directory_in_place_of_an_asset_fails_closed(tmp_path: Path) -> None:
+    directory = assets(tmp_path)
+    (directory / "snapshot.js").unlink()
+    (directory / "snapshot.js").mkdir()
+
+    with pytest.raises(ValueError, match=r"snapshot\.js"):
+        page.render_html({}, assets_dir=directory, public_dir=PUBLIC)
+
+
+@pytest.mark.parametrize(
+    ("payload", "title"),
+    [
+        ({"meta": None}, "Credit Snapshot"),
+        ({"meta": {"issuer": "   ", "asOf": "2026-09-30"}}, "Credit Snapshot"),
+        ({"meta": {"issuer": True}}, "Credit Snapshot"),
+        ({"meta": {"issuer": "Northbridge", "asOf": 20260930}}, "Northbridge · Credit Snapshot"),
+        ({"meta": {"issuer": "Northbridge", "asOf": " "}}, "Northbridge · Credit Snapshot"),
+    ],
+)
+def test_title_ignores_blank_or_non_text_values(
+    tmp_path: Path, payload: dict[str, Any], title: str
+) -> None:
+    assert f"<title>{title}</title>" in render(tmp_path, payload)
+
+
+@pytest.mark.parametrize("meta", ["bad", [], 0])
+def test_meta_that_is_not_an_object_fails_closed(tmp_path: Path, meta: object) -> None:
+    with pytest.raises(ValueError, match="meta"):
+        render(tmp_path, {"meta": meta})
+
+
+def test_a_payload_that_is_not_an_object_fails_closed(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="payload"):
+        page.render_html([], assets_dir=assets(tmp_path), public_dir=PUBLIC)  # type: ignore[arg-type]
+
+
+def test_a_lone_surrogate_fails_closed_in_both_entry_points(tmp_path: Path) -> None:
+    directory = assets(tmp_path)
+    payload = {"meta": {"issuer": "\ud800"}}
+
+    for build in (page.render_html, page.html_bytes):
+        with pytest.raises(UnicodeEncodeError):
+            build(payload, assets_dir=directory, public_dir=PUBLIC)
+
+
+def public_with_symbol(tmp_path: Path, svg: str) -> Path:
+    public = public_copy(tmp_path)
+    (public / "symbol.svg").write_text(svg, encoding="utf-8")
+    return public
+
+
+@pytest.mark.parametrize(
+    "svg",
+    [
+        "<html><svg/></html>",
+        "<!-- c --><svg/>",
+        "<svgx/>",
+        "<svg><script>alert(1)</script></svg>",
+        "<svg><SCRIPT/></svg>",
+        "<svg><foreignObject/></svg>",
+        '<svg><a href="JavaScript:alert(1)"/></svg>',
+        '<svg onload="alert(1)"/>',
+        "<svg><g ONCLICK ='x'/></svg>",
+    ],
+)
+def test_an_unsafe_symbol_fails_closed(tmp_path: Path, svg: str) -> None:
+    with pytest.raises(ValueError, match=r"symbol\.svg"):
+        page.render_html(
+            {}, assets_dir=assets(tmp_path), public_dir=public_with_symbol(tmp_path, svg)
+        )
+
+
+def test_symbol_may_open_with_a_declaration_and_is_recoloured_in_any_case(tmp_path: Path) -> None:
+    svg = (
+        '\n<?xml version="1.0" encoding="UTF-8"?>\n<svg version="1.1"><path fill="#0A0A0A"/></svg>'
+    )
+    document = page.render_html(
+        {}, assets_dir=assets(tmp_path), public_dir=public_with_symbol(tmp_path, svg)
+    )
+    found = re.search(r'href="data:image/svg\+xml;base64,([^"]+)"', document)
+    assert found is not None
+
+    assert base64.b64decode(found.group(1)).decode("utf-8") == svg.replace("#0A0A0A", "#1D4ED8")
+
+
+@pytest.mark.parametrize("directory", ["assets_dir", "public_dir"])
+def test_a_falsy_directory_is_not_replaced_by_the_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str
+) -> None:
+    class Empty(type(tmp_path)):  # type: ignore[misc]
+        def __bool__(self) -> bool:
+            return False
+
+    given = {"assets_dir": assets(tmp_path / "given"), "public_dir": PUBLIC}
+    given[directory] = Empty(given[directory])
+    monkeypatch.setattr(page, "default_project_root", lambda: tmp_path / "absent")
+
+    assert f"<script>{JS}</script>" in page.render_html({}, **given)
