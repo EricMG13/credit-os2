@@ -1566,7 +1566,7 @@ def test_the_stated_lead_rule_example_passes_the_lead_check() -> None:
         ("- Lead: Free cash flow was -€12mm.\n", "", "separate `Lead:"),
         (
             "Free cash flow was -€12mm.",
-            "Free cash flow was -€12mm and a long tail of extra words here now again and again today.",
+            "Free cash flow was -€12mm and a long tail of extra words here again and again too.",
             "one to 15 words",
         ),
     ],
