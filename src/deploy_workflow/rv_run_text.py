@@ -26,7 +26,7 @@ from deploy_workflow.sector_rv_refresh import HEADER_SEARCH_ROWS, LOANS_SHEET
 
 INDEX_SHEET = "index & sector rv"
 DESK_HEADERS = frozenset({"peer 3y dm", "peer basis", "dm vs peer", "dm vs peer (bp)", "rv signal"})
-_ADDRESS = re.compile(r"([A-Za-z]{1,3})([1-9][0-9]{0,6})")
+_ADDRESS = re.compile(r"([A-Za-z]{1,3})(0{0,6}[1-9][0-9]{0,6})")
 
 
 @dataclass(frozen=True)
