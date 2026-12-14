@@ -3,7 +3,7 @@
 import sqlite3
 from calendar import monthrange
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, timedelta
 from decimal import Decimal
@@ -206,10 +206,15 @@ def pinned_identities(
 
 
 def run_stores(layout: Layout, workspace: Row) -> Iterator[tuple[str, portfolios.Store]]:
-    folders = {record["folder"] for record in workspace["runs"].values()}
+    yield from run_stores_for_folders(layout, (row["folder"] for row in workspace["runs"].values()))
+
+
+def run_stores_for_folders(
+    layout: Layout, folders: Iterable[str]
+) -> Iterator[tuple[str, portfolios.Store]]:
     runs_root = reference_portfolio.standing_root(layout) / "runs"
     runs_root_ok: bool | None = None
-    for folder in filter(submissions._valid_run_id, sorted(folders)):
+    for folder in filter(submissions._valid_run_id, sorted(set(folders))):
         store = reference_portfolio.run_store(layout, folder)
         if store.root.parent == runs_root:
             if runs_root_ok is None:
