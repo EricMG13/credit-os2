@@ -139,7 +139,7 @@
             },
             {
               "line": 46,
-              "cells": ["MATERIAL", "0"]
+              "cells": ["MATERIAL", "1"]
             },
             {
               "line": 47,
@@ -204,7 +204,7 @@
       ]
     },
     {
-      "heading": "T5.3 - Register",
+      "heading": "T5.1 - Register",
       "level": 3,
       "line": 67,
       "blocks": [
@@ -222,25 +222,28 @@
       ]
     },
     {
-      "heading": "T5.1 - Register",
+      "heading": "T5.2 - Citation Audit Table",
       "level": 3,
       "line": 73,
       "blocks": [
         {
           "type": "table",
           "line": 75,
-          "headers": ["Item", "Value"],
+          "headers": ["Item", "Result"],
           "rows": [
             {
               "line": 77,
-              "cells": ["Observed", "Not supplied: nothing to report"]
+              "cells": [
+                "Citation review",
+                "Not supplied: the synthetic review contains no claim-by-claim citation audit."
+              ]
             }
           ]
         }
       ]
     },
     {
-      "heading": "T5.9 - Register",
+      "heading": "T5.3 - Register",
       "level": 3,
       "line": 79,
       "blocks": [
@@ -258,25 +261,172 @@
       ]
     },
     {
-      "heading": "Clearance verdict",
+      "heading": "T5.4 - Legal Audit Table",
       "level": 3,
       "line": 85,
       "blocks": [
         {
           "type": "table",
           "line": 87,
-          "headers": ["Item", "Value"],
+          "headers": [
+            "Severity",
+            "Module",
+            "Legal / Structural Claim",
+            "Required Legal Source",
+            "Evidence Gap",
+            "Required Fix",
+            "Legal Review Dependency"
+          ],
           "rows": [
             {
               "line": 89,
+              "cells": [
+                "Material",
+                "Legal & covenants",
+                "Acquisition debt capacity",
+                "Acquisition financing agreement",
+                "Acquisition financing terms are absent",
+                "Obtain the financing agreement",
+                "Debt capacity cannot be confirmed"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "T5.5 - Market Audit Table",
+      "level": 3,
+      "line": 91,
+      "blocks": [
+        {
+          "type": "table",
+          "line": 93,
+          "headers": ["Item", "Result"],
+          "rows": [
+            {
+              "line": 95,
+              "cells": [
+                "Market quote verification",
+                "Not supplied: the synthetic quotes have no independent market source for verification."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "T5.6 - Consistency Audit Table",
+      "level": 3,
+      "line": 97,
+      "blocks": [
+        {
+          "type": "table",
+          "line": 99,
+          "headers": ["Item", "Result"],
+          "rows": [
+            {
+              "line": 101,
+              "cells": [
+                "Cross-module comparison",
+                "Not supplied: the synthetic review does not record a comparison of figures or versions across handoffs."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "T5.7 - Committee-Readiness Audit Table",
+      "level": 3,
+      "line": 103,
+      "blocks": [
+        {
+          "type": "table",
+          "line": 105,
+          "headers": [
+            "Severity",
+            "Module",
+            "Issue Type",
+            "Description",
+            "Required Fix",
+            "Committee Impact"
+          ],
+          "rows": [
+            {
+              "line": 107,
+              "cells": [
+                "Material",
+                "Legal & covenants",
+                "Evidence gap",
+                "Acquisition financing terms are absent",
+                "Obtain the financing agreement",
+                "Clearance remains restricted for acquisition debt capacity"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "T5.8 - Handoff Audit Table",
+      "level": 3,
+      "line": 109,
+      "blocks": [
+        {
+          "type": "table",
+          "line": 111,
+          "headers": ["Item", "Result"],
+          "rows": [
+            {
+              "line": 113,
+              "cells": [
+                "Handoff trace audit",
+                "Not supplied: the synthetic review does not record an audit of handoff envelopes or evidence traces."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "T5.9 - Register",
+      "level": 3,
+      "line": 115,
+      "blocks": [
+        {
+          "type": "table",
+          "line": 117,
+          "headers": ["Item", "Value"],
+          "rows": [
+            {
+              "line": 119,
+              "cells": ["Observed", "Not supplied: nothing to report"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "Clearance verdict",
+      "level": 3,
+      "line": 121,
+      "blocks": [
+        {
+          "type": "table",
+          "line": 123,
+          "headers": ["Item", "Value"],
+          "rows": [
+            {
+              "line": 125,
               "cells": ["Status", "Restricted"]
             },
             {
-              "line": 90,
+              "line": 126,
               "cells": ["Scope", "Synthetic review only"]
             },
             {
-              "line": 91,
+              "line": 127,
               "cells": ["Not evaluated", "None"]
             }
           ]
@@ -286,15 +436,15 @@
     {
       "heading": "Gaps register",
       "level": 3,
-      "line": 93,
+      "line": 129,
       "blocks": [
         {
           "type": "table",
-          "line": 95,
+          "line": 131,
           "headers": ["Gap", "Why it matters", "Affected modules", "Severity", "Action"],
           "rows": [
             {
-              "line": 97,
+              "line": 133,
               "cells": [
                 "Hedge terms are summarised",
                 "Rate exposure may be misstated",
@@ -304,7 +454,7 @@
               ]
             },
             {
-              "line": 98,
+              "line": 134,
               "cells": [
                 "Acquisition financing terms are absent",
                 "Debt capacity cannot be confirmed",
@@ -320,19 +470,19 @@
     {
       "heading": "Calculations",
       "level": 2,
-      "line": 100,
+      "line": 136,
       "blocks": [
         {
           "type": "table",
-          "line": 102,
+          "line": 138,
           "headers": ["Item", "Value"],
           "rows": [
             {
-              "line": 104,
+              "line": 140,
               "cells": ["Cover", "3.1x"]
             },
             {
-              "line": 105,
+              "line": 141,
               "cells": ["Refinancing", "USD 1,250 million"]
             }
           ]
@@ -342,12 +492,12 @@
     {
       "heading": "Gaps",
       "level": 2,
-      "line": 107,
+      "line": 143,
       "blocks": [
         {
           "type": "text",
-          "line": 109,
-          "end": 109,
+          "line": 145,
+          "end": 145,
           "text": "None."
         }
       ]
@@ -355,12 +505,12 @@
     {
       "heading": "Next module",
       "level": 2,
-      "line": 111,
+      "line": 147,
       "blocks": [
         {
           "type": "text",
-          "line": 113,
-          "end": 113,
+          "line": 149,
+          "end": 149,
           "text": "None."
         }
       ]
