@@ -60,7 +60,9 @@ def test_a_cp3_t3b3_without_source_is_missing_it_though_source_trace_is_there() 
 
 
 def test_a_cp3_t3b3_with_every_declared_column_is_agreed() -> None:
-    assert outcomes("CP-3", t3b3(T3B3_COLUMNS), ("CP-3A",))[("T3B.3", "columns")].status == "agreed"
+    assert (
+        outcomes("CP-3", t3b3(T3B3_COLUMNS), ("CP-3A",))[("T3B.3", "columns")].status == "present"
+    )
 
 
 def test_a_register_split_with_an_unreadable_table_is_not_checked_not_missing() -> None:

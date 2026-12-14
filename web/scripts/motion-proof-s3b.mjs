@@ -213,7 +213,7 @@ async function sampleHeight(trigger, id) {
   }, id);
 }
 
-export function assertHeightEnvelope(frames, before, after, initialStyleHeight) {
+export function assertReportHeightEnvelope(frames, before, after, initialStyleHeight) {
   const intermediate = frames.filter(
     ({ height }) =>
       height > Math.min(before, after) + 0.5 && height < Math.max(before, after) - 0.5,
@@ -283,7 +283,7 @@ async function checkToggle(trigger, panel, id, open, reduced) {
       "Reduced height changes in one frame",
     );
   } else {
-    assertHeightEnvelope(frames, before, after, initialStyleHeight);
+    assertReportHeightEnvelope(frames, before, after, initialStyleHeight);
   }
   return result.frames;
 }
