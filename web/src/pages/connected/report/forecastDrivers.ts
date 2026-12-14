@@ -56,6 +56,27 @@ export function recordedValues(raw: unknown): Recorded[] | null {
   return recorded.map((text) => (blank(text) ? null : text));
 }
 
+/**
+ * The first-year cash interest the downside increase is applied to: one scalar, trimmed. A string
+ * or a finite number (0 is a figure); blank, a values list, an object or a boolean is not stated.
+ */
+export function recordedBase(raw: unknown): string | null {
+  const text =
+    typeof raw === "string"
+      ? raw.trim()
+      : typeof raw === "number" && Number.isFinite(raw)
+        ? String(raw)
+        : "";
+  return text === "" ? null : text;
+}
+
+/** The downside shock as recorded, its base cleaned to what `recordedBase` reads (or left out). */
+function shockRecord(document: Record<string, unknown>) {
+  const { [FIRST_YEAR_ONLY]: raw, ...rest } = record(document[SHOCK]);
+  const base = recordedBase(raw);
+  return base === null ? rest : { ...rest, [FIRST_YEAR_ONLY]: base };
+}
+
 /** A number written with an exponent as the same number in plain decimals, digit for digit. */
 export function plainDecimal(text: string) {
   const parts = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/u.exec(text.trim());
@@ -171,7 +192,7 @@ export function driverTable(document: Record<string, unknown>, shockName = "Down
     const year = record(entry).year;
     return typeof year === "number" ? String(year) : word(year);
   });
-  const shock = record(document[SHOCK]);
+  const shock = shockRecord(document);
   const states = (group: string) =>
     Object.values(record(document[group])).some((raw) => recordedValues(raw) !== null);
   const groups = DRIVER_GROUPS.filter(([key], at) => at === 0 || states(key)).map(
@@ -190,7 +211,7 @@ export function driverTable(document: Record<string, unknown>, shockName = "Down
     ...shockKeys.map((key) => ({ key, isShock: true })),
   ].map(({ key, isShock }) => {
     const values = cases.map(({ key: group, shock: inShock }) =>
-      inShock === isShock ? recordedValues(record(document[group])[key]) : null,
+      inShock === isShock ? recordedValues((inShock ? shock : record(document[group]))[key]) : null,
     );
     const base = isShock ? null : (values[0] ?? null);
     const cells = values.map((recorded, at): DriverCell => {
@@ -303,7 +324,7 @@ export function planningGrid(
   const sources = PLANNING.map(({ key, ...item }) => ({
     ...item,
     key,
-    drivers: record(document[key]),
+    drivers: key === SHOCK ? shockRecord(document) : record(document[key]),
   })).filter(({ case: name, shock, drivers }) => {
     if (!Object.values(drivers).some((raw) => recordedValues(raw) !== null)) return false;
     if (selection !== "downside" || name !== "downside" || downside === undefined) return true;
@@ -315,7 +336,6 @@ export function planningGrid(
     ({ case: name }) => name === "base" || selection === "all" || name === selection,
   );
   const unit = amountUnit(document);
-  const firstYear = years.findIndex(({ label }) => label !== null);
   const rows = [
     ...new Set(
       visible.flatMap(({ drivers, shock }) =>
@@ -362,7 +382,7 @@ export function planningGrid(
             base: displayDriver(value, displayUnit),
             changes: compare.flatMap((item) => {
               const other =
-                key === FIRST_YEAR_ONLY && index !== firstYear
+                shock && key === FIRST_YEAR_ONLY && index !== 0
                   ? null
                   : planningValue(item.drivers[key], index);
               return !shock && compareOne(value, other) === "same"

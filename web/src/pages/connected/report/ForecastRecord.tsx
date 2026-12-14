@@ -25,7 +25,7 @@ import {
 } from "../visuals/forecastWritten";
 import { isForecastPeriod } from "../visuals/scenarioPeriods";
 import { unitLabel, writtenUnit } from "../moneyUnits";
-import { amountUnit, recordedValues } from "./forecastDrivers";
+import { amountUnit, recordedBase } from "./forecastDrivers";
 import { items, record, stringsIn, word } from "../visuals/visualData";
 import type { PublishedTraceContext } from "./PublishedTrace";
 
@@ -502,11 +502,7 @@ export function RecordedForecastAssumptions({
       })),
   );
   const shock = record(document.downside_shock);
-  const rawBase = shock.rate_increase_base;
-  const base =
-    typeof rawBase === "string" || typeof rawBase === "number"
-      ? (recordedValues(rawBase)?.[0] ?? null)
-      : null;
+  const base = recordedBase(shock.rate_increase_base);
   const facilities = items(document.facilities);
   const amountUnits = recordedAmountUnits(document);
   return (

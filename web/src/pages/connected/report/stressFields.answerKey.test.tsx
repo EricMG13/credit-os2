@@ -5,8 +5,9 @@ import { Downside, downsideView } from "./Downside";
 import { AssumptionsByCase } from "./ForecastAssumptions";
 import { ForecastPlanningGrid } from "./ForecastPlanningGrid";
 import { driverTable, planningGrid } from "./forecastDrivers";
-import { downsidePanels } from "./overview/stressData";
-import { entry as moduleEntry, section, table } from "./overview/rows.fixture";
+import { StressRow } from "./overview/StressRow";
+import { downsideNotes, downsidePanels } from "./overview/stressData";
+import { entry as moduleEntry, rowProps, section, table } from "./overview/rows.fixture";
 
 afterEach(cleanup);
 
@@ -82,6 +83,21 @@ describe("Downside page (A)", () => {
     );
   });
 
+  it("A1 draws the clause as its own third line", () => {
+    const tile = (() => {
+      drawnAssumptions(downsideEntry("0.20", "0.40", "0.30"));
+      const region = screen.getByRole("region", { name: "Downside scenarios" });
+      return within(within(region).getByRole("row", { name: /^Assumptions/ }));
+    })();
+    const cell = tile.getAllByRole("cell")[1];
+    const lines = [...(cell?.children ?? [])].map(({ textContent }) => textContent);
+    expect(lines).toEqual([
+      "EBITDA decline 20.0%",
+      "Cash-interest increase 40.0%",
+      "of which already scheduled 30.0%",
+    ]);
+  });
+
   it("A2 reads a share written with its percent", () => {
     expect(drawnAssumptions(downsideEntry("0.20", "0.40", "0.30 (30%)"))[1]).toBe(
       STRESS("of which already scheduled 30.0%"),
@@ -100,6 +116,18 @@ describe("Downside page (A)", () => {
       expect(drawnAssumptions(downsideEntry("0.20", "0.40", cell))[1]).toBe(
         STRESS("of which already scheduled: not stated"),
       );
+    },
+  );
+
+  it.each(["Downside", "Sensitivity"])(
+    "A4 says not stated with a Designation column on a %s row",
+    (designation) => {
+      const entry = downsideEntry("0.20", "0.40", "");
+      const first = entry.sections[0]?.blocks[0];
+      if (first?.type !== "table") throw new Error("no table");
+      first.headers.splice(2, 0, "Designation");
+      first.rows.forEach((row, at) => row.cells.splice(2, 0, at === 0 ? "Control" : designation));
+      expect(drawnAssumptions(entry)[1]).toBe(STRESS("of which already scheduled: not stated"));
     },
   );
 
@@ -163,6 +191,16 @@ describe("Stress note (B)", () => {
   it("B1 adds the scheduled part", () => {
     expect(stressLine("0.30")).toBe(sentence(", of which already scheduled 30%"));
   });
+  it("B1 draws the same sentence in the Overview tile and the Forecast notes", () => {
+    const entry = downsideEntry("0.20", "0.40", "0.30");
+    render(<StressRow {...rowProps([entry])} />);
+    const tile = screen.getByRole("region", { name: "Downside scenarios" });
+    expect(
+      within(tile).getByText(sentence(", of which already scheduled 30%")),
+    ).toBeInTheDocument();
+    const notes = (downsideNotes(entry) ?? []).map(({ lead, text }) => `${lead}${text}`);
+    expect(notes).toContain(sentence(", of which already scheduled 30%"));
+  });
   it("B2 leaves the sentence as it was without the column", () => {
     expect(stressLine()).toBe(sentence(""));
   });
@@ -211,6 +249,10 @@ describe("Forecast grid (C)", () => {
     expect(row).not.toBeNull();
     if (!row) return;
     expect(cellTexts(row).slice(0, 3)).toEqual(["$36m", "–", "–"]);
+    const written = planningGrid(document, "downside")
+      .groups.flatMap(({ rows }) => rows)
+      .find(({ name }) => name === BASE_ROW);
+    expect(written?.inputs).toContainEqual(["downside_shock", "rate_increase_base"]);
     const dividends = within(
       screen.getByRole("region", { name: "Assumptions by case table" }),
     ).getByRole("row", { name: /^Dividends/ });
@@ -235,6 +277,10 @@ describe("Forecast grid (C)", () => {
     expect(found?.name).toBe(BASE_ROW);
     expect(found?.unit).toBe("USD millions");
     expect(found?.cells.map(({ text }) => text)).toContain("36.00");
+    const shockAt = rows.length ? driverTable(withBase("36.00")).cases.length - 1 : -1;
+    expect(found?.cells.map(({ text }) => text)).toEqual(
+      found?.cells.map((_, at) => (at === shockAt ? "36.00" : "–")),
+    );
   });
 
   it("C4 leaves the fraction increase at 7.7% in every year", () => {
@@ -296,6 +342,7 @@ describe("Recorded downside shock (D)", () => {
         .groups.flatMap(({ rows }) => rows)
         .some(({ name }) => name === BASE_ROW),
     ).toBe(false);
+    expect(driverTable(document).rows.some(({ key }) => key === "rate_increase_base")).toBe(false);
     const region = recordedShock(document);
     expect(entries(region).map(([label]) => label)).toEqual([
       "EBITDA decline",
@@ -320,8 +367,57 @@ describe("Recorded downside shock (D)", () => {
     expect(entries(region)[2]).toEqual([BASE_ROW, "36000 USD thousands"]);
   });
 
+  it("D5 states the thousands unit after a number written as a number", () => {
+    const region = recordedShock(
+      inputs({ ebitda_decline: "0.20", rate_increase_base: 36000 }, 1000),
+    );
+    expect(entries(region)[2]).toEqual([BASE_ROW, "36000 USD thousands"]);
+  });
+
   it("D6 sends a value carrying a reference to Evidence, with no unit", () => {
     const region = recordedShock(withBase("36.00 (CP-1, p. 2)"));
     expect(entries(region)[2]).toEqual([BASE_ROW, "See Evidence."]);
+  });
+});
+
+describe("Fix round 1 (F1-F3)", () => {
+  const baseRows = (document: Record<string, unknown>) =>
+    planningGrid(document, "downside")
+      .groups.flatMap(({ rows }) => rows)
+      .filter(({ name }) => name === BASE_ROW);
+  const withYears = (years: unknown[]) => ({ ...withBase("36.00"), years });
+  const yearObject = (year: unknown) => ({ year, start: "2026-04-01", end: "2027-03-31" });
+
+  it.each([
+    [[yearObject("bad"), yearObject(2027), yearObject(2028)]],
+    [[yearObject(2026), yearObject(2026), yearObject(2028)]],
+  ])("F1 draws the base in no column when the first year is unreadable (%j)", (years) => {
+    const [row] = baseRows(withYears(years));
+    expect(row?.cells).toHaveLength(years.length);
+    const texts = row?.cells.flatMap(({ base, changes }) => [base, ...changes.map((c) => c.text)]);
+    expect(texts?.length).toBeGreaterThan(0);
+    expect(texts?.every((text) => text === "–")).toBe(true);
+  });
+
+  it.each([[{ values: ["36.00"] }], [{ values: [null, "36.00"] }], [{}], [[]], [true]])(
+    "F2 draws nothing for a base of %j",
+    (value) => {
+      const document = withBase(value);
+      expect(baseRows(document)).toHaveLength(0);
+      expect(driverTable(document).rows.some(({ key }) => key === "rate_increase_base")).toBe(
+        false,
+      );
+      expect(entries(recordedShock(document))).toHaveLength(2);
+    },
+  );
+
+  it("F3 reads a padded base as its trimmed figure", () => {
+    const document = withBase(" 36.00 ");
+    const [row] = baseRows(document);
+    expect(row?.cells[0]?.changes.map(({ text }) => text)).toEqual(["$36m"]);
+    const found = driverTable(document).rows.find(({ key }) => key === "rate_increase_base");
+    expect(found?.cells.map(({ text }) => text)).toContain("36.00");
+    cleanup();
+    expect(entries(recordedShock(document))[2]).toEqual([BASE_ROW, "$36.00m"]);
   });
 });
