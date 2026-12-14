@@ -122,6 +122,9 @@ def _visible_scope(
     if folder is not None:
         visible["reportFolder"] = folder
     workspace = visible["workspace"]
+    if folder is None and "inputs" in workspace:
+        # The legacy publication can retain inputs for runs removed by admission.
+        workspace["inputs"] = sources.inputs_for_runs(workspace, workspace["runs"])
     for key, record in workspace["runs"].items():
         record.update(_report_metadata(workspace, record, key))
         if not record["publicationVerified"]:
@@ -185,7 +188,9 @@ def _run_publication(
     flt = admission.admitted_filter(layout)
     folder = unquote(encoded_folder)
     if not _valid_report_folder(folder) or flt.is_hidden(folder):
-        raise http_base.refuse(404, missing or "unknown report")
+        if missing is not None:
+            raise http_base.refuse(404, missing)
+        return None
     with _publication_db(library_dir) as db:
         snapshot = sources.db_run(db, folder)
     if snapshot is None and missing is not None:

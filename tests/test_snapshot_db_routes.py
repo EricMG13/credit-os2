@@ -20,7 +20,7 @@ from deploy_workflow import http_base
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
-from react_frontend import _connected_reply, _library_issuers, admission
+from react_frontend import _connected_reply, _library_issuers, admission, sources
 
 CASE = replace(cs.CASES["full"], model_history=True)
 CURRENT = CASE.run_id
@@ -209,15 +209,20 @@ class Publication:
         sha = hashlib.sha256(self.source).hexdigest()
         return f"/connected/sources/{quote(folder, safe='')}/{sha}/{cs.RV_NAME}"
 
-    def publish_db(self, *, missing_history: bool = False) -> None:
+    def publish_db(self, *, missing_history: bool = False, nested_built_at: bool = True) -> None:
         catalogue = self.snapshot["catalogue"]
         workspace = self.snapshot["workspace"]
         activity = self.snapshot["activity"]
+        catalogue_meta = {
+            k: v for k, v in catalogue.items() if k not in {"real", "sources", "built_at"}
+        }
+        if nested_built_at:
+            catalogue_meta["built_at"] = catalogue["built_at"]
         meta = {
-            "catalogue": {k: v for k, v in catalogue.items() if k not in {"real", "sources"}},
+            "catalogue": catalogue_meta,
             "catalogue_sources": catalogue["sources"],
             "workspace_issues": workspace["issues"],
-            **{k: workspace[k] for k in ("inputs", "models", "pins", "visuals")},
+            **{k: workspace[k] for k in ("models", "pins", "visuals")},
             **activity,
         }
         writes = [
@@ -226,7 +231,12 @@ class Publication:
         ]
         with closing(library_store.open_db(self.library, create=True)) as db:
             library_store.rebuild_atomic(
-                db, runs=writes, meta_updates={f"{k}_json": json.dumps(v) for k, v in meta.items()}
+                db,
+                runs=writes,
+                meta_updates={
+                    "catalogue_built_at": catalogue["built_at"],
+                    **{f"{k}_json": json.dumps(v) for k, v in meta.items()},
+                },
             )
 
 
@@ -300,12 +310,18 @@ def test_routes_match_legacy_with_bounded_payload_reads(
     assert all(status == 200 for status, _, _ in legacy)
     workspace = legacy[0][1]["workspace"]
     assert set(workspace["runs"]) == {_key(CURRENT), _key(PRIOR), _key(HISTORY)}
+    assert set(workspace["inputs"]) == {f"{CURRENT}/context", f"{PRIOR}/context"}
     assert workspace["runs"][_key(HISTORY)]["history"] == HISTORY_ANSWER
     assert [model["id"] for model in workspace["models"]] == ["current", "prior", "source"]
     assert legacy[1][1] == published.source
     assert legacy[3][1] == published.artifact
     assert load_workbook(io.BytesIO(legacy[4][1])).sheetnames == list(cs.SHEETS)
     assert legacy[-2][1] == {"basis": None}
+    assert set(legacy_unscoped[1]["workspace"]["inputs"]) == {
+        f"{run['folder']}/context"
+        for run in published.snapshot["workspace"]["runs"].values()
+        if run["folder"] != HIDDEN
+    }
     listed = legacy[-1][1]["reports"]
     assert [row["id"] for row in listed][:2] == ["a-first", "a-second"]
     assert {row["id"]: row for row in listed}[PRIOR]["not_assessable"] == ["CP-1"]
@@ -317,6 +333,8 @@ def test_routes_match_legacy_with_bounded_payload_reads(
     payloads: list[str] = []
     read_payload = library_store.get_run_payload
     open_db = library_store.open_db
+    read_pins = sources._pins
+    workflows: list[str] = []
 
     def counted(db: sqlite3.Connection, folder: str) -> dict[str, Any] | None:
         payloads.append(folder)
@@ -326,8 +344,15 @@ def test_routes_match_legacy_with_bounded_payload_reads(
         assert options.get("read_only") is True
         return open_db(folder, **options)
 
+    def counted_pins(root: Path, folder: str) -> dict[str, Any]:
+        workflows.append(folder)
+        return read_pins(root, folder)
+
     monkeypatch.setattr(library_store, "get_run_payload", counted)
     monkeypatch.setattr(library_store, "open_db", read_only)
+    monkeypatch.setattr(sources, "_pins", counted_pins)
+    assert _get(layout, paths[0]) == legacy[0]
+    assert workflows == [CURRENT, PRIOR]
     expected = [[CURRENT, PRIOR], *([[CURRENT]] * 5), [], [], []]
     for path, old, reads in zip(paths, legacy, expected, strict=True):
         payloads.clear()
@@ -353,10 +378,17 @@ def test_state_admission_refuses_scoped_routes(
         layout.state.rename(displaced)
         layout.state.symlink_to(displaced, target_is_directory=True)
         folder = CURRENT
+    portfolio_path = f"/connected/portfolio/{folder}"
+    expected = (200, {"basis": None}, {"Cache-Control": "no-store"})
+    assert _get(layout, portfolio_path) == expected
     published.publish_db()
     monkeypatch.setattr(admission, "published", _forbid_legacy)
+    with monkeypatch.context() as patch:
+        patch.setattr(library_store, "get_run_payload", _forbid_legacy)
+        assert _get(layout, portfolio_path) == expected
     for path in _paths(published, folder):
-        assert _get(layout, path)[0] == 404, path
+        if path != portfolio_path:
+            assert _get(layout, path)[0] == 404, path
     listed = _get(layout, "/connected/reports")[1]["reports"]
     assert folder not in {row["id"] for row in listed}
     if state == "linked":
@@ -375,7 +407,7 @@ def test_history_without_precomputed_summary_keeps_legacy_fields(
 ) -> None:
     path = f"/connected/snapshot?run={CURRENT}"
     expected = _get(published.layout, path)
-    published.publish_db(missing_history=True)
+    published.publish_db(missing_history=True, nested_built_at=False)
     monkeypatch.setattr(admission, "published", _forbid_legacy)
     assert _get(published.layout, path) == expected
 

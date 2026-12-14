@@ -9,7 +9,7 @@ import logging
 import re
 import sqlite3
 import zlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -341,6 +341,14 @@ def scoped(snapshot: dict[str, Any], folder: str) -> dict[str, Any] | None:
     return _scoped_snapshot(snapshot, related, full_keys, issuer)
 
 
+def inputs_for_runs(workspace: dict[str, Any], run_keys: Collection[str]) -> dict[str, Any]:
+    return {
+        key: record
+        for key, record in workspace.get("inputs", {}).items()
+        if record.get("run") in run_keys
+    }
+
+
 def _scoped_snapshot(
     snapshot: dict[str, Any],
     related: dict[str, Any],
@@ -375,6 +383,7 @@ def _scoped_snapshot(
                 for run_key, run in related.items()
             },
             "outputs": outputs,
+            "inputs": inputs_for_runs(workspace, full_keys),
             "handoffs": {
                 digest: value
                 for digest, value in workspace.get("handoffs", {}).items()
@@ -439,6 +448,8 @@ def _db_snapshot(
 ) -> dict[str, Any]:
     issues = json.loads(meta["issues_json"])
     catalogue_meta = json.loads(meta.get("catalogue_meta_json", meta.get("catalogue_json", "{}")))
+    if (built_at := meta.get("catalogue_built_at")) is not None:
+        catalogue_meta.setdefault("built_at", built_at)
     order_catalogue(catalogue)
     snapshot = {
         "catalogue": {
@@ -456,9 +467,7 @@ def _db_snapshot(
             "handoffs": {
                 key: value for item in payloads for key, value in item["handoffs"].items()
             },
-            "inputs": json.loads(meta["inputs_json"])
-            if "inputs_json" in meta
-            else {key: value for item in payloads for key, value in item["inputs"].items()},
+            "inputs": {key: value for item in payloads for key, value in item["inputs"].items()},
             "pins": json.loads(meta["pins_json"]),
             "models": [
                 model
@@ -702,7 +711,8 @@ def enrich(snapshot: dict[str, Any], root: Path) -> dict[str, Any]:
                 chip.pop("href", None)
                 chip.pop("pageHref", None)
     for key, record in result["workspace"]["runs"].items():
-        _refresh(result, key, record, root)
+        if "modules" in record or "evidence" in record:
+            _refresh(result, key, record, root)
     return result
 
 
