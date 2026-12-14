@@ -25,7 +25,6 @@ SOURCES_ISSUE = "List each issuer source relied on with its exact name and sha25
 LOAN = "Synthetic term loan"
 LOAN_FIGURES = "Bid 99.25 points; YTM 6.08%; 3Y DM 260 bp"
 LOAN_REASON = "The quoted currency and margin agree with no instrument in the filed debt."
-ALL_ISSUER = ("Synthetic secured notes", "Synthetic unsecured notes", LOAN)
 
 
 @pytest.fixture(scope="module")
@@ -45,6 +44,15 @@ def test_only_cp_2h_cp_3d_and_cp_6_are_told_once(widest):
 
 def test_the_rule_names_what_went_wrong():
     flat = " ".join(UNCONFIRMED_QUOTE_RULE.split())
+    assert "identify exactly one of the issuer's own instruments" in flat
+    assert (
+        "A name alone, bare terms such as maturity, or terms that fit more than one "
+        "instrument do not confirm it." in flat
+    )
+    assert (
+        "Where Security selection is supplied and confirms or rejects the quote, its "
+        "finding decides." in flat
+    )
     assert "Treat an unconfirmed quote as not supplied for the issuer" in flat
     assert "supports no figure, rating, comparison, label or conclusion" in flat
     assert "in any sentence, table, chart or calculation" in flat
@@ -268,37 +276,23 @@ def test_cp_3d_all_issuer_quotes_unconfirmed_keeps_the_filed_instruments(widest)
     _accepted(widest, "CP-3D", _cp3d_all_unconfirmed, [SOURCES_ISSUE])
 
 
-def _cp2h(text: str, *, leave: bool) -> str:
+def _cp2h(text: str) -> str:
     loan = "Term Loan B"
     reached = {}
-    if leave:
-        text, reached["T2R.1"] = _edit(
-            text,
-            "### T2R.1 - Rating register",
-            lambda r: None if r["Issuer/instrument"] == loan else r,
-        )
-    else:
-        text, reached["T2R.1"] = _edit(
-            text,
-            "### T2R.1 - Rating register",
-            lambda r: _gap(r, ("Rating",)) if r["Issuer/instrument"] == loan else r,
-        )
-
-    def coverage(row: Row) -> Row | None:
-        if loan not in row["Field"]:
-            return row
-        if leave:
-            return None
-        return _gap(row, ("Value",)) if row["Field"].startswith("rating (") else row
-
-    text, reached["Coverage data"] = _edit(text, "### Coverage data", coverage)
+    text, reached["T2R.1"] = _edit(
+        text,
+        "### T2R.1 - Rating register",
+        lambda r: None if r["Issuer/instrument"] == loan else r,
+    )
+    text, reached["Coverage data"] = _edit(
+        text, "### Coverage data", lambda r: None if loan in r["Field"] else r
+    )
     assert all(n > 0 for n in reached.values()), reached
-    return _add_table(text, (("Term Loan B rating", "B1", LOAN_REASON),))
+    return _add_table(text, (("Term Loan B rating", "B1", LOAN_REASON),), "###")
 
 
-@pytest.mark.parametrize("leave", [False, True], ids=["fields-gapped", "fields-left"])
-def test_cp_2h_instrument_rating_from_an_unconfirmed_quote_is_gapped_and_listed(widest, leave):
-    _accepted(widest, "CP-2H", lambda t: _cp2h(t, leave=leave), [SOURCES_ISSUE])
+def test_cp_2h_instrument_rating_from_an_unconfirmed_quote_is_left_out_and_listed(widest):
+    _accepted(widest, "CP-2H", _cp2h, [SOURCES_ISSUE])
 
 
 def test_cp_6_accepts_the_added_table_at_its_registers_level(widest):

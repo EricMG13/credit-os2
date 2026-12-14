@@ -81,10 +81,13 @@ MARKET_YIELD_RULE = (
 UNCONFIRMED_QUOTE_MODULES = frozenset({"CP-2H", "CP-3D", "CP-6"})
 UNCONFIRMED_QUOTE_RULE = (
     "Unconfirmed quote contract R08 v1. A market quote is confirmed for an issuer instrument "
-    "only when every term it states (currency, size, margin or coupon, maturity) agrees with "
-    "one instrument in the issuer's supplied debt documents, or those documents explain the "
-    "difference. A name alone neither confirms nor rejects it. Judge each quote on its own. "
-    "Where Security selection is supplied, its finding on that quote decides. Treat an "
+    "only when the terms it states (a unique identifier, or enough of issuing entity, type or "
+    "seniority, currency, size, margin or coupon, and maturity) identify exactly one of the "
+    "issuer's own instruments in the supplied filings or debt documents, and those documents "
+    "explain any substantive difference. A shorthand name or trivial clerical slip does not "
+    "reject it. A name alone, bare terms such as maturity, or terms that fit more than one "
+    "instrument do not confirm it. Judge each quote on its own. Where Security selection is "
+    "supplied and confirms or rejects the quote, its finding decides. Treat an "
     "unconfirmed quote as not supplied for the issuer: it supports no figure, rating, "
     "comparison, label or conclusion about the issuer in any sentence, table, chart or "
     "calculation, and calling it indicative does not change that. Write `Not supplied: "
