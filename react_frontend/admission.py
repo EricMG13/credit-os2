@@ -6,10 +6,13 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, get_args
 
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -27,6 +30,158 @@ EXPORT_KEYS = ("catalogue", "workspace", "activity", "chips")
 # not show every change (a rewrite in place under a restored time, a write through a mapping).
 _kept: tuple[str, dict[str, Any]] | None = None
 _kept_chip_index: tuple[Mapping[str, Any], Mapping[str, Mapping[str, Any]]] | None = None
+
+type _StatToken = tuple[int, int, int, int, int]
+type _CachedRecord = tuple[_StatToken | None, runs.Status | None, str | None]
+
+_ADMISSION_LOCK = threading.Lock()
+_ADMISSION_CACHE_SIZE = 64
+_admission_cache: OrderedDict[str, dict[str, _CachedRecord]] = OrderedDict()
+
+
+@dataclass(frozen=True)
+class AdmissionFilter:
+    unfinished: frozenset[str]
+    unreadable_stems: frozenset[str]
+    digest: str
+    state_blocked: bool = False
+
+    def is_hidden(self, folder: object) -> bool:
+        return self.state_blocked or (
+            isinstance(folder, str)
+            and (folder in self.unfinished or runs.name_key(folder) in self.unreadable_stems)
+        )
+
+
+def clear_admission_cache() -> None:
+    """Discard the cached stat tokens and parsed scheduler statuses."""
+    with _ADMISSION_LOCK:
+        _admission_cache.clear()
+
+
+def _stat_token(info: os.stat_result) -> _StatToken:
+    return info.st_mode, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _is_link(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _state_token(layout: Layout) -> _StatToken:
+    # Check top down so the state path is never intentionally resolved through a link.
+    for path in (layout.root, layout.engine, layout.state):
+        info = path.lstat()
+        if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+            raise OSError(f"{path.name} is not a plain directory")
+    return _stat_token(info)
+
+
+def _record_tokens(state: Path) -> dict[str, _StatToken]:
+    tokens: dict[str, _StatToken] = {}
+    with os.scandir(state) as entries:
+        for entry in entries:
+            name = entry.name
+            if not name.endswith(".json") or name == runs._REGISTRY or name.startswith("."):
+                continue
+            info = entry.stat(follow_symlinks=False)
+            if os.name == "nt":
+                # Windows DirEntry.stat can omit the file index needed to detect replacement.
+                info = (state / name).lstat()
+            if _is_link(info):
+                raise OSError(f"{name} is a linked scheduler record")
+            tokens[name] = _stat_token(info)
+    return tokens
+
+
+def _decode_record(raw: bytes) -> runs.Record:
+    # Follow runs._load's record schema using bytes from the guarded file descriptor.
+    data = json.loads(raw.decode("utf-8"))
+    for field in ("files", "modules", "retained_modules"):
+        data[field] = runs._names(data.get(field, []))
+    data["preset_modules"] = runs._optional_names(data.get("preset_modules"))
+    data["approved_summary_limits"] = runs.approved_summary_limits(
+        data.get("approved_summary_limits")
+    )
+    record = runs.Record(**data)
+    runs._typed(record)
+    if record.account_id is not None and (
+        type(record.account_id) is not int or record.account_id < 1
+    ):
+        raise ValueError("account_id must be a positive integer")
+    if record.status not in get_args(runs.Status):
+        raise ValueError("unknown scheduler status")
+    return record
+
+
+def _refresh_record(path: Path, token: _StatToken, previous: _CachedRecord | None) -> _CachedRecord:
+    if previous is not None and previous[0] == token:
+        return previous
+    if not stat.S_ISREG(token[0]):
+        return token, None, None
+    try:
+        reader = _open_regular_reader(path)
+        if reader is None:
+            raise OSError("scheduler record could not be opened")
+        with reader:
+            raw = reader.read()
+            if _stat_token(os.fstat(reader.fileno())) != token:
+                raise OSError("scheduler record changed during scan")
+        record = _decode_record(raw)
+    except OSError as error:
+        _LOG.debug("scheduler record %s withheld: %s", path.name, error)
+        # A transient read error must be retried even if the file metadata stays the same.
+        return None, None, None
+    except (ValueError, TypeError, AttributeError, RecursionError) as error:
+        _LOG.debug("scheduler record %s unreadable (%s)", path.name, type(error).__name__)
+        return token, None, None
+    return token, record.status, record.id
+
+
+def _admission_result(records: Mapping[str, _CachedRecord]) -> AdmissionFilter:
+    unfinished = frozenset(
+        record_id
+        for _, status, record_id in records.values()
+        if record_id is not None and status != "finished"
+    )
+    unreadable = frozenset(
+        runs.name_key(Path(name).stem) for name, (_, status, _) in records.items() if status is None
+    )
+    encoded = json.dumps((sorted(unfinished), sorted(unreadable), False), separators=(",", ":"))
+    return AdmissionFilter(unfinished, unreadable, hashlib.sha256(encoded.encode()).hexdigest())
+
+
+_EMPTY_ADMISSION = _admission_result({})
+_BLOCKED_ADMISSION = AdmissionFilter(frozenset(), frozenset(), "state-blocked", state_blocked=True)
+
+
+def admitted_filter(layout: Layout) -> AdmissionFilter:
+    """Scan scheduler metadata and reopen only new or changed run records."""
+    state = layout.state
+    with _ADMISSION_LOCK:
+        try:
+            try:
+                before = _state_token(layout)
+            except FileNotFoundError:
+                _admission_cache.pop(str(state.resolve()), None)
+                return _EMPTY_ADMISSION
+            key = str(state.resolve())
+            previous = _admission_cache.get(key, {})
+            current = {
+                name: _refresh_record(state / name, token, previous.get(name))
+                for name, token in _record_tokens(state).items()
+            }
+            if _state_token(layout) != before:
+                raise OSError("scheduler state directory changed during scan")
+        except OSError as error:
+            _LOG.debug("scheduler state blocked: %s", error)
+            return _BLOCKED_ADMISSION
+        _admission_cache[key] = current
+        _admission_cache.move_to_end(key)
+        if len(_admission_cache) > _ADMISSION_CACHE_SIZE:
+            _admission_cache.popitem(last=False)
+        return _admission_result(current)
 
 
 def _invalid_json(constant: str) -> None:
@@ -160,23 +315,12 @@ def admitted(snapshot: dict[str, Any], layout: Layout) -> dict[str, Any]:
     A publication alone therefore cannot establish completion for a managed run.
     Historical library folders without a scheduler record retain native admission.
     """
-    readable, unreadable = runs.load_readable(layout)
-    # Fail closed for the run of an unreadable record file: its stem is the run ID, and a run whose
-    # acceptance cannot be read is not shown. Every other publication stays visible.
-    unfinished = {record.id for record in readable if record.status != "finished"}
-    unreadable_stems = {runs.name_key(Path(name).stem) for name in unreadable}
-
-    def hidden(name: Any) -> bool:
-        # A library folder is the run ID; a file system may fold its case, so an unreadable file's
-        # stem hides a folder of any case. Readable records' IDs are compared as stored.
-        return name in unfinished or (
-            isinstance(name, str) and runs.name_key(name) in unreadable_stems
-        )
-
+    state = admitted_filter(layout)
+    if not state.state_blocked and not state.unfinished and not state.unreadable_stems:
+        return snapshot
+    hidden = state.is_hidden
     workspace = snapshot["workspace"]
     published = {key: run for key, run in workspace["runs"].items() if not hidden(run["folder"])}
-    if not unfinished and not unreadable_stems:
-        return snapshot
     output_ids = {
         output
         for run in published.values()
