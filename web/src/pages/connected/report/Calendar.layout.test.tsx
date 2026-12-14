@@ -300,8 +300,8 @@ it("phone: keeps category lanes on the horizontal axis", () => {
     .map((group) => group.getAttribute("aria-label") ?? "")
     .filter((name) => name.endsWith(" lane"));
   expect(lanes).toEqual([
-    "Historical lane",
     "Scheduled lane",
+    "Historical lane",
     "Scenario lane",
     "User reminder lane",
   ]);

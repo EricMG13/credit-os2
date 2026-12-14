@@ -1,6 +1,9 @@
 import { FileSearch02 } from "@untitledui/icons";
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
+import {
+  SlideoutMenu,
+  useDrawerSnapshot,
+} from "@/components/application/slideout-menus/slideout-menu";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -58,29 +61,64 @@ const cols: DataTableColumn<Tranche>[] = [
   { key: "ytm", header: "YTM (%)", numeric: true, cell: (r) => w(r.rv?.mid_ytm) },
 ];
 const fOpt = { preventScroll: true };
-type DP = { label: string; onClose: () => void; retry?: () => void } & Partial<
+type DP = {
+  label: string;
+  isOpen: boolean;
+  onClose: () => void;
+  onDismissed?: () => void;
+  retry?: () => void;
+} & Partial<
   Record<"title" | "subtitle" | "error", string | null> &
     Record<"children" | "footer" | "overlay", ReactNode>
 >;
 function Drawer(p: DP) {
-  const { label, title, subtitle, onClose, children, footer, overlay, error, retry } = p;
+  const {
+    label,
+    title,
+    subtitle,
+    isOpen,
+    onClose,
+    onDismissed,
+    children,
+    footer,
+    overlay,
+    error,
+    retry,
+  } = p;
   const dialog = useRef<HTMLElement>(null);
-  const [opener] = useState(() => document.activeElement);
-  const close = () => {
-    onClose();
-    requestAnimationFrame(() => {
-      if (opener instanceof HTMLElement) opener.focus(fOpt);
+  const opener = useRef<HTMLElement | null>(null);
+  const dismissRaf = useRef(0);
+  useLayoutEffect(() => {
+    if (isOpen) cancelAnimationFrame(dismissRaf.current);
+    const active = document.activeElement;
+    if (isOpen && active instanceof HTMLElement && !dialog.current?.contains(active)) {
+      opener.current = active;
+    }
+  }, [isOpen]);
+  const dismissed = () => {
+    const target = opener.current;
+    onDismissed?.();
+    cancelAnimationFrame(dismissRaf.current);
+    dismissRaf.current = requestAnimationFrame(() => {
+      if (
+        !dialog.current &&
+        target?.isConnected &&
+        !target.closest('[inert], [aria-hidden="true"]')
+      ) {
+        const openDialog = document.querySelector('[role="dialog"]');
+        if (!openDialog || openDialog.contains(target)) target.focus(fOpt);
+      }
     });
   };
   useLayoutEffect(() => {
-    if (overlay) return;
+    if (!isOpen || overlay) return;
     const el = document.activeElement;
     if (el === document.body || el?.matches(":disabled")) dialog.current?.focus(fOpt);
     const dismiss = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      close();
+      onClose();
     };
     const keys = new AbortController();
     document.addEventListener("keydown", dismiss, { capture: true, signal: keys.signal });
@@ -91,10 +129,14 @@ function Drawer(p: DP) {
   const fallback = msg ? <CleanErrorState title={msg} onRetry={retry} /> : <Skeleton lines={6} />;
   return (
     <SlideoutMenu
-      isOpen
+      isOpen={isOpen}
       aria-label={label}
+      isDismissable={!overlay}
       isKeyboardDismissDisabled={Boolean(overlay)}
-      onOpenChange={close}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      onDismissed={dismissed}
       dialogRef={dialog}
       className="max-w-[580px] motion-reduce:animate-none"
       overlayClassName="max-w-none"
@@ -185,7 +227,9 @@ function Operand({
 }
 type TP = Record<"traceId" | "snapshotRevision", string> & {
   peers: readonly QueryRow[];
+  isOpen?: boolean;
   onClose: () => void;
+  onDismissed?: () => void;
   localTrace?: LocalTrace;
   issuerInHeading?: boolean;
 };
@@ -193,11 +237,20 @@ export function TraceDrawer({
   traceId,
   snapshotRevision,
   peers,
+  isOpen = true,
   onClose,
+  onDismissed,
   localTrace,
   issuerInHeading = false,
 }: TP) {
-  const [offset, setOffset] = useState(0);
+  const traceKey = `${snapshotRevision}:${traceId}`;
+  const [prevKey, setPrevKey] = useState(traceKey);
+  const [rawOffset, setOffset] = useState(0);
+  if (prevKey !== traceKey) {
+    setPrevKey(traceKey);
+    setOffset(0);
+  }
+  const offset = prevKey !== traceKey ? 0 : rawOffset;
   const load = useCallback(
     (sig: AbortSignal) => {
       if (!localTrace) return fetchCoverageTracePage(traceId, snapshotRevision, offset, sig);
@@ -253,11 +306,13 @@ export function TraceDrawer({
   return (
     <Drawer
       label="Trace"
+      isOpen={isOpen}
       subtitle={page && clean(page.formula)}
       footer={footer}
       error={value === null ? "Coverage snapshot expired. Reload to continue." : error}
       retry={value === null ? undefined : retry}
       onClose={onClose}
+      onDismissed={onDismissed}
     >
       {page && (
         <>
@@ -290,7 +345,7 @@ export function TraceDrawer({
     </Drawer>
   );
 }
-type Props = Pick<DP, "onClose" | "overlay"> &
+type Props = Pick<DP, "isOpen" | "onClose" | "overlay"> &
   Record<"onPeer" | "onTrace", (v: string) => void> & {
     load: (sig: AbortSignal) => Promise<CoverageEnvelope<IssuerDetail> | undefined>;
     periodKey: string | null;
@@ -299,9 +354,12 @@ type Props = Pick<DP, "onClose" | "overlay"> &
     queryError: string;
     onRetry: () => boolean;
   };
+const noIssuer = () => Promise.resolve(undefined);
+
 export function IssuerInspector(p: Props) {
   const { load, periodKey, showRec, peers, onPeer, onTrace, queryError, onRetry, ...drawer } = p;
-  const { value, error, retry } = useResource(load);
+  const { snapshot, clear } = useDrawerSnapshot(drawer.isOpen ? load : null);
+  const { value, error, retry } = useResource(snapshot ?? noIssuer);
   const d = value?.data;
   const tx = d?.taxonomy;
   const parts = [tx?.l1, tx?.l2, tx?.l3, tx?.desk_group, d?.runSector].filter(Boolean);
@@ -326,6 +384,7 @@ export function IssuerInspector(p: Props) {
       retry={() => {
         if (!onRetry()) retry();
       }}
+      onDismissed={clear}
       {...drawer}
     >
       {d && (

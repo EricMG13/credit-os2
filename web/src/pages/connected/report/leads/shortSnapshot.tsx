@@ -1,10 +1,14 @@
+import { useContext } from "react";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { MissingMark } from "@/components/gap/MissingValue";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+import { TraceMetadata } from "@/pages/library/parts/TraceCitations";
+import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
+import { localTrace } from "@/pages/library/parts/TraceParts";
 import { cx } from "@/utils/cx";
 import { slotSections } from "./foundation/financialSlots";
-import { LeadFrame } from "./kit/LeadFrame";
-import { CardFigureTile, CardGapTile, LeadFigure, Trace } from "./parts";
+import { LeadEvidence, LeadFrame } from "./kit/LeadFrame";
+import { CardFigureTile, CardGapTile, LeadFigure, LeadGap, Trace } from "./parts";
 import { drawsNothing, leadHref } from "./read";
 import {
   readChangeScreen,
@@ -143,16 +147,33 @@ function keyFiguresSlot(props: LeadProps): ModuleSlotContent | null {
   };
 }
 
+function SnapshotGap({ title, reason }: { title: string; reason: string }) {
+  const href = useContext(LeadEvidence);
+  const published = useContext(TraceMetadata);
+  return (
+    <LeadGap
+      span={12}
+      label={title}
+      title={title}
+      reason={reason}
+      trace={
+        published ? (
+          <LocalTrace
+            trace={localTrace(title, { gaps: [reason] })}
+            evidenceHref={href ?? undefined}
+          />
+        ) : undefined
+      }
+    />
+  );
+}
+
 function gapSlot(title: string, reason: string): ModuleSlotContent {
   return {
     sectionLines: [],
     indicator: "gap",
     presentation: "tile",
-    content: (
-      <CardGapTile span={12} label={title} kicker={title}>
-        {reason}
-      </CardGapTile>
-    ),
+    content: <SnapshotGap title={title} reason={reason} />,
   };
 }
 

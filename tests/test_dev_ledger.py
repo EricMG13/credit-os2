@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
+import sqlite3
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+
+import pytest
+
+from tools import dev_ledger, dev_meter
 
 SCRIPT = Path(__file__).parents[1] / "tools" / "dev_ledger.py"
 
@@ -2284,3 +2292,425 @@ def test_valid_route_d625_truth_table() -> None:
     assert not valid_route({"model": "claude-fable-5-2", "effort": "low"})
     for hybrid in ("gpt-6.3-astra-sol", "gpt-6.2-sol-astra", "claude-fable-sol"):
         assert not valid_route({"model": hybrid, "effort": "xhigh", "service_tier": "ultrafast"})
+
+
+def cloud_policy() -> dict[str, object]:
+    return {
+        "client": "codex",
+        "unmetered": True,
+        "max_attempt_seconds": 60,
+        "routes": [{"model": "gpt-6-luna", "effort": "medium"}],
+    }
+
+
+def cloud_scope() -> dict[str, object]:
+    return {
+        "environments": ["gh-codespace"],
+        "codespaces": ["approved-host"],
+        "remote_root": "/workspaces/credit-os2",
+        "publish": "bundle_only",
+        "branch_prefix": "cloud-dev/",
+    }
+
+
+def test_cloud_approval_binds_displayed_policy_bytes(tmp_path: Path) -> None:
+    import argparse
+    import hashlib
+
+    import pytest
+
+    from tools.dev_ledger import approved_policy, parse_policy_json
+
+    cloud = cloud_scope()
+    payload = {**cloud_policy(), "cloud": cloud}
+    raw = json.dumps(payload).encode()
+    path = tmp_path / "dispatch.json"
+    path.write_bytes(raw)
+    args = argparse.Namespace(dispatch_policy=path, shown_policy=hashlib.sha256(raw).hexdigest())
+    approved = approved_policy(args)
+    assert approved is not None
+    assert parse_policy_json(approved) == payload
+
+    for field, value in (
+        ("codespaces", ["other-host"]),
+        ("remote_root", "/workspaces/other"),
+        ("publish", "push_branch"),
+        ("branch_prefix", "other/"),
+    ):
+        path.write_text(json.dumps({**payload, "cloud": {**cloud, field: value}}))
+        with pytest.raises(ValueError, match="approved card"):
+            approved_policy(args)
+
+
+def test_cloud_policy_rejects_invalid_fields(tmp_path: Path) -> None:
+    import argparse
+    import hashlib
+
+    import pytest
+
+    from tools.dev_ledger import approved_policy, parse_policy_json
+
+    cloud = cloud_scope()
+    malformed: list[object] = [None, [], {**cloud, "extra": True}]
+    malformed.extend({k: v for k, v in cloud.items() if k != field} for field in cloud)
+    malformed.extend(
+        {**cloud, field: value}
+        for field, value in (
+            ("environments", []),
+            ("environments", ["gh-codespace", "local"]),
+            ("codespaces", []),
+            ("codespaces", "approved-host"),
+            ("codespaces", ["approved-host", "-option"]),
+            ("codespaces", ["host;"]),
+            ("remote_root", "/workspaces/../other"),
+            ("remote_root", "/workspaces//credit-os2"),
+            ("remote_root", "/workspaces/credit os2"),
+            ("publish", "force_push"),
+            ("branch_prefix", "cloud-dev"),
+            ("branch_prefix", "cloud/dev/"),
+        )
+    )
+    path = tmp_path / "dispatch.json"
+    for value in malformed:
+        raw = json.dumps({**cloud_policy(), "cloud": value}).encode()
+        path.write_bytes(raw)
+        with pytest.raises(ValueError):
+            parse_policy_json(raw)
+        with pytest.raises(ValueError):
+            approved_policy(
+                argparse.Namespace(
+                    dispatch_policy=path, shown_policy=hashlib.sha256(raw).hexdigest()
+                )
+            )
+
+
+def test_cloud_policy_allows_only_bound_environment_host_root_and_publication() -> None:
+    from tools.dev_ledger import policy_allows_cloud
+
+    local = cloud_policy()
+    host, root = "approved-host", "/workspaces/credit-os2"
+    assert policy_allows_cloud(local, "local", None, None, None)
+    assert not policy_allows_cloud(local, "gh-codespace", host, root, "bundle_only")
+    cloud = cloud_scope()
+    policy = {**local, "cloud": cloud}
+    assert not policy_allows_cloud(policy, "local", host, None, None)
+    assert not policy_allows_cloud(policy, "local", None, root, None)
+    assert not policy_allows_cloud(policy, "local", None, None, "bundle_only")
+    assert not policy_allows_cloud(policy, "other", host, root, None)
+    assert not policy_allows_cloud(policy, "gh-codespace", "other-host", root, "bundle_only")
+    assert not policy_allows_cloud(policy, "gh-codespace", host, "/workspaces/other", "bundle_only")
+    assert not policy_allows_cloud(policy, "gh-codespace", host, root, "push_branch")
+    for mode in (None, "bundle_only"):
+        assert policy_allows_cloud(policy, "gh-codespace", host, root, mode)
+    push_policy = {**policy, "cloud": {**cloud, "publish": "push_branch"}}
+    for mode in (None, "bundle_only", "push_branch"):
+        assert policy_allows_cloud(push_policy, "gh-codespace", host, root, mode)
+
+
+def seed_cloud_attempt(
+    db: Path, *, environment: str = "gh-codespace", observed: dict[str, object] | None = None
+) -> None:
+    from contextlib import closing
+
+    from tools.dev_ledger import connect, event
+
+    start(db)
+    launch = call(db, "launch", "run-a", "a", "1", "0", "spec-v1", "plan-v1", "--role", "builder")
+    assert launch.returncode == 0, launch.stderr
+    policy = {**cloud_policy(), "cloud": cloud_scope()}
+    with closing(connect(db)) as conn, conn:
+        # Persist route evidence independently of the approval and transport paths.
+        conn.execute("INSERT INTO dispatch_policies VALUES(?,?)", ("run-a", json.dumps(policy)))
+        event(conn, "run-a", "route:a", "route-resolved", {"environment": environment})
+        if observed is not None:
+            event(conn, "run-a", "observed:a", "worker-result", observed)
+
+
+def test_cloud_settle_requires_exit_confirmation(tmp_path: Path) -> None:
+    import argparse
+    from contextlib import closing
+
+    import pytest
+
+    from tools.dev_ledger import connect, settle_run
+
+    db = tmp_path / "dev.sqlite"
+    seed_cloud_attempt(db)
+    with closing(connect(db)) as conn:
+        with pytest.raises(ValueError):
+            settle_run(conn, argparse.Namespace(run="run-a", id="a", actual=0))
+        assert not conn.in_transaction
+        row = conn.execute("SELECT state, settled FROM attempts").fetchone()
+        assert tuple(row) == ("active", None)
+    assert call(db, "settle", "run-a", "a", "0").returncode == 2
+    assert call(db, "confirm-remote-exit", "run-a", "a", "--reason", " ").returncode == 2
+    confirmed = call(
+        db, "confirm-remote-exit", "run-a", "a", "--reason", "Exited", "--remote-exec-id", "exec-42"
+    )
+    assert confirmed.returncode == 0, confirmed.stderr
+    with closing(connect(db)) as conn:
+        row = conn.execute(
+            "SELECT kind, result FROM events WHERE id='remote-terminated:a'"
+        ).fetchone()
+        assert row["kind"] == "remote-terminated"
+        evidence = json.loads(row["result"])
+        assert evidence["reason"] == "Exited"
+        assert evidence["remote_exec_id"] == "exec-42"
+        assert conn.execute("SELECT state FROM attempts").fetchone()["state"] == "active"
+    settled = call(db, "settle", "run-a", "a", "0")
+    assert settled.returncode == 0, settled.stderr
+    assert call(db, "confirm-remote-exit", "run-a", "a", "--reason", "Exited").returncode == 2
+
+
+def test_cloud_recover_waits_for_confirmed_exit(tmp_path: Path) -> None:
+    db = tmp_path / "dev.sqlite"
+    seed_cloud_attempt(db, observed={"returncode": 125, "remote_terminated": False})
+    recover = call(db, "recover", "run-a")
+    assert recover.returncode == 0, recover.stderr
+    assert json.loads(recover.stdout) == {"settled": [], "awaiting_terminal_evidence": ["a"]}
+    confirmed = call(db, "confirm-remote-exit", "run-a", "a", "--reason", "Exited")
+    assert confirmed.returncode == 0, confirmed.stderr
+    recover = call(db, "recover", "run-a")
+    assert recover.returncode == 0, recover.stderr
+    assert json.loads(recover.stdout) == {"settled": ["a"], "awaiting_terminal_evidence": []}
+
+
+def test_cloud_termination_guard_requires_positive_evidence_and_preserves_local(
+    tmp_path: Path,
+) -> None:
+    from contextlib import closing
+
+    from tools.dev_ledger import connect, event, remote_termination_block
+
+    db = tmp_path / "dev.sqlite"
+    seed_cloud_attempt(db, observed={"returncode": 0, "remote_terminated": 1})
+    with closing(connect(db)) as conn, conn:
+        event(conn, "run-a", "remote-terminated:a", "note", {"reason": "Wrong event kind"})
+        reason = remote_termination_block(conn, "run-a", "a")
+        assert isinstance(reason, str) and reason.strip()
+
+    recovery_db = tmp_path / "recovery.sqlite"
+    seed_cloud_attempt(recovery_db, observed={"returncode": 0, "remote_terminated": True})
+    with closing(connect(recovery_db)) as conn:
+        assert remote_termination_block(conn, "run-a", "a") is None
+    recover = call(recovery_db, "recover", "run-a")
+    assert recover.returncode == 0, recover.stderr
+    assert json.loads(recover.stdout) == {"settled": ["a"], "awaiting_terminal_evidence": []}
+
+    local_db = tmp_path / "local.sqlite"
+    seed_cloud_attempt(local_db, environment="local")
+    with closing(connect(local_db)) as conn:
+        assert remote_termination_block(conn, "run-a", "a") is None
+    assert call(local_db, "confirm-remote-exit", "run-a", "a", "--reason", "Exited").returncode == 2
+    settle = call(local_db, "settle", "run-a", "a", "0")
+    assert settle.returncode == 0, settle.stderr
+
+
+BAD_CLOUD_ROOTS = (
+    "//",
+    "//workspaces/credit-os2",
+    "/",
+    "/workspaces/credit-os2/",
+    "/workspaces/./credit-os2",
+)
+BAD_CLOUD_PREFIXES = (
+    "../",
+    "./",
+    "a..b/",
+    "dev../",
+    ".hidden/",
+    "-flag/",
+    "dev.lock/",
+)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("codespaces", ["approved-host", "approved-host"]),
+        *(("remote_root", root) for root in BAD_CLOUD_ROOTS),
+        *(("branch_prefix", prefix) for prefix in BAD_CLOUD_PREFIXES),
+    ],
+)
+def test_cloud_policy_refuses_ambiguous_paths_and_duplicate_hosts(
+    field: str, value: object
+) -> None:
+    policy = {**cloud_policy(), "cloud": {**cloud_scope(), field: value}}
+    with pytest.raises(ValueError):
+        dev_ledger.parse_policy_json(json.dumps(policy).encode())
+    assert not dev_ledger.policy_allows_cloud(policy, "local", None, None, None)
+
+
+@pytest.mark.parametrize("prefix", ["_dev/", "dev./", "a" * 64 + "/"])
+def test_cloud_policy_accepts_valid_branch_prefixes(tmp_path: Path, prefix: str) -> None:
+    policy = {**cloud_policy(), "cloud": {**cloud_scope(), "branch_prefix": prefix}}
+    raw = json.dumps(policy).encode()
+    assert dev_ledger.parse_policy_json(raw) == policy
+    path = tmp_path / "dispatch.json"
+    path.write_bytes(raw)
+    args = argparse.Namespace(dispatch_policy=path, shown_policy=hashlib.sha256(raw).hexdigest())
+    assert dev_ledger.approved_policy(args) == json.dumps(policy, sort_keys=True)
+    assert dev_ledger.policy_allows_cloud(
+        policy, "gh-codespace", "approved-host", "/workspaces/credit-os2", "bundle_only"
+    )
+
+
+def test_local_cloud_policy_checks_present_scope() -> None:
+    policy = cloud_policy()
+    assert dev_ledger.policy_allows_cloud(policy, "local", None, None, None)
+    valid = {**policy, "cloud": cloud_scope()}
+    assert dev_ledger.policy_allows_cloud(valid, "local", None, None, None)
+    for cloud in (None, {}, {"environments": ["gh-codespace"]}):
+        assert not dev_ledger.policy_allows_cloud(
+            {**policy, "cloud": cloud}, "local", None, None, None
+        )
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        ("route:a", "route-resolved", raw, None)
+        for raw in (
+            None,
+            "[]",
+            "null",
+            "{bad",
+            '{"environment": 3}',
+            '{"environment": null}',
+            '{"environment": ""}',
+            '{"environment": "   "}',
+            '{"environment": " gh-codespace"}',
+        )
+    ]
+    + [
+        ("observed:a", "worker-result", None, "recover"),
+        ("observed:a", "worker-result", "[]", "ledger"),
+        ("observed:a", "worker-result", "null", "meter"),
+        ("observed:a", "worker-result", "{bad", "recover"),
+        ("observed:a", "note", '{"remote_terminated": true, "returncode": 0}', "recover"),
+    ],
+)
+def test_cloud_settlement_and_recovery_require_valid_exit_evidence(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    record: tuple[str, str, str | None, str | None],
+) -> None:
+    event_id, kind, raw, after_confirmation = record
+    db = tmp_path / "dev.sqlite"
+    seed_cloud_attempt(db, observed={"returncode": 0, "remote_terminated": True})
+    launch = call(db, "launch", "run-a", "b", "1", "0", "spec-v1", "plan-v1", "--role", "builder")
+    assert launch.returncode == 0, launch.stderr
+    args = argparse.Namespace(run="run-a", id="a", actual=0, reason="Exited", remote_exec_id=None)
+    with closing(dev_ledger.connect(db)) as conn:
+        if raw is None:
+            # The current schema disallows SQL NULL. Exercise a damaged record on this connection.
+            conn.execute("CREATE TEMP TABLE events AS SELECT * FROM main.events")
+        conn.execute("UPDATE events SET kind=?, result=? WHERE id=?", (kind, raw, event_id))
+        dev_ledger.event(conn, "run-a", "observed:b", "worker-result", {"returncode": 0})
+        if after_confirmation is None:
+            dev_ledger.event(conn, "run-a", "remote-terminated:a", "remote-terminated", {})
+        message = "invalid route" if after_confirmation is None else "lacks confirmed termination"
+        assert message in (dev_ledger.remote_termination_block(conn, "run-a", "a") or "")
+        with pytest.raises(ValueError, match=message):
+            dev_ledger.settle_run(conn, args)
+        assert not conn.in_transaction
+        with pytest.raises(ValueError, match=message):
+            dev_meter.settle_attempt(conn, "run-a", "a")
+        assert not conn.in_transaction
+        dev_ledger.recover_run(conn, args)
+        assert json.loads(capsys.readouterr().out) == {
+            "settled": ["b"],
+            "awaiting_terminal_evidence": ["a"],
+        }
+        assert conn.execute("SELECT state FROM attempts WHERE id='a'").fetchone()[0] == "active"
+        if after_confirmation is None:
+            with pytest.raises(ValueError, match="requires a gh-codespace attempt"):
+                dev_ledger.confirm_remote_exit(conn, args)
+            assert not conn.in_transaction
+            return
+        dev_ledger.confirm_remote_exit(conn, args)
+        capsys.readouterr()
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        assert dev_ledger.remote_termination_block(conn, "run-a", "a") is None
+        assert not any("observed:" in statement for statement in statements)
+        if after_confirmation == "recover":
+            dev_ledger.recover_run(conn, args)
+            assert json.loads(capsys.readouterr().out) == {
+                "settled": ["a"],
+                "awaiting_terminal_evidence": [],
+            }
+        elif after_confirmation == "ledger":
+            dev_ledger.settle_run(conn, args)
+        else:
+            assert dev_meter.settle_attempt(conn, "run-a", "a") == 0
+        assert not conn.in_transaction
+        assert conn.execute("SELECT state FROM attempts WHERE id='a'").fetchone()[0] == "settled"
+
+
+def test_legacy_route_without_environment_is_local(tmp_path: Path) -> None:
+    db = tmp_path / "dev.sqlite"
+    seed_cloud_attempt(db, environment="local")
+    with closing(dev_ledger.connect(db)) as conn:
+        conn.execute("UPDATE events SET result='{}' WHERE id='route:a'")
+        assert dev_ledger._attempt_environment(conn, "run-a", "a") == "local"
+
+
+def test_local_recovery_requires_observed_result_even_with_remote_exit_event(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "dev.sqlite"
+    seed_cloud_attempt(db, environment="local")
+    with closing(dev_ledger.connect(db)) as conn:
+        dev_ledger.event(
+            conn, "run-a", "remote-terminated:a", "remote-terminated", {"reason": "Exited"}
+        )
+    outcome = call(db, "recover", "run-a")
+    assert outcome.returncode == 0, outcome.stderr
+    assert json.loads(outcome.stdout) == {"settled": [], "awaiting_terminal_evidence": ["a"]}
+
+
+def test_recovery_rolls_back_settlement_on_write_failure(tmp_path: Path) -> None:
+    db = tmp_path / "dev.sqlite"
+    seed_cloud_attempt(db, observed={"returncode": 0, "remote_terminated": True})
+    with closing(dev_ledger.connect(db)) as conn:
+        conn.execute(
+            """CREATE TEMP TRIGGER refuse_settlement BEFORE INSERT ON events
+               WHEN NEW.id='settle:a' BEGIN SELECT RAISE(ABORT, 'test write failure'); END"""
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="test write failure"):
+            dev_ledger.recover_run(conn, argparse.Namespace(run="run-a"))
+        assert not conn.in_transaction
+        row = conn.execute("SELECT state, settled FROM attempts").fetchone()
+        assert tuple(row) == ("active", None)
+
+
+def test_confirm_remote_exit_replays_exact_evidence_and_rejects_conflicts(tmp_path: Path) -> None:
+    db = tmp_path / "dev.sqlite"
+    seed_cloud_attempt(db)
+    cli = ("confirm-remote-exit", "run-a", "a")
+    evidence = ("--reason", "Exited", "--remote-exec-id", "exec-42")
+    first = call(db, *cli, *evidence)
+    replay = call(db, *cli, *evidence)
+    assert first.returncode == replay.returncode == 0, replay.stderr
+    assert json.loads(first.stdout) == json.loads(replay.stdout)
+    for reason, exec_id in (("Other reason", "exec-42"), ("Exited", "exec-43")):
+        conflict = call(db, *cli, "--reason", reason, "--remote-exec-id", exec_id)
+        assert conflict.returncode == 2
+        assert "remote exit already recorded with conflicting evidence" in conflict.stderr
+    with closing(dev_ledger.connect(db)) as conn:
+        conn.execute("UPDATE events SET kind='note' WHERE id='remote-terminated:a'")
+    conflict = call(db, *cli, *evidence)
+    assert conflict.returncode == 2
+    assert "remote exit already recorded with conflicting evidence" in conflict.stderr
+
+
+def test_confirm_remote_exit_validates_reason_before_starting_transaction(tmp_path: Path) -> None:
+    with closing(dev_ledger.connect(tmp_path / "dev.sqlite")) as conn:
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        with pytest.raises(ValueError, match="requires a reason"):
+            dev_ledger.confirm_remote_exit(
+                conn, argparse.Namespace(run="run-a", id="a", reason=" ")
+            )
+        assert statements == []
