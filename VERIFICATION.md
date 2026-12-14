@@ -6,13 +6,16 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 ## 2026-12-14 — Start when ready, part 3 (#732): no limit by default
 
-- **Scope:** the default, its ruling and guide, the run page with several modules running, and the library's plan order. Held until the owner's paid trial run (D1046).
+- **Scope:** the default, its ruling and guide, the run page with several modules running, and the library's plan order. Held until the owner accepts the trial below (D1046).
 - **Reviews:** task reviews A and B, combined pass 2 (Gemini), `/code-review`, a security review by hand and the `mx-architect` pre-merge review, on `e1d535865` with the Resume change and `774ac1a27`. One Medium, tests only: Resume tests that assumed one module at a time. Fixed in `e036e4c99`. Combined pass 1 (Codex) did not run: named gap (D1046).
 - **Ledger** (`n` where the first gate run failed or is not shown to have passed):
   - task=SWR-T4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
   - task=SWR-T5 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=n
   - task=SWR-T6 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
-- **Not verified:** any live run above one module at a time; several sessions on one Copilot seat; the Windows runtime.
+- **Trial, 2026-12-14** (D1098: the `agy` command line on Gemini in place of Copilot; no metered charge): the real launcher at the default, Lite preset, on GoodRx (USD) and Telenet (EUR). In all four runs each module started within a second of its last upstream acceptance, with up to three at once. No run finished: the furthest had eight of ten modules accepted and Fundamental credit started. One stopped on a check refusal, three were ended by the owner. A later run reused accepted modules through the Resume code. Early runs whose prompts the client cut are not counted.
+- **Merge with `f473ceace`:** no conflict. CP-5 audits (D653, off for every pathway) still run one at a time. 1,932 affected tests, the quality gate and `--checks security` pass.
+  - task=SWR-T8 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n
+- **Not verified:** Core downside and delivery in a live run above one module at a time; Copilot itself (several sessions on one seat, rate limits, real charges); the Windows runtime.
 
 ## 2026-12-14 — Start when ready, part 2 (#732, first reviewed as #737, #738 and #731): the scheduler rule
 
