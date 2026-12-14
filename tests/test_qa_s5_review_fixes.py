@@ -156,11 +156,11 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
         )
         response = text.encode()
         accepted[module], _ = cpos._handoff(task, old_run, lambda _, raw=response: raw, check, 1)
-    prefix = submissions._collect_reusable_accepted(old_run, prepared, False)
-    assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A", "CP-2"]
+    reused = submissions._collect_reusable_accepted(old_run, prepared, False)
+    assert [entry.module_id for entry in reused] == ["CP-0", "CP-1", "CP-1A", "CP-2"]
     assert (
         b"Upstream notice: Canonical data foundation (CP-1) is Blocked."
-        in (prefix[-1].folder / "1.request.json").read_bytes()
+        in (reused[-1].folder / "1.request.json").read_bytes()
     )
 
     # Change the pinned CP-2 instructions while keeping the accepted producer bytes identical.
@@ -175,8 +175,8 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
             }
         }
     )
-    prefix = submissions._collect_reusable_accepted(old_run, replace(prepared, plan=plan), False)
-    assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A"]
+    reused = submissions._collect_reusable_accepted(old_run, replace(prepared, plan=plan), False)
+    assert [entry.module_id for entry in reused] == ["CP-0", "CP-1", "CP-1A"]
 
 
 SHARED_LIMITATION = (
