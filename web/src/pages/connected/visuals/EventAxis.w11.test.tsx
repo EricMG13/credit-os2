@@ -56,14 +56,11 @@ function labelExtent(button: HTMLElement, plotPx: number) {
   return { side, left, right: left + maxWidth };
 }
 
+const SWAPS_MATURE = "2026-09-30 USD 2,000m swaps mature";
 it.each<[number, ...string[]]>([
   [340, "2024-07-12 Receivables facility capacity increased from USD 450 million"],
-  [
-    360,
-    "2023-03-31 Live year-end swaps and cap became effective",
-    "2026-09-30 USD 2,000m swaps mature",
-  ],
-  [360, "2023-03-31 Swaps entered", "2026-09-30 USD 2,000m swaps mature"],
+  [360, "2023-03-31 Live year-end swaps and cap became effective", SWAPS_MATURE],
+  [360, "2023-03-31 Swaps entered", SWAPS_MATURE],
   [360, "2023-03-31 First event", "2024-09-30 As-of day update", "2026-03-31 Final maturity"],
 ])("keeps day labels readable and clear of As of at %ipx", (plotPx, ...specs) => {
   setupPlot(plotPx);
