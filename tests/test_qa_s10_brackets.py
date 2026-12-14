@@ -106,3 +106,46 @@ def test_the_message_names_the_bare_figure(text: str) -> None:
     bare = text.strip("()")
     issue = one(f"The share was {text}.", bare)
     assert f"(of {bare})" in issue
+
+
+def test_a_minus_inside_the_brackets_does_not_get_the_new_message() -> None:
+    # `(-50 million)` already says it is negative, so "alone in brackets" would be wrong.
+    for text in ("(-50 million)", "(EUR -50 million)", "(-EUR 50 million)"):
+        issue = one(f"It reported {text} here.", "50 million")
+        assert MINUS_NOTE not in issue
+        assert "of -50 million" not in issue
+
+
+def test_no_stated_currency_on_one_side_gets_the_new_message_both_ways() -> None:
+    assert MINUS_NOTE in one("Revenue (EUR 486 million) grew.", "486 million")
+    assert MINUS_NOTE in one("Revenue (486 million) grew.", "EUR 486 million")
+
+
+def _problem(passage_figure: str, *held: str, rounding: bool) -> str:
+    from deploy_workflow.prose_checks import (
+        _figures,
+        _fidelity_problem,
+        _held_figures,
+        _stated,
+    )
+
+    (figure,) = _figures(passage_figure, passage=True)
+    held_figures = _held_figures([_stated(f"| R | {cell} |") for cell in held])
+    problem = _fidelity_problem(figure, held_figures, allow_rounding=rounding)
+    assert problem is not None
+    return problem
+
+
+def test_two_currencies_held_with_rounding_allowed_and_not() -> None:
+    held = ("USD 486 million", "EUR 486.2 million")
+    # Held in USD exactly: the new message either way. Held in EUR only to 486.2: the new message
+    # only when rounding is allowed; otherwise main's, which names the held digits.
+    assert MINUS_NOTE in _problem("Revenue (USD 486 million) grew.", *held, rounding=False)
+    assert MINUS_NOTE in _problem("Revenue (USD 486 million) grew.", *held, rounding=True)
+    assert MINUS_NOTE in _problem("Revenue (EUR 486 million) grew.", *held, rounding=True)
+    assert MINUS_NOTE not in _problem("Revenue (EUR 486 million) grew.", *held, rounding=False)
+
+
+def test_a_percentage_or_multiple_after_an_amount_is_accepted() -> None:
+    assert check("It had EUR 50 million (3.2x).", "EUR 50 million", "3.2x") == ()
+    assert check("It had EUR 50 million (12.5%).", "EUR 50 million", "12.5%") == ()
