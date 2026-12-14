@@ -51,13 +51,12 @@ def _facility(**changes: object) -> Facility:
 
 
 @pytest.mark.parametrize("undrawn", [None, "0"])
-def test_an_expiring_facility_requires_positive_undrawn_in_full_words(undrawn: str | None) -> None:
-    with pytest.raises(ValidationError) as error:
-        _facility(treatment="expires", balance="0", undrawn=undrawn)
-    (issue,) = error.value.errors()
-    assert issue["msg"] == (
-        "Value error, facility Notes expires and must state an undrawn commitment above 0"
-    )
+def test_an_expiring_facility_accepts_a_null_or_zero_undrawn(undrawn: str | None) -> None:
+    """Null and 0 are accepted for an `expires` facility (S6-UNDRAWN-RULE, rule 3); it then
+    removes nothing from liquidity in any of the three years."""
+    expiring = _facility(treatment="expires", balance="0", undrawn=undrawn)
+    assert expiring.undrawn == undrawn
+    assert schedule([expiring], SPANS).removed_undrawn == (D(0), D(0), D(0))
 
 
 def test_an_expiring_facility_can_remove_one_unit_of_undrawn() -> None:
@@ -243,27 +242,82 @@ def test_an_undrawn_not_printed_in_cp1_is_refused_naming_it() -> None:
         _exact(_with(2, undrawn="70"))
 
 
+_LEAVING_TOTAL = (
+    "CP-2G: the facilities that leave have undrawn amounts totalling {total}, more than base "
+    "undrawn {base}. Write the amount CP-1 gives as available for each, after letters of credit "
+    "and other limits, or null where it gives none or base undrawn does not count the facility."
+)
+
+
+def _leaving(loan: str, revolver: str, cp1: str, k: int = 1, **base: object) -> dict[str, object]:
+    """Term Loan A (repaid) and the Revolver (expires) both leave in FY2027; Senior Notes stay."""
+    facilities = _facilities(k)
+    facilities[0]["undrawn"] = loan
+    facilities[2]["undrawn"] = revolver
+    return _exact(facilities, k=k, cp1=cp1, **base)
+
+
 @pytest.mark.parametrize(
-    ("scale", "expires", "other", "total", "divided"),
+    ("scale", "loan", "revolver", "total", "base"),
     [
-        (1, 50, 10, 60, ""),
-        (1000, 50, 10, 60, ", in USD millions after dividing by scale 1000"),
-        (1, 1, 50, 51, ""),
+        (1, 10, 50, "60", "50"),
+        (1000, 10, 50, "60000", "50000"),
     ],
 )
 def test_total_facility_undrawn_above_the_base_names_its_amounts_at_each_scale(
-    scale: int, expires: int, other: int, total: int, divided: str
+    scale: int, loan: int, revolver: int, total: str, base: str
 ) -> None:
-    facilities = _facilities(scale)
-    facilities[1]["undrawn"] = str(other * scale)
-    facilities[2]["undrawn"] = str(expires * scale)
+    """Base undrawn is 50 (50,000 at scale 1000). The leaving facilities state 10 and 50, so
+    10 + 50 = 60 (60,000). Base and both amounts are written to the units place, so the
+    allowance is 0.5 x 3 = 1.5 and base plus it is 51.5 (50,001.5). 60 is above: refused. The
+    amounts are in the block's own unit, with no division by the scale."""
+    cp1 = _cp1(scale, extra=(loan, revolver))
     with pytest.raises(ValueError) as error:
-        _exact(facilities, k=scale, cp1=_cp1(scale, extra=(expires, other)))
-    assert str(error.value) == (
-        f"CP-2G: stated facility undrawn amounts total {total}, more than base undrawn 50"
-        f"{divided}. State each facility's own amount, or null for one that base undrawn "
-        "does not count."
-    )
+        _leaving(str(loan * scale), str(revolver * scale), cp1, scale)
+    assert str(error.value) == _LEAVING_TOTAL.format(total=total, base=base)
+
+
+def test_a_total_above_a_zero_base_undrawn_is_refused_whatever_the_allowance() -> None:
+    """Base undrawn 0 (allowance 0.5, units place) and one leaving amount 0.3 (allowance 0.05):
+    0.3 is below base plus allowance, 0 + 0.55, so only the rule that any total above 0 is
+    refused when base undrawn is 0 refuses it."""
+    cp1 = _with_printed(_cp1(), "0.3").replace("| undrawn | 50 |", "| undrawn | 0 |")
+    zero = {"amount": "0", "reason": None, "row": "undrawn", "period": "FY2025"}
+    with pytest.raises(ValueError) as error:
+        _leaving("0", "0.3", cp1, undrawn=zero)
+    assert str(error.value) == _LEAVING_TOTAL.format(total="0.3", base="0")
+
+
+def _with_printed(cp1: str, *amounts: str) -> str:
+    """CP-1 whose last table prints each of `amounts` (the decimals `_cp1` cannot print)."""
+    rows = "".join(f"| {amount} | USD millions |\n" for amount in amounts)
+    return cp1.replace("| 0 | USD millions |\n", rows)
+
+
+@pytest.mark.parametrize(
+    ("loan", "revolver", "refused"),
+    [
+        ("25.3", "25.3", True),
+        ("25.3", "25.2", False),
+        ("26", "25", False),
+        ("27", "25", True),
+    ],
+)
+def test_the_leaving_total_is_refused_when_it_reaches_base_plus_half_a_place_each(
+    loan: str, revolver: str, refused: bool
+) -> None:
+    """Base undrawn 50 (allowance 0.5, units place). Decimals: 25.3 and 25.3 have allowance
+    0.05 each, so 0.5 + 0.05 + 0.05 = 0.6 and base plus it is 50.6. Total 25.3 + 25.3 = 50.6
+    reaches it: refused. 25.3 + 25.2 = 50.5 is just inside: accepted. Whole numbers: allowance
+    0.5 x 3 = 1.5, so 51.5; 26 + 25 = 51 is inside, accepted; 27 + 25 = 52 is above, refused."""
+    cp1 = _with_printed(_cp1(), loan, revolver)
+    total = {"25.3+25.3": "50.6", "27+25": "52"}.get(f"{loan}+{revolver}")
+    if refused:
+        with pytest.raises(ValueError) as error:
+            _leaving(loan, revolver, cp1)
+        assert str(error.value) == _LEAVING_TOTAL.format(total=total, base="50")
+    else:
+        assert _leaving(loan, revolver, cp1)["facility_schedule"]
 
 
 def test_no_undrawn_removal_keeps_a_legacy_negative_base() -> None:
@@ -321,7 +375,7 @@ def test_facility_detail_keeps_a_fractional_overhang_under_a_low_precision_calle
     plan = schedule(inputs.facilities, cpos_forecast._spans(inputs))
     with localcontext() as caller:
         caller.prec = 3
-        detail, limits = cpos_forecast._facility_detail(inputs, inputs.facilities, plan)
+        detail, limits = cpos_forecast._facility_detail(inputs, inputs.facilities, plan, cp1)
     assert detail["unallocated_debt"] == {"amount": "-0.0001", "reason": None}
     assert (
         "Stated facility balances exceed base debt by 0.0001; interest is computed on "
@@ -340,7 +394,7 @@ def test_published_facilities_carry_a_floating_reference_rate_as_a_list() -> Non
     inputs = cpos_forecast.parse(_block([floating, *_old_facilities()[1:]]), cp1)
     assert inputs.facilities is not None
     plan = schedule(inputs.facilities, cpos_forecast._spans(inputs))
-    detail, _ = cpos_forecast._facility_detail(inputs, inputs.facilities, plan)
+    detail, _ = cpos_forecast._facility_detail(inputs, inputs.facilities, plan, cp1)
     assert detail["facilities"][0]["reference_rate"] == ["0.04", "0.04", "0.04"]  # type: ignore[index]
     assert isinstance(detail["facilities"][0]["reference_rate"], list)  # type: ignore[index]
 
@@ -384,7 +438,10 @@ def test_a_refinanced_facility_limit_is_exact_inside_and_before_the_forecast() -
         ),
         (
             "0",
-            "",
+            (
+                " The forward credit model states nothing undrawn for it, so none is removed from "
+                "accessible liquidity."
+            ),
             (
                 "Term Loan A: Financial foundation's debt table has no row of that name, so its "
                 "balance, undrawn amount and fixed rate were not checked."
