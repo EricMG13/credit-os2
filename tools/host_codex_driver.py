@@ -159,6 +159,11 @@ FD_ACCESS_ERROR = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9._+-]*: /dev/fd/[0-9]+: Operation not permitted"
 )
 STDIN_ACCESS_ERROR = re.compile(r"([A-Za-z0-9][A-Za-z0-9._+-]*): -: Operation not permitted")
+# Tools that read standard input when given `-`; other tools treat it as a name.
+STDIN_DASH_TOOLS = frozenset(
+    {"cat", "cmp", "comm", "cut", "diff", "grep", "head", "paste", "sort", "tail", "wc"}
+)
+STANDALONE_DASH = re.compile(r"(?<![\w./=-])-(?![\w./=-])")
 NON_READ_DIAGNOSTICS = (
     PYTHON_TEMP_WARNING,
     PYTHON_CACHE_ERROR,
@@ -1243,6 +1248,11 @@ def _audit_command(
     """Audit shell operands and output paths. The filesystem profile enforces access."""
     audit = CommandAudit(bundle, {cwd}, set())
     _audit_script(command, audit)
+    # One output stream cannot say which tool wrote a `-` notice, so accept it
+    # only when the command text holds a single standalone `-`.
+    if len(STANDALONE_DASH.findall(command)) != 1:
+        audit.stdin_tools.clear()
+    audit.stdin_tools &= STDIN_DASH_TOOLS
     if audit.unaudited:
         result.unaudited_commands.append(command)
     # A descriptor named by the command can refer to a regular file.

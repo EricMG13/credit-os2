@@ -166,3 +166,26 @@ def test_a_repeated_approved_preset_modules_still_names_the_earlier_cp8():
                 "CP-1",
             ]
         )
+
+
+@pytest.mark.parametrize(
+    ("shell", "notice"),
+    [
+        ("cp - .tmp/out; cat input-11/a.p{01,02}.md | cp - .tmp/x", "cp"),
+        ("diff -u - a; cat input-11/b.p{01,02}.md | diff -u - c", "diff"),
+        ("cat - input-11/a.p{01,02}.md | cat -", "cat"),
+        ("cat input-11/a.p{01,02}.md | ls -", "ls"),
+        ("cat input-11/a.p{01,02}.md | cp - .tmp/x", "cp"),
+        ("eval 'diff - b'; cat input-11/a.p{01,02}.md | diff - c", "diff"),
+        ("diff - a; sh -c 'cat input-11/b.p{01,02}.md | diff - c'", "diff"),
+    ],
+)
+def test_dash_notice_needs_one_standalone_dash_in_a_named_tool(tmp_path, shell, notice):
+    result, _ = _run(tmp_path, f"{notice}: -: Operation not permitted\n", shell)
+    assert result.returncode == 2, output(result)
+
+
+def test_dash_notice_accepted_for_one_dash_in_a_nested_pipe(tmp_path):
+    shell = "sh -c 'cat input-11/a.p{01,02}.md | diff -u - b'"
+    result, _ = _run(tmp_path, "diff: -: Operation not permitted\n", shell)
+    assert result.returncode == 0, output(result)
