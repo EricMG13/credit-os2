@@ -39,6 +39,7 @@ from tests.test_qa_s6_undrawn_basis import (
     _head,
     _leaving_lines,
     _refusal,
+    _sent_back,
     _unprinted,
 )
 from tests.test_qa_s6_undrawn_basis import _published as _published_rows
@@ -546,8 +547,9 @@ def test_a_stated_half_below_the_row_and_not_printed_is_refused_word_for_word(
     """Row 40, stated 0.5: above 0 and below the row, so it must be printed; CP-1 has no 0.5."""
     block, cp1 = _build([NORTH_40], [(N, 0, "expires", "0.5")])
     assert not cpos_forecast._printed(cp1, "0.5")
-    refused, _ = _refusal(tmp_path, block, cp1)
+    refused, issue = _refusal(tmp_path, block, cp1)
     assert refused == _unprinted(N, "0.5")
+    assert issue == _sent_back(_unprinted(N, "0.5"))
 
 
 def test_a_stated_zero_below_a_positive_row_needs_no_zero_printed_in_cp1() -> None:
@@ -563,6 +565,7 @@ def test_a_stated_zero_below_a_positive_row_needs_no_zero_printed_in_cp1() -> No
 def test_a_stated_zero_with_half_a_unit_in_the_row_gets_the_full_reader_line() -> None:
     """Row 20.5 less 20 drawn is 0.5, above 0: the line for a stated 0 names it."""
     exact = _published_rows([(N, "20", "20.5")], [(N, 20, "repaid", 0)])
+    assert _reference(exact, "undrawn") == [50, 50, 50]
     head, _ = _head(N, "repaid", MATURITY)
     assert _leaving_lines(exact, N) == [f"{head}. {ZERO.format(row='0.5')}"]
 
@@ -603,32 +606,31 @@ def test_the_two_debt_refusals_say_whether_their_figures_are_divided(
 _DEBT_COLUMNS = ("Instrument", "Currency", "Principal", "Drawn", "Commitment", "Coupon or Margin")
 
 
-@pytest.mark.parametrize(
-    ("cells", "terms"),
-    [
-        (
-            {"Principal": "20", "Commitment": "50"},  # no Drawn column at all
-            "its undrawn amount, so it was",
-        ),
-        (
-            {"Principal": "90", "Drawn": "20"},  # no Commitment column at all
-            "its undrawn amount, so it was",
-        ),
-        (
-            {"Drawn": "n/a", "Commitment": "50"},  # no Principal column, and Drawn unreadable
-            "its balance and undrawn amount, so they were",
-        ),
-    ],
-    ids=["no-drawn-column", "no-commitment-column", "no-principal-column"],
-)
-def test_a_debt_table_missing_a_column_checks_nothing_it_cannot_read_and_says_so(
-    cells: dict[str, str], terms: str
-) -> None:
-    """A term with no usable figure is not checked and one scope limit names it; no crash."""
+_LAYOUTS = [
+    pytest.param(
+        {"Principal": "20", "Commitment": "50"},  # no Drawn column at all
+        "its undrawn amount, so it was",
+        id="no-drawn-column",
+    ),
+    pytest.param(
+        {"Principal": "90", "Drawn": "20"},  # no Commitment column at all
+        "its undrawn amount, so it was",
+        id="no-commitment-column",
+    ),
+    pytest.param(
+        {"Drawn": "n/a", "Commitment": "50"},  # no Principal column, and Drawn unreadable
+        "its balance and undrawn amount, so they were",
+        id="no-principal-column",
+    ),
+]
+
+
+def _debt_table(cells: dict[str, str]) -> str:
+    """T4.18 with only the columns of `cells` (and the three fixed ones) and one North row."""
     fixed = ("Instrument", "Currency", "Coupon or Margin")
     columns = [c for c in _DEBT_COLUMNS if c in cells or c in fixed]
     values = {"Instrument": N, "Currency": "USD", "Coupon or Margin": "4.00%", **cells}
-    table = "\n".join(
+    return "\n".join(
         [
             "\n### T4.18 Debt instruments\n",
             "| " + " | ".join(columns) + " |",
@@ -637,9 +639,70 @@ def test_a_debt_table_missing_a_column_checks_nothing_it_cannot_read_and_says_so
             "",
         ]
     )
-    cp1 = _cp1(extra=(20, 30)) + table
+
+
+@pytest.mark.parametrize(("cells", "terms"), _LAYOUTS)
+def test_a_debt_table_missing_a_column_checks_nothing_it_cannot_read_and_says_so(
+    cells: dict[str, str], terms: str
+) -> None:
+    """A term with no usable figure is not checked and one scope limit names it; no crash.
+    Worked by hand, the same for each layout: North is the only facility, 20 at 4.00% repaid on
+    2027-09-30 (FY2027), undrawn 30 printed in CP-1. The other 600 - 20 = 580 of base debt stays
+    at the case's 6% = 34.80 a year and is not repaid. North's interest is 0.80 in FY2026 and
+    FY2027 (a full year's) and 0 in FY2028, repaid 20 in FY2027. FCF is 300 - 100 - 40 less
+    interest = 124.4, 124.4, 125.2; cash 100 + 124.4 = 224.4, then + 124.4 - 20 = 328.8, then
+    + 125.2 = 454. Undrawn 50, then 50 - 30 = 20 from FY2027: 50, 20, 20. Liquidity is cash plus
+    undrawn: 274.4, 348.8, 474. The reader's line is today's, with no debt-row sentence."""
+    cp1 = _cp1(extra=(20, 30)) + _debt_table(cells)
     facility = _row(N, 20, "4.00", MATURITY, treatment="repaid", undrawn=30)
     exact = _exact([facility], cp1=cp1)
     assert [x for x in exact["scope_limits"] if "debt table" in x] == [
         f"{N}: Financial foundation's debt table gives no figure for {terms} not checked."
     ]
+    head, joint = _head(N, "repaid", MATURITY)
+    assert _leaving_lines(exact, N) == [
+        f"{head}{joint} undrawn 30 leaves accessible liquidity from the end of FY2027."
+    ]
+    assert _reference(exact, "undrawn") == [D(50), D(20), D(20)]
+    assert _reference(exact, "liquidity") == [D("274.4"), D("348.8"), D(474)]
+
+
+@pytest.mark.parametrize(
+    ("cells", "field", "amount", "printed"),
+    [
+        pytest.param(
+            {"Principal": "20", "Commitment": "50"}, "undrawn", "31", (20,), id="no-drawn-column"
+        ),
+        pytest.param(
+            {"Principal": "90", "Drawn": "20"}, "undrawn", "31", (20,), id="no-commitment-column"
+        ),
+        pytest.param(
+            {"Drawn": "n/a", "Commitment": "50"}, "balance", "21", (30,), id="no-principal-column"
+        ),
+    ],
+)
+def test_the_printed_check_still_refuses_when_the_debt_table_misses_a_column(
+    cells: dict[str, str], field: str, amount: str, printed: tuple[int, ...]
+) -> None:
+    """With no readable debt row figure the fallback is today's: an undrawn 31 (or, with no
+    Principal and Drawn unreadable, a balance 21) that CP-1 does not print is refused as is."""
+    cp1 = _cp1(extra=printed) + _debt_table(cells)
+    assert not cpos_forecast._printed(cp1, amount)
+    facility = _row(N, 21 if field == "balance" else 20, "4.00", MATURITY, treatment="repaid")
+    facility["undrawn"] = amount if field == "undrawn" else "30"
+    with pytest.raises(ValueError) as refused:
+        _exact([facility], cp1=cp1)
+    assert str(refused.value) == f"CP-2G: facility {N} {field} {amount} is not printed in CP-1"
+
+
+def test_with_no_readable_debt_row_a_zero_must_be_printed_but_null_is_accepted() -> None:
+    """No Drawn column: no undrawn figure to read, so today's printed check applies. A stated 0
+    that CP-1 prints nowhere is refused; null is accepted and removes nothing (50, 50, 50)."""
+    cp1 = _without_zero(_cp1(extra=(20,))) + _debt_table({"Principal": "20", "Commitment": "50"})
+    assert not cpos_forecast._printed(cp1, "0")
+    zero = _row(N, 20, "4.00", MATURITY, treatment="repaid", undrawn=0)
+    with pytest.raises(ValueError) as refused:
+        _exact([zero], cp1=cp1)
+    assert str(refused.value) == f"CP-2G: facility {N} undrawn 0 is not printed in CP-1"
+    null = _row(N, 20, "4.00", MATURITY, treatment="repaid", undrawn=None)
+    assert _reference(_exact([null], cp1=cp1), "undrawn") == [50, 50, 50]
