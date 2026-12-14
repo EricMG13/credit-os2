@@ -11,9 +11,9 @@ import {
   File05,
   FileSearch02,
   Hash02,
+  LayersThree01,
   Sliders04,
   Star01,
-  Stars01,
   Users01,
 } from "@untitledui/icons";
 import { ButtonUtility } from "@/components/base/buttons/button-utility";
@@ -49,7 +49,7 @@ export function sceneHref(scene: SignalScene, path: string): string {
 }
 
 const VIEWS = [
-  { id: "for-you", label: "For you", icon: Stars01 },
+  { id: "for-you", label: "For you", icon: LayersThree01 },
   { id: "latest", label: "Latest", icon: Clock },
   { id: "saved", label: "Saved", icon: Bookmark },
 ] as const;
@@ -83,10 +83,9 @@ function Row({
     <li
       className={cx(
         "flex items-center rounded-ds-md border px-2 text-small font-medium",
-        // The current item: the accent tint and the accent edge, as the report's module list marks its own.
         on
-          ? "border-action bg-surface-selected text-text-link"
-          : "border-transparent text-text-secondary hover:bg-surface-subtle",
+          ? "border-action-subtle-hover bg-surface-selected text-text-primary"
+          : "border-transparent text-text-small-strong hover:bg-surface-subtle",
       )}
     >
       {/* The link is as tall as its row, so the whole row takes a press: 44px in the panel. */}
@@ -111,15 +110,18 @@ const Count = ({ unread = false, children }: { unread?: boolean; children: React
   <span
     className={cx(
       "ml-3 font-mono text-caption tabular-nums",
-      unread ? "cs-sig-unread-pill" : "font-normal text-text-tertiary",
+      unread ? "cs-sig-unread-pill" : "font-normal text-text-small-strong",
     )}
   >
     {children}
   </span>
 );
 
+const RAIL_LABEL =
+  "cs-sig-rail-kicker px-2 pt-6 pb-2 text-caption font-medium text-text-small-strong";
+
 function Heading({ children }: { children: string }) {
-  return <h2 className="px-2 pt-4 pb-1 text-caption font-medium text-text-tertiary">{children}</h2>;
+  return <h2 className={RAIL_LABEL}>{children}</h2>;
 }
 
 /** A topic's or an issuer's row: its page, its delivered count and the star that follows it. */
@@ -265,8 +267,8 @@ function ChannelList({
       >
         Signal
       </h2>
-      <p className="cs-sig-rail-kicker px-2 pt-2">Desk</p>
-      <ul className="flex flex-col gap-px pt-1">
+      <p className={RAIL_LABEL}>Desk</p>
+      <ul className="flex flex-col gap-px">
         {views.map((view) => (
           <Row
             key={view.id}
@@ -281,7 +283,7 @@ function ChannelList({
       </ul>
       <Heading>Topics</Heading>
       {channels.topics.length === 0 ? (
-        <p className="px-2 py-2 text-small text-text-tertiary">No topics yet</p>
+        <p className="px-2 py-2 text-small text-text-small-strong">No topics yet</p>
       ) : (
         <ul className="flex flex-col gap-px">
           {channels.topics.map((topic) => (
@@ -304,7 +306,7 @@ function ChannelList({
       />
       <Heading>Groups</Heading>
       {channels.groups.length === 0 ? (
-        <p className="px-2 py-2 text-small text-text-tertiary">No groups yet</p>
+        <p className="px-2 py-2 text-small text-text-small-strong">No groups yet</p>
       ) : (
         <ul className="flex flex-col gap-px">
           {channels.groups.map((group) => (
@@ -326,7 +328,7 @@ function ChannelList({
       )}
       <Heading>Digests</Heading>
       {channels.digests.length === 0 ? (
-        <p className="px-2 py-2 text-small text-text-tertiary">No digests yet</p>
+        <p className="px-2 py-2 text-small text-text-small-strong">No digests yet</p>
       ) : (
         <ul className="flex flex-col gap-px">
           {channels.digests.map((digest) => (
@@ -342,7 +344,7 @@ function ChannelList({
           ))}
         </ul>
       )}
-      <ul className="mt-2 flex flex-col gap-px">
+      <ul className="mt-6 flex flex-col gap-px">
         <Row
           href={sceneHref(scene, "briefings")}
           icon={FileSearch02}

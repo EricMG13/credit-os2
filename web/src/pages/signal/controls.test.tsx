@@ -62,13 +62,13 @@ describe("the freshness line", () => {
     expect(container.querySelector("[data-shape='triangle']")).not.toBeNull();
   });
 
-  it("draws the title row as the title, then the freshness, then the order buttons", () => {
+  it("keeps freshness beside the title and puts order with the story search", () => {
     show("/signal/main/feed/for-you");
     const title = screen.getByRole("heading", { level: 1, name: "For you" });
     const row = title.parentElement;
-    expect(row?.textContent).toMatch(
-      /^For youSources checked 6 min ago · 1 source failingTopLatest$/,
-    );
+    expect(row?.textContent).toBe("For youSources checked 6 min ago · 1 source failing");
+    const order = screen.getByRole("radiogroup", { name: "Order of stories" });
+    expect(order.parentElement).toContainElement(search());
   });
 
   it("says Checking sources with a ring while the first check runs", () => {

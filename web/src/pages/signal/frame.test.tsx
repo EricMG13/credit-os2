@@ -260,13 +260,12 @@ describe("the Signal frame", () => {
     expect(channels().className).not.toMatch(/border-r|shadow/);
   });
 
-  it("marks the current item with the accent tint and edge, and no other", () => {
+  it("marks only the current item with a soft selection tint and edge", () => {
     show("/signal/main/feed/for-you");
     const row = (name: string) =>
       within(channels()).getByRole("link", { name }).closest("li") as HTMLElement;
-    expect(row("For you").className.split(" ")).toEqual(
-      expect.arrayContaining(["border-action", "bg-surface-selected", "text-text-link"]),
-    );
+    expect(row("For you")).toHaveClass("border-action-subtle-hover", "bg-surface-selected");
+    expect(row("For you")).not.toHaveClass("border-action");
     expect(row("Latest").className).toContain("border-transparent");
     expect(row("Latest").className).not.toContain("bg-surface-selected");
   });

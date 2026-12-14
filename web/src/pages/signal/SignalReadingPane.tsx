@@ -11,12 +11,12 @@ export const entryKey = (entry: FeedEntry) =>
   entry.kind === "story" ? `story-${entry.story.id}` : `digest-${entry.digest.id}`;
 const TARGET = `min-h-8 min-w-8 ${FOCUS}`;
 const listRegion = { role: "region", "aria-label": "Updates list", tabIndex: 0 };
-const timeClass = cx(FIGURE, "max-w-24 shrink-0 text-text-tertiary");
-const selected = "bg-surface-selected text-text-link";
+const timeClass = cx(FIGURE, "max-w-24 shrink-0 text-text-small-strong");
+const selected = "bg-surface-selected";
 export const toggleClass = (on: boolean) =>
   cx(
     TARGET,
-    "cursor-pointer rounded-ds-sm border border-border-hairline px-3 text-small font-medium",
+    "cursor-pointer rounded-ds-sm border border-border-control px-3 text-small font-medium text-text-small-strong",
     on ? selected : "bg-surface-card hover:bg-surface-subtle",
   );
 export function UpdateList({

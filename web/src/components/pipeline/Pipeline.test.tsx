@@ -282,8 +282,8 @@ it("draws one bus in the gap between two stages, not two a pixel apart", () => {
   const buses = [...document.querySelectorAll("[data-bus]")];
   expect(buses.map((bus) => bus.getAttribute("data-bus"))).toEqual(["out", "in"]);
   // Right bus of the first stage and left bus of the next sit on the same pixel of the gap.
-  expect(buses[0]).toHaveClass("-right-[13px]");
-  expect(buses[1]).toHaveClass("-left-3");
+  expect(buses[0]).toHaveClass("-right-[17px]");
+  expect(buses[1]).toHaveClass("-left-4");
 });
 
 it("gives a legend of the states in use, each as a shape and a word", () => {
@@ -292,6 +292,29 @@ it("gives a legend of the states in use, each as a shape and a word", () => {
   for (const word of ["Delivered", "Running", "Queued", "Not assessable", "Interrupted"])
     expect(within(legend).getByText(word)).toBeVisible();
   expect(within(legend).queryByText("Failed")).toBeNull();
+});
+
+it("uses one key mark for delivered modules and finished delivery without changing node states", () => {
+  render(
+    <Pipeline
+      label="Stages"
+      stages={[
+        {
+          name: "Sources",
+          nodes: [{ id: "sources", name: "Source readiness", state: "delivered" }],
+        },
+        {
+          name: "Delivery",
+          nodes: [{ id: "delivery", name: "Report", state: "delivered", word: "Finished" }],
+        },
+      ]}
+    />,
+  );
+  const key = screen.getByRole("list", { name: "Pipeline key" });
+  expect(within(key).getAllByRole("listitem")).toHaveLength(1);
+  expect(key).toHaveTextContent("Delivered or finished");
+  expect(nodeOf("Source readiness")).toHaveTextContent("Delivered");
+  expect(nodeOf("Report")).toHaveTextContent("Finished");
 });
 
 it("leaves the key out when its caller draws its own", () => {

@@ -1,4 +1,4 @@
-// The feed's controls: Top or Latest (beside the view title), the kind tabs and the search field.
+// The feed's controls: kind tabs, story toolbar and optional filters.
 // All state lives in FeedPage; these draw it and report changes.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SearchLg } from "@untitledui/icons";
@@ -90,7 +90,11 @@ export function OrderToggle({
       }}
     >
       {ORDERS.map(([id, label]) => (
-        <ButtonGroupItem key={id} id={id}>
+        <ButtonGroupItem
+          key={id}
+          id={id}
+          className="text-text-small-strong hover:text-text-primary selected:text-text-primary"
+        >
           {label}
         </ButtonGroupItem>
       ))}
@@ -121,6 +125,8 @@ export function FeedControls({
   filterLoading = false,
   collapseEmptyFilters = false,
   filtersDisabled = false,
+  leading,
+  trailing,
   above,
   children,
 }: {
@@ -136,6 +142,8 @@ export function FeedControls({
   filterLoading?: boolean;
   collapseEmptyFilters?: boolean;
   filtersDisabled?: boolean;
+  leading?: ReactNode;
+  trailing?: ReactNode;
   /** Drawn between the controls and the panel (the new-stories pill, the alert and the status line). */
   above: ReactNode;
   /** The list for the chosen kind: it sits in the panel the selected tab names. */
@@ -162,25 +170,21 @@ export function FeedControls({
         onKind(pick(KINDS, key));
       }}
     >
-      <div className="mt-5 flex flex-wrap items-center gap-3">
-        {/* The six tabs wrap where the page is narrower than their row. */}
-        <TabList
-          aria-label="Kind of story"
-          size="sm"
-          className="w-auto max-w-full flex-wrap gap-y-2"
-        >
-          {KINDS.map(([id, label]) => (
-            <Tab key={id} id={id} className="min-h-8 min-w-8">
-              {label}
-            </Tab>
-          ))}
-        </TabList>
-        {/* Beside the tabs it takes up to 280px and gives way before it drops to its own row. */}
-        <div className="w-full md:ml-auto md:w-auto md:max-w-70 md:min-w-48 md:flex-1">
+      <TabList aria-label="Kind of story" size="sm" className="mt-4 w-full flex-wrap gap-y-2">
+        {KINDS.map(([id, label]) => (
+          <Tab key={id} id={id} className="min-h-8 min-w-8 text-text-small-strong">
+            {label}
+          </Tab>
+        ))}
+      </TabList>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {leading}
+        <div className="min-w-44 flex-1 sm:max-w-70">
           <Input
             ref={field}
             icon={SearchLg}
             placeholder="Search stories"
+            className="[&_input]:py-1.5 [&_input]:placeholder:text-text-small-strong"
             value={query}
             onChange={onQuery}
             onKeyDown={(event) => {
@@ -191,59 +195,60 @@ export function FeedControls({
             }}
           />
         </div>
-      </div>
-      {onWindowFilter || onMarketFilter ? (
-        <div className="mt-3 flex flex-col gap-2">
-          {collapseEmptyFilters ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {windowFilter && onWindowFilter ? (
-                <button
-                  type="button"
-                  aria-pressed
-                  onClick={() => {
-                    onWindowFilter(null);
-                  }}
-                  className={cx(
-                    "min-h-8 cursor-pointer rounded-ds-sm border border-action bg-surface-selected px-2.5 text-caption font-medium text-text-link",
-                    TARGET,
-                    FOCUS,
-                  )}
-                >
-                  {windowFilter} ×
-                </button>
-              ) : null}
-              {marketFilter && onMarketFilter ? (
-                <button
-                  type="button"
-                  aria-pressed
-                  onClick={() => {
-                    onMarketFilter(null);
-                  }}
-                  className={cx(
-                    "min-h-8 cursor-pointer rounded-ds-sm border border-action bg-surface-selected px-2.5 text-caption font-medium text-text-link",
-                    TARGET,
-                    FOCUS,
-                  )}
-                >
-                  {marketFilter} ×
-                </button>
-              ) : null}
+        {trailing}
+        {collapseEmptyFilters && (onWindowFilter || onMarketFilter) ? (
+          <>
+            {windowFilter && onWindowFilter ? (
               <button
                 type="button"
-                aria-expanded={showEmptyFilters}
+                aria-pressed
                 onClick={() => {
-                  setShowEmptyFilters((was) => !was);
+                  onWindowFilter(null);
                 }}
                 className={cx(
-                  "min-h-8 cursor-pointer rounded-ds-sm border border-border-hairline bg-surface-card px-2.5 text-caption font-medium text-text-secondary hover:bg-surface-subtle hover:text-text-primary",
+                  "min-h-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-selected px-2.5 text-caption font-medium text-text-primary",
                   TARGET,
                   FOCUS,
                 )}
               >
-                {showEmptyFilters ? "Hide empty filters" : "Show empty filters"}
+                {windowFilter} ×
               </button>
-            </div>
-          ) : null}
+            ) : null}
+            {marketFilter && onMarketFilter ? (
+              <button
+                type="button"
+                aria-pressed
+                onClick={() => {
+                  onMarketFilter(null);
+                }}
+                className={cx(
+                  "min-h-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-selected px-2.5 text-caption font-medium text-text-primary",
+                  TARGET,
+                  FOCUS,
+                )}
+              >
+                {marketFilter} ×
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-expanded={showEmptyFilters}
+              onClick={() => {
+                setShowEmptyFilters((was) => !was);
+              }}
+              className={cx(
+                TARGET,
+                FOCUS,
+                "min-h-9 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-small-strong hover:bg-surface-subtle",
+              )}
+            >
+              {showEmptyFilters ? "Hide empty filters" : "Show empty filters"}
+            </button>
+          </>
+        ) : null}
+      </div>
+      {(showFilterGroups || filterMeta || filterLoading) && (onWindowFilter || onMarketFilter) ? (
+        <div className="mt-3 flex flex-col gap-2">
           {showFilterGroups && onWindowFilter ? (
             filtersDisabled ? (
               <div
@@ -310,8 +315,8 @@ export function FeedControls({
                       TARGET,
                       FOCUS,
                       active
-                        ? "border-action bg-surface-selected text-text-link"
-                        : "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle hover:text-text-primary",
+                        ? "border-border-control bg-surface-selected text-text-primary"
+                        : "border-border-control bg-surface-card text-text-small-strong hover:bg-surface-subtle",
                     )}
                   >
                     {label}
@@ -324,7 +329,7 @@ export function FeedControls({
             <div
               role="status"
               className={cx(
-                "flex flex-wrap items-center gap-2 text-caption text-text-tertiary",
+                "flex flex-wrap items-center gap-2 text-caption text-text-small-strong",
                 // An empty row reserves the small badge's line height plus vertical padding.
                 filterLoading && "min-h-5.5",
               )}
