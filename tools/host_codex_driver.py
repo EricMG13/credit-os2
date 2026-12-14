@@ -160,9 +160,7 @@ FD_ACCESS_ERROR = re.compile(
 )
 STDIN_ACCESS_ERROR = re.compile(r"([A-Za-z0-9][A-Za-z0-9._+-]*): -: Operation not permitted")
 # Tools that read standard input when given `-`; other tools treat it as a name.
-STDIN_DASH_TOOLS = frozenset(
-    {"cat", "cmp", "comm", "cut", "diff", "grep", "head", "paste", "sort", "tail", "wc"}
-)
+STDIN_DASH_TOOLS = frozenset({"cat", "cmp", "comm", "cut", "diff", "grep", "paste", "sort"})
 STANDALONE_DASH = re.compile(r"(?<![\w./=-])-(?![\w./=-])")
 NON_READ_DIAGNOSTICS = (
     PYTHON_TEMP_WARNING,
