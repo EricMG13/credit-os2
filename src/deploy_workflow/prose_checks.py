@@ -1058,24 +1058,38 @@ def _currency(found: re.Match[str], base: str) -> str | None:
     return _CURRENCY_CODES.get(key, key.upper())
 
 
-# The currencies the comparison reads (owner, 2026-12-14): a short closed list, so an acronym that
-# is also an ISO code (`SCR`, `SAR`, `IDR`) is never one. Anything else is unknown.
-_LISTED = frozenset(
-    {"USD", "EUR", "GBP", "CHF", "SEK", "NOK", "DKK", "ISK", "PLN", "CZK", "HUF", "RON", "CAD"}
-    | {"AUD", "NZD", "SGD", "HKD", "JPY", "CNY", "INR", "KRW", "TWD", "THB", "ZAR", "BRL", "MXN"}
-    | {"CLP", "ARS"}
+# The currencies the comparison reads (coordinator's choice): a short closed list, so an acronym
+# that is also an ISO code (`SCR`, `SAR`, `IDR`) is never one. Anything else is unknown. The
+# dollars and pesos that write a bare `$` come first and are part of the list.
+_DOLLAR_SIGN = frozenset({"USD", "AUD", "CAD", "NZD", "SGD", "HKD", "TWD", "MXN", "CLP", "ARS"})
+_LISTED = (
+    _DOLLAR_SIGN
+    | {"EUR", "GBP", "CHF", "SEK", "NOK", "DKK", "ISK", "PLN", "CZK", "HUF"}
+    | {
+        "RON",
+        "JPY",
+        "CNY",
+        "INR",
+        "KRW",
+        "THB",
+        "ZAR",
+        "BRL",
+    }
 )
 # A sign or code, not from the end of a word; a code may carry a glued scale (`EURm`, `USDmm`).
 _CCY_BODY = (
-    r"(?:(?i:USD\$|US\$)|(?-i:[A-Z]{1,3}\$)|\$|€|£"
+    r"(?:(?<![A-Za-z])(?:(?i:USD\$|US\$)|(?-i:[A-Z]{1,3}\$))|\$|€|£"
     rf"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP)|(?-i:{'|'.join(sorted(_LISTED - {'USD', 'EUR', 'GBP'}))}))"
     r"(?:(?![A-Za-z])|(?=(?i:mm|bn|k|m)(?![A-Za-z]))))"
 )
 _CCY_TOKEN = re.compile(_CCY_BODY)
 _CCY_LAST = re.compile(_CCY_BODY + r"\s?$")
-# A currency after a scaled amount is the amount's only when it ends the clause: `486 million
-# EUR.`, not `486 million EUR-hedged` or `486 million EUR cash` (those are unknown).
-_CCY_AFTER = re.compile(rf"[ \t]*({_CCY_BODY})(?=[ \t]*(?:\n|$|[.,;:)\]]))")
+# A currency after a scaled amount is the amount's unless more words may follow it: a letter, a
+# digit, an opening bracket, a hyphen or dash, or a slash and a letter or sign (`486 million
+# EUR-hedged`, `EUR cash`, `EUR and`, `USD/EUR` are unknown; `EUR |`, `EUR**`, `EUR.` are read).
+_CCY_AFTER = re.compile(
+    rf"[ \t]*({_CCY_BODY})(?![ \t*_`]*(?:[A-Za-z0-9(\[{{\-\u2013\u2014]|/[A-Za-z$€£]))"
+)
 
 
 def _ccy(written: str) -> str | None:
@@ -1697,10 +1711,6 @@ def _effective_unit(figure: _Figure) -> str | None:
     if figure.unit is not None:
         return figure.unit
     return figure.inferred_scale or figure.inferred_unit or figure.duration
-
-
-# The listed currencies written with a bare `$` (dollars and pesos).
-_DOLLAR_SIGN = frozenset({"USD", "AUD", "CAD", "NZD", "SGD", "HKD", "MXN", "CLP", "ARS"})
 
 
 def _ccy_agree(written: str | None, held: str | None) -> bool:

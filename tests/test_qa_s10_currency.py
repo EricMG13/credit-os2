@@ -277,3 +277,192 @@ def test_a_code_is_not_read_from_the_end_of_a_word() -> None:
 )
 def test_more_accepted_currency_shapes(passage: str, table: str) -> None:
     assert issues(passage, table) == ()
+
+
+# Root cause after fix round 1: one list, a trailing currency read unless more words follow, and
+# every shape tried in every setting.
+
+LISTED = [
+    "USD",
+    "EUR",
+    "GBP",
+    "CHF",
+    "SEK",
+    "NOK",
+    "DKK",
+    "ISK",
+    "PLN",
+    "CZK",
+    "HUF",
+    "RON",
+    "CAD",
+    "AUD",
+    "NZD",
+    "SGD",
+    "HKD",
+    "JPY",
+    "CNY",
+    "INR",
+    "KRW",
+    "TWD",
+    "THB",
+    "ZAR",
+    "BRL",
+    "MXN",
+    "CLP",
+    "ARS",
+]
+DOLLAR_SIGN = [
+    "USD",
+    "AUD",
+    "CAD",
+    "NZD",
+    "SGD",
+    "HKD",
+    "TWD",
+    "MXN",
+    "CLP",
+    "ARS",
+]
+
+
+@pytest.mark.parametrize("code", LISTED)
+def test_every_listed_currency_is_compared(code: str) -> None:
+    other = "USD" if code == "EUR" else "EUR"
+    sentence = f"Revenue was {code} 486 million."
+    assert issues(sentence, column(f"{code} millions", "486")) == ()
+    (issue,) = issues(sentence, column(f"{other} millions", "486"))
+    assert f"it holds that amount in {other}." in issue
+
+
+@pytest.mark.parametrize("code", DOLLAR_SIGN)
+def test_a_bare_dollar_agrees_with_every_dollar_code_both_ways(code: str) -> None:
+    assert issues("Revenue was $486 million.", column(f"{code} millions", "486")) == ()
+    assert issues(f"Revenue was {code} 486 million.", column("$m", "486")) == ()
+
+
+SHAPES = ["USD 486 million", "486 million USD", "486 USD million", "(486) million USD"]
+
+
+def sentence_for(shape: str) -> str:
+    if shape.startswith("("):
+        return "Net loss was -{} 486 million."
+    return "Revenue was {} 486 million."
+
+
+def split_cell(held: str, bare: bool = False) -> str:
+    return column("USDm" if bare else "Value", held)
+
+
+def bold_cell(held: str, bare: bool = False) -> str:
+    return column("USDm" if bare else "Value", f"**{held}**")
+
+
+def key_row(held: str) -> str:
+    return f"| Revenue | {held} | FY24 | Filing |"
+
+
+def lead_paragraph(held: str) -> str:
+    return f"Revenue was {held}."
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("make", [split_cell, bold_cell])
+def test_matrix_a_cell_holds_its_written_currency(shape: str, make) -> None:  # type: ignore[no-untyped-def]
+    table = make(shape)
+    text = sentence_for(shape)
+    (issue,) = issues(text.format("EUR"), table)
+    assert "it holds that amount in USD." in issue
+    assert issues(text.format("USD"), table) == ()
+
+
+@pytest.mark.parametrize("make", [split_cell, bold_cell])
+def test_matrix_a_bare_cell_takes_its_header_currency(make) -> None:  # type: ignore[no-untyped-def]
+    table = make("486", bare=True)
+    (issue,) = issues(REVENUE, table)
+    assert "it holds that amount in USD." in issue
+    assert issues("Revenue was USD 486 million.", table) == ()
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_matrix_an_unsplit_cp1_row_holds_its_written_currency(shape: str) -> None:
+    negative = shape.startswith("(")
+    wrong, right = (
+        ("-EUR 486 million", "-USD 486 million")
+        if negative
+        else (
+            "EUR 486 million",
+            "USD 486 million",
+        )
+    )
+    assert len(key_figures(wrong, key_row(shape))) == 1
+    assert key_figures(right, key_row(shape)) == ()
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("bold", [False, True])
+def test_matrix_a_lead_paragraph_holds_its_written_currency(shape: str, bold: bool) -> None:
+    held = f"**{shape}**" if bold else shape
+    negative = shape.startswith("(")
+    body = lead_paragraph(held)
+    wrong = "-EUR 486 million" if negative else "EUR 486 million"
+    right = "-USD 486 million" if negative else "USD 486 million"
+    (issue,) = lead_issues("CP-5", lead_doc(f"Revenue reached {wrong}.", body))
+    assert "each figure in the lead must match" in issue
+    assert lead_issues("CP-5", lead_doc(f"Revenue reached {right}.", body)) == ()
+
+
+# A bare 486 under a `USDm` header cannot occur in a lead paragraph (no header there), and
+# key_figures_issues reads no column headers, so a bare 486 is accepted there by design.
+def test_matrix_a_bare_key_figure_row_has_no_currency() -> None:
+    assert key_figures("EUR 486 million", key_row("486")) == ()
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("bold", [False, True])
+def test_a_sentence_in_each_written_shape_is_compared(shape: str, bold: bool) -> None:
+    def written(code: str) -> str:
+        text = shape.replace("USD", code)
+        return f"**{text}**" if bold else text
+
+    prefix = "Net loss was -" if shape.startswith("(") else "Revenue was "
+    table = column("Value", "USD 486 million")
+    if shape.startswith("("):
+        table = column("Value", "(486) million USD")
+    (issue,) = issues(f"{prefix}{written('EUR')}.", table)
+    assert "it holds that amount in USD." in issue
+    assert issues(f"{prefix}{written('USD')}.", table) == ()
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Revenue was 486 million EUR-hedged.",
+        "Revenue was 486 million EUR cash.",
+        "Revenue was 486 million EUR and more.",
+        "Revenue was 486 million USD/EUR.",
+        "Revenue was 486 million EUR (hedged).",
+    ],
+)
+def test_a_currency_with_more_words_after_it_stays_unknown(passage: str) -> None:
+    assert issues(passage, column("Value", "USD 486 million")) == ()
+
+
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Revenue was 486 million EUR.",
+        "Revenue was 486 million EUR",
+    ],
+)
+def test_a_currency_ending_the_amount_is_read(passage: str) -> None:
+    assert len(issues(passage, column("Value", "USD 486 million"))) == 1
+
+
+@pytest.mark.parametrize("text", ["TrancheA$486 million matured.", "Revenue was Aus$486 million."])
+def test_a_prefixed_dollar_is_not_read_from_the_end_of_a_word(text: str) -> None:
+    assert issues(text, column("USD millions", "486")) == ()
+
+
+def test_a_prefixed_dollar_header_is_not_read_from_the_end_of_a_word() -> None:
+    assert issues("Revenue was AUD 486 million.", column("Aus$ millions", "486")) == ()
