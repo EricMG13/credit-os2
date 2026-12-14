@@ -157,7 +157,9 @@ ZSH_NICE_ERROR = re.compile(r"zsh:[0-9]+: nice\(5\) failed: operation not permit
 FD_ACCESS_ERROR = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9._+-]*: /dev/fd/[0-9]+: Operation not permitted"
 )
+STDIN_ACCESS_ERROR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*: -: Operation not permitted")
 NON_READ_DIAGNOSTICS = (
+    STDIN_ACCESS_ERROR,
     PYTHON_TEMP_WARNING,
     PYTHON_CACHE_ERROR,
     ZSH_HEREDOC_TEMP_ERROR,
@@ -344,10 +346,14 @@ def _request_input(line: str) -> BundleInput | None:
     return None
 
 
+def _feedback_text(line: str) -> str:
+    """A Feedback: line's text; the launcher writes a tab as the escaped text ``\\t``."""
+    return line.removeprefix("Feedback:").replace("\\t", "").strip()
+
+
 def _read_regular(path: Path, label: str, *, single_link: bool = False) -> bytes:
     try:
-        mode = path.lstat().st_mode
-        if stat.S_ISLNK(mode) or path.parent.resolve() != path.parent:
+        if path.parent.resolve() != path.parent or stat.S_ISLNK(mode := path.lstat().st_mode):
             raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
         if not stat.S_ISREG(mode):
             raise ValueError(f"{label} is not a regular file: {path}")
@@ -414,7 +420,7 @@ def _request(output: str, directory: Path) -> Request:
     _one(block, "Method:")
     inputs = [item for line in block if (item := _request_input(line)) is not None]
     feedback = [line for line in block if line.startswith("Feedback:")]
-    if number > 1 and not any(line.removeprefix("Feedback:").strip() for line in feedback):
+    if number > 1 and not any(_feedback_text(line) for line in feedback):
         raise ValueError(f"Retry requires a launcher Feedback: line: {request}")
     return Request(
         module, number, answer, inputs, feedback, record, _previous_answer(answer, number)
@@ -1041,7 +1047,8 @@ def _allowed_absolute(token: str, bundle: Path) -> bool:
     path = Path(token)
     if path in SYSTEM_FILES:
         return True
-    if path.is_relative_to("/dev/fd"):  # on Linux it resolves to this process's own open file
+    if path.is_relative_to("/dev/fd") or path.is_relative_to("/proc"):
+        # on Linux each resolves to this process's own open file
         return False
     resolved = path.resolve()
     return resolved.is_relative_to(bundle) or (
@@ -1700,6 +1707,7 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     parser.add_argument("--context")  # Disambiguate abbreviations of --config.
     parser.add_argument("--config", action="append")
     parser.add_argument("--modules", nargs="+", default=[])
+    parser.add_argument("--approved-preset-modules", nargs="+", default=[])
     parser.add_argument("--out")
     parser.add_argument("--sources", type=Path)
     parser.add_argument("--live", action="store_true")
@@ -1707,7 +1715,8 @@ def _launcher_options(command: list[str]) -> argparse.Namespace:
     options, _ = parser.parse_known_args(command)
     if options.config != ["host"] or options.live:
         raise ValueError("the driver requires a --config host launcher and refuses --live")
-    if "CP-8" in options.modules or any(prior != "none" for prior in options.prior):
+    named = (*options.modules, *options.approved_preset_modules)
+    if "CP-8" in named or any(prior != "none" for prior in options.prior):
         raise ValueError(CP8_REFUSAL)
     return options
 
