@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-import hashlib
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
 from test_invites import NOW, make_active, open_store, prepared
 
-from datetime import datetime
-
 from deploy_workflow.accounts import credentials, invites, store
+
+
+def ben(db: sqlite3.Connection) -> tuple[store.Account, invites.Invite]:
+    return invites.create_account(
+        db, name="Ben Example", email="ben@example.org", profile_type="reader", now=NOW
+    )
 
 
 def test_the_shown_email_is_trimmed_of_spaces_and_nothing_else(tmp_path: Path) -> None:
@@ -34,9 +38,7 @@ def test_a_one_word_name_has_no_given_or_family_name(tmp_path: Path) -> None:
 
 def test_salts_are_sixteen_bytes(tmp_path: Path) -> None:
     db = open_store(tmp_path)
-    account, _ = invites.create_account(
-        db, name="Ben Example", email="ben@example.org", profile_type="reader", now=NOW
-    )
+    account, _ = ben(db)
     held = db.execute("SELECT code_salt FROM invites WHERE account_id=?", (account.id,)).fetchone()
     assert len(held[0]) == 16
     assert len(credentials.prepare_passcode("p" * 12).salt) == 16
@@ -79,9 +81,7 @@ def test_text_that_is_not_ascii_is_never_a_code(typed: str) -> None:
 
 def test_finish_refuses_a_clock_without_a_zone_and_writes_nothing(tmp_path: Path) -> None:
     db = open_store(tmp_path)
-    _, invite = invites.create_account(
-        db, name="Ben Example", email="ben@example.org", profile_type="reader", now=NOW
-    )
+    _, invite = ben(db)
     pending = invites.begin(db, "ben@example.org", now=NOW)
     assert pending is not None and invites.judge(pending, invite.code)
     with pytest.raises(store.StoreError):
@@ -90,44 +90,24 @@ def test_finish_refuses_a_clock_without_a_zone_and_writes_nothing(tmp_path: Path
     assert db.execute("SELECT passcode_hash FROM accounts").fetchone()[0] is None
 
 
-def test_an_account_is_hashed_while_no_transaction_is_open(
+def test_creating_and_judging_hash_through_the_helper_outside_any_transaction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = open_store(tmp_path)
     seen: list[bool] = []
-    real = hashlib.scrypt
-
-    def watch(password: bytes, **kwargs: Any) -> bytes:
-        seen.append(db.in_transaction)
-        return real(password, **kwargs)
-
-    monkeypatch.setattr(hashlib, "scrypt", watch)
-    invites.create_account(
-        db, name="Ben Example", email="ben@example.org", profile_type="reader", now=NOW
-    )
-    assert seen == [False]
-
-
-def test_judging_and_creating_hash_through_the_shared_helper(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db = open_store(tmp_path)
-    calls: list[int] = []
     real = credentials.hash_passcode
 
     def watch(passcode: str, salt: bytes) -> bytes:
-        calls.append(1)
+        seen.append(db.in_transaction)
         return real(passcode, salt)
 
     monkeypatch.setattr(credentials, "hash_passcode", watch)
-    invites.create_account(
-        db, name="Ben Example", email="ben@example.org", profile_type="reader", now=NOW
-    )
-    assert len(calls) == 1
+    ben(db)
+    assert seen == [False]  # one hash, made before the write lock
     pending = invites.begin(db, "ben@example.org", now=NOW)
     assert pending is not None
     invites.judge(pending, "0000-0000-0000")
-    assert len(calls) == 2
+    assert seen == [False, False]
 
 
 def test_two_connections_creating_one_email_make_one_account(tmp_path: Path) -> None:
