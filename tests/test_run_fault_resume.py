@@ -10,7 +10,7 @@ import shutil
 import sys
 import threading
 import zipfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -28,6 +28,7 @@ from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD
 from deploy_vii.registry import dependencies
 from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.accounts import sessions, store
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox import scheduler as scheduler_module
 from deploy_workflow.inbox.layout import ensure_layout
@@ -353,7 +354,8 @@ def test_end_to_end_resume_skips_accepted_modules_and_admits_library(
     assert "CP-0" not in called
     assert "CP-1" not in called
     assert called == ordered[2:]
-    assert f'"{finished.id}"' in (root / "_engine/library/data.js").read_text(encoding="utf-8")
+    with closing(library_store.open_db(root / "_engine/library", immutable=True)) as db:
+        assert library_store.get_run_row(db, finished.id) is not None
     assert _snapshot_tree(root / "_engine/runs" / old.id) == old_snapshot
 
 
@@ -405,7 +407,8 @@ def test_chained_resume_preserves_cap_ceiling_and_finishes(
     assert Decimal(r2.cap) <= Decimal(r1.cap) <= Decimal(r0.cap)
     called = _read_calls(calls_log)
     assert "CP-0" not in called and "CP-1" not in called
-    assert f'"{r2.id}"' in (root / "_engine/library/data.js").read_text(encoding="utf-8")
+    with closing(library_store.open_db(root / "_engine/library", immutable=True)) as db:
+        assert library_store.get_run_row(db, r2.id) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -558,7 +561,8 @@ def test_delivery_only_resume_runs_zero_model_calls(
     finished = {r.id: r for r in load_all(layout(root))}[resumed.id]
     assert finished.status == "finished", finished.reason
     assert _read_calls(calls_log) == []
-    assert f'"{finished.id}"' in (root / "_engine/library/data.js").read_text(encoding="utf-8")
+    with closing(library_store.open_db(root / "_engine/library", immutable=True)) as db:
+        assert library_store.get_run_row(db, finished.id) is not None
 
 
 def test_prior_pinning_preserved_and_missing_prior_fails_closed(

@@ -315,7 +315,9 @@ def test_publication_timing_and_open_counts_use_equivalent_passes(tmp_path, monk
     ]
     assert isinstance(timing_store, derived.Derived) and timing_store is timing_plus_one
     assert isinstance(count_store, derived.Derived) and count_store is count_plus_one
-    assert timing_store is not count_store and timing_store.hits > 0 and count_store.hits > 0
+    assert timing_store is not count_store
+    assert len(timing_store) == len(count_store) > 0
+    assert timing_store.hits == count_store.hits
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX uses an explicit short temporary root")

@@ -209,8 +209,10 @@ def _load_parsers() -> _SyntheticParsers:
     return _SyntheticParsers(src.structured, hf.reader_fields, hf.report_fields)
 
 
-def _publish_library(engine_root: Path) -> Any:
-    return importlib.import_module("deploy_workflow.update_library").publish(engine_root)
+def _publish_library(engine_root: Path, *, write_legacy_data_js: bool = False) -> Any:
+    return importlib.import_module("deploy_workflow.update_library").publish(
+        engine_root, write_legacy_data_js=write_legacy_data_js
+    )
 
 
 def percentile(values: Sequence[float], pct: float) -> float:
@@ -761,7 +763,7 @@ def build_fixture(base_dir: Path, runs_count: int) -> FixtureInfo:
         _RealRunSpec("veridian", "Veridian Services Ltd", "2026-03-31", False),
     )
     real_run_ids = tuple(_write_real_run(layout, spec) for spec in real_specs)
-    _publish_library(layout.engine)
+    _publish_library(layout.engine, write_legacy_data_js=True)
     data_path = layout.engine / "library" / "data.js"
     prefix = "window.CREDIT_OS_DATA="
     data = json.loads(

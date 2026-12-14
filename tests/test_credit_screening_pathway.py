@@ -428,7 +428,7 @@ def screening_library(tmp_path, monkeypatch):
     )
     folder = without_report(run).parent.parent
     with_changes(folder, line="changes: first run of this pathway")
-    update_library.update_library(workspace)
+    update_library.update_library(workspace, write_legacy_data_js=True)
     text = (workspace / "library/data.js").read_text(encoding="utf-8")
     data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
     key = next(iter(data["workspace"]["runs"]))

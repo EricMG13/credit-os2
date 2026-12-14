@@ -50,15 +50,17 @@ def tree(folder: Path) -> dict[str, bytes]:
     }
 
 
-def published(workspace: Path, *, rebuild: bool = False) -> dict[str, bytes]:
-    update_library.update_library(workspace, rebuild=rebuild)
+def published(workspace: Path, *, rebuild: bool = False, legacy: bool = True) -> dict[str, bytes]:
+    update_library.update_library(workspace, rebuild=rebuild, write_legacy_data_js=legacy)
     return tree(workspace / "library")
 
 
-def published_without_reuse(workspace: Path, monkeypatch) -> dict[str, bytes]:
+def published_without_reuse(
+    workspace: Path, monkeypatch, *, legacy: bool = True
+) -> dict[str, bytes]:
     with monkeypatch.context() as patch:
         patch.setattr(update_library, "reuse", nullcontext)
-        update_library.update_library(workspace, rebuild=True)
+        update_library.update_library(workspace, rebuild=True, write_legacy_data_js=legacy)
         return tree(workspace / "library")
 
 
@@ -162,19 +164,21 @@ def test_retained_model_rechecks_the_cell_budget_without_reopening_inputs(tmp_pa
     assert repeated == withheld and "250,000 cells" in issues[-1]
 
 
-def test_later_publications_write_the_bytes_a_first_one_writes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_later_publications_write_the_bytes_a_first_one_writes(tmp_path, monkeypatch, legacy):
     cited_run(tmp_path, "run-a")
     cited_run(tmp_path, "run-b", issuer_id="oak", issuer_name="Oakfield Synthetic plc")
-    plain = published_without_reuse(tmp_path, monkeypatch)
+    plain = published_without_reuse(tmp_path, monkeypatch, legacy=legacy)
     assert STORE.hits == 0 and len(STORE) == 0
-    cold = published(tmp_path, rebuild=True)
+    cold = published(tmp_path, rebuild=True, legacy=legacy)
     assert STORE.hits == 0 and len(STORE) > 0
-    warm = published(tmp_path)
+    warm = published(tmp_path, legacy=legacy)
     assert STORE.hits == 0
-    again = published(tmp_path, rebuild=True)
+    again = published(tmp_path, rebuild=True, legacy=legacy)
     assert STORE.hits > 0
     assert plain == cold == warm == again
-    assert "downloads/run-a/handoffs.zip" in warm and "data.js" in warm
+    assert "downloads/run-a/handoffs.zip" in warm
+    assert ("data.js" in warm) is legacy
 
 
 def test_a_removed_and_an_added_run_publish_as_a_first_publication_would(tmp_path, monkeypatch):
@@ -197,7 +201,7 @@ def test_a_handoff_changed_after_a_publication_is_refused_on_the_next(tmp_path, 
     original = handoff.read_bytes()
     handoff.write_bytes(original[:-2] + bytes([original[-2] ^ 1]) + original[-1:])
 
-    library = update_library.update_library(tmp_path)
+    library = update_library.update_library(tmp_path, write_legacy_data_js=True)
     warm = tree(tmp_path / "library")
     assert [r["id"] for r in library.runs] == ["run-b"]
     ((folder, reason),) = library.excluded
