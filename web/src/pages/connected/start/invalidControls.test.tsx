@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
 import { setUpConnectedPage, SNAPSHOT_CONTEXT, standingApart } from "./connectedTesting";
@@ -40,6 +40,14 @@ async function documents({ issuer = "Northbridge" } = {}) {
   fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [file] } });
   fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
   return fetchMock;
+}
+
+const disclosure = (name: RegExp) => screen.getByRole("button", { name });
+
+function panelFor(trigger: HTMLElement) {
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (!panel) throw new Error("Missing panel for " + trigger.textContent);
+  return panel;
 }
 
 describe("a control the browser finds invalid", () => {
@@ -102,13 +110,13 @@ describe("a control the browser finds invalid", () => {
     await screen.findByRole("heading", { name: "More context" });
     const turns = screen.getByLabelText("Turns per module");
     fireEvent.change(turns, { target: { value: "0" } });
-    const holder = turns.closest("details");
-    if (holder) holder.open = false;
+    const trigger = disclosure(/^Model and modules\b/u);
+    expect(panelFor(trigger)).toHaveAttribute("hidden", "until-found");
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await waitFor(() => {
-      expect(turns.closest("details")).toHaveAttribute("open");
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
     });
-    const message = await within(turns.closest("details") as HTMLElement).findByRole("alert");
+    const message = await within(panelFor(trigger)).findByRole("alert");
     expect(message).toHaveTextContent("Enter a whole number from 1 to 64.");
     expect(turns).toHaveAttribute("aria-invalid", "true");
     expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/summary"))).toBe(false);
@@ -125,7 +133,10 @@ describe("a control the browser finds invalid", () => {
     const turns = screen.getByLabelText("Turns per module");
     fireEvent.change(cutoff, { target: { value: "2026-12-31" } });
     fireEvent.change(turns, { target: { value: "0" } });
-    for (const section of document.querySelectorAll("details")) section.open = false;
+    const dateSection = disclosure(/^Dates and periods\b/u);
+    const modelSection = disclosure(/^Model and modules\b/u);
+    expect(panelFor(dateSection)).toHaveAttribute("hidden", "until-found");
+    expect(panelFor(modelSection)).toHaveAttribute("hidden", "until-found");
     // As Chromium does: one invalid event per failing control, in document order, with
     // microtasks run between them.
     for (const control of [cutoff, turns]) {
@@ -135,18 +146,17 @@ describe("a control the browser finds invalid", () => {
     await waitFor(() => {
       expect(cutoff).toHaveFocus();
     });
-    expect(cutoff.closest("details")).toHaveAttribute("open");
-    expect(cutoff.closest("details")).toHaveClass("motion-none");
-    expect(turns.closest("details")).not.toHaveAttribute("open");
+    expect(dateSection).toHaveAttribute("aria-expanded", "true");
+    expect(cutoff).toBeVisible();
+    expect(panelFor(modelSection)).toHaveAttribute("hidden", "until-found");
     expect(cutoff).toHaveAccessibleDescription(
       /Research cutoff must be on or before the as-of date \(2026-10-31\)\./,
     );
     expect(turns).toHaveAttribute("aria-invalid", "true");
     expect(turns).toHaveAccessibleDescription("Enter a whole number from 1 to 64.");
     // A double click's second click, landing on the opened section's heading, leaves it open.
-    const heading = cutoff.closest("details")?.querySelector("summary") as HTMLElement;
-    fireEvent.click(heading, { detail: 2 });
-    expect(cutoff.closest("details")).toHaveAttribute("open");
+    fireEvent.click(dateSection, { detail: 2 });
+    expect(dateSection).toHaveAttribute("aria-expanded", "true");
     expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/summary"))).toBe(false);
   });
 
@@ -161,20 +171,23 @@ describe("a control the browser finds invalid", () => {
       await screen.findByRole("heading", { name: "Purpose" });
       fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
       await screen.findByRole("heading", { name: "More context" });
+      const section = disclosure(/^Ratings, quotes and facilities\b/u);
+      fireEvent.click(section);
       const rows = within(screen.getByRole("region", { name: region }));
       fireEvent.click(rows.getByRole("button", { name: add }));
       const date = rows.getByLabelText(label);
-      const row = date.closest("details") as HTMLDetailsElement;
-      const section = row.parentElement?.closest("details") as HTMLDetailsElement;
-      row.open = true;
-      section.open = false;
+      const row = rows.getByRole("button", { name: /^(Facility|Rating) 1\b/u });
+      expect(row).toHaveAttribute("aria-expanded", "true");
+      fireEvent.click(section);
+      expect(panelFor(section)).toHaveAttribute("hidden", "until-found");
       // The browser's own bubble stands for a control the page has no words for: the event is
       // not cancelled, and every closed disclosure that holds the control is opened for it.
-      expect(date.dispatchEvent(new Event("invalid", { cancelable: true }))).toBe(true);
-      expect(section).toHaveAttribute("open");
-      expect(row).toHaveAttribute("open");
-      expect(row).toHaveClass("motion-none");
-      expect(section).toHaveClass("motion-none");
+      act(() => {
+        expect(date.dispatchEvent(new Event("invalid", { cancelable: true }))).toBe(true);
+      });
+      expect(section).toHaveAttribute("aria-expanded", "true");
+      expect(row).toHaveAttribute("aria-expanded", "true");
+      expect(date).toBeVisible();
       expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/summary"))).toBe(false);
     },
   );
@@ -192,7 +205,7 @@ describe("a control the browser finds invalid", () => {
     await waitFor(() => {
       expect(turns).toHaveFocus();
     });
-    const heading = turns.closest("details")?.querySelector("summary") as HTMLElement;
+    const heading = disclosure(/^Model and modules\b/u);
     // fireEvent returns false when the event's default was prevented.
     expect(fireEvent.mouseDown(heading, { detail: 2 })).toBe(false);
     expect(fireEvent.click(heading, { detail: 2 })).toBe(false);

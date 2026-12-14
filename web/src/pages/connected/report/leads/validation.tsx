@@ -498,18 +498,20 @@ function SeverityChips({
           </button>
         ))}
       </div>
-      {open !== null && (
-        <TraceDrawer
-          trace={{
-            ...localTrace(`${open} gaps`, { gaps: shown.map(({ reason }) => reason) }),
-            statement: shown.length ? "" : `No ${open} gaps are listed.`,
-          }}
-          isOpen
-          onClose={() => {
-            setOpen(null);
-          }}
-        />
-      )}
+      <TraceDrawer
+        trace={
+          open === null
+            ? null
+            : {
+                ...localTrace(`${open} gaps`, { gaps: shown.map(({ reason }) => reason) }),
+                statement: shown.length ? "" : `No ${open} gaps are listed.`,
+              }
+        }
+        isOpen={open !== null}
+        onClose={() => {
+          setOpen(null);
+        }}
+      />
     </>
   );
 }

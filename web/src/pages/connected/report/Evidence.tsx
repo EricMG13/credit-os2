@@ -1,5 +1,5 @@
 import { Button } from "@/components/base/buttons/button";
-import { ArrowRight } from "@untitledui/icons";
+import { ArrowRight, ChevronDown } from "@untitledui/icons";
 import { ReadingProgress } from "@/components/kit/ReadingProgress";
 import { Segmented } from "@/components/kit/Segmented";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
@@ -241,7 +241,7 @@ function EvidenceLocation({
                     Line {block.line}: {readerText(block.message, pathway)}
                   </p>
                   {block.raw && (
-                    <pre className="max-h-60 overflow-auto rounded-ds-xs bg-surface-subtle p-2 text-caption whitespace-pre-wrap wrap-anywhere text-text-secondary">
+                    <pre className="max-h-60 overflow-auto rounded-ds-xs bg-surface-subtle p-2 text-caption whitespace-pre-wrap wrap-anywhere text-text-small-strong">
                       {block.raw}
                     </pre>
                   )}
@@ -254,7 +254,7 @@ function EvidenceLocation({
                 <HandoffText text={block.text} pathway={pathway} newsPack={newsPack} />
               )}
               {block.type === "table" && basis && (
-                <p className="text-small text-text-secondary">
+                <p className="text-small text-text-small-strong">
                   <NewsPackText text={readerText(basis, pathway)} newsPack={newsPack} />
                 </p>
               )}
@@ -318,7 +318,7 @@ function EvidenceCitation({
   const pages = citedSourcePages(outputId.split("/")[0] ?? "", chip);
   const sourceRef = chip.file ?? chip.source;
   return (
-    <li className="border-t border-border-hairline py-3 text-small text-text-secondary">
+    <li className="border-t border-border-hairline py-3 text-small text-text-small-strong">
       <p className="font-medium wrap-anywhere text-text-primary">
         {chip.label && <NewsPackText text={readerText(chip.label, pathway)} newsPack={newsPack} />}
       </p>
@@ -346,7 +346,7 @@ function EvidenceCitation({
       {pages && (
         <>
           <p>{pages}</p>
-          <p className="text-caption text-text-tertiary">
+          <p className="text-caption text-text-small-strong">
             Pages follow the source supplied to this run and may differ from the filing’s printed
             pages.
           </p>
@@ -420,17 +420,17 @@ function EvidenceNavigation({
   return (
     <>
       <h2 className="font-display text-h2">Evidence</h2>
-      <div className="cs-mod-tabs flex flex-wrap items-end justify-between gap-3">
+      <div className="cs-mod-tabs flex flex-wrap items-center justify-between gap-3">
         <Segmented
           label="Evidence sections"
           current={tab}
           segments={tabs.map((item) => ({ ...item, href: href(item.key, selectedModule) }))}
         />
         {(tab !== "find" || selectedModule) && (
-          <label className="grid gap-1 text-small">
+          <label className="relative flex min-w-0 items-center gap-2 text-small text-text-small-strong">
             Module
             <select
-              className={`${field} min-h-8 max-[480px]:min-h-11`}
+              className={`${field} min-h-8 appearance-none pr-9 max-[480px]:min-h-11`}
               value={selectedModule ?? ""}
               onChange={(event) => {
                 window.location.assign(href(tab, event.target.value));
@@ -443,6 +443,10 @@ function EvidenceNavigation({
                 </option>
               ))}
             </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2"
+            />
           </label>
         )}
       </div>
@@ -572,7 +576,7 @@ function HandoffIndex({
       }
     >
       {shown.length === 0 ? (
-        <p className="text-small text-text-secondary">
+        <p className="text-small text-text-small-strong">
           No handoff files were delivered for this run.
         </p>
       ) : (
@@ -769,7 +773,7 @@ function AuditRecord({
             title="Model and calculation files"
             className="cs-mod-card"
           >
-            <p className="text-small text-text-secondary">
+            <p className="text-small text-text-small-strong">
               No model or calculation downloads are listed for this run.
             </p>
           </Tile>

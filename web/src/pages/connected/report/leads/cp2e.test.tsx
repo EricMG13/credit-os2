@@ -188,7 +188,7 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
   expect(within(terms).queryByText(/tdg-20240930/)).toBeNull();
   // The hedge dates take their own row, after the hedged split.
   const lane = regionNamed("Hedge dates"); // G-6
-  expect(lane).toHaveClass("lg:col-span-12");
+  expect(lane).toHaveClass("col-span-12");
   expect(regionNamed(TITLES[1]).compareDocumentPosition(lane)).toBe(
     // G-6
     Node.DOCUMENT_POSITION_FOLLOWING,
@@ -198,6 +198,11 @@ it("states the foreign-share gap, lists the hedge terms without sources and the 
   // All five dated rows are drawn: the first three in the lane, the other two behind its disclosure.
   expect(rows).toHaveLength(3);
   expect(rows[0]).toHaveTextContent("2023-03-31");
+  const toggle = screen.getByRole("button", { name: "Show the other 2 dated rows" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("list", { name: "Hedge dates, the other dated rows" })).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
   const more = screen.getByRole("list", { name: "Hedge dates, the other dated rows" });
   expect(within(more).getAllByRole("listitem")).toHaveLength(2);
 });

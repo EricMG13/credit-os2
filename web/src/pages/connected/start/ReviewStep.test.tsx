@@ -133,9 +133,19 @@ describe("Review and start", () => {
     ).toBe(true);
     expect(within(limits).getByRole("checkbox", { name: "I accept this limit" })).toBeEnabled();
     expect(within(stages).getByRole("list", { name: "Stages in this run" })).toBeInTheDocument();
-    const inputs = screen.getByRole("region", { name: "What will run" });
+    const trigger = screen.getByRole("button", {
+      name: /^Everything Submit sends/u,
+      expanded: false,
+    });
+    const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    if (!panel) throw new Error("Missing Everything Submit sends panel");
+    expect(panel).toHaveAttribute("hidden", "until-found");
+    const inputs = within(panel).getByRole("region", { hidden: true });
+    expect(inputs).toHaveAttribute("aria-label", "What will run");
     expect(before(decision, inputs)).toBe(true);
-    expect(inputs.closest("details")).not.toHaveAttribute("open");
+    expect(inputs.closest('[hidden="until-found"]')?.id).toBe(
+      trigger.getAttribute("aria-controls"),
+    );
   });
 
   it("states the cap as the largest figure, in mono, and what leaves the building before the consent and Submit", () => {
@@ -167,6 +177,7 @@ describe("Review and start", () => {
     show();
     const decision = screen.getByRole("region", { name: "Review and start" });
     expect(decision).not.toHaveTextContent(/Turns per module|Model and effort|GPT/);
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const inputs = screen.getByRole("region", { name: "What will run" });
     expect(within(inputs).getByRole("group", { name: "Advanced choices" })).toHaveTextContent(
       "Turns per module32",

@@ -215,7 +215,7 @@ function PinnedCell({ width, children }: { width: number; children: ReactNode })
   );
 }
 
-const HEAD = "bg-surface-subtle px-3 py-2 text-caption text-text-secondary";
+const HEAD = "bg-surface-subtle px-3 py-2 text-caption text-text-small-strong";
 // The header rows stick over the body; the border-collapsed table's own rules would scroll away.
 const HEAD_RULE = "shadow-[inset_0_-1px_0_var(--color-border-hairline)]";
 
@@ -518,7 +518,7 @@ function RowSwitch({
           setAll(key === "all");
         }}
       />
-      <p className="text-caption text-text-secondary">
+      <p className="text-caption text-text-small-strong">
         {all
           ? `All ${String(total)} rows.`
           : `${description}: ${String(shown)} of ${String(total)} rows.`}
@@ -585,13 +585,15 @@ export function ForecastGrid({
       {(words.length > 0 || hasMarkerDash || overflows) && (
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           {(words.length > 0 || hasMarkerDash) && (
-            <p className="max-w-prose text-caption text-text-secondary">
+            <p className="max-w-prose text-caption text-text-small-strong">
               n.a. or – means no figure published or calculated; open a row&apos;s trace for
               recorded reasons.
             </p>
           )}
           {overflows && (
-            <p className="text-caption text-text-tertiary">Scroll sideways to view all columns →</p>
+            <p className="text-caption text-text-small-strong">
+              Scroll sideways to view all columns →
+            </p>
           )}
         </div>
       )}
@@ -599,9 +601,12 @@ export function ForecastGrid({
         ref={scroller}
         role="region"
         aria-label={`${name} table`}
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the keyboard scrolls it both ways
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the keyboard scrolls the columns
         tabIndex={0}
-        className="relative max-h-[50vh] min-w-0 overflow-auto overflow-x-auto rounded-ds-md border border-border-hairline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+        className={cx(
+          !lender && "max-h-[50vh] overflow-auto",
+          "relative min-w-0 overflow-x-auto rounded-ds-md border border-border-hairline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring",
+        )}
       >
         <table className="w-full border-collapse text-small">
           <caption className="sr-only">{name}</caption>
@@ -624,9 +629,10 @@ export function ForecastGrid({
       </div>
       {showTemperature && (
         <p
-          className="flex flex-wrap gap-x-3 text-caption text-text-secondary"
+          className="flex flex-wrap gap-x-3 text-caption text-text-small-strong"
           aria-label="Credit temperature"
         >
+          <span className="font-medium text-text-primary">Credit temperature</span>
           <span className="rounded-ds-xs bg-warning-fill px-1.5">◇ Warm</span>
           <span className="rounded-ds-xs bg-error-fill px-1.5">◆ Hot</span>
         </p>
@@ -651,7 +657,7 @@ export function GridQualifications({
           data-trace-item={trace ? true : undefined}
           className={cx(
             TRACE_HOST,
-            "flex max-w-prose items-start gap-2 text-small text-text-secondary",
+            "flex max-w-prose items-start gap-2 text-small text-text-small-strong",
           )}
         >
           <div>

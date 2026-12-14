@@ -23,6 +23,11 @@ import {
   cascade,
 } from "./ConnectedApp.support";
 
+function openSection(name: RegExp) {
+  const closed = screen.queryByRole("button", { name, expanded: false });
+  if (closed) fireEvent.click(closed);
+}
+
 describe("connected run start: Module options and Valuation as fields", () => {
   const blankMarket = {
     market_cap_m: "",
@@ -86,9 +91,13 @@ describe("connected run start: Module options and Valuation as fields", () => {
   const typeIn = (scope: HTMLElement, name: string, value: string) => {
     fireEvent.change(within(scope).getByLabelText(name), { target: { value } });
   };
-  const peers = () => screen.getByRole("region", { name: "Peers" });
-  const precedents = () => screen.getByRole("region", { name: "Precedents" });
-  const issuerMarket = () => screen.getByRole("region", { name: "Issuer market values" });
+  function valuationRegion(name: string) {
+    openSection(/^Valuation and peers\b/u);
+    return screen.getByRole("region", { name });
+  }
+  const peers = () => valuationRegion("Peers");
+  const precedents = () => valuationRegion("Precedents");
+  const issuerMarket = () => valuationRegion("Issuer market values");
 
   it("K1 sends the loaded values when nothing is touched", async () => {
     const sent = await sentContext(await advancedStart());
@@ -99,6 +108,7 @@ describe("connected run start: Module options and Valuation as fields", () => {
   it("K2 sends the chosen relative value mode and Deep Debate", async () => {
     const fetchMock = await advancedStart();
     pick("Relative value mode", "single_name_rv");
+    openSection(/^Module options\b/u);
     fireEvent.click(screen.getByRole("checkbox", { name: "Deep Debate" }));
     const sent = await sentContext(fetchMock);
     expect(sent.module_options).toEqual({ cp3_mode: "single_name_rv", cp6_deep_debate: true });
@@ -312,8 +322,10 @@ describe("connected run start: Scenario assumptions as fields", () => {
     return sentSummary(fetchMock).context.assumptions as Record<string, unknown>;
   }
 
-  const groupOf = (key: keyof typeof PIN_MODULES) =>
-    screen.getByRole("region", { name: title(key) });
+  const groupOf = (key: keyof typeof PIN_MODULES) => {
+    openSection(/^Scenario assumptions\b/u);
+    return screen.getByRole("region", { name: title(key) });
+  };
   const pin = (key: keyof typeof PIN_MODULES) => {
     fireEvent.click(within(groupOf(key)).getByRole("checkbox", { name: `Pin ${title(key)}` }));
   };
@@ -415,6 +427,7 @@ describe("connected run start: Scenario assumptions as fields", () => {
     const expected = keys.filter((key) => runs.includes(PIN_MODULES[key]));
     expect(expected.length).toBeGreaterThan(0);
     expect(expected.length).toBeLessThan(keys.length);
+    openSection(/^Scenario assumptions\b/u);
     for (const key of keys) {
       const box = screen.queryByRole("checkbox", { name: `Pin ${title(key)}` });
       if (expected.includes(key)) expect(box).toBeInTheDocument();
@@ -425,6 +438,7 @@ describe("connected run start: Scenario assumptions as fields", () => {
   it("B7b sends a group of a module the pathway does not run as it was loaded", async () => {
     const hidden = { ...noPins, cp3d: cp3dPin };
     const fetchMock = await start("lite_credit_assessment", { assumptions: hidden });
+    openSection(/^Scenario assumptions\b/u);
     expect(screen.queryByRole("checkbox", { name: "Pin Market-implied risk" })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Pin Downside" }));
     const sent = await sentAssumptions(fetchMock);
@@ -1245,7 +1259,8 @@ describe("connected run start limits as decisions", () => {
     await screen.findByRole("button", { name: "Submit run" });
     const limits = screen.getByRole("region", { name: "Limits to decide" });
     expect(limits).toHaveTextContent("No action needed (1)");
-    const details = limits.querySelector("details");
+    const trigger = within(limits).getByRole("button", { name: "No action needed (1)" });
+    const details = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
     expect(details).toHaveTextContent("No portfolio workbook was chosen.");
     expect(details).toHaveTextContent(
       "Add the fund's workbook and choose it under Issuer and dates.",
@@ -1271,6 +1286,7 @@ describe("connected run start limits as decisions", () => {
       await screen.findByRole("checkbox", { name: "I accept this limit and its 2 consequences" }),
     );
     approve();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit context" }));
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     expect(
@@ -1299,6 +1315,7 @@ describe("connected run start limits as decisions", () => {
     fireEvent.click(
       await screen.findByRole("checkbox", { name: "I accept this limit and its 2 consequences" }),
     );
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit context" }));
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     expect(
@@ -1332,6 +1349,7 @@ describe("connected run start limits as decisions", () => {
     fireEvent.click(
       await screen.findByRole("checkbox", { name: "I accept this limit and its 2 consequences" }),
     );
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
     await fillInputs();
@@ -1367,6 +1385,7 @@ describe("connected run start limits as decisions", () => {
     fireEvent.click(
       await screen.findByRole("checkbox", { name: "I accept this limit and its 2 consequences" }),
     );
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
     fireEvent.change(await screen.findByLabelText("Issuer name"), {
@@ -1393,6 +1412,7 @@ describe("connected run start limits as decisions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 30.00" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Submitting again is safe.");
     expect(screen.queryAllByRole("button", { name: /^Go back to/ })).toHaveLength(0);
+    openSection(/^Everything Submit sends\b/u);
     for (const name of ["Edit issuer and documents", "Edit purpose and modules", "Edit context"])
       expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(
@@ -1418,6 +1438,7 @@ describe("connected run start limits as decisions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" }));
     fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 30.00" }));
     await screen.findByRole("button", { name: "Submitting…" });
+    openSection(/^Everything Submit sends\b/u);
     for (const name of ["Edit issuer and documents", "Edit purpose and modules", "Edit context"])
       expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(

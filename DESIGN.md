@@ -446,10 +446,10 @@ existing call sites follow. Tooltip supporting text is `#D4D4D8`.
   one primary action, in the top bar on every screen except Run start and a read-only preview
   (owner, 2026-11-25). The panel is one landmark, each item reachable by Tab, its open state
   announced; the skip link still reaches the content.
-- **Motion** (owner, 2026-11-25; amended 2026-12-11, "motion permitted", and 2026-12-12, D639 and D643): loops are for live run
+- **Motion** (owner, 2026-11-25; amended 2026-12-11, "motion permitted", and 2026-12-12, D639 and D643; amended 2026-12-13, D819): loops are for live run
   state only: a slow dash along the path into a running module (and along delivered edges on a
   finished report), and a pulse on the Running mark. Script motion is allowed through Motion and
-  Animate UI: layout and exit animations may use Motion's default spring, settled within 500 ms;
+  Animate UI: layout and exit animations may use a spring bounded at 0.5 s (D819), settled within 500 ms;
   every other state change is a one-off transition of at most 200 ms (design-system.md §Motion).
   Numerals never animate; a container holding them may move or fade as a whole. Under reduced
   motion nothing moves or fades: the

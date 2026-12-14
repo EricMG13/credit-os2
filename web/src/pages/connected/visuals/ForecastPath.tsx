@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useForecastWidth } from "./useForecastWidth";
+import { RevealFigure } from "@/components/chart/RevealFigure";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { displayNumber } from "@/utils/displayNumber";
@@ -261,6 +262,8 @@ type Wanted = {
   spots: Spot[];
   /** The point the label names: it may sit in the room kept around that point, beside it. */
   own?: { x: number; y: number };
+  /** The case stroke connecting a callout to its point. */
+  leader?: string;
   /** A label the chart may leave out where no spot is clear: its figure is stated elsewhere. */
   optional?: boolean;
 };
@@ -408,6 +411,7 @@ function pointLabels(
 ) {
   const wanted: Wanted[] = [];
   for (const item of drawn) {
+    const leader = styleOf(measure, drawn, item).stroke;
     const points = slots.flatMap((slot, at) => {
       const cell = cellAt(item, slot);
       return cell ? [{ cell, at }] : [];
@@ -419,6 +423,7 @@ function pointLabels(
         text: endText(item, last.cell, drawn, keyed),
         kind: "figure",
         own: { x: g.x(last.at), y: g.y(last.cell.value ?? 0) },
+        leader,
         spots: ringed(around(g.x(last.at), g.y(last.cell.value ?? 0))),
       });
     }
@@ -441,6 +446,7 @@ function pointLabels(
           // The strip above states the highest year; the chart labels it only where it is clear.
           optional: true,
           own: { x, y },
+          leader,
           // Beside its point first, on the side a falling path leaves free; then straight above
           // it, clear of the marker; then the other spots around it.
           spots: ringed([
@@ -546,7 +552,7 @@ function Grid({ g }: { g: Geometry }) {
             x={LEFT - 10}
             y={g.y(tick.value) + 4}
             textAnchor="end"
-            className="fill-text-tertiary font-mono text-caption"
+            className="fill-text-primary font-mono text-caption"
           >
             {tick.label}x
           </text>
@@ -683,6 +689,21 @@ function Lines({
 function Labels({ labels }: { labels: Label[] }) {
   return (
     <g>
+      {labels.map(({ key, x, y, anchor, width, own, leader }) =>
+        own && leader ? (
+          <line
+            key={key}
+            aria-hidden="true"
+            data-case-label-leader={key}
+            x1={own.x}
+            y1={own.y}
+            x2={x + (anchor === "start" ? width / 2 : anchor === "end" ? -width / 2 : 0)}
+            y2={y - 5}
+            strokeWidth="1.5"
+            className={leader}
+          />
+        ) : null,
+      )}
       {/* A figure's label sits on the tile's surface, so no gridline runs through its words. */}
       {labels
         .filter(({ kind }) => kind === "figure")
@@ -798,7 +819,7 @@ function Axis({ slots, g }: { slots: Slot[]; g: Geometry }) {
           x={g.x(at)}
           y={AXIS + (labels[at]?.row ?? 0) * AXIS_ROW}
           textAnchor="middle"
-          className="fill-text-secondary font-mono text-caption"
+          className="fill-text-primary font-mono text-caption"
         >
           {labels[at]?.label}
         </text>
@@ -1132,7 +1153,7 @@ function Legend({
   return (
     <ul
       aria-label="Chart key"
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 text-caption text-text-secondary"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 text-caption text-text-small-strong"
     >
       {drawn.map((item) => {
         const style = styleOf(measure, drawn, item);
@@ -1255,7 +1276,7 @@ function PathTable({
       <table className="w-full border-collapse text-small">
         <caption className="sr-only">Net leverage by case</caption>
         <thead>
-          <tr className="border-b border-border-hairline text-left text-caption text-text-tertiary">
+          <tr className="border-b border-border-hairline text-left text-caption text-text-small-strong">
             <th scope="col" className="py-2 pr-4 font-medium">
               Period
             </th>
@@ -1446,7 +1467,7 @@ function Chart({
           </svg>
         </div>
         {lane && (
-          <p className="text-caption text-text-secondary">
+          <p className="text-caption text-text-small-strong">
             {`Bars under the axis: debt maturing in the year${schedule.unit ? `, ${unitLabel(schedule.unit)}` : ""}, as the schedule writes it; a hatched bar is a year the schedule states no amount for; text it gives without a figure is drawn as written; sources stay in Evidence.`}
           </p>
         )}
@@ -1487,6 +1508,10 @@ export function LeveragePath({
   noteTrace?: (notes: PathNote[]) => ReactNode;
 }) {
   const [view, setView] = useState("chart");
+  const [drawnIn, setDrawnIn] = useState(false);
+  const onDrawnIn = useCallback(() => {
+    setDrawnIn(true);
+  }, []);
   const { selected, drawn } = measure
     ? drawnCases(measure, group)
     : { selected: undefined, drawn: [] };
@@ -1538,13 +1563,15 @@ export function LeveragePath({
       ) : (
         <>
           {view === "chart" ? (
-            <Chart
-              measure={measure}
-              selected={selected}
-              drawn={drawn}
-              slots={slots}
-              schedule={schedule}
-            />
+            <RevealFigure played={drawnIn} onPlayed={onDrawnIn}>
+              <Chart
+                measure={measure}
+                selected={selected}
+                drawn={drawn}
+                slots={slots}
+                schedule={schedule}
+              />
+            </RevealFigure>
           ) : (
             <figure className="m-0 min-w-0">
               <PathTable drawn={drawn} slots={slots} measure={measure} schedule={schedule} />
@@ -1552,7 +1579,7 @@ export function LeveragePath({
           )}
           {schedule.gap}
           {!noteControl && (
-            <ul className="grid gap-1 text-small text-text-secondary">
+            <ul className="grid gap-1 text-small text-text-small-strong">
               {pageNotes.map(({ text }) => (
                 <li key={text}>{text}</li>
               ))}

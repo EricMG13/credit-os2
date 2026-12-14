@@ -74,6 +74,7 @@
 :where(.cs-root)
   :is(a, button, input, select, textarea, summary, [tabindex]):not(
     main[tabindex="-1"],
+    :where(#forecast-report-nav[tabindex="-1"], [data-focus-target-quiet]),
     .cs-palette-input
   ):focus-visible {
   outline: 2px solid var(--cs-accent);
@@ -90,6 +91,7 @@
   :where(.cs-root)
     :is(a, button, input, select, textarea, summary, [tabindex]):not(
       main[tabindex="-1"],
+      :where(#forecast-report-nav[tabindex="-1"], [data-focus-target-quiet]),
       .cs-palette-input
     ):focus-visible {
     outline: 2px solid Highlight;
@@ -244,6 +246,7 @@
 }
 .cs-rail-content {
   position: absolute;
+  isolation: isolate;
   inset-block: 0;
   inset-inline-start: 0;
   inline-size: var(--cs-rail-narrow);
@@ -286,14 +289,17 @@
   border-block-start: 1px solid var(--cs-border);
 }
 .cs-rail-item {
-  @apply flex w-full cursor-pointer items-center rounded-ds-sm text-left text-small font-medium whitespace-nowrap text-text-secondary no-underline hover:bg-surface-subtle hover:text-text-primary;
+  @apply relative flex w-full cursor-pointer items-center rounded-ds-sm text-left text-small font-medium whitespace-nowrap text-text-secondary no-underline hover:text-text-primary;
   min-block-size: var(--cs-row-h);
   gap: var(--cs-gap-label);
   padding-inline: var(--cs-gap);
 }
 .cs-rail-item[aria-current="page"],
 .cs-rail-item[aria-pressed="true"] {
-  @apply bg-surface-selected text-text-link;
+  @apply bg-surface-selected text-text-link forced-colors:border-s-2 forced-colors:border-[CanvasText] print:border-s-2 print:border-[var(--cs-ink)] print:bg-transparent;
+}
+.cs-rail-highlight {
+  @apply pointer-events-none absolute inset-0 -z-10 rounded-ds-sm bg-surface-subtle forced-colors:z-0 forced-colors:border forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none] print:z-0 print:border print:border-[var(--cs-ink)] print:bg-transparent;
 }
 .cs-rail[data-expanded="false"] .cs-rail-item {
   justify-content: center;
@@ -345,7 +351,7 @@
   @apply inline-flex shrink-0 items-center gap-1;
 }
 .cs-palette-heading {
-  @apply px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-[var(--color-text-small-strong)] uppercase;
+  @apply px-3 pt-3 pb-1 text-caption font-medium text-text-small-strong;
 }
 .cs-palette-detail {
   @apply text-xs font-normal text-[var(--color-text-small-strong)];
@@ -379,24 +385,30 @@
 .cs-palette-list {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  @apply m-0 flex list-none flex-col gap-0.5 overflow-y-auto p-2;
+  @apply isolate m-0 flex list-none flex-col gap-0.5 overflow-y-auto p-2;
 }
 .cs-palette-option {
-  @apply flex min-h-[38px] w-full items-center justify-between gap-3 rounded-[var(--cs-radius-control)] border border-transparent px-3 py-2 text-[13.5px] font-medium text-[var(--cs-ink)] no-underline transition-[background-color,border-color,color] duration-150;
+  @apply relative flex min-h-[38px] w-full items-center justify-between gap-3 rounded-[var(--cs-radius-control)] border border-transparent px-3 py-2 text-[13.5px] font-medium text-[var(--cs-ink)] no-underline forced-colors:border-[Canvas];
 }
-.cs-palette-option.is-active,
-.cs-palette-option:hover {
-  @apply bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
+.cs-palette-option.is-active {
+  @apply text-[var(--cs-accent)];
+}
+.cs-palette-highlight {
+  @apply pointer-events-none absolute -inset-px -z-10 rounded-[inherit] bg-[var(--cs-accent-soft)] forced-colors:z-0 forced-colors:border forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none] print:z-0 print:border print:border-[var(--cs-ink)] print:bg-transparent;
 }
 /* --- S01 Library Bento Roster (PR-B1) --- */
 .cs-filter-bar {
-  @apply flex flex-wrap items-center gap-2 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2 shadow-[var(--cs-shadow-card)];
+  @apply flex flex-wrap items-end gap-2 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2 shadow-[var(--cs-shadow-card)];
 }
 .cs-filter-bar > div {
   min-width: 11rem;
 }
+.cs-filter-bar > div > button,
 .cs-filter-input {
-  @apply min-h-[36px] w-full rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] pr-3 pl-9 text-sm text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] max-[480px]:min-h-11;
+  @apply h-9 max-[480px]:min-h-11;
+}
+.cs-filter-input {
+  @apply block w-full rounded-[var(--cs-radius-control)] border border-border-control bg-[var(--cs-surface-muted)] pr-3 pl-9 text-small text-text-primary placeholder:text-text-small-strong;
 }
 .cs-filter-input::-webkit-search-cancel-button {
   -webkit-appearance: none;

@@ -52,6 +52,7 @@ it("provides a search filter box, Credit OS glossary, and clear local auto-sign-
   render(<HelpPage signal readOnly={false} />);
 
   const search = screen.getByRole("searchbox", { name: "Filter help topics" });
+  expect(search).toHaveAttribute("placeholder", "Filter topics and glossary");
   expect(search).toBeVisible();
   expect(search.className).toMatch(/\bmin-h-8\b/);
 

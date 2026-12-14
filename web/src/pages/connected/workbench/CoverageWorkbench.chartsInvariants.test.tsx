@@ -38,7 +38,7 @@ const region = (name: string) => screen.getByRole("region", { name });
 const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 
 async function scatter() {
-  click("Charts & Compare");
+  click("Charts & compare");
   tab("Scatter & Curves");
   return screen.findByRole("tabpanel", { name: "Scatter & Curves" });
 }
@@ -72,7 +72,7 @@ it("offers Expand only on paired half-width charts and hides it on the Rating ta
   expect(await scatter()).toBeVisible();
   expect(screen.queryAllByRole("button", expand)).toHaveLength(0);
 
-  click("Credit Risk");
+  click("Credit risk");
   expect(region("Maturity & liquidity wall")).toHaveClass("col-span-12");
   expect(screen.queryAllByRole("button", expand)).toHaveLength(0);
   click("Qualitative");
@@ -105,7 +105,7 @@ it.each([
     expect(plot.getByText("Requires at least 5 issuers")).toBeVisible();
     expect(plot.queryByLabelText("OLS fitted line")).toBeNull();
   } else {
-    expect(plot.getByText("OLS fit Trace").closest("summary")).toHaveTextContent(
+    expect(plot.getByRole("button", { name: /OLS fit Trace$/u })).toHaveTextContent(
       `R²: ${r2} · n = 5`,
     );
     const fit = plot.getByLabelText("OLS fitted line");
@@ -167,7 +167,7 @@ it("breaks the trend across a missing quarter and preserves or excludes zero by 
       return envelope(payload);
     },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Charts & Compare" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Charts & compare" }));
   change("Period kind", "FQ");
   const path = await screen.findByTestId("series-path");
   expect(path.getAttribute("d")).toMatch(/^M [^ML]+ M [^ML]+ L [^ML]+$/);
