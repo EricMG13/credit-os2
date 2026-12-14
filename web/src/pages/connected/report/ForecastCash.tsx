@@ -145,7 +145,7 @@ function CashTable({
       <table className="w-full border-collapse text-small">
         <caption className="sr-only">Sources and uses table</caption>
         <thead>
-          <tr className="text-left text-caption text-text-secondary">
+          <tr className="text-left text-caption text-text-small-strong">
             <th scope="col" className="py-2">
               Measure
             </th>
@@ -227,6 +227,12 @@ export function SourcesAndUses({
     view === "chart" && choice
       ? source?.(TITLE, { ...selection, rows: CASH_LINES.map(({ label }) => label) })
       : undefined;
+  const segments = years.map(([key]) => ({
+    key: String(key),
+    label: periodLabel(`FY${String(key)}E`),
+  }));
+  const yr = { current: String(year?.[0] ?? ""), onSelect: setYear, segments };
+  const vw = { label: "Sources and uses view", segments: VIEWS, current: view, onSelect: setView };
   return (
     <Tile
       span={5}
@@ -237,25 +243,10 @@ export function SourcesAndUses({
         .join(" · ")}
       trace={trace}
     >
-      {years.length > 1 && (
-        <Segmented
-          label="Sources and uses year"
-          current={String(year?.[0] ?? "")}
-          onSelect={setYear}
-          segments={years.map(([key]) => ({
-            key: String(key),
-            label: periodLabel(`FY${String(key)}E`),
-          }))}
-        />
-      )}
-      {choice && (
-        <Segmented
-          label="Sources and uses view"
-          segments={VIEWS}
-          current={view}
-          onSelect={setView}
-        />
-      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden [&_button]:px-2">
+        {years.length > 1 && <Segmented label="Sources and uses year" {...yr} />}
+        {choice && <Segmented {...vw} />}
+      </div>
       {!year ? (
         <GapNote>The model publishes no forecast year for this case.</GapNote>
       ) : !choice ? (
