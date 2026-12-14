@@ -50,6 +50,14 @@ def projections(snapshots):
     return {name: axis_mod.project_snapshot_model(s) for name, s in snapshots.items()}
 
 
+def anchor_sheet(snapshot):
+    """The projected sheet, its latest LTM column and the `Total debt` row."""
+    found = axis_mod._blocks(snapshot)
+    model = {key: block for key, block in found.items() if key[0] == axis_mod.MODEL}
+    sheet = axis_mod._model_sheet(snapshot, model, axis_mod._model_periods(found))
+    return sheet, "LTM FY2025", ("Balance sheet", "Total debt")
+
+
 def with_forecast(snapshot, edit):
     """The snapshot with its `forecast_exact.json` edited and re-pinned, as the producer pins it."""
     forecast = json.loads(snapshot.model_files["forecast_exact.json"])
@@ -271,6 +279,63 @@ def test_a_downside_driver_case_is_read_with_the_base_drivers_it_inherits(snapsh
     }
 
 
+def test_a_shock_case_without_the_downside_basis_keeps_the_base_drivers(snapshots):
+    def edit(forecast):
+        forecast["downside_shock"] = {"ebitda_decline": "0.10", "rate_increase": "0.20"}
+        forecast["downside_drivers"] = {"revenue_growth": {"values": ["-0.02"]}}
+
+    engine = axis_mod.project_snapshot_model(
+        with_forecast(snapshots["interim"], edit)
+    ).forecast_engine
+    assert engine.downside_years[0].drivers == {
+        "revenue_growth": "0.05",
+        "ebitda_decline": "0.10",
+        "rate_increase": "0.20",
+    }
+
+
+@pytest.mark.parametrize("case", ["DOWNSIDE", "DOWNSIDE_DRIVERS"])
+def test_a_null_downside_driver_inherits_the_base_driver(snapshots, case):
+    def edit(forecast):
+        forecast["outputs"][case] = forecast["outputs"].pop("DOWNSIDE")
+        forecast["reference_drivers"]["ebitda_margin"] = {"values": ["0.25"]}
+        forecast["downside_drivers"] = {"ebitda_margin": None}
+        forecast["downside_basis"] = "downside_drivers"
+
+    engine = axis_mod.project_snapshot_model(
+        with_forecast(snapshots["interim"], edit)
+    ).forecast_engine
+    assert engine.downside_years[0].drivers == {
+        "revenue_growth": "0.05",
+        "ebitda_margin": "0.25",
+    }
+
+
+@pytest.mark.parametrize(
+    ("written", "given"),
+    [
+        ("1E-7", "0.0000001"),
+        ("-2.5e+3", "-2500"),
+        ("not-a-num", None),
+        ("NaN", None),
+        ("1E+999999999", None),
+    ],
+)
+def test_driver_and_shock_values_are_fixed_point_numbers_or_none(snapshots, written, given):
+    def edit(forecast):
+        forecast["reference_drivers"]["revenue_growth"] = {"values": [written]}
+        forecast["downside_shock"] = {"ebitda_decline": written}
+
+    engine = axis_mod.project_snapshot_model(
+        with_forecast(snapshots["interim"], edit)
+    ).forecast_engine
+    assert engine.base_years[0].drivers == {"revenue_growth": given}
+    assert engine.downside_years[0].drivers == {
+        "revenue_growth": given,
+        "ebitda_decline": given,
+    }
+
+
 @pytest.mark.parametrize(
     ("name", "basis"),
     [("interim", "adj_ebitda"), ("interim_adjusted", "structuring_ebitda")],
@@ -330,6 +395,70 @@ def test_an_anchor_in_another_unit_than_the_forecast_is_not_given(snapshots):
         engine.anchor_closing_cash,
         engine.anchor_undrawn,
     ) == (None, None, None, None)
+
+
+def gathered_with_total_debt_unit(tmp_path, monkeypatch, unit_cell):
+    """The `interim` case built from a CP-1 whose T4.6 `Total Debt` Unit cell is replaced, and
+    model files with no forecast `closing_debt` and no LTM history column (so the anchor is CP-1's
+    FY2025 figure), both before gathering: the readers parse them there."""
+    case = cs.MODEL_CASES["interim"]
+    lines = case.handoffs["CP-1"].read_bytes().split(b"\n")
+    (index,) = [i for i, line in enumerate(lines) if line.startswith(b"| Total Debt | 1,400.0 |")]
+    assert lines[index].count(b"| GBP millions |") == 1
+    lines[index] = lines[index].replace(b"| GBP millions |", unit_cell)
+    edited = tmp_path / "CP-1-edited.md"
+    edited.write_bytes(b"\n".join(lines))
+    written = cs.model_file_bytes
+
+    def without_closing_debt(*args):
+        files = written(*args)
+        forecast = json.loads(files["forecast_exact.json"])
+        for outputs in forecast["outputs"].values():
+            for year in outputs["years"]:
+                year.pop("closing_debt", None)
+        raw = json.dumps(forecast).encode()
+        calculation = json.loads(files["calculation.json"])
+        calculation["forecast_exact_sha256"] = hashlib.sha256(raw).hexdigest()
+        history = calculation["history"]
+        history["columns"] = [c for c in history["columns"] if c["label"] != "LTM FY2025"]
+        return {
+            **files,
+            "forecast_exact.json": raw,
+            "calculation.json": json.dumps(calculation).encode(),
+        }
+
+    monkeypatch.setattr(cs, "model_file_bytes", without_closing_debt)
+    return gathered(tmp_path, replace(case, handoffs={"CP-1": edited}))
+
+
+@pytest.mark.parametrize("unit_cell", [b"| Unit not stated |", b"| |"])
+def test_an_anchor_row_with_no_stated_unit_is_not_given_against_a_forecast(
+    tmp_path, monkeypatch, unit_cell
+):
+    snapshot = gathered_with_total_debt_unit(tmp_path, monkeypatch, unit_cell)
+    engine = axis_mod.project_snapshot_model(snapshot).forecast_engine
+    assert engine.base_years[0].closing_debt is None
+    assert engine.anchor_period_id == "FY2025"
+    assert engine.anchor_closing_debt is None
+    assert engine.anchor_revenue is not None  # the other rows state their unit
+
+
+@pytest.mark.parametrize(
+    ("suffix", "unit", "given"),
+    [
+        (axis_mod.MIXED_CURRENCY, "GBP millions", None),
+        ("EUR millions", "GBP millions", None),
+        ("EUR millions", None, None),
+        ("GBP millions", "GBP millions", "1450.0"),
+    ],
+)
+def test_an_anchor_suffix_must_agree_with_the_forecast_unit(snapshots, suffix, unit, given):
+    sheet, period, where = anchor_sheet(snapshots["interim"])
+    units = {k: v for k, v in sheet.units.items() if k != where}
+    if unit is not None:
+        units[where] = replace(sheet.units[where], text=unit)
+    sheet = replace(sheet, units=units, suffixes={**sheet.suffixes, where: suffix})
+    assert axis_mod._anchor_value(sheet, where, period, "GBP millions") == given
 
 
 # --- purity ---------------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, NamedTuple
 
 from deploy_workflow import credit_snapshot as snap
@@ -51,6 +51,7 @@ _LOG = logging.getLogger(__name__)
 
 HEADER_NAME, GROUP_ROW, PERIOD_ROW, UNIT_ROW, CORNER = "Header", "Group", "Period", "Unit", "Corner"
 DRAWN_COLUMNS = frozenset({"Bridge", "Principal"})  # old columns whose figure is a drawn cell now
+_MAX_EXPONENT = 40  # beyond it a fixed-point driver is not a figure, and may not fit in memory
 MIXED_CURRENCY = "mixed currency"  # the label of a row stated in more than one currency
 GAP_LINE_SECTIONS = {  # a reader's block whose absence is one sentence -> the section drawing it
     SEGMENTS: "Income statement",
@@ -1451,6 +1452,24 @@ def _plain(text: object) -> str | None:
     return text.replace(",", "")
 
 
+def _fixed(value: object) -> str | None:
+    """A driver or shock value as a fixed-point decimal, never in scientific notation; None for
+    anything but a finite number of a writable size."""
+    if not isinstance(value, str):
+        return None
+    plain = _plain(value)
+    if plain is not None:
+        return plain
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        number = None
+    if number is None or not number.is_finite() or abs(number.adjusted()) > _MAX_EXPONENT:
+        _LOG.warning("credit snapshot model: forecast driver or shock %.40r is not a number", value)
+        return None
+    return format(number, "f")
+
+
 def _outflow_signs(blocks: Sequence[snap.Block]) -> dict[str, Literal[-1, 1]]:
     """-1 where the handoff writes a negative figure on the account's Cash flow row (CS-R3)."""
     negative = {
@@ -1474,7 +1493,7 @@ def _driver_values(drivers: Mapping[str, Any], index: int, count: int) -> dict[s
             continue
         values = driver.get("values")
         value = values[index] if isinstance(values, list) and len(values) == count else None
-        found[name] = value if isinstance(value, str) else None
+        found[name] = _fixed(value)
     return found
 
 
@@ -1489,26 +1508,30 @@ class _Case:
     label: str
     years: Sequence[Mapping[str, Any]]
     drivers: Mapping[str, Any]
-    shock: Mapping[str, str]
+    shock: Mapping[str, str | None]
 
 
 def _downside_case(forecast: Mapping[str, Any]) -> tuple[_Case, DownsideMode]:
     """The case the Downside columns show: the producer's `DOWNSIDE` is its shock, applied over the
-    downside drivers if any, else the base drivers; `DOWNSIDE_DRIVERS` is drivers alone."""
+    downside drivers if `downside_basis` says so, else the base drivers; `DOWNSIDE_DRIVERS` is
+    drivers alone. A null downside driver inherits the base driver."""
     outputs = _mapping(forecast.get("outputs"))
-    own = _mapping(forecast.get("downside_drivers"))
-    merged = {**_mapping(forecast.get("reference_drivers")), **own}
+    stated_own = _mapping(forecast.get("downside_drivers"))
+    reference = _mapping(forecast.get("reference_drivers"))
     years = _forecast_years(outputs.get("DOWNSIDE"))
+    merged = {**reference, **{k: v for k, v in stated_own.items() if v is not None}}
     if not years:
         years = _forecast_years(outputs.get("DOWNSIDE_DRIVERS"))
         return _Case("Downside", years, merged, {}), "drivers" if years else "none"
+    if forecast.get("downside_basis") != "downside_drivers":
+        stated_own, merged = {}, dict(reference)
     stated = _mapping(forecast.get("downside_shock"))
     shock = {
-        name: value
+        name: _fixed(value)
         for name in ("ebitda_decline", "rate_increase")
         if isinstance(value := stated.get(name), str)
     }
-    drivers = merged if shock or own else {}
+    drivers = merged if shock or stated_own else {}
     return _Case("Downside", years, drivers, shock), "shock"
 
 
@@ -1609,11 +1632,13 @@ def _anchor_value(
     if cell is None or cell.kind == snap.GAP:
         return None
     if forecast_unit is not None:
-        unit = sheet.units.get(where) or sheet.unit
+        unit = sheet.units.get(where)  # the row's own, never the sheet's shared unit
+        suffix = sheet.suffixes.get(where)
+        wanted = _unit_key(forecast_unit)
         if (
-            sheet.suffixes.get(where) == MIXED_CURRENCY
-            or unit is None
-            or _unit_key(unit.text) != _unit_key(forecast_unit)
+            unit is None
+            or _unit_key(unit.text) != wanted
+            or (suffix and (suffix == MIXED_CURRENCY or _unit_key(suffix) != wanted))
         ):
             _LOG.warning("credit snapshot model: anchor %s is not in the forecast's unit", where)
             return None
