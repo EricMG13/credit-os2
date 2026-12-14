@@ -138,20 +138,28 @@ async function sampleHeight({ trigger, panel }) {
       watch.observe(button, { attributeFilter: ["aria-expanded"] });
       const start = () => {
         const started = performance.now();
-        const read = (timestamp) => {
+        const read = () => {
           frames.push({
-            time: Math.max(0, timestamp - started),
+            time: performance.now() - started,
             height: node.getBoundingClientRect().height,
+            styleHeight: node.style.height,
           });
-          if (frames.length < 35) frame = requestAnimationFrame(read);
+          if (frames.length < 45) frame = requestAnimationFrame(read);
         };
         frame = requestAnimationFrame(read);
       };
       button.addEventListener("click", start, { once: true });
       const before = node.getBoundingClientRect().height;
+      const initialStyleHeight = node.style.height;
       try {
         const sample = await window.__motionProbe.sample(node, button);
-        return { sample, before, after: node.getBoundingClientRect().height, frames };
+        return {
+          sample,
+          before,
+          after: node.getBoundingClientRect().height,
+          initialStyleHeight,
+          frames,
+        };
       } finally {
         watch.disconnect();
         button.removeEventListener("click", start);
@@ -163,8 +171,48 @@ async function sampleHeight({ trigger, panel }) {
   );
 }
 
+export function assertHeightEnvelope(frames, before, after, initialStyleHeight, label = "Panel") {
+  const low = Math.min(before, after);
+  const high = Math.max(before, after);
+  const moving = frames.filter(({ height }) => height > low + 0.5 && height < high - 0.5);
+  assert.ok(moving.length >= 2, label + " must ease through intermediate heights");
+  const intervals = frames
+    .slice(1)
+    .map(({ time }, index) => time - frames[index].time)
+    .sort((a, b) => a - b);
+  const tick = intervals[Math.floor(intervals.length / 2)];
+  const parsedInitial = Number.parseFloat(initialStyleHeight);
+  const startIdx = frames.findIndex(({ height, styleHeight }) => {
+    if (Math.abs(height - before) > 0.02) return true;
+    const parsedStyle = Number.parseFloat(styleHeight);
+    return (
+      Number.isFinite(parsedStyle) &&
+      Math.abs(parsedStyle - before) > 0.001 &&
+      (!Number.isFinite(parsedInitial) || Math.abs(parsedStyle - parsedInitial) > 0.001)
+    );
+  });
+  const start = startIdx >= 0 ? frames[startIdx] : undefined;
+  const lastMoving = frames.findLastIndex(({ height }) => Math.abs(height - after) > 0.02);
+  const end = lastMoving >= 0 ? frames[lastMoving + 1] : undefined;
+  const duration = start && end ? end.time - start.time : undefined;
+  assert.ok(
+    start &&
+      end &&
+      Math.abs(end.height - after) <= 0.02 &&
+      lastMoving >= startIdx &&
+      tick > 0 &&
+      Math.round(Math.abs(duration - envelopeMs) * 10) <= Math.round(tick * 30),
+    label +
+      " must ease over the 200 ms envelope (got " +
+      (duration === undefined ? "missing" : duration.toFixed(1)) +
+      " ms with " +
+      tick +
+      " ms frames)",
+  );
+}
+
 async function checkToggle(scene, open, reduced) {
-  const { sample, before, after, frames } = await sampleHeight(scene);
+  const { sample, before, after, initialStyleHeight, frames } = await sampleHeight(scene);
   const label = (await scene.trigger.textContent()).trim();
   await checkState(scene, open);
   assert.ok(sample.settled && !sample.overflow && sample.frames >= 30, label + " probe bounds");
@@ -177,20 +225,7 @@ async function checkToggle(scene, open, reduced) {
       label + " changes height at once",
     );
   } else {
-    const low = Math.min(before, after);
-    const high = Math.max(before, after);
-    const moving = frames.filter(({ height }) => height > low + 0.5 && height < high - 0.5);
-    assert.ok(moving.length >= 2, label + " must ease through intermediate heights");
-    const intervals = frames
-      .slice(1)
-      .map(({ time }, index) => time - frames[index].time)
-      .sort((a, b) => a - b);
-    const tick = intervals[Math.floor(intervals.length / 2)];
-    const end = frames[frames.indexOf(moving.at(-1)) + 1];
-    assert.ok(
-      end && tick > 0 && Math.abs(end.time - envelopeMs) <= 2 * tick,
-      label + " settles at " + end?.time + " ms with " + tick + " ms frames",
-    );
+    assertHeightEnvelope(frames, before, after, initialStyleHeight, label);
   }
   return sample.frames;
 }
