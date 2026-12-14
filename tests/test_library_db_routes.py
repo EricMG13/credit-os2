@@ -8,6 +8,7 @@ import logging
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
+from importlib import reload
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -17,7 +18,7 @@ from test_library_calendar_payload_answer_key import events_table, section
 from test_library_evidence import NOW, _desk, _mint
 from test_react_library_cards import publication
 
-from deploy_workflow import http_base
+from deploy_workflow import changes, credit_os_catalogue, http_base
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.credit_os import library_store as store
@@ -27,6 +28,7 @@ from deploy_workflow.run_start import reference_portfolio
 from react_frontend import (
     _library_index,
     admission,
+    coverage_typed,
     library,
     library_evidence,
     run_metadata,
@@ -266,6 +268,90 @@ def test_read_only_views_do_not_write_cache(card_workspace, ctx):
     _publish(layout, *writes, models_json=models)
     assert _reply(library.library_index_reply(layout, library_ctx=ctx)) == _reply(expected)
     assert _cache_count(layout) == 0
+
+
+def test_warm_library_reuses_stat_validated_portfolio_ownership(card_workspace, monkeypatch):
+    layout, writes, models = card_workspace
+    accounts, analyst, _ = _mint(layout.root / "accounts")
+    _portfolios(layout)
+    layout.state.mkdir(parents=True)
+    record = replace(_record("case", "Kestrel Ridge Finco Inc"), account_id=analyst.id)
+    runs.save(layout, record)
+    _publish(layout, *writes, models_json=models)
+    ctx = library.LibraryContext(principal=Principal(analyst, "account"))
+
+    def owned_folders():
+        portfolios = library.library_index_reply(layout, library_ctx=ctx).body["portfolios"]
+        assert any(p["name"] == "CLO portfolio" for p in portfolios)
+        return [p["runFolder"] for p in portfolios if p["portfolioScope"] == "run"]
+
+    assert owned_folders() == ["case"]
+
+    def no_load(*_args):
+        pytest.fail("Library reparsed a scheduler record through runs._load")
+
+    monkeypatch.setattr(runs, "_load", no_load)
+    with monkeypatch.context() as patch:
+        patch.setattr(admission, "_decode_record", no_load)
+        assert owned_folders() == ["case"]
+    runs.save(layout, replace(record, account_id=accounts["b"][0]))
+    assert owned_folders() == []
+    runs.save(layout, record)
+    assert owned_folders() == ["case"]
+    state_file = layout.state / "case.json"
+    state_file.write_text("{unreadable", encoding="utf-8")
+    assert owned_folders() == []
+    runs.save(layout, record)
+    assert owned_folders() == ["case"]
+    target = state_file.rename(layout.engine / "previous-record.json")
+    assert owned_folders() == []
+    state_file.symlink_to(target)
+    assert owned_folders() == []
+
+
+@pytest.mark.parametrize("module", [coverage_typed, credit_os_catalogue, changes])
+def test_transitive_source_change_invalidates_warm_library_cards(
+    card_workspace, monkeypatch, module
+):
+    layout, writes, models = card_workspace
+    writes[0].payload["outputs"]["case/CP-1.md"].pop("parseError")
+    _publish(layout, *writes, models_json=models)
+
+    def card():
+        return library.library_index_reply(layout).body["workspace"]["runs"]["case-key"]
+
+    assert "securedLeverage" not in card()
+    assert _cache_count(layout) == 2
+    version = library.LIBRARY_META_VERSION
+    source = Path(module.__file__)
+    altered = source.read_bytes() + b"\n# updated extractor dependency\n"
+    reason = "updated typed table rule"
+    try:
+        with monkeypatch.context() as patch:
+            if module is coverage_typed:
+                read_bytes = Path.read_bytes
+
+                def changed_source(path):
+                    return altered if path == source else read_bytes(path)
+
+                patch.setattr(Path, "read_bytes", changed_source)
+            else:
+                replacement = layout.root / source.name
+                replacement.write_bytes(altered)
+                patch.setattr(module, "__file__", str(replacement))
+            patch.setattr(
+                coverage_typed,
+                "read",
+                lambda *_a, **_kw: coverage_typed.Read(coverage_typed.UNREADABLE, reason=reason),
+            )
+            reload(library)
+            assert library.LIBRARY_META_VERSION != version
+            fresh = card()
+            assert fresh["securedLeverage"]["gap"] == reason
+            patch.setattr(store, "get_run_payload", _unexpected_payload)
+            assert card() == fresh
+    finally:
+        reload(library)
 
 
 def test_warm_cards_use_current_summary_and_model_budget(card_workspace, monkeypatch):

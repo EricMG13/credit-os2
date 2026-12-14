@@ -21,6 +21,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.platform_io import flags as flag_bits
 from deploy_workflow.platform_io import regular_open
+from deploy_workflow.run_start import submissions
 
 _LOG = logging.getLogger(__name__)
 _CHUNK_SIZE = 512 * 1024
@@ -35,7 +36,7 @@ _kept: tuple[str, dict[str, Any]] | None = None
 _kept_chip_index: tuple[Mapping[str, Any], Mapping[str, Mapping[str, Any]]] | None = None
 
 type _StatToken = tuple[int, int, int, int, int]
-type _CachedRecord = tuple[_StatToken | None, runs.Status | None, str | None]
+type _CachedRecord = tuple[_StatToken | None, runs.Status | None, str | None, int | None]
 
 _ADMISSION_LOCK = threading.Lock()
 _ADMISSION_CACHE_SIZE = 64
@@ -61,7 +62,7 @@ class AdmissionFilter:
 
 
 def clear_admission_cache() -> None:
-    """Discard the cached stat tokens and parsed scheduler statuses."""
+    """Discard the cached stat tokens and parsed scheduler records."""
     with _ADMISSION_LOCK:
         _admission_cache.clear()
 
@@ -154,7 +155,7 @@ def _refresh_record(
     if previous is not None and previous[0] == token:
         return previous
     if not stat.S_ISREG(token[0]):
-        return token, None, None
+        return token, None, None, None
     try:
         reader = _open_regular_reader(path)
         if reader is None:
@@ -171,21 +172,23 @@ def _refresh_record(
         _check_record_link(path)
         _LOG.debug("scheduler record %s withheld: %s", path.name, error)
         # A transient read error must be retried even if the file metadata stays the same.
-        return None, None, None
+        return None, None, None, None
     except (ValueError, TypeError, AttributeError, RecursionError) as error:
         _LOG.debug("scheduler record %s unreadable (%s)", path.name, type(error).__name__)
-        return token, None, None
-    return token, record.status, record.id
+        return token, None, None, None
+    return token, record.status, record.id, record.account_id
 
 
 def _admission_result(records: Mapping[str, _CachedRecord]) -> AdmissionFilter:
     unfinished = frozenset(
         record_id
-        for _, status, record_id in records.values()
+        for _, status, record_id, _ in records.values()
         if record_id is not None and status != "finished"
     )
     unreadable = frozenset(
-        runs.name_key(Path(name).stem) for name, (_, status, _) in records.items() if status is None
+        runs.name_key(Path(name).stem)
+        for name, (_, status, _, _) in records.items()
+        if status is None
     )
     encoded = json.dumps((sorted(unfinished), sorted(unreadable), False), separators=(",", ":"))
     return AdmissionFilter(unfinished, unreadable, hashlib.sha256(encoded.encode()).hexdigest())
@@ -218,8 +221,8 @@ def _stable_records(
     raise OSError("scheduler state directory did not stabilize after three scans")
 
 
-def admitted_filter(layout: Layout) -> AdmissionFilter:
-    """Scan scheduler metadata and reopen only new or changed run records."""
+def _scan_records(layout: Layout) -> dict[str, _CachedRecord] | None:
+    """Return a validated record snapshot, or None when scheduler state is blocked."""
     state = layout.state
     with _ADMISSION_LOCK:
         try:
@@ -227,17 +230,42 @@ def admitted_filter(layout: Layout) -> AdmissionFilter:
                 before = _state_token(layout)
             except FileNotFoundError:
                 _admission_cache.pop(str(state.resolve()), None)
-                return _EMPTY_ADMISSION
+                return {}
             key = str(state.resolve())
             current = _stable_records(layout, before, _admission_cache.get(key, {}))
         except OSError as error:
             _LOG.debug("scheduler state blocked: %s", error)
-            return _BLOCKED_ADMISSION
+            return None
         _admission_cache[key] = current
         _admission_cache.move_to_end(key)
         if len(_admission_cache) > _ADMISSION_CACHE_SIZE:
             _admission_cache.popitem(last=False)
-        return _admission_result(current)
+        return current
+
+
+def admitted_filter(layout: Layout) -> AdmissionFilter:
+    """Scan scheduler metadata and reopen only new or changed run records."""
+    records = _scan_records(layout)
+    if records is None:
+        return _BLOCKED_ADMISSION
+    return _admission_result(records) if records else _EMPTY_ADMISSION
+
+
+def run_owner_lookup(layout: Layout) -> Callable[[str], int | None]:
+    """Build an owner lookup for this request from stat-validated scheduler records."""
+    owners: dict[str, int | None] = {}
+    for name, (_, _, record_id, account_id) in (_scan_records(layout) or {}).items():
+        key = runs.name_key(Path(name).stem)
+        # The filename must be unique after normalization and agree with the record ID.
+        owner = account_id if record_id is not None and runs.name_key(record_id) == key else None
+        owners[key] = None if key in owners else owner
+
+    def lookup(run_folder: str) -> int | None:
+        return (
+            owners.get(runs.name_key(run_folder)) if submissions._valid_run_id(run_folder) else None
+        )
+
+    return lookup
 
 
 def has_library_db(layout: Layout) -> bool:

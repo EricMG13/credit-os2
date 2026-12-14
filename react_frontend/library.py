@@ -7,12 +7,15 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Mapping
+import sys
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
+from types import ModuleType
 from typing import Any
+from zipimport import zipimporter
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import PROFILE_TYPES
@@ -35,10 +38,8 @@ from .library_cards import (
     _blocked,
     _designated_output,
     calendar_payload,
-    delivered_with_gaps_modules,
     lead_summary,
     library_rv_with_pricing,
-    not_assessable_modules,
     run_secured_leverage,
 )
 
@@ -48,10 +49,7 @@ _TIERS = {"deep_credit_assessment": 0, "credit_snapshot": 0}
 _TIERS |= {"lite_credit_assessment": 1, "custom": 2}
 _FULL = frozenset(_TIERS) - {"custom"}
 _META_KIND = "library_meta"
-_LIBRARY_SOURCE = Path(__file__)
-LIBRARY_META_VERSION = hashlib.sha256(
-    _LIBRARY_SOURCE.read_bytes() + _LIBRARY_SOURCE.with_name("library_cards.py").read_bytes()
-).hexdigest()
+_META_PACKAGES = ("deploy_vii", "deploy_workflow", "react_frontend")
 _CARD_IDENTITY = ("folder", "issuerKey", "pathway")
 _RUN_FIELDS = (
     *_CARD_IDENTITY,
@@ -63,7 +61,73 @@ _RUN_FIELDS = (
     "forecastWithheld",
 )
 _ISSUER_FIELDS = ("issuerKey", "issuerName", "issuerTerms")
-_PRIVATE_META = {"record", "hasCovenants", "notAssessable", "deliveredWithGaps"}
+_PRIVATE_META = {"record", "hasCovenants"}
+
+
+def _loaded_module_file(name: str, module: object) -> Path | None:
+    if (
+        isinstance(module, ModuleType)
+        and getattr(module, "__name__", None) == name
+        and (filename := getattr(module, "__file__", None))
+    ):
+        return Path(filename)
+    return None
+
+
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def _meta_source_paths(package: str, root: Path) -> Iterator[tuple[str, Path]]:
+    for directory, subdirs, files in root.walk(on_error=_raise_walk_error):
+        subdirs[:] = sorted(d for d in subdirs if d != "__pycache__" and not d.startswith("."))
+        for filename in sorted(files):
+            if filename.endswith(".py") and not filename.startswith("."):
+                path = directory / filename
+                relative = path.relative_to(root)
+                parts = relative.with_suffix("").parts
+                name = ".".join((package, *(parts[:-1] if filename == "__init__.py" else parts)))
+                yield relative.as_posix(), _loaded_module_file(name, sys.modules.get(name)) or path
+
+
+def _bundled_meta_paths(package: str) -> Iterator[tuple[str, Path]]:
+    loader = sys.modules[package].__loader__
+    if isinstance(loader, zipimporter):
+        # Fingerprint unloaded dependencies as well as loaded modules in the archive.
+        yield "archive", Path(loader.archive)
+        return
+    if getattr(sys, "frozen", False):
+        yield "executable", Path(sys.executable)
+    for name, module in sorted(sys.modules.copy().items()):
+        if name != package and not name.startswith(f"{package}."):
+            continue
+        if (path := _loaded_module_file(name, module)) is not None and path.is_file():
+            yield name, path
+
+
+def _library_meta_version() -> str | None:
+    digest = hashlib.sha256()
+    try:
+        for package in _META_PACKAGES:
+            roots = map(Path, getattr(sys.modules[package], "__path__", ()))
+            sources = [
+                item
+                for root in roots
+                if root.is_dir()
+                for item in _meta_source_paths(package, root)
+            ] or list(_bundled_meta_paths(package))
+            if not sources:
+                raise OSError(f"no source or build files for {package}")
+            for name, path in sources:
+                digest.update(f"{package}/{name}\0".encode())
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+    except OSError as error:
+        _LOG.warning("Library card caching disabled: source fingerprint unavailable (%s)", error)
+        return None
+    return digest.hexdigest()
+
+
+LIBRARY_META_VERSION = _library_meta_version()
 
 
 @dataclass(frozen=True)
@@ -240,7 +304,7 @@ def build_library_extension(
     )
     reps, prev = _representative_runs(visible, run_meta), eff.mode == "preview"
     store = None if prev else opts.watchlist_store
-    own = None if prev else live_builder.run_owner_lookup(layout)
+    own = None if prev else admission.run_owner_lookup(layout)
     authz = authz_mod.CoverageAuthorizer(store, own)
     rows = [{"key": ikey, "tranches": tranches.get(ikey, [])} for ikey in reps]
     wls = store.list_for(eff.account) if store and eff.account else []
@@ -282,17 +346,15 @@ def _run_library_meta(db: sqlite3.Connection, folder: str, key: str) -> dict[str
         **_card_metadata(ws, record, key),
         "record": {field: record[field] for field in _RUN_FIELDS if field in record},
         "hasCovenants": _has_covenants(ws, record, key),
-        "notAssessable": not_assessable_modules(ws, record, key),
-        "deliveredWithGaps": delivered_with_gaps_modules(ws, record, key),
     }
 
 
 def _read_run_cache(
-    db: sqlite3.Connection, folder: str, keys: library_store.RunCacheKeys
+    db: sqlite3.Connection, folder: str, keys: library_store.RunCacheKeys, version: str
 ) -> dict[str, Any] | None:
     try:
         cached = library_store.get_cached(
-            db, folder, _META_KIND, extractor_version=LIBRARY_META_VERSION, expected_keys=keys
+            db, folder, _META_KIND, extractor_version=version, expected_keys=keys
         )
         if cached is None or (isinstance(cached, dict) and isinstance(cached.get("record"), dict)):
             return cached
@@ -306,20 +368,16 @@ def _cached_library_meta(
     db: sqlite3.Connection, library_dir: Path, row: dict[str, Any], *, read_only: bool
 ) -> dict[str, Any]:
     folder = row["folder"]
+    version = LIBRARY_META_VERSION
+    if read_only or version is None:
+        return _run_library_meta(db, folder, row["run_key"])
     keys = library_store.RunCacheKeys(*(row[key] for key in library_store.RunCacheKeys._fields))
-    if not read_only and (cached := _read_run_cache(db, folder, keys)) is not None:
+    if (cached := _read_run_cache(db, folder, keys, version)) is not None:
         return cached
     result = _run_library_meta(db, folder, row["run_key"])
-    if not read_only:
-        library_store.put_cached(
-            library_dir,
-            folder,
-            _META_KIND,
-            extractor_version=LIBRARY_META_VERSION,
-            keys=keys,
-            payload=result,
-            read_only=read_only,
-        )
+    library_store.put_cached(
+        library_dir, folder, _META_KIND, extractor_version=version, keys=keys, payload=result
+    )
     return result
 
 
