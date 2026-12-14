@@ -303,6 +303,29 @@ def test_a_module_that_finishes_while_others_are_started_is_still_accepted(case,
     assert isinstance(done[0], Path) and done[0].is_file(), done
 
 
+def test_a_module_that_finishes_while_land_runs_is_still_waited_for(case, monkeypatch):
+    """CP-1 fails, so nothing more starts, and CP-1A is held. While a round's landing runs, after
+    it has passed CP-1A, CP-1A finishes. The round's wait must still cover it (``flying`` is read
+    before landing): read after, nothing would be left to wait for and the launch would end with
+    CP-1A unaccepted."""
+    from concurrent.futures import wait
+
+    land, done = cpos._ModuleLoop._land, []
+
+    def landing(self, board):
+        land(self, board)
+        if "CP-1A" in self.flights and self.flights["CP-1"][1].done() and not done:
+            done.append(True)
+            held.open()
+            wait([self.flights["CP-1A"][1]], timeout=WAIT)
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_land", landing)
+    failing = {"CP-1": RuntimeError("cpos_live_stopped: CP-1")}
+    with _Held(case, "CP-1A", raises=failing) as held, pytest.raises(RuntimeError, match="CP-1"):
+        _launch(case, "finish-in-land", held, 2)()
+    assert case.events("finish-in-land", A) == ["CP-0", "CP-1A"]
+
+
 def test_ak16_one_at_a_time_runs_on_the_calling_thread_in_plan_order(case):
     """Width 1 is the loop as it was: no worker thread, plan order, each module started then
     accepted before the next starts; each check is given the handoffs of its module's upstream
@@ -837,7 +860,8 @@ case = Case(Path(sys.argv[1]))
 def execute(task):
     if task.module_id not in ("CP-1", "CP-1A"):
         return case.answer(task)
-    print("INFLIGHT", flush=True)
+    sys.stdout.write("INFLIGHT\\n")  # one write: two threads print at once
+    sys.stdout.flush()
     while True:  # until the first interrupt halts the modules in flight
         try:
             task.proceed()
@@ -3329,6 +3353,42 @@ def test_ak14d2_a_revocation_reported_while_the_observer_runs_stops_the_next_acc
         case.run("ak14d2", execute, None, check=check, on_handoff=observer)
     assert case.events("ak14d2", A) == ["CP-0", "CP-1", "CP-1A"]
     assert observed == ["CP-0", "CP-1", "CP-1A"]
+
+
+def test_ak14e_a_revocation_reported_after_a_plain_error_still_stops_acceptance(case, monkeypatch):
+    """CP-1 reports a plain error and then, from the same call, a revocation (as the executor
+    does when the post-dispatch verification fails after a bad reply). CP-1A finishes with an
+    answer afterwards: it is neither accepted nor announced, and the revocation is raised."""
+    reports, report = [], cpos._ModuleLoop._report
+
+    def counting(board, module_id, error):
+        report(board, module_id, error)
+        reports.append(module_id)
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_report", staticmethod(counting))
+    observed = []
+
+    def execute(task: HandoffTask) -> bytes:
+        if task.module_id == "CP-1":
+            task.failed(RuntimeError("cpos_live_stopped: sent_unknown"))
+            task.failed(REVOKED)
+            raise REVOKED
+        return held(task)
+
+    with _Held(case, "CP-1A") as held:
+        end = _launch(
+            case,
+            "ak14e",
+            execute,
+            None,
+            on_handoff=lambda t, _raw: observed.append(t.module_id),
+        )
+        _until(lambda: reports.count("CP-1") >= 2, "both reports of CP-1")
+        _until(lambda: "cpos-module-CP-1" not in _module_threads(), "CP-1's thread to end")
+        held.open()
+        with pytest.raises(cpos.SignalAuthorityRevoked):
+            end()
+    assert case.events("ak14e", A) == ["CP-0"] and observed == ["CP-0"]
 
 
 def test_ak14b_a_refusal_at_dispatch_halts_the_modules_in_flight(case, monkeypatch):

@@ -1039,7 +1039,13 @@ class _Board:
         scheduler, which reads the reports with the board held before each start, starts nothing;
         a revocation also halts every module at its next call."""
         with self._changed:
-            self.failed.setdefault(module_id, error)
+            seen = self.failed.get(module_id)
+            # a revocation replaces an earlier plain error of the module, never the reverse
+            if seen is None or (
+                isinstance(error, SignalAuthorityRevoked)
+                and not isinstance(seen, SignalAuthorityRevoked)
+            ):
+                self.failed[module_id] = error
             if isinstance(error, SignalAuthorityRevoked):
                 self.halt("a Signal authority revocation was reported")
             self._changed.notify_all()
@@ -1511,7 +1517,11 @@ class _ModuleLoop:
         for module_id, (_, future) in self.flights.items():
             # what the module's run raised in the end, not what it reported on the way
             raised = future.exception() if future.done() else None
-            if module_id in self.failures and isinstance(raised, Exception):
+            if (
+                module_id in self.failures
+                and isinstance(raised, Exception)
+                and not isinstance(self.failures[module_id], SignalAuthorityRevoked)
+            ):
                 self.failures[module_id] = (
                     self.failures[module_id] if isinstance(raised, ModuleHalted) else raised
                 )
@@ -1611,10 +1621,18 @@ class _ModuleLoop:
         module that only halted has not failed, and a CP-8 the run goes on without has not either
         (``_unaccepted``)."""
         for module_id, (_, future) in self.flights.items():
-            if module_id not in self.handoffs and module_id not in self.failures:
-                found = board.failed.get(module_id) or self._failure(module_id, future)
-                if found is not None:
-                    self.failures.setdefault(module_id, found)
+            seen = self.failures.get(module_id)
+            if module_id in self.handoffs or isinstance(seen, SignalAuthorityRevoked):
+                continue
+            reported = [board.failed.get(module_id), self._failure(module_id, future)]
+            found = [e for e in reported if e is not None]
+            pick: Exception | None = next(
+                (e for e in found if isinstance(e, SignalAuthorityRevoked)), None
+            )
+            if pick is None and found and seen is None:
+                pick = found[0]
+            if pick is not None:
+                self.failures[module_id] = pick
 
     def _failure(self, module_id: str, future: Future[tuple[bytes, str]]) -> Exception | None:
         found = future.exception() if future.done() else None
