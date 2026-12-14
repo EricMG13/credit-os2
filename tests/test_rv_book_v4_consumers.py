@@ -281,3 +281,18 @@ def test_two_sibling_loans_with_refused_names_rank_under_their_own_loan_names(
     found = [live_market._recommendation_instrument(leg) for leg in legs]
     assert [i.name for i in found if i] == ["Syn 1 Holdco LLC"] * 2
     assert [i.ranking_name for i in found if i] == ["**", "****"]
+
+
+@pytest.mark.parametrize(("loan_type", "expected"), [("TL B", "loan"), (None, None)])
+def test_r10_a_legacy_issuer_row_with_no_asset_class_is_a_loan_only_with_a_loan_type(
+    loan_type: str | None, expected: str | None
+) -> None:
+    rv = {"Borrower Name": "Acme Inc", "Mid": "99", "Loan Type": loan_type}
+    leg = {
+        "key": "figi:ABC",
+        "tabKind": rv_book.TAB_KIND_LEGACY_ISSUER,
+        "ratingBucket": "B",
+        "rv": rv,
+    }
+    found = live_market._recommendation_instrument(leg)
+    assert (found.asset_type if found else None) == expected

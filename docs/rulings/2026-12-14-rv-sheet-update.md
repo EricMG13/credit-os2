@@ -56,7 +56,7 @@ Where the code showed a ruling as drafted would not hold, it was changed; spec s
 - **Percent cells.** A percent-formatted Peer 3Y DM or DM vs Peer is kept as its text, not read as a number, as Mid 3Y DM already was.
 - **Ratings.** A rating whose every half is a dash or an error token supplies no index rating on the Library page, in any layout.
 - **Older Coverage reply (C9).** `/connected/coverage` is keyed by issuer, so its `rv` leaves out the desk four too.
-- **Issuer details.** 3Y DM and YTM are rounded for display as on the Coverage grid (the third exception in `AGENTS.md`); the stored value is the cell's hover title.
+- **Issuer details.** 3Y DM and YTM are rounded for display as on the Coverage grid (the third exception in `AGENTS.md`); the stored value is the cell's hover title. The Tranches table's cells have 10px side padding, so loan names stay on one line.
 
 ## 6. Out of scope
 
