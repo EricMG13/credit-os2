@@ -3,18 +3,40 @@
 // summary and a link to the digest. A nothing-to-report card is one sentence: no points, no AI label,
 // no link, since no model made it.
 import { ArrowRight } from "@untitledui/icons";
+import { motion } from "motion/react";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
+import { ChangeMark } from "@/motion/ChangeMark";
+import { mountInitial } from "@/motion/mountInitial";
 import { FIGURE } from "./parts/classes";
 import { MediaObject } from "./parts/MediaObject";
 import { NumberedPanel } from "./parts/NumberedPanel";
 import type { SignalDigestCard } from "./slice";
-import { BYLINE, HEADLINE, HEADLINE_LINK } from "./StoryCard";
+import { BYLINE, HEADLINE, HEADLINE_LINK, feedCardMotion, type FeedCardArrival } from "./StoryCard";
 
-export function DigestCard({ digest, href }: { digest: SignalDigestCard; href: string }) {
+export function DigestCard({
+  digest,
+  href,
+  arrival,
+  layoutRevision = 0,
+}: {
+  digest: SignalDigestCard;
+  href: string;
+  arrival?: FeedCardArrival;
+  layoutRevision?: number;
+}) {
   const { title } = digest;
+  const { initial, layoutDependency, transition } = feedCardMotion(arrival, layoutRevision);
   return (
-    <article className="py-6">
+    <motion.article
+      className="relative py-6"
+      data-motion
+      layout="position"
+      layoutDependency={layoutDependency}
+      initial={mountInitial(initial)}
+      animate={{ opacity: 1 }}
+      transition={transition}
+    >
       <MediaObject tile={digest.monogram}>
         <div className={BYLINE}>
           <Badge size="sm">Digest</Badge>
@@ -63,6 +85,7 @@ export function DigestCard({ digest, href }: { digest: SignalDigestCard; href: s
           </>
         )}
       </MediaObject>
-    </article>
+      <ChangeMark key={digest.id} signal={digest.id} appear={arrival === "reveal"} />
+    </motion.article>
   );
 }

@@ -283,7 +283,7 @@ function Scatter({ points, label }: { points: Placed[]; label: string }) {
         {scale.map((tick) => (
           <span
             key={tick.value}
-            className="absolute right-0 translate-y-1/2 font-mono text-caption text-text-tertiary tabular-nums"
+            className="absolute right-0 translate-y-1/2 font-mono text-caption text-text-small-strong tabular-nums"
             style={{ bottom: pct(y(tick.value)) }}
           >
             {tick.label}
@@ -320,7 +320,7 @@ function Scatter({ points, label }: { points: Placed[]; label: string }) {
           <span
             key={date}
             className={cx(
-              "absolute top-1 font-mono text-caption whitespace-nowrap text-text-tertiary",
+              "absolute top-1 font-mono text-caption whitespace-nowrap text-text-small-strong",
               anchor(x(time)),
             )}
             style={{ left: pct(x(time)) }}
@@ -348,18 +348,23 @@ function Points({ points, href }: { points: readonly Placed[]; href: Href }) {
           key={point.index}
           className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] items-baseline gap-2 border-t border-border-hairline py-2 first:border-t-0 first:pt-0"
         >
-          <span className="font-mono text-small text-text-tertiary">{at + 1}</span>
+          <span className="font-mono text-small text-text-small-strong">{at + 1}</span>
           <span className="flex min-w-0 flex-col">
             <span className="text-small wrap-anywhere text-text-primary">{point.name}</span>
-            <time dateTime={point.maturity} className="font-mono text-caption text-text-tertiary">
+            <time
+              dateTime={point.maturity}
+              className="font-mono text-caption text-text-small-strong"
+            >
               {periodLabel(point.maturity)}
             </time>
             <QuoteDetails details={point.details} />
           </span>
-          <span className="font-mono text-small font-medium text-text-primary tabular-nums">
+          <span className="font-mono text-small font-medium whitespace-nowrap text-text-primary tabular-nums">
             {yieldLabel(point)}
           </span>
-          <Trace href={href(point.line)} name={point.name} />
+          <span className="inline-flex shrink-0 whitespace-nowrap">
+            <Trace href={href(point.line)} name={point.name} />
+          </span>
         </li>
       ))}
     </ol>
@@ -368,7 +373,7 @@ function Points({ points, href }: { points: readonly Placed[]; href: Href }) {
 
 function QuoteDetails({ details }: { details: readonly string[] }) {
   return details.map((detail) => (
-    <span key={detail} className="text-caption wrap-anywhere text-text-secondary">
+    <span key={detail} className="text-caption wrap-anywhere text-text-small-strong">
       {detail}
     </span>
   ));
@@ -517,9 +522,13 @@ function yieldSlot(lead: LeadProps): ModuleSlotContent | null {
             (curve.length ? (
               <ul aria-label="Issuer curve gaps" className="flex flex-col gap-1.5">
                 {curve.map(({ line: rowLine, reason }) => (
-                  <li key={rowLine} className="flex flex-wrap items-center gap-2">
-                    <CompactGap>{reason}</CompactGap>
-                    <Trace href={href(rowLine)} name="Issuer curve" />
+                  <li key={rowLine} className="flex min-w-0 items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <CompactGap>{reason}</CompactGap>
+                    </div>
+                    <span className="inline-flex shrink-0 whitespace-nowrap">
+                      <Trace href={href(rowLine)} name="Issuer curve" />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -529,11 +538,17 @@ function yieldSlot(lead: LeadProps): ModuleSlotContent | null {
           {unplaced.length > 0 && (
             <ul aria-label="Instruments not placed" className="flex flex-col gap-1.5">
               {unplaced.map((row) => (
-                <li key={row.index} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="text-caption wrap-anywhere text-text-secondary">{row.name}</span>
-                  <Unplaced row={row} />
-                  <QuoteDetails details={row.details} />
-                  <Trace href={href(row.line)} name={row.name} />
+                <li key={row.index} className="flex min-w-0 items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="text-caption wrap-anywhere text-text-small-strong">
+                      {row.name}
+                    </span>
+                    <Unplaced row={row} />
+                    <QuoteDetails details={row.details} />
+                  </div>
+                  <span className="inline-flex shrink-0 whitespace-nowrap">
+                    <Trace href={href(row.line)} name={row.name} />
+                  </span>
                 </li>
               ))}
             </ul>
@@ -592,14 +607,17 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
   const security = table.headers.findIndex((header) => /^security/i.test(header.trim()));
   const fields = IMPLIED_FIELDS.flatMap(({ name, test }) => {
     const at = table.headers.findIndex((header) => test.test(header.trim()));
-    return at < 0 ? [] : [{ name: name === "Implied" ? (table.headers[at] ?? name) : name, at }];
+    const header = (table.headers[at] ?? name).trim();
+    return at < 0
+      ? []
+      : [{ name: name === "Implied" ? header.replace(/^implied/i, name) : name, at }];
   });
   const stacked = fields.some((field) => field.name.length > LONG_KEY);
   const content = (
     <LeadTile span={12} label={DEFAULT} title={DEFAULT} className="w-full self-start">
       <ul
         aria-label={DEFAULT}
-        className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-x-6 gap-y-3"
+        className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-x-6 gap-y-3"
       >
         {table.rows.map(({ line, cells }, index) => {
           const name = rowName(security < 0 ? "" : readerCell(cells[security] ?? ""), index);
@@ -614,6 +632,7 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
                 </span>
                 <KeyValues
                   stacked={stacked}
+                  className="[&_dt]:text-text-small-strong"
                   items={fields.map((field) => {
                     const value = readerCell(cells[field.at] ?? "");
                     const missing = statedGap(value);
@@ -624,7 +643,9 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
                   })}
                 />
               </span>
-              <Trace href={href(line)} name={name} />
+              <span className="inline-flex shrink-0 whitespace-nowrap">
+                <Trace href={href(line)} name={name} />
+              </span>
             </li>
           );
         })}
@@ -638,10 +659,10 @@ function impliedSlot(lead: LeadProps): ModuleSlotContent | null {
 const firstSentence = (text: string) => text.split(/(?<=[.!?])\s+(?=[A-Z])/u)[0] ?? text;
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "yield-against-maturity", size: "chart", label: TITLE, title: TITLE, read: yieldSlot },
+  { id: "yield-against-maturity", size: "table", label: TITLE, title: TITLE, read: yieldSlot },
   {
     id: "market-implied-default",
-    size: "metric",
+    size: "table",
     label: DEFAULT,
     title: DEFAULT,
     read: impliedSlot,

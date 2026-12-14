@@ -1,4 +1,16 @@
-import { type ComponentPropsWithRef, type ReactNode, type RefAttributes } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentPropsWithRef,
+  type ReactNode,
+  type Ref,
+  type RefAttributes,
+} from "react";
 import type {
   DialogProps as AriaDialogProps,
   ModalOverlayProps as AriaModalOverlayProps,
@@ -9,6 +21,7 @@ import {
   DialogTrigger as AriaDialogTrigger,
   Modal as AriaModal,
   ModalOverlay as AriaModalOverlay,
+  OverlayTriggerStateContext,
 } from "react-aria-components";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { cx } from "@/utils/cx";
@@ -20,16 +33,67 @@ interface ModalOverlayProps extends AriaModalOverlayProps, RefAttributes<HTMLDiv
   side: Side;
 }
 
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (typeof ref === "function") ref(value);
+  else if (ref) ref.current = value;
+}
+
+/**
+ * True once the exit animation of a leaving drawer is cancelled (the animation is named `exit`
+ * by tailwindcss-animate). The print rule hides a leaving
+ * element with `display: none`, which cancels its animations; React Aria waits on them and
+ * swallows the cancellation, so it would never remove the drawer. The drawer is gone from the
+ * printed page already, so it is dropped when the cancellation arrives.
+ */
+function useExitCancelled(leaving: boolean) {
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  const [cancelled, setCancelled] = useState(false);
+  useLayoutEffect(() => {
+    if (!leaving || !node) return;
+    // jsdom has no animations; there the exit ends at once and nothing can be cancelled.
+    if (typeof node.getAnimations !== "function") return;
+    const onCancel = () => {
+      setCancelled(true);
+    };
+    // Only the exit animation: closing during the enter animation cancels that one, and the
+    // exit that follows must still play.
+    const exits = node
+      .getAnimations()
+      .filter((animation) => "animationName" in animation && animation.animationName === "exit");
+    for (const animation of exits) animation.addEventListener("cancel", onCancel);
+    return () => {
+      for (const animation of exits) animation.removeEventListener("cancel", onCancel);
+      // A reopened drawer starts its next exit afresh.
+      setCancelled(false);
+    };
+  }, [leaving, node]);
+  return { setNode, dropped: leaving && cancelled };
+}
+
 const ModalOverlay = ({ side, ...props }: ModalOverlayProps) => {
+  const triggerState = useContext(OverlayTriggerStateContext);
+  const isOpen = props.isOpen ?? triggerState?.isOpen;
+  const { setNode, dropped } = useExitCancelled(isOpen === false);
+  const forwardedRef = props.ref;
+  const setRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setNode(node);
+      assignRef(forwardedRef, node);
+    },
+    [setNode, forwardedRef],
+  );
+  if (dropped) return null;
   return (
     <AriaModalOverlay
       {...props}
+      ref={setRef}
+      data-motion={isOpen === false ? "leaving" : ""}
       className={(state) =>
         cx(
           "fixed inset-0 z-50 flex min-h-dvh w-full items-center bg-overlay/70 outline-hidden ease-[cubic-bezier(.2,0,0,1)]",
           // The strip of overlay left on the side away from the panel.
           side === "left" ? "justify-start pr-6 md:pr-10" : "justify-end pl-6 md:pl-10",
-          state.isEntering && "duration-200 animate-in fade-in",
+          state.isEntering && !state.isExiting && "duration-200 animate-in fade-in",
           state.isExiting && "duration-200 animate-out fade-out",
           typeof props.className === "function" ? props.className(state) : props.className,
         )
@@ -51,6 +115,7 @@ const Modal = ({ side, ...props }: ModalProps) => (
         "inset-y-0 h-full w-full max-w-100 shadow-xl transition ease-[cubic-bezier(.2,0,0,1)]",
         side === "left" ? "left-0" : "right-0",
         state.isEntering &&
+          !state.isExiting &&
           cx(
             "duration-200 animate-in",
             side === "left" ? "slide-in-from-left" : "slide-in-from-right",
@@ -66,6 +131,83 @@ const Modal = ({ side, ...props }: ModalProps) => (
   />
 );
 Modal.displayName = "Modal";
+
+/** Retain the last open content until React Aria removes the departing portal. */
+export function useDrawerSnapshot<T>(current: T | null) {
+  const [retained, setRetained] = useState(() => current);
+  if (current !== null && current !== retained) setRetained(() => current);
+  const clear = () => {
+    setRetained(null);
+  };
+  return { snapshot: current ?? retained, clear };
+}
+
+const outsideOpener = (active: Element | null, dialog: HTMLElement | null) =>
+  active instanceof HTMLElement && active !== document.body && !dialog?.contains(active)
+    ? active
+    : null;
+
+function Lifecycle({ open, onDismissed }: { open: boolean; onDismissed?: () => void }) {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const refs = useRef<{
+    dialog: HTMLElement | null;
+    initial: HTMLElement | null;
+    reopened: HTMLElement | null;
+    open: boolean;
+  }>({ dialog: null, initial: null, reopened: null, open });
+  const prevLayout = useRef(open);
+  const prevEffect = useRef(false);
+  const dismiss = useEffectEvent(() => {
+    if (open) return;
+    onDismissed?.();
+    const { dialog, initial, reopened: target } = refs.current;
+    if (!target) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (
+        !dialog?.isConnected &&
+        target.isConnected &&
+        !target.closest('[inert], [aria-hidden="true"]') &&
+        (!active || active === document.body || active === initial)
+      )
+        target.focus({ preventScroll: true });
+    });
+  });
+  useLayoutEffect(() => {
+    const dialog = anchorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
+    refs.current.dialog = dialog;
+    refs.current.initial = outsideOpener(document.activeElement, dialog);
+    return dismiss;
+  }, []);
+  useLayoutEffect(() => {
+    refs.current.open = open;
+    if (!prevLayout.current && open)
+      refs.current.reopened =
+        outsideOpener(document.activeElement, refs.current.dialog) ?? refs.current.reopened;
+    prevLayout.current = open;
+  }, [open]);
+  useEffect(() => {
+    const dialog = refs.current.dialog;
+    if (!prevEffect.current && open && dialog && !dialog.contains(document.activeElement))
+      dialog.focus({ preventScroll: true });
+    prevEffect.current = open;
+    if (!open || !dialog) return;
+    const keepFocus = (e: FocusEvent) => {
+      if (e.relatedTarget instanceof Node && dialog.contains(e.relatedTarget)) return;
+      queueMicrotask(() => {
+        const hidden = dialog.closest('[data-exiting], [inert], [aria-hidden="true"]');
+        const active = document.activeElement;
+        const stay = refs.current.open && dialog.isConnected && !hidden;
+        if (stay && (!active || active === document.body)) dialog.focus({ preventScroll: true });
+      });
+    };
+    dialog.addEventListener("focusout", keepFocus);
+    return () => {
+      dialog.removeEventListener("focusout", keepFocus);
+    };
+  }, [open]);
+  return <span ref={anchorRef} hidden aria-hidden="true" />;
+}
 
 interface DialogProps extends AriaDialogProps, RefAttributes<HTMLElement> {}
 
@@ -91,6 +233,8 @@ interface SlideoutMenuProps
   /** The class name applied to the inner dialog, while `className` styles the sliding panel. */
   dialogClassName?: string;
   dialogRef?: RefAttributes<HTMLElement>["ref"];
+  /** Called when React Aria removes the closed dialog after its exit. */
+  onDismissed?: () => void;
   /** Extra classes applied to the modal backdrop overlay. */
   overlayClassName?: string;
   /** The dialog's accessible name, as a string or the id of the element that holds it. */
@@ -102,6 +246,7 @@ const Menu = ({
   children,
   dialogClassName,
   dialogRef,
+  onDismissed,
   overlayClassName,
   side = "right",
   "aria-label": ariaLabel,
@@ -132,9 +277,12 @@ const Menu = ({
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledby}
           >
-            {({ close }) => {
-              return typeof children === "function" ? children({ ...state, close }) : children;
-            }}
+            {({ close }) => (
+              <>
+                {typeof children === "function" ? children({ ...state, close }) : children}
+                <Lifecycle open={state.state.isOpen} onDismissed={onDismissed} />
+              </>
+            )}
           </Dialog>
         )}
       </Modal>
