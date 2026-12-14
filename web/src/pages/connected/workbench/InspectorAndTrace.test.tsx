@@ -138,6 +138,30 @@ it("falls back from a blank Loan Type to the projected asset class", async () =>
   expect(await within(grid).findByText("bond")).toBeVisible();
 });
 
+it("AK-C3: names a tranche by Loan Name, then Loan Type", async () => {
+  const leg = (key: string, rv: object) => ({
+    key,
+    assetClass: "bond",
+    rv,
+    maturity: { text: "-" },
+  });
+  const tranches = [
+    leg("l1", { "Loan Name": "SYN1 TL B 1L USD", "Loan Type": null }),
+    leg("l6", { "Loan Name": null, "Loan Type": "B" }),
+  ];
+  const f = vi.fn<typeof fetch>((u) => {
+    const address = typeof u === "string" ? u : "url" in u ? u.url : u.href;
+    const issuer = new URL(address, location.origin).pathname === url;
+    return Promise.resolve(issuer ? ok({ ...iss, tranches }) : reply(address));
+  });
+  vi.stubGlobal("fetch", f);
+  render(<CoverageWorkbench initialIssuerKey={acme.key} />);
+  const grid = await screen.findByRole("grid", { name: "Tranche and RV summary" });
+  expect(await within(grid).findByText("SYN1 TL B 1L USD")).toBeVisible();
+  expect(within(grid).queryByText("bond")).toBeNull();
+  expect(within(grid).getByText("B")).toBeVisible();
+});
+
 it.each([
   [{ issuerKey: "acme", issuerName: "   " }, "Acme Inc"],
   [{ issuerKey: "bolt", issuerName: "name:   " }, "bolt"],
