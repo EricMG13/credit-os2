@@ -42,7 +42,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.registry import modules, plan
+from deploy_vii.registry import hybrid_order, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
     method_scripts,
@@ -154,6 +154,7 @@ from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
 from deploy_workflow.owners import (
     cp2g,
+    cpos_cp5_plan,
     cpos_custom,
     cpos_forecast,
     cpos_history,
@@ -2247,7 +2248,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = (*requested, *(("CP-8",) if prior is not None else ()))
     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
     ordered = tuple(m for m in planned if m != "CP-MODEL")
-    host_pins = host_instruction_pins(directory, held if host else None, ordered)
+    hybrid = cpos_cp5_plan.planned(settings.run.pathway, held, ordered)  # D653, flag off: False
+    host_pins = host_instruction_pins(
+        directory, held if host else None, hybrid_order(ordered) if hybrid else ordered
+    )
     requested = requested or ordered
     _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
     if unknown := [m for m in ordered if m not in METHODS]:
@@ -2301,6 +2305,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         if host_pins is None
         else {}
     )
+    scope_note = upstream_scope_note(ordered, phase_selection)
+    texts = (
+        cpos_cp5_plan.with_audits(run, texts, ordered, scope_note) if hybrid and texts else texts
+    )
     options = settings.module_options
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
@@ -2313,7 +2321,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-1", LAYER1_FORECAST_BLOCK, forecast and "CP-2G" not in ordered),
         ("CP-0", CP0_BLOCK, True),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
-        ("CP-5", upstream_scope_note(ordered, phase_selection), True),
+        ("CP-5", scope_note, True),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
@@ -2396,6 +2404,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         high=high,
         hold=hold,
     )
+    # With the hybrid the audits count inside the pathway's cap, or the plan is refused.
+    estimate = (
+        cpos_cp5_plan.audited_estimate(estimate, ordered, run, (high, hold), LaunchRefused)
+        if hybrid and not host
+        else estimate
+    )
     provider_cap = Decimal(0) if host else _provider_cap(cap, estimate)
     items = expectations(
         ordered,
@@ -2433,6 +2447,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
         selection=selection,
         direction_comparison=direction_comparison,
+        cp5_hybrid=hybrid,
         test_adaptations=test_adaptations,
         preset_requested_modules=(
             tuple(m for m in chosen if m != "CP-MODEL")
