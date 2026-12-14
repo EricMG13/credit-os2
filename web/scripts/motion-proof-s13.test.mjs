@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import browserLauncher from "../../docs/design/preview/test-browser.cjs";
 import * as proof from "./motion-proof-s13.mjs";
 
-const { settleLimit, clippedRight } = proof;
+const { settleLimit, clippedRight, waitForPaletteMediaAtRest } = proof;
 
 function framesFrom(times) {
   return times.map((time) => ({ time }));
@@ -58,3 +59,58 @@ test("clippedRight parses scientific-notation percentages", () => {
   assert.equal(clippedRight("inset(0px 0px 0px 0px)"), 0);
   assert.equal(clippedRight("none"), 0);
 });
+
+test(
+  "waitForPaletteMediaAtRest awaits multi-frame settlement and rejects when stuck off-target",
+  { timeout: 60_000 },
+  async () => {
+    const browser = await browserLauncher.launchBrowser();
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`
+        <div class="cs-dialog">
+          <div role="option" aria-selected="true">
+            <div data-motion style="width: 120px; height: 24px; transform: translate3d(0px, -40px, 0px)">
+              Option
+            </div>
+          </div>
+        </div>
+      `);
+      await page.evaluate(() => {
+        const motion = document.querySelector("[data-motion]");
+        window.__frames = 0;
+        const step = () => {
+          window.__frames += 1;
+          if (window.__frames < 5) {
+            motion.style.transform = "translate3d(0px, -40px, 0px)";
+            requestAnimationFrame(step);
+          } else {
+            motion.style.transform = "none";
+          }
+        };
+        requestAnimationFrame(step);
+      });
+
+      await waitForPaletteMediaAtRest(page);
+      const settled = await page.evaluate(() => ({
+        frames: window.__frames,
+        transform: getComputedStyle(document.querySelector("[data-motion]")).transform,
+      }));
+      assert.ok(settled.frames >= 5, `expected >= 5 frames, got ${settled.frames}`);
+      assert.equal(settled.transform, "none");
+
+      await page.setContent(`
+        <div class="cs-dialog">
+          <div role="option" aria-selected="true">
+            <div data-motion style="width: 120px; height: 24px; transform: translate3d(0px, -20px, 0px)">
+              Option
+            </div>
+          </div>
+        </div>
+      `);
+      await assert.rejects(() => waitForPaletteMediaAtRest(page, 120), /did not settle/u);
+    } finally {
+      await browser.close();
+    }
+  },
+);

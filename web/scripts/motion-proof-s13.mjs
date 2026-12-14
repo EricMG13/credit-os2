@@ -686,55 +686,56 @@ async function evidencePrint(page, capture) {
   }
 }
 
-async function waitForPaletteMediaAtRest(page) {
-  const atRest = await page.waitForFunction(
-    async () => {
-      const nextPostRaf = () =>
-        new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-      const isAtRest = () => {
-        const dialog = document.querySelector(".cs-dialog");
-        if (!dialog) return false;
-        const selected = dialog.querySelector('[role="option"][aria-selected="true"]');
-        if (!selected?.querySelector("[data-motion]")) return false;
-        const motions = [...dialog.querySelectorAll("[data-motion]")];
-        const rendered = motions.filter((node) => {
-          const style = getComputedStyle(node);
+export async function waitForPaletteMediaAtRest(page, timeout = 6000) {
+  await page.evaluate(async (timeoutMs) => {
+    const nextPostRaf = () =>
+      new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    const isAtRest = () => {
+      const dialog = document.querySelector(".cs-dialog");
+      if (!dialog) return false;
+      const selected = dialog.querySelector('[role="option"][aria-selected="true"]');
+      if (!selected?.querySelector("[data-motion]")) return false;
+      const motions = [...dialog.querySelectorAll("[data-motion]")];
+      const rendered = motions.filter((node) => {
+        const style = getComputedStyle(node);
+        return (
+          style.visibility !== "hidden" &&
+          style.visibility !== "collapse" &&
+          style.display !== "contents" &&
+          node.getClientRects().length > 0
+        );
+      });
+      if (
+        !rendered.every((node) => {
+          const { opacity, transform } = getComputedStyle(node);
           return (
-            style.visibility !== "hidden" &&
-            style.visibility !== "collapse" &&
-            style.display !== "contents" &&
-            node.getClientRects().length > 0
+            opacity === "1" && (transform === "none" || new DOMMatrixReadOnly(transform).isIdentity)
           );
-        });
-        if (
-          !rendered.every((node) => {
-            const { opacity, transform } = getComputedStyle(node);
-            return (
-              opacity === "1" &&
-              (transform === "none" || new DOMMatrixReadOnly(transform).isIdentity)
-            );
-          })
-        )
-          return false;
-        return !document.getAnimations().some((animation) => {
-          if (!animation.pending && animation.playState !== "running") return false;
-          const target = animation.effect?.target;
-          return (
-            target instanceof Element &&
-            dialog.contains(target) &&
-            (target === dialog || target.hasAttribute("data-motion"))
-          );
-        });
-      };
+        })
+      )
+        return false;
+      return !document.getAnimations().some((animation) => {
+        if (!animation.pending && animation.playState !== "running") return false;
+        const target = animation.effect?.target;
+        return (
+          target instanceof Element &&
+          dialog.contains(target) &&
+          (target === dialog || target.hasAttribute("data-motion"))
+        );
+      });
+    };
+    const deadline = performance.now() + timeoutMs;
+    const maxFrames = 500;
+    let consecutive = 0;
+    let frames = 0;
+    while (performance.now() < deadline && frames < maxFrames) {
       await nextPostRaf();
-      if (!isAtRest()) return false;
-      await nextPostRaf();
-      return isAtRest();
-    },
-    undefined,
-    { timeout: 6000 },
-  );
-  await atRest.dispose();
+      frames += 1;
+      consecutive = isAtRest() ? consecutive + 1 : 0;
+      if (consecutive >= 2) return;
+    }
+    throw new Error(`Palette highlight did not settle within ${timeoutMs} ms`);
+  }, timeout);
 }
 
 async function checkPrintAndForcedColors(page, capture) {
