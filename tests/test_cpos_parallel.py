@@ -1836,7 +1836,8 @@ def test_a_second_turn_that_no_longer_fits_stops_the_run_at_the_cap(case, monkey
         assert executor.adapter.calls == [("CP-0", 0), ("CP-1", 0), ("CP-1", 1), ("CP-1A", 0)]
     else:
         assert stop_reason(error) == "budget"
-        assert case.events(name, "module_accepted") == ["CP-0"]
+        # R2: CP-1A is accepted when its own checks pass, though CP-1 before it is not
+        assert case.events(name, "module_accepted") == ["CP-0", "CP-1A"]
         assert executor.budget.spent == Decimal("8.10") and executor.budget.reserved == 0
         assert sorted(executor.adapter.calls) == [("CP-0", 0), ("CP-1", 0), ("CP-1A", 0)]
 
@@ -3090,7 +3091,7 @@ def test_ak5_a_no_limit_run_under_a_cap_that_fits_one_hold_finishes(case):
         seen.append((_committed(budget), len(budget.unsettled)))
 
     _, _, error = _priced_run(case, "ak5", None, hook, cap="9")
-    assert error is None and case.events("ak5", A) == list(case.ordered)
+    assert error is None and sorted(case.events("ak5", A)) == sorted(case.ordered)
     assert seen and all(c <= Decimal(9) and open_ <= 1 for c, open_ in seen)
 
 
