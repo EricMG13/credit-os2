@@ -2,7 +2,8 @@
 
 ``POST /auth/accounts``, ``POST /auth/accounts/<id>/reset`` and ``GET /auth/accounts`` on the
 application's own server behind the test-only switch. The server, requests and accounts come from
-``test_passcode_routes``, the hooks from ``test_passcode_limits``. Expected replies are written here by hand, from the spec's route table.
+``test_passcode_routes``, the hooks from ``test_passcode_limits``. Expected replies are written
+here by hand, from the spec's route table.
 No network beyond the test's own localhost server.
 """
 

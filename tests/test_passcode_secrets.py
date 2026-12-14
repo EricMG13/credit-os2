@@ -2,8 +2,8 @@
 counted in its own bucket, the shape of a success, and the switch off.
 
 The server, requests and accounts come from ``test_passcode_routes``; the clock and hash hooks from
-``test_passcode_limits``. A full minute is made cheaply: five wrong sign-ins lock one email, and each
-further attempt on it takes a place in the limit without a hash. No network beyond localhost.
+``test_passcode_limits``. A full minute is made cheaply: five wrong sign-ins lock one email, and
+each further attempt on it takes a place in the limit without a hash. No network beyond localhost.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def anywhere(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Site]:
 
 
 def fill(site: Site, places: int) -> None:
-    """Take `places` places in the minute: five wrong sign-ins lock an email, the rest hash nothing."""
+    """Take `places` places in the minute: five wrong sign-ins lock an email; no more hashing."""
     email = rt.fresh_email()
     for _ in range(places):
         rt.sign_in(site, email, rt.new_passcode())
