@@ -74,6 +74,7 @@
 :where(.cs-root)
   :is(a, button, input, select, textarea, summary, [tabindex]):not(
     main[tabindex="-1"],
+    :where(#forecast-report-nav[tabindex="-1"], [data-focus-target-quiet]),
     .cs-palette-input
   ):focus-visible {
   outline: 2px solid var(--cs-accent);
@@ -90,6 +91,7 @@
   :where(.cs-root)
     :is(a, button, input, select, textarea, summary, [tabindex]):not(
       main[tabindex="-1"],
+      :where(#forecast-report-nav[tabindex="-1"], [data-focus-target-quiet]),
       .cs-palette-input
     ):focus-visible {
     outline: 2px solid Highlight;
@@ -349,7 +351,7 @@
   @apply inline-flex shrink-0 items-center gap-1;
 }
 .cs-palette-heading {
-  @apply px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-[var(--color-text-small-strong)] uppercase;
+  @apply px-3 pt-3 pb-1 text-caption font-medium text-text-small-strong;
 }
 .cs-palette-detail {
   @apply text-xs font-normal text-[var(--color-text-small-strong)];
@@ -396,13 +398,17 @@
 }
 /* --- S01 Library Bento Roster (PR-B1) --- */
 .cs-filter-bar {
-  @apply flex flex-wrap items-center gap-2 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2 shadow-[var(--cs-shadow-card)];
+  @apply flex flex-wrap items-end gap-2 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2 shadow-[var(--cs-shadow-card)];
 }
 .cs-filter-bar > div {
   min-width: 11rem;
 }
+.cs-filter-bar > div > button,
 .cs-filter-input {
-  @apply min-h-[36px] w-full rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] pr-3 pl-9 text-sm text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] max-[480px]:min-h-11;
+  @apply h-9 max-[480px]:min-h-11;
+}
+.cs-filter-input {
+  @apply block w-full rounded-[var(--cs-radius-control)] border border-border-control bg-[var(--cs-surface-muted)] pr-3 pl-9 text-small text-text-primary placeholder:text-text-small-strong;
 }
 .cs-filter-input::-webkit-search-cancel-button {
   -webkit-appearance: none;

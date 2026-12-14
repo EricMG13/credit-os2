@@ -1,4 +1,4 @@
-import { ArrowRight, Compass03, Lock01 } from "@untitledui/icons";
+import { Lock01 } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { CleanErrorState } from "./Limitations";
 
@@ -11,15 +11,12 @@ export function PageNotFound({ readOnly }: { readOnly: boolean }) {
     <div className="cs-ops-page">
       <section
         aria-labelledby="missing-page-heading"
-        className="cs-ops-card mx-auto mt-4 w-full max-w-3xl"
+        className="cs-ops-card mx-auto mt-4 w-full max-w-3xl shadow-none"
       >
         <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex size-10 items-center justify-center rounded-[var(--cs-radius-control)] border border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)]">
-              <Compass03 aria-hidden className="size-5" />
-            </span>
-            <span className="cs-ops-pill">404 · Address not matched</span>
-          </div>
+          <p className="font-mono text-caption text-text-small-strong">
+            <code>404</code>
+          </p>
           <h1
             id="missing-page-heading"
             className="cs-heading font-display text-h1 text-[var(--cs-ink)]"
@@ -39,25 +36,21 @@ export function PageNotFound({ readOnly }: { readOnly: boolean }) {
           </div>
         </div>
         <div className="mt-6 grid grid-cols-1 gap-3 border-t border-[var(--cs-border)] pt-5 sm:grid-cols-2">
-          <a href="/coverage" className="cs-ops-dest min-h-0 p-4">
+          <a href="/coverage" className="cs-ops-dest min-h-8 p-4 shadow-none">
             <div className="flex flex-col gap-0.5">
-              <span className="text-small font-semibold text-[var(--cs-ink)]">Coverage</span>
-              <span className="text-caption text-[var(--cs-ink-secondary)]">
+              <span className="text-small font-semibold text-text-primary">Coverage</span>
+              <span className="text-caption text-text-small-strong">
                 Relative-value issuer table
               </span>
             </div>
-            <ArrowRight aria-hidden className="size-4 shrink-0 text-[var(--cs-accent)]" />
           </a>
-          <a href="/landing" className="cs-ops-dest min-h-0 p-4">
+          <a href="/landing" className="cs-ops-dest min-h-8 p-4 shadow-none">
             <div className="flex flex-col gap-0.5">
-              <span className="text-small font-semibold text-[var(--cs-ink)]">
-                Platform overview
-              </span>
-              <span className="text-caption text-[var(--cs-ink-secondary)]">
+              <span className="text-small font-semibold text-text-primary">Platform overview</span>
+              <span className="text-caption text-text-small-strong">
                 Explore Credit OS workspaces
               </span>
             </div>
-            <ArrowRight aria-hidden className="size-4 shrink-0 text-[var(--cs-accent)]" />
           </a>
         </div>
       </section>

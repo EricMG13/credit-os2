@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import { MonitorTrace } from "./IssuerInspector";
@@ -10,6 +11,23 @@ const delivery = ["Delivered", "Partial", "Unverified"];
 const states = ["compliant", "watch", "breached", "unknown"];
 const counts = (labels: string[], values: Record<string, number>) =>
   labels.map((l) => `${String(values[l] ?? 0)} ${serviceText(l)}`).join(" · ");
+
+function KpiValue({ children }: { children: ReactNode }) {
+  return (
+    <span className="text-h2 whitespace-nowrap text-text-primary tabular-nums">{children}</span>
+  );
+}
+
+function countValues(labels: readonly string[], values: Record<string, number>) {
+  return labels.map((label, index) => (
+    <span key={label}>
+      {index > 0 && " · "}
+      <span className="inline-block whitespace-nowrap">
+        <KpiValue>{values[label] ?? 0}</KpiValue> {serviceText(label)}
+      </span>
+    </span>
+  ));
+}
 
 export function MonitorKpiRow({
   data,
@@ -25,17 +43,21 @@ export function MonitorKpiRow({
   const stated = Object.values(m.outlooks).reduce((s, c) => s + c, 0);
   const rating = m.medianRank === null ? "–" : (ratings[m.medianRank - 1] ?? "–");
   const pulse = fund
-    ? [`${counts(states, fund.complianceCounts)} (of ${String(fund.limits.length)})`]
+    ? [
+        <>
+          {countValues(states, fund.complianceCounts)} (of {fund.limits.length})
+        </>,
+      ]
     : m.rvLoaded
       ? [
           <>
-            {`Median Mid 3Y DM ${displayNumber(m.medianDm, "bps")}`}
+            Median mid 3Y DM <KpiValue>{displayNumber(m.medianDm, "bps")}</KpiValue>
             {m.medianDm != null && (
               <MonitorTrace id={m.medianDmTraceId} label="median Mid 3Y DM" onTrace={onTrace} />
             )}
           </>,
           <>
-            {`Median Δ1M Price Change ${displayNumber(m.medianChange, "pts")}`}
+            Median Δ1M price change <KpiValue>{displayNumber(m.medianChange, "pts")}</KpiValue>
             {m.medianChange != null && (
               <MonitorTrace
                 id={m.medianChangeTraceId}
@@ -46,26 +68,24 @@ export function MonitorKpiRow({
           </>,
           "computed",
         ]
-      : ["RV Book not loaded"];
-  const coverage = fund ? (
-    <>
-      <span>{String(fund.matchedPositions)} Covered</span> ·{" "}
-      <span>{String(fund.uncoveredHoldings.length)} Uncovered</span>
-    </>
-  ) : (
-    counts(delivery, m.runStates)
-  );
+      : ["RV book not loaded"];
+  const coverage = fund
+    ? countValues(["Covered", "Uncovered"], {
+        Covered: fund.matchedPositions,
+        Uncovered: fund.uncoveredHoldings.length,
+      })
+    : countValues(delivery, m.runStates);
   const tiles = [
     [
-      "Scope Coverage",
+      "Scope coverage",
       coverage,
       fund?.weightLabel && serviceText(fund.weightLabel),
       `Rated: ${String(m.rated)} of ${String(total)}`,
     ],
     [
-      "Composite Rating & Outlook",
+      "Composite rating & outlook",
       <>
-        {`Median ${rating} · computed · ${String(m.rated)} / ${String(total)} rated`}
+        Median <KpiValue>{rating}</KpiValue>
         {m.medianRank != null && (
           <MonitorTrace
             id={m.medianRankTraceId}
@@ -73,26 +93,29 @@ export function MonitorKpiRow({
             onTrace={onTrace}
           />
         )}
+        {" · computed"}
       </>,
+      `${String(m.rated)} / ${String(total)} rated`,
       counts(Object.keys(m.outlooks).sort(), m.outlooks) || "–",
       `${String(stated)} / ${String(m.rated)} outlook or watch stated`,
     ],
     [
-      "Proposed Rec Mix",
-      showRec ? counts(recs, m.recommendations) : "Select a recommendation reference",
+      "Proposed rec mix",
+      showRec ? countValues(recs, m.recommendations) : "Select a recommendation reference",
       showRec && `${String(m.cappedCount)} capped · Proposed`,
     ],
-    [fund ? "Mandate Pulse" : "Market Pulse", ...pulse],
+    [fund ? "Mandate pulse" : "Market pulse", ...pulse],
   ] as const;
   return (
     <div className="cs-cov-card grid grid-cols-4 divide-x divide-border-hairline">
       {tiles.map(([title, ...lines]) => (
-        <section key={title} className="min-w-0 space-y-1.5 p-3 text-small tabular-nums">
+        <section
+          key={title}
+          className="min-w-0 space-y-1.5 p-3 text-small text-text-small-strong tabular-nums"
+        >
           <h2 className="font-semibold text-text-primary">{title}</h2>
           {lines.filter(Boolean).map((line, i) => (
-            <p key={i} className={i === 2 && !fund ? "text-text-small-strong" : undefined}>
-              {line}
-            </p>
+            <p key={i}>{line}</p>
           ))}
         </section>
       ))}
