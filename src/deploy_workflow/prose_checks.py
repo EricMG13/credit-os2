@@ -1762,11 +1762,17 @@ def _example_amount(figure: _Figure, held: list[_Figure], *, allow_rounding: boo
 
 
 def _fidelity_problem(
-    figure: _Figure, held: list[_Figure], *, allow_rounding: bool = False
+    figure: _Figure,
+    held: list[_Figure],
+    *,
+    allow_rounding: bool = False,
+    exact_examples: bool = False,
 ) -> str | None:
     """Why a passage figure is not held in the handoff, or None: 12.3% is not (12.3)%, 4.1x is
     not 4.1%, 250 thousand is not 250 million; when `allow_rounding` is True, coarser display
-    rounding and scale-equivalent currency shorthand match."""
+    rounding and scale-equivalent currency shorthand match. `exact_examples` keeps the digits of
+    the example the message offers (a module whose check compares digits); it does not change the
+    verdict."""
     same = [h for h in held if h.number == figure.number]
     where = "elsewhere in the handoff (tables, calculations or other findings)"
     if _exact_match(figure, same):
@@ -1780,7 +1786,9 @@ def _fidelity_problem(
         if _exact_match(bare, [h for h in stated if h.number == figure.number]) or (
             allow_rounding and _rounding_match(bare, stated)
         ):
-            text = _example_amount(figure, stated, allow_rounding=allow_rounding)
+            text = _example_amount(
+                figure, stated, allow_rounding=allow_rounding and not exact_examples
+            )
             return (
                 f'"{figure.shown}" does not match the handoff: alone in brackets, it is read as a '
                 "minus. If it is positive, write it without the brackets, for example "
@@ -2156,37 +2164,46 @@ _IN_BOTH = (
 )
 
 
-def _held_only_in(figure: _Figure, held: list[_Figure], noted: list[_Figure]) -> str | None:
+def _held_only_in(
+    figure: _Figure, held: list[_Figure], noted: list[_Figure], *, exact: bool = False
+) -> str | None:
     """Why a passage figure is refused though its digits and unit are held, only in brackets,
     only in a note beside a table value, or both; None where it is neither (the digits are held
     with another unit, or not at all)."""
     if figure.bracketed:
         return None
+    code = _figure_key(figure)[3]
+
+    def own_currency(figures: list[_Figure]) -> list[_Figure]:
+        return [h for h in figures if code is None or _figure_key(h)[3] in (None, code)]
+
     same = [h for h in held if h.number == figure.number]
     bracketed = [
         h
-        for h in same
+        for h in own_currency(same)
         if not figure.negative
         and _exact_match(figure._replace(negative=h.negative, bracketed=h.bracketed), [h])
     ]
     if len(bracketed) < len(same):
-        return None  # The digits are also held with another unit: the general message says so.
-    in_note = _fidelity_problem(figure, noted) is None
+        # The digits are also held with another unit or currency: the general message says so.
+        return None
+    in_note = _fidelity_problem(figure, own_currency(noted)) is None
     if not bracketed and not in_note:
         return None
     written = ", ".join(dict.fromkeys(h.shown for h in bracketed[:3]))
     reason = (_IN_BOTH if in_note else _IN_BRACKETS) if bracketed else _IN_A_NOTE
-    text = _example_amount(figure, [*held, *noted])
+    text = _example_amount(figure, [*held, *noted], allow_rounding=not exact)
     fix = (_FIX_BRACKETS if bracketed else _FIX_NOTE).format(text=text.removeprefix("-"))
     if not bracketed and figure.negative:
         fix = _FIX_NOTE.format(text=text)
     return _HELD_ONLY.format(shown=figure.shown, reason=reason.format(written=written), fix=fix)
 
 
-def figure_issues(text: str) -> tuple[str, ...]:
+def figure_issues(text: str, *, exact: bool = False) -> tuple[str, ...]:
     """Every figure of a reader passage not held, with its sign, unit and scale, in the handoff
     outside the reader passages (a note beside a table value holds only that value). Sentence
-    text only, as in the prose checks."""
+    text only, as in the prose checks. With `exact`, an amount the messages offer keeps its digits
+    (`$6,261mm`, not `$6.26bn`); which figures are refused does not change."""
     passages = _pooled(_findings_sections(text) or [])
     inside = {number for body in passages.values() for number, _ in body}
     inside |= _forecast_block_lines(text)
@@ -2201,9 +2218,9 @@ def figure_issues(text: str) -> tuple[str, ...]:
     issues = []
     for line in lines:
         for figure in dict.fromkeys(_figures(line.text, passage=True)):
-            problem = _fidelity_problem(figure, held, allow_rounding=True)
+            problem = _fidelity_problem(figure, held, allow_rounding=True, exact_examples=exact)
             if problem is not None:
-                problem = _held_only_in(figure, held, noted) or problem
+                problem = _held_only_in(figure, held, noted, exact=exact) or problem
                 issues.append(f"Fidelity check, line {line.number}: {problem}")
     return tuple(issues)
 

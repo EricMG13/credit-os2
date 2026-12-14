@@ -269,3 +269,75 @@ def test_a_thirty_digit_figure_is_refused_not_raised() -> None:
     issues = figure_issues(handoff(f"Revenue was (USD {big} million).", f"USD {big} million"))
     assert len(issues) == 1 and "alone in brackets" in issues[0]
     assert "bn" in issues[0] or "mm" in issues[0]
+
+
+CP8_PACK = {
+    "measures": [
+        {
+            "key": "net_debt",
+            "label": "Net debt",
+            "comparable": "yes",
+            "same_period": False,
+            "prior": {"value": "5951", "unit": "US$m", "period": "FY2024", "definition": "x"},
+            "current": {"value": "6261", "unit": "US$m", "period": "FY2024", "definition": "x"},
+            "difference": "310",
+            "module": "CP-1",
+        }
+    ],
+    "measure_series": [],
+}
+
+
+def test_cp8_is_offered_digits_it_can_use_and_every_other_module_the_billions() -> None:
+    from deploy_workflow.changes_check import _passage_issues
+
+    text = handoff("Net debt (USD 6,261 million) rose.", "6261 US$m")
+    (other,) = figure_issues(text)
+    assert "for example `$6.26bn`" in other
+    (issue,) = figure_issues(text, exact=True)
+    assert "for example `$6,261mm`" in issue
+    offered = "Net debt $6,261mm rose."
+    # The offered text passes the fidelity check, prose check 8 and CP-8's own passage check.
+    fixed = handoff(offered, "6261 US$m")
+    assert figure_issues(fixed, exact=True) == ()
+    assert not any("check 8" in i.lower() for i in prose_issues(fixed))
+    assert _passage_issues([offered], CP8_PACK) == []
+    assert _passage_issues(["Net debt $6.26bn rose."], CP8_PACK) != []
+
+
+def test_exact_changes_what_is_offered_and_never_what_is_refused() -> None:
+    for passage, cells in (
+        ("Net debt (USD 6,261 million) rose.", ("6261 US$m",)),
+        ("Cover was 27.08%.", (BRACKET_CELL, NOTE_CELL)),
+        ("Revenue was USD 486 million.", ("(486) USD million",)),
+        ("Revenue was USD 9 million.", ("12 US$m",)),
+    ):
+        text = handoff(passage, *cells)
+        loose, exact = figure_issues(text), figure_issues(text, exact=True)
+        assert len(loose) == len(exact)
+        assert [i.split(":")[0] for i in loose] == [i.split(":")[0] for i in exact]
+
+
+def test_a_figure_held_in_another_currency_is_not_claimed_as_held() -> None:
+    (issue,) = figure_issues(handoff("Revenue was $486mm.", "(EUR 486 million)"))
+    assert "holds it" not in issue
+    assert "Other figures using those digits include" in issue
+
+
+@pytest.mark.parametrize(
+    ("passage", "cell"),
+    [
+        ("Leverage was (6.56x).", "6.56x"),
+        ("Revenue was (USD 486 million).", "USD 486 million"),
+        ("Cover was 6.56x.", "(6.56x)"),
+        ("Cover was -6.56x.", "12.5 US$m (-6.56x of it)"),
+        ("Tenor was 3.8 years.", "(3.8 years)"),
+    ],
+)
+@pytest.mark.parametrize("exact", [False, True])
+def test_no_offered_example_carries_a_stray_bracket(passage: str, cell: str, exact: bool) -> None:
+    import re
+
+    for issue in figure_issues(handoff(passage, cell), exact=exact):
+        for example in re.findall(r"for example `([^`]*)`", issue):
+            assert "(" not in example and ")" not in example, issue
