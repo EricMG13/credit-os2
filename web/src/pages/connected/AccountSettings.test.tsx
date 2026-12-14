@@ -131,10 +131,10 @@ it("omits Signal settings when it is unavailable even for an authenticated Admin
 });
 
 it.each([
-  [Response.json({ pending: 2 }), "2 awaiting review."],
-  [Response.json({ pending: 0 }), "0 awaiting review."],
-  [new Response(null, { status: 503 }), "Pending source count unavailable."],
-  [Response.json({ pending: null }), "Pending source count unavailable."],
+  [Response.json({ pending: 2 }), "2 awaiting review"],
+  [Response.json({ pending: 0 }), "0 awaiting review"],
+  [new Response(null, { status: 503 }), "Pending source count unavailable"],
+  [Response.json({ pending: null }), "Pending source count unavailable"],
 ])(
   "shows the live Admin count or its unavailability with all three destinations",
   async (reply, expected) => {
@@ -177,9 +177,9 @@ it("rechecks the profile and pending count when Back restores a cached settings 
     .mockResolvedValueOnce(Response.json(market));
   vi.stubGlobal("fetch", fetch);
   render(<AccountSettings {...signedIn} />);
-  expect(await screen.findByText("2 awaiting review.")).toBeVisible();
+  expect(await screen.findByText("2 awaiting review")).toBeVisible();
   fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
-  expect(await screen.findByText("0 awaiting review.")).toBeVisible();
+  expect(await screen.findByText("0 awaiting review")).toBeVisible();
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
     "/auth/me",
     "/signal/api/admin/sources/pending-count",
