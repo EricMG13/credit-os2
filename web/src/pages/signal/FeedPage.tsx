@@ -221,24 +221,25 @@ function newEntryKeys(candidates: FeedEntry[], previous: FeedEntry[]) {
   return new Set(candidates.map(entryKey).filter((key) => !existing.has(key)));
 }
 
-function useFeedArrival(context: string) {
+function useFeedArrival(context: string, empty: boolean) {
   const [state, setState] = useState({
     context,
     scope: 0,
     layoutRevision: 0,
     arrival: null as FeedArrival | null,
   });
-  if (state.context !== context) {
-    // Re-listing discards old cues without triggering layout projection on retained cards.
+  if (state.context !== context || (empty && state.arrival !== null)) {
+    // Re-listing or emptying discards old cues without triggering layout projection on retained cards.
     setState({ ...state, context, scope: state.scope + 1, arrival: null });
   }
   const record = useCallback((scope: number, arrival: FeedArrival) => {
-    if (arrival.keys.size === 0) return;
-    setState((current) =>
-      current.scope === scope
-        ? { ...current, arrival, layoutRevision: current.layoutRevision + 1 }
-        : current,
-    );
+    setState((current) => {
+      if (current.scope !== scope) return current;
+      if (arrival.keys.size === 0) {
+        return current.arrival === null ? current : { ...current, arrival: null };
+      }
+      return { ...current, arrival, layoutRevision: current.layoutRevision + 1 };
+    });
   }, []);
   return { ...state, record };
 }
@@ -359,6 +360,7 @@ function ReadyFeedResult({
 
 function WaitingPill({ label, onReveal }: { label: string; onReveal: () => void }) {
   const present = useIsPresent();
+  if (!present && MotionGlobalConfig.skipAnimations) return null;
   return (
     <motion.div
       className={
@@ -403,11 +405,7 @@ function FeedNotices({
     <>
       {/* Always on the page, so a pill that arrives with a later read is announced. */}
       <div aria-live="polite" className="relative flow-root">
-        {MotionGlobalConfig.skipAnimations ? (
-          pill
-        ) : (
-          <AnimatePresence initial={false}>{pill}</AnimatePresence>
-        )}
+        <AnimatePresence initial={false}>{pill}</AnimatePresence>
       </div>
       {error === null ? null : <FeedAlert error={error} retry={retry} />}
       <div aria-live="polite">
@@ -517,7 +515,6 @@ type FilteredReveal = {
   filterKey: string;
   waitingIds: ReadonlySet<string>;
   earlierCount: number;
-  arrivalScope: number;
 };
 
 function reconcileFilteredEntries(entries: FeedEntry[], freshStories: SignalStory[]): FeedEntry[] {
@@ -659,22 +656,6 @@ function useFeedView(
         ])
       : null;
   const requestKey = filterKey === null ? null : JSON.stringify([filterKey, filterRevision]);
-  const {
-    scope: arrivalScope,
-    arrival,
-    layoutRevision,
-    record: recordArrival,
-  } = useFeedArrival(
-    JSON.stringify([
-      scope.key,
-      scope.listMode,
-      scope.pending,
-      scope.loading,
-      filters,
-      order,
-      filterKey,
-    ]),
-  );
   const [serverState, setServerState] = useState<ServerFilterState | null>(null);
   const moreAbort = useRef<AbortController | null>(null);
   const pendingReveal = useRef<FilteredReveal | null>(null);
@@ -690,6 +671,35 @@ function useFeedView(
       entries: reconcileFilteredEntries(serverState.entries, snapshotStories),
     });
   }
+  const { first, rest } = entriesOnScreen(entries, order, revealed, filters);
+  const shown = serverFiltered
+    ? serverReady
+      ? serverState.entries.filter(matchesServerEntry)
+      : []
+    : olderShown
+      ? [...first, ...rest]
+      : first;
+  const {
+    scope: arrivalScope,
+    arrival,
+    layoutRevision,
+    record: recordArrival,
+  } = useFeedArrival(
+    JSON.stringify([
+      scope.key,
+      scope.listMode,
+      scope.pending,
+      scope.loading,
+      filters,
+      order,
+      requestKey,
+    ]),
+    shown.length === 0,
+  );
+  const arrivalScopeRef = useRef(arrivalScope);
+  useLayoutEffect(() => {
+    arrivalScopeRef.current = arrivalScope;
+  }, [arrivalScope]);
 
   useEffect(() => {
     moreAbort.current?.abort();
@@ -697,6 +707,7 @@ function useFeedView(
     const reveal = pendingReveal.current?.filterKey === filterKey ? pendingReveal.current : null;
     pendingReveal.current = null;
     if (requestKey === null || serverView === undefined) return;
+    const effectScope = arrivalScopeRef.current;
     const controller = new AbortController();
     const started = snapshotRef.current;
     void readFilteredListing(
@@ -735,7 +746,7 @@ function useFeedView(
             .filter((entry) => entry.kind === "story" && reveal.waitingIds.has(entry.story.id))
             .map(entryKey),
         );
-        recordArrival(reveal.arrivalScope, { kind: "reveal", keys });
+        recordArrival(effectScope, { kind: "reveal", keys });
         const index = revealedEntries.findIndex((entry) => keys.has(entryKey(entry)));
         setFocusAt(index < 0 ? "title" : index);
       }
@@ -758,15 +769,6 @@ function useFeedView(
     setFocusAt,
   ]);
 
-  const { first, rest } = entriesOnScreen(entries, order, revealed, filters);
-  const shown = serverFiltered
-    ? serverReady
-      ? serverState.entries.filter(matchesServerEntry)
-      : []
-    : olderShown
-      ? [...first, ...rest]
-      : first;
-
   const reveal = () => {
     if (filterKey === null) {
       const waitingEntries = visible(waiting?.entries ?? [], filters);
@@ -787,7 +789,6 @@ function useFeedView(
       pendingReveal.current = {
         filterKey,
         waitingIds,
-        arrivalScope,
         earlierCount: serverReady
           ? Math.max(
               serverState.revealRetry?.earlierCount ?? 0,
@@ -819,6 +820,7 @@ function useFeedView(
     const controller = new AbortController();
     moreAbort.current = controller;
     const activeKey = requestKey;
+    const moreScope = arrivalScope;
     const cursor = serverState.nextBefore;
     const started = snapshotRef.current;
     setServerState((prev) =>
@@ -845,7 +847,7 @@ function useFeedView(
             .map((story): FeedEntry => ({ kind: "story", story }))
             .filter((entry) => !seen.has(entryKey(entry)))
         : [];
-      recordArrival(arrivalScope, { kind: "more", keys: new Set(added.map(entryKey)) });
+      recordArrival(moreScope, { kind: "more", keys: new Set(added.map(entryKey)) });
       setServerState((prev) => {
         if (!prev || prev.key !== activeKey) return prev;
         if (!result.ok && result.failure.unauthorized) {
@@ -864,8 +866,12 @@ function useFeedView(
           prev.snapshotStories === latest
             ? prev.entries
             : reconcileFilteredEntries(prev.entries, latest);
+        const prevKeys = new Set(current.map(entryKey));
+        const freshAdded = added.filter((entry) => !prevKeys.has(entryKey(entry)));
         const next =
-          started.snapshotStories === latest ? added : reconcileFilteredEntries(added, latest);
+          started.snapshotStories === latest
+            ? freshAdded
+            : reconcileFilteredEntries(freshAdded, latest);
         return {
           ...prev,
           snapshotStories: latest,
