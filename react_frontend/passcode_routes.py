@@ -100,7 +100,7 @@ def with_renewal(
     if (
         token is None
         or auth_gate.sets_session_cookie(reply, name)
-        or not auth_gate.still_live(handler, folder, token)
+        or not auth_gate.still_live(folder, token)
     ):
         return reply
     renewed = auth_routes._cookie(

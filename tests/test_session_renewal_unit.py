@@ -21,7 +21,7 @@ from test_session_renewal import NAME, ask, new_session, row_of, session_cookies
 import react_frontend
 from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions, store
-from react_frontend import Server, make_server
+from react_frontend import Server, auth_gate, make_server
 
 TEXT = {"Content-Type": "text/plain"}
 
@@ -217,7 +217,7 @@ def test_a_locked_store_delays_the_reply_by_a_second_not_thirty(
     assert row_of(accounts, token) == before
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warnings) == 1
-    assert "SQLITE_BUSY" in warnings[0]
+    assert warnings == ["session renewal failed (SQLITE_BUSY)"]
     assert token not in warnings[0]
 
 
@@ -245,6 +245,13 @@ def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warnings) == 1
     assert token not in warnings[0]
+    assert warnings == ["session renewal failed (unknown)"]  # a hand-made error has no name
+
+
+def test_the_liveness_read_creates_no_store(tmp_path: Path) -> None:
+    with pytest.raises(store.StoreError):
+        auth_gate.still_live(tmp_path / "none", "x" * 43)
+    assert not (tmp_path / "none").exists()
 
 
 # -- 7: what the one fail-open catches ------------------------------------------------------------

@@ -168,7 +168,7 @@ def renew(handler: http_base.Handler, folder: Path, account: store.Account | Non
         return None
 
 
-def still_live(handler: http_base.Handler, folder: Path, token: str) -> bool:
+def still_live(folder: Path, token: str) -> bool:
     """Whether ``token`` still names a live session, read just before its renewed cookie is sent,
     so a reply that finishes after a sign-out or a new sign-in does not put the old cookie back.
     The gap between this read and the browser is accepted. A locked store counts as not live
