@@ -1,6 +1,7 @@
 import { PartDonut } from "@/components/chart/PartDonut";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+import { cx } from "@/utils/cx";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import type { Table } from "../../publishedReport";
@@ -24,10 +25,6 @@ const COLORS = [
 const color = (index: number) => COLORS[index % COLORS.length] ?? COLORS[0] ?? "currentColor";
 const moneyLabel = ({ figure, currency, approximate }: NonNullable<Mix["total"]>["amount"]) =>
   `${approximate ? "≈" : ""}${displayNumber(figure, `${currency} millions`)}`;
-
-function MixGap({ children }: { children: string }) {
-  return <p className="text-small text-text-secondary">{children}</p>;
-}
 
 /** A revenue growth as the kit badge: its text as written, its tone from the owner's revenue direction. */
 function GrowthBadge({ change }: { change: NonNullable<ReturnType<typeof revenueMovement>> }) {
@@ -71,7 +68,9 @@ function SegmentGrowth({ segments, href }: { segments: Mix["segments"]; href: Hr
           ))}
         </ul>
       ) : (
-        <MixGap>No comparable segment amounts were stated.</MixGap>
+        <p className="text-small text-text-small-strong">
+          No comparable segment amounts were stated.
+        </p>
       )}
     </section>
   );
@@ -86,7 +85,14 @@ function MixFigures({ data, href }: { data: Mix; href: Href }) {
     color: color(index),
   }));
   return (
-    <div className="grid min-w-0 gap-5">
+    <div
+      className={cx(
+        "grid min-w-0",
+        !markets && !segments.length
+          ? "gap-3 rounded-ds-sm border border-border-hairline bg-surface-subtle p-3"
+          : "gap-5",
+      )}
+    >
       <div className="grid min-w-0 gap-5 min-[1280px]:grid-cols-2">
         <section aria-label="Revenue by segment" className="min-w-0">
           <h4 className="mb-2 text-small font-medium text-text-primary">By segment</h4>
@@ -98,7 +104,9 @@ function MixFigures({ data, href }: { data: Mix; href: Href }) {
               centerLabel="Segments"
             />
           ) : (
-            <MixGap>The handoff does not state a complete segment mix.</MixGap>
+            <p className="text-small text-text-small-strong">
+              The handoff does not state a complete segment mix.
+            </p>
           )}
         </section>
         <section aria-label="Revenue by end market" className="min-w-0">
@@ -119,7 +127,9 @@ function MixFigures({ data, href }: { data: Mix; href: Href }) {
               centerLabel="End markets"
             />
           ) : (
-            <MixGap>The handoff does not state a complete end-market split.</MixGap>
+            <p className="text-small text-text-small-strong">
+              The handoff does not state a complete end-market split.
+            </p>
           )}
         </section>
       </div>

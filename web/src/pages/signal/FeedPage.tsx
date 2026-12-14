@@ -12,9 +12,12 @@ import {
   type Ref,
 } from "react";
 import { MessageSquare01, Star01 } from "@untitledui/icons";
+import { AnimatePresence, MotionGlobalConfig, motion, useIsPresent } from "motion/react";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { SelectMenu } from "@/components/base/select/select-menu";
+import { mountInitial } from "@/motion/mountInitial";
+import { ENVELOPE, SPRING } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 import { useSignalActions } from "./actions";
 import {
@@ -49,7 +52,7 @@ import { sceneHref } from "./SignalFrame";
 import { useWide } from "./parts/useWide";
 import { entryKey, SignalReadingPane, toggleClass, UpdateList } from "./SignalReadingPane";
 import type { SignalDigestCard, SignalFreshness, SignalScene, SignalStory } from "./slice";
-import { StoryCard, type SignalSave } from "./StoryCard";
+import { StoryCard, type FeedCardArrival, type SignalSave } from "./StoryCard";
 import { writes } from "./writes";
 
 export type FeedEntry =
@@ -202,6 +205,36 @@ function visible(
   });
 }
 
+type FeedArrival = { kind: "reveal" | "older" | "more"; keys: ReadonlySet<string> };
+
+function newEntryKeys(candidates: FeedEntry[], previous: FeedEntry[]) {
+  const existing = new Set(previous.map(entryKey));
+  return new Set(candidates.map(entryKey).filter((key) => !existing.has(key)));
+}
+
+function useFeedArrival(context: string, empty: boolean) {
+  const [state, setState] = useState({
+    context,
+    scope: 0,
+    layoutRevision: 0,
+    arrival: null as FeedArrival | null,
+  });
+  if (state.context !== context || (empty && state.arrival !== null)) {
+    // Re-listing or emptying discards old cues without triggering layout projection on retained cards.
+    setState({ ...state, context, scope: state.scope + 1, arrival: null });
+  }
+  const record = useCallback((scope: number, arrival: FeedArrival) => {
+    setState((current) => {
+      if (current.scope !== scope) return current;
+      if (arrival.keys.size === 0) {
+        return current.arrival === null ? current : { ...current, arrival: null };
+      }
+      return { ...current, arrival, layoutRevision: current.layoutRevision + 1 };
+    });
+  }, []);
+  return { ...state, record };
+}
+
 /** The entries in the order given; none means nothing is drawn yet. */
 function EntryList({
   entries,
@@ -210,6 +243,8 @@ function EntryList({
   save,
   onShared,
   listRef,
+  arrival,
+  layoutRevision,
 }: {
   entries: FeedEntry[];
   scene: SignalScene;
@@ -217,16 +252,25 @@ function EntryList({
   save: SignalSave;
   onShared: () => void;
   listRef: Ref<HTMLDivElement>;
+  arrival: FeedArrival | null;
+  layoutRevision: number;
 }) {
   if (entries.length === 0) return null;
+  let appendIndex = 0;
   return (
     <>
       <KindKey
         stories={entries.flatMap((entry) => (entry.kind === "story" ? [entry.story] : []))}
       />
       <div ref={listRef} className={`mt-4 ${LIST_TILE}`}>
-        {entries.map((entry) =>
-          entry.kind === "story" ? (
+        {entries.map((entry) => {
+          const key = entryKey(entry);
+          const cue: FeedCardArrival | undefined = arrival?.keys.has(key)
+            ? arrival.kind === "more"
+              ? appendIndex++
+              : arrival.kind
+            : undefined;
+          return entry.kind === "story" ? (
             <StoryCard
               key={entry.story.id}
               story={entry.story}
@@ -234,11 +278,19 @@ function EntryList({
               writer={writer}
               save={save}
               onShared={onShared}
+              arrival={cue}
+              layoutRevision={layoutRevision}
             />
           ) : (
-            <DigestCard key={entry.digest.id} digest={entry.digest} href={entry.href} />
-          ),
-        )}
+            <DigestCard
+              key={entry.digest.id}
+              digest={entry.digest}
+              href={entry.href}
+              arrival={cue}
+              layoutRevision={layoutRevision}
+            />
+          );
+        })}
       </div>
     </>
   );
@@ -297,6 +349,29 @@ function ReadyFeedResult({
   return <FeedEmpty context={empty} />;
 }
 
+function WaitingPill({ label, onReveal }: { label: string; onReveal: () => void }) {
+  const present = useIsPresent();
+  if (!present && MotionGlobalConfig.skipAnimations) return null;
+  return (
+    <motion.div
+      className={
+        present
+          ? "mt-4 flex justify-center"
+          : "absolute inset-x-0 top-0 z-10 mt-4 flex justify-center"
+      }
+      data-motion={present ? "" : "leaving"}
+      inert={!present}
+      aria-hidden={!present || undefined}
+      initial={mountInitial({ y: -8, opacity: 0 })}
+      animate={{ y: 0, opacity: 1 }}
+      exit={{ y: -8, opacity: 0, transition: SPRING }}
+      transition={ENVELOPE}
+    >
+      <Pill label={label} action="Show" onAction={onReveal} />
+    </motion.div>
+  );
+}
+
 function FeedNotices({
   waiting,
   waitingVisible,
@@ -313,15 +388,15 @@ function FeedNotices({
   shared: number;
 }) {
   const live = useSignalActions() !== null;
+  const pill =
+    waiting === null || waitingVisible ? null : (
+      <WaitingPill label={waiting.label} onReveal={onReveal} />
+    );
   return (
     <>
       {/* Always on the page, so a pill that arrives with a later read is announced. */}
-      <div aria-live="polite">
-        {waiting === null || waitingVisible ? null : (
-          <div className="mt-4 flex justify-center">
-            <Pill label={waiting.label} action="Show" onAction={onReveal} />
-          </div>
-        )}
+      <div aria-live="polite" className="relative flow-root">
+        <AnimatePresence initial={false}>{pill}</AnimatePresence>
       </div>
       {error === null ? null : <FeedAlert error={error} retry={retry} />}
       <div aria-live="polite">
@@ -497,6 +572,8 @@ function useFeedView(
     key: string;
     pending: boolean;
     matches: ReturnType<typeof feedScope>;
+    listMode: boolean;
+    loading: boolean;
   },
 ) {
   const actions = useSignalActions();
@@ -585,6 +662,35 @@ function useFeedView(
       entries: reconcileFilteredEntries(serverState.entries, snapshotStories),
     });
   }
+  const { first, rest } = entriesOnScreen(entries, order, revealed, filters);
+  const shown = serverFiltered
+    ? serverReady
+      ? serverState.entries.filter(matchesServerEntry)
+      : []
+    : olderShown
+      ? [...first, ...rest]
+      : first;
+  const {
+    scope: arrivalScope,
+    arrival,
+    layoutRevision,
+    record: recordArrival,
+  } = useFeedArrival(
+    JSON.stringify([
+      scope.key,
+      scope.listMode,
+      scope.pending,
+      scope.loading,
+      filters,
+      order,
+      requestKey,
+    ]),
+    shown.length === 0,
+  );
+  const arrivalScopeRef = useRef(arrivalScope);
+  useLayoutEffect(() => {
+    arrivalScopeRef.current = arrivalScope;
+  }, [arrivalScope]);
 
   useEffect(() => {
     moreAbort.current?.abort();
@@ -592,6 +698,7 @@ function useFeedView(
     const reveal = pendingReveal.current?.filterKey === filterKey ? pendingReveal.current : null;
     pendingReveal.current = null;
     if (requestKey === null || serverView === undefined) return;
+    const effectScope = arrivalScopeRef.current;
     const controller = new AbortController();
     const started = snapshotRef.current;
     void readFilteredListing(
@@ -624,9 +731,14 @@ function useFeedView(
         error: failure?.kind ?? null,
       });
       if (!failure && reveal !== null) {
-        const index = entries
-          .filter(matchRef.current)
-          .findIndex((entry) => entry.kind === "story" && reveal.waitingIds.has(entry.story.id));
+        const revealedEntries = entries.filter(matchRef.current);
+        const keys = new Set(
+          revealedEntries
+            .filter((entry) => entry.kind === "story" && reveal.waitingIds.has(entry.story.id))
+            .map(entryKey),
+        );
+        recordArrival(effectScope, { kind: "reveal", keys });
+        const index = revealedEntries.findIndex((entry) => keys.has(entryKey(entry)));
         setFocusAt(index < 0 ? "title" : index);
       }
     });
@@ -644,21 +756,18 @@ function useFeedView(
     kind,
     serverQuery,
     readUnauthorized,
+    recordArrival,
     setFocusAt,
   ]);
 
-  const { first, rest } = entriesOnScreen(entries, order, revealed, filters);
-  const shown = serverFiltered
-    ? serverReady
-      ? serverState.entries.filter(matchesServerEntry)
-      : []
-    : olderShown
-      ? [...first, ...rest]
-      : first;
-
   const reveal = () => {
     if (filterKey === null) {
-      setFocusAt(visible(waiting?.entries ?? [], filters).length > 0 ? 0 : "title");
+      const waitingEntries = visible(waiting?.entries ?? [], filters);
+      recordArrival(arrivalScope, {
+        kind: "reveal",
+        keys: newEntryKeys(waitingEntries, shown),
+      });
+      setFocusAt(waitingEntries.length > 0 ? 0 : "title");
     } else {
       const waitingIds = new Set(
         waiting?.entries.flatMap((entry) => (entry.kind === "story" ? [entry.story.id] : [])),
@@ -686,6 +795,7 @@ function useFeedView(
   const showOlder = () => {
     // Focus goes to the first entry the button adds; where none passes the filter, to the title.
     setFocusAt(rest.length > 0 ? shown.length : "title");
+    recordArrival(arrivalScope, { kind: "older", keys: newEntryKeys(rest, shown) });
     setOlderShown(true);
   };
   const loadMore = () => {
@@ -701,6 +811,7 @@ function useFeedView(
     const controller = new AbortController();
     moreAbort.current = controller;
     const activeKey = requestKey;
+    const moreScope = arrivalScope;
     const cursor = serverState.nextBefore;
     const started = snapshotRef.current;
     setServerState((prev) =>
@@ -721,6 +832,13 @@ function useFeedView(
       if (controller.signal.aborted) return;
       if (!result.ok && result.failure.unauthorized) readUnauthorized?.(result.failure.text);
       const latest = snapshotRef.current.snapshotStories;
+      const seen = new Set(serverState.entries.map(entryKey));
+      const added: FeedEntry[] = result.ok
+        ? result.cards
+            .map((story): FeedEntry => ({ kind: "story", story }))
+            .filter((entry) => !seen.has(entryKey(entry)))
+        : [];
+      recordArrival(moreScope, { kind: "more", keys: new Set(added.map(entryKey)) });
       setServerState((prev) => {
         if (!prev || prev.key !== activeKey) return prev;
         if (!result.ok && result.failure.unauthorized) {
@@ -735,18 +853,16 @@ function useFeedView(
           };
         }
         if (!result.ok) return { ...prev, loadingMore: false, error: result.failure.kind };
-        const seen = new Set(
-          prev.entries.map((e) => (e.kind === "story" ? e.story.id : e.digest.id)),
-        );
-        const added: FeedEntry[] = result.cards
-          .filter((story) => !seen.has(story.id))
-          .map((story) => ({ kind: "story", story }));
         const current =
           prev.snapshotStories === latest
             ? prev.entries
             : reconcileFilteredEntries(prev.entries, latest);
+        const prevKeys = new Set(current.map(entryKey));
+        const freshAdded = added.filter((entry) => !prevKeys.has(entryKey(entry)));
         const next =
-          started.snapshotStories === latest ? added : reconcileFilteredEntries(added, latest);
+          started.snapshotStories === latest
+            ? freshAdded
+            : reconcileFilteredEntries(freshAdded, latest);
         return {
           ...prev,
           snapshotStories: latest,
@@ -835,6 +951,8 @@ function useFeedView(
       more: serverFiltered ? false : moreWaits(entries, rest),
       revealed,
       olderShown,
+      arrival,
+      layoutRevision,
     },
     actions: {
       reveal,
@@ -1021,6 +1139,8 @@ export function FeedPage({
       key: JSON.stringify([data?.scope, scopeKeys, covenant, covenantKeys]),
       pending: scopePending,
       matches,
+      listMode,
+      loading,
     },
   );
   const shown = feed.listing.shown;
@@ -1188,6 +1308,8 @@ export function FeedPage({
                     setShared(shared + 1);
                   }}
                   listRef={feed.refs.list}
+                  arrival={feed.listing.arrival}
+                  layoutRevision={feed.listing.layoutRevision}
                 />
               )}
             </FeedResult>

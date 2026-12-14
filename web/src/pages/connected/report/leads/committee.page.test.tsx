@@ -188,7 +188,9 @@ it("keeps action, sizing and the evidence-validation objection distinct in the T
     evidenceLink(REPLAY_HASH, 94),
   );
   await closePane();
-  expect(stanceButton).toHaveFocus();
+  await waitFor(() => {
+    expect(stanceButton).toHaveFocus();
+  });
   // G-8: the limitations are read in the header's source icon, not in a button on the page.
   const limitations = inspect(
     within(screen.getByRole("region", { name: "Committee decision" })) // G-6
