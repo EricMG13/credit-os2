@@ -104,7 +104,8 @@ _HOST_TOOL_GUIDANCE = (
     ),
     (
         "You have no `write_handoff` or `edit_handoff` tools. Write the complete Markdown handoff "
-        "at the request's Answer path, including when repairing a rejected answer."
+        "at the path your request names for the answer (the Answer path unless the request "
+        "says otherwise), including when repairing a rejected answer."
     ),
     "You have no `read_handoff` access. Read the upstream Markdown at the listed Handoff paths.",
 )

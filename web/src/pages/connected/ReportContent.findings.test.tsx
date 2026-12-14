@@ -71,7 +71,7 @@ it.each([false, true])(
         afterBottomLine={<p>Published figures</p>}
       />,
     );
-    const section = shown.container.querySelector("#finding-10");
+    const section = shown.container.querySelector<HTMLElement>("#finding-10");
     if (!section) throw new Error("Missing bottom line section");
     expect([...section.querySelectorAll("p")].map((item) => item.textContent)).toEqual([
       "",
@@ -83,10 +83,11 @@ it.each([false, true])(
     expect(screen.queryByText("Unrendered trailing table")).toBeNull();
     expect(screen.queryByText("Unrendered equity block")).toBeNull();
     expect(screen.queryByText("Original filing, page 3.")).toBeNull();
-    const rationale = section.querySelector("details");
+    expect(section.querySelector("details")).toBeNull();
+    const rationale = within(section).queryByRole("button", { name: "Earnings view, continued" });
     if (overview) {
       expect(rationale).not.toBeNull();
-      fireEvent.click(screen.getByText("Earnings view, continued"));
+      fireEvent.click(within(section).getByRole("button", { name: "Earnings view, continued" }));
     } else expect(rationale).toBeNull();
     const controls = screen.getAllByRole("button", { name: "Show sources for this passage" });
     expect(controls).toHaveLength(2);

@@ -355,13 +355,13 @@ function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
         aria-label={`Sources for ${name}`}
       >
         <SlideoutMenu.Header onClose={close}>
-          <p className="pr-10 text-caption text-text-tertiary">
+          <p className="pr-10 text-caption text-text-small-strong">
             {recordedBy(modules.map(({ owner }) => owner))}
           </p>
           <h2 className="pr-10 text-h4 text-balance wrap-anywhere text-text-primary">{name}</h2>
         </SlideoutMenu.Header>
         <SlideoutMenu.Content>
-          <p className="flex flex-wrap gap-x-2 text-small text-text-secondary">
+          <p className="flex flex-wrap gap-x-2 text-small text-text-small-strong">
             {(fields[0] ?? []).flatMap((value, at) =>
               shared(at)
                 ? [
@@ -388,7 +388,7 @@ function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
                     </a>
                     {writtenFields(row).map((value, at) =>
                       shared(at) || fields.every((field) => field[at] === "") ? null : (
-                        <span key={at} className="text-small text-text-secondary">
+                        <span key={at} className="text-small text-text-small-strong">
                           {value || <Missing />}
                         </span>
                       ),
@@ -419,7 +419,7 @@ function focusRow(id: string) {
 const STACK = "max-[800px]:block";
 const CELL = cx(
   "px-3 py-1.5 text-left align-top max-[800px]:justify-items-start max-[800px]:grid max-[800px]:grid-cols-[7.5rem_minmax(0,1fr)] max-[800px]:gap-x-3 max-[800px]:px-0 max-[800px]:py-1",
-  "max-[800px]:before:text-caption max-[800px]:before:text-text-tertiary max-[800px]:before:content-[attr(data-label)]",
+  "max-[800px]:before:text-caption max-[800px]:before:text-text-small-strong max-[800px]:before:content-[attr(data-label)]",
 );
 
 function DateCell({ cells, published }: { cells: string[]; published: (string | undefined)[] }) {
@@ -429,8 +429,8 @@ function DateCell({ cells, published }: { cells: string[]; published: (string | 
         <span className="cs-num font-mono whitespace-nowrap tabular-nums">
           {cells[0] ? eventDateLabel(cells[0]) : "–"}
         </span>{" "}
-        <span className="text-text-tertiary">{cells[1]}</span>
-        <span className="text-caption text-text-tertiary">
+        <span className="text-text-small-strong">{cells[1]}</span>
+        <span className="text-caption text-text-small-strong">
           {" · Published "}
           {published.map((date, index) => (
             <span key={date ?? ""}>
@@ -477,7 +477,7 @@ function EventsTable({
             <th
               key={heading}
               scope="col"
-              className="sticky top-[var(--cs-topbar-h)] z-10 bg-[var(--cs-surface-muted)] px-3 py-2 text-left font-medium whitespace-nowrap text-text-tertiary"
+              className="sticky top-[var(--cs-topbar-h)] z-10 bg-[var(--cs-surface-muted)] px-3 py-2 text-left font-medium whitespace-nowrap text-text-small-strong"
             >
               {heading}
             </th>
@@ -608,7 +608,7 @@ function CalendarFigure({
   return (
     <>
       <Tile span={12} label="Dated events" title="Dated events">
-        <p className="text-caption text-text-tertiary">{axisReading(ordered, events.length)}</p>
+        <p className="text-caption text-text-small-strong">{axisReading(ordered, events.length)}</p>
         <figure aria-label="Published events" className="grid min-w-0 gap-3">
           <EventAxis
             events={events}
@@ -627,7 +627,9 @@ function CalendarFigure({
               }
             }}
           />
-          <figcaption className="max-w-prose text-caption text-text-tertiary">{CAPTION}</figcaption>
+          <figcaption className="max-w-[68ch] text-caption text-text-small-strong">
+            {CAPTION}
+          </figcaption>
         </figure>
       </Tile>
       <Tile span={12} label="Event list" title="Every event, in date order">
@@ -642,7 +644,7 @@ function CalendarFigure({
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-hairline pt-3">
               <span
                 aria-live="polite"
-                className="mr-auto text-small text-text-secondary tabular-nums"
+                className="mr-auto text-small text-text-small-strong tabular-nums"
               >
                 {`Showing ${String(start + 1)}–${String(end)} of ${String(folded.length)} events`}
               </span>
@@ -740,7 +742,7 @@ function GapTile({ gap }: { gap: CalendarGap }) {
     >
       <Well className="grid gap-3 bg-surface-card p-4">
         <h3 className="text-h4 font-medium text-text-primary">{title}</h3>
-        <p className="text-small text-text-secondary">{owner}</p>
+        <p className="text-small text-text-small-strong">{owner}</p>
         <GapNote>
           <span role="note">
             {containsReference(reason)
@@ -823,7 +825,7 @@ export function Calendar({
         <h2 className="font-display text-h3 text-text-primary">Issuer calendar</h2>
         <div className="flex flex-wrap items-center gap-4">
           {calendar.rows.length > 0 && (
-            <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-sm px-1 text-small text-text-secondary select-none">
+            <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-sm px-1 text-small text-text-small-strong select-none">
               <input
                 type="checkbox"
                 checked={hideRoutineSignatures}
@@ -839,7 +841,7 @@ export function Calendar({
           )}
           <a
             href="#overview"
-            className="inline-flex min-h-8 items-center rounded-ds-sm text-small text-text-secondary underline underline-offset-4 hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
+            className="inline-flex min-h-8 items-center rounded-ds-sm text-small text-text-link underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11"
           >
             Overview
           </a>
@@ -850,7 +852,7 @@ export function Calendar({
           <CalendarFigure folded={foldRows(visibleRows)} asOf={asOf} />
         ) : calendar.rows.length ? (
           <Tile span={12} label="Dated events" title="Dated events">
-            <p role="status" className="text-small text-text-secondary">
+            <p role="status" className="text-small text-text-small-strong">
               All dated events are hidden by the routine filing signatures filter.
             </p>
           </Tile>
