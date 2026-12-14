@@ -1005,7 +1005,8 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # occupy 1,683,938 UTF-8 bytes after CP-NEWS joined the pathway.
     # 2026-12-14 QA S6 interest stress, scheduled part (D995, D999, D1038), measured: 1,685,484.
     # 2026-12-14 D1043 added a clause to CP-2G's instruction, measured: 1,685,644.
-    assert total <= 1_685_644
+    # With the CP-3 unconfirmed-quote text (D855) as well, measured: 1,686,355.
+    assert total <= 1_686_355
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

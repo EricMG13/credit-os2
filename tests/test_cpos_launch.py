@@ -2027,8 +2027,9 @@ INSTRUCTION_BUDGET = {
     "lite_credit_assessment": 727_742,
     # 2026-12-13 QA S6b forecast rows contract (D-S6-13)
     # 2026-12-14 QA S6 interest stress, scheduled part (D995, D999, D1038, D1043), measured:
-    # +1,549 each, then +160 each (D1043).
-    "credit_snapshot": 1_679_831,
+    # +1,549 each, then +160 each (D1043). credit_snapshot: with the CP-3 unconfirmed-quote
+    # text (D855) as well, measured: 1,680,541.
+    "credit_snapshot": 1_680_541,
     "covenant_refinancing": 1_176_544,
     "distressed_restructuring": 1_211_624,
     "earnings_update": 690_951,
