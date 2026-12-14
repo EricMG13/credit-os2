@@ -320,7 +320,7 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(tbl).toHaveAttribute("aria-rowcount", "2");
     const chooserButton = () => screen.getByRole("button", { name: /^Columns \(/ });
     fireEvent.click(chooserButton());
-    const ch = chooserButton().closest(".cs-cov-chooser");
+    const ch = chooserButton().closest<HTMLElement>(".cs-cov-chooser");
     if (!ch) throw new Error("missing chooser");
     expect(within(ch).queryByLabelText("FIGI")).toBeNull();
     fireEvent.click(chooserButton());
@@ -331,7 +331,7 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(within(tr).getAllByText("computed")).toHaveLength(2);
     expect(screen.queryByLabelText("Above cohort median, computed")).toBeNull();
     fireEvent.click(chooserButton());
-    const instrumentChooser = chooserButton().closest(".cs-cov-chooser");
+    const instrumentChooser = chooserButton().closest<HTMLElement>(".cs-cov-chooser");
     if (!instrumentChooser) throw new Error("missing instrument chooser");
     fireEvent.click(await within(instrumentChooser).findByLabelText("FIGI"));
     fireEvent.click(chooserButton());

@@ -93,7 +93,9 @@ function lensMarker(nav: HTMLElement, current: HTMLElement) {
   const id = (visual?.projection as IProjectionNode | undefined)?.options.layoutId;
   expect(id).toMatch(/\S/u);
   const transition = visual?.getProps().transition;
-  expect(transition?.layout ?? transition?.default ?? transition).toMatchObject({
+  const layoutTransition = transition && "layout" in transition ? transition.layout : undefined;
+  const defaultTransition = transition && "default" in transition ? transition.default : undefined;
+  expect(layoutTransition ?? defaultTransition ?? transition).toMatchObject({
     type: "spring",
     duration: 0.5,
     bounce: 0.2,
@@ -110,6 +112,10 @@ it("keeps Coverage lens navigation native and scopes spring markers to their own
     </>,
   );
   const [first, second] = screen.getAllByRole("navigation", { name: "Coverage lenses" });
+  expect(first).toBeDefined();
+  if (!first) throw new Error("Missing first Coverage lenses navigation");
+  expect(second).toBeDefined();
+  if (!second) throw new Error("Missing second Coverage lenses navigation");
   expect(first.tagName).toBe("NAV");
   const lenses = within(first);
   const monitor = lenses.getByRole("button", { name: "Monitor", current: "page" });
@@ -179,11 +185,11 @@ it("applies each removal in the click and focuses the next chip, previous chip, 
     });
   }
   expect(screen.queryByRole("group", { name: "Active filters" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Filters", exact: true })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
 });
 
 function AppliedDrawer({ applied }: { applied: (filters: FilterSet) => void }) {
-  const [filters, setFilters] = useState(withHeatmap);
+  const [filters, setFilters] = useState<FilterSet>(withHeatmap);
   return (
     <FilterDrawer
       meta={meta}
@@ -210,11 +216,12 @@ it("keeps focus on an enabled control inside Filters when its last applied chip 
   await waitFor(() => {
     expect(chip).not.toBeInTheDocument();
     const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement)) throw new Error("Expected a focused HTML control");
     expect(dialog).toContainElement(focused);
     expect(focused).not.toBe(dialog);
     expect(focused).toBeEnabled();
     expect(focused).not.toHaveAttribute("aria-disabled", "true");
-    expect(focused?.closest("[inert]")).toBeNull();
+    expect(focused.closest("[inert]")).toBeNull();
     expect(drawer.getByRole("button", { name: "Clear all" })).toBeDisabled();
   });
 });
@@ -237,6 +244,8 @@ it("moves focus between draft choices and returns to their field after the last 
     [chip("Utilities"), chip("Industrials")],
     [chip("Industrials"), field],
   ]) {
+    expect(removed).toBeDefined();
+    if (!removed) throw new Error("Missing draft choice removal button");
     removed.focus();
     fireEvent.click(removed);
     await waitFor(() => {

@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SideBySideCompareView } from "./SideBySideCompareView";
-import type { ComparePayload, CompareRequest } from "./workbenchTypes";
+import type { ComparePayload, CompareRequest, QueryRow } from "./workbenchTypes";
 
 const rows = [
   { key: "alpha", name: "Alpha Telecom", creditScore: 1 },
   { key: "beta", name: "Beta Telecom", creditScore: 2 },
   { key: "gamma", name: "Gamma Telecom", creditScore: 3 },
-];
+] satisfies [QueryRow, QueryRow, QueryRow];
 const revision = "comparison-snapshot";
 
 afterEach(() => {
