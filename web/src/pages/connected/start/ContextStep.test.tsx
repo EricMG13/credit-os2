@@ -86,7 +86,9 @@ function open(title: string) {
 const said = (title: string) => header(title).textContent.replace(title, "").trim();
 
 const titlesInOrder = () =>
-  screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+  within(screen.getByRole("region", { name: "More context step" }))
+    .getAllByRole("heading", { level: 3 })
+    .map((heading) => heading.textContent);
 const openTitles = () =>
   titlesInOrder().filter((title) => header(title).getAttribute("aria-expanded") === "true");
 
@@ -183,7 +185,7 @@ describe("the More context step sections", () => {
     const questions = within(screen.getByRole("region", { name: "Research questions" }));
     fireEvent.click(questions.getByRole("button", { name: "Add research question" }));
     expect(said("For the research")).toBe("Note given · 1 question row, not filled");
-    fireEvent.change(questions.getByLabelText(/^Question/), {
+    fireEvent.change(questions.getByLabelText(/^Question/, { selector: "input, textarea" }), {
       target: { value: "How much of EBITDA is cost savings?" },
     });
     expect(said("For the research")).toBe("Note given · 1 question");

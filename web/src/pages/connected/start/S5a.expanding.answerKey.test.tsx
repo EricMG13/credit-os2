@@ -118,9 +118,7 @@ describe("S5a disclosure contracts", { timeout: 30_000 }, () => {
   it("keeps real headings, opens one context section at a time, and retains textarea edits", async () => {
     await start();
     for (const name of ["For the research", "Dates and periods", "Issuer details"]) {
-      expect(
-        screen.getByRole("heading", { level: 3, name, exact: true }).closest("button"),
-      ).toBeNull();
+      expect(screen.getByRole("heading", { level: 3, name }).closest("button")).toBeNull();
     }
     const issuer = disclosure(/^Issuer details\b/u);
     const dates = disclosure(/^Dates and periods\b/u);
