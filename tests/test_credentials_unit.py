@@ -3,6 +3,7 @@ write lock, and `set_passcode` touches the passcode columns and nothing else."""
 
 from __future__ import annotations
 
+import dataclasses
 import secrets
 import sqlite3
 import threading
@@ -158,6 +159,23 @@ def test_no_message_or_repr_carries_the_passcode(tmp_path: Path) -> None:
         for error in (short.value, missing.value):
             assert typed[:11] not in str(error)
             assert typed[:11] not in repr(error)
+    finally:
+        db.close()
+
+
+def test_account_exposes_no_passcode_hash_or_salt(tmp_path: Path) -> None:
+    names = [f.name for f in dataclasses.fields(store.Account)]
+    assert not [n for n in names if "hash" in n or "salt" in n]
+    db = store.open_db(tmp_path / "store")
+    try:
+        account = _reader(db, 1)
+        credentials.set_passcode(db, account.id, secrets.token_urlsafe(9), now=NOW)
+        digest, salt = db.execute("SELECT passcode_hash, passcode_salt FROM accounts").fetchone()
+        assert digest and salt
+        text = repr(store.account_by_id(db, account.id))
+        for stored in (digest, salt):
+            assert repr(stored) not in text
+            assert stored.hex() not in text
     finally:
         db.close()
 
