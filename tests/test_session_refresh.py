@@ -279,7 +279,9 @@ def test_the_read_happens_inside_the_write_lock(tmp_path: Path, change: str) -> 
         reader = store.open_db(folder)
         reader.set_trace_callback(
             lambda sql: (
-                locking.set() if sql.lstrip().upper().startswith(("BEGIN", "UPDATE")) else None
+                locking.set()
+                if sql.lstrip().upper().startswith(("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE", "UPDATE"))
+                else None
             )
         )
         try:
