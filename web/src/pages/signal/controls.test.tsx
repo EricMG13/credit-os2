@@ -126,17 +126,28 @@ describe("Signal selection indicators", () => {
   it("marks pressed reading controls and moves the leading edge with the selected story", () => {
     show("/signal/main/feed/for-you");
     const split = screen.getByRole("button", { name: "Split pane", pressed: false });
-    expect(split).not.toHaveClass("inset-ring-pastel-blue-ink");
+    expect(split).toHaveClass("border-border-control");
+    expect(split).not.toHaveClass(
+      "border-pastel-blue-ink",
+      "inset-ring-1",
+      "inset-ring-pastel-blue-ink",
+    );
     fireEvent.click(split);
     expect(split).toHaveAttribute("aria-pressed", "true");
-    expect
-      .soft(split)
-      .toHaveClass("bg-surface-selected", "inset-ring-pastel-blue-ink", "text-text-primary");
+    expect.soft(split).toHaveClass(...pressedFilterClasses);
+    expect.soft(split).not.toHaveClass("border-border-control");
 
     const previews = screen.getByRole("button", { name: "Show article previews", pressed: false });
+    expect(previews).toHaveClass("border-border-control");
+    expect(previews).not.toHaveClass(
+      "border-pastel-blue-ink",
+      "inset-ring-1",
+      "inset-ring-pastel-blue-ink",
+    );
     fireEvent.click(previews);
     expect(previews).toHaveAttribute("aria-pressed", "true");
-    expect.soft(previews).toHaveClass("inset-ring-pastel-blue-ink", "text-text-primary");
+    expect.soft(previews).toHaveClass(...pressedFilterClasses);
+    expect.soft(previews).not.toHaveClass("border-border-control");
 
     const list = within(screen.getByRole("region", { name: "Updates list" }));
     const first = list.getByRole("button", { name: new RegExp(CORVANE), pressed: true });
@@ -160,12 +171,14 @@ describe("Signal selection indicators", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Tight headroom", pressed: true })).toHaveClass(
-      "bg-surface-selected",
-      "inset-ring-pastel-blue-ink",
-      "text-text-primary",
-    );
-    expect(screen.getByRole("button", { name: "All issuers", pressed: false })).not.toHaveClass(
+    const tight = screen.getByRole("button", { name: "Tight headroom", pressed: true });
+    expect.soft(tight).toHaveClass(...pressedFilterClasses);
+    expect.soft(tight).not.toHaveClass("border-border-control");
+    const all = screen.getByRole("button", { name: "All issuers", pressed: false });
+    expect(all).toHaveClass("border-border-control");
+    expect(all).not.toHaveClass(
+      "border-pastel-blue-ink",
+      "inset-ring-1",
       "inset-ring-pastel-blue-ink",
     );
   });

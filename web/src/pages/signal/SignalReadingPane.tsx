@@ -15,10 +15,10 @@ const timeClass = cx(FIGURE, "max-w-24 shrink-0 text-text-small-strong");
 export const toggleClass = (on: boolean) =>
   cx(
     TARGET,
-    "cursor-pointer rounded-ds-sm border border-border-control px-3 text-small font-medium",
+    "cursor-pointer rounded-ds-sm border px-3 text-small font-medium",
     on
-      ? "bg-surface-selected text-text-primary inset-ring-2 inset-ring-pastel-blue-ink forced-colors:border-dashed"
-      : "bg-surface-card text-text-small-strong hover:bg-surface-subtle",
+      ? "border-pastel-blue-ink bg-surface-selected text-text-primary inset-ring-1 inset-ring-pastel-blue-ink forced-colors:border-dashed"
+      : "border-border-control bg-surface-card text-text-small-strong hover:bg-surface-subtle",
   );
 export function UpdateList({
   entries,
