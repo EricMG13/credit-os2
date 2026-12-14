@@ -75,9 +75,7 @@ it("draws the figure first and its table behind a pressed Figure / Table switch"
   expect(within(tile).getByRole("cell", { name: "900" })).toBeVisible();
 });
 
-// Screen review F4: one tile-level gap for every lead, the screen map's: the titled tile holding
-// the hatched gap note in the figure's place (the kit's `GapTile` draws the same).
-it("draws a gap in place of the figure as the gap note, with the reason only", () => {
+it("draws a single solid gap note with the reason in place of the figure", () => {
   render(
     <LeadGap
       span={4}
@@ -89,7 +87,8 @@ it("draws a gap in place of the figure as the gap note, with the reason only", (
   const tile = screen.getByRole("region", { name: "Revenue mix" });
   const reason = within(tile).getByText("The handoff states the mix only in words.");
   expect(reason).toBeVisible();
-  expect(reason.parentElement).toHaveClass("gap-hatch", "border-dashed");
+  expect(reason).toHaveClass("bg-surface-subtle", "border-border-hairline");
+  expect(tile.querySelector(".gap-hatch, .border-dashed")).toBeNull();
   expect(within(tile).getByRole("heading", { level: 3, name: "Revenue mix" })).toBeVisible();
   // No way on is drawn where the page gives none (the module page provides it).
   expect(within(tile).queryByRole("link")).toBeNull();
@@ -407,11 +406,11 @@ it("puts a table in a named, focusable region whose long cells wrap", () => {
   expect(region.className).toMatch(/\[&_td\]:max-w-\[28ch\]/);
 });
 
-it("draws a compact gap: dashed, sized to its words, no hatch", () => {
+it("draws a compact gap with a solid hairline and without hatching", () => {
   render(<CompactGap>The handoff states no runway figure.</CompactGap>);
   const gap = screen.getByText("The handoff states no runway figure.");
-  expect(gap).toHaveClass("border-dashed", "w-fit");
-  expect(gap).not.toHaveClass("gap-hatch");
+  expect(gap).toHaveClass("bg-surface-subtle", "border-border-hairline");
+  expect(gap).not.toHaveClass("gap-hatch", "border-dashed");
 });
 
 // Review 4, Q1: the layout follows the tile's measured width, never the viewport's.
@@ -835,6 +834,26 @@ it("gives one type's spellings one colour and one legend word, the first as writ
     "IssuesDebt",
     "GuaranteesGuarantee",
     "Guaranteesguarantee",
+  ]);
+});
+
+it.each([false, true])("keeps support blue and contradiction red (reversed: %s)", (reverse) => {
+  measured(1200);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(BOX);
+  const edges = [
+    edge("Evidence A", "Claim", 1, "Bears on", "Supports"),
+    edge("Evidence B", "Claim", 2, "Bears on", "Contradicts"),
+    edge("Evidence C", "Claim", 3, "Bears on", "Qualifies"),
+  ];
+  const { container } = render(mapTile(reverse ? edges.reverse() : edges, true));
+  const legend = [...container.querySelectorAll('[data-part="legend"] li')].map((item) => [
+    item.textContent,
+    item.querySelector("[data-swatch]")?.getAttribute("class"),
+  ]);
+  expect(legend).toEqual([
+    ["Contradicts", "stroke-pastel-red-ink"],
+    ["Qualifies", "stroke-category-3"],
+    ["Supports", "stroke-pastel-blue-ink"],
   ]);
 });
 

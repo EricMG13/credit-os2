@@ -168,10 +168,10 @@ function ValueAllocation({
           {!read ? (
             <CompactGap>{chart.state === "gap" ? chart.reason : NO_ALLOCATION}</CompactGap>
           ) : read.steps.length > 0 && read.steps.every((step) => step.cell.value === null) ? (
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2">
               {read.steps.map((step) => (
                 <span key={step.line} className="flex flex-wrap items-baseline gap-x-2 text-small">
-                  <span className="text-text-secondary">{step.label}</span>
+                  <span className="text-text-small-strong">{step.label}</span>
                   <Stated cell={step.cell} />
                 </span>
               ))}
@@ -378,22 +378,27 @@ function PlanTreatment({
       <ul aria-label={label} className="flex flex-col">
         {table.rows.map(({ line, cells }, index) => {
           const name = rowName(readerCell(cells[path] ?? ""), index);
+          const items = fields.map(({ field, at }) => ({
+            key: field.charAt(0).toUpperCase() + field.slice(1),
+            value: readerCell(cells[at] ?? ""),
+          }));
+          const gap = statedGap(name);
+          const noTreatment = gap && items.every(({ value }) => !value || /^[–—-]$/.test(value));
           return (
             <li
               key={line}
               className="flex items-start justify-between gap-3 border-t border-border-hairline py-2.5 first:border-t-0 first:pt-0"
             >
-              <span className="flex min-w-0 flex-col gap-1">
-                <span className="text-small font-medium wrap-anywhere text-text-primary">
-                  {name}
+              {noTreatment ? (
+                <CompactGap>{name}</CompactGap>
+              ) : (
+                <span className="flex min-w-0 flex-col gap-1">
+                  <span className="text-small font-medium wrap-anywhere text-text-primary">
+                    {name}
+                  </span>
+                  <KeyValues items={items} />
                 </span>
-                <KeyValues
-                  items={fields.map(({ field, at }) => ({
-                    key: field.charAt(0).toUpperCase() + field.slice(1),
-                    value: readerCell(cells[at] ?? ""),
-                  }))}
-                />
-              </span>
+              )}
               <Trace href={href(line)} name={name} />
             </li>
           );

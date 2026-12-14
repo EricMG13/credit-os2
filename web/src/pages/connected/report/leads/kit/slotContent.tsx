@@ -1,10 +1,11 @@
+import { useContext } from "react";
 import { findingBlocks } from "../../../ReportContent";
 import type { OutputEntry, Section } from "../../../publishedReport";
 import { KEY_FINDINGS } from "../../moduleFrameModel";
 import { LeadFindings, ModuleParagraph } from "../../ModuleFrame";
 import { readableTitle } from "../../moduleRecordsModel";
 import { slotSections } from "../foundation/financialSlots";
-import { LaneTile, statedGap } from "../parts";
+import { LaneTile, NamedCard, statedGap } from "../parts";
 import { eventsOf, leadHref } from "../read";
 import type { LeadProps, ModuleSlotContent } from "../types";
 
@@ -18,6 +19,8 @@ function SlotPassage({
   named: boolean;
 }) {
   const { entry, run } = lead;
+  const cardTitle = useContext(NamedCard);
+  const title = readableTitle(section.heading, undefined, run.pathway);
   const paragraphs = section.blocks.filter((block) => block.type === "text");
   // Key findings are one numbered list in written order (O-20, ruling 22). Both Key findings and
   // other sections render openly through `LeadFindings` / `ModuleParagraph` (`ShapedNarrative`). A
@@ -34,10 +37,8 @@ function SlotPassage({
     />
   ) : (
     <>
-      {named && (
-        <h4 className="text-body font-medium text-text-primary">
-          {readableTitle(section.heading, undefined, run.pathway)}
-        </h4>
+      {named && title.toLowerCase() !== cardTitle?.toLowerCase() && (
+        <h4 className="text-body font-medium text-text-primary">{title}</h4>
       )}
       {paragraphs.map((block) => (
         <ModuleParagraph
@@ -91,7 +92,12 @@ function writtenLane(entry: OutputEntry, name: string) {
   return gap ? { state: "gap" as const, line: row.line, reason: gap.reason } : lane;
 }
 
-export function datedSlot(lead: LeadProps, name: string, title: string): ModuleSlotContent | null {
+export function datedSlot(
+  lead: LeadProps,
+  name: string,
+  title: string,
+  fullWidth = false,
+): ModuleSlotContent | null {
   const lane = writtenLane(lead.entry, name);
   if (!lane) return slotPassages(lead, [`events: ${name.toLowerCase()}`]);
   return {
@@ -106,6 +112,7 @@ export function datedSlot(lead: LeadProps, name: string, title: string): ModuleS
         title={title}
         href={leadHref(lead)}
         asOf={lead.run.asOf}
+        fullWidth={fullWidth}
       />
     ),
   };

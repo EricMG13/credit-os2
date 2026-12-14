@@ -3,6 +3,7 @@ import { RunContext } from "@/pages/library/parts/RunContext";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../../../publishedReport";
 import { traceKey, type ReportView } from "../../../reportView";
+import { NamedCard } from "../parts";
 import { slotPassages } from "./slotContent";
 
 afterEach(cleanup);
@@ -14,7 +15,7 @@ const section = (heading: string, line: number, text: string): Section => ({
   blocks: [{ type: "text", line: line + 1, end: line + 1, text }],
 });
 
-function draw(sections: Section[], headings: string[]) {
+function draw(sections: Section[], headings: string[], cardTitle: string | null = null) {
   const entry = {
     selected: true,
     output: { id: "r/CP-X.md", module: "CP-X", label: "a", href: "", sha256: "a".repeat(64) },
@@ -35,7 +36,7 @@ function draw(sections: Section[], headings: string[]) {
   for (const { line } of sections) traces[traceKey(entry, line + 1)] = held;
   render(
     <RunContext.Provider value={{ traces: traces as never, open: () => undefined }}>
-      {found.content}
+      <NamedCard.Provider value={cardTitle}>{found.content}</NamedCard.Provider>
     </RunContext.Provider>,
   );
 }
@@ -51,6 +52,20 @@ it("names each section of a two-section slot with a subheading above its paragra
   const heading = screen.getByRole("heading", { level: 4, name: "Contrary evidence" });
   const body = screen.getByText("Refinancing helps.");
   expect(heading.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("omits a repeated card title and keeps distinct subheadings in a multi-section slot", () => {
+  draw(
+    [
+      section("Liquidity View", 10, "Cash was available."),
+      section("Near-term obligations", 20, "A payment comes due."),
+    ],
+    ["liquidity view", "near-term obligations"],
+    "Liquidity view",
+  );
+  expect(screen.queryByRole("heading", { name: /liquidity view/i })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Near-term obligations" })).toBeVisible();
+  expect(screen.getByText("Cash was available.")).toBeVisible();
 });
 
 it("does not repeat the card title for a one-section slot", () => {

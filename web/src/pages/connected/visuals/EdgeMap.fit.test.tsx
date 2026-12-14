@@ -32,7 +32,7 @@ const EDGES = [
 ];
 const NAMES = [...new Set(EDGES.flatMap(([from = "", , , to = ""]) => [from, to]))];
 
-function draw(width: number, compactKey: boolean) {
+function draw(width: number, compactKey: boolean, scrollWhenWide = false) {
   boxOf(width);
   render(
     <>
@@ -42,7 +42,7 @@ function draw(width: number, compactKey: boolean) {
           headers: ["From", "Relationship", "Edge type", "To", "Evidence"],
           rows: EDGES.map((edge) => [...edge, "Source"]),
         },
-        { compactKey },
+        { compactKey, scrollWhenWide },
       )}
     </>,
   );
@@ -57,6 +57,14 @@ it.each([
   const graph = screen.getByRole("img", { name: /Directed relationship graph/ });
   const drawnWidth = Number(graph.getAttribute("width"));
   expect(drawnWidth).toBeLessThanOrEqual(width);
+  const badges = [...graph.querySelectorAll("[data-map-edge] circle")];
+  expect(badges).toHaveLength(EDGES.length);
+  for (const badge of badges) {
+    const x = Number(badge.getAttribute("cx"));
+    const radius = Number(badge.getAttribute("r"));
+    expect(x - radius).toBeGreaterThan(0);
+    expect(x + radius).toBeLessThan(drawnWidth);
+  }
   const nodes = [...graph.querySelectorAll("[data-map-node]")];
   expect(nodes.map((node) => node.getAttribute("data-map-node"))).toEqual(NAMES);
   for (const node of nodes) {
@@ -80,4 +88,18 @@ it("lists each numbered connection with both ends when the columns cannot fit", 
     for (const words of [from, relationship, type, to])
       expect(rows[at]).toHaveTextContent(words ?? "");
   });
+  expect(rows[4]?.textContent.match(/explanation/g)).toHaveLength(1);
+});
+
+it("shows each compact connection's type once in the diagram key", () => {
+  draw(620, true);
+  const key = within(screen.getByRole("list", { name: "Connection key" }));
+  expect(key.getAllByRole("listitem")[4]).toHaveTextContent(/^strains · explanation$/);
+});
+
+it("fits a diagram in the card before using the scroll fallback", () => {
+  draw(646, false, true);
+  const graph = screen.getByRole("img", { name: /Directed relationship graph/ });
+  expect(Number(graph.getAttribute("width"))).toBeLessThanOrEqual(646);
+  expect(screen.queryByRole("region", { name: "Scrollable relationship graph" })).toBeNull();
 });
